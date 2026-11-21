@@ -142,7 +142,9 @@ export async function createTextExclusiveAsync(relPath: string, content: string)
 /** Atomic in-place rename / move. Same FS only. Creates the target's
  *  parent dirs as needed (moving across folders works). */
 export async function renameOnDiskAsync(oldRel: string, newRel: string): Promise<void> {
-  const o = await resolveSafeAsync(oldRel, 'existing', 'source file');
+  // Moving a file out also changes its folder, so the source must land in a
+  // writable place too: an alias must not move files out of `.git`.
+  const o = await resolveSafeAsync(oldRel, 'existing', 'source file', { writable: true });
   const n = await resolveSafeAsync(newRel, 'creatable', 'target file');
   const oldStat = await fs.promises.stat(o).catch(() => null);
   if (!oldStat?.isFile()) throw new Error('source file not found');

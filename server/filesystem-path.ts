@@ -51,7 +51,7 @@ function recordPathCheckError(action: string, evidence: PathEvidence, error: unk
   });
 }
 
-function pathError(message: string, code: string): Error {
+export function pathError(message: string, code: string): Error {
   return Object.assign(new Error(message), { code });
 }
 
@@ -64,6 +64,40 @@ function realpathNativeAsync(input: fs.PathLike): Promise<string> {
       else resolve(resolvedPath);
     });
   }));
+}
+
+/** Bounds a chain of dangling links, like the OS's own symlink limit. */
+const MAX_LINK_HOPS = 40;
+
+/** Where a write to `candidate` lands: the realpath of its nearest existing
+ * ancestor plus the missing tail. The native realpath also resolves Windows
+ * 8.3 short names, junctions and on-disk letter case, and a dangling link is
+ * followed to the target a write through it would create. Null for a link
+ * loop or an unresolvable path. Missing segments are expected here, so the
+ * probes are not recorded as path-check errors. */
+export async function realLandingPathAsync(candidate: string, hops = 0): Promise<string | null> {
+  let existing = candidate;
+  const tail: string[] = [];
+  for (;;) {
+    try {
+      const real = await new Promise<string>((resolve, reject) => {
+        fs.realpath.native(existing, (error, resolved) => (error ? reject(error) : resolve(resolved)));
+      });
+      return path.join(real, ...tail);
+    } catch {
+      try {
+        if ((await fs.promises.lstat(existing)).isSymbolicLink()) {
+          if (hops >= MAX_LINK_HOPS) return null;
+          const link = path.resolve(path.dirname(existing), await fs.promises.readlink(existing));
+          return realLandingPathAsync(path.join(link, ...tail), hops + 1);
+        }
+      } catch { /* Missing: resolve its parent. */ }
+      const parent = path.dirname(existing);
+      if (parent === existing) return null;
+      tail.unshift(path.basename(existing));
+      existing = parent;
+    }
+  }
 }
 
 export type FilesystemPlatform = 'win32' | 'darwin' | 'posix';

@@ -23,6 +23,18 @@ test('writable folder-relative paths share one protected-segment policy', () => 
     () => normalizeFolderRelativePath('node_modules/file.md', { writable: true }),
     /excluded directory "node_modules"/,
   );
+  // A case-insensitive volume opens `.GIT` as `.git`, and creates it as the
+  // project's git directory when there is none yet, so any spelling of a
+  // protected dot directory is refused. Plain names stay exact: a reader may
+  // own a `Build` folder.
+  for (const spelling of ['.GIT/hooks/pre-commit', '.Git/config', '.STASHBASE/x.md', '.Stashbase-tmp/x.md', '.HG/hgrc']) {
+    assert.throws(
+      () => normalizeFolderRelativePath(spelling, { writable: true }),
+      /cannot write into \.stashbase|excluded directory/,
+      spelling,
+    );
+  }
+  assert.equal(normalizeFolderRelativePath('Build/notes.md', { writable: true }), 'Build/notes.md');
   assert.throws(
     () => normalizeFolderRelativePath('pending.icloud', { writable: true }),
     /iCloud placeholder/,

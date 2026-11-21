@@ -8,8 +8,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { pipeline } from 'node:stream/promises';
-import { normalizeFolderRelativePath } from './folder-relative-path.ts';
-import { filesystemPath } from './filesystem-path.ts';
+import { resolveWritableUnderAsync } from './file-paths.ts';
 import { indexableFileSizeErrorAsync } from './indexable.ts';
 import { decodeDirectTextBytes } from './text-decoding.ts';
 
@@ -44,14 +43,9 @@ export async function publishStagedImport(input: {
   signal: AbortSignal;
   captureIndexText?: boolean;
 }): Promise<PublishedImport> {
-  normalizeFolderRelativePath(input.relativePath, {
-    label: 'upload path',
-    writable: true,
-    allowQuotes: true,
-  });
-  const target = await filesystemPath.resolveUnderAsync(input.folderRoot, input.relativePath, { access: 'creatable' });
+  const target = await resolveWritableUnderAsync(input.folderRoot, input.relativePath, 'upload path');
   await fs.promises.mkdir(path.dirname(target), { recursive: true });
-  await filesystemPath.resolveUnderAsync(input.folderRoot, input.relativePath, { access: 'creatable' });
+  await resolveWritableUnderAsync(input.folderRoot, input.relativePath, 'upload path');
   const tmp = path.join(path.dirname(target), `.${path.basename(target)}.${process.pid}.${randomUUID()}.tmp`);
   try {
     // The OS staging root can be on another device, so first finish the write
