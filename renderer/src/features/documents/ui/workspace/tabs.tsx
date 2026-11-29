@@ -7,7 +7,7 @@
  * sits last and selected, and choosing a document closes it. While the tabs
  * overflow the strip, a list of every open document sits beside the plus.
  */
-import { Circle, Plus, X } from 'lucide-react';
+import { Circle, FilePlus, X } from 'lucide-react';
 import {
   useLayoutEffect,
   useRef,
@@ -176,10 +176,12 @@ export function DocumentTabs({
     tabElements.current.get(activeTabId)?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
   }, [activeTabId]);
 
+  // Named for what it makes. With no document open the strip is only this
+  // button, directly above the Chat, where a bare plus read as "new chat".
   const plus = newTab && (
-    <Tooltip content="New tab" side="bottom">
+    <Tooltip content="New document" side="bottom">
       <Button
-        aria-label="New tab"
+        aria-label="New document"
         // The ladder's square, the box every icon button in the window
         // wears. Which column its glyph lands on is the row's business, not
         // the strip's: the titlebar's slot owns that inset, and only it
@@ -189,7 +191,7 @@ export function DocumentTabs({
         size={size}
         variant="ghost"
       >
-        <Plus aria-hidden="true" />
+        <FilePlus aria-hidden="true" />
       </Button>
     </Tooltip>
   );
