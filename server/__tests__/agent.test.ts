@@ -731,7 +731,7 @@ test('Claude model selection recovers visibly when the SDK rejects a discovered 
   const result = await selectClaudeModel('native-model', [{ id: 'native-model', label: 'Native model' }], async (model) => {
     calls.push(model);
     throw new Error('model withdrawn');
-  }, false);
+  });
   assert.deepEqual(calls, ['native-model']);
   assert.match(result.fallback ?? '', /could not be selected/);
 });
@@ -740,7 +740,7 @@ test('Claude leaves the runtime on its own configured model when nothing is chos
   let called = false;
   const result = await selectClaudeModel(undefined, [{ id: 'native-model', label: 'Native model' }], async () => {
     called = true;
-  }, false);
+  });
   assert.deepEqual(result, {});
   assert.equal(called, false, 'an SDK reset would replace the settings model with the CLI built-in default');
 });
@@ -866,11 +866,62 @@ test('Claude holds a model picked while the runtime is still starting and applie
   assert.ok(events.some((event) => event.t === 'ready'), 'ready follows the applied choice');
 });
 
-test('Claude resume preserves the native model and waits for its init event', async () => {
-  let called = false;
-  const result = await selectClaudeModel('old-tab-model', [{ id: 'old-tab-model', label: 'Old tab model' }], async () => { called = true; }, true);
-  assert.equal(called, false);
-  assert.equal(result.fallback, undefined);
+test('Claude keeps the chosen model when a chat reopens and switches it between turns', async (t) => {
+  const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'stashbase-claude-resume-model-'));
+  await runWithWindowId('claude-resume-model-window', () => openProjectFolder(folder));
+  let finish!: () => void;
+  const finished = new Promise<void>((resolve) => {
+    finish = resolve;
+  });
+  const selected: string[] = [];
+  const native = {
+    async *[Symbol.asyncIterator]() {
+      await finished;
+    },
+    supportedModels: async () => [
+      { value: 'opus-model', displayName: 'Opus' },
+      { value: 'sonnet-model', displayName: 'Sonnet' },
+    ],
+    supportedCommands: async () => [],
+    setModel: async (model: string) => {
+      selected.push(model);
+    },
+    setPermissionMode: async () => {},
+    interrupt: async () => {},
+  } as unknown as Query;
+  const ws = new FakeAgentWebSocket();
+  // A reconnect or a thinking change reopens the chat's own native session
+  // with the model the reader chose in it.
+  const session = new AgentSession(
+    ws as unknown as WebSocket,
+    'claude-resume-model-window',
+    undefined,
+    'native-session-1',
+    'default',
+    'sonnet-model',
+    undefined,
+    (() => native) as never,
+    () => '/fake/claude',
+    async () => true,
+  );
+  t.after(() => {
+    finish();
+    session.dispose();
+    runWithWindowId('claude-resume-model-window', () => clearCurrentFolder());
+    fs.rmSync(folder, { recursive: true, force: true });
+  });
+
+  session.begin();
+  await settle();
+  assert.deepEqual(selected, ['sonnet-model'], 'the reopened runtime does not fall back to its own default');
+
+  ws.emit('message', JSON.stringify({ t: 'set-model', model: 'opus-model' }));
+  await settle();
+  assert.deepEqual(selected, ['sonnet-model', 'opus-model'], 'a resumed chat switches for its next turn');
+  assert.equal(
+    ws.sent.map((value) => JSON.parse(value)).filter((event) => event.t === 'models').at(-1)?.activeModel,
+    'opus-model',
+  );
 });
 
 test('Claude init-event model becomes the visible active model, including a runtime alias absent from discovery', () => {
@@ -887,13 +938,13 @@ test('Claude init-event model maps a resolved release name onto its catalog cont
 });
 
 test('Claude catalog failure clears an unverifiable fresh selection with a visible fallback', () => {
-  const event = claudeModelCatalogFailureEvent('claude-opus-native', false);
+  const event = claudeModelCatalogFailureEvent('claude-opus-native');
   assert.deepEqual(event.models, []);
   assert.match(event.fallback ?? '', /runtime default/);
 });
 
-test('Claude catalog failure does not claim a fallback for a resumed native session', () => {
-  const event = claudeModelCatalogFailureEvent('stale-tab-model', true);
+test('Claude catalog failure claims no fallback when no model was chosen', () => {
+  const event = claudeModelCatalogFailureEvent(undefined);
   assert.deepEqual(event.models, []);
   assert.equal(event.fallback, undefined);
 });

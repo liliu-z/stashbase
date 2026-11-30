@@ -232,10 +232,12 @@ for unsent text.
   did not choose. A model named by an alias shows the release that alias
   resolves to, in the runtime's own words, so the reader can tell which model
   the choice actually runs. A model chosen while a session is still starting applies
-  before its first turn. A Claude chat with conversation content keeps its model,
-  including after restoration. Catalog notices and startup errors alone leave
-  the choice available. When the model is locked, the composer panel describes
-  the lock and points to a new chat. Thinking stays adjustable between turns.
+  before its first turn. Between turns, a chat with content can switch model for its
+  next turn, including a restored chat; the chat keeps that choice when its session
+  reopens, and a restored chat stays on the runtime's own model until the reader
+  chooses one. Model caches are separate, so the panel says the next reply reads
+  the conversation again once; catalog notices and startup errors alone are not
+  such content. Thinking stays adjustable between turns.
 - StashBase Agent discovers user skills only in the bound project's `.agents/skills`,
   `.claude/skills`, `.opencode/skills`, and `.opencode/skill` directories. It does
   not import global or ancestor skills. This is its default behavior, without a

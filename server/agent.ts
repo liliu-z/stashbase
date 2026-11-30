@@ -121,14 +121,15 @@ function claudeModeLabel(mode: AgentAccessMode): string {
  * still wait for the SDK init event before presenting it as the active model.
  * With nothing requested the runtime is left alone: it starts on the model the
  * user's own Claude settings name, and the SDK's `setModel(undefined)` does
- * not keep that but replaces it with the CLI's built-in default. */
+ * not keep that but replaces it with the CLI's built-in default. A resumed
+ * session is no exception: the client clears its model when it restores a
+ * chat, so a requested model is one the reader chose for this chat. */
 export async function selectClaudeModel(
   requested: string | undefined,
   models: AgentModel[],
   setModel: (model: string) => Promise<void>,
-  resume: boolean,
 ): Promise<{ fallback?: string }> {
-  if (resume || !requested) return {};
+  if (!requested) return {};
   if (!models.some((entry) => entry.id === requested)) return { fallback: 'That model is no longer available; using the runtime default.' };
   try {
     await setModel(requested);
@@ -162,12 +163,11 @@ export function claudeActiveModelEvent(models: AgentModel[], reported: string): 
 
 export function claudeModelCatalogFailureEvent(
   requested: string | undefined,
-  resume: boolean,
 ): Extract<AgentServerEvent, { t: 'models' }> {
   return {
     t: 'models',
     models: [],
-    ...(requested && !resume
+    ...(requested
       ? { fallback: 'This Claude runtime cannot verify that model; using the runtime default.' }
       : {}),
   };
@@ -513,8 +513,10 @@ export class AgentSession implements AttributedAgentSession {
   }
 
   /** Ask the SDK rather than encoding Claude aliases or release names here.
-   * Do this before `ready`, so a fresh session cannot race its first prompt
-   * ahead of the requested model. A resumed transcript always stays native. */
+   * Do this before `ready`, so a session cannot race its first prompt ahead
+   * of the requested model. A reopened chat (a reconnect, or a thinking change
+   * that restarts the runtime) keeps the model the reader chose in it; a
+   * restored chat requests none and stays on the runtime's own. */
   private async publishModels(): Promise<void> {
     if (!this.q) return;
     try {
@@ -525,17 +527,15 @@ export class AgentSession implements AttributedAgentSession {
       this.models = reading.models;
       rememberAgentModels('claude', this.models);
       if (reading.defaultModel) rememberAgentDefaultModel('claude', reading.defaultModel);
-      const selection = await selectClaudeModel(this.model, this.models, (model) => this.q!.setModel(model), Boolean(this.resume));
+      const selection = await selectClaudeModel(this.model, this.models, (model) => this.q!.setModel(model));
       // A refused choice is not this session's model: the init event then
       // names what the runtime runs, and the memory may learn it as the default.
       if (selection.fallback) this.model = undefined;
-      // A resume is intentionally never reconfigured, even if a stale UI
-      // parameter appears on the URL. It preserves the runtime's session model.
       this.send({ t: 'models', models: this.models, ...(selection.fallback ? { fallback: selection.fallback } : {}) });
     } catch (err: unknown) {
       // Catalog discovery is optional runtime capability. The chat remains
       // usable on older CLIs, with their configured default untouched.
-      this.send(claudeModelCatalogFailureEvent(this.model, Boolean(this.resume)));
+      this.send(claudeModelCatalogFailureEvent(this.model));
       log.debug(`could not discover Claude models: ${errorMessage(err)}`);
     } finally {
       this.catalogPublished = true;
@@ -959,9 +959,9 @@ export class AgentSession implements AttributedAgentSession {
         break;
       }
       case 'set-model': {
-        // Claude can change the model only before a fresh conversation has
-        // content. Resumed/populated sessions keep their native model.
-        if (this.turnActive || this.resume) break;
+        // A new model applies from the next turn, in a fresh or a resumed
+        // session alike; a running turn keeps the model it started on.
+        if (this.turnActive) break;
         const requested = typeof msg.model === 'string' && msg.model ? msg.model : undefined;
         // A pick made while the runtime is still starting waits for
         // publishModels, which applies it against the catalog before `ready`.
@@ -970,7 +970,7 @@ export class AgentSession implements AttributedAgentSession {
           this.model = requested;
           break;
         }
-        void selectClaudeModel(requested, this.models, (model) => this.q!.setModel(model), false)
+        void selectClaudeModel(requested, this.models, (model) => this.q!.setModel(model))
           .then(({ fallback }) => {
             if (this.closed) return;
             if (fallback) {

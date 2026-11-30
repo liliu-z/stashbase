@@ -23,6 +23,7 @@ const GPT: AgentModel = {
 const MINI: AgentModel = { id: 'gpt-mini', label: 'Codex Mini' };
 /** A Claude-shaped entry: levels, but no word on which one is the default. */
 const OPUS: AgentModel = { id: 'opus', label: 'Opus', supportedEfforts: ['low', 'high'] };
+const SONNET: AgentModel = { id: 'sonnet', label: 'Sonnet', supportedEfforts: ['low', 'high'] };
 
 function sessionState(overrides: Partial<ControlState> = {}): ControlState {
   return {
@@ -283,13 +284,13 @@ describe('agent composer model-and-thinking control', () => {
     ).toBe(true);
   });
 
-  it('describes the model lock when opening a populated Claude chat panel with the keyboard', async () => {
-    const { user } = renderControl({
+  it('lets a populated Claude chat switch model and says the next reply reads it again', async () => {
+    const { onModelChange, user } = renderControl({
       activeAgent: CLAUDE_AGENT,
       state: sessionState({
         effort: 'high',
         model: 'opus',
-        models: [OPUS],
+        models: [OPUS, SONNET],
         transcript: [{ id: 'u1', kind: 'user', text: 'Summarize the plan' }],
       }),
     });
@@ -301,29 +302,37 @@ describe('agent composer model-and-thinking control', () => {
     await user.keyboard('{Enter}');
     expect(
       screen.getByRole('dialog', {
-        description: 'Kept for this chat · Start a new chat to switch',
+        description: 'Switching re-reads this chat once on the new model',
         name: 'Model and thinking',
       }),
     ).not.toBeNull();
     const model = screen.getByRole('button', {
-      description: 'Kept for this chat · Start a new chat to switch',
+      description: 'Switching re-reads this chat once on the new model',
       name: 'Model: Opus',
     });
-    expect(model.hasAttribute('disabled')).toBe(true);
-    expect(slider().hasAttribute('disabled')).toBe(false);
+    expect(model.hasAttribute('disabled')).toBe(false);
+    await user.click(model);
+    await user.click(await screen.findByRole('menuitemradio', { name: 'Sonnet' }));
+    expect(onModelChange).toHaveBeenCalledWith('sonnet');
   });
 
-  it('gives no lock reason while a Claude conversation is still empty', async () => {
+  it('says nothing about switching while the conversation is still empty', async () => {
     const { user } = renderControl({
       activeAgent: CLAUDE_AGENT,
-      state: sessionState({ effort: 'high', model: 'opus', models: [OPUS] }),
+      state: sessionState({
+        effort: 'high',
+        model: 'opus',
+        models: [OPUS],
+        // A startup notice is not conversation a new model would read again.
+        transcript: [{ id: 'n1', kind: 'notice', text: 'Claude is up to date.' }],
+      }),
     });
 
     await user.click(screen.getByRole('button', { name: 'Model and thinking: Opus, High' }));
     expect(screen.getByRole('button', { name: 'Model: Opus' }).hasAttribute('disabled')).toBe(
       false,
     );
-    expect(screen.queryByText(/Kept for this chat/u)).toBeNull();
+    expect(screen.queryByText(/re-reads this chat/u)).toBeNull();
   });
 
   it('opens straight on the model list for a runtime with no level to choose', async () => {
