@@ -24,6 +24,7 @@ async function checkDocumentTabs(window, serverOrigin, root) {
   const snapshot = () => window.webContents.executeJavaScript('window.tabFixture.snapshot()');
   const focusPreview = async () => {
     await window.webContents.executeJavaScript('window.tabFixture.activate("tab-1")');
+    await window.webContents.executeJavaScript('document.querySelector("iframe").focus()');
     await frame.executeJavaScript('document.querySelector("input").focus()');
     assert.equal(await window.webContents.executeJavaScript('document.activeElement.tagName'), 'IFRAME');
   };
