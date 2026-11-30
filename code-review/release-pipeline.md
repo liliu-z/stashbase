@@ -13,6 +13,8 @@ version-bump commit on main → CI push run succeeds
 → parallel macOS / Linux / Windows packages and smoke checks
 → complete immutable update set is verified
 → release becomes public → Homebrew cask points at the public DMG
+                         → installer CDN manifest moves to the release
+                         → Store submission and recurring channel verification
 ```
 
 Source validation and platform packaging are separate workflows. Source CI runs
@@ -107,10 +109,12 @@ or asset uploads; source runs on the same ref are also serialized.
   coverage, structural Story accessibility, typecheck, production build, and
   catalog build. Every gate runs to completion and reports failures. Keep its
   commands in the runner, not duplicated as extra CI steps.
-- After dependency setup succeeds, host checks continue after earlier test
-  failures so one run reports the remaining boundaries. Every failed step still
-  fails the source job. Electron smoke requires successful fresh service and
-  Electron builds; cancellation stops subsequent work.
+- After dependency installation succeeds, documentation, package-input and inventory
+  checks and Python setup continue after earlier test failures. Once Python setup
+  succeeds, host checks continue too, so a broken documentation link cannot hide
+  unrelated host failures. Every failed step still fails the source job. Electron
+  smoke requires successful fresh renderer, service and Electron builds;
+  cancellation stops subsequent work.
 - Each platform builds the renderer and Electron boundary once, then reuses
   those outputs for `test:electron:smoke:built`. Host type checks and service
   builds do not repeat renderer work. Local `pnpm check:all` follows the same
@@ -159,10 +163,17 @@ transitive resolution can drift, and recorded again in the source block of
   resolved toolchain and requires a deep match against
   `toolchain/vite-plus.json`, so a silent tool substitution fails the build.
 
-**Known gap — a second Oxlint.** The root manifest pins an Oxlint older than
-the one the pinned Vite+ release delivers, and both resolve in the lockfile.
-The renderer lints with the release's copy, so the root pin is an unused second
-toolchain rather than the linter any gate runs.
+Architecture rule fixtures also invoke the pinned `vp lint`; there is no
+independently installed root Oxlint. The editor schema matches the inventory
+version. The unused-code stage of `pnpm check:web` runs `pnpm check:unused` across
+both workspaces, including the declared host worker and packaging entrypoints.
+
+**Remaining lint scope:** Oxlint 1.79 introduces experimental React Compiler
+diagnostics that the category settings also select. The configuration explicitly
+defers the compiler rules that flag retained runtimes, imperative editors, and
+Story fixtures; the existing Hooks order and exhaustive-dependency rules remain
+errors. A clean lint run does not establish React Compiler compatibility. Review
+those diagnostics before enabling compilation or adopting that additional policy.
 
 ## Native Packaging
 
@@ -425,6 +436,203 @@ signing, the workflow checks every NSIS executable with
 verification contract. A build installed from that signed channel must not be
 downgraded to unsigned replacement updates.
 
+## Microsoft Store MSIX
+
+The Windows Adapter also stages the complete, smoke-tested `win-unpacked`
+directory under `app/` and runs Windows SDK MakeAppx with schema and semantic
+validation enabled. `build/windows-store/AppxManifest.xml` owns the Partner
+Center identity, desktop entry point, `runFullTrust` capability and `stashbase://`
+protocol. `scripts/packaging/windows-store.mjs` maps the stable application
+version to `major.minor.patch.0`; the Store owns the final revision segment.
+The icon generator derives the three Store assets from `build/icon.svg`.
+
+`scripts/package-windows-store.ps1` rejects a stale Windows executable and
+fails if staging or MakeAppx fails. The Windows job uploads the unsigned MSIX,
+SHA-256 and the generated source record as the `store-msix-package` Actions artifact,
+retained for 90 days. The source record binds the actual tag checkout, commit,
+Actions run and package digest. Store submission verifies that record against the
+selected release and downloaded bytes before creating or changing a submission.
+The workflow run must come from this repository's approved main or exact-tag
+workflow; its `head_sha` identifies that workflow ref, not necessarily the
+Windows Adapter's tag checkout. This permits a delayed automatic release or a
+manual tagged rebuild from newer main without weakening package identity checks.
+It does not add MSIX to the NSIS updater feed or publish it as a direct installer.
+Microsoft signs Store submissions; this artifact is not a signed sideload package.
+
+For another submission build, dispatch `.github/workflows/build-msix.yml` with
+an existing release tag containing this support. It uses the exact-commit CI
+gate and the same Windows Adapter, without uploading or modifying GitHub Release
+assets. The selected tag must already have its published extractor component.
+Ordinary releases produce the Store artifact in the coordinator run as well.
+
+### Store automation and channel completion
+
+`release-channels.yml` runs after public publication, even when the Homebrew or
+CDN follow-up fails. It does not delay other channels for Store certification.
+It also runs every six hours and supports manual dispatch with an optional tag
+and original artifact run ID. A successful Actions run can still mean Store
+certification is pending: `release/all-channels` remains pending until every
+channel passes. The job summary and `release-channel-status` JSON artifact show
+the individual results. Missing configuration, rejected submissions, mismatched
+versions and failed network checks fail visibly; no issue/email is sent by code.
+All invocations share a serial concurrency group with the maximum pending queue,
+so monitoring does not replace a queued release carrying its artifact run ID.
+
+One-time Store setup (credentials can be configured during initial certification;
+automatic updates wait for the first manually submitted version to be published):
+
+1. Associate the Partner Center account with a Microsoft Entra directory and
+   associate an application with submission access, following Microsoft's
+   [submission API prerequisites](https://learn.microsoft.com/en-us/windows/uwp/monetize/create-and-manage-submissions-using-windows-store-services).
+   In **Account settings > Tenants**, create or associate the directory. Then
+   use **User management > Microsoft Entra applications** to add a dedicated
+   release application with the API's required **Manager** role. Review the
+   access grant with the account owner before applying it. If either navigation
+   item is absent, check **My access** and resolve the account's directory/role
+   access first; creating an unrelated Azure app alone does not authorize Store
+   submissions.
+2. Add `MS_STORE_TENANT_ID`, `MS_STORE_CLIENT_ID`, and `MS_STORE_CLIENT_SECRET`
+   as repository Actions secrets. Never put the secret in chat, source, logs,
+   command arguments or reports. Record its expiry with the account operator.
+3. After this workflow is on `main`, dispatch **Release channels** for the
+   desired public stable tag with the original coordinated Release run ID.
+   Normal future releases supply both inputs automatically.
+
+Credential record (2026-11-25): **StashBase GitHub Release** is associated with
+Partner Center with the Manager (Windows) role, and all three repository Actions
+secret names are present. The current client key was created on 2026-11-25 and
+expires on **2028-11-25**, as shown in the application's **Keys > Expires** column.
+Rotate it before expiry: create a replacement, update `MS_STORE_CLIENT_SECRET`,
+verify authentication, then remove the old key. Secret presence alone does not
+establish successful API authentication; verify it in the hosted channel run.
+
+#### Check an existing release during certification
+
+After the workflow is available on `main`, run a check without creating a new
+application release or modifying the pending Store submission:
+
+```bash
+gh workflow run release-channels.yml --repo liliu-z/stashbase --ref main \
+  -f tag=v2.19.1 -f check-only=true
+gh run list --repo liliu-z/stashbase --workflow release-channels.yml --limit 5
+```
+
+Use the desired public stable tag in later checks. In the Actions UI, choose
+**Release channels > Run workflow** and leave **check-only** enabled. This mode
+obtains a Microsoft token, reads the existing submission, checks the public
+channels, and writes the report and aggregate GitHub status. It never creates,
+updates, uploads, commits or deletes a Store submission. GitHub does not reveal
+saved secret values; test authentication in this hosted job rather than trying
+to retrieve secrets into a local shell.
+
+Bootstrap evidence (2026-11-25): the hosted
+[read-only check](https://github.com/liliu-z/stashbase/actions/runs/45552682340)
+authenticated successfully and verified v2.19.1 on GitHub, the five CDN
+installers, both Homebrew architectures and all four website download buttons.
+Store submission `1152921505702500089` returned `Certification`; the aggregate
+`release/all-channels` status correctly remained pending. No Store submission
+was changed. The [scheduled check on 2026-11-26](https://github.com/liliu-z/stashbase/actions/runs/45738410131)
+then verified all public channels and Store status Published with package 2.19.1.0;
+the aggregate status reached success. The v2.19.2
+[coordinated run](https://github.com/liliu-z/stashbase/actions/runs/45855601916)
+then passed Windows packaging and source-provenance checks, uploaded the MSIX and
+committed API-created submission 1152921505702517725. Its initial status was
+CommitStarted; that is submission evidence, not Store publication or installation.
+
+| Report result | Meaning and next action |
+|---|---|
+| Other channels pass; Store pending | Certification/publication is still in progress. Keep the current submission; the six-hour monitor will check again. |
+| All channels pass | The matching Store package is published and all checked download channels agree. Installed-app update acceptance is still separate. |
+| Authentication or permission failure | Check the Entra application, Partner Center role and the three Actions secrets. Rerun the check after fixing configuration. |
+| Certification failure | Read the certification report in Partner Center and address its findings before another submission. |
+| CDN, Brew or website mismatch | Repair the named channel and rerun the check; do not rebuild or overwrite the released application assets. |
+
+#### Every subsequent application release
+
+Follow the [release sequence](#release-runbook) with one patch/minor/major choice
+and one version-bump commit. All desktop packages use that version, and the
+Store package uses `X.Y.Z.0`. The public GitHub release drives the CDN manifest,
+website download buttons and Homebrew cask. After those jobs, **Release channels**
+submits or tracks the Store update and reports each channel's state. Microsoft
+certification proceeds independently; other platforms do not wait for it.
+
+While the first submission is in certification, automatic Store processing only
+tracks it. New Store submissions wait for the first published version. Later,
+the latest stable release waits if an older version occupies the submission
+slot, then proceeds when it becomes available. Inspect the report after each
+release; an Actions success with a pending Store row is not all-channel completion.
+To resume an upload manually, disable **check-only** and supply the original
+artifact run ID (or reuse its saved receipt). Ordinary release calls and scheduled
+runs use submission/tracking mode; manual checks default to read-only.
+
+`scripts/store-release.mjs` owns Store submission and tracking. It validates the
+Partner Center identity and the tagged commit's artifact workflow, verifies the
+MSIX hash and embedded identity/version, creates an upload ZIP, and retains the
+last published listing, pricing, age ratings, declarations and certification
+notes. Only packages and immediate publishing are changed. An unsupported
+Pricing Version 2 value fails closed for operator handling instead of inventing
+a replacement price. Changes to declarations or listing content still require
+review of their owning Partner Center fields.
+
+GitHub deployments in the `microsoft-store` environment persist a non-secret
+receipt: tag, commit, original artifact run, package hash and submission ID.
+An initial source-only receipt lets scheduled runs resume after waiting for older
+certification. A mistaken source can be corrected by supplying another approved
+workflow run only while neither a package hash nor a submission ID is recorded.
+Read-only checks never replace the source. Once either binding exists, the source
+is immutable; package provenance and identity checks still precede submission.
+The submission ID is recorded before modifying or uploading the new draft.
+Retries use that same receipt and immutable artifact, while an already committed
+submission is only read. A pending draft without a matching receipt is never
+adopted, changed or deleted. A lost create response or receipt-write failure
+requires inspection of the unowned draft in Partner Center. Do not mix portal
+edits with API-owned submissions; follow Microsoft's recovery guidance if that
+has happened. The code does not delete or cancel submissions automatically.
+
+While an older version is in certification, the latest release waits for the
+single Store submission slot. The scheduled check submits the current latest
+version once the slot clears; intermediate releases may be superseded. Rejection
+stops automatic progression for operator review. An expired artifact is an
+explicit failure; do not substitute rebuilt bytes under a bound receipt.
+Prefer the next version, or finish the already reviewed submission manually.
+
+`scripts/check-release-channels.mjs` verifies public platform assets, all three
+updater metadata files and sidecars, CDN manifest digests and public file sizes,
+both Homebrew architectures and checksums, and all four direct-installer platforms
+in a fresh browser. A Microsoft Store website button must point to this product's
+listing; its static version label may lag while certification runs and never
+substitutes for the Windows installer check. The browser uses no account/profile and
+blocks telemetry. Store completion requires a matching x64 package in the last
+published submission, allowing the Store-owned fourth version segment. Store
+SAS URLs, tokens and full submission JSON are never included in receipts/reports.
+Only structured error codes are retained; full certification reports remain in
+Partner Center. Reports do not establish an installed-app N-to-N+1 update.
+
+For a read-only local audit, run `node scripts/store-release.mjs --tag vX.Y.Z
+--read-only`, then `node scripts/check-release-channels.mjs --tag vX.Y.Z`.
+Browser checks require the pinned Playwright Chromium installation. `--skip-website`
+is available for HTTP-only diagnostics and deliberately leaves that row pending.
+An absent Store credential/report is a failure, not an implicit skip. Scheduled
+checks do not alter CDN objects or the Brew tap: repair those by rerunning their
+failed publication job, then rerun **Release channels**. Never republish the app
+or overwrite released bytes to fix a channel's follow-up.
+
+Partner Center product `9N1Z6TB2H2P5` receives the extracted `.msix` through its
+Packages page. Package acceptance is separate from certification. Complete the
+listing, screenshots, privacy policy, age ratings, pricing and capability
+justification before submitting. `runFullTrust` is needed for local project
+files, the Python index daemon and native Agent subprocesses.
+
+Local staging/updater tests and unpackaged payload smoke do not establish MSIX
+installation or package-identity behavior. Verify installation and launch on
+Windows, first completed Agent replies, OAuth/billing return, native notifications,
+file persistence and Store updates in the signed/installed package. Record those
+results in J01; do not describe a successful MakeAppx run as Store approval.
+
+References: [Microsoft Store signing](https://learn.microsoft.com/en-us/windows/apps/publish/faq/get-started-with-the-microsoft-store),
+[manual MSIX manifest](https://learn.microsoft.com/en-us/windows/msix/desktop/desktop-to-uwp-manual-conversion),
+[Store versions](https://learn.microsoft.com/en-us/windows/apps/publish/publish-your-app/package-version-numbering?pivots=store-installer-msix).
+
 ## Release Asset Upload
 
 Every platform Adapter uploads through `scripts/upload-release-assets.mjs`, so
@@ -441,9 +649,9 @@ release may receive assets, and it accepts a draft alone.
   roughly twenty minutes of refusals before failing the job. A fault that
   outlasts the budget is a GitHub outage, and the job fails rather than
   publishing a partial update set.
-- An asset already stored at the size this build produced is kept, so a rerun
-  does not have to rebuild the draft. A stored asset of a different size stops
-  the release, because versioned assets are immutable.
+- An asset already stored is kept only when both size and SHA-256 match this
+  build. Different bytes or a missing digest stop the release, including
+  same-sized update metadata from another build. Versioned assets are immutable.
 - A rejection GitHub will not reconsider is not retried.
 
 Assertions live in `scripts/github-release-api.test.mjs` behind
@@ -517,6 +725,10 @@ choice:
    files and generated sidecars, the separate four-platform component set pinned
    by the application, and the tap update. Perform residual packaged UI sanity,
    including N→N+1 updates before calling the update path verified.
+   Inspect **Release channels** and the `release/all-channels` commit status;
+   Store pending is distinct from all channels complete. See
+   [Store automation and channel completion](#store-automation-and-channel-completion)
+   for configuration, receipts, scheduled tracking and channel-specific recovery.
 
 Release notes identify separate arm64/x64 installers, the older Intel component
 limitations, Developer ID signing, and notarization. The macOS workflow requires the signing certificate secrets

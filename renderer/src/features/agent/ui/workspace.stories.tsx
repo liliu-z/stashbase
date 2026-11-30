@@ -51,7 +51,7 @@ const agents: Agent[] = [
   {
     abilities: { ...abilities, effort: false, models: false, skills: false, steering: false },
     id: 'stashbase',
-    label: 'Default',
+    label: 'StashBase Agent',
     models: [],
     needsSignIn: false,
     ready: true,
@@ -150,7 +150,6 @@ function WorkspacePreview({
           folder: 'Research',
           kind: 'direct',
           path: `${source.folderPath}/${source.path}`,
-          readPath: source.path,
           reason: '',
           sourceFormat: 'md',
           sourcePath: source.path,

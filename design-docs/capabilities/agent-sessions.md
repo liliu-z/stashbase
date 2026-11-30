@@ -3,7 +3,7 @@
 ## Scope
 
 Chat mode and the agent pane in Documents share conversation identity, execution,
-and unfinished requests. Default, Codex, Claude, and Antigravity expose their
+and unfinished requests. StashBase Agent, Codex, Claude, and Antigravity expose their
 actual capabilities through this common experience.
 
 ## Identity and Continuity
@@ -33,8 +33,8 @@ actual capabilities through this common experience.
 A project keeps its explicitly selected agent. A project without its own choice
 inherits the user's latest explicit agent selection across projects, including
 after restart, so an existing native subscription remains the starting point.
-With no remembered selection, use **Default**, even when signed out. Explicitly
-choosing Default also makes it the starting point for new projects. Model and effort changes,
+With no remembered selection, use **StashBase Agent**, even when signed out. Explicitly
+choosing StashBase Agent also makes it the starting point for new projects. Model and effort changes,
 readiness, and history restoration never rewrite this choice.
 [Account and Settings](account-settings.md) owns access prerequisites and credentials.
 The [Chat journey](../journeys/chat.md#first-send) owns the first-send interaction.
@@ -46,7 +46,7 @@ An open chat follows a background readiness check until it settles. Supported
 controls appear when the agent becomes ready, preserving the draft and choices
 without starting a session or sending a message. A failed status read offers Retry.
 
-After a Default turn, the app may prepare a local runtime for the next chat to
+After a StashBase Agent turn, the app may prepare a local runtime for the next chat to
 reduce connection delay. This creates no conversation, sends no model request,
 and consumes no agent credits. Each chat still receives its own runtime and
 permissions, with current model and tool choices checked before use.
@@ -99,7 +99,7 @@ for unsent text.
 - Requested output may also live outside the project. The agent creates or
   modifies those files through native tools under the selected runtime's
   permissions, without requiring import or moving the conversation. Native
-  writes remain available; Default asks for them in Ask, Edit, and Auto, while
+  writes remain available; StashBase Agent asks for them in Ask, Edit, and Auto, while
   Plan refuses changes. Project text content changes use project file tools; Claude
   refuses a native text write whose target resolves inside the project, in every
   mode, and directs the agent to those tools. External
@@ -148,7 +148,7 @@ for unsent text.
   leaves the draft when the file's tab closes; one the reader adds by hand stays. An
   [external file](project-files.md#external-files) attaches by its absolute path,
   and each runtime reads it with its own tools under its own permissions, so
-  Default asks before reading outside the project. Project MCP tools keep
+  StashBase Agent asks before reading outside the project. Project MCP tools keep
   refusing it.
 - The agent pane beside Documents includes the readable document in front of
   the reader as visible context, including an external file. Removing it excludes
@@ -182,11 +182,18 @@ for unsent text.
   cannot ask the reader itself, so StashBase reviews each tool call before it
   runs. Reads pass. Edit passes ordinary changes inside the project. Auto is
   StashBase's own rule set rather than Antigravity's, whose Auto refuses
-  StashBase's tools and asks no one: it also passes commands that only read,
-  shown by the command line itself, plus web searches and page reads whose
+  StashBase's tools and asks no one: it also passes recognized read commands
+  in a restricted POSIX syntax, plus web searches and page reads whose
   address carries no query. Plan refuses changes. Anything else shows the same
   approval card the other runtimes use, and an unanswered card never becomes a
-  grant. Antigravity's messages carry text only, so attachments reach it as
+  grant. A command approval also offers to allow all commands for this open
+  chat, including terminal input, file changes and network access through commands.
+  That explicit grant lasts across turns, applies only to command tools, and
+  resets when the permission mode changes or the chat reconnects. Other tools
+  keep their existing rules, and Plan still refuses commands.
+  Unknown command syntax/options, Git commands that may invoke configured
+  helpers, and Windows shell commands ask unless that session grant applies.
+  Antigravity's messages carry text only, so attachments reach it as
   file paths it reads with its own tools, as they do for Claude and Codex.
 - A runtime that advertises attachments accepts ordinary local files through the
   picker, drop, or paste. Images and PDFs may have visual previews; other files
@@ -195,7 +202,7 @@ for unsent text.
   “Preview unavailable” without discarding the attachment reference.
   Attachment acceptance does not promise that every
   runtime can interpret every binary format, and a refused read must stay visible.
-- Default sends local attachments with the model request, without cloud object
+- StashBase Agent sends local attachments with the model request, without cloud object
   storage, project import, or indexing. It accepts PNG, JPEG, GIF, WebP, PDF,
   UTF-8 text, and DOCX. Images and PDFs retain their original media; DOCX supplies
   extracted text and explicitly excludes embedded images and page layout.
@@ -229,7 +236,7 @@ for unsent text.
   including after restoration. Catalog notices and startup errors alone leave
   the choice available. When the model is locked, the composer panel describes
   the lock and points to a new chat. Thinking stays adjustable between turns.
-- Default discovers user skills only in the bound project's `.agents/skills`,
+- StashBase Agent discovers user skills only in the bound project's `.agents/skills`,
   `.claude/skills`, `.opencode/skills`, and `.opencode/skill` directories. It does
   not import global or ancestor skills. This is its default behavior, without a
   setting. Skill bodies load on native invocation. Project instruction files
@@ -237,10 +244,11 @@ for unsent text.
   Codex, Claude, and Antigravity retain their own native discovery rules.
   Antigravity offers no list of its skills, so its composer has no skill picker;
   its model still uses the project's skills on its own.
-- Default handles conversation, research, and writing on the hosted service's
-  current default model. The service owns model availability, provider, price,
-  and reasoning. Default has no model or thinking selector, and native
-  OpenCode sub-agents are disabled.
+- StashBase Agent handles conversation, research, and writing on the hosted service's
+  current default model when a new turn begins. Model calls and permission reviews
+  within an admitted turn share its server-selected model and configuration.
+  The service owns model availability, provider, price, and reasoning. StashBase
+  Agent has no model or thinking selector, and native OpenCode sub-agents are disabled.
 - When the desktop app is in the background or minimized, a pending approval
   or clarifying question sends a local system notification. Requests arriving
   together are grouped per window, and each pending request is announced once.
@@ -296,11 +304,13 @@ for unsent text.
 - Allow applies to its pending action only. Codex also offers Allow for this session
   and Always allow when the native request supports those durations. The choice
   remembers that permission with Codex; it does not approve unrelated actions.
+  Antigravity's separate Allow all commands this session choice grants the
+  command scope described above; it never grants all tools or persists to disk.
   Computer Use app access and Auto's review of a particular action remain separate,
   and a denied review retains its explanation. Stop cancels unanswered approvals,
   retires model/tool work, and preserves transcripts and completed file edits.
   Cancellation is confirmed before reporting Stopped; it does not roll back edits.
-- Default offers Auto, Ask, Edit, and Plan. Ask confirms changes and commands; Edit
+- StashBase Agent offers Auto, Ask, Edit, and Plan. Ask confirms changes and commands; Edit
   approves only ordinary project document writes and asks for other actions.
   Auto also approves those writes, then uses the default model to review routine
   commands, web fetches, and external reads against the current user request.
@@ -313,7 +323,19 @@ for unsent text.
   Reviews have no tools and share the current turn's usage allowance. Plan reads
   and explores without writes or commands. A mode change applies between turns,
   including when a conversation resumes.
-- Codex applies a changed mode on the next turn of the current conversation.
+- The permission menu shares mode names but describes each agent's actual
+  rules. Auto does not mean allowing every tool or eliminating every approval.
+  Claude uses native rules and its own Auto reviewer. Its Ask mode can reuse
+  native grants, Edit can allow file commands as well as file tools, and Plan
+  requests outside native plan rules may still ask. Native fallback updates
+  the selected mode with a visible notice. A rejected mode change restores the
+  actual mode and explains the failure; a prompt waiting on that change does
+  not run under the old permissions.
+- Codex allows actions inside its native sandbox in both Ask and Edit. Approval
+  requests outside that authority go to the reader in Ask/Edit and to Codex's
+  reviewer in Auto when eligible. Some requests still ask; a review denial
+  remains visible. Plan uses a read-only sandbox and can request additional
+  access. Codex applies a changed mode on the next turn of the current conversation.
   Switching from Auto to Ask routes subsequent approval requests to the reader;
   it does not retry an action that was already denied.
 - A new chat starts each agent in Auto, or in Edit where Auto is not offered;
@@ -361,7 +383,7 @@ Application updates never substitute a native Agent update or replay uncertain w
 An unexpectedly ended native event stream is a visible connection failure even
 when the transport reports no exception. It retires the session and never
 automatically resends an already submitted turn.
-When listing Default history, a runtime startup timeout or early exit gets one
+When listing StashBase Agent history, a runtime startup timeout or early exit gets one
 automatic retry after the failed process has fully retired. This retries only
 startup, before reading history; it never replays a chat turn or a history edit.
 Exhausted recovery keeps the load error and manual retry available. Missing
@@ -381,22 +403,26 @@ Repeated identical native retry errors appear once per turn while retries contin
 a final short-term request limit or accounting-recovery refusal remains a rate-limit
 failure with manual recovery. Accounting recovery may require service-side
 reconciliation; its message must not imply exhausted credits or a guaranteed reset time.
-A text-only context overflow stays in progress while Default compacts the
+A text-only context overflow stays in progress while StashBase Agent compacts the
 conversation. A successful continuation completes normally; a failed summary or
 idle without continuation remains a visible failure. Stop still cancels recovery,
 and a later turn must not inherit its pending failure. If the refused request
-contains images or PDFs, Default stops visibly before native overflow compaction:
+contains images or PDFs, StashBase Agent stops visibly before native overflow compaction:
 that replay could discard files the model has never read. Saved history and
 attachments remain intact; the queue pauses, and the reader can start a new chat
 with the files and a shorter prompt. Upload-size refusals also stop visibly and
 never trigger lossy context recovery.
 Hosted retry responses carry the service's suggested delay to the native runtime.
-When the service changes the configuration of a Default model a chat runs on,
-or withdraws it, the refused turn offers **Refresh models**. Refreshing
-reconnects the same conversation to read the list again and keeps the
-transcript, draft, and held queue. It never resends; the failed turn offers
-a manual retry only after the refresh.
-Default retries an empty model response or a hosted stream interruption before
+An open StashBase Agent chat uses the service's current default for its next
+turn after an operator publishes a model change. Local compaction uses the
+catalog read when the chat opened. If the new model has a smaller context
+window, the service's limit applies and the context recovery above can run.
+Emergency withdrawal can stop further calls within a turn already using that
+model. A model refusal offers **Refresh models** to reload local runtime
+metadata. Reconnecting preserves the transcript, draft, and held queue without
+resending; the reader can then manually retry from the same chat once a model
+is available.
+StashBase Agent retries an empty model response or a hosted stream interruption before
 output once within the current turn, retaining completed tool results and file
 changes. Both failures share the same single retry. A stream interruption is not
 evidence of provider overload. Once a model response has begun producing output,

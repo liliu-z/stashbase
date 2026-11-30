@@ -44,14 +44,14 @@ import { missedRuns, withMissedRun } from '../shared/scheduled-task-timing.ts';
 
 const log = logger('scheduled-tasks');
 
-/** The file names Agents by what a reader calls them; `default` is the
- *  built-in runtime. Its implementation id is accepted as well. */
+/** Task files accept display names alongside the existing file values. */
 const FILE_AGENTS: Readonly<Record<string, AgentId>> = {
   antigravity: 'antigravity',
   claude: 'claude',
   codex: 'codex',
   default: 'stashbase',
   stashbase: 'stashbase',
+  'stashbase agent': 'stashbase',
 };
 const FILE_AGENT_NAMES: Readonly<Record<AgentId, string>> = {
   antigravity: 'antigravity',
@@ -60,7 +60,7 @@ const FILE_AGENT_NAMES: Readonly<Record<AgentId, string>> = {
   stashbase: 'default',
 };
 
-export interface ParsedScheduledTask {
+interface ParsedScheduledTask {
   agent: AgentId | null;
   files: string[];
   id: string;
@@ -90,7 +90,7 @@ function scheduleError(message: string, status: number, code: string): Error {
 }
 
 /** A file-safe id from a task's name, unique among `taken`. */
-export function taskIdFromName(name: string, taken: ReadonlySet<string>): string {
+function taskIdFromName(name: string, taken: ReadonlySet<string>): string {
   const base = name
     .normalize('NFKD')
     .toLowerCase()
@@ -103,7 +103,7 @@ export function taskIdFromName(name: string, taken: ReadonlySet<string>): string
 }
 
 /** `8:05` and `08:05` are the same time; anything else is not a time. */
-export function normalizeTaskTime(value: unknown): string | null {
+function normalizeTaskTime(value: unknown): string | null {
   if (typeof value !== 'string') return null;
   const match = value.trim().match(/^(\d{1,2}):(\d{2})$/u);
   if (!match) return null;
@@ -115,7 +115,7 @@ export function normalizeTaskTime(value: unknown): string | null {
 
 /** A project-relative path as the file and the composer spell it, or null for
  *  anything that leaves the project or names no file. */
-export function normalizeTaskFile(value: unknown): string | null {
+function normalizeTaskFile(value: unknown): string | null {
   if (typeof value !== 'string') return null;
   const slashed = value.trim().replace(/\\/gu, '/').replace(/^(?:\.\/)+/u, '');
   if (!slashed || slashed.startsWith('/') || /^[A-Za-z]:/u.test(slashed)) return null;
@@ -153,7 +153,7 @@ function parseTask(raw: unknown, index: number, taken: Set<string>): ParsedSched
           : !time
             ? 'Set a time like 08:00.'
             : agentProblem
-              ? 'Choose Default, Claude, Codex or Antigravity to run this task.'
+              ? 'Choose StashBase Agent, Claude, Codex or Antigravity to run this task.'
               : !files || files.some((file) => file === null) || files.length > SCHEDULED_TASK_LIMITS.files
                 ? 'List each file by its path inside this project.'
                 : record.prompt !== undefined && typeof record.prompt !== 'string'
@@ -271,7 +271,7 @@ interface StoredTaskState {
   runs?: StoredRun[];
 }
 
-export interface StoredProjectSchedule {
+interface StoredProjectSchedule {
   scope: string;
   tasks?: Record<string, StoredTaskState>;
 }
@@ -291,7 +291,7 @@ const NO_STATE: TaskState = {
 
 /** How many runs each task keeps, newest first: enough to see whether a
  *  daily task ran each day of the last few weeks. */
-export const RUN_HISTORY_LIMIT = 30;
+const RUN_HISTORY_LIMIT = 30;
 
 /** A run still marked running after this long never reported back. Main's
  *  own dispatch deadline is well inside it. */

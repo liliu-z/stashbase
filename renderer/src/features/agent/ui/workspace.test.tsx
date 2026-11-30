@@ -22,6 +22,41 @@ import { registerWorkspaceCleanup, renderWorkspace } from './workspace.harness';
 registerWorkspaceCleanup();
 
 describe('Agent workspace', () => {
+  it('offers explicit approval for all Antigravity commands in the live session', async () => {
+    const { listeners, port, sent } = agentSessionPort();
+    const { runtime } = renderWorkspace(port, [
+      agentDefinition({ id: 'antigravity', label: 'Antigravity' }),
+    ]);
+    await agentGateLifted();
+    const session = runtime.activeSession();
+    await act(async () => {
+      session.start();
+      listeners[0]?.onEvent({ kind: 'ready' });
+      await session.sendPrompt('Prepare the document');
+      listeners[0]?.onEvent({ kind: 'turn-started' });
+      listeners[0]?.onEvent({
+        kind: 'permission-requested',
+        id: 'command-approval',
+        toolUseId: 'command-tool',
+        name: 'Bash',
+        title: 'Allow Antigravity to run this command?',
+        input: { command: 'pwd && ls' },
+        approvalScopes: ['session-commands'],
+      });
+    });
+    expect(screen.getByText(/Session approval allows all commands/u)).not.toBeNull();
+    expect(screen.queryByRole('button', { name: 'Always allow' })).toBeNull();
+    await userEvent.click(screen.getByRole('button', { name: 'Allow all commands this session' }));
+    expect(sent.at(-1)).toEqual({
+      kind: 'reply-permission',
+      id: 'command-approval',
+      allow: true,
+      scope: 'session-commands',
+      always: null,
+      answers: null,
+    });
+  });
+
   it('shows the native exit cause when an interrupted turn has an unknown outcome', async () => {
     const { port, listeners, sent } = agentSessionPort();
     const { runtime } = renderWorkspace(port);
@@ -70,7 +105,7 @@ describe('Agent workspace', () => {
     });
     await agentGateLifted();
     expect(screen.queryByText('No Agent is ready yet.')).toBeNull();
-    expect(await screen.findByRole('button', { name: 'Provider: Default' })).not.toBeNull();
+    expect(await screen.findByRole('button', { name: 'Provider: StashBase Agent' })).not.toBeNull();
     expect(screen.queryByRole('button', { name: /^Crew\b/u })).toBeNull();
   });
 
@@ -110,14 +145,14 @@ describe('Agent workspace', () => {
     expect(port.connect).not.toHaveBeenCalled();
     expect(screen.queryByLabelText('Chat scope: Research')).toBeNull();
     expect(screen.queryByRole('button', { name: 'Close conversation' })).toBeNull();
-    expect(screen.getAllByRole('button', { name: 'Provider: Default' })).toHaveLength(1);
+    expect(screen.getAllByRole('button', { name: 'Provider: StashBase Agent' })).toHaveLength(1);
 
     const newChat = screen.getByRole('button', { name: 'Start new chat' });
     await userEvent.click(newChat);
     expect(port.connect).not.toHaveBeenCalled();
     expect(runtime.activeSession().store.getState().agent).toBe('stashbase');
 
-    await userEvent.click(screen.getByRole('button', { name: 'Provider: Default' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Provider: StashBase Agent' }));
     const codexOption = await screen.findByRole('menuitemradio', { name: 'Codex' });
     const claudeOption = screen.getByRole('menuitemradio', { name: 'Claude' });
     // The provider marks are aria-hidden, injected third-party SVG markup (`@lobehub/icons-static-svg`);
@@ -141,7 +176,7 @@ describe('Agent workspace', () => {
     const requests = () => vi.mocked(port.connect).mock.calls.map(([request]) => request);
     renderWorkspace(port);
 
-    await userEvent.click(await screen.findByRole('button', { name: 'Provider: Default' }));
+    await userEvent.click(await screen.findByRole('button', { name: 'Provider: StashBase Agent' }));
     await userEvent.click(await screen.findByRole('menuitemradio', { name: 'Codex' }));
     await userEvent.click(screen.getByRole('button', { name: 'Model and thinking: Default' }));
     expect(requests()).toHaveLength(1);
@@ -206,7 +241,7 @@ describe('Agent workspace', () => {
     const { runtime } = renderWorkspace(port);
     await screen.findByText('What’s on your mind?');
     await agentGateLifted();
-    await userEvent.click(screen.getByRole('button', { name: 'Provider: Default' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Provider: StashBase Agent' }));
     await userEvent.click(await screen.findByRole('menuitemradio', { name: 'Codex' }));
 
     const composer = screen.getByRole('textbox', { name: 'Message' });
@@ -282,7 +317,7 @@ describe('Agent workspace', () => {
     await userEvent.click(screen.getByRole('button', { name: /Permission mode: Auto/u }));
     await userEvent.click(
       await screen.findByRole('menuitemradio', {
-        name: 'Ask. Asks before every change and command',
+        name: 'Ask. Runs within the sandbox; asks when Codex requires additional approval',
       }),
     );
     expect(sent.at(-1)).toEqual({ kind: 'set-access-mode', mode: 'default' });
@@ -332,8 +367,8 @@ describe('Agent workspace', () => {
     expect(
       (await screen.findAllByRole('menuitemradio')).map((row) => row.getAttribute('aria-label')),
     ).toEqual([
-      'Ask. Asks before every change and command',
-      'Plan. Reads and explores, changes nothing',
+      'Ask. Asks before changes, commands, web fetches and outside access',
+      'Plan. Reads and explores; refuses changes and commands',
     ]);
   });
 
@@ -342,7 +377,7 @@ describe('Agent workspace', () => {
     const { runtime } = renderWorkspace(port);
     await screen.findByText('What’s on your mind?');
     await agentGateLifted();
-    await userEvent.click(screen.getByRole('button', { name: 'Provider: Default' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Provider: StashBase Agent' }));
     await userEvent.click(await screen.findByRole('menuitemradio', { name: 'Codex' }));
 
     typeInto(screen.getByRole('textbox', { name: 'Message' }), 'Inspect the workspace');

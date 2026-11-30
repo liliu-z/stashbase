@@ -432,7 +432,24 @@ function addScrollBootstrap(html: string): string {
   // Cmd+F / Cmd+G inside the iframe → tell the parent so the find bar
   // opens (or steps) even when focus lives in the sandboxed document.
   document.addEventListener('keydown', function(e) {
+    if (e.defaultPrevented || e.isComposing || e.altKey) return;
+    var tabStep = 0;
+    if (e.ctrlKey && !e.metaKey) {
+      if (e.key === 'Tab') tabStep = e.shiftKey ? -1 : 1;
+      else if (!e.shiftKey && e.key === 'PageDown') tabStep = 1;
+      else if (!e.shiftKey && e.key === 'PageUp') tabStep = -1;
+    }
+    if (tabStep) {
+      // The parent decides whether another tab exists. Leave the frame's
+      // default untouched when there is no available document command.
+      try { window.parent.postMessage({ type: 'stashbase-tab-command', step: tabStep }, '*'); } catch (_) {}
+      return;
+    }
     if (!(e.metaKey || e.ctrlKey)) return;
+    if (!e.shiftKey && /^[1-9]$/.test(e.key)) {
+      try { window.parent.postMessage({ type: 'stashbase-tab-command', number: Number(e.key) }, '*'); } catch (_) {}
+      return;
+    }
     var k = (e.key || '').toLowerCase();
     if (k === 'f') {
       e.preventDefault();
@@ -566,7 +583,7 @@ function htmlToText(html: string): string {
  *  full HTML 5 named-entity table) but covers what arxiv / Wikipedia
  *  exports and hand-written notes use in practice. Exported so the
  *  files-layer preview can reuse it instead of carrying its own copy. */
-export function decodeEntities(text: string): string {
+function decodeEntities(text: string): string {
   return text
     .replace(/&nbsp;/gi, ' ')
     .replace(/&amp;/gi, '&')

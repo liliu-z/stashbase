@@ -17,6 +17,7 @@ import type { SourceReference } from '@/shared/domain/source-reference';
 import { createHtmlFrameFindController } from './find-controller';
 import { scrollPosition, usePageReady, type ScrollPosition } from './page-ready';
 import { usePreviewLayers } from './preview-layers';
+import { forwardHtmlTabCommand } from './tab-command';
 import { PreviewUpdateStatus } from './update-status';
 import { useHtmlDataBridge } from './use-data-bridge';
 
@@ -130,10 +131,11 @@ export function SandboxedHtmlFrame({
     const controller = createHtmlFrameFindController(() => frameRef.current?.contentWindow ?? null);
     const release = navigation.claimFind(tabId, ownerRef.current, controller);
     const receive = (event: MessageEvent) => {
-      if (event.source !== frameRef.current?.contentWindow) return;
+      if (!activeRef.current || event.source !== frameRef.current?.contentWindow) return;
       if (controller.accept(event.data)) return;
       if (!event.data || typeof event.data !== 'object') return;
       const message = event.data as Record<string, unknown>;
+      if (forwardHtmlTabCommand(frameRef.current, message)) return;
       if (message.type === 'stashbase-open-find') {
         navigation.openFind();
         return;

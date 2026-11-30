@@ -309,7 +309,7 @@ describe('workspace shell', () => {
     expect(
       await view.findByRole('button', { name: 'Remove plan.md' }, { timeout: 5_000 }),
     ).not.toBeNull();
-    await act(async () => view.getByRole('button', { name: 'New tab' }).click());
+    await act(async () => view.getByRole('button', { name: 'New document' }).click());
     expect(view.getByRole('tab', { name: 'New tab' }).getAttribute('aria-selected')).toBe('true');
     await waitFor(() => expect(view.queryByRole('button', { name: 'Remove plan.md' })).toBeNull());
 
