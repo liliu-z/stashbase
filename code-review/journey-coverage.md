@@ -3279,6 +3279,14 @@ reply. A Chromium pass at 460 px drove the Account Story through invitation
 acceptance, immediate-payment consent, dismissal, and a switch back to rewards.
 The Story and focused Account tests verify recent activity and stable ID
 deduplication alongside grant balance and expiry.
+`settings/ui/agents/allowance-row.tsx` keeps the monthly base-credit meter above
+the detailed balance in Settings, using the same remaining percentage as the
+sidebar. The Account panel refresh test exercises a credits-v1 balance rounding
+to 92% and changing to 45% on focus; the invitation flow keeps a 0% base meter
+beside a positive bonus balance. The Connected Account Story uses a detailed
+monthly balance. A Chrome visual pass of that Story confirmed the 92% label,
+proportional meter, and balance details without overlap or clipping. This is
+controlled renderer evidence, not a packaged-application check.
 The built Node host passed guarded Checkout and folder-free referral reads
 against a controlled API. The built native Auth smoke verified the credits-v1
 request through the system proxy. Live billing, reward settlement, and a

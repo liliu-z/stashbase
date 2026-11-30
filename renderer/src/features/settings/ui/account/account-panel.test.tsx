@@ -10,7 +10,7 @@ import {
 import type { AgentCatalog, AgentRuntime } from '@/features/settings/domain/agent-catalog';
 import type { BillingStatus } from '@/features/settings/domain/billing';
 import { AccountProvider } from '@/features/settings/ui/account/account-provider';
-import { BONUS_ONLY_CREDITS } from '@/test/fakes/credits';
+import { BONUS_ONLY_CREDITS, MONTHLY_CREDITS } from '@/test/fakes/credits';
 import {
   accountPort,
   agentRuntime,
@@ -105,7 +105,7 @@ describe('AccountPanel', () => {
 
     expect(await screen.findByText('Ada Lovelace · ada@example.com')).not.toBeNull();
     expect(screen.queryByRole('button', { name: 'Sign in' })).toBeNull();
-    expect(await screen.findByText('Credits')).not.toBeNull();
+    expect(await screen.findByText('Monthly base credits')).not.toBeNull();
     expect(rendered.onOpenExternal).not.toHaveBeenCalled();
 
     await user.click(screen.getByRole('button', { name: 'Sign out' }));
@@ -354,7 +354,7 @@ describe('AccountPanel', () => {
     renderPanel(port, account);
 
     expect(await screen.findByText('Could not load your credit balance.')).not.toBeNull();
-    expect(screen.queryByText(/% left/)).toBeNull();
+    expect(screen.queryByRole('meter')).toBeNull();
     expect(screen.getByRole('button', { name: 'Sign out' })).not.toBeNull();
     expect(account.load).toHaveBeenCalledOnce();
     expect(account.signOut).not.toHaveBeenCalled();
@@ -364,16 +364,34 @@ describe('AccountPanel', () => {
     expect(account.load).toHaveBeenCalledOnce();
   });
   it('loads credits independently of runtime readiness and refreshes on focus only while mounted', async () => {
-    let remainingPercent = 90;
+    let credits = MONTHLY_CREDITS;
     const port = agentRuntimePort({
-      getAllowance: vi.fn(async () => ({ ...IDLE_ALLOWANCE, remainingPercent })),
+      getAllowance: vi.fn(async () => ({
+        ...IDLE_ALLOWANCE,
+        remainingPercent: Number(credits.base.availableCredits) / 10,
+        creditBreakdown: credits,
+      })),
     });
     const view = renderPanel(port, accountPort(SIGNED_IN_ACCOUNT));
-    await screen.findByText(/90%/);
+    await screen.findByRole('meter', {
+      name: 'Monthly base credits remaining',
+      value: { now: 92 },
+    });
     expect(port.listAgents).not.toHaveBeenCalled();
-    remainingPercent = 45;
+    credits = {
+      ...credits,
+      agentAvailableCredits: '450.000000000',
+      base: {
+        ...credits.base,
+        availableCredits: '450.000000000',
+        consumedCredits: '550.000000000',
+      },
+    };
     window.dispatchEvent(new Event('focus'));
-    await screen.findByText(/45%/);
+    await screen.findByRole('meter', {
+      name: 'Monthly base credits remaining',
+      value: { now: 45 },
+    });
     view.unmount();
     const calls = vi.mocked(port.getAllowance).mock.calls.length;
     window.dispatchEvent(new Event('focus'));
@@ -400,6 +418,9 @@ describe('AccountPanel', () => {
     const user = userEvent.setup();
     const { onOpenExternal } = renderPanel(port, accountPort(SIGNED_IN_ACCOUNT, { referrals }));
     await screen.findByText('0.5 Agent credits available');
+    expect(
+      screen.getByRole('meter', { name: 'Monthly base credits remaining', value: { now: 0 } }),
+    ).not.toBeNull();
     await screen.findByText(/Reward entitlement restored · Entitlement 0.25 → 0.5 credits/);
     expect(screen.getAllByText(/Reward entitlement restored/)).toHaveLength(1);
     await screen.findByText(/Friend 1 · Awaiting first payment/);

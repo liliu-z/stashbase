@@ -10,57 +10,58 @@ import { clamp } from '@/shared/utils/clamp';
 
 export function AllowanceRow({ allowance }: { allowance: AgentAllowance }) {
   const { creditBreakdown } = allowance;
-  if (creditBreakdown) {
-    const { base, bonus, agentAvailableCredits } = creditBreakdown;
-    return (
-      <SettingsRow
-        as="li"
-        title="Credits"
-        detail={`${formatCredits(agentAvailableCredits)} Agent credits available`}
-      >
-        <dl className="grid gap-1 text-caption text-muted-foreground">
-          <div className="flex flex-wrap gap-x-2">
-            <dt>Base</dt>
-            <dd>
-              {formatCredits(base.availableCredits)} available ·{' '}
-              {base.windowEndsAt
-                ? `Refills ${accountDate(base.windowEndsAt)}`
-                : 'Refills one month after first use'}
-            </dd>
-          </div>
-          <div className="flex flex-wrap gap-x-2">
-            <dt>Bonus</dt>
-            <dd>
-              {formatCredits(bonus.availableCredits)} available
-              {bonus.nextExpiry &&
-                ` · ${formatCredits(bonus.nextExpiry.availableCredits)} expires ${accountDate(bonus.nextExpiry.at)}`}
-            </dd>
-          </div>
-          <div className="flex flex-wrap gap-x-2">
-            <dt>In use</dt>
-            <dd>{creditHoldDetail(creditBreakdown)}</dd>
-          </div>
-        </dl>
-      </SettingsRow>
-    );
-  }
   const percent = clamp(Math.round(allowance.remainingPercent), 0, 100);
-  const reset = allowance.windowEndsAt
-    ? new Date(allowance.windowEndsAt).toLocaleString([], {
-        dateStyle: 'medium',
-        timeStyle: 'short',
-      })
-    : null;
-
+  const windowEndsAt = creditBreakdown ? creditBreakdown.base.windowEndsAt : allowance.windowEndsAt;
+  const refill = windowEndsAt
+    ? `Refills ${accountDate(windowEndsAt)}`
+    : 'Refills one month after first use';
   const reserved = reservedCreditsDetail(allowance);
 
   return (
     <SettingsRow
       as="li"
-      detail={`${percent}% available${reserved ? ` · ${reserved}` : ''} · Refills ${reset ?? 'one month after first use'}`}
-      title="Credits"
+      title="Monthly base credits"
+      trail={<span className="text-body text-muted-foreground">{percent}%</span>}
     >
-      <ProgressBar value={percent} />
+      <div
+        aria-label="Monthly base credits remaining"
+        aria-valuemax={100}
+        aria-valuemin={0}
+        aria-valuenow={percent}
+        role="meter"
+      >
+        <ProgressBar value={percent} />
+      </div>
+      {creditBreakdown ? (
+        <div className="mt-2.5 space-y-1 text-caption text-muted-foreground">
+          <p>{formatCredits(creditBreakdown.agentAvailableCredits)} Agent credits available</p>
+          <dl className="grid gap-1">
+            <div className="flex flex-wrap gap-x-2">
+              <dt>Base</dt>
+              <dd>
+                {formatCredits(creditBreakdown.base.availableCredits)} available · {refill}
+              </dd>
+            </div>
+            <div className="flex flex-wrap gap-x-2">
+              <dt>Bonus</dt>
+              <dd>
+                {formatCredits(creditBreakdown.bonus.availableCredits)} available
+                {creditBreakdown.bonus.nextExpiry &&
+                  ` · ${formatCredits(creditBreakdown.bonus.nextExpiry.availableCredits)} expires ${accountDate(creditBreakdown.bonus.nextExpiry.at)}`}
+              </dd>
+            </div>
+            <div className="flex flex-wrap gap-x-2">
+              <dt>In use</dt>
+              <dd>{creditHoldDetail(creditBreakdown)}</dd>
+            </div>
+          </dl>
+        </div>
+      ) : (
+        <p className="mt-2.5 text-caption text-muted-foreground">
+          {reserved ? `${reserved} · ` : ''}
+          {refill}
+        </p>
+      )}
     </SettingsRow>
   );
 }

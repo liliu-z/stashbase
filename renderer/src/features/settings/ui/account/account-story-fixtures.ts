@@ -3,6 +3,7 @@ import type { AccountPort, AgentRuntimePort } from '@/features/settings/applicat
 import type { ReferralPort } from '@/features/settings/application/referral-port';
 import type { BillingStatus } from '@/features/settings/domain/billing';
 import type { ReferralAccount } from '@/features/settings/domain/referrals';
+import { MONTHLY_CREDITS } from '@/test/fakes/credits';
 export const SIGNED_OUT = {
   avatarUrl: null,
   displayName: null,
@@ -81,11 +82,12 @@ const FREE: BillingStatus = {
 export function accountRuntimePort(): AgentRuntimePort {
   return {
     getAllowance: async () => ({
-      remainingPercent: 62,
+      remainingPercent: 91.712615,
+      creditBreakdown: MONTHLY_CREDITS,
       inputTokens: 0,
       outputTokens: 0,
       cacheReadTokens: 0,
-      windowEndsAt: null,
+      windowEndsAt: MONTHLY_CREDITS.base.windowEndsAt,
     }),
     getBillingPlans: async () => [
       {

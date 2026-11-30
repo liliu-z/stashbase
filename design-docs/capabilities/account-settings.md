@@ -510,10 +510,12 @@ Reward grants display the current entitlement, available balance, status and
 expiry for each grant. Recent reward activity shows the account's own issuance,
 refunds, disputes, restorations and corrections when supplied by the API.
 Entries show the time and public entitlement amounts and use the operation ID
-to avoid duplicates across refreshes. The sidebar account menu shows a meter for
-the monthly base credits remaining and a separate balance for available bonus
-credits when positive. Account Settings shows the total available Agent credits,
-base and bonus balances, reservations and provisional fees. Base credits refill
+to avoid duplicates across refreshes. The sidebar account menu and Account Settings
+show the same meter and rounded percentage for monthly base credits remaining,
+including when a detailed credit breakdown is available. Bonus credits do not
+increase this percentage. The menu shows a separate available bonus balance when
+positive. Settings keeps the total available Agent credits, base and bonus balances,
+reservations and provisional fees below the meter. Base credits refill
 monthly. Bonus credits have individual expiry dates and can fund a StashBase
 Agent reply with no base credits left.
 Local work and external Agents continue independently.
