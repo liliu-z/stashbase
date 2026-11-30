@@ -1780,6 +1780,10 @@ markup unchanged, so scripts, styles, and in-page links keep their own ids; the
 injected frame chrome adds no lines ahead of authored code, keeping error line
 numbers those of the file. Frame messages validate source, shape, and
 user activation for external links (server-produced DOCX has its narrow exception).
+Tab navigation messages are accepted only from the active, focused preview,
+with no inert ancestor. They carry only a supported tab command and return to
+the Documents keyboard handler, preserving its dialog and workspace scope;
+they cannot request arbitrary keys, file operations, or host capabilities.
 The host accepts the opaque `null` origin only for GET/HEAD of `/asset/`,
 `/asset-derived/`, and `/pdfjs-assets/`, so fonts/modules can load with CORS.
 Resource membership/path checks still apply; this grants no API or write access.

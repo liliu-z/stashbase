@@ -9,6 +9,7 @@ const { WebSocketServer } = require('ws');
 const { APP_ORIGIN, installAppProtocol, registerAppScheme } = require('../app-protocol.cjs');
 const { applicationWindowWebPreferences, secureApplicationWindow } = require('../window-security.cjs');
 const { installRequestAuthorization } = require('./requests.cjs');
+const { checkDocumentTabs } = require('./document-tabs-smoke.cjs');
 
 const root = process.env.STASHBASE_SMOKE_ROOT;
 if (!root) throw new Error('Launch this fixture through smoke-runner.cjs.');
@@ -59,6 +60,11 @@ requestApp.use((request, response) => {
     response.end('<!doctype html><input autofocus><p style="height:2000px">Interactive document</p>');
     return;
   }
+  if (request.path === '/asset/__folder/fixture/tabs.html') {
+    response.setHeader('content-type', 'text/html');
+    response.end(require(path.join(root, 'html.cjs')).analyzeHtml('<!doctype html><input><p>Tab shortcut preview</p>').preparedHtml);
+    return;
+  }
   if (request.url === '/') {
     response.setHeader('content-type', 'text/html');
     response.end('<!doctype html><body>Vite origin fixture</body>');
@@ -75,7 +81,7 @@ server.on('upgrade', (request, socket, head) => {
     ws.send(JSON.stringify(upgrades.at(-1)));
   });
 });
-const timeout = setTimeout(() => { console.error('request authorization smoke timed out'); app.exit(1); }, 20_000);
+const timeout = setTimeout(() => { console.error('request authorization smoke timed out'); app.exit(1); }, 30_000);
 
 async function probeWindow(window, origin) {
   return window.webContents.executeJavaScript(`(async () => {
@@ -179,6 +185,7 @@ app.whenReady().then(async () => {
   assert.equal(cacheProbeRequests, 3);
   console.log('real Electron API reads recover a bare 304 and bypass stale HTTP cache');
   await checkFrameInput(window, serverOrigin);
+  await checkDocumentTabs(window, serverOrigin, root);
   const viteWindow = new BrowserWindow({ show: false, webPreferences: applicationWindowWebPreferences({}) });
   installRequestAuthorization({
     rendererOrigins: new Set([serverOrigin]), serverOrigin, session: session.defaultSession,

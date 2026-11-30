@@ -30,7 +30,8 @@ function catalog(runtimes: AgentRuntime[], debug?: AgentCatalog['debug']): Agent
   return { runtimes, debug: debug ?? null };
 }
 
-/** A reset runtime comes back not installed with nothing prepared for it. */
+const creditMeter = (now: number) =>
+  screen.findByRole('meter', { name: 'Monthly base credits remaining', value: { now } });
 
 function renderPanel(
   port: AgentRuntimePort,
@@ -373,15 +374,10 @@ describe('AccountPanel', () => {
       })),
     });
     const view = renderPanel(port, accountPort(SIGNED_IN_ACCOUNT));
-    await screen.findByRole('meter', {
-      name: 'Monthly base credits remaining',
-      value: { now: 92 },
-    });
-    expect(
-      screen.queryByText(
-        /Agent credits available|bonus credits|temporarily reserved|estimated fees/,
-      ),
-    ).toBeNull();
+    await creditMeter(92);
+    const creditDetail =
+      /Agent credits available|bonus credits|temporarily reserved|estimated fees/;
+    expect(screen.queryByText(creditDetail)).toBeNull();
     expect(port.listAgents).not.toHaveBeenCalled();
     credits = {
       ...credits,
@@ -393,10 +389,7 @@ describe('AccountPanel', () => {
       },
     };
     window.dispatchEvent(new Event('focus'));
-    await screen.findByRole('meter', {
-      name: 'Monthly base credits remaining',
-      value: { now: 45 },
-    });
+    await creditMeter(45);
     view.unmount();
     const calls = vi.mocked(port.getAllowance).mock.calls.length;
     window.dispatchEvent(new Event('focus'));
@@ -424,9 +417,7 @@ describe('AccountPanel', () => {
     const { onOpenExternal } = renderPanel(port, accountPort(SIGNED_IN_ACCOUNT, { referrals }));
     await screen.findByText(/^0.5 bonus credits · Next expiry/);
     expect(screen.getByText('Credits temporarily reserved')).not.toBeNull();
-    expect(
-      screen.getByRole('meter', { name: 'Monthly base credits remaining', value: { now: 0 } }),
-    ).not.toBeNull();
+    await creditMeter(0);
     await screen.findByText(/Reward entitlement restored · Entitlement 0.25 → 0.5 credits/);
     expect(screen.getAllByText(/Reward entitlement restored/)).toHaveLength(1);
     await screen.findByText(/Friend 1 · Awaiting first payment/);
