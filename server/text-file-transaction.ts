@@ -74,7 +74,7 @@ export function fileChanged(currentVersion: string | null): Error {
 /** Pin the folder before yielding; equivalent source spellings share one queue. */
 export async function withTextFileTransaction<T>(name: string, operation: () => Promise<T>): Promise<T> {
   return runWithFolderRoot(requireCurrentFolder(), async () => {
-    const target = await resolveSafeAsync(name, 'creatable');
+    const target = await resolveSafeAsync(name, 'creatable', 'file', { writable: true });
     const key = await writeIdentity(target);
     const queued = writes.has(key);
     const previous = writes.get(key) ?? Promise.resolve();

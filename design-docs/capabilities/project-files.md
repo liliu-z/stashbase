@@ -77,7 +77,11 @@ the overview.
   macOS, File Explorer on Windows, its containing folder elsewhere. It also
   copies the entry's path, from the disk root or from the project folder, in
   the platform's own separators. Protected entries offer only these location
-  actions; derived data remains hidden.
+  actions; derived data remains hidden. File and folder mutations refuse
+  protected destinations and sources even through directory aliases. Folder
+  operations validate this before cancelling preparation or cleaning up source
+  state. Write protection does not restrict otherwise authorized explicit reads
+  through the same alias.
 - Authorized Agent/MCP deletion accepts exact paths to ordinary project files,
   including code, configuration, extensionless names, and binary files. Deleting
   a file does not require preview, text decoding, or search support. Project scope,

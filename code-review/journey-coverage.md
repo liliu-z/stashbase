@@ -1540,8 +1540,12 @@ move and receipts. Desktop files go to `FileImport`'s `drop`, which uploads with
 the `dir` field. `server/routes/file-mutations.test.ts` covers file and folder
 moves into a folder and back, links into and out of the moved entry, a taken
 name, a missing or non-folder destination, a folder into itself, and traversal;
-the folder case stubs the index owner rather than binding a daemon. Existing
-destination names and returned paths retain significant whitespace. `file-tree-drop.test.tsx` covers targets,
+the folder case stubs the index owner rather than binding a daemon. Coverage for
+folder mutations also refuses protected directory aliases before changing source
+files, derived projections, preparation failures, or index state,
+and distinguishes a successful ordinary folder deletion from an already-missing
+folder. These checks use real HTTP handlers and temporary files, not packaged UI.
+Existing destination names and returned paths retain significant whitespace. `file-tree-drop.test.tsx` covers targets,
 refusals, a folder's open branches after its move, rest-to-open, and focus. `use-file-operations.test.tsx` covers open-tab
 coordination and the move refusal sentence. `file-import.test.tsx` covers a desktop
 drop into a folder and a refused dropped folder. A built-app Electron pass drove
@@ -4212,19 +4216,21 @@ live-provider tool selection or packaged behavior.
 **Protected directory aliases (2026-11-30):** writes refuse every path that
 lands in a protected directory, whatever its spelling. `protected-write-aliases.test.ts`
 writes in temporary projects through Agent/MCP `writeProjectFile` and the app's
-`saveFileContent`: `.GIT/hooks/pre-commit`, `.Git/config` and `.STASHBASE/x.md`
+`saveFileContent`: `.GIT/hooks/pre-commit`, `.Git/config` and ".STASHBASE/x.md"
 are refused before any directory exists; on a Windows volume with 8.3 names
 `GIT~1/hooks/pre-commit` is refused while an ordinary folder's short name still
 writes into that folder; and through a folder junction (a directory symlink
-elsewhere) that points at `.git`, write, move in, move out, import and delete
+elsewhere) that points at `.git`, write, file/folder move in and out, import and delete
 are all refused with `INVALID_FILE_WRITE` and `.git` is unchanged. Names that only
-resemble protected ones (`notes~1.md`, `git-notes/`, `my.git.md`) still write.
-Previously each of these aliases reached `.git`, and a hook there runs on the
-next git command. The short-name case skips on volumes without 8.3 names; the
-suite was verified on Windows 11 NTFS. macOS case aliases rely on the same
-lexical rule and were not run on a Mac. A link created between the final
-resolution and the write itself is not covered; the Agent's file tools cannot
-create links.
+resemble protected ones ("notes~1.md", `git-notes/`, "my.git.md") still write.
+Explicit reads of dependency documentation work through both its original path
+and a directory alias; a missing read remains `FILE_NOT_FOUND`, while writes
+through either name are refused. The alias and file-preservation cases were
+verified on macOS; the original suite also has Windows 11 NTFS evidence. The
+short-name case skips on volumes without 8.3 names. A link created between the
+final resolution and the write itself is not covered; the Agent's file tools
+cannot create links. These controlled filesystem checks do not establish
+live-provider behavior or packaged acceptance.
 
 **Generic file deletion (2026-11-02):** `deleteProjectFile` now shares one
 format-independent deletion path between Workbench and Agent/MCP. It validates

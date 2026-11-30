@@ -11,7 +11,7 @@ import {
   readTextAsync,
   renameFolderAsync,
 } from '../active-file-operations.ts';
-import { isSameExistingPathAsync, sanitizeFilename } from '../file-paths.ts';
+import { isSameExistingPathAsync, resolveSafeAsync, sanitizeFilename } from '../file-paths.ts';
 import { listIndexableTextFilesUnderAsync } from '../file-listing.ts';
 import { applyRenamePlanAsync, planRenameLinksAsync } from '../links.ts';
 import { toSourcePath } from '../folder.ts';
@@ -59,6 +59,8 @@ export function mount(app: express.Express): void {
     if (!(await guardExplicitFolder(req, res))) return;
     const p = (req.params as any)[0] as string;
     try {
+      // Refuse protected aliases before cancelling work or deleting derived state.
+      await resolveSafeAsync(p, 'creatable', 'folder', { writable: true });
       const sourcePrefix = toSourcePath(p);
       await cancelConversionsUnderAndWait(sourcePrefix);
       // Recursive delete on disk — the route layer trusts the UI's
@@ -96,6 +98,13 @@ export function mount(app: express.Express): void {
     if ('error' in target) return res.status(target.status).json({ error: target.error });
     const newPath = target.path;
     if (newPath === oldPath) return res.json({ path: oldPath });
+    try {
+      await resolveSafeAsync(oldPath, 'creatable', 'source folder', { writable: true });
+      await resolveSafeAsync(newPath, 'creatable', 'target folder', { writable: true });
+    } catch (err: unknown) {
+      sendError(res, err);
+      return;
+    }
     if (!(await pathExistsAsync(oldPath))) return res.status(404).json({ error: 'source folder not found' });
     if ((await pathExistsAsync(newPath)) && !(await isSameExistingPathAsync(oldPath, newPath))) {
       return res.status(409).json({ error: 'target already exists' });

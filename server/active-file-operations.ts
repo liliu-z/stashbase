@@ -106,11 +106,11 @@ export async function saveTextAsync(relPath: string, content: string, beforePubl
 }
 
 async function saveBytesAsync(relPath: string, bytes: Buffer, beforePublish?: () => Promise<void>): Promise<void> {
-  const target = await resolveSafeAsync(relPath, 'creatable');
+  const target = await resolveSafeAsync(relPath, 'creatable', 'file', { writable: true });
   await writeDiagnosticStep('persist', 'create_target_parent', () => fs.promises.mkdir(path.dirname(target), { recursive: true }), {
     path: path.dirname(target), target_path: target, syscall: 'mkdir', recursive: true, target_partial_write_possible: false,
   });
-  await resolveSafeAsync(relPath, 'creatable');
+  await resolveSafeAsync(relPath, 'creatable', 'file', { writable: true });
   const mode = await writeDiagnosticStep('persist', 'stat_target_permissions', () => fs.promises.stat(target), { path: target, syscall: 'stat' }).then(
     (stat) => stat.mode & 0o777,
     (err: unknown) => {
@@ -127,9 +127,9 @@ async function saveBytesAsync(relPath: string, bytes: Buffer, beforePublish?: ()
  *  clicks can't race-pick the same `untitled-N.md`. Creates intermediate
  *  directories if needed. */
 export async function createTextExclusiveAsync(relPath: string, content: string): Promise<boolean> {
-  const target = await resolveSafeAsync(relPath, 'creatable');
+  const target = await resolveSafeAsync(relPath, 'creatable', 'file', { writable: true });
   await fs.promises.mkdir(path.dirname(target), { recursive: true });
-  await resolveSafeAsync(relPath, 'creatable');
+  await resolveSafeAsync(relPath, 'creatable', 'file', { writable: true });
   try {
     await fs.promises.writeFile(target, content, { encoding: 'utf8', flag: 'wx' });
     return true;
@@ -145,7 +145,7 @@ export async function renameOnDiskAsync(oldRel: string, newRel: string): Promise
   // Moving a file out also changes its folder, so the source must land in a
   // writable place too: an alias must not move files out of `.git`.
   const o = await resolveSafeAsync(oldRel, 'existing', 'source file', { writable: true });
-  const n = await resolveSafeAsync(newRel, 'creatable', 'target file');
+  const n = await resolveSafeAsync(newRel, 'creatable', 'target file', { writable: true });
   const oldStat = await fs.promises.stat(o).catch(() => null);
   if (!oldStat?.isFile()) throw new Error('source file not found');
   const targetExists = await fs.promises.stat(n).then(() => true, () => false);
@@ -153,7 +153,7 @@ export async function renameOnDiskAsync(oldRel: string, newRel: string): Promise
     throw new Error('target already exists');
   }
   await fs.promises.mkdir(path.dirname(n), { recursive: true });
-  await resolveSafeAsync(newRel, 'creatable', 'target file');
+  await resolveSafeAsync(newRel, 'creatable', 'target file', { writable: true });
   await renameAbsPreservingCaseAsync(o, n);
   await renameBundleSiblingAsync(oldRel, newRel);
 }
@@ -229,7 +229,7 @@ export async function resolveExistingAsync(relPath: string): Promise<string | nu
  *  when the file genuinely isn't there (ENOENT). */
 export async function deleteFileAsync(relPath: string): Promise<boolean> {
   let target: string;
-  try { target = await resolveSafeAsync(relPath, 'existing', 'file'); }
+  try { target = await resolveSafeAsync(relPath, 'existing', 'file', { writable: true }); }
   catch (err: unknown) {
     if (errorCode(err) === 'ENOENT') return false;
     throw err;
@@ -262,8 +262,8 @@ async function renameBundleSiblingAsync(oldNoteRel: string, newNoteRel: string):
   let newAbs: string;
   try {
     [oldAbs, newAbs] = await Promise.all([
-      resolveSafeAsync(oldBundle, 'existing'),
-      resolveSafeAsync(newBundle, 'creatable'),
+      resolveSafeAsync(oldBundle, 'existing', 'source bundle', { writable: true }),
+      resolveSafeAsync(newBundle, 'creatable', 'target bundle', { writable: true }),
     ]);
   } catch {
     return;
@@ -282,7 +282,7 @@ async function deleteBundleSiblingAsync(noteRel: string): Promise<void> {
   const bundle = bundleDirSibling(noteRel);
   if (!bundle) return;
   let abs: string;
-  try { abs = await resolveSafeAsync(bundle, 'existing'); } catch { return; }
+  try { abs = await resolveSafeAsync(bundle, 'existing', 'bundle', { writable: true }); } catch { return; }
   try {
     if ((await fs.promises.stat(abs)).isDirectory()) {
       await fs.promises.rm(abs, { recursive: true, force: true });
@@ -306,8 +306,8 @@ export async function createFolderAsync(relPath: string): Promise<boolean> {
  *  only moves the directory on disk. Refuses to overwrite an existing
  *  target. */
 export async function renameFolderAsync(oldRel: string, newRel: string): Promise<void> {
-  const oldAbs = await resolveSafeAsync(oldRel, 'existing', 'source folder');
-  const newAbs = await resolveSafeAsync(newRel, 'creatable', 'target folder');
+  const oldAbs = await resolveSafeAsync(oldRel, 'existing', 'source folder', { writable: true });
+  const newAbs = await resolveSafeAsync(newRel, 'creatable', 'target folder', { writable: true });
   const oldStat = await fs.promises.stat(oldAbs).catch(() => null);
   if (!oldStat?.isDirectory()) throw new Error('source folder not found');
   const targetExists = await fs.promises.stat(newAbs).then(() => true, () => false);
@@ -315,19 +315,18 @@ export async function renameFolderAsync(oldRel: string, newRel: string): Promise
     throw new Error('target already exists');
   }
   await fs.promises.mkdir(path.dirname(newAbs), { recursive: true });
-  await resolveSafeAsync(newRel, 'creatable', 'target folder');
+  await resolveSafeAsync(newRel, 'creatable', 'target folder', { writable: true });
   await renameAbsPreservingCaseAsync(oldAbs, newAbs);
 }
 
 /** Delete a folder and everything inside it (recursively). The route
  *  layer already prompts the user for confirmation before calling
- *  this, so the confirmation guard lives in the UI. */
+ *  this, so the confirmation guard lives in the UI. Missing paths return
+ *  false; permission and containment failures remain errors. */
 export async function deleteFolderAsync(relPath: string): Promise<boolean> {
-  let target: string;
-  try { target = await resolveSafeAsync(relPath, 'existing', 'folder'); }
-  catch { return false; }
+  const target = await resolveSafeAsync(relPath, 'creatable', 'folder', { writable: true });
   try {
-    await fs.promises.rm(target, { recursive: true, force: true });
+    await fs.promises.rm(target, { recursive: true });
     return true;
   } catch (err: any) {
     if (errorCode(err) === 'ENOENT') return false;

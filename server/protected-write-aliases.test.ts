@@ -14,10 +14,12 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { createFolderAsync, createTextExclusiveAsync, deleteFolderAsync, renameFolderAsync } from './active-file-operations.ts';
 import { saveFileContent } from './file-save.ts';
 import { registerProjectFolderAsync, runWithFolderRoot } from './folder.ts';
 import { publishStagedImport } from './import-publication.ts';
 import { deleteProjectFile, moveProjectFile, writeProjectFile } from './project-file-mutations.ts';
+import { readProjectFile } from './project-file-reader.ts';
 import { indexer } from './state.ts';
 
 /** The 8.3 short name Windows gave `name` inside `dir`, or null when the
@@ -87,6 +89,7 @@ test('writes cannot reach a protected directory under another name', async (t) =
     fs.writeFileSync(path.join(root, '.git', 'config'), 'config');
     fs.writeFileSync(path.join(root, '.git', 'kept.md'), 'kept');
     fs.writeFileSync(path.join(root, 'note.md'), 'note');
+    fs.mkdirSync(path.join(root, 'drafts'));
     // A junction needs no administrator rights on Windows; elsewhere the
     // type is ignored and this is a directory symlink.
     fs.symlinkSync(path.join(root, '.git'), path.join(root, 'docs'), 'junction');
@@ -97,6 +100,15 @@ test('writes cannot reach a protected directory under another name', async (t) =
     await assert.rejects(moveProjectFile(path.join(root, 'note.md'), path.join(root, 'docs', 'hooks', 'note.md')), refused);
     await assert.rejects(moveProjectFile(path.join(root, 'docs', 'kept.md'), path.join(root, 'kept.md')), refused);
     await assert.rejects(deleteProjectFile(path.join(root, 'docs', 'config')), refused);
+    await runWithFolderRoot(root, async () => {
+      await assert.rejects(saveFileContent('docs/kept.md', 'blocked'), refused);
+      await assert.rejects(createTextExclusiveAsync('docs/new.md', 'blocked'), refused);
+      await assert.rejects(createFolderAsync('docs/new-folder'), refused);
+      await assert.rejects(renameFolderAsync('docs/hooks', 'moved-hooks'), refused);
+      await assert.rejects(renameFolderAsync('drafts', 'docs/injected'), refused);
+      await assert.rejects(deleteFolderAsync('docs/hooks'), refused);
+      await assert.rejects(deleteFolderAsync('docs/missing'), refused);
+    });
 
     const staged = path.join(scratch, 'staged-hook');
     fs.writeFileSync(staged, '#!/bin/sh');
@@ -114,6 +126,21 @@ test('writes cannot reach a protected directory under another name', async (t) =
     assert.equal(fs.readFileSync(path.join(root, '.git', 'config'), 'utf8'), 'config');
     assert.equal(fs.readFileSync(path.join(root, '.git', 'kept.md'), 'utf8'), 'kept');
     assert.equal(fs.readFileSync(path.join(root, 'note.md'), 'utf8'), 'note');
+    assert.ok(fs.statSync(path.join(root, 'drafts')).isDirectory());
+  });
+
+  await t.test('read-only access through a protected-directory alias keeps the same permissions as its source', async () => {
+    const root = path.join(scratch, 'read-only');
+    fs.mkdirSync(path.join(root, 'node_modules', 'package'), { recursive: true });
+    fs.writeFileSync(path.join(root, 'node_modules', 'package', 'README.md'), 'dependency documentation');
+    fs.symlinkSync(path.join(root, 'node_modules', 'package'), path.join(root, 'dependency-docs'), 'junction');
+    await registerProjectFolderAsync(root);
+    for (const relative of ['node_modules/package/README.md', 'dependency-docs/README.md']) {
+      assert.equal((await readProjectFile(path.join(root, relative))).content, 'dependency documentation');
+      // Even an unchanged-save shortcut must enforce write permissions.
+      await assert.rejects(writeProjectFile(path.join(root, relative), 'dependency documentation'), { code: 'INVALID_FILE_WRITE' });
+    }
+    await assert.rejects(readProjectFile(path.join(root, 'dependency-docs', 'missing.md')), { code: 'FILE_NOT_FOUND' });
   });
 
   await t.test('ordinary names that only resemble protected ones still write', async () => {

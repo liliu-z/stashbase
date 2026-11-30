@@ -60,11 +60,14 @@ Journey-specific entry points and evidence stay in [Journey Coverage](journey-co
   plus the missing tail, following dangling links), which resolves 8.3 short
   names (`GIT~1`), junctions, symlinks and on-disk case. `resolveSafeAsync`
   re-runs the guard on that real path, relative to the project's real root, for
-  every creatable or writable target, and `resolveWritableUnderAsync` does the
+  explicitly writable targets, and `resolveWritableUnderAsync` does the
   same for imports into an explicit folder. Writes, saves, uploads, imports,
-  notes, moves (both ends) and deletes share this one refusal; write paths
-  resolve again after creating parent folders. Claude's native-tool hook uses
-  the same landing function.
+  notes, file/folder moves (both ends) and deletes share this one refusal;
+  folder routes check before cancelling preparation or cleaning source state.
+  Write paths resolve again after creating parent folders. Read snapshots also
+  use `creatable` to allow missing sources, so existence policy alone must not
+  enable write restrictions. Claude's native-tool hook uses the same landing
+  function.
 - Exact registered-root lookup reads durable membership without first probing
   every directory. Literal matches take precedence; only the matching root needs
   an availability check. Synchronous and asynchronous equality share a lexical

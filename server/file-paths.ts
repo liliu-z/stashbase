@@ -45,17 +45,20 @@ export function resolveSafe(
 
 /** Async request-path equivalent of `resolveSafe()`. Keep synchronous callers
  * for bounded background work and tests; HTTP/MCP adapters must use this seam
- * before touching an existing or creatable filesystem target. */
+ * before touching an existing or creatable filesystem target. Mutations must
+ * opt into `writable`: `creatable` also serves reads that allow a missing file. */
 export async function resolveSafeAsync(
   rel: string,
   access: PathAccess = 'lexical',
   label = 'path',
   options: FolderRelativePathOptions = {},
 ): Promise<string> {
-  const safe = normalizeFolderRelativePath(rel, { allowQuotes: true, ...options });
+  const safe = options.writable
+    ? normalizeWritePath(rel, { label, ...options })
+    : normalizeFolderRelativePath(rel, { allowQuotes: true, label, ...options });
   const root = folderRoot();
   const target = await filesystemPath.resolveUnderAsync(root, safe, { access, label });
-  if (options.writable || access === 'creatable') await guardWriteLandingAsync(root, safe, target, label);
+  if (options.writable) await guardWriteLandingAsync(root, safe, target, label);
   return target;
 }
 
@@ -63,10 +66,18 @@ export async function resolveSafeAsync(
  *  into a folder that need not be the current one) with the same write rules
  *  as `resolveSafeAsync(rel, 'creatable', label, { writable: true })`. */
 export async function resolveWritableUnderAsync(root: string, rel: string, label = 'path'): Promise<string> {
-  const safe = normalizeFolderRelativePath(rel, { allowQuotes: true, label, writable: true });
+  const safe = normalizeWritePath(rel, { label });
   const target = await filesystemPath.resolveUnderAsync(root, safe, { access: 'creatable', label });
   await guardWriteLandingAsync(root, safe, target, label);
   return target;
+}
+
+function normalizeWritePath(rel: string, options: FolderRelativePathOptions): string {
+  try {
+    return normalizeFolderRelativePath(rel, { allowQuotes: true, ...options, writable: true });
+  } catch (err: unknown) {
+    throw projectOperationError(errorMessage(err), 400, 'INVALID_FILE_WRITE');
+  }
 }
 
 /** The write guard reads names as typed, but the filesystem decides where a
@@ -81,13 +92,7 @@ async function guardWriteLandingAsync(root: string, safe: string, target: string
   const landed = rootReal && landing ? await filesystemPath.relativeAsync(rootReal, landing) : null;
   if (landed === null) throw pathError(`${label} escapes folder through symlink`, 'PATH_SYMLINK_ESCAPE');
   if (!landed || landed === safe) return;
-  try {
-    normalizeFolderRelativePath(landed, { allowQuotes: true, label, writable: true });
-  } catch (err: unknown) {
-    // The caller's spelling passed, so this is the same refusal a protected
-    // name gets when typed directly: a rejected request, not a server failure.
-    throw projectOperationError(errorMessage(err), 400, 'INVALID_FILE_WRITE');
-  }
+  normalizeWritePath(landed, { label });
 }
 
 export async function isSameExistingPathAsync(oldRel: string, newRel: string): Promise<boolean> {
