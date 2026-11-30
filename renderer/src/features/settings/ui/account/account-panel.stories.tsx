@@ -130,7 +130,7 @@ export const VerifyEmailCode: Story = {
 export const InviteAndChooseBenefit: Story = {
   args: { invitations: true },
   play: async () => {
-    await screen.findByText('0.5 Agent credits available');
+    await screen.findByText(/^0.5 bonus credits · Next expiry/);
     await userEvent.type(
       await screen.findByRole('textbox', { name: 'Invitation code' }),
       STORY_INVITE_CODE,

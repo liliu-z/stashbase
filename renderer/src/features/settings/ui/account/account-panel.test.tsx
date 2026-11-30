@@ -377,6 +377,11 @@ describe('AccountPanel', () => {
       name: 'Monthly base credits remaining',
       value: { now: 92 },
     });
+    expect(
+      screen.queryByText(
+        /Agent credits available|bonus credits|temporarily reserved|estimated fees/,
+      ),
+    ).toBeNull();
     expect(port.listAgents).not.toHaveBeenCalled();
     credits = {
       ...credits,
@@ -417,7 +422,8 @@ describe('AccountPanel', () => {
     });
     const user = userEvent.setup();
     const { onOpenExternal } = renderPanel(port, accountPort(SIGNED_IN_ACCOUNT, { referrals }));
-    await screen.findByText('0.5 Agent credits available');
+    await screen.findByText(/^0.5 bonus credits · Next expiry/);
+    expect(screen.getByText('Credits temporarily reserved')).not.toBeNull();
     expect(
       screen.getByRole('meter', { name: 'Monthly base credits remaining', value: { now: 0 } }),
     ).not.toBeNull();

@@ -513,9 +513,11 @@ Entries show the time and public entitlement amounts and use the operation ID
 to avoid duplicates across refreshes. The sidebar account menu and Account Settings
 show the same meter and rounded percentage for monthly base credits remaining,
 including when a detailed credit breakdown is available. Bonus credits do not
-increase this percentage. The menu shows a separate available bonus balance when
-positive. Settings keeps the total available Agent credits, base and bonus balances,
-reservations and provisional fees below the meter. Base credits refill
+increase this percentage. Both surfaces show a separate available bonus balance
+only when positive; Settings also shows its next expiry. Settings keeps monthly
+refill timing below the meter and shows a short temporary-reservation notice only
+while active requests or unconfirmed fees hold credits. Raw total/base balances,
+reservation and fee amounts, and zero-value breakdown rows are omitted. Base credits refill
 monthly. Bonus credits have individual expiry dates and can fund a StashBase
 Agent reply with no base credits left.
 Local work and external Agents continue independently.
