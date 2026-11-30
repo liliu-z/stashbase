@@ -97,7 +97,8 @@ describe('ChatHistoryPopover', () => {
     expect(list).not.toHaveBeenCalled();
     await user.click(screen.getByRole('button', { name: 'Chat history' }));
     await screen.findByText('Install Codex to access saved chats.');
-    expect(screen.getByRole('option', { name: /Saved Claude work/ })).not.toBeNull();
+    // Each row names the Agent whose chat it is, beside its mark.
+    expect(screen.getByRole('option', { name: /^Saved Claude work, Claude, / })).not.toBeNull();
     expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull();
     await user.click(screen.getByRole('button', { name: 'Open Agents settings' }));
     expect(onOpenAgentSettings).toHaveBeenCalledOnce();
@@ -119,7 +120,7 @@ describe('ChatHistoryPopover', () => {
     await user.click(screen.getByRole('button', { name: 'Chat history' }));
     const search = await screen.findByRole('combobox', { name: 'Search chat titles' });
     await waitFor(() => expect(search).toBe(document.activeElement));
-    await screen.findByRole('option', { name: 'Refine Gallery subtitle, 2d' });
+    await screen.findByRole('option', { name: 'Refine Gallery subtitle, Codex, 2d' });
     await user.keyboard('{ArrowDown}{Enter}');
 
     expect(restore).toHaveBeenCalledWith(entries[1]);
@@ -132,8 +133,12 @@ describe('ChatHistoryPopover', () => {
     await user.click(screen.getByRole('button', { name: 'Chat history' }));
     const search = await screen.findByRole('combobox', { name: 'Search chat titles' });
     await waitFor(() => expect(search).toBe(document.activeElement));
-    expect(await screen.findByRole('option', { name: 'Planning notes, 22h' })).not.toBeNull();
-    expect(screen.getByRole('option', { name: 'Refine Gallery subtitle, 2d' })).not.toBeNull();
+    expect(
+      await screen.findByRole('option', { name: 'Planning notes, Codex, 22h' }),
+    ).not.toBeNull();
+    expect(
+      screen.getByRole('option', { name: 'Refine Gallery subtitle, Codex, 2d' }),
+    ).not.toBeNull();
 
     await user.keyboard('gallery');
     await waitFor(() => expect(screen.getAllByRole('option')).toHaveLength(1));

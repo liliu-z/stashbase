@@ -9,7 +9,9 @@ Chat, Documents assistance, and runtimes.
 
 1. Start a chat in the project or return through history. The sidebar keeps drafts
    reachable and makes conversation identity and working state clear. Search names
-   its scope; conversation navigation follows actual visits.
+   its scope; conversation navigation follows actual visits. The sidebar and the
+   history popover mark each chat with its agent's icon, and the popover names
+   the agent to assistive technology.
 2. Type or [dictate an idea](../capabilities/agent-sessions.md#voice-typing),
    optionally attach context and choose supported agent options.
    The action clearly sends, queues, or stops work.
