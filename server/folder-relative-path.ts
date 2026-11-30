@@ -56,10 +56,15 @@ export function normalizeFolderRelativePath(
     if (isCloudPlaceholderName(segment)) {
       throw new Error(`${label} points to an iCloud placeholder; download the file locally first`);
     }
-    if (segment === '.stashbase' || segment.startsWith('.stashbase-')) {
+    // Windows and macOS volumes ignore case, so `.GIT` written into a project
+    // without `.git` becomes its git directory. Dot directories are tool
+    // internals, so any spelling of a protected one is refused; plain names
+    // such as `Build` stay exact, since a reader may own such a folder.
+    const folded = segment.toLowerCase();
+    if (folded === '.stashbase' || folded.startsWith('.stashbase-')) {
       throw new Error(`${label} cannot write into .stashbase`);
     }
-    if (isIndexExcludedDirName(segment)) {
+    if (isIndexExcludedDirName(segment) || (segment.startsWith('.') && isIndexExcludedDirName(folded))) {
       throw new Error(`${label} cannot include excluded directory "${segment}"`);
     }
     if ((options.platform ?? process.platform) === 'win32') {

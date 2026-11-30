@@ -3,17 +3,10 @@
  * tools. A PreToolUse hook enforces that split: hooks run before Claude's
  * permission modes, so Edit and Auto cannot approve an in-project native
  * write first, and they also cover subagent tool calls. */
-import fs from 'node:fs';
-import path from 'node:path';
-import { promisify } from 'node:util';
 import type { HookCallbackMatcher, HookJSONOutput } from '@anthropic-ai/claude-agent-sdk';
-import { filesystemPath } from './filesystem-path.ts';
+import { filesystemPath, realLandingPathAsync } from './filesystem-path.ts';
 
 const NATIVE_WRITE_TOOLS = ['Write', 'Edit', 'MultiEdit', 'NotebookEdit'] as const;
-/** Bounds a chain of dangling links, like the OS's own symlink limit. */
-const MAX_LINK_HOPS = 40;
-// The native form also resolves Windows 8.3 names and on-disk letter case.
-const realpathNative = promisify(fs.realpath.native);
 
 const PROJECT_NATIVE_WRITE_REASON =
   'This path is inside the StashBase project. Use the StashBase MCP `edit_file` tool to change an existing project file or `write_file` to create one. Native write tools are only for requested files outside the project.';
@@ -39,33 +32,9 @@ export async function nativeWriteTargetsProject(
   } catch {
     return false;
   }
-  const projectReal = await resolvedPath(project) ?? project;
-  const targetReal = await resolvedPath(target) ?? target;
+  const projectReal = await realLandingPathAsync(project) ?? project;
+  const targetReal = await realLandingPathAsync(target) ?? target;
   return filesystemPath.containsAsync(projectReal, targetReal);
-}
-
-/** The realpath of the nearest existing ancestor plus the missing tail.
- * A dangling link is followed to where a write through it would land. */
-async function resolvedPath(candidate: string, hops = 0): Promise<string | null> {
-  let existing = candidate;
-  const tail: string[] = [];
-  for (;;) {
-    try {
-      return path.join(await realpathNative(existing), ...tail);
-    } catch {
-      try {
-        if ((await fs.promises.lstat(existing)).isSymbolicLink()) {
-          if (hops >= MAX_LINK_HOPS) return null;
-          const link = path.resolve(path.dirname(existing), await fs.promises.readlink(existing));
-          return resolvedPath(path.join(link, ...tail), hops + 1);
-        }
-      } catch { /* Missing: resolve its parent. */ }
-      const parent = path.dirname(existing);
-      if (parent === existing) return null;
-      tail.unshift(path.basename(existing));
-      existing = parent;
-    }
-  }
 }
 
 /** Deny in-project native writes; anything else continues through the

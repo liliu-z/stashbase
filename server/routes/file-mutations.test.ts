@@ -11,6 +11,8 @@ import express from "express";
 
 import { clearCurrentFolder, removeRecentAsync, openProjectFolder } from "../folder.ts";
 import { indexer } from "../state.ts";
+import { clearRecord, hasFailed, markFailed } from '../conversion-status.ts';
+import { deleteDerivedForSource, derivedNoteFor, registerDerivedSource } from '../derived-store.ts';
 import { mount as mountFiles } from "./files.ts";
 import { mount as mountFolders } from "./folders.ts";
 
@@ -213,6 +215,64 @@ test("a folder moves with everything inside it, never into itself, and its links
     clearCurrentFolder();
     await removeRecentAsync(root);
     fs.rmSync(root, { force: true, recursive: true, maxRetries: 10, retryDelay: 100 });
+  }
+});
+
+test('protected folder aliases refuse mutations before cleaning up source state', async (t) => {
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'stashbase-folder-protection-')));
+  const prefixDelete = t.mock.method(indexer, 'deletePathPrefix', async () => undefined);
+  const prefixMove = t.mock.method(indexer, 'renamePathPrefix', async () => undefined);
+  fs.mkdirSync(path.join(root, '.git', 'hooks'), { recursive: true });
+  fs.mkdirSync(path.join(root, 'drafts'));
+  fs.mkdirSync(path.join(root, 'archive'));
+  fs.writeFileSync(path.join(root, '.git', 'hooks', 'source.pdf'), 'source bytes');
+  fs.symlinkSync(path.join(root, '.git'), path.join(root, 'metadata'), 'junction');
+  await openProjectFolder(root);
+  const source = path.join(root, 'metadata', 'hooks', 'source.pdf');
+  registerDerivedSource(source);
+  fs.writeFileSync(derivedNoteFor(source), 'retained projection');
+  markFailed(source, 'retained failure');
+  const app = express();
+  app.use(express.json());
+  mountFolders(app);
+  const server = await listen(app);
+  const query = `?folder=${encodeURIComponent(root)}`;
+  try {
+    for (const request of [
+      { method: 'PATCH', entry: 'metadata/hooks', body: { dir: 'archive' } },
+      { method: 'PATCH', entry: 'drafts', body: { dir: 'metadata' } },
+      { method: 'DELETE', entry: 'metadata/hooks' },
+      { method: 'DELETE', entry: 'metadata/missing' },
+      { method: 'DELETE', entry: '.git/hooks' },
+    ]) {
+      const response = await fetch(`${server.origin}/api/folders/${request.entry}${query}`, {
+        method: request.method,
+        headers: { 'content-type': 'application/json' },
+        body: request.body ? JSON.stringify(request.body) : undefined,
+      });
+      assert.equal(response.status, 400, `${request.method} ${request.entry}`);
+      assert.equal(((await response.json()) as { code: string }).code, 'INVALID_FILE_WRITE');
+    }
+    assert.equal(fs.readFileSync(source, 'utf8'), 'source bytes');
+    assert.equal(fs.readFileSync(derivedNoteFor(source), 'utf8'), 'retained projection');
+    assert.equal(hasFailed(source), true);
+    assert.equal(prefixDelete.mock.callCount(), 0);
+    assert.equal(prefixMove.mock.callCount(), 0);
+    assert.deepEqual(fs.readdirSync(path.join(root, 'archive')), []);
+    assert.ok(fs.statSync(path.join(root, 'drafts')).isDirectory());
+
+    for (const alreadyGone of [false, true]) {
+      const response = await fetch(`${server.origin}/api/folders/drafts${query}`, { method: 'DELETE' });
+      assert.equal(response.status, 200);
+      assert.equal(((await response.json()) as { alreadyGone: boolean }).alreadyGone, alreadyGone);
+    }
+  } finally {
+    await server.close();
+    clearRecord(source);
+    deleteDerivedForSource(source);
+    clearCurrentFolder();
+    await removeRecentAsync(root);
+    fs.rmSync(root, { recursive: true, force: true });
   }
 });
 

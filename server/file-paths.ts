@@ -1,8 +1,10 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { requireCurrentFolder } from './folder.ts';
-import { filesystemPath, type PathAccess } from './filesystem-path.ts';
+import { filesystemPath, pathError, realLandingPathAsync, type PathAccess } from './filesystem-path.ts';
 import { normalizeFolderRelativePath, type FolderRelativePathOptions } from './folder-relative-path.ts';
+import { errorMessage } from './log.ts';
+import { projectOperationError } from './project-operations/errors.ts';
 
 /** Resolve the current folder root every time we touch the FS — the user
  *  can switch folders at runtime from the welcome screen, so caching the
@@ -43,15 +45,54 @@ export function resolveSafe(
 
 /** Async request-path equivalent of `resolveSafe()`. Keep synchronous callers
  * for bounded background work and tests; HTTP/MCP adapters must use this seam
- * before touching an existing or creatable filesystem target. */
-export function resolveSafeAsync(
+ * before touching an existing or creatable filesystem target. Mutations must
+ * opt into `writable`: `creatable` also serves reads that allow a missing file. */
+export async function resolveSafeAsync(
   rel: string,
   access: PathAccess = 'lexical',
   label = 'path',
   options: FolderRelativePathOptions = {},
 ): Promise<string> {
-  const safe = normalizeFolderRelativePath(rel, { allowQuotes: true, ...options });
-  return filesystemPath.resolveUnderAsync(folderRoot(), safe, { access, label });
+  const safe = options.writable
+    ? normalizeWritePath(rel, { label, ...options })
+    : normalizeFolderRelativePath(rel, { allowQuotes: true, label, ...options });
+  const root = folderRoot();
+  const target = await filesystemPath.resolveUnderAsync(root, safe, { access, label });
+  if (options.writable) await guardWriteLandingAsync(root, safe, target, label);
+  return target;
+}
+
+/** Resolve a creatable target under an explicit folder root (imports publish
+ *  into a folder that need not be the current one) with the same write rules
+ *  as `resolveSafeAsync(rel, 'creatable', label, { writable: true })`. */
+export async function resolveWritableUnderAsync(root: string, rel: string, label = 'path'): Promise<string> {
+  const safe = normalizeWritePath(rel, { label });
+  const target = await filesystemPath.resolveUnderAsync(root, safe, { access: 'creatable', label });
+  await guardWriteLandingAsync(root, safe, target, label);
+  return target;
+}
+
+function normalizeWritePath(rel: string, options: FolderRelativePathOptions): string {
+  try {
+    return normalizeFolderRelativePath(rel, { allowQuotes: true, ...options, writable: true });
+  } catch (err: unknown) {
+    throw projectOperationError(errorMessage(err), 400, 'INVALID_FILE_WRITE');
+  }
+}
+
+/** The write guard reads names as typed, but the filesystem decides where a
+ *  write lands: `GIT~1` is `.git` on Windows, case aliases exist on Windows
+ *  and macOS, and a junction or symlink can lead an ordinary-looking folder
+ *  into `.git`. When the real path differs from the requested one, the guard
+ *  runs again on the real path, so no alias reaches a protected directory.
+ *  Write paths resolve again after creating parent folders, so this also
+ *  covers a link that appeared in between. */
+async function guardWriteLandingAsync(root: string, safe: string, target: string, label: string): Promise<void> {
+  const [rootReal, landing] = await Promise.all([realLandingPathAsync(root), realLandingPathAsync(target)]);
+  const landed = rootReal && landing ? await filesystemPath.relativeAsync(rootReal, landing) : null;
+  if (landed === null) throw pathError(`${label} escapes folder through symlink`, 'PATH_SYMLINK_ESCAPE');
+  if (!landed || landed === safe) return;
+  normalizeWritePath(landed, { label });
 }
 
 export async function isSameExistingPathAsync(oldRel: string, newRel: string): Promise<boolean> {

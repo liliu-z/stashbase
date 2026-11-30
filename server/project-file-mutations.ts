@@ -250,8 +250,10 @@ export async function deleteProjectFile(
   validateProjectWritableFolderRel(target.folderRel);
   return runWithFolderRoot(target.folderRoot, async () => {
     // Deletion owns a source path, not its preview or text format. Validate
-    // containment even for missing files before cancelling work or cleaning up.
-    const sourcePath = await resolveSafeAsync(target.folderRel, 'creatable', 'file');
+    // containment even for missing files before cancelling work or cleaning
+    // up; the shared write guard also refuses a path whose real location,
+    // through a directory alias or link, is a protected segment such as .git.
+    const sourcePath = await resolveSafeAsync(target.folderRel, 'creatable', 'file', { writable: true });
     let stat: fs.Stats | undefined;
     try { stat = await fs.promises.lstat(sourcePath); }
     catch (err: unknown) {
@@ -259,16 +261,6 @@ export async function deleteProjectFile(
     }
     if (stat && !stat.isFile()) {
       throw routeError('source is not a regular file', 415, 'UNSUPPORTED_FORMAT');
-    }
-    if (stat) {
-      const [physicalRoot, physicalSource] = await Promise.all([
-        fs.promises.realpath(target.folderRoot),
-        fs.promises.realpath(sourcePath),
-      ]);
-      const physicalRel = await filesystemPath.relativeAsync(physicalRoot, physicalSource);
-      if (!physicalRel) throw routeError('file escapes folder through symlink', 403);
-      // A directory alias must not hide a protected segment such as .git.
-      validateProjectWritableFolderRel(physicalRel);
     }
     await prepareFileOperation(target.folderRel);
     const removed = await deleteFileAsync(target.folderRel);
