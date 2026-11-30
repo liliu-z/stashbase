@@ -216,7 +216,8 @@ cloud processing boundaries.
 
 ## Fillable HTML Forms
 
-In **New tab**, choose **Create text note** for a blank Markdown document, or
+Click **New document** at the end of the tab strip to open **New tab**. There,
+choose **Create text note** for a blank Markdown document, or
 **Create interactive note** for a page you can fill in immediately. Both create
 beside the Files selection. Name the new file or folder in Files.
 

@@ -280,7 +280,7 @@ describe('titlebar band', () => {
       // The strip's plus, the way into a New tab and from there a draft, sits
       // on the card's title row rather than in the sidebar band: a draft is a
       // document, and the card is where documents show.
-      const plus = await screen.findByRole('button', { name: 'New tab' });
+      const plus = await screen.findByRole('button', { name: 'New document' });
       expect(plus.closest('header')).not.toBeNull(); // dom-contract: the title row is the window's one header
       const back = await screen.findByRole<HTMLButtonElement>('button', { name: 'Back' });
       expect(back.disabled).toBe(true);
@@ -301,7 +301,7 @@ describe('titlebar band', () => {
       expect(screen.queryByRole('tab', { name: 'Files' })).toBeNull();
       // The strip leaves the title row with the documents, plus and all.
       await waitFor(
-        () => expect(screen.queryByRole('button', { name: 'New tab' })).toBeNull(),
+        () => expect(screen.queryByRole('button', { name: 'New document' })).toBeNull(),
         LAZY,
       );
       // Documents comes back to the panel it left on, Search, not to Files.
@@ -315,10 +315,10 @@ describe('titlebar band', () => {
       // Collapsing the sidebar leaves the strip's plus where it was, and hands
       // the one pair of history arrows to the titlebar rather than doubling
       // them.
-      const plusAgain = await screen.findByRole('button', { name: 'New tab' });
+      const plusAgain = await screen.findByRole('button', { name: 'New document' });
       await user.click(screen.getByRole('button', { name: 'Hide files sidebar' }));
       await waitFor(() => expect(screen.getAllByRole('button', { name: 'Back' })).toHaveLength(1));
-      expect(screen.getByRole('button', { name: 'New tab' })).toBe(plusAgain);
+      expect(screen.getByRole('button', { name: 'New document' })).toBe(plusAgain);
 
       // The plus seats the New tab, selected, with its page in the document
       // slot. Create text note makes Untitled.md at the root while nothing is
@@ -339,7 +339,7 @@ describe('titlebar band', () => {
         'Untitled.md',
         expect.any(AbortSignal),
       );
-      await user.click(screen.getByRole('button', { name: 'New tab' }));
+      await user.click(screen.getByRole('button', { name: 'New document' }));
       await user.click(screen.getByRole('button', { name: 'Create interactive note' }));
       expect(await screen.findByRole('tab', { name: 'index.html' }, LAZY)).not.toBeNull();
       await screen.findByTitle('index.html HTML preview', {}, LAZY);

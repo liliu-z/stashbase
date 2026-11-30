@@ -429,7 +429,7 @@ describe('new tab', () => {
 
     const tabList = screen.getByRole('tablist', { name: 'Open documents' });
     expect(screen.queryByRole('tab', { name: 'New tab' })).toBeNull();
-    await user.click(screen.getByRole('button', { name: 'New tab' }));
+    await user.click(screen.getByRole('button', { name: 'New document' }));
 
     const newTab = screen.getByRole('tab', { name: 'New tab' });
     const tabs = within(tabList).getAllByRole('tab');
@@ -449,7 +449,7 @@ describe('new tab', () => {
       'true',
     );
 
-    await user.click(screen.getByRole('button', { name: 'New tab' }));
+    await user.click(screen.getByRole('button', { name: 'New document' }));
     await user.click(screen.getByRole('tab', { name: 'plan.md' }));
     expect(screen.queryByRole('tab', { name: 'New tab' })).toBeNull();
     expect(runtime.store.getState().activeTabId).toBe('tab-1');
@@ -469,7 +469,7 @@ describe('new tab', () => {
     withQueryClient(<StripWithNewTab runtime={runtime} />);
 
     expect(screen.queryByRole('tablist')).toBeNull();
-    await user.click(screen.getByRole('button', { name: 'New tab' }));
+    await user.click(screen.getByRole('button', { name: 'New document' }));
     expect(
       within(screen.getByRole('tablist', { name: 'Open documents' })).getAllByRole('tab'),
     ).toHaveLength(1);
