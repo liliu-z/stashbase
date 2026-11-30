@@ -4,9 +4,17 @@ export function forwardHtmlTabCommand(
   frame: HTMLIFrameElement | null,
   message: Record<string, unknown>,
 ): boolean {
+  const step = message.step === 1 || message.step === -1 ? message.step : null;
+  const number =
+    typeof message.number === 'number' &&
+    Number.isInteger(message.number) &&
+    message.number >= 1 &&
+    message.number <= 9
+      ? message.number
+      : null;
   if (
     message.type !== 'stashbase-tab-command' ||
-    (message.step !== 1 && message.step !== -1) ||
+    (step === null) === (number === null) ||
     !frame ||
     frame.ownerDocument.activeElement !== frame ||
     frame.closest('[inert]')
@@ -18,8 +26,8 @@ export function forwardHtmlTabCommand(
       bubbles: true,
       cancelable: true,
       ctrlKey: true,
-      key: 'Tab',
-      shiftKey: message.step === -1,
+      key: number === null ? 'Tab' : String(number),
+      shiftKey: step === -1,
     }),
   );
   return true;

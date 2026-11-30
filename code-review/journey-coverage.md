@@ -1126,9 +1126,9 @@ Host/services: `server/folder.ts`, `server/github-import.ts`, `server/project-fi
 ## J03: Documents
 
 **Tab keyboard navigation:** `use-document-commands.ts` routes Ctrl+Tab and
-Ctrl+PageDown/PageUp through `tabs-runtime.ts`; adjacent targets are chosen
+Ctrl+PageDown/PageUp and Cmd/Ctrl+1–9 through `tabs-runtime.ts`; adjacent targets are chosen
 inside the transition queue. The hook tests cover wrapping, New tab, and queued
-steps. `server/html.ts` forwards the supported command from HTML previews;
+steps and numbered selection. `server/html.ts` forwards the supported command from HTML previews;
 `ui/html/tab-command.ts` returns it to the same handler only for the active,
 focused, non-inert frame. The built Electron request-authorization smoke uses
 the production frame, command hook, and tab runtime with native input inside

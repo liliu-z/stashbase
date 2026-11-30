@@ -82,9 +82,7 @@ describe('AccountPanel', () => {
     await user.click(await screen.findByRole('button', { name: 'Continue with Google' }));
     await waitFor(() => expect(account.startSignIn).toHaveBeenCalledOnce());
     expect(rendered.onOpenExternal).toHaveBeenCalledWith('https://accounts.example/sign-in');
-    // Leaving the dialog leaves the browser wait running, said once, on the
-    // Account row: Sign in keeps its name on the spinner and the Default row
-    // does not spin a second time.
+    // Closing the dialog preserves one browser sign-in wait on the Account row.
     await user.click(await screen.findByRole('button', { name: 'Close' }));
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
     expect(screen.getByText('Finish signing in to StashBase in your browser.')).not.toBeNull();

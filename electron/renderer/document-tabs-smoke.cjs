@@ -44,6 +44,9 @@ async function checkDocumentTabs(window, serverOrigin, root) {
     ['Tab', ['control', 'shift'], 'tab-3'],
     ['PageDown', ['control'], 'tab-2'],
     ['PageUp', ['control'], 'tab-3'],
+    ['2', ['control'], 'tab-2'],
+    ['9', ['control'], 'tab-3'],
+    ...(process.platform === 'darwin' ? [['2', ['meta'], 'tab-2']] : []),
   ]) {
     await focusPreview();
     press(key, modifiers);
@@ -52,10 +55,17 @@ async function checkDocumentTabs(window, serverOrigin, root) {
   await focusPreview();
   press('Tab', ['control', 'alt']);
   press('PageDown', ['control', 'shift']);
+  press('8', ['control']);
+  press('0', ['control']);
+  press('2', ['control', 'alt']);
   await frame.executeJavaScript(`
     document.querySelector('input').dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', ctrlKey: true, isComposing: true, bubbles: true }));
     parent.postMessage({ type: 'stashbase-tab-command', key: 'w' }, '*');
     parent.postMessage({ type: 'stashbase-tab-command', step: 2 }, '*');
+    parent.postMessage({ type: 'stashbase-tab-command', number: 0 }, '*');
+    parent.postMessage({ type: 'stashbase-tab-command', number: 10 }, '*');
+    parent.postMessage({ type: 'stashbase-tab-command', number: '2' }, '*');
+    parent.postMessage({ type: 'stashbase-tab-command', step: 1, number: 2 }, '*');
   `);
   await window.webContents.executeJavaScript('window.postMessage({ type: "stashbase-tab-command", step: 1 }, "*")');
   await new Promise(resolve => setTimeout(resolve, 100));

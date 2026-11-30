@@ -446,6 +446,10 @@ function addScrollBootstrap(html: string): string {
       return;
     }
     if (!(e.metaKey || e.ctrlKey)) return;
+    if (!e.shiftKey && /^[1-9]$/.test(e.key)) {
+      try { window.parent.postMessage({ type: 'stashbase-tab-command', number: Number(e.key) }, '*'); } catch (_) {}
+      return;
+    }
     var k = (e.key || '').toLowerCase();
     if (k === 'f') {
       e.preventDefault();
