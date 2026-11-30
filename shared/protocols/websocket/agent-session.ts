@@ -26,8 +26,6 @@ const agentTurnFailureSchema = z.object({ kind: agentTurnFailureKindSchema }).st
 
 import { agentModelSchema } from '../agent-model';
 
-export { agentModelSchema };
-
 const agentSkillSchema = z
   .object({
     id: boundedText(200),
@@ -56,7 +54,7 @@ export const agentClientEventSchema = z.discriminatedUnion("t", [
       id: boundedText(512),
       allow: z.boolean(),
       always: z.boolean().optional(),
-      scope: z.enum(["session", "always"]).optional(),
+      scope: z.enum(["session", "always", "session-commands"]).optional(),
       // Replies to an Agent's clarifying questions, keyed by question text.
       answers: z.record(boundedText(4_000), boundedText(16_384)).optional(),
     })
@@ -84,6 +82,7 @@ export const MAX_TURN_CHANGED_FILES = 500;
 
 export const agentServerEventSchema = z.union([
   z.object({ t: z.literal("ready") }).strict(),
+  z.object({ t: z.literal("access-mode"), mode: agentAccessModeSchema }).strict(),
   z.object({ t: z.literal("session-id"), id: boundedText(512) }).strict(),
   z.object({ t: z.literal("session-title"), title: boundedText(2_000) }).strict(),
   z
@@ -144,7 +143,7 @@ export const agentServerEventSchema = z.union([
       name: boundedText(512),
       title: boundedText(2_000).nullable(),
       input: recordSchema,
-      approvalScopes: z.array(z.enum(["session", "always"])).max(2).optional(),
+      approvalScopes: z.array(z.enum(["session", "always", "session-commands"])).max(3).optional(),
     })
     .strict(),
   z

@@ -242,6 +242,11 @@ recovery remain separate responsibilities.
 
 ## Preparation and Retrieval
 
+Preparation status identifies failures by the current source path; the renderer
+does not reconstruct source names from retired hidden-note formats.
+`semanticIndexing.state` is the single wire description of semantic indexing
+availability and progress; duplicate configuration flags are not emitted.
+
 `server/state-db.ts` owns the startup preparation-storage check: load the native
 addon in the actual server runtime, round-trip a disposable WAL database in app
 data, and verify the existing status database permits a write transaction without
@@ -323,8 +328,9 @@ evaluate that path as shell code or share a mutable temporary constraint copy.
   silently fall back. Key presence is configuration, not health or completion.
 - Retrieval and prepared reads share current-source eligibility and complete-output
   checks. Apply namespace/path/type narrowing before bounded results; report
-  truncation and partial reads. Remap all evidence to visible sources. A legacy
-  derived-path request must resolve through its live source before authorization.
+  truncation and partial reads. Remap all evidence to visible sources. Agent
+  context and file reads expose only source identity; the host resolves prepared
+  output after authorizing the source. AppData paths are not alternate read inputs.
 - Node/Python JSON-RPC is UTF-8 in both directions. The launcher pins the
   process encoding; the daemon also configures its standard streams so direct
   and frozen launches cannot inherit a Windows ANSI code page.
@@ -572,7 +578,7 @@ The updater re-enables the window and can be retried after the draft is resolved
   its own console, polls readiness, and retires that run after success,
   cancellation, or the shared ten-minute deadline.
 - Each OpenQuill chat owns an authenticated loopback OpenCode process; each Codex
-  chat owns its app-server/thread. After a Default turn, the host may prepare one
+  chat owns its app-server/thread. After a StashBase Agent turn, the host may prepare one
   unused OpenCode process and its MCP connection for the next chat. Claiming that
   spare transfers exclusive ownership, including its private attribution id;
   active chats never share it. Window, project, account and instruction
@@ -686,7 +692,7 @@ The updater re-enables the window and can be retried after the draft is resolved
   An explicit agent selection atomically saves both the project choice and the
   user-wide `lastSelectedAgent`. The preferences response supplies the fallback
   for unchosen projects: that selection, an existing remembered project choice,
-  or Default when neither exists. Model and effort writes preserve it;
+  or StashBase Agent when neither exists. Model and effort writes preserve it;
   removing a project does not clear it. The renderer reads preferences on project
   entry, so an already open Welcome window sees another window's later choice.
   Failed preference reads/writes remain visible.
@@ -741,7 +747,7 @@ The updater re-enables the window and can be retried after the draft is resolved
   may have changed, and the shell reconciles it the same way. Reads, listings,
   searches, and questions report nothing.
 - Shared runtime instructions compose the role and internal conversation and
-  tool-routing policy in `server/agent-runtime-instructions.ts`. Default and native adapters use that
+  tool-routing policy in `server/agent-runtime-instructions.ts`. StashBase Agent and native adapters use that
   same composition; provider-native prompts remain in place. The policy owns
   the default to answer in Chat and the requirement for a user request or
   applicable loaded project workflow before file output. It guides model
@@ -758,7 +764,7 @@ The updater re-enables the window and can be retried after the draft is resolved
   as tight `$...$` and dollar amounts as ordinary text, matching the shared rule,
   and to put paste-ready reply text in a fenced `text` block, which the
   transcript gives its own Copy.
-- Default receives explicit transient attachment references in the prompt
+- StashBase Agent receives explicit transient attachment references in the prompt
   protocol. `server/routes/attach.ts` binds uploads to an explicit registered
   project and records their digest; `server/agent-attachments.ts` validates
   ownership and unchanged bytes, bounds preparation, and emits native file parts.
@@ -890,8 +896,8 @@ The updater re-enables the window and can be retried after the draft is resolved
   Codex advertises supported approval scopes to the renderer. Session decisions
   map to native command/file decisions or permission grants; MCP persistence
   reads the request's `_meta.persist` and returns only an offered scope in response
-  metadata. Codex owns remembered grants; StashBase does not cache blanket tool
-  authorization. Native automatic-review denials remain visible and are not replayed.
+  metadata. Codex owns its remembered grants; StashBase does not cache blanket
+  tool authorization for Codex. Native automatic-review denials remain visible and are not replayed.
   Read/orientation/reindex may use the low-risk path. Document writes remain
   permissioned and Review never grants a write in advance. Edit policy grants only its
   bounded writes; move/delete/commands/network/broader access require their own
@@ -917,7 +923,15 @@ The updater re-enables the window and can be retried after the draft is resolved
   on an existing thread. Reviewer-only changes preserve the native sandbox;
   leaving Plan restores the resolved workspace sandbox when available. Mode
   changes during an active turn are ignored.
-  Claude maps native modes. Headless `agy` cannot ask the reader, so Antigravity
+  Claude maps native modes. `agent.ts` serializes live mode changes, updates its
+  callback policy only after native acceptance, and publishes `access-mode`
+  events from acknowledgements and native init/status reports. Failure retains
+  the actual mode with a visible notice. A prompt arriving during a switch waits;
+  failure stops that prompt before dispatch, and Stop retires it without waiting
+  for the mode request. Native fallback reports take precedence over a pending
+  acknowledgement. The renderer reconciles both the selection and transport's
+  applied mode, so reconnect/readiness cannot replay a rejected choice.
+  Headless `agy` cannot ask the reader, so Antigravity
   runs with `--dangerously-skip-permissions` and every tool call passes the
   approval hook. `server/routes/antigravity-hook.ts` reviews a call only for the
   live Antigravity session named by the private attribution id its process
@@ -926,12 +940,25 @@ The updater re-enables the window and can be retried after the draft is resolved
   run's own rules. `server/antigravity-protocol.ts` owns the policy: reads pass,
   Edit passes ordinary writes inside the bound project through
   `agent-file-permissions.ts`, Auto adds read-only command lines
-  (`isReadOnlyCommand`: known programs, pipes only, no chaining, substitution
-  or redirection), web searches and query-free page reads, Plan denies anything
+  (`isReadOnlyCommand`: a narrow POSIX subset with decoded quoted arguments,
+  known programs/options, pipes only, no unquoted glob expansion, chaining,
+  substitution or redirection). Options that can write or run programs require
+  approval, including quoted and combined forms. Git requires approval because
+  repository configuration can invoke helpers; Windows commands ask because the
+  parser does not establish PowerShell/cmd semantics. This is a command syntax
+  policy, not process isolation or verification of executables on PATH.
+  Auto also passes web searches and query-free page reads, Plan denies anything
   that could change the project, and the rest becomes an approval card. A card
-  withdrawn by the hook, Stop, turn end, or disposal denies. Auto launches
+  for a command offers the distinct `session-commands` scope: an explicit reply
+  to that pending command grants `run_command` and `send_command_input` across
+  turns of that live session. `antigravity-session-runtime.ts` owns the grant;
+  it never persists, crosses sessions, or applies to non-command tools. A mode
+  change clears it and denies pending cards. Plan, conversation attribution,
+  turn lifetime and hook cancellation are checked before any remembered grant.
+  A card withdrawn by the hook, Stop, turn end, or disposal denies; stale or
+  unsupported scopes cannot create authority. Auto launches
   `agy` like Edit; native Auto is never used, because it decides inside the CLI
-  past the hook and refuses StashBase's MCP tools. Default maps Ask/Edit/Plan to OpenCode profiles;
+  past the hook and refuses StashBase's MCP tools. StashBase Agent maps Ask/Edit/Plan to OpenCode profiles;
   Auto uses the Edit profile with host-owned review. Edit and Auto share
   `agent-file-permissions.ts` with the other adapters, granting only
   ordinary StashBase document writes inside the bound project (including
@@ -954,7 +981,7 @@ The updater re-enables the window and can be retried after the draft is resolved
   using `agentCliPath` to restore CLI directories omitted by desktop launchers.
   Its private home does not provide the user's interactive shell setup;
   commands still require their dependencies to be installed and discoverable.
-- `server/opencode-runtime.ts` owns Default's project-only skill discovery.
+- `server/opencode-runtime.ts` owns StashBase Agent's project-only skill discovery.
   Its private home/config and disabled native external/upward config discovery
   prevent importing user-global and ancestor skills from non-Git writing folders.
   Native skill paths are explicitly relative to the bound project. Because the
@@ -1110,7 +1137,9 @@ data migration is not required by [maintenance policy](../MAINTENANCE.md#previou
   may clear matching saved credentials. Malformed successful responses are not
   evidence of revocation. Network, timeout, rate-limit, and server failures preserve them.
   Credits and billing return 401 when authentication is lost during their request,
-  as they do for a request begun signed out; other upstream failures remain 502.
+  as they do for a request begun signed out. A replaced signed-in session returns
+  an account conflict. Referral and guarded Checkout requests preserve the
+  allowlisted business codes and retry timing.
   Their renderer request owner re-reads the authoritative account query after a
   typed authentication refusal, only while its initiating cached identity remains
   current. Confirmed identity changes invalidate Agent readiness. A new email
@@ -1118,6 +1147,19 @@ data migration is not required by [maintenance policy](../MAINTENANCE.md#previou
   retain sign-in and Retry; recovery does not replay billing mutations.
   Unreadable Auth responses retain upstream status, content type, request ID and
   safe parse/transport causes. Parser body excerpts never enter diagnostics.
+- Host account transport owns referral preview, binding, history, grant reads,
+  the account's recent reward activity, and versioned Checkout. Shared HTTP schemas validate the cloud and loopback
+  payloads. Loopback requests use an opaque Node-owned generation that stays
+  stable through access-token refresh. Node checks it before sending, after
+  reading, and before retrying on 401. Only Node handles the canonical auth
+  subject and cloud bearer token. Renderer caches and command lifetimes follow
+  the generation. A cross-window notification carries only a refresh hint.
+- Node keeps the pending code and current request identity for the signed-in host
+  session. Another window sees the same Checkout readiness. Claim and Checkout
+  cannot run simultaneously in the desktop host, and the API remains responsible
+  for cross-client serialization, eligibility, and durable payment recovery.
+  The renderer must re-read the host identity before handing a result to the
+  browser. OAuth and billing return links carry no invitation or credential data.
 - `server/hosted-auth-transport.ts` sends desktop Auth exchange, refresh, profile
   and logout requests through `electron/account/auth-network.ts`. Electron owns
   an in-memory Chromium session in system-proxy mode; Node retains PKCE, session
@@ -1184,14 +1226,15 @@ data migration is not required by [maintenance policy](../MAINTENANCE.md#previou
   Hosted quota failures distinguish insufficient request credits from
   insufficient turn budget and preserve their recovery classification through
   the native runtime message boundary. `server/hosted-agent-models.ts` reads
-  the approved model profiles. Each OpenQuill chat reads them once at start
-  and configures its OpenCode process with the same list, so stored prompts
-  name their profile and compaction uses that profile's limits. Default uses the
-  service's default profile for its own requests and Auto permission review over
-  v1. OpenCode keeps native sub-agents disabled. The chat's stdio MCP host
+  the approved model profiles. Each OpenCode chat uses its startup catalog
+  for native prompt metadata and compaction limits. StashBase Agent omits
+  profile selection headers for its model calls and Auto permission reviews
+  over v1. The gateway selects the current default for a new root turn, pins
+  it for the turn, and checks context against the selected model. OpenCode
+  keeps native sub-agents disabled. The chat's stdio MCP host
   exposes the same built-in project operations as the HTTP transport, bounded
-  by the chat's project scope. Changed or withdrawn model profiles leave the
-  broker as 422, outside native retries, and classify as `model-changed`.
+  by the chat's project scope. The broker surfaces hosted model refusals
+  outside native retries and can classify them as `model-changed`.
   Versions, limits, and upstream identity stay in the host; the listing keeps
   the hosted catalog in memory only. Hosted quota/accounting and Stripe
   billing stay external; the API owns monthly credit grants and first-subscription
@@ -1199,7 +1242,9 @@ data migration is not required by [maintenance policy](../MAINTENANCE.md#previou
   the monthly ledger; the existing `paidThrough` field is the confirmed access
   end for either. The API keeps trials recognizable as `active` in the legacy
   `status` field and supplies their actual state in `subscriptionStatus`; the
-  renderer prefers the latter and falls back for older servers. Ledger decisions
+  renderer prefers the latter and falls back for older servers. Available Agent
+  credits come from the published `credits-v1` total, with fixed-point source
+  amounts for display. A base balance alone cannot gate an Agent turn. Ledger decisions
   remain server-owned. The desktop displays the published monthly amount and terms
   without deciding eligibility; it exposes bounded usage, plans, and
   subscription status. The host requests Checkout and Portal pages with the
@@ -1241,7 +1286,7 @@ billing presentation independently of the runtime catalog; moving a shortcut
 does not create another account session or credential store.
 
 Credit snapshots are shared through Settings' query owner. App composition
-invalidates that query on Default turn completion independently of telemetry
+invalidates that query on StashBase Agent turn completion independently of telemetry
 transport; account-menu opening, focus and bounded polling refresh the same key.
 The hosted usage endpoint exposes reservation percentages only with explicit
 `include=reservations`, preserving the strict response contract of installed
@@ -1779,6 +1824,12 @@ remain a documented trust gap, not permission to expand the boundary.
 Executable configurations own exact layering, lint, coverage, size, duplication,
 and unused-code rules. Do not reproduce their inventories here. Primitive/story
 reachability complements unused-code analysis, which counts test-only callers.
+`pnpm check:unused` follows host and renderer together so shared contracts retain
+real consumers across workspaces. `knip.config.js` declares runtime-loaded workers,
+Electron boundaries, packaging hooks, and subprocess entries; ordinary script
+helpers must be reachable from their callers. Host TypeScript also rejects unused
+locals after exports are removed. Reachability is not proof of product necessity.
+Architecture lint fixtures and renderer lint both use the pinned `vp lint`.
 
 One token/geometry/motion system serves app and catalog through shared providers.
 Server-rendered pages opened outside the renderer restate those token values
@@ -1800,9 +1851,26 @@ justified and bounded. Stories/axe do not prove painted contrast or composition.
 
 ## Native Lifecycle and Updates
 
+Microsoft Store installations are identified by Electron's `process.windowsStore`.
+The update manager exposes a Store-managed state without NSIS checks, downloads,
+listeners or installation. The host owns the fixed Store listing URL. MSIX owns
+protocol registration and the Windows notification identity; startup must not
+replace them with the ordinary installer registrations. Packaged runtime and
+stdio MCP remain the same full-trust processes, with data outside the read-only
+installation directory. Store package generation belongs to the
+[release pipeline](release-pipeline.md#microsoft-store-msix).
+Release automation owns Store submission receipts and channel verification;
+runtime update code never receives Partner Center credentials. A generated or
+submitted MSIX is not evidence of Store publication. Store API retries may edit
+only the submission identified by the persisted release receipt, and publication
+checks must match the target package version. External certification does not
+block publication of the other desktop channels.
+
 Main owns launch identity, save barriers, retirement tombstones, and shutdown.
 Readiness must match the spawned instance, not merely a listener or PID.
 Each health probe uses a fresh connection and a bounded whole-response deadline.
+Incompatible listeners are rejected using that health response alone; startup
+does not probe retired endpoints to identify old installations.
 Port arbitration uses a short 300 ms probe; once a child is owned, a health
 response may take up to one second, capped by the remaining startup budget.
 Slow valid responses must not be repeatedly discarded by the arbitration timeout.

@@ -58,7 +58,7 @@ directory has to be added to the script.
 
 The default acceptance is J01: open an empty folder, prepare/sign in to the
 chosen Agent, receive a completed reply, update when needed, and return without
-another login. Exercise Default, Claude, Codex, and Antigravity.
+another login. Exercise StashBase Agent, Claude, Codex, and Antigravity.
 
 Run `pnpm check` at the end of a change. It checks types and `pnpm test:core`:
 full-window onboarding scenarios, host setup and file-preservation rules, and
@@ -94,7 +94,11 @@ check architecture, or collect coverage. `pnpm check:web` is the complete
 renderer audit for CI and architecture/toolchain changes, including coverage,
 accessibility, static checks, and both builds. Ordinary local UI work uses the
 core gate, formatting/lint, and affected tests.
-Build and lint commands do only their named work.
+`pnpm check:unused` checks host, scripts, shared contracts, and renderer as one
+workspace graph; it is also the unused-code stage of `check:web`. Dynamic worker
+and packaging entries are declared in `knip.config.js`, not excluded from checks.
+Host type checking rejects unused locals as well as unused public declarations
+reported by Knip. Build and lint commands do only their named work.
 Speech owner checks live in `server/speech/*.test.ts`; renderer recovery uses
 the conversation/composer and General settings checks. The native command uses
 the public audio fixture and verifies the pinned model checksum, completed text,
@@ -215,7 +219,7 @@ state database for diagnosis instead of deleting it as an automatic repair.
   `%APPDATA%\StashBase\logs\` on Windows, `~/.config/StashBase/logs/` on Linux
 - Useful env vars: `STASHBASE_LOG=debug`, `STASHBASE_PYTHON=/path/to/python`, `STASHBASE_BUILD_EXTRACT=1`
 
-With `STASHBASE_LOG=debug`, Default Agent logs model-catalog and native connection
+With `STASHBASE_LOG=debug`, StashBase Agent logs model-catalog and native connection
 times, spare-runtime readiness, and each model request's headers, first bytes,
 first visible text, and elapsed time. Requests include the profile and turn id;
 input/output and cache token counts appear when the gateway supplies them.

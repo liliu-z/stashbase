@@ -38,7 +38,7 @@ export function agentDefinition(overrides: Partial<Agent> = {}): Agent {
   return {
     abilities: plainAbilities,
     id: 'stashbase',
-    label: 'Default',
+    label: 'StashBase Agent',
     models: [],
     needsSignIn: false,
     ready: true,
@@ -121,7 +121,6 @@ export function agentContextPort(overrides: Partial<AgentContextPort> = {}): Age
       folder: 'Research',
       kind: 'direct' as const,
       path: `${source.folderPath}/${source.path}`,
-      readPath: source.path,
       reason: '',
       sourceFormat: 'md',
       sourcePath: source.path,

@@ -49,6 +49,60 @@ The map is navigation, not proof that every caller has been reviewed.
 
 ## J01: Onboarding
 
+**Microsoft Store distribution (2026-11-25):** The Windows release Adapter
+produces an unsigned MSIX submission artifact through MakeAppx; the manual
+`build-msix.yml` path reuses the same Adapter after the exact-commit CI gate.
+The manifest owns package identity and OAuth/billing protocol registration.
+`electron/update-manager.cjs` prevents NSIS updates inside MSIX, and native
+notifications retain Windows' package identity. Focused tests cover staging,
+version admission, update isolation and protocol ownership. Local core checks,
+release contracts, 49 affected renderer tests, fresh builds and built Electron
+smoke passed; the Store settings Story was inspected visually. The 2.19.1 hosted
+MakeAppx build and Partner Center acceptance passed, and submission
+1152921505702500089 entered certification. Signed Store installation, first
+replies across all four Agents, OAuth/billing return, native notifications and
+Store updates remain unverified until the corresponding runtime passes complete.
+
+**Release channel automation (2026-11-25):** The release coordinator invokes
+`release-channels.yml` after publication. Store submission/tracking belongs to
+`scripts/store-release.mjs`; durable GitHub deployment receipts isolate retries
+from unrelated drafts. `scripts/check-release-channels.mjs` checks public assets,
+updater metadata, CDN, Brew and website download destinations, with a pending
+global commit status until the matching Store package is published. Focused
+fixtures cover submission interruption, receipt loss, foreign draft refusal,
+rejection, version conflicts and inconsistent channels. The Entra application,
+Partner Center association and three repository secret entries were configured
+on 2026-11-25. Hosted read-only run 45552682340 authenticated successfully and
+verified GitHub, CDN, Brew and all four live website download destinations for
+v2.19.1; Store returned Certification and aggregate completion remained pending.
+Scheduled run [45738410131](https://github.com/liliu-z/stashbase/actions/runs/45738410131)
+on 2026-11-26 verified every public channel and Store publication of 2.19.1.0;
+the aggregate status reached success. Store artifacts now carry the actual
+checkout commit and package digest, independently of the workflow's main ref.
+Focused fixtures cover delayed-main/tag provenance and same-size asset conflicts.
+The Store CLI fixture covers correcting a tentative artifact run, rejecting an
+untrusted replacement, preserving bound receipts and read-only checks. A workflow
+contract check guards retention of queued releases behind channel monitoring.
+The v2.19.2 [release run](https://github.com/liliu-z/stashbase/actions/runs/45855601916)
+passed Windows packaging/provenance validation and committed API submission
+1152921505702517725 (initially CommitStarted). The website audit distinguishes
+direct installers from the Store listing, retaining the Windows installer check
+while validating the Store product address. Installed-app update acceptance
+and the Store-installed runtime remain unverified.
+
+**Permission changes (2026-11-24):** The core gate and focused Claude,
+Antigravity and renderer session checks pass for mode reconciliation and
+command approval. The persistent Claude and Antigravity verification profiles
+have no installed native CLI; provider sign-in, a real first reply, Auto fallback
+and a packaged pass were not completed for this change. The developer's
+installed CLIs and credentials were not substituted. Controlled permission
+evidence is recorded in [J06](#j06-agent).
+
+**StashBase Agent name (2026-11-24):** Chat and Settings now show
+StashBase Agent for the existing `stashbase` runtime. The onboarding gate
+checks the chooser and sign-in flow, and Chromium Storybook checks showed the
+new name in the open chooser and the 460 px Agents settings layout.
+
 **Desktop startup events (2026-11-18):** main records `server_start_initiated`
 before network/server preparation and exactly one observed success or failure
 per shared readiness attempt. App-session, attempt and host-instance IDs join
@@ -431,7 +485,8 @@ documentation and test-inventory checks, and the server build.
 **Readiness evidence (2026-10-18):** `electron/main-probe.cjs` owns bounded fresh
 loopback probes and preserves the final result, identity mismatch field, count
 and timing in startup diagnostics. `main-probe.test.cjs` drives real HTTP
-refusal/stall/status/JSON/identity cases and verifies timeout evidence without
+refusal/stall/status/JSON/identity cases, rejects incompatible listeners without
+probing other endpoints, and verifies timeout evidence without
 weakening spawned-instance ownership. The production Windows 8.5-second listen
 followed by a ten-second readiness timeout remains unexplained; the new evidence
 separates its possible causes on subsequent occurrences.
@@ -1070,6 +1125,13 @@ Host/services: `server/folder.ts`, `server/github-import.ts`, `server/project-fi
 
 ## J03: Documents
 
+`ui/markdown/writing-aids.test.ts` exercises the real editor's text, row and
+column selections. Counts include every selected cell and refresh when a
+selection expands while its head cell stays fixed.
+An isolated macOS Electron pass using the built renderer selected a row through
+the table UI and verified the visible count and highlighted cells. This does not
+establish Windows/Linux packaged rendering.
+
 **Rename literal preservation (2026-11-20):** `server/links.ts` uses CommonMark
 positions to confirm inline links/images before matching their destinations;
 escaped prose, inline code, fenced/indented code and raw HTML are excluded. `server/links.test.ts` checks that live
@@ -1418,6 +1480,18 @@ subresources. Route tests cover same-size writes with restored mtime, stylesheet
 changes, dependency deletion/restoration, explicit project scope, base URLs,
 entities, and refusal to follow outside-project symlinks. Dynamically loaded
 resources and transitive CSS/JS dependencies are not tracked.
+**Stale HTML after an Agent edit (2026-11-25):** a newer asset version reached
+`ui/html/preview-layers.ts` and mounted its replacement frame, which React then
+discarded about 20 ms later: the version arrives through the query's external
+store at sync priority, while the shown page's own ready signal stayed queued
+at default priority, and React does not keep a render-phase update in the base
+state of a hook with a skipped update. The recorded generation survived in a
+separate state, so the tab stayed on the old page until reopened. The generation
+and its layers are now one state and are derived again together.
+`html/document.test.tsx` reproduces the sync-priority arrival after the shown
+page settled. An isolated development-renderer Electron fixture, with in-place
+and rename writes, now shows the replacement page; before the change, the
+production renderer dropped it the same way.
 The built host also detected a data-only edit in an isolated copy of the reported
 SEO dashboard and served the updated script without changing the
 HTML bytes. The data-only update has not been visually confirmed in that built
@@ -1779,6 +1853,11 @@ Host/services: `server/file-save.ts`, `server/text-file-transaction.ts`,
   expand script/network authority.
 
 ## J04: Preparation
+
+Preparation readiness uses current source-path failure records directly.
+`preparation/domain/readiness.test.ts` covers failure precedence over pending
+work and summary deduplication; `server/app-config.test.ts` verifies the single
+semantic indexing state without contacting the embedding provider.
 
 **Replaced app working directory (2026-11-02):** 98 different PDFs on one macOS
 2.18.3 installation failed before batch execution with `ENOENT`. The live host's
@@ -2993,6 +3072,18 @@ ESM imports on Windows.
 This establishes adapter/native protocol behavior, not live-model judgment,
 the owner's X script, or a released desktop build.
 
+**Permission reconciliation (2026-11-24):** `agent.test.ts` exercises Claude's
+native init/status mode reports, serialized live switches, failure notices,
+callback grants only after acceptance, prompts waiting for a switch, cancellation
+and disposal. Renderer session/transport tests cover native fallback without
+replaying a rejected mode; the composer describes the four adapters separately.
+Antigravity's command tests cover quoted and concatenated options, combined
+flags, command execution options, clock-setting operands, glob expansion and
+malformed pipelines. Unknown syntax, Git and Windows commands require approval
+unless explicitly granted for the live session. These fixtures establish host
+policy and protocol behavior, not real-provider Auto classification or fallback
+availability; native-provider and packaged verification remain open.
+
 **Requested external writes (2026-10-22):** `agent-runtime-instructions.ts` routes
 requested external output through native tools without changing the chat's
 project. Claude keeps native write tools for external targets and denies
@@ -3170,7 +3261,38 @@ gates, host types, account contracts, documentation checks, Electron boundary
 tests and the built native smoke. The built scheduled-downgrade Story was
 inspected and its confirmation/back flow driven; no live payment was initiated.
 
-**Default Agent billing:** Settings -> Agents shows the subscription, reached also
+**Desktop invitations and rewards (D1):** Settings → Account reads the
+current invitation, anonymous history, credit grants and recent personal
+entitlement activity through the account
+adapter and `server/routes/referrals.ts`, independently of Agent installation.
+`server/referral-account.ts` guards claim and Checkout with the signed-in session
+generation, the accepted code and campaign version, and the current referral
+revision. Closing Settings leaves the Node attempt recoverable. A browser return
+refreshes subscription and referral state. The Account tests cover a binding
+that completes later, explicit skip, the campaign-pinned Checkout price, and
+consent to paying immediately. The host tests cover a competing Checkout during
+claim, same-choice retry, same-price benefit switching, and rejection of an old
+session after a same-account re-sign-in. A renderer test withdraws the old
+account view while a peer-window identity change is being read. J01's controlled
+StashBase Agent flow uses a zero-base positive-bonus fixture and completes a
+reply. A Chromium pass at 460 px drove the Account Story through invitation
+acceptance, immediate-payment consent, dismissal, and a switch back to rewards.
+The Story and focused Account tests verify recent activity and stable ID
+deduplication alongside grant balance and expiry.
+`settings/ui/agents/allowance-row.tsx` keeps the monthly base-credit meter above
+the detailed balance in Settings, using the same remaining percentage as the
+sidebar. The Account panel refresh test exercises a credits-v1 balance rounding
+to 92% and changing to 45% on focus; the invitation flow keeps a 0% base meter
+beside a positive bonus balance. The Connected Account Story uses a detailed
+monthly balance. A Chrome visual pass of that Story confirmed the 92% label,
+proportional meter, and balance details without overlap or clipping. This is
+controlled renderer evidence, not a packaged-application check.
+The built Node host passed guarded Checkout and folder-free referral reads
+against a controlled API. The built native Auth smoke verified the credits-v1
+request through the system proxy. Live billing, reward settlement, and a
+real-provider bonus-funded desktop reply remain external verification.
+
+**StashBase Agent billing:** Settings → Account shows the subscription, reached also
 from the sidebar account menu, through
 `settings/hooks/use-billing.ts` and `settings/ui/agents/subscription-rows.tsx`.
 `server/hosted-account.ts` calls the hosted billing plans, status, Checkout, and
@@ -3650,8 +3772,11 @@ Project choice and first Send: `renderer/src/features/agent/application/project-
 - **Driven Runtime Pass:** isolated built-app seeded-Claude-history passes
   exercise restore, copy/edit actions, timestamps, and Chat-pane controls without
   a live signed-in runtime. A window-authorized read pass (2026-09-14) proves
-  source/prepared-path parity and stale/deleted-source refusal with seeded PDF
-  output, not a native preparation or model turn.
+  prepared-source reads and stale/deleted-source refusal with seeded PDF output,
+  not a native preparation or model turn. Its historical derived-path parity no
+  longer describes the protocol: the 2026-11-26 source-only contract removes
+  `readPath` and reverse lookup. `project-file-reader.test.ts` covers source-path
+  reads, stale/failed/cancelled preparation, and rejection of internal AppData paths.
   A built-app pass (2026-09-15) with an isolated project and controlled agent
   HTTP/socket events verifies draft reachability, mode switches, paused queues
   after Stop/failure/connection loss, same-session reconnect without resend,
@@ -3775,7 +3900,7 @@ and `server/antigravity-history.ts` records the conversations StashBase chats
 start. `antigravity-agent.test.ts` covers launch flags and instructions,
 streamed text and tool rows, the history record and its project scope, process
 reuse and restart on a model change, read/write/command decisions per mode,
-always-answers, withdrawn and post-Stop approvals, Stop and resume, empty
+one-off and session-command answers, withdrawn and post-Stop approvals, Stop and resume, empty
 `SUCCESS`, a crash with `AGY_ERROR`, and the hook route's refusal of unknown
 sessions. `antigravity-setup.test.ts` covers sign-in classification, reuse of an
 existing sign-in without launching an interactive login, initial check failures
@@ -3783,6 +3908,15 @@ and cancellation without launching login, the sign-in loop's retirement,
 cancellation and early exit, model-variant grouping, nested
 and flat event forms, setup that keeps the reader's own MCP servers and hooks,
 and the generated POSIX hook launcher against a real local server.
+Session command approval (2026-11-24) uses an explicit `session-commands`
+scope in the shared card. Host checks cover different commands and terminal
+input across turns, one-off approval, non-command isolation, mode reset,
+reopening, Plan, withdrawn hooks, stale replies and Stop. Renderer workspace
+and transport checks exercise the named choice and its scope on the wire;
+the Antigravity Commands Story was visually inspected in Chrome. `pnpm check`,
+26 focused host checks, 25 focused renderer checks, formatting, lint and docs
+passed. This is controlled local evidence; real-provider command execution
+and packaged behavior for this choice remain unverified.
 On macOS (2026-10-23), the sign-in entry checked the locally installed `agy`
 with its real `/usage` probe and reused the existing account without invoking
 the interactive-login launcher. An isolated macOS Electron pass through the
@@ -4228,6 +4362,9 @@ agent turn and is not promised for standalone external MCP clients.
 - **Contract Test:** `pnpm test:server` covers transport/operation parity, authorization, scoped
   direct/prepared reads, bounded windows, format/encoding restrictions, mutations,
   and reconcile. Current/stale/cancelled/orphaned prepared evidence is covered.
+  Prepared reads take the original source path; internal AppData paths are not
+  a second MCP identity. Source-only reader/schema tests cover this contract;
+  a new third-party-client pass for this change remains unproven.
   The J07 Agent text-file regression also exercises the external MCP transport;
   explicit UTF-8 code/configuration access does not grant search eligibility.
 - **Driven Runtime Pass:** a 2026-09-16 isolated source HTTP client initializes
@@ -4531,6 +4668,7 @@ termination does not establish the cause of users' historical disconnects.
 **Status:** Partial.
 
 - **Contract Test:** `server/scheduled-tasks.test.ts` covers lenient parsing,
+  including both `StashBase Agent` and the saved `default` value for the bundled agent,
   single-task edits that keep unknown fields, version conflicts, unreadable files left
   untouched, at-most-once claims, enabled-time cutoff, bounded run history, forward-only
   run reports with their bounded reply excerpt, missed days recorded as one entry in
@@ -4557,7 +4695,7 @@ termination does not establish the cause of users' historical disconnects.
   refresh, recorded Run now in the history, and edited a task in the page with its
   named file as a chip. No live agent turn was driven.
 - **Driven Runtime Pass (Windows):** 2026-10-16, source build with a signed-in
-  Default Agent: a task due at 17:47 was claimed at 17:47:44, sent its chat without
+  StashBase Agent: a task due at 17:47 was claimed at 17:47:44, sent its chat without
   taking the visible chat, and settled as finished with its title. With the task's
   record set to a last run on Oct 13, launching at 20:19 recorded "Missed 2 runs"
   (Oct 14 – Oct 15) when that day's run was claimed, which wrote its brief file and
@@ -4605,7 +4743,7 @@ not the truth of a test's claims or intent metadata.
   [Visual Style](../design-docs/visual-style.md) rules for cards, buttons,
   working buttons, menus, drop targets and dots, and the
   [Glossary](../design-docs/glossary.md) terms for chat, approval and the
-  Default Agent, were applied across the renderer and host copy. Owners:
+  StashBase Agent, were applied across the renderer and host copy. Owners:
   `lib/local/drop-target.ts` (the one drop highlight), `components/ui/menu-item.tsx`
   (`destructive`), `features/workspace/ui/file-tree-menu.tsx` (the tree menu on
   the shared kit, opened by right click or a row's "…"), and

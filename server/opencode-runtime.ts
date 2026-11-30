@@ -96,7 +96,7 @@ export function bundledOpenCodeExecutable(): string | null {
 
 /** Native OpenCode skill reads use ripgrep. Keep Windows independent of a
  * user's PATH and of OpenCode's on-demand binary download. */
-export function bundledOpenCodeRipgrep(): string | null {
+function bundledOpenCodeRipgrep(): string | null {
   if (process.platform !== 'win32') return null;
   const resourcesRoot = process.env.STASHBASE_RESOURCES_PATH?.trim();
   if (resourcesRoot) {
@@ -183,10 +183,8 @@ const modelAbilities = () => ({
   reasoning: true,
 });
 
-/** One OpenCode model per hosted profile, so each stored message names the
- * profile it ran on and compaction follows that profile's own limits. With no
- * readable list, the broker's unversioned default stands in, as it did before
- * profiles existed. */
+/** OpenCode uses the catalog for local message metadata and compaction limits.
+ * The hosted gateway resolves the actual upstream model per turn. */
 function openCodeModels(
   fallback: string,
   profiles: readonly HostedAgentProfile[],
@@ -348,11 +346,11 @@ class OpenCodeRuntime {
           failure: {
             stage: 'authentication',
             code: 'account-required',
-            message: 'Sign in to StashBase to use the Default Agent and its free credits.',
+            message: 'Sign in to StashBase to use the StashBase Agent and its free credits.',
             retryable: true,
           },
         },
-        error: 'Sign in to StashBase to use the Default Agent.',
+        error: 'Sign in to StashBase to use the StashBase Agent.',
       };
     }
     return {
@@ -361,7 +359,7 @@ class OpenCodeRuntime {
       installed: true,
       source: 'bundled',
       state: 'available',
-      bootstrap: { phase: 'ready', progress: 1, message: 'The Default Agent is ready.' },
+      bootstrap: { phase: 'ready', progress: 1, message: 'The StashBase Agent is ready.' },
     };
   }
 
@@ -437,7 +435,7 @@ class OpenCodeRuntime {
       const executable = bundledOpenCodeExecutable();
       if (!executable) throw new Error('The bundled OpenCode runtime is missing.');
       if (this.requireAccount && !getHostedAccountSession()) {
-        throw new Error('Sign in to StashBase to use the Default Agent.');
+        throw new Error('Sign in to StashBase to use the StashBase Agent.');
       }
       await startHostedAgentBroker();
       if (generation !== this.generation) throw new Error('OpenCode startup was cancelled.');
