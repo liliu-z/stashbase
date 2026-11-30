@@ -32,6 +32,17 @@ async function run() {
     try {
       if (script === 'request-authorization-smoke.cjs') {
         require('esbuild').buildSync({
+          entryPoints: [path.resolve(__dirname, 'document-tabs-fixture.jsx')],
+          outfile: path.join(root, 'document-tabs.js'), bundle: true, platform: 'browser', format: 'iife', globalName: 'FixtureDocumentTabs',
+          tsconfig: path.resolve(__dirname, '../../renderer/tsconfig.json'),
+          nodePaths: [path.resolve(__dirname, '../../renderer/node_modules')],
+          define: { 'process.env.NODE_ENV': '"production"' },
+        });
+        require('esbuild').buildSync({
+          entryPoints: [path.resolve(__dirname, '../../server/html.ts')],
+          outfile: path.join(root, 'html.cjs'), bundle: true, platform: 'node', format: 'cjs',
+        });
+        require('esbuild').buildSync({
           entryPoints: [path.resolve(__dirname, '../../renderer/src/features/documents/ui/workspace/frame-input.ts')],
           outfile: path.join(root, 'frame-input.js'), bundle: true, platform: 'browser', format: 'iife', globalName: 'FixtureFrameInput',
         });
