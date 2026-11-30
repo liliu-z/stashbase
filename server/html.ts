@@ -432,6 +432,19 @@ function addScrollBootstrap(html: string): string {
   // Cmd+F / Cmd+G inside the iframe → tell the parent so the find bar
   // opens (or steps) even when focus lives in the sandboxed document.
   document.addEventListener('keydown', function(e) {
+    if (e.defaultPrevented || e.isComposing || e.altKey) return;
+    var tabStep = 0;
+    if (e.ctrlKey && !e.metaKey) {
+      if (e.key === 'Tab') tabStep = e.shiftKey ? -1 : 1;
+      else if (!e.shiftKey && e.key === 'PageDown') tabStep = 1;
+      else if (!e.shiftKey && e.key === 'PageUp') tabStep = -1;
+    }
+    if (tabStep) {
+      // The parent decides whether another tab exists. Leave the frame's
+      // default untouched when there is no available document command.
+      try { window.parent.postMessage({ type: 'stashbase-tab-command', step: tabStep }, '*'); } catch (_) {}
+      return;
+    }
     if (!(e.metaKey || e.ctrlKey)) return;
     var k = (e.key || '').toLowerCase();
     if (k === 'f') {

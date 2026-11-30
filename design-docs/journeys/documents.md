@@ -22,6 +22,7 @@ source mutations, saving, and release guarantees.
    tab as Close does. Ctrl+Tab and Ctrl+Shift+Tab (or Ctrl+PageDown and
    Ctrl+PageUp) move to the next or previous tab, wrapping at the ends; from
    New tab, which sits last, they bring in the first or the last document.
+   These shortcuts also work with focus inside an HTML preview.
    While the tabs overflow the strip, a list beside it names
    every open document with its folder and adds the project path when documents
    from different projects share a relative path. Choosing a document brings it
