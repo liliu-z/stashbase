@@ -182,12 +182,19 @@ function ChatWorkspace({
         }
       />
       {empty && <div aria-hidden className="min-h-0 grow basis-0" />}
-      {/* Keep absolute labels inside the log's clipping, away from the composer. */}
+      {/* Keep absolute labels inside the log's clipping, away from the composer.
+          The log scrolls only vertically: an overflow-y scroller is otherwise
+          sideways-scrollable too, and a touchpad swipe over content wider than
+          the column slid the whole chat off-screen, leaving it blank. Wide
+          content scrolls inside its own box instead. */}
       <div
         aria-busy={activeTurn}
         aria-live="polite"
         aria-label="Chat transcript"
-        className={cn('relative min-h-0 overflow-y-auto', empty ? 'flex-initial' : 'flex-1')}
+        className={cn(
+          'relative min-h-0 overflow-x-hidden overflow-y-auto',
+          empty ? 'flex-initial' : 'flex-1',
+        )}
         ref={logRef}
         role="log"
       >
