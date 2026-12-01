@@ -1,19 +1,21 @@
 # StashBase
 
-**Keep your context in one place for recurring work.**
+**Stop re-explaining your work to AI.** Keep your instructions, templates, and
+past work in one place so AI is ready for your next task.
 
 [![Website](https://img.shields.io/badge/website-stashbase.ai-0a66c2.svg)](https://stashbase.ai)
 [![Release](https://img.shields.io/github/v/release/liliu-z/stashbase?label=release)](https://github.com/liliu-z/stashbase/releases/latest)
 [![License: Apache 2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
 [![Discord](https://img.shields.io/badge/Discord-support%20%26%20chat-5865F2.svg?logo=discord&logoColor=white)](https://discord.gg/zsRZH4PTq9)
 
-StashBase is a free, open-source desktop workspace where your background, notes,
-and instructions stay in local files, ready for Claude, Codex, Antigravity, or
-StashBase Agent on every plan, post, or client project.
+StashBase is a free, open-source desktop workspace where your instructions,
+templates, and past work stay in local files, ready for Claude, Codex,
+Antigravity, or StashBase Agent on LinkedIn posts, client updates, and other
+recurring work.
 
-- **See and control your context.** Keep your background, past work, and
-  instructions in ordinary local files you can review and edit, shared across
-  Claude, Codex, Antigravity, and StashBase Agent.
+- **See and control your context.** Keep your instructions, templates, and past
+  work in ordinary local files you can review and edit, shared across Claude,
+  Codex, Antigravity, and StashBase Agent.
 - **Let your agent handle the upkeep.** Ask your agent to draft, update project
   notes, and organize material directly in your folder. Open `Review` on any
   edited Markdown document to `Keep` or `Undo` each change inline.
@@ -61,8 +63,9 @@ troubleshooting.
    with your existing provider account. If you can't use any of them, the
    built-in **StashBase Agent** is available as a fallback. Sign in to StashBase
    for free monthly credits; [Plus and Pro](https://stashbase.ai/pricing/) add more.
-3. **Work in Chat.** Ask your agent to draft a post, plan, or client update from
-   your project context, or update your notes when details change.
+3. **Work in Chat.** Ask your agent to draft a LinkedIn post, client update, or
+   other recurring piece from your project context, or update your notes when
+   details change.
 4. **Review edits inline.** Open `Review` on any edited Markdown document to
    `Keep` or `Undo` each change.
 
