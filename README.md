@@ -7,10 +7,10 @@
 [![License: Apache 2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
 [![Discord](https://img.shields.io/badge/Discord-support%20%26%20chat-5865F2.svg?logo=discord&logoColor=white)](https://discord.gg/zsRZH4PTq9)
 
-StashBase is a free, open-source desktop workspace where your instructions,
-templates, and past work stay in local files, ready for Claude, Codex,
-Antigravity, or StashBase Agent on LinkedIn posts, client updates, and other
-recurring work.
+StashBase is a free, open-source desktop workspace for recurring work. Keep your
+instructions, templates, and past work in local files, and reuse them with
+Claude, Codex, Antigravity, or StashBase Agent for LinkedIn posts, client
+updates, and more.
 
 - **See and control your context.** Keep your instructions, templates, and past
   work in ordinary local files you can review and edit, shared across Claude,
