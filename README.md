@@ -1,7 +1,6 @@
 # StashBase
 
-**Stop re-explaining your work to AI.** Keep your instructions, templates, and
-past work in one place so AI is ready for your next task.
+**Stop re-explaining your work to AI.**
 
 [![Website](https://img.shields.io/badge/website-stashbase.ai-0a66c2.svg)](https://stashbase.ai)
 [![Release](https://img.shields.io/github/v/release/liliu-z/stashbase?label=release)](https://github.com/liliu-z/stashbase/releases/latest)
