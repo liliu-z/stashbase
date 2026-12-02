@@ -3463,13 +3463,23 @@ untouched runtime, the held pick, and the name mapping; the renderer transport
 re-sends a model picked while the socket was still opening. The reproduction was
 a scratch SDK script against the live CLI, not the packaged application.
 
-**Claude model lock in the composer:** a workspace test drives a catalog fallback
-through an unsent chat and checks that the model picker can still send a new
-selection. The composer tests open the populated chat's panel by keyboard and
-check that the dialog describes the lock, the model stays disabled, and the
-thinking slider remains available. An isolated Electron fixture checked the
-rendered panel and its accessibility description at the first keyboard focus,
-then confirmed empty and notice-only chats still offered model selection.
+**Claude model switch between turns (2026-11-30):** a populated Claude chat can
+change model for its next turn. `server/agent.ts` applies the chosen model when a
+session starts, fresh or resumed (the renderer clears the model on restore, so a
+resumed request carries only the reader's choice for that chat), and accepts
+`set-model` between turns either way. `agent.test.ts` reopens a native session with
+a chosen model and checks it is applied rather than left on the runtime default,
+then switches it between turns. The composer tests open a populated chat's panel by
+keyboard, pick another model, and check the panel's note that the next reply
+re-reads the conversation; empty and notice-only chats show no note. The existing
+Codex model-selection test also verifies that a populated Codex chat can switch
+without the Claude-specific note or accessibility description. A workspace test
+still drives a catalog fallback through an unsent chat to a new selection.
+On 2026-12-02 a temporary Story in real Chrome verified both populated panels,
+the Claude-only note, and selection of another model; screenshots were inspected.
+The combined PR review on the tester's laptop could not exercise a live Claude
+switch because its login had expired. Switching on a real resumed Claude session
+and its cache cost remain unverified.
 
 **Runtime update (2026-10-09):** `server/agent-turn-failure.ts` classifies a
 runtime too old for its model as `runtime-outdated` (observed live: Claude

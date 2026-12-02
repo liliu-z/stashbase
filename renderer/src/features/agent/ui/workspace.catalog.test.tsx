@@ -51,7 +51,7 @@ it('lets a draft Claude chat switch models after a catalog fallback notice', asy
     listeners[0]?.onEvent({ kind: 'ready' });
   });
   expect(screen.getByText(fallback)).not.toBeNull();
-  expect(screen.queryByText(/Kept for this chat/u)).toBeNull();
+  expect(screen.queryByText(/re-reads this chat/u)).toBeNull();
   await user.click(screen.getByRole('button', { name: 'Model: Opus' }));
   await user.click(screen.getByRole('menuitemradio', { name: 'Sonnet' }));
   expect(sent).toContainEqual({ kind: 'select-model', model: 'sonnet' });

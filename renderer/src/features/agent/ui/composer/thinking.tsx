@@ -1,9 +1,8 @@
 /** The composer's model-and-thinking control: one trigger naming the model
  *  the next turn runs on and how hard it thinks, over a panel that holds the
  *  thinking level as a slider and keeps the model list one step deeper, in a
- *  menu of its own. The level is the thing a reader changes turn to turn; the
- *  model is chosen once. It sits beside Send, where the reader looks last
- *  before sending. */
+ *  menu of its own. Both choices apply to the next turn. It sits beside Send,
+ *  where the reader looks last before sending. */
 import { Popover } from '@base-ui/react/popover';
 import { Brain, ChevronRight, RotateCcw } from 'lucide-react';
 import { useId, useRef, useState, type RefObject } from 'react';
@@ -42,11 +41,10 @@ export interface AgentThinkingControlProps {
 
 /** The panel: the model leads, centred at the top with Reset at the corner,
  *  and opens one step deeper to a menu of its own; the level it thinks at
- *  reads under it, quieter, live while the slider below moves. A locked model
- *  says why in visible text: a disabled control cannot show a tooltip. */
+ *  reads under it, quieter, live while the slider below moves. A populated
+ *  Claude chat explains that switching reads the conversation again. */
 function ThinkingPanel({
   choice,
-  modelLocked,
   modelName,
   models,
   onEffortChange,
@@ -54,9 +52,9 @@ function ThinkingPanel({
   panel,
   runtimeUpdate,
   state,
+  switchRereads,
 }: {
   choice: ModelChoice;
-  modelLocked: boolean;
   modelName: string;
   models: boolean;
   onEffortChange(effort: string | null): void;
@@ -65,6 +63,8 @@ function ThinkingPanel({
    *  the name it opened from. */
   panel: RefObject<HTMLDivElement | null>;
   runtimeUpdate?: AgentRuntimeUpdateView | undefined;
+  /** Whether this Claude conversation needs the model-switching note. */
+  switchRereads: boolean;
   state: ThinkingState;
 }) {
   const sizeClasses = useSize();
@@ -80,7 +80,7 @@ function ThinkingPanel({
   const levels = choice.efforts.length > 0;
   const shownLevel = (position >= 0 ? ranked[position] : choice.effort) ?? null;
   const modelText = cn('px-1.5 py-0.5 font-medium text-foreground', sizeClasses.text);
-  const lockReason = useId();
+  const switchNote = useId();
   return (
     <div className="flex flex-col gap-2 px-3 pt-2.5 pb-3">
       {/* Reset's width mirrored on the left, so the model centres on the panel. */}
@@ -88,21 +88,19 @@ function ThinkingPanel({
         <span aria-hidden="true" />
         <div className="flex min-w-0 flex-col items-center gap-0.5">
           {models ? (
-            <DropdownMenu disabled={modelLocked}>
+            <DropdownMenu>
               <DropdownTrigger
                 render={
                   <button
-                    aria-describedby={modelLocked ? lockReason : undefined}
+                    aria-describedby={switchRereads ? switchNote : undefined}
                     aria-label={`Model: ${modelName}`}
                     className={cn(
                       'flex max-w-full cursor-pointer items-center gap-0.5 outline-none',
                       modelText,
                       shape.chip,
                       'transition-colors duration-fast hover:bg-hover data-[popup-open]:bg-hover',
-                      'disabled:pointer-events-none disabled:opacity-50',
                       focusRing(),
                     )}
-                    disabled={modelLocked}
                     type="button"
                   />
                 }
@@ -133,12 +131,12 @@ function ThinkingPanel({
                 : effortLabel(shownLevel)
               : 'Thinking is set by the runtime'}
           </span>
-          {models && modelLocked && (
+          {models && switchRereads && (
             <Popover.Description
               className={cn('text-center text-muted-foreground', sizeClasses.caption)}
-              id={lockReason}
+              id={switchNote}
             >
-              Kept for this chat · Start a new chat to switch
+              Switching re-reads this chat once on the new model
             </Popover.Description>
           )}
         </div>
@@ -200,8 +198,8 @@ export function AgentThinkingControl({
 }: AgentThinkingControlProps) {
   const { effort, models } = activeAgent.abilities;
   const disabled = state.activeTurn;
-  // Catalog notices and startup errors can appear before any conversation content.
-  const modelLocked =
+  // The cache note belongs to Claude; notices and startup errors are not content.
+  const switchRereads =
     activeAgent.id === 'claude' &&
     state.transcript.some((block) => block.kind !== 'notice' && block.kind !== 'error');
   const choice = modelChoice(state);
@@ -270,7 +268,6 @@ export function AgentThinkingControl({
           >
             <ThinkingPanel
               choice={choice}
-              modelLocked={modelLocked}
               modelName={name}
               models={models}
               onEffortChange={onEffortChange}
@@ -281,6 +278,7 @@ export function AgentThinkingControl({
               panel={panel}
               runtimeUpdate={runtimeUpdate}
               state={state}
+              switchRereads={switchRereads}
             />
           </Popover.Popup>
         </Popover.Positioner>
