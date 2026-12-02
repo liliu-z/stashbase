@@ -1,9 +1,8 @@
 /** The composer's model-and-thinking control: one trigger naming the model
  *  the next turn runs on and how hard it thinks, over a panel that holds the
  *  thinking level as a slider and keeps the model list one step deeper, in a
- *  menu of its own. The level is the thing a reader changes turn to turn; the
- *  model is chosen once. It sits beside Send, where the reader looks last
- *  before sending. */
+ *  menu of its own. Both choices apply to the next turn. It sits beside Send,
+ *  where the reader looks last before sending. */
 import { Popover } from '@base-ui/react/popover';
 import { Brain, ChevronRight, RotateCcw } from 'lucide-react';
 import { useId, useRef, useState, type RefObject } from 'react';
@@ -42,9 +41,8 @@ export interface AgentThinkingControlProps {
 
 /** The panel: the model leads, centred at the top with Reset at the corner,
  *  and opens one step deeper to a menu of its own; the level it thinks at
- *  reads under it, quieter, live while the slider below moves. Once the chat
- *  has content, a line under the model says what switching costs: model
- *  caches are separate, so the next reply reads the conversation again. */
+ *  reads under it, quieter, live while the slider below moves. A populated
+ *  Claude chat explains that switching reads the conversation again. */
 function ThinkingPanel({
   choice,
   modelName,
@@ -65,7 +63,7 @@ function ThinkingPanel({
    *  the name it opened from. */
   panel: RefObject<HTMLDivElement | null>;
   runtimeUpdate?: AgentRuntimeUpdateView | undefined;
-  /** Whether the conversation has content a new model would read again. */
+  /** Whether this Claude conversation needs the model-switching note. */
   switchRereads: boolean;
   state: ThinkingState;
 }) {
@@ -200,10 +198,10 @@ export function AgentThinkingControl({
 }: AgentThinkingControlProps) {
   const { effort, models } = activeAgent.abilities;
   const disabled = state.activeTurn;
-  // Catalog notices and startup errors are not conversation a new model reads.
-  const switchRereads = state.transcript.some(
-    (block) => block.kind !== 'notice' && block.kind !== 'error',
-  );
+  // The cache note belongs to Claude; notices and startup errors are not content.
+  const switchRereads =
+    activeAgent.id === 'claude' &&
+    state.transcript.some((block) => block.kind !== 'notice' && block.kind !== 'error');
   const choice = modelChoice(state);
   const [open, setOpen] = useState(false);
   const panel = useRef<HTMLDivElement>(null);

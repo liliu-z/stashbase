@@ -3471,10 +3471,15 @@ resumed request carries only the reader's choice for that chat), and accepts
 a chosen model and checks it is applied rather than left on the runtime default,
 then switches it between turns. The composer tests open a populated chat's panel by
 keyboard, pick another model, and check the panel's note that the next reply
-re-reads the conversation; empty and notice-only chats show no note, and a workspace
-test still drives a catalog fallback through an unsent chat to a new selection.
-The live CLI was not exercised: switching on a real resumed Claude session and its
-cache cost are unverified.
+re-reads the conversation; empty and notice-only chats show no note. The existing
+Codex model-selection test also verifies that a populated Codex chat can switch
+without the Claude-specific note or accessibility description. A workspace test
+still drives a catalog fallback through an unsent chat to a new selection.
+On 2026-12-02 a temporary Story in real Chrome verified both populated panels,
+the Claude-only note, and selection of another model; screenshots were inspected.
+The combined PR review on the tester's laptop could not exercise a live Claude
+switch because its login had expired. Switching on a real resumed Claude session
+and its cache cost remain unverified.
 
 **Runtime update (2026-10-09):** `server/agent-turn-failure.ts` classifies a
 runtime too old for its model as `runtime-outdated` (observed live: Claude

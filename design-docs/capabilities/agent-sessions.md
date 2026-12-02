@@ -235,9 +235,10 @@ for unsent text.
   before its first turn. Between turns, a chat with content can switch model for its
   next turn, including a restored chat; the chat keeps that choice when its session
   reopens, and a restored chat stays on the runtime's own model until the reader
-  chooses one. Model caches are separate, so the panel says the next reply reads
-  the conversation again once; catalog notices and startup errors alone are not
-  such content. Thinking stays adjustable between turns.
+  chooses one. For Claude, the panel explains that switching reads the conversation
+  again on the new model; this cache note is specific to Claude. Catalog notices
+  and startup errors alone are not conversation content. Thinking stays adjustable
+  between turns.
 - StashBase Agent discovers user skills only in the bound project's `.agents/skills`,
   `.claude/skills`, `.opencode/skills`, and `.opencode/skill` directories. It does
   not import global or ancestor skills. This is its default behavior, without a

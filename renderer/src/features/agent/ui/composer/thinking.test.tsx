@@ -112,12 +112,19 @@ describe('agent composer model-and-thinking control', () => {
     expect(screen.getByRole('dialog', { name: 'Model and thinking' })).not.toBeNull();
   });
 
-  it('keeps the model one step deeper and marks the one that will run', async () => {
+  it('lets a populated Codex chat switch models without the Claude cache note', async () => {
     const { onModelChange, user } = renderControl({
-      state: sessionState({ models: [GPT, MINI] }),
+      state: sessionState({
+        models: [GPT, MINI],
+        transcript: [{ id: 'u1', kind: 'user', text: 'Summarize the plan' }],
+      }),
     });
 
     await user.click(screen.getByRole('button', { name: 'Model and thinking: Codex Max, Medium' }));
+    expect(screen.queryByText(/re-reads this chat/u)).toBeNull();
+    expect(
+      screen.getByRole('button', { name: 'Model: Codex Max' }).hasAttribute('aria-describedby'),
+    ).toBe(false);
     await user.click(screen.getByRole('button', { name: 'Model: Codex Max' }));
 
     // The runtime named its default, so the list needs no Default row.
