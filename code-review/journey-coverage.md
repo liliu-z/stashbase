@@ -2394,20 +2394,20 @@ position. The Story's geometry assertions need a real browser; the DOM test
 runner alone does not establish layout correctness. Packaged reproduction on
 the reporting installation remains unverified.
 
-**Transcript never scrolls sideways (2026-11-30):** on Windows a reader's chat
-went blank, then showed replies cut off at the left. The transcript scroll area in
-`ui/workspace.tsx` set only `overflow-y-auto`, which makes it horizontally
-scrollable too, and reply prose (`shared/ui/markdown-prose.ts`) let a long path,
-URL or inline code without a break point extend past the column; a sideways
-touchpad swipe then slid the whole chat off-screen. Reply prose now wraps such
-tokens (`overflow-wrap: break-word`, chosen over `anywhere` so wide tables keep
-scrolling instead of wrapping by letter), display math scrolls inside its own box
-like code blocks and tables, and the scroll area hides horizontal overflow as a
-backstop. A scratch real-Chromium page mirroring the log, column and prose rules
-measured a 60px overflow and a 60px sideways scroll after a horizontal wheel on the
-old CSS, and none on the new; the prose rule alone was sufficient. The DOM test
-runner cannot show layout, and the packaged app on the reporting machine was not
-rechecked.
+**Transcript never scrolls sideways (2026-11-30; review clarified 2026-12-02):**
+the transcript scroll area in `ui/workspace.tsx` set only `overflow-y-auto`,
+which also permits horizontal scrolling. A wide display formula could overflow
+its column and a sideways touchpad gesture could move the whole chat off-screen.
+Display math now scrolls inside a bounded box in `shared/ui/markdown-prose.ts`,
+and the transcript hides horizontal overflow. Code blocks and tables retain
+their own scrolling. Long paths already inherited `overflow-wrap: break-word`
+from `components/ui/chat-message.tsx`; the explicit prose rule is defensive,
+not the reproduced fix. The original scratch-page path comparison omitted that
+wrapper, so it does not establish a path-wrapping regression in the application.
+The tester applied PRs #284–#286 together on latest main on their laptop,
+reproduced the slide with a wide formula, and confirmed the fix. The DOM runner
+cannot establish layout, and the packaged app on the original reporting machine
+remains unverified.
 
 **Startup readiness in the composer (2026-10-26):**
 `hooks/use-agent-catalog.ts` follows running preparation until the host reports

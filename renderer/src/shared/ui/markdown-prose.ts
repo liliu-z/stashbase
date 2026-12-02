@@ -3,8 +3,8 @@
  * transcript and shared reply surfaces.
  */
 export const MARKDOWN_PROSE_CLASS = [
-  // A path, URL or inline code with no space to break at wraps instead of
-  // widening the chat column, which would let the whole chat slide sideways.
+  // Keep wrapping explicit for shared reply surfaces. ChatMessage already
+  // supplies this rule through inheritance in the transcript.
   'min-w-0 text-ui-14 leading-[1.6] wrap-break-word whitespace-normal text-foreground',
   '[&>*:first-child]:mt-0 [&>*:last-child]:mb-0',
   '[&_p]:my-3 [&_p]:whitespace-normal',
