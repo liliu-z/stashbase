@@ -576,7 +576,7 @@ function account(f: ReturnType<typeof fixture>, userId?: string) {
   f.service.identityChanged();
 }
 
-test('login links the preceding anonymous history and restores the same account across restarts', async () => {
+test('login links anonymous history and keeps the account after logout, restart and re-login', async () => {
   const f = fixture();
   f.service.capture({ event: 'app_active', mode: 'welcome' });
   await f.service.flush();
@@ -594,8 +594,38 @@ test('login links the preceding anonymous history and restores the same account 
   await restarted.flush();
   assert.equal(f.sent.at(-1)!.body.distinct_id, 'user:user-A');
   assert.equal(f.sent.filter(({ body }) => body.event === '$identify').length, 1);
-  for (const value of ['private@example.com', 'secret-access', 'secret-refresh']) assert.equal(JSON.stringify(f.sent).includes(value), false);
+  f.setConfig({ ...f.config(), account: {} });
+  restarted.identityChanged();
+  restarted.capture({ event: 'document_write_result', outcome: 'success' });
+  await restarted.flush();
+  assert.equal(f.sent.at(-1)!.body.distinct_id, 'user:user-A');
+  assert.equal(f.config().telemetry!.anonymousId, anonymous);
+  assert.equal(f.config().account?.session, undefined);
   restarted.close();
+  const signedOutRestart = createTelemetry(f.options);
+  signedOutRestart.capture({ event: 'app_opened' });
+  await signedOutRestart.flush();
+  assert.equal(f.sent.at(-1)!.body.distinct_id, 'user:user-A');
+  assert.equal(f.sent.at(-1)!.body.properties.user_id, 'user-A');
+  assert.equal(f.sent.at(-1)!.body.properties.$process_person_profile, true);
+  f.setConfig({ ...f.config(), account: { session: { userId: 'user-A' } } } as AppConfigFile);
+  signedOutRestart.identityChanged();
+  signedOutRestart.capture({ event: 'account_login_result', outcome: 'success' });
+  await signedOutRestart.flush();
+  assert.equal(f.sent.at(-1)!.body.distinct_id, 'user:user-A');
+  assert.equal(f.sent.filter(({ body }) => body.event === '$identify').length, 1);
+  for (const value of ['private@example.com', 'secret-access', 'secret-refresh']) assert.equal(JSON.stringify(f.sent).includes(value), false);
+  f.setConfig({ ...f.config(), account: {} });
+  signedOutRestart.identityChanged();
+  signedOutRestart.update({ enabled: false });
+  assert.deepEqual(f.config().telemetry, { enabled: false });
+  signedOutRestart.update({ enabled: true });
+  signedOutRestart.capture({ event: 'document_write_result', outcome: 'success' });
+  await signedOutRestart.flush();
+  assert.equal(f.sent.at(-1)!.body.properties.user_id, undefined);
+  assert.notEqual(f.sent.at(-1)!.body.distinct_id, 'user:user-A');
+  assert.notEqual(f.sent.at(-1)!.body.distinct_id, anonymous);
+  signedOutRestart.close();
 });
 
 test('logout and direct account switches never merge two accounts on the same installation', async () => {
@@ -606,10 +636,13 @@ test('logout and direct account switches never merge two accounts on the same in
   const installation = f.config().telemetry!.installationId;
   const firstAnonymous = f.config().telemetry!.anonymousId;
   account(f);
-  f.service.capture({ event: 'app_active', mode: 'documents' });
+  f.service.capture({ event: 'document_write_result', outcome: 'success' });
+  await f.service.flush();
+  assert.equal(f.sent.at(-1)!.body.distinct_id, 'user:A');
+  assert.equal(f.config().telemetry!.anonymousId, firstAnonymous);
+  account(f, 'B');
   const secondAnonymous = f.config().telemetry!.anonymousId;
   assert.notEqual(secondAnonymous, firstAnonymous);
-  account(f, 'B');
   await f.service.flush();
   const links = f.sent.filter(({ body }) => body.event === '$identify').map(({ body }) => body);
   assert.deepEqual(links.map((body) => [body.distinct_id, body.properties.$anon_distinct_id]),
@@ -618,7 +651,37 @@ test('logout and direct account switches never merge two accounts on the same in
   account(f, 'C');
   await f.service.flush();
   assert.notEqual(f.sent.at(-1)!.body.properties.$anon_distinct_id, secondAnonymous);
+  account(f, 'A');
+  f.service.capture({ event: 'document_write_result', outcome: 'success' });
+  await f.service.flush();
+  assert.equal(f.sent.at(-1)!.body.distinct_id, 'user:A');
+  const allLinks = f.sent.filter(({ body }) => body.event === '$identify');
+  assert.equal(new Set(allLinks.map(({ body }) => body.properties.$anon_distinct_id)).size, 4);
   f.service.close();
+});
+
+test('signed-out offline activity keeps its known account through restart and a later account switch', async () => {
+  const f = fixture();
+  account(f, 'A');
+  await f.service.flush();
+  f.service.close();
+  // Session invalidation may be persisted before the analytics owner is notified.
+  f.setConfig({ ...f.config(), account: {} });
+  const offline = createTelemetry({ ...f.options, fetch: async () => { throw new Error('offline'); } });
+  offline.capture({ event: 'document_write_result', outcome: 'success' });
+  await offline.flush();
+  const queued = structuredClone(f.config().telemetry!.queue![0]);
+  assert.equal(queued.userId, 'A');
+  offline.close();
+  f.setConfig({ ...f.config(), account: { session: { userId: 'B' } } } as AppConfigFile);
+  const restarted = createTelemetry(f.options);
+  restarted.capture({ event: 'app_opened' });
+  await restarted.flush();
+  const delivered = f.sent.find(({ body }) => body.uuid === queued.uuid)!.body;
+  assert.equal(delivered.distinct_id, 'user:A');
+  assert.equal(delivered.timestamp, queued.timestamp);
+  assert.equal(f.sent.at(-1)!.body.distinct_id, 'user:B');
+  restarted.close();
 });
 
 test('offline queue survives a distribution change and keeps occurrence identity, time, version and UUID', async () => {

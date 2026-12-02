@@ -18,19 +18,31 @@ installation property keeps their origins distinguishable. Identity linking uses
 Diagnostic prose can include names or paths mentioned by a failing operation;
 known credential patterns are filtered.
 
-Signing out or changing accounts creates a new anonymous identity. An installation
-is a property, never an alias used to merge all accounts on that computer.
-Anonymous activity is attributed to the next verified sign-in in that anonymous
-period; this is an attribution convention, not proof that a shared computer had
-only one human operator. Unidentified installations cannot be reliably combined
-into a person. Reinstalling or clearing application settings can create a new
-installation identity.
+After the first verified sign-in, events use `distinct_id: user:<account ID>` and
+`user_id: <account ID>`. Signing out or losing the login session keeps this
+analytics identity, including after restart and in startup/error reports. It
+does not preserve credentials or grant account access. Signing back in to the
+same account keeps the same ID. Signing in to a different account switches to
+its `user:<account ID>` and creates a fresh anonymous alias before linking, so
+the two accounts' histories are never merged. Previously queued events keep
+their original attribution.
+
+An installation is a property, never an alias used to merge all accounts on that
+computer. Before the first sign-in, anonymous activity links to the first verified
+account. After sign-out, activity stays with the last verified account until a
+different account signs in. This is an attribution convention, not proof that a
+shared computer has only one human operator. Unidentified installations cannot
+be reliably combined into a person. Reinstalling, clearing application settings,
+or opting out of collection can erase local identity; signing in again restores
+the stable account ID. Old anonymous periods already separated by earlier builds
+are not automatically reassigned without a reliable identity link.
 
 ## Events and interpretation
 
 Schema version 9 carries an event UUID, occurrence time, app version, distribution, OS,
-installation ID, anonymous ID, installation first-observed time, and, when signed
-in, the account ID. Active work also establishes a session ID shared across
+installation ID, anonymous ID, installation first-observed time, and, once known,
+the last verified account ID. `user_id` is attribution, not proof of a currently
+signed-in session. Active work also establishes a session ID shared across
 windows; 30 minutes without reported activity starts another session. The first
 observed time means entry into this measurement, not a proven download/install
 date. Older builds do not supply the same activity or identity evidence.
@@ -423,7 +435,7 @@ text. File/project paths, URLs and personal details can occur inside an error
 message, stack or bounded process output; these diagnostic details are retained.
 There is
 no DOM click payload capture, session replay, pageview tracking or AI tracing.
-Authenticated activity creates person profiles using the stable account ID;
+Known-account activity creates person profiles using the stable account ID;
 unidentified events request no profile. IP and GeoIP enrichment are disabled in
 payloads. The receiving service still sees the connection IP; operators must
 also disable IP retention in PostHog.

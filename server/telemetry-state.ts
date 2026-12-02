@@ -50,6 +50,7 @@ export interface TelemetryState {
   enabled: boolean;
   installationId?: string;
   anonymousId?: string;
+  /** Last verified account for attribution, including after sign-out. Never grants access. */
   userId?: string;
   firstSeenAt?: string;
   sessionId?: string;
@@ -115,6 +116,14 @@ export function usageState(config: AppConfigFile, now: number): TelemetryState {
 export function accountUsageId(config: AppConfigFile): string | undefined {
   const result = userId.safeParse(config.account?.session?.userId);
   return result.success ? result.data : undefined;
+}
+
+/** Native collectors can reuse host-owned attribution after sign-out, but
+ * must wait for the host to synchronize a different signed-in account. */
+export function persistedUsageIdentity(config: AppConfigFile, state: TelemetryState): UsageIdentity | undefined {
+  const account = accountUsageId(config);
+  if (!state.enabled || (account && account !== state.userId)) return undefined;
+  return usageIdentitySchema.safeParse(state).data;
 }
 
 export function usageIdentity(state: TelemetryState, now: number): UsageIdentity {

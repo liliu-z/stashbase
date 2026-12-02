@@ -285,15 +285,17 @@ export function createTelemetry(options: {
     synchronizeRenderer(config);
     if (config.telemetry === undefined) Object.assign(state, options.initialIdentity?.());
     usageIdentity(state, now());
+    // Analytics remembers the last verified account independently of its login
+    // session. Only a different verified account replaces that attribution.
     const userId = accountUsageId(config);
-    if (state.userId !== userId) {
+    if (userId && state.userId !== userId) {
       if (state.userId) state.anonymousId = randomUUID();
       state.userId = userId;
       delete state.sessionId;
       delete state.lastActiveAt;
       delete state.markers;
       delete state.subscription;
-      if (userId) (state.queue ??= []).push(entry(usageIdentity(state, now()), { event: '$identify' }));
+      (state.queue ??= []).push(entry(usageIdentity(state, now()), { event: '$identify' }));
     }
     return usageIdentity(state, now());
   };
@@ -631,8 +633,8 @@ export function createTelemetry(options: {
       } catch { return (_event: TelemetryEvent) => {}; }
     },
     identityChanged() {
-      // Persist even a sign-out with no subsequent events, so its anonymous
-      // successor can never be linked to the previous account after restart.
+      // Persist verified account changes before another capture or restart.
+      // Sign-out still retires renderer receipts, but keeps analytics identity.
       try {
         if (!allowed()) return;
         const config = options.read();

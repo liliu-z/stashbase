@@ -1324,8 +1324,14 @@ allowance snapshot to the gateway so their explanation reflects held capacity.
   privacy transitions remain host-owned and cannot revive that seed.
 - Installation IDs are random properties, never hardware IDs or aliases between
   people. Separate anonymous IDs link to a verified host account through PostHog
-  identify. Logout, confirmed invalidation and direct account switches retire the
-  anonymous identity and session before later capture. Renderer input has no
+  identify. Telemetry's persisted `userId` is the last verified account, independent
+  of the current authentication session. Logout and confirmed invalidation retain
+  that attribution through restart. A different verified account rotates the
+  anonymous identity and analytics session before linking, so accounts never
+  share an anonymous alias. Native startup/diagnostic collectors reuse this
+  persisted identity while signed out, but wait for host synchronization when a
+  different account signs in. Renderer receipts and restricted diagnostic
+  admission still follow actual authentication transitions. Renderer input has no
   authority to choose an identity or report authentication/billing outcomes.
 - The fixed event schema and persisted-envelope validator are the outbound
   boundary. Only versioned typed facts are queued; transport constructs metadata

@@ -83,6 +83,23 @@ test('first-launch timeout reaches transport without a host or renderer and join
     const identify = f.sent.find(event => event.event === '$identify');
     assert.equal(identify.distinct_id, 'user:signed-in-user');
     assert.equal(identify.properties.$anon_distinct_id, failed.distinct_id);
+    f.write({ ...f.read(), account: {} });
+    host.identityChanged();
+    const signedOutRestart = createServerStartTelemetry(f.options);
+    const restartAttempt = signedOutRestart.begin(randomUUID());
+    f.advance(1);
+    restartAttempt.failed(new Error('startup after logout'));
+    await signedOutRestart.settle();
+    const restartEvents = f.sent.slice(-2);
+    assert.deepEqual(restartEvents.map(event => event.event), ['server_start_initiated', 'server_start_failed']);
+    assert.ok(restartEvents.every(event => event.distinct_id === 'user:signed-in-user'));
+    assert.ok(restartEvents.every(event => event.properties.anonymous_id === failed.distinct_id));
+    // Main waits for the host to link a different account; it cannot alias it to this history.
+    f.write({ ...f.read(), account: { session: { userId: 'another-user' } } } as AppConfigFile);
+    const beforeSwitch = f.sent.length;
+    signedOutRestart.begin(randomUUID()).failed(new Error('unsynchronized account'));
+    await signedOutRestart.settle();
+    assert.equal(f.sent.length, beforeSwitch);
     host.update({ enabled: false });
     assert.equal(fs.existsSync(path.join(f.directory, 'identity.json')), false);
     host.update({ enabled: true });

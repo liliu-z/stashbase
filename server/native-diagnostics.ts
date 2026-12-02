@@ -9,7 +9,7 @@ import { z } from 'zod';
 import { readAppConfigStrict, type AppConfigFile } from './app-config.ts';
 import { appDataRoot } from './local-data.ts';
 import { writeFileAtomic } from './atomic-write.ts';
-import { usageState, accountUsageId, QUEUE_TTL, usageDistributionSchema } from './telemetry-state.ts';
+import { usageState, accountUsageId, persistedUsageIdentity, QUEUE_TTL, usageDistributionSchema } from './telemetry-state.ts';
 import { diagnosticSchema, errorDiagnostic } from '../shared/protocols/diagnostics.ts';
 import { boundedDiagnosticContext, diagnosticContextSchema, type DiagnosticContext } from '../shared/protocols/http/telemetry.ts';
 
@@ -45,9 +45,7 @@ export function createNativeDiagnostics(options: {
         if (!state.enabled) { clear(); return; }
         const pending = files();
         if (pending.length >= (severity === 'info' ? 25 : 50)) return;
-        const identity = state.userId === accountUsageId(config) && state.installationId && state.anonymousId && state.firstSeenAt
-          ? { installationId: state.installationId, anonymousId: state.anonymousId, firstSeenAt: state.firstSeenAt,
-            ...(accountUsageId(config) ? { userId: accountUsageId(config) } : {}) } : undefined;
+        const identity = persistedUsageIdentity(config, state);
         const record = recordSchema.parse({ uuid: randomUUID(), timestamp: new Date(now()).toISOString(),
           version: options.version, distribution: options.distribution, os: process.platform, accountId: accountUsageId(config), identity,
           operation, severity, diagnostic: errorDiagnostic(error), context: boundedDiagnosticContext(context) });

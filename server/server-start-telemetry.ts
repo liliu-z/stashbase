@@ -4,7 +4,7 @@ import { randomUUID } from 'node:crypto';
 import { readAppConfigStrict, type AppConfigFile } from './app-config.ts';
 import { telemetryAvailable } from './telemetry-environment.ts';
 import { initialUsageIdentity, readInitialUsageIdentity, clearServerStartTelemetry, serverStartTelemetryRoot } from './telemetry-bootstrap.ts';
-import { accountUsageId, usageState, usageIdentitySchema, queuedUsageSchema, usagePayload, QUEUE_TTL, type QueuedUsage } from './telemetry-state.ts';
+import { accountUsageId, usageState, persistedUsageIdentity, queuedUsageSchema, usagePayload, QUEUE_TTL, type QueuedUsage } from './telemetry-state.ts';
 import { serverStartEventSchema, errorDiagnostic, boundedDiagnosticContext, type ServerStartEvent, type DiagnosticContext } from '../shared/protocols/http/telemetry.ts';
 import { usageBatchUrl } from '../shared/hosted-auth-network.ts';
 import destination from './telemetry-destination.json' with { type: 'json' };
@@ -56,10 +56,8 @@ export function createServerStartTelemetry(options: {
       if (!state.enabled) return;
       const initial = config.telemetry === undefined
         ? (initialIdentity ??= admitted ? readInitialUsageIdentity(directory) : initialUsageIdentity(directory, now())) : undefined;
-      const identity = initial ?? usageIdentitySchema.safeParse(state).data;
-      // An unsynchronized account transition belongs to the host. Never attach
-      // a new attempt to the previous person's anonymous identity.
-      if (!identity || (!initial && state.userId !== accountUsageId(config))) return;
+      const identity = initial ?? persistedUsageIdentity(config, state);
+      if (!identity) return;
       const parsed = serverStartEventSchema.parse(event);
       const queued: QueuedUsage = {
         ...identity, ...(accountUsageId(config) ? { userId: accountUsageId(config) } : {}),

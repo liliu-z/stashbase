@@ -623,7 +623,8 @@ formatting/lint and documentation checks passed. These checks use controlled
 transport and do not establish production delivery.
 
 `server/telemetry.test.ts` covers anonymous-to-account links, restart continuity,
-logout/direct account switching, delayed outcomes, offline queue replay, stable
+retained account attribution after logout/session removal, signed-out restart,
+same-account re-login and isolated account switching, delayed outcomes, offline queue replay, stable
 UUID/time/version, retryable/permanent refusals, batching with single-event
 isolation of a refused batch, delivery after a three-week absence, core activity
 and operation results admitted through diagnostic bursts, capacity/expiry, corrupt config,
@@ -638,6 +639,11 @@ Offline replay, turn recovery and native-diagnostic tests verify the originating
 distribution survives a later host running through the other distribution.
 `server/telemetry-environment.ts` shares runtime admission with Electron/MCP native
 diagnostics; the isolated host-test fixture suppresses descendants as well.
+`server-start-telemetry.test.ts` exercises signed-out startup reporting under the
+last verified account and withholding capture during an unsynchronized switch.
+`native-diagnostics.test.ts` retains signed-out error attribution when a different
+account signs in before replay. These controlled checks establish local payloads,
+not production PostHog ingestion or historical identity repair.
 Renderer telemetry tests exercise trusted foreground input, quiet background days,
 listener disposal, bounded edit reporting and refusal of host-only facts.
 Document lifecycle tests distinguish editing from reconciliation/no-change callbacks;

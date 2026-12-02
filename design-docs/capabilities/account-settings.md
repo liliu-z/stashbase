@@ -347,8 +347,11 @@ credits are temporarily held and directs the reader to their available balance.
   from packaged activity without treating source use as necessarily development.
   Signing in associates the preceding anonymous
   activity with the stable StashBase account, across installations. Installation
-  and person identities remain separate; signing out or switching accounts retires
-  the prior anonymous identity. No hardware fingerprint or document/chat content
+  and person identities remain separate. After sign-out or session invalidation,
+  later activity still belongs to the last verified account, including after a
+  restart. Signing in to a different account changes attribution without merging
+  the two accounts; the remembered analytics identity grants no account access.
+  No hardware fingerprint or document/chat content
   participates. Local activity remains usable without signing in.
   Desktop server startup reports its initiation and success or failure before
   the workspace loads, including elapsed time and the last observed stage.
