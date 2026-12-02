@@ -16,6 +16,7 @@ import { Button } from '@/components/ui/button';
 import { CommandItem, CommandList } from '@/components/ui/command-menu';
 import { Tooltip } from '@/components/ui/tooltip';
 import type { AgentWorkspaceRuntime } from '@/features/agent/application/workspace-runtime';
+import { agentLabel } from '@/features/agent/domain/agent-catalog';
 import {
   buildConversationGroups,
   type AgentConversationItem,
@@ -23,6 +24,7 @@ import {
 import { scopeLabel, type AgentScope } from '@/features/agent/domain/session';
 import { ageLabel } from '@/features/agent/domain/time';
 import { useConversationHistory } from '@/features/agent/hooks/use-conversation-history';
+import { AGENT_ICONS } from '@/shared/brand/agent-icons';
 import { SearchField, SearchPopup, useSearchListKeys } from '@/shared/ui/search-popover';
 
 import { HistoryRecovery } from './history-recovery';
@@ -148,13 +150,22 @@ export function ChatHistoryPopover({
           >
             {rows.map((row, index) => {
               const age = ageLabel(row.lastModified, now);
+              // The same mark the Chats sidebar and the chat's title show, so
+              // a reader can tell a Codex chat from a Claude one before
+              // opening it; the label names the Agent for a screen reader.
+              const AgentIcon = AGENT_ICONS[row.agent];
               return (
                 <CommandItem
-                  aria-label={`${row.title}, ${age}`}
+                  aria-label={`${row.title}, ${agentLabel(row.agent)}, ${age}`}
                   id={`${listId}-row-${index}`}
                   key={row.id}
                   onClick={() => openConversation(row)}
                 >
+                  <AgentIcon
+                    aria-hidden
+                    className="size-3.5 shrink-0 text-muted-foreground"
+                    strokeWidth={1.75}
+                  />
                   <span className="min-w-0 flex-1 truncate text-foreground">{row.title}</span>
                   <span className="ml-auto shrink-0 text-caption text-muted-foreground tabular-nums">
                     {age}
