@@ -3,7 +3,9 @@
  * transcript and shared reply surfaces.
  */
 export const MARKDOWN_PROSE_CLASS = [
-  'min-w-0 text-ui-14 leading-[1.6] whitespace-normal text-foreground',
+  // Keep wrapping explicit for shared reply surfaces. ChatMessage already
+  // supplies this rule through inheritance in the transcript.
+  'min-w-0 text-ui-14 leading-[1.6] wrap-break-word whitespace-normal text-foreground',
   '[&>*:first-child]:mt-0 [&>*:last-child]:mb-0',
   '[&_p]:my-3 [&_p]:whitespace-normal',
   '[&_h1]:mt-6 [&_h1]:mb-2 [&_h1]:text-ui-18 [&_h1]:leading-tight [&_h1]:font-semibold',
@@ -20,6 +22,8 @@ export const MARKDOWN_PROSE_CLASS = [
   '[&_pre_code]:bg-transparent [&_pre_code]:p-0',
   '[&_hr]:my-5 [&_hr]:border-border',
   '[&_table]:my-4 [&_table]:block [&_table]:max-w-full [&_table]:overflow-x-auto [&_table]:border-collapse',
+  // Wide content keeps its own horizontal scroll, as code blocks and tables do.
+  '[&_.katex-display]:max-w-full [&_.katex-display]:overflow-x-auto [&_.katex-display]:overflow-y-hidden',
   '[&_th]:border-b [&_th]:border-border [&_th]:px-3 [&_th]:py-2 [&_th]:text-left [&_th]:text-ui-12 [&_th]:font-medium',
   '[&_td]:border-b [&_td]:border-border [&_td]:px-3 [&_td]:py-2 [&_td]:align-top',
 ].join(' ');

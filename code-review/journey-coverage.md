@@ -2394,6 +2394,21 @@ position. The Story's geometry assertions need a real browser; the DOM test
 runner alone does not establish layout correctness. Packaged reproduction on
 the reporting installation remains unverified.
 
+**Transcript never scrolls sideways (2026-11-30; review clarified 2026-12-02):**
+the transcript scroll area in `ui/workspace.tsx` set only `overflow-y-auto`,
+which also permits horizontal scrolling. A wide display formula could overflow
+its column and a sideways touchpad gesture could move the whole chat off-screen.
+Display math now scrolls inside a bounded box in `shared/ui/markdown-prose.ts`,
+and the transcript hides horizontal overflow. Code blocks and tables retain
+their own scrolling. Long paths already inherited `overflow-wrap: break-word`
+from `components/ui/chat-message.tsx`; the explicit prose rule is defensive,
+not the reproduced fix. The original scratch-page path comparison omitted that
+wrapper, so it does not establish a path-wrapping regression in the application.
+The tester applied PRs #284–#286 together on latest main on their laptop,
+reproduced the slide with a wide formula, and confirmed the fix. The DOM runner
+cannot establish layout, and the packaged app on the original reporting machine
+remains unverified.
+
 **Startup readiness in the composer (2026-10-26):**
 `hooks/use-agent-catalog.ts` follows running preparation until the host reports
 a settled state. `use-agent-catalog.test.tsx` covers settlement, failed-read
