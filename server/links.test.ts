@@ -149,6 +149,19 @@ test('HTML rename follows actual href attributes, preserving script and comment 
 });
 
 
+test('a file that is not valid UTF-8 is skipped and reported, not fatal to the plan', async () => {
+  const root = fs.mkdtempSync(path.join(scratch, 'project-'));
+  fs.writeFileSync(path.join(root, 'index.md'), '[plan](plan.md)\n');
+  fs.writeFileSync(path.join(root, 'plan.md'), 'plan');
+  // Windows-1252 HTML: "–" and "€" are single bytes that are not valid UTF-8.
+  fs.writeFileSync(path.join(root, 'legacy.htm'), Buffer.from('<a href="plan.md">plan \x96 \x80</a>', 'latin1'));
+  const skipped: string[] = [];
+  const plan = await runWithFolderRoot(root, () =>
+    planRenameLinksAsync([{ kind: 'file', old: 'plan.md', new: 'final.md' }], skipped));
+  assert.deepEqual(plan.map((entry) => [entry.fromName, entry.newContent]), [['index.md', '[plan](final.md)\n']]);
+  assert.deepEqual(skipped, ['legacy.htm']);
+});
+
 test('entity-spelled query and fragment delimiters retain their original bytes', async () => {
   const root = fs.mkdtempSync(path.join(scratch, 'project-'));
   fs.writeFileSync(path.join(root, 'page.html'), '<a href="old.md&#63;view=a&amp;b=2&#35;part">n</a>');

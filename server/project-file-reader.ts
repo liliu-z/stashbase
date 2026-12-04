@@ -10,6 +10,7 @@ import {
   readUtf8FileBoundedAsync,
 } from './active-file-operations.ts';
 import { currentPreparedTextPathAsync } from './conversion-dispatch.ts';
+import { stoppedConversion } from './conversion-status.ts';
 import { derivedHtmlPathForDocx } from './docx.ts';
 import { isSpreadsheetFile, spreadsheetAgentText, spreadsheetFilePreview } from './spreadsheet-preview.ts';
 import {
@@ -210,12 +211,28 @@ async function readSpreadsheetFile(sourceAbs: string, folderRel: string): Promis
   };
 }
 
+/** Tells the agent whether waiting helps. A failed or cancelled conversion only
+ *  comes back after the user chooses Reprocess, which the agent cannot do. */
+function preparedTextUnavailable(sourceAbs: string, sourceFormat: 'pdf' | 'docx'): Error {
+  const kind = sourceFormat.toUpperCase();
+  const stopped = stoppedConversion(sourceAbs);
+  if (!stopped) return routeError(`This ${kind}'s text is still being prepared. Try again in a moment.`, 409, 'CONVERSION_NOT_READY');
+  const reason = stopped.status === 'cancelled'
+    ? 'preparation was cancelled'
+    : stopped.lastError?.split(/\r?\n/).map((line) => line.trim()).filter((line) => line && !line.startsWith('at ')).at(-1)?.slice(0, 160).replace(/\.$/, '')
+      ?? 'extraction failed';
+  return routeError(
+    `Text couldn't be extracted from this ${kind} (${reason}). Ask the user to choose Reprocess on the file in StashBase, or read the original another way.`,
+    409,
+    'CONVERSION_FAILED',
+  );
+}
+
 async function readSourceDerivedFile(
   sourceAbs: string,
   folderRel: string,
   sourceFormat: 'pdf' | 'docx',
 ): Promise<ProjectFileRead> {
-  const label = sourceFormat === 'docx' ? 'HTML' : 'Markdown';
   if (!(await pathExistsAsync(folderRel))) throw routeError('not found', 404, 'FILE_NOT_FOUND');
   const derivedAbs = sourceFormat === 'docx'
     ? derivedHtmlPathForDocx(sourceAbs)
@@ -225,11 +242,9 @@ async function readSourceDerivedFile(
     content = await readUtf8FileBoundedAsync(derivedAbs);
   } catch (err) {
     if ((err as { code?: unknown })?.code === 'FILE_TOO_LARGE') throw err;
-    throw routeError(`extracted ${label} is not available for this ${sourceFormat.toUpperCase()} yet; retry conversion or run reindex first`, 409, 'CONVERSION_NOT_READY');
+    throw preparedTextUnavailable(sourceAbs, sourceFormat);
   }
-  if (!await currentPreparedTextPathAsync(sourceAbs)) {
-    throw routeError('Current prepared text is unavailable; retry after preparation completes or reprocess the source', 409, 'CONVERSION_NOT_READY');
-  }
+  if (!await currentPreparedTextPathAsync(sourceAbs)) throw preparedTextUnavailable(sourceAbs, sourceFormat);
   return {
     path: sourceAbs,
     format: sourceFormat === 'docx' ? 'docx-derived-html' : 'pdf-derived-md',

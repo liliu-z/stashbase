@@ -371,20 +371,38 @@ $$`;
   const opaqueSource = path.join(root, 'Data', 'script.ts');
   fs.writeFileSync(opaqueSource, 'export const value = 1;');
   assert.equal((await callTool(base, token, 'read_file', { path: opaqueSource })).content, 'export const value = 1;');
+  // Agents move the same ordinary files Files can; the extension still can't change.
   await assert.rejects(callTool(base, token, 'move_file', {
     path: opaqueSource,
-    new_path: path.join(root, 'Archive', 'script.ts'),
-  }), /415|UNSUPPORTED_FORMAT/);
+    new_path: path.join(root, 'Archive', 'script.js'),
+  }), /keep the original extension/);
   assert.equal(fs.readFileSync(opaqueSource, 'utf8'), 'export const value = 1;');
 
   const opaqueTarget = path.join(root, 'Archive', 'script.ts');
-  const workbenchMoved = await projectMutations.moveProjectFile(opaqueSource, opaqueTarget, { allowOpaque: true });
-  assert.equal(workbenchMoved.path, opaqueTarget.replace(/\\/g, '/'));
+  const agentMoved = await callTool(base, token, 'move_file', { path: opaqueSource, new_path: opaqueTarget });
+  assert.equal(agentMoved.path, opaqueTarget.replace(/\\/g, '/'));
   assert.equal(fs.existsSync(opaqueSource), false);
   assert.equal(fs.readFileSync(opaqueTarget, 'utf8'), 'export const value = 1;');
   const workbenchDeleted = await projectMutations.deleteProjectFile(opaqueTarget);
   assert.equal(workbenchDeleted.alreadyGone, false);
   assert.equal(fs.existsSync(opaqueTarget), false);
+
+  // One undecodable HTML file elsewhere in the project must not block a move.
+  const legacyHtml = path.join(root, 'Legacy', 'export.htm');
+  fs.mkdirSync(path.dirname(legacyHtml), { recursive: true });
+  fs.writeFileSync(legacyHtml, Buffer.from('<p>caf\xe9 \x80</p>', 'latin1'));
+  const legacyLinker = path.join(root, 'Legacy', 'links.md');
+  fs.writeFileSync(legacyLinker, '[minutes](minutes.md)\n');
+  const legacyMoveSource = path.join(root, 'Legacy', 'minutes.md');
+  fs.writeFileSync(legacyMoveSource, '# Minutes\n');
+  const legacyMoved = await callTool(base, token, 'move_file', {
+    path: legacyMoveSource,
+    new_path: path.join(root, 'Legacy', 'summer-minutes.md'),
+  });
+  assert.equal(legacyMoved.linksUpdated, 1);
+  assert.deepEqual(legacyMoved.linksSkipped, ['Legacy/export.htm']);
+  assert.equal(fs.readFileSync(legacyLinker, 'utf8'), '[minutes](summer-minutes.md)\n');
+  fs.rmSync(path.dirname(legacyHtml), { recursive: true, force: true });
 
   await t.test('deletes exact generic file paths without interpreting their contents', async () => {
     const script = path.join(root, 'Data', 'build (test).mjs');

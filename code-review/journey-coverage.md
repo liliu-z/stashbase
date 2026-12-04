@@ -1570,6 +1570,19 @@ repeated file/folder-target and root moves plus OS-file payload import in the da
 theme, and inspected the drop highlight and resulting layout.
 **Gap:** a physical Finder drag is unproven, and moving has no keyboard path.
 
+**Unreadable files during a move (2026-12-04):** `planRenameLinksAsync` in
+`server/links.ts` skips a Markdown or HTML file that can't be read as text
+(`UNSUPPORTED_ENCODING`, `UNSUPPORTED_FORMAT`, `FILE_TOO_LARGE`) instead of failing
+the whole move, folder move or rename; `moveProjectFile` returns them as
+`linksSkipped`. `links.test.ts` plans a rename beside a Windows-1252 HTML file, and
+`project-file-mutations.test.ts` moves through MCP `move_file` with one present,
+checking the link update and the reported file. A built-app pass on Windows renamed
+a note in Files in a project with Windows-1252 `.htm` exports: before the change the
+host answered 415 naming an unrelated `.htm` and Files showed "That name cannot be
+used."; after it the rename succeeded and the link followed. **Gap:** Files still
+shows that generic sentence for every refused rename, and an unreadable file's own
+links are not updated.
+
 **Local image preview (2026-10-12):** `electron/app-protocol.cjs` permits the
 configured server's `/asset/` image route in production CSP. Previously a valid
 PNG returned HTTP 200 and decoded as a blob, while the same URL failed as an
@@ -2849,6 +2862,17 @@ Validation passed `pnpm test:agent` (334 tests), `pnpm test:opencode:native`
 (3 tests), `pnpm typecheck:host`, `pnpm test:docs`, and `pnpm build:server`.
 No packaged UI pass was performed for this host-only change.
 
+**Provider outage fails fast (2026-12-04):** a heavy user's telemetry showed each
+failed turn of an hour-long provider outage making 5–6 model calls, because the
+broker passed 503 `agent_provider_unavailable` through to the native runtime's
+retry. The broker now answers that code and `agent_provider_budget_exhausted` with
+422 and its own message, as it does for model refusals.
+`hosted-agent-broker.test.ts` checks one upstream call, the message, and that it
+classifies as neither quota nor network. A local run of the bundled OpenCode
+against a gateway answering every call with that 503 made 4 calls and was still
+retrying after 180 s on `main`; with the change it made 1 call and ended in 4.3 s
+with the new message. Real-provider outage behavior remains unverified.
+
 **Accounting recovery refusal (2026-10-14):** A production Windows 2.16.3
 diagnostic confirmed `agent_usage_recovery_limited` / HTTP 429 after native
 retries. `agent-turn-failure.ts` now classifies its message as a rate limit,
@@ -3834,6 +3858,11 @@ Project choice and first Send: `renderer/src/features/agent/application/project-
   longer describes the protocol: the 2026-11-26 source-only contract removes
   `readPath` and reverse lookup. `project-file-reader.test.ts` covers source-path
   reads, stale/failed/cancelled preparation, and rejection of internal AppData paths.
+  Since 2026-12-04 a stopped conversion answers `CONVERSION_FAILED` with its last
+  error line and the Reprocess recovery, while work still in progress stays
+  `CONVERSION_NOT_READY`; a direct `read_file` on a built Windows host returned the
+  failure and its reason for a damaged PDF that `main` reported as "not available yet". An automatic retry after an extractor update is not
+  implemented: it applies only to packaged extractor updates, unverifiable here.
   A built-app pass (2026-09-15) with an isolated project and controlled agent
   HTTP/socket events verifies draft reachability, mode switches, paused queues
   after Stop/failure/connection loss, same-session reconnect without resend,
@@ -4287,6 +4316,15 @@ and source conflicts cannot be bypassed; uncertain outcomes require a fresh
 existence check. Adapter tests establish delivery and existing permission
 configuration, not provider compliance. Live-provider fallback and packaged
 deletion remain unverified.
+
+**Generic file moves (2026-12-04):** the project-operations `move` now passes
+`allowOpaque`, as the Files route already did, so Agent/MCP `move_file` moves
+ordinary files StashBase can't display (a `.zip`, a TypeScript source) instead of
+refusing them with `UNSUPPORTED_FORMAT`; extension, same-folder and protected-path
+rules are unchanged. `project-file-mutations.test.ts` moves such a file through real
+MCP `move_file` and checks that an extension change is still refused. A direct
+`move_file` call against a built Windows host moved a `.zip` that `main` refused.
+Live-provider use of the tool is unverified.
 
 A controlled Electron pass using the built server and renderer in an isolated
 profile created, read and edited `.env` and a Python source through MCP. The

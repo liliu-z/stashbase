@@ -1251,7 +1251,9 @@ data migration is not required by [maintenance policy](../MAINTENANCE.md#previou
   keeps native sub-agents disabled. The chat's stdio MCP host
   exposes the same built-in project operations as the HTTP transport, bounded
   by the chat's project scope. The broker surfaces hosted model refusals
-  outside native retries and can classify them as `model-changed`.
+  outside native retries and can classify them as `model-changed`. A 503
+  `agent_provider_unavailable` or `agent_provider_budget_exhausted` response
+  is answered with 422 and its own unclassified message for the same reason.
   Versions, limits, and upstream identity stay in the host; the listing keeps
   the hosted catalog in memory only. Hosted quota/accounting and Stripe
   billing stay external; the API owns monthly credit grants and first-subscription
