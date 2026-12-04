@@ -33,12 +33,17 @@ export function decodeDirectTextBytes(sourceName: string, bytes: Uint8Array): st
 }
 
 const OLE_SIGNATURE = Buffer.from('d0cf11e0a1b11ae1', 'hex');
+/** Older exports come as HTML pages and plain text; code, configuration and
+ *  Markdown that aren't UTF-8 stay refused. */
+const LEGACY_EXPORT = /\.(?:html?|txt)$/iu;
 
-/** Read-only fallback for older exports that aren't UTF-8: the charset the file
- *  declares (HTML `meta`) when the platform decoder knows it, else Windows-1252.
- *  Never used for writes, so a file is never re-encoded. Returns undefined for
- *  valid UTF-8, legacy Office containers (.doc/.xls) and binary content. */
-export function decodeLegacyTextBytes(bytes: Uint8Array): { content: string; encoding: string } | undefined {
+/** Read-only fallback for older HTML and plain-text exports that aren't UTF-8:
+ *  the charset the file declares (HTML `meta`) when the platform decoder knows
+ *  it, else Windows-1252. Never used for writes, so a file is never re-encoded.
+ *  Returns undefined for other file types, valid UTF-8, legacy Office
+ *  containers (.doc/.xls) and binary content. */
+export function decodeLegacyTextBytes(name: string, bytes: Uint8Array): { content: string; encoding: string } | undefined {
+  if (!LEGACY_EXPORT.test(name)) return undefined;
   try { fatalUtf8.decode(bytes); return undefined; } catch { /* not UTF-8: try a legacy encoding */ }
   if (Buffer.from(bytes.subarray(0, OLE_SIGNATURE.length)).equals(OLE_SIGNATURE)) return undefined;
   const declared = Buffer.from(bytes.subarray(0, 4096)).toString('latin1')

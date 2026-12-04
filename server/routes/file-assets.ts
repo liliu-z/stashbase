@@ -63,7 +63,7 @@ export function mountFileAssetRoutes(app: express.Express): void {
         if (ext === '.html' || ext === '.htm') {
           const bytes = await fs.promises.readFile(abs);
           // An older non-UTF-8 export previews in its own encoding, not as U+FFFD.
-          const raw = decodeLegacyTextBytes(bytes)?.content ?? bytes.toString('utf8');
+          const raw = decodeLegacyTextBytes(abs, bytes)?.content ?? bytes.toString('utf8');
           const { preparedHtml } = analyzeHtml(raw);
           res.type('text/html').send(injectHtmlDataClient(preparedHtml));
           return;

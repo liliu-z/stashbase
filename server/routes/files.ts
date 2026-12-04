@@ -369,11 +369,8 @@ export function mount(
           snapshot = await readTextSnapshotAsync(name);
         } catch (err: unknown) {
           if ((err as { code?: unknown })?.code !== 'UNSUPPORTED_ENCODING') throw err;
-          // Older exports open read-only in their own encoding. CSV keeps its
-          // own encoding flow, which asks for a UTF-8 save instead.
-          const legacy = format === 'csv'
-            ? undefined
-            : decodeLegacyTextBytes(await readFileBytesBoundedAsync(await resolveSafeAsync(name, 'existing', 'file')));
+          // Older HTML and plain-text exports open read-only in their own encoding.
+          const legacy = decodeLegacyTextBytes(name, await readFileBytesBoundedAsync(await resolveSafeAsync(name, 'existing', 'file')));
           if (legacy) {
             return res.json(documentTextSourceResponseSchema.parse({
               name,

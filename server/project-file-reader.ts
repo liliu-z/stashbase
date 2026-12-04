@@ -179,7 +179,7 @@ async function readWholeProjectFile(rawPath: unknown): Promise<ProjectFileRead> 
       if ((err as { code?: unknown })?.code !== 'UNSUPPORTED_ENCODING') throw err;
       // Older exports (Windows-1252 HTML) are readable, never writable: no
       // version is returned, and every write path still decodes strictly.
-      const legacy = decodeLegacyTextBytes(await readFileBytesBoundedAsync(target.abs));
+      const legacy = decodeLegacyTextBytes(target.folderRel, await readFileBytesBoundedAsync(target.abs));
       if (!legacy) throw err;
       return { path: target.abs, format: format ?? 'txt', content: legacy.content, encoding: legacy.encoding, readOnly: true };
     }
