@@ -152,6 +152,21 @@ export function openCodeRuntimeEnvironment(
   source = process.env,
 ): NodeJS.ProcessEnv {
   for (const name of ['data', 'config', 'cache', 'home']) fs.mkdirSync(path.join(root, name), { recursive: true });
+  // OpenCode runs with --pure (external plugins disabled), yet still triggers
+  // an in-process Arborist npm install of @opencode-ai/plugin into its private
+  // XDG config dir unless node_modules and package-lock.json already satisfy it.
+  // Seeding the private dir avoids live registry.npmjs.org traffic and CPU stalls.
+  const openCodeConfigDir = path.join(root, 'config', 'opencode');
+  fs.mkdirSync(path.join(openCodeConfigDir, 'node_modules'), { recursive: true });
+  const configPkg = path.join(openCodeConfigDir, 'package.json');
+  const configLock = path.join(openCodeConfigDir, 'package-lock.json');
+  if (!fs.existsSync(configPkg)) fs.writeFileSync(configPkg, '{}\n');
+  if (!fs.existsSync(configLock)) {
+    fs.writeFileSync(configLock, `${JSON.stringify({
+      lockfileVersion: 3,
+      packages: { '': { dependencies: { '@opencode-ai/plugin': BUNDLED_OPENCODE_VERSION } } },
+    }, null, 2)}\n`);
+  }
   const inherited = safeOpenCodeInheritedEnvironment(source);
   const ripgrep = process.platform === 'win32' ? bundledOpenCodeRipgrep() : null;
   if (process.platform === 'win32' && !ripgrep) {

@@ -817,6 +817,8 @@ test('pinned bundled OpenCode completes one SDK session against a fake compatibl
   await new Promise<void>((resolve) => setTimeout(resolve, 250));
   assert.equal(fs.existsSync(path.join(runtimeRoot, 'cache', 'opencode', 'models.json')), false,
     'private OpenCode runtime must not fetch models.opencode.ai');
+  assert.deepEqual(fs.readdirSync(path.join(runtimeRoot, 'config', 'opencode', 'node_modules')), [],
+    'private OpenCode runtime must not install npm plugins in the background');
   assert.equal(child.exitCode, null, `OpenCode exited unexpectedly (${child.exitCode ?? child.signalCode})`);
   assert.equal(child.signalCode, null, `OpenCode exited unexpectedly (${child.signalCode})`);
   completed = true;
