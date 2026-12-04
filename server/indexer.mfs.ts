@@ -286,8 +286,12 @@ export class MfsIndexer implements Indexer {
       query,
       top_k: topK,
       folder: normalizeDaemonPath(folder),
+      folder_identity: filesystemPath.identity(folder),
     };
-    if (pathPrefix) args.path_prefix = normalizeDaemonPath(pathPrefix);
+    if (pathPrefix) {
+      args.path_prefix = normalizeDaemonPath(pathPrefix);
+      args.path_prefix_identity = filesystemPath.identity(pathPrefix);
+    }
     if (extensions && extensions.length > 0) args.extensions = extensions;
     const res = await getDaemon().call<{ hits: DaemonHit[] }>('search', args);
     return res.hits.map((h) => ({
@@ -310,10 +314,14 @@ export class MfsIndexer implements Indexer {
     const args: Record<string, unknown> = {
       query,
       folder: normalizeDaemonPath(folder),
+      folder_identity: filesystemPath.identity(folder),
       case_strict: options.caseStrict,
       whole_word: options.wholeWord,
     };
-    if (options.pathPrefix) args.path_prefix = normalizeDaemonPath(options.pathPrefix);
+    if (options.pathPrefix) {
+      args.path_prefix = normalizeDaemonPath(options.pathPrefix);
+      args.path_prefix_identity = filesystemPath.identity(options.pathPrefix);
+    }
     if (options.extensions?.length) args.extensions = options.extensions;
     const result = await getDaemon().call<{
       files: DaemonGrepFile[];
@@ -336,7 +344,10 @@ export class MfsIndexer implements Indexer {
     // which keeps Node from maintaining a second partial cache that can drift
     // from the vector store.
     const args: Record<string, unknown> = {};
-    if (folder) args.folder = normalizeDaemonPath(folder);
+    if (folder) {
+      args.folder = normalizeDaemonPath(folder);
+      args.folder_identity = filesystemPath.identity(folder);
+    }
     const res = await getDaemon().call<{
       total: number;
       indexed: number;
@@ -360,7 +371,10 @@ export class MfsIndexer implements Indexer {
 
   async listDocuments(folder?: string): Promise<string[]> {
     const args: Record<string, unknown> = {};
-    if (folder) args.folder = normalizeDaemonPath(folder);
+    if (folder) {
+      args.folder = normalizeDaemonPath(folder);
+      args.folder_identity = filesystemPath.identity(folder);
+    }
     const res = await getDaemon().call<{ documents: string[] }>('list_documents', args);
     return res.documents.map(normalizeDaemonPath);
   }
