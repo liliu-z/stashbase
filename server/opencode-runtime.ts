@@ -169,6 +169,10 @@ export function openCodeRuntimeEnvironment(
     OPENCODE_SERVER_PASSWORD: password,
     OPENCODE_DISABLE_AUTOUPDATE: 'true',
     OPENCODE_DISABLE_EXTERNAL_SKILLS: 'true',
+    // StashBase supplies its own provider catalog in OPENCODE_CONFIG_CONTENT;
+    // avoid cold-start fetches from models.opencode.ai and on-demand LSP downloads.
+    OPENCODE_DISABLE_LSP_DOWNLOAD: 'true',
+    OPENCODE_DISABLE_MODELS_FETCH: 'true',
     OPENCODE_DISABLE_PROJECT_CONFIG: 'true',
     XDG_DATA_HOME: path.join(root, 'data'),
     XDG_CONFIG_HOME: path.join(root, 'config'),

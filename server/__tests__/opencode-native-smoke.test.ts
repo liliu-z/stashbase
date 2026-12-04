@@ -111,12 +111,7 @@ test('pinned bundled OpenCode completes one SDK session against a fake compatibl
   let panel: OpenCodePanelSession | undefined;
   let ownedBroker: HostedAgentBroker | undefined;
   let ownedChild: ReturnType<typeof spawn> | undefined;
-  t.signal.addEventListener('abort', () => {
-    if (!completed) {
-      console.error(`Native OpenCode smoke stopped during: ${stage}`);
-      if (stage === 'project skill invocation') console.error(`Skill event types: ${skillEvents.slice(-12).join(', ')}`);
-    }
-  });
+  let runtimeOutput = '';
   const executable = bundledOpenCodeExecutable();
   assert.ok(executable, 'bundled OpenCode postinstall target is missing');
   assert.equal(execFileSync(executable, ['--version'], { encoding: 'utf8' }).trim(), BUNDLED_OPENCODE_VERSION);
@@ -147,6 +142,19 @@ test('pinned bundled OpenCode completes one SDK session against a fake compatibl
   const gatewayModels: Array<{ profile: string | undefined; version: string | undefined }> = [];
   let nextTool: { name: string; arguments: string } | undefined;
   const reviews: Array<Record<string, unknown>> = [];
+  t.signal.addEventListener('abort', () => {
+    if (!completed) {
+      console.error(`Native OpenCode smoke stopped during: ${stage} (gatewayRequests=${gatewayRequests.length}, reviews=${reviews.length})`);
+      if (stage === 'project skill invocation') console.error(`Skill event types: ${skillEvents.slice(-12).join(', ')}`);
+      if (runtimeOutput.trim()) console.error(`OpenCode output tail:\n${runtimeOutput.slice(-1500)}`);
+      const logFile = path.join(runtimeRoot, 'data', 'opencode', 'log', 'opencode.log');
+      if (fs.existsSync(logFile)) {
+        try {
+          console.error(`OpenCode log tail:\n${fs.readFileSync(logFile, 'utf8').slice(-2000)}`);
+        } catch { /* ignore cleanup race */ }
+      }
+    }
+  });
   let delayedReview: Promise<void> | undefined;
   let releaseReview: (() => void) | undefined;
   let reviewDisconnected = false;
@@ -295,7 +303,9 @@ test('pinned bundled OpenCode completes one SDK session against a fake compatibl
   await new Promise<void>((resolve, reject) => {
     const timeout = setTimeout(() => reject(new Error(startupOutput || 'OpenCode startup timed out')), 15_000);
     const inspect = (chunk: Buffer) => {
-      startupOutput += chunk.toString('utf8');
+      const text = chunk.toString('utf8');
+      runtimeOutput = (runtimeOutput + text).slice(-4000);
+      startupOutput += text;
       if (!startupOutput.includes('opencode server listening')) return;
       clearTimeout(timeout);
       resolve();
@@ -805,6 +815,8 @@ test('pinned bundled OpenCode completes one SDK session against a fake compatibl
   // then have AMFI kill it while it returns to executable memory. Do not let
   // teardown hide that packaged-only failure as a successful smoke.
   await new Promise<void>((resolve) => setTimeout(resolve, 250));
+  assert.equal(fs.existsSync(path.join(runtimeRoot, 'cache', 'opencode', 'models.json')), false,
+    'private OpenCode runtime must not fetch models.opencode.ai');
   assert.equal(child.exitCode, null, `OpenCode exited unexpectedly (${child.exitCode ?? child.signalCode})`);
   assert.equal(child.signalCode, null, `OpenCode exited unexpectedly (${child.signalCode})`);
   completed = true;
