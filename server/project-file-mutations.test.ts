@@ -371,15 +371,16 @@ $$`;
   const opaqueSource = path.join(root, 'Data', 'script.ts');
   fs.writeFileSync(opaqueSource, 'export const value = 1;');
   assert.equal((await callTool(base, token, 'read_file', { path: opaqueSource })).content, 'export const value = 1;');
+  // Agents move the same ordinary files Files can; the extension still can't change.
   await assert.rejects(callTool(base, token, 'move_file', {
     path: opaqueSource,
-    new_path: path.join(root, 'Archive', 'script.ts'),
-  }), /415|UNSUPPORTED_FORMAT/);
+    new_path: path.join(root, 'Archive', 'script.js'),
+  }), /keep the original extension/);
   assert.equal(fs.readFileSync(opaqueSource, 'utf8'), 'export const value = 1;');
 
   const opaqueTarget = path.join(root, 'Archive', 'script.ts');
-  const workbenchMoved = await projectMutations.moveProjectFile(opaqueSource, opaqueTarget, { allowOpaque: true });
-  assert.equal(workbenchMoved.path, opaqueTarget.replace(/\\/g, '/'));
+  const agentMoved = await callTool(base, token, 'move_file', { path: opaqueSource, new_path: opaqueTarget });
+  assert.equal(agentMoved.path, opaqueTarget.replace(/\\/g, '/'));
   assert.equal(fs.existsSync(opaqueSource), false);
   assert.equal(fs.readFileSync(opaqueTarget, 'utf8'), 'export const value = 1;');
   const workbenchDeleted = await projectMutations.deleteProjectFile(opaqueTarget);

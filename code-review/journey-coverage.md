@@ -4303,6 +4303,15 @@ existence check. Adapter tests establish delivery and existing permission
 configuration, not provider compliance. Live-provider fallback and packaged
 deletion remain unverified.
 
+**Generic file moves (2026-12-04):** the project-operations `move` now passes
+`allowOpaque`, as the Files route already did, so Agent/MCP `move_file` moves
+ordinary files StashBase can't display (a `.zip`, a TypeScript source) instead of
+refusing them with `UNSUPPORTED_FORMAT`; extension, same-folder and protected-path
+rules are unchanged. `project-file-mutations.test.ts` moves such a file through real
+MCP `move_file` and checks that an extension change is still refused. A direct
+`move_file` call against a built Windows host moved a `.zip` that `main` refused.
+Live-provider use of the tool is unverified.
+
 A controlled Electron pass using the built server and renderer in an isolated
 profile created, read and edited `.env` and a Python source through MCP. The
 Files tree kept both exact names and each opened with the edited text in its
