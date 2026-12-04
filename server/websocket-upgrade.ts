@@ -1,5 +1,6 @@
 import type { IncomingMessage } from 'node:http';
 import type { Duplex } from 'node:stream';
+import { isAllowedLoopbackHost } from './middleware/renderer-origin.ts';
 
 export type WebSocketUpgrade = (request: IncomingMessage, socket: Duplex, head: Buffer) => void;
 
@@ -7,14 +8,20 @@ export type WebSocketUpgrade = (request: IncomingMessage, socket: Duplex, head: 
  * retired or misspelled Agent route cannot fall through to another owner. */
 export function createWebSocketUpgradeHandler({
   allowedOrigins,
+  allowedPort,
   agentUpgrade,
   viteUpgrade,
 }: {
   allowedOrigins: ReadonlySet<string>;
+  allowedPort?: number;
   agentUpgrade: WebSocketUpgrade;
   viteUpgrade?: WebSocketUpgrade;
 }): WebSocketUpgrade {
   return (request, socket, head) => {
+    if (!isAllowedLoopbackHost(request.headers.host, allowedPort)) {
+      socket.destroy();
+      return;
+    }
     const origin = request.headers.origin;
     if (origin && !allowedOrigins.has(origin)) {
       socket.destroy();
