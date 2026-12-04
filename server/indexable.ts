@@ -164,6 +164,7 @@ export async function indexableFileSizeErrorAsync(absPath: string): Promise<stri
  *  Cached by (size, mtime): the status poll runs every 1.5s while the
  *  sidebar pulses, and re-analyzing a large HTML on each tick would be
  *  wasted work. */
+const MAX_NO_TEXT_CACHE_ENTRIES = 2_000;
 const noTextCache = new Map<string, { size: number; mtimeMs: number; noText: boolean }>();
 
 export function hasNoExtractableText(absPath: string): boolean {
@@ -172,7 +173,11 @@ export function hasNoExtractableText(absPath: string): boolean {
   let st: fs.Stats;
   try { st = fs.statSync(absPath); } catch { return false; }
   const hit = noTextCache.get(absPath);
-  if (hit && hit.size === st.size && hit.mtimeMs === st.mtimeMs) return hit.noText;
+  if (hit && hit.size === st.size && hit.mtimeMs === st.mtimeMs) {
+    noTextCache.delete(absPath);
+    noTextCache.set(absPath, hit);
+    return hit.noText;
+  }
   let noText = false;
   try {
     const content = fs.readFileSync(absPath, 'utf8');
@@ -180,7 +185,12 @@ export function hasNoExtractableText(absPath: string): boolean {
       ? analyzeHtml(content).plaintext.length === 0
       : content.trim().length === 0;
   } catch { /* unreadable — let the indexing path surface the error */ }
+  noTextCache.delete(absPath);
   noTextCache.set(absPath, { size: st.size, mtimeMs: st.mtimeMs, noText });
+  if (noTextCache.size > MAX_NO_TEXT_CACHE_ENTRIES) {
+    const oldest = noTextCache.keys().next().value;
+    if (oldest !== undefined) noTextCache.delete(oldest);
+  }
   return noText;
 }
 
