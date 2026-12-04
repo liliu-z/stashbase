@@ -11,5 +11,9 @@ test('legacy decoding is a read-only fallback for older exports, never for UTF-8
   assert.equal(decodeLegacyTextBytes('notes.txt', Buffer.from('already UTF-8: café')), undefined);
   assert.equal(decodeLegacyTextBytes('page.html', Buffer.concat([Buffer.from('d0cf11e0a1b11ae1', 'hex'), Buffer.from([0x96])])), undefined);
   assert.equal(decodeLegacyTextBytes('notes.txt', Buffer.from([0x96, 0x00, 0x01, 0x02])), undefined);
+  // Undefined Windows-1252 control bytes (0x81) and invalid declared-charset sequences stay refused.
+  assert.equal(decodeLegacyTextBytes('notes.txt', Buffer.from([0x66, 0x81, 0x6f])), undefined);
+  const badSjis = Buffer.concat([Buffer.from('<meta charset="shift_jis">'), Buffer.from([0x81, 0x20])]);
+  assert.equal(decodeLegacyTextBytes('page.htm', badSjis), undefined);
   for (const name of ['script.py', 'draft.md', 'table.csv']) assert.equal(decodeLegacyTextBytes(name, cp1252), undefined);
 });

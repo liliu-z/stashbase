@@ -121,7 +121,7 @@ describe('text document surface', () => {
   });
 
   it('shows an older non-UTF-8 export read-only and names its encoding', async () => {
-    renderSurface(
+    const runtime = renderSurface(
       sourceApi({
         load: vi.fn(async () => ({
           ...textSource({ content: 'Café €12', format: 'txt' }),
@@ -135,6 +135,7 @@ describe('text document surface', () => {
     expect(
       screen.getByText('Shown as Windows-1252. Read-only: StashBase only edits UTF-8 files.'),
     ).not.toBeNull();
+    expect(runtime.store.getState().editor).toBeNull();
   });
 
   it('surfaces a failed save with a retry and clears it once the save lands', async () => {

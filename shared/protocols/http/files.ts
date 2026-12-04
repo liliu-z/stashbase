@@ -154,7 +154,7 @@ export const documentTextSourceResponseSchema = z.union([
   z
     .object({
       ...documentTextSourceBaseSchema,
-      format: z.enum(['md', 'html', 'txt']),
+      format: z.enum(['html', 'txt']),
       encoding: z.string().trim().min(1).max(40),
     })
     .strict(),

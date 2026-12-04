@@ -340,10 +340,14 @@ $$`;
   fs.mkdirSync(path.dirname(invalidText), { recursive: true });
   const invalidBytes = Buffer.from([0x66, 0x6f, 0x80, 0x6f]);
   fs.writeFileSync(invalidText, invalidBytes);
-  await assert.rejects(callTool(base, token, 'read_file', { path: invalidText }), /415|UNSUPPORTED_ENCODING/);
+  const legacyRead = await callTool(base, token, 'read_file', { path: invalidText });
+  assert.equal(legacyRead.content, 'fo€o');
+  assert.equal(legacyRead.encoding, 'windows-1252');
+  assert.equal(legacyRead.readOnly, true);
+  assert.equal(legacyRead.version, undefined);
   await assert.rejects(callTool(base, token, 'edit_file', {
     path: invalidText,
-    old_text: 'foo',
+    old_text: 'fo€o',
     new_text: 'bar',
   }), /415|UNSUPPORTED_ENCODING/);
   assert.deepEqual(fs.readFileSync(invalidText), invalidBytes);

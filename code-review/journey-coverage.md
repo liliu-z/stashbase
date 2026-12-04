@@ -1644,12 +1644,14 @@ forms; the rendered editor and formula preview were reviewed by eye. This is
 source-runtime evidence, not packaged delivery.
 
 **Older non-UTF-8 exports (2026-12-04):** `decodeLegacyTextBytes` in
-`server/text-decoding.ts` decodes a declared charset or Windows-1252 (mapping
-0x80-0x9F itself, since Node's decoder treats them as Latin-1) and refuses UTF-8,
-OLE containers and binary content. The HTML preview (`routes/file-assets.ts`), the
-Documents source route and `read_file` use it for reading only; `read_file` returns
-`encoding` and `readOnly` without a version, and every write path still decodes
-strictly. `TextSurface` shows such a source read-only with its encoding.
+`server/text-decoding.ts` decodes HTML and plain-text exports using a
+declared charset (fatal decoding) or Windows-1252 (rejecting C1 controls) and
+refuses other extensions, UTF-8, OLE containers, and binary content. The HTML
+preview (`routes/file-assets.ts`), the Documents source route and `read_file`
+use it for reading only; `read_file` returns `encoding` and `readOnly` without
+a version, Documents keeps `runtime.store` non-editable (`editor: null`), and
+every write path still decodes strictly. `TextSurface` shows such a source
+read-only with its encoding.
 `text-decoding.test.ts`, `project-file-reader.test.ts` (including the `.doc`
 answer) and `text.test.tsx` cover it. A built Windows pass opened a Windows-1252
 `.htm` that `main` previewed with replacement characters, and a Windows-1252 `.txt`
