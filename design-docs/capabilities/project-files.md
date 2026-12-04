@@ -72,7 +72,9 @@ the overview.
   the column stand for the root. A closed folder opens when a drag rests on it.
   Links follow a move as they do for a rename, including links out of a moved
   folder. A name already taken in the destination refuses the move.
-  Agent/MCP moves and writes require their own authorized capability.
+  Agent/MCP moves accept the same ordinary files as Files, including generic
+  files, with the same extension and protected-path rules. Agent/MCP moves and
+  writes require their own authorized capability.
   Any entry's context menu shows it in the system file manager: Finder on
   macOS, File Explorer on Windows, its containing folder elsewhere. It also
   copies the entry's path, from the disk root or from the project folder, in
