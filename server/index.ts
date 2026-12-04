@@ -212,7 +212,7 @@ app.use((_req, res, next) => {
   next();
 });
 
-app.use(createRendererOriginPolicy(ALLOWED_ORIGINS));
+app.use(createRendererOriginPolicy(ALLOWED_ORIGINS, { allowedPort: PORT }));
 
 // pdf.js fetches CMaps, fallback fonts, and WASM by URL at render time.
 // Serve the bundled package assets from the app server so dev, packaged,
@@ -551,6 +551,7 @@ onClose((_oldRoot, windowId) => {
 });
 server.on('upgrade', createWebSocketUpgradeHandler({
   allowedOrigins: ALLOWED_ORIGINS,
+  allowedPort: PORT,
   agentUpgrade: (request, socket, head) => {
     agentWss.handleUpgrade(request, socket, head, (ws) => {
       agentWss.emit('connection', ws, request);
