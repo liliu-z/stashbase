@@ -1570,6 +1570,19 @@ repeated file/folder-target and root moves plus OS-file payload import in the da
 theme, and inspected the drop highlight and resulting layout.
 **Gap:** a physical Finder drag is unproven, and moving has no keyboard path.
 
+**Unreadable files during a move (2026-12-04):** `planRenameLinksAsync` in
+`server/links.ts` skips a Markdown or HTML file that can't be read as text
+(`UNSUPPORTED_ENCODING`, `UNSUPPORTED_FORMAT`, `FILE_TOO_LARGE`) instead of failing
+the whole move, folder move or rename; `moveProjectFile` returns them as
+`linksSkipped`. `links.test.ts` plans a rename beside a Windows-1252 HTML file, and
+`project-file-mutations.test.ts` moves through MCP `move_file` with one present,
+checking the link update and the reported file. A built-app pass on Windows renamed
+a note in Files in a project with Windows-1252 `.htm` exports: before the change the
+host answered 415 naming an unrelated `.htm` and Files showed "That name cannot be
+used."; after it the rename succeeded and the link followed. **Gap:** Files still
+shows that generic sentence for every refused rename, and an unreadable file's own
+links are not updated.
+
 **Local image preview (2026-10-12):** `electron/app-protocol.cjs` permits the
 configured server's `/asset/` image route in production CSP. Previously a valid
 PNG returned HTTP 200 and decoded as a blob, while the same URL failed as an

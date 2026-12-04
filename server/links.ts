@@ -338,13 +338,26 @@ function dirOf(name: string): string {
   return d === '.' ? '' : d;
 }
 
-export async function planRenameLinksAsync(renames: RenameEntry[]): Promise<PlanEntry[]> {
+/** A file that can't be read as text can't have a link rewritten, so it must
+ *  not block a move elsewhere in the project. */
+const UNREADABLE_TEXT_CODES = new Set(['UNSUPPORTED_ENCODING', 'UNSUPPORTED_FORMAT', 'FILE_TOO_LARGE']);
+
+/** `skipped` collects the Markdown/HTML files left unchanged because they
+ *  can't be read as text (for example a Windows-1252 HTML export). */
+export async function planRenameLinksAsync(renames: RenameEntry[], skipped: string[] = []): Promise<PlanEntry[]> {
   if (renames.length === 0) return [];
   const out: PlanEntry[] = [];
   for (const file of await listFilesAsync()) {
     const format = detectFormat(file.name);
     if (format !== 'md' && format !== 'html') continue;
-    const snapshot = await readTextSnapshotAsync(file.name);
+    let snapshot: Awaited<ReturnType<typeof readTextSnapshotAsync>>;
+    try {
+      snapshot = await readTextSnapshotAsync(file.name);
+    } catch (err: unknown) {
+      if (!UNREADABLE_TEXT_CODES.has(String((err as { code?: unknown })?.code))) throw err;
+      skipped.push(file.name);
+      continue;
+    }
     if (!snapshot) continue;
     const { content } = snapshot;
     const fromName = file.name;
