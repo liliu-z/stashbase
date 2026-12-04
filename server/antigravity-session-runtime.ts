@@ -617,7 +617,9 @@ export class AntigravitySession implements AttributedAgentSession {
     if (decision === 'deny') {
       return {
         decision: 'deny',
-        reason: 'Plan mode is read-only in StashBase. Describe the change instead of making it.',
+        reason: this.accessMode === 'plan'
+          ? 'Plan mode is read-only in StashBase. Describe the change instead of making it.'
+          : 'This workspace directory is protected in StashBase and cannot be modified.',
       };
     }
     const display = antigravityToolDisplay({ name, args });

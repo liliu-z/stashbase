@@ -266,6 +266,14 @@ test('the approval hook passes reads, asks the reader before changes, and refuse
   assert.deepEqual(await review('mcp_stashbase_edit_file', { path: path.join(h.folder, 'a.md') }), { decision: 'allow' });
   assert.deepEqual(await review('mcp_stashbase_create_interactive_note', { path: h.folder, name: 'Notebook' }), { decision: 'allow' });
   assert.deepEqual(await review('replace_file_content', { TargetFile: path.join(h.folder, 'b.md') }), { decision: 'allow' });
+  assert.deepEqual(
+    await review('replace_file_content', { TargetFile: path.join(h.folder, '.git', 'hooks', 'pre-commit') }),
+    { decision: 'deny', reason: 'This workspace directory is protected in StashBase and cannot be modified.' },
+  );
+  assert.deepEqual(
+    await review('replace_file_content', { TargetFile: path.join(h.folder, '.stashbase', 'state.json') }),
+    { decision: 'deny', reason: 'This workspace directory is protected in StashBase and cannot be modified.' },
+  );
   const outside = review('replace_file_content', { TargetFile: path.join(os.tmpdir(), 'elsewhere.md') });
   await until(() => h.ws.events('permission').length === 8, 'outside-project card');
 

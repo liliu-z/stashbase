@@ -13,7 +13,11 @@
  */
 import path from 'node:path';
 import type { AgentAccessMode } from './agent-contract.ts';
-import { isPathWithinWorkspace, isStashbaseWorkspaceEdit } from './agent-file-permissions.ts';
+import {
+  isPathWithinWorkspace,
+  isProtectedWorkspaceWriteTarget,
+  isStashbaseWorkspaceEdit,
+} from './agent-file-permissions.ts';
 
 export type JsonObject = Record<string, unknown>;
 
@@ -267,10 +271,13 @@ export function antigravityToolDecision(
         { input: { server: 'stashbase', tool: tool.stashbase?.tool, arguments: tool.stashbase?.arguments } },
         cwd,
       ) ? 'allow' : 'ask';
-    case 'file-write':
+    case 'file-write': {
       if (mode === 'plan') return 'deny';
-      return edits && !!tool.path && !!cwd
-        && isPathWithinWorkspace(path.resolve(cwd, tool.path), cwd) ? 'allow' : 'ask';
+      if (!tool.path || !cwd) return 'ask';
+      const target = path.resolve(cwd, tool.path);
+      if (isProtectedWorkspaceWriteTarget(target, cwd)) return 'deny';
+      return edits && isPathWithinWorkspace(target, cwd) ? 'allow' : 'ask';
+    }
     default:
       return mode === 'plan' ? 'deny' : 'ask';
   }
