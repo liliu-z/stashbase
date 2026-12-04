@@ -985,7 +985,11 @@ The updater re-enables the window and can be retried after the draft is resolved
   default hosted model, no tools, and the same turn's accounting. Only an exact
   ALLOW answer grants the pending action; uncertain output, errors, or a
   five-second deadline return to manual approval. Destructive and unfamiliar
-  tools bypass review and still ask. Stop, disposal, and turn retirement cancel
+  tools bypass review and still ask. Before review, a deterministic check
+  allows allowlisted read-only commands joined only by `;` or `|`, with
+  project-relative operands and no other shell syntax, and sends shell writes
+  and installs straight to the reader;
+  both apply only to a native shell ask whose input is exactly `{ command }`. Stop, disposal, and turn retirement cancel
   approval authority and undispatched reviews. After dispatch, the broker drains
   the tool-free classification with a 256-token output cap and a 30-second
   transport deadline, retaining its original turn for accounting. The five-second
@@ -993,7 +997,11 @@ The updater re-enables the window and can be retried after the draft is resolved
   remaining drains; late answers cannot approve a later turn's action. The main
   agent's requests abort when their turn ends.
   Approval replies grant once, require a pending request id, and never persist
-  an `always` grant across modes. Options stay frozen while a turn runs.
+  an `always` grant across modes. Allow for this chat is held by the panel
+  session as OpenCode's command prefixes (`mv`), answers later asks whose every
+  command matches with `once`, and is cleared by a mode change; commands with
+  substitution or script blocks, or that run other commands (`xargs`, `sudo`,
+  `find`, shells), never offer or use it. Options stay frozen while a turn runs.
   The bundled runtime filters inherited credentials and injection flags while
   using `agentCliPath` to restore CLI directories omitted by desktop launchers.
   Its private home does not provide the user's interactive shell setup;

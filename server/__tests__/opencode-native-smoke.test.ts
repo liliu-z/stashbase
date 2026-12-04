@@ -503,14 +503,23 @@ test('pinned bundled OpenCode completes one SDK session against a fake compatibl
   assert.equal(fs.readFileSync(modeFile, 'utf8'), 'Ask approved', 'switching out of Plan must restore approved writes');
   assert.equal(socket.events.filter(event => event.t === 'permission').length, 1);
 
-  stage = 'Auto command review';
+  stage = 'Auto read-only command';
   socket.request({ t: 'set-mode', mode: 'auto' });
-  const autoStart = socket.events.length;
+  const readOnlyStart = socket.events.length;
   nextTool = { name: 'bash', arguments: JSON.stringify({ command: 'pwd', description: 'Show the project directory' }) };
   await runPanelTurn(false, 'Show the project directory with pwd.');
+  assert.equal(reviews.length, 0, 'a plainly read-only command runs without a review call');
+  const readOnlyEvents = socket.events.slice(readOnlyStart) as Array<{ t: string; content?: string; isError?: boolean }>;
+  assert.equal(readOnlyEvents.filter(event => event.t === 'permission').length, 0);
+  assert.ok(readOnlyEvents.some(event => event.t === 'tool-result' && !event.isError && event.content?.includes(temporaryRoot)));
+
+  stage = 'Auto command review';
+  const autoStart = socket.events.length;
+  nextTool = { name: 'bash', arguments: JSON.stringify({ command: 'echo $PWD', description: 'Print the project directory' }) };
+  await runPanelTurn(false, 'Print the project directory with echo.');
   assert.equal(reviews.length, 1, 'Auto must review the exact native command through the hosted broker');
   assert.equal(reviews[0].tools, undefined, 'the reviewer has no tools');
-  assert.match(JSON.stringify(reviews[0].messages), /Show the project directory with pwd/);
+  assert.match(JSON.stringify(reviews[0].messages), /Print the project directory with echo/);
   const autoEvents = socket.events.slice(autoStart) as Array<{ t: string; content?: string; isError?: boolean }>;
   assert.equal(autoEvents.filter(event => event.t === 'permission').length, 0);
   assert.ok(autoEvents.some(event => event.t === 'tool-result' && !event.isError && event.content?.includes(temporaryRoot)));
@@ -519,7 +528,7 @@ test('pinned bundled OpenCode completes one SDK session against a fake compatibl
   delayedReview = new Promise<void>(resolve => { releaseReview = resolve; });
   const drained = new Promise<void>(resolve => { finishReview = resolve; });
   const delayedStart = socket.events.length;
-  nextTool = { name: 'bash', arguments: JSON.stringify({ command: 'pwd', description: 'Show the project directory again' }) };
+  nextTool = { name: 'bash', arguments: JSON.stringify({ command: 'echo $PWD', description: 'Show the project directory again' }) };
   await runPanelTurn(false, 'Show the project directory again with pwd.');
   assert.equal(socket.events.slice(delayedStart).filter(event => event.t === 'permission').length, 1,
     'slow Auto review must fall back to manual approval');

@@ -49,11 +49,33 @@ import {
   defaultHostedAgentProfile,
   hostedAgentCatalogModels,
 } from './hosted-agent-models.ts';
-import { reviewDefaultAgentPermission } from './default-agent-permissions.ts';
+import { reviewDefaultAgentPermission, shellCommandOf } from './default-agent-permissions.ts';
 import { INTERRUPTED_MODEL_RESPONSE } from './hosted-agent-stream.ts';
 
 const log = logger('opencode-agent');
 const DATA_REQUEST = { throwOnError: true as const };
+
+/** A native shell ask: each command OpenCode found and its grant prefix ("mv"). */
+type ShellAsk = { id: string; commands: string[]; prefixes: string[] };
+/** Substitution or script blocks can hide a command inside another; such a
+ * command never offers or uses a chat grant. */
+const NESTED_COMMAND = /[`{}]|[$@]\(/;
+/** Commands that run whatever follows them: their prefix says nothing about the action. */
+const RUNS_OTHER_COMMANDS = new Set([
+  'xargs', 'sudo', 'env', 'find', 'sh', 'bash', 'zsh', 'pwsh', 'powershell', 'cmd', 'eval', 'exec', 'nohup', 'time',
+  'timeout', 'watch', 'iex', 'invoke-expression', 'invoke-command', 'start-process', 'start-job',
+]);
+
+function shellAsk(event: unknown): ShellAsk | undefined {
+  const { type, properties: ask } = event as { type?: string; properties?: Record<string, unknown> };
+  if (type !== 'permission.asked' || ask?.permission !== 'bash' || typeof ask.id !== 'string') return undefined;
+  const strings = (value: unknown) => Array.isArray(value) ? value.filter((entry): entry is string => typeof entry === 'string') : [];
+  // OpenCode's `always` holds "<prefix> *" for each command; anything else grants nothing.
+  const prefixes = strings(ask.always).filter((pattern) => pattern.endsWith(' *')).map((pattern) => pattern.slice(0, -2).trim());
+  const grantable = prefixes.length > 0
+    && prefixes.every((prefix) => prefix && !RUNS_OTHER_COMMANDS.has(prefix.split(/\s+/)[0]!.toLowerCase()));
+  return { id: ask.id, commands: strings(ask.patterns), prefixes: grantable ? prefixes : [] };
+}
 
 // The pinned native binary emits this recovery event; the legacy SDK's Event
 // union omits it. Keep the extension at the native protocol boundary.
@@ -365,7 +387,11 @@ export class OpenCodePanelSession {
   private access: AgentAccessMode;
   private permissionReview = new AbortController();
   private userRequest = '';
-  private readonly pendingPermissions = new Set<string>();
+  /** Pending card id → the command prefixes its Allow for this chat would grant. */
+  private readonly pendingPermissions = new Map<string, string[]>();
+  /** Command prefixes ("mv") allowed for this chat. Kept here, not as OpenCode
+   * 'always' grants, so a mode change clears them and replies stay 'once'. */
+  private readonly chatGrants = new Set<string>();
   private readonly seenPermissions = new Set<string>();
   private readonly waitingToolPermissions = new Map<string, Extract<AgentServerEvent, { t: 'permission' }>>();
   private readonly stopRuntimeExitListener: () => void;
@@ -479,6 +505,7 @@ export class OpenCodePanelSession {
     try {
       for await (const event of stream) {
         if (this.disposed) return;
+        const shell = shellAsk(event);
         const translated = this.translator.translate(event);
         for (const item of translated) {
           if (item.t === 'permission') {
@@ -491,7 +518,7 @@ export class OpenCodePanelSession {
               this.waitingToolPermissions.set(item.id, item);
               continue;
             }
-            await this.handlePermission(item);
+            await this.handlePermission(item, shell?.id === item.id ? shell : undefined);
             continue;
           }
           const nativeError = event.type === 'session.error' ? event.properties.error
@@ -542,6 +569,7 @@ export class OpenCodePanelSession {
     if (event.t === 'set-model') return;
     if (event.t === 'set-mode') {
       if (!this.turnInFlight() && (event.mode === 'default' || event.mode === 'acceptEdits' || event.mode === 'plan' || event.mode === 'auto')) {
+        if (event.mode !== this.access) this.chatGrants.clear();
         this.access = event.mode;
       }
       return;
@@ -606,10 +634,14 @@ export class OpenCodePanelSession {
           for (const item of this.translator.endTurnAfterInterrupt()) send(this.ws, item);
           this.runtime.endTurn();
           break;
-        case 'permission-reply':
-          if (!this.pendingPermissions.delete(event.id)) return;
+        case 'permission-reply': {
+          const prefixes = this.pendingPermissions.get(event.id);
+          if (!prefixes) return;
+          this.pendingPermissions.delete(event.id);
+          if (event.allow && event.scope === 'session') for (const prefix of prefixes) this.chatGrants.add(prefix);
           await this.replyPermission(event.id, event.allow);
           break;
+        }
         case 'refresh-skills':
           send(this.ws, { t: 'skills', skills: [], state: 'empty' });
           break;
@@ -622,7 +654,7 @@ export class OpenCodePanelSession {
     }
   }
 
-  private async handlePermission(item: Extract<AgentServerEvent, { t: 'permission' }>): Promise<void> {
+  private async handlePermission(item: Extract<AgentServerEvent, { t: 'permission' }>, shell?: ShellAsk): Promise<void> {
     if (this.seenPermissions.has(item.id)) return;
     this.seenPermissions.add(item.id);
     if (this.interrupted || !this.turnInFlight()) {
@@ -643,6 +675,12 @@ export class OpenCodePanelSession {
       await this.replyPermission(item.id, true);
       return;
     }
+    const command = shellCommandOf(item.name, item.input);
+    if (shell && command !== undefined && !NESTED_COMMAND.test(command) && shell.commands.length
+        && shell.commands.every((line) => [...this.chatGrants].some((prefix) => line === prefix || line.startsWith(`${prefix} `)))) {
+      await this.replyPermission(item.id, true);
+      return;
+    }
     if (this.access === 'auto') {
       const review = this.permissionReview;
       const allowed = await reviewDefaultAgentPermission({
@@ -654,8 +692,9 @@ export class OpenCodePanelSession {
         return;
       }
     }
-    this.pendingPermissions.add(item.id);
-    send(this.ws, item);
+    const prefixes = shell && command !== undefined && !NESTED_COMMAND.test(command) ? shell.prefixes : [];
+    this.pendingPermissions.set(item.id, prefixes);
+    send(this.ws, prefixes.length ? { ...item, approvalScopes: ['session'] } : item);
   }
 
   private async replyPermission(id: string, allow: boolean): Promise<void> {

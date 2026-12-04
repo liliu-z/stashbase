@@ -279,7 +279,7 @@ describe('Agent workspace', () => {
       });
     });
     expect(screen.getByRole('heading', { name: 'Run this command?' })).not.toBeNull();
-    await userEvent.click(screen.getByRole('button', { name: 'Allow for this session' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Allow for this chat' }));
     expect(sent.at(-1)).toEqual({
       allow: true,
       always: null,

@@ -3047,6 +3047,26 @@ PATH advice line can briefly show as the install step, and a runtime-level
 model read refused by a broken copy is not repeated for five minutes after
 native installation.
 
+**Fewer Auto approval cards (2026-12-04):** `default-agent-permissions.ts` now
+decides two kinds of shell ask without a review call: allowlisted read commands
+(POSIX and PowerShell) joined only by `;` or `|`, with project-relative operands,
+run; shell writes and installs go straight to a card. Everything else is reviewed
+as before. `opencode-agent.ts` offers Allow for this chat on native shell cards,
+keeps the granted command prefixes itself, answers later asks whose every command
+matches with `once`, and clears them on a mode change. The shared card's session
+label now reads Allow for this chat for every agent. `default-agent-permissions.test.ts`
+covers allowed commands and rejected variants (`find -delete`, `tail -f`,
+`Get-Content -Wait`, `sort -o`, redirects, `&&`, substitution, outside paths,
+`.env`); `opencode-agent.test.ts` covers the chat grant, chained, nested and
+`xargs` commands, a scope the card never offered, and the reset on mode change.
+The pinned native smoke runs `pwd` in Auto through the real panel and OpenCode
+with no review and no card, and still reviews `echo $PWD`. A built Windows app
+with the hosted model ran a `Test-Path …; Get-ChildItem | Select-Object Name`
+check with no card, and after Allow for this chat on a `New-Item -WhatIf` card
+the next `New-Item` in that chat ran with no review and no card. **Gap:** the
+drop in cards and review calls across real sessions is unmeasured; read-only
+commands outside the allowlist (`git status`) are still reviewed.
+
 **Default Auto and connection latency (2026-10-13):** Default now exposes all
 four access modes. `default-agent-permissions.ts` owns the bounded hosted review
 for Auto; `opencode-agent.test.ts` covers exact-action grants, manual fallback

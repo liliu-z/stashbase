@@ -362,11 +362,16 @@ export function AgentPermissionCard({
               key={scope}
               onClick={() => reply(true, { scope })}
               size="compact"
+              title={
+                scope === 'session'
+                  ? 'Allows this kind of action without asking again in this chat.'
+                  : undefined
+              }
               variant="secondary"
             >
               {
                 {
-                  session: 'Allow for this session',
+                  session: 'Allow for this chat',
                   always: 'Always allow',
                   'session-commands': 'Allow all commands this session',
                 }[scope]
