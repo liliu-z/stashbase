@@ -57,24 +57,52 @@ const DATA_REQUEST = { throwOnError: true as const };
 
 /** A native shell ask: each command OpenCode found and its grant prefix ("mv"). */
 type ShellAsk = { id: string; commands: string[]; prefixes: string[] };
-/** Substitution or script blocks can hide a command inside another; such a
- * command never offers or uses a chat grant. */
-const NESTED_COMMAND = /[`{}]|[$@]\(/;
-/** Commands that run whatever follows them: their prefix says nothing about the action. */
-const RUNS_OTHER_COMMANDS = new Set([
-  'xargs', 'sudo', 'env', 'find', 'sh', 'bash', 'zsh', 'pwsh', 'powershell', 'cmd', 'eval', 'exec', 'nohup', 'time',
-  'timeout', 'watch', 'iex', 'invoke-expression', 'invoke-command', 'start-process', 'start-job',
+/** Substitution, redirections, script blocks, or multiline commands can hide
+ * another action or write outside the project; never offer or use a chat grant. */
+const UNSAFE_CHAT_GRANT_SYNTAX = /[`{}<>]|[$@]\(|[\r\n]/;
+/** Outside-project path indicators (parent traversal, home, root, UNC, or drive
+ * prefixes) cannot be safely authorized by a command-prefix chat grant. */
+const OUTSIDE_PROJECT_PATH = /\.\.|~|(?:^|[\s"'=])(?:\/|\\\\|[a-z]:)/i;
+/** Commands that run arbitrary code/other commands, perform network/process
+ * actions, or destructively delete/overwrite data never offer a chat grant. */
+const NO_CHAT_GRANT_COMMANDS = new Set([
+  // Shells, runners, elevation, launchers
+  'xargs', 'sudo', 'su', 'doas', 'runas', 'env', 'find', 'sh', 'bash', 'zsh', 'fish', 'dash', 'ksh', 'csh', 'tcsh',
+  'pwsh', 'powershell', 'cmd', 'eval', 'exec', 'nohup', 'time', 'timeout', 'watch', 'iex', 'invoke-expression',
+  'invoke-command', 'start-process', 'start-job', 'source', '.', 'command', 'builtin', 'open', 'xdg-open', 'wsl',
+  'cscript', 'wscript', 'mshta', 'rundll32', 'regsvr32', 'schtasks', 'at', 'crontab', 'call', '&',
+  // Interpreters, script runners, VCS/network/containers
+  'python', 'python3', 'py', 'node', 'bun', 'deno', 'perl', 'ruby', 'php', 'lua', 'awk', 'gawk', 'nawk', 'sed',
+  'osascript', 'npx', 'npm', 'pnpm', 'yarn', 'git', 'curl', 'wget', 'ssh', 'scp', 'rsync', 'docker', 'podman',
+  'kubectl', 'make', 'just',
+  // Destructive file/system commands stay confirmed individually
+  'rm', 'rmdir', 'unlink', 'shred', 'dd', 'truncate', 'chmod', 'chown', 'remove-item', 'ri', 'del', 'erase', 'rd',
+  'clear-content', 'clc', 'format', 'mkfs', 'diskpart',
 ]);
+
+function normalizedCommandHead(prefix: string): string {
+  const head = prefix.split(/\s+/)[0] ?? '';
+  const base = head.split(/[/\\]/).at(-1) ?? '';
+  return base.replace(/\.(?:exe|cmd|bat|ps1|com)$/i, '').toLowerCase();
+}
+
+function isChatGrantEligibleCommand(command: string | undefined): command is string {
+  return command !== undefined && !UNSAFE_CHAT_GRANT_SYNTAX.test(command) && !OUTSIDE_PROJECT_PATH.test(command);
+}
 
 function shellAsk(event: unknown): ShellAsk | undefined {
   const { type, properties: ask } = event as { type?: string; properties?: Record<string, unknown> };
   if (type !== 'permission.asked' || ask?.permission !== 'bash' || typeof ask.id !== 'string') return undefined;
   const strings = (value: unknown) => Array.isArray(value) ? value.filter((entry): entry is string => typeof entry === 'string') : [];
   // OpenCode's `always` holds "<prefix> *" for each command; anything else grants nothing.
-  const prefixes = strings(ask.always).filter((pattern) => pattern.endsWith(' *')).map((pattern) => pattern.slice(0, -2).trim());
-  const grantable = prefixes.length > 0
-    && prefixes.every((prefix) => prefix && !RUNS_OTHER_COMMANDS.has(prefix.split(/\s+/)[0]!.toLowerCase()));
-  return { id: ask.id, commands: strings(ask.patterns), prefixes: grantable ? prefixes : [] };
+  const uniquePrefixes = [...new Set(
+    strings(ask.always).filter((pattern) => pattern.endsWith(' *')).map((pattern) => pattern.slice(0, -2).trim()).filter(Boolean),
+  )];
+  // Only a single non-destructive, non-meta command kind may offer a chat grant
+  // so clicking Allow for this chat never silently approves a chained command.
+  const grantable = uniquePrefixes.length === 1
+    && !NO_CHAT_GRANT_COMMANDS.has(normalizedCommandHead(uniquePrefixes[0]!));
+  return { id: ask.id, commands: strings(ask.patterns), prefixes: grantable ? uniquePrefixes : [] };
 }
 
 // The pinned native binary emits this recovery event; the legacy SDK's Event
@@ -676,7 +704,8 @@ export class OpenCodePanelSession {
       return;
     }
     const command = shellCommandOf(item.name, item.input);
-    if (shell && command !== undefined && !NESTED_COMMAND.test(command) && shell.commands.length
+    const eligible = isChatGrantEligibleCommand(command);
+    if (shell && eligible && shell.commands.length
         && shell.commands.every((line) => [...this.chatGrants].some((prefix) => line === prefix || line.startsWith(`${prefix} `)))) {
       await this.replyPermission(item.id, true);
       return;
@@ -692,7 +721,7 @@ export class OpenCodePanelSession {
         return;
       }
     }
-    const prefixes = shell && command !== undefined && !NESTED_COMMAND.test(command) ? shell.prefixes : [];
+    const prefixes = shell && eligible ? shell.prefixes : [];
     this.pendingPermissions.set(item.id, prefixes);
     send(this.ws, prefixes.length ? { ...item, approvalScopes: ['session'] } : item);
   }

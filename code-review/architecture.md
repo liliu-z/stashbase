@@ -1002,10 +1002,12 @@ The updater re-enables the window and can be retried after the draft is resolved
   agent's requests abort when their turn ends.
   Approval replies grant once, require a pending request id, and never persist
   an `always` grant across modes. Allow for this chat is held by the panel
-  session as OpenCode's command prefixes (`mv`), answers later asks whose every
-  command matches with `once`, and is cleared by a mode change; commands with
-  substitution or script blocks, or that run other commands (`xargs`, `sudo`,
-  `find`, shells), never offer or use it. Options stay frozen while a turn runs.
+  session as a single OpenCode command prefix (`mv`), answers later project-relative
+  asks whose every command matches with `once`, and is cleared by a mode change;
+  compound chains, redirections, substitution, script blocks, outside-project paths,
+  destructive commands, interpreters, and commands that run other commands (`xargs`,
+  `sudo`, `find`, shells, including path/extension spellings) never offer or use it.
+  Options stay frozen while a turn runs.
   The bundled runtime filters inherited credentials and injection flags while
   using `agentCliPath` to restore CLI directories omitted by desktop launchers.
   Its private home does not provide the user's interactive shell setup;

@@ -48,14 +48,19 @@ test('Auto allows plainly read-only commands and asks for shell writes without a
   }
   assert.equal(calls, 0);
   // Anything else still goes to review, which this fixture always allows.
-  for (const command of [
+  const reviewed = [
     'find . -delete', 'find . -exec rm {} ;', 'tail -f log.txt', 'Get-Content -Wait log.txt', 'rg --pre ./x foo',
     'ls > list.txt', 'ls; whoami', 'ls && pwd', 'ls || pwd', 'ls | sort -o out.txt', 'grep "a|b" notes.md',
     'cat $(echo a)', 'cat ../outside.md', 'cat /etc/hosts', 'cat ~/notes', 'Get-ChildItem env:', 'type C:\\secret.txt',
-    'type \\\\server\\share\\a.txt', 'cat .env', 'grep "it\'s"', 'node count.js',
-  ]) assert.equal(await decide(command), true, command);
-  assert.equal(calls, 21);
+    'type \\\\server\\share\\a.txt', 'cat .env', 'grep "unclosed', 'node count.js',
+    // Quote-joining, backslash-escape, flag-attached path, and prototype-name bypasses stay reviewed.
+    'find . -""delete', 'sort -""o out.txt in.txt', 'rg --""pre ./evil foo', 'cat .""./outside.md', 'cat .e""nv',
+    'find . -d\\elete', 'rg --p\\re ./evil foo', 'cat .\\./outside.md', 'cat .e\\nv',
+    'diff --from-file=/etc/passwd a b', 'grep -f/etc/passwd a', 'toString',
+  ];
+  for (const command of reviewed) assert.equal(await decide(command), true, command);
+  assert.equal(calls, reviewed.length);
   // An outside-path ask for a read-only command is reviewed, not allowlisted.
   assert.equal(await decide('cat notes.md', { command: 'cat notes.md', directories: ['/outside'] }), true);
-  assert.equal(calls, 22);
+  assert.equal(calls, reviewed.length + 1);
 });

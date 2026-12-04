@@ -538,9 +538,18 @@ test('Default Auto skips review for read-only commands and shell writes; Allow f
   shell('again', 'mv b.md minutes/b.md', ['mv b.md minutes/b.md'], ['mv']);
   shell('chained', 'mv c.md minutes; rm c.md', ['mv c.md minutes', 'rm c.md'], ['mv', 'rm']);
   shell('hidden', 'mv $(rm -rf notes) x', ['mv $(rm -rf notes) x'], ['mv']);
+  shell('redirect', 'mv a.md b.md > out.txt', ['mv a.md b.md > out.txt'], ['mv']);
+  shell('escape', 'mv a.md ../escape.md', ['mv a.md ../escape.md'], ['mv']);
+  shell('win-shell', 'cmd.exe /c dir', ['cmd.exe /c dir'], ['cmd.exe']);
+  shell('interpreter', 'python3 script.py', ['python3 script.py'], ['python3']);
+  shell('destructive', 'rm draft.md', ['rm draft.md'], ['rm']);
   await settle();
   assert.deepEqual(replies(), [['list', 'once'], ['move', 'once'], ['outside', 'once'], ['again', 'once']]);
-  assert.deepEqual(cards().slice(3), [['chained', ['session']], ['hidden', undefined]]);
+  // Chained, nested, redirected, outside-path, shell/interpreter, and destructive commands never offer or use chat grants.
+  assert.deepEqual(cards().slice(3), [
+    ['chained', undefined], ['hidden', undefined], ['redirect', undefined], ['escape', undefined],
+    ['win-shell', undefined], ['interpreter', undefined], ['destructive', undefined],
+  ]);
   harness.send({ t: 'permission-reply', id: 'outside', allow: true }); // already answered
   harness.feed.emit('event', { type: 'session.idle', properties: { sessionID: 'mode-session' } });
   await settle();
