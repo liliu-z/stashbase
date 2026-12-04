@@ -4276,7 +4276,7 @@ deletion remain unverified.
 
 **Generic file moves (2026-12-04):** the project-operations `move` now passes
 `allowOpaque`, as the Files route already did, so Agent/MCP `move_file` moves
-ordinary files StashBase can't display (a `.zip`, a `.ts` source) instead of
+ordinary files StashBase can't display (a `.zip`, a TypeScript source) instead of
 refusing them with `UNSUPPORTED_FORMAT`; extension, same-folder and protected-path
 rules are unchanged. `project-file-mutations.test.ts` moves such a file through real
 MCP `move_file` and checks that an extension change is still refused. A direct
