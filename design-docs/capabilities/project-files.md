@@ -51,7 +51,11 @@ the overview.
 
 - Reads, edits, search results, and file links retain project-and-path identity.
   Missing files and invalid encoding never justify substituting another source
-  or rewriting bytes lossily. Prepared-document reads use the source path too;
+  or rewriting bytes lossily. An older HTML or plain-text (`.txt`) export that
+  isn't UTF-8 is shown and read decoded from its declared charset, or as
+  Windows-1252, and stays read-only: StashBase never saves it back. Other files
+  that aren't UTF-8 stay refused, CSV keeps its own encoding guidance, and an old
+  Word `.doc` gets a plain "not supported, save as .docx" answer. Prepared-document reads use the source path too;
   internal preparation paths are neither exposed in Chat context nor accepted as
   alternate document identities.
 - Agent text tools accept ordinary UTF-8 source code and configuration within
@@ -71,8 +75,12 @@ the overview.
   itself. A file row stands for its folder; the project's row and the rest of
   the column stand for the root. A closed folder opens when a drag rests on it.
   Links follow a move as they do for a rename, including links out of a moved
-  folder. A name already taken in the destination refuses the move.
-  Agent/MCP moves and writes require their own authorized capability.
+  folder. A Markdown or HTML file that can't be read as text, such as a legacy
+  Windows-1252 export, keeps its links unchanged and never blocks the move; an
+  agent's move result names it. A name already taken in the destination refuses the move.
+  Agent/MCP moves accept the same ordinary files as Files, including generic
+  files, with the same extension and protected-path rules. Agent/MCP moves and
+  writes require their own authorized capability.
   Any entry's context menu shows it in the system file manager: Finder on
   macOS, File Explorer on Windows, its containing folder elsewhere. It also
   copies the entry's path, from the disk root or from the project folder, in

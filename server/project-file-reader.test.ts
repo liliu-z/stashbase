@@ -68,16 +68,20 @@ test('prepared reads expose only source identity and require current complete ou
       assert.equal(window.partial, true);
       assert.equal(window.version, undefined);
 
-      const unavailable = async () => {
+      const unavailable = async (code = 'CONVERSION_NOT_READY', message = /still being prepared/) => {
         assert.equal((await agentContextFile(source)).available, false);
-        await assert.rejects(readProjectFile(source), { status: 409, code: 'CONVERSION_NOT_READY' });
+        await assert.rejects(readProjectFile(source), { status: 409, code, message });
       };
       fs.writeFileSync(derived, 'partial output');
       await unavailable();
       fs.writeFileSync(derived, completed);
-      for (const fail of [() => markCancelled(source), () => markFailed(source, 'failed extraction')]) {
+      // A stopped conversion says why and that only Reprocess brings the text back.
+      for (const [fail, reason] of [
+        [() => markCancelled(source), 'preparation was cancelled'],
+        [() => markFailed(source, 'Traceback (most recent call last):\nRuntimeError: OCR engine is missing\n    at convert (x.mjs:1:1)'), 'RuntimeError: OCR engine is missing'],
+      ] as const) {
         fail();
-        await unavailable();
+        await unavailable('CONVERSION_FAILED', new RegExp(`\\(${reason}\\)\\. Ask the user to choose Reprocess`));
         clearRecord(source);
       }
       assert.equal((await agentContextFile(source)).available, true);
@@ -140,4 +144,23 @@ test('media remains a project file but has no prepared content or Agent read pat
     assert.deepEqual((await listFilesAsync()).map((file) => file.name).sort(), ['movie.mp4', 'recording.wav']);
     assert.deepEqual(await listImmediateDirectoryAsync(), []);
   });
+});
+
+test('an older non-UTF-8 export reads decoded and read-only; an old .doc says why it cannot', async (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'stashbase-legacy-read-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  await registerProjectFolderAsync(root);
+  const page = path.join(root, 'results.htm');
+  // Windows-1252: "–", "€" and "é" are single bytes that are not valid UTF-8.
+  fs.writeFileSync(page, Buffer.from('<meta charset="windows-1252"><p>Regatta \x96 \x8012, caf\xe9</p>', 'latin1'));
+  const read = await readProjectFile(page);
+  assert.equal(read.content, '<meta charset="windows-1252"><p>Regatta – €12, café</p>');
+  assert.equal(read.encoding, 'windows-1252');
+  assert.equal(read.readOnly, true);
+  // Without a version the read can't back an optimistic overwrite.
+  assert.equal(read.version, undefined);
+
+  const doc = path.join(root, 'inventory.doc');
+  fs.writeFileSync(doc, Buffer.concat([Buffer.from('d0cf11e0a1b11ae1', 'hex'), Buffer.from('Boat inventory \x96 sculls', 'latin1')]));
+  await assert.rejects(readProjectFile(doc), { status: 415, code: 'UNSUPPORTED_FORMAT', message: /Old Word \(\.doc\) files aren't supported/ });
 });

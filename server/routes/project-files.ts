@@ -29,18 +29,6 @@ const log = logger('routes/project-files');
 
 
 export function mount(app: express.Express, operations: ProjectOperations = createProjectOperations()): void {
-  // Creation validates authorized destinations independently of existing-file scope.
-  app.post('/api/project/create-project', async (req, res) => {
-    try {
-      res.json(await operations.createProject({
-        name: req.body?.name,
-        location: req.body?.location,
-      }));
-    } catch (err: unknown) {
-      sendError(res, err);
-    }
-  });
-
   app.use('/api/project', async (req, res, next) => {
     try {
       withAgentProjectScope(req.header(AGENT_SESSION_ID_HEADER), next,
@@ -55,6 +43,19 @@ export function mount(app: express.Express, operations: ProjectOperations = crea
         } catch { /* Preserve the exact scope rejection below. */ }
       }
       sendError(res, error);
+    }
+  });
+
+  // Top-level creation in `folderHome` stays open; nesting inside a member
+  // project enforces active session scope via `assertProjectPath`.
+  app.post('/api/project/create-project', async (req, res) => {
+    try {
+      res.json(await operations.createProject({
+        name: req.body?.name,
+        location: req.body?.location,
+      }));
+    } catch (err: unknown) {
+      sendError(res, err);
     }
   });
 

@@ -169,7 +169,11 @@ preview, content editing, and rename/delete are separate permissions.
   merely because deleting its index row failed.
 - Preserve supported source conventions and untouched JSON lexemes/whitespace.
   Structured edits splice source ranges; replacements treat dollar sequences
-  literally. Invalid UTF-8 is never rewritten lossily. Agent text writes reject
+  literally. Invalid UTF-8 is never rewritten lossily; older non-UTF-8 HTML and
+  plain-text exports may decode read-only via `decodeLegacyTextBytes`
+  (declared charset with fatal decoding, or Windows-1252 without C1 controls)
+  for preview, Documents viewing, and `read_file` without creating an editable
+  buffer or write version. Agent text writes reject
   unintended control bytes without consuming valid literal backslashes.
 - Turn changes are host state owned by `server/turn-changes.ts`. Native runtime
   writes and shell commands never pass through the host, so `attachAgentRuntime`
@@ -1259,7 +1263,9 @@ data migration is not required by [maintenance policy](../MAINTENANCE.md#previou
   keeps native sub-agents disabled. The chat's stdio MCP host
   exposes the same built-in project operations as the HTTP transport, bounded
   by the chat's project scope. The broker surfaces hosted model refusals
-  outside native retries and can classify them as `model-changed`.
+  outside native retries and can classify them as `model-changed`. A 503
+  `agent_provider_unavailable` or `agent_provider_budget_exhausted` response
+  is answered with 422 and its own unclassified message for the same reason.
   Versions, limits, and upstream identity stay in the host; the listing keeps
   the hosted catalog in memory only. Hosted quota/accounting and Stripe
   billing stay external; the API owns monthly credit grants and first-subscription

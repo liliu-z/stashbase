@@ -42,6 +42,16 @@ const MODEL_REFUSALS: Record<string, string> = {
     'The selected model is no longer available. Refresh the models, then retry this turn.',
 };
 
+/** A provider outage lasts minutes, not seconds. Answering 422 stops the native
+ * runtime retrying each turn against a provider that is down; the wording
+ * deliberately matches no quota or network recovery pattern. */
+const PROVIDER_OUTAGES: Record<string, string> = {
+  agent_provider_unavailable:
+    "The StashBase Agent's model provider is unavailable right now. Try again in a few minutes, or switch to another agent.",
+  agent_provider_budget_exhausted:
+    "The StashBase Agent's model provider has reached its limit for now. Try again later, or switch to another agent.",
+};
+
 interface GatewayError {
   code?: string;
   message?: string;
@@ -460,6 +470,11 @@ export class HostedAgentBroker {
         const modelRefusal = upstreamCode ? MODEL_REFUSALS[upstreamCode] : undefined;
         if (modelRefusal) {
           writeJson(response, 422, { error: { message: modelRefusal, type: 'stashbase_hosted_error', code: upstreamCode } });
+          return;
+        }
+        const providerOutage = upstream.status === 503 && upstreamCode ? PROVIDER_OUTAGES[upstreamCode] : undefined;
+        if (providerOutage) {
+          writeJson(response, 422, { error: { message: providerOutage, type: 'stashbase_hosted_error', code: upstreamCode } });
           return;
         }
         const allowanceMessage = upstreamCode === 'agent_allowance_reserved'

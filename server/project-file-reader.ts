@@ -10,6 +10,7 @@ import {
   readUtf8FileBoundedAsync,
 } from './active-file-operations.ts';
 import { currentPreparedTextPathAsync } from './conversion-dispatch.ts';
+import { stoppedConversion } from './conversion-status.ts';
 import { derivedHtmlPathForDocx } from './docx.ts';
 import { isSpreadsheetFile, spreadsheetAgentText, spreadsheetFilePreview } from './spreadsheet-preview.ts';
 import {
@@ -18,6 +19,7 @@ import {
   type AgentContextFile,
 } from './project-file-access.ts';
 import { writeDiagnosticStep } from './write-diagnostic-context.ts';
+import { decodeLegacyTextBytes } from './text-decoding.ts';
 
 export interface ProjectFileRead {
   path: string;
@@ -31,6 +33,9 @@ export interface ProjectFileRead {
   totalLines?: number;
   /** Offset to pass back for the next window; absent once the window ends the file. */
   nextOffset?: number;
+  /** A legacy text encoding the content was decoded from; such files stay read-only. */
+  encoding?: string;
+  readOnly?: true;
 }
 
 /** A 1-based line window over an already-read file. */
@@ -164,8 +169,21 @@ async function readWholeProjectFile(rawPath: unknown): Promise<ProjectFileRead> 
       }
       if (isSpreadsheetFile(target.folderRel)) return readSpreadsheetFile(target.abs, target.folderRel);
       if (isKnownBinaryFile(target.folderRel)) throw routeError('unsupported format: binary files cannot be read as text', 415, 'UNSUPPORTED_FORMAT');
+      if (/\.doc$/iu.test(target.folderRel)) {
+        throw routeError("Old Word (.doc) files aren't supported. Save it as .docx to open it here.", 415, 'UNSUPPORTED_FORMAT');
+      }
     }
-    const snapshot = await readTextSnapshotAsync(target.folderRel);
+    let snapshot: Awaited<ReturnType<typeof readTextSnapshotAsync>>;
+    try {
+      snapshot = await readTextSnapshotAsync(target.folderRel);
+    } catch (err: unknown) {
+      if ((err as { code?: unknown })?.code !== 'UNSUPPORTED_ENCODING') throw err;
+      // Older exports (Windows-1252 HTML) are readable, never writable: no
+      // version is returned, and every write path still decodes strictly.
+      const legacy = decodeLegacyTextBytes(target.folderRel, await readFileBytesBoundedAsync(target.abs));
+      if (!legacy) throw err;
+      return { path: target.abs, format: format ?? 'txt', content: legacy.content, encoding: legacy.encoding, readOnly: true };
+    }
     if (snapshot == null) throw routeError('not found', 404, 'FILE_NOT_FOUND');
     return {
       path: target.abs,
@@ -193,12 +211,28 @@ async function readSpreadsheetFile(sourceAbs: string, folderRel: string): Promis
   };
 }
 
+/** Tells the agent whether waiting helps. A failed or cancelled conversion only
+ *  comes back after the user chooses Reprocess, which the agent cannot do. */
+function preparedTextUnavailable(sourceAbs: string, sourceFormat: 'pdf' | 'docx'): Error {
+  const kind = sourceFormat.toUpperCase();
+  const stopped = stoppedConversion(sourceAbs);
+  if (!stopped) return routeError(`This ${kind}'s text is still being prepared. Try again in a moment.`, 409, 'CONVERSION_NOT_READY');
+  const reason = stopped.status === 'cancelled'
+    ? 'preparation was cancelled'
+    : stopped.lastError?.split(/\r?\n/).map((line) => line.trim()).filter((line) => line && !line.startsWith('at ')).at(-1)?.slice(0, 160).replace(/\.$/, '')
+      ?? 'extraction failed';
+  return routeError(
+    `Text couldn't be extracted from this ${kind} (${reason}). Ask the user to choose Reprocess on the file in StashBase, or read the original another way.`,
+    409,
+    'CONVERSION_FAILED',
+  );
+}
+
 async function readSourceDerivedFile(
   sourceAbs: string,
   folderRel: string,
   sourceFormat: 'pdf' | 'docx',
 ): Promise<ProjectFileRead> {
-  const label = sourceFormat === 'docx' ? 'HTML' : 'Markdown';
   if (!(await pathExistsAsync(folderRel))) throw routeError('not found', 404, 'FILE_NOT_FOUND');
   const derivedAbs = sourceFormat === 'docx'
     ? derivedHtmlPathForDocx(sourceAbs)
@@ -208,11 +242,9 @@ async function readSourceDerivedFile(
     content = await readUtf8FileBoundedAsync(derivedAbs);
   } catch (err) {
     if ((err as { code?: unknown })?.code === 'FILE_TOO_LARGE') throw err;
-    throw routeError(`extracted ${label} is not available for this ${sourceFormat.toUpperCase()} yet; retry conversion or run reindex first`, 409, 'CONVERSION_NOT_READY');
+    throw preparedTextUnavailable(sourceAbs, sourceFormat);
   }
-  if (!await currentPreparedTextPathAsync(sourceAbs)) {
-    throw routeError('Current prepared text is unavailable; retry after preparation completes or reprocess the source', 409, 'CONVERSION_NOT_READY');
-  }
+  if (!await currentPreparedTextPathAsync(sourceAbs)) throw preparedTextUnavailable(sourceAbs, sourceFormat);
   return {
     path: sourceAbs,
     format: sourceFormat === 'docx' ? 'docx-derived-html' : 'pdf-derived-md',

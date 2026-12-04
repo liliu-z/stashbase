@@ -60,6 +60,13 @@ export async function editProjectFile(
     if (current.derived) {
       throw routeError('edit_file cannot edit derived PDF, DOCX or XLSX text; create or edit a UTF-8 text source file instead', 415, 'UNSUPPORTED_FORMAT');
     }
+    if (current.readOnly) {
+      throw routeError(
+        `edit_file cannot edit read-only ${current.encoding ?? 'non-UTF-8'} files; StashBase only edits UTF-8 text files`,
+        415,
+        'UNSUPPORTED_ENCODING',
+      );
+    }
     const count = oldText ? countOccurrences(current.content, oldText) : Number(current.content === '');
     // These comparisons explain a refused literal edit; they never authorize a
     // replacement or retain either string in the diagnostic attachment.
@@ -118,7 +125,7 @@ export async function moveProjectFile(
   rawPath: unknown,
   rawNewPath: unknown,
   opts: { cascade?: boolean; allowOpaque?: boolean } = {},
-): Promise<{ path: string; oldPath: string; linksUpdated: number; indexWarning?: string }> {
+): Promise<{ path: string; oldPath: string; linksUpdated: number; linksSkipped?: string[]; indexWarning?: string }> {
   const [oldTarget, newTarget] = await Promise.all([
     normalizeProjectFilePath(rawPath),
     normalizeProjectFilePath(rawNewPath),
@@ -156,7 +163,8 @@ export async function moveProjectFile(
     const bundleEntry = await bundleRenameEntryAsync(oldTarget.folderRel, newTarget.folderRel, 'pre');
     if (bundleEntry) renames.push(bundleEntry);
     const cascadeOn = oldStructuredFormat !== 'json' && opts.cascade !== false;
-    const linkPlan = cascadeOn ? await planRenameLinksAsync(renames) : [];
+    const linksSkipped: string[] = [];
+    const linkPlan = cascadeOn ? await planRenameLinksAsync(renames, linksSkipped) : [];
     await renameOnDiskAsync(oldTarget.folderRel, newTarget.folderRel);
     const applied = cascadeOn ? await applyRenamePlanAsync(linkPlan) : null;
     if (applied?.failed.length) {
@@ -238,6 +246,7 @@ export async function moveProjectFile(
       oldPath: oldTarget.abs,
       path: newTarget.abs,
       linksUpdated: linkPlan.reduce((total, plan) => total + plan.changes, 0),
+      ...(linksSkipped.length ? { linksSkipped } : {}),
       indexWarning,
     };
   });

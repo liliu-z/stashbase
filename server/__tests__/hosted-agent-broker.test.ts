@@ -153,6 +153,35 @@ for (const [status, code] of [[422, 'agent_model_configuration_changed'], [503, 
   });
 }
 
+for (const code of ['agent_provider_unavailable', 'agent_provider_budget_exhausted'] as const) {
+  test(`a provider outage (${code}) fails the turn once instead of inviting native retries`, async (t) => {
+    let calls = 0;
+    const broker = new HostedAgentBroker({
+      accessToken: async () => 'fixture-token',
+      fetch: async () => {
+        calls += 1;
+        return Response.json({ error: { code, message: 'The Agent model provider is temporarily unavailable.' } }, { status: 503 });
+      },
+      upstreamUrl: 'https://gateway.invalid', clientVersion: () => 'fixture',
+    });
+    await broker.start();
+    t.after(() => broker.close());
+    const runtime = broker.runtime('provider-outage')!;
+    broker.beginTurn('provider-outage', '00000000-0000-4000-8000-000000000021');
+    const response = await fetch(`${runtime.baseUrl}/chat/completions`, {
+      method: 'POST', headers: { authorization: `Bearer ${runtime.apiKey}` },
+      body: JSON.stringify({ messages: [{ role: 'user', content: 'hi' }], stream: true }),
+    });
+    const payload = await response.json() as { error: { code: string; message: string } };
+    assert.equal(response.status, 422);
+    assert.equal(payload.error.code, code);
+    assert.match(payload.error.message, /switch to another agent/);
+    // Not the user's own quota, so no quota or network recovery is offered.
+    assert.equal(classifyAgentTurnFailure(payload.error.message), null);
+    assert.equal(calls, 1);
+  });
+}
+
 const emptyResponse = 'data: {"choices":[{"delta":{"role":"assistant","content":""},"finish_reason":null}]}\r\n\r\n'
   + 'data: {"choices":[],"usage":{"prompt_tokens":10,"completion_tokens":0}}\r\n\r\ndata: [DONE]\r\n\r\n';
 
