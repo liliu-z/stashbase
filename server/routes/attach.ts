@@ -14,18 +14,38 @@ import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import { filesystemPath } from '../filesystem-path.ts';
 import { registeredFolderRoots } from '../folder.ts';
-import { sanitizeFilename } from '../file-paths.ts';
+import { ensurePrivateTempDir, sanitizeFilename } from '../file-paths.ts';
 import { errorMessage, logger } from '../log.ts';
 
 const log = logger('routes/attach');
 
+const MAX_ATTACH_FILE_BYTES = 64 * 1024 * 1024;
+const MAX_ATTACH_FILES = 50;
+const MAX_ATTACH_BATCH_BYTES = 256 * 1024 * 1024;
+
+function stagingDir(): string {
+  const root = ensurePrivateTempDir(attachRoot());
+  return ensurePrivateTempDir(path.join(root, '.staging'));
+}
+
 const upload = multer({
-  storage: multer.memoryStorage(),
+  storage: multer.diskStorage({
+    destination: (_req, _file, callback) => {
+      try {
+        callback(null, stagingDir());
+      } catch (err) {
+        callback(err as Error, attachRoot());
+      }
+    },
+    filename: (_req, _file, callback) => {
+      callback(null, `${process.pid}-${Date.now()}-${randomUUID()}.attach`);
+    },
+  }),
   // Browsers encode multipart filename parameters as UTF-8. Multer otherwise
   // inherits Busboy's legacy Latin-1 default for parameters without an
   // explicit charset, which corrupts CJK and other non-ASCII basenames.
   defParamCharset: 'utf8',
-  limits: { fileSize: 64 * 1024 * 1024, files: 50 },
+  limits: { fileSize: MAX_ATTACH_FILE_BYTES, files: MAX_ATTACH_FILES },
 });
 
 const ATTACHMENT_MAX_AGE_MS = 24 * 60 * 60_000;
@@ -60,13 +80,8 @@ export function attachRoot(): string {
 /** Create the shared transient root privately, and never follow a pre-existing
  * symlink at that location. */
 function ensureAttachmentRoot(): string | null {
-  const root = attachRoot();
   try {
-    fs.mkdirSync(root, { recursive: true, mode: 0o700 });
-    const stat = fs.lstatSync(root);
-    if (!stat.isDirectory() || stat.isSymbolicLink()) return null;
-    fs.chmodSync(root, 0o700);
-    return root;
+    return ensurePrivateTempDir(attachRoot());
   } catch {
     return null;
   }
@@ -124,14 +139,37 @@ export function cleanupStaleAttachments(root = attachRoot(), maxAgeMs = ATTACHME
     return;
   }
   for (const entry of entries) {
-    if (!entry.isDirectory()) continue;
     const abs = path.join(root, entry.name);
+    if (entry.name === '.staging' && entry.isDirectory()) {
+      cleanupStaleStagingFiles(abs, maxAgeMs, now);
+      continue;
+    }
+    if (!entry.isDirectory()) continue;
     if (liveBatches.has(abs)) continue;
     try {
       const st = fs.statSync(abs);
       if (now - st.mtimeMs > maxAgeMs) fs.rmSync(abs, { recursive: true, force: true });
     } catch (err: unknown) {
       log.warn(`attach: cleanup ${entry.name} failed:`, err);
+    }
+  }
+}
+
+function cleanupStaleStagingFiles(dir: string, maxAgeMs: number, now: number): void {
+  let staged: fs.Dirent[];
+  try {
+    staged = fs.readdirSync(dir, { withFileTypes: true });
+  } catch {
+    return;
+  }
+  for (const entry of staged) {
+    if (!entry.isFile()) continue;
+    const abs = path.join(dir, entry.name);
+    try {
+      const st = fs.statSync(abs);
+      if (now - st.mtimeMs > maxAgeMs) fs.rmSync(abs, { force: true });
+    } catch (err: unknown) {
+      log.warn(`attach: staging cleanup ${entry.name} failed:`, err);
     }
   }
 }
@@ -150,53 +188,83 @@ function uniqueAttachmentName(original: string, used: Set<string>): string {
   return candidate;
 }
 
+async function sha256FileAsync(filePath: string): Promise<string> {
+  const hash = createHash('sha256');
+  for await (const chunk of fs.createReadStream(filePath)) {
+    hash.update(chunk);
+  }
+  return hash.digest('hex');
+}
+
+function cleanupStagedAttachFiles(files: readonly Express.Multer.File[]): void {
+  for (const file of files) {
+    if (!file?.path) continue;
+    try { fs.unlinkSync(file.path); } catch { /* already moved or absent */ }
+  }
+}
+
 export function mount(app: express.Express): void {
   app.post('/api/agent/attach', (req, res) => {
-    upload.array('files', 50)(req, res, (err: unknown) => {
-      if (err) {
-        sendAttachError(res, err);
-        return;
-      }
-      const requested = req.body?.folder;
-      const folder = typeof requested === 'string' && filesystemPath.isAbsolute(requested) && !requested.includes('\0')
-        ? registeredFolderRoots().find((root) => filesystemPath.equal(root, requested)) : undefined;
-      if (!folder) {
-        res.status(403).json({ error: 'The attachment project is no longer available.' });
-        return;
-      }
+    upload.array('files', MAX_ATTACH_FILES)(req, res, (err: unknown) => {
       const files = (req.files as Express.Multer.File[]) ?? [];
-      if (files.length === 0) { res.status(400).json({ error: 'no files' }); return; }
-      const root = ensureAttachmentRoot();
-      if (!root) { res.status(500).json({ error: 'could not secure attachment storage' }); return; }
-      cleanupStaleAttachments(root);
-      // One throwaway dir per batch so same-named files never collide.
-      const dir = path.join(root, randomUUID());
-      try {
-        fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
-        liveBatches.add(dir);
-      } catch (err: unknown) {
-        res.status(500).json({ error: errorMessage(err) });
-        return;
-      }
-      const out: { name: string; path?: string; error?: string }[] = [];
-      const usedNames = new Set<string>();
-      for (const f of files) {
-        const name = uniqueAttachmentName(f.originalname || 'file', usedNames);
+      void (async () => {
         try {
-          const abs = path.join(dir, name);
-          fs.writeFileSync(abs, f.buffer, { mode: 0o600 });
-          uploadedFiles.set(abs, { folder, digest: createHash('sha256').update(f.buffer).digest('hex') });
-          out.push({ name, path: abs });
-        } catch (err: unknown) {
-          log.error(`attach: write ${name} failed:`, err);
-          out.push({ name, error: errorMessage(err) });
+          if (err) {
+            sendAttachError(res, err);
+            return;
+          }
+          const requested = req.body?.folder;
+          const folder = typeof requested === 'string' && filesystemPath.isAbsolute(requested) && !requested.includes('\0')
+            ? registeredFolderRoots().find((root) => filesystemPath.equal(root, requested)) : undefined;
+          if (!folder) {
+            res.status(403).json({ error: 'The attachment project is no longer available.' });
+            return;
+          }
+          if (files.length === 0) { res.status(400).json({ error: 'no files' }); return; }
+          const totalBytes = files.reduce((sum, file) => sum + (file.size ?? 0), 0);
+          if (totalBytes > MAX_ATTACH_BATCH_BYTES) {
+            res.status(413).json({ error: 'attachment batch is too large' });
+            return;
+          }
+          const root = ensureAttachmentRoot();
+          if (!root) { res.status(500).json({ error: 'could not secure attachment storage' }); return; }
+          cleanupStaleAttachments(root);
+          // One throwaway dir per batch so same-named files never collide.
+          const dir = path.join(root, randomUUID());
+          try {
+            fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+            liveBatches.add(dir);
+          } catch (mkdirErr: unknown) {
+            res.status(500).json({ error: errorMessage(mkdirErr) });
+            return;
+          }
+          const out: { name: string; path?: string; error?: string }[] = [];
+          const usedNames = new Set<string>();
+          for (const f of files) {
+            const name = uniqueAttachmentName(f.originalname || 'file', usedNames);
+            try {
+              const abs = path.join(dir, name);
+              const digest = await sha256FileAsync(f.path);
+              await fs.promises.rename(f.path, abs);
+              await fs.promises.chmod(abs, 0o600);
+              uploadedFiles.set(abs, { folder, digest });
+              out.push({ name, path: abs });
+            } catch (writeErr: unknown) {
+              log.error(`attach: write ${name} failed:`, writeErr);
+              out.push({ name, error: errorMessage(writeErr) });
+            }
+          }
+          if (out.every((entry) => entry.error)) {
+            liveBatches.delete(dir);
+            try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* best effort */ }
+          }
+          res.json({ files: out });
+        } catch (unexpected: unknown) {
+          if (!res.headersSent) res.status(500).json({ error: errorMessage(unexpected) });
+        } finally {
+          cleanupStagedAttachFiles(files);
         }
-      }
-      if (out.every((entry) => entry.error)) {
-        liveBatches.delete(dir);
-        try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* best effort */ }
-      }
-      res.json({ files: out });
+      })();
     });
   });
 

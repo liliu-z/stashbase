@@ -19,6 +19,21 @@ export function getCurrentFolderBasename(): string {
   return path.basename(folderRoot());
 }
 
+/** Create or verify a private `0o700` temp directory without following symlinks
+ *  or accepting non-directory / foreign-owned targets. */
+export function ensurePrivateTempDir(dirPath: string): string {
+  fs.mkdirSync(dirPath, { recursive: true, mode: 0o700 });
+  const stat = fs.lstatSync(dirPath);
+  if (!stat.isDirectory() || stat.isSymbolicLink()) {
+    throw new Error(`unsafe temp directory: ${dirPath}`);
+  }
+  if (typeof process.getuid === 'function' && stat.uid !== process.getuid()) {
+    throw new Error(`temp directory not owned by current user: ${dirPath}`);
+  }
+  fs.chmodSync(dirPath, 0o700);
+  return dirPath;
+}
+
 /** Quietly transform a user-supplied filename so it survives writing
  *  to disk on any sane filesystem. Used at create / rename time only —
  *  reads still pass through `safePath` verbatim, so folders imported
