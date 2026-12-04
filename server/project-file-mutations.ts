@@ -60,6 +60,13 @@ export async function editProjectFile(
     if (current.derived) {
       throw routeError('edit_file cannot edit derived PDF, DOCX or XLSX text; create or edit a UTF-8 text source file instead', 415, 'UNSUPPORTED_FORMAT');
     }
+    if (current.readOnly) {
+      throw routeError(
+        `edit_file cannot edit read-only ${current.encoding ?? 'non-UTF-8'} files; StashBase only edits UTF-8 text files`,
+        415,
+        'UNSUPPORTED_ENCODING',
+      );
+    }
     const count = oldText ? countOccurrences(current.content, oldText) : Number(current.content === '');
     // These comparisons explain a refused literal edit; they never authorize a
     // replacement or retain either string in the diagnostic attachment.

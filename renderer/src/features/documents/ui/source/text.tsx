@@ -111,6 +111,13 @@ function SaveFeedback({
   );
 }
 
+/** `windows-1252` → `Windows-1252`, `iso-8859-2` → `ISO-8859-2`. */
+function encodingLabel(encoding: string): string {
+  return encoding
+    .replace(/^windows/u, 'Windows')
+    .replace(/^(iso|koi|gb|euc|big|shift)/u, (prefix) => prefix.toUpperCase());
+}
+
 export function TextSurface({
   active,
   children,
@@ -121,7 +128,7 @@ export function TextSurface({
   status,
 }: TextSurfaceProps) {
   const {
-    access,
+    access: runtimeAccess,
     change,
     editor,
     finishMerge,
@@ -133,6 +140,9 @@ export function TextSurface({
     revision,
     source,
   } = useDocumentSource(runtime, sourceApi, active);
+  // An older non-UTF-8 export is shown decoded but never saved, so it can't be re-encoded.
+  const legacyEncoding = source.data?.encoding;
+  const access: DocumentAccess = legacyEncoding ? 'read-only' : runtimeAccess;
 
   if (source.isPending && !editor) return <>{status({ name })}</>;
   if (!source.data && !editor) {
@@ -154,7 +164,9 @@ export function TextSurface({
       {access === 'read-only' && (
         <NoticeStrip className="text-muted-foreground">
           <LockKeyhole aria-hidden="true" className="size-3.5 shrink-0" strokeWidth={1.5} />
-          Read-only source from another project folder
+          {legacyEncoding
+            ? `Shown as ${encodingLabel(legacyEncoding)}. Read-only: StashBase only edits UTF-8 files.`
+            : 'Read-only source from another project folder'}
         </NoticeStrip>
       )}
       {/* Always mounted, so a background refresh changes only this text:

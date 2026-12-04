@@ -48,6 +48,8 @@ export interface DocumentTextSource {
   content: string;
   format: DocumentTextFormat;
   version: string;
+  /** Set when an older non-UTF-8 export was decoded for reading; never saved. */
+  encoding?: string;
 }
 
 export interface DocumentTextSaveResult extends DocumentTextSource {
@@ -218,6 +220,7 @@ export function reconcileDocumentSource(
 ): DocumentState {
   if (state.lifecycle === 'disposed' || state.access !== 'editable' || state.mutationPending)
     return state;
+  if (source.encoding) return state.editor ? { ...state, editor: null } : state;
   if (state.revision.kind !== 'idle') return state;
   const baseline = documentEditorText(source.content);
   const editor = state.editor;

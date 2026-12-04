@@ -120,6 +120,24 @@ describe('text document surface', () => {
     expect(runtime.store.getState().editor).toBeNull();
   });
 
+  it('shows an older non-UTF-8 export read-only and names its encoding', async () => {
+    const runtime = renderSurface(
+      sourceApi({
+        load: vi.fn(async () => ({
+          ...textSource({ content: 'Café €12', format: 'txt' }),
+          encoding: 'windows-1252',
+        })),
+      }),
+    );
+
+    const body = await screen.findByLabelText('plan.txt body');
+    expect(body.getAttribute('data-read-only')).toBe('true');
+    expect(
+      screen.getByText('Shown as Windows-1252. Read-only: StashBase only edits UTF-8 files.'),
+    ).not.toBeNull();
+    expect(runtime.store.getState().editor).toBeNull();
+  });
+
   it('surfaces a failed save with a retry and clears it once the save lands', async () => {
     const api = sourceApi({
       load: vi.fn(async () => textSource({ content: 'before', format: 'txt' })),

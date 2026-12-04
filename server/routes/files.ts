@@ -8,6 +8,7 @@ import {
   fileVersionAsync,
   fileStatVersionAsync,
   pathExistsAsync,
+  readFileBytesBoundedAsync,
   resolveExistingAsync,
 } from '../active-file-operations.ts';
 import { getCurrentFolderBasename, resolveSafeAsync, sanitizeFilename } from '../file-paths.ts';
@@ -24,7 +25,8 @@ import { filesystemPath } from '../filesystem-path.ts';
 import { guardExplicitFolder, sendError, revealInOsFileManager } from '../http.ts';
 import { noteTreeChanged } from '../watcher.ts';
 import { saveFileContent, upsertSavedFile } from '../file-save.ts';
-import { readTextSnapshotAsync } from '../text-file-transaction.ts';
+import { readTextSnapshotAsync, textVersion } from '../text-file-transaction.ts';
+import { decodeLegacyTextBytes } from '../text-decoding.ts';
 import { readGenericFilePreview } from '../generic-file-preview.ts';
 import { readDelimitedTable } from '../delimited-table.ts';
 import { documentAssetVersionAsync } from '../document-asset-version.ts';
@@ -367,12 +369,26 @@ export function mount(
           snapshot = await readTextSnapshotAsync(name);
         } catch (err: unknown) {
           if ((err as { code?: unknown })?.code !== 'UNSUPPORTED_ENCODING') throw err;
+          // Older HTML and plain-text exports open read-only in their own encoding.
+          // Compute the version from the same bounded byte snapshot instead of reading disk again.
+          const bytes = await readFileBytesBoundedAsync(await resolveSafeAsync(name, 'existing', 'file'));
+          const version = textVersion(bytes);
+          const legacy = decodeLegacyTextBytes(name, bytes);
+          if (legacy) {
+            return res.json(documentTextSourceResponseSchema.parse({
+              name,
+              format,
+              content: legacy.content,
+              version,
+              encoding: legacy.encoding,
+            }));
+          }
           return res.json(
             documentTextSourceResponseSchema.parse({
               name,
               format,
               content: '',
-              version: (await fileVersionAsync(name)) ?? undefined,
+              version,
               error: {
                 code: 'UNSUPPORTED_ENCODING',
                 message: err instanceof Error ? err.message : String(err),

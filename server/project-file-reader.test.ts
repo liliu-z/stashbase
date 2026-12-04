@@ -145,3 +145,22 @@ test('media remains a project file but has no prepared content or Agent read pat
     assert.deepEqual(await listImmediateDirectoryAsync(), []);
   });
 });
+
+test('an older non-UTF-8 export reads decoded and read-only; an old .doc says why it cannot', async (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'stashbase-legacy-read-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  await registerProjectFolderAsync(root);
+  const page = path.join(root, 'results.htm');
+  // Windows-1252: "–", "€" and "é" are single bytes that are not valid UTF-8.
+  fs.writeFileSync(page, Buffer.from('<meta charset="windows-1252"><p>Regatta \x96 \x8012, caf\xe9</p>', 'latin1'));
+  const read = await readProjectFile(page);
+  assert.equal(read.content, '<meta charset="windows-1252"><p>Regatta – €12, café</p>');
+  assert.equal(read.encoding, 'windows-1252');
+  assert.equal(read.readOnly, true);
+  // Without a version the read can't back an optimistic overwrite.
+  assert.equal(read.version, undefined);
+
+  const doc = path.join(root, 'inventory.doc');
+  fs.writeFileSync(doc, Buffer.concat([Buffer.from('d0cf11e0a1b11ae1', 'hex'), Buffer.from('Boat inventory \x96 sculls', 'latin1')]));
+  await assert.rejects(readProjectFile(doc), { status: 415, code: 'UNSUPPORTED_FORMAT', message: /Old Word \(\.doc\) files aren't supported/ });
+});

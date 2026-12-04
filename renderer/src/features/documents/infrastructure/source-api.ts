@@ -165,7 +165,12 @@ export function createDocumentSourceAdapter(client: HttpClient): DocumentSourceP
           { cause: new Error(body.error.message) },
         );
       }
-      return { content: body.content, format: expectedFormat, version: body.version };
+      return {
+        content: body.content,
+        format: expectedFormat,
+        version: body.version,
+        ...('encoding' in body ? { encoding: body.encoding } : {}),
+      };
     },
     async overwrite(source, input, signal) {
       const overwrite = documentTextOverwriteRequestSchema.safeParse({

@@ -169,7 +169,11 @@ preview, content editing, and rename/delete are separate permissions.
   merely because deleting its index row failed.
 - Preserve supported source conventions and untouched JSON lexemes/whitespace.
   Structured edits splice source ranges; replacements treat dollar sequences
-  literally. Invalid UTF-8 is never rewritten lossily. Agent text writes reject
+  literally. Invalid UTF-8 is never rewritten lossily; older non-UTF-8 HTML and
+  plain-text exports may decode read-only via `decodeLegacyTextBytes`
+  (declared charset with fatal decoding, or Windows-1252 without C1 controls)
+  for preview, Documents viewing, and `read_file` without creating an editable
+  buffer or write version. Agent text writes reject
   unintended control bytes without consuming valid literal backslashes.
 - Turn changes are host state owned by `server/turn-changes.ts`. Native runtime
   writes and shell commands never pass through the host, so `attachAgentRuntime`
