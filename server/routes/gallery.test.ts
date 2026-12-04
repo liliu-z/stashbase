@@ -183,3 +183,25 @@ test('invalid primary index falls through to the published secondary mirror', as
   assert.ok(calls[0].startsWith('https://assets.stashbase.ai/'));
   assert.ok(calls[1].startsWith('https://cdn.jsdelivr.net/gh/0-bingwu-0/stashbase-gallery@'));
 });
+
+test('gallery image proxy rejects SVG/HTML content types and sets nosniff', async (t) => {
+  const upstreamApp = express();
+  upstreamApp.get('/svg', (_req, res) => res.type('image/svg+xml').send('<svg onload="alert(1)"/>'));
+  upstreamApp.get('/html', (_req, res) => res.type('text/html').send('<script>alert(1)</script>'));
+  const upstream = await listen(upstreamApp);
+  const app = express();
+  mount(app);
+  const proxy = await listen(app);
+  t.after(async () => { await close(proxy.server); await close(upstream.server); });
+  const realFetch = globalThis.fetch;
+  t.mock.method(globalThis, 'fetch', (input: string | URL | Request, options?: RequestInit) => {
+    const pathname = new URL(String(input)).pathname;
+    return realFetch(`http://127.0.0.1:${upstream.port}${pathname}`, options);
+  });
+  for (const pathName of ['/svg', '/html']) {
+    const response = await realFetch(
+      `http://127.0.0.1:${proxy.port}/api/gallery/image?src=${encodeURIComponent(`https://assets.stashbase.ai${pathName}`)}`,
+    );
+    assert.equal(response.status, 502);
+  }
+});
