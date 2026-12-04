@@ -399,7 +399,8 @@ export function createScheduledTaskStore(io: ScheduledTaskStoreIo) {
       projects.push(project);
     }
     const tasks = isRecord(project.tasks) ? project.tasks : {};
-    const state = isRecord(tasks[taskId]) ? { ...tasks[taskId] } : {};
+    const existing = Object.hasOwn(tasks, taskId) ? tasks[taskId] : undefined;
+    const state = isRecord(existing) ? { ...existing } : {};
     const result = change(state);
     project.tasks = { ...tasks, [taskId]: state };
     config.scheduledTasks = projects;
@@ -415,7 +416,8 @@ export function createScheduledTaskStore(io: ScheduledTaskStoreIo) {
     change: (run: StoredRun) => StoredRun | null,
   ): boolean => {
     const stored = projectEntry(io.read(), root)?.tasks;
-    const task = isRecord(stored) && isRecord(stored[taskId]) ? stored[taskId] as StoredTaskState : null;
+    const rawTask = isRecord(stored) && Object.hasOwn(stored, taskId) ? stored[taskId] : undefined;
+    const task = isRecord(rawTask) ? rawTask as StoredTaskState : null;
     if (!task || !storedRuns(task).some((run) => run.runId === runId)) return false;
     return mutate(root, taskId, (state) => {
       let changed = false;
@@ -434,7 +436,7 @@ export function createScheduledTaskStore(io: ScheduledTaskStoreIo) {
     /** Every task's remembered state in one project, by task id. */
     states(root: string): (taskId: string) => TaskState {
       const tasks = projectEntry(io.readFallback(), root)?.tasks;
-      return (taskId) => stateView(isRecord(tasks) ? tasks[taskId] : undefined);
+      return (taskId) => stateView(isRecord(tasks) && Object.hasOwn(tasks, taskId) ? tasks[taskId] : undefined);
     },
 
     /** Drops what this app kept about a task, so a new task that later takes
@@ -442,7 +444,7 @@ export function createScheduledTaskStore(io: ScheduledTaskStoreIo) {
     forget(root: string, taskId: string): void {
       const config = io.read();
       const project = (config.scheduledTasks ?? []).find((entry) => isRecord(entry) && samePath(entry.scope, root));
-      if (!project || !isRecord(project.tasks) || !(taskId in project.tasks)) return;
+      if (!project || !isRecord(project.tasks) || !Object.hasOwn(project.tasks, taskId)) return;
       const { [taskId]: _forgotten, ...rest } = project.tasks;
       project.tasks = rest;
       io.write(config);
