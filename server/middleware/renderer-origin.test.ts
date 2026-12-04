@@ -45,6 +45,8 @@ test('renderer origin policy allows the exact app origin and answers preflight',
   );
   assert.equal(allowed.headers.get('vary'), 'Origin');
   assert.match(allowed.headers.get('access-control-expose-headers') ?? '', /x-request-id/u);
+  assert.match(allowed.headers.get('access-control-expose-headers') ?? '', /x-stashbase-operation-id/u);
+  assert.match(allowed.headers.get('access-control-expose-headers') ?? '', /x-stashbase-diagnostic-id/u);
 
   const preflight = await fetch(`${baseUrl}/api/projects`, {
     method: 'OPTIONS',

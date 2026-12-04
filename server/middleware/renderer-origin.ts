@@ -2,7 +2,7 @@ import type express from 'express';
 
 const ALLOWED_METHODS = 'DELETE, GET, HEAD, OPTIONS, PATCH, POST, PUT';
 const ALLOWED_HEADERS = 'content-type, x-stashbase-request-id';
-const EXPOSED_HEADERS = 'x-stashbase-file-version, x-request-id';
+const EXPOSED_HEADERS = 'x-stashbase-file-version, x-request-id, x-stashbase-operation-id, x-stashbase-diagnostic-id';
 
 export function createRendererOriginPolicy(
   allowedOrigins: ReadonlySet<string>,
