@@ -49,7 +49,10 @@ as code and configuration. Prepared text is the first choice for project PDFs,
 DOCX, and XLSX; missing, incomplete, or insufficient text, or a request for
 original-source analysis, permits inspecting the original content with native
 tools. These choices preserve the requested scope, file-write intent, and
-runtime permissions, including for installations.
+runtime permissions, including for installations. When prepared text is
+unavailable, the read says whether waiting helps: text still being prepared, or
+a failed or cancelled preparation with its reason that only the user's Reprocess
+brings back.
 
 | Caller or mode | Required behavior |
 |---|---|
