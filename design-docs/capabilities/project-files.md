@@ -71,7 +71,9 @@ the overview.
   itself. A file row stands for its folder; the project's row and the rest of
   the column stand for the root. A closed folder opens when a drag rests on it.
   Links follow a move as they do for a rename, including links out of a moved
-  folder. A name already taken in the destination refuses the move.
+  folder. A Markdown or HTML file that can't be read as text, such as a legacy
+  Windows-1252 export, keeps its links unchanged and never blocks the move; an
+  agent's move result names it. A name already taken in the destination refuses the move.
   Agent/MCP moves accept the same ordinary files as Files, including generic
   files, with the same extension and protected-path rules. Agent/MCP moves and
   writes require their own authorized capability.

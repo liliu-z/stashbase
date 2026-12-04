@@ -387,6 +387,23 @@ $$`;
   assert.equal(workbenchDeleted.alreadyGone, false);
   assert.equal(fs.existsSync(opaqueTarget), false);
 
+  // One undecodable HTML file elsewhere in the project must not block a move.
+  const legacyHtml = path.join(root, 'Legacy', 'export.htm');
+  fs.mkdirSync(path.dirname(legacyHtml), { recursive: true });
+  fs.writeFileSync(legacyHtml, Buffer.from('<p>caf\xe9 \x80</p>', 'latin1'));
+  const legacyLinker = path.join(root, 'Legacy', 'links.md');
+  fs.writeFileSync(legacyLinker, '[minutes](minutes.md)\n');
+  const legacyMoveSource = path.join(root, 'Legacy', 'minutes.md');
+  fs.writeFileSync(legacyMoveSource, '# Minutes\n');
+  const legacyMoved = await callTool(base, token, 'move_file', {
+    path: legacyMoveSource,
+    new_path: path.join(root, 'Legacy', 'summer-minutes.md'),
+  });
+  assert.equal(legacyMoved.linksUpdated, 1);
+  assert.deepEqual(legacyMoved.linksSkipped, ['Legacy/export.htm']);
+  assert.equal(fs.readFileSync(legacyLinker, 'utf8'), '[minutes](summer-minutes.md)\n');
+  fs.rmSync(path.dirname(legacyHtml), { recursive: true, force: true });
+
   await t.test('deletes exact generic file paths without interpreting their contents', async () => {
     const script = path.join(root, 'Data', 'build (test).mjs');
     await callTool(base, token, 'write_file', { path: script, content: 'export const value = 1;\n' });
