@@ -68,16 +68,20 @@ test('prepared reads expose only source identity and require current complete ou
       assert.equal(window.partial, true);
       assert.equal(window.version, undefined);
 
-      const unavailable = async () => {
+      const unavailable = async (code = 'CONVERSION_NOT_READY', message = /still being prepared/) => {
         assert.equal((await agentContextFile(source)).available, false);
-        await assert.rejects(readProjectFile(source), { status: 409, code: 'CONVERSION_NOT_READY' });
+        await assert.rejects(readProjectFile(source), { status: 409, code, message });
       };
       fs.writeFileSync(derived, 'partial output');
       await unavailable();
       fs.writeFileSync(derived, completed);
-      for (const fail of [() => markCancelled(source), () => markFailed(source, 'failed extraction')]) {
+      // A stopped conversion says why and that only Reprocess brings the text back.
+      for (const [fail, reason] of [
+        [() => markCancelled(source), 'preparation was cancelled'],
+        [() => markFailed(source, 'Traceback (most recent call last):\nRuntimeError: OCR engine is missing\n    at convert (x.mjs:1:1)'), 'RuntimeError: OCR engine is missing'],
+      ] as const) {
         fail();
-        await unavailable();
+        await unavailable('CONVERSION_FAILED', new RegExp(`\\(${reason}\\)\\. Ask the user to choose Reprocess`));
         clearRecord(source);
       }
       assert.equal((await agentContextFile(source)).available, true);

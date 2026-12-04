@@ -54,6 +54,14 @@ export function hasFailed(sourcePath: string): boolean {
   return getConversionStatus(sourcePath)?.status === 'failed';
 }
 
+/** Why a source's prepared text won't come without a Reprocess: a durable
+ *  failure (with its last error) or an explicit cancellation. */
+export function stoppedConversion(sourcePath: string): { status: 'failed' | 'cancelled'; lastError?: string } | undefined {
+  const entry = getConversionStatus(sourcePath);
+  if (entry?.status !== 'failed' && entry?.status !== 'cancelled') return undefined;
+  return { status: entry.status, ...(entry.lastError ? { lastError: entry.lastError } : {}) };
+}
+
 export function markInFlight(sourcePath: string): void {
   const key = filesystemPath.identity(sourcePath);
   inFlight.add(key);

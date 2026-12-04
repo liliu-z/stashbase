@@ -3820,6 +3820,11 @@ Project choice and first Send: `renderer/src/features/agent/application/project-
   longer describes the protocol: the 2026-11-26 source-only contract removes
   `readPath` and reverse lookup. `project-file-reader.test.ts` covers source-path
   reads, stale/failed/cancelled preparation, and rejection of internal AppData paths.
+  Since 2026-12-04 a stopped conversion answers `CONVERSION_FAILED` with its last
+  error line and the Reprocess recovery, while work still in progress stays
+  `CONVERSION_NOT_READY`; a direct `read_file` on a built Windows host returned the
+  failure and its reason for a damaged PDF that `main` reported as "not available yet". An automatic retry after an extractor update is not
+  implemented: it applies only to packaged extractor updates, unverifiable here.
   A built-app pass (2026-09-15) with an isolated project and controlled agent
   HTTP/socket events verifies draft reachability, mode switches, paused queues
   after Stop/failure/connection loss, same-session reconnect without resend,
