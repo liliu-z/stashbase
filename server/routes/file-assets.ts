@@ -12,6 +12,7 @@ import { hasFailed } from '../conversion-status.ts';
 import { filesystemPath } from '../filesystem-path.ts';
 import { exactRegisteredFolderRootAsync, runWithFolderRoot, toSourcePath } from '../folder.ts';
 import { sendError } from '../http.ts';
+import { decodeLegacyTextBytes } from '../text-decoding.ts';
 
 
 /** Content types for files the asset routes serve, by lowercase extension. */
@@ -60,7 +61,9 @@ export function mountFileAssetRoutes(app: express.Express): void {
         if (!abs) return res.status(404).end();
         const ext = path.extname(abs).toLowerCase();
         if (ext === '.html' || ext === '.htm') {
-          const raw = await fs.promises.readFile(abs, 'utf8');
+          const bytes = await fs.promises.readFile(abs);
+          // An older non-UTF-8 export previews in its own encoding, not as U+FFFD.
+          const raw = decodeLegacyTextBytes(bytes)?.content ?? bytes.toString('utf8');
           const { preparedHtml } = analyzeHtml(raw);
           res.type('text/html').send(injectHtmlDataClient(preparedHtml));
           return;

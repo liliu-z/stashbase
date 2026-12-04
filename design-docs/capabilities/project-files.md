@@ -51,7 +51,11 @@ the overview.
 
 - Reads, edits, search results, and file links retain project-and-path identity.
   Missing files and invalid encoding never justify substituting another source
-  or rewriting bytes lossily. Prepared-document reads use the source path too;
+  or rewriting bytes lossily. An older HTML, Markdown, or plain-text export that
+  isn't UTF-8 is shown and read decoded from its declared charset, or as
+  Windows-1252, and stays read-only: StashBase never saves it back. CSV keeps its
+  own encoding guidance, and an old Word `.doc` gets a plain "not supported, save
+  as .docx" answer. Prepared-document reads use the source path too;
   internal preparation paths are neither exposed in Chat context nor accepted as
   alternate document identities.
 - Agent text tools accept ordinary UTF-8 source code and configuration within

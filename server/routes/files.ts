@@ -8,6 +8,7 @@ import {
   fileVersionAsync,
   fileStatVersionAsync,
   pathExistsAsync,
+  readFileBytesBoundedAsync,
   resolveExistingAsync,
 } from '../active-file-operations.ts';
 import { getCurrentFolderBasename, resolveSafeAsync, sanitizeFilename } from '../file-paths.ts';
@@ -25,6 +26,7 @@ import { guardExplicitFolder, sendError, revealInOsFileManager } from '../http.t
 import { noteTreeChanged } from '../watcher.ts';
 import { saveFileContent, upsertSavedFile } from '../file-save.ts';
 import { readTextSnapshotAsync } from '../text-file-transaction.ts';
+import { decodeLegacyTextBytes } from '../text-decoding.ts';
 import { readGenericFilePreview } from '../generic-file-preview.ts';
 import { readDelimitedTable } from '../delimited-table.ts';
 import { documentAssetVersionAsync } from '../document-asset-version.ts';
@@ -367,6 +369,20 @@ export function mount(
           snapshot = await readTextSnapshotAsync(name);
         } catch (err: unknown) {
           if ((err as { code?: unknown })?.code !== 'UNSUPPORTED_ENCODING') throw err;
+          // Older exports open read-only in their own encoding. CSV keeps its
+          // own encoding flow, which asks for a UTF-8 save instead.
+          const legacy = format === 'csv'
+            ? undefined
+            : decodeLegacyTextBytes(await readFileBytesBoundedAsync(await resolveSafeAsync(name, 'existing', 'file')));
+          if (legacy) {
+            return res.json(documentTextSourceResponseSchema.parse({
+              name,
+              format,
+              content: legacy.content,
+              version: (await fileVersionAsync(name)) ?? undefined,
+              encoding: legacy.encoding,
+            }));
+          }
           return res.json(
             documentTextSourceResponseSchema.parse({
               name,

@@ -150,6 +150,14 @@ const documentTextSourceBaseSchema = {
 
 export const documentTextSourceResponseSchema = z.union([
   z.object(documentTextSourceBaseSchema).strict(),
+  // An older non-UTF-8 export, decoded for reading only (never saved back).
+  z
+    .object({
+      ...documentTextSourceBaseSchema,
+      format: z.enum(['md', 'html', 'txt']),
+      encoding: z.string().trim().min(1).max(40),
+    })
+    .strict(),
   z
     .object({
       ...documentTextSourceBaseSchema,

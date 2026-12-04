@@ -18,6 +18,7 @@ import {
   type AgentContextFile,
 } from './project-file-access.ts';
 import { writeDiagnosticStep } from './write-diagnostic-context.ts';
+import { decodeLegacyTextBytes } from './text-decoding.ts';
 
 export interface ProjectFileRead {
   path: string;
@@ -31,6 +32,9 @@ export interface ProjectFileRead {
   totalLines?: number;
   /** Offset to pass back for the next window; absent once the window ends the file. */
   nextOffset?: number;
+  /** A legacy text encoding the content was decoded from; such files stay read-only. */
+  encoding?: string;
+  readOnly?: true;
 }
 
 /** A 1-based line window over an already-read file. */
@@ -164,8 +168,21 @@ async function readWholeProjectFile(rawPath: unknown): Promise<ProjectFileRead> 
       }
       if (isSpreadsheetFile(target.folderRel)) return readSpreadsheetFile(target.abs, target.folderRel);
       if (isKnownBinaryFile(target.folderRel)) throw routeError('unsupported format: binary files cannot be read as text', 415, 'UNSUPPORTED_FORMAT');
+      if (/\.doc$/iu.test(target.folderRel)) {
+        throw routeError("Old Word (.doc) files aren't supported. Save it as .docx to open it here.", 415, 'UNSUPPORTED_FORMAT');
+      }
     }
-    const snapshot = await readTextSnapshotAsync(target.folderRel);
+    let snapshot: Awaited<ReturnType<typeof readTextSnapshotAsync>>;
+    try {
+      snapshot = await readTextSnapshotAsync(target.folderRel);
+    } catch (err: unknown) {
+      if ((err as { code?: unknown })?.code !== 'UNSUPPORTED_ENCODING') throw err;
+      // Older exports (Windows-1252 HTML) are readable, never writable: no
+      // version is returned, and every write path still decodes strictly.
+      const legacy = decodeLegacyTextBytes(await readFileBytesBoundedAsync(target.abs));
+      if (!legacy) throw err;
+      return { path: target.abs, format: format ?? 'txt', content: legacy.content, encoding: legacy.encoding, readOnly: true };
+    }
     if (snapshot == null) throw routeError('not found', 404, 'FILE_NOT_FOUND');
     return {
       path: target.abs,

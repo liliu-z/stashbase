@@ -48,6 +48,8 @@ export interface DocumentTextSource {
   content: string;
   format: DocumentTextFormat;
   version: string;
+  /** Set when an older non-UTF-8 export was decoded for reading; never saved. */
+  encoding?: string;
 }
 
 export interface DocumentTextSaveResult extends DocumentTextSource {

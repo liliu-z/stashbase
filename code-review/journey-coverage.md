@@ -1630,6 +1630,20 @@ normal text edit, the saved file retained every price and both double-dollar
 forms; the rendered editor and formula preview were reviewed by eye. This is
 source-runtime evidence, not packaged delivery.
 
+**Older non-UTF-8 exports (2026-12-04):** `decodeLegacyTextBytes` in
+`server/text-decoding.ts` decodes a declared charset or Windows-1252 (mapping
+0x80-0x9F itself, since Node's decoder treats them as Latin-1) and refuses UTF-8,
+OLE containers and binary content. The HTML preview (`routes/file-assets.ts`), the
+Documents source route and `read_file` use it for reading only; `read_file` returns
+`encoding` and `readOnly` without a version, and every write path still decodes
+strictly. `TextSurface` shows such a source read-only with its encoding.
+`text-decoding.test.ts`, `project-file-reader.test.ts` (including the `.doc`
+answer) and `text.test.tsx` cover it. A built Windows pass opened a Windows-1252
+`.htm` that `main` previewed with replacement characters, and a Windows-1252 `.txt`
+that `main` refused. **Gap:** search indexing doesn't use this decoder: it still
+reads such HTML with lossy UTF-8 and skips such a `.txt` as undecodable, and other legacy formats (Shift-JIS without a declaration) fall back to
+Windows-1252.
+
 **Intent:** [J03](../design-docs/journeys/README.md#j03-read-and-edit-source-documents).
 The [Documents design](../design-docs/journeys/documents.md) owns navigation, continuity,
 and recovery behavior; the evidence below establishes its exercised paths.
