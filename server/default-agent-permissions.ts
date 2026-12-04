@@ -44,7 +44,7 @@ const SENSITIVE = /\.env|secret|credential|password|token|\.pem\b|\.key\b|\.ssh|
 /** Allowlisted commands joined only by `;` or `|`, with project-relative operands
  * and no other shell syntax: no `&&`/`||`, redirects, substitution, variables,
  * drives, or `..`. A separator inside quotes leaves a part unbalanced and fails. */
-export function isReadOnlyCommand(command: string): boolean {
+function isReadOnlyCommand(command: string): boolean {
   if (command.length > 500 || SHELL_SYNTAX.test(command) || command.includes('..')) return false;
   return command.split(/[;|]/).every((part) => {
     if ((part.match(/"/g)?.length ?? 0) % 2 || (part.match(/'/g)?.length ?? 0) % 2) return false;
@@ -65,7 +65,7 @@ const INSTALLERS = new Set(['npm', 'pnpm', 'yarn', 'bun', 'pip', 'pip3', 'brew',
 
 /** Writes and installs through the shell: the review prompt asks for these
  * anyway, so the card appears without spending a review call. */
-export function isShellWriteCommand(command: string): boolean {
+function isShellWriteCommand(command: string): boolean {
   return command.split(/[;&|\r\n]+/).some((segment) => {
     const [name = '', sub = ''] = segment.trim().toLowerCase().split(/\s+/);
     return SHELL_WRITES.has(name) || (INSTALLERS.has(name) && ['install', 'i', 'add', 'uninstall', 'remove'].includes(sub));
