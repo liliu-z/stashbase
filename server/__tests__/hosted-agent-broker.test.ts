@@ -563,7 +563,7 @@ test('manual approval fallback drains an already dispatched review under its ori
   const turnId = '00000000-0000-4000-8000-000000000004';
   broker.beginTurn('review', turnId);
   let completion!: Promise<string>;
-  const decision = reviewDefaultAgentPermission({ name: 'Bash', input: { command: 'pwd' }, project: '/fixture', userRequest: 'Show the directory.' },
+  const decision = reviewDefaultAgentPermission({ name: 'Bash', input: { command: 'git status' }, project: '/fixture', userRequest: 'Show the repository status.' },
     (messages, signal) => {
       completion = broker.complete('review', { profile: 'stashbase-agent-default' }, messages, signal);
       return completion;

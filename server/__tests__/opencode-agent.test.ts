@@ -507,12 +507,60 @@ test('Default approvals wait for MCP arguments and Stop rejects late grants', as
   assert.deepEqual(harness.replies.map(reply => [reply.path.permissionID, reply.body.response]), [['early', 'once'], ['late', 'reject']]);
 });
 
-function nativeCommandPermission(id: string) {
+function nativeCommandPermission(id: string, metadata: Record<string, unknown> = { command: 'python3 count_words.py note.md' },
+  patterns = ['*'], always = ['*']) {
   return { type: 'permission.asked', properties: {
-    id, sessionID: 'mode-session', permission: 'bash', patterns: ['*'], always: ['*'],
-    metadata: { command: 'wc -w note.md' }, tool: { messageID: 'message', callID: id },
+    id, sessionID: 'mode-session', permission: 'bash', patterns, always,
+    metadata, tool: { messageID: 'message', callID: id },
   } };
 }
+
+test('Default Auto skips review for read-only commands and shell writes; Allow for this chat lasts until the mode changes', async (t) => {
+  const harness = modeHarness('auto', '/workspace', true, false, undefined, async () => 'ASK');
+  t.after(() => harness.session.dispose());
+  const shell = (id: string, command: string, commands: string[], prefixes: string[]) => harness.feed.emit('event',
+    nativeCommandPermission(id, { command }, commands, prefixes.map(prefix => `${prefix} *`)));
+  const cards = () => harness.events().filter(event => event.t === 'permission').map(card => [card.id, card.approvalScopes]);
+  const replies = () => harness.replies.map(reply => [reply.path.permissionID, reply.body.response]);
+  await settle();
+  harness.send({ t: 'prompt', text: 'Tidy the minutes folder' });
+  await settle();
+  shell('list', 'ls minutes', ['ls minutes'], ['ls']);
+  shell('move', 'mv a.md minutes/a.md', ['mv a.md minutes/a.md'], ['mv']);
+  harness.feed.emit('event', nativeCommandPermission('outside', { command: 'cat notes.md', directories: ['/outside'] }));
+  shell('piped', 'ls | xargs rm', ['ls', 'xargs rm'], ['ls', 'xargs']);
+  await settle();
+  assert.equal(harness.reviews.length, 2, 'only the outside-path ask and the piped command are reviewed');
+  assert.deepEqual(cards(), [['move', ['session']], ['outside', undefined], ['piped', undefined]]);
+  harness.send({ t: 'permission-reply', id: 'move', allow: true, scope: 'session' });
+  harness.send({ t: 'permission-reply', id: 'outside', allow: true, scope: 'session' }); // never offered: this action only
+  await settle();
+  shell('again', 'mv b.md minutes/b.md', ['mv b.md minutes/b.md'], ['mv']);
+  shell('chained', 'mv c.md minutes; rm c.md', ['mv c.md minutes', 'rm c.md'], ['mv', 'rm']);
+  shell('hidden', 'mv $(rm -rf notes) x', ['mv $(rm -rf notes) x'], ['mv']);
+  shell('redirect', 'mv a.md b.md > out.txt', ['mv a.md b.md > out.txt'], ['mv']);
+  shell('escape', 'mv a.md ../escape.md', ['mv a.md ../escape.md'], ['mv']);
+  shell('win-shell', 'cmd.exe /c dir', ['cmd.exe /c dir'], ['cmd.exe']);
+  shell('interpreter', 'python3 script.py', ['python3 script.py'], ['python3']);
+  shell('destructive', 'rm draft.md', ['rm draft.md'], ['rm']);
+  await settle();
+  assert.deepEqual(replies(), [['list', 'once'], ['move', 'once'], ['outside', 'once'], ['again', 'once']]);
+  // Chained, nested, redirected, outside-path, shell/interpreter, and destructive commands never offer or use chat grants.
+  assert.deepEqual(cards().slice(3), [
+    ['chained', undefined], ['hidden', undefined], ['redirect', undefined], ['escape', undefined],
+    ['win-shell', undefined], ['interpreter', undefined], ['destructive', undefined],
+  ]);
+  harness.send({ t: 'permission-reply', id: 'outside', allow: true }); // already answered
+  harness.feed.emit('event', { type: 'session.idle', properties: { sessionID: 'mode-session' } });
+  await settle();
+  harness.send({ t: 'set-mode', mode: 'default' });
+  harness.send({ t: 'prompt', text: 'Move one more' });
+  await settle();
+  shell('after-mode', 'mv d.md minutes/d.md', ['mv d.md minutes/d.md'], ['mv']);
+  await settle();
+  assert.deepEqual(cards().at(-1), ['after-mode', ['session']], 'a mode change clears chat grants');
+  assert.equal(harness.replies.length, 4);
+});
 
 test('Default Auto reviews a pending command once and grants only that action', async (t) => {
   const harness = modeHarness('auto', '/workspace', true, false, undefined, async () => 'ALLOW');
