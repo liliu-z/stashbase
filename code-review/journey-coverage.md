@@ -2848,6 +2848,17 @@ Validation passed `pnpm test:agent` (334 tests), `pnpm test:opencode:native`
 (3 tests), `pnpm typecheck:host`, `pnpm test:docs`, and `pnpm build:server`.
 No packaged UI pass was performed for this host-only change.
 
+**Provider outage fails fast (2026-12-04):** a heavy user's telemetry showed each
+failed turn of an hour-long provider outage making 5–6 model calls, because the
+broker passed 503 `agent_provider_unavailable` through to the native runtime's
+retry. The broker now answers that code and `agent_provider_budget_exhausted` with
+422 and its own message, as it does for model refusals.
+`hosted-agent-broker.test.ts` checks one upstream call, the message, and that it
+classifies as neither quota nor network. A local run of the bundled OpenCode
+against a gateway answering every call with that 503 made 4 calls and was still
+retrying after 180 s on `main`; with the change it made 1 call and ended in 4.3 s
+with the new message. Real-provider outage behavior remains unverified.
+
 **Accounting recovery refusal (2026-10-14):** A production Windows 2.16.3
 diagnostic confirmed `agent_usage_recovery_limited` / HTTP 429 after native
 retries. `agent-turn-failure.ts` now classifies its message as a rate limit,
