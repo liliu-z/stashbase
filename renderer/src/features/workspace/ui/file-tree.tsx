@@ -56,7 +56,7 @@ import { DraftNameRow, RenameNameRow } from './file-tree-naming';
 import { useTreePage } from './file-tree-page';
 import { FileTreeRow, type FileTreeRowMarker } from './file-tree-rows';
 import { useTreeSpaceContextMenu } from './file-tree-space-menu';
-import { FileTreeLoading, FileTreeUnavailable } from './file-tree-status';
+import { FileTreeLoading, FileTreeSkippedLinks, FileTreeUnavailable } from './file-tree-status';
 
 const EMPTY_LISTING: WorkspaceListing = {
   files: [],
@@ -375,21 +375,7 @@ export function FileTree({
       {refusal && !naming && !operations.deleting && (
         <FailureNotice className="px-2 pt-2" failure={refusal} />
       )}
-      {operations.linksSkipped.length > 0 && (
-        <details className="px-2 pt-2 text-caption text-muted-foreground">
-          <summary className="cursor-pointer">
-            <span role="status">
-              Links skipped in {operations.linksSkipped.length}{' '}
-              {operations.linksSkipped.length === 1 ? 'file' : 'files'}
-            </span>
-          </summary>
-          <ul className="max-h-28 overflow-auto py-1 pl-4 break-all">
-            {operations.linksSkipped.map((path) => (
-              <li key={path}>{path}</li>
-            ))}
-          </ul>
-        </details>
-      )}
+      <FileTreeSkippedLinks paths={operations.linksSkipped} />
       {reveal.error && (
         <FailureLine className="px-2 pt-2" tone="input">
           {reveal.error}

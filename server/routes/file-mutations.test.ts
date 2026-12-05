@@ -69,7 +69,7 @@ test('a companion move preserves unreadable sources and external replacements du
   const rename = fs.promises.rename;
   t.mock.method(fs.promises, 'rename', async (from: fs.PathLike, to: fs.PathLike) => {
     await rename(from, to);
-    if (String(from) !== page || String(to) !== moved) return;
+    if (path.basename(String(from)) !== 'page.html' || path.basename(String(to)) !== 'moved.html') return;
     await rename(moved, path.join(root, 'external-backup.html'));
     await rename(movedAssets, path.join(root, 'external-backup-assets'));
     fs.writeFileSync(moved, 'external replacement');

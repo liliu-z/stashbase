@@ -1573,9 +1573,10 @@ theme, and inspected the drop highlight and resulting layout.
 **Unreadable files during a move (2026-12-04):** `planRenameLinksAsync` in
 `server/links.ts` skips a Markdown or HTML file that it cannot decode or safely
 rewrite because of format, size, or read access. Files, the rename preview
-response, and MCP `move_file` report `linksSkipped`. The Files notice lists
-affected paths after a successful move. A refused mutation distinguishes a
-missing entry or unsupported format from an invalid name. `links.test.ts` and
+response, and MCP `move_file` report `linksSkipped`. The Files notice in
+`file-tree-status.tsx` lists affected paths after a successful move. A refused
+mutation distinguishes a missing entry or unsupported format from an invalid
+name. `links.test.ts` and
 `file-mutations.test.ts` cover link rewriting alongside a Windows-1252 HTML
 file. `links.test.ts` checks static HTML resource links through a bundle rename,
 including padded URLs and a template-local base. `active-file-operations.test.ts`
