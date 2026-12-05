@@ -342,6 +342,13 @@ evaluate that path as shell code or share a mutable temporary constraint copy.
 - Reconcile is folder-explicit and rediscovers lost in-memory work. Boot binds
   every registered folder and reconciles none; a folder reconciles when a window
   opens it, offering sources in bounded batches that yield the shared event loop.
+  Concurrent ordinary requests share the latest queued or running reconcile for
+  that folder identity and generation. Requests requiring a fresh scan can
+  share the queue tail until it starts. Window-owned cancellation keeps its own
+  entry. A request cannot join an older scan past either kind of entry.
+  Reconciles taking at least one second log elapsed, queue, and bind times.
+  Completed scan bodies taking at least one second also log source inventory,
+  index inventory, cleanup, discovery, and projection times.
   Apply common hidden/dependency exclusions to paths relative to the owning
   registered folder before traversal and mutation-triggered scheduling. The
   MFS adapter repeats that check against its longest bound folder; ancestors

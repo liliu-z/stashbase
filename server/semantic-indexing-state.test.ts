@@ -9,11 +9,14 @@ import {
   deleteFolderRuntimeState,
   enqueueFolderSyncOperation,
   getIndexWarning,
+  indexer,
   runFolderSyncOperation,
+  syncFolderNow,
 } from './state.ts';
 import type { Indexer } from './indexer.ts';
 import { filesystemPath } from './filesystem-path.ts';
 import { MfsDaemonRetiringError } from './mfs-daemon.ts';
+import { createProjectOperations } from './project-operations/index.ts';
 
 test('Folder sync operations are serialized', async () => {
   const events: string[] = [];
@@ -32,6 +35,128 @@ test('Folder sync operations are serialized', async () => {
   releaseOlder();
   await Promise.all([older, newer]);
   assert.deepEqual(events, ['older-start', 'older-finish', 'newer-start']);
+});
+
+test('overlapping sync requests for the same Folder receive one reconcile result', async (t) => {
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'stashbase-share-folder-sync-')));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  fs.writeFileSync(path.join(root, 'new.md'), 'new source');
+  let startScan!: () => void;
+  let releaseScan!: () => void;
+  const scanning = new Promise<void>((resolve) => { startScan = resolve; });
+  const gate = new Promise<void>((resolve) => { releaseScan = resolve; });
+  let scans = 0;
+  t.mock.method(indexer, 'bindFolder', async () => undefined);
+  t.mock.method(indexer, 'listDocuments', async () => {
+    scans++;
+    startScan();
+    await gate;
+    return scans === 1 ? [] : [path.join(root, 'new.md')];
+  });
+  t.mock.method(indexer, 'upsertFile', async () => ({ outcome: scans === 1 ? 'added' : 'unchanged' }));
+
+  const first = syncFolderNow(root, { reason: 'manual sync' });
+  await scanning;
+  const second = syncFolderNow(`${root}${path.sep}`, { reason: 'manual sync' });
+  releaseScan();
+  const [firstResult, secondResult] = await Promise.all([first, second]);
+
+  assert.equal(scans, 1);
+  assert.deepEqual(firstResult.added, ['new.md']);
+  assert.deepEqual(secondResult, firstResult);
+  assert.deepEqual((await syncFolderNow(root)).added, [], 'a later request must read the current disk state again');
+  assert.equal(scans, 2);
+});
+
+test('a known write queues a fresh scan that later requests can share', async (t) => {
+  const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'stashbase-fresh-folder-sync-'));
+  t.after(() => fs.rmSync(folder, { recursive: true, force: true }));
+  let releaseScan!: () => void;
+  let markStarted!: () => void;
+  const held = new Promise<void>((resolve) => { releaseScan = resolve; });
+  const started = new Promise<void>((resolve) => { markStarted = resolve; });
+  let scans = 0;
+  const status = {
+    total: 1, indexed: 1, pendingCount: 0, pending: [], orphanedCount: 0, orphaned: [],
+    upToDate: true, indexReady: true,
+  };
+  const operations = createProjectOperations({
+    normalizeSearchScope: async () => ({ folderRoot: folder }),
+    indexStatus: async () => status,
+  });
+  t.mock.method(indexer, 'bindFolder', async () => undefined);
+  t.mock.method(indexer, 'listDocuments', async () => {
+    if (++scans === 1) {
+      markStarted();
+      await held;
+    }
+    return [];
+  });
+  t.mock.method(indexer, 'upsertFile', async () => ({ outcome: 'added' }));
+
+  const older = syncFolderNow(folder);
+  await started;
+  fs.writeFileSync(path.join(folder, 'new.md'), 'written during the older scan');
+  const reindex = operations.reindex({ folder });
+  // Let MCP resolve its folder and enqueue before sending the other requests.
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  const afterWrite = syncFolderNow(folder, { fresh: true });
+  const later = syncFolderNow(folder);
+  releaseScan();
+  const [original, mcp, fresh, joined] = await Promise.all([older, reindex, afterWrite, later]);
+  assert.deepEqual(original.added, []);
+  assert.deepEqual(fresh.added, ['new.md']);
+  assert.deepEqual(mcp, { folders: [{ folder, ...fresh }], ...status });
+  assert.deepEqual(joined, fresh);
+  assert.equal(scans, 2);
+});
+
+test('joined requests retire together and a new generation does not join them', async (t) => {
+  const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'stashbase-retire-shared-sync-'));
+  t.after(() => fs.rmSync(folder, { recursive: true, force: true }));
+  let markStarted!: () => void;
+  let releaseBind!: () => void;
+  const started = new Promise<void>((resolve) => { markStarted = resolve; });
+  const held = new Promise<void>((resolve) => { releaseBind = resolve; });
+  let binds = 0;
+  t.mock.method(indexer, 'bindFolder', async () => {
+    if (++binds === 1) {
+      markStarted();
+      await held;
+    }
+  });
+  t.mock.method(indexer, 'listDocuments', async () => []);
+
+  const older = syncFolderNow(folder);
+  await started;
+  const joined = syncFolderNow(folder);
+  await deleteFolderRuntimeState(folder);
+  const current = syncFolderNow(folder);
+  releaseBind();
+  const outcomes = await Promise.all([older, joined, current]);
+  assert.deepEqual(outcomes.map(({ cancelled }) => cancelled), [true, true, undefined]);
+  assert.equal(binds, 2);
+});
+
+test('a shared bind failure releases the queue for the next sync', async (t) => {
+  const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'stashbase-retry-shared-sync-'));
+  t.after(() => fs.rmSync(folder, { recursive: true, force: true }));
+  const failure = new Error('controlled bind failure');
+  let binds = 0;
+  t.mock.method(indexer, 'bindFolder', async () => {
+    if (++binds === 1) throw failure;
+  });
+  t.mock.method(indexer, 'listDocuments', async () => []);
+
+  assert.deepEqual(await Promise.allSettled([syncFolderNow(folder), syncFolderNow(folder)]), [
+    { status: 'rejected', reason: failure },
+    { status: 'rejected', reason: failure },
+  ]);
+  assert.equal(binds, 1);
+  assert.equal(getIndexWarning(folder)?.message, failure.message);
+  await syncFolderNow(folder);
+  assert.equal(binds, 2);
+  assert.equal(getIndexWarning(folder), null);
 });
 
 test('removing Folder runtime state invalidates an in-flight reconcile', async () => {

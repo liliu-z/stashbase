@@ -28,7 +28,7 @@ export function createIndexDecisionAdapter(client: HttpClient): IndexDecisionPor
       });
     },
     async resync(folderPath, signal) {
-      const query = new URLSearchParams({ folder: folderPath });
+      const query = new URLSearchParams({ folder: folderPath, fresh: 'true' });
       await send(client, decision(`/api/sync?${query}`, undefined, signal));
     },
   };

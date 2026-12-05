@@ -94,7 +94,7 @@ const productionDeps: CreateProjectDeps = {
   memberRoots: registeredFolderRootsAsync,
   register: registerProjectFolderAsync,
   noteTreeChanged,
-  syncFolder: (abs) => syncFolderNow(abs, { reason: 'create_project' }),
+  syncFolder: (abs) => syncFolderNow(abs, { reason: 'create_project', fresh: true }),
   assertAvailable: assertProjectFolderAvailableAsync,
 };
 

@@ -15,9 +15,9 @@ export interface PreparationControlPort {
   prepare(source: SourceReference, signal: AbortSignal): Promise<void>;
   reprocess(source: SourceReference, signal: AbortSignal): Promise<'conversion' | 'index'>;
   cancel(source: SourceReference, signal: AbortSignal): Promise<boolean>;
-  /** Reconcile one folder with its disk after something outside the app
-   *  wrote to it. Folder-explicit; resolves false when the sync was cut short. */
-  sync(folderPath: string, signal: AbortSignal): Promise<boolean>;
+  /** Reconcile one folder with its disk. A known write requests a fresh scan.
+   *  Resolves false when the sync was cut short. */
+  sync(folderPath: string, signal: AbortSignal, options?: { fresh?: true }): Promise<boolean>;
 }
 
 type PreparationExtra = 'unsupported';

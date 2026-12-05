@@ -76,7 +76,9 @@ describe('useFolderRefresh', () => {
       }),
     );
 
-    expect(syncFolder).toHaveBeenCalledExactlyOnceWith(RESEARCH_FOLDER.path);
+    expect(syncFolder).toHaveBeenCalledExactlyOnceWith(RESEARCH_FOLDER.path, undefined, {
+      fresh: true,
+    });
     await waitFor(() =>
       expect(isStale(preparationQueryKeys.folderStatus(RESEARCH_FOLDER.path))).toBe(true),
     );
@@ -94,7 +96,9 @@ describe('useFolderRefresh', () => {
     );
 
     expect(isStale(workspaceQueryKeys.files(RESEARCH_FOLDER.path))).toBe(true);
-    expect(syncFolder).toHaveBeenCalledExactlyOnceWith(RESEARCH_FOLDER.path);
+    expect(syncFolder).toHaveBeenCalledExactlyOnceWith(RESEARCH_FOLDER.path, undefined, {
+      fresh: true,
+    });
     await waitFor(() =>
       expect(isStale(preparationQueryKeys.folderStatus(RESEARCH_FOLDER.path))).toBe(true),
     );
