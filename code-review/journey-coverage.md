@@ -2118,6 +2118,17 @@ Host/services: `server/retrieval/index.ts`, `server/indexer.mfs.ts`, `python/sta
 
 **Status:** Partial.
 
+- **Concurrent reconcile (2026-12-05):** `state.ts` shares a reconcile across
+  overlapping ordinary requests for one folder. `semantic-indexing-state.test.ts`
+  covers shared results and failures, fresh MCP reindex after writes, and folder
+  generation retirement. Renderer tests cover Search retry and independent Agent
+  and focus requests. With 1,200 synthetic sources and the local MFS daemon, two
+  four-request bursts through `/api/sync` previously ran four scans each;
+  the last response arrived in 6.61–6.77 s. With sharing, each burst ran one
+  scan and all four callers received the same edit result in 1.93–1.96 s.
+  The first scan with an empty index took 58.10 s before and 60.65 s after.
+  The scenario uses prepared fixtures and keyword indexing without a provider.
+  See [large mixed-project sync](../scripts/profiling/README.md#large-mixed-project-sync).
 - **Cloud parent path fix (2026-10-14):** `MfsIndexer` now checks direct-text
   eligibility against the owning bound folder instead of the absolute source
   path. `semantic-index-inputs.test.ts` covers a project beneath Google Drive's

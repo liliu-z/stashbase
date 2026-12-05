@@ -19,7 +19,7 @@ function heldCall() {
   const call = vi.fn(
     (...args: unknown[]) =>
       new Promise<never>(() => {
-        const signal = args.at(-1);
+        const signal = args[1];
         if (signal instanceof AbortSignal) signals.push(signal);
       }),
   );
@@ -94,11 +94,27 @@ describe('usePreparationCommands', () => {
     const { result, unmount } = renderHook(() => usePreparationCommands(api));
 
     act(() => result.current.prepare(notes));
-    act(() => void result.current.sync(RESEARCH_FOLDER.path));
+    act(() => void result.current.sync(RESEARCH_FOLDER.path, undefined, { fresh: true }));
     unmount();
 
+    expect(call).toHaveBeenLastCalledWith(RESEARCH_FOLDER.path, expect.any(AbortSignal), {
+      fresh: true,
+    });
     expect(signals).toHaveLength(2);
     expect(signals.every((signal) => signal.aborted)).toBe(true);
+  });
+
+  it('replaces ordinary syncs without aborting a post-write sync', () => {
+    const { call, signals } = heldCall();
+    const { result } = renderHook(() =>
+      usePreparationCommands(preparationControlApi({ sync: call })),
+    );
+
+    act(() => void result.current.sync(RESEARCH_FOLDER.path));
+    act(() => void result.current.sync(RESEARCH_FOLDER.path, undefined, { fresh: true }));
+    act(() => void result.current.sync(RESEARCH_FOLDER.path));
+
+    expect(signals.map((signal) => signal.aborted)).toEqual([true, false, false]);
   });
 
   it('says nothing when a call was replaced rather than refused', async () => {

@@ -109,7 +109,7 @@ const productionDependencies: ProjectOperationsDependencies = {
   getProjectInfo,
   normalizeSearchScope: normalizeProjectSearchScope,
   retrieval: createRetrieval(),
-  reindexFolder: (folder) => syncFolderNow(folder, { reason: 'mcp reindex' }),
+  reindexFolder: (folder) => syncFolderNow(folder, { reason: 'mcp reindex', fresh: true }),
   indexStatus: (folderRoot) => indexer.status(folderRoot),
   createProject: createProjectFolder,
   createInteractiveNote: createProjectInteractiveNote,

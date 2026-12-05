@@ -39,6 +39,7 @@ import { decodeDirectTextBytes } from './text-decoding.ts';
 export type { SyncResult } from '../shared/sync.ts';
 
 const log = logger('sync');
+export const SLOW_RECONCILE_MS = 1_000;
 
 function folderRelOf(root: string, abs: string): string | null {
   const rel = filesystemPath.relative(root, abs);
@@ -215,13 +216,16 @@ export async function syncIndex(
 ): Promise<SyncResult> {
   if (shouldStop(opts)) return emptyResult(true);
 
+  const startedAt = performance.now();
   const { sources, unreadableDirectories } = await collectCurrentSources(root);
   const isUnobserved = (sourcePath: string) => unreadableDirectories.some(
     (directory) => filesystemPath.contains(directory.path, sourcePath),
   );
   const current = sourceIdentities(sources);
+  const inventoryAt = performance.now();
   const indexedDocuments = await indexer.listDocuments(root);
   const existing = sourceIdentities(indexedDocuments);
+  const listedAt = performance.now();
   const failed: Array<{ name: string; error: string }> = unreadableDirectories.map((directory) => ({
     name: directory.path,
     error: `Directory could not be read (${directory.code}); skipped this folder and kept its existing index.`,
@@ -240,8 +244,10 @@ export async function syncIndex(
     };
   }
 
+  const cleanupAt = performance.now();
   const convertible = sources.filter((sourcePath) => isConvertibleSource(sourcePath));
   await discoverConvertibleSources(root, convertible);
+  const discoveryAt = performance.now();
 
   let offeredSinceYield = 0;
   for (const sourcePath of sources) {
@@ -278,6 +284,18 @@ export async function syncIndex(
     recordMutation(sourcePath, result, existing, added, modified, removed);
   }
 
+  const finishedAt = performance.now();
+  if (finishedAt - startedAt >= SLOW_RECONCILE_MS) {
+    log.info('slow reconcile phases', {
+      sources: sources.length,
+      total_ms: Math.round(finishedAt - startedAt),
+      inventory_ms: Math.round(inventoryAt - startedAt),
+      index_list_ms: Math.round(listedAt - inventoryAt),
+      cleanup_ms: Math.round(cleanupAt - listedAt),
+      preparation_discovery_ms: Math.round(discoveryAt - cleanupAt),
+      projection_ms: Math.round(finishedAt - discoveryAt),
+    });
+  }
   log.info(
     `done. offered=${sources.length} `
       + `added=${added.length} modified=${modified.length} `

@@ -329,6 +329,7 @@ describe('J07 converge chat into a document', () => {
       expect(test.dependencies.preparation.controlApi.sync).toHaveBeenCalledWith(
         FOLDER,
         expect.any(AbortSignal),
+        { fresh: true },
       );
     },
     COMPOSITION_TEST_MS,

@@ -22,7 +22,7 @@ import {
 } from './folder.ts';
 import { filesystemPath } from './filesystem-path.ts';
 import { getEmbedderConfig } from './app-config.ts';
-import { syncIndex, type SyncResult } from './sync.ts';
+import { SLOW_RECONCILE_MS, syncIndex, type SyncResult } from './sync.ts';
 import { getDaemon, isMfsDaemonRetiringError } from './mfs-daemon.ts';
 import { noteTreeChanged } from './watcher.ts';
 import { logger, errorMessage } from './log.ts';
@@ -138,7 +138,7 @@ export async function reconcileProjectFolders(reason: string): Promise<void> {
   log.info(`project reconcile: ${roots.length} folder(s) (${reason})`);
   for (const root of roots) {
     try {
-      await syncFolderNow(root, { reason });
+      await syncFolderNow(root, { reason, fresh: true });
     } catch (err: unknown) {
       log.warn(`project reconcile ${root} failed:`, err);
     }
@@ -224,7 +224,13 @@ function syncTouchedVisibleTree(result: SyncResult): boolean {
     || result.failed.length > 0;
 }
 
-const folderSyncQueues = new Map<string, Promise<unknown>>();
+interface FolderSyncQueueEntry {
+  started: boolean;
+  settled: Promise<void>;
+  shared?: { generation: number; result: Promise<SyncResult> };
+}
+
+const folderSyncQueues = new Map<string, FolderSyncQueueEntry>();
 
 /** Stop queued/running reconcile before removal begins index cleanup. An
  * in-flight MFS write cannot observe Node's cooperative generation flag.
@@ -243,22 +249,30 @@ export async function cancelFolderSyncsAndWait(
   } catch (err: unknown) {
     log.warn(`folder remove: indexer interrupt failed for ${folderRoot}:`, err);
   }
-  await pending?.catch(() => undefined);
+  await pending.settled;
 }
 
 export function enqueueFolderSyncOperation<T>(queueKey: string, operation: () => Promise<T>): Promise<T> {
-  const prev = folderSyncQueues.get(queueKey) ?? Promise.resolve();
-  const next = prev.catch(() => undefined).then(operation);
-  const settled = next.catch(() => undefined).finally(() => {
-    if (folderSyncQueues.get(queueKey) === settled) folderSyncQueues.delete(queueKey);
+  const previous = folderSyncQueues.get(queueKey)?.settled ?? Promise.resolve();
+  const result = previous.then(() => {
+    entry.started = true;
+    return operation();
+  }).finally(() => {
+    if (folderSyncQueues.get(queueKey) === entry) folderSyncQueues.delete(queueKey);
   });
-  folderSyncQueues.set(queueKey, settled);
-  return next;
+  const entry: FolderSyncQueueEntry = { started: false, settled: result.then(() => undefined, () => undefined) };
+  folderSyncQueues.set(queueKey, entry);
+  return result;
 }
 
 export async function syncFolderNow(
   folderRoot: string,
-  opts: { reason?: string; shouldContinue?: () => boolean } = {},
+  opts: {
+    reason?: string;
+    shouldContinue?: () => boolean;
+    /** This scan must start after the request, so it sees a known change. */
+    fresh?: true;
+  } = {},
 ): Promise<SyncResult> {
   const syncFolderRoot = filesystemPath.absolute(folderRoot);
   if (isProjectFolderRemovalInProgress(syncFolderRoot)) {
@@ -266,10 +280,20 @@ export async function syncFolderNow(
   }
   const queueKey = filesystemPath.identity(syncFolderRoot);
   const scheduledGeneration = currentFolderSyncGeneration(syncFolderRoot);
-  return enqueueFolderSyncOperation(
+  // Window-bound work has its own cancellation. Fresh requests can join a
+  // scan still in the queue, since it will start after the known change.
+  const shareable = !opts.shouldContinue;
+  const pending = folderSyncQueues.get(queueKey);
+  if (shareable && pending?.shared?.generation === scheduledGeneration && (!opts.fresh || !pending.started)) {
+    return pending.shared.result;
+  }
+  const queuedAt = performance.now();
+  const result = enqueueFolderSyncOperation(
     queueKey,
-    () => runFolderSyncOperation(syncFolderRoot, opts, undefined, scheduledGeneration),
+    () => runFolderSyncOperation(syncFolderRoot, opts, undefined, scheduledGeneration, queuedAt),
   );
+  if (shareable) folderSyncQueues.get(queueKey)!.shared = { generation: scheduledGeneration, result };
+  return result;
 }
 
 export async function runFolderSyncOperation(
@@ -281,16 +305,24 @@ export async function runFolderSyncOperation(
     sync: typeof syncIndex;
   } = { indexer, bind: bindIndexerForFolder, sync: syncIndex },
   scheduledGeneration = currentFolderSyncGeneration(folderRoot),
+  queuedAt = performance.now(),
 ): Promise<SyncResult> {
   const shouldContinue = () => shouldContinueFolderSync(folderRoot, scheduledGeneration, opts.shouldContinue);
   let daemonRecoveryRetries = 0;
+  const startedAt = performance.now();
+  let bindMs = 0;
   try {
     while (true) {
       try {
         if (!shouldContinue()) {
           return { added: [], modified: [], removed: [], failed: [], cancelled: true };
         }
-        await deps.bind(folderRoot);
+        const bindStartedAt = performance.now();
+        try {
+          await deps.bind(folderRoot);
+        } finally {
+          bindMs += performance.now() - bindStartedAt;
+        }
         if (!shouldContinue()) {
           return { added: [], modified: [], removed: [], failed: [], cancelled: true };
         }
@@ -338,6 +370,15 @@ export async function runFolderSyncOperation(
     }
     recordIndexWarning(folderRoot, errorMessage(err));
     throw err;
+  } finally {
+    const totalMs = performance.now() - queuedAt;
+    if (totalMs >= SLOW_RECONCILE_MS) {
+      log.info('slow reconcile duration', {
+        total_ms: Math.round(totalMs),
+        queue_ms: Math.round(startedAt - queuedAt),
+        bind_ms: Math.round(bindMs),
+      });
+    }
   }
 }
 

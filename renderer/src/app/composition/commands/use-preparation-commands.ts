@@ -7,7 +7,7 @@ import { useRequestSignals } from '@/shared/runtime/use-request-signals';
 
 /** One lane per call and per subject: a second reprocess of the same file
  *  replaces the first, while reprocessing a different file leaves it running. */
-type PreparationLane = `${'prepare' | 'reprocess' | 'sync'}:${string}`;
+type PreparationLane = `${'prepare' | 'reprocess' | 'sync' | 'fresh-sync'}:${string}`;
 
 export interface PreparationCommands {
   /** Clears the notice once the reader has seen it. */
@@ -25,7 +25,7 @@ export interface PreparationCommands {
   reprocess(source: SourceReference): Promise<void>;
   /** Reconciles one folder with its disk. Never rejects. An optional lifetime
    *  signal retires the request and its failure when its caller leaves scope. */
-  sync(folderPath: string, lifetime?: AbortSignal): Promise<void>;
+  sync(folderPath: string, lifetime?: AbortSignal, options?: { fresh?: true }): Promise<void>;
 }
 
 /**
@@ -68,11 +68,11 @@ export function usePreparationCommands(controlApi: PreparationControlPort): Prep
   );
 
   const sync = useCallback(
-    async (folderPath: string, lifetime?: AbortSignal) => {
-      const request = openSignal(`sync:${folderPath}`);
+    async (folderPath: string, lifetime?: AbortSignal, options?: { fresh?: true }) => {
+      const request = openSignal(`${options?.fresh ? 'fresh-sync' : 'sync'}:${folderPath}`);
       const signal = lifetime ? AbortSignal.any([request, lifetime]) : request;
       try {
-        await controlApi.sync(folderPath, signal);
+        await controlApi.sync(folderPath, signal, options);
       } catch (error: unknown) {
         report(signal, error);
       }

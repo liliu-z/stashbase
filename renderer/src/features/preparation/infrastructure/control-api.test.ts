@@ -47,6 +47,12 @@ describe('preparation control API', () => {
     expect(request).toHaveBeenCalledWith(
       expect.objectContaining({ method: 'POST', path: '/api/sync?folder=%2Fproject%2Fresearch' }),
     );
+    await createPreparationControlAdapter({ request }).sync('/project/research', signal, {
+      fresh: true,
+    });
+    expect(request).toHaveBeenLastCalledWith(
+      expect.objectContaining({ path: '/api/sync?folder=%2Fproject%2Fresearch&fresh=true' }),
+    );
     const cancelled = vi.fn(async () => ({ body: { cancelled: true }, status: 200 }));
     await expect(
       createPreparationControlAdapter({ request: cancelled }).sync('/project/research', signal),

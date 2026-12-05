@@ -88,13 +88,19 @@ correctness does not establish search-by-meaning relevance. Representative
 quality evaluation is deferred; [J05](../../code-review/journey-coverage.md#j05-search)
 records the evidence gap.
 
+Concurrent sync requests for one project share a scan and its result. An Agent
+write, a file Reprocess, a change to indexing settings, or an explicit MCP
+reindex requires a scan that starts after the request. Later requests can share
+that scan, and focusing the window leaves the Agent's request active.
+
 An unreadable child directory must not stop other readable files from updating.
 Skip that subtree, retain its existing index and prepared state, and identify the
 directory in the project's Search warning with a retry action, including when
 only keyword search is configured. Missing inventory is not proof of deletion.
-After access returns, the next sync updates or removes retained entries normally
-and clears the warning after a successful run. An unreadable project root or
-unexpected scan failure still stops reconciliation without cleaning unseen files.
+After access returns, Retry uses a fresh scan. It updates or removes retained
+entries normally and clears the warning after a successful run. An unreadable
+project root or unexpected scan failure still stops reconciliation without
+cleaning unseen files.
 
 ## Related Journeys
 

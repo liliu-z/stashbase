@@ -79,8 +79,9 @@ export function createPreparationControlAdapter(client: HttpClient): Preparation
       });
       return parsed.cancelled;
     },
-    async sync(folderPath, signal) {
+    async sync(folderPath, signal, options) {
       const query = new URLSearchParams({ folder: folderPath });
+      if (options?.fresh) query.set('fresh', 'true');
       const parsed = await request(client, {
         ...control(`/api/sync?${query}`, undefined, signal),
         schema: folderSyncResponseSchema,

@@ -121,7 +121,7 @@ export async function reprocessFileInFolder(
   }
 
   clearRecord(sourcePath);
-  void syncFolderNow(folderRoot, { reason: `manual reprocess ${rel}` })
+  void syncFolderNow(folderRoot, { reason: `manual reprocess ${rel}`, fresh: true })
     .then((result) => {
       if (!result.cancelled) noteTreeChanged();
     })
@@ -162,14 +162,16 @@ export function mount(app: express.Express): void {
 
   // Trigger a folder sync manually — useful after external edits / file
   // moves. Returns the diff (added / removed / failed). Defaults to the
-  // active folder; accepts `?folder=<name>` to sync any known folder
-  // (powers MCP `reindex` so external agents can refresh an
-  // unopened folder's index without the user opening it first).
+  // active folder; accepts `?folder=<name>` to sync any known folder.
+  // `fresh=true` requires a scan that starts after the request.
   app.post('/api/sync', async (req, res) => {
     try {
       const explicit = parseFolderParam(req.query.folder);
       const { folderRoot } = await requireRequestFolder(explicit);
-      const result = await syncFolderNow(folderRoot, { reason: 'manual sync' });
+      const result = await syncFolderNow(folderRoot, {
+        reason: 'manual sync',
+        ...(req.query.fresh === 'true' ? { fresh: true as const } : {}),
+      });
       // `/api/sync` is also the explicit "something outside the app may
       // have changed" reconcile hook. Bump even when the semantic diff is
       // empty: no-key mode, non-indexable assets, empty dirs, and fast

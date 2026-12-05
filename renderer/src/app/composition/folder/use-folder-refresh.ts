@@ -16,7 +16,7 @@ export interface FolderRefreshOptions {
   /** Restarts preparation for one source; resolves once the call settled. */
   reprocessSource(source: SourceReference): Promise<void>;
   /** Reconciles a folder with its disk; never rejects, resolving once settled. */
-  syncFolder(folderPath: string, signal?: AbortSignal): Promise<void>;
+  syncFolder(folderPath: string, signal?: AbortSignal, options?: { fresh?: true }): Promise<void>;
   /** The host's tree revision for `folderPath`, or undefined before the
    *  first status poll answers. */
   treeVersion: number | undefined;
@@ -130,7 +130,7 @@ export function useFolderRefresh({
       if (scope.kind !== 'folder') return;
       const folder = scope.path;
       refreshFolder(queryClient, folder, { documents: sources, listing: true, status: false });
-      void syncFolder(folder).finally(() =>
+      void syncFolder(folder, undefined, { fresh: true }).finally(() =>
         refreshFolder(queryClient, folder, { listing: true, status: true }),
       );
     },

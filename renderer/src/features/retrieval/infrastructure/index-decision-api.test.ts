@@ -7,7 +7,7 @@ import { createIndexDecisionAdapter } from './index-decision-api';
 const signal = new AbortController().signal;
 
 describe('index decision API', () => {
-  it('dismisses a warning and resyncs the folder', async () => {
+  it('dismisses a warning and requests a fresh scan on retry', async () => {
     const request = vi.fn(async () => ({ body: { ok: true, added: [] }, status: 200 }));
     const api = createIndexDecisionAdapter({ request });
     await api.dismissWarning('/project/research', signal);
@@ -21,7 +21,7 @@ describe('index decision API', () => {
     expect(request).toHaveBeenNthCalledWith(2, {
       body: undefined,
       method: 'POST',
-      path: '/api/sync?folder=%2Fproject%2Fresearch',
+      path: '/api/sync?folder=%2Fproject%2Fresearch&fresh=true',
       signal,
     });
   });

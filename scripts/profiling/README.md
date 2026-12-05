@@ -48,6 +48,33 @@ pnpm rejects symlinked dependencies, so start Vite yourself with
 that is already running on :5173. That also means a Vite left running from
 another checkout serves the wrong renderer, so stop it first.
 
+## Large mixed-project sync
+
+Set up the workspace dependencies and Python runtime in each checkout. On a
+baseline without the package command, copy `scripts/profiling/project-sync.mjs`
+from the fixed checkout into the baseline and run:
+
+```sh
+node --import tsx --import ./server/__tests__/isolated-home.ts scripts/profiling/project-sync.mjs --label before
+```
+
+On the fixed checkout, run `pnpm profile:project-sync --label after`. The
+scenario uses the real loopback `/api/sync` route and MFS daemon in an isolated profile.
+The default fixture has 1,200 files with equal numbers of Markdown, TXT, HTML,
+PDF, DOCX, and PNG sources. PDF, DOCX, and PNG have precomputed AppData text,
+so the timings cover reconcile rather than conversion. Keyword indexing runs
+locally without an embedding key.
+
+Each label measures one empty-index pass, then two rounds with a single
+request and four concurrent requests. Every timed round edits one Markdown
+file. `--files`, `--runs`, and `--requests` override the workload. Compare
+rows with the same `case` in `profiling.nosync/project-sync/results.jsonl`.
+Burst rows report first and last response latency, the actual reconcile count,
+and each caller's number of changes. Phase timings sum bind, source inventory,
+index inventory, and projection calls across the scans. The first single
+request immediately follows the initial index build and can still pay for
+background index work, so compare bursts separately from that measurement.
+
 ## What the harness guarantees
 
 `harness.mjs` sets up the following:
