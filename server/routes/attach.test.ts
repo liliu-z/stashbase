@@ -39,6 +39,7 @@ test('transient attachment upload preserves ordered UTF-8 filenames across file 
   body.append('files', new Blob(['pdf bytes'], { type: 'application/pdf' }), '研究报告.pdf');
   body.append('files', new Blob(['# notes'], { type: 'text/markdown' }), '中文资料.md');
   body.append('files', new Blob(['accented pdf bytes'], { type: 'application/pdf' }), 'café.pdf');
+  body.append('files', new Blob(['case duplicate'], { type: 'application/pdf' }), 'CAFÉ.pdf');
   const response = await fetch(`http://127.0.0.1:${address.port}/api/agent/attach`, { method: 'POST', body });
 
   const responseText = await response.text();
@@ -47,8 +48,10 @@ test('transient attachment upload preserves ordered UTF-8 filenames across file 
   const uploadedPaths = payload.files.map((file) => file.path);
   assert.ok(uploadedPaths.every((filePath) => typeof filePath === 'string'));
   uploadedBatch = path.dirname(uploadedPaths[0]);
-  assert.deepEqual(payload.files.map((file) => file.name), ['研究报告.pdf', '中文资料.md', 'café.pdf']);
-  assert.deepEqual(uploadedPaths.map((filePath) => path.basename(filePath)), ['研究报告.pdf', '中文资料.md', 'café.pdf']);
+  assert.deepEqual(payload.files.slice(0, 3).map((file) => file.name), ['研究报告.pdf', '中文资料.md', 'café.pdf']);
+  assert.deepEqual(uploadedPaths.map((filePath) => path.basename(filePath)), payload.files.map(({ name }) => name));
+  assert.equal(fs.readFileSync(uploadedPaths[2], 'utf8'), 'accented pdf bytes');
+  assert.equal(fs.readFileSync(uploadedPaths[3], 'utf8'), 'case duplicate');
   const staleTime = new Date(Date.now() - 25 * 60 * 60_000);
   fs.utimesSync(uploadedBatch, staleTime, staleTime);
   const abandoned = fs.mkdtempSync(path.join(root, 'abandoned-'));
@@ -57,6 +60,28 @@ test('transient attachment upload preserves ordered UTF-8 filenames across file 
   assert.equal(fs.existsSync(abandoned), false);
   assert.equal(fs.readFileSync(uploadedPaths[0], 'utf8'), 'pdf bytes', 'live draft bytes survive age cleanup');
 
+});
+
+test('attachment batch limit rejects the stream and removes staged files', async (t) => {
+  const project = fs.mkdtempSync(path.join(os.tmpdir(), 'stashbase-attachment-budget-'));
+  t.after(() => fs.rmSync(project, { recursive: true, force: true }));
+  await registerProjectFolderAsync(project);
+  const app = express();
+  mount(app, { maxBatchBytes: 8 });
+  const server = app.listen(0, '127.0.0.1');
+  await new Promise<void>((resolve) => server.once('listening', resolve));
+  t.after(() => new Promise<void>((resolve) => server.close(() => resolve())));
+  const address = server.address();
+  assert.ok(address && typeof address === 'object');
+  const body = new FormData();
+  body.append('folder', project);
+  body.append('files', new Blob(['1234']), 'first.txt');
+  body.append('files', new Blob(['56789']), 'second.txt');
+  const response = await fetch(`http://127.0.0.1:${address.port}/api/agent/attach`, { method: 'POST', body });
+  assert.equal(response.status, 413);
+  assert.deepEqual(await response.json(), { error: 'attachment batch is too large' });
+  const staged = fs.readdirSync(path.join(attachRoot(), '.staging'));
+  assert.deepEqual(staged.filter((name) => name.startsWith(`${process.pid}-`)), []);
 });
 
 test('attachment previews reject a transient-tree symlink to an outside file', (t) => {

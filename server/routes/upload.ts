@@ -18,7 +18,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
-import { sanitizeFilename } from '../file-paths.ts';
+import { ensurePrivateTempDir, sanitizeFilename } from '../file-paths.ts';
 import { detectFormat, isConvertibleSource, isNoteName } from '../format.ts';
 import { normalizeFolderRelativePath } from '../folder-relative-path.ts';
 import { errorMessage, logger } from '../log.ts';
@@ -50,8 +50,7 @@ const uploadParser = multer({
   storage: multer.diskStorage({
     destination: (_req, _file, callback) => {
       try {
-        fs.mkdirSync(UPLOAD_TEMP_ROOT, { recursive: true, mode: 0o700 });
-        callback(null, UPLOAD_TEMP_ROOT);
+        callback(null, ensurePrivateTempDir(UPLOAD_TEMP_ROOT));
       } catch (err) {
         callback(err as Error, UPLOAD_TEMP_ROOT);
       }
