@@ -982,8 +982,9 @@ The updater re-enables the window and can be retried after the draft is resolved
   inherited, from that session's conversation, during its running turn; an
   unknown or retired id is denied, and another runtime's id is left to that
   run's own rules. `server/antigravity-protocol.ts` owns the policy: reads pass,
-  Edit passes ordinary writes inside the bound project through
-  `agent-file-permissions.ts`, Auto adds read-only command lines
+  Edit passes ordinary writes inside the bound project. Native file requests use
+  the shared writable-path policy, including real landing checks for symlinks and
+  missing targets. Late decisions retire with the owning turn and mode. Auto adds read-only command lines
   (`isReadOnlyCommand`: a narrow POSIX subset with decoded quoted arguments,
   known programs/options, pipes only, no unquoted glob expansion, chaining,
   substitution or redirection). Options that can write or run programs require

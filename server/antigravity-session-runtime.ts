@@ -612,12 +612,21 @@ export class AntigravitySession implements AttributedAgentSession {
     if (!name) return { decision: 'deny', reason: 'StashBase could not identify this action.' };
     const args = objectValue(call.args ?? call.arguments);
     const classified = classifyAntigravityTool({ name, args });
-    const decision = antigravityToolDecision(this.accessMode, classified, this.cwd);
+    const [mode, project, turn] = [this.accessMode, this.cwd, this.turn];
+    const assessment = antigravityToolDecision(mode, classified, project);
+    const decision = typeof assessment === 'string' ? assessment : await assessment;
+    if (signal.aborted) return { decision: 'deny', reason: 'The approval request was withdrawn.' };
+    if (this.closed || !this.busy || this.interruptRequested || this.turn !== turn
+        || this.cwd !== project || this.accessMode !== mode) {
+      return { decision: 'deny', reason: 'The StashBase chat changed while checking this action.' };
+    }
     if (decision === 'allow') return { decision: 'allow' };
     if (decision === 'deny') {
       return {
         decision: 'deny',
-        reason: 'Plan mode is read-only in StashBase. Describe the change instead of making it.',
+        reason: this.accessMode === 'plan'
+          ? 'Plan mode is read-only in StashBase. Describe the change instead of making it.'
+          : 'This workspace directory is protected in StashBase and cannot be modified.',
       };
     }
     const display = antigravityToolDisplay({ name, args });
