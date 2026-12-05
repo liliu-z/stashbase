@@ -120,8 +120,17 @@ for unsent text.
 - One turn runs per conversation. Follow-ups queue explicitly and advance on
   their own; the queue never needs starting. Stop ends only the running turn,
   and once it is confirmed the next queued message goes. Failure, connection
-  loss, or a refused send holds the queue until a later turn completes or the
-  reader reviews an uncertain outcome.
+  loss beyond the reconnect window, or a refused send holds the queue until a
+  later turn completes or the reader reviews an uncertain outcome.
+- A ready chat keeps its native session for up to 30 seconds after an unexpected
+  window connection drop. The owning window reconnects and catches up on missed
+  events, including a reply that completed while the window was disconnected.
+  An approval reply or Stop takes effect in the chat when the host confirms
+  receipt. If either instruction was lost, the reader can choose it again.
+  If the reconnect window expires, missed events are unavailable, or the host
+  never received the running prompt, the partial transcript remains and the
+  reader can review the uncertain outcome and reconnect explicitly. A confirmed
+  native exit and deliberate session disposal still end the session.
 - A runtime that can take a follow-up into the running turn (Claude, Codex)
   gets one there unless the reader asks to queue it, including while the
   prompt that starts the turn is still connecting. It joins the transcript

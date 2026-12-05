@@ -8,6 +8,7 @@ import { telemetry } from './telemetry.ts';
  * Codex's app-server remain free to keep their native lifecycle details.
  */
 import type { WebSocket } from 'ws';
+import { openAgentSocket, type AgentRuntimeSocket } from './agent-socket-continuity.ts';
 import { CLIS } from './terminal.ts';
 import { agentCliVersion, resolveAgentCli } from './agent-cli.ts';
 import { isNativeAgentId, nativeAgentCliSpec } from './native-agents.ts';
@@ -171,7 +172,7 @@ export interface AgentAdapter {
    * path below. */
   runtime?: () => Omit<AgentRuntimeDescriptor, 'id' | 'label' | 'vendor' | 'endpoint' | 'capabilities'>;
   capabilities: AgentCapabilities;
-  attach(ws: WebSocket, options: AgentConnectionOptions): void;
+  attach(ws: AgentRuntimeSocket, options: AgentConnectionOptions): void;
   stop(windowId?: string): void;
   /** End every live session bound to this member folder, across all windows.
    * Project removal uses this — a removed folder must not keep
@@ -287,13 +288,16 @@ export async function discoverAgentRuntimes(): Promise<AgentRuntimeDescriptor[]>
   }));
 }
 
-export function attachAgentRuntime(id: string, ws: WebSocket, options: AgentConnectionOptions): void {
+export function attachAgentRuntime(id: string, transport: WebSocket, options: AgentConnectionOptions, continuity = false): void {
   const adapter = agentAdapter(id);
   if (!adapter) {
-    ws.send(JSON.stringify({ t: 'error', message: 'Unsupported agent runtime.' }));
-    ws.close();
+    transport.send(JSON.stringify({ t: 'error', message: 'Unsupported agent runtime.' }));
+    transport.close();
     return;
   }
+  const ws = continuity && options.folder
+    ? openAgentSocket(transport, { agent: adapter.id, folder: options.folder, windowId: options.windowId })
+    : transport;
   attachAgentDiagnostics(ws, adapter.id, options.telemetryConnectionId, options.windowId);
   const runtime = runtimeDescriptorFor(adapter);
   if (!runtime.installed || runtime.state !== 'available') {

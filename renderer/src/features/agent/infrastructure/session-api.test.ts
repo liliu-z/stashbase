@@ -149,6 +149,7 @@ describe('Agent session API', () => {
     expect(Object.fromEntries(url.searchParams)).toEqual({
       access: 'auto',
       agent: 'codex',
+      continuity: '1',
       effort: 'high',
       folder: '/Notes & Plans',
       telemetryConnectionId: expect.any(String),
@@ -443,6 +444,7 @@ it('joins a disconnect to the new turn after an earlier server error on the same
     close_code: 1006,
     was_clean: false,
     close_initiator: 'unknown',
+    close_reason: 'socket_closed',
   });
   expect(JSON.stringify(reportError.mock.calls)).not.toContain(first);
 });

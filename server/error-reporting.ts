@@ -1,4 +1,4 @@
-import type { WebSocket } from 'ws';
+import type { AgentRuntimeSocket } from './agent-socket-continuity.ts';
 import { randomUUID } from 'node:crypto';
 import { diagnosticScope } from './diagnostic-context.ts';
 import type { ErrorRequestHandler, RequestHandler } from 'express';
@@ -128,13 +128,14 @@ const agentStates = new WeakMap<object, { runtime?: NonNullable<ErrorContext['ru
 const agentCaptures = new WeakMap<object, ReturnType<typeof telemetry.scoped>>();
 const agentProcessSnapshots = new WeakMap<object, () => NonNullable<ErrorContext['context']>>();
 const agentDiagnostics = new WeakMap<object, Omit<ErrorContext, 'source' | 'operation' | 'runtime'>>();
+const detachedAgentSockets = new WeakMap<object, NonNullable<ErrorContext['context']>>();
 export function agentWriteDiagnosticContext(connection: object): { turn_id?: string; runtime_version?: string } {
   const context = agentDiagnostics.get(connection);
   return { ...(context?.turn_id ? { turn_id: context.turn_id } : {}),
     ...(context?.context?.runtime_version ? { runtime_version: context.context.runtime_version } : {}) };
 }
 /** Installed before runtime listeners; connection identity exists even if setup fails. */
-export function attachAgentDiagnostics(connection: WebSocket, runtime: NonNullable<ErrorContext['runtime']>, connectionId?: string, windowId?: string): void {
+export function attachAgentDiagnostics(connection: AgentRuntimeSocket, runtime: NonNullable<ErrorContext['runtime']>, connectionId?: string, windowId?: string): void {
   agentDiagnostics.set(connection, { context: { connection_id: connectionId && validTurnId(connectionId) ? connectionId : randomUUID(),
     ...(windowId && validTurnId(windowId) ? { window_id: windowId } : {}),
     ...(process.env.STASHBASE_SERVER_INSTANCE_ID && validTurnId(process.env.STASHBASE_SERVER_INSTANCE_ID)
@@ -162,10 +163,12 @@ export function attachAgentDiagnostics(connection: WebSocket, runtime: NonNullab
     const details = agentDiagnostics.get(connection);
     const state = agentStates.get(connection);
     const intentional = state?.closing === true;
+    const detached = detachedAgentSockets.get(connection);
     const closedContext = { ...details?.context, ...(typeof code === 'number' ? { close_code: code } : {}),
       close_initiator: details?.context?.close_initiator ?? 'unknown' as const,
-      close_reason: details?.context?.close_reason ?? 'socket_closed' as const };
-    agentCaptures.get(connection)?.({ event: 'agent_connection_closed', runtime, ...details, context: closedContext });
+      close_reason: details?.context?.close_reason ?? 'socket_closed' as const,
+      ...(!intentional ? detached : undefined) };
+    if (!detached) agentCaptures.get(connection)?.({ event: 'agent_connection_closed', runtime, ...details, context: closedContext });
     if (details?.turn_id && !state?.finished) {
       if (!intentional) agentCaptures.get(connection)?.({ event: 'application_error', source: 'agent', runtime,
         operation: 'connection', ...details, context: closedContext,
@@ -176,7 +179,27 @@ export function attachAgentDiagnostics(connection: WebSocket, runtime: NonNullab
     agentDiagnostics.delete(connection);
     agentCaptures.delete(connection);
     agentStates.delete(connection);
+    detachedAgentSockets.delete(connection);
   });
+}
+
+/** Transport loss is observable immediately; the logical turn can still finish. */
+export function observeAgentSocketDrop(connection: AgentRuntimeSocket, code?: number, error?: NodeJS.ErrnoException): void {
+  const details = agentDiagnostics.get(connection);
+  const runtime = agentStates.get(connection)?.runtime;
+  const drop: NonNullable<ErrorContext['context']> = { ...(code === undefined ? { close_initiator: 'server', close_reason: 'socket_replaced' } as const : {
+    close_code: code, close_initiator: 'unknown', close_reason: error ? 'socket_error' : 'socket_closed',
+  } as const),
+    ...(typeof error?.code === 'string' ? { socket_error_code: error.code.slice(0, 160) } : {}),
+    ...(Number.isSafeInteger(error?.errno) ? { socket_error_errno: error?.errno } : {}) };
+  detachedAgentSockets.set(connection, drop);
+  if (runtime) agentCaptures.get(connection)?.({ event: 'agent_connection_closed', runtime, ...details,
+    context: { ...details?.context, ...agentProcessSnapshots.get(connection)?.(), ...drop } });
+}
+
+export function agentSocketReattached(connection: AgentRuntimeSocket, connectionId?: string): void {
+  detachedAgentSockets.delete(connection);
+  updateAgentDiagnosticContext(connection, { connection_id: connectionId && validTurnId(connectionId) ? connectionId : randomUUID() });
 }
 
 /** Read pending method names at socket closure, before the runtime disposes RPCs. */

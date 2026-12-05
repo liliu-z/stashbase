@@ -489,6 +489,18 @@ The updater re-enables the window and can be retried after the draft is resolved
 
 ## Agent Sessions and Permissions
 
+- `server/agent-socket-continuity.ts` separates the window's WebSocket from
+  the native session's socket. Reattachment uses a host-issued ticket checked
+  against the registered project, runtime and authorized window. The host
+  fences the previous transport before replaying sequenced events after the
+  renderer's last cursor. A ready socket has a 30-second disconnect window;
+  expiry or explicit retirement releases the native session and its buffer.
+  Replay is bounded by frame count and bytes, and an incomplete replay is
+  refused. The stream acknowledges receipt of approval replies and Stop
+  commands before the renderer applies them. A lost command stays available
+  for explicit user action after catch-up. A detached renderer can retire
+  its ticket through the same authenticated route. The renderer holds the
+  active turn and queue state until reattachment or expiry.
 - Shared runtime instructions default reads/searches to the bound project and
   route explicitly requested external paths through native tools under runtime
   permissions. OpenQuill asks for external-directory access instead of denying
@@ -1531,7 +1543,10 @@ allowance snapshot to the gateway so their explanation reflects held capacity.
   records renderer load/exit and actual window closure with that window UUID,
   an ephemeral app-session UUID, available renderer PID and webContents ID;
   host exits carry the same host instance UUID even for unexpected code-zero
-  exits. Socket errors retain bounded code/errno, never frames. Normal lifecycle
+  exits. Suspend and resume observations carry the app and current host
+  instance IDs. A recoverable socket drop reports its physical close without
+  settling the logical turn; expiry observes the interruption once. Socket
+  errors retain bounded code/errno, never frames or recovery tickets. Normal lifecycle
   observations use `native_lifecycle`, not failure counters. They share consent,
   identity, delivery and the native spool, with admission capped at 25 pending
   observations so errors can use the remaining slots in its 50-record limit.

@@ -66,7 +66,10 @@ export function createAgentUsage(
     action(action: AgentSessionAction) {
       if (action.kind === 'settle-turn')
         finish(interrupted ? 'cancelled' : action.isError ? 'failed' : 'success');
-      else if (action.kind === 'schedule-reconnect')
+      else if (
+        action.kind === 'schedule-reconnect' ||
+        (action.kind === 'fail' && action.connectionLost)
+      )
         finish(interrupted ? 'cancelled' : 'interrupted', 'connection_lost');
       else if (action.kind === 'turn-fail' || action.kind === 'fail' || action.kind === 'close')
         finish(interrupted ? 'cancelled' : 'failed');

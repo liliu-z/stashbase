@@ -32,4 +32,15 @@ function attachChildProcessDiagnostics(app, { appSessionId, hostInstanceId, reco
         ...(hostInstanceId() ? { host_instance_id: hostInstanceId() } : {}) }, details.reason === 'clean-exit' ? 'info' : 'error');
   });
 }
-module.exports = { attachWindowDiagnostics, attachChildProcessDiagnostics };
+function attachPowerDiagnostics(powerMonitor, { appSessionId, hostInstanceId, record }) {
+  for (const stage of ['suspend', 'resume']) {
+    powerMonitor.on(stage, () => {
+      const host = hostInstanceId();
+      record({ message: stage === 'suspend' ? 'System suspended' : 'System resumed' }, 'power-lifecycle', {
+        process: 'electron-main', app_session_id: appSessionId,
+        ...(host ? { host_instance_id: host } : {}), stage,
+      }, 'info');
+    });
+  }
+}
+module.exports = { attachWindowDiagnostics, attachChildProcessDiagnostics, attachPowerDiagnostics };

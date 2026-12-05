@@ -17,7 +17,7 @@ import { retireAgentProcess, ownAgentProcess, type AgentStopReason } from './age
  */
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import type { WebSocket } from 'ws';
+import type { AgentRuntimeSocket } from './agent-socket-continuity.ts';
 import { composeAgentRuntimeInstructions } from './agent-runtime-instructions.ts';
 import {
   consumeAgentTurnFailure,
@@ -165,7 +165,7 @@ export class AntigravitySession implements AttributedAgentSession {
   private commandsAllowed = false;
 
   constructor(
-    private ws: WebSocket,
+    private ws: AgentRuntimeSocket,
     windowId: string,
     private effort: string | undefined,
     resume: string | undefined,
@@ -831,7 +831,7 @@ export function antigravitySessionForHook(attributionId: string | null | undefin
   return typeof attributionId === 'string' ? antigravitySessions.get(attributionId.trim()) ?? null : null;
 }
 
-export function attachAntigravityWebSocket(ws: WebSocket, options: AgentConnectionOptions): void {
+export function attachAntigravityWebSocket(ws: AgentRuntimeSocket, options: AgentConnectionOptions): void {
   const session = new AntigravitySession(
     ws, options.windowId, options.effort, options.resume, options.access, options.model, options.folder,
     (s) => sessions.delete(s),

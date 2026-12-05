@@ -21,6 +21,26 @@ describe('Agent usage outcomes', () => {
       { event: 'agent_turn_finished', runtime: 'codex', outcome: 'failed', duration: 'under_10s' },
     ]);
   });
+  it('finishes usage only when the recovered turn completes or the grace period expires', () => {
+    const events: AgentUsageEvent[] = [];
+    const usage = createAgentUsage(
+      'codex',
+      (event) => events.push(event),
+      () => 0,
+    );
+    usage.start();
+    usage.action({ kind: 'schedule-reattach', attempt: 1 });
+    expect(events.map((event) => event.event)).toEqual(['agent_turn_started']);
+    usage.action({ kind: 'reattached' });
+    usage.action({ kind: 'settle-turn', isError: false, at: 0 });
+    usage.start();
+    usage.action({ kind: 'schedule-reattach', attempt: 1 });
+    usage.action({ kind: 'fail', connectionLost: true, message: 'Connection interrupted' });
+    expect(events.filter((event) => event.event === 'agent_turn_finished')).toMatchObject([
+      { outcome: 'success', turn_id: events[0]?.turn_id },
+      { outcome: 'interrupted', reason: 'connection_lost', turn_id: events[2]?.turn_id },
+    ]);
+  });
   it('distinguishes cancellation, retry success, and disposal from completion', () => {
     const events: AgentUsageEvent[] = [];
     let now = 0;

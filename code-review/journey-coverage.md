@@ -2207,6 +2207,17 @@ Host/services: `server/retrieval/index.ts`, `server/indexer.mfs.ts`, `python/sta
 
 ## J06: Agent
 
+**Live turn reattachment (2026-12-05):** `agent-socket-continuity.ts` retains the
+native socket for 30 seconds after a ready connection drops. Controlled OpenCode
+tests cover missed reply and completion events, wrong-window rejection, and one
+interruption on expiry. Renderer transport tests exercise the last-applied
+cursor, duplicate suppression, command receipts and preservation of the active
+turn or partial transcript. A loopback WebSocket test covers takeover of a
+stale socket, repeated replay of a native exit, and scoped retirement. Native
+lifecycle tests cover correlated suspend and
+resume events. Packaged sleep/wake with an authenticated provider remains
+unverified.
+
 **Buffered-stream integration (2026-11-17):** the native worker now uses the
 Parakeet buffered-streaming API, with finite input retention and finalized
 right context at rollover. `stream.test.ts` covers native limits smaller than

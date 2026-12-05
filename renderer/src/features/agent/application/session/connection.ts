@@ -35,15 +35,15 @@ export function createDefaultScheduler(): AgentReconnectScheduler {
           reject(signal.reason);
           return;
         }
-        const timeout = setTimeout(resolve, delayMs);
-        signal.addEventListener(
-          'abort',
-          () => {
-            clearTimeout(timeout);
-            reject(signal.reason);
-          },
-          { once: true },
-        );
+        const abort = () => {
+          clearTimeout(timeout);
+          reject(signal.reason);
+        };
+        const timeout = setTimeout(() => {
+          signal.removeEventListener('abort', abort);
+          resolve();
+        }, delayMs);
+        signal.addEventListener('abort', abort, { once: true });
       });
     },
   };
@@ -69,7 +69,7 @@ export interface AgentTransport {
   close(): void;
   /** Retires every in-flight generation, so late callbacks are ignored. */
   invalidate(): void;
-  send(command: AgentSessionCommand): boolean;
+  send(command: AgentSessionCommand, received?: () => void): boolean;
   /** Records that the server ended this session, so the close that follows
    *  is not treated as a drop worth reconnecting from. */
   expectClose(): void;
@@ -99,9 +99,12 @@ export function createAgentTransport({
   let exitReceived = false;
   let appliedAccessMode: AgentAccessMode | null = null;
   let appliedModel: string | null = null;
+  let recovery: { deadline: number; controller: AbortController } | null = null;
 
   const closeSocket = () => {
     closeExpected = true;
+    recovery?.controller.abort();
+    recovery = null;
     connection?.close();
     connection = null;
   };
@@ -125,13 +128,65 @@ export function createAgentTransport({
     );
   };
 
+  const expireReattachment = () => {
+    if (!recovery) return;
+    closeSocket();
+    transition({ kind: 'fail', message: INTERRUPTED, connectionLost: true });
+  };
+
+  const scheduleReattachment = (capturedGeneration: number, graceMs: number) => {
+    if (!recovery) {
+      const controller = new AbortController();
+      recovery = { deadline: Date.now() + graceMs, controller };
+      void scheduler.wait(graceMs, AbortSignal.any([signal, controller.signal])).then(
+        () => {
+          if (recovery?.controller === controller && capturedGeneration === generation)
+            expireReattachment();
+        },
+        () => undefined,
+      );
+    }
+    const pending = recovery;
+    const spent = agentReconnectAttempt(state().connection);
+    const delay = RECONNECT_DELAYS_MS[spent] ?? RECONNECT_DELAYS_MS[2];
+    transition({ attempt: spent + 1, kind: 'schedule-reattach' });
+    void scheduler
+      .wait(scheduler.jitter(delay), AbortSignal.any([signal, pending.controller.signal]))
+      .then(
+        () => {
+          if (
+            disposed() ||
+            signal.aborted ||
+            capturedGeneration !== generation ||
+            recovery !== pending
+          )
+            return;
+          if (Date.now() >= pending.deadline) expireReattachment();
+          else connection?.reattach?.();
+        },
+        () => undefined,
+      );
+  };
+
   function listenerFor(capturedGeneration: number): AgentConnectionListener {
     const current = () => !disposed() && capturedGeneration === generation;
     return {
       ...(telemetryTurnId ? { telemetryTurnId } : {}),
-      onClose() {
+      onClose(reconnectWithinMs) {
         if (!current() || closeExpected || exitReceived) return;
-        scheduleReconnect(capturedGeneration);
+        if (reconnectWithinMs && connection?.reattach)
+          scheduleReattachment(capturedGeneration, reconnectWithinMs);
+        else if (recovery) expireReattachment();
+        else scheduleReconnect(capturedGeneration);
+      },
+      onReattached() {
+        if (!current() || !recovery) return;
+        recovery.controller.abort();
+        recovery = null;
+        transition({ kind: 'reattached' });
+      },
+      onReattachRefused() {
+        if (current()) expireReattachment();
       },
       onEvent(event) {
         if (!current()) return;
@@ -140,8 +195,7 @@ export function createAgentTransport({
       },
       onInvalidResponse() {
         if (!current()) return;
-        closeExpected = true;
-        connection?.close();
+        closeSocket();
         transition({ message: 'Agent returned an invalid response.', kind: 'fail' });
       },
     };
@@ -184,13 +238,15 @@ export function createAgentTransport({
     invalidate() {
       generation += 1;
     },
-    send(command) {
-      return connection?.send?.(command) ?? false;
+    send(command, received) {
+      if (received && connection?.sendConfirmed) return connection.sendConfirmed(command, received);
+      const sent = connection?.send?.(command) ?? false;
+      if (sent) received?.();
+      return sent;
     },
     expectClose() {
       exitReceived = true;
-      closeExpected = true;
-      connection?.close();
+      closeSocket();
     },
     applyAccessMode(mode) {
       const sent = connection?.send?.({ kind: 'set-access-mode', mode }) ?? false;

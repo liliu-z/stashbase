@@ -9,6 +9,7 @@ import {
   agentSessionConnectSchema,
   type AgentAccessMode as AgentAccessModeWire,
   type AgentClientEvent,
+  type AgentReattach,
   type AgentServerEvent,
   type AgentSkill as AgentSkillWire,
 } from '@/protocols/websocket/agent-session';
@@ -158,6 +159,7 @@ export function socketUrl(
   serverOrigin: string,
   request: AgentConnectRequest,
   connectionId: string,
+  recovery?: AgentReattach,
 ): string {
   const url = new URL('/ws/agent', serverOrigin);
   url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:';
@@ -172,6 +174,12 @@ export function socketUrl(
   });
   for (const [key, value] of Object.entries(wire)) {
     if (value !== undefined) url.searchParams.set(key, value);
+  }
+  url.searchParams.set('continuity', '1');
+  if (recovery) {
+    url.searchParams.set('ticket', recovery.ticket);
+    url.searchParams.set('after', String(recovery.after));
+    if (recovery.retire) url.searchParams.set('retire', '1');
   }
   return url.toString();
 }

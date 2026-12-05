@@ -25,6 +25,8 @@ import { fileURLToPath } from 'node:url';
 import { createProxyMiddleware } from 'http-proxy-middleware';
 import { WebSocketServer } from 'ws';
 import { createWebSocketUpgradeHandler, type WebSocketUpgrade } from './websocket-upgrade.ts';
+import { reattachAgentSocket } from './agent-socket-continuity.ts';
+import { agentReattachSchema } from '../shared/protocols/websocket/agent-session.ts';
 import {
   attachAgentRuntime,
   isAgentAccessMode,
@@ -438,17 +440,33 @@ server.on('error', (err: NodeJS.ErrnoException) => {
 const agentWss = new WebSocketServer({ noServer: true });
 agentWss.on('connection', (ws, req) => {
   // Reject missing or unregistered projects before starting a runtime.
+  const query = new URL(req.url ?? '', 'http://localhost').searchParams;
+  const reattaching = query.has('ticket') || query.has('after') || query.has('retire');
   const resolved = resolveAgentSessionScope(rawScopeOf(req), rawFolderOf(req), registeredFolderRoots());
   if (!resolved.ok) {
-    ws.send(JSON.stringify({ t: 'error', message: 'That folder is not a registered project.' }));
+    ws.send(JSON.stringify(reattaching ? { t: 'reconnect-expired' } : { t: 'error', message: 'That folder is not a registered project.' }));
     ws.close();
     return;
   }
-  const scope = resolved.scope;
-  attachAgentRuntime(agentIdOf(req), ws, {
-    ...connectionOptionsOf(req),
-    folder: scope.path,
-  });
+  const { path: folder } = resolved.scope;
+  const agent = agentIdOf(req);
+  const options = connectionOptionsOf(req);
+  if (reattaching) {
+    const after = query.get('after');
+    const retire = query.get('retire');
+    const recovery = agentReattachSchema.safeParse({
+      ticket: query.get('ticket'),
+      after: after && /^\d+$/.test(after) ? Number(after) : undefined,
+      retire: retire === null ? undefined : retire === '1',
+    });
+    if (recovery.success) reattachAgentSocket(ws, { agent, folder, windowId: options.windowId }, recovery.data, options.telemetryConnectionId);
+    else {
+      ws.send(JSON.stringify({ t: 'reconnect-expired' }));
+      ws.close();
+    }
+    return;
+  }
+  attachAgentRuntime(agent, ws, { ...options, folder }, query.get('continuity') === '1');
 });
 
 function agentIdOf(req: import('node:http').IncomingMessage): string {

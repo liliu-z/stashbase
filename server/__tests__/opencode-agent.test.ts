@@ -27,16 +27,21 @@ import type { HostedAgentTurnModel } from '../hosted-agent-broker.ts';
 import type { HostedAgentProfile } from '../hosted-agent-models.ts';
 import type { AgentAccessMode } from '../../shared/agent-runtime.ts';
 import { DIRECTORY_LINK } from './filesystem-links.ts';
+import { openAgentSocket, reattachAgentSocket, type AgentRuntimeSocket } from '../agent-socket-continuity.ts';
+import { attachAgentDiagnostics } from '../error-reporting.ts';
+import { telemetry } from '../telemetry.ts';
+import { AGENT_REATTACH_GRACE_MS } from '../../shared/protocols/websocket/agent-session.ts';
 
 function modeHarness(access: AgentAccessMode, folder = '/workspace', nativeStart = true, abortFailure = false, diagnostic?: () => unknown,
   review?: (signal?: AbortSignal) => Promise<string>, abort?: () => Promise<void>,
-  acknowledgePermission?: (id: string) => Promise<void>) {
+  acknowledgePermission?: (id: string) => Promise<void>, attach?: (ws: WebSocket) => AgentRuntimeSocket) {
   const ws = new FakeWebSocket();
   const feed = new EventEmitter();
   const prompts: Array<{ agent: string }> = [];
   const replies: Array<{ path: { permissionID: string }; body: { response: string } }> = [];
   const reviews: unknown[] = [];
-  const session = new OpenCodePanelSession(ws as unknown as WebSocket, {
+  const socket = ws as unknown as WebSocket;
+  const session = new OpenCodePanelSession(attach?.(socket) ?? socket, {
     windowId: 'mode-window', folder, access,
   }, {
     async client(directory) {
@@ -90,6 +95,88 @@ async function settle(): Promise<void> {
   await new Promise<void>((resolve) => setImmediate(resolve));
   await new Promise<void>((resolve) => setImmediate(resolve));
 }
+
+const reconnectBinding = { agent: 'stashbase', folder: '/workspace', windowId: 'mode-window' };
+
+function resumableTurn() {
+  let aborts = 0;
+  const harness = modeHarness('acceptEdits', '/workspace', true, false, undefined, undefined, async () => { aborts++; }, undefined, (ws) => {
+    const socket = openAgentSocket(ws, reconnectBinding);
+    attachAgentDiagnostics(socket, 'stashbase');
+    return socket;
+  });
+  return { ...harness, aborts: () => aborts };
+}
+
+test('an abnormal window disconnect preserves the OpenCode turn and replays only missed frames', async (t) => {
+  const harness = resumableTurn();
+  const turnId = '3b909c21-964f-4b12-a8f3-0d53131263ac';
+  t.after(() => harness.session.dispose());
+  await settle();
+  harness.send({ t: 'prompt', text: 'Finish the current draft', telemetryTurnId: turnId });
+  await settle();
+  assert.equal(harness.prompts.length, 1);
+  assert.ok(harness.events().some((frame) => frame.event?.t === 'turn-start'));
+  const ticket = harness.events()[0].ticket;
+  const after = harness.events().at(-1).sequence;
+
+  harness.ws.readyState = 3;
+  harness.ws.emit('close', 1006, Buffer.alloc(0));
+  await settle();
+  assert.equal(harness.aborts(), 0, 'losing the window transport must not abort the native turn immediately');
+
+  const part = { type: 'text', id: 'reply-part', sessionID: 'mode-session', messageID: 'reply', text: '', time: { start: 1 } };
+  harness.feed.emit('event', { type: 'message.part.updated', properties: { part } });
+  harness.feed.emit('event', { type: 'message.part.delta', properties: {
+    sessionID: part.sessionID, messageID: part.messageID, partID: part.id, field: 'text', delta: 'Finished while offline.',
+  } });
+  harness.feed.emit('event', { type: 'session.idle', properties: { sessionID: 'mode-session' } });
+  await settle();
+  assert.equal(harness.events().at(-1).sequence, after, 'the dropped socket received no more frames');
+  const otherWindow = new FakeWebSocket();
+  reattachAgentSocket(otherWindow as unknown as WebSocket, { ...reconnectBinding, windowId: 'other' }, { ticket, after });
+  assert.deepEqual(otherWindow.sent.map((message) => JSON.parse(message)), [{ t: 'reconnect-expired' }]);
+  const resumed = new FakeWebSocket();
+  reattachAgentSocket(resumed as unknown as WebSocket, reconnectBinding, { ticket, after });
+  assert.deepEqual(resumed.sent.map((message) => JSON.parse(message)), [
+    { t: 'reattached', through: after + 2, receivedTurnId: turnId },
+    { t: 'stream', sequence: after + 1, event: { t: 'text', delta: 'Finished while offline.' } },
+    { t: 'stream', sequence: after + 2, event: { t: 'turn-end', isError: false } },
+  ]);
+  assert.equal(harness.aborts(), 0);
+  assert.equal(harness.prompts.length, 1, 'reattachment never resends the prompt');
+});
+
+test('an abandoned OpenCode turn expires and records one interruption after its socket drop', async (t) => {
+  const captured: Array<Record<string, unknown>> = [];
+  const outcomes: unknown[] = [];
+  t.mock.method(telemetry, 'scoped', () => (event: Record<string, unknown>) => captured.push(event));
+  t.mock.method(telemetry, 'observeTurn', (_id: string, event: { outcome?: string }) => { if (event.outcome) outcomes.push(event.outcome); });
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+  const harness = resumableTurn();
+  t.after(() => harness.session.dispose());
+  await settle();
+  harness.send({ t: 'prompt', text: 'Finish the current draft', telemetryTurnId: '3b909c21-964f-4b12-a8f3-0d53131263ac' });
+  await settle();
+  const ticket = harness.events()[0].ticket;
+  const after = harness.events().at(-1).sequence;
+  harness.ws.emit('error', Object.assign(new Error('transport lost'), { code: 'ECONNRESET' }));
+  harness.ws.readyState = 3;
+  harness.ws.emit('close', 1006, Buffer.alloc(0));
+  t.mock.timers.tick(AGENT_REATTACH_GRACE_MS - 1);
+  assert.equal(harness.aborts(), 0);
+  assert.deepEqual(outcomes, []);
+  t.mock.timers.tick(1);
+  assert.equal(harness.aborts(), 1);
+  assert.deepEqual(outcomes, ['interrupted']);
+  const closure = captured.filter((event) => event.event === 'agent_connection_closed');
+  assert.equal(closure.length, 1);
+  assert.match(JSON.stringify(closure[0]), /"close_reason":"socket_error"/);
+  assert.match(JSON.stringify(closure[0]), /"socket_error_code":"ECONNRESET"/);
+  const resumed = new FakeWebSocket();
+  reattachAgentSocket(resumed as unknown as WebSocket, reconnectBinding, { ticket, after });
+  assert.deepEqual(resumed.sent.map((message) => JSON.parse(message)), [{ t: 'reconnect-expired' }]);
+});
 
 test('OpenCode startup exit retains its code or signal and bounded stderr', async (t) => {
   for (const killed of [false, true]) {
