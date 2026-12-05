@@ -122,6 +122,12 @@ for unsent text.
   and once it is confirmed the next queued message goes. Failure, connection
   loss, or a refused send holds the queue until a later turn completes or the
   reader reviews an uncertain outcome.
+- A window connection that drops while a turn runs does not end the turn at
+  once. The host keeps the turn for a minute; the window's automatic reconnect
+  takes it back with the events it missed, and the turn ends as it would have.
+  A connection that does not return in time ends the turn as connection loss.
+  Opening the same chat afresh ends a kept turn first, so two sessions never
+  drive one conversation.
 - A runtime that can take a follow-up into the running turn (Claude, Codex)
   gets one there unless the reader asks to queue it, including while the
   prompt that starts the turn is still connecting. It joins the transcript
@@ -268,8 +274,8 @@ for unsent text.
   switches. Opening a waiting chat focuses its pending request; normal session
   state remains the authority for progress and lifecycle.
 - Completed turns and failed submissions/turns also notify while the app is in
-  the background. Unexpected connection loss asks the reader to inspect the
-  conversation; it does not imply that work was rolled back. A user-requested
+  the background. Unexpected connection loss the host could not bridge asks the
+  reader to inspect the conversation; it does not imply that work was rolled back. A user-requested
   stop stays quiet, including startup cancellation and a later cancellation
   timeout or failure. Loading history never announces old outcomes. Foreground
   outcomes and outcomes in disabled categories are not replayed on backgrounding

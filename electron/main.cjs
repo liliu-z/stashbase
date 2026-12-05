@@ -1379,7 +1379,19 @@ if (!hasSingleInstanceLock) {
     });
     app.on('did-become-active', revealBackgroundWindows);
     app.on('activate', revealBackgroundWindows);
+    // Sleep can drop a window's agent socket; these let a dropped turn be
+    // matched to a suspend instead of guessed at.
+    let suspendedAt = 0;
+    powerMonitor.on('suspend', () => {
+      suspendedAt = Date.now();
+      nativeDiagnostics.record({ message: 'System suspended' }, 'power',
+        { process: 'electron-main', app_session_id: appSessionId, reason: 'suspend' }, 'info');
+    });
     powerMonitor.on('resume', () => {
+      nativeDiagnostics.record({ message: 'System resumed' }, 'power',
+        { process: 'electron-main', app_session_id: appSessionId, reason: 'resume',
+          ...(suspendedAt ? { elapsed_ms: Date.now() - suspendedAt } : {}) }, 'info');
+      suspendedAt = 0;
       void desktopUpdates.checkOnActivity();
       void scheduledTaskScheduler?.check();
     });

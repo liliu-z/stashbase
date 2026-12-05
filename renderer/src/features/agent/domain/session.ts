@@ -36,6 +36,7 @@ import {
   appendStreamingBlock,
   appendToolOutput,
   finishTool,
+  latestUserBlock,
   recordFileChange,
   recordTurnChanges,
   replyToolPermission,
@@ -106,7 +107,18 @@ export function transitionAgentSession(
         connection: { attempt: action.attempt, kind: 'reconnecting' },
       };
     case 'ready':
-      return { ...state, connection: { kind: 'live', turn: null } };
+      // A resumed turn is the one the latest prompt started; its outcome is
+      // no longer unknown, and its end releases the queue as usual.
+      return action.resumedTurn
+        ? {
+            ...state,
+            delivery: state.delivery === 'unknown' ? 'idle' : state.delivery,
+            connection: {
+              kind: 'live',
+              turn: { promptBlockId: latestUserBlock(state.transcript)?.id ?? null },
+            },
+          }
+        : { ...state, connection: { kind: 'live', turn: null } };
     case 'identified':
       return { ...state, nativeSessionId: action.id };
     case 'rename':

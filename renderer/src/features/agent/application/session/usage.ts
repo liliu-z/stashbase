@@ -20,6 +20,8 @@ export function createAgentUsage(
 ) {
   let startedAt: number | null = null;
   let interrupted = false;
+  /** A drop the host may have bridged: only the reconnect settles the turn. */
+  let reconnecting = false;
   let turnId = '';
   let turnRuntime: AgentId | null = null;
   const finish = (
@@ -64,10 +66,16 @@ export function createAgentUsage(
     },
     finish,
     action(action: AgentSessionAction) {
-      if (action.kind === 'settle-turn')
+      if (action.kind === 'schedule-reconnect') reconnecting = true;
+      else if (
+        reconnecting &&
+        ['ready', 'fail', 'close', 'retire', 'dispose'].includes(action.kind)
+      ) {
+        reconnecting = false;
+        if (!(action.kind === 'ready' && action.resumedTurn))
+          finish(interrupted ? 'cancelled' : 'interrupted', 'connection_lost');
+      } else if (action.kind === 'settle-turn')
         finish(interrupted ? 'cancelled' : action.isError ? 'failed' : 'success');
-      else if (action.kind === 'schedule-reconnect')
-        finish(interrupted ? 'cancelled' : 'interrupted', 'connection_lost');
       else if (action.kind === 'turn-fail' || action.kind === 'fail' || action.kind === 'close')
         finish(interrupted ? 'cancelled' : 'failed');
       else if (action.kind === 'retire' || action.kind === 'dispose') finish('cancelled');

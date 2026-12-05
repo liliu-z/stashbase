@@ -64,7 +64,11 @@ export interface AgentTransportOptions {
 export interface AgentTransport {
   /** Opens a socket, replacing whatever is open. `attempt` seeds the
    *  reconnect ladder; omit it to carry the current position forward. */
-  open(options?: { resume?: string | undefined; attempt?: number | undefined }): void;
+  open(options?: {
+    resume?: string | undefined;
+    attempt?: number | undefined;
+    reattach?: boolean | undefined;
+  }): void;
   /** Closes the socket and stops any pending reconnect from firing. */
   close(): void;
   /** Retires every in-flight generation, so late callbacks are ignored. */
@@ -119,7 +123,7 @@ export function createAgentTransport({
     void scheduler.wait(scheduler.jitter(nextDelayMs), signal).then(
       () => {
         if (disposed() || signal.aborted || capturedGeneration !== generation) return;
-        open({ resume: state().nativeSessionId ?? undefined });
+        open({ resume: state().nativeSessionId ?? undefined, reattach: true });
       },
       () => undefined,
     );
@@ -147,7 +151,13 @@ export function createAgentTransport({
     };
   }
 
-  function open(options: { resume?: string | undefined; attempt?: number | undefined } = {}) {
+  function open(
+    options: {
+      resume?: string | undefined;
+      attempt?: number | undefined;
+      reattach?: boolean | undefined;
+    } = {},
+  ) {
     if (disposed()) return;
     closeSocket();
     const capturedGeneration = ++generation;
@@ -169,6 +179,7 @@ export function createAgentTransport({
           effort: session.effort ?? undefined,
           model: session.model ?? undefined,
           resume: options.resume,
+          ...(options.reattach ? { reattach: true } : {}),
           scope: session.scope,
         },
         listenerFor(capturedGeneration),

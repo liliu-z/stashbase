@@ -81,7 +81,9 @@ const agentTurnChangedFileSchema = z
 export const MAX_TURN_CHANGED_FILES = 500;
 
 export const agentServerEventSchema = z.union([
-  z.object({ t: z.literal("ready") }).strict(),
+  // resumedTurn: the host kept this window's running turn through a dropped
+  // socket; the frames the window missed follow.
+  z.object({ t: z.literal("ready"), resumedTurn: z.literal(true).optional() }).strict(),
   z.object({ t: z.literal("access-mode"), mode: agentAccessModeSchema }).strict(),
   z.object({ t: z.literal("session-id"), id: boundedText(512) }).strict(),
   z.object({ t: z.literal("session-title"), title: boundedText(2_000) }).strict(),
@@ -187,6 +189,8 @@ const agentSessionConnectFields = {
   effort: boundedText(64).optional(),
   model: boundedText(200).optional(),
   resume: boundedText(512).optional(),
+  /** The window's automatic reconnect after a drop: take back a running turn. */
+  reattach: z.literal("1").optional(),
 };
 
 export const agentSessionConnectSchema = z.object({

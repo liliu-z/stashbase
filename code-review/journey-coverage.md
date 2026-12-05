@@ -2479,6 +2479,25 @@ after correcting a shadowed callback parameter. Host types and Electron
 boundary tests passed. These controlled catalogs do not establish native
 provider availability or packaged startup timing.
 
+**Running turns survive a dropped window socket (2026-12-05):** one heavy
+macOS user's telemetry showed 51 abnormal closes, 16 during a turn, and 5 turns
+ended as connection loss, 3 of them after 19 to 65 minutes, with no window,
+app or host restart nearby. The host disposed the session on any socket close,
+so the window's existing reconnect could only resume an aborted turn.
+`server/agent-reattach.ts` now holds a running turn behind a stand-in socket
+for a minute, and the window's reconnect sends `reattach=1` to take it back;
+`session.ts` restores the turn from `ready.resumedTurn`, while `usage.ts` and
+`outcome-notifications.ts` record or announce connection loss only when the
+reconnect could not bridge it.
+`agent-reattach.test.ts` covers the catch-up, idle drops, expiry, a fresh open
+and a server close. The native OpenCode smoke drops the window socket right
+after a turn starts, then the reconnected window receives the approval card,
+approves one write and sees the turn end without error. Reducer, usage and
+outcome-notification tests cover the renderer side, including the `reattach`
+flag on the automatic reconnect and no failure notice for a bridged turn. Electron main now records suspend and resume. Not
+proven: real sleep on a packaged macOS build, the Claude, Codex and Antigravity
+runtimes through a real drop, and whether sleep is the production cause.
+
 **Network-service 1006 evidence (2026-10-25):** an isolated real Electron pass
 killed only Chromium's network service, causing three simultaneous 1006 closes
 while the renderer and host survived. The production session runtime and

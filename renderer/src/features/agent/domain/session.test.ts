@@ -56,6 +56,43 @@ describe('Agent session domain', () => {
     expect(idle.transcript.at(-1)?.id).toBe('turn-changes-t1');
   });
 
+  it('takes back a turn the host kept running through a dropped socket', () => {
+    const live = {
+      ...createAgentSessionState({
+        agent: 'stashbase',
+        id: 'chat-1',
+        scope: { kind: 'folder', path: '/project/Research' },
+      }),
+      connection: { kind: 'live' as const, turn: null },
+    };
+    const running = transitionAgentSession(live, {
+      at: 1,
+      context: [],
+      id: 'u1',
+      kind: 'submit-prompt',
+      text: 'Edit the plan',
+    });
+    const dropped = transitionAgentSession(
+      transitionAgentSession(running, { attempt: 1, kind: 'schedule-reconnect' }),
+      { attempt: 1, kind: 'connect' },
+    );
+    expect(dropped).toMatchObject({ delivery: 'unknown', queuePaused: true });
+
+    const resumed = transitionAgentSession(dropped, { kind: 'ready', resumedTurn: true });
+    expect(resumed.connection).toEqual({ kind: 'live', turn: { promptBlockId: 'u1' } });
+    expect(resumed.delivery).toBe('idle');
+    const settled = transitionAgentSession(resumed, { at: 2, isError: false, kind: 'settle-turn' });
+    expect(settled).toMatchObject({ delivery: 'completed', queuePaused: false });
+
+    // A reconnect the host could not bridge keeps the outcome for the reader.
+    const lost = transitionAgentSession(dropped, { kind: 'ready' });
+    expect(lost).toMatchObject({
+      connection: { kind: 'live', turn: null },
+      delivery: 'unknown',
+      queuePaused: true,
+    });
+  });
+
   it('treats only an identity-free empty transcript as reusable', () => {
     const session = createAgentSessionState({
       agent: 'stashbase',

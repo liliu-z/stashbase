@@ -1525,6 +1525,15 @@ allowance snapshot to the gateway so their explanation reflects held capacity.
   A clean 1000 close with the shared `session_disposed` reason also tells the
   renderer that retirement was deliberate. A bare 1000 or unclean 1006 remains
   unexpected; a prior terminal failure keeps its original explanation.
+  Runtimes, the turn-change tracker and agent diagnostics attach to the stand-in
+  socket in `server/agent-reattach.ts`, not the raw window socket. A raw close
+  during a running turn is held for a grace period with outbound frames buffered.
+  The window's automatic reconnect (`reattach=1`, same window, folder and native
+  session) takes the stand-in over and receives `ready` with `resumedTurn`, then
+  the held frames. Any other close, or a gap that outlasts the grace period,
+  closes the stand-in with the raw code, so disposal and turn telemetry are
+  unchanged. A bridged gap records `agent_connection_closed` with reason
+  `reattached`; Electron main records suspend and resume as native lifecycle events.
   A versioned save's `FILE_CHANGED` outcome is a conflict, matching its HTTP 409,
   even when the underlying source error has no HTTP status property.
   Agent sockets retain the authorized window UUID and host instance UUID. Main

@@ -61,6 +61,9 @@ export interface AgentConnectRequest {
   agent: AgentId;
   scope: AgentScope;
   resume?: string | undefined;
+  /** This window's automatic reconnect after a drop: the host may still be
+   *  running the turn and hands it back. */
+  reattach?: boolean | undefined;
   effort?: string | undefined;
   model?: string | undefined;
   access?: AgentAccessMode | undefined;

@@ -73,7 +73,7 @@ export function clientEvent(command: AgentSessionCommand): AgentClientEvent {
 export function sessionEvent(event: AgentServerEvent): AgentSessionEvent | null {
   switch (event.t) {
     case 'ready':
-      return { kind: 'ready' };
+      return event.resumedTurn ? { kind: 'ready', resumedTurn: true } : { kind: 'ready' };
     case 'access-mode':
       return { kind: 'access-mode', mode: event.mode };
     case 'session-id':
@@ -168,6 +168,7 @@ export function socketUrl(
     effort: request.effort,
     model: request.model,
     resume: request.resume,
+    reattach: request.reattach ? '1' : undefined,
     folder: request.scope.path,
   });
   for (const [key, value] of Object.entries(wire)) {

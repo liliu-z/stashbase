@@ -15,6 +15,7 @@ import { createOpencodeClient, type Event as LegacyEvent } from '@opencode-ai/sd
 import type { EventPermissionAsked } from '@opencode-ai/sdk/v2/types';
 import { blocksForMessage, OpenCodeEventTranslator, OpenCodePanelSession } from '../opencode-agent.ts';
 import { ensureMcpLauncher } from '../agent-mcp.ts';
+import { connectAgentSocket } from '../agent-reattach.ts';
 import { filesystemPath } from '../filesystem-path.ts';
 import { HostedAgentBroker } from '../hosted-agent-broker.ts';
 import {
@@ -48,6 +49,9 @@ class PanelSocket extends EventEmitter {
     this.emit('server-event', event);
   }
   close(): void { this.readyState = 3; this.emit('close'); }
+  /** The window's end vanished without a close frame, as around sleep. */
+  drop(): void { this.readyState = 3; this.emit('close', 1006, Buffer.alloc(0)); }
+  terminate(): void { this.readyState = 3; }
   waitFor(type: string, allowError = false): Promise<void> {
     return new Promise((resolve, reject) => {
       const listener = (event: { t: string; message?: string }) => {
@@ -626,6 +630,47 @@ test('pinned bundled OpenCode completes one SDK session against a fake compatibl
   assert.deepEqual(failureEvents.filter(event => event.t === 'turn-end'), [{ t: 'turn-end', isError: true }]);
   stage = 'follow-up after failure';
   await runPanelTurn(); // The same native session remains usable after the failure.
+
+  stage = 'window socket drop during a running turn';
+  {
+    const windowScope = { agent: 'stashbase', windowId: 'native-reattach', folder: temporaryRoot };
+    const dropped = new PanelSocket();
+    const standIn = connectAgentSocket(dropped as unknown as WebSocket, { ...windowScope, reattach: false })!;
+    const reattachedPanel = new OpenCodePanelSession(standIn, { windowId: windowScope.windowId, folder: temporaryRoot, access: 'default' }, {
+      models: async () => SMOKE_PROFILES,
+      client: async () => client,
+      beginTurn: (turnId, selected) => broker.beginTurn('native-smoke', turnId, selected),
+      complete: (profile, messages, signal) => broker.complete('native-smoke', profile, messages, signal),
+      endTurn: () => broker.endTurn('native-smoke'),
+      onExit: () => () => {}, close: async () => {},
+    });
+    try {
+      await dropped.waitFor('ready');
+      const sessionId = (dropped.events.find(event => event.t === 'session-id') as { id: string }).id;
+      // Drop before the model answers, so the approval card arrives in the gap.
+      dropped.on('server-event', (event: { t: string }) => { if (event.t === 'turn-start') setImmediate(() => dropped.drop()); });
+      const reattachFile = path.join(temporaryRoot, 'reattach-result.md');
+      nextTool = { name: 'stashbase_write_file', arguments: JSON.stringify({ path: reattachFile, content: 'Written after reconnect' }) };
+      const droppedNow = new Promise(resolve => dropped.once('close', resolve));
+      dropped.request({ t: 'prompt', text: 'Run the fixture probe.' });
+      await droppedNow;
+      const resumed = new PanelSocket();
+      resumed.on('server-event', (event: { t: string; id?: string }) => {
+        if (event.t === 'permission') resumed.request({ t: 'permission-reply', id: event.id, allow: true });
+      });
+      const ended = resumed.waitFor('turn-end');
+      assert.equal(connectAgentSocket(resumed as unknown as WebSocket, { ...windowScope, resume: sessionId, reattach: true }), null);
+      await ended;
+      assert.deepEqual(resumed.events[0], { t: 'ready', resumedTurn: true });
+      const turn = [...dropped.events, ...resumed.events];
+      assert.equal(turn.filter(event => event.t === 'permission').length, 1, 'the card the drop hid reaches the reconnected window');
+      assert.equal(turn.filter(event => event.t === 'tool-result').length, 1);
+      assert.deepEqual(resumed.events.filter(event => event.t === 'turn-end'), [{ t: 'turn-end', isError: false }]);
+      assert.equal(fs.readFileSync(reattachFile, 'utf8'), 'Written after reconnect');
+    } finally {
+      reattachedPanel.dispose();
+    }
+  }
 
   stage = 'hosted interruption after file write';
   const interruptedStart = socket.events.length;

@@ -36,6 +36,7 @@ function fixture(ready = true) {
   return {
     runtime,
     session,
+    transport,
     get listener() {
       return required(transport.listeners[0]);
     },
@@ -113,6 +114,34 @@ it('reports unexpected disconnect once and revokes closed or retired chat target
   h.runtime.close(h.session.id);
   expect(h.latest()).toEqual([]);
   expect(h.outcomes.activate(outcome.kind, outcome.id)).toBe(false);
+});
+
+it('lets the reconnect after a drop take the running turn back before announcing anything', async () => {
+  vi.useFakeTimers();
+  try {
+    const h = fixture();
+    h.session.setDraft('A long task');
+    await h.session.sendPrompt();
+    h.listener.onClose();
+    expect(h.latest()).toEqual([]);
+    await vi.advanceTimersByTimeAsync(400);
+    expect(vi.mocked(h.transport.port.connect).mock.calls[1]?.[0]).toMatchObject({
+      reattach: true,
+    });
+    const reconnected = required(h.transport.listeners[1]);
+    reconnected.onEvent({ kind: 'ready', resumedTurn: true });
+    reconnected.onEvent({ kind: 'text', delta: 'Done.' });
+    reconnected.onEvent({ kind: 'turn-ended', isError: false });
+    expect(h.latest().map((outcome) => outcome.kind)).toEqual(['agent-completed']);
+    expect(
+      h.publish.mock.calls.some(([outcomes]) =>
+        outcomes.some((outcome) => outcome.kind === 'agent-failed'),
+      ),
+    ).toBe(false);
+    expect(h.session.store.getState()).toMatchObject({ delivery: 'completed', queuePaused: false });
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 it('keeps a queued turn result while the next turn runs and replaces it only on its outcome', async () => {

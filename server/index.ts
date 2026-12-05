@@ -25,6 +25,7 @@ import { fileURLToPath } from 'node:url';
 import { createProxyMiddleware } from 'http-proxy-middleware';
 import { WebSocketServer } from 'ws';
 import { createWebSocketUpgradeHandler, type WebSocketUpgrade } from './websocket-upgrade.ts';
+import { connectAgentSocket } from './agent-reattach.ts';
 import {
   attachAgentRuntime,
   isAgentAccessMode,
@@ -444,12 +445,17 @@ agentWss.on('connection', (ws, req) => {
     ws.close();
     return;
   }
-  const scope = resolved.scope;
-  attachAgentRuntime(agentIdOf(req), ws, {
-    ...connectionOptionsOf(req),
-    folder: scope.path,
-  });
+  const options = { ...connectionOptionsOf(req), folder: resolved.scope.path };
+  const agent = agentIdOf(req);
+  // A running turn outlives a dropped socket briefly; see agent-reattach.ts.
+  const connection = connectAgentSocket(ws, { agent, windowId: options.windowId ?? 'default', folder: options.folder,
+    resume: options.resume, reattach: reattachOf(req) });
+  if (connection) attachAgentRuntime(agent, connection, options);
 });
+
+function reattachOf(req: import('node:http').IncomingMessage): boolean {
+  return new URL(req.url ?? '', 'http://localhost').searchParams.get('reattach') === '1';
+}
 
 function agentIdOf(req: import('node:http').IncomingMessage): string {
   try {

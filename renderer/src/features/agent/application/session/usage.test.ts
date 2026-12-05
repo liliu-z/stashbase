@@ -21,6 +21,41 @@ describe('Agent usage outcomes', () => {
       { event: 'agent_turn_finished', runtime: 'codex', outcome: 'failed', duration: 'under_10s' },
     ]);
   });
+  it('settles a dropped connection by what the reconnect finds', () => {
+    const events: AgentUsageEvent[] = [];
+    const usage = createAgentUsage(
+      'stashbase',
+      (event) => events.push(event),
+      () => 0,
+    );
+    usage.start();
+    usage.action({ attempt: 1, kind: 'schedule-reconnect' });
+    usage.action({ kind: 'ready', resumedTurn: true });
+    usage.action({ at: 0, isError: false, kind: 'settle-turn' });
+    usage.start();
+    usage.action({ attempt: 1, kind: 'schedule-reconnect' });
+    usage.action({ kind: 'ready' });
+    usage.action({ at: 0, isError: false, kind: 'settle-turn' });
+    expect(
+      events
+        .filter((event) => event.event === 'agent_turn_finished')
+        .map(({ turn_id: _id, ...event }) => event),
+    ).toEqual([
+      {
+        event: 'agent_turn_finished',
+        runtime: 'stashbase',
+        outcome: 'success',
+        duration: 'under_10s',
+      },
+      {
+        event: 'agent_turn_finished',
+        runtime: 'stashbase',
+        outcome: 'interrupted',
+        reason: 'connection_lost',
+        duration: 'under_10s',
+      },
+    ]);
+  });
   it('distinguishes cancellation, retry success, and disposal from completion', () => {
     const events: AgentUsageEvent[] = [];
     let now = 0;

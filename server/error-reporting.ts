@@ -179,6 +179,17 @@ export function attachAgentDiagnostics(connection: WebSocket, runtime: NonNullab
   });
 }
 
+/** A dropped window socket whose running turn the window's reconnect took back.
+ * The stand-in socket never closed, so this is the only record of the gap. */
+export function recordAgentReattach(connection: object, closeCode: number, gapMs: number): void {
+  const runtime = agentStates.get(connection)?.runtime;
+  const details = agentDiagnostics.get(connection);
+  if (!runtime) return;
+  agentCaptures.get(connection)?.({ event: 'agent_connection_closed', runtime, ...details,
+    context: { ...details?.context, close_code: closeCode, close_initiator: 'unknown', close_reason: 'socket_closed',
+      reason: 'reattached', elapsed_ms: gapMs } });
+}
+
 /** Read pending method names at socket closure, before the runtime disposes RPCs. */
 export function setAgentProcessSnapshot(connection: object, snapshot: () => NonNullable<ErrorContext['context']>): void {
   agentProcessSnapshots.set(connection, snapshot);

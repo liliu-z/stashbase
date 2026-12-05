@@ -172,7 +172,9 @@ export function createAgentSessionState(options: {
  * was the only thing that could disagree, so it is gone.
  */
 type AgentSessionStateEvent =
-  | { kind: 'ready' }
+  /** `resumedTurn`: the host kept this window's running turn through a
+   *  dropped socket, and the events this window missed follow. */
+  | { kind: 'ready'; resumedTurn?: boolean | undefined }
   | { kind: 'access-mode'; mode: AgentAccessMode }
   | { kind: 'identified'; id: string }
   | { kind: 'titled'; title: string }

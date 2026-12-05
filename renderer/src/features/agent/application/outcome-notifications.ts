@@ -1,4 +1,5 @@
 import {
+  agentReconnectAttempt,
   agentTurnIsActive,
   scopeLabel,
   type AgentSessionState,
@@ -75,6 +76,9 @@ export function observeAgentOutcomes(
         running.delete(id);
         return;
       }
+      // The reconnect after a drop may take the running turn back; only its
+      // answer settles the outcome.
+      if (turn.live && agentReconnectAttempt(state.connection) > 0) return;
       if (!['completed', 'failed', 'unknown'].includes(state.delivery) || turn.settling) return;
       if (turn.live) {
         running.delete(id);
