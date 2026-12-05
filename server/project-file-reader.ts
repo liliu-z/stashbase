@@ -213,13 +213,13 @@ function preparedTextUnavailable(sourceAbs: string, sourceFormat: 'pdf' | 'docx'
     return routeError(`This ${kind}'s text is still being prepared. Try again in a moment.`, 409, 'CONVERSION_NOT_READY');
   }
   if (!stopped) {
-    return routeError(`Prepared text is unavailable for this ${kind}. Ask the user to choose Reprocess on the file in StashBase, or read the original another way.`, 409, 'CONVERSION_NOT_READY');
+    return routeError(`Prepared text is unavailable for this ${kind}. Ask the user to choose Reprocess on the file in StashBase.`, 409, 'CONVERSION_NOT_READY');
   }
   const reason = stopped.status === 'cancelled'
     ? 'preparation was cancelled'
     : publicPreparationReason(sourceAbs, stopped.lastError);
   return routeError(
-    `Text couldn't be extracted from this ${kind} (${reason}). Ask the user to choose Reprocess on the file in StashBase, or read the original another way.`,
+    `Text couldn't be extracted from this ${kind} (${reason}). Ask the user to choose Reprocess on the file in StashBase.`,
     409,
     'CONVERSION_FAILED',
   );

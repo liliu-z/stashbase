@@ -49,10 +49,13 @@ an empty project and a conversation without references are valid.
 Agents prefer StashBase discovery for project documents, without a mandatory
 search or directory listing before reading a known path. Native reads and
 searches can cover unavailable tools or material outside their coverage, such
-as code and configuration. Prepared text is the first choice for project PDFs,
-DOCX, and XLSX; missing, incomplete, or insufficient text, or a request for
-original-source analysis, permits inspecting the original content with native
-tools. These choices preserve the requested scope, file-write intent, and
+as code and configuration. Prepared text is the source for project PDFs, DOCX,
+and XLSX; text that lacks what the task needs, such as charts, layout, or
+formulas, or a request for original-source analysis, permits inspecting the
+original content with native tools. A format StashBase cannot read, or a failed
+preparation, is reported to the user with its remedy rather than worked around
+with agent-written parsers, installed packages, or converters, unless the user
+asks for that. These choices preserve the requested scope, file-write intent, and
 runtime permissions, including for installations. When prepared text is
 unavailable, the read distinguishes work actually scheduled, stopped preparation
 with its last reason, and missing preparation with no active work. For stopped
