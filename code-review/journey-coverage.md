@@ -1571,17 +1571,21 @@ theme, and inspected the drop highlight and resulting layout.
 **Gap:** a physical Finder drag is unproven, and moving has no keyboard path.
 
 **Unreadable files during a move (2026-12-04):** `planRenameLinksAsync` in
-`server/links.ts` skips a Markdown or HTML file that can't be read as text
-(`UNSUPPORTED_ENCODING`, `UNSUPPORTED_FORMAT`, `FILE_TOO_LARGE`) instead of failing
-the whole move, folder move or rename; `moveProjectFile` returns them as
-`linksSkipped`. `links.test.ts` plans a rename beside a Windows-1252 HTML file, and
-`project-file-mutations.test.ts` moves through MCP `move_file` with one present,
-checking the link update and the reported file. A built-app pass on Windows renamed
-a note in Files in a project with Windows-1252 `.htm` exports: before the change the
-host answered 415 naming an unrelated `.htm` and Files showed "That name cannot be
-used."; after it the rename succeeded and the link followed. **Gap:** Files still
-shows that generic sentence for every refused rename, and an unreadable file's own
-links are not updated.
+`server/links.ts` skips a Markdown or HTML file that it cannot decode or safely
+rewrite because of format, size, or read access. Files, the rename preview
+response, and MCP `move_file` report `linksSkipped`. The Files notice lists
+affected paths after a successful move. A refused mutation distinguishes a
+missing entry or unsupported format from an invalid name. `links.test.ts` and
+`file-mutations.test.ts` cover link rewriting alongside a Windows-1252 HTML
+file. `links.test.ts` checks static HTML resource links through a bundle rename,
+including padded URLs and a template-local base. `active-file-operations.test.ts`
+checks shared companions, symlink collisions, and a late destination file.
+`file-mutations.test.ts` checks refusal for a read-only document with a renamed
+companion and confirms rollback leaves external replacements in place.
+`project-file-mutations.test.ts` also moves a ZIP with the default cascade
+and verifies the reported paths and unchanged archive bytes. Use
+[`make_repro_library.py`](../scripts/fixtures/make_repro_library.py) to generate
+the synthetic Lantern Bay project used in the Windows evidence.
 
 **Local image preview (2026-10-12):** `electron/app-protocol.cjs` permits the
 configured server's `/asset/` image route in production CSP. Previously a valid
@@ -1645,19 +1649,17 @@ source-runtime evidence, not packaged delivery.
 
 **Older non-UTF-8 exports (2026-12-04):** `decodeLegacyTextBytes` in
 `server/text-decoding.ts` decodes HTML and plain-text exports using a
-declared charset (fatal decoding) or Windows-1252 (rejecting C1 controls) and
-refuses other extensions, UTF-8, OLE containers, and binary content. The HTML
-preview (`routes/file-assets.ts`), the Documents source route and `read_file`
-use it for reading only; `read_file` returns `encoding` and `readOnly` without
-a version, Documents keeps `runtime.store` non-editable (`editor: null`), and
-every write path still decodes strictly. `TextSurface` shows such a source
-read-only with its encoding.
-`text-decoding.test.ts`, `project-file-reader.test.ts` (including the `.doc`
-answer) and `text.test.tsx` cover it. A built Windows pass opened a Windows-1252
-`.htm` that `main` previewed with replacement characters, and a Windows-1252 `.txt`
-that `main` refused. **Gap:** search indexing doesn't use this decoder: it still
-reads such HTML with lossy UTF-8 and skips such a `.txt` as undecodable, and other legacy formats (Shift-JIS without a declaration) fall back to
-Windows-1252.
+UTF-16 BOM, declared HTML charset, or Windows-1252 fallback. HTML previews
+and text documents display the encoding. The source remains read-only and
+`read_file` returns `encoding` and `readOnly` without a write version. The
+direct index projection uses the same decoder. `project-file-mutations.test.ts`
+checks real local MFS keyword hits for Windows-1252 HTML and UTF-16 TXT.
+`html-refresh.test.ts` checks preview metadata, decoded text, and unchanged
+bytes, and refusal of malformed HTML encoding. `text.test.tsx` covers the
+conflict when an external encoding change arrives over a live draft. The
+document lifecycle tests cover flushing held input before a move, settling
+conflicts with a renamed source, and applying a disk refresh after a
+mutation or conflict operation ends.
 
 **Intent:** [J03](../design-docs/journeys/README.md#j03-read-and-edit-source-documents).
 The [Documents design](../design-docs/journeys/documents.md) owns navigation, continuity,
@@ -2867,10 +2869,12 @@ No packaged UI pass was performed for this host-only change.
 **Provider outage fails fast (2026-12-04):** a heavy user's telemetry showed each
 failed turn of an hour-long provider outage making 5–6 model calls, because the
 broker passed 503 `agent_provider_unavailable` through to the native runtime's
-retry. The broker now answers that code and `agent_provider_budget_exhausted` with
-422 and its own message, as it does for model refusals.
-`hosted-agent-broker.test.ts` checks one upstream call, the message, and that it
-classifies as neither quota nor network. A local run of the bundled OpenCode
+retry. The broker honors a short `Retry-After` once for either that code or
+`agent_provider_budget_exhausted`, then returns final outage responses as 422.
+`hosted-agent-broker.test.ts` checks the call count, replayed request identity,
+recovery, long delays, a second-attempt reservation conflict or transport
+failure, and the terminal message.
+A local run of the bundled OpenCode
 against a gateway answering every call with that 503 made 4 calls and was still
 retrying after 180 s on `main`; with the change it made 1 call and ended in 4.3 s
 with the new message. Real-provider outage behavior remains unverified.
@@ -3087,23 +3091,22 @@ PATH advice line can briefly show as the install step, and a runtime-level
 model read refused by a broken copy is not repeated for five minutes after
 native installation.
 
-**Fewer Auto approval cards (2026-12-04):** `default-agent-permissions.ts` now
-decides two kinds of shell ask without a review call: allowlisted read commands
-(POSIX and PowerShell) joined only by `;` or `|`, with project-relative operands,
-run; shell writes and installs go straight to a card. Everything else is reviewed
-as before. `opencode-agent.ts` offers Allow for this chat on native shell cards,
-keeps the granted command prefixes itself, answers later asks whose every command
-matches with `once`, and clears them on a mode change. The shared card's session
-label now reads Allow for this chat for every agent. `default-agent-permissions.test.ts`
+**Fewer Auto approval cards (2026-12-04):** `default-agent-permissions.ts`
+allows standalone location queries and asks directly for recognized shell writes
+and installs. Command text alone cannot establish operand or directory authority,
+so path-bearing and compound requests go through review.
+`opencode-agent.ts` offers Allow moves for this chat for the structured
+project move tool. The grant expires on mode change or chat reopen. Native shell
+approval applies only to the pending action. `default-agent-permissions.test.ts`
 covers allowed commands and rejected variants (`find -delete`, `tail -f`,
 `Get-Content -Wait`, `sort -o`, redirects, `&&`, substitution, outside paths,
-`.env`); `opencode-agent.test.ts` covers the chat grant, chained, nested and
-`xargs` commands, a scope the card never offered, and the reset on mode change.
+`.env`); `opencode-agent.test.ts` covers the move grant, an out-of-project
+destination, single and compound shell requests, the reset on mode change, and
+a native acknowledgement that arrives after that reset.
 The pinned native smoke runs `pwd` in Auto through the real panel and OpenCode
-with no review and no card, and still reviews `echo $PWD`. A built Windows app
-with the hosted model ran a `Test-Path …; Get-ChildItem | Select-Object Name`
-check with no card, and after Allow for this chat on a `New-Item -WhatIf` card
-the next `New-Item` in that chat ran with no review and no card. **Gap:** the
+with no review and no card, still reviews `echo $PWD`, and drives two fixture
+moves with one approval. A built Windows app previously verified the
+read-only PowerShell check. **Gap:** the
 drop in cards and review calls across real sessions is unmeasured; read-only
 commands outside the allowlist (`git status`) are still reviewed.
 
@@ -3880,11 +3883,15 @@ Project choice and first Send: `renderer/src/features/agent/application/project-
   longer describes the protocol: the 2026-11-26 source-only contract removes
   `readPath` and reverse lookup. `project-file-reader.test.ts` covers source-path
   reads, stale/failed/cancelled preparation, and rejection of internal AppData paths.
-  Since 2026-12-04 a stopped conversion answers `CONVERSION_FAILED` with its last
-  error line and the Reprocess recovery, while work still in progress stays
-  `CONVERSION_NOT_READY`; a direct `read_file` on a built Windows host returned the
-  failure and its reason for a damaged PDF that `main` reported as "not available yet". An automatic retry after an extractor update is not
-  implemented: it applies only to packaged extractor updates, unverifiable here.
+  A stopped conversion answers `CONVERSION_FAILED` with its last error and
+  Reprocess recovery. `CONVERSION_NOT_READY` distinguishes scheduled work from
+  unavailable text with no task. `conversion.test.ts` exercises a managed
+  extractor identity change through reconciliation, including concurrent
+  discovery, installing the component before claiming a retry, and an interrupted
+  attempt. It also checks user cancellation during an earlier abort and stale
+  indexing. The reader test replaces a prepared artifact between read and
+  validation and checks redaction of filesystem errors. A packaged update
+  across two published extractor builds remains unverified.
   A built-app pass (2026-09-15) with an isolated project and controlled agent
   HTTP/socket events verifies draft reachability, mode switches, paused queues
   after Stop/failure/connection loss, same-session reconnect without resend,
