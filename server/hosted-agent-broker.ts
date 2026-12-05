@@ -11,6 +11,7 @@ import crypto from 'node:crypto';
 import http from 'node:http';
 import type { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
+import { setTimeout as wait } from 'node:timers/promises';
 import {
   hostedAccessToken,
   stashbaseClientVersion,
@@ -41,6 +42,24 @@ const MODEL_REFUSALS: Record<string, string> = {
   agent_model_unavailable:
     'The selected model is no longer available. Refresh the models, then retry this turn.',
 };
+
+/** A provider outage lasts minutes, not seconds. Answering 422 stops the native
+ * runtime retrying each turn against a provider that is down; the wording
+ * deliberately matches no quota or network recovery pattern. */
+const PROVIDER_OUTAGES: Record<string, string> = {
+  agent_provider_unavailable:
+    "The StashBase Agent's model provider is unavailable right now. Try again in a few minutes, or switch to another agent.",
+  agent_provider_budget_exhausted:
+    "The StashBase Agent's model provider has reached its limit for now. Try again later, or switch to another agent.",
+};
+
+/** Honor a short server delay without holding a turn through a long outage. */
+function outageRetryDelay(header: string | null): number | undefined {
+  if (!header) return undefined;
+  const delay = /^\d+$/.test(header) ? Number(header) * 1_000
+    : header.endsWith(' GMT') ? Date.parse(header) - Date.now() : Number.NaN;
+  return Number.isFinite(delay) && delay <= 5_000 ? Math.max(0, delay) : undefined;
+}
 
 interface GatewayError {
   code?: string;
@@ -386,6 +405,7 @@ export class HostedAgentBroker {
 
     let diagnostic: HostedAgentRequestDiagnostic | undefined;
     let attempt = 0;
+    let retriedOutage: string | undefined;
     const abort = new AbortController();
     const signal = AbortSignal.any([abort.signal, channel.turnAbort.signal]);
     const retire = () => response.destroy();
@@ -426,12 +446,27 @@ export class HostedAgentBroker {
         return upstream;
       };
       let upstream = await authenticatedCall();
+      let outagePayload: GatewayError | null | undefined;
+      const delay = upstream.status === 503 && attempt === 1
+        ? outageRetryDelay(upstream.headers.get('retry-after')) : undefined;
+      if (delay !== undefined) {
+        outagePayload = await upstream.json().catch(() => null) as GatewayError | null;
+        const code = outagePayload?.error?.code ?? outagePayload?.code;
+        if (code && Object.hasOwn(PROVIDER_OUTAGES, code)) {
+          retriedOutage = code;
+          await wait(delay, undefined, { signal });
+          // Same request and accounting key. Authentication recovery already
+          // consumes the retry budget, and the native runtime gets a 422 on failure.
+          upstream = await call(false);
+          outagePayload = undefined;
+        }
+      }
       let stream: Readable | 'empty' | 'interrupted' = 'empty';
       let interrupted = false;
       if (upstream.ok) {
         stream = await modelStream(upstream, signal);
         interrupted = stream === 'interrupted';
-        if (typeof stream === 'string') {
+        if (typeof stream === 'string' && !retriedOutage) {
           // A fresh model attempt has its own accounting identity, but keeps
           // this turn and the exact context (including completed tool results).
           log.warn(`${stream} model response; retrying the current model call once`);
@@ -442,7 +477,8 @@ export class HostedAgentBroker {
         }
       }
       if (!upstream.ok) {
-        const payload = await upstream.json().catch(() => null) as GatewayError | null;
+        const payload = outagePayload === undefined
+          ? await upstream.json().catch(() => null) as GatewayError | null : outagePayload;
         const nested = payload?.error;
         const upstreamMessage = nested?.message ?? payload?.message ?? `The agent gateway failed (HTTP ${upstream.status}).`;
         const upstreamCode = nested?.code ?? payload?.code;
@@ -460,6 +496,13 @@ export class HostedAgentBroker {
         const modelRefusal = upstreamCode ? MODEL_REFUSALS[upstreamCode] : undefined;
         if (modelRefusal) {
           writeJson(response, 422, { error: { message: modelRefusal, type: 'stashbase_hosted_error', code: upstreamCode } });
+          return;
+        }
+        const nativeRetryable = upstream.status >= 500 || [408, 409, 429].includes(upstream.status);
+        const outageCode = upstream.status === 503 && upstreamCode && Object.hasOwn(PROVIDER_OUTAGES, upstreamCode)
+          ? upstreamCode : nativeRetryable ? retriedOutage : undefined;
+        if (outageCode) {
+          writeJson(response, 422, { error: { message: PROVIDER_OUTAGES[outageCode], type: 'stashbase_hosted_error', code: outageCode } });
           return;
         }
         const allowanceMessage = upstreamCode === 'agent_allowance_reserved'
@@ -487,7 +530,9 @@ export class HostedAgentBroker {
         // 422 prevents the native runtime from adding another retry loop
         // after our bounded recovery. Do not resend the whole user turn.
         writeJson(response, 422, { error: interrupted ? INTERRUPTED_MODEL_RESPONSE : {
-          message: 'The agent model returned an empty response twice. The task may be incomplete; completed file changes have been kept.',
+          message: retriedOutage
+            ? 'The agent model returned an empty response. The task may be incomplete; completed file changes have been kept.'
+            : 'The agent model returned an empty response twice. The task may be incomplete; completed file changes have been kept.',
           type: 'stashbase_hosted_error', code: 'agent_empty_response',
         } });
         return;
@@ -500,7 +545,13 @@ export class HostedAgentBroker {
     } catch (error) {
       // Keep the original socket/decoder cause before the native SDK reduces it
       // to an unknown finish. The request owns this trace across turn changes.
-      if (!signal.aborted) diagnostic?.fail(error);
+      if (!signal.aborted) {
+        diagnostic?.fail(error);
+        if (retriedOutage && !response.headersSent && (error as { status?: unknown })?.status !== 401) {
+          writeJson(response, 422, { error: { message: PROVIDER_OUTAGES[retriedOutage], type: 'stashbase_hosted_error', code: retriedOutage } });
+          return;
+        }
+      }
       throw error;
     } finally {
       signal.removeEventListener('abort', retire);

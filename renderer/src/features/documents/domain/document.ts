@@ -48,6 +48,8 @@ export interface DocumentTextSource {
   content: string;
   format: DocumentTextFormat;
   version: string;
+  /** Set when an older non-UTF-8 export was decoded for reading; never saved. */
+  encoding?: string;
 }
 
 export interface DocumentTextSaveResult extends DocumentTextSource {
@@ -58,6 +60,7 @@ export type DocumentConflictResolution = 'merge' | 'overwrite' | 'reload';
 
 export interface DocumentConflictState {
   diskContent: string;
+  diskEncoding?: string;
   diskVersion: string;
   editorContent: string;
   resolutionMessage: string | null;
@@ -219,9 +222,10 @@ export function reconcileDocumentSource(
   if (state.lifecycle === 'disposed' || state.access !== 'editable' || state.mutationPending)
     return state;
   if (state.revision.kind !== 'idle') return state;
-  const baseline = documentEditorText(source.content);
   const editor = state.editor;
   if (editor && (isDocumentDirty(editor) || editor.save.kind === 'saving')) return state;
+  if (source.encoding) return editor ? { ...state, editor: null } : state;
+  const baseline = documentEditorText(source.content);
   if (
     editor?.baseline === baseline &&
     editor.value === baseline &&

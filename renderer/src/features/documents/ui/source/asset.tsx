@@ -2,7 +2,11 @@ import { useQuery } from '@tanstack/react-query';
 import { Suspense, useEffect, useRef, type ReactNode } from 'react';
 
 import type { DocumentRuntime } from '@/features/documents/application/document-runtime';
-import type { DocumentAsset, DocumentAssetPort } from '@/features/documents/application/ports';
+import {
+  DocumentAssetError,
+  type DocumentAsset,
+  type DocumentAssetPort,
+} from '@/features/documents/application/ports';
 import { documentAssetQuery } from '@/features/documents/application/queries';
 import { useDocumentRefresh } from '@/features/documents/hooks/use-document-refresh';
 import { usePreparedRead } from '@/features/documents/hooks/use-prepared-read';
@@ -70,12 +74,23 @@ export function AssetSurface({
   if (!asset.data) {
     return <>{status({ error: asset.error ?? new Error(name), name, retry })}</>;
   }
+  const unsupportedEncoding =
+    asset.error instanceof DocumentAssetError && asset.error.kind === 'unsupported-encoding';
 
   // The preparation row sits outside the boundary so it is readable while the
   // viewer's own chunk is still arriving.
   return (
     <>
-      {asset.isError && <RefreshFailedBanner onRetry={retry} />}
+      {asset.isError && (
+        <RefreshFailedBanner
+          message={
+            unsupportedEncoding
+              ? 'The current file uses an unsupported encoding. Showing the last loaded preview.'
+              : undefined
+          }
+          onRetry={retry}
+        />
+      )}
       {preparationSlot === undefined ? null : renderPreparation?.(source, preparationSlot)}
       <Suspense fallback={status({ name })}>{children({ asset: asset.data, retry })}</Suspense>
     </>

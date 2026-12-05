@@ -1,6 +1,7 @@
 import { act, screen, waitFor } from '@testing-library/react';
 import { expect, it, vi } from 'vite-plus/test';
 
+import { DocumentAssetError } from '@/features/documents/application/ports';
 import { assetApi, sourceApi } from '@/test/fakes/documents';
 
 import { registerSourceCleanup, renderSource } from './document-source.harness';
@@ -34,6 +35,15 @@ it('retains the HTML frame on unchanged or failed reads and reloads it for newer
   vi.mocked(api.load).mockRejectedValueOnce(new Error('offline'));
   act(() => window.dispatchEvent(new Event('focus')));
   await screen.findByText('Refresh failed. Showing the last loaded preview.');
+  expect(screen.getByTitle('archive.html HTML preview')).toBe(frame);
+
+  vi.mocked(api.load).mockRejectedValueOnce(
+    new DocumentAssetError('unsupported-encoding', 'The HTML encoding is unsupported.'),
+  );
+  act(() => window.dispatchEvent(new Event('focus')));
+  await screen.findByText(
+    'The current file uses an unsupported encoding. Showing the last loaded preview.',
+  );
   expect(screen.getByTitle('archive.html HTML preview')).toBe(frame);
 
   const after = { ...before, url: 'data:text/html,two', version: 'two' };

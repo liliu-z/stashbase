@@ -115,8 +115,9 @@ export function mount(app: express.Express): void {
     const newPrefixIsRetrievalEligible = isRetrievalEligibleDirectoryPath(newPath);
     await cancelConversionsUnderAndWait(oldSourcePrefix);
     const cascadeOn = req.body?.cascade !== false;
+    const linksSkipped: string[] = [];
     const linkPlan = cascadeOn
-      ? await planRenameLinksAsync([{ kind: 'folder', old: oldPath, new: newPath }])
+      ? await planRenameLinksAsync([{ kind: 'folder', old: oldPath, new: newPath }], linksSkipped)
       : [];
 
     await renameWithRollback({
@@ -125,8 +126,7 @@ export function mount(app: express.Express): void {
       to: newPath,
       res,
       doDisk: () => renameFolderAsync(oldPath, newPath),
-      undoDisk: async () => {
-        await renameFolderAsync(newPath, oldPath);
+      afterRollback: () => {
         // A queued task may have observed the source missing while the index
         // update was in progress and retired its old identity. Re-scan the
         // restored prefix so rollback restores background work as well as disk.
@@ -185,7 +185,7 @@ export function mount(app: express.Express): void {
         catch (err: unknown) { log.warn(`rename_folder: old derived cleanup failed for ${oldPath}:`, err); }
         if (newPrefixIsRetrievalEligible) scheduleConversionRediscovery(newSourcePrefix, newPath);
         noteTreeChanged();
-        return { path: newPath };
+        return { path: newPath, ...(linksSkipped.length ? { linksSkipped } : {}) };
       },
     });
   });

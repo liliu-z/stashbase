@@ -4,7 +4,7 @@
  * the one solid action and comes last, the order the explanation reads in.
  */
 import { AlertTriangle } from 'lucide-react';
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
 
 import { Button } from '@/components/ui/button';
 import { ScrollArea } from '@/components/ui/scroll-area';
@@ -14,6 +14,7 @@ import type {
   DocumentConflictState,
 } from '@/features/documents/domain/document';
 import { cn } from '@/lib/utils';
+import { writeToClipboard } from '@/shared/ui/clipboard';
 import { FailureLine } from '@/shared/ui/failure-notice';
 
 export interface DocumentConflictProps {
@@ -28,6 +29,7 @@ export function DocumentConflict({ conflict, name, resolve }: DocumentConflictPr
     [conflict],
   );
   const resolving = conflict.resolving;
+  const [copyStatus, setCopyStatus] = useState('');
 
   return (
     <section
@@ -47,12 +49,28 @@ export function DocumentConflict({ conflict, name, resolve }: DocumentConflictPr
               {name} changed on disk
             </h2>
             <p className="text-caption text-muted-foreground">
-              Use disk version discards your changes. Keep my version replaces the disk version
-              shown. Merge lets you review both before saving.
+              {conflict.diskEncoding
+                ? 'The disk version is read-only in its current encoding. Copy your changes before using the disk version.'
+                : 'Use disk version discards your changes. Keep my version replaces the disk version shown. Merge lets you review both before saving.'}
             </p>
           </div>
         </div>
         <div className="flex shrink-0 items-center gap-2">
+          {conflict.diskEncoding && (
+            <Button
+              disabled={resolving !== null}
+              onClick={() =>
+                void writeToClipboard(conflict.editorContent).then(
+                  () => setCopyStatus('Changes copied.'),
+                  () => setCopyStatus('Could not copy your changes.'),
+                )
+              }
+              size="compact"
+              variant="tertiary"
+            >
+              Copy my changes
+            </Button>
+          )}
           <Button
             disabled={resolving !== null}
             loading={resolving === 'reload'}
@@ -62,28 +80,37 @@ export function DocumentConflict({ conflict, name, resolve }: DocumentConflictPr
           >
             Use disk version
           </Button>
-          <Button
-            className="text-destructive"
-            disabled={resolving !== null}
-            loading={resolving === 'overwrite'}
-            onClick={() => void resolve('overwrite')}
-            size="compact"
-            variant="tertiary"
-          >
-            Keep my version
-          </Button>
-          {/* Merge is the answer that loses nothing, so it is the one solid
+          {!conflict.diskEncoding && (
+            <>
+              <Button
+                className="text-destructive"
+                disabled={resolving !== null}
+                loading={resolving === 'overwrite'}
+                onClick={() => void resolve('overwrite')}
+                size="compact"
+                variant="tertiary"
+              >
+                Keep my version
+              </Button>
+              {/* Merge is the answer that loses nothing, so it is the one solid
               action and comes last, in the order the sentence above names. */}
-          <Button
-            disabled={resolving !== null}
-            loading={resolving === 'merge'}
-            onClick={() => void resolve('merge')}
-            size="compact"
-          >
-            Merge
-          </Button>
+              <Button
+                disabled={resolving !== null}
+                loading={resolving === 'merge'}
+                onClick={() => void resolve('merge')}
+                size="compact"
+              >
+                Merge
+              </Button>
+            </>
+          )}
         </div>
       </div>
+      {copyStatus && (
+        <p role="status" className="border-b border-border px-4 py-2 text-caption">
+          {copyStatus}
+        </p>
+      )}
       {conflict.resolutionMessage && (
         <FailureLine className="border-b border-border px-4 py-2" tone="input">
           {conflict.resolutionMessage}

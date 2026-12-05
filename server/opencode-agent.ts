@@ -1,3 +1,4 @@
+import { isAbsolute } from 'node:path';
 import { AGENT_SESSION_CLOSE } from '../shared/agent-protocol.ts';
 import { agentWriteDiagnosticContext, agentDiagnosticStage, beginAgentDiagnosticTurn, markAgentDiagnosticClosing, reportAgentRuntimeError } from './error-reporting.ts';
 /** OpenCode implementation of StashBase's Shared Agent Contract. */
@@ -34,7 +35,7 @@ import { filesystemPath } from './filesystem-path.ts';
 import { agentSessionExitEvent, agentTurnErrorEvent } from './agent-turn-failure.ts';
 import { isTransientAttachmentPath } from './routes/attach.ts';
 import { historyImageAttachment, restoreHistoryAttachments } from './agent-history-attachments.ts';
-import { isStashbaseWorkspaceEdit } from './agent-file-permissions.ts';
+import { isPathWithinWorkspace, isStashbaseWorkspaceEdit } from './agent-file-permissions.ts';
 import type { AgentAccessMode } from '../shared/agent-runtime.ts';
 import {
   createOpenCodeSessionRuntime,
@@ -365,7 +366,10 @@ export class OpenCodePanelSession {
   private access: AgentAccessMode;
   private permissionReview = new AbortController();
   private userRequest = '';
-  private readonly pendingPermissions = new Set<string>();
+  /** Pending card id → whether this request may grant project moves for the chat. */
+  private readonly pendingPermissions = new Map<string, boolean>();
+  private allowMovesForChat = false;
+  private moveGrantGeneration = 0;
   private readonly seenPermissions = new Set<string>();
   private readonly waitingToolPermissions = new Map<string, Extract<AgentServerEvent, { t: 'permission' }>>();
   private readonly stopRuntimeExitListener: () => void;
@@ -542,6 +546,10 @@ export class OpenCodePanelSession {
     if (event.t === 'set-model') return;
     if (event.t === 'set-mode') {
       if (!this.turnInFlight() && (event.mode === 'default' || event.mode === 'acceptEdits' || event.mode === 'plan' || event.mode === 'auto')) {
+        if (event.mode !== this.access) {
+          this.allowMovesForChat = false;
+          this.moveGrantGeneration += 1;
+        }
         this.access = event.mode;
       }
       return;
@@ -595,6 +603,7 @@ export class OpenCodePanelSession {
           break;
         }
         case 'interrupt':
+          this.moveGrantGeneration += 1;
           this.permissionReview.abort();
           this.preparingAttachments?.abort();
           this.interrupted = true;
@@ -606,10 +615,25 @@ export class OpenCodePanelSession {
           for (const item of this.translator.endTurnAfterInterrupt()) send(this.ws, item);
           this.runtime.endTurn();
           break;
-        case 'permission-reply':
-          if (!this.pendingPermissions.delete(event.id)) return;
-          await this.replyPermission(event.id, event.allow);
+        case 'permission-reply': {
+          const canGrantMoves = this.pendingPermissions.get(event.id);
+          if (canGrantMoves === undefined) return;
+          this.pendingPermissions.delete(event.id);
+          const owner = this.permissionReview;
+          const generation = this.moveGrantGeneration;
+          try {
+            await this.replyPermission(event.id, event.allow);
+          } catch (error) {
+            if (owner.signal.aborted || this.permissionReview !== owner) return;
+            throw error;
+          }
+          // The native response may settle after the turn has ended. A
+          // mode change or Stop must still invalidate that pending grant.
+          if (!this.disposed && generation === this.moveGrantGeneration && event.allow && event.scope === 'session' && canGrantMoves) {
+            this.allowMovesForChat = true;
+          }
           break;
+        }
         case 'refresh-skills':
           send(this.ws, { t: 'skills', skills: [], state: 'empty' });
           break;
@@ -643,6 +667,16 @@ export class OpenCodePanelSession {
       await this.replyPermission(item.id, true);
       return;
     }
+    // Only the typed move tool can carry a reusable grant. Its host still
+    // enforces the project, extension, protected paths and no-overwrite rules.
+    const canGrantMoves = item.name === 'stashbase_move_file' &&
+      [item.input.path, item.input.new_path].every((value) =>
+        typeof value === 'string' && isAbsolute(value) && isPathWithinWorkspace(value, this.cwd),
+      );
+    if (canGrantMoves && this.allowMovesForChat) {
+      await this.replyPermission(item.id, true);
+      return;
+    }
     if (this.access === 'auto') {
       const review = this.permissionReview;
       const allowed = await reviewDefaultAgentPermission({
@@ -654,8 +688,8 @@ export class OpenCodePanelSession {
         return;
       }
     }
-    this.pendingPermissions.add(item.id);
-    send(this.ws, item);
+    this.pendingPermissions.set(item.id, canGrantMoves);
+    send(this.ws, canGrantMoves ? { ...item, approvalScopes: ['session'] } : item);
   }
 
   private async replyPermission(id: string, allow: boolean): Promise<void> {
@@ -669,6 +703,7 @@ export class OpenCodePanelSession {
 
   private fail(error: unknown, terminal: boolean): void {
     if (this.disposed) return;
+    this.moveGrantGeneration += 1;
     this.permissionReview.abort();
     this.pendingPermissions.clear();
     this.seenPermissions.clear();

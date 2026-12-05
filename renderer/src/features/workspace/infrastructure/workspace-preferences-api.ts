@@ -6,7 +6,11 @@
  * was asked for. A window therefore cannot end up showing rows one way and a
  * menu the other.
  */
-import { FilesError, type WorkspacePreferencesPort } from '@/features/workspace/application/ports';
+import {
+  FilesError,
+  type FilesOperationFailure,
+  type WorkspacePreferencesPort,
+} from '@/features/workspace/application/ports';
 import { request, requestOptions, type TransportRequest } from '@/platform/http/classify';
 import type { HttpClient } from '@/platform/http/client';
 import {
@@ -16,9 +20,7 @@ import {
 
 /** A refused preference is the reader's own request coming back, not a lost
  *  capability, so it reads as the files ladder's `rejected`. */
-function preferences(
-  signal: AbortSignal,
-): TransportRequest<'conflict' | 'rejected' | 'outcome-unknown'> {
+function preferences(signal: AbortSignal): TransportRequest<FilesOperationFailure> {
   return requestOptions({
     error: FilesError,
     invalidRequest: 'rejected',

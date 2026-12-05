@@ -4,7 +4,17 @@ import test from 'node:test';
 
 import express from 'express';
 
-import { createRendererOriginPolicy } from './renderer-origin.ts';
+import { createRendererOriginPolicy, isAllowedLoopbackHost } from './renderer-origin.ts';
+
+test('loopback host validation blocks DNS rebinding hostnames and wrong ports', () => {
+  assert.equal(isAllowedLoopbackHost('127.0.0.1:4321', 4321), true);
+  assert.equal(isAllowedLoopbackHost('localhost:4321', 4321), true);
+  assert.equal(isAllowedLoopbackHost('[::1]:4321', 4321), true);
+  assert.equal(isAllowedLoopbackHost('127.0.0.1:9999', 4321), false);
+  assert.equal(isAllowedLoopbackHost('evil.example:4321', 4321), false);
+  assert.equal(isAllowedLoopbackHost('127.0.0.1.evil.example:4321', 4321), false);
+  assert.equal(isAllowedLoopbackHost(undefined, 4321), false);
+});
 
 test('renderer origin policy allows the exact app origin and answers preflight', async (t) => {
   const app = express();

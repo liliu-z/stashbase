@@ -30,6 +30,7 @@ export function enterDocumentConflict(
         kind: 'conflict',
         conflict: {
           diskContent: documentEditorText(diskSource.content),
+          ...(diskSource.encoding ? { diskEncoding: diskSource.encoding } : {}),
           diskVersion: diskSource.version,
           editorContent: editor.value,
           resolutionMessage: null,
@@ -47,6 +48,7 @@ export function beginDocumentConflictResolution(
   const editor = state.editor;
   const conflict = editor ? documentConflict(editor) : null;
   if (!editor || !conflict || conflict.resolving || state.lifecycle === 'disposed') return state;
+  if (conflict.diskEncoding && resolution !== 'reload') return state;
   return {
     ...state,
     editor: {
@@ -82,6 +84,7 @@ export function reloadDocumentConflict(state: DocumentState): DocumentState {
   const editor = state.editor;
   const conflict = editor ? documentConflict(editor) : null;
   if (!editor || !conflict || conflict.resolving !== 'reload') return state;
+  if (conflict.diskEncoding) return { ...state, editor: null };
   return {
     ...state,
     editor: {

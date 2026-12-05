@@ -43,3 +43,20 @@ it('does not replay an unknown delete or accept changed input on an uncertain re
   });
   expect(request.mock.calls.filter(([call]) => call.method)).toHaveLength(1);
 });
+
+it('recognizes a partial move in the receipt and never repeats its mutation', async () => {
+  const request = vi
+    .fn<HttpClient['request']>()
+    .mockRejectedValueOnce(new Error('connection lost'))
+    .mockResolvedValue({
+      status: 200,
+      body: { status: 500, body: { code: 'FILE_MOVE_PARTIAL', error: 'Move partly applied' } },
+    });
+  const api = createFilesAdapter({ request });
+  const entry = { kind: 'file', path: 'page.html' } as const;
+  const signal = new AbortController().signal;
+  const rename = () => api.renameEntry('/project', entry, 'moved.html', signal);
+  await expect(rename()).rejects.toMatchObject({ kind: 'move-partial' });
+  await expect(rename()).rejects.toMatchObject({ kind: 'move-partial' });
+  expect(request.mock.calls.filter(([call]) => call.method === 'PATCH')).toHaveLength(1);
+});

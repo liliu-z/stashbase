@@ -124,7 +124,11 @@ export const workspaceMoveEntryRequestSchema = z
  *  routes answer with `name`, folder routes with `path`; both may carry
  *  extra detail such as an index warning. */
 export const workspaceEntryPathResponseSchema = z
-  .object({ name: relativePathSchema.optional(), path: relativePathSchema.optional() })
+  .object({
+    name: relativePathSchema.optional(),
+    path: relativePathSchema.optional(),
+    linksSkipped: z.array(relativePathSchema).optional(),
+  })
   .passthrough()
   .refine((body) => body.name !== undefined || body.path !== undefined, {
     message: 'name or path required',
@@ -150,6 +154,14 @@ const documentTextSourceBaseSchema = {
 
 export const documentTextSourceResponseSchema = z.union([
   z.object(documentTextSourceBaseSchema).strict(),
+  // An older non-UTF-8 export, decoded for reading only (never saved back).
+  z
+    .object({
+      ...documentTextSourceBaseSchema,
+      format: z.enum(['html', 'txt']),
+      encoding: z.string().trim().min(1).max(40),
+    })
+    .strict(),
   z
     .object({
       ...documentTextSourceBaseSchema,

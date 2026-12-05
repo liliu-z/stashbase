@@ -1,4 +1,4 @@
-import { FilesError } from '@/features/workspace/application/ports';
+import { FilesError, type FilesOperationFailure } from '@/features/workspace/application/ports';
 import {
   request,
   transportError,
@@ -8,7 +8,7 @@ import {
 import type { HttpClient } from '@/platform/http/client';
 import { fileOperationReceiptSchema } from '@/protocols/http/files';
 
-type FileRequest<T> = TransportRequest<'conflict' | 'rejected' | 'outcome-unknown'> & {
+type FileRequest<T> = TransportRequest<FilesOperationFailure> & {
   schema: ResponseSchema<T>;
 };
 
@@ -37,9 +37,18 @@ export function createFileOperation(client: HttpClient) {
         unresolved.delete(subject);
         return result;
       } catch (error) {
+        if (error instanceof FilesError && error.kind === 'move-partial') throw error;
         if (
           error instanceof FilesError &&
-          ['conflict', 'rejected', 'unauthorized', 'scope-lost'].includes(error.kind)
+          [
+            'companion-links-unreadable',
+            'conflict',
+            'entry-missing',
+            'entry-unsupported',
+            'rejected',
+            'unauthorized',
+            'scope-lost',
+          ].includes(error.kind)
         ) {
           unresolved.delete(subject);
           throw error;
@@ -63,9 +72,11 @@ export function createFileOperation(client: HttpClient) {
     const response = receipt.data;
     if (response.status < 200 || response.status >= 300) {
       // A 5xx may follow a partial filesystem operation; do not authorize replay.
+      const failure = transportError({ status: response.status, body: response.body }, options);
+      if (failure instanceof FilesError && failure.kind === 'move-partial') throw failure;
       if (response.status >= 500) throw unknown();
       unresolved.delete(subject);
-      throw transportError({ status: response.status, body: response.body }, options);
+      throw failure;
     }
     const parsed = options.schema.safeParse(response.body);
     if (!parsed.success) throw unknown();

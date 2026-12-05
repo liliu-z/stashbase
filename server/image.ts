@@ -16,7 +16,7 @@
 import { mkdirSync, rmSync } from 'node:fs';
 import { isImageFile } from './format.ts';
 import { derivedNoteFor, derivedDir } from './derived-store.ts';
-import { prepareExtractorRuntime } from './python-host.ts';
+import { managedConversionExtractor } from './python-host.ts';
 import { TransientConversionError, type ConversionSpec } from './conversion.ts';
 import { runExtractor } from './extractor-process.ts';
 
@@ -27,9 +27,7 @@ async function convertImage(
   imageAbsPath: string,
   _onProgress?: unknown,
   signal?: AbortSignal,
-  yieldLane?: (until?: Promise<unknown>) => Promise<void>,
 ): Promise<{ notePath: string }> {
-  await prepareExtractorRuntime(signal, yieldLane);
   signal?.throwIfAborted();
   const notePath = derivedNoteFor(imageAbsPath);
   mkdirSync(derivedDir(), { recursive: true });
@@ -54,6 +52,7 @@ async function convertImage(
  *  Unlike PDFs there's no image bundle — OCR yields only the text note. */
 export const IMAGE_SPEC: ConversionSpec = {
   kind: 'ocr_extract',
+  extractor: managedConversionExtractor,
   lane: 'heavy',
   cost: 10,
   matches: isImageFile,

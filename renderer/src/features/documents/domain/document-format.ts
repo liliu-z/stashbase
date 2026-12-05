@@ -17,3 +17,9 @@ export function documentTextFormat(path: string): DocumentTextFormat | null {
 export function documentViewerFormat(path: string): DocumentViewerFormat {
   return viewerFormatOfPath(path);
 }
+
+export function documentEncodingLabel(encoding: string): string {
+  return encoding
+    .replace(/^windows/u, 'Windows')
+    .replace(/^(iso|koi|gb|euc|big|shift|utf)/u, (prefix) => prefix.toUpperCase());
+}
