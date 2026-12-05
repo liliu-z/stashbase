@@ -394,7 +394,7 @@ $$`;
   // One undecodable HTML file elsewhere in the project must not block a move.
   const legacyHtml = path.join(root, 'Legacy', 'export.htm');
   fs.mkdirSync(path.dirname(legacyHtml), { recursive: true });
-  fs.writeFileSync(legacyHtml, Buffer.from('<p>caf\xe9 \x80</p>', 'latin1'));
+  fs.writeFileSync(legacyHtml, Buffer.from('<meta charset="windows-1252"><p>caf\xe9 \x80</p>', 'latin1'));
   const legacyLinker = path.join(root, 'Legacy', 'links.md');
   fs.writeFileSync(legacyLinker, '[minutes](minutes.md)\n');
   const legacyMoveSource = path.join(root, 'Legacy', 'minutes.md');
@@ -406,6 +406,26 @@ $$`;
   assert.equal(legacyMoved.linksUpdated, 1);
   assert.deepEqual(legacyMoved.linksSkipped, ['Legacy/export.htm']);
   assert.equal(fs.readFileSync(legacyLinker, 'utf8'), '[minutes](summer-minutes.md)\n');
+  const archive = path.join(root, 'Legacy', 'regatta.zip');
+  const movedArchive = path.join(root, 'Archive', 'regatta.zip');
+  const archiveBytes = Buffer.from([0x50, 0x4b, 0x05, 0x06, ...Buffer.alloc(18)]);
+  fs.writeFileSync(archive, archiveBytes);
+  const movedWithDefaultCascade = await callTool(base, token, 'move_file', { path: archive, new_path: movedArchive });
+  assert.deepEqual(movedWithDefaultCascade.linksSkipped, ['Legacy/export.htm']);
+  assert.deepEqual(fs.readFileSync(movedArchive), archiveBytes);
+
+  const legacyText = path.join(root, 'Legacy', 'newsletter.txt');
+  fs.writeFileSync(legacyText, Buffer.from('\ufeffSoirée', 'utf16le'));
+  const { syncIndex } = await import('./sync.ts');
+  const sync = await syncIndex(state.indexer, root);
+  assert.deepEqual(sync.failed, []);
+  for (const [query, file] of [['café', legacyHtml], ['Soirée', legacyText]] as const) {
+    const search = await callTool<{ hits: { content?: string; fileName?: string }[] }>(
+      base, token, 'search_project', { query, mode: 'keyword', folder: root },
+    );
+    assert.equal(search.hits[0]?.fileName, file.replace(/\\/g, '/'));
+    assert.ok(search.hits[0]?.content?.includes(query));
+  }
   fs.rmSync(path.dirname(legacyHtml), { recursive: true, force: true });
 
   await t.test('deletes exact generic file paths without interpreting their contents', async () => {

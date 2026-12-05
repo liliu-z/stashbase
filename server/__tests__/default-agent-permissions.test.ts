@@ -38,17 +38,15 @@ test('Auto allows plainly read-only commands and asks for shell writes without a
   let calls = 0;
   const decide = (command: string, input: Record<string, unknown> = { command }) =>
     reviewDefaultAgentPermission({ ...request, input }, async () => { calls++; return 'ALLOW'; }, new AbortController().signal);
-  for (const command of [
-    'pwd', 'ls -la', 'wc -w note.md', 'head -n 20 "minutes/spring meeting.md"', "find . -name '*.md'",
-    'grep -rn Lantern .', 'Get-ChildItem -Force', 'Test-Path minutes', 'Get-Content minutes\\notes.md', 'ls | sort',
-    'Test-Path -LiteralPath "exports\\race-timings.zip"; Test-Path -LiteralPath "archive"; Get-ChildItem -Force | Select-Object Name',
-  ]) assert.equal(await decide(command), true, command);
+  for (const command of ['pwd', 'Get-Location']) assert.equal(await decide(command), true, command);
   for (const command of ['mv a.md b.md', 'cd minutes && cp a b', 'Move-Item a.md archive', 'mkdir drafts', 'npm install left-pad', 'ls | tee out.txt']) {
     assert.equal(await decide(command), false, command);
   }
   assert.equal(calls, 0);
   // Anything else still goes to review, which this fixture always allows.
   const reviewed = [
+    'ls -la', 'head -n 20 "minutes/spring meeting.md"', 'Get-Content minutes\\notes.md', 'ls | sort',
+    'Test-Path minutes; Get-ChildItem | Select-Object Name',
     'find . -delete', 'find . -exec rm {} ;', 'tail -f log.txt', 'Get-Content -Wait log.txt', 'rg --pre ./x foo',
     'ls > list.txt', 'ls; whoami', 'ls && pwd', 'ls || pwd', 'ls | sort -o out.txt', 'grep "a|b" notes.md',
     'cat $(echo a)', 'cat ../outside.md', 'cat /etc/hosts', 'cat ~/notes', 'Get-ChildItem env:', 'type C:\\secret.txt',

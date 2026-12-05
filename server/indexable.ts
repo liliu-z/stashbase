@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import { detectFormat } from './format.ts';
 import { SCHEDULE_FILE_NAME } from '../shared/protocols/http/scheduled-tasks.ts';
 import { analyzeHtml } from './html.ts';
+import { decodeDirectTextBytes } from './text-decoding.ts';
 
 /** Directories that are usually generated, dependency caches, VCS state,
  *  or source-project internals. If a user opens a code checkout, these
@@ -180,7 +181,7 @@ export function hasNoExtractableText(absPath: string): boolean {
   }
   let noText = false;
   try {
-    const content = fs.readFileSync(absPath, 'utf8');
+    const content = decodeDirectTextBytes(absPath, fs.readFileSync(absPath));
     noText = format === 'html'
       ? analyzeHtml(content).plaintext.length === 0
       : content.trim().length === 0;

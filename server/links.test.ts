@@ -148,6 +148,31 @@ test('HTML rename follows actual href attributes, preserving script and comment 
   assert.equal(plan[0]?.newContent, literal + `<a data-href="It's.md" href="other.md">other</a><a href="Next.md">live</a><a href="other.md" href="It's.md">duplicate</a>`);
 });
 
+test('HTML preview resources follow a renamed companion folder using their document base', async () => {
+  const root = fs.mkdtempSync(path.join(scratch, 'project-'));
+  const page = '<base href="./"><img src="page_files/photo.png"><script src="page_files/app.js"></script>'
+    + '<link rel="stylesheet" href="page_files/site.css"><img src="https://example.test/page_files/photo.png">';
+  fs.writeFileSync(path.join(root, 'page.html'), page);
+  const plan = await runWithFolderRoot(root, () => planRenameLinksAsync([
+    { kind: 'file', old: 'page.html', new: 'renamed.html' },
+    { kind: 'folder', old: 'page_files', new: 'renamed_files' },
+  ]));
+  assert.equal(plan[0]?.newContent, '<base href="./"><img src="renamed_files/photo.png">'
+    + '<script src="renamed_files/app.js"></script><link rel="stylesheet" href="renamed_files/site.css">'
+    + '<img src="https://example.test/page_files/photo.png">');
+});
+
+test('an inert template base and padding around an HTML URL do not break the companion move', async () => {
+  const root = fs.mkdtempSync(path.join(scratch, 'project-'));
+  const template = '<template><template><base href="https://example.test/"></template></template>';
+  fs.writeFileSync(path.join(root, 'page.html'), `${template}<img src=" \tpage_files/photo.png?v=1  ">`);
+  const plan = await runWithFolderRoot(root, () => planRenameLinksAsync([
+    { kind: 'file', old: 'page.html', new: 'renamed.html' },
+    { kind: 'folder', old: 'page_files', new: 'renamed_files' },
+  ]));
+  assert.equal(plan[0]?.newContent, `${template}<img src=" \trenamed_files/photo.png?v=1  ">`);
+});
+
 
 test('a file that is not valid UTF-8 is skipped and reported, not fatal to the plan', async () => {
   const root = fs.mkdtempSync(path.join(scratch, 'project-'));

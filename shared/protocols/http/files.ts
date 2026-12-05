@@ -124,7 +124,11 @@ export const workspaceMoveEntryRequestSchema = z
  *  routes answer with `name`, folder routes with `path`; both may carry
  *  extra detail such as an index warning. */
 export const workspaceEntryPathResponseSchema = z
-  .object({ name: relativePathSchema.optional(), path: relativePathSchema.optional() })
+  .object({
+    name: relativePathSchema.optional(),
+    path: relativePathSchema.optional(),
+    linksSkipped: z.array(relativePathSchema).optional(),
+  })
   .passthrough()
   .refine((body) => body.name !== undefined || body.path !== undefined, {
     message: 'name or path required',

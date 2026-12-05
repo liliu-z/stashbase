@@ -87,6 +87,7 @@ export const DOCUMENT_ASSET_MESSAGES: Readonly<Record<DocumentAssetFailureKind, 
   'scope-lost': 'That project is no longer available in this window.',
   unauthorized: 'This window can no longer open that file.',
   unavailable: 'The file may have moved, changed, or become unavailable.',
+  'unsupported-encoding': DOCUMENT_SOURCE_MESSAGES['unsupported-encoding'],
 };
 
 export const DOCX_PREVIEW_MESSAGES: Readonly<Record<DocxPreviewFailureKind, string>> = {

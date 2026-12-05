@@ -98,4 +98,14 @@ describe('document asset API', () => {
       lost.load({ folderPath: '/project', path: 'paper.pdf' }, new AbortController().signal),
     ).rejects.toMatchObject({ kind: 'scope-lost' } satisfies Partial<DocumentAssetError>);
   });
+
+  it('identifies undecodable HTML from a HEAD response without a body', async () => {
+    const api = createDocumentAssetAdapter(
+      { request: vi.fn(async () => ({ body: null, status: 415 })) },
+      'http://127.0.0.1:8090',
+    );
+    await expect(
+      api.load({ folderPath: '/project', path: 'legacy.htm' }, new AbortController().signal),
+    ).rejects.toMatchObject({ kind: 'unsupported-encoding' } satisfies Partial<DocumentAssetError>);
+  });
 });

@@ -74,6 +74,170 @@ test('conversion discovery skips project directories excluded from indexing', as
   }
 });
 
+test('reconciliation attempts an updated managed extractor once and preserves explicit cancellation', async (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'stashbase-extractor-recovery-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const {
+    cancelAllConversions,
+    discoverCandidateSources,
+    isConversionPending,
+    maybeConvert,
+    TransientConversionError,
+  } = await import('./conversion.ts');
+  const { clearRecord, markCancelled } = await import('./conversion-status.ts');
+  const { getConversionStatus } = await import('./state-db.ts');
+  const source = path.join(root, 'failed.pdf');
+  const cancelled = path.join(root, 'cancelled.pdf');
+  fs.writeFileSync(source, 'source');
+  fs.writeFileSync(cancelled, 'cancelled');
+  t.after(() => { clearRecord(source); clearRecord(cancelled); });
+  let version = 'fixture-v1';
+  let installed = true;
+  let transient = false;
+  const installing = deferred();
+  const installation = deferred();
+  const attempts: string[] = [];
+  const versionsAtNativeStart: Array<string | undefined> = [];
+  const spec = {
+    kind: 'fixture_extract',
+    lane: 'light' as const,
+    cost: 0,
+    extractor: {
+      version: async () => version,
+      prepare: async (_signal: AbortSignal, yieldLane: (until: Promise<void>) => Promise<void>) => {
+        if (!installed) {
+          installing.resolve();
+          await yieldLane(installation.promise);
+        }
+        return version;
+      },
+    },
+    matches: (name: string) => name.endsWith('.pdf'),
+    derivedNote: (name: string) => `${name}.md`,
+    convert: async () => {
+      attempts.push(version);
+      versionsAtNativeStart.push(getConversionStatus(source)?.extractorVersion);
+      if (transient) throw new TransientConversionError('Extractor interrupted');
+      throw new Error('Extractor stopped');
+    },
+  };
+  await maybeConvert(source, spec);
+  markCancelled(cancelled);
+  await discoverCandidateSources([source, cancelled], spec);
+  assert.deepEqual(attempts, ['fixture-v1']);
+
+  version = 'fixture-v2';
+  installed = false;
+  try {
+    await discoverCandidateSources([source, cancelled], spec);
+    await installing.promise;
+    assert.equal(getConversionStatus(source)?.extractorVersion, 'fixture-v1', 'installation cannot consume the native attempt');
+    await cancelAllConversions(100);
+    closeStateDb();
+    assert.equal(getConversionStatus(source)?.extractorVersion, 'fixture-v1');
+    assert.deepEqual(attempts, ['fixture-v1']);
+  } finally {
+    installation.resolve();
+  }
+  installed = true;
+  transient = true;
+  await discoverCandidateSources([source, cancelled], spec);
+  for (let count = 0; count < 20 && isConversionPending(source); count++) await tick();
+  assert.equal(isConversionPending(source), false);
+  assert.equal(getConversionStatus(source)?.extractorVersion, 'fixture-v1', 'a known interruption preserves the earlier failure');
+  assert.equal(getConversionStatus(source)?.attempts, 1);
+
+  transient = false;
+  await Promise.all([
+    discoverCandidateSources([source, cancelled], spec),
+    discoverCandidateSources([source, cancelled], spec),
+  ]);
+  for (let count = 0; count < 20 && isConversionPending(source); count++) await tick();
+  assert.equal(isConversionPending(source), false);
+  assert.equal(getConversionStatus(source)?.extractorVersion, version);
+  assert.equal(getConversionStatus(cancelled)?.status, 'cancelled');
+  closeStateDb();
+  await discoverCandidateSources([source, cancelled], spec);
+  assert.deepEqual(attempts, ['fixture-v1', 'fixture-v2', 'fixture-v2']);
+  assert.deepEqual(versionsAtNativeStart, [undefined, 'fixture-v2', 'fixture-v2']);
+});
+
+test('user cancellation publishes a durable fence before releasing queued work', async (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'stashbase-queued-cancel-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const { cancelConversionAndWait, discoverCandidateSources, maybeConvert } = await import('./conversion.ts');
+  const { clearRecord } = await import('./conversion-status.ts');
+  const { getConversionStatus } = await import('./state-db.ts');
+  const source = path.join(root, 'waiting.pdf');
+  fs.writeFileSync(source, 'fixture');
+  t.after(() => clearRecord(source));
+  const spec = {
+    kind: 'cancel-fixture',
+    lane: 'light' as const,
+    cost: 0,
+    matches: () => true,
+    derivedNote: (name: string) => `${name}.md`,
+    convert: async () => assert.fail('cancelled work must not run'),
+  };
+  const queued = maybeConvert(source, spec);
+  assert.ok(queued);
+  const retiring = cancelConversionAndWait(source);
+  assert.equal(getConversionStatus(source)?.status, 'cancelled');
+  await discoverCandidateSources([source], spec);
+  assert.equal(await retiring, true);
+  await queued;
+  closeStateDb();
+  assert.equal(getConversionStatus(source)?.status, 'cancelled');
+  assert.equal(maybeConvert(source, spec), null);
+});
+
+test('a draining conversion and a stale reindex both preserve a later user cancellation', async (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'stashbase-cancel-draining-'));
+  const { cancelConversionAndWait, indexFreshDerived, maybeConvert, setDerivedNoteIndexer } = await import('./conversion.ts');
+  const { clearRecord } = await import('./conversion-status.ts');
+  const { getConversionStatus } = await import('./state-db.ts');
+  const source = path.join(root, 'report.pdf');
+  const derived = path.join(root, 'report.md');
+  const started = deferred();
+  const finishConversion = deferred();
+  const indexing = deferred();
+  const finishIndexing = deferred();
+  t.after(() => {
+    finishConversion.resolve();
+    finishIndexing.resolve();
+    setDerivedNoteIndexer(async () => null);
+    clearRecord(source);
+    fs.rmSync(root, { recursive: true, force: true });
+  });
+  fs.writeFileSync(source, 'fixture');
+  const spec = {
+    kind: 'draining-fixture', lane: 'light' as const, cost: 0,
+    matches: () => true, derivedNote: () => derived,
+    convert: async () => { started.resolve(); await finishConversion.promise; },
+  };
+  const running = maybeConvert(source, spec);
+  assert.ok(running);
+  await started.promise;
+  const interruption = cancelConversionAndWait(source, 'source-change');
+  const cancelled = cancelConversionAndWait(source);
+  finishConversion.resolve();
+  assert.deepEqual(await Promise.all([interruption, cancelled]), [true, true]);
+  assert.equal(getConversionStatus(source)?.status, 'cancelled');
+
+  clearRecord(source);
+  fs.writeFileSync(derived, 'previous prepared text');
+  setDerivedNoteIndexer(async () => { indexing.resolve(); await finishIndexing.promise; return null; });
+  const reindex = indexFreshDerived(source, spec);
+  await indexing.promise;
+  fs.unlinkSync(derived);
+  assert.ok(maybeConvert(source, spec));
+  assert.equal(await cancelConversionAndWait(source), true);
+  finishIndexing.resolve();
+  await reindex;
+  assert.equal(getConversionStatus(source)?.status, 'cancelled');
+  assert.equal(maybeConvert(source, spec), null);
+});
+
 test('format dispatch shares one recursive discovery pass', async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'stashbase-conversion-dispatch-'));
   const previousDataRoot = process.env.STASHBASE_LOCAL_DATA_ROOT;

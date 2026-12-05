@@ -119,6 +119,12 @@ test('pinned bundled OpenCode completes one SDK session against a fake compatibl
   // Windows TEMP can use an 8.3 alias; the SDK and panel must bind the same
   // canonical directory rather than canonicalizing only the panel's scope.
   const fixtureRoot = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'stashbase-opencode-native-')));
+  if (process.platform === 'darwin') {
+    const desktopBin = path.join(fixtureRoot, '.local', 'bin');
+    fs.mkdirSync(desktopBin, { recursive: true });
+    fs.symlinkSync(process.execPath, path.join(desktopBin, 'node'));
+    t.mock.method(os, 'homedir', () => fixtureRoot);
+  }
   const temporaryRoot = path.join(fixtureRoot, 'project');
   const runtimeRoot = path.join(fixtureRoot, 'runtime');
   fs.mkdirSync(temporaryRoot);
@@ -449,8 +455,15 @@ test('pinned bundled OpenCode completes one SDK session against a fake compatibl
     server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: [{
       name: 'write_file', description: 'Write a fixture file',
       inputSchema: { type: 'object', properties: { path: { type: 'string' }, content: { type: 'string' } }, required: ['path', 'content'] },
+    }, {
+      name: 'move_file', description: 'Move a fixture file',
+      inputSchema: { type: 'object', properties: { path: { type: 'string' }, new_path: { type: 'string' } }, required: ['path', 'new_path'] },
     }] }));
     server.setRequestHandler(CallToolRequestSchema, async ({ params }) => {
+      if (params.name === 'move_file') {
+        fs.renameSync(params.arguments.path, params.arguments.new_path);
+        return { content: [{ type: 'text', text: 'fixture moved' }] };
+      }
       fs.writeFileSync(params.arguments.path, params.arguments.content);
       return { content: [{ type: 'text', text: 'fixture written' }] };
     });
@@ -505,8 +518,11 @@ test('pinned bundled OpenCode completes one SDK session against a fake compatibl
   assert.equal(fs.readFileSync(modeFile, 'utf8'), 'Edit allowed', 'Plan must reject shell writes');
   socket.request({ t: 'set-mode', mode: 'default' });
   let allowPermission = true;
-  socket.on('server-event', (event: { t: string; id?: string }) => {
-    if (event.t === 'permission') socket.request({ t: 'permission-reply', id: event.id, allow: allowPermission });
+  socket.on('server-event', (event: { t: string; id?: string; name?: string; approvalScopes?: string[] }) => {
+    if (event.t !== 'permission') return;
+    const scope = event.name === 'stashbase_move_file' && event.approvalScopes?.includes('session')
+      ? 'session' : undefined;
+    socket.request({ t: 'permission-reply', id: event.id, allow: allowPermission, ...(scope ? { scope } : {}) });
   });
   nextTool = { name: 'stashbase_write_file', arguments: JSON.stringify({ path: modeFile, content: 'Ask approved' }) };
   await runPanelTurn();
@@ -522,6 +538,20 @@ test('pinned bundled OpenCode completes one SDK session against a fake compatibl
   const readOnlyEvents = socket.events.slice(readOnlyStart) as Array<{ t: string; content?: string; isError?: boolean }>;
   assert.equal(readOnlyEvents.filter(event => event.t === 'permission').length, 0);
   assert.ok(readOnlyEvents.some(event => event.t === 'tool-result' && !event.isError && event.content?.includes(temporaryRoot)));
+
+  stage = 'Auto project move grant';
+  const moveStart = socket.events.length;
+  const plan = path.join(temporaryRoot, 'plan.md');
+  const outline = path.join(temporaryRoot, 'outline.md');
+  const final = path.join(temporaryRoot, 'final.md');
+  fs.writeFileSync(plan, 'Move this fixture');
+  nextTool = { name: 'stashbase_move_file', arguments: JSON.stringify({ path: plan, new_path: outline }) };
+  await runPanelTurn(false, 'Move the plan to the outline.');
+  nextTool = { name: 'stashbase_move_file', arguments: JSON.stringify({ path: outline, new_path: final }) };
+  await runPanelTurn(false, 'Move the outline to the final file.');
+  assert.equal(fs.readFileSync(final, 'utf8'), 'Move this fixture');
+  assert.equal(socket.events.slice(moveStart).filter(event => event.t === 'permission').length, 1);
+  assert.equal(reviews.length, 0, 'project moves use the reader grant without hosted review');
 
   stage = 'Auto command review';
   const autoStart = socket.events.length;

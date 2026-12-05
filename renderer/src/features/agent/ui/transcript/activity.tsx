@@ -326,6 +326,7 @@ export function AgentPermissionCard({
 }) {
   const headingRef = useRef<HTMLHeadingElement>(null);
   const permissionId = tool.permissionId;
+  const projectMove = tool.name === 'stashbase_move_file';
   const reply = (allow: boolean, decision?: AgentPermissionDecision) => {
     if (!permissionId) return;
     const accepted = decision
@@ -364,14 +365,16 @@ export function AgentPermissionCard({
               size="compact"
               title={
                 scope === 'session'
-                  ? 'Allows this kind of action without asking again in this chat.'
+                  ? projectMove
+                    ? 'Allows file moves within this project until the permission mode changes or this chat closes.'
+                    : 'Allows this kind of action without asking again in this chat.'
                   : undefined
               }
               variant="secondary"
             >
               {
                 {
-                  session: 'Allow for this chat',
+                  session: projectMove ? 'Allow moves for this chat' : 'Allow for this chat',
                   always: 'Always allow',
                   'session-commands': 'Allow all commands this session',
                 }[scope]

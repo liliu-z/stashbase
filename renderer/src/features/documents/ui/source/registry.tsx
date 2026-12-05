@@ -44,7 +44,7 @@ const sourceStatus = documentStatusRenderer<'unsupported-encoding' | 'missing'>(
   'DocumentSourceError',
   DOCUMENT_SOURCE_MESSAGES,
 );
-const assetStatus = documentStatusRenderer<'missing'>(
+const assetStatus = documentStatusRenderer<'missing' | 'unsupported-encoding'>(
   'DocumentAssetError',
   DOCUMENT_ASSET_MESSAGES,
 );

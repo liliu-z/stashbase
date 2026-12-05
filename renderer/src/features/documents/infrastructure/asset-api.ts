@@ -24,13 +24,20 @@ export function createDocumentAssetAdapter(
   const origin = new URL(serverOrigin);
   // The version lives in a response header, so the success body is the
   // adapter's own business and only the failure ladder is shared.
-  const assetVersion = async (path: string, signal: AbortSignal): Promise<string> => {
+  const assetInfo = async (path: string, signal: AbortSignal, html = false) => {
     const response = await send(client, {
       error: DocumentAssetError,
-      failure: ({ response: refused }) =>
-        refused.status === 404
-          ? new DocumentAssetError('missing', 'The source file is missing.')
-          : null,
+      failure: ({ response: refused }) => {
+        if (refused.status === 404)
+          return new DocumentAssetError('missing', 'The source file is missing.');
+        // HEAD responses have no body. HTML is the decoded asset format.
+        if (html && refused.status === 415)
+          return new DocumentAssetError(
+            'unsupported-encoding',
+            'The HTML encoding is unsupported.',
+          );
+        return null;
+      },
       method: 'HEAD',
       path,
       signal,
@@ -42,13 +49,14 @@ export function createDocumentAssetAdapter(
         'The file preview returned an invalid version.',
       );
     }
-    return version;
+    const encoding = response.headers?.['x-stashbase-file-encoding'];
+    return { version, ...(encoding ? { encoding } : {}) };
   };
   return {
     async load(source, signal) {
       const token = externalFileToken(source);
       if (token) {
-        const version = await assetVersion(externalFileRoute(token), signal);
+        const { version } = await assetInfo(externalFileRoute(token), signal);
         const url = new URL(externalAssetPath(token, source), origin);
         url.searchParams.set('v', version);
         return { kind: 'source', url: url.href, version };
@@ -58,15 +66,16 @@ export function createDocumentAssetAdapter(
         throw new DocumentAssetError('unavailable', 'The file identity is invalid.');
       }
       const query = new URLSearchParams({ folder: request.data.folderPath });
-      const version = await assetVersion(
+      const format = documentViewerFormat(request.data.path);
+      const { version, encoding } = await assetInfo(
         `/api/files/${encodePathSegments(request.data.path)}?${query}`,
         signal,
+        format === 'html',
       );
       const url = new URL(assetPath('/asset', request.data.folderPath, request.data.path), origin);
       url.searchParams.set('v', version);
-      const format = documentViewerFormat(request.data.path);
       if (format !== 'docx' && format !== 'audio') {
-        return { kind: 'source', url: url.href, version };
+        return { kind: 'source', url: url.href, version, ...(encoding ? { encoding } : {}) };
       }
       if (format === 'audio') return { kind: 'media', url: url.href, version };
       const fallbackUrl = new URL(

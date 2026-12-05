@@ -18,89 +18,19 @@ type Message = { role: 'system' | 'user'; content: string };
 
 /** The command of a native shell ask. An outside-path ask for the same call also
  * arrives as Bash but with more fields, so only the exact `{ command }` counts. */
-export function shellCommandOf(name: string, input: Record<string, unknown>): string | undefined {
+function shellCommandOf(name: string, input: Record<string, unknown>): string | undefined {
   const keys = Object.keys(input);
   return name === 'Bash' && keys.length === 1 && keys[0] === 'command' && typeof input.command === 'string'
     ? input.command : undefined;
 }
 
-// Read-only commands (POSIX and PowerShell) → flags that would make them write,
-// run code, or never finish. Names compare lowercased, as PowerShell does.
-const READ_ONLY_COMMANDS = new Map<string, RegExp | null>([
-  ['ls', null], ['dir', null], ['pwd', null], ['wc', null], ['stat', null], ['du', null], ['diff', null], ['head', null], ['grep', null],
-  ['tail', /^-[^-]*f|^--f/i],
-  ['find', /^-(exec|execdir|ok|okdir|delete|fprint0?|fprintf|fls)$/],
-  ['rg', /^--pre/],
-  ['cat', /^-w/i], ['type', /^-w/i], ['get-content', /^-w/i], ['gc', /^-w/i], // PowerShell: -Wait follows forever
-  ['get-childitem', null], ['gci', null], ['get-item', null], ['gi', null], ['get-location', null], ['gl', null],
-  ['test-path', null], ['resolve-path', null], ['select-string', null], ['sls', null],
-  // Output filters after a pipe. `sort -o` and its long options can write or run a program.
-  ['sort', /^-[^-]*o|^--/], ['sort-object', null], ['select-object', null], ['select', null], ['measure-object', null],
-  ['format-table', null], ['ft', null], ['format-list', null], ['fl', null],
-]);
-const SHELL_SYNTAX = /[&<>`$(){}[\]@%^!:~\r\n]/;
-const SENSITIVE = /\.env|secret|credential|password|token|\.pem\b|\.key\b|\.ssh|\.npmrc|\.netrc/i;
-
-/** Split one shell segment into words, joining adjacent quoted and unquoted runs
- * just like a shell does (so `-""delete` stays `-delete`, not `-` + `delete`). */
-function splitShellWords(part: string): string[] | null {
-  const words: string[] = [];
-  let current = '';
-  let inWord = false;
-  let quote: '"' | "'" | null = null;
-  for (let i = 0; i < part.length; i += 1) {
-    const ch = part[i]!;
-    if (ch === '\\' && quote !== "'") {
-      const next = part[i + 1];
-      // Reject trailing backslashes or escaped quotes that change tokenization.
-      if (next === undefined || next === '"' || next === "'" || /\s/.test(next)) return null;
-    }
-    if (quote) {
-      if (ch === quote) quote = null;
-      else current += ch;
-      continue;
-    }
-    if (ch === '"' || ch === "'") {
-      quote = ch;
-      inWord = true;
-      continue;
-    }
-    if (/\s/.test(ch)) {
-      if (inWord) { words.push(current); current = ''; inWord = false; }
-      continue;
-    }
-    current += ch;
-    inWord = true;
-  }
-  if (quote !== null) return null;
-  if (inWord) words.push(current);
-  return words;
-}
-
-/** Allowlisted commands joined only by `;` or `|`, with project-relative operands
- * and no other shell syntax: no `&&`/`||`, redirects, substitution, variables,
- * drives, or `..`. A separator inside quotes leaves a part unbalanced and fails. */
+/** Only a standalone location query is established locally.
+ *  A shell permission carries command text but not the effective directory or
+ *  resolved file operands. Leave file arguments, globs and compound syntax to
+ *  the review, and never infer safe flags by excluding a few known bad ones. */
 function isReadOnlyCommand(command: string): boolean {
-  if (command.length > 500 || SHELL_SYNTAX.test(command)) return false;
-  return command.split(/[;|]/).every((part) => {
-    const words = splitShellWords(part);
-    if (!words || words.length === 0) return false;
-    const [name = '', ...args] = words;
-    if (name.includes('\\')) return false;
-    const unsafeFlag = READ_ONLY_COMMANDS.get(name.toLowerCase());
-    if (unsafeFlag === undefined) return false;
-    return args.every((arg) => {
-      // Check both raw and backslash-stripped forms so POSIX escapes (`-d\elete`,
-      // `.\./outside`, `.e\nv`) cannot bypass checks while Windows relative paths work.
-      const forms = arg.includes('\\') ? [arg, arg.replace(/\\/g, '')] : [arg];
-      return forms.every((form) =>
-        !form.includes('..')
-        && !/^[/\\]/.test(form)
-        && !(form.startsWith('-') && /[/\\]/.test(form))
-        && !SENSITIVE.test(form)
-        && !unsafeFlag?.test(form));
-    });
-  });
+  return /^(?:pwd|get-location)$/i.test(command.trim())
+    && !/[\r\n]/.test(command);
 }
 
 const SHELL_WRITES = new Set([

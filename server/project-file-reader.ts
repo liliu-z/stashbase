@@ -1,17 +1,19 @@
 import { readTextSnapshotAsync } from './text-file-transaction.ts';
 import path from 'node:path';
-import { derivedNoteFor } from './derived-store.ts';
+import { derivedBatchesFor, derivedBundleFor, derivedHtmlFor, derivedNoteFor } from './derived-store.ts';
+import { filesystemPath } from './filesystem-path.ts';
 import { runWithFolderRoot } from './folder.ts';
 import { detectFormat, detectViewerFormat, isKnownBinaryFile } from './format.ts';
 import {
+  fileAbsoluteStatVersionAsync,
   fileStatVersionAsync,
   pathExistsAsync,
   readFileBytesBoundedAsync,
   readUtf8FileBoundedAsync,
 } from './active-file-operations.ts';
-import { currentPreparedTextPathAsync } from './conversion-dispatch.ts';
+import { currentPreparedTextPathAsync, preparedTextCandidatePath } from './conversion-dispatch.ts';
+import { isConversionPending, isConversionTextUnavailable } from './conversion.ts';
 import { stoppedConversion } from './conversion-status.ts';
-import { derivedHtmlPathForDocx } from './docx.ts';
 import { isSpreadsheetFile, spreadsheetAgentText, spreadsheetFilePreview } from './spreadsheet-preview.ts';
 import {
   normalizeProjectFilePath,
@@ -19,7 +21,6 @@ import {
   type AgentContextFile,
 } from './project-file-access.ts';
 import { writeDiagnosticStep } from './write-diagnostic-context.ts';
-import { decodeLegacyTextBytes } from './text-decoding.ts';
 
 export interface ProjectFileRead {
   path: string;
@@ -92,7 +93,7 @@ export async function agentContextFile(rawPath: unknown): Promise<AgentContextFi
         kind: 'direct',
         sourceFormat,
         available: false,
-        reason: 'Current prepared text is unavailable; retry after preparation completes or reprocess the source.',
+        reason: preparedTextUnavailable(target.abs, sourceFormat).message,
       };
     }
 
@@ -173,22 +174,15 @@ async function readWholeProjectFile(rawPath: unknown): Promise<ProjectFileRead> 
         throw routeError("Old Word (.doc) files aren't supported. Save it as .docx to open it here.", 415, 'UNSUPPORTED_FORMAT');
       }
     }
-    let snapshot: Awaited<ReturnType<typeof readTextSnapshotAsync>>;
-    try {
-      snapshot = await readTextSnapshotAsync(target.folderRel);
-    } catch (err: unknown) {
-      if ((err as { code?: unknown })?.code !== 'UNSUPPORTED_ENCODING') throw err;
-      // Older exports (Windows-1252 HTML) are readable, never writable: no
-      // version is returned, and every write path still decodes strictly.
-      const legacy = decodeLegacyTextBytes(target.folderRel, await readFileBytesBoundedAsync(target.abs));
-      if (!legacy) throw err;
-      return { path: target.abs, format: format ?? 'txt', content: legacy.content, encoding: legacy.encoding, readOnly: true };
-    }
+    const snapshot = await readTextSnapshotAsync(target.folderRel, 'read_only_source');
     if (snapshot == null) throw routeError('not found', 404, 'FILE_NOT_FOUND');
     return {
       path: target.abs,
       format: format ?? 'txt',
-      ...snapshot,
+      content: snapshot.content,
+      ...(snapshot.encoding
+        ? { encoding: snapshot.encoding, readOnly: true as const }
+        : { version: snapshot.version }),
     };
   }, { path: target.abs, purpose: 'existing_source' }));
 }
@@ -211,16 +205,19 @@ async function readSpreadsheetFile(sourceAbs: string, folderRel: string): Promis
   };
 }
 
-/** Tells the agent whether waiting helps. A failed or cancelled conversion only
- *  comes back after the user chooses Reprocess, which the agent cannot do. */
+/** Tells the agent whether the scheduler is doing work it can wait for. */
 function preparedTextUnavailable(sourceAbs: string, sourceFormat: 'pdf' | 'docx'): Error {
   const kind = sourceFormat.toUpperCase();
   const stopped = stoppedConversion(sourceAbs);
-  if (!stopped) return routeError(`This ${kind}'s text is still being prepared. Try again in a moment.`, 409, 'CONVERSION_NOT_READY');
+  if (stopped?.status !== 'cancelled' && isConversionPending(sourceAbs)) {
+    return routeError(`This ${kind}'s text is still being prepared. Try again in a moment.`, 409, 'CONVERSION_NOT_READY');
+  }
+  if (!stopped) {
+    return routeError(`Prepared text is unavailable for this ${kind}. Ask the user to choose Reprocess on the file in StashBase, or read the original another way.`, 409, 'CONVERSION_NOT_READY');
+  }
   const reason = stopped.status === 'cancelled'
     ? 'preparation was cancelled'
-    : stopped.lastError?.split(/\r?\n/).map((line) => line.trim()).filter((line) => line && !line.startsWith('at ')).at(-1)?.slice(0, 160).replace(/\.$/, '')
-      ?? 'extraction failed';
+    : publicPreparationReason(sourceAbs, stopped.lastError);
   return routeError(
     `Text couldn't be extracted from this ${kind} (${reason}). Ask the user to choose Reprocess on the file in StashBase, or read the original another way.`,
     409,
@@ -228,15 +225,36 @@ function preparedTextUnavailable(sourceAbs: string, sourceFormat: 'pdf' | 'docx'
   );
 }
 
+function publicPreparationReason(sourceAbs: string, lastError?: string): string {
+  let reason = lastError?.split(/\r?\n/).map((line) => line.trim())
+    .filter((line) => line && !line.startsWith('at ')).at(-1);
+  if (!reason) return 'extraction failed';
+  const artifacts = [
+    derivedBatchesFor(sourceAbs), derivedBundleFor(sourceAbs),
+    derivedHtmlFor(sourceAbs), derivedNoteFor(sourceAbs),
+  ];
+  const paths = new Set([...artifacts, ...artifacts.map((artifact) => path.dirname(artifact))]);
+  for (const location of paths) {
+    const native = path.normalize(location);
+    // Python OSError renders paths using repr(), including escaped Windows
+    // separators. The host may also spell the same path with forward slashes.
+    reason = reason.replaceAll(native.replaceAll('\\', '\\\\'), 'preparation output')
+      .replaceAll(native, 'preparation output')
+      .replaceAll(filesystemPath.absolute(location), 'preparation output');
+  }
+  return reason.slice(0, 160).replace(/\.$/, '');
+}
+
 async function readSourceDerivedFile(
   sourceAbs: string,
   folderRel: string,
   sourceFormat: 'pdf' | 'docx',
 ): Promise<ProjectFileRead> {
-  if (!(await pathExistsAsync(folderRel))) throw routeError('not found', 404, 'FILE_NOT_FOUND');
-  const derivedAbs = sourceFormat === 'docx'
-    ? derivedHtmlPathForDocx(sourceAbs)
-    : derivedNoteFor(sourceAbs);
+  const version = await fileStatVersionAsync(folderRel);
+  if (!version) throw routeError('not found', 404, 'FILE_NOT_FOUND');
+  const derivedAbs = preparedTextCandidatePath(sourceAbs, folderRel);
+  const derivedVersion = derivedAbs ? await fileAbsoluteStatVersionAsync(derivedAbs) : null;
+  if (!derivedAbs || !derivedVersion) throw preparedTextUnavailable(sourceAbs, sourceFormat);
   let content: string;
   try {
     content = await readUtf8FileBoundedAsync(derivedAbs);
@@ -244,13 +262,25 @@ async function readSourceDerivedFile(
     if ((err as { code?: unknown })?.code === 'FILE_TOO_LARGE') throw err;
     throw preparedTextUnavailable(sourceAbs, sourceFormat);
   }
-  if (!await currentPreparedTextPathAsync(sourceAbs)) throw preparedTextUnavailable(sourceAbs, sourceFormat);
+  if (await currentPreparedTextPathAsync(sourceAbs, folderRel) !== derivedAbs) {
+    throw preparedTextUnavailable(sourceAbs, sourceFormat);
+  }
+  // Reading and validating happen across filesystem awaits. The artifact and
+  // source that validation certified must still be the ones this read observed.
+  const [currentSource, currentDerived] = await Promise.all([
+    fileStatVersionAsync(folderRel),
+    fileAbsoluteStatVersionAsync(derivedAbs),
+  ]);
+  if (!currentSource) throw routeError('not found', 404, 'FILE_NOT_FOUND');
+  if (currentSource !== version || currentDerived !== derivedVersion || isConversionTextUnavailable(sourceAbs)) {
+    throw preparedTextUnavailable(sourceAbs, sourceFormat);
+  }
   return {
     path: sourceAbs,
     format: sourceFormat === 'docx' ? 'docx-derived-html' : 'pdf-derived-md',
     sourceFormat,
     derived: true,
     content,
-    version: (await fileStatVersionAsync(folderRel)) ?? undefined,
+    version,
   };
 }
