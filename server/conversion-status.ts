@@ -24,6 +24,7 @@ import {
   clearConversionStatusUnder,
   getConversionStatus,
   listConversionStatus,
+  recordExtractorVersion,
   readConversionStatusMap,
   setConversionStatus,
   type ConversionStatusEntry,
@@ -54,42 +55,62 @@ export function hasFailed(sourcePath: string): boolean {
   return getConversionStatus(sourcePath)?.status === 'failed';
 }
 
+/** Why a source's prepared text won't come without a Reprocess: a durable
+ *  failure (with its last error) or an explicit cancellation. */
+export function stoppedConversion(sourcePath: string): { status: 'failed' | 'cancelled'; lastError?: string } | undefined {
+  const entry = getConversionStatus(sourcePath);
+  if (entry?.status !== 'failed' && entry?.status !== 'cancelled') return undefined;
+  return { status: entry.status, ...(entry.lastError ? { lastError: entry.lastError } : {}) };
+}
+
 export function markInFlight(sourcePath: string): void {
   const key = filesystemPath.identity(sourcePath);
   inFlight.add(key);
   progress.set(key, { phase: 'extracting' });
 }
 
+export function clearConversionProgress(sourcePath: string): void {
+  const key = filesystemPath.identity(sourcePath);
+  inFlight.delete(key);
+  progress.delete(key);
+}
+
 /** Success: drop the in-flight marker and clear any stale failure row
  *  from a previous attempt. */
 export function markDone(sourcePath: string): void {
-  const key = filesystemPath.identity(sourcePath);
-  inFlight.delete(key);
-  progress.delete(key);
+  clearConversionProgress(sourcePath);
   clearConversionStatus(sourcePath);
 }
 
-export function markFailed(sourcePath: string, errorMsg: string): void {
-  const key = filesystemPath.identity(sourcePath);
-  inFlight.delete(key);
-  progress.delete(key);
-  setConversionStatus(sourcePath, 'failed', { error: errorMsg, incrementAttempts: true });
+export function markFailed(sourcePath: string, errorMsg: string, extractorVersion?: string): void {
+  clearConversionProgress(sourcePath);
+  setConversionStatus(sourcePath, 'failed', {
+    error: errorMsg,
+    incrementAttempts: true,
+    ...(extractorVersion ? { extractorVersion } : {}),
+  });
+}
+
+export function failedExtractorVersion(sourcePath: string, version: string): string | undefined {
+  const entry = getConversionStatus(sourcePath);
+  if (entry?.status !== 'failed') return undefined;
+  // Failures recorded by an older app have no runtime identity. Preserve the
+  // failure and use this first verified manifest as the baseline.
+  if (!entry.extractorVersion) recordExtractorVersion(sourcePath, version, null);
+  else if (entry.extractorVersion !== version) return entry.extractorVersion;
+  return undefined;
 }
 
 /** Explicit user cancellation is durable so reconcile does not immediately
  * restart the work. It is not counted as a failed inference attempt and is
  * cleared by the same manual Reprocess boundary as a real failure. */
 export function markCancelled(sourcePath: string): void {
-  const key = filesystemPath.identity(sourcePath);
-  inFlight.delete(key);
-  progress.delete(key);
+  clearConversionProgress(sourcePath);
   setConversionStatus(sourcePath, 'cancelled', { error: 'Cancelled by user' });
 }
 
 export function clearRecord(sourcePath: string): void {
-  const key = filesystemPath.identity(sourcePath);
-  inFlight.delete(key);
-  progress.delete(key);
+  clearConversionProgress(sourcePath);
   clearConversionStatus(sourcePath);
 }
 

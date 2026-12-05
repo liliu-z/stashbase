@@ -25,15 +25,18 @@
 import fs, { existsSync } from 'node:fs';
 import path from 'node:path';
 import {
+  clearConversionProgress,
+  clearRecord,
+  failedExtractorVersion,
   isPendingOrFailed,
   markCancelled,
   markDone,
   markFailed,
   markInFlight,
   setProgress,
+  stoppedConversion,
   type ConversionProgress,
 } from './conversion-status.ts';
-import { clearRecord } from './conversion-status.ts';
 import { fromSourcePath, getActiveFolders, registeredRootForAbs, onClose, onSwitch } from './folder.ts';
 import { filesystemPath } from './filesystem-path.ts';
 import type { IndexUpsertResult } from './indexer.ts';
@@ -47,6 +50,7 @@ import {
   yieldToEventLoop,
 } from './indexable.ts';
 import { registerDerivedSource } from './derived-store.ts';
+import { recordExtractorVersion } from './state-db.ts';
 import {
   ConversionScheduler,
   type ConversionCancellationReason,
@@ -62,11 +66,19 @@ const log = logger('conversion');
 interface SourceSignature {
   size: number;
   mtimeMs: number;
+  ctimeMs: number;
+  ino: number;
+  dev: number;
 }
 
 export interface ConversionSpec {
   /** Short label for logs, e.g. `pdf_extract` / `ocr_extract`. */
   kind: string;
+  /** Discovery reads the manifest; execution waits for the actual binary. */
+  extractor?: {
+    version(): Promise<string | undefined>;
+    prepare(signal: AbortSignal, yieldLane: ConversionRunContext['yieldLane']): Promise<string | undefined>;
+  };
   /** Resource lane. DOCX is light; subprocess PDF/OCR work is heavy. */
   lane: ConversionLane;
   /** Initial relative cost within one urgency tier. Lower runs first. */
@@ -250,9 +262,19 @@ export async function cancelConversionAndWait(
   sourcePath: string,
   reason: ConversionCancellationReason = 'user-request',
 ): Promise<boolean> {
-  const cancelled = scheduler.cancelScope(filesystemPath.absolute(sourcePath), reason);
+  const source = filesystemPath.absolute(sourcePath);
+  let statusFailure: { error: unknown } | undefined;
+  if (reason === 'user-request') {
+    if (!scheduler.has(source)) return false;
+    // Publish intent before the scheduler can release a queued task and let
+    // reconciliation discover the source again. On storage failure, retire
+    // the task anyway and leave the pending status write for recovery.
+    try { markCancelled(source); } catch (error) { statusFailure = { error }; }
+  }
+  const cancelled = scheduler.cancelScope(source, reason);
   if (cancelled.length === 0) return false;
   await Promise.allSettled(cancelled.map((item) => item.completion));
+  if (statusFailure) throw statusFailure.error;
   return true;
 }
 
@@ -308,14 +330,17 @@ function sourcePathOf(absPath: string): string {
 function sourceSignature(absPath: string): SourceSignature | null {
   try {
     const st = fs.statSync(absPath);
-    return st.isFile() ? { size: st.size, mtimeMs: st.mtimeMs } : null;
+    return st.isFile()
+      ? { size: st.size, mtimeMs: st.mtimeMs, ctimeMs: st.ctimeMs, ino: st.ino, dev: st.dev }
+      : null;
   } catch {
     return null;
   }
 }
 
 function sameSourceSignature(a: SourceSignature | null, b: SourceSignature | null): boolean {
-  return a != null && b != null && a.size === b.size && a.mtimeMs === b.mtimeMs;
+  return a != null && b != null && a.size === b.size && a.mtimeMs === b.mtimeMs
+    && a.ctimeMs === b.ctimeMs && a.ino === b.ino && a.dev === b.dev;
 }
 
 type ConversionOutcome = 'settled' | 'rediscover';
@@ -326,21 +351,53 @@ async function executeConversion(
   sourcePath: string,
   spec: ConversionSpec,
   context: ConversionRunContext,
+  retryFromVersion?: string,
 ): Promise<ConversionOutcome> {
   const { signal } = context;
   markInFlight(sourcePath);
+  let extractorVersion: string | undefined;
+  let retryClaimed = false;
   const startedWith = sourceSignature(absPath);
   const t0 = Date.now();
   log.info(`${spec.kind}: running ${absPath} → ${path.basename(spec.derivedNote(absPath))} …`);
-  try { (spec.cleanupBeforeConvert ?? spec.cleanupDerived)?.(absPath); } catch (err: unknown) {
-    log.warn(`${spec.kind}: preflight cleanup failed for ${absPath}:`, err);
-  }
   const cleanupFailedOutput = () => {
+    if (retryFromVersion !== undefined && !retryClaimed) return;
     try { (spec.cleanupBeforeConvert ?? spec.cleanupDerived)?.(absPath); } catch (cleanupErr: unknown) {
       log.warn(`${spec.kind}: failed-output cleanup failed for ${absPath}:`, cleanupErr);
     }
   };
+  const releaseInterruptedRetry = () => {
+    if (retryFromVersion === undefined) clearRecord(sourcePath);
+    else if (retryClaimed && extractorVersion) {
+      // A known interruption can recover. Keep the earlier failure and let
+      // the same upgrade try again. An abrupt exit keeps the durable claim.
+      recordExtractorVersion(sourcePath, retryFromVersion, extractorVersion);
+    }
+  };
   try {
+    signal.throwIfAborted();
+    if (spec.extractor) extractorVersion = await spec.extractor.prepare(signal, context.yieldLane);
+    signal.throwIfAborted();
+    const current = sourceSignature(absPath);
+    if (!current) {
+      if (!existsSync(absPath)) clearRecord(sourcePath);
+      return 'settled';
+    }
+    if (!sameSourceSignature(startedWith, current)) {
+      clearRecord(sourcePath);
+      return 'rediscover';
+    }
+    if (retryFromVersion !== undefined) {
+      // Download or installation can wait outside the lane, then fail,
+      // cancel, or be interrupted. Only an actual ready extractor claims
+      // the retry, immediately before its native work starts.
+      if (!extractorVersion || extractorVersion === retryFromVersion) return 'settled';
+      if (!recordExtractorVersion(sourcePath, extractorVersion, retryFromVersion)) return 'settled';
+      retryClaimed = true;
+    }
+    try { (spec.cleanupBeforeConvert ?? spec.cleanupDerived)?.(absPath); } catch (err: unknown) {
+      log.warn(`${spec.kind}: preflight cleanup failed for ${absPath}:`, err);
+    }
     await spec.convert(
       absPath,
       (progress) => setProgress(sourcePath, progress),
@@ -373,12 +430,12 @@ async function executeConversion(
       const indexSizeError = indexableFileSizeError(noteAbs);
       if (indexSizeError) {
         cleanupFailedOutput();
-        markFailed(sourcePath, `extracted text could not be indexed: ${indexSizeError}`);
+        markFailed(sourcePath, `extracted text could not be indexed: ${indexSizeError}`, extractorVersion);
         return 'settled';
       }
       if (hasNoExtractableText(noteAbs)) {
         cleanupFailedOutput();
-        markFailed(sourcePath, 'extracted text is empty, so this file is not searchable');
+        markFailed(sourcePath, 'extracted text is empty, so this file is not searchable', extractorVersion);
         return 'settled';
       }
       setProgress(sourcePath, { phase: 'indexing' });
@@ -418,6 +475,12 @@ async function executeConversion(
     // Deleted, cancelled, changed and transient runs are expected outcomes;
     // only a conversion that leaves the source failed is a warning.
     log.info(`${spec.kind}: stopped for ${absPath}: ${error.message}`);
+    // A user can cancel while an earlier abort is already draining. The
+    // scheduler's signal keeps its first reason, but the user's intent wins.
+    if (signal.aborted && (signal.reason === 'user-request' || stoppedConversion(sourcePath)?.status === 'cancelled')) {
+      cleanupFailedOutput();
+      return 'settled';
+    }
     if (!existsSync(absPath)) {
       try { spec.cleanupDerived?.(absPath); } catch (cleanupErr: unknown) {
         log.warn(`${spec.kind}: derived cleanup failed for deleted source ${absPath}:`, cleanupErr);
@@ -426,31 +489,32 @@ async function executeConversion(
       return 'settled';
     }
     if (signal.aborted) {
-      try { (spec.cleanupBeforeConvert ?? spec.cleanupDerived)?.(absPath); } catch (cleanupErr: unknown) {
-        log.warn(`${spec.kind}: cancelled-conversion cleanup failed for ${absPath}:`, cleanupErr);
-      }
+      cleanupFailedOutput();
       const reason = signal.reason as ConversionCancellationReason | undefined;
-      if (reason === 'user-request') markCancelled(sourcePath);
-      else clearRecord(sourcePath);
-      return reason === 'folder-removed' || reason === 'source-change' ? 'rediscover' : 'settled';
+      if (reason === 'folder-removed' || reason === 'source-change') {
+        clearRecord(sourcePath);
+        return 'rediscover';
+      }
+      releaseInterruptedRetry();
+      return 'settled';
     }
     if (!sameSourceSignature(startedWith, sourceSignature(absPath))) {
       clearRecord(sourcePath);
       return 'rediscover';
     }
-    if (isTransientConversionError(error)) {
-      try { (spec.cleanupBeforeConvert ?? spec.cleanupDerived)?.(absPath); } catch (cleanupErr: unknown) {
-        log.warn(`${spec.kind}: transient-conversion cleanup failed for ${absPath}:`, cleanupErr);
-      }
-      clearRecord(sourcePath);
+    if (isTransientConversionError(error) || (retryFromVersion !== undefined && !retryClaimed)) {
+      cleanupFailedOutput();
+      releaseInterruptedRetry();
       return 'settled';
     }
     try { spec.cleanupDerived?.(absPath); } catch (cleanupErr: unknown) {
       log.warn(`${spec.kind}: failed-conversion cleanup failed for ${absPath}:`, cleanupErr);
     }
     log.warn(`${spec.kind}: failed for ${absPath}:`, error);
-    markFailed(sourcePath, error.message);
+    markFailed(sourcePath, error.message, extractorVersion);
     return 'settled';
+  } finally {
+    clearConversionProgress(sourcePath);
   }
 }
 
@@ -461,6 +525,7 @@ function runConversion(
   spec: ConversionSpec,
   urgency: ConversionUrgency,
   cost: number,
+  retryFromVersion?: string,
 ): Promise<void> {
   registerDerivedSource(absPath);
   let rediscoverAfterFinish = false;
@@ -473,7 +538,7 @@ function runConversion(
       ? (signal) => spec.classifyCost!(absPath, signal)
       : undefined,
     run: async (context) => {
-      const outcome = await executeConversion(absPath, sourcePath, spec, context);
+      const outcome = await executeConversion(absPath, sourcePath, spec, context, retryFromVersion);
       rediscoverAfterFinish = outcome === 'rediscover';
     },
     onSettled: () => {
@@ -487,8 +552,10 @@ function runConversion(
   });
   if (scheduled.created) {
     spec.onScheduled?.(absPath, scheduled.completion, urgency);
-    try { (spec.cleanupBeforeConvert ?? spec.cleanupDerived)?.(absPath); } catch (err: unknown) {
-      log.warn(`${spec.kind}: enqueue cleanup failed for ${absPath}:`, err);
+    if (retryFromVersion === undefined) {
+      try { (spec.cleanupBeforeConvert ?? spec.cleanupDerived)?.(absPath); } catch (err: unknown) {
+        log.warn(`${spec.kind}: enqueue cleanup failed for ${absPath}:`, err);
+      }
     }
     log.info(`${spec.kind}: queued ${absPath} → ${path.basename(spec.derivedNote(absPath))}`);
   }
@@ -543,22 +610,23 @@ export async function indexFreshDerived(
   if (isPendingOrFailed(sourcePath) || scheduler.has(sourcePath)) return null;
   if (!derivedIsFresh(spec, absPath)) return null;
   const derivedAbs = spec.derivedNote(absPath);
-  const result = await indexDerivedNote?.(absPath, derivedAbs);
-  markDone(sourcePath);
-  return result ?? null;
+  // Reindexing owns no conversion state. A new run or cancellation can
+  // publish status while the indexer is working.
+  return await indexDerivedNote?.(absPath, derivedAbs) ?? null;
 }
 
 /** Reconcile hook: walk `folderAbs` for convertible sources and queue any
  *  that need converting. The decision is pure disk + memory truth:
- *  fresh derived text exists → nothing to do; conversion running or failure
- *  recorded → leave it (Retry is a human decision); otherwise queue.
+ *  fresh derived text exists → nothing to do; conversion running or stopped
+ *  → leave it unless a failed managed extractor has changed; otherwise queue.
  *  Idempotent across crashes — no persisted in-flight state to reclaim. */
 export async function discoverNewSources(
   folderAbs: string,
   spec: ConversionSpec,
-  queueConversion: (absPath: string) => void = defaultDiscoveryQueue(spec),
+  queueConversion: (absPath: string, retryFromVersion?: string) => void = defaultDiscoveryQueue(spec),
 ): Promise<void> {
-  await walkSources(folderAbs, '', spec.matches, (_rel, abs) => discoverSource(abs, spec, queueConversion));
+  const extractorVersion = await spec.extractor?.version();
+  await walkSources(folderAbs, '', spec.matches, (_rel, abs) => discoverSource(abs, spec, queueConversion, extractorVersion));
 }
 
 export interface UnreadableSourceDirectory {
@@ -588,8 +656,9 @@ export async function collectSourceCandidates(
 export async function discoverCandidateSources(
   candidates: readonly string[],
   spec: ConversionSpec,
-  queueConversion: (absPath: string) => void = defaultDiscoveryQueue(spec),
+  queueConversion: (absPath: string, retryFromVersion?: string) => void = defaultDiscoveryQueue(spec),
 ): Promise<void> {
+  const extractorVersion = await spec.extractor?.version();
   let candidatesSinceYield = 0;
   for (const abs of candidates) {
     candidatesSinceYield += 1;
@@ -597,25 +666,31 @@ export async function discoverCandidateSources(
       candidatesSinceYield = 0;
       await yieldToEventLoop();
     }
-    if (spec.matches(path.basename(abs))) discoverSource(abs, spec, queueConversion);
+    if (spec.matches(path.basename(abs))) discoverSource(abs, spec, queueConversion, extractorVersion);
   }
 }
 
-function defaultDiscoveryQueue(spec: ConversionSpec): (absPath: string) => void {
-  return (abs) => {
+function defaultDiscoveryQueue(spec: ConversionSpec): (absPath: string, retryFromVersion?: string) => void {
+  return (abs, retryFromVersion) => {
     const sourcePath = sourcePathOf(abs);
-    runConversion(abs, sourcePath, spec, 'background', spec.cost);
+    runConversion(abs, sourcePath, spec, 'background', spec.cost, retryFromVersion);
   };
 }
 
 function discoverSource(
   abs: string,
   spec: ConversionSpec,
-  queueConversion: (absPath: string) => void,
+  queueConversion: (absPath: string, retryFromVersion?: string) => void,
+  extractorVersion?: string,
 ): void {
-  if (derivedIsFresh(spec, abs)) return;
   const sourcePath = sourcePathOf(abs);
-  if (isPendingOrFailed(sourcePath) || scheduler.has(sourcePath)) return;
+  if (scheduler.has(sourcePath)) return;
+  if (isPendingOrFailed(sourcePath)) {
+    const previous = extractorVersion ? failedExtractorVersion(sourcePath, extractorVersion) : undefined;
+    if (previous !== undefined) queueConversion(abs, previous);
+    return;
+  }
+  if (derivedIsFresh(spec, abs)) return;
   log.info(`reconcile: queueing untracked ${spec.kind} source ${sourcePath}`);
   queueConversion(abs);
 }

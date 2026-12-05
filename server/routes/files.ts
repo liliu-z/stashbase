@@ -27,7 +27,7 @@ import { saveFileContent, upsertSavedFile } from '../file-save.ts';
 import { readTextSnapshotAsync } from '../text-file-transaction.ts';
 import { readGenericFilePreview } from '../generic-file-preview.ts';
 import { readDelimitedTable } from '../delimited-table.ts';
-import { documentAssetVersionAsync } from '../document-asset-version.ts';
+import { documentAssetInfoAsync } from '../document-asset-version.ts';
 import { mountFileAssetRoutes } from './file-assets.ts';
 import { mountFileMutationRoutes } from './file-mutations.ts';
 import { createInteractiveNote } from '../interactive-note.ts';
@@ -270,8 +270,9 @@ export function mount(
       try {
         const status = await fileHeadStatusAsync(name);
         if (status === 204) {
-          const version = await documentAssetVersionAsync(name);
-          if (version) res.setHeader('x-stashbase-file-version', version);
+          const asset = await documentAssetInfoAsync(name);
+          if (asset) res.setHeader('x-stashbase-file-version', asset.version);
+          if (asset?.encoding) res.setHeader('x-stashbase-file-encoding', asset.encoding);
         }
         res.sendStatus(status);
       } catch (err: unknown) {
@@ -364,18 +365,20 @@ export function mount(
         if (!format) return res.status(415).json({ error: 'unsupported format' });
         let snapshot;
         try {
-          snapshot = await readTextSnapshotAsync(name);
+          snapshot = await readTextSnapshotAsync(name, 'read_only_source');
         } catch (err: unknown) {
-          if ((err as { code?: unknown })?.code !== 'UNSUPPORTED_ENCODING') throw err;
+          const failure = err as { code?: unknown; sourceVersion?: unknown };
+          if (failure?.code !== 'UNSUPPORTED_ENCODING' || typeof failure.sourceVersion !== 'string'
+              || (format !== 'txt' && format !== 'csv')) throw err;
           return res.json(
             documentTextSourceResponseSchema.parse({
               name,
               format,
               content: '',
-              version: (await fileVersionAsync(name)) ?? undefined,
+              version: failure.sourceVersion,
               error: {
                 code: 'UNSUPPORTED_ENCODING',
-                message: err instanceof Error ? err.message : String(err),
+                message: (err instanceof Error ? err.message : String(err)).slice(0, 500),
               },
             }),
           );

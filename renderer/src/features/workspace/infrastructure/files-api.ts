@@ -4,7 +4,11 @@
  * the server rejects — and they report a folder that moved under an open
  * window as a 409, so scope loss is read from the body as well as the status.
  */
-import { FilesError, type FilesPort } from '@/features/workspace/application/ports';
+import {
+  FilesError,
+  type FilesOperationFailure,
+  type FilesPort,
+} from '@/features/workspace/application/ports';
 import { joinTreePath, type WorkspaceListing } from '@/features/workspace/domain/tree';
 import {
   request,
@@ -55,6 +59,24 @@ function mapListing(listing: WorkspaceFilesWire): WorkspaceListing {
  *  and a name the server refuses outright. */
 function operationFailure({ response, serverMessage }: TransportFailure): FilesError {
   const failure = workspaceFailureSchema.safeParse(response.body);
+  const detail = serverMessage === null ? undefined : { cause: new Error(serverMessage) };
+  const code = failure.success ? failure.data.code : undefined;
+  if (code === 'COMPANION_LINKS_UNREADABLE')
+    return new FilesError(
+      'companion-links-unreadable',
+      'The document links cannot be safely updated.',
+      detail,
+    );
+  if (code === 'FILE_MOVE_PARTIAL')
+    return new FilesError('move-partial', 'The file move was partially applied.', detail);
+  if (response.status === 404)
+    return new FilesError('entry-missing', 'That file or folder is no longer available.', detail);
+  if (response.status === 415)
+    return new FilesError(
+      'entry-unsupported',
+      'StashBase cannot change this kind of file or folder.',
+      detail,
+    );
   const folderChanged =
     response.status === 409 && failure.success && failure.data.code === 'FOLDER_CHANGED';
   const scopeLost =
@@ -64,7 +86,7 @@ function operationFailure({ response, serverMessage }: TransportFailure): FilesE
   const unauthorized =
     response.status === 401 || response.status === 403 || response.status === 410;
   const conflict = response.status === 409 && !folderChanged;
-  const rejected = response.status === 400 || response.status === 404 || response.status === 415;
+  const rejected = response.status === 400;
   return new FilesError(
     scopeLost
       ? 'scope-lost'
@@ -84,7 +106,7 @@ function operationFailure({ response, serverMessage }: TransportFailure): FilesE
           : rejected
             ? 'That name cannot be used.'
             : 'The files are unavailable.',
-    serverMessage === null ? undefined : { cause: new Error(serverMessage) },
+    detail,
   );
 }
 
@@ -97,7 +119,7 @@ function files(
   path: string,
   signal: AbortSignal,
   extra?: { body?: unknown; method?: TransportRequest['method'] },
-): TransportRequest<'conflict' | 'rejected' | 'outcome-unknown'> {
+): TransportRequest<FilesOperationFailure> {
   return {
     ...(extra?.body === undefined ? {} : { body: extra.body }),
     error: FilesError,
@@ -111,11 +133,14 @@ function files(
 
 /** The server settles a created or renamed entry's own path, and answers with
  *  it under either key. */
-const entryPathSchema: ResponseSchema<{ path: string }> = {
+const entryPathSchema: ResponseSchema<{ path: string; linksSkipped?: string[] }> = {
   safeParse(input) {
     const parsed = workspaceEntryPathResponseSchema.safeParse(input);
-    const path = parsed.success ? (parsed.data.name ?? parsed.data.path) : undefined;
-    return path === undefined ? { success: false } : { success: true, data: { path } };
+    if (!parsed.success) return { success: false };
+    const { name, path = name, linksSkipped } = parsed.data;
+    return path === undefined
+      ? { success: false }
+      : { success: true, data: { path, ...(linksSkipped?.length ? { linksSkipped } : {}) } };
   },
 };
 

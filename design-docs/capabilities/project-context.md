@@ -39,6 +39,10 @@ an empty project and a conversation without references are valid.
 - Explicit source cancellation remains stopped until Reprocess. Shutdown interruption
   is recoverable. Storage failure must not report durable cancellation or silently
   restart work whose state cannot be established.
+- Folder reconciliation retries a recorded PDF/OCR extraction failure once when
+  the managed extractor changes. The native retry is claimed when the replacement
+  extractor is ready. Failures without a recorded runtime identity use the
+  first observed manifest as their baseline.
 
 ## Retrieval and Access Differences
 
@@ -49,7 +53,10 @@ as code and configuration. Prepared text is the first choice for project PDFs,
 DOCX, and XLSX; missing, incomplete, or insufficient text, or a request for
 original-source analysis, permits inspecting the original content with native
 tools. These choices preserve the requested scope, file-write intent, and
-runtime permissions, including for installations.
+runtime permissions, including for installations. When prepared text is
+unavailable, the read distinguishes work actually scheduled, stopped preparation
+with its last reason, and missing preparation with no active work. For stopped
+or missing preparation it suggests Reprocess or reading the original.
 
 | Caller or mode | Required behavior |
 |---|---|

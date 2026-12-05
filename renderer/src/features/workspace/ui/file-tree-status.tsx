@@ -35,3 +35,21 @@ export function FileTreeUnavailable({ error, onRetry }: FileTreeUnavailableProps
     </div>
   );
 }
+
+export function FileTreeSkippedLinks({ paths }: { paths: readonly string[] }) {
+  if (paths.length === 0) return null;
+  return (
+    <details className="px-2 pt-2 text-caption text-muted-foreground">
+      <summary className="cursor-pointer">
+        <span role="status">
+          Links skipped in {paths.length} {paths.length === 1 ? 'file' : 'files'}
+        </span>
+      </summary>
+      <ul className="max-h-28 overflow-auto py-1 pl-4 break-all">
+        {paths.map((path) => (
+          <li key={path}>{path}</li>
+        ))}
+      </ul>
+    </details>
+  );
+}

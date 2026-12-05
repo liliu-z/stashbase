@@ -313,3 +313,49 @@ test('HTTP search keeps wire modes while defaults follow current key configurati
   assert.equal((await explicit.json() as { code: string }).code, 'EMBEDDER_KEY_REQUIRED');
   assert.equal((await request('invalid')).status, 400);
 });
+
+test('create-project enforces active session validation and blocks cross-project nesting', async (t) => {
+  const { createProjectFolder } = await import('../agent-projects.ts');
+  const sessionId = 'create-project-scope-session';
+  registerAttributedAgentSession(sessionId, {
+    agentId: 'claude',
+    windowId: 'w-a',
+    boundFolder: () => '/tmp/proj-a',
+    turnInFlight: () => true,
+  });
+  t.after(() => unregisterAttributedAgentSession(sessionId));
+
+  const operations = createProjectOperations({
+    createProject: (input) => createProjectFolder(input, {
+      folderHome: () => '/tmp/folder-home',
+      memberRoots: () => ['/tmp/proj-a', '/tmp/proj-b'],
+      register: () => {},
+      noteTreeChanged: () => {},
+      syncFolder: async () => {},
+      assertAvailable: () => {},
+    }),
+  });
+  const app = express();
+  app.use(express.json());
+  mount(app, operations);
+  const server = app.listen(0, '127.0.0.1');
+  t.after(() => { server.closeAllConnections(); server.close(); });
+  await new Promise<void>((resolve) => server.once('listening', resolve));
+  const address = server.address();
+  assert.ok(address && typeof address === 'object');
+  const url = `http://127.0.0.1:${address.port}/api/project/create-project`;
+
+  const retired = await fetch(url, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'x-stashbase-agent-session-id': 'retired' },
+    body: JSON.stringify({ name: 'NewProj' }),
+  });
+  assert.equal(retired.status, 409);
+
+  const crossProject = await fetch(url, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'x-stashbase-agent-session-id': sessionId },
+    body: JSON.stringify({ name: 'Nested', location: '/tmp/proj-b' }),
+  });
+  assert.equal(crossProject.status, 403);
+});

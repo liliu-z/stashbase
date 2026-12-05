@@ -15,6 +15,7 @@ export interface ConversionStatusEntry {
   lastError?: string;
   lastAttemptAt: string;
   doneAt?: string;
+  extractorVersion?: string;
 }
 
 const nodeRequire = createRequire(import.meta.url);
@@ -22,7 +23,11 @@ const nodeRequire = createRequire(import.meta.url);
 let DatabaseCtor: typeof BetterSqlite3 | null | undefined;
 let db: BetterSqlite3.Database | null = null;
 let dbPath: string | null = null;
-type StatusWrite = { pathKey: string; status: ConversionStatus; opts: { error?: string; incrementAttempts?: boolean } };
+type StatusWrite = {
+  pathKey: string;
+  status: ConversionStatus;
+  opts: { error?: string; incrementAttempts?: boolean; extractorVersion?: string };
+};
 // Failed terminal writes remain pending in this process. Reads fail closed until
 // storage is usable, then replay them before discovery can admit more work.
 const pendingWrites = new Map<string, Map<string, StatusWrite>>();
@@ -155,11 +160,19 @@ function initializeSchema(conn: BetterSqlite3.Database): void {
       attempts INTEGER NOT NULL DEFAULT 0,
       last_error TEXT,
       last_attempt_at TEXT NOT NULL,
-      done_at TEXT
+      done_at TEXT,
+      extractor_version TEXT
     );
     CREATE INDEX IF NOT EXISTS conversions_status_idx ON conversions(status, last_attempt_at);
     CREATE UNIQUE INDEX IF NOT EXISTS conversions_path_identity_idx ON conversions(path_identity);
   `);
+  const hasExtractorVersion = () => (conn.pragma('table_info(conversions)') as Array<{ name: string }>)
+    .some(({ name }) => name === 'extractor_version');
+  if (!hasExtractorVersion()) {
+    conn.transaction(() => {
+      if (!hasExtractorVersion()) conn.exec('ALTER TABLE conversions ADD COLUMN extractor_version TEXT');
+    }).immediate();
+  }
 }
 
 export function readConversionStatusMap(): Record<string, ConversionStatusEntry> {
@@ -188,7 +201,7 @@ export function getConversionStatus(pathKey: string): ConversionStatusEntry | un
   const conn = getStateDb();
   const row = conn.prepare(`
     SELECT status, attempts, last_error AS lastError,
-           last_attempt_at AS lastAttemptAt, done_at AS doneAt
+           last_attempt_at AS lastAttemptAt, done_at AS doneAt, extractor_version AS extractorVersion
     FROM conversions
     WHERE path_identity = ?
     LIMIT 1
@@ -200,11 +213,12 @@ export function getConversionStatus(pathKey: string): ConversionStatusEntry | un
     lastAttemptAt: row.lastAttemptAt,
     ...(row.lastError ? { lastError: row.lastError } : {}),
     ...(row.doneAt ? { doneAt: row.doneAt } : {}),
+    ...(row.extractorVersion ? { extractorVersion: row.extractorVersion } : {}),
   };
 }
 
 
-export function setConversionStatus(pathKey: string, status: ConversionStatus, opts: { error?: string; incrementAttempts?: boolean } = {}): void {
+export function setConversionStatus(pathKey: string, status: ConversionStatus, opts: StatusWrite['opts'] = {}): void {
   const target = stateDbPath();
   let pending = pendingWrites.get(target);
   if (!pending) { pending = new Map(); pendingWrites.set(target, pending); }
@@ -219,14 +233,15 @@ function writeStatus(conn: BetterSqlite3.Database, { pathKey, status, opts }: St
   const pathIdentity = filesystemPath.identity(sourcePath);
   const now = new Date().toISOString();
   conn.prepare(`
-    INSERT INTO conversions (path, path_identity, status, attempts, last_error, last_attempt_at, done_at)
-    VALUES (@path, @pathIdentity, @status, @attempts, @lastError, @lastAttemptAt, @doneAt)
+    INSERT INTO conversions (path, path_identity, status, attempts, last_error, last_attempt_at, done_at, extractor_version)
+    VALUES (@path, @pathIdentity, @status, @attempts, @lastError, @lastAttemptAt, @doneAt, @extractorVersion)
     ON CONFLICT(path_identity) DO UPDATE SET
       status = excluded.status,
       attempts = excluded.attempts,
       last_error = excluded.last_error,
       last_attempt_at = excluded.last_attempt_at,
-      done_at = excluded.done_at
+      done_at = excluded.done_at,
+      extractor_version = excluded.extractor_version
   `).run({
     path: sourcePath,
     pathIdentity,
@@ -235,7 +250,17 @@ function writeStatus(conn: BetterSqlite3.Database, { pathKey, status, opts }: St
     lastError: opts.error ?? null,
     lastAttemptAt: now,
     doneAt: status === 'done' ? now : null,
+    extractorVersion: opts.extractorVersion ?? null,
   });
+}
+
+/** Records the first observed runtime for old failures, or claims one retry on
+ *  a different runtime before any native work starts. */
+export function recordExtractorVersion(pathKey: string, version: string, previous: string | null): boolean {
+  return getStateDb().prepare(`
+    UPDATE conversions SET extractor_version = ?
+    WHERE path_identity = ? AND status = 'failed' AND extractor_version IS ?
+  `).run(version, filesystemPath.identity(pathKey), previous).changes === 1;
 }
 
 export function clearConversionStatus(pathKey: string): void {

@@ -29,7 +29,8 @@ import type { AgentAccessMode } from '../../shared/agent-runtime.ts';
 import { DIRECTORY_LINK } from './filesystem-links.ts';
 
 function modeHarness(access: AgentAccessMode, folder = '/workspace', nativeStart = true, abortFailure = false, diagnostic?: () => unknown,
-  review?: (signal?: AbortSignal) => Promise<string>, abort?: () => Promise<void>) {
+  review?: (signal?: AbortSignal) => Promise<string>, abort?: () => Promise<void>,
+  acknowledgePermission?: (id: string) => Promise<void>) {
   const ws = new FakeWebSocket();
   const feed = new EventEmitter();
   const prompts: Array<{ agent: string }> = [];
@@ -54,7 +55,11 @@ function modeHarness(access: AgentAccessMode, folder = '/workspace', nativeStart
           },
           abort: async () => { if (abortFailure) throw new Error('Abort transport failed'); await abort?.(); return { data: true }; },
         },
-        postSessionIdPermissionsPermissionId: async (reply: typeof replies[number]) => { replies.push(reply); return { data: true }; },
+        postSessionIdPermissionsPermissionId: async (reply: typeof replies[number]) => {
+          replies.push(reply);
+          await acknowledgePermission?.(reply.path.permissionID);
+          return { data: true };
+        },
       } as never;
     },
     models: async () => [],
@@ -507,12 +512,83 @@ test('Default approvals wait for MCP arguments and Stop rejects late grants', as
   assert.deepEqual(harness.replies.map(reply => [reply.path.permissionID, reply.body.response]), [['early', 'once'], ['late', 'reject']]);
 });
 
-function nativeCommandPermission(id: string) {
+function nativeCommandPermission(id: string, metadata: Record<string, unknown> = { command: 'python3 count_words.py note.md' },
+  patterns = ['*'], always = ['*']) {
   return { type: 'permission.asked', properties: {
-    id, sessionID: 'mode-session', permission: 'bash', patterns: ['*'], always: ['*'],
-    metadata: { command: 'wc -w note.md' }, tool: { messageID: 'message', callID: id },
+    id, sessionID: 'mode-session', permission: 'bash', patterns, always,
+    metadata, tool: { messageID: 'message', callID: id },
   } };
 }
+
+test('Auto keeps one-time shell decisions and lets a chat remember only explicit project moves', async (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'stashbase-move-permission-'));
+  const project = path.join(root, 'project');
+  const other = path.join(root, 'other');
+  fs.mkdirSync(project);
+  fs.mkdirSync(other);
+  let acknowledge!: () => void;
+  const delayed = new Promise<void>((resolve) => { acknowledge = resolve; });
+  const harness = modeHarness('auto', project, true, false, undefined, async () => 'ASK', undefined,
+    async (id) => { if (id === 'after-mode') await delayed; });
+  t.after(() => {
+    harness.session.dispose();
+    fs.rmSync(root, { recursive: true, force: true });
+  });
+  const shell = (id: string, command: string) => harness.feed.emit('event',
+    nativeCommandPermission(id, { command }));
+  const move = (id: string, destination: string) => harness.feed.emit('event', {
+    type: 'permission.asked', properties: {
+      id, sessionID: 'mode-session', permission: 'stashbase_move_file',
+      metadata: { path: path.join(project, 'plan.md'), new_path: destination },
+      tool: { messageID: 'message', callID: id },
+    },
+  });
+  const cards = () => harness.events().filter(event => event.t === 'permission').map(card => [card.id, card.approvalScopes]);
+  const replies = () => harness.replies.map(reply => [reply.path.permissionID, reply.body.response]);
+  await settle();
+  harness.send({ t: 'prompt', text: 'Tidy the minutes folder' });
+  await settle();
+  shell('list', 'pwd');
+  shell('shell', 'mv a.md minutes/a.md');
+  move('move', path.join(project, 'archive', 'plan.md'));
+  await settle();
+  assert.equal(harness.reviews.length, 0);
+  assert.deepEqual(cards(), [['shell', undefined], ['move', ['session']]]);
+  harness.send({ t: 'permission-reply', id: 'shell', allow: true, scope: 'session' });
+  harness.send({ t: 'permission-reply', id: 'move', allow: true, scope: 'session' });
+  await settle();
+  move('again', path.join(project, 'archive', 'new.md'));
+  move('outside', path.join(other, 'plan.md'));
+  shell('shell-again', 'mv b.md minutes/b.md');
+  shell('compound', 'mv c.md minutes/c.md; mv d.md minutes/d.md');
+  await settle();
+  assert.deepEqual(replies(), [['list', 'once'], ['shell', 'once'], ['move', 'once'], ['again', 'once']]);
+  assert.deepEqual(cards().slice(2), [
+    ['outside', undefined], ['shell-again', undefined], ['compound', undefined],
+  ]);
+  harness.feed.emit('event', { type: 'session.idle', properties: { sessionID: 'mode-session' } });
+  await settle();
+  harness.send({ t: 'set-mode', mode: 'default' });
+  harness.send({ t: 'prompt', text: 'Move one more' });
+  await settle();
+  move('after-mode', path.join(project, 'archive', 'later.md'));
+  await settle();
+  assert.deepEqual(cards().at(-1), ['after-mode', ['session']]);
+  assert.equal(replies().length, 4);
+  harness.send({ t: 'permission-reply', id: 'after-mode', allow: true, scope: 'session' });
+  await settle();
+  harness.feed.emit('event', { type: 'session.idle', properties: { sessionID: 'mode-session' } });
+  await settle();
+  harness.send({ t: 'set-mode', mode: 'auto' });
+  harness.send({ t: 'set-mode', mode: 'default' });
+  harness.send({ t: 'prompt', text: 'Start another move' });
+  await settle();
+  acknowledge();
+  await settle();
+  move('after-ack', path.join(project, 'archive', 'final.md'));
+  await settle();
+  assert.deepEqual(cards().at(-1), ['after-ack', ['session']], 'a late reply cannot restore a cleared move grant');
+});
 
 test('Default Auto reviews a pending command once and grants only that action', async (t) => {
   const harness = modeHarness('auto', '/workspace', true, false, undefined, async () => 'ALLOW');
@@ -657,7 +733,13 @@ test('bundled OpenCode inherits launch plumbing but no ambient credentials or in
   });
 });
 
-test('StashBase Agent commands find installed Node from a macOS desktop PATH', { skip: process.platform !== 'darwin' }, () => {
+test('StashBase Agent commands find installed Node from a macOS desktop PATH', { skip: process.platform !== 'darwin' }, (t) => {
+  const cliHome = fs.mkdtempSync(path.join(os.tmpdir(), 'stashbase-desktop-cli-'));
+  t.after(() => fs.rmSync(cliHome, { recursive: true, force: true }));
+  const bin = path.join(cliHome, '.local', 'bin');
+  fs.mkdirSync(bin, { recursive: true });
+  fs.symlinkSync(process.execPath, path.join(bin, 'node'));
+  t.mock.method(os, 'homedir', () => cliHome);
   const result = spawnSync('/bin/zsh', ['-c', 'node -p process.versions.node'], {
     encoding: 'utf8',
     env: safeOpenCodeInheritedEnvironment({ PATH: '/usr/bin:/bin:/usr/sbin:/sbin', SHELL: '/bin/zsh' }),

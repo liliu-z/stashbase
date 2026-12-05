@@ -4,7 +4,17 @@ import test from 'node:test';
 
 import express from 'express';
 
-import { createRendererOriginPolicy } from './renderer-origin.ts';
+import { createRendererOriginPolicy, isAllowedLoopbackHost } from './renderer-origin.ts';
+
+test('loopback host validation blocks DNS rebinding hostnames and wrong ports', () => {
+  assert.equal(isAllowedLoopbackHost('127.0.0.1:4321', 4321), true);
+  assert.equal(isAllowedLoopbackHost('localhost:4321', 4321), true);
+  assert.equal(isAllowedLoopbackHost('[::1]:4321', 4321), true);
+  assert.equal(isAllowedLoopbackHost('127.0.0.1:9999', 4321), false);
+  assert.equal(isAllowedLoopbackHost('evil.example:4321', 4321), false);
+  assert.equal(isAllowedLoopbackHost('127.0.0.1.evil.example:4321', 4321), false);
+  assert.equal(isAllowedLoopbackHost(undefined, 4321), false);
+});
 
 test('renderer origin policy allows the exact app origin and answers preflight', async (t) => {
   const app = express();
@@ -39,14 +49,11 @@ test('renderer origin policy allows the exact app origin and answers preflight',
   });
   assert.equal(allowed.status, 200);
   assert.equal(allowed.headers.get('access-control-allow-origin'), 'app://renderer');
-  assert.match(
-    allowed.headers.get('access-control-expose-headers') ?? '',
-    /x-stashbase-file-version/ui,
-  );
   assert.equal(allowed.headers.get('vary'), 'Origin');
-  assert.match(allowed.headers.get('access-control-expose-headers') ?? '', /x-request-id/u);
-  assert.match(allowed.headers.get('access-control-expose-headers') ?? '', /x-stashbase-operation-id/u);
-  assert.match(allowed.headers.get('access-control-expose-headers') ?? '', /x-stashbase-diagnostic-id/u);
+  assert.deepEqual(new Set(allowed.headers.get('access-control-expose-headers')?.split(', ')), new Set([
+    'x-stashbase-file-version', 'x-stashbase-file-encoding', 'x-request-id',
+    'x-stashbase-operation-id', 'x-stashbase-diagnostic-id',
+  ]));
 
   const preflight = await fetch(`${baseUrl}/api/projects`, {
     method: 'OPTIONS',
@@ -80,6 +87,9 @@ test('renderer origin policy allows the exact app origin and answers preflight',
       assert.equal(response.status, 200);
       assert.equal(response.headers.get('access-control-allow-origin'), 'null');
       assert.equal(response.headers.get('access-control-allow-methods'), 'GET, HEAD');
+      assert.deepEqual(new Set(response.headers.get('access-control-expose-headers')?.split(', ')), new Set([
+        'x-stashbase-file-version', 'x-stashbase-file-encoding', 'x-request-id',
+      ]));
     }
   }
   for (const [route, method, origin] of [

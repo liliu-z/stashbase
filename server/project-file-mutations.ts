@@ -10,6 +10,7 @@ import {
   pathExistsAsync,
   readTextAsync,
   renameOnDiskAsync,
+  planBundleRenameAsync,
 } from './active-file-operations.ts';
 import { filesystemPath } from './filesystem-path.ts';
 import { isSameExistingPathAsync, resolveSafe, resolveSafeAsync } from './file-paths.ts';
@@ -25,7 +26,6 @@ import {
 import { readProjectFile } from './project-file-reader.ts';
 import { applyRenamePlanAsync, planRenameLinksAsync, type RenameEntry } from './links.ts';
 import { errorCode, errorMessage, logger } from './log.ts';
-import { bundleRenameEntryAsync } from './rename-helpers.ts';
 import { indexer } from './state.ts';
 import { noteTreeChanged } from './watcher.ts';
 import { isWriteDiagnosticActive, writeDiagnosticEvidence, writeDiagnosticStep } from './write-diagnostic-context.ts';
@@ -59,6 +59,13 @@ export async function editProjectFile(
   const { next, replacements } = writeDiagnosticStep('edit_match', 'match_edit_text', () => {
     if (current.derived) {
       throw routeError('edit_file cannot edit derived PDF, DOCX or XLSX text; create or edit a UTF-8 text source file instead', 415, 'UNSUPPORTED_FORMAT');
+    }
+    if (current.readOnly) {
+      throw routeError(
+        `edit_file cannot edit read-only ${current.encoding ?? 'non-UTF-8'} files; StashBase only edits UTF-8 text files`,
+        415,
+        'UNSUPPORTED_ENCODING',
+      );
     }
     const count = oldText ? countOccurrences(current.content, oldText) : Number(current.content === '');
     // These comparisons explain a refused literal edit; they never authorize a
@@ -118,7 +125,7 @@ export async function moveProjectFile(
   rawPath: unknown,
   rawNewPath: unknown,
   opts: { cascade?: boolean; allowOpaque?: boolean } = {},
-): Promise<{ path: string; oldPath: string; linksUpdated: number; indexWarning?: string }> {
+): Promise<{ path: string; oldPath: string; linksUpdated: number; linksSkipped?: string[]; indexWarning?: string }> {
   const [oldTarget, newTarget] = await Promise.all([
     normalizeProjectFilePath(rawPath),
     normalizeProjectFilePath(rawNewPath),
@@ -150,18 +157,24 @@ export async function moveProjectFile(
     if ((await pathExistsAsync(newTarget.folderRel)) && !(await isSameExistingPathAsync(oldTarget.folderRel, newTarget.folderRel))) {
       throw routeError('target exists', 409);
     }
+    const bundleEntry = await planBundleRenameAsync(oldTarget.folderRel, newTarget.folderRel);
     await prepareFileOperation(oldTarget.folderRel);
-
     const renames: RenameEntry[] = [{ kind: 'file', old: oldTarget.folderRel, new: newTarget.folderRel }];
-    const bundleEntry = await bundleRenameEntryAsync(oldTarget.folderRel, newTarget.folderRel, 'pre');
     if (bundleEntry) renames.push(bundleEntry);
     const cascadeOn = oldStructuredFormat !== 'json' && opts.cascade !== false;
-    const linkPlan = cascadeOn ? await planRenameLinksAsync(renames) : [];
-    await renameOnDiskAsync(oldTarget.folderRel, newTarget.folderRel);
-    const applied = cascadeOn ? await applyRenamePlanAsync(linkPlan) : null;
+    const linksSkipped: string[] = [];
+    const linkPlan = cascadeOn ? await planRenameLinksAsync(renames, linksSkipped, oldTarget.folderRel) : [];
+    const undoDisk = await renameOnDiskAsync(oldTarget.folderRel, newTarget.folderRel, bundleEntry);
+    const applied = cascadeOn ? await applyRenamePlanAsync(linkPlan, true) : null;
     if (applied?.failed.length) {
       await applied.rollback();
-      await renameOnDiskAsync(newTarget.folderRel, oldTarget.folderRel);
+      try {
+        await undoDisk();
+      } catch (rollback) {
+        log.warn(`project move: could not restore ${oldTarget.folderRel} after a failed link update:`, rollback);
+        noteTreeChanged();
+        throw routeError('The file move was partially applied. Refresh Files to check the original and destination paths.', 500, 'FILE_MOVE_PARTIAL');
+      }
       throw routeError(`failed to update links in ${applied.failed.map((failure) => failure.name).join(', ')}`, 500);
     }
     noteTreeChanged();
@@ -238,6 +251,7 @@ export async function moveProjectFile(
       oldPath: oldTarget.abs,
       path: newTarget.abs,
       linksUpdated: linkPlan.reduce((total, plan) => total + plan.changes, 0),
+      ...(linksSkipped.length ? { linksSkipped } : {}),
       indexWarning,
     };
   });

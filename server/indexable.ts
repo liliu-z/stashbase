@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import { detectFormat } from './format.ts';
 import { SCHEDULE_FILE_NAME } from '../shared/protocols/http/scheduled-tasks.ts';
 import { analyzeHtml } from './html.ts';
+import { decodeDirectTextBytes } from './text-decoding.ts';
 
 /** Directories that are usually generated, dependency caches, VCS state,
  *  or source-project internals. If a user opens a code checkout, these
@@ -164,6 +165,7 @@ export async function indexableFileSizeErrorAsync(absPath: string): Promise<stri
  *  Cached by (size, mtime): the status poll runs every 1.5s while the
  *  sidebar pulses, and re-analyzing a large HTML on each tick would be
  *  wasted work. */
+const MAX_NO_TEXT_CACHE_ENTRIES = 2_000;
 const noTextCache = new Map<string, { size: number; mtimeMs: number; noText: boolean }>();
 
 export function hasNoExtractableText(absPath: string): boolean {
@@ -172,15 +174,24 @@ export function hasNoExtractableText(absPath: string): boolean {
   let st: fs.Stats;
   try { st = fs.statSync(absPath); } catch { return false; }
   const hit = noTextCache.get(absPath);
-  if (hit && hit.size === st.size && hit.mtimeMs === st.mtimeMs) return hit.noText;
+  if (hit && hit.size === st.size && hit.mtimeMs === st.mtimeMs) {
+    noTextCache.delete(absPath);
+    noTextCache.set(absPath, hit);
+    return hit.noText;
+  }
   let noText = false;
   try {
-    const content = fs.readFileSync(absPath, 'utf8');
+    const content = decodeDirectTextBytes(absPath, fs.readFileSync(absPath));
     noText = format === 'html'
       ? analyzeHtml(content).plaintext.length === 0
       : content.trim().length === 0;
   } catch { /* unreadable — let the indexing path surface the error */ }
+  noTextCache.delete(absPath);
   noTextCache.set(absPath, { size: st.size, mtimeMs: st.mtimeMs, noText });
+  if (noTextCache.size > MAX_NO_TEXT_CACHE_ENTRIES) {
+    const oldest = noTextCache.keys().next().value;
+    if (oldest !== undefined) noTextCache.delete(oldest);
+  }
   return noText;
 }
 

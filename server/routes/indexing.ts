@@ -12,7 +12,7 @@ import {
   promoteConversion,
 } from '../conversion.ts';
 import { detectFormat, isConvertibleSource } from '../format.ts';
-import { clearRecord, markCancelled, readAll as readConversionStatus } from '../conversion-status.ts';
+import { clearRecord, readAll as readConversionStatus, stoppedConversion } from '../conversion-status.ts';
 import {
   prepareConvertibleSource,
   reprocessConvertibleSource,
@@ -77,8 +77,9 @@ async function requireExistingFileInFolderAsync(folderRoot: string, rel: string)
   } catch {
     throw routeError('path escapes folder', 400);
   }
-  const exists = await fs.promises.access(abs).then(() => true, () => false);
-  if (!exists) {
+  try { await fs.promises.access(abs); } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code !== 'ENOENT' && code !== 'ENOTDIR') throw error;
     clearRecord(sourcePathForAbs(abs));
     throw routeError('file not found', 404);
   }
@@ -106,6 +107,9 @@ export async function reprocessFileInFolder(
   }
   const sourcePath = sourcePathForAbs(abs);
   if (isConversionPending(sourcePath)) {
+    if (stoppedConversion(sourcePath)?.status === 'cancelled') {
+      throw routeError('Preparation is still stopping. Try Reprocess once it has stopped.', 409, 'PREPARATION_CANCELLING');
+    }
     // A manual retry promotes queued work; running work is non-preemptive.
     promoteConversion(sourcePath, 'interactive');
     return isConvertibleSource(rel) ? 'conversion' : 'index';
@@ -132,10 +136,7 @@ async function cancelFilePreparationInFolder(relPath: string, folderName?: strin
   if (!rel) throw routeError('path required', 400);
   const { folderRoot } = await requireRequestFolder(folderName || undefined);
   const abs = await requireExistingFileInFolderAsync(folderRoot, rel);
-  const sourcePath = sourcePathForAbs(abs);
-  const cancelled = await cancelConversionAndWait(sourcePath, 'user-request');
-  if (cancelled) markCancelled(sourcePath);
-  return cancelled;
+  return cancelConversionAndWait(sourcePathForAbs(abs), 'user-request');
 }
 
 async function prepareConvertibleInFolder(relPath: string, folderName?: string): Promise<void> {

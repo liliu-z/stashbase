@@ -122,6 +122,15 @@ preview, content editing, and rename/delete are separate permissions.
   replacement; atomic writes preserve existing file permissions. Generic text
   never enters indexing or automatic context merely because a tool can edit it.
   Paths remain literal; tools never complete a filename with a document suffix.
+- Legacy HTML and TXT share a read-only decoder with the indexing projection.
+  UTF-16 BOMs take precedence over HTML charset declarations, then the decoder
+  can fall back to Windows-1252. Mutation snapshots remain strict UTF-8. An open
+  draft whose file changes encoding enters the normal version comparison with
+  copy and reload available, and the save path cannot publish the draft over
+  the read-only disk version.
+- A text read decodes and versions one bounded scoped snapshot. An HTML preview
+  refuses bytes that cannot be decoded. Prepared reads recheck the identities of
+  the source and artifact after verifying current completion.
 - `deleteProjectFile` owns deletion for both Workbench and Agent/MCP. It validates
   writable project scope, realpath containment, and regular-file identity without
   consulting preview/text format gates. Deletion needs no content read; only a
@@ -169,7 +178,11 @@ preview, content editing, and rename/delete are separate permissions.
   merely because deleting its index row failed.
 - Preserve supported source conventions and untouched JSON lexemes/whitespace.
   Structured edits splice source ranges; replacements treat dollar sequences
-  literally. Invalid UTF-8 is never rewritten lossily. Agent text writes reject
+  literally. Invalid UTF-8 is never rewritten lossily; older non-UTF-8 HTML and
+  plain-text exports may decode read-only via `decodeLegacyTextBytes`
+  (declared charset with fatal decoding, or Windows-1252 without C1 controls)
+  for preview, Documents viewing, and `read_file` without creating an editable
+  buffer or write version. Agent text writes reject
   unintended control bytes without consuming valid literal backslashes.
 - Turn changes are host state owned by `server/turn-changes.ts`. Native runtime
   writes and shell commands never pass through the host, so `attachAgentRuntime`
@@ -187,9 +200,12 @@ preview, content editing, and rename/delete are separate permissions.
   Retired extraction filenames never authorize sibling-file migration or deletion. Generic
   Workbench mutations do not broaden agent content permissions.
 - Link rewrites plan against versions before rename and apply through the shared
-  transaction owner. Rollback restores only bytes it still owns. Current cascade
-  covers inline Markdown links/images and HTML anchor hrefs, not reference-style
-  definitions or other HTML attributes. Link paths are percent-decoded per segment
+  transaction owner. Rollback restores only bytes it still owns. The cascade
+  covers inline Markdown links/images, HTML anchor hrefs, and quoted static HTML
+  image, script and link resource URLs. Shared or occupied companion folders
+  refuse relocation before changing disk. The host checks collisions again
+  before publishing the note and checks the moved entries before rollback.
+  These checks leave a window between validation and the OS rename. Link paths are percent-decoded per segment
   before matching, as the reader resolves them, and a rewritten path encodes only
   characters that would break or change the link (`links.test.ts`). Markdown
   `<destinations>` keep their form, titles may use any CommonMark quoting, and a
@@ -297,8 +313,9 @@ evaluate that path as shell code or share a mutable temporary constraint copy.
   releasing capacity. Status storage errors fail closed and reject cancellation
   acknowledgement. Pending terminal writes retry after storage repair before
   admission resumes; an unrepaired process crash cannot preserve those writes.
-  User Cancel is durable until Reprocess; shutdown/mutation
-  interruption remains recoverable. Cancel the full native process tree and await
+  User Cancel is durable until Reprocess. An earlier interruption draining in the
+  scheduler and a reconciliation indexing an existing artifact both preserve
+  that decision. Shutdown/mutation interruption remains recoverable. Cancel the full native process tree and await
   handle release. A Windows extractor launch returning `UNKNOWN` retries once
   after a cancellable 250 ms delay; no successfully started extraction is replayed.
   Persistent launch failure retains its cause, errno/syscall and attempt count.
@@ -311,6 +328,12 @@ evaluate that path as shell code or share a mutable temporary constraint copy.
   before dispatch; batch workers and PDF/OCR entry points enable native fault
   tracebacks on stderr. A crash still fails conversion and cannot publish empty
   success or silently retry uncertain work.
+  Reconciliation can retry a PDF/OCR failure once per changed extractor manifest.
+  The task waits for the verified component before claiming the manifest
+  immediately before native work. Abrupt process exit retains the claim.
+  Known interruptions restore the previous failure identity. User Cancel
+  records durable intent before retiring queued or running work.
+  A record with no manifest identity establishes its baseline on first observation.
   Optional helpers must not block browsing or steal native focus.
 - Reconcile is folder-explicit and rediscovers lost in-memory work. Boot binds
   every registered folder and reconciles none; a folder reconciles when a window
@@ -985,15 +1008,23 @@ The updater re-enables the window and can be retried after the draft is resolved
   default hosted model, no tools, and the same turn's accounting. Only an exact
   ALLOW answer grants the pending action; uncertain output, errors, or a
   five-second deadline return to manual approval. Destructive and unfamiliar
-  tools bypass review and still ask. Stop, disposal, and turn retirement cancel
+  tools bypass review and still ask. A native shell ask enters command
+  classification only when its input is exactly `{ command }`. Stop, disposal, and turn retirement cancel
   approval authority and undispatched reviews. After dispatch, the broker drains
   the tool-free classification with a 256-token output cap and a 30-second
   transport deadline, retaining its original turn for accounting. The five-second
   decision deadline never aborts that active request. Broker shutdown cancels
   remaining drains; late answers cannot approve a later turn's action. The main
   agent's requests abort when their turn ends.
-  Approval replies grant once, require a pending request id, and never persist
-  an `always` grant across modes. Options stay frozen while a turn runs.
+  Approval replies require a pending request id and send native `once`. The
+  panel retains an explicit chat grant only for the structured
+  `stashbase_move_file` tool with both paths inside the chat project. The tool
+  host enforces its normal file mutation rules on every call. A mode change
+  clears the grant. A delayed acknowledgement cannot restore a cleared grant
+  or fail a later turn. Shell cards have no reusable authorization. Since a
+  shell ask lacks resolved file operands, only standalone location queries
+  qualify for the local read-only shortcut.
+  Options stay frozen while a turn runs.
   The bundled runtime filters inherited credentials and injection flags while
   using `agentCliPath` to restore CLI directories omitted by desktop launchers.
   Its private home does not provide the user's interactive shell setup;
@@ -1232,7 +1263,9 @@ data migration is not required by [maintenance policy](../MAINTENANCE.md#previou
   tool-call data, provider error, or unrecognized event disables replay;
   ordinary output still streams. Repeated empty responses fail without native
   automatic retries. Cancellation retires both prefix buffering and recovery
-  before another upstream call. The hosted ledger sizes output under its
+  before another upstream call. A recognized provider 503 honors one short
+  `Retry-After` within the five-second cap and reuses the same accounting key.
+  The broker maps final outage refusals to terminal 422. The hosted ledger sizes output under its
   account lock against available funds. UTF-8 profiles can buffer half the input
   estimate at platform risk when a useful output budget cannot fit; provider-day
   exposure retains the full input estimate and approved output. User charging
@@ -1251,7 +1284,9 @@ data migration is not required by [maintenance policy](../MAINTENANCE.md#previou
   keeps native sub-agents disabled. The chat's stdio MCP host
   exposes the same built-in project operations as the HTTP transport, bounded
   by the chat's project scope. The broker surfaces hosted model refusals
-  outside native retries and can classify them as `model-changed`.
+  outside native retries and can classify them as `model-changed`. A 503
+  `agent_provider_unavailable` or `agent_provider_budget_exhausted` response
+  is answered with 422 and its own unclassified message for the same reason.
   Versions, limits, and upstream identity stay in the host; the listing keeps
   the hosted catalog in memory only. Hosted quota/accounting and Stripe
   billing stay external; the API owns monthly credit grants and first-subscription
@@ -1804,6 +1839,8 @@ they cannot request arbitrary keys, file operations, or host capabilities.
 The host accepts the opaque `null` origin only for GET/HEAD of `/asset/`,
 `/asset-derived/`, and `/pdfjs-assets/`, so fonts/modules can load with CORS.
 Resource membership/path checks still apply; this grants no API or write access.
+Only trusted renderer origins can read the operation and diagnostic response
+headers. Opaque resource reads retain their existing file metadata headers.
 `server/html-data.ts` injects a separate data client into source HTML before
 its authored scripts. The frame's source-checked messages carry only an operation
 and JSON content, plus an optional page-relative data path, never window
