@@ -115,6 +115,7 @@ describe('file operations', () => {
       moveEntry: vi
         .fn<FilesPort['moveEntry']>()
         .mockImplementationOnce(async (_folder, entry, parentPath) => ({
+          linksSkipped: ['legacy.htm'],
           path: `${parentPath}/${entry.path.split('/').pop()}`,
         }))
         .mockRejectedValueOnce(new FilesError('conflict', 'server sentence')),
@@ -143,6 +144,7 @@ describe('file operations', () => {
       selectedPath: 'archive/plan.md',
     });
     expect(hook.result.current.settledPath).toBe('archive/plan.md');
+    expect(hook.result.current.linksSkipped).toEqual(['legacy.htm']);
 
     await act(() =>
       hook.result.current.moveEntry({ kind: 'file', path: 'archive/plan.md' }, 'drafts'),

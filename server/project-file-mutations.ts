@@ -10,6 +10,7 @@ import {
   pathExistsAsync,
   readTextAsync,
   renameOnDiskAsync,
+  planBundleRenameAsync,
 } from './active-file-operations.ts';
 import { filesystemPath } from './filesystem-path.ts';
 import { isSameExistingPathAsync, resolveSafe, resolveSafeAsync } from './file-paths.ts';
@@ -25,7 +26,6 @@ import {
 import { readProjectFile } from './project-file-reader.ts';
 import { applyRenamePlanAsync, planRenameLinksAsync, type RenameEntry } from './links.ts';
 import { errorCode, errorMessage, logger } from './log.ts';
-import { bundleRenameEntryAsync } from './rename-helpers.ts';
 import { indexer } from './state.ts';
 import { noteTreeChanged } from './watcher.ts';
 import { isWriteDiagnosticActive, writeDiagnosticEvidence, writeDiagnosticStep } from './write-diagnostic-context.ts';
@@ -157,19 +157,24 @@ export async function moveProjectFile(
     if ((await pathExistsAsync(newTarget.folderRel)) && !(await isSameExistingPathAsync(oldTarget.folderRel, newTarget.folderRel))) {
       throw routeError('target exists', 409);
     }
+    const bundleEntry = await planBundleRenameAsync(oldTarget.folderRel, newTarget.folderRel);
     await prepareFileOperation(oldTarget.folderRel);
-
     const renames: RenameEntry[] = [{ kind: 'file', old: oldTarget.folderRel, new: newTarget.folderRel }];
-    const bundleEntry = await bundleRenameEntryAsync(oldTarget.folderRel, newTarget.folderRel, 'pre');
     if (bundleEntry) renames.push(bundleEntry);
     const cascadeOn = oldStructuredFormat !== 'json' && opts.cascade !== false;
     const linksSkipped: string[] = [];
-    const linkPlan = cascadeOn ? await planRenameLinksAsync(renames, linksSkipped) : [];
-    await renameOnDiskAsync(oldTarget.folderRel, newTarget.folderRel);
-    const applied = cascadeOn ? await applyRenamePlanAsync(linkPlan) : null;
+    const linkPlan = cascadeOn ? await planRenameLinksAsync(renames, linksSkipped, oldTarget.folderRel) : [];
+    const undoDisk = await renameOnDiskAsync(oldTarget.folderRel, newTarget.folderRel, bundleEntry);
+    const applied = cascadeOn ? await applyRenamePlanAsync(linkPlan, true) : null;
     if (applied?.failed.length) {
       await applied.rollback();
-      await renameOnDiskAsync(newTarget.folderRel, oldTarget.folderRel);
+      try {
+        await undoDisk();
+      } catch (rollback) {
+        log.warn(`project move: could not restore ${oldTarget.folderRel} after a failed link update:`, rollback);
+        noteTreeChanged();
+        throw routeError('The file move was partially applied. Refresh Files to check the original and destination paths.', 500, 'FILE_MOVE_PARTIAL');
+      }
       throw routeError(`failed to update links in ${applied.failed.map((failure) => failure.name).join(', ')}`, 500);
     }
     noteTreeChanged();

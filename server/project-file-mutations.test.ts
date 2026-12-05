@@ -406,6 +406,14 @@ $$`;
   assert.equal(legacyMoved.linksUpdated, 1);
   assert.deepEqual(legacyMoved.linksSkipped, ['Legacy/export.htm']);
   assert.equal(fs.readFileSync(legacyLinker, 'utf8'), '[minutes](summer-minutes.md)\n');
+  const archive = path.join(root, 'Legacy', 'regatta.zip');
+  const movedArchive = path.join(root, 'Archive', 'regatta.zip');
+  const archiveBytes = Buffer.from([0x50, 0x4b, 0x05, 0x06, ...Buffer.alloc(18)]);
+  fs.writeFileSync(archive, archiveBytes);
+  const movedWithDefaultCascade = await callTool(base, token, 'move_file', { path: archive, new_path: movedArchive });
+  assert.deepEqual(movedWithDefaultCascade.linksSkipped, ['Legacy/export.htm']);
+  assert.deepEqual(fs.readFileSync(movedArchive), archiveBytes);
+
   const legacyText = path.join(root, 'Legacy', 'newsletter.txt');
   fs.writeFileSync(legacyText, Buffer.from('\ufeffSoirée', 'utf16le'));
   const { syncIndex } = await import('./sync.ts');

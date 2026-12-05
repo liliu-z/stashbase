@@ -78,9 +78,15 @@ the overview.
   itself. A file row stands for its folder; the project's row and the rest of
   the column stand for the root. A closed folder opens when a drag rests on it.
   Links follow a move as they do for a rename, including links out of a moved
-  folder. A Markdown or HTML file that can't be read as text, such as a legacy
-  Windows-1252 export, keeps its links unchanged and never blocks the move; an
-  agent's move result names it. A name already taken in the destination refuses the move.
+  folder. A Markdown or HTML file that cannot be safely rewritten because of
+  its encoding, format, size, or read permissions keeps its links unchanged.
+  Files and the Agent move result identify skipped files. A name already
+  taken in the destination, including the name of a companion asset folder,
+  refuses the move. Link updates follow static HTML preview resources as
+  their companion folder moves. With link updates enabled, changing the name
+  of a companion folder requires a document whose links can be safely updated.
+  A move cannot take a companion directory shared by Markdown and HTML files.
+  Deleting either file preserves the companion directory while the other remains.
   Agent/MCP moves accept the same ordinary files as Files, including generic
   files, with the same extension and protected-path rules. Agent/MCP moves and
   writes require their own authorized capability.

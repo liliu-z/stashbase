@@ -10,6 +10,7 @@ import {
   PDF_EXTENSIONS,
 } from '../shared/file-formats.ts';
 import { saveFileContent, validateEditableFileWrite } from './file-save.ts';
+import { DIRECTORY_LINK, fileSymlink } from './__tests__/filesystem-links.ts';
 import { detectViewerFormat, isConvertibleSource } from './format.ts';
 import { runWithFolderRoot } from './folder.ts';
 import { getDaemon } from './mfs-daemon.ts';
@@ -214,6 +215,63 @@ test('renameOnDiskAsync supports case-only file renames', async () => {
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }
+});
+
+test('renaming a note preserves both sides of a companion-folder conflict or a failed rename', async (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'stashbase-note-bundle-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  fs.writeFileSync(path.join(root, 'page.html'), '<p>fixture</p>');
+  fs.mkdirSync(path.join(root, 'page_files'));
+  fs.writeFileSync(path.join(root, 'page_files', 'image.txt'), 'source bundle');
+  fs.mkdirSync(path.join(root, 'destination_files'));
+  fs.writeFileSync(path.join(root, 'destination_files', 'image.txt'), 'unrelated bundle');
+  await runWithFolderRoot(root, async () => {
+    await assert.rejects(renameOnDiskAsync('page.html', 'destination.html'), { status: 409 });
+    assert.equal(fs.existsSync(path.join(root, 'page.html')), true);
+    assert.equal(fs.readFileSync(path.join(root, 'destination_files', 'image.txt'), 'utf8'), 'unrelated bundle');
+    const rename = fs.promises.rename;
+    const refused = t.mock.method(fs.promises, 'rename', async (from: fs.PathLike, to: fs.PathLike) => {
+      if (path.basename(String(from)) === 'page.html') throw new Error('fixture note move failed');
+      await rename(from, to);
+    });
+    try {
+      await assert.rejects(renameOnDiskAsync('page.html', 'moved.html'), /fixture note move failed/);
+    } finally {
+      refused.mock.restore();
+    }
+    assert.equal(fs.readFileSync(path.join(root, 'page_files', 'image.txt'), 'utf8'), 'source bundle');
+    assert.equal(fs.existsSync(path.join(root, 'moved_files')), false);
+    const lateTarget = t.mock.method(fs.promises, 'rename', async (from: fs.PathLike, to: fs.PathLike) => {
+      await rename(from, to);
+      if (path.basename(String(to)) === 'moved_files') fs.writeFileSync(path.join(root, 'moved.html'), 'new file');
+    });
+    try {
+      await assert.rejects(renameOnDiskAsync('page.html', 'moved.html'), { status: 409 });
+    } finally {
+      lateTarget.mock.restore();
+    }
+    assert.equal(fs.readFileSync(path.join(root, 'moved.html'), 'utf8'), 'new file');
+    assert.equal(fs.readFileSync(path.join(root, 'page_files', 'image.txt'), 'utf8'), 'source bundle');
+    fs.unlinkSync(path.join(root, 'moved.html'));
+    fs.symlinkSync(path.join(root, 'page_files'), path.join(root, 'moved_files'), DIRECTORY_LINK);
+    await assert.rejects(renameOnDiskAsync('page.html', 'moved.html'), { status: 409 });
+    assert.equal(fs.lstatSync(path.join(root, 'moved_files')).isSymbolicLink(), true);
+    fs.unlinkSync(path.join(root, 'moved_files'));
+    if (fileSymlink(path.join(root, 'page.html'), path.join(root, 'moved.html'), t)) {
+      await assert.rejects(renameOnDiskAsync('page.html', 'moved.html'), { status: 409 });
+      assert.equal(fs.lstatSync(path.join(root, 'moved.html')).isSymbolicLink(), true);
+      fs.unlinkSync(path.join(root, 'moved.html'));
+    }
+    fs.writeFileSync(path.join(root, 'page.md'), 'second document');
+    await assert.rejects(renameOnDiskAsync('page.html', 'moved.html'), { status: 409 });
+    await deleteFileAsync('page.md');
+    assert.equal(fs.readFileSync(path.join(root, 'page_files', 'image.txt'), 'utf8'), 'source bundle');
+    await renameOnDiskAsync('page.html', 'moved.html');
+    assert.equal(fs.readFileSync(path.join(root, 'moved_files', 'image.txt'), 'utf8'), 'source bundle');
+    fs.writeFileSync(path.join(root, 'unbundled.md'), 'unbundled');
+    await assert.rejects(renameOnDiskAsync('unbundled.md', 'destination.md'), { status: 409 });
+    assert.equal(fs.readFileSync(path.join(root, 'destination_files', 'image.txt'), 'utf8'), 'unrelated bundle');
+  });
 });
 
 test('renameFolderAsync supports case-only folder renames', async () => {

@@ -31,6 +31,61 @@ async function listen(app: express.Express): Promise<{ origin: string; close(): 
   };
 }
 
+test('a companion move preserves unreadable sources and external replacements during rollback', async (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'stashbase-companion-move-'));
+  await openProjectFolder(root);
+  const app = express();
+  app.use(express.json());
+  mountFiles(app);
+  const server = await listen(app);
+  t.after(async () => {
+    await server.close();
+    clearCurrentFolder();
+    await removeRecentAsync(root);
+    fs.rmSync(root, { recursive: true, force: true });
+  });
+  const renamePage = () => fetch(`${server.origin}/api/files/page.html?folder=${encodeURIComponent(root)}`, {
+    method: 'PATCH', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ new_name: 'moved.html' }),
+  });
+  const page = path.join(root, 'page.html');
+  const moved = path.join(root, 'moved.html');
+  const movedAssets = path.join(root, 'moved_files');
+  const index = path.join(root, 'index.md');
+  const html = '<img src="page_files/image.png">';
+  const legacy = Buffer.from(`<meta charset="windows-1252">${html} \x80`, 'latin1');
+  fs.mkdirSync(path.join(root, 'page_files'));
+  fs.writeFileSync(page, legacy);
+  const preview = await fetch(`${server.origin}/api/rename-preview?folder=${encodeURIComponent(root)}`, {
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ old: 'page.html', new: 'moved.html' }),
+  });
+  for (const refused of [preview, await renamePage()]) {
+    assert.equal(refused.status, 409);
+    assert.equal((await refused.json() as { code: string }).code, 'COMPANION_LINKS_UNREADABLE');
+  }
+  assert.deepEqual(fs.readFileSync(page), legacy);
+
+  fs.writeFileSync(page, html);
+  fs.writeFileSync(index, '[page](page.html)');
+  const rename = fs.promises.rename;
+  t.mock.method(fs.promises, 'rename', async (from: fs.PathLike, to: fs.PathLike) => {
+    await rename(from, to);
+    if (String(from) !== page || String(to) !== moved) return;
+    await rename(moved, path.join(root, 'external-backup.html'));
+    await rename(movedAssets, path.join(root, 'external-backup-assets'));
+    fs.writeFileSync(moved, 'external replacement');
+    fs.mkdirSync(movedAssets);
+    fs.writeFileSync(path.join(movedAssets, 'external.png'), 'new asset');
+    fs.writeFileSync(index, 'new edit');
+  });
+  const partial = await renamePage();
+  assert.equal(partial.status, 500);
+  assert.equal((await partial.json() as { code: string }).code, 'FILE_MOVE_PARTIAL');
+  assert.equal(fs.existsSync(page), false);
+  assert.equal(fs.readFileSync(moved, 'utf8'), 'external replacement');
+  assert.equal(fs.readFileSync(path.join(movedAssets, 'external.png'), 'utf8'), 'new asset');
+  assert.equal(fs.readFileSync(index, 'utf8'), 'new edit');
+});
+
 test("entry mutations honor an explicit folder that names the active folder and refuse any other", async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "stashbase-entry-mutations-"));
   const other = fs.mkdtempSync(path.join(os.tmpdir(), "stashbase-entry-other-"));
@@ -100,6 +155,8 @@ test("a file moves under its own name into an existing folder and back to the ro
   fs.mkdirSync(path.join(root, "archive"));
   fs.writeFileSync(path.join(root, "plan.md"), "# Plan\n", "utf8");
   fs.writeFileSync(path.join(root, "index.md"), "See [plan](plan.md).\n", "utf8");
+  const legacy = Buffer.from('<a href="plan.md">Caf\xe9</a>', 'latin1');
+  fs.writeFileSync(path.join(root, 'legacy.htm'), legacy);
   fs.writeFileSync(path.join(root, "archive", "plan.md"), "# Old plan\n", "utf8");
   await openProjectFolder(root);
 
@@ -118,7 +175,10 @@ test("a file moves under its own name into an existing folder and back to the ro
   try {
     const moved = await move("plan.md", "drafts");
     assert.equal(moved.status, 200);
-    assert.equal(((await moved.json()) as { name: string }).name, "drafts/plan.md");
+    const result = await moved.json() as { name: string; linksSkipped?: string[] };
+    assert.equal(result.name, "drafts/plan.md");
+    assert.deepEqual(result.linksSkipped, ['legacy.htm']);
+    assert.deepEqual(fs.readFileSync(path.join(root, 'legacy.htm')), legacy);
     assert.equal(fs.readFileSync(path.join(root, "drafts", "plan.md"), "utf8"), "# Plan\n");
     assert.equal(fs.existsSync(path.join(root, "plan.md")), false);
     // Links elsewhere follow the file, as they do for a rename.

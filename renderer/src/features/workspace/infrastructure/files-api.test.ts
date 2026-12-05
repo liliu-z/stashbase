@@ -140,7 +140,9 @@ describe('files API', () => {
         .mockResolvedValueOnce({ body: { alreadyGone: false }, status: 200 })
         .mockResolvedValueOnce({ body: { error: 'target already exists' }, status: 409 })
         .mockResolvedValueOnce({ body: { code: 'FOLDER_CHANGED', error: 'stale' }, status: 409 })
-        .mockResolvedValueOnce({ body: { error: 'new_name required' }, status: 400 }),
+        .mockResolvedValueOnce({ body: { error: 'new_name required' }, status: 400 })
+        .mockResolvedValueOnce({ body: { error: 'not found' }, status: 404 })
+        .mockResolvedValueOnce({ body: { error: 'unsupported format' }, status: 415 }),
     };
     const signal = new AbortController().signal;
     const api = createFilesAdapter(client);
@@ -194,6 +196,12 @@ describe('files API', () => {
     await expect(
       api.renameEntry('/project/notes', { kind: 'file', path: 'a.md' }, 'b', signal),
     ).rejects.toMatchObject({ kind: 'rejected' });
+    await expect(
+      api.renameEntry('/project/notes', { kind: 'file', path: 'a.md' }, 'b', signal),
+    ).rejects.toMatchObject({ kind: 'entry-missing' });
+    await expect(
+      api.renameEntry('/project/notes', { kind: 'file', path: 'a.md' }, 'b', signal),
+    ).rejects.toMatchObject({ kind: 'entry-unsupported' });
   });
 
   it('moves a file or folder into a folder by naming only the destination', async () => {
