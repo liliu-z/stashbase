@@ -776,8 +776,18 @@ for (const [reason, ending] of [
   });
 }
 
-for (const media of [false, true]) {
-  test(`413 ${media ? 'with media stops before lossy compaction' : 'without media allows native recovery'}`, async (t) => {
+const image = { type: 'image_url', image_url: { url: 'data:image/png;base64,aGVsbG8=' } };
+for (const [name, messages, stop] of [
+  ['text only allows native recovery', [{ role: 'user', content: 'hello' }], undefined],
+  ['first-message media stops as too large', [{ role: 'user', content: [image] }], /too large/],
+  ['new media in a long chat stops before lossy compaction', [
+    { role: 'user', content: 'hello' }, { role: 'assistant', content: 'hi' },
+    { role: 'user', content: [{ type: 'text', text: 'read this' }, image] }], /too long.*new chat/],
+  ['media the model already answered allows native recovery', [
+    { role: 'user', content: [image] }, { role: 'assistant', content: 'a lighthouse' },
+    { role: 'user', content: 'and next?' }], undefined],
+] as const) {
+  test(`413 ${name}`, async (t) => {
     let calls = 0;
     const broker = new HostedAgentBroker({
       accessToken: async () => 'fixture-token',
@@ -793,15 +803,13 @@ for (const media of [false, true]) {
     broker.beginTurn('overflow', '00000000-0000-4000-8000-000000000020');
     const response = await fetch(`${runtime.baseUrl}/chat/completions`, {
       method: 'POST', headers: { authorization: `Bearer ${runtime.apiKey}` },
-      body: JSON.stringify({ messages: [{ role: 'user', content: media
-        ? [{ type: 'image_url', image_url: { url: 'data:image/png;base64,aGVsbG8=' } }]
-        : 'hello' }], stream: true }),
+      body: JSON.stringify({ messages, stream: true }),
     });
-    assert.equal(response.status, media ? 422 : 413);
+    assert.equal(response.status, stop ? 422 : 413);
     const payload = await response.json() as { error: { code: string; message: string } };
-    assert.equal(payload.error.code, media ? 'agent_attachment_recovery_required' : 'agent_context_too_large');
+    assert.equal(payload.error.code, stop ? 'agent_attachment_recovery_required' : 'agent_context_too_large');
     assert.equal(calls, 1);
-    if (media) assert.match(payload.error.message, /new chat/);
+    if (stop) assert.match(payload.error.message, stop);
   });
 }
 

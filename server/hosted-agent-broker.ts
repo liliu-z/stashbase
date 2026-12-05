@@ -124,15 +124,25 @@ async function readBody(request: http.IncomingMessage): Promise<Buffer> {
   return body;
 }
 
-/** The validated provider request, including history and tool results. */
-function hasMedia(body: Buffer): boolean {
-  const payload = JSON.parse(body.toString('utf8')) as { messages?: Array<{ content?: unknown }> };
-  return Array.isArray(payload.messages) && payload.messages.some(message =>
+/** Why a refused request must stop instead of compacting, if it must. Native
+ * overflow compaction replaces image/PDF parts with file names. Media after
+ * the last assistant reply are unread, so that replay would drop them before
+ * the model ever saw them. Media it has already answered may be summarized
+ * like the rest of the history. */
+function unreadMediaRefusal(body: Buffer): string | undefined {
+  const payload = JSON.parse(body.toString('utf8')) as { messages?: Array<{ role?: unknown; content?: unknown }> };
+  const messages = Array.isArray(payload.messages) ? payload.messages : [];
+  const lastReply = messages.map(message => message?.role).lastIndexOf('assistant');
+  const unread = messages.slice(lastReply + 1).some(message =>
     Array.isArray(message?.content) && message.content.some((part: unknown) => {
       if (!part || typeof part !== 'object') return false;
       const type = (part as { type?: unknown }).type;
       return type === 'image_url' || type === 'file';
     }));
+  if (!unread) return undefined;
+  return lastReply < 0
+    ? 'These attached files are too large for the model to read in one request. Start a new chat with fewer or smaller files.'
+    : 'This chat is too long for the model to also read the newly attached files. Start a new chat with the files.';
 }
 
 /** The text of a streamed completion, read whole. A stream error or an empty
@@ -483,12 +493,12 @@ export class HostedAgentBroker {
         const upstreamMessage = nested?.message ?? payload?.message ?? `The agent gateway failed (HTTP ${upstream.status}).`;
         const upstreamCode = nested?.code ?? payload?.code;
         diagnostic?.fail({ message: upstreamMessage, code: upstreamCode, status: upstream.status });
-        // Native overflow compaction replaces image/PDF parts with filenames,
-        // including files the model has never seen. Fail before that replay,
-        // preserving the saved prompt and pausing the queue for user recovery.
-        if (upstream.status === 413 && hasMedia(body)) {
+        // Fail before a lossy replay, preserving the saved prompt and pausing
+        // the queue for user recovery.
+        const mediaRefusal = upstream.status === 413 ? unreadMediaRefusal(body) : undefined;
+        if (mediaRefusal) {
           writeJson(response, 422, { error: {
-            message: 'The model could not process this request with its attachments. Start a new chat with the files and a shorter prompt. This turn has stopped; its saved history is unchanged.',
+            message: `${mediaRefusal} This turn has stopped; its saved history is unchanged.`,
             type: 'stashbase_hosted_error', code: 'agent_attachment_recovery_required',
           } });
           return;
