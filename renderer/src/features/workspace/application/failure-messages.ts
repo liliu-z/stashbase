@@ -14,12 +14,24 @@ import {
   type FeatureFailureKind,
 } from '@/shared/domain/feature-error';
 
-import { FilesError, ProjectError, ProjectImportError, type FilesFailureKind } from './ports';
+import {
+  FilesError,
+  ProjectError,
+  ProjectImportError,
+  type FilesFailureKind,
+  type FilesOperationFailure,
+} from './ports';
 
 const FILES_MESSAGES: Readonly<Record<FilesFailureKind, string>> = {
+  'companion-links-unreadable':
+    'The companion folder cannot be renamed because this document’s links cannot be updated.',
+  'move-partial':
+    'The move was only partly completed. Refresh Files to check the original and destination paths.',
   'outcome-unknown':
     'Could not confirm the file operation. Retry the same action to check its result without repeating it.',
   conflict: 'Something with that name already exists.',
+  'entry-missing': 'That file or folder is no longer available.',
+  'entry-unsupported': 'StashBase cannot change this kind of file or folder.',
   'invalid-response': 'StashBase returned an unexpected response.',
   rejected: 'That name cannot be used.',
   'scope-lost': 'This project is no longer available in this window.',
@@ -34,7 +46,7 @@ const FILES_INPUT_KINDS: readonly FilesFailureKind[] = ['conflict', 'rejected'];
  *  files failure — a transport that threw, or a bug — reads as the unavailable
  *  line rather than repeating its own message. */
 export function filesFailure(error: unknown): FailureView {
-  return readFailure<'conflict' | 'rejected' | 'outcome-unknown'>(error, FILES_MESSAGES, {
+  return readFailure<FilesOperationFailure>(error, FILES_MESSAGES, {
     inputKinds: FILES_INPUT_KINDS,
   });
 }

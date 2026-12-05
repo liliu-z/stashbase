@@ -10,12 +10,10 @@
  *
  * Scope:
  *   - Markdown `[text](url)` and `![alt](url)`.
- *   - HTML `<a href="...">`.
+ *   - HTML anchor hrefs and static image, script and link resource URLs.
  *
  * Out of scope (left untouched):
- *   - `<img src>`, `<script src>`, `<link href>` (CSS/font/image refs
- *     resolve against the file's own `<stem>_files/` bundle, which
- *     moves with the note via `renameOnDiskAsync`).
+ *   - CSS and JavaScript URL expressions, srcset, and external resources.
  *   - Reference-style markdown links (`[text][id]` + `[id]: url`).
  *     Possible follow-up; project-style docs rarely use this form.
  *   - External URLs, `mailto:`, fragment-only `#anchor`.
@@ -40,6 +38,7 @@ import { decodeString } from 'micromark-util-decode-string';
 import { detectFormat } from './format.ts';
 import { listFilesAsync } from './file-listing.ts';
 import { logger, errorMessage } from './log.ts';
+import { projectOperationError } from './project-operations/errors.ts';
 import { fileChanged, readTextSnapshotAsync, replaceTextSnapshotAsync, textVersion, withTextFileTransaction } from './text-file-transaction.ts';
 
 const log = logger('links');
@@ -95,6 +94,8 @@ interface LinkMatch {
   markupEnd: number;
   /** How the destination was written, which decides how a rewrite encodes it. */
   style: LinkStyle;
+  /** Browser-loaded URLs resolve against the HTML base, unlike app navigation. */
+  asset?: true;
 }
 
 /** `md-angle` is a Markdown `<destination>`: spaces are literal there, but
@@ -135,32 +136,64 @@ function extractMdLinks(content: string): LinkMatch[] {
 /** HTML owns tag/attribute recognition, so comments, scripts, data-href and
  * duplicate attributes cannot masquerade as the anchor's actual destination.
  * Keep source offsets: parsing never reserializes the user's HTML. */
-function extractHtmlLinks(content: string): LinkMatch[] {
+function extractHtmlLinks(content: string): { links: LinkMatch[]; base?: string } {
   const links: LinkMatch[] = [];
-  let anchor = false;
-  let hrefSeen = false;
+  let tag = '';
+  let seen = false;
+  let templateDepth = 0;
+  let base: string | undefined;
   const parser = new Parser({
     onopentagname(name) {
-      anchor = name === 'a';
-      hrefSeen = false;
+      tag = name;
+      seen = false;
     },
     onattribute(name, target, quote) {
-      if (!anchor || name !== 'href' || hrefSeen) return;
-      hrefSeen = true;
+      const asset = ((tag === 'img' || tag === 'script') && name === 'src') || (tag === 'link' && name === 'href');
+      if ((!asset && !(tag === 'a' && name === 'href')) || seen) return;
+      seen = true;
       if (quote !== '"' && quote !== "'") return;
       const raw = content.slice(parser.startIndex, parser.endIndex);
       const opening = raw.indexOf(quote, raw.indexOf('=') + 1);
       if (opening < 0 || !raw.endsWith(quote)) return;
-      const start = parser.startIndex + opening + 1;
-      const end = parser.endIndex - 1;
+      const value = raw.slice(opening + 1, -1);
+      const from = asset ? value.match(/^[\t\n\f\r ]*/)?.[0].length ?? 0 : 0;
+      const trimmed = asset ? value.slice(from).replace(/[\t\n\f\r ]+$/, '') : value;
+      const start = parser.startIndex + opening + 1 + from;
+      const end = start + trimmed.length;
       links.push({
-        start, end, href: content.slice(start, end), target, style: 'html',
+        start, end, href: trimmed, target: asset ? target.replace(/^[\t\n\f\r ]+|[\t\n\f\r ]+$/g, '') : target, style: 'html',
         markupStart: parser.startIndex, markupEnd: parser.endIndex,
+        ...(asset ? { asset: true as const } : {}),
       });
+    },
+    onopentag(name, attributes) {
+      if (name === 'template') templateDepth++;
+      if (name === 'base' && templateDepth === 0 && base === undefined) base = attributes.href;
+    },
+    onclosetag(name) {
+      if (name === 'template') templateDepth--;
     },
   }, { decodeEntities: true });
   parser.end(content);
-  return links;
+  return { links, ...(base !== undefined ? { base } : {}) };
+}
+
+function assetBaseDirectory(directory: string, base: string | undefined): string | null {
+  if (base === undefined) return directory;
+  // Root-relative asset URLs belong to the HTTP origin, not the project.
+  // The synthetic prefix keeps relative base paths scoped to this project.
+  const root = new URL('https://preview.invalid/project/');
+  const encoded = directory.split('/').filter(Boolean).map(encodeURIComponent).join('/');
+  const parent = new URL(encoded ? `${encoded}/` : './', root);
+  try {
+    const baseUrl = new URL(base, new URL('document.html', parent));
+    if (baseUrl.origin !== root.origin || !baseUrl.pathname.startsWith(root.pathname)) return null;
+    const relative = baseUrl.pathname.slice(root.pathname.length);
+    const baseDir = relative.endsWith('/') ? relative.slice(0, -1) : posix.dirname(relative);
+    return baseDir === '.' ? '' : decodeLinkPath(baseDir);
+  } catch {
+    return null;
+  }
 }
 
 /** Each listed capture group is one alternative form of the href; `d` gives
@@ -317,15 +350,20 @@ function rewriteLinks(opts: {
   renames: RenameEntry[];
 }): { content: string; changes: number } {
   const { content, format, fromDir, toDir, renames } = opts;
-  const matches = format === 'md' ? extractMdLinks(content) : extractHtmlLinks(content);
+  const { links: matches, base } = format === 'md' ? { links: extractMdLinks(content), base: undefined } : extractHtmlLinks(content);
   if (matches.length === 0) return { content, changes: 0 };
 
   let changes = 0;
   let result = content;
+  const fromAssetDir = assetBaseDirectory(fromDir, base);
+  const toAssetDir = assetBaseDirectory(toDir, base);
   // Splice from the back so earlier offsets stay valid.
   for (let i = matches.length - 1; i >= 0; i--) {
     const m = matches[i];
-    const newHref = rewriteOneHref(m.href, m.target, fromDir, toDir, renames, m.style);
+    if (m.asset && (fromAssetDir === null || toAssetDir === null || m.target.startsWith('/'))) continue;
+    const newHref = rewriteOneHref(
+      m.href, m.target, m.asset ? fromAssetDir! : fromDir, m.asset ? toAssetDir! : toDir, renames, m.style,
+    );
     if (newHref == null) continue;
     result = result.slice(0, m.start) + newHref + result.slice(m.end);
     changes++;
@@ -338,16 +376,40 @@ function dirOf(name: string): string {
   return d === '.' ? '' : d;
 }
 
-export async function planRenameLinksAsync(renames: RenameEntry[]): Promise<PlanEntry[]> {
+/** A file that can't be read as text can't have a link rewritten, so it must
+ *  not block a move elsewhere in the project. */
+const UNREADABLE_TEXT_CODES = new Set(['UNSUPPORTED_ENCODING', 'UNSUPPORTED_FORMAT', 'FILE_TOO_LARGE', 'EACCES', 'EPERM']);
+
+/** `skipped` collects the Markdown/HTML files left unchanged because they
+ *  can't be read as text (for example a Windows-1252 HTML export). */
+export async function planRenameLinksAsync(renames: RenameEntry[], skipped: string[] = [], source?: string): Promise<PlanEntry[]> {
   if (renames.length === 0) return [];
   const out: PlanEntry[] = [];
-  for (const file of await listFilesAsync()) {
-    const format = detectFormat(file.name);
+  const files = new Set((await listFilesAsync()).map((entry) => entry.name));
+  const renamesCompanion = source !== undefined && renames.some((entry) =>
+    entry.kind === 'folder' && posix.basename(entry.old) !== posix.basename(entry.new));
+  // Apply the moved source last so a failed cascade can restore its original
+  // file identity. Include explicit sources even when the tree omits them.
+  if (source !== undefined) {
+    files.delete(source);
+    files.add(source);
+  }
+  for (const fromName of files) {
+    const format = detectFormat(fromName);
     if (format !== 'md' && format !== 'html') continue;
-    const snapshot = await readTextSnapshotAsync(file.name);
+    let snapshot: Awaited<ReturnType<typeof readTextSnapshotAsync>>;
+    try {
+      snapshot = await readTextSnapshotAsync(fromName);
+    } catch (err: unknown) {
+      if (!UNREADABLE_TEXT_CODES.has(String((err as { code?: unknown })?.code))) throw err;
+      if (renamesCompanion && fromName === source) {
+        throw projectOperationError('The companion folder cannot be renamed because its document links cannot be safely updated.', 409, 'COMPANION_LINKS_UNREADABLE');
+      }
+      skipped.push(fromName);
+      continue;
+    }
     if (!snapshot) continue;
     const { content } = snapshot;
-    const fromName = file.name;
     const toName = applyRenameForward(fromName, renames);
     const rewritten = rewriteLinks({
       content,
@@ -362,7 +424,7 @@ export async function planRenameLinksAsync(renames: RenameEntry[]): Promise<Plan
   return out;
 }
 
-export async function applyRenamePlanAsync(plan: PlanEntry[]): Promise<AppliedRenamePlanAsync> {
+export async function applyRenamePlanAsync(plan: PlanEntry[], stopOnFailure = false): Promise<AppliedRenamePlanAsync> {
   const updated: CascadeResult['updated'] = [];
   const failed: CascadeResult['failed'] = [];
   const originals: Array<{ name: string; content: string; writtenVersion: string }> = [];
@@ -377,6 +439,7 @@ export async function applyRenamePlanAsync(plan: PlanEntry[]): Promise<AppliedRe
       });
     } catch (err: unknown) {
       failed.push({ name: entry.toName, error: errorMessage(err) });
+      if (stopOnFailure) break;
     }
   }
   return {

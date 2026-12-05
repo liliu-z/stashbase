@@ -4,7 +4,9 @@ import { toSourcePath } from '../folder.ts';
 import { detectFormat, detectViewerFormat } from '../format.ts';
 import { guardExplicitFolder, sendError } from '../http.ts';
 import { planRenameLinksAsync, type RenameEntry } from '../links.ts';
-import { bundleRenameEntryAsync, moveTargetAsync, type MutationTarget } from '../rename-helpers.ts';
+import { planBundleRenameAsync } from '../active-file-operations.ts';
+import { normalizeFolderRelativePath } from '../folder-relative-path.ts';
+import { moveTargetAsync, type MutationTarget } from '../rename-helpers.ts';
 import { deleteProjectFile, moveProjectFile } from '../project-file-mutations.ts';
 
 export function mountFileMutationRoutes(app: express.Express): void {
@@ -30,6 +32,7 @@ export function mountFileMutationRoutes(app: express.Express): void {
       res.json({
         name: newName,
         linksUpdated: result.linksUpdated,
+        linksSkipped: result.linksSkipped,
         indexWarning: result.indexWarning,
       });
     } catch (err: unknown) {
@@ -49,25 +52,36 @@ export function mountFileMutationRoutes(app: express.Express): void {
   });
 
   app.post('/api/rename-preview', async (req, res) => {
+    if (!(await guardExplicitFolder(req, res))) return;
     const kind = req.body?.kind === 'folder' ? 'folder' : 'file';
-    const oldPath = typeof req.body?.old === 'string' ? req.body.old.trim() : '';
-    const newPath = typeof req.body?.new === 'string' ? req.body.new.trim() : '';
-    if (!oldPath || !newPath) {
+    const oldInput = typeof req.body?.old === 'string' ? req.body.old : '';
+    const newInput = typeof req.body?.new === 'string' ? req.body.new : '';
+    if (!oldInput || !newInput) {
       return res.status(400).json({ error: 'old and new required' });
+    }
+    let oldPath: string;
+    let newPath: string;
+    try {
+      oldPath = normalizeFolderRelativePath(oldInput, { allowQuotes: true, writable: true });
+      newPath = normalizeFolderRelativePath(newInput, { allowQuotes: true, writable: true });
+    } catch (error) {
+      return res.status(400).json({ error: error instanceof Error ? error.message : String(error) });
     }
     if (oldPath === newPath) {
       return res.json({ files: 0, links: 0 });
     }
     const renames: RenameEntry[] = [{ kind, old: oldPath, new: newPath }];
-    if (kind === 'file') {
-      const bundle = await bundleRenameEntryAsync(oldPath, newPath, 'pre');
-      if (bundle) renames.push(bundle);
-    }
     try {
-      const plan = await planRenameLinksAsync(renames);
+      if (kind === 'file') {
+        const bundle = await planBundleRenameAsync(oldPath, newPath);
+        if (bundle) renames.push(bundle);
+      }
+      const linksSkipped: string[] = [];
+      const plan = await planRenameLinksAsync(renames, linksSkipped, kind === 'file' ? oldPath : undefined);
       res.json({
         files: plan.length,
         links: plan.reduce((total, entry) => total + entry.changes, 0),
+        ...(linksSkipped.length ? { linksSkipped } : {}),
       });
     } catch (err: unknown) {
       sendError(res, err);
