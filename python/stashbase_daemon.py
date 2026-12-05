@@ -75,13 +75,15 @@ def _relative(root: str, path: str) -> str:
     return relative
 
 
-def _scope_filters(root: str, args: dict[str, Any]) -> list[Any]:
-    """Search/grep scope from optional `path_prefix` and `extensions` args."""
+def _scope_filters(args: dict[str, Any]) -> list[Any]:
+    """Scope queries to the Node-validated folder-relative path spelling."""
     filters: list[Any] = []
-    path_prefix = args.get("path_prefix")
-    if path_prefix and _norm_path(str(path_prefix)) != root:
-        relative_prefix = _relative(root, _norm_path(str(path_prefix)))
-        filters.append(PathPrefix(relative_prefix.rstrip("/") + "/"))
+    prefix = args.get("path_prefix")
+    if prefix:
+        parts = str(prefix).split("/")
+        if any(part in ("", ".", "..") for part in parts):
+            raise ValueError("invalid folder-relative search prefix")
+        filters.append(PathPrefix(str(prefix) + "/"))
     extensions = tuple(
         extension.lower()
         for extension in (args.get("extensions") or [])
@@ -401,17 +403,17 @@ class StashbaseMFS:
             raise ValueError(f"path is not under a bound Folder: {path}")
         return max(candidates, key=lambda binding: len(binding.identity))
 
-    def binding_for_folder(self, folder: str) -> FolderBinding:
+    def binding_for_folder(
+        self, folder: str, folder_identity: str | None = None
+    ) -> FolderBinding:
         normalized = _norm_path(folder)
         with self._lock:
-            exact = [
-                binding
-                for binding in self._bindings.values()
-                if binding.root == normalized or binding.identity == normalized
-            ]
-        if not exact:
+            binding = self._bindings.get(_norm_path(folder_identity) if folder_identity else normalized)
+            if binding is None and folder_identity is None:
+                binding = next((entry for entry in self._bindings.values() if entry.root == normalized), None)
+        if binding is None:
             raise ValueError(f"Folder is not bound: {folder}")
-        return exact[0]
+        return binding
 
     def projection_identity(
         self, args: dict[str, Any], key: str = "path"
@@ -491,9 +493,11 @@ class StashbaseMFS:
                 return tuple(statuses)
             offset += len(page)
 
-    def list_documents(self, folder: str | None = None) -> list[str]:
+    def list_documents(
+        self, folder: str | None = None, folder_identity: str | None = None
+    ) -> list[str]:
         bindings = (
-            (self.binding_for_folder(folder),)
+            (self.binding_for_folder(folder, folder_identity),)
             if folder
             else tuple(self._bindings.values())
         )
@@ -504,9 +508,11 @@ class StashbaseMFS:
             if status.content_hash is not None
         )
 
-    def status(self, folder: str | None = None) -> dict[str, Any]:
+    def status(
+        self, folder: str | None = None, folder_identity: str | None = None
+    ) -> dict[str, Any]:
         bindings = (
-            (self.binding_for_folder(folder),)
+            (self.binding_for_folder(folder, folder_identity),)
             if folder
             else tuple(self._bindings.values())
         )
@@ -561,8 +567,12 @@ class StashbaseMFS:
         query = str(args["query"]).strip()
         if not query:
             return {"hits": []}
-        binding = self.binding_for_folder(str(args["folder"]))
-        filters = _scope_filters(binding.root, args)
+        raw_folder_identity = args.get("folder_identity")
+        binding = self.binding_for_folder(
+            str(args["folder"]),
+            str(raw_folder_identity) if raw_folder_identity else None,
+        )
+        filters = _scope_filters(args)
         limit = max(1, min(200, int(args.get("top_k", 8))))
         result = self._mfs.search(
             binding.namespace,
@@ -639,7 +649,11 @@ class StashbaseMFS:
         query = str(args["query"]).strip()
         if not query:
             return {"files": [], "total_matches": 0, "truncated": False}
-        binding = self.binding_for_folder(str(args["folder"]))
+        raw_folder_identity = args.get("folder_identity")
+        binding = self.binding_for_folder(
+            str(args["folder"]),
+            str(raw_folder_identity) if raw_folder_identity else None,
+        )
         filters: list[Any] = [
             TextMatch(
                 query,
@@ -647,7 +661,7 @@ class StashbaseMFS:
                 smart_case=not bool(args.get("case_strict")),
                 whole_word=bool(args.get("whole_word")),
             ),
-            *_scope_filters(binding.root, args),
+            *_scope_filters(args),
         ]
 
         result = self._mfs.grep(
@@ -710,9 +724,9 @@ def dispatch(service: StashbaseMFS, operation: str, args: dict[str, Any]) -> Any
     if operation == "grep":
         return service.grep(args)
     if operation == "status":
-        return service.status(args.get("folder"))
+        return service.status(args.get("folder"), args.get("folder_identity"))
     if operation == "list_documents":
-        return {"documents": service.list_documents(args.get("folder"))}
+        return {"documents": service.list_documents(args.get("folder"), args.get("folder_identity"))}
     if operation == "close_store":
         service.close()
         return {}

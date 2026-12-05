@@ -201,7 +201,7 @@ class StashbaseMfsTests(unittest.TestCase):
     def test_search_is_folder_scoped_and_filters_before_top_k(self) -> None:
         with tempfile.TemporaryDirectory() as data, tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
-            notes = root / "notes"
+            notes = root / "Notes"
             notes.mkdir()
             wanted = notes / "wanted.md"
             outside = root / "outside.txt"
@@ -218,7 +218,8 @@ class StashbaseMfsTests(unittest.TestCase):
                         "path": str(source), "content": source.read_text(encoding="utf-8"),
                     })
                 result = service.search({
-                    "query": "needle", "folder": folder, "path_prefix": str(notes),
+                    "query": "needle", "folder": folder.upper(), "folder_identity": folder,
+                    "path_prefix": notes.name,
                     "extensions": [".md"], "top_k": 1,
                 })
                 self.assertEqual([hit["path"] for hit in result["hits"]], [wanted.as_posix()])
@@ -314,7 +315,7 @@ class StashbaseMfsTests(unittest.TestCase):
                 result = service.grep({
                     "query": "needle",
                     "folder": folder,
-                    "path_prefix": str(notes),
+                    "path_prefix": notes.name,
                     "extensions": [".md"],
                     "whole_word": True,
                 })
@@ -503,6 +504,11 @@ class StashbaseMfsTests(unittest.TestCase):
     def test_termination_signal_inventory_is_portable(self) -> None:
         signals = types.SimpleNamespace(SIGTERM=15, SIGINT=2)
         self.assertEqual(stashbase_daemon._termination_signals(signals), (15, 2))
+
+    def test_scope_filters_reject_non_relative_prefixes(self) -> None:
+        for prefix in ("/notes", "../notes", "notes/../drafts"):
+            with self.subTest(prefix=prefix), self.assertRaises(ValueError):
+                stashbase_daemon._scope_filters({"path_prefix": prefix})
 
 
 if __name__ == "__main__":

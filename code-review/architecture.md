@@ -294,6 +294,8 @@ StashBase owns preparation so previews and readable text work independently of
 vector indexing. It sends complete text into MFS Internal namespaces; MFS alone
 owns revisions, unchanged classification, chunking, and index status. Do not add
 a second projection ledger or query MFS implementation tables.
+Node passes the folder identity and the canonical folder-relative search
+prefix. The daemon uses that identity to select one namespace.
 
 MFS dependency updates follow published upstream releases. Pin the versioned
 release archive in Python requirements and constraints; setup verifies both its
