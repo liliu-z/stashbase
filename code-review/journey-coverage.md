@@ -2118,6 +2118,15 @@ Host/services: `server/retrieval/index.ts`, `server/indexer.mfs.ts`, `python/sta
 
 **Status:** Partial.
 
+- **First sync with an empty index (2026-12-05):** The MFS daemon gives each
+  worker a light slot so idle workers do not repeatedly rescan pending text
+  jobs when the default light budget is full. In two runs per configuration through
+  the same `/api/sync` route and live Python runtime, 1,200 mixed sources took
+  53.88–55.09 s before and 9.22–9.70 s after. Time in projection calls fell from
+  50.22–51.39 s to 5.64–6.08 s. Initial sync plus keyword verification of all
+  1,200 source paths fell from 69.40–69.96 s to 9.93–10.45 s. The fixture uses
+  precomputed prepared text and no embedding provider. See the
+  [cold benchmark](../scripts/profiling/README.md#large-mixed-project-sync).
 - **Concurrent reconcile (2026-12-05):** `state.ts` shares a reconcile across
   overlapping ordinary requests for one folder. `semantic-indexing-state.test.ts`
   covers shared results and failures, fresh MCP reindex after writes, and folder
@@ -2127,7 +2136,8 @@ Host/services: `server/retrieval/index.ts`, `server/indexer.mfs.ts`, `python/sta
   the last response arrived in 6.61–6.77 s. With sharing, each burst ran one
   scan and all four callers received the same edit result in 1.93–1.96 s.
   The first scan with an empty index took 58.10 s before and 60.65 s after.
-  The scenario uses prepared fixtures and keyword indexing without a provider.
+  Those runs used a local frozen daemon, prepared fixtures, and keyword
+  indexing without a provider.
   See [large mixed-project sync](../scripts/profiling/README.md#large-mixed-project-sync).
 - **Cloud parent path fix (2026-10-14):** `MfsIndexer` now checks direct-text
   eligibility against the owning bound folder instead of the absolute source

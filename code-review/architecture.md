@@ -370,6 +370,9 @@ evaluate that path as shell code or share a mutable temporary constraint copy.
 - Existing namespaces remain usable for exact retrieval without an embedding key.
   Direct reconcile and prepared-text admission acknowledge accepted revisions
   without awaiting semantic builds; completed parsing releases its lane and text.
+  The MFS daemon provides one light slot per worker for its UTF-8 processor and
+  chunker. This avoids failed reservations and repeated walks of the pending
+  queue while the daemon accepts a large project's first projections.
   Typed daemon retirement errors cross per-file handlers so the reconcile owner
   can rebind and retry. Configuration changes supersede old
   credentials/generations; store deletion failure must propagate.
