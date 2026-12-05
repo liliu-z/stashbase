@@ -51,11 +51,17 @@ export async function resolveDocumentConflict(
   const { accept, capture, queries, retireOperations, scope, signal, store } = context;
   const editorState = store.getState().editor;
   const conflict = editorState ? documentConflict(editorState) : null;
-  if (!conflict || conflict.resolving) return false;
+  if (!conflict || conflict.resolving || (conflict.diskEncoding && resolution !== 'reload'))
+    return false;
   const format = documentTextFormat(scope.source.path);
   if (!format) return false;
   store.setState((state) => beginDocumentConflictResolution(state, resolution));
-  const diskSource = { content: conflict.diskContent, format, version: conflict.diskVersion };
+  const diskSource = {
+    content: conflict.diskContent,
+    format,
+    version: conflict.diskVersion,
+    ...(conflict.diskEncoding ? { encoding: conflict.diskEncoding } : {}),
+  };
 
   // Both local resolutions rebase the editor on what is now on disk, so
   // anything still in flight against the old base is retired first.
@@ -88,7 +94,10 @@ export async function resolveDocumentConflict(
     if (error instanceof DocumentSaveError && error.kind === 'conflict') {
       try {
         const disk = await api.load(captured.scope.source, signal);
-        accept(captured, () => store.setState((state) => enterDocumentConflict(state, disk)));
+        accept(captured, () => {
+          queries.replaceSource(disk);
+          store.setState((state) => enterDocumentConflict(state, disk));
+        });
         return false;
       } catch {
         /* Keep both reviewed versions if the newer source cannot be read. */

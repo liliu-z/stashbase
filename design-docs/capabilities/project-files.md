@@ -11,9 +11,9 @@ editing capabilities remain explicit for each surface.
 | Source | Documents mode | Retrieval text | Agent/MCP content access |
 |---|---|---|---|
 | Markdown | Read/edit; new drafts use Markdown | Source text | Read/write source |
-| Plain text (`.txt`) | Read/edit valid UTF-8 | Source text | Read/write valid UTF-8 |
+| Plain text (`.txt`) | Read; edit valid UTF-8 | Decoded source text | Read; write valid UTF-8 |
 | JSON | Read-only outline, or source text editing | Source text | Read/write source |
-| HTML | Preview; authored forms edit an associated JSON file | Extracted in memory | Read/write raw HTML |
+| HTML | Preview; authored forms edit an associated JSON file | Extracted from decoded HTML in memory | Read raw HTML; write valid UTF-8 |
 | PDF | Source preview | Prepared Markdown | Read prepared text |
 | Image | Source preview | Prepared OCR text | Native attachments depend on runtime; MCP does not return image bytes |
 | DOCX | Sanitized preview with prepared fallback | Prepared HTML | Read prepared text |
@@ -52,8 +52,11 @@ the overview.
 - Reads, edits, search results, and file links retain project-and-path identity.
   Missing files and invalid encoding never justify substituting another source
   or rewriting bytes lossily. An older HTML or plain-text (`.txt`) export that
-  isn't UTF-8 is shown and read decoded from its declared charset, or as
-  Windows-1252, and stays read-only: StashBase never saves it back. Other files
+  isn't UTF-8 is previewed, read, and indexed using its UTF-16 BOM, declared
+  HTML charset, or Windows-1252 fallback. Documents shows its encoding. The
+  source stays read-only. If the disk version changes encoding while the
+  editor holds a draft, the comparison preserves both versions and offers
+  copying the draft or switching to the read-only disk version. Other files
   that aren't UTF-8 stay refused, CSV keeps its own encoding guidance, and an old
   Word `.doc` gets a plain "not supported, save as .docx" answer. Prepared-document reads use the source path too;
   internal preparation paths are neither exposed in Chat context nor accepted as

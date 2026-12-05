@@ -73,6 +73,7 @@ export interface ExternalFilePort {
 }
 
 interface SourceDocumentAsset {
+  encoding?: string;
   kind: 'source';
   url: string;
   version: string;
@@ -165,10 +166,12 @@ export const GenericFilePreviewError = featureErrorClass<'not-generic' | 'missin
   'GenericFilePreviewError',
 );
 
-export type DocumentAssetFailureKind = FeatureFailureKind<'missing'>;
+export type DocumentAssetFailureKind = FeatureFailureKind<'missing' | 'unsupported-encoding'>;
 
-export type DocumentAssetError = FeatureError<'missing'>;
-export const DocumentAssetError = featureErrorClass<'missing'>('DocumentAssetError');
+export type DocumentAssetError = FeatureError<'missing' | 'unsupported-encoding'>;
+export const DocumentAssetError = featureErrorClass<'missing' | 'unsupported-encoding'>(
+  'DocumentAssetError',
+);
 
 export type DocxPreviewFailureKind = FeatureFailureKind<'timeout'>;
 

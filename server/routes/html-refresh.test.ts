@@ -38,15 +38,36 @@ async function harness(t: { after(fn: () => unknown): void }) {
   assert.ok(address && typeof address === 'object');
   const origin = `http://127.0.0.1:${address.port}`;
   const asset = (name: string) => `${origin}/asset/__folder/${encodeURIComponent(encodeURIComponent(root))}/${name}`;
+  const metadataUrl = `${origin}/api/files/seo_geo/board.html?folder=${encodeURIComponent(root)}`;
   const version = async () => {
-    const response = await fetch(`${origin}/api/files/seo_geo/board.html?folder=${encodeURIComponent(root)}`, { method: 'HEAD' });
+    const response = await fetch(metadataUrl, { method: 'HEAD' });
     assert.equal(response.status, 204);
     const result = response.headers.get('x-stashbase-file-version');
     assert.ok(result);
     return result;
   };
-  return { root, peer, scratch, asset, version };
+  return { root, peer, scratch, asset, version, metadataUrl };
 }
+
+test('legacy HTML preview reports its encoding and serves decoded text', async (t) => {
+  const { root, asset, metadataUrl } = await harness(t);
+  const bytes = Buffer.from('<meta charset="windows-1252"><p>caf\xe9</p>', 'latin1');
+  const source = path.join(root, 'seo_geo/board.html');
+  fs.writeFileSync(source, bytes);
+  const metadata = await fetch(metadataUrl, { method: 'HEAD' });
+  assert.equal(metadata.headers.get('x-stashbase-file-encoding'), 'windows-1252');
+  const preview = await fetch(asset('seo_geo/board.html'));
+  assert.match(await preview.text(), /café/);
+  assert.deepEqual(fs.readFileSync(source), bytes);
+  fs.writeFileSync(source, Buffer.concat([Buffer.from('<meta charset="shift_jis">'), Buffer.from([0x81, 0x20])]));
+  assert.equal((await fetch(metadataUrl, { method: 'HEAD' })).status, 415);
+  const refused = await fetch(asset('seo_geo/board.html'));
+  assert.equal(refused.status, 415);
+  assert.equal((await refused.json() as { code: string }).code, 'UNSUPPORTED_ENCODING');
+  const sourceResponse = await fetch(metadataUrl);
+  assert.equal(sourceResponse.status, 415);
+  assert.equal((await sourceResponse.json() as { code: string }).code, 'UNSUPPORTED_ENCODING');
+});
 
 test('HTML preview follows local script and stylesheet edits in its own project', async (t) => {
   const { root, peer, asset, version } = await harness(t);

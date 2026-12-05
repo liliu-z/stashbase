@@ -19,7 +19,6 @@ import {
   type AgentContextFile,
 } from './project-file-access.ts';
 import { writeDiagnosticStep } from './write-diagnostic-context.ts';
-import { decodeLegacyTextBytes } from './text-decoding.ts';
 
 export interface ProjectFileRead {
   path: string;
@@ -173,22 +172,15 @@ async function readWholeProjectFile(rawPath: unknown): Promise<ProjectFileRead> 
         throw routeError("Old Word (.doc) files aren't supported. Save it as .docx to open it here.", 415, 'UNSUPPORTED_FORMAT');
       }
     }
-    let snapshot: Awaited<ReturnType<typeof readTextSnapshotAsync>>;
-    try {
-      snapshot = await readTextSnapshotAsync(target.folderRel);
-    } catch (err: unknown) {
-      if ((err as { code?: unknown })?.code !== 'UNSUPPORTED_ENCODING') throw err;
-      // Older exports (Windows-1252 HTML) are readable, never writable: no
-      // version is returned, and every write path still decodes strictly.
-      const legacy = decodeLegacyTextBytes(target.folderRel, await readFileBytesBoundedAsync(target.abs));
-      if (!legacy) throw err;
-      return { path: target.abs, format: format ?? 'txt', content: legacy.content, encoding: legacy.encoding, readOnly: true };
-    }
+    const snapshot = await readTextSnapshotAsync(target.folderRel, 'read_only_source');
     if (snapshot == null) throw routeError('not found', 404, 'FILE_NOT_FOUND');
     return {
       path: target.abs,
       format: format ?? 'txt',
-      ...snapshot,
+      content: snapshot.content,
+      ...(snapshot.encoding
+        ? { encoding: snapshot.encoding, readOnly: true as const }
+        : { version: snapshot.version }),
     };
   }, { path: target.abs, purpose: 'existing_source' }));
 }

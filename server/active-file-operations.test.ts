@@ -66,18 +66,14 @@ test('async request-path file operations preserve create, read, list, rename, an
   }
 });
 
-test('invalid UTF-8 TXT is rejected explicitly and never rewritten through the save path', async () => {
+test('legacy TXT is readable for indexing and never rewritten through the save path', async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'stashbase-invalid-txt-'));
   const sourcePath = path.join(root, 'broken.txt');
   const invalid = Buffer.from([0x66, 0x6f, 0x80, 0x6f]);
   fs.writeFileSync(sourcePath, invalid);
   try {
     await runWithFolderRoot(root, async () => {
-      await assert.rejects(
-        () => readTextAsync('broken.txt'),
-        (err: Error & { code?: string; status?: number }) =>
-          err.code === 'UNSUPPORTED_ENCODING' && err.status === 415,
-      );
+      assert.equal(await readTextAsync('broken.txt'), 'fo€o');
       const version = await fileVersionAsync('broken.txt');
       await assert.rejects(
         () => saveFileContent('broken.txt', 'replacement text', { baseVersion: version ?? undefined }),
@@ -386,7 +382,7 @@ test('folder rename scan includes legacy derived notes for stale index cleanup',
     fs.writeFileSync(path.join(root, 'Research', '.paper.md'), 'legacy stem text');
     fs.writeFileSync(path.join(root, 'Research', '.paper.pdf.md'), 'legacy basename text');
     fs.writeFileSync(path.join(root, 'Research', 'plain.TXT'), 'literal text');
-    fs.writeFileSync(path.join(root, 'Research', 'broken.txt'), Buffer.from([0x62, 0x61, 0x80, 0x64]));
+    fs.writeFileSync(path.join(root, 'Research', 'broken.txt'), Buffer.from([0x62, 0x61, 0x81, 0x64]));
 
     await runWithFolderRoot(root, async () => {
       assert.deepEqual(

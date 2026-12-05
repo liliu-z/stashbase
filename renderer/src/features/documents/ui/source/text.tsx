@@ -10,13 +10,17 @@ import { lazy, Suspense, type ReactNode } from 'react';
 import { Button } from '@/components/ui/button';
 import type { DocumentRuntime } from '@/features/documents/application/document-runtime';
 import { DOCUMENT_SOURCE_MESSAGES } from '@/features/documents/application/failure-messages';
-import type { DocumentSourcePort } from '@/features/documents/application/ports';
+import {
+  DocumentSourceError,
+  type DocumentSourcePort,
+} from '@/features/documents/application/ports';
 import {
   documentSaveMessage,
   type DocumentAccess,
   type DocumentEditorState,
   type DocumentSaveState,
 } from '@/features/documents/domain/document';
+import { documentEncodingLabel } from '@/features/documents/domain/document-format';
 import type { DocumentRevision } from '@/features/documents/domain/revision';
 import { useDocumentSource } from '@/features/documents/hooks/use-document-source';
 import { useShape } from '@/lib/shape-context';
@@ -111,13 +115,6 @@ function SaveFeedback({
   );
 }
 
-/** `windows-1252` → `Windows-1252`, `iso-8859-2` → `ISO-8859-2`. */
-function encodingLabel(encoding: string): string {
-  return encoding
-    .replace(/^windows/u, 'Windows')
-    .replace(/^(iso|koi|gb|euc|big|shift)/u, (prefix) => prefix.toUpperCase());
-}
-
 export function TextSurface({
   active,
   children,
@@ -151,7 +148,7 @@ export function TextSurface({
   if (access === 'editable' && !editor) return <>{status({ name })}</>;
 
   const conflict = editor?.save.kind === 'conflict' ? editor.save.conflict : null;
-  if (access === 'editable' && conflict) {
+  if (runtimeAccess === 'editable' && conflict) {
     return (
       <Suspense fallback={<DocumentPending label="Loading conflict comparison" />}>
         <DocumentConflict conflict={conflict} name={name} resolve={resolveConflict} />
@@ -165,7 +162,7 @@ export function TextSurface({
         <NoticeStrip className="text-muted-foreground">
           <LockKeyhole aria-hidden="true" className="size-3.5 shrink-0" strokeWidth={1.5} />
           {legacyEncoding
-            ? `Shown as ${encodingLabel(legacyEncoding)}. Read-only: StashBase only edits UTF-8 files.`
+            ? `Shown as ${documentEncodingLabel(legacyEncoding)}. Read-only: StashBase only edits UTF-8 files.`
             : 'Read-only source from another project folder'}
         </NoticeStrip>
       )}
@@ -176,11 +173,12 @@ export function TextSurface({
       </span>
       {source.isError && (
         <NoticeStrip action={{ label: 'Retry', onAct: () => void source.refetch() }} role="status">
-          {source.error instanceof Error &&
-          'kind' in source.error &&
-          source.error.kind === 'missing'
+          {source.error instanceof DocumentSourceError && source.error.kind === 'missing'
             ? DOCUMENT_SOURCE_MESSAGES.missing
-            : 'Refresh failed. Showing the last loaded source.'}
+            : source.error instanceof DocumentSourceError &&
+                source.error.kind === 'unsupported-encoding'
+              ? 'The current file uses an unsupported encoding. Showing the last loaded source.'
+              : 'Refresh failed. Showing the last loaded source.'}
         </NoticeStrip>
       )}
       {mutationPending && (

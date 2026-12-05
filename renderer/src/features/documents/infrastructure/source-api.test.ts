@@ -51,6 +51,21 @@ describe('document source API', () => {
     });
   });
 
+  it('classifies a source route encoding refusal as undecodable text', async () => {
+    const api = createDocumentSourceAdapter({
+      request: vi.fn(async () => ({
+        body: { code: 'UNSUPPORTED_ENCODING', error: 'private server detail' },
+        status: 415,
+      })),
+    });
+    await expect(
+      api.load({ folderPath: '/project/notes', path: 'legacy.md' }, new AbortController().signal),
+    ).rejects.toMatchObject({
+      kind: 'unsupported-encoding',
+      message: 'This text file is not valid UTF-8. It remains unchanged and read-only.',
+    });
+  });
+
   it('rejects mismatched identities and classifies lost folder scope', async () => {
     const mismatched = createDocumentSourceAdapter({
       request: vi.fn(async () => ({

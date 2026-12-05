@@ -19,17 +19,22 @@ export function decodeTextSnapshotBytes(sourceName: string, bytes: Uint8Array): 
   return content;
 }
 
-export function decodeDirectTextBytes(sourceName: string, bytes: Uint8Array): string {
-  if (/\.txt$/iu.test(sourceName)) {
-    try {
-      // Validation is separate from Buffer decoding so a leading UTF-8 BOM
-      // remains in the returned source string and can round-trip unchanged.
-      fatalUtf8.decode(bytes);
-    } catch {
-      throw unsupportedEncodingError(sourceName);
-    }
+export function decodeReadableTextBytes(
+  sourceName: string,
+  bytes: Uint8Array,
+): { content: string; encoding?: string } {
+  try {
+    return { content: decodeTextSnapshotBytes(sourceName, bytes) };
+  } catch (error) {
+    if ((error as { code?: unknown }).code !== 'UNSUPPORTED_ENCODING') throw error;
+    const decoded = decodeLegacyTextBytes(sourceName, bytes);
+    if (!decoded) throw error;
+    return decoded;
   }
-  return Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString('utf8');
+}
+
+export function decodeDirectTextBytes(sourceName: string, bytes: Uint8Array): string {
+  return decodeReadableTextBytes(sourceName, bytes).content;
 }
 
 const OLE_SIGNATURE = Buffer.from('d0cf11e0a1b11ae1', 'hex');
@@ -50,8 +55,12 @@ export function decodeLegacyTextBytes(name: string, bytes: Uint8Array): { conten
   if (!LEGACY_EXPORT.test(name)) return undefined;
   try { fatalUtf8.decode(bytes); return undefined; } catch { /* not UTF-8: try a legacy encoding */ }
   if (Buffer.from(bytes.subarray(0, OLE_SIGNATURE.length)).equals(OLE_SIGNATURE)) return undefined;
-  const declared = Buffer.from(bytes.subarray(0, 4096)).toString('latin1')
-    .match(/<meta[^>]+charset\s*=\s*["']?([\w.:-]+)/iu)?.[1];
+  const bom = bytes[0] === 0xff && bytes[1] === 0xfe ? 'utf-16le'
+    : bytes[0] === 0xfe && bytes[1] === 0xff ? 'utf-16be' : undefined;
+  const declared = bom ?? (/\.html?$/iu.test(name)
+    ? Buffer.from(bytes.subarray(0, 4096)).toString('latin1')
+      .match(/<meta[^>]+charset\s*=\s*["']?([\w.:-]+)/iu)?.[1]
+    : undefined);
   let decoder = fatalWindows1252;
   if (declared && !/^utf-?8$/iu.test(declared)) {
     try { decoder = new TextDecoder(declared, { fatal: true }); } catch { /* unknown label: use Windows-1252 */ }

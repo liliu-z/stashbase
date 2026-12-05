@@ -8,7 +8,6 @@ import {
   fileVersionAsync,
   fileStatVersionAsync,
   pathExistsAsync,
-  readFileBytesBoundedAsync,
   resolveExistingAsync,
 } from '../active-file-operations.ts';
 import { getCurrentFolderBasename, resolveSafeAsync, sanitizeFilename } from '../file-paths.ts';
@@ -25,11 +24,10 @@ import { filesystemPath } from '../filesystem-path.ts';
 import { guardExplicitFolder, sendError, revealInOsFileManager } from '../http.ts';
 import { noteTreeChanged } from '../watcher.ts';
 import { saveFileContent, upsertSavedFile } from '../file-save.ts';
-import { readTextSnapshotAsync, textVersion } from '../text-file-transaction.ts';
-import { decodeLegacyTextBytes } from '../text-decoding.ts';
+import { readTextSnapshotAsync } from '../text-file-transaction.ts';
 import { readGenericFilePreview } from '../generic-file-preview.ts';
 import { readDelimitedTable } from '../delimited-table.ts';
-import { documentAssetVersionAsync } from '../document-asset-version.ts';
+import { documentAssetInfoAsync } from '../document-asset-version.ts';
 import { mountFileAssetRoutes } from './file-assets.ts';
 import { mountFileMutationRoutes } from './file-mutations.ts';
 import { createInteractiveNote } from '../interactive-note.ts';
@@ -272,8 +270,9 @@ export function mount(
       try {
         const status = await fileHeadStatusAsync(name);
         if (status === 204) {
-          const version = await documentAssetVersionAsync(name);
-          if (version) res.setHeader('x-stashbase-file-version', version);
+          const asset = await documentAssetInfoAsync(name);
+          if (asset) res.setHeader('x-stashbase-file-version', asset.version);
+          if (asset?.encoding) res.setHeader('x-stashbase-file-encoding', asset.encoding);
         }
         res.sendStatus(status);
       } catch (err: unknown) {
@@ -366,32 +365,20 @@ export function mount(
         if (!format) return res.status(415).json({ error: 'unsupported format' });
         let snapshot;
         try {
-          snapshot = await readTextSnapshotAsync(name);
+          snapshot = await readTextSnapshotAsync(name, 'read_only_source');
         } catch (err: unknown) {
-          if ((err as { code?: unknown })?.code !== 'UNSUPPORTED_ENCODING') throw err;
-          // Older HTML and plain-text exports open read-only in their own encoding.
-          // Compute the version from the same bounded byte snapshot instead of reading disk again.
-          const bytes = await readFileBytesBoundedAsync(await resolveSafeAsync(name, 'existing', 'file'));
-          const version = textVersion(bytes);
-          const legacy = decodeLegacyTextBytes(name, bytes);
-          if (legacy) {
-            return res.json(documentTextSourceResponseSchema.parse({
-              name,
-              format,
-              content: legacy.content,
-              version,
-              encoding: legacy.encoding,
-            }));
-          }
+          const failure = err as { code?: unknown; sourceVersion?: unknown };
+          if (failure?.code !== 'UNSUPPORTED_ENCODING' || typeof failure.sourceVersion !== 'string'
+              || (format !== 'txt' && format !== 'csv')) throw err;
           return res.json(
             documentTextSourceResponseSchema.parse({
               name,
               format,
               content: '',
-              version,
+              version: failure.sourceVersion,
               error: {
                 code: 'UNSUPPORTED_ENCODING',
-                message: err instanceof Error ? err.message : String(err),
+                message: (err instanceof Error ? err.message : String(err)).slice(0, 500),
               },
             }),
           );
