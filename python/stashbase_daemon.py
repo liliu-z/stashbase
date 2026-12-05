@@ -21,7 +21,7 @@ import threading
 import time
 import traceback
 from collections.abc import Iterable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
@@ -30,6 +30,7 @@ from mfs import (
     ByExtension,
     DefaultChunker,
     DocumentId,
+    ExecutionPolicy,
     GrepBudget,
     MFS,
     PathPrefix,
@@ -239,7 +240,12 @@ class StashbaseMFS:
         root = Path(store_root).expanduser().resolve()
         root.mkdir(parents=True, exist_ok=True)
         self.state_path = root / "mfs-v2"
-        self._mfs = MFS.open(self.state_path)
+        # The UTF-8 processor and chunker both use light slots. With fewer
+        # slots than workers, idle workers repeatedly walk the pending queue
+        # under the scheduler lock while trying to reserve a slot.
+        execution = ExecutionPolicy()
+        execution = replace(execution, resources={**execution.resources, "light": execution.workers})
+        self._mfs = MFS.open(self.state_path, execution=execution)
         self._bindings: dict[str, FolderBinding] = {}
         self._lock = threading.RLock()
         self._processor = Utf8TextProcessor()

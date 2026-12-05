@@ -50,25 +50,36 @@ another checkout serves the wrong renderer, so stop it first.
 
 ## Large mixed-project sync
 
-Set up the workspace dependencies and Python runtime in each checkout. On a
-baseline without the package command, copy `scripts/profiling/project-sync.mjs`
-from the fixed checkout into the baseline and run:
+Set up the workspace dependencies and Python runtime in each checkout. Use the
+same version of `scripts/profiling/project-sync.mjs` for both runs. Copy it from
+the fixed checkout into any baseline with an older scenario, even when that
+baseline already has a `profile:project-sync` command.
+
+For the empty-index measurement, run these commands in the baseline and fixed
+checkouts respectively:
 
 ```sh
-node --import tsx --import ./server/__tests__/isolated-home.ts scripts/profiling/project-sync.mjs --label before
+node --import tsx --import ./server/__tests__/isolated-home.ts scripts/profiling/project-sync.mjs --label before --runs 0
+pnpm profile:project-sync --label after --runs 0
 ```
 
-On the fixed checkout, run `pnpm profile:project-sync --label after`. The
-scenario uses the real loopback `/api/sync` route and MFS daemon in an isolated profile.
+The scenario uses the real loopback `/api/sync` route and the live Python daemon in
+an isolated profile. It loads the daemon source from the checkout even if a
+local frozen build is present.
 The default fixture has 1,200 files with equal numbers of Markdown, TXT, HTML,
 PDF, DOCX, and PNG sources. PDF, DOCX, and PNG have precomputed AppData text,
 so the timings cover reconcile rather than conversion. Keyword indexing runs
 locally without an embedding key.
 
-Each label measures one empty-index pass, then two rounds with a single
-request and four concurrent requests. Every timed round edits one Markdown
-file. `--files`, `--runs`, and `--requests` override the workload. Compare
-rows with the same `case` in `profiling.nosync/project-sync/results.jsonl`.
+With `--runs 0`, keyword search verifies every fixture source under its original
+path. The `cold-keyword-verification` record includes the number of searchable
+sources and elapsed time for the initial sync plus all verification queries.
+
+Omit `--runs 0` in both commands to measure one empty-index pass followed by
+two rounds with a single request and four concurrent requests. Each warm case
+edits one Markdown file. `--files`, `--runs`, and `--requests` override the
+workload. Compare rows with the same `case` in
+`profiling.nosync/project-sync/results.jsonl`.
 Burst rows report first and last response latency, the actual reconcile count,
 and each caller's number of changes. Phase timings sum bind, source inventory,
 index inventory, and projection calls across the scans. The first single
