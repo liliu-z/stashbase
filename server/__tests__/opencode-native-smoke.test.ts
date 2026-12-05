@@ -753,6 +753,36 @@ test('pinned bundled OpenCode completes one SDK session against a fake compatibl
   assert.ok(JSON.stringify(gatewayRequests.at(-1)).includes(imageBytes.toString('base64')));
   assert.ok(JSON.stringify(gatewayRequests.at(-1)).includes(pdfBytes.toString('base64')));
 
+  // Once the model has answered every attached file, a long chat compacts
+  // like a text chat instead of stopping on each later turn.
+  stage = 'read media context overflow recovery';
+  const readMediaTranslator = new OpenCodeEventTranslator();
+  readMediaTranslator.bindSession(attachmentsSession.id);
+  const readMediaSubscription = await client.event.subscribe({ signal: subscriptions.signal, sseMaxRetryAttempts: 1 });
+  const readMediaEvents: ReturnType<OpenCodeEventTranslator['translate']> = [];
+  const readMediaConsumed = (async () => {
+    for await (const event of readMediaSubscription.stream) {
+      readMediaEvents.push(...readMediaTranslator.translate(event));
+      if (event.type === 'session.idle' && event.properties.sessionID === attachmentsSession.id) return;
+    }
+  })();
+  const beforeReadMediaOverflow = gatewayRequests.length;
+  contextRefusals = 1;
+  await client.session.prompt({
+    throwOnError: true, path: { id: attachmentsSession.id },
+    body: { model: { providerID: 'stashbase', modelID: 'stashbase-agent-default' }, agent: 'stashbase-folder',
+      parts: [{ type: 'text', text: 'Continue the review after the files.' }] },
+  });
+  await readMediaConsumed;
+  assert.ok(!readMediaEvents.some(event => event.t === 'error'), JSON.stringify(readMediaEvents));
+  assert.deepEqual(readMediaEvents.filter(event => event.t === 'turn-end'), [{ t: 'turn-end', isError: false }]);
+  const readMediaCalls = gatewayRequests.slice(beforeReadMediaOverflow);
+  assert.equal(readMediaCalls.length, 3, 'one refused request, one summary, one continuation');
+  assert.match(JSON.stringify(readMediaCalls[2]), /Continue the review after the files/);
+  for (const call of readMediaCalls.slice(1)) {
+    assert.ok(!JSON.stringify(call).includes(imageBytes.toString('base64')), 'compaction leaves read media out of later requests');
+  }
+
   stage = 'text-only context overflow recovery';
   const textRecoverySession = (await client.session.create({ body: { title: 'Text recovery probe' }, throwOnError: true })).data;
   await client.session.prompt({
