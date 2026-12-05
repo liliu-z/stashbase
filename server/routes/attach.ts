@@ -12,6 +12,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
+import { Transform } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
 import { filesystemPath } from '../filesystem-path.ts';
 import { registeredFolderRoots } from '../folder.ts';
 import { ensurePrivateTempDir, sanitizeFilename } from '../file-paths.ts';
@@ -28,25 +30,76 @@ function stagingDir(): string {
   return ensurePrivateTempDir(path.join(root, '.staging'));
 }
 
-const upload = multer({
-  storage: multer.diskStorage({
-    destination: (_req, _file, callback) => {
-      try {
-        callback(null, stagingDir());
-      } catch (err) {
-        callback(err as Error, attachRoot());
-      }
+class AttachmentBatchTooLarge extends Error {
+  constructor() { super('attachment batch is too large'); }
+}
+
+type StagedAttachment = Express.Multer.File & { digest: string };
+
+async function forgetStagedFile(file: string): Promise<void> {
+  try { await fs.promises.unlink(file); }
+  catch (err: unknown) {
+    if ((err as NodeJS.ErrnoException).code !== 'ENOENT') log.warn('attach: staging cleanup failed:', err);
+  }
+}
+
+function attachmentParser(maxBatchBytes: number) {
+  const batchTotals = new WeakMap<express.Request, number>();
+  const storage: multer.StorageEngine = {
+    _handleFile(req, file, done) {
+      let destination: string;
+      try { destination = stagingDir(); }
+      catch (err) { done(err); return; }
+      const filename = `${process.pid}-${randomUUID()}.attach`;
+      const staged = path.join(destination, filename);
+      const digest = createHash('sha256');
+      const writer = fs.createWriteStream(staged, { flags: 'wx', mode: 0o600 });
+      let inputFailed = false;
+      const limit = new Transform({
+        transform(chunk: Buffer, _encoding, callback) {
+          const total = (batchTotals.get(req) ?? 0) + chunk.length;
+          if (total > maxBatchBytes) {
+            callback(new AttachmentBatchTooLarge());
+            return;
+          }
+          batchTotals.set(req, total);
+          digest.update(chunk);
+          callback(null, chunk);
+        },
+      });
+      const onInputError = (err: Error) => {
+        inputFailed = true;
+        limit.destroy(err);
+      };
+      file.stream.once('error', onInputError);
+      const writing = pipeline(limit, writer);
+      file.stream.pipe(limit);
+      void writing.then(() => {
+        file.stream.off('error', onInputError);
+        const info: Partial<StagedAttachment> = {
+          path: staged, destination, filename, size: writer.bytesWritten, digest: digest.digest('hex'),
+        };
+        done(null, info);
+      }, async (err: unknown) => {
+        file.stream.unpipe(limit);
+        file.stream.resume();
+        await forgetStagedFile(staged);
+        file.stream.off('error', onInputError);
+        // Multer has already retired storage work if Busboy emitted an input error.
+        if (!inputFailed) done(err);
+      });
     },
-    filename: (_req, _file, callback) => {
-      callback(null, `${process.pid}-${Date.now()}-${randomUUID()}.attach`);
+    _removeFile(_req, file, done) {
+      void forgetStagedFile(file.path).then(() => done(null));
     },
-  }),
-  // Browsers encode multipart filename parameters as UTF-8. Multer otherwise
-  // inherits Busboy's legacy Latin-1 default for parameters without an
-  // explicit charset, which corrupts CJK and other non-ASCII basenames.
-  defParamCharset: 'utf8',
-  limits: { fileSize: MAX_ATTACH_FILE_BYTES, files: MAX_ATTACH_FILES },
-});
+  };
+  return multer({
+    storage,
+    // Preserve UTF-8 multipart filenames, including non-ASCII basenames.
+    defParamCharset: 'utf8',
+    limits: { fileSize: MAX_ATTACH_FILE_BYTES, files: MAX_ATTACH_FILES, fields: 1, parts: MAX_ATTACH_FILES + 2 },
+  }).array('files', MAX_ATTACH_FILES);
+}
 
 const ATTACHMENT_MAX_AGE_MS = 24 * 60 * 60_000;
 // Drafts, queues and retries can retain these files for the entire server
@@ -174,100 +227,29 @@ function cleanupStaleStagingFiles(dir: string, maxAgeMs: number, now: number): v
   }
 }
 
-function uniqueAttachmentName(original: string, used: Set<string>): string {
+async function uniqueAttachmentName(folder: string, original: string, used: Set<string>): Promise<string> {
   const safe = safeAttachmentName(original);
-  let candidate = safe;
   const ext = path.extname(safe);
-  const stem = ext ? safe.slice(0, -ext.length) : safe;
-  let i = 2;
-  while (used.has(candidate)) {
-    candidate = `${stem}-${i}${ext}`;
-    i += 1;
-  }
-  used.add(candidate);
-  return candidate;
-}
-
-async function sha256FileAsync(filePath: string): Promise<string> {
-  const hash = createHash('sha256');
-  for await (const chunk of fs.createReadStream(filePath)) {
-    hash.update(chunk);
-  }
-  return hash.digest('hex');
-}
-
-function cleanupStagedAttachFiles(files: readonly Express.Multer.File[]): void {
-  for (const file of files) {
-    if (!file?.path) continue;
-    try { fs.unlinkSync(file.path); } catch { /* already moved or absent */ }
+  const stem = safe.slice(0, safe.length - ext.length);
+  let name = safe;
+  let sequence = 2;
+  while (true) {
+    const key = await filesystemPath.identityAsync(path.join(folder, name));
+    if (!used.has(key)) {
+      used.add(key);
+      return name;
+    }
+    name = `${stem} (${sequence++})${ext}`;
   }
 }
 
-export function mount(app: express.Express): void {
+export function mount(app: express.Express, { maxBatchBytes = MAX_ATTACH_BATCH_BYTES } = {}): void {
+  const upload = attachmentParser(maxBatchBytes);
   app.post('/api/agent/attach', (req, res) => {
-    upload.array('files', MAX_ATTACH_FILES)(req, res, (err: unknown) => {
-      const files = (req.files as Express.Multer.File[]) ?? [];
-      void (async () => {
-        try {
-          if (err) {
-            sendAttachError(res, err);
-            return;
-          }
-          const requested = req.body?.folder;
-          const folder = typeof requested === 'string' && filesystemPath.isAbsolute(requested) && !requested.includes('\0')
-            ? registeredFolderRoots().find((root) => filesystemPath.equal(root, requested)) : undefined;
-          if (!folder) {
-            res.status(403).json({ error: 'The attachment project is no longer available.' });
-            return;
-          }
-          if (files.length === 0) { res.status(400).json({ error: 'no files' }); return; }
-          const totalBytes = files.reduce((sum, file) => sum + (file.size ?? 0), 0);
-          if (totalBytes > MAX_ATTACH_BATCH_BYTES) {
-            res.status(413).json({ error: 'attachment batch is too large' });
-            return;
-          }
-          const root = ensureAttachmentRoot();
-          if (!root) { res.status(500).json({ error: 'could not secure attachment storage' }); return; }
-          cleanupStaleAttachments(root);
-          // One throwaway dir per batch so same-named files never collide.
-          const dir = path.join(root, randomUUID());
-          try {
-            fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
-            liveBatches.add(dir);
-          } catch (mkdirErr: unknown) {
-            res.status(500).json({ error: errorMessage(mkdirErr) });
-            return;
-          }
-          const out: { name: string; path?: string; error?: string }[] = [];
-          const usedNames = new Set<string>();
-          for (const f of files) {
-            const name = uniqueAttachmentName(f.originalname || 'file', usedNames);
-            try {
-              const abs = path.join(dir, name);
-              const digest = await sha256FileAsync(f.path);
-              await fs.promises.rename(f.path, abs);
-              await fs.promises.chmod(abs, 0o600);
-              uploadedFiles.set(abs, { folder, digest });
-              out.push({ name, path: abs });
-            } catch (writeErr: unknown) {
-              log.error(`attach: write ${name} failed:`, writeErr);
-              out.push({ name, error: errorMessage(writeErr) });
-            }
-          }
-          if (out.every((entry) => entry.error)) {
-            liveBatches.delete(dir);
-            try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* best effort */ }
-          }
-          res.json({ files: out });
-        } catch (unexpected: unknown) {
-          if (!res.headersSent) res.status(500).json({ error: errorMessage(unexpected) });
-        } finally {
-          cleanupStagedAttachFiles(files);
-        }
-      })();
+    upload(req, res, (err: unknown) => {
+      void publishAttachmentBatch(req, res, err);
     });
   });
-
   app.get('/api/agent/attachment-preview', (req, res) => {
     const filePath = typeof req.query.path === 'string' ? req.query.path : '';
     const type = imageContentType(filePath);
@@ -287,6 +269,74 @@ export function mount(app: express.Express): void {
   });
 }
 
+async function publishAttachmentBatch(req: express.Request, res: express.Response, error: unknown): Promise<void> {
+  const files = (req.files as StagedAttachment[]) ?? [];
+  let directory: string | undefined;
+  let keepBatch = false;
+  try {
+    if (res.destroyed || req.aborted) return;
+    if (error) {
+      sendAttachError(res, error);
+      return;
+    }
+    const requested = req.body?.folder;
+    const folder = typeof requested === 'string' && filesystemPath.isAbsolute(requested) && !requested.includes('\0')
+      ? registeredFolderRoots().find((root) => filesystemPath.equal(root, requested)) : undefined;
+    if (!folder) {
+      res.status(403).json({ error: 'The attachment project is no longer available.' });
+      return;
+    }
+    if (files.length === 0) {
+      res.status(400).json({ error: 'no files' });
+      return;
+    }
+    const root = ensureAttachmentRoot();
+    if (!root) {
+      res.status(500).json({ error: 'could not secure attachment storage' });
+      return;
+    }
+    cleanupStaleAttachments(root);
+    directory = path.join(root, randomUUID());
+    await fs.promises.mkdir(directory, { mode: 0o700 });
+    const out: { name: string; path?: string; error?: string }[] = [];
+    const published = new Map<string, string>();
+    const usedNames = new Set<string>();
+    for (const file of files) {
+      if (res.destroyed || req.aborted) return;
+      const name = await uniqueAttachmentName(directory, file.originalname || 'file', usedNames);
+      const target = path.join(directory, name);
+      try {
+        await fs.promises.rename(file.path, target);
+        published.set(target, file.digest);
+        out.push({ name, path: target });
+      } catch (err: unknown) {
+        log.error(`attach: publish ${name} failed:`, err);
+        out.push({ name, error: errorMessage(err) });
+      }
+    }
+    if (res.destroyed || req.aborted) return;
+    if (!registeredFolderRoots().includes(folder)) {
+      res.status(403).json({ error: 'The attachment project is no longer available.' });
+      return;
+    }
+    res.json({ files: out });
+    if (published.size) {
+      keepBatch = true;
+      liveBatches.add(directory);
+      for (const [target, digest] of published) uploadedFiles.set(target, { folder, digest });
+    }
+  } catch (err: unknown) {
+    if (!res.headersSent && !res.destroyed) res.status(500).json({ error: errorMessage(err) });
+  } finally {
+    await Promise.all(files.map((file) => forgetStagedFile(file.path)));
+    if (directory && !keepBatch) {
+      await fs.promises.rm(directory, { recursive: true, force: true }).catch((err: unknown) => {
+        log.warn('attach: unpublished batch cleanup failed:', err);
+      });
+    }
+  }
+}
+
 function imageContentType(filePath: string): string | null {
   switch (path.extname(filePath).toLowerCase()) {
     case '.avif': return 'image/avif';
@@ -300,6 +350,10 @@ function imageContentType(filePath: string): string | null {
 }
 
 function sendAttachError(res: express.Response, err: unknown): void {
+  if (err instanceof AttachmentBatchTooLarge) {
+    res.status(413).json({ error: err.message });
+    return;
+  }
   if (err instanceof multer.MulterError) {
     const status = err.code === 'LIMIT_FILE_SIZE' ? 413 : 400;
     const message = err.code === 'LIMIT_FILE_SIZE'

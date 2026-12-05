@@ -219,7 +219,9 @@ preview, content editing, and rename/delete are separate permissions.
 
 ### Import Publication
 
-File uploads use disk staging and no-clobber publication. GitHub import accepts
+File uploads use disk staging and no-clobber publication. Chat attachments also use private disk
+staging, with per-file and whole-batch limits enforced during streaming. Only
+published files become usable attachment references. GitHub import accepts
 only the supported public HTTPS repository URL, a portable direct-child name, and
 an optional absolute location that must already be a directory (absent, the
 folder home). Staging lives in that location so publication stays on one volume.
