@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import express from 'express';
+import fs from 'node:fs';
 import type { Server as HttpServer } from 'node:http';
 import test from 'node:test';
 import { mount, resetGalleryProxyCacheForTests } from './gallery.ts';
@@ -109,7 +110,8 @@ test('gallery image proxy refuses sources outside the gallery CDN prefixes', asy
 test('gallery image proxy serves allowed assets but refuses upstream redirects', async (t) => {
   const upstreamApp = express();
   let privateHits = 0;
-  upstreamApp.get('/image', (_req, res) => { res.type('png').send(Buffer.from([1, 2, 3])); });
+  const image = fs.readFileSync('build/icons/16x16.png');
+  upstreamApp.get('/image', (_req, res) => { res.type('png').send(image); });
   upstreamApp.get('/redirect', (_req, res) => res.redirect('/private'));
   upstreamApp.get('/private', (_req, res) => { privateHits++; res.send('must not be read'); });
   const upstream = await listen(upstreamApp);
@@ -127,7 +129,8 @@ test('gallery image proxy serves allowed assets but refuses upstream redirects',
     const response = await realFetch(`http://127.0.0.1:${proxy.port}/api/gallery/image?src=${encodeURIComponent(source)}`);
     assert.equal(response.status, 200);
     assert.match(response.headers.get('content-type') ?? '', /^image\/png/);
-    assert.deepEqual(Buffer.from(await response.arrayBuffer()), Buffer.from([1, 2, 3]));
+    assert.equal(response.headers.get('x-content-type-options'), 'nosniff');
+    assert.deepEqual(Buffer.from(await response.arrayBuffer()), image);
   }
   const response = await realFetch(`http://127.0.0.1:${proxy.port}/api/gallery/image?src=${encodeURIComponent('https://assets.stashbase.ai/redirect')}`);
   assert.equal(response.status, 502);
@@ -182,4 +185,37 @@ test('invalid primary index falls through to the published secondary mirror', as
   assert.equal(calls.length, 2);
   assert.ok(calls[0].startsWith('https://assets.stashbase.ai/'));
   assert.ok(calls[1].startsWith('https://cdn.jsdelivr.net/gh/0-bingwu-0/stashbase-gallery@'));
+});
+
+test('gallery image proxy rejects unsupported image bodies and bounds streamed responses', async (t) => {
+  const upstreamApp = express();
+  upstreamApp.get('/svg', (_req, res) => res.type('image/svg+xml').send('<svg/>'));
+  upstreamApp.get('/html', (_req, res) => res.type('text/html').send('<p>fixture</p>'));
+  upstreamApp.get('/mismatch', (_req, res) => res.type('image/png').send('<p>fixture</p>'));
+  const upstream = await listen(upstreamApp);
+  const app = express();
+  mount(app);
+  const proxy = await listen(app);
+  t.after(async () => { await close(proxy.server); await close(upstream.server); });
+  const realFetch = globalThis.fetch;
+  let cancelled = false;
+  const overLimit = new Uint8Array(1024 * 1024);
+  t.mock.method(globalThis, 'fetch', async (input: string | URL | Request, options?: RequestInit) => {
+    const pathname = new URL(String(input)).pathname;
+    if (pathname === '/oversized') {
+      return new Response(new ReadableStream({
+        pull(controller) { controller.enqueue(overLimit); },
+        cancel() { cancelled = true; },
+      }), { headers: { 'content-type': 'image/png' } });
+    }
+    return realFetch(`http://127.0.0.1:${upstream.port}${pathname}`, options);
+  });
+  for (const pathName of ['/svg', '/html', '/mismatch', '/oversized']) {
+    const response = await realFetch(
+      `http://127.0.0.1:${proxy.port}/api/gallery/image?src=${encodeURIComponent(`https://assets.stashbase.ai${pathName}`)}`,
+    );
+    assert.equal(response.status, 502);
+    await response.json();
+  }
+  assert.equal(cancelled, true);
 });
