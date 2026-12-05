@@ -217,6 +217,43 @@ function sse(text: string): Response {
   }), { headers: { 'content-type': 'text/event-stream' } });
 }
 
+test('a short provider Retry-After is honored once using the same request identity', async (t) => {
+  for (const scenario of [
+    { retryAfter: '0', recovered: true, calls: 2 },
+    { retryAfter: '0', recovered: false, calls: 2, retryStatus: 503 },
+    { retryAfter: '0', recovered: false, calls: 2, retryStatus: 409 },
+    { retryAfter: '60', recovered: false, calls: 1 },
+  ]) {
+    const harness = await streamHarness(t, (attempt) =>
+      scenario.recovered && attempt > 1
+        ? sse('data: {"choices":[{"delta":{"content":"Ready"}}]}\n\ndata: [DONE]\n\n')
+        : Response.json(
+          { error: { code: 'agent_provider_budget_exhausted' } },
+          { status: attempt > 1 ? scenario.retryStatus ?? 503 : 503, headers: { 'retry-after': scenario.retryAfter } },
+        ));
+    const response = await harness.request();
+    assert.equal(response.status, scenario.recovered ? 200 : 422);
+    await response.text();
+    assert.equal(harness.calls.length, scenario.calls);
+    if (scenario.calls === 2) assert.deepEqual(harness.calls[0], harness.calls[1]);
+  }
+});
+
+test('a failed transport during the bounded provider retry ends with the original outage', async (t) => {
+  const harness = await streamHarness(t, (attempt) => {
+    if (attempt > 1) throw new Error('fixture gateway disconnected');
+    return Response.json({ error: { code: 'agent_provider_unavailable' } }, {
+      status: 503, headers: { 'retry-after': '0' },
+    });
+  });
+  const response = await harness.request();
+  assert.equal(response.status, 422);
+  const payload = await response.json() as { error: { code: string; message: string } };
+  assert.equal(payload.error.code, 'agent_provider_unavailable');
+  assert.match(payload.error.message, /switch to another agent/);
+  assert.equal(harness.calls.length, 2);
+});
+
 test('an empty model response retries only the model call, retaining tool results and turn identity', async (t) => {
   const answer = 'data: {"choices":[{"delta":{"content":"已保存"},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n';
   const harness = await streamHarness(t, attempt => sse(attempt === 1 ? emptyResponse : answer));

@@ -431,9 +431,10 @@ catalog read when the chat opened. If the new model has a smaller context
 window, the service's limit applies and the context recovery above can run.
 Emergency withdrawal can stop further calls within a turn already using that
 model. A model refusal offers **Refresh models** to reload local runtime
-metadata. A hosted provider outage (unavailable or out of budget) ends the turn
-after one call with a message suggesting a later retry or another agent, instead
-of retrying each turn for minutes against a provider that is down. Reconnecting preserves the transcript, draft, and held queue without
+metadata. For an unavailable provider or exhausted provider budget, the broker
+honors a `Retry-After` delay up to five seconds once, using the same request
+identity. If recovery fails or the gateway gives no short delay, the turn ends
+with a message suggesting a later retry or another agent. Reconnecting preserves the transcript, draft, and held queue without
 resending; the reader can then manually retry from the same chat once a model
 is available.
 StashBase Agent retries an empty model response or a hosted stream interruption before
