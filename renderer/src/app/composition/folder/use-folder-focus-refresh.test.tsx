@@ -70,7 +70,7 @@ describe('folder refresh on application focus', () => {
       'journal',
       'empty',
     ]);
-    expect(control.sync).toHaveBeenCalledExactlyOnceWith(FIRST, expect.any(AbortSignal));
+    expect(control.sync).toHaveBeenCalledExactlyOnceWith(FIRST, expect.any(AbortSignal), undefined);
 
     setDisk(listing(['archive/entry.md'], ['archive']));
     await advance(1_000);
