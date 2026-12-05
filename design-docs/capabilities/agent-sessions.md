@@ -307,10 +307,10 @@ for unsent text.
 - Allow applies to its pending action only. Codex also offers Allow for this chat
   and Always allow when the native request supports those durations. The choice
   remembers that permission with Codex; it does not approve unrelated actions.
-  A StashBase Agent command card offers Allow for this chat too: later commands
-  that start the same way (`mv` with any arguments) run without a card until the
-  mode changes or the chat is reopened. It never covers another command, paths
-  outside the project, or commands that run other commands.
+  StashBase Agent offers **Allow moves for this chat** on a project
+  `move_file` approval. It applies to later moves in that project until the
+  mode changes or the chat is reopened. The native shell uses single-action
+  approvals.
   Antigravity's separate Allow all commands this session choice grants the
   command scope described above; it never grants all tools or persists to disk.
   Computer Use app access and Auto's review of a particular action remain separate,
@@ -321,16 +321,17 @@ for unsent text.
   approves only ordinary project document writes and asks for other actions.
   Auto also approves those writes, then uses the default model to review routine
   commands, web fetches, and external reads against the current user request.
-  Plainly read-only commands (listing, reading, or searching project paths, joined
-  only by `;` or a pipe, with no redirects or substitution) run without a review,
-  and shell writes or installs show their card without one, since review would
-  ask anyway.
+  Standalone shell location queries run without a review. Commands with file
+  arguments or compound syntax go through review. Recognized shell writes and
+  installs show an approval card directly.
   Uncertain, failed, or five-second overdue reviews ask the reader instead.
   That decision deadline prevents new review dispatch, but an already dispatched
   review finishes within its own bounded output and time budget so its actual
   usage can settle. A late answer never authorizes an action, including after
   manual approval, Stop, or a new turn. Application shutdown cancels remaining work.
-  Deletion, moves, project creation, and unfamiliar tools retain explicit approval.
+  Deletion, project creation, and unfamiliar tools retain explicit approval.
+  Project moves require the reader to approve the pending move or grant moves
+  for the current chat.
   Reviews have no tools and share the current turn's usage allowance. Plan reads
   and explores without writes or commands. A mode change applies between turns,
   including when a conversation resumes.

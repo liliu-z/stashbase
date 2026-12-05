@@ -1,3 +1,4 @@
+import { isAbsolute } from 'node:path';
 import { AGENT_SESSION_CLOSE } from '../shared/agent-protocol.ts';
 import { agentWriteDiagnosticContext, agentDiagnosticStage, beginAgentDiagnosticTurn, markAgentDiagnosticClosing, reportAgentRuntimeError } from './error-reporting.ts';
 /** OpenCode implementation of StashBase's Shared Agent Contract. */
@@ -34,7 +35,7 @@ import { filesystemPath } from './filesystem-path.ts';
 import { agentSessionExitEvent, agentTurnErrorEvent } from './agent-turn-failure.ts';
 import { isTransientAttachmentPath } from './routes/attach.ts';
 import { historyImageAttachment, restoreHistoryAttachments } from './agent-history-attachments.ts';
-import { isStashbaseWorkspaceEdit } from './agent-file-permissions.ts';
+import { isPathWithinWorkspace, isStashbaseWorkspaceEdit } from './agent-file-permissions.ts';
 import type { AgentAccessMode } from '../shared/agent-runtime.ts';
 import {
   createOpenCodeSessionRuntime,
@@ -49,61 +50,11 @@ import {
   defaultHostedAgentProfile,
   hostedAgentCatalogModels,
 } from './hosted-agent-models.ts';
-import { reviewDefaultAgentPermission, shellCommandOf } from './default-agent-permissions.ts';
+import { reviewDefaultAgentPermission } from './default-agent-permissions.ts';
 import { INTERRUPTED_MODEL_RESPONSE } from './hosted-agent-stream.ts';
 
 const log = logger('opencode-agent');
 const DATA_REQUEST = { throwOnError: true as const };
-
-/** A native shell ask: each command OpenCode found and its grant prefix ("mv"). */
-type ShellAsk = { id: string; commands: string[]; prefixes: string[] };
-/** Substitution, redirections, script blocks, or multiline commands can hide
- * another action or write outside the project; never offer or use a chat grant. */
-const UNSAFE_CHAT_GRANT_SYNTAX = /[`{}<>]|[$@]\(|[\r\n]/;
-/** Outside-project path indicators (parent traversal, home, root, UNC, or drive
- * prefixes) cannot be safely authorized by a command-prefix chat grant. */
-const OUTSIDE_PROJECT_PATH = /\.\.|~|(?:^|[\s"'=])(?:\/|\\\\|[a-z]:)/i;
-/** Commands that run arbitrary code/other commands, perform network/process
- * actions, or destructively delete/overwrite data never offer a chat grant. */
-const NO_CHAT_GRANT_COMMANDS = new Set([
-  // Shells, runners, elevation, launchers
-  'xargs', 'sudo', 'su', 'doas', 'runas', 'env', 'find', 'sh', 'bash', 'zsh', 'fish', 'dash', 'ksh', 'csh', 'tcsh',
-  'pwsh', 'powershell', 'cmd', 'eval', 'exec', 'nohup', 'time', 'timeout', 'watch', 'iex', 'invoke-expression',
-  'invoke-command', 'start-process', 'start-job', 'source', '.', 'command', 'builtin', 'open', 'xdg-open', 'wsl',
-  'cscript', 'wscript', 'mshta', 'rundll32', 'regsvr32', 'schtasks', 'at', 'crontab', 'call', '&',
-  // Interpreters, script runners, VCS/network/containers
-  'python', 'python3', 'py', 'node', 'bun', 'deno', 'perl', 'ruby', 'php', 'lua', 'awk', 'gawk', 'nawk', 'sed',
-  'osascript', 'npx', 'npm', 'pnpm', 'yarn', 'git', 'curl', 'wget', 'ssh', 'scp', 'rsync', 'docker', 'podman',
-  'kubectl', 'make', 'just',
-  // Destructive file/system commands stay confirmed individually
-  'rm', 'rmdir', 'unlink', 'shred', 'dd', 'truncate', 'chmod', 'chown', 'remove-item', 'ri', 'del', 'erase', 'rd',
-  'clear-content', 'clc', 'format', 'mkfs', 'diskpart',
-]);
-
-function normalizedCommandHead(prefix: string): string {
-  const head = prefix.split(/\s+/)[0] ?? '';
-  const base = head.split(/[/\\]/).at(-1) ?? '';
-  return base.replace(/\.(?:exe|cmd|bat|ps1|com)$/i, '').toLowerCase();
-}
-
-function isChatGrantEligibleCommand(command: string | undefined): command is string {
-  return command !== undefined && !UNSAFE_CHAT_GRANT_SYNTAX.test(command) && !OUTSIDE_PROJECT_PATH.test(command);
-}
-
-function shellAsk(event: unknown): ShellAsk | undefined {
-  const { type, properties: ask } = event as { type?: string; properties?: Record<string, unknown> };
-  if (type !== 'permission.asked' || ask?.permission !== 'bash' || typeof ask.id !== 'string') return undefined;
-  const strings = (value: unknown) => Array.isArray(value) ? value.filter((entry): entry is string => typeof entry === 'string') : [];
-  // OpenCode's `always` holds "<prefix> *" for each command; anything else grants nothing.
-  const uniquePrefixes = [...new Set(
-    strings(ask.always).filter((pattern) => pattern.endsWith(' *')).map((pattern) => pattern.slice(0, -2).trim()).filter(Boolean),
-  )];
-  // Only a single non-destructive, non-meta command kind may offer a chat grant
-  // so clicking Allow for this chat never silently approves a chained command.
-  const grantable = uniquePrefixes.length === 1
-    && !NO_CHAT_GRANT_COMMANDS.has(normalizedCommandHead(uniquePrefixes[0]!));
-  return { id: ask.id, commands: strings(ask.patterns), prefixes: grantable ? uniquePrefixes : [] };
-}
 
 // The pinned native binary emits this recovery event; the legacy SDK's Event
 // union omits it. Keep the extension at the native protocol boundary.
@@ -415,11 +366,10 @@ export class OpenCodePanelSession {
   private access: AgentAccessMode;
   private permissionReview = new AbortController();
   private userRequest = '';
-  /** Pending card id → the command prefixes its Allow for this chat would grant. */
-  private readonly pendingPermissions = new Map<string, string[]>();
-  /** Command prefixes ("mv") allowed for this chat. Kept here, not as OpenCode
-   * 'always' grants, so a mode change clears them and replies stay 'once'. */
-  private readonly chatGrants = new Set<string>();
+  /** Pending card id → whether this request may grant project moves for the chat. */
+  private readonly pendingPermissions = new Map<string, boolean>();
+  private allowMovesForChat = false;
+  private moveGrantGeneration = 0;
   private readonly seenPermissions = new Set<string>();
   private readonly waitingToolPermissions = new Map<string, Extract<AgentServerEvent, { t: 'permission' }>>();
   private readonly stopRuntimeExitListener: () => void;
@@ -533,7 +483,6 @@ export class OpenCodePanelSession {
     try {
       for await (const event of stream) {
         if (this.disposed) return;
-        const shell = shellAsk(event);
         const translated = this.translator.translate(event);
         for (const item of translated) {
           if (item.t === 'permission') {
@@ -546,7 +495,7 @@ export class OpenCodePanelSession {
               this.waitingToolPermissions.set(item.id, item);
               continue;
             }
-            await this.handlePermission(item, shell?.id === item.id ? shell : undefined);
+            await this.handlePermission(item);
             continue;
           }
           const nativeError = event.type === 'session.error' ? event.properties.error
@@ -597,7 +546,10 @@ export class OpenCodePanelSession {
     if (event.t === 'set-model') return;
     if (event.t === 'set-mode') {
       if (!this.turnInFlight() && (event.mode === 'default' || event.mode === 'acceptEdits' || event.mode === 'plan' || event.mode === 'auto')) {
-        if (event.mode !== this.access) this.chatGrants.clear();
+        if (event.mode !== this.access) {
+          this.allowMovesForChat = false;
+          this.moveGrantGeneration += 1;
+        }
         this.access = event.mode;
       }
       return;
@@ -651,6 +603,7 @@ export class OpenCodePanelSession {
           break;
         }
         case 'interrupt':
+          this.moveGrantGeneration += 1;
           this.permissionReview.abort();
           this.preparingAttachments?.abort();
           this.interrupted = true;
@@ -663,11 +616,22 @@ export class OpenCodePanelSession {
           this.runtime.endTurn();
           break;
         case 'permission-reply': {
-          const prefixes = this.pendingPermissions.get(event.id);
-          if (!prefixes) return;
+          const canGrantMoves = this.pendingPermissions.get(event.id);
+          if (canGrantMoves === undefined) return;
           this.pendingPermissions.delete(event.id);
-          if (event.allow && event.scope === 'session') for (const prefix of prefixes) this.chatGrants.add(prefix);
-          await this.replyPermission(event.id, event.allow);
+          const owner = this.permissionReview;
+          const generation = this.moveGrantGeneration;
+          try {
+            await this.replyPermission(event.id, event.allow);
+          } catch (error) {
+            if (owner.signal.aborted || this.permissionReview !== owner) return;
+            throw error;
+          }
+          // The native response may settle after the turn has ended. A
+          // mode change or Stop must still invalidate that pending grant.
+          if (!this.disposed && generation === this.moveGrantGeneration && event.allow && event.scope === 'session' && canGrantMoves) {
+            this.allowMovesForChat = true;
+          }
           break;
         }
         case 'refresh-skills':
@@ -682,7 +646,7 @@ export class OpenCodePanelSession {
     }
   }
 
-  private async handlePermission(item: Extract<AgentServerEvent, { t: 'permission' }>, shell?: ShellAsk): Promise<void> {
+  private async handlePermission(item: Extract<AgentServerEvent, { t: 'permission' }>): Promise<void> {
     if (this.seenPermissions.has(item.id)) return;
     this.seenPermissions.add(item.id);
     if (this.interrupted || !this.turnInFlight()) {
@@ -703,10 +667,13 @@ export class OpenCodePanelSession {
       await this.replyPermission(item.id, true);
       return;
     }
-    const command = shellCommandOf(item.name, item.input);
-    const eligible = isChatGrantEligibleCommand(command);
-    if (shell && eligible && shell.commands.length
-        && shell.commands.every((line) => [...this.chatGrants].some((prefix) => line === prefix || line.startsWith(`${prefix} `)))) {
+    // Only the typed move tool can carry a reusable grant. Its host still
+    // enforces the project, extension, protected paths and no-overwrite rules.
+    const canGrantMoves = item.name === 'stashbase_move_file' &&
+      [item.input.path, item.input.new_path].every((value) =>
+        typeof value === 'string' && isAbsolute(value) && isPathWithinWorkspace(value, this.cwd),
+      );
+    if (canGrantMoves && this.allowMovesForChat) {
       await this.replyPermission(item.id, true);
       return;
     }
@@ -721,9 +688,8 @@ export class OpenCodePanelSession {
         return;
       }
     }
-    const prefixes = shell && eligible ? shell.prefixes : [];
-    this.pendingPermissions.set(item.id, prefixes);
-    send(this.ws, prefixes.length ? { ...item, approvalScopes: ['session'] } : item);
+    this.pendingPermissions.set(item.id, canGrantMoves);
+    send(this.ws, canGrantMoves ? { ...item, approvalScopes: ['session'] } : item);
   }
 
   private async replyPermission(id: string, allow: boolean): Promise<void> {
@@ -737,6 +703,7 @@ export class OpenCodePanelSession {
 
   private fail(error: unknown, terminal: boolean): void {
     if (this.disposed) return;
+    this.moveGrantGeneration += 1;
     this.permissionReview.abort();
     this.pendingPermissions.clear();
     this.seenPermissions.clear();
