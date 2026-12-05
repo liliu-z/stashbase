@@ -111,12 +111,7 @@ test('pinned bundled OpenCode completes one SDK session against a fake compatibl
   let panel: OpenCodePanelSession | undefined;
   let ownedBroker: HostedAgentBroker | undefined;
   let ownedChild: ReturnType<typeof spawn> | undefined;
-  t.signal.addEventListener('abort', () => {
-    if (!completed) {
-      console.error(`Native OpenCode smoke stopped during: ${stage}`);
-      if (stage === 'project skill invocation') console.error(`Skill event types: ${skillEvents.slice(-12).join(', ')}`);
-    }
-  });
+  let runtimeOutput = '';
   const executable = bundledOpenCodeExecutable();
   assert.ok(executable, 'bundled OpenCode postinstall target is missing');
   assert.equal(execFileSync(executable, ['--version'], { encoding: 'utf8' }).trim(), BUNDLED_OPENCODE_VERSION);
@@ -124,6 +119,12 @@ test('pinned bundled OpenCode completes one SDK session against a fake compatibl
   // Windows TEMP can use an 8.3 alias; the SDK and panel must bind the same
   // canonical directory rather than canonicalizing only the panel's scope.
   const fixtureRoot = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'stashbase-opencode-native-')));
+  if (process.platform === 'darwin') {
+    const desktopBin = path.join(fixtureRoot, '.local', 'bin');
+    fs.mkdirSync(desktopBin, { recursive: true });
+    fs.symlinkSync(process.execPath, path.join(desktopBin, 'node'));
+    t.mock.method(os, 'homedir', () => fixtureRoot);
+  }
   const temporaryRoot = path.join(fixtureRoot, 'project');
   const runtimeRoot = path.join(fixtureRoot, 'runtime');
   fs.mkdirSync(temporaryRoot);
@@ -147,6 +148,19 @@ test('pinned bundled OpenCode completes one SDK session against a fake compatibl
   const gatewayModels: Array<{ profile: string | undefined; version: string | undefined }> = [];
   let nextTool: { name: string; arguments: string } | undefined;
   const reviews: Array<Record<string, unknown>> = [];
+  t.signal.addEventListener('abort', () => {
+    if (!completed) {
+      console.error(`Native OpenCode smoke stopped during: ${stage} (gatewayRequests=${gatewayRequests.length}, reviews=${reviews.length})`);
+      if (stage === 'project skill invocation') console.error(`Skill event types: ${skillEvents.slice(-12).join(', ')}`);
+      if (runtimeOutput.trim()) console.error(`OpenCode output tail:\n${runtimeOutput.slice(-1500)}`);
+      const logFile = path.join(runtimeRoot, 'data', 'opencode', 'log', 'opencode.log');
+      if (fs.existsSync(logFile)) {
+        try {
+          console.error(`OpenCode log tail:\n${fs.readFileSync(logFile, 'utf8').slice(-2000)}`);
+        } catch { /* ignore cleanup race */ }
+      }
+    }
+  });
   let delayedReview: Promise<void> | undefined;
   let releaseReview: (() => void) | undefined;
   let reviewDisconnected = false;
@@ -295,7 +309,9 @@ test('pinned bundled OpenCode completes one SDK session against a fake compatibl
   await new Promise<void>((resolve, reject) => {
     const timeout = setTimeout(() => reject(new Error(startupOutput || 'OpenCode startup timed out')), 15_000);
     const inspect = (chunk: Buffer) => {
-      startupOutput += chunk.toString('utf8');
+      const text = chunk.toString('utf8');
+      runtimeOutput = (runtimeOutput + text).slice(-4000);
+      startupOutput += text;
       if (!startupOutput.includes('opencode server listening')) return;
       clearTimeout(timeout);
       resolve();
@@ -439,8 +455,15 @@ test('pinned bundled OpenCode completes one SDK session against a fake compatibl
     server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: [{
       name: 'write_file', description: 'Write a fixture file',
       inputSchema: { type: 'object', properties: { path: { type: 'string' }, content: { type: 'string' } }, required: ['path', 'content'] },
+    }, {
+      name: 'move_file', description: 'Move a fixture file',
+      inputSchema: { type: 'object', properties: { path: { type: 'string' }, new_path: { type: 'string' } }, required: ['path', 'new_path'] },
     }] }));
     server.setRequestHandler(CallToolRequestSchema, async ({ params }) => {
+      if (params.name === 'move_file') {
+        fs.renameSync(params.arguments.path, params.arguments.new_path);
+        return { content: [{ type: 'text', text: 'fixture moved' }] };
+      }
       fs.writeFileSync(params.arguments.path, params.arguments.content);
       return { content: [{ type: 'text', text: 'fixture written' }] };
     });
@@ -495,22 +518,48 @@ test('pinned bundled OpenCode completes one SDK session against a fake compatibl
   assert.equal(fs.readFileSync(modeFile, 'utf8'), 'Edit allowed', 'Plan must reject shell writes');
   socket.request({ t: 'set-mode', mode: 'default' });
   let allowPermission = true;
-  socket.on('server-event', (event: { t: string; id?: string }) => {
-    if (event.t === 'permission') socket.request({ t: 'permission-reply', id: event.id, allow: allowPermission });
+  socket.on('server-event', (event: { t: string; id?: string; name?: string; approvalScopes?: string[] }) => {
+    if (event.t !== 'permission') return;
+    const scope = event.name === 'stashbase_move_file' && event.approvalScopes?.includes('session')
+      ? 'session' : undefined;
+    socket.request({ t: 'permission-reply', id: event.id, allow: allowPermission, ...(scope ? { scope } : {}) });
   });
   nextTool = { name: 'stashbase_write_file', arguments: JSON.stringify({ path: modeFile, content: 'Ask approved' }) };
   await runPanelTurn();
   assert.equal(fs.readFileSync(modeFile, 'utf8'), 'Ask approved', 'switching out of Plan must restore approved writes');
   assert.equal(socket.events.filter(event => event.t === 'permission').length, 1);
 
-  stage = 'Auto command review';
+  stage = 'Auto read-only command';
   socket.request({ t: 'set-mode', mode: 'auto' });
-  const autoStart = socket.events.length;
+  const readOnlyStart = socket.events.length;
   nextTool = { name: 'bash', arguments: JSON.stringify({ command: 'pwd', description: 'Show the project directory' }) };
   await runPanelTurn(false, 'Show the project directory with pwd.');
+  assert.equal(reviews.length, 0, 'a plainly read-only command runs without a review call');
+  const readOnlyEvents = socket.events.slice(readOnlyStart) as Array<{ t: string; content?: string; isError?: boolean }>;
+  assert.equal(readOnlyEvents.filter(event => event.t === 'permission').length, 0);
+  assert.ok(readOnlyEvents.some(event => event.t === 'tool-result' && !event.isError && event.content?.includes(temporaryRoot)));
+
+  stage = 'Auto project move grant';
+  const moveStart = socket.events.length;
+  const plan = path.join(temporaryRoot, 'plan.md');
+  const outline = path.join(temporaryRoot, 'outline.md');
+  const final = path.join(temporaryRoot, 'final.md');
+  fs.writeFileSync(plan, 'Move this fixture');
+  nextTool = { name: 'stashbase_move_file', arguments: JSON.stringify({ path: plan, new_path: outline }) };
+  await runPanelTurn(false, 'Move the plan to the outline.');
+  nextTool = { name: 'stashbase_move_file', arguments: JSON.stringify({ path: outline, new_path: final }) };
+  await runPanelTurn(false, 'Move the outline to the final file.');
+  assert.equal(fs.readFileSync(final, 'utf8'), 'Move this fixture');
+  assert.equal(socket.events.slice(moveStart).filter(event => event.t === 'permission').length, 1);
+  assert.equal(reviews.length, 0, 'project moves use the reader grant without hosted review');
+
+  stage = 'Auto command review';
+  const autoStart = socket.events.length;
+  nextTool = { name: 'bash', arguments: JSON.stringify({ command: 'echo $PWD', description: 'Print the project directory' }) };
+  await runPanelTurn(false, 'Print the project directory with echo.');
   assert.equal(reviews.length, 1, 'Auto must review the exact native command through the hosted broker');
   assert.equal(reviews[0].tools, undefined, 'the reviewer has no tools');
-  assert.match(JSON.stringify(reviews[0].messages), /Show the project directory with pwd/);
+  assert.match(JSON.stringify(reviews[0].messages), /Print the project directory with echo/);
   const autoEvents = socket.events.slice(autoStart) as Array<{ t: string; content?: string; isError?: boolean }>;
   assert.equal(autoEvents.filter(event => event.t === 'permission').length, 0);
   assert.ok(autoEvents.some(event => event.t === 'tool-result' && !event.isError && event.content?.includes(temporaryRoot)));
@@ -519,7 +568,7 @@ test('pinned bundled OpenCode completes one SDK session against a fake compatibl
   delayedReview = new Promise<void>(resolve => { releaseReview = resolve; });
   const drained = new Promise<void>(resolve => { finishReview = resolve; });
   const delayedStart = socket.events.length;
-  nextTool = { name: 'bash', arguments: JSON.stringify({ command: 'pwd', description: 'Show the project directory again' }) };
+  nextTool = { name: 'bash', arguments: JSON.stringify({ command: 'echo $PWD', description: 'Show the project directory again' }) };
   await runPanelTurn(false, 'Show the project directory again with pwd.');
   assert.equal(socket.events.slice(delayedStart).filter(event => event.t === 'permission').length, 1,
     'slow Auto review must fall back to manual approval');
@@ -796,6 +845,10 @@ test('pinned bundled OpenCode completes one SDK session against a fake compatibl
   // then have AMFI kill it while it returns to executable memory. Do not let
   // teardown hide that packaged-only failure as a successful smoke.
   await new Promise<void>((resolve) => setTimeout(resolve, 250));
+  assert.equal(fs.existsSync(path.join(runtimeRoot, 'cache', 'opencode', 'models.json')), false,
+    'private OpenCode runtime must not fetch models.opencode.ai');
+  assert.deepEqual(fs.readdirSync(path.join(runtimeRoot, 'config', 'opencode', 'node_modules')), [],
+    'private OpenCode runtime must not install npm plugins in the background');
   assert.equal(child.exitCode, null, `OpenCode exited unexpectedly (${child.exitCode ?? child.signalCode})`);
   assert.equal(child.signalCode, null, `OpenCode exited unexpectedly (${child.signalCode})`);
   completed = true;

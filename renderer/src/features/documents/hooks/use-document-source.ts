@@ -25,9 +25,12 @@ export function useDocumentSource(
   const source = useQuery({ ...query, refetchOnMount: !prepared });
   useDocumentRefresh(active, source.refetch, prepared);
 
+  const resolvingConflict =
+    editor?.save.kind === 'conflict' && editor.save.conflict.resolving !== null;
+  const canReconcile = !mutationPending && !resolvingConflict && revision.kind === 'idle';
   useEffect(() => {
-    if (source.data) runtime.reconcile(source.data);
-  }, [runtime, source.data]);
+    if (canReconcile && source.data) runtime.reconcile(source.data);
+  }, [canReconcile, runtime, source.data]);
 
   return {
     access,

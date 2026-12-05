@@ -340,10 +340,14 @@ $$`;
   fs.mkdirSync(path.dirname(invalidText), { recursive: true });
   const invalidBytes = Buffer.from([0x66, 0x6f, 0x80, 0x6f]);
   fs.writeFileSync(invalidText, invalidBytes);
-  await assert.rejects(callTool(base, token, 'read_file', { path: invalidText }), /415|UNSUPPORTED_ENCODING/);
+  const legacyRead = await callTool(base, token, 'read_file', { path: invalidText });
+  assert.equal(legacyRead.content, 'fo€o');
+  assert.equal(legacyRead.encoding, 'windows-1252');
+  assert.equal(legacyRead.readOnly, true);
+  assert.equal(legacyRead.version, undefined);
   await assert.rejects(callTool(base, token, 'edit_file', {
     path: invalidText,
-    old_text: 'foo',
+    old_text: 'fo€o',
     new_text: 'bar',
   }), /415|UNSUPPORTED_ENCODING/);
   assert.deepEqual(fs.readFileSync(invalidText), invalidBytes);
@@ -371,20 +375,58 @@ $$`;
   const opaqueSource = path.join(root, 'Data', 'script.ts');
   fs.writeFileSync(opaqueSource, 'export const value = 1;');
   assert.equal((await callTool(base, token, 'read_file', { path: opaqueSource })).content, 'export const value = 1;');
+  // Agents move the same ordinary files Files can; the extension still can't change.
   await assert.rejects(callTool(base, token, 'move_file', {
     path: opaqueSource,
-    new_path: path.join(root, 'Archive', 'script.ts'),
-  }), /415|UNSUPPORTED_FORMAT/);
+    new_path: path.join(root, 'Archive', 'script.js'),
+  }), /keep the original extension/);
   assert.equal(fs.readFileSync(opaqueSource, 'utf8'), 'export const value = 1;');
 
   const opaqueTarget = path.join(root, 'Archive', 'script.ts');
-  const workbenchMoved = await projectMutations.moveProjectFile(opaqueSource, opaqueTarget, { allowOpaque: true });
-  assert.equal(workbenchMoved.path, opaqueTarget.replace(/\\/g, '/'));
+  const agentMoved = await callTool(base, token, 'move_file', { path: opaqueSource, new_path: opaqueTarget });
+  assert.equal(agentMoved.path, opaqueTarget.replace(/\\/g, '/'));
   assert.equal(fs.existsSync(opaqueSource), false);
   assert.equal(fs.readFileSync(opaqueTarget, 'utf8'), 'export const value = 1;');
   const workbenchDeleted = await projectMutations.deleteProjectFile(opaqueTarget);
   assert.equal(workbenchDeleted.alreadyGone, false);
   assert.equal(fs.existsSync(opaqueTarget), false);
+
+  // One undecodable HTML file elsewhere in the project must not block a move.
+  const legacyHtml = path.join(root, 'Legacy', 'export.htm');
+  fs.mkdirSync(path.dirname(legacyHtml), { recursive: true });
+  fs.writeFileSync(legacyHtml, Buffer.from('<meta charset="windows-1252"><p>caf\xe9 \x80</p>', 'latin1'));
+  const legacyLinker = path.join(root, 'Legacy', 'links.md');
+  fs.writeFileSync(legacyLinker, '[minutes](minutes.md)\n');
+  const legacyMoveSource = path.join(root, 'Legacy', 'minutes.md');
+  fs.writeFileSync(legacyMoveSource, '# Minutes\n');
+  const legacyMoved = await callTool(base, token, 'move_file', {
+    path: legacyMoveSource,
+    new_path: path.join(root, 'Legacy', 'summer-minutes.md'),
+  });
+  assert.equal(legacyMoved.linksUpdated, 1);
+  assert.deepEqual(legacyMoved.linksSkipped, ['Legacy/export.htm']);
+  assert.equal(fs.readFileSync(legacyLinker, 'utf8'), '[minutes](summer-minutes.md)\n');
+  const archive = path.join(root, 'Legacy', 'regatta.zip');
+  const movedArchive = path.join(root, 'Archive', 'regatta.zip');
+  const archiveBytes = Buffer.from([0x50, 0x4b, 0x05, 0x06, ...Buffer.alloc(18)]);
+  fs.writeFileSync(archive, archiveBytes);
+  const movedWithDefaultCascade = await callTool(base, token, 'move_file', { path: archive, new_path: movedArchive });
+  assert.deepEqual(movedWithDefaultCascade.linksSkipped, ['Legacy/export.htm']);
+  assert.deepEqual(fs.readFileSync(movedArchive), archiveBytes);
+
+  const legacyText = path.join(root, 'Legacy', 'newsletter.txt');
+  fs.writeFileSync(legacyText, Buffer.from('\ufeffSoirée', 'utf16le'));
+  const { syncIndex } = await import('./sync.ts');
+  const sync = await syncIndex(state.indexer, root);
+  assert.deepEqual(sync.failed, []);
+  for (const [query, file] of [['café', legacyHtml], ['Soirée', legacyText]] as const) {
+    const search = await callTool<{ hits: { content?: string; fileName?: string }[] }>(
+      base, token, 'search_project', { query, mode: 'keyword', folder: root },
+    );
+    assert.equal(search.hits[0]?.fileName, file.replace(/\\/g, '/'));
+    assert.ok(search.hits[0]?.content?.includes(query));
+  }
+  fs.rmSync(path.dirname(legacyHtml), { recursive: true, force: true });
 
   await t.test('deletes exact generic file paths without interpreting their contents', async () => {
     const script = path.join(root, 'Data', 'build (test).mjs');

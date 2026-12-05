@@ -3,10 +3,12 @@ import { useStore } from 'zustand';
 
 import type { HtmlDataSession } from '@/features/documents/application/html-data-session';
 import type { DocumentAsset } from '@/features/documents/application/ports';
+import { documentEncodingLabel } from '@/features/documents/domain/document-format';
 import { useDocumentRefresh } from '@/features/documents/hooks/use-document-refresh';
 import { RefreshFailedBanner } from '@/features/documents/ui/banner';
 import { AssetSurface } from '@/features/documents/ui/source/asset';
 import type { DocumentViewerProps } from '@/features/documents/ui/source/viewer';
+import { NoticeStrip } from '@/shared/ui/notice';
 
 const HtmlDocument = lazy(async () => {
   const module = await import('@/features/documents/ui/html/document');
@@ -26,22 +28,29 @@ export default function HtmlViewer({
   return (
     <AssetSurface active={active} api={assetApi} name={name} runtime={runtime} status={status}>
       {({ asset }) => (
-        <FormPreview active={active} asset={asset} data={runtime.htmlData}>
-          {(resource, revision) => (
-            <HtmlDocument
-              active={active}
-              name={name}
-              navigation={navigation}
-              onNavigate={onNavigate}
-              onOpenExternal={onOpenExternal}
-              resource={resource}
-              revision={revision}
-              data={runtime.htmlData}
-              source={runtime.scope.source}
-              tabId={runtime.scope.id}
-            />
+        <>
+          {asset.kind === 'source' && asset.encoding && (
+            <NoticeStrip className="text-muted-foreground">
+              Shown as {documentEncodingLabel(asset.encoding)}. Read-only.
+            </NoticeStrip>
           )}
-        </FormPreview>
+          <FormPreview active={active} asset={asset} data={runtime.htmlData}>
+            {(resource, revision) => (
+              <HtmlDocument
+                active={active}
+                name={name}
+                navigation={navigation}
+                onNavigate={onNavigate}
+                onOpenExternal={onOpenExternal}
+                resource={resource}
+                revision={revision}
+                data={runtime.htmlData}
+                source={runtime.scope.source}
+                tabId={runtime.scope.id}
+              />
+            )}
+          </FormPreview>
+        </>
       )}
     </AssetSurface>
   );

@@ -121,7 +121,7 @@ export interface FilesPort {
     entry: WorkspaceEntry,
     name: string,
     signal: AbortSignal,
-  ): Promise<{ path: string }>;
+  ): Promise<{ path: string; linksSkipped?: string[] }>;
   /** Moves a file or folder under its own name into `parentPath`, an existing
    *  folder of the same project (empty for the root), and returns the settled
    *  path. A folder never moves into itself. */
@@ -130,7 +130,7 @@ export interface FilesPort {
     entry: WorkspaceEntry,
     parentPath: string,
     signal: AbortSignal,
-  ): Promise<{ path: string }>;
+  ): Promise<{ path: string; linksSkipped?: string[] }>;
   /** Deletes a file, or a folder with everything inside it, from disk. */
   deleteEntry(folderPath: string, entry: WorkspaceEntry, signal: AbortSignal): Promise<void>;
 }
@@ -171,12 +171,19 @@ export const WorkspaceSessionError = featureErrorClass('WorkspaceSessionError');
 
 /** Files failures add the mutation outcomes the listing never meets: a
  *  name already taken, and a request the server refused as invalid. */
-type FilesExtra = 'conflict' | 'rejected' | 'outcome-unknown';
+export type FilesOperationFailure =
+  | 'companion-links-unreadable'
+  | 'conflict'
+  | 'entry-missing'
+  | 'entry-unsupported'
+  | 'move-partial'
+  | 'outcome-unknown'
+  | 'rejected';
 
-export type FilesFailureKind = FeatureFailureKind<FilesExtra>;
+export type FilesFailureKind = FeatureFailureKind<FilesOperationFailure>;
 
-export type FilesError = FeatureError<FilesExtra>;
-export const FilesError = featureErrorClass<FilesExtra>('FilesError');
+export type FilesError = FeatureError<FilesOperationFailure>;
+export const FilesError = featureErrorClass<FilesOperationFailure>('FilesError');
 
 /** Actionable import outcomes, including a receipt that must be resolved
  * before another copy can be attempted. Messages are authored by the adapter. */

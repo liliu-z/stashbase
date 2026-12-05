@@ -61,6 +61,7 @@ export function createExtractorRuntime(options: ExtractorRuntimeOptions) {
   const request = options.fetch ?? fetch;
   const requested = path.join(options.root, 'requested.json');
   let ready: string | undefined;
+  let manifestVersion: string | undefined;
   let status: LocalComponentStatusWire = { status: 'not-installed', error: null };
   let automaticAttempted = false;
   let componentDemand = false;
@@ -91,6 +92,7 @@ export function createExtractorRuntime(options: ExtractorRuntimeOptions) {
     const manifest = extractorManifestSchema.parse(await options.manifest());
     if (manifest.platform !== platform || manifest.arch !== arch) throw new Error('Extractor platform mismatch');
     extractorDownloadUrl(manifest);
+    manifestVersion = `${manifest.version}:${manifest.sha256}`;
     return manifest;
   }
 
@@ -191,6 +193,11 @@ export function createExtractorRuntime(options: ExtractorRuntimeOptions) {
 
   return {
     current: () => ready,
+    currentVersion: () => ready ? manifestVersion : undefined,
+    async version(): Promise<string | undefined> {
+      await initialize();
+      return manifestVersion;
+    },
     async status(): Promise<LocalComponentStatusWire> {
       await initialize();
       return { ...status };

@@ -83,6 +83,71 @@ it('retains an uncertain rename, blocks edits at the old path, and rebinds after
   expect(document.scope.source.path).toBe('renamed.md');
 });
 
+it('publishes a held edit before locking and renaming its document', async () => {
+  const api = sourceApi();
+  const runtime = createDocumentTabsRuntime(documentTabsRuntimeOptions({ api }));
+  disposers.push(() => runtime.dispose());
+  const document = await runtime.open({ folderPath: '/project/notes', path: 'a.md' });
+  if (!document) throw new Error('Document did not open.');
+  document.reconcile(textSource({ content: 'initial', version: 'v1' }));
+  let held = true;
+  document.holdEdits(() => {
+    if (!held) return;
+    held = false;
+    document.change('typed just before rename');
+  });
+  const rename = vi.fn(async () => 'renamed.md');
+
+  expect(await runtime.mutate('a.md', rename)).toBe(true);
+  expect(api.save).toHaveBeenCalledWith(
+    { folderPath: '/project/notes', path: 'a.md' },
+    { baseVersion: 'v1', content: 'typed just before rename' },
+    expect.any(AbortSignal),
+  );
+  expect(api.save).toHaveBeenCalledBefore(rename);
+  expect(document.scope.source.path).toBe('renamed.md');
+});
+
+it('uses the renamed document scope and cache when resolving a later save conflict', async () => {
+  const saved = textSource({ content: 'local draft', version: 'v4' });
+  const api = sourceApi({
+    save: vi
+      .fn()
+      .mockRejectedValueOnce(new DocumentSaveError('conflict', 'changed'))
+      .mockImplementationOnce(async (_source, _input, signal: AbortSignal) => {
+        signal.throwIfAborted();
+        return saved;
+      }),
+    load: vi.fn().mockResolvedValue(textSource({ content: 'disk', version: 'v3' })),
+  });
+  const queries = documentQueryScope();
+  const renamedQueries = documentQueryScope();
+  const runtime = createDocumentTabsRuntime(
+    documentTabsRuntimeOptions({
+      api,
+      createQueries: (scope) => (scope.source.path === 'renamed.md' ? renamedQueries : queries),
+    }),
+  );
+  disposers.push(() => runtime.dispose());
+  const document = await runtime.open({ folderPath: '/project/notes', path: 'a.md' });
+  if (!document) throw new Error('Document did not open.');
+  document.reconcile(textSource({ content: 'initial', version: 'v1' }));
+  const originalSignal = document.signal;
+  expect(await runtime.mutate('a.md', async () => 'renamed.md')).toBe(true);
+  expect(originalSignal.aborted).toBe(true);
+
+  document.change('local draft');
+  expect(await document.save(api)).toBe(false);
+  expect(await document.resolveConflict(api, 'overwrite')).toBe(true);
+  expect(api.save).toHaveBeenLastCalledWith(
+    { folderPath: '/project/notes', path: 'renamed.md' },
+    { baseVersion: 'v3', content: 'local draft' },
+    document.signal,
+  );
+  expect(renamedQueries.replaceSource).toHaveBeenLastCalledWith(saved);
+  expect(queries.replaceSource).not.toHaveBeenCalled();
+});
+
 /** A dirty draft whose file was deleted outside the app: the save is refused
  *  against a version the file no longer has, and the read confirms it is gone. */
 async function detachedDraft(overrides: Partial<DocumentSourcePort> = {}) {

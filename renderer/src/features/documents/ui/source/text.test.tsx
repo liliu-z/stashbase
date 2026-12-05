@@ -120,6 +120,47 @@ describe('text document surface', () => {
     expect(runtime.store.getState().editor).toBeNull();
   });
 
+  it('shows an older non-UTF-8 export read-only and names its encoding', async () => {
+    const runtime = renderSurface(
+      sourceApi({
+        load: vi.fn(async () => ({
+          ...textSource({ content: 'Café €12', format: 'txt' }),
+          encoding: 'windows-1252',
+        })),
+      }),
+    );
+
+    const body = await screen.findByLabelText('plan.txt body');
+    expect(body.getAttribute('data-read-only')).toBe('true');
+    expect(
+      screen.getByText('Shown as Windows-1252. Read-only: StashBase only edits UTF-8 files.'),
+    ).not.toBeNull();
+    expect(runtime.store.getState().editor).toBeNull();
+  });
+
+  it('preserves a draft when the file refreshes in a read-only encoding', async () => {
+    const api = sourceApi({
+      load: vi.fn(async () => textSource({ content: 'Before', format: 'txt' })),
+    });
+    const runtime = renderSurface(api);
+    await screen.findByLabelText('plan.txt body');
+    act(() => {
+      runtime.change('Unsaved draft');
+      runtime.reconcile(
+        { content: 'Café', encoding: 'windows-1252', format: 'txt', version: 'disk-v2' },
+        { cache: true },
+      );
+    });
+    expect(await screen.findByText('Unsaved draft')).not.toBeNull();
+    expect(screen.getByText('Café')).not.toBeNull();
+    expect(screen.queryByRole('button', { name: 'Merge' })).toBeNull();
+    expect(await runtime.resolveConflict(api, 'overwrite')).toBe(false);
+    expect(api.save).not.toHaveBeenCalled();
+    await act(async () => screen.getByRole('button', { name: 'Use disk version' }).click());
+    expect(await screen.findByLabelText('plan.txt body')).toHaveProperty('value', 'Café');
+    expect(runtime.store.getState().editor).toBeNull();
+  });
+
   it('surfaces a failed save with a retry and clears it once the save lands', async () => {
     const api = sourceApi({
       load: vi.fn(async () => textSource({ content: 'before', format: 'txt' })),

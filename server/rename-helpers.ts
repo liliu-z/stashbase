@@ -4,15 +4,10 @@
  *   - `moveTargetAsync` — where a move into another folder lands.
  *   - `renameWithRollback` — disk-first, index-second, with rollback
  *     of the disk rename if the index step fails.
- *   - `bundleRenameEntryAsync` — when a note `<stem>.{md,html}` moves, its
- *     `<stem>_files/` sidecar (the dir holding iframe assets) also
- *     moves; this builds the folder-style rename entry the link
- *     cascade needs to rewrite external pointers into the bundle.
  */
 import express from 'express';
-import { directoryExistsAsync, pathExistsAsync } from './active-file-operations.ts';
+import { directoryExistsAsync } from './active-file-operations.ts';
 import { normalizeFolderRelativePath } from './folder-relative-path.ts';
-import type { RenameEntry } from './links.ts';
 import { logger, errorMessage } from './log.ts';
 import { sendError } from './http.ts';
 
@@ -48,17 +43,18 @@ export async function renameWithRollback(opts: {
   from: string;
   to: string;
   res: express.Response;
-  doDisk: () => void | Promise<void>;
-  undoDisk: () => void | Promise<void>;
+  doDisk: () => Promise<() => Promise<void>>;
+  afterRollback?: () => void;
   doIndex: () => Promise<void>;
   /** Lazy so callers can include values computed inside `doIndex`
    *  (e.g. the file rename returns a `linksUpdated` count that the
    *  cascade step produces). */
   okResponse: () => Record<string, unknown>;
 }): Promise<void> {
-  const { kind, from, to, res, doDisk, undoDisk, doIndex, okResponse } = opts;
+  const { kind, from, to, res, doDisk, afterRollback, doIndex, okResponse } = opts;
+  let undoDisk: () => Promise<void>;
   try {
-    await doDisk();
+    undoDisk = await doDisk();
   } catch (err: unknown) {
     sendError(res, err);
     return;
@@ -70,6 +66,7 @@ export async function renameWithRollback(opts: {
     log.warn(`${kind} rename: index update failed for ${from} → ${to}:`, err);
     try {
       await undoDisk();
+      afterRollback?.();
     } catch (rb: unknown) {
       log.warn(
         `${kind} rename: rollback failed; disk is at ${to} but index still references ${from}. ` +
@@ -83,27 +80,4 @@ export async function renameWithRollback(opts: {
     }
     sendError(res, err);
   }
-}
-
-/** When a note `<stem>.{md,html}` is renamed, `renameOnDiskAsync` also
- *  moves its sidecar bundle `<stem>_files/` (the dir that holds the
- *  iframe's images / CSS). Build a folder-style rename entry so the
- *  cascade rewrites any external links into that bundle. The
- *  `present` flag selects which end of the rename to probe on disk —
- *  cascade runs post-rename (`'post'`), preview runs pre-rename
- *  (`'pre'`). Returns null when there's no bundle to track. */
-export async function bundleRenameEntryAsync(
-  oldName: string,
-  newName: string,
-  present: 'pre' | 'post',
-): Promise<RenameEntry | null> {
-  const stemRe = /\.(md|markdown|html|htm)$/i;
-  const oldStem = oldName.replace(stemRe, '');
-  const newStem = newName.replace(stemRe, '');
-  if (oldStem === newStem) return null;
-  const oldBundle = oldStem + '_files';
-  const newBundle = newStem + '_files';
-  const probe = present === 'pre' ? oldBundle : newBundle;
-  if (!(await pathExistsAsync(probe))) return null;
-  return { kind: 'folder', old: oldBundle, new: newBundle };
 }

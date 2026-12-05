@@ -76,6 +76,7 @@ export function useFileOperations(
   const [naming, setNaming] = useState<FileTreeNaming | null>(null);
   const [deleting, setDeleting] = useState<WorkspaceEntry | null>(null);
   const [failure, setFailure] = useState<FailureView | null>(null);
+  const [linksSkipped, setLinksSkipped] = useState<string[]>([]);
   const [pending, setPending] = useState(false);
   const running = useRef(false);
   /** The path whose row should take focus once the listing shows it. */
@@ -122,6 +123,7 @@ export function useFileOperations(
       const signal = runtime.signal;
       setPending(true);
       setFailure(null);
+      setLinksSkipped([]);
       try {
         return await operation(signal);
       } catch (error) {
@@ -138,13 +140,15 @@ export function useFileOperations(
   );
 
   const mutate = useCallback(
-    async (entry: WorkspaceEntry, operation: () => Promise<string | null>) => {
+    async <Result extends { path: string | null }>(
+      entry: WorkspaceEntry,
+      operation: () => Promise<Result>,
+    ) => {
       const handler = latest.current.mutateSources;
-      let result: { path: string | null } | null = null;
+      let result: Result | null = null;
       const execute = async () => {
-        const path = await operation();
-        result = { path };
-        return path;
+        result = await operation();
+        return result.path;
       };
       if (handler) {
         if (!(await handler(entry, execute))) {
@@ -152,7 +156,7 @@ export function useFileOperations(
           return null;
         }
       } else await execute();
-      return result as { path: string | null } | null;
+      return result as Result | null;
     },
     [],
   );
@@ -264,11 +268,12 @@ export function useFileOperations(
       }
       const { entry } = naming;
       const renamed = await run((signal) =>
-        mutate(entry, async () => (await api.renameEntry(folderPath, entry, name, signal)).path),
+        mutate(entry, () => api.renameEntry(folderPath, entry, name, signal)),
       );
       if (!stillOpen(capturedScope) || !renamed?.path) return;
       const renamedPath = renamed.path;
       setNaming(null);
+      setLinksSkipped(renamed.linksSkipped ?? []);
       update(capturedScope, (state) =>
         renameTreePath(state, entry.path, basePathName(renamedPath)),
       );
@@ -299,15 +304,12 @@ export function useFileOperations(
       if (running.current || parentTreePath(entry.path) === parentPath) return;
       const capturedScope = runtime.capture();
       const moved = await run(
-        (signal) =>
-          mutate(
-            entry,
-            async () => (await api.moveEntry(folderPath, entry, parentPath, signal)).path,
-          ),
+        (signal) => mutate(entry, () => api.moveEntry(folderPath, entry, parentPath, signal)),
         (error) => moveFailure(error, entry.kind),
       );
       if (!stillOpen(capturedScope) || !moved?.path) return;
       const movedPath = moved.path;
+      setLinksSkipped(moved.linksSkipped ?? []);
       update(capturedScope, (state) => {
         const relocated = moveTreePath(state, entry.path, movedPath);
         return parentPath ? expandTreeFolder(relocated, parentPath) : relocated;
@@ -338,7 +340,7 @@ export function useFileOperations(
     const deleted = await run((signal) =>
       mutate(entry, async () => {
         await api.deleteEntry(folderPath, entry, signal);
-        return null;
+        return { path: null };
       }),
     );
     if (!stillOpen(capturedScope) || !deleted) return;
@@ -365,6 +367,7 @@ export function useFileOperations(
     createInteractiveNote,
     deleting,
     failure,
+    linksSkipped,
     moveEntry,
     naming,
     pending,

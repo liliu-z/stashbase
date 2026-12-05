@@ -495,3 +495,18 @@ test('the routes read, save, switch, claim and finish one registered project, an
     assert.equal(result.status, 0, result.stderr);
   } finally { fs.rmSync(temporaryHome, { recursive: true, force: true }); }
 });
+
+test('scheduled task state store ignores inherited Object.prototype keys', () => {
+  let writes = 0;
+  let stored: AppConfigFile = { scheduledTasks: [{ scope: '/tmp/proj', tasks: {} }] };
+  const store = createScheduledTaskStore({
+    read: () => structuredClone(stored),
+    readFallback: () => structuredClone(stored),
+    write: (next) => { writes += 1; stored = structuredClone(next); },
+    now: () => local(10, 12),
+    createId: () => 'run-1',
+  });
+  store.forget('/tmp/proj', 'toString');
+  assert.equal(writes, 0);
+  assert.equal(store.states('/tmp/proj')('constructor').enabled, false);
+});

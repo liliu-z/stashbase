@@ -196,12 +196,16 @@ export function createDocumentRuntime({
   const resolutionContext: ConflictResolutionContext = {
     accept,
     capture,
-    queries,
+    get queries() {
+      return queries;
+    },
     retireOperations,
     get scope() {
       return scope;
     },
-    signal: controller.signal,
+    get signal() {
+      return controller.signal;
+    },
     store,
   };
 
@@ -252,6 +256,8 @@ export function createDocumentRuntime({
       store.setState(disposeDocumentState);
     },
     setMutationPending(pending) {
+      // Publish edits the mounted surface is still holding before locking input.
+      if (pending && !store.getState().mutationPending) settleEdits();
       autosave.cancelPending();
       store.setState((state) => ({ ...state, mutationPending: pending }));
     },
@@ -278,7 +284,22 @@ export function createDocumentRuntime({
       // A held edit makes the buffer dirty, which is what keeps a reconcile
       // from replacing it.
       settleEdits();
-      const next = reconcileDocumentSource(store.getState(), nextSource);
+      const state = store.getState();
+      const editor = state.editor;
+      const conflict = editor?.save.kind === 'conflict' ? editor.save.conflict : null;
+      const encodingConflict =
+        (nextSource.encoding || conflict?.diskEncoding) &&
+        editor &&
+        state.access === 'editable' &&
+        !state.mutationPending &&
+        state.revision.kind === 'idle' &&
+        (isDocumentDirty(editor) || editor.save.kind === 'saving') &&
+        !conflict?.resolving &&
+        (conflict?.diskVersion !== nextSource.version ||
+          conflict.diskEncoding !== nextSource.encoding);
+      const next = encodingConflict
+        ? enterDocumentConflict(state, nextSource)
+        : reconcileDocumentSource(state, nextSource);
       // A source read outside React Query must update its cache too, or a
       // remounted editor can replay the older cached bytes over this read.
       if (options?.cache) queries.replaceSource(nextSource);

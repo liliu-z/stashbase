@@ -56,7 +56,7 @@ import { DraftNameRow, RenameNameRow } from './file-tree-naming';
 import { useTreePage } from './file-tree-page';
 import { FileTreeRow, type FileTreeRowMarker } from './file-tree-rows';
 import { useTreeSpaceContextMenu } from './file-tree-space-menu';
-import { FileTreeLoading, FileTreeUnavailable } from './file-tree-status';
+import { FileTreeLoading, FileTreeSkippedLinks, FileTreeUnavailable } from './file-tree-status';
 
 const EMPTY_LISTING: WorkspaceListing = {
   files: [],
@@ -375,6 +375,7 @@ export function FileTree({
       {refusal && !naming && !operations.deleting && (
         <FailureNotice className="px-2 pt-2" failure={refusal} />
       )}
+      <FileTreeSkippedLinks paths={operations.linksSkipped} />
       {reveal.error && (
         <FailureLine className="px-2 pt-2" tone="input">
           {reveal.error}

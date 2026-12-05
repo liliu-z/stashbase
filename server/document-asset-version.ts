@@ -1,7 +1,8 @@
 import crypto from 'node:crypto';
 import path from 'node:path';
 import sanitizeHtml from 'sanitize-html';
-import { fileStatVersionAsync, readUtf8FileBoundedAsync, resolveAssetAsync } from './active-file-operations.ts';
+import { fileStatVersionAsync, readFileBytesBoundedAsync, resolveAssetAsync } from './active-file-operations.ts';
+import { decodeReadableTextBytes } from './text-decoding.ts';
 
 const LOCAL_ROOT = new URL('http://preview.invalid/__project__/');
 const MAX_DEPENDENCIES = 256;
@@ -9,12 +10,14 @@ const MAX_DEPENDENCIES = 256;
 /** HTML dashboards often keep their data in a sibling script. The frame's
  * reload identity includes directly declared local scripts and stylesheets;
  * source/write versions remain independent of these preview dependencies. */
-export async function documentAssetVersionAsync(name: string): Promise<string | null> {
+export async function documentAssetInfoAsync(name: string): Promise<{ version: string; encoding?: string } | null> {
   const sourceVersion = await fileStatVersionAsync(name);
-  if (!sourceVersion || !['.html', '.htm'].includes(path.extname(name).toLowerCase())) return sourceVersion;
+  if (!sourceVersion) return null;
+  if (!['.html', '.htm'].includes(path.extname(name).toLowerCase())) return { version: sourceVersion };
   const absolute = await resolveAssetAsync(name);
   if (!absolute) return null;
-  const html = await readUtf8FileBoundedAsync(absolute);
+  const bytes = await readFileBytesBoundedAsync(absolute);
+  const { content: html, encoding } = decodeReadableTextBytes(name, bytes);
   const documentUrl = new URL(name.split('/').map(encodeURIComponent).join('/'), LOCAL_ROOT);
   let base = documentUrl;
   let hasBase = false;
@@ -52,5 +55,8 @@ export async function documentAssetVersionAsync(name: string): Promise<string | 
     // project. Missing resources participate so creation/deletion reloads.
     [relative, await fileStatVersionAsync(relative)],
   ));
-  return `html:${crypto.createHash('sha256').update(JSON.stringify([sourceVersion, versions])).digest('hex')}`;
+  return {
+    version: `html:${crypto.createHash('sha256').update(JSON.stringify([sourceVersion, versions])).digest('hex')}`,
+    ...(encoding ? { encoding } : {}),
+  };
 }

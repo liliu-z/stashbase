@@ -11,6 +11,7 @@ import {
 import { filesystemPath } from './filesystem-path.ts';
 import { noteTreeChanged } from './watcher.ts';
 import { syncFolderNow } from './state.ts';
+import { assertProjectPath, currentProjectDiagnosticScope } from './project-request-scope.ts';
 import { logger, errorMessage } from './log.ts';
 
 const log = logger('agent-projects');
@@ -108,6 +109,10 @@ export async function createProjectFolder(
   });
   if (!resolved.ok) throw operationError(resolved.message, 400, 'INVALID_PROJECT');
   const { owner } = resolved;
+  const sessionScope = currentProjectDiagnosticScope();
+  if (sessionScope.folder !== undefined && !(await filesystemPath.equalAsync(resolved.parent, folderHome))) {
+    assertProjectPath(resolved.parent);
+  }
 
   let parentStat: fs.Stats;
   let target: string;

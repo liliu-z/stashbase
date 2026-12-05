@@ -266,7 +266,8 @@ export function createProjectOperations(
       }, { old_text_type: typeof oldText, new_text_type: typeof newText, requested_version: baseVersion ?? null });
       return deps.edit(path, oldText as string, newText as string, { replaceAll, baseVersion });
     }, (result) => result.changed, path),
-    move: ({ path, newPath, cascade }) => asProjectOperation(() => deps.move(path, newPath, { cascade })),
+    // Agents move the same ordinary files Files can, as they already delete them.
+    move: ({ path, newPath, cascade }) => asProjectOperation(() => deps.move(path, newPath, { cascade, allowOpaque: true })),
     delete: (path) => asProjectOperation(() => deps.delete(path)),
   };
 }
