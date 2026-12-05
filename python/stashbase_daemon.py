@@ -75,39 +75,15 @@ def _relative(root: str, path: str) -> str:
     return relative
 
 
-def _scope_filters(
-    root: str, args: dict[str, Any], identity: str | None = None
-) -> list[Any]:
-    """Search/grep scope from optional `path_prefix` and `extensions` args."""
+def _scope_filters(args: dict[str, Any]) -> list[Any]:
+    """Scope queries to the Node-validated folder-relative path spelling."""
     filters: list[Any] = []
-    path_prefix = args.get("path_prefix")
-    if path_prefix:
-        prefix_norm = _norm_path(str(path_prefix))
-        raw_prefix_identity = args.get("path_prefix_identity")
-        prefix_identity = _norm_path(str(raw_prefix_identity)) if raw_prefix_identity else None
-        same_as_root = prefix_norm == root or (identity is not None and prefix_norm == identity)
-        if not same_as_root and prefix_identity is not None:
-            same_as_root = prefix_identity == root or (
-                identity is not None and prefix_identity == identity
-            )
-        if not same_as_root:
-            if prefix_norm.startswith(root + "/"):
-                relative_prefix = _relative(root, prefix_norm)
-            elif identity and prefix_identity and _is_under_identity(identity, prefix_identity):
-                if (
-                    len(prefix_norm) > len(root) + 1
-                    and prefix_norm[len(root)] == "/"
-                    and prefix_norm[: len(root)].lower() == root.lower()
-                ):
-                    relative_prefix = prefix_norm[len(root) + 1 :]
-                else:
-                    relative_prefix = _relative(
-                        _norm_path(os.path.realpath(root)),
-                        _norm_path(os.path.realpath(str(path_prefix))),
-                    )
-            else:
-                relative_prefix = _relative(root, prefix_norm)
-            filters.append(PathPrefix(relative_prefix.rstrip("/") + "/"))
+    prefix = args.get("path_prefix")
+    if prefix:
+        parts = str(prefix).split("/")
+        if any(part in ("", ".", "..") for part in parts):
+            raise ValueError("invalid folder-relative search prefix")
+        filters.append(PathPrefix(str(prefix) + "/"))
     extensions = tuple(
         extension.lower()
         for extension in (args.get("extensions") or [])
@@ -431,34 +407,13 @@ class StashbaseMFS:
         self, folder: str, folder_identity: str | None = None
     ) -> FolderBinding:
         normalized = _norm_path(folder)
-        candidates = {normalized}
-        if folder_identity:
-            candidates.add(_norm_path(folder_identity))
         with self._lock:
-            exact = [
-                binding
-                for binding in self._bindings.values()
-                if binding.root in candidates or binding.identity in candidates
-            ]
-            if not exact:
-                try:
-                    resolved = _norm_path(os.path.realpath(folder))
-                except OSError:
-                    resolved = normalized
-                exact = [
-                    binding
-                    for binding in self._bindings.values()
-                    if binding.root == resolved or binding.identity == resolved
-                ]
-            if not exact and os.path.exists(folder):
-                exact = [
-                    binding
-                    for binding in self._bindings.values()
-                    if os.path.exists(binding.root) and os.path.samefile(binding.root, folder)
-                ]
-        if not exact:
+            binding = self._bindings.get(_norm_path(folder_identity) if folder_identity else normalized)
+            if binding is None and folder_identity is None:
+                binding = next((entry for entry in self._bindings.values() if entry.root == normalized), None)
+        if binding is None:
             raise ValueError(f"Folder is not bound: {folder}")
-        return exact[0]
+        return binding
 
     def projection_identity(
         self, args: dict[str, Any], key: str = "path"
@@ -617,7 +572,7 @@ class StashbaseMFS:
             str(args["folder"]),
             str(raw_folder_identity) if raw_folder_identity else None,
         )
-        filters = _scope_filters(binding.root, args, binding.identity)
+        filters = _scope_filters(args)
         limit = max(1, min(200, int(args.get("top_k", 8))))
         result = self._mfs.search(
             binding.namespace,
@@ -706,7 +661,7 @@ class StashbaseMFS:
                 smart_case=not bool(args.get("case_strict")),
                 whole_word=bool(args.get("whole_word")),
             ),
-            *_scope_filters(binding.root, args, binding.identity),
+            *_scope_filters(args),
         ]
 
         result = self._mfs.grep(
