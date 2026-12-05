@@ -44,6 +44,7 @@ test('packaged PDF probes wait for an installed component without demanding a do
         const cost = await PDF_SPEC.classifyCost('/fixture.pdf', new AbortController().signal);
         assert.equal(cost, ${installed ? 0 : 10});
         if (${installed}) {
+          assert.equal(await PDF_SPEC.extractor.prepare(), ${JSON.stringify(`${manifest.version}:${manifest.sha256}`)});
           await PDF_SPEC.convert('/fixture.pdf');
           assert.equal(launches.length, 2);
           assert.equal(launches[0].cmd, launches[1].cmd);

@@ -92,6 +92,11 @@ export function fileStatVersion(relPath: string): string | null {
 export async function fileStatVersionAsync(relPath: string): Promise<string | null> {
   let target: string;
   try { target = await resolveSafeAsync(relPath, 'existing'); } catch { return null; }
+  return fileAbsoluteStatVersionAsync(target);
+}
+
+/** Callers of this variant already own the absolute file identity. */
+export async function fileAbsoluteStatVersionAsync(target: string): Promise<string | null> {
   try {
     const st = await fs.promises.stat(target, { bigint: true });
     if (!st.isFile()) return null;

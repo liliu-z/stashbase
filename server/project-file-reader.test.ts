@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { clearRecord, markCancelled, markFailed } from './conversion-status.ts';
+import { maybeConvert } from './conversion.ts';
 import { derivedNoteFor, registerDerivedSource } from './derived-store.ts';
 import { derivedHtmlPathForDocx } from './docx.ts';
 import { registerProjectFolderAsync } from './folder.ts';
@@ -68,10 +69,32 @@ test('prepared reads expose only source identity and require current complete ou
       assert.equal(window.partial, true);
       assert.equal(window.version, undefined);
 
-      const unavailable = async (code = 'CONVERSION_NOT_READY', message = /still being prepared/) => {
+      const unavailable = async (code = 'CONVERSION_NOT_READY', message = /unavailable.*choose Reprocess/) => {
         assert.equal((await agentContextFile(source)).available, false);
         await assert.rejects(readProjectFile(source), { status: 409, code, message });
       };
+      const replacement = completed.replace('prepared document', 'new prepared document');
+      const open = fs.promises.open;
+      let swapped = false;
+      t.mock.method(fs.promises, 'open', async (...args: Parameters<typeof open>) => {
+        const handle = await open(...args);
+        if (!swapped && args[0] === derived) {
+          const close = handle.close.bind(handle);
+          t.mock.method(handle, 'close', async () => {
+            await close();
+            swapped = true;
+            fs.writeFileSync(derived, replacement);
+          }, { times: 1 });
+        }
+        return handle;
+      });
+      try {
+        await assert.rejects(readProjectFile(source), { code: 'CONVERSION_NOT_READY' });
+        assert.equal(swapped, true, 'the artifact was replaced between the read and validation');
+      } finally {
+        t.mock.restoreAll();
+      }
+      assert.equal((await readProjectFile(source)).content, replacement);
       fs.writeFileSync(derived, 'partial output');
       await unavailable();
       fs.writeFileSync(derived, completed);
@@ -84,10 +107,31 @@ test('prepared reads expose only source identity and require current complete ou
         await unavailable('CONVERSION_FAILED', new RegExp(`\\(${reason}\\)\\. Ask the user to choose Reprocess`));
         clearRecord(source);
       }
+      const escapedDerived = path.normalize(derived).replaceAll('\\', '\\\\');
+      markFailed(source, `PermissionError: [Errno 13] Permission denied: '${escapedDerived}'`);
+      await unavailable('CONVERSION_FAILED', /Permission denied: 'preparation output'/);
+      clearRecord(source);
       assert.equal((await agentContextFile(source)).available, true);
       const future = new Date(Date.now() + 10_000);
       fs.utimesSync(source, future, future);
       await unavailable();
+      let finish!: () => void;
+      const paused = new Promise<void>((resolve) => { finish = resolve; });
+      const preparation = maybeConvert(source, {
+        kind: 'read-preparation-fixture',
+        lane: 'light',
+        cost: 0,
+        matches: () => true,
+        derivedNote: () => derived,
+        convert: () => paused,
+      });
+      assert.ok(preparation);
+      try {
+        await unavailable('CONVERSION_NOT_READY', /still being prepared/);
+      } finally {
+        finish();
+        await preparation;
+      }
       fs.unlinkSync(source);
       await assert.rejects(agentContextFile(source), { status: 404 });
       await assert.rejects(readProjectFile(source), { status: 404 });

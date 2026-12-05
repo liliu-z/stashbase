@@ -52,20 +52,27 @@ export async function resumeExtractorDownload(): Promise<void> {
 
 export const closeExtractorRuntime = () => extractorRuntime.close();
 
-/** Downloads only when actual extraction needs it; cost probes remain cheap.
- * The scheduler releases its native-work lane throughout download and retry. */
-export async function prepareExtractorRuntime(
-  signal?: AbortSignal,
-  yieldLane?: (until?: Promise<unknown>) => Promise<void>,
-): Promise<void> {
-  if (!usesManagedExtractor()) return;
-  signal?.throwIfAborted();
-  const installed = extractorRuntime.current();
-  if (installed && isFile(installed)) return;
-  const installation = extractorRuntime.ensure(signal);
-  if (yieldLane) await yieldLane(installation);
-  else await installation;
-}
+export const managedConversionExtractor = {
+  version(): Promise<string | undefined> {
+    return usesManagedExtractor() ? extractorRuntime.version() : Promise.resolve(undefined);
+  },
+  /** Downloads only for actual extraction. The native-work lane remains free
+   * during installation and the returned identity belongs to the ready binary. */
+  async prepare(
+    signal?: AbortSignal,
+    yieldLane?: (until?: Promise<unknown>) => Promise<void>,
+  ): Promise<string | undefined> {
+    if (!usesManagedExtractor()) return undefined;
+    signal?.throwIfAborted();
+    const installed = extractorRuntime.current();
+    if (!installed || !isFile(installed)) {
+      const installation = extractorRuntime.ensure(signal);
+      if (yieldLane) await yieldLane(installation);
+      else await installation;
+    }
+    return extractorRuntime.currentVersion();
+  },
+};
 
 /** Absolute path to the Python interpreter to spawn. Honours
  *  `STASHBASE_PYTHON`, then the dev venv populated by `pnpm setup:python`,
