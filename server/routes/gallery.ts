@@ -10,6 +10,7 @@
  */
 import express from 'express';
 import { errorMessage } from '../log.ts';
+import { rasterImageType } from '../raster-image.ts';
 import { galleryIndexSchema, type GalleryIndexWire } from '../../shared/protocols/http/gallery.ts';
 
 /** The gallery's own CDN: an R2 bucket behind Cloudflare on our domain,
@@ -66,24 +67,24 @@ async function readBoundedResponse(upstream: Response, limit: number): Promise<B
       return null;
     }
   }
-  if (!upstream.body) {
-    const bytes = Buffer.from(await upstream.arrayBuffer());
-    return bytes.byteLength <= limit ? bytes : null;
-  }
+  if (!upstream.body) return null;
   const reader = upstream.body.getReader();
   const chunks: Uint8Array[] = [];
   let total = 0;
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    total += value.byteLength;
-    if (total > limit) {
-      await reader.cancel();
-      return null;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) return Buffer.concat(chunks, total);
+      total += value.byteLength;
+      if (total > limit) {
+        await reader.cancel();
+        return null;
+      }
+      chunks.push(value);
     }
-    chunks.push(value);
+  } finally {
+    reader.releaseLock();
   }
-  return Buffer.concat(chunks, total);
 }
 
 export function mount(app: express.Express): void {
@@ -134,6 +135,7 @@ export function mount(app: express.Express): void {
     try {
       const upstream = await fetch(src, { signal: AbortSignal.timeout(15_000), redirect: 'error' });
       if (!upstream.ok) {
+        await upstream.body?.cancel();
         return res.status(502).json({ error: `gallery image upstream ${upstream.status}` });
       }
       const mediaType = allowedGalleryImageType(upstream.headers.get('content-type'));
@@ -144,6 +146,9 @@ export function mount(app: express.Express): void {
       const body = await readBoundedResponse(upstream, MAX_GALLERY_IMAGE_BYTES);
       if (!body) {
         return res.status(502).json({ error: 'gallery image upstream exceeded size limit' });
+      }
+      if (rasterImageType(body) !== mediaType) {
+        return res.status(502).json({ error: 'gallery image bytes do not match the media type' });
       }
       res.setHeader('Content-Type', mediaType);
       res.setHeader('X-Content-Type-Options', 'nosniff');

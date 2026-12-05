@@ -1795,7 +1795,9 @@ and window destruction revoke the grant; OS permission remains independent.
 The production image CSP admits project previews only through the configured
 server's `/asset/` route and temporary attachment previews through
 `/api/agent/attachment-preview`, alongside bundled/data/blob images and the
-Gallery proxy. Asset reads retain the server's project membership and path checks.
+Gallery proxy. The proxy checks the declared raster type against the file
+signature, caps streamed image bytes, and serves with `nosniff`. Asset reads
+retain the server's project membership and path checks.
 
 External files (`server/external-files.ts`, `server/routes/external-files.ts`)
 are read only through an exact-file grant. `DocumentDropZone` wraps the whole

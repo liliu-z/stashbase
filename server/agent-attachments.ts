@@ -6,15 +6,14 @@ import type { FilePartInput } from '@opencode-ai/sdk';
 import { readSubmittedAttachment } from './routes/attach.ts';
 import { extractDocxInWorker } from './docx.ts';
 import { analyzeHtml } from './html.ts';
+import { rasterImageType } from './raster-image.ts';
 
 const MAX_TOTAL_BYTES = 8 * 1024 * 1024;
 const MAX_TEXT_CHARACTERS = 200_000;
 
 function mediaType(bytes: Buffer): string | null {
-  if (bytes.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]))) return 'image/png';
-  if (bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) return 'image/jpeg';
-  if (/^GIF8[79]a/.test(bytes.subarray(0, 6).toString('ascii'))) return 'image/gif';
-  if (bytes.subarray(0, 4).toString() === 'RIFF' && bytes.subarray(8, 12).toString() === 'WEBP') return 'image/webp';
+  const imageType = rasterImageType(bytes);
+  if (imageType && imageType !== 'image/avif') return imageType;
   if (bytes.subarray(0, 5).toString() === '%PDF-') return 'application/pdf';
   return null;
 }
