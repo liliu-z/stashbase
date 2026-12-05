@@ -49,12 +49,11 @@ test('renderer origin policy allows the exact app origin and answers preflight',
   });
   assert.equal(allowed.status, 200);
   assert.equal(allowed.headers.get('access-control-allow-origin'), 'app://renderer');
-  assert.match(
-    allowed.headers.get('access-control-expose-headers') ?? '',
-    /x-stashbase-file-version/ui,
-  );
   assert.equal(allowed.headers.get('vary'), 'Origin');
-  assert.match(allowed.headers.get('access-control-expose-headers') ?? '', /x-request-id/u);
+  assert.deepEqual(new Set(allowed.headers.get('access-control-expose-headers')?.split(', ')), new Set([
+    'x-stashbase-file-version', 'x-stashbase-file-encoding', 'x-request-id',
+    'x-stashbase-operation-id', 'x-stashbase-diagnostic-id',
+  ]));
 
   const preflight = await fetch(`${baseUrl}/api/projects`, {
     method: 'OPTIONS',
@@ -88,6 +87,9 @@ test('renderer origin policy allows the exact app origin and answers preflight',
       assert.equal(response.status, 200);
       assert.equal(response.headers.get('access-control-allow-origin'), 'null');
       assert.equal(response.headers.get('access-control-allow-methods'), 'GET, HEAD');
+      assert.deepEqual(new Set(response.headers.get('access-control-expose-headers')?.split(', ')), new Set([
+        'x-stashbase-file-version', 'x-stashbase-file-encoding', 'x-request-id',
+      ]));
     }
   }
   for (const [route, method, origin] of [

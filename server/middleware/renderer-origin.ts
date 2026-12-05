@@ -2,7 +2,8 @@ import type express from 'express';
 
 const ALLOWED_METHODS = 'DELETE, GET, HEAD, OPTIONS, PATCH, POST, PUT';
 const ALLOWED_HEADERS = 'content-type, x-stashbase-request-id';
-const EXPOSED_HEADERS = 'x-stashbase-file-version, x-stashbase-file-encoding, x-request-id';
+const RESOURCE_EXPOSED_HEADERS = 'x-stashbase-file-version, x-stashbase-file-encoding, x-request-id';
+const RENDERER_EXPOSED_HEADERS = RESOURCE_EXPOSED_HEADERS + ', x-stashbase-operation-id, x-stashbase-diagnostic-id';
 
 const LOOPBACK_HOST_PATTERN = /^(\[::1\]|127\.0\.0\.1|localhost)(?::(\d{1,5}))?$/iu;
 
@@ -50,7 +51,7 @@ export function createRendererOriginPolicy(
     res.setHeader('Access-Control-Allow-Origin', origin);
     res.setHeader('Access-Control-Allow-Methods', documentResource ? 'GET, HEAD' : ALLOWED_METHODS);
     res.setHeader('Access-Control-Allow-Headers', ALLOWED_HEADERS);
-    res.setHeader('Access-Control-Expose-Headers', EXPOSED_HEADERS);
+    res.setHeader('Access-Control-Expose-Headers', documentResource ? RESOURCE_EXPOSED_HEADERS : RENDERER_EXPOSED_HEADERS);
     res.setHeader('Vary', 'Origin');
     if (req.method === 'OPTIONS') {
       res.status(204).end();

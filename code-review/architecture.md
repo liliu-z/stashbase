@@ -1841,6 +1841,8 @@ they cannot request arbitrary keys, file operations, or host capabilities.
 The host accepts the opaque `null` origin only for GET/HEAD of `/asset/`,
 `/asset-derived/`, and `/pdfjs-assets/`, so fonts/modules can load with CORS.
 Resource membership/path checks still apply; this grants no API or write access.
+Only trusted renderer origins can read the operation and diagnostic response
+headers. Opaque resource reads retain their existing file metadata headers.
 `server/html-data.ts` injects a separate data client into source HTML before
 its authored scripts. The frame's source-checked messages carry only an operation
 and JSON content, plus an optional page-relative data path, never window
