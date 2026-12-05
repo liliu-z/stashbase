@@ -4,6 +4,7 @@ import { agentIdSchema } from "../http/agent-runtime";
 
 // A clean server retirement is distinct from a transport that merely closes.
 export const AGENT_SESSION_CLOSE = { code: 1000, reason: 'session_disposed' } as const;
+export const AGENT_REATTACH_GRACE_MS = 30_000;
 
 const boundedText = (maximum: number) => z.string().max(maximum);
 const recordSchema = z.record(z.string(), z.unknown());
@@ -52,6 +53,7 @@ export const agentClientEventSchema = z.discriminatedUnion("t", [
     .object({
       t: z.literal("permission-reply"),
       id: boundedText(512),
+      receipt: z.string().uuid().optional(),
       allow: z.boolean(),
       always: z.boolean().optional(),
       scope: z.enum(["session", "always", "session-commands"]).optional(),
@@ -59,7 +61,7 @@ export const agentClientEventSchema = z.discriminatedUnion("t", [
       answers: z.record(boundedText(4_000), boundedText(16_384)).optional(),
     })
     .strict(),
-  z.object({ t: z.literal("interrupt") }).strict(),
+  z.object({ t: z.literal("interrupt"), receipt: z.string().uuid().optional() }).strict(),
   z.object({ t: z.literal("close") }).strict(),
   z.object({ t: z.literal("set-model"), model: boundedText(200).optional() }).strict(),
   z.object({ t: z.literal("set-mode"), mode: boundedText(64) }).strict(),
@@ -194,6 +196,23 @@ export const agentSessionConnectSchema = z.object({
   folder: boundedText(16_384).min(1),
 }).strict();
 
+export const agentReattachSchema = z.object({
+  ticket: z.string().uuid(),
+  after: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER),
+  retire: z.literal(true).optional(),
+}).strict();
+
+export const agentContinuityFrameSchema = z.discriminatedUnion('t', [
+  z.object({ t: z.literal('connection-ticket'), ticket: z.string().uuid() }).strict(),
+  z.object({ t: z.literal('reattached'), through: z.number().int().nonnegative(), receivedTurnId: z.string().uuid().optional() }).strict(),
+  z.object({ t: z.literal('reconnect-expired') }).strict(),
+  z.object({ t: z.literal('stream'), sequence: z.number().int().positive(), event: z.union([
+    z.object({ t: z.literal('command-received'), receipt: z.string().uuid() }).strict(),
+    agentServerEventSchema,
+  ]) }).strict(),
+]);
+
+export type AgentReattach = z.infer<typeof agentReattachSchema>;
 export type AgentId = z.infer<typeof agentIdSchema>;
 export type AgentAccessMode = z.infer<typeof agentAccessModeSchema>;
 export type AgentTurnFailureKind = z.infer<typeof agentTurnFailureKindSchema>;

@@ -145,7 +145,7 @@ const SERVER_ENTRY = app.isPackaged
 const RESOURCES_ROOT = app.isPackaged ? process.resourcesPath : PROJECT_ROOT;
 
 const { createNativeDiagnostics, telemetryAvailable } = require('../dist/electron/diagnostics/native.cjs');
-const { attachWindowDiagnostics, attachChildProcessDiagnostics } = require('./renderer/lifecycle-diagnostics.cjs');
+const { attachWindowDiagnostics, attachChildProcessDiagnostics, attachPowerDiagnostics } = require('./renderer/lifecycle-diagnostics.cjs');
 const appSessionId = crypto.randomUUID();
 const { createServerStartTelemetry } = require('../dist/electron/diagnostics/server-start.cjs');
 const serverStartTelemetry = createServerStartTelemetry({
@@ -1356,6 +1356,8 @@ if (!hasSingleInstanceLock) {
       app.quit();
       return;
     }
+    attachPowerDiagnostics(powerMonitor, { appSessionId, hostInstanceId: () => hostInstanceId,
+      record: (...args) => nativeDiagnostics.record(...args) });
     installReplacementBoundary();
     installRequestAuthorization({
       rendererOrigins: new Set([RENDERER_ORIGIN]),

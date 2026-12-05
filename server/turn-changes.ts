@@ -21,7 +21,7 @@
  */
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
-import type { WebSocket } from 'ws';
+import type { AgentRuntimeSocket } from './agent-socket-continuity.ts';
 
 import type { AgentServerEvent, AgentTurnChangedFile } from '../shared/protocols/websocket/agent-session.ts';
 import { MAX_TURN_CHANGED_FILES } from '../shared/protocols/websocket/agent-session.ts';
@@ -285,15 +285,15 @@ function turnBoundary(data: unknown): 'turn-start' | 'turn-end' | null {
  * This wraps the socket rather than any runtime because it is the one seam all
  * of them pass through. The baseline must exist before the runtime can act on
  * the prompt, so a prompt and everything that arrives after it are held until
- * the capture settles, then delivered in arrival order. Holding every event,
- * not only messages, keeps a `close` from overtaking the prompt it followed.
+ * the capture settles, then delivered in arrival order. A terminal close
+ * revokes deferred messages before a late capture can start another turn.
  * A second prompt after the runtime started a turn is one it refuses as
  * concurrent, so the earlier baseline still describes the running turn. A
  * prompt the runtime refused without starting a turn (an empty one, an unknown
  * skill) leaves no turn to report, so the next prompt replaces its baseline
  * rather than crediting the edits in between to the next turn.
  */
-export function trackAgentTurns(ws: WebSocket, folder: string): void {
+export function trackAgentTurns(ws: AgentRuntimeSocket, folder: string): void {
   const emit = ws.emit.bind(ws);
   const send = ws.send.bind(ws);
   let baseline: Promise<TurnBaseline | null> | null = null;
@@ -301,7 +301,15 @@ export function trackAgentTurns(ws: WebSocket, folder: string): void {
   let held: Array<[string | symbol, unknown[]]> | null = null;
 
   ws.emit = ((event: string | symbol, ...args: unknown[]): boolean => {
+    if (event === 'close') {
+      held = baseline = null;
+      return emit(event, ...args);
+    }
     if (held) {
+      if (event === 'message' && String(args[0]) === '{"t":"close"}') {
+        held = baseline = null;
+        return emit(event, ...args);
+      }
       held.push([event, args]);
       return true;
     }
@@ -314,6 +322,7 @@ export function trackAgentTurns(ws: WebSocket, folder: string): void {
     });
     baseline = capture;
     void capture.then(() => {
+      if (baseline !== capture) return;
       const queued = held ?? [];
       held = null;
       for (const [queuedEvent, queuedArgs] of queued) emit(queuedEvent, ...queuedArgs);
@@ -321,7 +330,7 @@ export function trackAgentTurns(ws: WebSocket, folder: string): void {
     return true;
   }) as typeof ws.emit;
 
-  ws.send = ((data: Parameters<WebSocket['send']>[0], ...rest: unknown[]): void => {
+  ws.send = ((data: Parameters<AgentRuntimeSocket['send']>[0], ...rest: unknown[]): void => {
     (send as (...args: unknown[]) => void)(data, ...rest);
     if (!baseline) return;
     const boundary = turnBoundary(data);

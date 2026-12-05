@@ -45,12 +45,16 @@ interface AgentReplay {
 export interface AgentSocket {
   close(): void;
   send?(command: AgentSessionCommand): boolean;
+  sendConfirmed?(command: AgentSessionCommand, received: () => void): boolean;
+  reattach?(): void;
 }
 
 export interface AgentConnectionListener {
   telemetryTurnId?(): string | undefined;
   onEvent(event: AgentSessionEvent): void;
-  onClose(): void;
+  onClose(reconnectWithinMs?: number): void;
+  onReattached?(): void;
+  onReattachRefused?(): void;
   onInvalidResponse(): void;
 }
 

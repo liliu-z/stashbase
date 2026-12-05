@@ -63,7 +63,7 @@ export const diagnosticContextSchema = z.object({
   tool_failure_kind: z.enum(['not_found', 'permission_denied', 'invalid_arguments', 'timeout', 'path_rejected', 'edit_mismatch', 'edit_ambiguous', 'version_conflict', 'unsupported_file', 'unknown']).optional(),
   close_code: z.number().int().min(0).max(65535).optional(), was_clean: z.boolean().optional(),
   close_initiator: z.enum(['client', 'server', 'unknown']).optional(),
-  close_reason: z.enum(['client_close', 'socket_closed', 'socket_error', 'process_exit', 'session_disposed', 'scope_removed', 'rpc_timeout']).optional(),
+  close_reason: z.enum(['client_close', 'socket_closed', 'socket_error', 'socket_replaced', 'process_exit', 'session_disposed', 'scope_removed', 'rpc_timeout']).optional(),
   process_start_id: z.string().uuid().optional(), process_generation: z.number().int().positive().optional(),
   pending_rpc_methods: z.array(z.string().max(100)).max(20).optional(),
   probe_count: z.number().int().nonnegative().optional(), probe_duration_ms: z.number().nonnegative().optional(),

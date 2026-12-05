@@ -15,7 +15,8 @@ import type {
   Session,
   ToolPart,
 } from '@opencode-ai/sdk';
-import type { WebSocket, RawData } from 'ws';
+import type { RawData } from 'ws';
+import type { AgentRuntimeSocket } from './agent-socket-continuity.ts';
 import { errorMessage, logger } from './log.ts';
 import {
   resolveSessionBinding,
@@ -81,7 +82,7 @@ function normalizeOpenCodeToolName(name: string): string {
   }
 }
 
-function send(ws: WebSocket, event: AgentServerEvent, cause?: unknown): void {
+function send(ws: AgentRuntimeSocket, event: AgentServerEvent, cause?: unknown): void {
   reportAgentRuntimeError('stashbase', event, ws, cause);
   if (ws.readyState === ws.OPEN) ws.send(JSON.stringify(event));
 }
@@ -381,7 +382,7 @@ export class OpenCodePanelSession {
   private model: { profile: string } | undefined;
 
   constructor(
-    private readonly ws: WebSocket,
+    private readonly ws: AgentRuntimeSocket,
     private readonly options: AgentConnectionOptions,
     runtime?: OpenCodeSessionRuntime,
   ) {
@@ -723,7 +724,7 @@ export class OpenCodePanelSession {
 
 const sessions = liveSessionSet<OpenCodePanelSession>();
 
-export function attachOpenCodeWebSocket(ws: WebSocket, options: AgentConnectionOptions): void {
+export function attachOpenCodeWebSocket(ws: AgentRuntimeSocket, options: AgentConnectionOptions): void {
   sessions.add(new OpenCodePanelSession(ws, options));
 }
 

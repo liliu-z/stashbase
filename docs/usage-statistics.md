@@ -56,7 +56,7 @@ in provider history; absence is not evidence of source use.
 | `agent_turn_finished` | Submission completes, fails, is blocked, cancelled or interrupted | `runtime`, `turn_id`, `outcome`, `source`, optional `reason`, last stage, sequence and observation times; duration only for an observed end; host-observed `tool_summary` when available |
 | `agent_runtime_start_result` | One StashBase Agent/OpenCode startup attempt settles, including history and prewarm | `purpose`, `outcome`, `stage`, `attempt_id`, optional `retry_of`, `elapsed_ms`/`first_output_ms`, phase `timings`, runtime version and optional diagnostic |
 | `agent_runtime_stop_result` | Managed OpenCode/Codex/Antigravity retirement succeeds, times out, or closes after timeout | `purpose`, initiating `reason`, stop `attempt_id`, original process-start ID, elapsed/deadline, exit/pipe observations and bounded termination evidence |
-| `agent_connection_closed` | Host observes socket closure, including idle and intentional closes | `runtime`, shared `context.connection_id`, close code/initiator/reason and available process evidence |
+| `agent_connection_closed` | Host observes a physical socket drop, replacement or deliberate close | `runtime`, shared `context.connection_id`, close code when available, initiator, reason and available process evidence |
 | `http_request_lifecycle` | Host observes a slow local JSON request or a response closing before completion | `request_id`, `state`: pending / finished / closed, `elapsed_ms`, `headers_sent`, optional `http_status`, method, route template and available host instance ID |
 | `document_write_result` | Versioned editor save settles | `outcome`; success includes `changed` |
 | `project_file_operation` | Shared project file read, write or edit settles | `operation`, `origin`, `outcome`, optional runtime and turn/request correlation; writes/edits include `operation_id`, temporary target identity/relation, failure classification and `diagnostic_id` when captured; successes include `changed` |
@@ -200,6 +200,18 @@ connection; `pending_rpc_methods` contains at most twenty method names and no
 arguments. Host connection-close observations carry the same connection ID as
 renderer errors. Known client/server closures have an explicit reason; unknown
 socket loss remains unknown. Closure after a successful turn is not a failed turn.
+The host reports an unexpected transport drop while a ready session is still
+eligible to reconnect. A reattachment keeps the turn ID and uses the new
+physical connection ID. If the reconnect window expires, the turn is recorded
+as interrupted without counting the same socket closure again. The reason
+distinguishes observed socket errors from closes without an error and sockets
+replaced by an authenticated reattachment. Recovery tickets and frame contents
+are absent from telemetry.
+
+Electron reports OS `suspend` and `resume` as `native_lifecycle` observations
+with operation `power-lifecycle`, the application session ID and the available
+host instance ID. These observations can be correlated with socket closures;
+proximity alone does not establish their cause.
 
 An agent error immediately followed by an exit with the same explanation is
 one diagnostic with the original cause; both notifications still reach the UI.

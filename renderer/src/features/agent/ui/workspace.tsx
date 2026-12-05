@@ -121,6 +121,7 @@ function ChatWorkspace({
   );
   const activeTurn = agentTurnIsActive(state.connection);
   const busy = agentSessionIsBusy(active.store.getState());
+  const reconnecting = state.connection.kind === 'reconnecting';
   const armedSkill = agentSkills(state.skillCatalog).find((skill) => skill.id === state.skill);
   const empty = state.transcript.length === 0 && !state.preparingPrompt;
   const honoredModes = readyAgent?.abilities.modes;
@@ -252,7 +253,7 @@ function ChatWorkspace({
             size="compact"
             variant="tertiary"
             onClick={active.interrupt}
-            disabled={state.delivery === 'stopping'}
+            disabled={reconnecting || state.delivery === 'stopping'}
           >
             Stop agent response
           </Button>
@@ -300,13 +301,13 @@ function ChatWorkspace({
                         ? catalog.agents
                         : [selectedAgent, ...catalog.agents]
                     }
-                    disabled={busy || runtimeUpdate.busy || preferencesUnavailable}
+                    disabled={busy || reconnecting || runtimeUpdate.busy || preferencesUnavailable}
                     onAgentChange={(agent) => void runtime.chooseAgent(agent)}
                   />
                   {readyAgent && readyAgent.abilities.modes.length > 0 && (
                     <AgentPermissionMode
                       agent={readyAgent.id}
-                      disabled={busy}
+                      disabled={busy || reconnecting}
                       mode={state.accessMode}
                       modes={readyAgent.abilities.modes}
                       onChange={active.setAccessMode}
@@ -325,7 +326,10 @@ function ChatWorkspace({
                       runtimeUpdate={
                         offersRuntimeUpdate(readyAgent, runtimeUpdate) ? runtimeUpdate : undefined
                       }
-                      state={{ ...state, activeTurn: busy || preferencesUnavailable }}
+                      state={{
+                        ...state,
+                        activeTurn: busy || reconnecting || preferencesUnavailable,
+                      }}
                     />
                   )}
                 </>
@@ -340,7 +344,7 @@ function ChatWorkspace({
               }
               session={active}
               skills={readyAgent?.abilities.skills ?? false}
-              status={busy && state.delivery !== 'stopping' ? 'streaming' : 'idle'}
+              status={busy && !reconnecting && state.delivery !== 'stopping' ? 'streaming' : 'idle'}
             />
           </div>
         </div>

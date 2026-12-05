@@ -26,7 +26,9 @@ export function agentReconnectAttempt(connection: AgentConnection): number {
 
 /** The turn being streamed, or null when nothing is running. */
 export function agentActiveTurn(connection: AgentConnection): AgentActiveTurn | null {
-  return connection.kind === 'live' ? connection.turn : null;
+  return connection.kind === 'live' || connection.kind === 'reconnecting'
+    ? (connection.turn ?? null)
+    : null;
 }
 
 export function agentTurnIsActive(connection: AgentConnection): boolean {
@@ -142,6 +144,8 @@ export function scopeLabel(scope: AgentScope): string {
 
 /** User-visible work state, independent of transport availability. */
 export function agentWorkStatus(state: AgentSessionState): string | null {
+  if (state.connection.kind === 'reconnecting' && state.connection.turn !== undefined)
+    return 'Reconnecting…';
   if (state.delivery === 'unknown') return 'Outcome unknown';
   if (state.delivery === 'stopping') return 'Stopping…';
   if (state.delivery === 'preparing') return 'Preparing…';

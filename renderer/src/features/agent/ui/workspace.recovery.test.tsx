@@ -2,6 +2,7 @@ import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vite-plus/test';
 
+import type { AgentConnectionListener } from '@/features/agent/application/ports';
 import { agentGateLifted, agentSessionPort, CODEX_AGENT } from '@/test/fakes/agent';
 
 import { registerWorkspaceCleanup, renderWorkspace } from './workspace.harness';
@@ -9,6 +10,40 @@ import { registerWorkspaceCleanup, renderWorkspace } from './workspace.harness';
 registerWorkspaceCleanup();
 
 describe('Agent workspace recovery', () => {
+  it('shows recovery for the same turn and restores the composer controls on reattachment', async () => {
+    const listeners: AgentConnectionListener[] = [];
+    const { port } = agentSessionPort({
+      connect(_request, listener) {
+        listeners.push(listener);
+        return { close: vi.fn(), send: vi.fn(() => true), reattach: vi.fn() };
+      },
+    });
+    const { runtime } = renderWorkspace(port);
+    await agentGateLifted();
+    const session = runtime.activeSession();
+    await act(async () => {
+      session.start();
+      listeners[0]?.onEvent({ kind: 'ready' });
+      await session.sendPrompt('Keep working');
+      listeners[0]?.onEvent({ kind: 'turn-started' });
+      listeners[0]?.onEvent({ kind: 'text', delta: 'First part' });
+      listeners[0]?.onClose(30_000);
+    });
+    expect(within(screen.getByRole('log')).getByText('First part')).not.toBeNull();
+    expect(
+      screen.getAllByRole('status').some((status) => status.textContent === 'Reconnecting…'),
+    ).toBe(true);
+    expect(screen.getByRole('button', { name: 'Send' }).hasAttribute('disabled')).toBe(true);
+    act(() => {
+      listeners[0]?.onReattached?.();
+      listeners[0]?.onEvent({ kind: 'text', delta: ' and the rest' });
+      listeners[0]?.onEvent({ kind: 'turn-ended', isError: false });
+    });
+    expect(within(screen.getByRole('log')).getByText('First part and the rest')).not.toBeNull();
+    expect(screen.queryByText('Reconnecting…')).toBeNull();
+    expect(listeners).toHaveLength(1);
+  });
+
   it.each(['error-then-exit', 'terminal-exit'] as const)(
     'keeps sign-in recovery for a startup %s and never loses the held draft',
     async (ending) => {

@@ -22,9 +22,12 @@ import {
   type AgentSessionInfoWire,
 } from '@/protocols/http/agent-sessions';
 import {
+  AGENT_REATTACH_GRACE_MS,
   AGENT_SESSION_CLOSE,
   agentClientEventSchema,
+  agentContinuityFrameSchema,
   agentServerEventSchema,
+  type AgentReattach,
 } from '@/protocols/websocket/agent-session';
 
 interface SocketLike {
@@ -100,63 +103,168 @@ export function createAgentSessionAdapter(
 ): AgentSessionPort {
   return {
     connect(request, listener: AgentConnectionListener) {
-      const connectionId = crypto.randomUUID();
       let activeTurnId: string | undefined;
-      const connectionError = (message: string, close?: Pick<CloseEvent, 'code' | 'wasClean'>) =>
-        client.reportError?.(new Error(message), 'agent-connection', {
-          connection_id: connectionId,
-          ...((listener.telemetryTurnId?.() ?? activeTurnId)
-            ? { turn_id: listener.telemetryTurnId?.() ?? activeTurnId }
-            : {}),
-          ...(close
-            ? { close_code: close.code, was_clean: close.wasClean, close_initiator: 'unknown' }
-            : {}),
-        });
-      const socket = createSocket(socketUrl(serverOrigin, request, connectionId));
+      let ticket: string | undefined;
+      let sequence = 0;
+      let runtimeReady = false;
       let settledByServer = false;
-      const onMessage = (message: { data: unknown }) => {
-        if (typeof message.data !== 'string') {
-          connectionError('Agent returned a non-text frame.');
-          listener.onInvalidResponse();
-          return;
-        }
-        let event: AgentSessionEvent | null;
+      let socket: SocketLike | null = null;
+      let unlisten: (() => void) | undefined;
+      let attached = false;
+      let replayThrough: number | undefined;
+      const receipts = new Map<string, { key: string; received(): void }>();
+
+      function open(recovery?: AgentReattach) {
+        const connectionId = crypto.randomUUID();
+        const physical = createSocket(socketUrl(serverOrigin, request, connectionId, recovery));
+        socket = physical;
+        attached = !recovery;
+        replayThrough = undefined;
+        const connectionError = (
+          message: string,
+          close?: Pick<CloseEvent, 'code' | 'wasClean'>,
+        ) => {
+          const turnId = listener.telemetryTurnId?.() ?? activeTurnId;
+          client.reportError?.(new Error(message), 'agent-connection', {
+            connection_id: connectionId,
+            ...(turnId ? { turn_id: turnId } : {}),
+            ...(close
+              ? {
+                  close_code: close.code,
+                  was_clean: close.wasClean,
+                  close_initiator: 'unknown',
+                  close_reason: 'socket_closed',
+                }
+              : {}),
+          });
+        };
+        const onMessage = (message: { data: unknown }) => {
+          if (socket !== physical) return;
+          let event: AgentSessionEvent | undefined | null;
+          let reattached = false;
+          let refused = false;
+          let receipt: string | undefined;
+          try {
+            if (typeof message.data !== 'string') throw new Error('Expected a text frame.');
+            const data: unknown = JSON.parse(message.data);
+            const result = agentContinuityFrameSchema.safeParse(data);
+            if (result.success) {
+              const frame = result.data;
+              if (frame.t === 'connection-ticket') {
+                if (ticket || recovery) throw new Error('Unexpected connection ticket.');
+                ticket = frame.ticket;
+              } else if (frame.t === 'reattached') {
+                if (!recovery || attached || frame.through < sequence)
+                  throw new Error('Unexpected reattachment.');
+                attached = true;
+                replayThrough = frame.through;
+                refused = activeTurnId !== undefined && frame.receivedTurnId !== activeTurnId;
+                reattached = !refused;
+              } else if (frame.t === 'reconnect-expired') {
+                if (!recovery || attached) throw new Error('Unexpected reattachment refusal.');
+                refused = true;
+              } else {
+                if (!ticket || !attached) throw new Error('Frame arrived before attachment.');
+                if (frame.sequence <= sequence) return;
+                if (frame.sequence !== sequence + 1)
+                  throw new Error('Missing agent stream events.');
+                sequence = frame.sequence;
+                if (frame.event.t === 'command-received') receipt = frame.event.receipt;
+                else event = sessionEvent(frame.event);
+              }
+            } else {
+              if (ticket || recovery) throw new Error('Expected a continuity frame.');
+              event = sessionEvent(agentServerEventSchema.parse(data));
+            }
+          } catch {
+            connectionError(
+              typeof message.data === 'string'
+                ? 'Agent returned an invalid frame.'
+                : 'Agent returned a non-text frame.',
+            );
+            listener.onInvalidResponse();
+            return;
+          }
+          // Keep consumer failures outside wire validation.
+          if (receipt) {
+            const callback = receipts.get(receipt);
+            receipts.delete(receipt);
+            callback?.received();
+          }
+          if (sequence === replayThrough) {
+            // The host finished replay. Any outstanding command was lost on
+            // the prior transport and can be chosen again by the user.
+            replayThrough = undefined;
+            receipts.clear();
+          }
+          if (reattached) listener.onReattached?.();
+          if (refused) listener.onReattachRefused?.();
+          if (!event) return;
+          if (event.kind === 'ready') runtimeReady = true;
+          if (event.kind === 'exited' || event.kind === 'scope-retired') runtimeReady = false;
+          if (event.kind === 'failed' || event.kind === 'exited' || event.kind === 'scope-retired')
+            settledByServer = true;
+          if (event.kind === 'turn-ended') activeTurnId = undefined;
+          listener.onEvent(event);
+        };
+        const onClose = (event?: Pick<CloseEvent, 'code' | 'reason' | 'wasClean'>) => {
+          if (socket !== physical) return;
+          unlisten?.();
+          socket = null;
+          const retired =
+            event?.wasClean &&
+            event.code === AGENT_SESSION_CLOSE.code &&
+            event.reason === AGENT_SESSION_CLOSE.reason;
+          if (retired && (!settledByServer || runtimeReady)) {
+            settledByServer = true;
+            runtimeReady = false;
+            listener.onEvent({ kind: 'exited', message: null });
+          }
+          const recoverable = Boolean(ticket && runtimeReady && !retired);
+          if (!settledByServer || recoverable)
+            connectionError(
+              `Agent connection closed unexpectedly (code ${event?.code ?? 'unknown'}, clean ${event?.wasClean ?? false}).`,
+              event,
+            );
+          listener.onClose(recoverable ? AGENT_REATTACH_GRACE_MS : undefined);
+        };
+        physical.addEventListener('message', onMessage);
+        physical.addEventListener('close', onClose);
+        unlisten = () => {
+          physical.removeEventListener('message', onMessage);
+          physical.removeEventListener('close', onClose);
+          unlisten = undefined;
+        };
+      }
+
+      function retireDetached(recovery: AgentReattach) {
         try {
-          const wire = agentServerEventSchema.parse(JSON.parse(message.data));
-          if (wire.t === 'exit' || wire.t === 'error') settledByServer = true;
-          if (wire.t === 'turn-end') activeTurnId = undefined;
-          event = sessionEvent(wire);
-        } catch {
-          connectionError('Agent returned an invalid frame.');
-          listener.onInvalidResponse();
-          return;
-        }
-        // A consumer exception is not a malformed frame. Let its original
-        // error surface without closing a valid native stream as a wire failure.
-        if (event) listener.onEvent(event);
-      };
-      const onClose = (event?: Pick<CloseEvent, 'code' | 'reason' | 'wasClean'>) => {
-        if (
-          !settledByServer &&
-          event?.wasClean &&
-          event.code === AGENT_SESSION_CLOSE.code &&
-          event.reason === AGENT_SESSION_CLOSE.reason
-        ) {
-          settledByServer = true;
-          listener.onEvent({ kind: 'exited', message: null });
-        }
-        if (!settledByServer)
-          connectionError(
-            `Agent connection closed unexpectedly (code ${event?.code ?? 'unknown'}, clean ${event?.wasClean ?? false}): ${event?.reason ?? ''}`,
-            event,
+          const retirement = createSocket(
+            socketUrl(serverOrigin, request, crypto.randomUUID(), recovery),
           );
-        listener.onClose();
-      };
-      socket.addEventListener('message', onMessage);
-      socket.addEventListener('close', onClose);
+          const timeout = setTimeout(() => retirement.close(), AGENT_REATTACH_GRACE_MS);
+          const done = () => {
+            clearTimeout(timeout);
+            retirement.removeEventListener('close', done);
+          };
+          retirement.addEventListener('close', done);
+        } catch {
+          /* The host retires an unreachable session at its deadline. */
+        }
+      }
+
+      open();
       return {
+        reattach() {
+          if (socket || !ticket) return;
+          try {
+            open({ ticket, after: sequence });
+          } catch {
+            listener.onClose(AGENT_REATTACH_GRACE_MS);
+          }
+        },
         send(command) {
-          if (socket.readyState !== SOCKET_OPEN) return false;
+          if (socket?.readyState !== SOCKET_OPEN || !attached) return false;
           try {
             socket.send(JSON.stringify(agentClientEventSchema.parse(clientEvent(command))));
             if (command.kind === 'prompt') {
@@ -170,13 +278,43 @@ export function createAgentSessionAdapter(
             return false;
           }
         },
-        close() {
-          socket.removeEventListener('message', onMessage);
-          socket.removeEventListener('close', onClose);
-          if (socket.readyState === SOCKET_OPEN) {
-            socket.send(JSON.stringify(agentClientEventSchema.parse({ t: 'close' })));
+        sendConfirmed(command, received) {
+          if (!ticket || (command.kind !== 'reply-permission' && command.kind !== 'interrupt')) {
+            const sent = this.send?.(command) ?? false;
+            if (sent) received();
+            return sent;
           }
-          socket.close();
+          if (socket?.readyState !== SOCKET_OPEN || !attached || replayThrough !== undefined)
+            return false;
+          const key = command.kind === 'interrupt' ? command.kind : `permission:${command.id}`;
+          if ([...receipts.values()].some((entry) => entry.key === key)) return false;
+          const receipt = crypto.randomUUID();
+          try {
+            socket.send(
+              JSON.stringify(agentClientEventSchema.parse({ ...clientEvent(command), receipt })),
+            );
+            receipts.set(receipt, { key, received });
+            return true;
+          } catch {
+            return false;
+          }
+        },
+        close() {
+          unlisten?.();
+          const current = socket;
+          socket = null;
+          const recovery =
+            ticket && runtimeReady ? { ticket, after: sequence, retire: true as const } : undefined;
+          ticket = undefined;
+          receipts.clear();
+          if (current?.readyState === SOCKET_OPEN) {
+            try {
+              current.send(JSON.stringify({ t: 'close' }));
+            } catch {
+              /* already closing */
+            }
+          } else if (recovery) retireDetached(recovery);
+          current?.close();
         },
       };
     },

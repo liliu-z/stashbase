@@ -11,6 +11,8 @@ import { agentSessionPort } from '@/test/fakes/agent';
 
 import { createAgentTransport } from './connection';
 
+const graceMs = 10_000;
+
 /** A transport over real session state and a scheduler the test steps by
  *  hand, so the reconnect ladder runs without wall time. */
 function harness(overrides: Partial<AgentSessionPort> = {}) {
@@ -21,13 +23,14 @@ function harness(overrides: Partial<AgentSessionPort> = {}) {
   });
   const actions: AgentSessionAction[] = [];
   const listeners: AgentConnectionListener[] = [];
-  const sockets: Array<{ close: ReturnType<typeof vi.fn> }> = [];
-  const waits: Array<() => void> = [];
+  const sockets: Array<{ close: ReturnType<typeof vi.fn>; reattach: ReturnType<typeof vi.fn> }> =
+    [];
+  const waits: Array<{ delay: number; release(): void }> = [];
   const controller = new AbortController();
   const port = agentSessionPort({
     connect: vi.fn((_request, listener: AgentConnectionListener) => {
       listeners.push(listener);
-      const socket = { close: vi.fn(), send: vi.fn(() => true) };
+      const socket = { close: vi.fn(), send: vi.fn(() => true), reattach: vi.fn() };
       sockets.push(socket);
       return socket;
     }),
@@ -44,10 +47,10 @@ function harness(overrides: Partial<AgentSessionPort> = {}) {
     port,
     scheduler: {
       jitter: (delayMs) => delayMs,
-      wait: (_delayMs, signal) =>
+      wait: (delay, signal) =>
         new Promise((resolve, reject) => {
           if (signal.aborted) reject(signal.reason);
-          else waits.push(resolve);
+          else waits.push({ delay, release: resolve });
         }),
     },
     signal: controller.signal,
@@ -57,8 +60,9 @@ function harness(overrides: Partial<AgentSessionPort> = {}) {
 
   return {
     actions,
-    async drainWait() {
-      waits.shift()?.();
+    async drainWait(delay?: number) {
+      const index = delay === undefined ? 0 : waits.findIndex((wait) => wait.delay === delay);
+      if (index >= 0) waits.splice(index, 1)[0]?.release();
       await Promise.resolve();
       await Promise.resolve();
     },
@@ -118,6 +122,59 @@ describe('agent transport', () => {
       kind: 'failed',
       message: 'Agent connection was interrupted. Reconnect to continue this chat.',
     });
+  });
+
+  it('holds the same turn through reattachment and cancels its expiry', async () => {
+    const test = harness();
+    test.transport.open();
+    test.transition({ kind: 'ready' });
+    test.transition({
+      kind: 'submit-prompt',
+      id: 'turn',
+      text: 'Keep working',
+      context: [],
+      at: 1,
+    });
+    const live = test.state().connection;
+    test.listeners[0]?.onClose(graceMs);
+    expect(test.state().connection).toMatchObject({
+      kind: 'reconnecting',
+      attempt: 1,
+      turn: expect.anything(),
+    });
+    expect(test.state().delivery).not.toBe('unknown');
+    await test.drainWait(250);
+    expect(test.sockets[0]?.reattach).toHaveBeenCalledOnce();
+    expect(test.port.connect).toHaveBeenCalledOnce();
+    test.listeners[0]?.onReattached?.();
+    expect(test.state().connection).toEqual(live);
+    await test.drainWait(graceMs);
+    expect(test.state().connection).toEqual(live);
+  });
+
+  it('keeps the interrupted turn visible and pauses the queue after expiry', async () => {
+    const test = harness();
+    test.transport.open();
+    test.transition({ kind: 'ready' });
+    test.transition({
+      kind: 'submit-prompt',
+      id: 'turn',
+      text: 'Keep working',
+      context: [],
+      at: 1,
+    });
+    test.listeners[0]?.onClose(graceMs);
+    await test.drainWait(graceMs);
+    expect(test.state()).toMatchObject({
+      connection: {
+        kind: 'failed',
+        message: 'Agent connection was interrupted. Reconnect to continue this chat.',
+      },
+      delivery: 'unknown',
+      queuePaused: true,
+      transcript: [expect.objectContaining({ text: 'Keep working' })],
+    });
+    expect(test.sockets[0]?.close).toHaveBeenCalledOnce();
   });
 
   it('ignores a socket the runtime has already replaced', () => {

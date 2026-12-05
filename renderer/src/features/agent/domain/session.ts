@@ -77,8 +77,6 @@ function withTurn(connection: AgentConnection, turn: AgentActiveTurn | null): Ag
   return connection.kind === 'live' ? { kind: 'live', turn } : connection;
 }
 
-// Reducer
-
 export function transitionAgentSession(
   state: AgentSessionState,
   action: AgentSessionAction,
@@ -107,6 +105,12 @@ export function transitionAgentSession(
       };
     case 'ready':
       return { ...state, connection: { kind: 'live', turn: null } };
+    case 'schedule-reattach': {
+      const turn = agentActiveTurn(state.connection);
+      return { ...state, connection: { kind: 'reconnecting', attempt: action.attempt, turn } };
+    }
+    case 'reattached':
+      return { ...state, connection: { kind: 'live', turn: agentActiveTurn(state.connection) } };
     case 'identified':
       return { ...state, nativeSessionId: action.id };
     case 'rename':

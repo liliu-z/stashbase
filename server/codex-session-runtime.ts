@@ -10,7 +10,7 @@ import { agentProcessClosed, retireAgentProcess } from './agent-process.ts';
  */
 import type { ChildProcessWithoutNullStreams } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import type { WebSocket } from 'ws';
+import type { AgentRuntimeSocket } from './agent-socket-continuity.ts';
 import { composeAgentRuntimeInstructions } from './agent-runtime-instructions.ts';
 import {
   consumeAgentTurnFailure,
@@ -171,7 +171,7 @@ export class CodexSession implements AttributedAgentSession {
   }
 
   constructor(
-    private ws: WebSocket,
+    private ws: AgentRuntimeSocket,
     windowId: string,
     private effort?: string,
     resume?: string,
@@ -1159,7 +1159,7 @@ function codexEffortOption(effort: string | undefined): { effort?: string } {
 
 const sessions = liveSessionSet<CodexSession>();
 
-export function attachCodexWebSocket(ws: WebSocket, options: AgentConnectionOptions): void {
+export function attachCodexWebSocket(ws: AgentRuntimeSocket, options: AgentConnectionOptions): void {
   const session = new CodexSession(ws, options.windowId, options.effort, options.resume, options.access, options.model, options.folder, (s) => sessions.delete(s));
   sessions.add(session);
   session.begin();

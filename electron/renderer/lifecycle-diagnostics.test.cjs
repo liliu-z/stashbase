@@ -1,7 +1,21 @@
 const assert = require('node:assert/strict');
 const { EventEmitter } = require('node:events');
 const { test } = require('node:test');
-const { attachWindowDiagnostics, attachChildProcessDiagnostics } = require('./lifecycle-diagnostics.cjs');
+const { attachWindowDiagnostics, attachChildProcessDiagnostics, attachPowerDiagnostics } = require('./lifecycle-diagnostics.cjs');
+
+test('suspend and resume observations retain the current host and application identities', () => {
+  const power = new EventEmitter();
+  const rows = [];
+  let host = 'before-suspend';
+  attachPowerDiagnostics(power, { appSessionId: 'app', hostInstanceId: () => host, record: (...args) => rows.push(args) });
+  power.emit('suspend');
+  host = 'after-resume';
+  power.emit('resume');
+  assert.deepEqual(rows.map(([, operation, context, severity]) => [operation, context.stage, context.host_instance_id, context.app_session_id, severity]), [
+    ['power-lifecycle', 'suspend', 'before-suspend', 'app', 'info'],
+    ['power-lifecycle', 'resume', 'after-resume', 'app', 'info'],
+  ]);
+});
 
 test('network service exits can be correlated with 1006 even when Electron reports a clean utility exit', () => {
   const app = new EventEmitter();

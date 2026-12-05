@@ -63,18 +63,24 @@ export function createSessionControls({
         return false;
       }
       const answers = decision?.answers ?? null;
-      const sent = transport.send({
-        allow,
-        always: decision?.always ?? null,
-        ...(decision?.scope ? { scope: decision.scope } : {}),
-        answers,
-        id: permissionId,
-        kind: 'reply-permission',
-      });
-      if (sent) {
-        transition({ allow, toolUseId, kind: 'reply-permission', ...(answers ? { answers } : {}) });
-      }
-      return sent;
+      return transport.send(
+        {
+          allow,
+          always: decision?.always ?? null,
+          ...(decision?.scope ? { scope: decision.scope } : {}),
+          answers,
+          id: permissionId,
+          kind: 'reply-permission',
+        },
+        () => {
+          transition({
+            allow,
+            toolUseId,
+            kind: 'reply-permission',
+            ...(answers ? { answers } : {}),
+          });
+        },
+      );
     },
     setAccessMode(mode: Parameters<AgentSessionRuntime['setAccessMode']>[0]) {
       if (disposed() || agentSessionIsBusy(state()) || state().accessMode === mode) return;
@@ -141,7 +147,13 @@ export function createSessionControls({
         queueMicrotask(() => void session().continueQueue());
     },
     interrupt() {
-      if (disposed() || !agentSessionIsBusy(state()) || state().delivery === 'stopping')
+      const current = state();
+      if (
+        disposed() ||
+        !agentSessionIsBusy(current) ||
+        current.delivery === 'stopping' ||
+        (current.connection.kind === 'reconnecting' && current.connection.turn !== undefined)
+      )
         return false;
       if (!agentTurnIsActive(state().connection)) {
         dispatcher.cancel();
@@ -158,16 +170,14 @@ export function createSessionControls({
           session().replyPermission(block.id, block.permissionId, false);
         }
       }
-      const sent = transport.send({ kind: 'interrupt' });
-      transition({ kind: 'delivery', value: sent ? 'stopping' : 'unknown' });
-      if (sent) {
+      return transport.send({ kind: 'interrupt' }, () => {
+        transition({ kind: 'delivery', value: 'stopping' });
         onInterrupt();
         stopTimer = setTimeout(() => {
           if (!disposed() && state().delivery === 'stopping')
             transition({ kind: 'delivery', value: 'unknown' });
         }, 15_000);
-      }
-      return sent;
+      });
     },
     continueQueue() {
       const current = state();

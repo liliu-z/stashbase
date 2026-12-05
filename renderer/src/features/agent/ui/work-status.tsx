@@ -55,6 +55,14 @@ export function AgentWorkStatus({
   const repair = needsRepair && state.delivery === 'failed';
   return (
     <>
+      {state.connection.kind === 'reconnecting' && state.connection.turn !== undefined && (
+        <div
+          className="mx-auto w-full max-w-[46rem] px-5 pb-2 text-caption text-muted-foreground"
+          role="status"
+        >
+          Reconnecting…
+        </div>
+      )}
       {(unknown || repair) && (
         <div className="mx-auto flex w-full max-w-[46rem] flex-wrap items-center gap-2 px-5 pb-2 text-caption text-muted-foreground">
           {unknown && (

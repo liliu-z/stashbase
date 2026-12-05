@@ -40,7 +40,7 @@ import { agentBootstrapCoordinator } from './agent-runtime-installer.ts';
 import { randomUUID } from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { filesystemPath } from './filesystem-path.ts';
-import type { WebSocket } from 'ws';
+import type { AgentRuntimeSocket } from './agent-socket-continuity.ts';
 import {
   getSessionInfo,
   query,
@@ -345,7 +345,7 @@ export class AgentSession implements AttributedAgentSession {
   private retirementTask: Promise<void> | null = null;
 
   constructor(
-    private ws: WebSocket,
+    private ws: AgentRuntimeSocket,
     windowId: string,
     private effort?: EffortLevel,
     private resume?: string,
@@ -1217,7 +1217,7 @@ export class ClaudeNativeSessionOwnership {
 
 const nativeOwnership = new ClaudeNativeSessionOwnership();
 
-export function attachAgentWebSocket(ws: WebSocket, options: AgentConnectionOptions): void {
+export function attachAgentWebSocket(ws: AgentRuntimeSocket, options: AgentConnectionOptions): void {
   const { windowId, resume } = options;
   const session = new AgentSession(
     ws,

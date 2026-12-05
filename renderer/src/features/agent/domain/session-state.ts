@@ -39,7 +39,7 @@ export type AgentConnection =
   | { kind: 'draft' }
   | { kind: 'restoring' }
   | { kind: 'connecting'; attempt: number }
-  | { kind: 'reconnecting'; attempt: number }
+  | { kind: 'reconnecting'; attempt: number; turn?: AgentActiveTurn | null }
   | { kind: 'live'; turn: AgentActiveTurn | null }
   | { kind: 'closed'; message: string | null; failure?: AgentTurnFailureReason | undefined }
   | { kind: 'failed'; message: string; failure?: AgentTurnFailureReason | undefined }
@@ -250,6 +250,8 @@ export type AgentSessionEvent = AgentSessionStateEvent | AgentSessionStreamEvent
 type AgentSessionLocalAction =
   | { kind: 'connect'; attempt: number }
   | { kind: 'schedule-reconnect'; attempt: number }
+  | { kind: 'schedule-reattach'; attempt: number }
+  | { kind: 'reattached' }
   | { kind: 'set-access-mode'; mode: AgentAccessMode }
   | { kind: 'set-model'; model: string | null }
   | { kind: 'set-effort'; effort: string | null }
@@ -303,7 +305,12 @@ type AgentSessionLocalAction =
       retryablePrompt?: string | undefined;
     }
   | { kind: 'settle-error'; id: string }
-  | { kind: 'fail'; message: string; failure?: AgentTurnFailureReason | undefined }
+  | {
+      kind: 'fail';
+      message: string;
+      failure?: AgentTurnFailureReason | undefined;
+      connectionLost?: true;
+    }
   | { kind: 'close'; message: string | null; failure?: AgentTurnFailureReason | undefined }
   | { kind: 'begin-restore'; title: string }
   | {
