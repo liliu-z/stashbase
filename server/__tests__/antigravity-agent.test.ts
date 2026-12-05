@@ -1,4 +1,5 @@
 import './isolated-home.ts';
+import { fileSymlink } from './filesystem-links.ts';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
@@ -274,6 +275,12 @@ test('the approval hook passes reads, asks the reader before changes, and refuse
     await review('replace_file_content', { TargetFile: path.join(h.folder, '.stashbase', 'state.json') }),
     { decision: 'deny', reason: 'This workspace directory is protected in StashBase and cannot be modified.' },
   );
+  const protectedDir = path.join(h.folder, '.git');
+  fs.mkdirSync(protectedDir, { recursive: true });
+  const alias = path.join(h.folder, 'ordinary-note.md');
+  if (fileSymlink(path.join(protectedDir, 'not-yet-created.md'), alias, t)) {
+    assert.equal((await review('replace_file_content', { TargetFile: alias })).decision, 'deny');
+  }
   const outside = review('replace_file_content', { TargetFile: path.join(os.tmpdir(), 'elsewhere.md') });
   await until(() => h.ws.events('permission').length === 8, 'outside-project card');
 
@@ -312,7 +319,9 @@ test('explicit session command approval covers later commands but not other tool
     ['replace_file_content', { TargetFile: path.join(h.folder, '..', 'outside.md') }],
     ['read_url_content', { Url: 'https://example.com/?draft=private' }],
   ] as const) {
+    const count = h.ws.events('permission').length;
     const pending = review(name, args);
+    await until(() => h.ws.events('permission').length === count + 1, 'tool approval card');
     assert.deepEqual(h.ws.events('permission').at(-1)!.approvalScopes, []);
     assert.equal((await answer(pending, undefined, false)).decision, 'deny');
   }

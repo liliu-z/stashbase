@@ -11,13 +11,10 @@
  * every tool permitted and gates each call in its `PreToolUse` hook instead
  * (`antigravity-approval.ts`). The policy that hook applies lives here.
  */
-import path from 'node:path';
 import type { AgentAccessMode } from './agent-contract.ts';
-import {
-  isPathWithinWorkspace,
-  isProtectedWorkspaceWriteTarget,
-  isStashbaseWorkspaceEdit,
-} from './agent-file-permissions.ts';
+import { isStashbaseWorkspaceEdit } from './agent-file-permissions.ts';
+import { resolveWritableUnderAsync } from './file-paths.ts';
+import { filesystemPath, realLandingPathAsync } from './filesystem-path.ts';
 
 export type JsonObject = Record<string, unknown>;
 
@@ -254,7 +251,7 @@ export function antigravityToolDecision(
   mode: AgentAccessMode,
   tool: ClassifiedTool,
   cwd: string | null,
-): AntigravityHookDecision {
+): AntigravityHookDecision | Promise<AntigravityHookDecision> {
   const edits = mode === 'acceptEdits' || mode === 'auto';
   switch (tool.kind) {
     case 'read':
@@ -274,12 +271,29 @@ export function antigravityToolDecision(
     case 'file-write': {
       if (mode === 'plan') return 'deny';
       if (!tool.path || !cwd) return 'ask';
-      const target = path.resolve(cwd, tool.path);
-      if (isProtectedWorkspaceWriteTarget(target, cwd)) return 'deny';
-      return edits && isPathWithinWorkspace(target, cwd) ? 'allow' : 'ask';
+      return nativeFileDecision(tool.path, cwd, edits);
     }
     default:
       return mode === 'plan' ? 'deny' : 'ask';
+  }
+}
+
+async function nativeFileDecision(toolPath: string, cwd: string, edits: boolean): Promise<AntigravityHookDecision> {
+  try {
+    const target = filesystemPath.absolute(toolPath, cwd);
+    const relative = await filesystemPath.relativeAsync(cwd, target);
+    if (relative) {
+      await resolveWritableUnderAsync(cwd, relative, 'Antigravity write target');
+      return edits ? 'allow' : 'ask';
+    }
+    if (relative === null) {
+      const [project, landing] = await Promise.all([realLandingPathAsync(cwd), realLandingPathAsync(target)]);
+      const alias = project && landing ? await filesystemPath.relativeAsync(project, landing) : null;
+      if (alias) await resolveWritableUnderAsync(cwd, alias, 'Antigravity write target');
+    }
+    return 'ask';
+  } catch {
+    return 'deny';
   }
 }
 
