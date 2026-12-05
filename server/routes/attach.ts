@@ -15,7 +15,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { filesystemPath } from '../filesystem-path.ts';
-import { registeredFolderRoots } from '../folder.ts';
+import { isProjectFolderRemovalInProgress, registeredFolderRoots } from '../folder.ts';
 import { ensurePrivateTempDir, sanitizeFilename } from '../file-paths.ts';
 import { errorMessage, logger } from '../log.ts';
 
@@ -55,6 +55,8 @@ function attachmentParser(maxBatchBytes: number) {
       const digest = createHash('sha256');
       const writer = fs.createWriteStream(staged, { flags: 'wx', mode: 0o600 });
       let inputFailed = false;
+      let ownsStagingFile = false;
+      writer.once('open', () => { ownsStagingFile = true; });
       const limit = new Transform({
         transform(chunk: Buffer, _encoding, callback) {
           const total = (batchTotals.get(req) ?? 0) + chunk.length;
@@ -83,7 +85,7 @@ function attachmentParser(maxBatchBytes: number) {
       }, async (err: unknown) => {
         file.stream.unpipe(limit);
         file.stream.resume();
-        await forgetStagedFile(staged);
+        if (ownsStagingFile) await forgetStagedFile(staged);
         file.stream.off('error', onInputError);
         // Multer has already retired storage work if Busboy emitted an input error.
         if (!inputFailed) done(err);
@@ -269,6 +271,18 @@ export function mount(app: express.Express, { maxBatchBytes = MAX_ATTACH_BATCH_B
   });
 }
 
+/** Files normally stay on the same private volume. Filesystems without hard
+ * links use exclusive copy to preserve the no-replacement guarantee. */
+async function publishStagedAttachment(source: string, target: string): Promise<void> {
+  try {
+    await fs.promises.link(source, target);
+  } catch (err: unknown) {
+    const code = (err as NodeJS.ErrnoException).code;
+    if (!code || !['EACCES', 'EPERM', 'EXDEV', 'ENOSYS', 'ENOTSUP', 'EOPNOTSUPP'].includes(code)) throw err;
+    await fs.promises.copyFile(source, target, fs.constants.COPYFILE_EXCL);
+  }
+}
+
 async function publishAttachmentBatch(req: express.Request, res: express.Response, error: unknown): Promise<void> {
   const files = (req.files as StagedAttachment[]) ?? [];
   let directory: string | undefined;
@@ -282,7 +296,7 @@ async function publishAttachmentBatch(req: express.Request, res: express.Respons
     const requested = req.body?.folder;
     const folder = typeof requested === 'string' && filesystemPath.isAbsolute(requested) && !requested.includes('\0')
       ? registeredFolderRoots().find((root) => filesystemPath.equal(root, requested)) : undefined;
-    if (!folder) {
+    if (!folder || isProjectFolderRemovalInProgress(folder)) {
       res.status(403).json({ error: 'The attachment project is no longer available.' });
       return;
     }
@@ -296,8 +310,9 @@ async function publishAttachmentBatch(req: express.Request, res: express.Respons
       return;
     }
     cleanupStaleAttachments(root);
-    directory = path.join(root, randomUUID());
-    await fs.promises.mkdir(directory, { mode: 0o700 });
+    const batchPath = path.join(root, randomUUID());
+    await fs.promises.mkdir(batchPath, { mode: 0o700 });
+    directory = batchPath;
     const out: { name: string; path?: string; error?: string }[] = [];
     const published = new Map<string, string>();
     const usedNames = new Set<string>();
@@ -306,7 +321,7 @@ async function publishAttachmentBatch(req: express.Request, res: express.Respons
       const name = await uniqueAttachmentName(directory, file.originalname || 'file', usedNames);
       const target = path.join(directory, name);
       try {
-        await fs.promises.rename(file.path, target);
+        await publishStagedAttachment(file.path, target);
         published.set(target, file.digest);
         out.push({ name, path: target });
       } catch (err: unknown) {
@@ -315,7 +330,7 @@ async function publishAttachmentBatch(req: express.Request, res: express.Respons
       }
     }
     if (res.destroyed || req.aborted) return;
-    if (!registeredFolderRoots().includes(folder)) {
+    if (!registeredFolderRoots().includes(folder) || isProjectFolderRemovalInProgress(folder)) {
       res.status(403).json({ error: 'The attachment project is no longer available.' });
       return;
     }
