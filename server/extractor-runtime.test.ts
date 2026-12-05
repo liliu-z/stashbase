@@ -68,10 +68,14 @@ test('status and fresh startup are read-only; concurrent first demand installs o
   let calls = 0;
   const runtime = f.make({ fetch: async () => { calls++; return new Response(f.bytes); } });
   assert.equal((await runtime.status()).status, 'not-installed');
+  const version = `${f.manifest.version}:${f.manifest.sha256}`;
+  assert.equal(await runtime.version(), version);
+  assert.equal(runtime.currentVersion(), undefined);
   await runtime.resume(); assert.equal(calls, 0);
   const paths = await Promise.all([runtime.ensure(), runtime.ensure(), runtime.ensure()]);
   assert.equal(new Set(paths).size, 1); assert.equal(calls, 1);
   assert.equal((await runtime.status()).status, 'installed');
+  assert.equal(runtime.currentVersion(), version);
   const offline = f.make({ fetch: async () => { assert.fail('installed component must stay offline'); } });
   await offline.resume();
   assert.equal(await offline.ensure(), paths[0]);

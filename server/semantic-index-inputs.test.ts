@@ -46,11 +46,12 @@ test('direct-text admission rejects empty and oversized input', () => {
   }
 });
 
-test('TXT reconcile removes a stale row instead of indexing invalid UTF-8', async () => {
+test('TXT reconcile removes a stale row when the source cannot be decoded safely', async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'stashbase-invalid-txt-reconcile-'));
   try {
     const invalid = path.join(root, 'broken.txt');
-    fs.writeFileSync(invalid, Buffer.from([0x6e, 0x65, 0x80, 0x64, 0x6c, 0x65]));
+    // 0x81 is invalid in UTF-8 and undefined in Windows-1252.
+    fs.writeFileSync(invalid, Buffer.from([0x6e, 0x65, 0x81, 0x64, 0x6c, 0x65]));
     const upserts: string[] = [];
     const deletes: string[] = [];
     const indexer = {

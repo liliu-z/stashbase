@@ -17,12 +17,12 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-async function mount(overrides: Partial<DocumentSourcePort> = {}) {
+async function mount(overrides: Partial<DocumentSourcePort> = {}, name = 'plan.md') {
   vi.useFakeTimers();
   const api = sourceApi({ load: vi.fn(async () => textSource()), ...overrides });
   const client = createTestQueryClient();
   const scope = {
-    source: { folderPath: '/project/notes', path: 'plan.md' },
+    source: { folderPath: '/project/notes', path: name },
     generation: 1,
     id: 'plan',
   };
@@ -113,6 +113,99 @@ it('keeps held local edits and compares both versions on save', async () => {
   expect(runtime.store.getState().editor?.save).toMatchObject({
     kind: 'conflict',
     conflict: { editorContent: 'local draft', diskContent: 'external edit', diskVersion: 'v2' },
+  });
+});
+
+it('reconciles disk text received while a failed Files mutation held the document', async () => {
+  const { api, runtime } = await mount();
+  act(() => runtime.setMutationPending(true));
+  vi.mocked(api.load).mockResolvedValue(textSource({ content: 'external edit', version: 'v2' }));
+  await tick();
+  expect(runtime.store.getState().editor?.version).toBe('v1');
+  act(() => runtime.setMutationPending(false));
+  expect(runtime.store.getState().editor?.version).toBe('v2');
+});
+
+it('compares the newest disk text if its encoding becomes writable again', async () => {
+  const { api, runtime } = await mount(
+    {
+      load: vi.fn().mockResolvedValue(textSource({ format: 'txt', version: 'v1' })),
+    },
+    'plan.txt',
+  );
+  act(() => runtime.change('local draft'));
+  vi.mocked(api.load).mockResolvedValue({
+    ...textSource({ content: 'Café', format: 'txt', version: 'v2' }),
+    encoding: 'windows-1252',
+  });
+  await tick();
+  expect(runtime.store.getState().editor?.save).toMatchObject({
+    kind: 'conflict',
+    conflict: { diskEncoding: 'windows-1252', diskVersion: 'v2', editorContent: 'local draft' },
+  });
+  vi.mocked(api.load).mockResolvedValue(
+    textSource({
+      content: 'current UTF-8',
+      format: 'txt',
+      version: 'v3',
+    }),
+  );
+  await tick();
+  const save = runtime.store.getState().editor?.save;
+  expect(save).toMatchObject({
+    kind: 'conflict',
+    conflict: { diskVersion: 'v3', diskContent: 'current UTF-8', editorContent: 'local draft' },
+  });
+  expect(save?.kind === 'conflict' && save.conflict.diskEncoding).toBeUndefined();
+});
+
+it('compares a legacy refresh that lands while resolving the prior conflict', async () => {
+  const { api, runtime } = await mount(
+    {
+      load: vi.fn().mockResolvedValue(textSource({ format: 'txt', version: 'v1' })),
+      save: vi.fn().mockRejectedValueOnce(new DocumentSaveError('conflict', 'changed')),
+    },
+    'plan.txt',
+  );
+  act(() => runtime.change('local draft'));
+  vi.mocked(api.load).mockResolvedValue(
+    textSource({ content: 'editable disk version', format: 'txt', version: 'v2' }),
+  );
+  await act(async () => {
+    await runtime.save(api);
+  });
+
+  const pending: { reject?: (error: unknown) => void; result?: Promise<boolean> } = {};
+  vi.mocked(api.save).mockImplementationOnce(
+    () =>
+      new Promise((_resolve, reject) => {
+        pending.reject = reject;
+      }),
+  );
+  act(() => {
+    pending.result = runtime.resolveConflict(api, 'overwrite');
+  });
+  vi.mocked(api.load).mockResolvedValue({
+    ...textSource({ content: 'Café', format: 'txt', version: 'v3' }),
+    encoding: 'windows-1252',
+  });
+  await tick();
+  expect(runtime.store.getState().editor?.save).toMatchObject({
+    kind: 'conflict',
+    conflict: { diskVersion: 'v2', resolving: 'overwrite' },
+  });
+  await act(async () => {
+    if (!pending.reject || !pending.result) throw new Error('Overwrite did not start.');
+    pending.reject(new Error('connection lost'));
+    await pending.result;
+  });
+  expect(runtime.store.getState().editor?.save).toMatchObject({
+    kind: 'conflict',
+    conflict: {
+      diskEncoding: 'windows-1252',
+      diskVersion: 'v3',
+      editorContent: 'local draft',
+    },
   });
 });
 

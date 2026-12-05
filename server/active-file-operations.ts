@@ -92,6 +92,11 @@ export function fileStatVersion(relPath: string): string | null {
 export async function fileStatVersionAsync(relPath: string): Promise<string | null> {
   let target: string;
   try { target = await resolveSafeAsync(relPath, 'existing'); } catch { return null; }
+  return fileAbsoluteStatVersionAsync(target);
+}
+
+/** Callers of this variant already own the absolute file identity. */
+export async function fileAbsoluteStatVersionAsync(target: string): Promise<string | null> {
   try {
     const st = await fs.promises.stat(target, { bigint: true });
     if (!st.isFile()) return null;
@@ -139,23 +144,60 @@ export async function createTextExclusiveAsync(relPath: string, content: string)
   }
 }
 
-/** Atomic in-place rename / move. Same FS only. Creates the target's
- *  parent dirs as needed (moving across folders works). */
-export async function renameOnDiskAsync(oldRel: string, newRel: string): Promise<void> {
+/** Same-filesystem source move with a rollback for its companion bundle. */
+export async function renameOnDiskAsync(
+  oldRel: string,
+  newRel: string,
+  expectedBundle?: BundleRename | null,
+): Promise<() => Promise<void>> {
   // Moving a file out also changes its folder, so the source must land in a
   // writable place too: an alias must not move files out of `.git`.
   const o = await resolveSafeAsync(oldRel, 'existing', 'source file', { writable: true });
   const n = await resolveSafeAsync(newRel, 'creatable', 'target file', { writable: true });
   const oldStat = await fs.promises.stat(o).catch(() => null);
   if (!oldStat?.isFile()) throw new Error('source file not found');
-  const targetExists = await fs.promises.stat(n).then(() => true, () => false);
-  if (targetExists && !(await filesystemPath.sameExistingPathAsync(o, n))) {
-    throw new Error('target already exists');
-  }
+  const source = await fs.promises.lstat(o);
+  await assertRenameDestination(o, n, 'target already exists');
   await fs.promises.mkdir(path.dirname(n), { recursive: true });
   await resolveSafeAsync(newRel, 'creatable', 'target file', { writable: true });
-  await renameAbsPreservingCaseAsync(o, n);
-  await renameBundleSiblingAsync(oldRel, newRel);
+  const bundle = await planBundleRenameAsync(oldRel, newRel);
+  if (expectedBundle !== undefined && expectedBundle?.old !== bundle?.old) {
+    throw Object.assign(new Error('source bundle changed while preparing the move'), { status: 409 });
+  }
+  if (!bundle) {
+    await assertRenameDestination(o, n, 'target already exists');
+    await renameAbsPreservingCaseAsync(o, n);
+    return async () => {
+      await assertUnchangedEntry(n, source);
+      await renameOnDiskAsync(newRel, oldRel, null);
+    };
+  }
+  const oldBundle = await resolveSafeAsync(bundle.old, 'existing', 'source bundle', { writable: true });
+  const newBundle = await resolveSafeAsync(bundle.new, 'creatable', 'target bundle', { writable: true });
+  const bundleStat = await fs.promises.lstat(oldBundle);
+  if (!bundleStat.isDirectory()) {
+    throw Object.assign(new Error('source bundle changed while preparing the move'), { status: 409 });
+  }
+  await renameBundleDirectory(oldBundle, newBundle);
+  try {
+    await assertRenameDestination(o, n, 'target already exists');
+    await renameAbsPreservingCaseAsync(o, n);
+  } catch (error) {
+    try {
+      await assertUnchangedEntry(newBundle, bundleStat);
+      await renameBundleDirectory(newBundle, oldBundle);
+    } catch (rollback) {
+      throw new Error('Could not restore the companion folder after a failed move.', {
+        cause: new AggregateError([error, rollback]),
+      });
+    }
+    throw error;
+  }
+  return async () => {
+    await assertUnchangedEntry(n, source);
+    await assertUnchangedEntry(newBundle, bundleStat);
+    await renameOnDiskAsync(newRel, oldRel, { kind: 'folder', old: bundle.new, new: bundle.old });
+  };
 }
 
 /** Resolve a folder-relative path to an absolute filesystem path for
@@ -254,28 +296,72 @@ function bundleDirSibling(noteRel: string): string | null {
   return dir === '.' ? bundle : `${dir}/${bundle}`;
 }
 
-async function renameBundleSiblingAsync(oldNoteRel: string, newNoteRel: string): Promise<void> {
+type BundleRename = { kind: 'folder'; old: string; new: string };
+
+async function statEntryAsync(absPath: string): Promise<fs.Stats | null> {
+  try { return await fs.promises.lstat(absPath); }
+  catch (error) {
+    if (errorCode(error) === 'ENOENT') return null;
+    throw error;
+  }
+}
+
+function sameEntry(a: fs.Stats, b: fs.Stats): boolean {
+  return a.dev === b.dev && a.ino === b.ino;
+}
+
+async function assertUnchangedEntry(abs: string, original: fs.Stats): Promise<void> {
+  const current = await fs.promises.lstat(abs);
+  if (!sameEntry(current, original) || current.size !== original.size || current.mtimeMs !== original.mtimeMs) {
+    throw new Error('The moved entry changed before it could be restored.');
+  }
+}
+
+async function assertRenameDestination(oldAbs: string, newAbs: string, message: string): Promise<void> {
+  const target = await statEntryAsync(newAbs);
+  if (!target) return;
+  const source = await statEntryAsync(oldAbs);
+  if (!source || !sameEntry(source, target) || !(await filesystemPath.sameExistingPathAsync(oldAbs, newAbs))) {
+    throw Object.assign(new Error(message), { status: 409 });
+  }
+}
+
+async function renameBundleDirectory(oldAbs: string, newAbs: string): Promise<void> {
+  await assertRenameDestination(oldAbs, newAbs, 'a companion folder already exists at the destination');
+  await renameAbsPreservingCaseAsync(oldAbs, newAbs);
+}
+
+async function hasOtherBundleOwner(bundleAbs: string, noteAbs: string): Promise<boolean> {
+  const parent = path.dirname(bundleAbs);
+  const entries = await fs.promises.readdir(parent, { withFileTypes: true }).catch((error: unknown) => {
+    if (errorCode(error) === 'ENOENT') return [];
+    throw error;
+  });
+  for (const entry of entries) {
+    if (!entry.isFile() && !entry.isSymbolicLink()) continue;
+    const siblingBundle = bundleDirSibling(entry.name);
+    if (siblingBundle && await filesystemPath.equalAsync(bundleAbs, path.join(parent, siblingBundle))
+      && !(await filesystemPath.equalAsync(noteAbs, path.join(parent, entry.name)))) return true;
+  }
+  return false;
+}
+
+/** Preview and execution use the same rules for real companion directories. */
+export async function planBundleRenameAsync(oldNoteRel: string, newNoteRel: string): Promise<BundleRename | null> {
   const oldBundle = bundleDirSibling(oldNoteRel);
   const newBundle = bundleDirSibling(newNoteRel);
-  if (!oldBundle || !newBundle || oldBundle === newBundle) return;
-  let oldAbs: string;
-  let newAbs: string;
-  try {
-    [oldAbs, newAbs] = await Promise.all([
-      resolveSafeAsync(oldBundle, 'existing', 'source bundle', { writable: true }),
-      resolveSafeAsync(newBundle, 'creatable', 'target bundle', { writable: true }),
-    ]);
-  } catch {
-    return;
+  if (!oldBundle || !newBundle || oldBundle === newBundle) return null;
+  const oldAbs = await resolveSafeAsync(oldBundle, 'creatable', 'source bundle', { writable: true });
+  const newAbs = await resolveSafeAsync(newBundle, 'creatable', 'target bundle', { writable: true });
+  await assertRenameDestination(oldAbs, newAbs, 'a companion folder already exists at the destination');
+  if (!(await statEntryAsync(oldAbs))?.isDirectory()) return null;
+  if (!await filesystemPath.equalAsync(oldAbs, newAbs) && (
+    await hasOtherBundleOwner(oldAbs, path.join(path.dirname(oldAbs), path.posix.basename(oldNoteRel))) ||
+    await hasOtherBundleOwner(newAbs, path.join(path.dirname(newAbs), path.posix.basename(newNoteRel)))
+  )) {
+    throw Object.assign(new Error('another document uses the companion folder name'), { status: 409 });
   }
-  try {
-    if (!(await fs.promises.stat(oldAbs)).isDirectory()) return;
-  } catch {
-    return;
-  }
-  const targetExists = await fs.promises.stat(newAbs).then(() => true, () => false);
-  if (targetExists && !(await filesystemPath.sameExistingPathAsync(oldAbs, newAbs))) return;
-  await renameAbsPreservingCaseAsync(oldAbs, newAbs);
+  return { kind: 'folder', old: oldBundle, new: newBundle };
 }
 
 async function deleteBundleSiblingAsync(noteRel: string): Promise<void> {
@@ -284,7 +370,8 @@ async function deleteBundleSiblingAsync(noteRel: string): Promise<void> {
   let abs: string;
   try { abs = await resolveSafeAsync(bundle, 'existing', 'bundle', { writable: true }); } catch { return; }
   try {
-    if ((await fs.promises.stat(abs)).isDirectory()) {
+    if ((await fs.promises.lstat(abs)).isDirectory() &&
+      !(await hasOtherBundleOwner(abs, path.join(path.dirname(abs), path.posix.basename(noteRel))))) {
       await fs.promises.rm(abs, { recursive: true, force: true });
     }
   } catch { /* no bundle — fine */ }
@@ -305,18 +392,23 @@ export async function createFolderAsync(relPath: string): Promise<boolean> {
  *  update separately (see Indexer.renamePathPrefix); this function
  *  only moves the directory on disk. Refuses to overwrite an existing
  *  target. */
-export async function renameFolderAsync(oldRel: string, newRel: string): Promise<void> {
+export async function renameFolderAsync(oldRel: string, newRel: string): Promise<() => Promise<void>> {
   const oldAbs = await resolveSafeAsync(oldRel, 'existing', 'source folder', { writable: true });
   const newAbs = await resolveSafeAsync(newRel, 'creatable', 'target folder', { writable: true });
   const oldStat = await fs.promises.stat(oldAbs).catch(() => null);
   if (!oldStat?.isDirectory()) throw new Error('source folder not found');
-  const targetExists = await fs.promises.stat(newAbs).then(() => true, () => false);
-  if (targetExists && !(await filesystemPath.sameExistingPathAsync(oldAbs, newAbs))) {
-    throw new Error('target already exists');
-  }
+  const source = await fs.promises.lstat(oldAbs);
+  await assertRenameDestination(oldAbs, newAbs, 'target already exists');
   await fs.promises.mkdir(path.dirname(newAbs), { recursive: true });
   await resolveSafeAsync(newRel, 'creatable', 'target folder', { writable: true });
+  await assertRenameDestination(oldAbs, newAbs, 'target already exists');
   await renameAbsPreservingCaseAsync(oldAbs, newAbs);
+  return async () => {
+    if (!sameEntry(await fs.promises.lstat(newAbs), source)) {
+      throw new Error('The moved folder changed before it could be restored.');
+    }
+    await renameFolderAsync(newRel, oldRel);
+  };
 }
 
 /** Delete a folder and everything inside it (recursively). The route

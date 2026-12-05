@@ -1570,6 +1570,24 @@ repeated file/folder-target and root moves plus OS-file payload import in the da
 theme, and inspected the drop highlight and resulting layout.
 **Gap:** a physical Finder drag is unproven, and moving has no keyboard path.
 
+**Unreadable files during a move (2026-12-04):** `planRenameLinksAsync` in
+`server/links.ts` skips a Markdown or HTML file that it cannot decode or safely
+rewrite because of format, size, or read access. Files, the rename preview
+response, and MCP `move_file` report `linksSkipped`. The Files notice in
+`file-tree-status.tsx` lists affected paths after a successful move. A refused
+mutation distinguishes a missing entry or unsupported format from an invalid
+name. `links.test.ts` and
+`file-mutations.test.ts` cover link rewriting alongside a Windows-1252 HTML
+file. `links.test.ts` checks static HTML resource links through a bundle rename,
+including padded URLs and a template-local base. `active-file-operations.test.ts`
+checks shared companions, symlink collisions, and a late destination file.
+`file-mutations.test.ts` checks refusal for a read-only document with a renamed
+companion and confirms rollback leaves external replacements in place.
+`project-file-mutations.test.ts` also moves a ZIP with the default cascade
+and verifies the reported paths and unchanged archive bytes. Use
+[`make_repro_library.py`](../scripts/fixtures/make_repro_library.py) to generate
+the synthetic Lantern Bay project used in the Windows evidence.
+
 **Local image preview (2026-10-12):** `electron/app-protocol.cjs` permits the
 configured server's `/asset/` image route in production CSP. Previously a valid
 PNG returned HTTP 200 and decoded as a blob, while the same URL failed as an
@@ -1629,6 +1647,20 @@ with multiple dollar amounts, an inline formula, and a block formula. After a
 normal text edit, the saved file retained every price and both double-dollar
 forms; the rendered editor and formula preview were reviewed by eye. This is
 source-runtime evidence, not packaged delivery.
+
+**Older non-UTF-8 exports (2026-12-04):** `decodeLegacyTextBytes` in
+`server/text-decoding.ts` decodes HTML and plain-text exports using a
+UTF-16 BOM, declared HTML charset, or Windows-1252 fallback. HTML previews
+and text documents display the encoding. The source remains read-only and
+`read_file` returns `encoding` and `readOnly` without a write version. The
+direct index projection uses the same decoder. `project-file-mutations.test.ts`
+checks real local MFS keyword hits for Windows-1252 HTML and UTF-16 TXT.
+`html-refresh.test.ts` checks preview metadata, decoded text, and unchanged
+bytes, and refusal of malformed HTML encoding. `text.test.tsx` covers the
+conflict when an external encoding change arrives over a live draft. The
+document lifecycle tests cover flushing held input before a move, settling
+conflicts with a renamed source, and applying a disk refresh after a
+mutation or conflict operation ends.
 
 **Intent:** [J03](../design-docs/journeys/README.md#j03-read-and-edit-source-documents).
 The [Documents design](../design-docs/journeys/documents.md) owns navigation, continuity,
@@ -2835,6 +2867,19 @@ Validation passed `pnpm test:agent` (334 tests), `pnpm test:opencode:native`
 (3 tests), `pnpm typecheck:host`, `pnpm test:docs`, and `pnpm build:server`.
 No packaged UI pass was performed for this host-only change.
 
+**Provider outage fails fast (2026-12-04):** a heavy user's telemetry showed each
+failed turn of an hour-long provider outage making 5–6 model calls, because the
+broker passed 503 `agent_provider_unavailable` through to the native runtime's
+retry. The broker honors a short `Retry-After` once for either that code or
+`agent_provider_budget_exhausted`, then returns final outage responses as 422.
+`hosted-agent-broker.test.ts` checks the call count, replayed request identity,
+recovery, long delays, a second-attempt reservation conflict or transport
+failure, and the terminal message.
+A local run of the bundled OpenCode
+against a gateway answering every call with that 503 made 4 calls and was still
+retrying after 180 s on `main`; with the change it made 1 call and ended in 4.3 s
+with the new message. Real-provider outage behavior remains unverified.
+
 **Accounting recovery refusal (2026-10-14):** A production Windows 2.16.3
 diagnostic confirmed `agent_usage_recovery_limited` / HTTP 429 after native
 retries. `agent-turn-failure.ts` now classifies its message as a rate limit,
@@ -3046,6 +3091,25 @@ Claude's pasted code to its login would provide one. The Claude installer's
 PATH advice line can briefly show as the install step, and a runtime-level
 model read refused by a broken copy is not repeated for five minutes after
 native installation.
+
+**Fewer Auto approval cards (2026-12-04):** `default-agent-permissions.ts`
+allows standalone location queries and asks directly for recognized shell writes
+and installs. Command text alone cannot establish operand or directory authority,
+so path-bearing and compound requests go through review.
+`opencode-agent.ts` offers Allow moves for this chat for the structured
+project move tool. The grant expires on mode change or chat reopen. Native shell
+approval applies only to the pending action. `default-agent-permissions.test.ts`
+covers allowed commands and rejected variants (`find -delete`, `tail -f`,
+`Get-Content -Wait`, `sort -o`, redirects, `&&`, substitution, outside paths,
+`.env`); `opencode-agent.test.ts` covers the move grant, an out-of-project
+destination, single and compound shell requests, the reset on mode change, and
+a native acknowledgement that arrives after that reset.
+The pinned native smoke runs `pwd` in Auto through the real panel and OpenCode
+with no review and no card, still reviews `echo $PWD`, and drives two fixture
+moves with one approval. A built Windows app previously verified the
+read-only PowerShell check. **Gap:** the
+drop in cards and review calls across real sessions is unmeasured; read-only
+commands outside the allowlist (`git status`) are still reviewed.
 
 **Default Auto and connection latency (2026-10-13):** Default now exposes all
 four access modes. `default-agent-permissions.ts` owns the bounded hosted review
@@ -3820,6 +3884,15 @@ Project choice and first Send: `renderer/src/features/agent/application/project-
   longer describes the protocol: the 2026-11-26 source-only contract removes
   `readPath` and reverse lookup. `project-file-reader.test.ts` covers source-path
   reads, stale/failed/cancelled preparation, and rejection of internal AppData paths.
+  A stopped conversion answers `CONVERSION_FAILED` with its last error and
+  Reprocess recovery. `CONVERSION_NOT_READY` distinguishes scheduled work from
+  unavailable text with no task. `conversion.test.ts` exercises a managed
+  extractor identity change through reconciliation, including concurrent
+  discovery, installing the component before claiming a retry, and an interrupted
+  attempt. It also checks user cancellation during an earlier abort and stale
+  indexing. The reader test replaces a prepared artifact between read and
+  validation and checks redaction of filesystem errors. A packaged update
+  across two published extractor builds remains unverified.
   A built-app pass (2026-09-15) with an isolated project and controlled agent
   HTTP/socket events verifies draft reachability, mode switches, paused queues
   after Stop/failure/connection loss, same-session reconnect without resend,
@@ -4273,6 +4346,15 @@ and source conflicts cannot be bypassed; uncertain outcomes require a fresh
 existence check. Adapter tests establish delivery and existing permission
 configuration, not provider compliance. Live-provider fallback and packaged
 deletion remain unverified.
+
+**Generic file moves (2026-12-04):** the project-operations `move` now passes
+`allowOpaque`, as the Files route already did, so Agent/MCP `move_file` moves
+ordinary files StashBase can't display (a `.zip`, a TypeScript source) instead of
+refusing them with `UNSUPPORTED_FORMAT`; extension, same-folder and protected-path
+rules are unchanged. `project-file-mutations.test.ts` moves such a file through real
+MCP `move_file` and checks that an extension change is still refused. A direct
+`move_file` call against a built Windows host moved a `.zip` that `main` refused.
+Live-provider use of the tool is unverified.
 
 A controlled Electron pass using the built server and renderer in an isolated
 profile created, read and edited `.env` and a Python source through MCP. The

@@ -17,7 +17,7 @@ import { existsSync, mkdirSync, rmSync } from 'node:fs';
 import path from 'node:path';
 import { isDerivedNoteName, matchDerivedNote, NOTE_EXTS } from './format.ts';
 import { derivedNoteFor, derivedBundleFor, derivedBatchesFor, derivedDir } from './derived-store.ts';
-import { extractorComponent, extractorSpawn, prepareExtractorRuntime } from './python-host.ts';
+import { extractorComponent, extractorSpawn, managedConversionExtractor } from './python-host.ts';
 import { TransientConversionError, type ConversionSpec } from './conversion.ts';
 import { lowerExtractorPriority, runExtractor, spawnOptionsForPdfOcr, terminateExtractorTree } from './extractor-process.ts';
 import type { ConversionProgress } from './conversion-status.ts';
@@ -204,9 +204,7 @@ async function convertPdf(
   pdfAbsPath: string,
   onProgress?: (progress: ConversionProgress) => void,
   signal?: AbortSignal,
-  yieldLane?: (until?: Promise<unknown>) => Promise<void>,
 ): Promise<ConvertResult> {
-  await prepareExtractorRuntime(signal, yieldLane);
   signal?.throwIfAborted();
   const { notePath, bundleDir } = derivedPathsForPdf(pdfAbsPath);
   mkdirSync(derivedDir(), { recursive: true });
@@ -241,6 +239,7 @@ async function convertPdf(
 /** Conversion spec wiring PDFs into the shared `conversion.ts` plumbing. */
 export const PDF_SPEC: ConversionSpec = {
   kind: 'pdf_extract',
+  extractor: managedConversionExtractor,
   lane: 'heavy',
   cost: PDF_COST_OCR_OR_UNKNOWN,
   matches: (name) => /\.pdf$/i.test(name),

@@ -29,6 +29,8 @@ import { externalFileRoute } from './external-file-api';
 
 const READ_SCOPE_LOST = "The document's project is no longer available in this window.";
 const SAVE_SCOPE_LOST = "The document's project is no longer active in this window.";
+const UNSUPPORTED_ENCODING =
+  'This text file is not valid UTF-8. It remains unchanged and read-only.';
 
 function cause(serverMessage: string | null): ErrorOptions | undefined {
   return serverMessage === null ? undefined : { cause: new Error(serverMessage) };
@@ -38,7 +40,11 @@ function cause(serverMessage: string | null): ErrorOptions | undefined {
  *  under the editor, which is recoverable and carries the version on disk. */
 function saveFailure({ response, serverMessage }: TransportFailure): DocumentSaveError | null {
   const failure = documentTextSaveFailureSchema.safeParse(response.body);
-  if (response.status === 409 && failure.success && failure.data.code === 'FILE_CHANGED') {
+  if (
+    failure.success &&
+    ((response.status === 409 && failure.data.code === 'FILE_CHANGED') ||
+      (response.status === 415 && failure.data.code === 'UNSUPPORTED_ENCODING'))
+  ) {
     return new DocumentSaveError(
       'conflict',
       'The file changed on disk. Your unsaved changes are still available.',
@@ -61,11 +67,15 @@ function saveFailure({ response, serverMessage }: TransportFailure): DocumentSav
 
 /** The read route names a folder that went away in the body as well as in
  *  the status. */
-function readScopeFailure({
-  response,
-  serverMessage,
-}: TransportFailure): DocumentSourceError | null {
+function readFailure({ response, serverMessage }: TransportFailure): DocumentSourceError | null {
   const failure = documentTextSourceFailureSchema.safeParse(response.body);
+  if (response.status === 415 && failure.success && failure.data.code === 'UNSUPPORTED_ENCODING') {
+    return new DocumentSourceError(
+      'unsupported-encoding',
+      UNSUPPORTED_ENCODING,
+      cause(serverMessage),
+    );
+  }
   return failure.success &&
     (failure.data.code === 'FOLDER_UNAVAILABLE' || failure.data.code === 'NO_FOLDER')
     ? new DocumentSourceError('scope-lost', READ_SCOPE_LOST, cause(serverMessage))
@@ -145,7 +155,7 @@ export function createDocumentSourceAdapter(client: HttpClient): DocumentSourceP
       }
       const body = await request(client, {
         error: DocumentSourceError,
-        failure: readScopeFailure,
+        failure: readFailure,
         failureSchema: documentTextSourceFailureSchema,
         path: textSourcePath(source),
         schema: documentTextSourceResponseSchema,
@@ -159,13 +169,16 @@ export function createDocumentSourceAdapter(client: HttpClient): DocumentSourceP
         );
       }
       if ('error' in body) {
-        throw new DocumentSourceError(
-          'unsupported-encoding',
-          'This text file is not valid UTF-8. It remains unchanged and read-only.',
-          { cause: new Error(body.error.message) },
-        );
+        throw new DocumentSourceError('unsupported-encoding', UNSUPPORTED_ENCODING, {
+          cause: new Error(body.error.message),
+        });
       }
-      return { content: body.content, format: expectedFormat, version: body.version };
+      return {
+        content: body.content,
+        format: expectedFormat,
+        version: body.version,
+        ...('encoding' in body ? { encoding: body.encoding } : {}),
+      };
     },
     async overwrite(source, input, signal) {
       const overwrite = documentTextOverwriteRequestSchema.safeParse({

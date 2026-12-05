@@ -11,9 +11,9 @@ editing capabilities remain explicit for each surface.
 | Source | Documents mode | Retrieval text | Agent/MCP content access |
 |---|---|---|---|
 | Markdown | Read/edit; new drafts use Markdown | Source text | Read/write source |
-| Plain text (`.txt`) | Read/edit valid UTF-8 | Source text | Read/write valid UTF-8 |
+| Plain text (`.txt`) | Read; edit valid UTF-8 | Decoded source text | Read; write valid UTF-8 |
 | JSON | Read-only outline, or source text editing | Source text | Read/write source |
-| HTML | Preview; authored forms edit an associated JSON file | Extracted in memory | Read/write raw HTML |
+| HTML | Preview; authored forms edit an associated JSON file | Extracted from decoded HTML in memory | Read raw HTML; write valid UTF-8 |
 | PDF | Source preview | Prepared Markdown | Read prepared text |
 | Image | Source preview | Prepared OCR text | Native attachments depend on runtime; MCP does not return image bytes |
 | DOCX | Sanitized preview with prepared fallback | Prepared HTML | Read prepared text |
@@ -51,7 +51,14 @@ the overview.
 
 - Reads, edits, search results, and file links retain project-and-path identity.
   Missing files and invalid encoding never justify substituting another source
-  or rewriting bytes lossily. Prepared-document reads use the source path too;
+  or rewriting bytes lossily. An older HTML or plain-text (`.txt`) export that
+  isn't UTF-8 is previewed, read, and indexed using its UTF-16 BOM, declared
+  HTML charset, or Windows-1252 fallback. Documents shows its encoding. The
+  source stays read-only. If the disk version changes encoding while the
+  editor holds a draft, the comparison preserves both versions and offers
+  copying the draft or switching to the read-only disk version. Other files
+  that aren't UTF-8 stay refused, CSV keeps its own encoding guidance, and an old
+  Word `.doc` gets a plain "not supported, save as .docx" answer. Prepared-document reads use the source path too;
   internal preparation paths are neither exposed in Chat context nor accepted as
   alternate document identities.
 - Agent text tools accept ordinary UTF-8 source code and configuration within
@@ -71,8 +78,18 @@ the overview.
   itself. A file row stands for its folder; the project's row and the rest of
   the column stand for the root. A closed folder opens when a drag rests on it.
   Links follow a move as they do for a rename, including links out of a moved
-  folder. A name already taken in the destination refuses the move.
-  Agent/MCP moves and writes require their own authorized capability.
+  folder. A Markdown or HTML file that cannot be safely rewritten because of
+  its encoding, format, size, or read permissions keeps its links unchanged.
+  Files and the Agent move result identify skipped files. A name already
+  taken in the destination, including the name of a companion asset folder,
+  refuses the move. Link updates follow static HTML preview resources as
+  their companion folder moves. With link updates enabled, changing the name
+  of a companion folder requires a document whose links can be safely updated.
+  A move cannot take a companion directory shared by Markdown and HTML files.
+  Deleting either file preserves the companion directory while the other remains.
+  Agent/MCP moves accept the same ordinary files as Files, including generic
+  files, with the same extension and protected-path rules. Agent/MCP moves and
+  writes require their own authorized capability.
   Any entry's context menu shows it in the system file manager: Finder on
   macOS, File Explorer on Windows, its containing folder elsewhere. It also
   copies the entry's path, from the disk root or from the project folder, in
