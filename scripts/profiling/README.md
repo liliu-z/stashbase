@@ -370,7 +370,7 @@ that path.
 - `--keep` keeps the prepared project, profile and `host.log` under
   `profiling.nosync/pdf-search/work/`.
 - `--reuse` skips preparation and searches the project a `--keep` run
-  prepared. Preparation takes most of a run (about 16 minutes on a 6-core
+  prepared. A run whose preparation did not finish is not reused. Preparation takes most of a run (about 16 minutes on a 6-core
   Windows laptop), so use it when only search or reads changed. It writes no
   `preparation` record.
 - `--port` (default 8191), `--notes` (default 300).

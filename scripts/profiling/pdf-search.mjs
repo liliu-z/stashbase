@@ -139,6 +139,7 @@ async function startHost(profile, logFile) {
     // A process group on POSIX, so a forced stop also ends the Python children.
     detached: process.platform !== 'win32',
   });
+  fs.closeSync(output);
   const origin = `http://127.0.0.1:${options.port}`;
   for (;;) {
     if (child.exitCode !== null) throw new Error(`The host exited with code ${child.exitCode}. Log: ${logFile}`);
@@ -305,9 +306,11 @@ async function run() {
   // Not hidden and not under the OS temp directory: hidden projects index no files.
   const project = path.join(work, 'Papers');
   const logFile = path.join(work, 'host.log');
+  // Written only when preparation settles, so an interrupted run is never reused.
+  const preparedMarker = path.join(work, 'prepared.json');
   // --reuse skips preparation and searches the project an earlier --keep run prepared.
-  const reuse = options.reuse && fs.existsSync(project);
-  if (options.reuse && !reuse) console.log('Nothing to reuse yet; preparing from scratch.');
+  const reuse = options.reuse && fs.existsSync(preparedMarker);
+  if (options.reuse && !reuse) console.log('No finished preparation to reuse; preparing from scratch.');
   if (!reuse) {
     const corpus = await ensureCorpus();
     fs.rmSync(work, { recursive: true, force: true });
@@ -328,6 +331,8 @@ async function run() {
         let firstPreparedMs = null;
         const outcome = await waitForPreparation(host.origin, project, () => { firstPreparedMs = performance.now() - openedAt; });
         const allPreparedMs = performance.now() - openedAt;
+        fs.writeFileSync(preparedMarker, `${JSON.stringify({ revision: sourceRevision(), ...outcome })}
+`);
         const empty = [];
         for (const paper of manifest.papers) {
           const read = await readPrepared(host.origin, project, paper).catch(() => null);
@@ -336,7 +341,7 @@ async function run() {
         }
         record({
           case: 'preparation', environment, papers: manifest.papers.length, notes: options.notes,
-          startupMs: Math.round(host.startupMs), firstPreparedMs: Math.round(firstPreparedMs),
+          startupMs: Math.round(host.startupMs), firstPreparedMs: firstPreparedMs === null ? null : Math.round(firstPreparedMs),
           allPreparedMs: Math.round(allPreparedMs), prepared: outcome.prepared, failed: outcome.failed.length,
           empty: empty.length, failedFiles: outcome.failed, emptyFiles: empty,
         });
@@ -418,7 +423,13 @@ async function run() {
 
 function diffSnapshots(before, after) {
   assert.ok(before && after, 'Pass --diff <before>,<after>.');
-  const [a, b] = [before, after].map((label) => readJson(path.join(scenarioDirectory, `snapshot-${label}.json`)));
+  const snapshotFile = (label) => path.join(scenarioDirectory, `snapshot-${label}.json`);
+  const missing = [before, after].filter((label) => !fs.existsSync(snapshotFile(label)));
+  if (missing.length) {
+    console.error(`No snapshot for ${missing.map((label) => `"${label}"`).join(' or ')} in ${scenarioDirectory}.`);
+    return 1;
+  }
+  const [a, b] = [before, after].map((label) => readJson(snapshotFile(label)));
   const differences = [];
   for (const name of new Set([...Object.keys(a.queries), ...Object.keys(b.queries)])) {
     const [x, y] = [a.queries[name], b.queries[name]];
@@ -432,9 +443,15 @@ function diffSnapshots(before, after) {
     for (const [file, left] of fx) {
       const right = fy.get(file);
       if (!right || typeof left === 'string') continue;
+      if (left.totalMatches !== right.totalMatches) {
+        differences.push(`${name}: ${file} totalMatches ${left.totalMatches} → ${right.totalMatches}`);
+      }
+      // Count each page:line:ranges key, so duplicated or dropped entries also show.
+      const counts = new Map();
       const key = (match) => `${match.pdfPage ?? ''}:${match.line}:${JSON.stringify(match.ranges)}`;
-      const [mx, my] = [new Set(left.matches.map(key)), new Set(right.matches.map(key))];
-      const changed = [...mx].filter((k) => !my.has(k)).length + [...my].filter((k) => !mx.has(k)).length;
+      for (const match of left.matches) counts.set(key(match), (counts.get(key(match)) ?? 0) + 1);
+      for (const match of right.matches) counts.set(key(match), (counts.get(key(match)) ?? 0) - 1);
+      const changed = [...counts.values()].reduce((sum, count) => sum + Math.abs(count), 0);
       if (changed) differences.push(`${name}: ${file} has ${changed} changed matches (page:line:ranges)`);
     }
   }
