@@ -287,6 +287,94 @@ project. These are controlled coupling/deadline measurements, not real disk
 benchmarks or proof of the reported Windows timeout's cause. The schedule
 regressions separately cover stored switches and synchronous path comparisons.
 
+## Scenario: PDF search
+
+`pnpm profile:pdf-search --label before --download` measures PDF preparation,
+keyword search and prepared reads over 50 open-licence research papers. It is
+the baseline for the MFS removal series: run it before and after each change
+to preparation or keyword search and compare both the timings and the results.
+
+The scenario starts the real host headless (no Electron), so it also runs on
+Windows. Settings, app data and the project registry are isolated; no
+provider, account or embedding key is involved. It needs the PDF extractor's
+dependencies, including OCR: run `pnpm setup:python-extract` once. Without
+them, papers whose pages need OCR fail to prepare and the run fails.
+
+**Corpus**
+
+- `pdf-papers.json` lists 50 arXiv papers pinned to exact versions, all CC BY
+  or CC0: computer science, physics, mathematics, biology, economics and
+  statistics; 5 to 91 pages; mathematics, tables and accented author names.
+- The PDFs (about 118 MB) are not committed. `--download` fetches the missing
+  ones into `profiling.nosync/pdf-search/corpus/`, one request every 3.5
+  seconds as arXiv asks, retrying `429`/`503` responses. An interrupted
+  download resumes. `--corpus <path>` uses an existing copy instead. Every
+  file is checked against its pinned SHA-256.
+
+**What it does**
+
+1. Builds a project with the 50 papers under `papers/` and 300 generated
+   Markdown notes (`--notes`) with one fixed modification time.
+2. **Preparation**, once per invocation: starts the host, opens the project and
+   waits until every paper is prepared or has failed, through the real
+   scheduler and extractor.
+3. **Search and reads**, `--runs` times (default 2), each after a host restart:
+   - runs each query in `pdf-search-expected.json` once (first search), then
+     `--repeats` times (default 10) for the median and p95;
+   - reads the prepared text of 10 papers through `/api/project/file`, the
+     route an agent's `read_file` uses, and hashes it.
+   Queries go through `/api/project/keyword-search`, the Search UI's "By
+   keyword" route. The type-filtered query uses `/api/project/search` in
+   keyword mode, the route of MCP `search_project`.
+4. Checks the known answers in `pdf-search-expected.json` and writes the exact
+   results to `snapshot-<label>.json`. Every run must return the same results
+   as run 1.
+
+The command exits with an error when a paper fails to prepare, a known answer
+is wrong, or runs disagree.
+
+**Output**
+
+`profiling.nosync/pdf-search/results.jsonl` holds one `preparation` record
+(host startup, time to the first and to all prepared papers, failed and empty
+counts) and one `search` record per run (first, median and p95 time per query;
+read median and p95).
+
+- Timings: `pnpm profile:compare pdf-search --labels before,after`.
+- Results: `pnpm profile:pdf-search --diff before,after` lists every missing or
+  extra file, changed match (page, line, highlight ranges), changed count or
+  truncation, and changed prepared text.
+
+A snapshot difference is not automatically a regression, but the change that
+introduces it must explain it. A known-answer failure is always a defect.
+
+**Reference ranges** (Windows 11, Ryzen 5 5600H, 8 GB, `caff4f43` with MFS,
+one preparation and two search runs; a second preparation returned an
+identical snapshot)
+
+| Metric | Measured |
+|---|---|
+| Host startup | 3.6–5.4 s |
+| Preparation of 50 papers, first / all | 15.5 s / 937 s, 0 failed |
+| Search that stops at the 500-match limit (`the`, `network`), median | 348–405 ms |
+| Search that reads every file (rare word, phrase, no match), median | 4.18–4.67 s |
+| Type-filtered search, median | 2.99–3.03 s |
+| Prepared read, median | 5.3–5.4 ms |
+
+On this machine, most page batches log "pymupdf4llm rich extraction
+unavailable" and use the text and OCR fallback, so preparation time reflects
+that path.
+
+**Options**
+
+- `--keep` keeps the prepared project, profile and `host.log` under
+  `profiling.nosync/pdf-search/work/`.
+- `--reuse` skips preparation and searches the project a `--keep` run
+  prepared. Preparation takes most of a run (about 16 minutes on a 6-core
+  Windows laptop), so use it when only search or reads changed. It writes no
+  `preparation` record.
+- `--port` (default 8191), `--notes` (default 300).
+
 ## Scenario: local speech
 
 `pnpm test:speech:native --model /absolute/path/to/parakeet-unified-en-0.6b-Q8_0.gguf`

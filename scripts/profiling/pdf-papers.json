@@ -1,0 +1,506 @@
+{
+  "description": "Open-licence arXiv papers for the pdf-search profiling scenario. Downloaded on demand into profiling.nosync/ and verified by SHA-256; the PDFs are not committed.",
+  "source": "https://arxiv.org/pdf/<id><version>",
+  "papers": [
+    {
+      "id": "2501.04292",
+      "version": "v3",
+      "title": "MADUV: The 1st INTERSPEECH Mice Autism Detection via Ultrasound Vocalization Challenge",
+      "field": "Computer science",
+      "pages": 5,
+      "license": "CC-BY-4.0",
+      "bytes": 1398374,
+      "sha256": "cd0ef568a4c75af148b428f6a71c331d0f6fe56caa3e5524d20aed35e826b702"
+    },
+    {
+      "id": "2505.22906",
+      "version": "v2",
+      "title": "HiLDe: Intentional Code Generation via Human-in-the-Loop Decoding",
+      "field": "Computer science",
+      "pages": 10,
+      "license": "CC-BY-4.0",
+      "bytes": 3710322,
+      "sha256": "4e5638c7bc73a662fec739e1f3de57382f5f74de7e0e4f5a7476c6f7ef9504d9"
+    },
+    {
+      "id": "2406.04231",
+      "version": "v4",
+      "title": "Quantifying Misalignment Between Agents: Towards a Sociotechnical Understanding of Alignment",
+      "field": "Computer science",
+      "pages": 7,
+      "license": "CC-BY-4.0",
+      "bytes": 1608569,
+      "sha256": "c7e48e65343ff4c297a7afe95c16309d88d0c546874e3362fe2341ddf0a6f7a2"
+    },
+    {
+      "id": "2411.12069",
+      "version": "v2",
+      "title": "Matroid Secretary via Labeling Schemes",
+      "field": "Computer science",
+      "pages": 33,
+      "license": "CC-BY-4.0",
+      "bytes": 643286,
+      "sha256": "ea6ee29b9cc5b058d4e6c8dc1c2e3bd2e091473a2668864e580726db3cae281e"
+    },
+    {
+      "id": "2206.12198",
+      "version": "v2",
+      "title": "Space-time reduced basis methods for parametrized unsteady Stokes equations",
+      "field": "Computer science",
+      "pages": 30,
+      "license": "CC-BY-4.0",
+      "bytes": 8247806,
+      "sha256": "74477e3c5aa299a10234fa0bc32357f5984f53c2ebc95b1a4411954ff860fc78"
+    },
+    {
+      "id": "2506.01092",
+      "version": "v1",
+      "title": "BWT for string collections",
+      "field": "Computer science",
+      "pages": 29,
+      "license": "CC-BY-4.0",
+      "bytes": 798628,
+      "sha256": "e6890188e0a32e661eb7171970cca2fe720abcea586dc81a245ae39b5a904187"
+    },
+    {
+      "id": "2506.01407",
+      "version": "v1",
+      "title": "Comparing LLM-generated and human-authored news text using formal syntactic theory",
+      "field": "Computer science",
+      "pages": 20,
+      "license": "CC-BY-4.0",
+      "bytes": 651871,
+      "sha256": "54fe262a78b0fe15f931825b0b42dbd0532452d1b74a90d63f915e04bf3292bd"
+    },
+    {
+      "id": "2402.01809",
+      "version": "v1",
+      "title": "PhenoLinker: Phenotype-Gene Link Prediction and Explanation using Heterogeneous Graph Neural Networks",
+      "field": "Computer science",
+      "pages": 22,
+      "license": "CC-BY-4.0",
+      "bytes": 1364018,
+      "sha256": "ef91ba833cfef9d92f0fdc201f54db163bb7e7c0a2567bded69df4a5cdb4346e"
+    },
+    {
+      "id": "2410.01104",
+      "version": "v3",
+      "title": "Softmax is not Enough (for Sharp Size Generalisation)",
+      "field": "Computer science",
+      "pages": 22,
+      "license": "CC-BY-4.0",
+      "bytes": 6469758,
+      "sha256": "a8e19ba36d7affb1dcef07b83e3d96fe55d919777c1a1dfdcbc7ebc1e3b22217"
+    },
+    {
+      "id": "2412.06552",
+      "version": "v2",
+      "title": "Direct Sums for Parity Decision Trees",
+      "field": "Computer science",
+      "pages": 39,
+      "license": "CC-BY-4.0",
+      "bytes": 702355,
+      "sha256": "d5067520c3063319e193d598e00146d1761db4b308a08f190093db391d5a4244"
+    },
+    {
+      "id": "2502.10527",
+      "version": "v3",
+      "title": "Algorithms and Hardness for Estimating Statistical Similarity",
+      "field": "Computer science",
+      "pages": 14,
+      "license": "CC-BY-4.0",
+      "bytes": 509804,
+      "sha256": "c2d99ba2a78f4ec234ac6e354768b668ad3f7b3afb0642ddd2a841a3a0106872"
+    },
+    {
+      "id": "2502.19311",
+      "version": "v3",
+      "title": "Faithful Logic Embeddings in HOL -- Deep and Shallow",
+      "field": "Computer science",
+      "pages": 24,
+      "license": "CC-BY-4.0",
+      "bytes": 4232859,
+      "sha256": "fb672478f35b2beda482e69c688bdcc9f213cb342ed8f01518582e9a0c4a20b7"
+    },
+    {
+      "id": "2412.21165",
+      "version": "v2",
+      "title": "Precise Determination of the Strong Coupling Constant from Dijet Cross Sections up to the Multi-TeV Range",
+      "field": "Physics",
+      "pages": 5,
+      "license": "CC-BY-4.0",
+      "bytes": 888104,
+      "sha256": "ae55762f811cd957c1ba8d04403fea4276d189b50dd3c363248cdee6ef16e090"
+    },
+    {
+      "id": "2503.01604",
+      "version": "v2",
+      "title": "The $\\alpha$-particle condensation in diluted $^{16}\\text{O}$ at finite temperature",
+      "field": "Physics",
+      "pages": 10,
+      "license": "CC-BY-4.0",
+      "bytes": 1231460,
+      "sha256": "f830e19324338e6ef59ea0e20e0eaa47c66796a5101eb4cf879aa0942a96c7c9"
+    },
+    {
+      "id": "2506.01542",
+      "version": "v1",
+      "title": "Optimal T depth quantum circuits for implementing arbitrary Boolean functions",
+      "field": "Physics",
+      "pages": 6,
+      "license": "CC-BY-4.0",
+      "bytes": 369743,
+      "sha256": "e9efb33b52b323c7d89a448951502275c1023a46d8cd2cbc8c08513e05e4029b"
+    },
+    {
+      "id": "2504.08884",
+      "version": "v2",
+      "title": "The role of wind asphericity in dynamical friction",
+      "field": "Physics",
+      "pages": 13,
+      "license": "CC-BY-4.0",
+      "bytes": 1526820,
+      "sha256": "5c7d9dcef98ba0b619df2510cb6feb5d45b2d114cee2cbf0dd433d33512e2941"
+    },
+    {
+      "id": "2405.01321",
+      "version": "v4",
+      "title": "Kahan-Hirota-Kimura maps preserving original cubic hamiltonians",
+      "field": "Physics",
+      "pages": 32,
+      "license": "CC-BY-4.0",
+      "bytes": 577191,
+      "sha256": "39df83a3e27c90e33d4d1a39b5aece5b1ef7e346067434c2723d5bfdb2962dce"
+    },
+    {
+      "id": "2501.10786",
+      "version": "v2",
+      "title": "Complete analytical solution to the Cornell potential and heavy quarkonium structure",
+      "field": "Physics",
+      "pages": 25,
+      "license": "CC-BY-4.0",
+      "bytes": 955471,
+      "sha256": "643eb2d344d1df3ae3ea39f2122ff5422c81eae49130099f771491906dc27943"
+    },
+    {
+      "id": "2506.01449",
+      "version": "v1",
+      "title": "Machine Learning-Guided Discovery of Temperature-Induced Solid-Solid Phase Transitions in Inorganic Materials",
+      "field": "Physics",
+      "pages": 20,
+      "license": "CC-BY-4.0",
+      "bytes": 11536533,
+      "sha256": "cf8f2a7bd4050581d07bab382ffe17bbcc01d39fae067ca9f07cd376791d6de0"
+    },
+    {
+      "id": "2410.09511",
+      "version": "v3",
+      "title": "Exact WKB in all sectors I: Potentials with degenerate saddles",
+      "field": "Physics",
+      "pages": 62,
+      "license": "CC-BY-4.0",
+      "bytes": 3085630,
+      "sha256": "2227dfa6469ffd2cca470344bcc24314bcc01ccf000e079cc34211d48b4005a3"
+    },
+    {
+      "id": "2407.17708",
+      "version": "v2",
+      "title": "The index of lattice Dirac operators and $K$-theory",
+      "field": "Physics",
+      "pages": 52,
+      "license": "CC-BY-4.0",
+      "bytes": 1088969,
+      "sha256": "c6323676759e59174fd4c756676dfb732213be8561c5001ec2b30e1c5e115fb2"
+    },
+    {
+      "id": "2506.03080",
+      "version": "v1",
+      "title": "Hypergraphs accumulate infinitely often",
+      "field": "Mathematics",
+      "pages": 10,
+      "license": "CC-BY-4.0",
+      "bytes": 455617,
+      "sha256": "b18bb9e0ec6b3d877b3c28dab3931faf52e464b5594c49b1c808da507d4b462e"
+    },
+    {
+      "id": "2112.07367",
+      "version": "v1",
+      "title": "Asymptotics for Pillai's problem with polynomials",
+      "field": "Mathematics",
+      "pages": 5,
+      "license": "CC-BY-4.0",
+      "bytes": 129187,
+      "sha256": "6b4dc5494d950713fa328702d64fd0b858f7ee61c2727d746d4d7c110c7e8c72"
+    },
+    {
+      "id": "2412.15323",
+      "version": "v2",
+      "title": "Abelian Spectral Topology of Multifold Exceptional Points",
+      "field": "Mathematics",
+      "pages": 30,
+      "license": "CC-BY-4.0",
+      "bytes": 6514003,
+      "sha256": "a01298f8f4138c3990cd61b052133f89ec26f4cae2557b5b5d4311ed727fd8db"
+    },
+    {
+      "id": "2303.17191",
+      "version": "v3",
+      "title": "On the continuity of F{\\o}lner averages",
+      "field": "Mathematics",
+      "pages": 15,
+      "license": "CC-BY-4.0",
+      "bytes": 394041,
+      "sha256": "b4c76b44e995be930fa45258ca55a6ba4c03b469cc0638b69faa41e35a138a02"
+    },
+    {
+      "id": "2407.13859",
+      "version": "v3",
+      "title": "Indecomposable continua for unbounded itineraries of exponential maps",
+      "field": "Mathematics",
+      "pages": 28,
+      "license": "CC-BY-4.0",
+      "bytes": 498431,
+      "sha256": "4dedd5d84a05c62db6e0fe5a20cec1e76f36cf67b20e85c509fda5cc1c83e7d7"
+    },
+    {
+      "id": "2408.11222",
+      "version": "v2",
+      "title": "Semiclassical estimates for the magnetic Schr\\\"odinger operator on the line",
+      "field": "Mathematics",
+      "pages": 28,
+      "license": "CC-BY-4.0",
+      "bytes": 576311,
+      "sha256": "795f5d8f1a5269aaf308e14cd890472cd3124f084f5ec3397ec7d154323bfcca"
+    },
+    {
+      "id": "2501.07544",
+      "version": "v2",
+      "title": "$C^*$-supports and abnormalities of operator systems",
+      "field": "Mathematics",
+      "pages": 18,
+      "license": "CC-BY-4.0",
+      "bytes": 423565,
+      "sha256": "1e25757e204d8879b287a05d377e95a028f305706572c31ce3f38ae2235bae88"
+    },
+    {
+      "id": "2411.18264",
+      "version": "v4",
+      "title": "Hypergraphs and Lotka-Volterra systems with linear Darboux polynomials",
+      "field": "Mathematics",
+      "pages": 20,
+      "license": "CC-BY-4.0",
+      "bytes": 454924,
+      "sha256": "13af35b6258507e9602207e42bcd1ef2aa0f7f6f070211a34c7ab936288ca86f"
+    },
+    {
+      "id": "2301.06473",
+      "version": "v2",
+      "title": "Structure of K\\\"ahler foliations with negative transverse Ricci curvature",
+      "field": "Mathematics",
+      "pages": 52,
+      "license": "CC-BY-4.0",
+      "bytes": 807992,
+      "sha256": "238d6b4171e9e5b87ebbb73f9a8726d80d1948b135ff3b490dffe77cc02d27c1"
+    },
+    {
+      "id": "2410.19585",
+      "version": "v2",
+      "title": "On the computation of accurate initial conditions for linear higher-index differential-algebraic equations and its application in initial value solvers",
+      "field": "Mathematics",
+      "pages": 51,
+      "license": "CC-BY-4.0",
+      "bytes": 962381,
+      "sha256": "b7a1800a6b1123459e77f868a89a26b4ea396584a7129608b1caceaff6aa01cb"
+    },
+    {
+      "id": "2409.17096",
+      "version": "v2",
+      "title": "Self-organization and memory in an disordered solid subject to random loading",
+      "field": "Biology",
+      "pages": 8,
+      "license": "CC-BY-4.0",
+      "bytes": 4279477,
+      "sha256": "c6a465ae05b876c1e7585546a347f85c561d62afbc9fae5c54d4bc4fab17bf79"
+    },
+    {
+      "id": "2503.15154",
+      "version": "v4",
+      "title": "Bang-Bang Optimal Control of Vaccination in Metapopulation Epidemics with Linear Cost Structures",
+      "field": "Biology",
+      "pages": 8,
+      "license": "CC-BY-4.0",
+      "bytes": 662791,
+      "sha256": "791d4f8cc1a86afc1c9a4a58472b93c248e4257a04b6f73ecf60f1a25b7ef21d"
+    },
+    {
+      "id": "2405.04226",
+      "version": "v2",
+      "title": "NEST: Neural Estimation by Sequential Testing",
+      "field": "Biology",
+      "pages": 34,
+      "license": "CC-BY-4.0",
+      "bytes": 7897648,
+      "sha256": "aa75b9e5319ada4c311b8ab08821485180dcfb206633d4f8016115ad3966a536"
+    },
+    {
+      "id": "2501.09805",
+      "version": "v2",
+      "title": "Multiplex Nodal Modularity: A novel network metric for the regional analysis of amnestic mild cognitive impairment during a working memory binding task",
+      "field": "Biology",
+      "pages": 35,
+      "license": "CC-BY-4.0",
+      "bytes": 6031391,
+      "sha256": "b9503564d180575e63965881dc0b20c2bbb5682a6c9d920c7787a3599356e8fc"
+    },
+    {
+      "id": "2410.01351",
+      "version": "v2",
+      "title": "Learning and teaching biological data science in the Bioconductor community",
+      "field": "Biology",
+      "pages": 16,
+      "license": "CC-BY-4.0",
+      "bytes": 799314,
+      "sha256": "0aacb3d39a7c7603162edc077d56605eddf983e07ded588afc7ff278ad5f42d0"
+    },
+    {
+      "id": "2401.11686",
+      "version": "v3",
+      "title": "Evolutionary dynamics of any multiplayer game on regular graphs",
+      "field": "Biology",
+      "pages": 69,
+      "license": "CC-BY-4.0",
+      "bytes": 8195205,
+      "sha256": "6b1f9b646de6a3ddbac6aef8dfbad55e0788a99ea16f80af62ab374fbb2acc2d"
+    },
+    {
+      "id": "2403.12093",
+      "version": "v4",
+      "title": "Learning Macroeconomic Policies through Dynamic Stackelberg Mean-Field Games",
+      "field": "Economics",
+      "pages": 16,
+      "license": "CC-BY-4.0",
+      "bytes": 6648154,
+      "sha256": "8525ed1f7e7fdfb833ee062646666da7834914059ce528120631dd003a2c5e7e"
+    },
+    {
+      "id": "2506.02790",
+      "version": "v1",
+      "title": "Orthogonality-Constrained Deep Instrumental Variable Model for Causal Effect Estimation",
+      "field": "Economics",
+      "pages": 19,
+      "license": "CC0-1.0",
+      "bytes": 670497,
+      "sha256": "cde80e9d69855be100642ca74b85fb5d34129cbace0a7ec439c211fbcc1ba31f"
+    },
+    {
+      "id": "2506.02559",
+      "version": "v1",
+      "title": "Central Bank Communication with Public: Bank of England and Twitter (X)",
+      "field": "Economics",
+      "pages": 35,
+      "license": "CC-BY-4.0",
+      "bytes": 2143589,
+      "sha256": "71990eb48fdd4d7e1923651d58f8eb4f1a4525d709af6ee5e3338b1045b201b3"
+    },
+    {
+      "id": "2403.09265",
+      "version": "v6",
+      "title": "Zonal vs. Nodal Pricing: An Analysis of Different Pricing Rules in the German Day-Ahead Market",
+      "field": "Economics",
+      "pages": 50,
+      "license": "CC-BY-4.0",
+      "bytes": 6189667,
+      "sha256": "01c7d7fd51593c0523738f260b23cd8b59e9f66e8dbe0109f37b96e16e8925e4"
+    },
+    {
+      "id": "2506.02143",
+      "version": "v1",
+      "title": "Green Shields: The Role of ESG in Uncertain Time",
+      "field": "Economics",
+      "pages": 67,
+      "license": "CC-BY-4.0",
+      "bytes": 1227735,
+      "sha256": "41f70afb7450a413e6ccbbbc5110f56a95d4441095cfd97879c9efd012844778"
+    },
+    {
+      "id": "2506.00057",
+      "version": "v1",
+      "title": "Hierarchical Bayesian Knowledge Tracing in Undergraduate Engineering Education",
+      "field": "Statistics",
+      "pages": 6,
+      "license": "CC-BY-4.0",
+      "bytes": 785567,
+      "sha256": "7e3a205be34bf8115b3ffaffffd9622d3948d80d68bbcd7db0f74df98128311f"
+    },
+    {
+      "id": "2409.18421",
+      "version": "v3",
+      "title": "Moment varieties of the inverse Gaussian and gamma distributions are nondefective",
+      "field": "Statistics",
+      "pages": 24,
+      "license": "CC-BY-4.0",
+      "bytes": 504510,
+      "sha256": "5760772ccad41e8e3a6d7365459dcd8dea098a5a05f9dd741549648b7e8a02ca"
+    },
+    {
+      "id": "2506.06666",
+      "version": "v1",
+      "title": "Through the Gaps: Uncovering Tactical Line-Breaking Passes with Clustering",
+      "field": "Statistics",
+      "pages": 12,
+      "license": "CC-BY-4.0",
+      "bytes": 739268,
+      "sha256": "731edc24554773229b7786f6d5a8059558f5fce8f9c3d72c312b5a7dd55f0268"
+    },
+    {
+      "id": "2412.10053",
+      "version": "v2",
+      "title": "De-Biasing Structure Function Estimates From Sparse Time Series of the Solar Wind: A Data-Driven Approach",
+      "field": "Statistics",
+      "pages": 16,
+      "license": "CC-BY-4.0",
+      "bytes": 2875531,
+      "sha256": "156109a898a09233534b55045f82c244616e66efe32de73ca0d7b385a8256a3c"
+    },
+    {
+      "id": "2506.03044",
+      "version": "v1",
+      "title": "On the Benefits of Accelerated Optimization in Robust and Private Estimation",
+      "field": "Statistics",
+      "pages": 91,
+      "license": "CC-BY-4.0",
+      "bytes": 1743248,
+      "sha256": "42c33ea8ade1b819c68738ba3a8ff2b727a8e2e5d2faee79ccc3a8414baa4d4d"
+    },
+    {
+      "id": "2301.00384",
+      "version": "v1",
+      "title": "Correlation Clustering Algorithm for Dynamic Complete Signed Graphs: An Index-based Approach",
+      "field": "Computer science",
+      "pages": 18,
+      "license": "CC-BY-4.0",
+      "bytes": 1096012,
+      "sha256": "900c7303a822eebfeaa07d818a6ea504e89f8cc84a4ff8926818c1f8cc67c085"
+    },
+    {
+      "id": "2412.14876",
+      "version": "v2",
+      "title": "Impurity strength-temperature phase diagram with phase crystals and competing time-reversal symmetry breaking states in nodal $d$-wave superconductors",
+      "field": "Physics",
+      "pages": 15,
+      "license": "CC-BY-4.0",
+      "bytes": 1804289,
+      "sha256": "57c02df56248ade28697a9ff4ebfb71ac6f97d2638dc46f2875da88f40156acc"
+    },
+    {
+      "id": "2506.02236",
+      "version": "v1",
+      "title": "Immunometabolism at the Crossroads of Infection: Mechanistic and Systems-Level Perspectives from Host and Pathogen",
+      "field": "Biology",
+      "pages": 32,
+      "license": "CC-BY-4.0",
+      "bytes": 631050,
+      "sha256": "f3e0fad69508d741746ec886bbe5746f61598def345f15909f1ded719f394474"
+    }
+  ]
+}
