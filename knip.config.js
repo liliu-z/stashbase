@@ -16,6 +16,8 @@ export default {
         pkg.build.afterSign,
         pkg.build.mac.sign,
         'scripts/pnpm-list-for-electron-builder.mjs',
+        // Directly invoked by the one-PDF workflow in the profiling guide.
+        'scripts/profiling/pdf-search.mjs',
         'scripts/profiling/speech-desktop.cjs',
         'electron/**/*smoke*.cjs',
         'electron/**/*.test.cjs',

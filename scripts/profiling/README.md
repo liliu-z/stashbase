@@ -48,6 +48,33 @@ pnpm rejects symlinked dependencies, so start Vite yourself with
 that is already running on :5173. That also means a Vite left running from
 another checkout serves the wrong renderer, so stop it first.
 
+## Scenario: PDF preparation and keyword-search smoke
+
+The first PDF search step is a one-file end-to-end smoke against the real local
+server, Python extractor and MFS-backed keyword search. It creates a temporary
+project containing a generated text PDF, starts the backend on an available
+loopback port with isolated Settings and application data, opens the project,
+waits for preparation, searches for `adaptive mesh refinement`, and reads the
+prepared text through `/api/project/file`. It checks that the result identifies
+the expected PDF and that the returned highlight range selects the phrase.
+
+On Windows, run:
+
+```powershell
+# Requires Python 3.13 with venv support on PATH.
+pnpm setup:python
+pnpm setup:python-extract
+node --import tsx scripts\profiling\pdf-search.mjs
+```
+
+The JSONL record, including the health identity, search response, prepared
+content and content hash, is saved to `profiling.nosync/pdf-search/results.jsonl`.
+Each run's backend log is retained beside it. The generated project and private
+profile are removed after the server shuts down; if shutdown fails, they are
+kept for diagnosis. This smoke validates the first working session only: it is
+not the multi-paper corpus, timing baseline, or no-MFS experiment described in
+the Step 0 plan.
+
 ## Large mixed-project sync
 
 Set up the workspace dependencies and Python runtime in each checkout. Use the
