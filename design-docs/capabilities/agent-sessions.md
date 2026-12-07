@@ -206,9 +206,14 @@ for unsent text.
   file paths it reads with its own tools, as they do for Claude and Codex.
 - A runtime that advertises attachments accepts ordinary local files through the
   picker, drop, or paste. Images and PDFs may have visual previews; other files
-  remain named file cards. History preserves a named card when temporary image
-  bytes have expired. If an offered preview fails to load, the card shows
-  “Preview unavailable” without discarding the attachment reference.
+  remain named file cards. Select an uploaded image before sending, in a sent
+  message, or in restored history to view it at a larger size in Chat. The
+  viewer opens fitted to the window, and zoom percentages are relative to that
+  fit. Escape returns focus to the attachment. Images supported by Documents
+  and dragged from Files can also be previewed from the draft or sent message
+  using the current project's document access. Pasting or dropping inside the
+  viewer leaves the draft intact. When an uploaded image is unavailable or fails to load,
+  the attachment keeps its filename and shows “Preview unavailable”.
   Attachment acceptance does not promise that every
   runtime can interpret every binary format, and a refused read must stay visible.
 - StashBase Agent sends local attachments with the model request, without cloud object

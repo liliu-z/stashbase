@@ -4,6 +4,7 @@ import { SURFACE_FAILED } from '@/features/agent/application/failure-messages';
 import type { AgentCatalogPort, ScheduledTasksPort } from '@/features/agent/application/ports';
 import type { AgentWorkspaceRuntime } from '@/features/agent/application/workspace-runtime';
 import type { AgentScope } from '@/features/agent/domain/session';
+import type { LoadSourceImage } from '@/features/agent/ui/composer/source-image-preview';
 import type { AgentTurnChangeReview } from '@/features/agent/ui/transcript/turn-changes-card';
 import type { SourceReference } from '@/shared/domain/source-reference';
 import { lazySurface } from '@/shared/runtime/lazy-surface';
@@ -22,6 +23,7 @@ export interface AgentWorkspaceProps {
   /** Opens General settings, which own application updates. */
   onOpenAppSettings(): void;
   onOpenExternal(href: string): void;
+  loadSourceImage?: LoadSourceImage | undefined;
   onOpenAgentSettings(): void;
   /** Explicit account choice; a caller signal waits for completion without
    *  carrying account tokens or authorizing a send after cancellation. */

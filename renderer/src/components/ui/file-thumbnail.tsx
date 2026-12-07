@@ -11,6 +11,9 @@ import { useEffect, useState, type ReactNode } from 'react';
 import { FileTypeIcon } from '@/components/ui/file-type-icon';
 import { useShape } from '@/lib/shape-context';
 import { cn } from '@/lib/utils';
+import { isAttachmentImageName } from '@/shared/utils/attachment-image';
+
+import { ImagePreviewThumbnail } from './image-lightbox';
 
 // ─── Lazy pdfjs loader ────────────────────────────────────────────────────
 // Imports pdfjs-dist on first PDF, caches the module, and points the worker
@@ -99,7 +102,8 @@ interface FileThumbnailProps {
 
 function FileThumbnail({ file, size, className }: FileThumbnailProps) {
   const shape = useShape();
-  const isImage = file.type.startsWith('image/');
+  const isImage =
+    file.type.startsWith('image/') || (!file.type && isAttachmentImageName(file.name));
   const isPdf = file.type === 'application/pdf';
 
   // Create blob URL inside an effect (NOT useMemo) so the cleanup-revoke
@@ -112,6 +116,7 @@ function FileThumbnail({ file, size, className }: FileThumbnailProps) {
   // pending spinner rather than a fallback icon, so the transition is
   // visually clean.
   const [imageUrl, setImageUrl] = useState<string | null>(null);
+  const [failedImageUrl, setFailedImageUrl] = useState<string>();
   useEffect(() => {
     if (!isImage) {
       // Clear stale state if the `file` prop swaps type on the same mount —
@@ -148,7 +153,7 @@ function FileThumbnail({ file, size, className }: FileThumbnailProps) {
     };
   }, [file, isPdf, size]);
 
-  const previewUrl = imageUrl ?? pdfUrl;
+  const imageUnavailable = imageUrl !== null && imageUrl === failedImageUrl;
   // Spinner only while a preview is genuinely pending; anything that can't
   // produce one (failed PDF, unsupported type) gets the generic icon instead.
   const isPending = (isImage && !imageUrl) || (isPdf && !pdfUrl && !pdfError);
@@ -163,12 +168,14 @@ function FileThumbnail({ file, size, className }: FileThumbnailProps) {
       style={{ width: size, height: size }}
       title={file.name}
     >
-      {previewUrl ? (
-        <img
-          src={previewUrl}
-          alt={file.name}
-          className="absolute inset-0 h-full w-full object-cover"
+      {isImage && imageUrl && !imageUnavailable ? (
+        <ImagePreviewThumbnail
+          name={file.name}
+          onError={() => setFailedImageUrl(imageUrl)}
+          src={imageUrl}
         />
+      ) : isPdf && pdfUrl ? (
+        <img src={pdfUrl} alt={file.name} className="absolute inset-0 h-full w-full object-cover" />
       ) : isPending ? (
         // Circular spinner while we wait for the preview to be ready.
         // Used for both images (brief URL-creation gap) and PDFs (longer
@@ -186,7 +193,11 @@ function FileThumbnail({ file, size, className }: FileThumbnailProps) {
         // A file with no renderable preview shows its glyph and name: the
         // face a sent upload falls back to once its File is gone, so the tile
         // looks the same before and after the turn is replayed.
-        <FileGlyphFace name={file.name} path={file.name} size={size} />
+        <FileGlyphFace name={file.name} path={file.name} size={size}>
+          {imageUnavailable && (
+            <span className="text-ui-10 text-muted-foreground">Preview unavailable</span>
+          )}
+        </FileGlyphFace>
       )}
     </div>
   );

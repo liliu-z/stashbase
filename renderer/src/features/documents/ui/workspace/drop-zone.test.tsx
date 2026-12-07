@@ -1,4 +1,5 @@
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { createPortal } from 'react-dom';
 import { afterEach, describe, expect, it, vi } from 'vite-plus/test';
 
 import { fireDrag } from '@/test/dom';
@@ -81,6 +82,28 @@ describe('DocumentDropZone', () => {
     fireDrag(outside, 'dragover', files);
     expect(veil()).toBeNull();
     outside.remove();
+  });
+
+  it('leaves desktop drops in a portal outside the workspace to the portal', () => {
+    const open = vi.fn();
+    const preview = vi.fn();
+    render(
+      <DocumentDropZone notice={null} onDropFiles={open}>
+        {createPortal(
+          <button type="button" onDrop={preview}>
+            Preview
+          </button>,
+          document.body,
+        )}
+      </DocumentDropZone>,
+    );
+    fireDrag(
+      screen.getByRole('button', { name: 'Preview' }),
+      'drop',
+      transfer(['Files'], [new File(['x'], 'image.png')]),
+    );
+    expect(preview).toHaveBeenCalledOnce();
+    expect(open).not.toHaveBeenCalled();
   });
 
   it('leaves drags from inside the app to whatever is under them', () => {

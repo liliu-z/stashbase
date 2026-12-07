@@ -204,6 +204,7 @@ const InputMessage = forwardRef<HTMLDivElement, InputMessageProps>(
       (event: React.MouseEvent<HTMLDivElement>) => {
         if (!clickToFocus || disabled) return;
         const target = event.target as HTMLElement;
+        if (!event.currentTarget.contains(target)) return;
         if (
           target.closest(
             'button, a, input, select, textarea, [contenteditable], [role="button"], [data-im-queue]',

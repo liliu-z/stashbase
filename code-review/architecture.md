@@ -862,6 +862,12 @@ The updater re-enables the window and can be retried after the draft is resolved
   offers a preview URL after checking the real path within transient storage;
   the preview route repeats that check. Remote context tiles fall back to a named
   card on load failure, covering deletion between restoration and image loading.
+  Uploaded images in the draft and transcript use the same shared image
+  lightbox as Documents. The thumbnail and its lightbox share the same
+  renderer-owned object URL or existing scoped history preview URL. Project
+  image references resolve through the document asset port on preview open.
+  Composer and workspace drop handlers check DOM containment so events under
+  the lightbox portal cannot attach or open files behind the dialog.
 - Context/attachments are visible and removable. The composer derives the current
   document from the visible Documents environment and captures it into session
   context before submission, access setup, a new queue entry, or steering. Merely
