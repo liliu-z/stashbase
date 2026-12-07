@@ -2610,7 +2610,11 @@ coverage gap; it does not exercise PostgreSQL locking or live-provider billing.
 through controlled HTTP 413 responses. For fresh images/PDFs first rejected before
 being read, the broker ends the request without compaction or continuation, the
 translator marks the turn failed, and an explicit same-session retry still sends
-original media. A separate controlled wire-adapter/session-runtime pass verifies
+original media. Once that retry is answered, a later 413 in the same session
+compacts and continues, and neither the summary nor the continuation carries the
+read media (2026-12-05). `hosted-agent-broker.test.ts` covers the unread-media rule
+and its two messages: files too large on their own, and a chat too long for new files.
+A separate controlled wire-adapter/session-runtime pass verifies
 that the failed turn pauses the queue and retains the next prompt without dispatch.
 Separate text-only coverage
 checks prior text reaching the summary, the current task reaching continuation,

@@ -428,10 +428,13 @@ A text-only context overflow stays in progress while StashBase Agent compacts th
 conversation. A successful continuation completes normally; a failed summary or
 idle without continuation remains a visible failure. Stop still cancels recovery,
 and a later turn must not inherit its pending failure. If the refused request
-contains images or PDFs, StashBase Agent stops visibly before native overflow compaction:
-that replay could discard files the model has never read. Saved history and
-attachments remain intact; the queue pauses, and the reader can start a new chat
-with the files and a shorter prompt. Upload-size refusals also stop visibly and
+contains images or PDFs the model has not yet answered, StashBase Agent stops
+visibly before native overflow compaction: that replay would discard files the
+model has never read. Saved history and attachments remain intact; the queue
+pauses, and the message says whether the new files are too large on their own or
+the chat is too long to add them. Files the model has already answered are
+compacted with the rest of the history, so a long chat that once had attachments
+keeps going. Upload-size refusals also stop visibly and
 never trigger lossy context recovery.
 Hosted retry responses carry the service's suggested delay to the native runtime.
 An open StashBase Agent chat uses the service's current default for its next
