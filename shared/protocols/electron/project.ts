@@ -2,6 +2,7 @@ import { z } from 'zod';
 
 export const PROJECT_FOLDER_DIALOG_CAPABILITY = 'project.choose-folder';
 export const PROJECT_FOLDER_DIALOG_CHANNEL = 'project:choose-folder';
+export const PROJECT_DROPPED_FOLDER_CHANNEL = 'project:resolve-dropped-folder';
 export const PROJECT_LIFECYCLE_CAPABILITY = 'project.lifecycle';
 export const PROJECT_SET_ACTIVE_FOLDER_CHANNEL = 'project:set-active-folder';
 export const PROJECT_ENTRY_CANCEL_CHANNEL = 'project:entry-cancel';
@@ -44,6 +45,21 @@ export const projectFolderDialogFailureSchema = z.object({
 export const projectFolderDialogResponseSchema = z.union([
   projectFolderDialogSuccessSchema,
   projectFolderDialogFailureSchema,
+]);
+
+export const projectDroppedFolderFailureSchema = z.object({
+  failure: z
+    .object({
+      kind: z.enum(['unauthorized', 'unavailable', 'invalid-request', 'invalid-response', 'not-directory']),
+      message: z.string().trim().min(1).max(240),
+    })
+    .strict(),
+  ok: z.literal(false),
+});
+
+export const projectDroppedFolderResponseSchema = z.union([
+  z.object({ folderPath: folderPathSchema, ok: z.literal(true) }).strict(),
+  projectDroppedFolderFailureSchema,
 ]);
 
 export const projectFolderPathRequestSchema = z.object({ folderPath: folderPathSchema }).strict();
@@ -94,6 +110,8 @@ export const projectOpenFolderWindowResponseSchema = z.union([
 export type ProjectFolderDialogRequest = z.infer<typeof projectFolderDialogRequestSchema>;
 export type ProjectFolderDialogFailure = z.infer<typeof projectFolderDialogFailureSchema>;
 export type ProjectFolderDialogResponse = z.infer<typeof projectFolderDialogResponseSchema>;
+export type ProjectDroppedFolderFailure = z.infer<typeof projectDroppedFolderFailureSchema>;
+export type ProjectDroppedFolderResponse = z.infer<typeof projectDroppedFolderResponseSchema>;
 export type ProjectLifecycleResponse = z.infer<typeof projectLifecycleResponseSchema>;
 export type ProjectPrepareFolderRemovalResponse = z.infer<
   typeof projectPrepareFolderRemovalResponseSchema

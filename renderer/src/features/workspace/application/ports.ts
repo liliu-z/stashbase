@@ -24,6 +24,21 @@ type ProjectFolderPickerResult =
     }
   | { status: 'selected'; folderPath: string };
 
+export type ProjectDroppedFolderFailureKind =
+  | ProjectFailureKind
+  | 'invalid-request'
+  | 'not-directory';
+
+type ProjectDroppedFolderResult =
+  | {
+      status: 'failed';
+      failure: {
+        kind: ProjectDroppedFolderFailureKind;
+        message: string;
+      };
+    }
+  | { status: 'selected'; folderPath: string };
+
 export interface ProjectRegistryPort {
   load(signal: AbortSignal): Promise<ProjectRegistrySnapshot>;
   openFolder(path: string, signal: AbortSignal): Promise<ProjectRegistrySnapshot>;
@@ -38,6 +53,7 @@ interface FolderPickerOptions {
 
 export interface ProjectFolderPickerPort {
   chooseFolder(options?: FolderPickerOptions): Promise<ProjectFolderPickerResult>;
+  resolveDroppedFolder(file: File): Promise<ProjectDroppedFolderResult>;
 }
 
 export interface WorkspaceQueryScope {

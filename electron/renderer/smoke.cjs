@@ -375,6 +375,7 @@ app
         'onPrepareFolderRemoval',
         'openFolderWindow',
         'prepareFolderRemoval',
+        'resolveDroppedFolder',
         'setActiveFolder',
       ],
       workspaceSession: { ok: true, session: null },
