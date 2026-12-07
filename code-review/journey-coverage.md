@@ -4852,6 +4852,18 @@ Host/services: `server/routes/gallery.ts`, `server/github-import.ts`, `server/gi
 
 ## J14: Scheduled tasks
 
+**Unanswered checks and native operation names (2026-12-07):** 2.19.x telemetry
+from two users showed the clock reporting one error for every check that
+the busy or sleeping host did not answer: 68 of one user's 85 errors in a day.
+They arrived as `operation: other`, because the send-time allowlist in
+`server/error-diagnostics.ts` did not know `scheduled-task`. The `window-`,
+`power-` and `host-lifecycle` names were missing for the same reason. Only the
+first check of a failing run is now reported. Recovery adds one warning with the
+count. The allowlist names all four. `scheduler.test.cjs` covers a run of
+failures, its recovery and a single failure. `native-diagnostics.test.ts` sends
+native records through the drain and expects their names. Why these hosts did
+not answer is still unknown.
+
 **Project-list isolation and diagnosis (2026-11-03):** a held unrelated directory
 stat reproduced a healthy registered-project lookup waiting on all projects.
 Exact membership now checks the selected root's availability; schedule scans
