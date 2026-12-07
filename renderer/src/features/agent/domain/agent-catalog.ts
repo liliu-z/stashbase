@@ -7,6 +7,7 @@
  * Adding a runtime is one entry, so nothing else in the feature spells an
  * agent id out by hand.
  */
+import type { AgentSignInAttempt } from '@/contracts/agent-runtime';
 import type { AgentAccessMode } from '@/features/agent/domain/access';
 import type { AgentModel } from '@/features/agent/domain/runtime-catalog';
 import type { AgentId } from '@/features/agent/domain/session';
@@ -72,6 +73,7 @@ export interface AgentPreparation {
   readonly note?: string;
   /** The provider's sign-in page, for a browser that did not open by itself. */
   readonly signInUrl?: string;
+  readonly signInAttempt?: AgentSignInAttempt;
 }
 
 /** The step that stopped preparation and the service's explanation. */

@@ -312,7 +312,12 @@ it.each(providers)(
     dialog = within(await screen.findByRole('dialog'));
     await user.click(
       dialog.getByRole('button', {
-        name: provider.id === 'stashbase' ? 'Sign in' : `Connect ${provider.label}`,
+        name:
+          provider.id === 'stashbase'
+            ? 'Sign in'
+            : provider.id === 'antigravity'
+              ? 'Use Gemini Enterprise'
+              : `Connect ${provider.label}`,
       }),
     );
     if (provider.id === 'stashbase') {
@@ -325,6 +330,12 @@ it.each(providers)(
             .mocked(fixture.dependencies.agent.catalog.prepareAgent)
             .mock.calls.filter(([id, action]) => id === provider.id && action === 'login');
     await waitFor(() => expect(signInRequests()).toHaveLength(1));
+    const firstLogin = vi
+      .mocked(fixture.dependencies.agent.catalog.prepareAgent)
+      .mock.calls.find(([, action]) => action === 'login');
+    expect(firstLogin?.[3]).toEqual(
+      provider.id === 'antigravity' ? { enterprise: true } : undefined,
+    );
     expect(fixture.prompts).toHaveLength(0);
     await act(async () => fixture.signIn());
     await screen.findByText(`${provider.label} reply: ${request}`, {}, { timeout: 5000 });

@@ -1,23 +1,21 @@
 /**
  * Antigravity sign-in for Settings → Agents.
  *
- * `agy` has no status or login subcommand. A run that answers a read-only
- * slash command (`-p /usage`) needs the cached sign-in but starts no turn, so
- * its outcome is the readiness check. Sign-in itself happens the first time
- * `agy` runs interactively: it opens the browser's OAuth page and stores the
- * credential in the OS keyring. StashBase gives that run a terminal (a
- * pseudo-terminal on macOS/Linux, its own console window on Windows), polls
- * the readiness check, and retires the run once it passes. No credential
- * passes through StashBase.
+ * The read-only usage command checks the cached sign-in without a turn.
+ * The CLI owns the browser OAuth request, loopback callback and credential
+ * storage. StashBase starts that request through ACP without a terminal.
  */
-import { spawn, type ChildProcess } from 'node:child_process';
+import { spawn } from 'node:child_process';
+import fs from 'node:fs/promises';
+import readline from 'node:readline';
 import os from 'node:os';
 import path from 'node:path';
 import { probeAgentCommand } from './agent-probe.ts';
 import { agentCliEnv, commandDir } from './agent-cli.ts';
-import { agentCliLaunch, type AgentCliLaunch } from './agent-cli-launch.ts';
+import { agentCliLaunch } from './agent-cli-launch.ts';
+import type { AgentLoginOptions } from './agent-runtime-installer.ts';
 import { terminateExtractorTree, waitForExtractorTree } from './extractor-process.ts';
-import { AgentAccountRefusedError, AgentConfigurationError } from './agent-setup-diagnostic.ts';
+import { AgentAccountRefusedError, AgentBrowserSignInUnsupportedError, AgentConfigurationError, loginOutputDetail, redactLoginOutput } from './agent-setup-diagnostic.ts';
 
 type ProbeResult = { status: number | null; stdout: string; stderr: string };
 
@@ -47,6 +45,7 @@ export function antigravityAuthState(result: ProbeResult): AntigravityAuthState 
     const settings = path.join(os.homedir(), '.gemini', 'antigravity-cli', 'settings.json');
     return { state: 'configuration-error', reason: `Antigravity is set to use an API key instead of a Google sign-in. Remove "modelProvider" from ${settings}, then retry to sign in with Google using the default backend.` };
   }
+  if (result.status === 0 && status === 'SUCCESS') return { state: 'signed-in' };
   if (REFUSED.test(output)) return { state: 'refused', reason: providerSentence(error || output) };
   if (SIGNED_OUT.test(output)) return { state: 'signed-out' };
   if (result.status !== 0) return { state: 'unknown' };
@@ -54,25 +53,40 @@ export function antigravityAuthState(result: ProbeResult): AntigravityAuthState 
 }
 
 export async function antigravityIsAuthenticated(executable: string, signal?: AbortSignal): Promise<boolean> {
-  // `agy` starts its own backend for every run, so this check alone takes
-  // 10–20 seconds on an ordinary connection.
-  const result = await probeAgentCommand(executable, ['--output-format', 'json', '-p', '/usage'], {
-    timeoutMs: 60_000,
-    signal,
-    env: agentCliEnv({}, [commandDir(executable)]),
+  const env = agentCliEnv({}, [commandDir(executable)]);
+  const help = await probeAgentCommand(executable, ['--help'], { env, signal, timeoutMs: 5000 }).catch(() => {
+    signal?.throwIfAborted();
+    return undefined;
+  });
+  // The standalone usage subcommand reports signed out without starting OAuth.
+  // Older CLIs only have the read-only slash command in print mode.
+  const usage = /^\s+usage\s+\S/m.test(`${help?.stdout ?? ''}\n${help?.stderr ?? ''}`)
+    ? ['usage', '--output-format', 'json']
+    : ['--output-format', 'json', '-p', '/usage'];
+  const result = await probeAgentCommand(executable, usage, { env, signal, timeoutMs: 60_000 }).catch((error: unknown) => {
+    signal?.throwIfAborted();
+    if (error instanceof Error) {
+      const stdout = 'stdout' in error && typeof error.stdout === 'string' ? error.stdout : '';
+      const stderr = 'stderr' in error && typeof error.stderr === 'string' ? error.stderr : '';
+      // A legacy probe can time out after explicitly requesting sign-in.
+      if (antigravityAuthState({ status: null, stdout, stderr }).state === 'signed-out') return { status: null, stdout, stderr };
+      if ('stdout' in error) error.stdout = redactLoginOutput(stdout);
+      if ('stderr' in error) error.stderr = redactLoginOutput(stderr);
+    }
+    throw error;
   });
   const auth = antigravityAuthState(result);
   if (auth.state === 'signed-in') return true;
   if (auth.state === 'signed-out') return false;
   if (auth.state === 'refused') {
-    throw new AgentAccountRefusedError(`Antigravity is signed in, but Google refused this account: ${auth.reason}`);
+    throw new AgentAccountRefusedError(`Antigravity is signed in, but Google refused this account: ${loginOutputDetail(auth.reason)}`);
   }
   if (auth.state === 'configuration-error') {
     throw Object.assign(new AgentConfigurationError(auth.reason), {
-      exitCode: result.status, stdout: result.stdout, stderr: result.stderr,
+      exitCode: result.status, stdout: redactLoginOutput(result.stdout), stderr: redactLoginOutput(result.stderr),
     });
   }
-  const output = `${result.stdout}\n${result.stderr}`.replace(/\s+/g, ' ').trim().slice(-800);
+  const output = loginOutputDetail(`${result.stdout}\n${result.stderr}`);
   throw new Error(`Could not check Antigravity sign-in using ${executable} (exit ${result.status ?? 'unknown'}${output ? `: ${output}` : ''}).`);
 }
 
@@ -84,143 +98,148 @@ function providerSentence(text: string): string {
   return (sentence || line).slice(0, 600);
 }
 
-export interface AntigravityLoginDependencies {
-  isAuthenticated(executable: string, signal: AbortSignal): Promise<boolean>;
-  spawnSignIn(executable: string): ChildProcess;
-  pollMs: number;
-  timeoutMs: number;
+const AUTHORIZATION_PREFIX = 'Open the following link to authenticate the ACP server: ';
+const BROWSER_SIGN_IN_UNSUPPORTED = 'Update Antigravity to use browser sign-in from StashBase.';
+
+export async function antigravityHasAcp(executable: string, signal: AbortSignal): Promise<boolean> {
+  const env = agentCliEnv({}, [commandDir(executable)]);
+  const { status, stdout, stderr } = await probeAgentCommand(executable, ['--help'], { env, signal, timeoutMs: 5000 });
+  return status === 0 && /^\s+acp\s+\S/m.test(`${stdout}\n${stderr}`);
 }
 
-const LOGIN_TIMEOUT_MS = 10 * 60_000;
+/** The CLI can print the same loopback authorization page as a browser fallback. */
+function authorizationPage(line: string): string | undefined {
+  if (!line.startsWith(AUTHORIZATION_PREFIX)) return undefined;
+  const address = line.slice(AUTHORIZATION_PREFIX.length).trim();
+  if (address.length > 4000 || /\s/.test(address)) return undefined;
+  const url = URL.parse(address);
+  if (!url || url.origin !== 'https://accounts.google.com' || url.username || url.password || url.hash) return undefined;
+  if (url.pathname !== '/o/oauth2/v2/auth' && url.pathname !== '/o/oauth2/auth') return undefined;
+  const callback = URL.parse(url.searchParams.get('redirect_uri') ?? '');
+  if (!callback || callback.protocol !== 'http:' || !callback.port ||
+      !['localhost', '127.0.0.1', '[::1]'].includes(callback.hostname) || callback.username || callback.password) return undefined;
+  if (url.searchParams.get('response_type') !== 'code' || !url.searchParams.get('state') ||
+      url.searchParams.getAll('redirect_uri').length !== 1) return undefined;
+  return address;
+}
 
-/** `agy` opens its OAuth page itself from the interactive run and prints no
- * address StashBase could offer again (on Windows its console is not even
- * piped), so the only signal is that the run, and with it the browser, has
- * started. */
-export interface AntigravityLoginOptions {
-  onBrowserSignIn?(): void;
+/** Reuse the provider's selected enterprise identity when it is configured. */
+async function oauthMethod(): Promise<'oauth-personal' | 'oauth-business'> {
+  try {
+    const settings = await fs.readFile(path.join(os.homedir(), '.gemini', 'antigravity-cli', 'settings.json'), 'utf8');
+    return JSON.parse(settings.replace(/^\uFEFF/, '')).auth?.type === 'oauth-business' ? 'oauth-business' : 'oauth-personal';
+  } catch {
+    return 'oauth-personal';
+  }
 }
 
 export async function loginToAntigravity(
   executable: string,
   signal: AbortSignal,
-  overrides: Partial<AntigravityLoginDependencies> = {},
-  options: AntigravityLoginOptions = {},
-): Promise<void> {
-  const isAuthenticated = overrides.isAuthenticated ?? antigravityIsAuthenticated;
-  const pollMs = overrides.pollMs ?? 4_000;
-  const deadline = Date.now() + (overrides.timeoutMs ?? LOGIN_TIMEOUT_MS);
-  signal.throwIfAborted();
-  // Reuse an account signed in outside StashBase. A refused account stays
-  // refused, so it opens no sign-in. A check that cannot answer may be a
-  // signed-out account in words StashBase does not read, so it opens the
-  // sign-in, as Claude's and Codex's do; the loop below polls the same check.
-  let lastCheckError: unknown;
+  options: AgentLoginOptions,
+  limits: { isAuthenticated?: (executable: string, signal: AbortSignal) => Promise<boolean>; timeoutMs?: number } = {},
+): Promise<void | 'verified'> {
+  const deadline = AbortSignal.timeout(limits.timeoutMs ?? 10 * 60_000);
+  const bounded = AbortSignal.any([signal, deadline]);
+  bounded.throwIfAborted();
   try {
-    const authenticated = await isAuthenticated(executable, signal);
-    signal.throwIfAborted();
-    if (authenticated) return;
+    const signedIn = await (limits.isAuthenticated ?? antigravityIsAuthenticated)(executable, bounded);
+    bounded.throwIfAborted();
+    if (signedIn && !options.reauthenticate && !options.enterprise) return 'verified';
   } catch (error) {
-    signal.throwIfAborted();
-    if (error instanceof AgentAccountRefusedError || error instanceof AgentConfigurationError) throw error;
-    lastCheckError = error;
+    bounded.throwIfAborted();
+    if (error instanceof AgentConfigurationError ||
+        (error instanceof AgentAccountRefusedError && !options.enterprise)) throw error;
   }
-  options.onBrowserSignIn?.();
-  const child = (overrides.spawnSignIn ?? spawnAntigravitySignIn)(executable);
-  let output = '';
-  const append = (chunk: Buffer | string) => { output = (output + chunk.toString()).slice(-4000); };
-  child.stdout?.on('data', append);
-  child.stderr?.on('data', append);
-  child.stdin?.on('error', () => { /* the terminal closed its input */ });
+
+  if (!await antigravityHasAcp(executable, bounded)) {
+    throw new AgentBrowserSignInUnsupportedError(BROWSER_SIGN_IN_UNSUPPORTED);
+  }
+  const method = options.enterprise ? 'oauth-business' : await oauthMethod();
+  bounded.throwIfAborted();
+  const env = agentCliEnv({}, [commandDir(executable)]);
+  const launch = agentCliLaunch(executable, ['acp']);
+  const child = spawn(launch.command, launch.args, {
+    cwd: os.tmpdir(), env, detached: process.platform !== 'win32', windowsHide: true,
+    windowsVerbatimArguments: launch.windowsVerbatimArguments, stdio: ['pipe', 'pipe', 'pipe'],
+  });
+  const stdout = readline.createInterface({ input: child.stdout });
+  const stderr = readline.createInterface({ input: child.stderr });
   let exited = false;
-  const completion = waitForExtractorTree(child).catch(() => null).finally(() => { exited = true; });
-  const retire = async () => {
+  let detail = '';
+  let page: string | undefined;
+  let requesting = false;
+  const completion = waitForExtractorTree(child)
+    .then((code) => new Error(`Antigravity closed before browser sign-in finished (exit ${code ?? 'unknown'}).`),
+      (error: Error) => error)
+    .finally(() => { exited = true; });
+
+  const capture = (line: string) => {
+    if (requesting && !page && !bounded.aborted) {
+      page = authorizationPage(line);
+      if (page) options.onSignInUrl?.(page);
+    }
+    detail = loginOutputDetail(`${detail} ${line}`);
+  };
+  stderr.on('line', capture);
+  const request = (id: number, method: string, params: unknown) => {
+    child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', id, method, params })}\n`);
+  };
+  let handshake: ReturnType<typeof setTimeout> | undefined;
+  let onAbort: (() => void) | undefined;
+  const response = new Promise<void>((resolve, reject) => {
+    onAbort = () => reject(bounded.reason);
+    bounded.addEventListener('abort', onAbort, { once: true });
+    child.stdin.on('error', reject);
+    const failedHandshake = () => reject(new Error('Antigravity did not start browser sign-in. Check that the CLI is up to date.'));
+    handshake = setTimeout(failedHandshake, 15_000);
+    stdout.on('line', (line) => {
+      if (bounded.aborted) return;
+      const message = lastJsonObject(line);
+      if (!message || message.id !== (requesting ? 2 : 1)) { capture(line); return; }
+      if (message.error && typeof message.error === 'object') {
+        const error = message.error as { message?: unknown };
+        reject(new Error(typeof error.message === 'string' ? redactLoginOutput(error.message) : 'Antigravity refused browser sign-in.'));
+        return;
+      }
+      if (!message.result || typeof message.result !== 'object' || Array.isArray(message.result)) return;
+      if (requesting) { resolve(); return; }
+      const initialized = message.result as { protocolVersion?: unknown; authMethods?: Array<{ id?: string }> };
+      if (initialized.protocolVersion !== 1) {
+        reject(new Error('This version of Antigravity uses a different ACP protocol version. Install the latest official Antigravity CLI, then retry.'));
+        return;
+      }
+      if (!Array.isArray(initialized.authMethods) || !initialized.authMethods.some((choice) => choice?.id === method)) {
+        const account = method === 'oauth-business' ? 'Gemini Enterprise' : 'Google';
+        reject(new Error(`This version of Antigravity does not offer ${account} browser sign-in. Install a version that supports this sign-in and retry.`));
+        return;
+      }
+      clearTimeout(handshake);
+      requesting = true;
+      options.onSignInStarted?.(method === 'oauth-business' ? true : undefined);
+      request(2, 'authenticate', { methodId: method });
+    });
+    if (bounded.aborted) onAbort();
+    else request(1, 'initialize', { protocolVersion: 1, clientCapabilities: {} });
+  });
+  try {
+    await Promise.race([response, completion.then((error) => { throw error; })]);
+    bounded.throwIfAborted();
+    // ACP confirms authorization. The coordinator checks provider readiness
+    // before it writes MCP configuration or releases a pending send.
+  } catch (error) {
+    if (signal.aborted) throw signal.reason;
+    if (deadline.aborted) throw new Error('Antigravity sign-in timed out. Retry to open a new browser authorization.');
+    const cause = loginOutputDetail(error instanceof Error ? error.message : String(error));
+    throw new Error(detail && !cause.includes(detail) ? `${cause}\n${detail}` : cause);
+  } finally {
+    clearTimeout(handshake);
+    if (onAbort) bounded.removeEventListener('abort', onAbort);
     if (!exited) terminateExtractorTree(child);
     await completion;
-  };
-  try {
-    while (true) {
-      await delay(pollMs, signal);
-      try {
-        if (await isAuthenticated(executable, signal)) return;
-        lastCheckError = undefined;
-      } catch (error) {
-        signal.throwIfAborted();
-        // A refused account stays refused; waiting longer cannot sign it in.
-        if (error instanceof AgentAccountRefusedError || error instanceof AgentConfigurationError) throw error;
-        lastCheckError = error;
-      }
-      if (exited) {
-        const detail = terminalText(output) || (lastCheckError instanceof Error ? lastCheckError.message : '');
-        throw new Error(`Antigravity closed before sign-in finished.${detail ? ` ${detail}` : ''}`);
-      }
-      if (Date.now() >= deadline) {
-        throw new Error('Antigravity sign-in timed out after 10 minutes.');
-      }
-    }
-  } catch (error) {
-    if (signal.aborted) throw new Error('Antigravity sign-in was cancelled.');
-    throw error;
-  } finally {
-    await retire();
+    stdout.close();
+    stderr.close();
   }
-}
-
-/** The interactive run needs a terminal to start its browser sign-in. POSIX
- * gets a pseudo-terminal from `script`; Windows gives a detached console
- * process its own visible window. On Windows, `agy` may be a `.cmd`/`.bat`
- * shim, which Node refuses to start directly (`spawn EINVAL`), so it starts
- * the way every other Agent CLI does. */
-export function antigravitySignInLaunch(
-  executable: string,
-  platform: NodeJS.Platform = process.platform,
-): AgentCliLaunch {
-  if (platform === 'win32') return agentCliLaunch(executable, [], platform);
-  return {
-    command: 'script',
-    args: platform === 'darwin'
-      ? ['-q', '/dev/null', executable]
-      : ['-q', '-e', '-c', shellQuote(executable), '/dev/null'],
-  };
-}
-
-function spawnAntigravitySignIn(executable: string): ChildProcess {
-  const { command, args, windowsVerbatimArguments } = antigravitySignInLaunch(executable);
-  const options = {
-    cwd: os.tmpdir(),
-    env: agentCliEnv({}, [commandDir(executable)]),
-    detached: true,
-    windowsVerbatimArguments,
-  };
-  if (process.platform === 'win32') {
-    return spawn(command, args, { ...options, stdio: 'ignore', windowsHide: false });
-  }
-  // StashBase does not relay terminal input. Node's piped stdin is a socket,
-  // which macOS script rejects during tcgetattr before it starts the CLI.
-  // /dev/null lets script create the CLI's own pseudo-terminal normally.
-  return spawn(command, args, { ...options, stdio: ['ignore', 'pipe', 'pipe'] });
-}
-
-function shellQuote(value: string): string {
-  return `'${value.replace(/'/g, `'\\''`)}'`;
-}
-
-function delay(ms: number, signal: AbortSignal): Promise<void> {
-  return new Promise((resolve, reject) => {
-    const timer = setTimeout(() => { signal.removeEventListener('abort', abort); resolve(); }, ms);
-    const abort = () => { clearTimeout(timer); reject(signal.reason); };
-    signal.addEventListener('abort', abort, { once: true });
-  });
-}
-
-/** The readable tail of a terminal transcript, without escape sequences. */
-function terminalText(output: string): string {
-  return output
-    // eslint-disable-next-line no-control-regex
-    .replace(/\u001b\[[0-?]*[ -/]*[@-~]|\u001b\][^\u0007]*(?:\u0007|\u001b\\)/g, '')
-    .replace(/\s+/g, ' ')
-    .trim()
-    .slice(-600);
 }
 
 function lastJsonObject(text: string): Record<string, unknown> | null {

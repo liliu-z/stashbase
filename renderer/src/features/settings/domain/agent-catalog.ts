@@ -10,6 +10,7 @@
  * meet, so a rename on the wire is an adapter change rather than a sweep
  * through the panel.
  */
+import type { AgentSignInAttempt } from '@/contracts/agent-runtime';
 import type { AgentId } from '@/shared/domain/agent-id';
 
 /** The four staged-preparation segments the track renders, in order, plus the
@@ -65,6 +66,7 @@ export type AgentPreparation =
       readonly note: string | null;
       /** While signing in: the provider page the runtime's login printed. */
       readonly signInUrl?: string;
+      readonly signInAttempt?: AgentSignInAttempt;
     }
   | { readonly kind: 'ready' }
   | { readonly kind: 'failed'; readonly failure: AgentPreparationFailure };

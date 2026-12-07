@@ -1,3 +1,4 @@
+import type { AgentPreparationRequestOptions } from '@/contracts/agent-runtime';
 import type { ReferralPort } from '@/features/settings/application/referral-port';
 import type {
   AccountOffer,
@@ -35,6 +36,7 @@ export interface AgentRuntimePort {
     id: AgentId,
     action: 'check' | 'bootstrap' | 'login' | 'stop' | 'update',
     signal: AbortSignal,
+    options?: AgentPreparationRequestOptions,
   ): Promise<AgentCatalog>;
   updateDebug(patch: AgentDebugPatch, signal: AbortSignal): Promise<AgentCatalog>;
   getAllowance(signal: AbortSignal, generation?: string): Promise<AgentAllowance>;

@@ -21,6 +21,7 @@ import {
   updateAgentBootstrap,
 } from '../agent-runtime-installer.ts';
 import type { AgentId } from '../../shared/agent-protocol.ts';
+import { agentStopRequestSchema, antigravitySignInRequestSchema } from '../../shared/protocols/http/agent-runtime.ts';
 import { isNativeAgentId } from '../native-agents.ts';
 
 function agentId(value: unknown): AgentId | null {
@@ -116,7 +117,16 @@ export function mount(app: express.Express): void {
       return;
     }
     try {
-      loginAgentBootstrap(id);
+      if (id === 'antigravity' && req.body?.enterprise !== undefined) {
+        const selection = antigravitySignInRequestSchema.safeParse(req.body);
+        if (!selection.success) {
+          res.status(400).json({ error: 'Invalid Antigravity sign-in option.' });
+          return;
+        }
+        loginAgentBootstrap(id, selection.data.enterprise);
+      } else {
+        loginAgentBootstrap(id);
+      }
       res.status(202).json(await agentCatalogResponse());
     } catch (error) {
       sendError(res, error);
@@ -134,14 +144,19 @@ export function mount(app: express.Express): void {
       return;
     }
     try {
-      await stopAgentBootstrap(id);
+      const target = req.body?.signInAttemptId === undefined ? undefined : agentStopRequestSchema.safeParse(req.body);
+      if (target?.success === false) {
+        res.status(400).json({ error: 'Invalid sign-in attempt.' });
+        return;
+      }
+      await stopAgentBootstrap(id, target?.data.signInAttemptId);
       res.json(await agentCatalogResponse());
     } catch (error) {
       sendError(res, error);
     }
   });
 
-  /** Update through the provider's official native installer. Offered where a chat
+  /** Update through the provider's official updater or installer. Offered where a chat
    * reports the runtime too old for its model and on the Settings row; the
    * provider owns the resulting installation and old npm copies stay intact. */
   app.post('/api/terminal/clis/:id/update', async (req, res) => {

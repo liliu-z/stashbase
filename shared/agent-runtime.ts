@@ -33,6 +33,13 @@ export type AgentBootstrapFailureCode =
 export type AgentBootstrapManualRecovery = 'install-command' | 'mcp-settings';
 export type AgentBootstrapAction = 'bootstrap' | 'login' | 'update';
 
+export interface AgentSignInAttempt {
+  id: string;
+  enterprise?: true | undefined;
+}
+
+export type AgentPreparationRequestOptions = { enterprise: true } | { signInAttemptId: string };
+
 export interface AgentBootstrapFailure {
   stage: AgentBootstrapFailureStage;
   code: AgentBootstrapFailureCode;
@@ -50,6 +57,7 @@ export interface AgentBootstrapStatus {
   /** While signing in: the provider page the runtime's own login printed,
    * for a browser that did not open by itself. */
   signInUrl?: string;
+  signInAttempt?: AgentSignInAttempt;
   failure?: AgentBootstrapFailure;
 }
 
@@ -78,7 +86,7 @@ export interface AgentRuntimeDebugState {
  * model it ran when nothing was chosen, and when that was read. A property
  * of the runtime rather than of any chat, remembered by the server. */
 export interface AgentModelCatalog {
-  models: import('./agent-protocol.ts').AgentModel[];
+  models: import('./protocols/agent-model').AgentModel[];
   defaultModel?: string;
   readAt: string;
 }
@@ -93,7 +101,7 @@ export interface AgentUpgradeOffer {
 }
 
 export interface Agent {
-  id: import('./agent-protocol.ts').AgentId;
+  id: import('./protocols/websocket/agent-session').AgentId;
   label: string;
   vendor: string;
   installHint: string;

@@ -25,12 +25,16 @@ export function AgentRuntimesPanel({
   const account = useAccountView();
   const runtimes = useAgentRuntimes(agentRuntimeApi);
 
-  const onAction = (action: AgentRuntimeAction, runtime: AgentRuntime) => {
-    if (action.kind === 'login') runtimes.login(runtime.id);
+  const onAction = (action: AgentRuntimeAction, runtime: AgentRuntime, enterprise?: true) => {
+    if (enterprise || action.kind === 'login') runtimes.login(runtime.id, enterprise);
     else if (action.kind === 'update') runtimes.update(runtime.id);
     else runtimes.install(runtime.id);
   };
-  const onStop = (runtime: AgentRuntime) => runtimes.stop(runtime.id);
+  const onStop = (runtime: AgentRuntime) => {
+    if (runtime.preparation.kind === 'running') {
+      runtimes.stop(runtime.id, runtime.preparation.signInAttempt?.id);
+    }
+  };
   const onOpenSignIn = (url: string) => void account.openExternal(url);
 
   const { catalog } = runtimes;

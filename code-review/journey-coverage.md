@@ -49,6 +49,38 @@ The map is navigation, not proof that every caller has been reviewed.
 
 ## J01: Onboarding
 
+**Antigravity sign-in (2026-12-07):** Chat first-send and Settings use the
+shared runtime sign-in coordinator. Antigravity now starts provider-owned
+browser OAuth through `agy acp` without a terminal. It exposes the printed
+Google URL as a fallback when it has a local callback. After ACP confirms
+authorization, the coordinator checks that the account can use Antigravity
+before configuring MCP. An explicit reauthentication does not accept cached
+sign-in, and a newer refusal cannot be cleared by an earlier attempt.
+Use Gemini Enterprise selects the business OAuth method in both entry points.
+Older runtimes can reuse a saved sign-in and must update to start browser
+authorization. Existing managed installations use `agy update`; a CLI
+that still lacks ACP after the update fails the installation stage.
+Standalone `usage` is preferred when advertised because a signed-out `agy`
+1.5.25 reports its state directly; the legacy slash-command check could enter
+its own OAuth wait. Focused checks cover selection of the read-only command,
+ACP completion followed by account refusal, enterprise method selection,
+joining an enterprise flow across windows, attempt-scoped cancellation,
+accurate diagnostics, fallback link validation, and successful and
+ineffective updates. Controlled onboarding tests cover native sign-in
+and a completed first reply for Codex and Claude. In the rebuilt macOS app, clicking Sign in in
+the isolated profile reached the browser wait, and the official `agy` 1.5.25
+recorded opening the browser for `oauth-personal` with a loopback callback.
+Stop waiting restored the sign-in action. The canceled attempt's old browser
+tab had no listener. A fresh attempt received Google authorization; `agy`
+reported a macOS Keychain write timeout and used its fallback. StashBase
+reached Ready and completed a real reply, then reused the sign-in and
+completed another reply after reopening the private profile. The official
+1.5.25 CLI opened an enterprise browser authorization from a fresh profile
+and ran its signed-out updater with the latest version already installed.
+Enterprise authorization and first reply, an actual upgrade from a legacy
+version, fresh Codex and Claude OAuth, and Windows authorization and browser
+foreground behavior remain unverified.
+
 **Microsoft Store distribution (2026-11-25):** The Windows release Adapter
 produces an unsigned MSIX submission artifact through MakeAppx; the manual
 `build-msix.yml` path reuses the same Adapter after the exact-commit CI gate.

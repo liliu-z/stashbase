@@ -538,16 +538,20 @@ The updater re-enables the window and can be retried after the draft is resolved
   credential. Bounded probe output remains available in diagnostics.
   The chat catalog maps the host's `retryAction: login` to its
   sign-in prerequisite, so first-send and Settings follow the same recovery.
-  Stop ends only a running sign-in; a stop that finds another
-  run in its place leaves that run alone and answers at once.
+  Stop ends only a running sign-in. Antigravity publishes the active sign-in
+  attempt so a stop from an older window cannot cancel its replacement.
   While a flight runs, its status carries the step sentence the service wrote
   and, during browser sign-in, the complete `https` page the login command
   printed when its OAuth redirect stays on loopback; the first-send prompt and
   Settings both present them. Claude prints a page that redirects to its
   provider for a pasted code, and login stdin is not relayed, so it carries none.
-  Only identical explicit actions share a flight; a conflicting action receives
+  Only identical explicit actions share a flight, including the chosen
+  Antigravity sign-in option. A conflicting action receives
   an HTTP 409 and never observes another operation as its own success. Startup
   discovery may observe an existing flight without changing its intent.
+  Chat follows an existing Antigravity sign-in without reopening the same
+  enterprise flow when it succeeds. A failed attempt it observed is shown
+  even if it ended before the next catalog read.
   Installation has an eight-minute host deadline, installer-script downloads a
   one-minute deadline, and browser sign-in a ten-minute deadline. Timeout awaits
   process-tree retirement before releasing the flight. Renderer polling allows
@@ -577,8 +581,13 @@ The updater re-enables the window and can be retried after the draft is resolved
   cannot clear it.
   A refusal survives concurrent and later local status checks, even when the
   CLI reports cached credentials as signed in. Only an explicit successful
-  sign-in clears it; that sign-in waits for the login command itself. Sign-in failures keep the login's last output with URL query strings
-  removed. A provider that refuses a signed-in account
+  sign-in clears it. Claude and Codex wait for their explicit login command;
+  Antigravity waits for ACP `authenticate` and then checks readiness with
+  `usage` before writing MCP settings. If the initial readiness check found an
+  existing usable sign-in, Antigravity reuses that result. A refusal from a
+  newer session cannot be cleared by an earlier check.
+  Sign-in failure diagnostics remove query strings and fragments from the
+  login's captured URLs. A provider that refuses a signed-in account
   (`AgentAccountRefusedError`, code `account-refused`) offers a recheck
   instead, because signing in again cannot change its answer. Setup errors retain bounded stdout/stderr and
   nested network causes, with agent/action/stage context. Settings and chat
@@ -591,6 +600,9 @@ The updater re-enables the window and can be retried after the draft is resolved
   executable overrides remain authoritative. Updates preserve old npm copies;
   success requires verification and subsequent discovery of the native launcher.
   Overrides outside the native layout do not offer in-app updates.
+  Antigravity updates an existing managed native launcher with `agy update`,
+  because its installer exits successfully when the launcher already exists.
+  The resulting launcher must run and advertise ACP before setup continues.
 - Installer completion means successful native exit plus verified discoverable
   output. Own temporary scripts and descendant cancellation; neither cleanup nor
   shell wrappers may mask failure. Do not redirect official installs into private
@@ -630,19 +642,28 @@ The updater re-enables the window and can be retried after the draft is resolved
 - `server/native-agents.ts` owns each bring-your-own CLI's names, executable
   overrides, npm package, official installer, and Windows bin directory.
   Discovery, installation, readiness, and the CLI listing read them there.
-  Antigravity readiness runs `agy --output-format json -p /usage`, which needs
-  the cached sign-in but starts no turn. Its sign-in entry runs that same check
-  before starting a terminal: a signed-in account returns immediately and a
+  Antigravity readiness prefers the standalone `agy usage --output-format json`
+  advertised by the CLI, which can report a missing sign-in without opening
+  OAuth. Older CLIs use the read-only `agy --output-format json -p /usage`;
+  explicit signed-out output from a timed-out legacy probe still proves sign-out.
+  The sign-in entry runs that same check
+  before starting browser authorization: a signed-in account returns immediately and a
   refused account or explicit backend configuration failure keeps its error
   without opening login. A check that cannot
-  answer starts the terminal, because an answer it does not recognize may be a
+  answer can start browser authorization, because an unrecognized answer may be a
   signed-out account, and the readiness failure it leaves names sign-in as its
   retry action. Cancellation
-  during that check cannot start a terminal or report success.
-  `agy` has no login command, so its
-  sign-in gives an interactive `agy` a pseudo-terminal (`script`) or, on Windows,
-  its own console, polls readiness, and retires that run after success,
-  cancellation, or the shared ten-minute deadline.
+  during that check cannot start authorization or report success.
+  Antigravity uses `agy acp` over pipes without a terminal. The host negotiates
+  the browser method via `initialize` and sends `authenticate`. The CLI owns
+  the browser launch, loopback callback and credential storage. A printed link
+  is offered only if it is a Google authorization page with a local callback.
+  The default method honors the CLI's existing OAuth choice. An explicit
+  Gemini Enterprise request selects `oauth-business` from a fresh profile
+  and requests browser authorization even if credentials are already cached.
+  User cancellation and the ten-minute deadline retire the owned process tree
+  before the flight resolves. An older CLI can continue with previously saved
+  credentials; starting a new sign-in requires a runtime with ACP browser auth.
 - Each OpenQuill chat owns an authenticated loopback OpenCode process; each Codex
   chat owns its app-server/thread. After a StashBase Agent turn, the host may prepare one
   unused OpenCode process and its MCP connection for the next chat. Claiming that

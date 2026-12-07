@@ -19,7 +19,7 @@ import {
 } from './agent-runtime-paths.ts';
 import { probeAgentCommand } from './agent-probe.ts';
 import { agentCliLaunch } from './agent-cli-launch.ts';
-import { AgentAccountRefusedError, AgentAuthenticationRequiredError, AgentConfigurationError, agentSetupDiagnostic } from './agent-setup-diagnostic.ts';
+import { AgentAccountRefusedError, AgentAuthenticationRequiredError, AgentBrowserSignInUnsupportedError, AgentConfigurationError, agentSetupDiagnostic, loginOutputDetail } from './agent-setup-diagnostic.ts';
 import { classifyAgentTurnFailure, type AgentTurnFailure } from './agent-turn-failure.ts';
 import { ensureAgentMcp } from './agent-mcp.ts';
 import {
@@ -36,7 +36,7 @@ import {
   nativeAgentCliSpec,
   nativeAgentInstallerUrl,
 } from './native-agents.ts';
-import { antigravityIsAuthenticated, loginToAntigravity } from './antigravity-setup.ts';
+import { antigravityHasAcp, antigravityIsAuthenticated, loginToAntigravity } from './antigravity-setup.ts';
 import { terminateExtractorTree as terminateInstallerTree, waitForExtractorTree } from './extractor-process.ts';
 import type {
   AgentBootstrapFailureCode,
@@ -60,9 +60,10 @@ export interface AgentLoginOptions {
    * still reads the stored credential as signed in, so only the login's
    * own completion can show that a new sign-in happened. */
   reauthenticate?: boolean;
-  /** No stored sign-in was found and the runtime is opening its provider's
-   * page: from here on the wait is the reader's, not StashBase's. */
-  onBrowserSignIn?(): void;
+  /** Explicitly request Antigravity's Gemini Enterprise browser flow. */
+  enterprise?: true;
+  /** The runtime is starting the provider's browser authorization. */
+  onSignInStarted?(enterprise?: true): void;
   /** The provider page the CLI printed, for a browser that did not open. */
   onSignInUrl?(url: string): void;
 }
@@ -70,11 +71,12 @@ export interface AgentLoginOptions {
 export interface AgentBootstrapDependencies {
   resolveExecutable(id: NativeAgentId, options?: { probeLoginShell?: boolean; signal?: AbortSignal }): string | null | Promise<string | null>;
   resolveNativeExecutable(id: NativeAgentId): string | null;
-  installRuntime(id: NativeAgentId, update: (next: ProgressUpdate) => void, signal: AbortSignal): Promise<void>;
+  installRuntime(id: NativeAgentId, update: (next: ProgressUpdate) => void, signal: AbortSignal, action: 'bootstrap' | 'update'): Promise<void>;
   /** Run the installed executable once; throws when it cannot start. */
   verifyExecutable(id: NativeAgentId, executable: string, signal: AbortSignal): Promise<void>;
   isAuthenticated(id: NativeAgentId, executable: string, signal?: AbortSignal): boolean | Promise<boolean>;
-  login(id: NativeAgentId, executable: string, signal: AbortSignal, options: AgentLoginOptions): Promise<void>;
+  /** `verified` means the login itself already checked readiness. */
+  login(id: NativeAgentId, executable: string, signal: AbortSignal, options: AgentLoginOptions): Promise<void | 'verified'>;
   configureMcp(id: NativeAgentId): void;
   consumeFailure(stage: 'installation' | 'authentication' | 'mcp'): boolean;
 }
@@ -91,11 +93,15 @@ export class AgentBootstrapCoordinator {
   private readonly statuses = new Map<NativeAgentId, AgentBootstrapStatus>();
   private readonly controllers = new Map<NativeAgentId, AbortController>();
   private readonly runs = new Map<NativeAgentId, Promise<void>>();
-  private readonly actions = new Map<NativeAgentId, AgentBootstrapAction | 'connect'>();
+  private readonly actions = new Map<NativeAgentId, {
+    kind: AgentBootstrapAction | 'connect';
+    enterprise?: true;
+    enterpriseBrowser?: true;
+  }>();
   private readonly attempts = new Map<NativeAgentId, string>();
   private readonly diagnostics = new Map<NativeAgentId, ErrorDiagnostic>();
   /** Runtimes whose provider refused the stored sign-in since it last became ready. */
-  private readonly refusedSignIns = new Map<NativeAgentId, string>();
+  private readonly refusedSignIns = new Map<NativeAgentId, Error>();
   /** Only a completed status check that found no sign-in is expected at boot.
    * Tie the marker to its exact status so a later failure cannot inherit it. */
   private readonly signedOutStatuses = new WeakSet<AgentBootstrapStatus>();
@@ -108,7 +114,18 @@ export class AgentBootstrapCoordinator {
   ) {}
 
   status(id: NativeAgentId): AgentBootstrapStatus {
-    return this.statuses.get(id) ?? IDLE_STATUS;
+    const status = this.statuses.get(id) ?? IDLE_STATUS;
+    const action = this.actions.get(id);
+    const attemptId = this.attempts.get(id);
+    if (id === 'antigravity' && action?.kind === 'login' && attemptId &&
+        (status.phase === 'configuring' || status.phase === 'authenticating')) {
+      const enterprise = action.enterpriseBrowser ?? action.enterprise;
+      return {
+        ...status,
+        signInAttempt: { id: attemptId, ...(enterprise ? { enterprise } : {}) },
+      };
+    }
+    return status;
   }
 
   isExpectedSignOut(id: NativeAgentId, status = this.status(id)): boolean {
@@ -119,17 +136,18 @@ export class AgentBootstrapCoordinator {
     return this.start(id, 'bootstrap', { probeLoginShell: true });
   }
 
-  login(id: NativeAgentId): AgentBootstrapStatus {
-    return this.start(id, 'login', { probeLoginShell: true });
+  login(id: NativeAgentId, enterprise?: true): AgentBootstrapStatus {
+    return this.start(id, 'login', { probeLoginShell: true, enterprise });
   }
 
   /** A provider refusal invalidates readiness without deleting its credentials. */
   requireSignIn(id: NativeAgentId, message: string): void {
-    this.refusedSignIns.set(id, message);
+    const refusal = new AgentAuthenticationRequiredError(message);
+    this.refusedSignIns.set(id, refusal);
     // Keep an in-flight preparation visible until it retires; its auth
     // check must honor this refusal. An explicit login owns its recovery.
     if (this.runs.has(id)) return;
-    this.fail(id, 'login', 'authentication', 'authentication-required', new Error(message));
+    this.fail(id, 'login', 'authentication', 'authentication-required', refusal);
   }
 
   /** A live session's error or exit classified as a sign-in refusal
@@ -144,7 +162,7 @@ export class AgentBootstrapCoordinator {
     return this.start(id, 'connect', discovery, source);
   }
 
-  /** Run the official standalone installer, then reconnect authentication and
+  /** Run the official updater or installer, then reconnect authentication and
    * MCP using the verified native copy. Existing npm installations stay intact. */
   update(id: NativeAgentId): AgentBootstrapStatus {
     return this.start(id, 'update', { probeLoginShell: true });
@@ -153,13 +171,13 @@ export class AgentBootstrapCoordinator {
   private start(
     id: NativeAgentId,
     action: AgentBootstrapAction | 'connect',
-    options?: { probeLoginShell?: boolean },
+    options?: { probeLoginShell?: boolean; enterprise?: true },
     source?: 'startup',
   ): AgentBootstrapStatus {
     if (this.runs.has(id)) {
-      if (action !== 'connect' && action !== this.actions.get(id)) {
-        const running = this.actions.get(id)!;
-        throw new AgentSetupBusyError(`${agentLabel(id)} is already ${ACTION_PROGRESS[running]}.`);
+      const running = this.actions.get(id)!;
+      if (action !== 'connect' && (action !== running.kind || options?.enterprise !== running.enterprise)) {
+        throw new AgentSetupBusyError(`${agentLabel(id)} is already ${ACTION_PROGRESS[running.kind]}.`);
       }
       return this.status(id);
     }
@@ -176,9 +194,9 @@ export class AgentBootstrapCoordinator {
     const { signal } = controller;
     this.controllers.set(id, controller);
     this.diagnostics.delete(id);
-    this.actions.set(id, action);
-    // `authenticating` is the browser step alone, the one place the reader can
-    // stop a wait; every check before it is StashBase's own, and configuring.
+    this.actions.set(id, { kind: action, enterprise: options?.enterprise });
+    // `authenticating` waits on the reader, who can stop the sign-in. The
+    // preceding readiness checks run under `configuring`.
     this.statuses.set(id, {
       phase: action === 'update' ? 'installing' : 'configuring',
       message: `Checking ${agentLabel(id)}…`,
@@ -220,7 +238,7 @@ export class AgentBootstrapCoordinator {
           try {
             await this.dependencies.installRuntime(id, (next) => {
               if (!signal.aborted) this.statuses.set(id, { phase: 'installing', ...next });
-            }, signal);
+            }, signal, action === 'update' ? 'update' : 'bootstrap');
           } finally {
             clearTimeout(timer);
           }
@@ -240,24 +258,14 @@ export class AgentBootstrapCoordinator {
         stage = 'authentication';
         reportStage(stage, 'started');
         this.statuses.set(id, { phase: 'configuring', message: `Checking ${agentLabel(id)} sign-in…` });
-        if (action === 'login') {
-          const browser = `Finish signing in to ${agentLabel(id)} in your browser.`;
-          await this.dependencies.login(id, executable, signal, {
-            reauthenticate: this.refusedSignIns.has(id),
-            // The login checks for a sign-in already in place first, and that
-            // check is still StashBase's own step: the reader is asked for the
-            // browser only once the runtime opens it.
-            onBrowserSignIn: () => {
-              if (!signal.aborted) this.statuses.set(id, { phase: 'authenticating', message: browser });
-            },
-            onSignInUrl: (signInUrl) => {
-              if (!signal.aborted) this.statuses.set(id, { phase: 'authenticating', message: browser, signInUrl });
-            },
-          });
-          signal.throwIfAborted();
-        }
-        if (!await this.checkAuthentication(id, executable, action, signal)) return;
+        const refusalAtStart = this.refusedSignIns.get(id);
+        if (!await this.prepareAuthentication(id, executable, action, signal, options?.enterprise)) return;
         signal.throwIfAborted();
+        const newRefusal = this.refusedSignIns.get(id);
+        if (newRefusal && newRefusal !== refusalAtStart) {
+          this.fail(id, action, stage, 'authentication-required', newRefusal, undefined, 'login');
+          return;
+        }
         reportStage(stage, 'success');
         stage = 'mcp';
         reportStage(stage, 'started');
@@ -276,6 +284,14 @@ export class AgentBootstrapCoordinator {
         }
         if (!signal.aborted && error instanceof AgentConfigurationError) {
           this.fail(id, action, stage, 'authentication-check-failed', error, undefined, 'bootstrap');
+          return;
+        }
+        if (!signal.aborted && error instanceof AgentBrowserSignInUnsupportedError) {
+          const inApp = agentSupportsInAppUpdate(id);
+          const recovery = inApp ? error : new Error(
+            'Update the Antigravity executable configured for StashBase, then retry sign-in.',
+          );
+          this.fail(id, action, stage, 'authentication-check-failed', recovery, undefined, inApp ? 'update' : 'login');
           return;
         }
         const code = !signal.aborted && error instanceof AgentAccountRefusedError ? 'account-refused' : 'operation-failed';
@@ -327,13 +343,13 @@ export class AgentBootstrapCoordinator {
       const refusal = this.refusedSignIns.get(id);
       if (authenticated && (refusal === undefined || action === 'login')) return true;
       this.fail(id, action, 'authentication', 'authentication-required',
-        new Error(refusal ?? `${agentLabel(id)} is installed, but it is not signed in.`), undefined, 'login');
+        refusal ?? new Error(`${agentLabel(id)} is installed, but it is not signed in.`), undefined, 'login');
       if (!authenticated && refusal === undefined) this.signedOutStatuses.add(this.status(id));
     } catch (error) {
       // A stop or timeout is the run's to report, not a failed check.
       if (signal.aborted) throw error;
       if (error instanceof AgentAuthenticationRequiredError) {
-        this.refusedSignIns.set(id, error.message);
+        this.refusedSignIns.set(id, error);
         this.fail(id, action, 'authentication', 'authentication-required', error, undefined, 'login');
         return false;
       }
@@ -365,6 +381,34 @@ export class AgentBootstrapCoordinator {
     return false;
   }
 
+  private async prepareAuthentication(
+    id: NativeAgentId, executable: string, action: AgentBootstrapAction | 'connect', signal: AbortSignal,
+    enterprise?: true,
+  ): Promise<boolean> {
+    if (action === 'login') {
+      const browser = `Finish signing in to ${agentLabel(id)} in your browser. Switch to the browser if it stays in the background.`;
+      const refusal = this.refusedSignIns.get(id);
+      const result = await this.dependencies.login(id, executable, signal, {
+        reauthenticate: refusal !== undefined,
+        ...(enterprise ? { enterprise } : {}),
+        onSignInStarted: (enterpriseBrowser) => {
+          if (signal.aborted) return;
+          if (enterpriseBrowser) this.actions.get(id)!.enterpriseBrowser = enterpriseBrowser;
+          this.statuses.set(id, { phase: 'authenticating', message: browser });
+        },
+        onSignInUrl: (signInUrl) => {
+          if (!signal.aborted) this.statuses.set(id, { phase: 'authenticating', message: browser, signInUrl });
+        },
+      });
+      signal.throwIfAborted();
+      if (result === 'verified') return true;
+      if (id === 'antigravity') {
+        this.statuses.set(id, { phase: 'configuring', message: 'Checking Antigravity sign-in…' });
+      }
+    }
+    return this.checkAuthentication(id, executable, action, signal);
+  }
+
   private configure(id: NativeAgentId, action: AgentBootstrapAction | 'connect'): void {
     if (action !== 'connect' && this.dependencies.consumeFailure('mcp')) {
       this.fail(id, action, 'mcp', 'simulated', new Error('Simulated MCP configuration failure.'));
@@ -384,14 +428,15 @@ export class AgentBootstrapCoordinator {
     return this.status(id);
   }
 
-  /** The reader stopped waiting on a browser sign-in that may never come
-   * back. The run's own cancellation retires its processes, and the answer is
+  /** The reader stopped waiting on a sign-in. The run's own cancellation
+   * retires its processes, and the answer is
    * the status it settles on. Only a sign-in waits on the reader: a stop that
    * arrives once another kind of run has taken its place, such as an update
    * or a background connection, leaves that run alone and answers at once. */
-  async stop(id: NativeAgentId): Promise<AgentBootstrapStatus> {
+  async stop(id: NativeAgentId, signInAttemptId?: string): Promise<AgentBootstrapStatus> {
     const controller = this.controllers.get(id);
-    if (!controller || this.actions.get(id) !== 'login') return this.status(id);
+    if (!controller || this.actions.get(id)?.kind !== 'login') return this.status(id);
+    if (signInAttemptId && signInAttemptId !== this.attempts.get(id)) return this.status(id);
     this.stopped.add(id);
     controller.abort();
     return this.wait(id);
@@ -499,17 +544,6 @@ function redirectsToThisMachine(page: string): boolean {
   }
 }
 
-/** Login output kept for a failure: one line, without the query strings that
- * carry a sign-in attempt's own state. */
-function loginOutputDetail(output: string): string {
-  return output
-    .replace(/\u001b\[[0-?]*[ -/]*[@-~]/g, '')
-    .replace(/(https?:\/\/[^\s?#"'<>]+)[?#][^\s"'<>]*/g, '$1')
-    .replace(/\s+/g, ' ')
-    .trim()
-    .slice(-800);
-}
-
 export interface AgentLoginLimits {
   isAuthenticated: (id: NativeAgentId, executable: string, signal: AbortSignal) => Promise<boolean>;
   pollMs: number;
@@ -532,13 +566,16 @@ export async function loginToAgent(
   signal: AbortSignal,
   options: AgentLoginOptions = {},
   overrides: Partial<AgentLoginLimits> = {},
-): Promise<void> {
+): Promise<void | 'verified'> {
   signal.throwIfAborted();
+  const isAuthenticated = overrides.isAuthenticated ?? agentIsAuthenticated;
   if (id === 'antigravity') {
-    return loginToAntigravity(executable, signal, {}, { onBrowserSignIn: options.onBrowserSignIn });
+    return loginToAntigravity(executable, signal, options, {
+      timeoutMs: overrides.timeoutMs ?? AGENT_LOGIN_TIMEOUT_MS,
+      isAuthenticated: (command, attempt) => isAuthenticated(id, command, attempt),
+    });
   }
   const label = agentLabel(id);
-  const isAuthenticated = overrides.isAuthenticated ?? agentIsAuthenticated;
   const signedIn = async () => {
     try {
       return await isAuthenticated(id, executable, signal);
@@ -550,7 +587,6 @@ export async function loginToAgent(
   const watch = !options.reauthenticate;
   if (watch && await signedIn()) return;
   signal.throwIfAborted();
-  options.onBrowserSignIn?.();
   const launch = agentCliLaunch(executable, id === 'claude' ? ['auth', 'login'] : ['login']);
   const child = spawn(launch.command, launch.args, {
     env: agentCliEnv({}, [commandDir(executable)]),
@@ -561,6 +597,7 @@ export async function loginToAgent(
   });
   let exited = false;
   const completion = waitForExtractorTree(child).finally(() => { exited = true; });
+  child.once('spawn', () => { if (!signal.aborted) options.onSignInStarted?.(); });
   let output = '';
   let signInUrl: string | undefined;
   const append = (chunk: Buffer | string) => {
@@ -639,17 +676,17 @@ export function beginAgentBootstrap(id: NativeAgentId): AgentBootstrapStatus {
   return agentBootstrapCoordinator.begin(id);
 }
 
-export function loginAgentBootstrap(id: NativeAgentId): AgentBootstrapStatus {
-  return agentBootstrapCoordinator.login(id);
+export function loginAgentBootstrap(id: NativeAgentId, enterprise?: true): AgentBootstrapStatus {
+  return agentBootstrapCoordinator.login(id, enterprise);
 }
 
 /** Stop waiting on a preparation the reader started, such as a browser
  * sign-in. Authorization already given in the browser is not revoked. */
-export function stopAgentBootstrap(id: NativeAgentId): Promise<AgentBootstrapStatus> {
-  return agentBootstrapCoordinator.stop(id);
+export function stopAgentBootstrap(id: NativeAgentId, signInAttemptId?: string): Promise<AgentBootstrapStatus> {
+  return agentBootstrapCoordinator.stop(id, signInAttemptId);
 }
 
-/** Updates use each provider's standalone installer. Explicit executable
+/** Updates use each provider's installer or updater. Explicit executable
  * overrides outside that layout cannot be replaced by an in-app update. */
 export function agentSupportsInAppUpdate(id: NativeAgentId): boolean {
   const override = agentCliOverride(agentCliSpec(id));
@@ -687,9 +724,19 @@ async function installNativeRuntime(
   id: NativeAgentId,
   update: (next: ProgressUpdate) => void,
   signal: AbortSignal,
+  action: 'bootstrap' | 'update',
 ): Promise<void> {
   if (id === 'claude') return installClaude(update, signal);
-  if (id === 'antigravity') return installAntigravity(update, signal);
+  if (id === 'antigravity') {
+    const managed = action === 'update' ? resolveNativeExecutable(id) : null;
+    if (managed) {
+      update({ message: 'Updating Antigravity…' });
+      await updateAntigravity(managed, signal);
+      update({ progress: 1, message: 'Antigravity is up to date.' });
+      return;
+    }
+    return installAntigravity(update, signal);
+  }
   return installCodex(update, signal);
 }
 
@@ -807,6 +854,25 @@ function claudeInstallerScriptRunner(
 
 const ANTIGRAVITY_INSTALLER = nativeAgentInstallerUrl('antigravity');
 
+/** The install script exits early for an existing binary. Let the managed
+ * executable update itself and check the replacement before reconnecting. */
+export async function updateAntigravity(executable: string, signal: AbortSignal): Promise<void> {
+  const env = agentCliEnv({}, [commandDir(executable)]);
+  const result = await probeAgentCommand(executable, ['update'], { env, signal, timeoutMs: INSTALLATION_TIMEOUT_MS });
+  if (result.status !== 0) {
+    const detail = loginOutputDetail(`${result.stderr}\n${result.stdout}`);
+    throw new Error(`Antigravity update failed (exit ${result.status ?? 'unknown'}).${detail ? `\n${detail}` : ''}`);
+  }
+  await verifyAgentExecutable(executable, 'Antigravity', env, 20_000, signal);
+  await verifyAntigravityAcp(executable, signal);
+}
+
+async function verifyAntigravityAcp(executable: string, signal: AbortSignal): Promise<void> {
+  if (!await antigravityHasAcp(executable, signal)) {
+    throw new Error('The Antigravity installation does not support browser sign-in. Install the latest Antigravity CLI, then retry.');
+  }
+}
+
 /** Antigravity's official installer downloads a verified `agy` release into
  * `~/.local/bin` (`%LOCALAPPDATA%\agy\bin` on Windows) and owns the user's
  * PATH profile, like the other providers' installers. Its POSIX script is
@@ -840,6 +906,7 @@ async function installAntigravity(
     );
   }
   await verifyExecutable(executable, 'Antigravity', agentCliEnv(), 20_000, signal);
+  await verifyAntigravityAcp(executable, signal);
   update({ progress: 1, message: 'Antigravity installed.' });
 }
 

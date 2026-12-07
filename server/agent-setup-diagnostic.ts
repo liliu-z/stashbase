@@ -11,6 +11,20 @@ export class AgentAuthenticationRequiredError extends Error {}
  * browser login cannot repair it; recheck after the reader fixes the config. */
 export class AgentConfigurationError extends Error {}
 
+/** The installed runtime has no browser sign-in interface StashBase can use. */
+export class AgentBrowserSignInUnsupportedError extends Error {}
+
+/** Retain the reason for a native sign-in failure without its authorization URL parameters. */
+export function redactLoginOutput(output: string): string {
+  return output
+    .replace(/\u001b\[[0-?]*[ -/]*[@-~]|\u001b\][^\u0007\u001b]*(?:\u0007|\u001b\\)/g, '')
+    .replace(/(https?:\/\/[^\s?#"'<>]+)[?#][^\s"'<>]*/gi, '$1');
+}
+
+export function loginOutputDetail(output: string): string {
+  return redactLoginOutput(output).replace(/\s+/g, ' ').trim().slice(-800);
+}
+
 /** Preserve bounded, plain-text setup diagnostics, including Node fetch causes. */
 export function agentSetupDiagnostic(error: unknown): string {
   const seen = new Set<unknown>();

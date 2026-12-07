@@ -63,11 +63,11 @@ export interface AgentRuntimesViewModel {
   /** The failure left on this runtime's row by its last preparation command. */
   failure(id: AgentId): FailureView | null;
   install(id: AgentId): void;
-  login(id: AgentId): void;
+  login(id: AgentId, enterprise?: true): void;
   /** Stops waiting on a browser sign-in; the service retires the runtime's
    *  login and leaves it signed out, so Sign in is offered again. */
-  stop(id: AgentId): void;
-  /** Updates through the provider's official native installer. */
+  stop(id: AgentId, signInAttemptId?: string): void;
+  /** Updates through the provider's official updater or installer. */
   update(id: AgentId): void;
   refreshCatalog(): void;
   updateDebug(patch: AgentDebugPatch): void;
@@ -159,9 +159,19 @@ export function useAgentRuntimes(port: AgentRuntimePort): AgentRuntimesViewModel
     failure: (id) => stateFor(id).refusal?.failure ?? null,
     install: (id) =>
       void run(id, 'install', (signal) => port.prepareAgent(id, 'bootstrap', signal)),
-    login: (id) => void run(id, 'login', (signal) => port.prepareAgent(id, 'login', signal)),
+    login: (id, enterprise?: true) =>
+      void run(id, 'login', (signal) =>
+        enterprise
+          ? port.prepareAgent(id, 'login', signal, { enterprise })
+          : port.prepareAgent(id, 'login', signal),
+      ),
     refreshCatalog: () => void catalog.refetch(),
-    stop: (id) => void run(id, 'stop', (signal) => port.prepareAgent(id, 'stop', signal)),
+    stop: (id, signInAttemptId) =>
+      void run(id, 'stop', (signal) =>
+        signInAttemptId
+          ? port.prepareAgent(id, 'stop', signal, { signInAttemptId })
+          : port.prepareAgent(id, 'stop', signal),
+      ),
     update: (id) => void run(id, 'update', (signal) => port.prepareAgent(id, 'update', signal)),
     updateDebug: (patch) => updateDebug.run(patch),
   };

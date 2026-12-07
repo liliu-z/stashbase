@@ -358,7 +358,8 @@ function ChatWorkspace({
         startedAt={access.startedAt}
         preparation={access.preparation}
         failure={access.failure}
-        onConfirm={() => void access.confirm()}
+        enterprise={access.enterprise}
+        onConfirm={(enterprise) => void access.confirm(enterprise)}
         onCancel={access.cancel}
         onOpenSignIn={onOpenExternal}
         onStopWaiting={access.stopWaiting}

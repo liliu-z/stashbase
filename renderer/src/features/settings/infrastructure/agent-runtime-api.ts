@@ -116,6 +116,7 @@ function toPreparation(wire: AgentBootstrapStatusWire | undefined): AgentPrepara
       note: wire.message ?? null,
       stage,
       ...(wire.phase === 'authenticating' && wire.signInUrl ? { signInUrl: wire.signInUrl } : {}),
+      ...(wire.signInAttempt ? { signInAttempt: wire.signInAttempt } : {}),
     };
   }
   return wire.phase === 'ready' ? { kind: 'ready' } : { kind: 'idle' };
@@ -229,8 +230,11 @@ export function createAgentRuntimeAdapter(client: HttpClient): AgentRuntimePort 
     listAgents(signal) {
       return catalog(client, '/api/terminal/clis', signal, { method: 'GET' });
     },
-    prepareAgent(id, action, signal) {
-      return catalog(client, `/api/terminal/clis/${id}/${action}`, signal, { method: 'POST' });
+    prepareAgent(id, action, signal, options) {
+      return catalog(client, `/api/terminal/clis/${id}/${action}`, signal, {
+        method: 'POST',
+        ...(options ? { body: options } : {}),
+      });
     },
     updateDebug(patch, signal) {
       return catalog(client, '/api/terminal/debug', signal, {

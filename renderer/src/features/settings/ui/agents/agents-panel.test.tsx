@@ -41,6 +41,62 @@ const codex = agentRuntime({
 });
 
 describe('AgentRuntimesPanel', () => {
+  it('offers Gemini Enterprise separately from the default Antigravity sign-in', async () => {
+    const antigravity = agentRuntime({
+      id: 'antigravity',
+      label: 'Antigravity',
+      installed: true,
+      preparation: {
+        kind: 'failed',
+        failure: {
+          note: 'Antigravity needs sign-in.',
+          refusal: 'authentication-required',
+          stage: 'authenticate',
+        },
+      },
+    });
+    const port = agentRuntimePort({
+      listAgents: vi.fn(async () => catalog([antigravity])),
+      prepareAgent: vi.fn(async () => catalog([antigravity])),
+    });
+    renderPanel(port);
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('button', { name: 'Use Gemini Enterprise' }));
+    expect(port.prepareAgent).toHaveBeenNthCalledWith(
+      1,
+      'antigravity',
+      'login',
+      expect.anything(),
+      { enterprise: true },
+    );
+    await user.click(await screen.findByRole('button', { name: 'Sign in' }));
+    expect(port.prepareAgent).toHaveBeenNthCalledWith(2, 'antigravity', 'login', expect.anything());
+  });
+
+  it('passes the observed Antigravity attempt when stopping browser sign-in', async () => {
+    const signInAttemptId = '2f85f021-81cb-4e04-9ba1-0044c3a7ddcc';
+    const antigravity = agentRuntime({
+      id: 'antigravity',
+      label: 'Antigravity',
+      installed: true,
+      preparation: {
+        kind: 'running',
+        stage: 'authenticate',
+        note: 'Finish signing in to Antigravity in your browser.',
+        signInAttempt: { id: signInAttemptId, enterprise: true },
+      },
+    });
+    const port = agentRuntimePort({
+      listAgents: vi.fn(async () => catalog([antigravity])),
+      prepareAgent: vi.fn(async () => catalog([antigravity])),
+    });
+    renderPanel(port);
+    await userEvent.setup().click(await screen.findByRole('button', { name: 'Stop waiting' }));
+    expect(port.prepareAgent).toHaveBeenCalledWith('antigravity', 'stop', expect.anything(), {
+      signInAttemptId,
+    });
+  });
+
   it('installs a not-yet-installed runtime and writes the response into the catalog', async () => {
     const port = agentRuntimePort({
       listAgents: vi.fn(async () => catalog([codex])),

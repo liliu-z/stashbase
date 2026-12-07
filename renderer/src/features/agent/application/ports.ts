@@ -1,6 +1,7 @@
 /** The agent feature's ports: the services a conversation, its catalog,
  *  and context reach through, each implemented in
  *  `infrastructure/`. */
+import type { AgentPreparationRequestOptions } from '@/contracts/agent-runtime';
 import type {
   AgentContextExtra,
   AgentHistoryExtra,
@@ -34,6 +35,7 @@ export interface AgentCatalogPort {
     id: AgentId,
     action: 'bootstrap' | 'login' | 'stop' | 'update',
     signal: AbortSignal,
+    options?: AgentPreparationRequestOptions,
   ): Promise<AgentCatalog>;
 }
 
