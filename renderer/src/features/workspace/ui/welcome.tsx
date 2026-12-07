@@ -2,8 +2,8 @@
  *  folders, the three ways to add one, and the Gallery band the caller
  *  composes in. */
 import { useQuery } from '@tanstack/react-query';
-import { FolderUp, LoaderCircle, X } from 'lucide-react';
-import { useEffect, useRef, useState, type DragEvent, type ReactNode } from 'react';
+import { LoaderCircle, X } from 'lucide-react';
+import type { ReactNode } from 'react';
 
 import { Button } from '@/components/ui/button';
 import type {
@@ -17,6 +17,7 @@ import {
   isTemporaryFolderPath,
   parentFolderPath,
 } from '@/features/workspace/domain/project';
+import { useFolderDrop } from '@/features/workspace/hooks/use-folder-drop';
 import type { ProjectEntry } from '@/features/workspace/hooks/use-project-entry';
 import { useRemoveFolder } from '@/features/workspace/hooks/use-remove-folder';
 import { focusRing } from '@/lib/focus-ring';
@@ -28,6 +29,7 @@ import { FailureLine } from '@/shared/ui/failure-notice';
 import { PathTail } from '@/shared/ui/path-tail';
 import { holdsTextSelection } from '@/shared/utils/click-intent';
 
+import { FolderDropOverlay } from './folder-drop-overlay';
 import { RemoveFolderDialog } from './remove-folder-dialog';
 
 export interface ProjectWelcomeProps {
@@ -68,10 +70,6 @@ function FramedColumn({
       {children}
     </div>
   );
-}
-
-function carriesFiles(dataTransfer: DataTransfer | null): boolean {
-  return Array.from(dataTransfer?.types ?? []).includes('Files');
 }
 
 /** The row's one action, shown on hover: a direct ✕ that asks the remove
@@ -125,60 +123,13 @@ export function ProjectWelcome({
   const project = useQuery(projectQuery(api));
   const removal = useRemoveFolder(api, lifecycle);
   const importDialog = folders.importDialog;
-  const shape = useShape();
   const sizeClasses = useSize();
-  const surfaceRef = useRef<HTMLDivElement>(null);
-  const dragDepth = useRef(0);
-  const [dragging, setDragging] = useState(false);
-
-  useEffect(() => {
-    const doc = surfaceRef.current?.ownerDocument;
-    if (!dragging || !doc) return;
-    const view = doc.defaultView;
-    const clear = () => {
-      dragDepth.current = 0;
-      setDragging(false);
-    };
-    doc.addEventListener('dragend', clear);
-    view?.addEventListener('blur', clear);
-    return () => {
-      doc.removeEventListener('dragend', clear);
-      view?.removeEventListener('blur', clear);
-    };
-  }, [dragging]);
+  const drop = useFolderDrop({
+    disabled: folders.isPending,
+    onDropFiles: folders.openDropped,
+  });
 
   if (!project.data || project.data.activeFolder || isRestoringSession) return null;
-
-  const handleDragEnter = (event: DragEvent<HTMLDivElement>) => {
-    if (folders.isPending || !carriesFiles(event.dataTransfer)) return;
-    event.preventDefault();
-    dragDepth.current += 1;
-    setDragging(true);
-  };
-
-  const handleDragOver = (event: DragEvent<HTMLDivElement>) => {
-    if (folders.isPending || !carriesFiles(event.dataTransfer)) return;
-    event.preventDefault();
-    event.dataTransfer.dropEffect = 'copy';
-  };
-
-  const handleDragLeave = (event: DragEvent<HTMLDivElement>) => {
-    if (!carriesFiles(event.dataTransfer)) return;
-    dragDepth.current = Math.max(0, dragDepth.current - 1);
-    if (dragDepth.current === 0) setDragging(false);
-  };
-
-  const handleDrop = (event: DragEvent<HTMLDivElement>) => {
-    const files = event.dataTransfer?.files;
-    const accepts =
-      !folders.isPending && (carriesFiles(event.dataTransfer) || (files?.length ?? 0) > 0);
-    dragDepth.current = 0;
-    setDragging(false);
-    if (!accepts || !files || files.length === 0) return;
-    event.preventDefault();
-    event.stopPropagation();
-    folders.openDropped(files);
-  };
 
   const { homeDirectory } = project.data;
   // The list is a memory of the places the reader works, so the scratch
@@ -241,14 +192,7 @@ export function ProjectWelcome({
   ];
 
   return (
-    <div
-      className="relative flex h-full flex-col"
-      onDragEnter={handleDragEnter}
-      onDragLeave={handleDragLeave}
-      onDragOver={handleDragOver}
-      onDrop={handleDrop}
-      ref={surfaceRef}
-    >
+    <div className="relative flex h-full flex-col" {...drop.handlers} ref={drop.surfaceRef}>
       <div className="flex h-full flex-col overflow-y-auto px-6 py-11">
         <main className="@container my-auto flex w-full flex-col items-center">
           {/* The mark is a lockup, not a paragraph: name on one line, tagline
@@ -431,35 +375,7 @@ export function ProjectWelcome({
           pending={removal.isPending}
         />
       </div>
-      {dragging && (
-        <div
-          aria-hidden="true"
-          className="pointer-events-none absolute inset-0 z-50 bg-surface-1/90 p-4 backdrop-blur-[2px]"
-          data-testid="welcome-drop-veil"
-        >
-          <div
-            className={cn(
-              'flex h-full w-full flex-col items-center justify-center gap-3 border border-dashed border-border bg-hover text-center',
-              shape.card,
-            )}
-          >
-            <div
-              className={cn(
-                'flex size-12 items-center justify-center border border-border bg-surface-2 text-muted-foreground',
-                shape.card,
-              )}
-            >
-              <FolderUp className="size-6" strokeWidth={1.5} />
-            </div>
-            <div className="flex flex-col gap-1">
-              <p className="text-title font-semibold text-foreground">Drop a folder to open it</p>
-              <p className="text-caption text-muted-foreground">
-                Release to open this local directory as a StashBase project.
-              </p>
-            </div>
-          </div>
-        </div>
-      )}
+      {drop.dragging && <FolderDropOverlay />}
     </div>
   );
 }
