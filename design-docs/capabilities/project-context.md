@@ -101,9 +101,11 @@ Skip that subtree, retain its existing index and prepared state, and identify th
 directory in the project's Search warning with a retry action, including when
 only keyword search is configured. Missing inventory is not proof of deletion.
 After access returns, Retry uses a fresh scan. It updates or removes retained
-entries normally and clears the warning after a successful run. An unreadable
-project root or unexpected scan failure still stops reconciliation without
-cleaning unseen files.
+entries normally and clears the warning after a successful run. A child
+directory that disappears during the scan, for example because the reader moved
+it, counts as removed while the project root is still present. An unreadable or
+missing project root or unexpected scan failure still stops reconciliation
+without cleaning unseen files.
 
 ## Related Journeys
 

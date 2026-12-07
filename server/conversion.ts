@@ -709,6 +709,7 @@ export function getInFlightConversions(folderRoot?: string): string[] {
 interface DiscoveryWalkState {
   entriesSinceYield: number;
   onUnreadableDirectory?: (directory: UnreadableSourceDirectory) => void;
+  root?: string;
 }
 
 async function walkSources(
@@ -718,11 +719,16 @@ async function walkSources(
   fn: (rel: string, full: string) => void,
   state: DiscoveryWalkState = { entriesSinceYield: 0 },
 ): Promise<void> {
+  if (!prefix) state.root = dir;
   let entries: fs.Dirent[];
   try {
     entries = await fs.promises.readdir(dir, { withFileTypes: true });
   } catch (err: unknown) {
     const code = (err as NodeJS.ErrnoException)?.code;
+    // A child folder moved or deleted mid-scan holds no sources now. The root
+    // must still exist, so an unmounted drive cannot pass for an empty folder.
+    if (prefix && (code === 'ENOENT' || code === 'ENOTDIR') && state.root
+      && await fs.promises.stat(state.root).then((root) => root.isDirectory(), () => false)) return;
     // Root and unexpected failures remain fatal. A partial child inventory
     // is safe only when the caller explicitly protects the unobserved subtree.
     if (!prefix || !state.onUnreadableDirectory || (code !== 'EACCES' && code !== 'EPERM')) throw err;

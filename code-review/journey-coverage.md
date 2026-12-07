@@ -2196,6 +2196,14 @@ Host/services: `server/retrieval/index.ts`, `server/indexer.mfs.ts`, `python/sta
   Retry/Dismiss controls and usable keyword result without a meaning-search key.
   The reporter's macOS
   permissions/ACL/TCC cause and packaged-device behavior remain unverified.
+- **Folders moved during a scan (2026-12-07):** telemetry showed every sync of a
+  large library on an external drive failing with `ENOENT scandir` whenever the
+  reader moved a folder while the scan ran. `walkSources` in `conversion.ts`
+  now treats a child `ENOENT`/`ENOTDIR` as absence while the scan root still
+  exists. `semantic-index-inputs.test.ts` removes a child between listing and
+  reading (its row is removed and the sync succeeds), and removes the root with
+  the child (the scan fails before any index mutation). **Gap:** a real drive
+  unmount during a scan is not exercised.
 - **Background fixes (2026-09-16):** Real sync
   orchestration tests inject daemon retirement during upsert and deletion,
   verifying rebind, retry, and a successful result without false file failures.
