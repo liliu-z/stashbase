@@ -338,6 +338,10 @@ evaluate that path as shell code or share a mutable temporary constraint copy.
   Known interruptions restore the previous failure identity. User Cancel
   records durable intent before retiring queued or running work.
   A record with no manifest identity establishes its baseline on first observation.
+  A failure caused by a full disk is recorded with its remedy, not the raw stderr.
+  It holds the queue: later tasks fail the same way without running the extractor
+  until the derived store's volume has 1 GiB free. Reconciliation then queues
+  those files again, so freed space needs no per-file Reprocess.
   Optional helpers must not block browsing or steal native focus.
 - Reconcile is folder-explicit and rediscovers lost in-memory work. Boot binds
   every registered folder and reconciles none; a folder reconciles when a window

@@ -39,6 +39,9 @@ an empty project and a conversation without references are valid.
 - Explicit source cancellation remains stopped until Reprocess. Shutdown interruption
   is recoverable. Storage failure must not report durable cancellation or silently
   restart work whose state cannot be established.
+- A full disk is a problem with the machine, not the file. The failure names the
+  remedy, and preparation stops starting files until there is room again. The
+  affected files then resume on their own instead of each needing Reprocess.
 - Folder reconciliation retries a recorded PDF/OCR extraction failure once when
   the managed extractor changes. The native retry is claimed when the replacement
   extractor is ready. Failures without a recorded runtime identity use the
