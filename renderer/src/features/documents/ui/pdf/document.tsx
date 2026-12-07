@@ -6,17 +6,17 @@
 import { Maximize2, Minus, Plus } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 
-import type { DocumentRuntime } from '@/features/documents/application/document-runtime';
-import type { DocumentNavigationRuntime } from '@/features/documents/application/navigation-runtime';
-import type { DocumentAsset } from '@/features/documents/application/ports';
-
-import './document.css';
-import { AssetStatus } from '@/features/documents/ui/source/status';
 import {
   ViewerToolbar,
   ViewerToolbarButton,
   ViewerToolbarValue,
-} from '@/features/documents/ui/viewer-toolbar';
+} from '@/components/ui/viewer-toolbar';
+import type { DocumentRuntime } from '@/features/documents/application/document-runtime';
+import type { DocumentNavigationRuntime } from '@/features/documents/application/navigation-runtime';
+
+import './document.css';
+import type { DocumentAsset } from '@/features/documents/application/ports';
+import { AssetStatus } from '@/features/documents/ui/source/status';
 import { clamp } from '@/shared/utils/clamp';
 
 import { createPdfFindController, type PdfFindMatch } from './find-controller';

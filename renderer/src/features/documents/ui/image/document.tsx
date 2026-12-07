@@ -1,16 +1,17 @@
 import { Expand, Maximize2, Minus, Plus } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 
-import type { DocumentAsset } from '@/features/documents/application/ports';
-import { AssetStatus } from '@/features/documents/ui/source/status';
+import { ImageLightbox } from '@/components/ui/image-lightbox';
 import {
   ViewerToolbar,
   ViewerToolbarButton,
   ViewerToolbarValue,
-} from '@/features/documents/ui/viewer-toolbar';
+} from '@/components/ui/viewer-toolbar';
+import type { DocumentAsset } from '@/features/documents/application/ports';
+import { AssetStatus } from '@/features/documents/ui/source/status';
+import { MAX_IMAGE_SCALE, MIN_IMAGE_SCALE } from '@/shared/utils/image-scale';
 
-import { ImageLightbox } from './lightbox';
-import { MAX_IMAGE_SCALE, MIN_IMAGE_SCALE, useImageScale } from './use-image-scale';
+import { useImageScale } from './use-image-scale';
 
 export function ImageDocument({ name, resource }: { name: string; resource: DocumentAsset }) {
   const [natural, setNatural] = useState<{ height: number; width: number } | null>(null);

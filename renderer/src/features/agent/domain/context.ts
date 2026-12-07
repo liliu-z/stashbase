@@ -14,13 +14,12 @@ import type { AgentScope } from '@/features/agent/domain/session';
 import { isExternalSource } from '@/shared/domain/external-source';
 import { PASSAGE_QUOTE_LIMIT } from '@/shared/domain/passage';
 import type { SourceReference } from '@/shared/domain/source-reference';
+import { isAttachmentImageName } from '@/shared/utils/attachment-image';
 import { basePathName } from '@/shared/utils/file-path';
-
-type AgentSourceFormat = ViewerFormat;
 
 export interface AgentScopeListing {
   /** Folder-relative source paths with their listing format. */
-  files: ReadonlyArray<{ path: string; format: AgentSourceFormat }>;
+  files: ReadonlyArray<{ path: string; format: ViewerFormat }>;
   /** Folder-relative paths of normal folders. */
   folders: readonly string[];
 }
@@ -31,7 +30,7 @@ export type AgentContextItem =
   | {
       kind: 'source';
       source: SourceReference;
-      format: AgentSourceFormat;
+      format: ViewerFormat;
       /** Conversion version seen when the item was bound; null when unknown. */
       boundVersion: number | null;
       /** Bound by dropping the file on the document pane rather than by the
@@ -90,6 +89,10 @@ export function contextItemName(item: AgentContextItem): string {
     : basePathName(item.source.path);
 }
 
+export function isImageAttachment(item: Extract<AgentContextItem, { kind: 'transient' }>): boolean {
+  return isAttachmentImageName(contextItemName(item));
+}
+
 /** Only the Markdown editor can land on a quoted passage; rows quoted from a
  *  table open their file instead of waiting on a search the grid cannot run. */
 export function passageLocatable(source: SourceReference): boolean {
@@ -137,7 +140,7 @@ export function removeContextItem(
 export interface MentionSuggestion {
   kind: 'file' | 'folder';
   path: string;
-  format?: AgentSourceFormat;
+  format?: ViewerFormat;
 }
 
 function normalizeMentionText(value: string): string {

@@ -1,5 +1,5 @@
 import path from 'node:path';
-import { VIEWABLE_FILE_EXTENSIONS } from '../shared/file-formats.ts';
+import { attachmentImageContentType, VIEWABLE_FILE_EXTENSIONS } from '../shared/file-formats.ts';
 import { AGENT_SESSION_QUOTE_MAX } from '../shared/protocols/http/agent-sessions.ts';
 import { isTransientAttachmentPath, transientAttachmentPreviewPath, transientAttachmentPreviewUrl } from './routes/attach.ts';
 
@@ -92,23 +92,19 @@ function historyAttachment(rest: string): RestoredAttachment | null {
   if (!path.isAbsolute(candidate) && !isKnownDocument(candidate)) return null;
   // Images are preview-capable and therefore require the stronger transient
   // path check before any broader document-card classification.
-  if (isPreviewableImage(candidate)) return historyImageAttachment(candidate);
+  if (attachmentImageContentType(candidate)) return historyImageAttachment(candidate);
   return { path: candidate, name: path.basename(candidate) };
 }
 
 /** Build a preview only for an image written by StashBase's transient upload
  * route. Transcript text must never grant read access to arbitrary paths. */
 export function historyImageAttachment(candidate: string): RestoredAttachment | null {
-  if (!isTransientAttachmentPath(candidate) || !isPreviewableImage(candidate)) return null;
+  if (!isTransientAttachmentPath(candidate) || !attachmentImageContentType(candidate)) return null;
   return {
     path: candidate,
     name: path.basename(candidate),
     ...(transientAttachmentPreviewPath(candidate) ? { previewUrl: transientAttachmentPreviewUrl(candidate) } : {}),
   };
-}
-
-function isPreviewableImage(filePath: string): boolean {
-  return ['.avif', '.gif', '.jpeg', '.jpg', '.png', '.webp'].includes(path.extname(filePath).toLowerCase());
 }
 
 /** Passages retain the document vocabulary of the selection surfaces that

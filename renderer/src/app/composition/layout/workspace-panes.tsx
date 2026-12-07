@@ -101,6 +101,21 @@ export function WorkspacePanes({
   // only with what they close over, never with a streamed reply.
   const { locatePassage, open: openSource } = sources;
   const documentPorts = dependencies.documents;
+  const loadSourceImage = useCallback(
+    async (source: SourceReference, signal: AbortSignal) => {
+      if (
+        !workspace ||
+        (!isExternalSource(source) && source.folderPath !== workspace.scope.folder.path)
+      ) {
+        throw new Error('The image belongs to a different project.');
+      }
+      const scopeSignal = AbortSignal.any([signal, workspace.signal]);
+      const asset = await documentPorts.adapters.asset.load(source, scopeSignal);
+      scopeSignal.throwIfAborted();
+      return asset.url;
+    },
+    [documentPorts, workspace],
+  );
   const openExternal = useCallback(
     (href: string) => void documentPorts.openExternal(href),
     [documentPorts],
@@ -140,6 +155,7 @@ export function WorkspacePanes({
             onOpenAgentSettings={() => settings.openSettings('agents')}
             onOpenAppSettings={() => settings.openSettings('general')}
             onOpenExternal={openExternal}
+            loadSourceImage={loadSourceImage}
             onOpenSource={openAgentSource}
             onReprocess={onReprocess}
             onReviewTurnChange={reviewTurnChange}

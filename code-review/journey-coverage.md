@@ -1611,7 +1611,7 @@ and closing the enlarged preview. This used a controlled SVG; packaged delivery
 and Windows/Linux remain unverified.
 
 **PDF controls during reading (2026-11-13):** `ui/pdf/document.tsx` opts into
-`ui/viewer-toolbar.tsx`'s idle disclosure. The toolbar owns its timer and pointer
+`components/ui/viewer-toolbar.tsx`'s idle disclosure. The toolbar owns its timer and pointer
 listeners; hidden controls pass pointer input through to the page, while keyboard
 focus and value editing reveal them. Image controls remain continuously visible.
 An isolated macOS Electron source preview with a two-page PDF verified idle
@@ -2206,6 +2206,12 @@ Host/services: `server/retrieval/index.ts`, `server/indexer.mfs.ts`, `python/sta
   evaluation does not establish ranking quality.
 
 ## J06: Agent
+
+**Attachment image preview (2026-12-07):** the composer and sent messages reuse
+the image lightbox. Renderer checks exercise keyboard opening after a file
+drop, wheel zoom and pan reset, focus return on Escape, and opening the same
+image after sending. They also cover scoped source preview, isolated portal
+drops and pastes, and replayed image availability and fallback.
 
 **Live turn reattachment (2026-12-05):** `agent-socket-continuity.ts` retains the
 native socket for 30 seconds after a ready connection drops. Controlled OpenCode

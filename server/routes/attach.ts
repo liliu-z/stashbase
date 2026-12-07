@@ -14,6 +14,7 @@ import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import { Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
+import { attachmentImageContentType } from '../../shared/file-formats.ts';
 import { filesystemPath } from '../filesystem-path.ts';
 import { isProjectFolderRemovalInProgress, registeredFolderRoots } from '../folder.ts';
 import { ensurePrivateTempDir, sanitizeFilename } from '../file-paths.ts';
@@ -254,7 +255,7 @@ export function mount(app: express.Express, { maxBatchBytes = MAX_ATTACH_BATCH_B
   });
   app.get('/api/agent/attachment-preview', (req, res) => {
     const filePath = typeof req.query.path === 'string' ? req.query.path : '';
-    const type = imageContentType(filePath);
+    const type = attachmentImageContentType(filePath);
     if (!type) {
       res.status(404).end();
       return;
@@ -349,18 +350,6 @@ async function publishAttachmentBatch(req: express.Request, res: express.Respons
         log.warn('attach: unpublished batch cleanup failed:', err);
       });
     }
-  }
-}
-
-function imageContentType(filePath: string): string | null {
-  switch (path.extname(filePath).toLowerCase()) {
-    case '.avif': return 'image/avif';
-    case '.gif': return 'image/gif';
-    case '.jpeg':
-    case '.jpg': return 'image/jpeg';
-    case '.png': return 'image/png';
-    case '.webp': return 'image/webp';
-    default: return null;
   }
 }
 

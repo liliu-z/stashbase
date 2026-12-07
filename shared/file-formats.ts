@@ -2,8 +2,8 @@
  * Cross-process file-extension vocabulary.
  *
  * Keep extension membership here so the Node server and renderer cannot drift
- * when a viewable/convertible format is added. Format-specific behavior and
- * MIME types still belong to their owning modules.
+ * when a viewable/convertible format is added. Format-specific behavior
+ * belongs to its owning module.
  */
 export const MARKDOWN_NOTE_EXTENSIONS = ['md', 'markdown'] as const;
 export const HTML_NOTE_EXTENSIONS = ['html', 'htm'] as const;
@@ -21,6 +21,22 @@ export const DIRECT_TEXT_EXTENSIONS = [
 ] as const;
 export const PDF_EXTENSIONS = ['pdf'] as const;
 export const IMAGE_SOURCE_EXTENSIONS = ['png', 'jpg', 'jpeg', 'webp'] as const;
+
+/** Formats the chat attachment preview route can serve as an image. */
+export function attachmentImageContentType(path: string): string | null {
+  const name = path.split(/[\\/]/u).at(-1) ?? '';
+  const dot = name.lastIndexOf('.');
+  if (dot <= 0) return null;
+  switch (name.slice(dot + 1).toLowerCase()) {
+    case 'avif': return 'image/avif';
+    case 'gif': return 'image/gif';
+    case 'jpeg':
+    case 'jpg': return 'image/jpeg';
+    case 'png': return 'image/png';
+    case 'webp': return 'image/webp';
+    default: return null;
+  }
+}
 export const DOCX_EXTENSIONS = ['docx'] as const;
 export const AUDIO_ONLY_SOURCE_EXTENSIONS = [
   'mp3', 'wav', 'm4a', 'flac', 'ogg', 'opus', 'aac', 'aiff', 'aif',

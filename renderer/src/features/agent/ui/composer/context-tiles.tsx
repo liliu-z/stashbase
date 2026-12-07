@@ -14,9 +14,11 @@ import { useState } from 'react';
 
 import { FileGlyphFace, FileThumbnail } from '@/components/ui/file-thumbnail';
 import { FileTypeIcon } from '@/components/ui/file-type-icon';
+import { ImagePreviewThumbnail } from '@/components/ui/image-lightbox';
 import {
   contextItemKey,
   contextItemName,
+  isImageAttachment,
   type AgentContextItem,
   type ContextStatus,
   type ContextValidation,
@@ -30,6 +32,7 @@ import type { SourceReference } from '@/shared/domain/source-reference';
 
 import { CHIP_FRAME, ChipRemove } from './chip';
 import { PassageChip } from './passage-chip';
+import { SourceImagePreview } from './source-image-preview';
 import { RemoveBadge, StatusLine, TileBox } from './tile-parts';
 
 type SourceItem = Extract<AgentContextItem, { kind: 'source' }>;
@@ -107,6 +110,9 @@ function SourceTile({
       <FileGlyphFace name={name} path={item.source.path} size={size}>
         {status !== 'ready' && <StatusLine status={status} />}
       </FileGlyphFace>
+      {item.format === 'image' && status !== 'stale' && (
+        <SourceImagePreview name={name} source={item.source} />
+      )}
       {reprocessable && (
         <ReprocessButton
           className={cn(
@@ -132,6 +138,17 @@ function SourceChip({
 }: SourceProps & { onRemove?: (() => void) | undefined }) {
   const shape = useShape();
   const name = contextItemName(item);
+  const face = (
+    <>
+      <FileTypeIcon
+        aria-hidden="true"
+        className="shrink-0 text-muted-foreground"
+        path={item.source.path}
+        size={14}
+      />
+      <span className="min-w-0 truncate">{name}</span>
+    </>
+  );
   return (
     <div
       className={cn(
@@ -142,13 +159,13 @@ function SourceChip({
       )}
       title={reason ?? item.source.path}
     >
-      <FileTypeIcon
-        aria-hidden="true"
-        className="shrink-0 text-muted-foreground"
-        path={item.source.path}
-        size={14}
-      />
-      <span className="min-w-0 truncate">{name}</span>
+      {item.format === 'image' && status !== 'stale' ? (
+        <SourceImagePreview name={name} source={item.source}>
+          {face}
+        </SourceImagePreview>
+      ) : (
+        face
+      )}
       {status !== 'ready' && <StatusLine status={status} />}
       {status === 'failed' && onReprocess && (
         <ReprocessButton
@@ -173,15 +190,14 @@ function RemoteTile({ item, size }: { item: TransientItem; size: number }) {
   return (
     <TileBox size={size} title={item.name}>
       {item.previewUrl && !previewFailed ? (
-        <img
-          alt={item.name}
-          className="absolute inset-0 h-full w-full object-cover"
-          src={item.previewUrl}
+        <ImagePreviewThumbnail
+          name={item.name}
           onError={() => setFailedPreview(item.previewUrl)}
+          src={item.previewUrl}
         />
       ) : (
         <FileGlyphFace name={item.name} path={item.path} size={size}>
-          {previewFailed && (
+          {(previewFailed || isImageAttachment(item)) && (
             <span className="text-center text-ui-10 text-muted-foreground">
               Preview unavailable
             </span>

@@ -258,6 +258,7 @@ describe('AgentWorkspace composer context', () => {
     // get a preview while ordinary files use the generic file treatment.
     const tile = await screen.findByRole('img', { name: 'shot.png' });
     expect(tile.getAttribute('src')).toBe('blob:shot');
+    expect(screen.getByRole('button', { name: 'Preview shot.png' }).contains(tile)).toBe(true);
     expect(screen.getByRole('img', { name: 'notes.md' })).not.toBeNull();
     await userEvent.click(screen.getByRole('button', { name: 'Remove shot.png' }));
     await userEvent.click(screen.getByRole('button', { name: 'Remove notes.md' }));
@@ -331,5 +332,56 @@ describe('AgentWorkspace composer context', () => {
         text: 'Explain this build script',
       }),
     );
+  });
+
+  it('opens a dragged image from the composer and again from the sent message', async () => {
+    const { listeners, port, sent } = agentSessionPort();
+    const context = agentContextPort();
+    const { runtime } = renderWorkspace(port, undefined, context);
+    await agentGateLifted();
+    const user = userEvent.setup();
+    const composer = screen.getByRole('textbox', { name: 'Message' });
+    const file = new File(['png'], 'chart.png');
+    typeInto(composer, 'Review this chart');
+    fireEvent.drop(composer, {
+      dataTransfer: { files: [file], getData: () => '', types: ['Files'] },
+    });
+
+    const draftPreview = await screen.findByRole('button', { name: 'Preview chart.png' });
+    draftPreview.focus();
+    await user.keyboard('{Enter}');
+    const preview = await screen.findByRole('dialog', { name: /chart\.png/ });
+    const image = within(preview).getByRole('img', { name: 'chart.png' });
+    expect(image.getAttribute('src')).toBe('blob:chart');
+    await waitFor(() => expect(preview).toBe(document.activeElement));
+    for (let step = 0; step < 12; step += 1) fireEvent.wheel(image, { deltaY: -1 });
+    expect(Number(image.style.transform.match(/scale\(([^)]+)/u)?.[1])).toBeCloseTo(1.2 ** 0.1);
+    await user.keyboard('0');
+    fireEvent.wheel(image, { deltaY: -120 });
+    expect(image.style.transform).toContain('scale(1.2)');
+    await user.keyboard('{ArrowLeft}');
+    expect(image.style.transform).toContain('translate(48px, 0px)');
+    fireEvent.wheel(image, { deltaY: 120 });
+    expect(image.style.transform).toBe('translate(0px, 0px) scale(1)');
+    const stray = new File(['png'], 'stray.png', { type: 'image/png' });
+    fireEvent.paste(image, { clipboardData: { files: [stray] } });
+    fireEvent.drop(image, { dataTransfer: { files: [stray], types: ['Files'] } });
+    await user.keyboard('{Escape}');
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: /chart\.png/ })).toBeNull());
+    expect(document.activeElement).toBe(draftPreview);
+    expect(draftOf(runtime)).toBe('Review this chart');
+    expect(context.upload).toHaveBeenCalledTimes(1);
+    expect(sent).toEqual([]);
+
+    await user.click(screen.getByRole('button', { name: 'Send' }));
+    await waitFor(() => expect(port.connect).toHaveBeenCalledOnce());
+    act(() => listeners[0]?.onEvent({ kind: 'ready' }));
+    const attachments = await screen.findByRole('group', { name: 'Sent attachments' });
+    await user.click(within(attachments).getByRole('button', { name: 'Preview chart.png' }));
+    const reopened = await screen.findByRole('dialog', { name: /chart\.png/ });
+    expect(within(reopened).getByRole('img', { name: 'chart.png' }).getAttribute('src')).toBe(
+      'blob:chart',
+    );
+    expect(sent.filter((command) => command.kind === 'prompt')).toHaveLength(1);
   });
 });

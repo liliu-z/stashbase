@@ -38,6 +38,7 @@ import { ChatHistoryPopover } from './chats/history-popover';
 import { AgentContextComposer } from './composer/context-composer';
 import { AgentPermissionMode } from './composer/permission-mode';
 import { AgentProviderControl } from './composer/provider';
+import { SourceImageLoader } from './composer/source-image-preview';
 import { AgentThinkingControl } from './composer/thinking';
 import { connectionNotice } from './connection-notice';
 import { NewChatButton } from './new-chat-button';
@@ -380,5 +381,9 @@ export default function ManagedAgentWorkspace(props: AgentWorkspaceProps) {
   }, [catalog.readyAgents, props.runtime]);
 
   if (!active) return null;
-  return <ChatWorkspace active={active} {...props} catalogPort={props.catalog} catalog={catalog} />;
+  return (
+    <SourceImageLoader.Provider value={props.loadSourceImage}>
+      <ChatWorkspace active={active} {...props} catalogPort={props.catalog} catalog={catalog} />
+    </SourceImageLoader.Provider>
+  );
 }
