@@ -4321,7 +4321,10 @@ Antigravity with one role and the default to answer in Chat. File output
 requires a user request or an applicable loaded project workflow for the
 current task; opening or attaching a source and granting write permissions
 do not provide edit intent. Known paths need no discovery preflight; gaps in
-tool coverage or prepared text permit native reading within runtime permissions.
+tool coverage, or prepared text that lacks what the task needs, permit native
+reading within runtime permissions. An `UNSUPPORTED_FORMAT` or
+`CONVERSION_FAILED` read is reported to the user instead of parsed with
+agent-written scripts, packages, or converters (2026-12-05).
 Project text writes still require MCP. Provider adapter tests cover instruction
 delivery, not model compliance. Real-provider behavior with discussion,
 draft-only requests, explicit file-output workflows, and original-source
