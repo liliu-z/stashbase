@@ -121,10 +121,25 @@ function countOccurrences(content: string, needle: string): number {
   }
 }
 
-export async function moveProjectFile(
+// Overlapping moves of one file both reported success on Windows, where a
+// rename follows the opened file, so the first caller's path was wrong.
+// ponytail: one move at a time per host; per-source queues if bulk moves need throughput.
+let moveQueue: Promise<unknown> = Promise.resolve();
+
+export function moveProjectFile(
   rawPath: unknown,
   rawNewPath: unknown,
   opts: { cascade?: boolean; allowOpaque?: boolean } = {},
+): Promise<{ path: string; oldPath: string; linksUpdated: number; linksSkipped?: string[]; indexWarning?: string }> {
+  const move = moveQueue.then(() => moveProjectFileNow(rawPath, rawNewPath, opts));
+  moveQueue = move.catch(() => undefined);
+  return move;
+}
+
+async function moveProjectFileNow(
+  rawPath: unknown,
+  rawNewPath: unknown,
+  opts: { cascade?: boolean; allowOpaque?: boolean },
 ): Promise<{ path: string; oldPath: string; linksUpdated: number; linksSkipped?: string[]; indexWarning?: string }> {
   const [oldTarget, newTarget] = await Promise.all([
     normalizeProjectFilePath(rawPath),
@@ -139,8 +154,12 @@ export async function moveProjectFile(
     const oldFormat = detectViewerFormat(oldTarget.folderRel);
     const opaque = oldFormat == null;
     if (opaque && !opts.allowOpaque) throw routeError('unsupported format', 415, 'UNSUPPORTED_FORMAT');
-    if (opaque && !isRegularFileNoFollow(oldTarget.folderRel)) {
-      throw routeError('source is not a regular file', 415, 'UNSUPPORTED_FORMAT');
+    if (opaque) {
+      const source = sourceKindNoFollow(oldTarget.folderRel);
+      if (source === 'missing') throw routeError('not found', 404);
+      if (source === 'other') {
+        throw routeError('source is not a regular file; move_file moves one file at a time, not folders', 415, 'UNSUPPORTED_FORMAT');
+      }
     }
     const oldStructuredFormat = detectFormat(oldTarget.folderRel);
     const newFormat = oldStructuredFormat ? detectFormat(newTarget.folderRel) : detectViewerFormat(newTarget.folderRel);
@@ -299,10 +318,10 @@ export async function deleteProjectFile(
   });
 }
 
-function isRegularFileNoFollow(folderRel: string): boolean {
+function sourceKindNoFollow(folderRel: string): 'file' | 'missing' | 'other' {
   try {
-    return fs.lstatSync(resolveSafe(folderRel)).isFile();
-  } catch {
-    return false;
+    return fs.lstatSync(resolveSafe(folderRel)).isFile() ? 'file' : 'other';
+  } catch (error: unknown) {
+    return errorCode(error) === 'ENOENT' ? 'missing' : 'other';
   }
 }

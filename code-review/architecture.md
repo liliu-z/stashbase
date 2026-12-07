@@ -205,7 +205,11 @@ preview, content editing, and rename/delete are separate permissions.
   image, script and link resource URLs. Shared or occupied companion folders
   refuse relocation before changing disk. The host checks collisions again
   before publishing the note and checks the moved entries before rollback.
-  These checks leave a window between validation and the OS rename. Link paths are percent-decoded per segment
+  These checks leave a window between validation and the OS rename. File moves
+  run one at a time per host, so two moves of one file cannot both pass
+  validation: a Windows rename follows the opened file, and overlapping moves
+  both reported success. A source that vanishes after validation, such as one
+  moved by a shell command, is reported as not found (404). Link paths are percent-decoded per segment
   before matching, as the reader resolves them, and a rewritten path encodes only
   characters that would break or change the link (`links.test.ts`). Markdown
   `<destinations>` keep their form, titles may use any CommonMark quoting, and a

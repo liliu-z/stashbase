@@ -1588,6 +1588,20 @@ and verifies the reported paths and unchanged archive bytes. Use
 [`make_repro_library.py`](../scripts/fixtures/make_repro_library.py) to generate
 the synthetic Lantern Bay project used in the Windows evidence.
 
+**Missing, folder, and overlapping moves (2026-12-07):** telemetry showed
+parallel Agent `move_file` calls refused as "source is not a regular file" when
+the source was missing, and raw `ENOENT` realpath 500s when a source vanished
+mid-move. `moveProjectFile` now runs moves one at a time per host, reports a
+missing source as not found (404) and names folders in its refusal.
+`renameOnDiskAsync` reports a source that vanished after validation as 404.
+`project-file-mutations.test.ts` covers a missing source, a folder, and two
+parallel MCP moves of one file: one succeeds with the file at its reported
+path, and the other is not found. Before the queue, both parallel moves
+reported success in 3 of 7 local Windows runs, with the file at the second
+path. `active-file-operations.test.ts` covers the 404 for an already-moved
+source. **Gap:** the macOS race is inferred from telemetry and POSIX rename
+semantics; no packaged-app pass.
+
 **Local image preview (2026-10-12):** `electron/app-protocol.cjs` permits the
 configured server's `/asset/` image route in production CSP. Previously a valid
 PNG returned HTTP 200 and decoded as a blob, while the same URL failed as an

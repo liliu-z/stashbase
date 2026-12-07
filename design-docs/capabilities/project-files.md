@@ -89,7 +89,10 @@ the overview.
   Deleting either file preserves the companion directory while the other remains.
   Agent/MCP moves accept the same ordinary files as Files, including generic
   files, with the same extension and protected-path rules. Agent/MCP moves and
-  writes require their own authorized capability.
+  writes require their own authorized capability. An Agent/MCP move takes one
+  file: a folder is refused with that reason, and a missing source is reported
+  as not found. Overlapping moves of the same file run in turn, so only one can
+  succeed.
   Any entry's context menu shows it in the system file manager: Finder on
   macOS, File Explorer on Windows, its containing folder elsewhere. It also
   copies the entry's path, from the disk root or from the project folder, in

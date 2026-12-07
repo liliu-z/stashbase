@@ -381,6 +381,31 @@ $$`;
     new_path: path.join(root, 'Archive', 'script.js'),
   }), /keep the original extension/);
   assert.equal(fs.readFileSync(opaqueSource, 'utf8'), 'export const value = 1;');
+  // A missing source and a folder get refusals the agent can act on, including
+  // when a parallel move of the same file wins the race.
+  await assert.rejects(callTool(base, token, 'move_file', {
+    path: path.join(root, 'Data', 'missing.ts'),
+    new_path: path.join(root, 'Archive', 'missing.ts'),
+  }), /not found/);
+  const opaqueFolder = path.join(root, 'Data', 'Series');
+  fs.mkdirSync(opaqueFolder);
+  await assert.rejects(callTool(base, token, 'move_file', {
+    path: opaqueFolder,
+    new_path: path.join(root, 'Archive', 'Series'),
+  }), /one file at a time, not folders/);
+  assert.equal(fs.statSync(opaqueFolder).isDirectory(), true);
+  fs.rmdirSync(opaqueFolder);
+  const raced = path.join(root, 'Data', 'raced.ts');
+  fs.writeFileSync(raced, 'raced');
+  const races = await Promise.allSettled(['first', 'second'].map((name) => callTool(base, token, 'move_file', {
+    path: raced,
+    new_path: path.join(root, 'Archive', `${name}.ts`),
+  })));
+  assert.deepEqual(races.map((race) => race.status).sort(), ['fulfilled', 'rejected']);
+  assert.match(String(races.find((race): race is PromiseRejectedResult => race.status === 'rejected')?.reason), /not found/);
+  const winner = races.find((race): race is PromiseFulfilledResult<{ path: string }> => race.status === 'fulfilled');
+  assert.equal(fs.readFileSync(winner!.value.path, 'utf8'), 'raced');
+  for (const name of ['first', 'second']) fs.rmSync(path.join(root, 'Archive', `${name}.ts`), { force: true });
 
   const opaqueTarget = path.join(root, 'Archive', 'script.ts');
   const agentMoved = await callTool(base, token, 'move_file', { path: opaqueSource, new_path: opaqueTarget });
