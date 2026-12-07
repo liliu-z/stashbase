@@ -1938,6 +1938,15 @@ Preparation readiness uses current source-path failure records directly.
 work and summary deduplication; `server/app-config.test.ts` verifies the single
 semantic indexing state without contacting the embedding provider.
 
+**DOCX stray field end (2026-12-07):** 2.19.4 telemetry showed 35 failures
+across 23 edited Word drafts with `Cannot read properties of undefined (reading
+'type')`. Mammoth 1.12.0 threw on a complex field end with no matching begin,
+which broke both host preparation and the renderer preview. Mammoth is now
+1.13.1 for both. `server/docx.test.ts` converts such a document through the
+host worker; the same bytes fail on 1.12.0. The original drafts are unavailable.
+A hyperlink whose relationship id is missing still fails in 1.13.1; no
+telemetry shows it yet.
+
 **Replaced app working directory (2026-11-02):** 98 different PDFs on one macOS
 2.18.3 installation failed before batch execution with `ENOENT`. The live host's
 Resources cwd inode differs from the replacement bundle's directory. The installed
