@@ -35,10 +35,8 @@ export type AgentBootstrapAction = 'bootstrap' | 'login' | 'update';
 
 export interface AgentSignInAttempt {
   id: string;
-  enterprise?: true | undefined;
+  enterprise?: true;
 }
-
-export type AgentPreparationRequestOptions = { enterprise: true } | { signInAttemptId: string };
 
 export interface AgentBootstrapFailure {
   stage: AgentBootstrapFailureStage;
@@ -86,7 +84,7 @@ export interface AgentRuntimeDebugState {
  * model it ran when nothing was chosen, and when that was read. A property
  * of the runtime rather than of any chat, remembered by the server. */
 export interface AgentModelCatalog {
-  models: import('./protocols/agent-model').AgentModel[];
+  models: import('./agent-protocol.ts').AgentModel[];
   defaultModel?: string;
   readAt: string;
 }
@@ -101,7 +99,7 @@ export interface AgentUpgradeOffer {
 }
 
 export interface Agent {
-  id: import('./protocols/websocket/agent-session').AgentId;
+  id: import('./agent-protocol.ts').AgentId;
   label: string;
   vendor: string;
   installHint: string;

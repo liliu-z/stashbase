@@ -1,7 +1,6 @@
 /** The agent feature's ports: the services a conversation, its catalog,
  *  and context reach through, each implemented in
  *  `infrastructure/`. */
-import type { AgentPreparationRequestOptions } from '@/contracts/agent-runtime';
 import type {
   AgentContextExtra,
   AgentHistoryExtra,
@@ -24,6 +23,7 @@ import type {
   AgentTranscriptBlock,
 } from '@/features/agent/domain/session';
 import type { AgentSessionCommand } from '@/features/agent/domain/session-command';
+import type { AgentPreparationRequestOptions } from '@/shared/domain/agent-sign-in';
 import { featureErrorClass, type FeatureError } from '@/shared/domain/feature-error';
 import type { SourceReference } from '@/shared/domain/source-reference';
 

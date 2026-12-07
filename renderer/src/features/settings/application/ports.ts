@@ -1,4 +1,3 @@
-import type { AgentPreparationRequestOptions } from '@/contracts/agent-runtime';
 import type { ReferralPort } from '@/features/settings/application/referral-port';
 import type {
   AccountOffer,
@@ -21,6 +20,7 @@ import type { LocalComponentStatus } from '@/features/settings/domain/local-comp
 import type { McpAccess, McpHttpAccess } from '@/features/settings/domain/mcp-access';
 import type { ReferralCheckoutInput } from '@/features/settings/domain/referrals';
 import type { AgentId } from '@/shared/domain/agent-id';
+import type { AgentPreparationRequestOptions } from '@/shared/domain/agent-sign-in';
 import {
   featureErrorClass,
   type FeatureError,

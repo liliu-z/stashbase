@@ -7,10 +7,10 @@
  * Adding a runtime is one entry, so nothing else in the feature spells an
  * agent id out by hand.
  */
-import type { AgentSignInAttempt } from '@/contracts/agent-runtime';
 import type { AgentAccessMode } from '@/features/agent/domain/access';
 import type { AgentModel } from '@/features/agent/domain/runtime-catalog';
 import type { AgentId } from '@/features/agent/domain/session';
+import type { AgentSignInAttempt } from '@/shared/domain/agent-sign-in';
 
 /** What a turn on this runtime may use. The service advertises capabilities it
  *  may omit entirely; a conversation only ever asks yes or no, so absence is

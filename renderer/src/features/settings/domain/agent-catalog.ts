@@ -10,8 +10,8 @@
  * meet, so a rename on the wire is an adapter change rather than a sweep
  * through the panel.
  */
-import type { AgentSignInAttempt } from '@/contracts/agent-runtime';
 import type { AgentId } from '@/shared/domain/agent-id';
+import type { AgentSignInAttempt } from '@/shared/domain/agent-sign-in';
 
 /** The four staged-preparation segments the track renders, in order, plus the
  *  terminal `ready` state that owns no segment of its own. */
