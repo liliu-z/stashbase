@@ -1453,6 +1453,17 @@ another read. **Gaps:** that test does not prove the scan stops early, and a
 sheet whose file the workbook's relationships do not locate, with cells only
 after row 1,000, still reads as empty in the grid.
 
+**XLSX/ODS preview and attachments (2026-12-08):** `server/spreadsheet-preview.ts`
+now supports ODS workbooks alongside XLSX (pre-scanning `content.xml`/`styles.xml`
+for hidden table styles, `manifest:encryption-data`, and repeated-cell/row expansion
+before SheetJS runs), and `server/agent-attachments.ts` extracts XLSX and ODS chat
+attachments into bounded Markdown tables via the same worker without project import
+or indexing. `spreadsheet-preview.test.ts` covers ODS preview, `read_file`, hidden
+sheets, repeat-bomb refusal, encryption, non-spreadsheet ODF refusal, and late-starting
+rows; `routes/attach.test.ts` covers XLSX and ODS chat attachments, invalid workbooks,
+legacy `.xls`/`.doc` guidance, and cancellation; `agent.test.ts` covers Claude's
+one-time native `Read` redirect for both XLSX and ODS.
+
 **XLSX preview (2026-10-23):** project and granted external XLSX files use
 `server/spreadsheet-preview.ts` through the existing generic-preview adapters;
 `features/documents/ui/spreadsheet/document.tsx` displays visible worksheets,
@@ -3991,8 +4002,8 @@ prevented, and historical metadata does not restore attachment bytes.
 **Default local attachments (2026-10-12):** the composer sends explicit attachment
 references on first send, queue advancement, and Retry. Uploads are bound to the
 registered project and checked against their original digest before model use.
-`server/agent-attachments.ts` prepares bounded UTF-8 text, native images/PDFs, and
-DOCX extracted text; `server/opencode-agent.ts` submits native file parts and
+`server/agent-attachments.ts` prepares bounded UTF-8 text, native images/PDFs,
+DOCX extracted text, and XLSX/ODS worksheet tables; `server/opencode-agent.ts` submits native file parts and
 omits synthetic extraction text from history replay. The local broker adapts
 inline PDF parts to Gemini's compatible input format. No R2 or billing changes.
 Focused tests cover scope refusal, changed/missing files, size/format rejection,
@@ -4302,6 +4313,16 @@ empty-DONE text deltas, history preservation, no automatic replay, process reuse
 state reset, child replies and the genuine-failure boundaries. These are
 controlled stream events; the reported live conversation has not been replayed
 through the changed adapter.
+On 2026-12-08, a report showed the approval hook rejecting `image-generator`
+subagent tool calls (`This action does not belong to the StashBase chat that
+started Antigravity`) because subagents run under their own `conversationId`.
+`server/antigravity-session-runtime.ts` now admits subagent conversations
+verified through `PreToolUse` lineage, `agy`'s own stream and subagent tools,
+or the sibling parent transcript's subagent records, keeps subagent tool ids
+separate from main-conversation step indices, and still enforces the chat's
+mode, protected-path rules, turn lifetime, and unrelated-conversation refusal
+(`antigravity-agent.test.ts`). Live `agy` subagent/image generation in a
+signed-in StashBase chat remains unverified by automated tests.
 Not proven by a driven real-provider pass: the hook's payload and its running
 in a StashBase-launched stream-json process, stdio MCP startup there,
 and pseudo-terminal sign-in. Windows sign-in, the Windows

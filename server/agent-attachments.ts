@@ -7,6 +7,7 @@ import { readSubmittedAttachment } from './routes/attach.ts';
 import { extractDocxInWorker } from './docx.ts';
 import { analyzeHtml } from './html.ts';
 import { rasterImageType } from './raster-image.ts';
+import { isSpreadsheetFile, spreadsheetAgentText, spreadsheetFilePreview } from './spreadsheet-preview.ts';
 
 const MAX_TOTAL_BYTES = 8 * 1024 * 1024;
 const MAX_TEXT_CHARACTERS = 200_000;
@@ -40,12 +41,25 @@ export async function prepareAgentAttachments(
       if (/\.docx$/i.test(filename)) {
         const result = await extractDocxInWorker(bytes, signal);
         text = `Extracted text from ${filename} (embedded images and page layout are not included):\n\n${analyzeHtml(result.html).plaintext}`;
+      } else if (isSpreadsheetFile(filename)) {
+        const preview = await spreadsheetFilePreview(bytes, filename, signal);
+        signal.throwIfAborted();
+        if (preview.kind !== 'spreadsheet') {
+          throw new Error(`${filename}: ${preview.kind === 'invalid-spreadsheet' && preview.message ? preview.message : 'This workbook could not be read.'}`);
+        }
+        text = spreadsheetAgentText(filename, preview.workbook);
       } else {
+        if (/\.xls$/i.test(filename)) {
+          throw new Error(`${filename}: Old Excel (.xls) files aren't supported. Save it as .xlsx, .ods, or UTF-8 .csv and attach it again.`);
+        }
+        if (/\.doc$/i.test(filename)) {
+          throw new Error(`${filename}: Old Word (.doc) files aren't supported. Save it as .docx and attach it again.`);
+        }
         try {
           text = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
           if (/[\x00-\x08\x0e-\x1f]/u.test(text) || /\.(?:png|jpe?g|gif|webp|pdf)$/i.test(filename)) throw new Error('binary');
         } catch {
-          throw new Error(`${filename}: The StashBase Agent supports UTF-8 text, PNG, JPEG, GIF, WebP, PDF, and DOCX attachments.`);
+          throw new Error(`${filename}: The StashBase Agent supports UTF-8 text, PNG, JPEG, GIF, WebP, PDF, DOCX, XLSX, and ODS attachments.`);
         }
       }
       signal.throwIfAborted();

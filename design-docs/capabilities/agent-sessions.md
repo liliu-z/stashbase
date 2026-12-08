@@ -221,8 +221,10 @@ for unsent text.
   runtime can interpret every binary format, and a refused read must stay visible.
 - StashBase Agent sends local attachments with the model request, without cloud object
   storage, project import, or indexing. It accepts PNG, JPEG, GIF, WebP, PDF,
-  UTF-8 text, and DOCX. Images and PDFs retain their original media; DOCX supplies
-  extracted text and explicitly excludes embedded images and page layout.
+  UTF-8 text, DOCX, XLSX, and ODS. Images and PDFs retain their original media;
+  DOCX supplies extracted text and explicitly excludes embedded images and page
+  layout; XLSX and ODS supply extracted worksheet tables from the bounded preview
+  parser, stating any unincluded rows, columns, worksheets, or uncalculated formulas.
   Each message accepts up to ten files totaling 8 MiB, with at most 200,000
   extracted text characters. Oversize, unavailable, changed, and unsupported
   files fail visibly, and oversize messages guide the reader to place larger

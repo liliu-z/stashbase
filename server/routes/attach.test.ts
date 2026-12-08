@@ -1,5 +1,6 @@
 import { restoreHistoryAttachments } from '../agent-history-attachments.ts';
 import { attachmentPdf } from '../__tests__/attachment-fixtures.ts';
+import { odsSpreadsheetFixture, spreadsheetFixture } from '../__tests__/spreadsheet-fixtures.ts';
 import '../__tests__/isolated-home.ts';
 import assert from 'node:assert/strict';
 import express from 'express';
@@ -146,6 +147,27 @@ test('Default prepares only unchanged uploads in its project, with bounded suppo
   const extracted = Buffer.from(docxParts[0].url.split(',')[1], 'base64').toString();
   assert.match(extracted, /DOCX_ATTACHMENT_OK/);
   assert.match(extracted, /embedded images and page layout are not included/);
+  const xlsx = await upload('Spareparts_Rotterdam.xlsx', spreadsheetFixture());
+  const xlsxParts = await prepareAgentAttachments([xlsx], project, signal);
+  assert.equal(xlsxParts[0].mime, 'text/plain');
+  const xlsxText = Buffer.from(xlsxParts[0].url.split(',')[1], 'base64').toString();
+  assert.match(xlsxText, /# Spareparts_Rotterdam\.xlsx/);
+  assert.match(xlsxText, /Worksheet values as saved in this XLSX file\./);
+  assert.match(xlsxText, /\| 2 \| StashBase \| \$1,234\.50 \| 2026-01-23 \| 2469 \|/);
+  const ods = await upload('Spareparts_Rotterdam.ods', odsSpreadsheetFixture());
+  const odsParts = await prepareAgentAttachments([ods], project, signal);
+  assert.equal(odsParts[0].mime, 'text/plain');
+  const odsText = Buffer.from(odsParts[0].url.split(',')[1], 'base64').toString();
+  assert.match(odsText, /# Spareparts_Rotterdam\.ods/);
+  assert.match(odsText, /Worksheet values as saved in this ODS file\./);
+  assert.match(odsText, /\| 2 \| Valve A \| €12\.50 \| 2026-01-23 \| 25 \|/);
+  assert.doesNotMatch(odsText, /Secret/);
+  const brokenXlsx = await upload('broken.xlsx', Buffer.from('not a workbook'));
+  await assert.rejects(prepareAgentAttachments([brokenXlsx], project, signal), /broken\.xlsx:.*workbook/i);
+  const legacyXls = await upload('old.xls', Buffer.from([0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1]));
+  await assert.rejects(prepareAgentAttachments([legacyXls], project, signal), /Old Excel \(\.xls\).*\.xlsx, \.ods/i);
+  const legacyDoc = await upload('old.doc', Buffer.from([0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1]));
+  await assert.rejects(prepareAgentAttachments([legacyDoc], project, signal), /Old Word \(\.doc\).*\.docx/i);
   const parts = await prepareAgentAttachments([text, image, pdf], project, signal);
   assert.deepEqual(parts.map(part => part.mime), ['text/plain', 'image/png', 'application/pdf']);
   assert.equal(Buffer.from(parts[0].url.split(',')[1], 'base64').toString(), 'name,value\nStashBase,42');
@@ -160,7 +182,7 @@ test('Default prepares only unchanged uploads in its project, with bounded suppo
     await assert.rejects(prepareAgentAttachments([image], project, signal), /unavailable/);
   }
   const binary = await upload('archive.zip', new Uint8Array([0, 255, 128]));
-  await assert.rejects(prepareAgentAttachments([binary], project, signal), /supports UTF-8/);
+  await assert.rejects(prepareAgentAttachments([binary], project, signal), /supports UTF-8.*DOCX, XLSX, and ODS/);
   const longText = await upload('long.txt', 'x'.repeat(200_001));
   await assert.rejects(prepareAgentAttachments([longText], project, signal), /200,000.*project folder/i);
   const big = await upload('big.txt', 'x'.repeat(8 * 1024 * 1024 + 1));
@@ -169,6 +191,7 @@ test('Default prepares only unchanged uploads in its project, with bounded suppo
   const cancelled = new AbortController();
   cancelled.abort();
   await assert.rejects(prepareAgentAttachments([pdf], project, cancelled.signal), { name: 'AbortError' });
+  await assert.rejects(prepareAgentAttachments([ods], project, cancelled.signal), { name: 'AbortError' });
   fs.rmSync(pdf);
   await assert.rejects(prepareAgentAttachments([pdf], project, signal), /unavailable/);
   assert.deepEqual(fs.readdirSync(project), [], 'attachments never become project sources');

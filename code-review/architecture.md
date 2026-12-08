@@ -136,18 +136,21 @@ preview, content editing, and rename/delete are separate permissions.
   consulting preview/text format gates. Deletion needs no content read; only a
   missing source produces `alreadyGone`, never an access or containment failure.
   Runtime deletion approval remains separate from format support.
-- XLSX remains a generic file to the editor. `spreadsheet-preview.ts` parses a
+- XLSX and ODS remain generic files to the editor. `spreadsheet-preview.ts` parses a
   bounded source snapshot in a cancellable worker and returns display strings and
   formula cells to the generic preview route, including exact-file external grants,
-  and to `read_file` in `project-file-reader.ts`, which renders that same parse as
-  Markdown tables (`spreadsheetAgentText`) marked as derived. Archive expansion,
+  to `read_file` in `project-file-reader.ts`, and to StashBase Agent chat attachments
+  in `agent-attachments.ts`, rendering that same parse as Markdown tables
+  (`spreadsheetAgentText`) marked as derived. Archive expansion,
   parsing time, worker heap, worksheet count, cell range and output text are bounded.
   The end-of-directory record must end the file, since SheetJS reads the last one.
-  The worker counts each worksheet's cells from its XML before parsing, asks
-  SheetJS (dense) for only the first 1,000 rows, and refuses more than 500,000
-  cells there, because a worker out of heap can abort the host. Sheet extents
-  cover the declared range, the listed cells and the parsed cells.
-  A bounded content-hash cache reuses unchanged parses across both. The renderer
+  The worker counts each worksheet's cells from its XML before parsing (OOXML
+  worksheet XML for XLSX, and `content.xml`/`styles.xml` including `table:display`
+  hidden styles and `number-rows-repeated`/`number-columns-repeated` expansion for
+  ODS), asks SheetJS (dense) for only the first 1,000 rows, and refuses more than
+  500,000 materialized cells there, because a worker out of heap can abort the host.
+  Sheet extents cover the declared range, the listed cells and the parsed cells.
+  A bounded content-hash cache reuses unchanged parses across callers. The renderer
   displays text, never workbook HTML, hyperlinks or executable formulas. Neither
   path widens the binary-file write gate, preparation or retrieval; `edit_file`
   refuses the derived text, and Claude's native `Read` of a project workbook is
@@ -870,8 +873,9 @@ The updater re-enables the window and can be retried after the draft is resolved
   protocol. `server/routes/attach.ts` binds uploads to an explicit registered
   project and records their digest; `server/agent-attachments.ts` validates
   ownership and unchanged bytes, bounds preparation, and emits native file parts.
-  DOCX extraction reuses the cancellable worker without project import/indexing.
-  Stop and disposal retire preparation before another model request can be sent.
+  DOCX and XLSX/ODS extraction reuse their cancellable workers without project
+  import/indexing. Stop and disposal retire preparation before another model request
+  can be sent.
   The local hosted broker maps inline PDF file parts to Gemini-compatible
   `image_url` data parts; it does not fetch URLs, store cloud files, or change
   accounting. Native history retains content for follow-ups, while replay hides
@@ -1048,9 +1052,13 @@ The updater re-enables the window and can be retried after the draft is resolved
   runs with `--dangerously-skip-permissions` and every tool call passes the
   approval hook. `server/routes/antigravity-hook.ts` reviews a call only for the
   live Antigravity session named by the private attribution id its process
-  inherited, from that session's conversation, during its running turn; an
+  inherited, from that session's conversation or a subagent conversation
+  verified as belonging to it (via hook parent/root lineage, `agy`'s stream and
+  subagent tool calls, or a sibling parent transcript's subagent records),
+  during its running turn; an
   unknown or retired id is denied, and another runtime's id is left to that
-  run's own rules. `server/antigravity-protocol.ts` checks the requested and real
+  run's own rules. Subagent steps and approval cards keep distinct tool ids so
+  their step numbers do not collide with main-conversation steps. `server/antigravity-protocol.ts` checks the requested and real
   landing paths for ordinary native reads. A sensitive, external or unknown
   native target asks. Edit passes ordinary writes inside the bound project.
   Native writes use the shared writable-path policy, including real landing checks for symlinks and
