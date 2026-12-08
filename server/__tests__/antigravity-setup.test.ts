@@ -177,6 +177,7 @@ test('Antigravity requests provider-owned browser sign-in through ACP and checks
     verifyExecutable: async () => {},
     isAuthenticated: () => {
       readinessChecks++;
+      assert.match(coordinator.status('antigravity').message ?? '', /Browser sign-in complete/);
       throw new AgentAccountRefusedError('Google refused this account.');
     },
     login: (_id, selected, signal, options) => loginToAntigravity(selected, signal, {

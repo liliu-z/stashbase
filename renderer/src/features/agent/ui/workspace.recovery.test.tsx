@@ -231,7 +231,13 @@ describe('Agent workspace recovery', () => {
   it('stops asking for sign-in once Settings has signed the refused agent in', async () => {
     const { port, listeners, sent } = agentSessionPort();
     let entry = { ...CODEX_AGENT };
-    const listAgents = vi.fn(async () => ({ agents: [entry] }));
+    let modelQueryPending = false;
+    const listAgents = vi.fn(async (_signal: AbortSignal, view?: 'setup' | 'chat') => {
+      if (modelQueryPending && view !== 'chat') await new Promise<void>(() => {});
+      return modelQueryPending
+        ? { agents: [entry], metadataPending: true as const }
+        : { agents: [entry] };
+    });
     const { runtime, setSettingsOpen } = renderWorkspace(
       port,
       [CODEX_AGENT],
@@ -267,6 +273,7 @@ describe('Agent workspace recovery', () => {
     expect(within(card).getByRole('button', { name: 'Sign in' })).not.toBeNull();
     setSettingsOpen(true);
     entry = { ...CODEX_AGENT };
+    modelQueryPending = true;
     setSettingsOpen(false);
     expect(await within(card).findByText(/^You are signed in again\./u)).not.toBeNull();
     expect(within(card).queryByRole('button', { name: 'Sign in' })).toBeNull();

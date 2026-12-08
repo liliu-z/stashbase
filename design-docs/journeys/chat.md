@@ -103,6 +103,8 @@ so Claude's wait offers none.
 Antigravity uses the [same sign-in instructions as Settings](../capabilities/account-settings.md#settings-organization),
 including the browser authorization, the page link when Antigravity provides it,
 and a Gemini Enterprise option that carries through setup to browser sign-in.
+Once the runtime is ready, the retained send proceeds without waiting for the
+model picker to refresh.
 
 ## Failure and Return
 

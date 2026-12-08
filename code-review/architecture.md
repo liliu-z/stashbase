@@ -1142,11 +1142,14 @@ The updater re-enables the window and can be retried after the draft is resolved
   on window focus.
   `use-agent-catalog.ts` also follows host-reported preparation until it settles,
   so the first listing cannot strand a mounted composer before startup checks
-  finish. The host listing (`routes/terminal.ts`) completes a runtime's model
-  catalog memory before it answers only for a ready runtime: a signed-out
-  Antigravity's `-p /model` waits about a minute on a sign-in of its own, and
-  every listing that follows a sign-in in progress would wait with it. Only running preparation is polled; ready, missing, signed-out and
-  failed runtimes stop it. A read failure retains the last catalog and stops
+  finish. The Chat and setup views of the host listing (`routes/terminal.ts`)
+  return readiness and cached metadata while executable versions are probed.
+  The Chat view also starts model discovery for ready runtimes and reports when
+  metadata is still pending, so a model or version read cannot delay another
+  runtime's readiness. Settings and the Chat setup and update flows use the
+  setup view. Chat publishes a setup completion to its catalog before releasing
+  a retained send. Polling stops once preparation and background metadata reads
+  settle. Empty model results respect the model catalog retry interval. A read failure retains the last catalog and stops
   automatic reads until explicit Retry; unmount cancels outstanding reads.
   Readiness refreshes never launch a session, send a draft or change its agent.
   Each feed is the one the provider's installer reads (Claude's channel from

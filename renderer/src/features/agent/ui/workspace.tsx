@@ -8,7 +8,6 @@ import type { AgentCatalogPort } from '@/features/agent/application/ports';
 import type { AgentSessionRuntime } from '@/features/agent/application/session-runtime';
 import { honoredAccessMode } from '@/features/agent/domain/access';
 import {
-  type Agent,
   agentGate,
   offersRuntimeUpdate,
   undescribedAgent,
@@ -65,7 +64,7 @@ function ChatWorkspace({
   active,
 }: Omit<AgentWorkspaceProps, 'catalog'> & {
   active: AgentSessionRuntime;
-  catalog: { agents: Agent[]; error: boolean; loading: boolean; refresh(): void };
+  catalog: ReturnType<typeof useAgentCatalog>;
   catalogPort: AgentCatalogPort;
 }) {
   const activeId = active.id;
@@ -108,6 +107,7 @@ function ChatWorkspace({
     catalog: catalogPort,
     onSignIn,
     onRefresh: catalog.refresh,
+    onReady: catalog.publishReady,
   });
   const runtimeUpdate = useAgentRuntimeUpdate(
     active,

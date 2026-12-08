@@ -82,6 +82,7 @@ export function useAgentRuntimes(port: AgentRuntimePort): AgentRuntimesViewModel
     ...agentCatalogQuery(port),
     refetchInterval: pollWhileBusy(
       (data: AgentCatalog) =>
+        data.metadataPending === true ||
         data.runtimes.some((runtime) => runtime.preparation.kind === 'running'),
       CATALOG_POLL_MS,
     ),

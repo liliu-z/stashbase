@@ -30,12 +30,14 @@ export function useAgentAccess({
   catalog,
   onSignIn,
   onRefresh,
+  onReady,
 }: {
   runtime: AgentWorkspaceRuntime;
   agents: readonly Agent[];
   catalog: AgentCatalogPort;
   onSignIn(signal?: AbortSignal): void | Promise<boolean>;
   onRefresh(): void;
+  onReady(agent: Agent, signal: AbortSignal): Promise<void>;
 }) {
   // `access` spans a held send; `attempt` spans one answer to it, so stopping
   // an answer ends that lane and nothing more: the send stays held.
@@ -147,17 +149,19 @@ export function useAgentAccess({
         if (!(await onSignIn(signal))) throw new Error('Sign-in was not completed.');
       } else if (!ready) {
         const entry = agents.find((candidate) => candidate.id === chosen);
-        await connectAgent(catalog, chosen, entry, signal, {
+        const connected = await connectAgent(catalog, chosen, entry, signal, {
           ...(selection ? { enterprise: true } : {}),
           onStep: (step) => {
             if (pending.current === request && !signal.aborted) setPreparation(step);
           },
         });
+        signal.throwIfAborted();
+        await onReady(connected, signal);
         ready = true;
       }
       signal.throwIfAborted();
       if (!ready) {
-        const refreshed = await catalog.listAgents(signal);
+        const refreshed = await catalog.listAgents(signal, 'setup');
         ready = refreshed.agents.some((candidate) => candidate.id === chosen && candidate.ready);
       }
       signal.throwIfAborted();

@@ -85,6 +85,16 @@ describe('useAgentRuntimes', () => {
     );
   });
 
+  it('shows a ready runtime before its pending version is read', async () => {
+    const ready = codex({ preparation: { kind: 'ready' }, version: null });
+    const listAgents = vi.fn().mockResolvedValue({ ...catalog([ready]), metadataPending: true });
+    const { view } = await mount(agentRuntimePort({ listAgents }));
+    expect(view.result.current.catalog.runtimes).toEqual([ready]);
+
+    listAgents.mockResolvedValue(catalog([{ ...ready, version: '0.155.0' }]));
+    await waitFor(() => expect(view.result.current.catalog.runtimes[0]?.version).toBe('0.155.0'));
+  });
+
   it('updates an agent through the native installer and writes the response into the shared catalog cache', async () => {
     const updated = catalog([
       codex({ id: 'claude', label: 'Claude', preparation: { kind: 'ready' }, version: '2.1.276' }),

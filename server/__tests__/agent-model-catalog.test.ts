@@ -68,7 +68,7 @@ test('reads the Codex catalog from a bare app-server, every page, then lets it g
   assert.equal(server.killed, true, 'the read owns its process for exactly as long as the read');
 });
 
-test('a listing reads Codex once, shares the read, remembers it, and does not retry a failure at once', async () => {
+test('a listing shares one Codex model read and pauses after failures or empty results', async () => {
   assert.equal(recallAgentModels('codex'), undefined);
   let reads = 0;
   const failing = () => { reads += 1; return Promise.reject(new Error('signed out')); };
@@ -77,6 +77,12 @@ test('a listing reads Codex once, shares the read, remembers it, and does not re
   assert.equal(await ensureAgentModelCatalog('codex', { read: failing, now }), undefined);
   assert.equal(await ensureAgentModelCatalog('codex', { read: failing, now }), undefined);
   assert.equal(reads, 1, 'a failed read waits out its pause before it is tried again');
+
+  clock += 10 * 60_000;
+  const empty = async () => { reads += 1; return { models: [] }; };
+  assert.equal(await ensureAgentModelCatalog('codex', { read: empty, now }), undefined);
+  assert.equal(await ensureAgentModelCatalog('codex', { read: empty, now }), undefined);
+  assert.equal(reads, 2, 'a runtime with no visible models also waits out the pause');
 
   clock += 10 * 60_000;
   let resolveRead: (reading: { models: Array<{ id: string; label: string }> }) => void = () => undefined;
@@ -88,7 +94,7 @@ test('a listing reads Codex once, shares the read, remembers it, and does not re
   const second = ensureAgentModelCatalog('codex', { read, now });
   resolveRead({ models: [{ id: 'gpt-6', label: 'GPT-6' }] });
   const [a, b] = await Promise.all([first, second]);
-  assert.equal(reads, 2, 'callers waiting on the same runtime share one read');
+  assert.equal(reads, 3, 'callers waiting on the same runtime share one read');
   assert.deepEqual(a?.models, [{ id: 'gpt-6', label: 'GPT-6' }]);
   assert.equal(a, b);
   assert.deepEqual(recallAgentModels('codex')?.models, [{ id: 'gpt-6', label: 'GPT-6' }]);

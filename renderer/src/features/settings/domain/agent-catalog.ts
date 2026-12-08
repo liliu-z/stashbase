@@ -130,6 +130,7 @@ export type AgentDebugPatch = Partial<AgentDebugControls>;
 
 export interface AgentCatalog {
   readonly runtimes: readonly AgentRuntime[];
+  readonly metadataPending?: true;
   /** Development-only controls, or null when the service withheld them. */
   readonly debug: AgentDebugControls | null;
 }

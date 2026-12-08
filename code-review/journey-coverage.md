@@ -81,6 +81,17 @@ Enterprise authorization and first reply, an actual upgrade from a legacy
 version, fresh Codex and Claude OAuth, and Windows authorization and browser
 foreground behavior remain unverified.
 
+**Antigravity return from browser (2026-12-08):** A slow model query could
+hold the first-send dialog after setup reached Ready, since it polled the full
+catalog. Chat, Settings and update recovery can now act on readiness while model
+and version metadata are pending (`agent-contract.test.ts`). The controlled
+onboarding flow sends a second Antigravity message before the Chat catalog refresh
+returns. Workspace recovery also checks that finishing sign-in in Settings clears
+the Chat sign-in action while models are still loading. The earlier macOS OAuth log
+also shows a keychain write timing out before ACP confirmed sign-in. The app now
+names the account access check after ACP confirms authorization. The reported
+wait in the packaged app still needs fresh OAuth timing on the affected machine.
+
 **Microsoft Store distribution (2026-11-25):** The Windows release Adapter
 produces an unsigned MSIX submission artifact through MakeAppx; the manual
 `build-msix.yml` path reuses the same Adapter after the exact-commit CI gate.

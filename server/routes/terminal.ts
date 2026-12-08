@@ -5,7 +5,7 @@
  */
 import express from 'express';
 import { discoverAgentRuntimes, type AgentRuntimeDescriptor } from '../agent-contract.ts';
-import { ensureAgentModelCatalog } from '../agent-model-catalog.ts';
+import { ensureAgentModelCatalog, isAgentModelCatalogLoading, rememberedCatalogFor } from '../agent-model-catalog.ts';
 import { sendError } from '../http.ts';
 import {
   getAgentRuntimeDebugState,
@@ -32,20 +32,21 @@ function nativeAgentId(value: unknown): NativeAgentId | null {
   return isNativeAgentId(value) ? value : null;
 }
 
-async function agentCatalogResponse() {
-  return { clis: await discoverAgentRuntimes(), debug: getAgentRuntimeDebugState() };
+async function agentCatalogResponse(view: 'setup' | 'chat' | 'full' = 'setup') {
+  const clis = await discoverAgentRuntimes({ waitForVersions: view === 'full' });
+  if (view === 'chat') {
+    for (const runtime of clis.filter(primesModelCatalog)) {
+      void ensureAgentModelCatalog(runtime.id);
+      const catalog = rememberedCatalogFor(runtime);
+      if (catalog) runtime.catalog = catalog;
+      if (isAgentModelCatalogLoading(runtime.id)) runtime.metadataPending = true;
+    }
+  }
+  return { clis, debug: getAgentRuntimeDebugState() };
 }
 
-/** A runtime that can run a turn gets its catalog memory completed before
- * the listing answers: one runtime-level read when nothing is remembered, or
- * when what is remembered names no default, so the first Chat on a fresh
- * install can name its model. The memory decides whether a read is due, and
- * a read that fails is not retried until its pause has passed, so a runtime
- * that cannot answer never slows the listing twice in a row.
- *
- * Installed is not enough. A runtime not yet signed in cannot list its models,
- * and Antigravity's `-p /model` then waits about a minute on a sign-in of its
- * own, holding the very listings that follow a sign-in in progress. */
+/** Only ready runtimes can fill the cached model list. Before sign-in,
+ * Antigravity's `-p /model` can start a separate sign-in wait. */
 export function primesModelCatalog(runtime: AgentRuntimeDescriptor): boolean {
   return runtime.capabilities.models && runtime.installed && runtime.state === 'available'
     && runtime.bootstrap.phase === 'ready';
@@ -62,9 +63,14 @@ async function primeAgentModelCatalogs(): Promise<void> {
 export function mount(app: express.Express): void {
   // Agent CLI registry. The renderer reads this to populate the launchers
   // and know each CLI's installed-state.
-  app.get('/api/terminal/clis', async (_req, res) => {
+  app.get('/api/terminal/clis', async (req, res) => {
+    const view = req.query.view;
+    if (view === 'setup' || view === 'chat') {
+      res.json(await agentCatalogResponse(view));
+      return;
+    }
     await primeAgentModelCatalogs();
-    res.json(await agentCatalogResponse());
+    res.json(await agentCatalogResponse('full'));
   });
 
   /** Explicit first-send consent. Verify discovered launchers, install a
