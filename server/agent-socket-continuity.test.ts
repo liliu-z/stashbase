@@ -48,6 +48,11 @@ test('real WebSockets can replace a stale leg and recover an exit more than once
   assert.deepEqual(await initial.receive(), { t: 'stream', sequence: 1, event: { t: 'ready' } });
   assert.ok(runtime);
 
+  const invalidCursor = connect(`/?ticket=${ticket}&after=5`);
+  assert.deepEqual(await invalidCursor.receive(), { t: 'reconnect-expired' });
+  assert.equal(initial.client.readyState, WebSocket.OPEN);
+  assert.equal(closed, 0);
+
   // The new leg can reach the host before the old TCP connection reports loss.
   const oldClosed = once(initial.client, 'close');
   const replacement = connect(`/?ticket=${ticket}&after=1`);

@@ -254,6 +254,18 @@ test('a failed transport during the bounded provider retry ends with the origina
   assert.equal(harness.calls.length, 2);
 });
 
+test('an unstructured gateway 503 stops the native retry loop', async (t) => {
+  const harness = await streamHarness(t, () => new Response('Service unavailable', {
+    status: 503, headers: { 'retry-after': '0' },
+  }));
+  const response = await harness.request();
+  assert.equal(response.status, 422);
+  const { error } = await response.json() as { error: { message: string; code: string } };
+  assert.equal(error.code, 'agent_gateway_unavailable');
+  assert.match(error.message, /switch to another agent/);
+  assert.equal(harness.calls.length, 1);
+});
+
 test('an empty model response retries only the model call, retaining tool results and turn identity', async (t) => {
   const answer = 'data: {"choices":[{"delta":{"content":"已保存"},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n';
   const harness = await streamHarness(t, attempt => sse(attempt === 1 ? emptyResponse : answer));
@@ -831,6 +843,6 @@ test('the broker upload ceiling stops before dispatch and cannot trigger context
   assert.equal(response.status, 422);
   const payload = await response.json() as { error: { code: string; message: string } };
   assert.equal(payload.error.code, 'agent_request_size_limit');
-  assert.match(payload.error.message, /upload size limit.*shorten the message/);
+  assert.match(payload.error.message, /upload size limit.*shorten the request/);
   assert.equal(calls, 0);
 });

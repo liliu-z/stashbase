@@ -79,7 +79,16 @@ class ResumableAgentSocket extends EventEmitter implements AgentRuntimeSocket {
     if (!this.ready || !this.owns(binding)) return false;
     const previous = this.transport;
     if (!previous && (this.deadline === undefined || Date.now() >= this.deadline)) {
+      updateAgentDiagnosticContext(this, { action: 'reattach_grace_expired' });
       this.close(1006);
+      return false;
+    }
+    if (after > this.sequence || after < (this.replay[0]?.sequence ?? this.sequence + 1) - 1) {
+      // A refused cursor cannot evict a leg that still receives this turn.
+      if (!previous) {
+        updateAgentDiagnosticContext(this, { action: 'reattach_replay_unavailable' });
+        this.close(1006);
+      }
       return false;
     }
     // A renderer can see a drop before the host gets the old TCP close. Once
@@ -88,10 +97,6 @@ class ResumableAgentSocket extends EventEmitter implements AgentRuntimeSocket {
       this.transport = undefined;
       observeAgentSocketDrop(this);
       previous.close(AGENT_SESSION_CLOSE.code, AGENT_SESSION_CLOSE.reason);
-    }
-    if (after > this.sequence || after < (this.replay[0]?.sequence ?? this.sequence + 1) - 1) {
-      this.close(1006);
-      return false;
     }
     if (!this.closed) {
       clearTimeout(this.timer);
@@ -126,7 +131,10 @@ class ResumableAgentSocket extends EventEmitter implements AgentRuntimeSocket {
     this.deadline = Date.now() + AGENT_REATTACH_GRACE_MS;
     this.timer = setTimeout(() => {
       if (this.closed) this.discardReplay();
-      else this.close(1006);
+      else {
+        updateAgentDiagnosticContext(this, { action: 'reattach_grace_expired' });
+        this.close(1006);
+      }
     }, AGENT_REATTACH_GRACE_MS);
     this.timer.unref();
   }

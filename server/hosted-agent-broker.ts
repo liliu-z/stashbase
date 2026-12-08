@@ -25,6 +25,7 @@ import { modelStream, INTERRUPTED_MODEL_RESPONSE } from './hosted-agent-stream.t
 const log = logger('hosted-agent-broker');
 const MAX_BODY_BYTES = 16 * 1024 * 1024;
 const UPLOAD_LIMIT_CODE = 'agent_request_size_limit';
+const GATEWAY_UNAVAILABLE = 'The StashBase Agent is temporarily unavailable. Try again in a few minutes, or switch to another agent.';
 const AGENT_GATEWAY_PATH = '/v1/agent/chat/completions';
 const UUID_PATTERN = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 
@@ -93,7 +94,7 @@ async function readBody(request: http.IncomingMessage): Promise<Buffer> {
     size += buffer.length;
     if (size > MAX_BODY_BYTES) {
       request.resume();
-      throw Object.assign(new Error('This request exceeds the upload size limit. Open a new chat and shorten the message or remove large attachments before sending.'), {
+      throw Object.assign(new Error('This request exceeds the upload size limit. Open a new chat and shorten the request before sending.'), {
         status: 422, code: UPLOAD_LIMIT_CODE, requestBytes: size,
       });
     }
@@ -144,7 +145,7 @@ function unreadMediaRefusal(body: Buffer): string | undefined {
     }));
   if (!unread) return undefined;
   return lastReply < 0
-    ? 'These attached files are too large for the model to read in one request. Start a new chat with fewer or smaller files.'
+    ? 'This request is too large for the model to read the attached files. Start a new chat with a shorter message or fewer files.'
     : 'This chat is too long for the model to also read the newly attached files. Start a new chat with the files.';
 }
 
@@ -517,6 +518,12 @@ export class HostedAgentBroker {
           ? upstreamCode : nativeRetryable ? retriedOutage : undefined;
         if (outageCode) {
           writeJson(response, 422, { error: { message: PROVIDER_OUTAGES[outageCode], type: 'stashbase_hosted_error', code: outageCode } });
+          return;
+        }
+        if (upstream.status === 503) {
+          writeJson(response, 422, { error: {
+            message: GATEWAY_UNAVAILABLE, type: 'stashbase_hosted_error', code: 'agent_gateway_unavailable',
+          } });
           return;
         }
         const allowanceMessage = upstreamCode === 'agent_allowance_reserved'

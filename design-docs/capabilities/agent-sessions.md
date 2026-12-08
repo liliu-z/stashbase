@@ -447,6 +447,9 @@ previous chat. The reader can shorten the request, remove files, or check
 completed changes before sending. The old chat, draft, and paused queue stay in
 place. Nothing is automatically sent.
 Hosted retry responses carry the service's suggested delay to the native runtime.
+An unavailable hosted gateway or model provider stops the turn with a message
+that offers trying later or switching agents. A recognized provider refusal can
+retry once when the gateway suggests a delay of at most five seconds.
 An open StashBase Agent chat uses the service's current default for its next
 turn after an operator publishes a model change. Local compaction uses the
 catalog read when the chat opened. If the new model has a smaller context

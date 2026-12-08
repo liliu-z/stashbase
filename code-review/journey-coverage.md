@@ -2265,7 +2265,9 @@ turn or partial transcript. A loopback WebSocket test covers takeover of a
 stale socket, repeated replay of a native exit, and scoped retirement. Native
 lifecycle tests cover correlated suspend and
 resume events. Packaged sleep/wake with an authenticated provider remains
-unverified.
+unverified. An invalid cursor leaves a still-connected WebSocket in place.
+The loopback test rejects it before taking over with a valid cursor. Expired
+grace and missing replay are identified on terminal connection diagnostics.
 
 **Buffered-stream integration (2026-11-17):** the native worker now uses the
 Parakeet buffered-streaming API, with finite input retention and finalized
