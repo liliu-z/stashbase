@@ -554,6 +554,167 @@ test('Antigravity interruption recovery requires a completed main reply and no u
   });
 });
 
+test('the approval hook reviews tool calls from verified subagents while still refusing unrelated conversations', async (t) => {
+  const h = harness(t, { access: 'auto' });
+  h.session.begin();
+  await until(() => h.ws.events('ready').length === 1, 'ready');
+  const proc = await startTurn(h, 'Draw a cover illustration');
+  const signal = new AbortController().signal;
+
+  // Main conversation launches an image-generator subagent on step 2.
+  const subagentId = '11111111-2222-3333-4444-555555555555';
+  proc.emitEvent({
+    event: 'step_update',
+    step_update: {
+      conversation_id: 'conv-1',
+      step_index: 2,
+      state: 'DONE',
+      step_type: 'tool',
+      tool_info: {
+        name: 'invoke_subagent',
+        parameters: { TypeName: 'image-generator', Role: 'Image Generator', Prompt: 'Draw a lighthouse' },
+        output: JSON.stringify({ conversationId: subagentId, status: 'started' }),
+      },
+    },
+  });
+  await until(() => h.ws.events('tool-result').length === 1, 'invoke_subagent tool result');
+
+  // The subagent calls generate_image on its own stepIdx 2: it gets reviewed
+  // under the chat's policy with a distinct toolUseId rather than colliding
+  // with main step 2 or being rejected as another chat.
+  const imageCall = h.session.reviewToolCall({
+    conversationId: subagentId,
+    stepIdx: 2,
+    toolCall: { name: 'generate_image', args: { Prompt: 'Lighthouse at dusk', ImageName: 'cover.png' } },
+  }, signal);
+  await until(() => h.ws.events('permission').length === 1, 'image generation card');
+  const imageCard = h.ws.events('permission')[0]!;
+  assert.equal(imageCard.name, 'generate_image');
+  assert.notEqual(imageCard.toolUseId, h.ws.events('tool')[0]!.id, 'subagent step ids do not collide with main steps');
+  h.ws.client({ t: 'permission-reply', id: imageCard.id, allow: true });
+  assert.deepEqual(await imageCall, { decision: 'allow' });
+
+  // Subagent tool steps on stdout also keep distinct tool ids from main step 2.
+  proc.emitEvent({
+    event: 'step_update',
+    step_update: {
+      conversation_id: subagentId,
+      step_index: 2,
+      state: 'DONE',
+      step_type: 'tool',
+      tool_info: { name: 'generate_image', parameters: { ImageName: 'cover.png' }, output: '/tmp/cover.png' },
+    },
+  });
+  await until(() => h.ws.events('tool').length === 2, 'subagent tool event');
+  assert.equal(h.ws.events('tool')[1]!.id, imageCard.toolUseId);
+
+  // Subagent calls still obey project read/write/protected/Plan rules.
+  assert.deepEqual(await h.session.reviewToolCall({
+    conversationId: subagentId,
+    stepIdx: 3,
+    toolCall: { name: 'view_file', args: { AbsolutePath: path.join(h.folder, 'brief.md') } },
+  }, signal), { decision: 'allow' });
+  assert.equal((await h.session.reviewToolCall({
+    conversationId: subagentId,
+    stepIdx: 4,
+    toolCall: { name: 'write_to_file', args: { TargetFile: path.join(h.folder, '.git', 'hooks', 'pre-commit') } },
+  }, signal)).decision, 'deny', 'subagents cannot write protected directories');
+
+  // Hook lineage (parentConversationId / rootConversationId) admits children and grandchildren.
+  const grandchildId = 'sub-grandchild-1';
+  assert.deepEqual(await h.session.reviewToolCall({
+    conversationId: grandchildId,
+    parentConversationId: subagentId,
+    stepIdx: 1,
+    toolCall: { name: 'view_file', args: { AbsolutePath: path.join(h.folder, 'brief.md') } },
+  }, signal), { decision: 'allow' });
+
+  // Streamed child steps admit that subagent too.
+  proc.emitEvent({
+    event: 'step_update',
+    step_update: { conversation_id: 'sub-stream-1', step_index: 1, state: 'ACTIVE', step_type: 'agent_response', text_delta: '' },
+  });
+  await until(() => true, 'tick');
+  assert.deepEqual(await h.session.reviewToolCall({
+    conversationId: 'sub-stream-1',
+    stepIdx: 2,
+    toolCall: { name: 'view_file', args: { AbsolutePath: path.join(h.folder, 'brief.md') } },
+  }, signal), { decision: 'allow' });
+
+  // Approved send_message registers its recipient (e.g. after resuming a chat),
+  // while a declined send_message never authorizes an unknown conversation.
+  const declinedSend = h.session.reviewToolCall({
+    conversationId: 'conv-1',
+    stepIdx: 5,
+    toolCall: { name: 'send_message', args: { Recipient: 'unapproved-sub', Message: 'hi' } },
+  }, signal);
+  await until(() => h.ws.events('permission').length === 2, 'declined send_message card');
+  h.ws.client({ t: 'permission-reply', id: h.ws.events('permission')[1]!.id, allow: false });
+  assert.equal((await declinedSend).decision, 'deny');
+  assert.equal((await h.session.reviewToolCall({
+    conversationId: 'unapproved-sub',
+    stepIdx: 1,
+    toolCall: { name: 'view_file', args: { AbsolutePath: path.join(h.folder, 'brief.md') } },
+  }, signal)).decision, 'deny');
+
+  const approvedSend = h.session.reviewToolCall({
+    conversationId: 'conv-1',
+    stepIdx: 6,
+    toolCall: { name: 'send_message', args: { Recipient: 'resumed-sub-1', Message: 'continue' } },
+  }, signal);
+  await until(() => h.ws.events('permission').length === 3, 'approved send_message card');
+  h.ws.client({ t: 'permission-reply', id: h.ws.events('permission')[2]!.id, allow: true });
+  assert.deepEqual(await approvedSend, { decision: 'allow' });
+  assert.deepEqual(await h.session.reviewToolCall({
+    conversationId: 'resumed-sub-1',
+    stepIdx: 1,
+    toolCall: { name: 'view_file', args: { AbsolutePath: path.join(h.folder, 'brief.md') } },
+  }, signal), { decision: 'allow' });
+
+  // Sibling parent transcript fallback verifies a subagent spawned in an earlier
+  // turn/process, while ignoring ids that only appear in user prompts or file reads.
+  const brainRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'stashbase-agy-brain-'));
+  t.after(() => fs.rmSync(brainRoot, { recursive: true, force: true }));
+  const parentLogDir = path.join(brainRoot, 'conv-1', '.system_generated', 'logs');
+  fs.mkdirSync(parentLogDir, { recursive: true });
+  fs.writeFileSync(path.join(parentLogDir, 'transcript.jsonl'), [
+    JSON.stringify({ step_index: 0, type: 'USER_INPUT', content: 'spoofed-from-prompt' }),
+    JSON.stringify({
+      step_index: 1,
+      type: 'PLANNER_RESPONSE',
+      tool_calls: [
+        { name: 'view_file', args: { AbsolutePath: '/tmp/notes.md' } },
+        { name: 'invoke_subagent', args: { TypeName: 'image-generator' } },
+      ],
+    }),
+    JSON.stringify({ step_index: 2, type: 'GENERIC', content: 'spoofed-from-view-file' }),
+    JSON.stringify({ step_index: 3, type: 'GENERIC', content: 'Subagent started (conversationId: sub-from-transcript)' }),
+  ].join('\n'));
+  const transcriptFor = (id: string) => path.join(brainRoot, id, '.system_generated', 'logs', 'transcript.jsonl');
+  assert.deepEqual(await h.session.reviewToolCall({
+    conversationId: 'sub-from-transcript',
+    transcriptPath: transcriptFor('sub-from-transcript'),
+    stepIdx: 1,
+    toolCall: { name: 'view_file', args: { AbsolutePath: path.join(h.folder, 'brief.md') } },
+  }, signal), { decision: 'allow' });
+  for (const spoofed of ['spoofed-from-prompt', 'spoofed-from-view-file', 'unrelated-conv']) {
+    assert.equal((await h.session.reviewToolCall({
+      conversationId: spoofed,
+      transcriptPath: transcriptFor(spoofed),
+      stepIdx: 1,
+      toolCall: { name: 'view_file', args: { AbsolutePath: path.join(h.folder, 'brief.md') } },
+    }, signal)).decision, 'deny', `${spoofed} must stay refused`);
+  }
+
+  // Plan mode still refuses subagent changes and generation tools.
+  h.ws.client({ t: 'set-mode', mode: 'plan' });
+  assert.equal((await h.session.reviewToolCall({
+    conversationId: subagentId,
+    stepIdx: 5,
+    toolCall: { name: 'generate_image', args: { Prompt: 'Sketch' } },
+  }, signal)).decision, 'deny');
+});
+
 test('the hook route refuses a chat it does not know and leaves other runtimes\' runs to their own rules', async (t) => {
   const app = express();
   app.use(express.json());
