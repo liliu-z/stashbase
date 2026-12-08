@@ -47,10 +47,11 @@ test('model stream failure reports at its source before a runtime can drop the e
     headers: { 'content-type': 'text/event-stream', 'x-request-id': 'upstream-42' },
   }));
   await response.text();
-  assert.equal(records.length, 1);
-  assert.equal(records[0].turn_id, turnId);
-  assert.equal(records[0].context.call_id, callId);
-  assert.equal(records[0].diagnostic.request_id, 'upstream-42');
-  assert.equal(records[0].diagnostic.causes[0].code, 'OVERLOADED');
+  const errors = records.filter(({ event }) => event === 'application_error');
+  assert.equal(errors.length, 1);
+  assert.equal(errors[0].turn_id, turnId);
+  assert.equal(errors[0].context.call_id, callId);
+  assert.equal(errors[0].diagnostic.request_id, 'upstream-42');
+  assert.equal(errors[0].diagnostic.causes[0].code, 'OVERLOADED');
   assert.deepEqual(stages.map(({ event }) => event.stage), ['model_request_started', 'response_started']);
 });

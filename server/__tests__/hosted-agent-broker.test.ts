@@ -5,6 +5,8 @@ import { reviewDefaultAgentPermission } from '../default-agent-permissions.ts';
 import { HostedAgentBroker } from '../hosted-agent-broker.ts';
 import { OpenCodeEventTranslator } from '../opencode-agent.ts';
 import { classifyAgentTurnFailure } from '../agent-turn-failure.ts';
+import { telemetry } from '../telemetry.ts';
+import type { TelemetryEvent } from '../../shared/protocols/http/telemetry.ts';
 
 test('hosted Agent broker keeps the account credential upstream and streams an OpenAI-compatible response', async (t) => {
   const accessCalls: boolean[] = [];
@@ -84,6 +86,8 @@ test('hosted Agent broker retains the gateway retry delay on a short-term limit'
 });
 
 test('model calls and permission reviews share a turn and leave model routing to the service', async (t) => {
+  const measured: TelemetryEvent[] = [];
+  t.mock.method(telemetry, 'scoped', () => (event: TelemetryEvent) => measured.push(event));
   const seen: Array<{ turn: string | null; profile: string | null; version: string | null }> = [];
   const broker = new HostedAgentBroker({
     accessToken: async () => 'fixture-token',
@@ -94,7 +98,8 @@ test('model calls and permission reviews share a turn and leave model routing to
         profile: headers.get('x-stashbase-agent-profile'),
         version: headers.get('x-stashbase-agent-profile-version'),
       });
-      return new Response('data: {"choices":[{"delta":{"content":"ok"},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n', {
+      return new Response('data: {"choices":[{"delta":{"content":"ok"},"finish_reason":"stop"}]}\n\n' +
+        'data: {"usage":{"prompt_tokens":42,"completion_tokens":1}}\n\ndata: [DONE]\n\n', {
         headers: { 'content-type': 'text/event-stream' },
       });
     },
@@ -122,6 +127,13 @@ test('model calls and permission reviews share a turn and leave model routing to
     { turn: '00000000-0000-4000-8000-000000000011', profile: null, version: null },
     { turn: '00000000-0000-4000-8000-000000000011', profile: null, version: null },
     { turn: '00000000-0000-4000-8000-000000000012', profile: null, version: null },
+  ]);
+  assert.deepEqual(measured.filter(event => event.event === 'agent_model_call')
+    .map(event => [event.purpose, event.turn_id, event.input_tokens, event.output_tokens]), [
+    ['response', seen[0]!.turn, 42, 1],
+    ['permission_review', seen[1]!.turn, 42, 1],
+    ['response', seen[2]!.turn, 42, 1],
+    ['response', seen[3]!.turn, 42, 1],
   ]);
 });
 
@@ -619,13 +631,13 @@ test('manual approval fallback drains an already dispatched review under its ori
     }, new AbortController().signal);
   const { response, body } = await received.promise;
   deadline.abort();
-  assert.equal(await decision, false, 'overdue review returns to manual approval');
+  assert.equal(await decision, 'review_timeout', 'overdue review returns to manual approval');
   broker.endTurn('review');
   broker.beginTurn('review', '00000000-0000-4000-8000-000000000005');
   response.writeHead(200, { 'content-type': 'text/event-stream' });
   response.end('data: {"choices":[{"delta":{"content":"ALLOW"},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n');
   assert.equal(await completion, 'ALLOW', 'already dispatched work finishes instead of producing a disconnected estimate');
-  assert.equal(await decision, false, 'late ALLOW never authorizes an action');
+  assert.equal(await decision, 'review_timeout', 'late ALLOW never authorizes an action');
   assert.equal(disconnected, false);
   assert.equal(headers.length, 1);
   assert.equal(headers[0].get('x-stashbase-agent-turn-id'), turnId);
@@ -800,6 +812,8 @@ for (const [name, messages, stop] of [
     { role: 'user', content: 'and next?' }], undefined],
 ] as const) {
   test(`413 ${name}`, async (t) => {
+    const measured: TelemetryEvent[] = [];
+    t.mock.method(telemetry, 'scoped', () => (event: TelemetryEvent) => measured.push(event));
     let calls = 0;
     const broker = new HostedAgentBroker({
       accessToken: async () => 'fixture-token',
@@ -813,14 +827,21 @@ for (const [name, messages, stop] of [
     t.after(() => broker.close());
     const runtime = broker.runtime('overflow')!;
     broker.beginTurn('overflow', '00000000-0000-4000-8000-000000000020');
+    const body = JSON.stringify({ messages, stream: true });
     const response = await fetch(`${runtime.baseUrl}/chat/completions`, {
       method: 'POST', headers: { authorization: `Bearer ${runtime.apiKey}` },
-      body: JSON.stringify({ messages, stream: true }),
+      body,
     });
     assert.equal(response.status, stop ? 422 : 413);
     const payload = await response.json() as { error: { code: string; message: string } };
     assert.equal(payload.error.code, stop ? 'agent_attachment_recovery_required' : 'agent_context_too_large');
     assert.equal(calls, 1);
+    const mediaParts = name === 'text only allows native recovery' ? 0 : 1;
+    assert.deepEqual(measured.find(event => event.event === 'agent_request_size_refused'), {
+      event: 'agent_request_size_refused', runtime: 'stashbase',
+      turn_id: '00000000-0000-4000-8000-000000000020', via: 'gateway', request_bytes: Buffer.byteLength(body),
+      media_parts: mediaParts, media_encoded_bytes: mediaParts * 8,
+    });
     if (stop) assert.match(payload.error.message, stop);
   });
 }

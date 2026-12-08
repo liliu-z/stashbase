@@ -2268,6 +2268,8 @@ resume events. Packaged sleep/wake with an authenticated provider remains
 unverified. An invalid cursor leaves a still-connected WebSocket in place.
 The loopback test rejects it before taking over with a valid cursor. Expired
 grace and missing replay are identified on terminal connection diagnostics.
+Successful host reattachment reports both connection IDs and the replay size
+so a recovered drop can be distinguished from a lost turn.
 
 **Buffered-stream integration (2026-11-17):** the native worker now uses the
 Parakeet buffered-streaming API, with finite input retention and finalized
@@ -3193,7 +3195,8 @@ so path-bearing and compound requests go through review.
 `opencode-agent.ts` offers Allow moves for this chat for the structured
 project move tool. The grant expires on mode change or chat reopen. Native shell
 approval applies only to the pending action. `default-agent-permissions.test.ts`
-covers allowed commands and rejected variants (`find -delete`, `tail -f`,
+covers direct cards for `find -delete`, shell output redirects and
+`sort -o` as well as reviewed variants (`tail -f`,
 `Get-Content -Wait`, `sort -o`, redirects, `&&`, substitution, outside paths,
 `.env`); `opencode-agent.test.ts` covers the move grant, an out-of-project
 destination, single and compound shell requests, the reset on mode change, and

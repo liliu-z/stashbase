@@ -20,6 +20,7 @@ import {
 import { DEFAULT_HOSTED_AGENT_PROFILE } from './hosted-agent-models.ts';
 import { logger } from './log.ts';
 import { HostedAgentRequestDiagnostic } from './hosted-agent-diagnostics.ts';
+import { telemetry } from './telemetry.ts';
 import { modelStream, INTERRUPTED_MODEL_RESPONSE } from './hosted-agent-stream.ts';
 
 const log = logger('hosted-agent-broker');
@@ -85,7 +86,22 @@ function writeJson(response: http.ServerResponse, status: number, value: unknown
   response.end(JSON.stringify(value));
 }
 
-async function readBody(request: http.IncomingMessage): Promise<Buffer> {
+interface BrokerRequest {
+  body: Buffer;
+  mediaParts: number;
+  mediaEncodedBytes: number;
+  unreadMedia: boolean;
+  hasPriorReply: boolean;
+}
+
+class RequestSizeLimitError extends Error {
+  readonly status = 422;
+  constructor(readonly requestBytes: number) {
+    super('This request exceeds the upload size limit. Open a new chat and shorten the request before sending.');
+  }
+}
+
+async function readBody(request: http.IncomingMessage): Promise<BrokerRequest> {
   const chunks: Buffer[] = [];
   let size = 0;
   // Keep the socket alive long enough to return a useful upload refusal.
@@ -94,9 +110,7 @@ async function readBody(request: http.IncomingMessage): Promise<Buffer> {
     size += buffer.length;
     if (size > MAX_BODY_BYTES) {
       request.resume();
-      throw Object.assign(new Error('This request exceeds the upload size limit. Open a new chat and shorten the request before sending.'), {
-        status: 422, code: UPLOAD_LIMIT_CODE, requestBytes: size,
-      });
+      throw new RequestSizeLimitError(size);
     }
     chunks.push(buffer);
   }
@@ -111,21 +125,35 @@ async function readBody(request: http.IncomingMessage): Promise<Buffer> {
   // Other parts, tools, and provider options pass through untouched.
   const payload = parsed as { messages?: Array<{ role?: string; content?: unknown }> };
   let changed = false;
+  let mediaParts = 0;
+  let mediaEncodedBytes = 0;
+  let unreadMedia = false;
+  let hasPriorReply = false;
   if (Array.isArray(payload.messages)) {
     for (const message of payload.messages) {
-      if (message?.role !== 'user' || !Array.isArray(message.content)) continue;
+      if (message?.role === 'assistant') {
+        hasPriorReply = true;
+        unreadMedia = false;
+      }
+      if (!Array.isArray(message?.content)) continue;
       message.content = message.content.map((part: unknown) => {
         if (!part || typeof part !== 'object') return part;
-        const input = part as { type?: string; file?: { file_data?: unknown } };
-        const data = input.file?.file_data;
-        if (input.type !== 'file' || typeof data !== 'string' || !data.startsWith('data:application/pdf;base64,')) return part;
+        const input = part as { type?: string; file?: { file_data?: unknown }; image_url?: { url?: unknown } };
+        if (input.type !== 'file' && input.type !== 'image_url') return part;
+        mediaParts++;
+        if (message.role !== 'assistant') unreadMedia = true;
+        const data = input.type === 'file' ? input.file?.file_data : input.image_url?.url;
+        if (typeof data !== 'string') return part;
+        const start = data.startsWith('data:') ? data.indexOf(';base64,') : -1;
+        if (start >= 0) mediaEncodedBytes += Buffer.byteLength(data.slice(start + ';base64,'.length));
+        if (message.role !== 'user' || input.type !== 'file' || !data.startsWith('data:application/pdf;base64,')) return part;
         changed = true;
         return { type: 'image_url', image_url: { url: data } };
       });
     }
   }
-  if (changed) return Buffer.from(JSON.stringify(parsed));
-  return body;
+  return { body: changed ? Buffer.from(JSON.stringify(parsed)) : body,
+    mediaParts, mediaEncodedBytes, unreadMedia, hasPriorReply };
 }
 
 /** Why a refused request must stop instead of compacting, if it must. Native
@@ -133,18 +161,9 @@ async function readBody(request: http.IncomingMessage): Promise<Buffer> {
  * the last assistant reply are unread, so that replay would drop them before
  * the model ever saw them. Media it has already answered may be summarized
  * like the rest of the history. */
-function unreadMediaRefusal(body: Buffer): string | undefined {
-  const payload = JSON.parse(body.toString('utf8')) as { messages?: Array<{ role?: unknown; content?: unknown }> };
-  const messages = Array.isArray(payload.messages) ? payload.messages : [];
-  const lastReply = messages.map(message => message?.role).lastIndexOf('assistant');
-  const unread = messages.slice(lastReply + 1).some(message =>
-    Array.isArray(message?.content) && message.content.some((part: unknown) => {
-      if (!part || typeof part !== 'object') return false;
-      const type = (part as { type?: unknown }).type;
-      return type === 'image_url' || type === 'file';
-    }));
-  if (!unread) return undefined;
-  return lastReply < 0
+function unreadMediaRefusal(request: BrokerRequest): string | undefined {
+  if (!request.unreadMedia) return undefined;
+  return !request.hasPriorReply
     ? 'This request is too large for the model to read the attached files. Start a new chat with a shorter message or fewer files.'
     : 'This chat is too long for the model to also read the newly attached files. Start a new chat with the files.';
 }
@@ -214,7 +233,7 @@ export class HostedAgentBroker {
             error: {
               message: error instanceof Error ? error.message : String(error),
               type: 'stashbase_broker_error',
-              code: (error as { code?: unknown })?.code === UPLOAD_LIMIT_CODE
+              code: error instanceof RequestSizeLimitError
                 ? UPLOAD_LIMIT_CODE : status === 401 ? 'authentication_required' : 'broker_error',
             },
           });
@@ -302,7 +321,7 @@ export class HostedAgentBroker {
     const idempotencyKey = crypto.randomUUID();
     let attempt = 0;
     const call = async (forceRefresh: boolean) => {
-      const diagnostic = new HostedAgentRequestDiagnostic(idempotencyKey, ++attempt, { profile: model.profile, turnId });
+      const diagnostic = new HostedAgentRequestDiagnostic(idempotencyKey, ++attempt, { profile: model.profile, turnId, purpose: 'permission_review' });
       try {
         admissionSignal.throwIfAborted();
         lifetime.signal.throwIfAborted();
@@ -417,6 +436,7 @@ export class HostedAgentBroker {
     }
     const turnId = channel.turnId;
     const model = channel.model;
+    const capture = telemetry.scoped();
 
     let diagnostic: HostedAgentRequestDiagnostic | undefined;
     let attempt = 0;
@@ -430,7 +450,8 @@ export class HostedAgentBroker {
       if (!response.writableEnded) abort.abort();
     });
     try {
-      const body = await readBody(request);
+      const prepared = await readBody(request);
+      const { body } = prepared;
       signal.throwIfAborted();
       let idempotencyKey = crypto.randomUUID();
 
@@ -500,7 +521,11 @@ export class HostedAgentBroker {
         diagnostic?.fail({ message: upstreamMessage, code: upstreamCode, status: upstream.status });
         // Fail before a lossy replay, preserving the saved prompt and pausing
         // the queue for user recovery.
-        const mediaRefusal = upstream.status === 413 ? unreadMediaRefusal(body) : undefined;
+        if (upstream.status === 413) capture({
+          event: 'agent_request_size_refused', runtime: 'stashbase', turn_id: turnId, via: 'gateway',
+          request_bytes: body.byteLength, media_parts: prepared.mediaParts, media_encoded_bytes: prepared.mediaEncodedBytes,
+        });
+        const mediaRefusal = upstream.status === 413 ? unreadMediaRefusal(prepared) : undefined;
         if (mediaRefusal) {
           writeJson(response, 422, { error: {
             message: `${mediaRefusal} This turn has stopped; its saved history is unchanged.`,
@@ -567,10 +592,13 @@ export class HostedAgentBroker {
       // Keep the original socket/decoder cause before the native SDK reduces it
       // to an unknown finish. The request owns this trace across turn changes.
       if (!signal.aborted) {
-        const refusal = error as { code?: unknown; requestBytes?: unknown } | null;
-        if (refusal?.code === UPLOAD_LIMIT_CODE) {
+        if (error instanceof RequestSizeLimitError) {
           log.info('model request exceeded local size limit', {
-            turn_id: turnId, request_bytes_at_least: refusal.requestBytes, limit_bytes: MAX_BODY_BYTES,
+            turn_id: turnId, request_bytes_at_least: error.requestBytes, limit_bytes: MAX_BODY_BYTES,
+          });
+          capture({
+            event: 'agent_request_size_refused', runtime: 'stashbase', turn_id: turnId,
+            via: 'local_upload_limit', request_bytes: error.requestBytes,
           });
         }
         diagnostic?.fail(error);

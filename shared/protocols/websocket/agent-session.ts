@@ -9,7 +9,7 @@ export const AGENT_REATTACH_GRACE_MS = 30_000;
 const boundedText = (maximum: number) => z.string().max(maximum);
 const recordSchema = z.record(z.string(), z.unknown());
 
-const agentAccessModeSchema = z.enum(["default", "acceptEdits", "plan", "auto"]);
+export const agentAccessModeSchema = z.enum(["default", "acceptEdits", "plan", "auto"]);
 
 const agentTurnFailureKindSchema = z.enum([
   "rate-limit",

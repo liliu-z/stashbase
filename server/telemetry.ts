@@ -39,7 +39,9 @@ const DELIVERY_TIMEOUT = 12_000;
  * they cannot consume the budget of user operation results such as saves. */
 const RATE_LIMIT = 120;
 const OBSERVATIONS = new Set<TelemetryEvent['event']>(['application_error', 'application_warning', 'agent_turn_stage',
-  'agent_runtime_start_result', 'agent_runtime_stop_result', 'agent_connection_closed', 'agent_setup_stage', 'native_lifecycle', 'http_request_lifecycle']);
+  'agent_runtime_start_result', 'agent_runtime_stop_result', 'agent_connection_closed',
+  'agent_permission_result', 'agent_model_call', 'agent_request_size_refused', 'agent_setup_stage',
+  'agent_connection_reattached', 'native_lifecycle', 'http_request_lifecycle']);
 const rateBudget = (event: TelemetryEvent): 'observation' | 'outcome' | null =>
   event.event === 'app_opened' || event.event === 'app_active' || event.event === 'document_engaged'
     || (event.event === 'agent_turn_started' && Boolean(event.turn_id)) ? null

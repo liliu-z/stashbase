@@ -1238,9 +1238,10 @@ test('tool results count distinct per-turn workload without changing recovered a
   reportAgentRuntimeError('claude', { t: 'tool-result', id: 'tool-1', content: 'PRIVATE OUTPUT', isError: true }, connection);
   reportAgentRuntimeError('claude', { t: 'tool', id: 'tool-1', name: 'mcp__stashbase__search_project', input: {} }, connection);
   reportAgentRuntimeError('claude', { t: 'tool-result', id: 'tool-1', content: 'PRIVATE DUPLICATE', isError: true }, connection);
-  for (const [index, name] of ['stashbase:read_file', 'File change', 'MultiEdit', 'Web search', 'Bash', 'Task'].entries()) {
+  for (const [index, name] of ['stashbase:read_file', 'File change', 'MultiEdit', 'Web search', 'Bash', 'Task', 'mcp__stashbase__move_file'].entries()) {
     const id = `successful-${index}`;
-    reportAgentRuntimeError('claude', { t: 'tool', id, name, input: { private: 'PRIVATE INPUT' } }, connection);
+    const input = name === 'Bash' ? { command: 'ls > PRIVATE_TARGET' } : { private: 'PRIVATE INPUT' };
+    reportAgentRuntimeError('claude', { t: 'tool', id, name, input }, connection);
     reportAgentRuntimeError('claude', { t: 'tool-result', id, content: 'PRIVATE OUTPUT', isError: false }, connection);
     reportAgentRuntimeError('claude', { t: 'tool-result', id, content: 'PRIVATE DUPLICATE', isError: false }, connection);
   }
@@ -1254,13 +1255,15 @@ test('tool results count distinct per-turn workload without changing recovered a
   const outcomes = f.sent.filter(({ body }) => body.event === 'agent_turn_finished');
   assert.deepEqual(outcomes.map(({ body }) => [body.properties.turn_id, body.properties.outcome]), [[first, 'success'], [second, 'cancelled']]);
   assert.deepEqual(outcomes[0].body.properties.tool_summary, {
-    success: 6, failed: 1, limited: false, by_category: {
+    success: 7, failed: 1, limited: false, by_category: {
       search: { success: 1, failed: 1 }, read: { success: 1, failed: 0 }, write: { success: 2, failed: 0 },
-      shell: { success: 1, failed: 0 }, agent: { success: 1, failed: 0 },
+      shell: { success: 1, failed: 0 }, agent: { success: 1, failed: 0 }, other: { success: 1, failed: 0 },
     },
+    by_operation: { project_read: { success: 1, failed: 0 }, shell_file_change: { success: 1, failed: 0 }, move: { success: 1, failed: 0 } },
   });
   assert.deepEqual(outcomes[1].body.properties.tool_summary, {
     success: 1, failed: 0, limited: false, by_category: { read: { success: 1, failed: 0 } },
+    by_operation: { native_read: { success: 1, failed: 0 } },
   });
   assert.equal(f.sent.filter(({ body }) => body.properties.operation === 'tool').length, 1);
   assert.equal(f.sent.find(({ body }) => body.properties.operation === 'tool')!.body.properties.context.tool_category, 'search');

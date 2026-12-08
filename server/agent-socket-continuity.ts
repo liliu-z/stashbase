@@ -101,7 +101,7 @@ class ResumableAgentSocket extends EventEmitter implements AgentRuntimeSocket {
     if (!this.closed) {
       clearTimeout(this.timer);
       this.deadline = undefined;
-      agentSocketReattached(this, connectionId);
+      agentSocketReattached(this, connectionId, this.sequence - after);
       this.bind(transport);
     }
     transport.send(JSON.stringify({ t: 'reattached', through: this.sequence, receivedTurnId: this.receivedTurnId }));

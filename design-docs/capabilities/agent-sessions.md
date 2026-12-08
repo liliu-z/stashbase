@@ -336,8 +336,9 @@ for unsent text.
   Auto also approves those writes, then uses the default model to review routine
   commands, web fetches, and external reads against the current user request.
   Standalone shell location queries run without a review. Commands with file
-  arguments or compound syntax go through review. Recognized shell writes and
-  installs show an approval card directly.
+  arguments or compound syntax generally go through review. Recognized shell
+  writes and installs show an approval card directly, including ordinary output
+  redirects and the write variants of `find` and `sort`.
   Uncertain, failed, or five-second overdue reviews ask the reader instead.
   That decision deadline prevents new review dispatch, but an already dispatched
   review finishes within its own bounded output and time budget so its actual
