@@ -97,6 +97,56 @@ it('reports a followed sign-in that was stopped instead of opening another', asy
   expect(prepareAgent).not.toHaveBeenCalled();
 });
 
+it.each([true, undefined] as const)(
+  'follows the current Antigravity browser attempt before choosing enterprise (already enterprise: %s)',
+  async (enterprise) => {
+    const ready = { ...CLAUDE_AGENT, id: 'antigravity' as const, ready: true };
+    const running = {
+      ...ready,
+      ready: false,
+      preparation: {
+        step: 'sign-in' as const,
+        signInAttempt: { id: '2f85f021-81cb-4e04-9ba1-0044c3a7ddcc', enterprise },
+      },
+    };
+    const port = agentCatalogPort([ready], {
+      listAgents: vi
+        .fn()
+        .mockResolvedValueOnce({ agents: [running] })
+        .mockResolvedValueOnce({ agents: [ready] }),
+    });
+    await connectAgent(port, 'antigravity', running, new AbortController().signal, {
+      enterprise: true,
+      wait: immediately,
+    });
+    expect(
+      vi.mocked(port.prepareAgent).mock.calls.map(([, action, , options]) => ({ action, options })),
+    ).toEqual(enterprise ? [] : [{ action: 'login', options: { enterprise: true } }]);
+  },
+);
+
+it('reports an Antigravity sign-in that ended before the first catalog poll', async () => {
+  const stopped = {
+    ...CLAUDE_AGENT,
+    id: 'antigravity' as const,
+    ready: false,
+    needsSignIn: true,
+    setupFailure: { stage: 'authentication' as const, message: 'Antigravity sign-in was stopped.' },
+  };
+  const running = {
+    ...stopped,
+    preparation: {
+      step: 'check' as const,
+      signInAttempt: { id: '2f85f021-81cb-4e04-9ba1-0044c3a7ddcc', enterprise: true as const },
+    },
+  };
+  const port = agentCatalogPort([stopped]);
+  await expect(
+    connectAgent(port, 'antigravity', running, new AbortController().signal, { enterprise: true }),
+  ).rejects.toMatchObject({ setup: stopped.setupFailure });
+  expect(port.prepareAgent).not.toHaveBeenCalled();
+});
+
 it('reports each step the service reaches until the runtime is ready', async () => {
   const installing = { step: 'install' as const, note: 'Downloading Codex CLI…' };
   const signingIn = {

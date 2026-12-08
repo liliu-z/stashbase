@@ -100,6 +100,10 @@ export function recallAgentModels(id: AgentId): AgentModelCatalog | undefined {
   return memory.get(id);
 }
 
+export function isAgentModelCatalogLoading(id: AgentId): boolean {
+  return inFlight.has(id);
+}
+
 /** Keeps a catalog a session or a runtime-level read has just produced. An
  * observed default survives as long as the new catalog still lists it. */
 export function rememberAgentModels(id: AgentId, models: AgentModel[]): void {
@@ -166,9 +170,8 @@ const CATALOG_READERS: Record<AgentId, () => Promise<CatalogReading>> = {
 
 /** The runtime's catalog for the listing: what is remembered, or with nothing
  * complete (or, for the hosted list, nothing recent) remembered yet, one runtime-level read shared by every caller
- * waiting on it. A read that fails, or that still names no default, leaves
- * what was remembered in place and is not repeated until the retry pause has
- * passed or a session reads a catalog of its own. */
+ * waiting on it. A failed, empty, or incomplete read is not repeated until the
+ * retry pause has passed or a session reads a catalog of its own. */
 export function ensureAgentModelCatalog(
   id: AgentId,
   options: {
@@ -192,7 +195,7 @@ export function ensureAgentModelCatalog(
       rememberAgentModels(id, result.models);
       if (result.defaultModel) rememberAgentDefaultModel(id, result.defaultModel);
       const completed = recallAgentModels(id);
-      if (completed && incomplete(completed)) attemptedAt.set(id, now());
+      if (result.models.length === 0 || !completed || incomplete(completed)) attemptedAt.set(id, now());
       else attemptedAt.delete(id);
       return completed;
     })

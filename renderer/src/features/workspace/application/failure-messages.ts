@@ -20,6 +20,7 @@ import {
   ProjectImportError,
   type FilesFailureKind,
   type FilesOperationFailure,
+  type ProjectDroppedFolderFailureKind,
 } from './ports';
 
 const FILES_MESSAGES: Readonly<Record<FilesFailureKind, string>> = {
@@ -95,6 +96,14 @@ export function projectFailureMessage(
     unavailable: `The project could not be ${verb}. Check that its folder is available and accessible, then try again.`,
   };
   return messages[kind ?? 'unavailable'];
+}
+
+export function droppedFolderFailure(kind: ProjectDroppedFolderFailureKind): FailureView {
+  if (kind === 'not-directory') return { tone: 'input', message: 'Drop a folder, not a file.' };
+  if (kind === 'invalid-request') {
+    return { tone: 'input', message: 'That item has no folder path on disk.' };
+  }
+  return { tone: 'capability', message: projectFailureMessage(kind, 'opened') };
 }
 
 /** Import messages are authored from protocol codes by the import adapter;

@@ -10,6 +10,7 @@
 import type { AgentAccessMode } from '@/features/agent/domain/access';
 import type { AgentModel } from '@/features/agent/domain/runtime-catalog';
 import type { AgentId } from '@/features/agent/domain/session';
+import type { AgentSignInAttempt } from '@/shared/domain/agent-sign-in';
 
 /** What a turn on this runtime may use. The service advertises capabilities it
  *  may omit entirely; a conversation only ever asks yes or no, so absence is
@@ -72,6 +73,7 @@ export interface AgentPreparation {
   readonly note?: string;
   /** The provider's sign-in page, for a browser that did not open by itself. */
   readonly signInUrl?: string;
+  readonly signInAttempt?: AgentSignInAttempt;
 }
 
 /** The step that stopped preparation and the service's explanation. */
@@ -97,6 +99,7 @@ export interface AgentUpgradeOffer {
  *  transport's own field name — is the vocabulary every reader uses. */
 export interface AgentCatalog {
   readonly agents: readonly Agent[];
+  readonly metadataPending?: true;
 }
 
 /** A declared runtime: the id the transport names it by and the label a

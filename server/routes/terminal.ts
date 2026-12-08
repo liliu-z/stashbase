@@ -5,7 +5,7 @@
  */
 import express from 'express';
 import { discoverAgentRuntimes, type AgentRuntimeDescriptor } from '../agent-contract.ts';
-import { ensureAgentModelCatalog } from '../agent-model-catalog.ts';
+import { ensureAgentModelCatalog, isAgentModelCatalogLoading, rememberedCatalogFor } from '../agent-model-catalog.ts';
 import { sendError } from '../http.ts';
 import {
   getAgentRuntimeDebugState,
@@ -21,6 +21,7 @@ import {
   updateAgentBootstrap,
 } from '../agent-runtime-installer.ts';
 import type { AgentId } from '../../shared/agent-protocol.ts';
+import { agentStopRequestSchema, antigravitySignInRequestSchema } from '../../shared/protocols/http/agent-runtime.ts';
 import { isNativeAgentId } from '../native-agents.ts';
 
 function agentId(value: unknown): AgentId | null {
@@ -31,20 +32,21 @@ function nativeAgentId(value: unknown): NativeAgentId | null {
   return isNativeAgentId(value) ? value : null;
 }
 
-async function agentCatalogResponse() {
-  return { clis: await discoverAgentRuntimes(), debug: getAgentRuntimeDebugState() };
+async function agentCatalogResponse(view: 'setup' | 'chat' | 'full' = 'setup') {
+  const clis = await discoverAgentRuntimes({ waitForVersions: view === 'full' });
+  if (view === 'chat') {
+    for (const runtime of clis.filter(primesModelCatalog)) {
+      void ensureAgentModelCatalog(runtime.id);
+      const catalog = rememberedCatalogFor(runtime);
+      if (catalog) runtime.catalog = catalog;
+      if (isAgentModelCatalogLoading(runtime.id)) runtime.metadataPending = true;
+    }
+  }
+  return { clis, debug: getAgentRuntimeDebugState() };
 }
 
-/** A runtime that can run a turn gets its catalog memory completed before
- * the listing answers: one runtime-level read when nothing is remembered, or
- * when what is remembered names no default, so the first Chat on a fresh
- * install can name its model. The memory decides whether a read is due, and
- * a read that fails is not retried until its pause has passed, so a runtime
- * that cannot answer never slows the listing twice in a row.
- *
- * Installed is not enough. A runtime not yet signed in cannot list its models,
- * and Antigravity's `-p /model` then waits about a minute on a sign-in of its
- * own, holding the very listings that follow a sign-in in progress. */
+/** Only ready runtimes can fill the cached model list. Before sign-in,
+ * Antigravity's `-p /model` can start a separate sign-in wait. */
 export function primesModelCatalog(runtime: AgentRuntimeDescriptor): boolean {
   return runtime.capabilities.models && runtime.installed && runtime.state === 'available'
     && runtime.bootstrap.phase === 'ready';
@@ -61,9 +63,14 @@ async function primeAgentModelCatalogs(): Promise<void> {
 export function mount(app: express.Express): void {
   // Agent CLI registry. The renderer reads this to populate the launchers
   // and know each CLI's installed-state.
-  app.get('/api/terminal/clis', async (_req, res) => {
+  app.get('/api/terminal/clis', async (req, res) => {
+    const view = req.query.view;
+    if (view === 'setup' || view === 'chat') {
+      res.json(await agentCatalogResponse(view));
+      return;
+    }
     await primeAgentModelCatalogs();
-    res.json(await agentCatalogResponse());
+    res.json(await agentCatalogResponse('full'));
   });
 
   /** Explicit first-send consent. Verify discovered launchers, install a
@@ -116,7 +123,16 @@ export function mount(app: express.Express): void {
       return;
     }
     try {
-      loginAgentBootstrap(id);
+      if (id === 'antigravity' && req.body?.enterprise !== undefined) {
+        const selection = antigravitySignInRequestSchema.safeParse(req.body);
+        if (!selection.success) {
+          res.status(400).json({ error: 'Invalid Antigravity sign-in option.' });
+          return;
+        }
+        loginAgentBootstrap(id, selection.data.enterprise);
+      } else {
+        loginAgentBootstrap(id);
+      }
       res.status(202).json(await agentCatalogResponse());
     } catch (error) {
       sendError(res, error);
@@ -134,14 +150,19 @@ export function mount(app: express.Express): void {
       return;
     }
     try {
-      await stopAgentBootstrap(id);
+      const target = req.body?.signInAttemptId === undefined ? undefined : agentStopRequestSchema.safeParse(req.body);
+      if (target?.success === false) {
+        res.status(400).json({ error: 'Invalid sign-in attempt.' });
+        return;
+      }
+      await stopAgentBootstrap(id, target?.data.signInAttemptId);
       res.json(await agentCatalogResponse());
     } catch (error) {
       sendError(res, error);
     }
   });
 
-  /** Update through the provider's official native installer. Offered where a chat
+  /** Update through the provider's official updater or installer. Offered where a chat
    * reports the runtime too old for its model and on the Settings row; the
    * provider owns the resulting installation and old npm copies stay intact. */
   app.post('/api/terminal/clis/:id/update', async (req, res) => {

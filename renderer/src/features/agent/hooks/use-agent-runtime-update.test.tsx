@@ -98,7 +98,10 @@ it('continues an updated runtime after sign-in without reinstalling, then retrie
   let entry = { ...CLAUDE_AGENT, ready: false, needsSignIn: true };
   const catalog = agentCatalogPort([entry], {
     prepareAgent: vi.fn(async () => ({ agents: [entry] })),
-    listAgents: vi.fn(async () => ({ agents: [entry] })),
+    listAgents: vi.fn(async (_signal: AbortSignal, view?: 'setup' | 'chat') => {
+      expect(view).toBe('setup');
+      return { agents: [entry] };
+    }),
   });
   const onSignIn = vi.fn();
   const hook = renderHook(() => useAgentRuntimeUpdate(session, catalog, vi.fn(), onSignIn));

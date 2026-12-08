@@ -302,7 +302,7 @@ test('Claude permission callback asks for mutations and unknown tools, and settl
   await settle();
   assert.ok(canUseTool);
   const permissionEvents = () => ws.sent.map((s) => JSON.parse(s)).filter((event) => event.t === 'permission');
-  for (const name of ['Read', 'Grep', 'mcp__stashbase__read_file', 'mcp__stashbase__search_project', 'mcp__stashbase__reindex']) {
+  for (const name of ['Read', 'Glob', 'mcp__stashbase__read_file', 'mcp__stashbase__search_project']) {
     const result = await canUseTool(name, {}, { signal: new AbortController().signal, toolUseID: name });
     assert.equal(result.behavior, 'allow');
   }
@@ -330,7 +330,12 @@ test('Claude permission callback asks for mutations and unknown tools, and settl
   fs.mkdirSync(path.dirname(externalPrepared), { recursive: true });
   fs.copyFileSync(prepared, externalPrepared);
   fs.utimesSync(externalPrepared, 400, 400);
-  assert.equal((await canUseTool!('Read', { file_path: externalPdf }, { signal: new AbortController().signal, toolUseID: 'external-pdf' })).behavior, 'allow', 'external reads must not be redirected to project-scoped MCP');
+  const outside = canUseTool!('Read', { file_path: externalPdf }, { signal: new AbortController().signal, toolUseID: 'external-pdf' });
+  for (let attempt = 0; attempt < 100 && !permissionEvents().some(event => event.toolUseId === 'external-pdf'); attempt++) await settle();
+  const outsideCard = permissionEvents().at(-1);
+  assert.equal(outsideCard?.toolUseId, 'external-pdf');
+  ws.emit('message', JSON.stringify({ t: 'permission-reply', id: outsideCard.id, allow: true }));
+  assert.equal((await outside).behavior, 'allow', 'approved external originals retain their native read path');
   const redirect = await nativeRead();
   assert.equal(redirect.behavior, 'deny');
   if (redirect.behavior === 'deny') assert.match(redirect.message, /read_file/);

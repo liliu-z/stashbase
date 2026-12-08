@@ -10,7 +10,7 @@ import { telemetry } from './telemetry.ts';
 import type { WebSocket } from 'ws';
 import { openAgentSocket, type AgentRuntimeSocket } from './agent-socket-continuity.ts';
 import { CLIS } from './terminal.ts';
-import { agentCliVersion, resolveAgentCli } from './agent-cli.ts';
+import { agentCliVersion, agentCliVersionStatus, resolveAgentCli } from './agent-cli.ts';
 import { isNativeAgentId, nativeAgentCliSpec } from './native-agents.ts';
 import { agentSupportsInAppUpdate, agentBootstrapStatus } from './agent-runtime-installer.ts';
 import { agentReleases } from './agent-runtime-releases.ts';
@@ -200,6 +200,8 @@ export interface AgentRuntimeDescriptor {
   bootstrap: ReturnType<typeof agentBootstrapStatus>;
   /** The installed executable's own version, when it reports one. */
   version?: string | null;
+  /** Version or model information is still being read in the background. */
+  metadataPending?: true;
   /** Whether the official native installation can be updated from the app. */
   updatable?: boolean;
   /** A newer release than the installed one, when the last background
@@ -267,11 +269,16 @@ export function agentAdapter(id: string): AgentAdapter | null {
 /** Native discovery is performed at request time so a CLI installed or
  * upgraded while StashBase is open is reflected without a bundled-version
  * assumption. */
-export async function discoverAgentRuntimes(): Promise<AgentRuntimeDescriptor[]> {
+export async function discoverAgentRuntimes({ waitForVersions = true } = {}): Promise<AgentRuntimeDescriptor[]> {
   return Promise.all([...adapters.values()].map(async (adapter) => {
     const executable = adapter.id === 'stashbase' ? null : agentExecutableFor(adapter.id);
     const descriptor = runtimeDescriptorFor(adapter, executable);
-    if (executable) descriptor.version = await agentCliVersion(executable);
+    if (executable && waitForVersions) descriptor.version = await agentCliVersion(executable);
+    else if (executable) {
+      const { version, pending } = agentCliVersionStatus(executable);
+      descriptor.version = version;
+      if (pending) descriptor.metadataPending = true;
+    }
     const availableVersion = adapter.id !== 'stashbase' && descriptor.updatable && descriptor.version
       ? agentReleases.availableUpdate(adapter.id, descriptor.version)
       : null;

@@ -39,6 +39,7 @@ function projectEntry(overrides: Partial<ProjectEntry> = {}): ProjectEntry {
     pendingRequest: null,
     create: vi.fn(),
     open: vi.fn(),
+    openDropped: vi.fn(),
     select: vi.fn(),
     copy: vi.fn(),
     importDialog: { open: false, request: {} as never, close: vi.fn(), start: vi.fn() },

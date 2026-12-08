@@ -131,7 +131,14 @@ export function projectLifecycle(
 export function folderPicker(
   overrides: Partial<ProjectFolderPickerPort> = {},
 ): ProjectFolderPickerPort {
-  return { chooseFolder: vi.fn(async () => ({ status: 'cancelled' as const })), ...overrides };
+  return {
+    chooseFolder: vi.fn(async () => ({ status: 'cancelled' as const })),
+    resolveDroppedFolder: vi.fn(async () => ({
+      status: 'failed' as const,
+      failure: { kind: 'unavailable' as const, message: 'Unavailable' },
+    })),
+    ...overrides,
+  };
 }
 
 /** One folder's saved presentation state. Tests name it through this builder

@@ -31,8 +31,11 @@ const log = logger('routes/project-files');
 export function mount(app: express.Express, operations: ProjectOperations = createProjectOperations()): void {
   app.use('/api/project', async (req, res, next) => {
     try {
-      withAgentProjectScope(req.header(AGENT_SESSION_ID_HEADER), next,
-        req.header('x-stashbase-project-client') === 'mcp' ? 'mcp' : 'http');
+      const sessionId = req.header(AGENT_SESSION_ID_HEADER);
+      const cancellation = sessionId ? new AbortController() : undefined;
+      if (cancellation) res.once('close', () => cancellation.abort());
+      withAgentProjectScope(sessionId, next,
+        req.header('x-stashbase-project-client') === 'mcp' ? 'mcp' : 'http', cancellation?.signal);
     } catch (error) {
       const write = req.method === 'PUT' && req.path === '/file';
       const edit = req.method === 'POST' && req.path === '/file/edit';

@@ -116,6 +116,7 @@ function toPreparation(wire: AgentBootstrapStatusWire | undefined): AgentPrepara
       note: wire.message ?? null,
       stage,
       ...(wire.phase === 'authenticating' && wire.signInUrl ? { signInUrl: wire.signInUrl } : {}),
+      ...(wire.signInAttempt ? { signInAttempt: wire.signInAttempt } : {}),
     };
   }
   return wire.phase === 'ready' ? { kind: 'ready' } : { kind: 'idle' };
@@ -147,7 +148,11 @@ function toDebugControls(wire: AgentRuntimeDebugStateWire | undefined): AgentDeb
 
 /** The one place the service's `clis` field becomes this feature's `runtimes`. */
 function toAgentCatalog(wire: AgentsResponseWire): AgentCatalog {
-  return { debug: toDebugControls(wire.debug), runtimes: wire.clis.map(toRuntime) };
+  return {
+    debug: toDebugControls(wire.debug),
+    runtimes: wire.clis.map(toRuntime),
+    ...(wire.clis.some((entry) => entry.metadataPending) ? { metadataPending: true } : {}),
+  };
 }
 
 /** The panel shows a window and a balance; the profile name and window start
@@ -227,10 +232,13 @@ function accountPath(path: string, generation?: string): string {
 export function createAgentRuntimeAdapter(client: HttpClient): AgentRuntimePort {
   return {
     listAgents(signal) {
-      return catalog(client, '/api/terminal/clis', signal, { method: 'GET' });
+      return catalog(client, '/api/terminal/clis?view=setup', signal, { method: 'GET' });
     },
-    prepareAgent(id, action, signal) {
-      return catalog(client, `/api/terminal/clis/${id}/${action}`, signal, { method: 'POST' });
+    prepareAgent(id, action, signal, options) {
+      return catalog(client, `/api/terminal/clis/${id}/${action}`, signal, {
+        method: 'POST',
+        ...(options ? { body: options } : {}),
+      });
     },
     updateDebug(patch, signal) {
       return catalog(client, '/api/terminal/debug', signal, {

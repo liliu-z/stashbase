@@ -1,18 +1,22 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
-import { attributedAgentSession, type AttributedAgentId } from './agent-session-registry.ts';
-import { filesystemPath } from './filesystem-path.ts';
+import { attributedAgentInPlan, attributedAgentSession, captureAgentProjectApprovalTurn, requestAgentProjectApproval, type AttributedAgentId, type AttributedAgentSession } from './agent-session-registry.ts';
+import { filesystemPath, realLandingPathAsync } from './filesystem-path.ts';
+import { isSensitiveAgentReadPath } from './agent-file-permissions.ts';
 import { ProjectOperationError } from './project-operations/errors.ts';
 import { writeDiagnosticEvidence, writeDiagnosticStep } from './write-diagnostic-context.ts';
 
 // Absence is an external caller; null is an attributed Chat with no project.
-const requestScope = new AsyncLocalStorage<{ folder: string | null; runtime: AttributedAgentId; turn_id?: string; runtime_version?: string }>();
+const requestScope = new AsyncLocalStorage<{ folder: string | null; runtime: AttributedAgentId; session: AttributedAgentSession;
+  signal?: AbortSignal; turn_id?: string; runtime_version?: string }>();
 const requestOrigin = new AsyncLocalStorage<'mcp' | 'http'>();
 
-export function withAgentProjectScope<T>(sessionId: string | undefined, work: () => T, origin: 'mcp' | 'http' = 'http'): T {
+export function withAgentProjectScope<T>(sessionId: string | undefined, work: () => T, origin: 'mcp' | 'http' = 'http', signal?: AbortSignal): T {
   if (sessionId == null) return requestOrigin.run(origin, work);
   const session = attributedAgentSession(sessionId);
   if (!session) throw new ProjectOperationError('The Chat session is no longer available.', 409, 'SESSION_UNAVAILABLE');
-  return requestScope.run({ folder: session.boundFolder(), runtime: session.agentId, ...session.diagnosticContext?.() }, work);
+  const turn = captureAgentProjectApprovalTurn(session);
+  const lifetime = signal && turn ? AbortSignal.any([signal, turn]) : signal ?? turn;
+  return requestScope.run({ folder: session.boundFolder(), runtime: session.agentId, session, signal: lifetime, ...session.diagnosticContext?.() }, work);
 }
 
 /** Transport hints never establish agent identity or change access. Only the
@@ -25,7 +29,40 @@ export function projectFileOperationOrigin(): { origin: 'agent' | 'mcp' | 'http'
 /** Snapshot only: never resolve a session again after an operation has failed. */
 export function currentProjectDiagnosticScope(): { folder: string | null | undefined; runtime?: AttributedAgentId; turn_id?: string; runtime_version?: string } {
   const scope = requestScope.getStore();
-  return scope ? { ...scope } : { folder: undefined };
+  if (!scope) return { folder: undefined };
+  const { folder, runtime, turn_id, runtime_version } = scope;
+  return { folder, runtime, turn_id, runtime_version };
+}
+
+/** Explicit native grants never expand the StashBase MCP project boundary. */
+export async function confirmSensitiveProjectRead(target: string): Promise<void> {
+  const scope = requestScope.getStore();
+  if (!scope || !scope.folder) return;
+  const landing = await realLandingPathAsync(target);
+  if (!isSensitiveAgentReadPath(target) && !(landing && isSensitiveAgentReadPath(landing))) return;
+  const allowed = await requestAgentProjectApproval(scope.session, {
+    name: 'Read', title: 'Allow the agent to read this sensitive path?',
+    input: { path: target, ...(landing && !filesystemPath.equal(landing, target) ? { resolved_path: landing } : {}) },
+  }, scope.signal);
+  if (!allowed) throw new ProjectOperationError('Reading this sensitive path requires approval.', 403, 'READ_APPROVAL_REQUIRED');
+  const current = await realLandingPathAsync(target);
+  if (current !== landing || scope.signal?.aborted || !scope.session.turnInFlight()) {
+    throw new ProjectOperationError('The approved read is no longer available. Request it again if needed.', 409, 'READ_APPROVAL_STALE');
+  }
+}
+
+export async function confirmProjectReindex(folder: string): Promise<void> {
+  const scope = requestScope.getStore();
+  if (!scope) return;
+  if (attributedAgentInPlan(scope.session)) {
+    throw new ProjectOperationError('Plan mode cannot rebuild the search index.', 403, 'REINDEX_APPROVAL_REQUIRED');
+  }
+  const allowed = await requestAgentProjectApproval(scope.session, {
+    name: 'Reindex', title: 'Allow the agent to rebuild this project’s search index?', input: { path: folder },
+  }, scope.signal);
+  if (!allowed || scope.signal?.aborted || !scope.session.turnInFlight() || attributedAgentInPlan(scope.session)) {
+    throw new ProjectOperationError('Rebuilding the search index requires approval.', 403, 'REINDEX_APPROVAL_REQUIRED');
+  }
 }
 
 /** Search and index operations must select the conversation's exact namespace. */

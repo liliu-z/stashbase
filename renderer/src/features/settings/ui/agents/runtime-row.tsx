@@ -20,7 +20,7 @@ export interface RuntimeRowProps {
    *  simply disappeared would contradict the truthful-loading requirement this
    *  panel owns. */
   failure: FailureView | null;
-  onAction: (action: AgentRuntimeAction, runtime: AgentRuntime) => void;
+  onAction: (action: AgentRuntimeAction, runtime: AgentRuntime, enterprise?: true) => void;
   /** Opens the provider's sign-in page in the reader's browser. */
   onOpenSignIn: (url: string) => void;
   /** Stops waiting on this runtime's browser sign-in. */
@@ -49,6 +49,9 @@ export function RuntimeRow({
   const ready = display.stage === 'ready';
   const signInUrl =
     runtime.preparation.kind === 'running' ? runtime.preparation.signInUrl : undefined;
+  const accountRefused =
+    runtime.preparation.kind === 'failed' &&
+    runtime.preparation.failure.refusal === 'account-refused';
 
   return (
     <SettingsRow
@@ -87,6 +90,11 @@ export function RuntimeRow({
       }
     >
       {signInUrl && <SignInPageLink className="mt-1" url={signInUrl} onOpen={onOpenSignIn} />}
+      {runtime.id === 'antigravity' && action && (action.kind === 'login' || accountRefused) && (
+        <Button size="compact" variant="ghost" onClick={() => onAction(action, runtime, true)}>
+          Use Gemini Enterprise
+        </Button>
+      )}
       {failure && (
         <FailureNotice className="mt-1 wrap-anywhere whitespace-pre-wrap" failure={failure} />
       )}

@@ -189,10 +189,11 @@ for unsent text.
   passage could not be located instead of guessing.
 - Antigravity offers Auto, Ask, Edit, and Plan. Running for StashBase, it
   cannot ask the reader itself, so StashBase reviews each tool call before it
-  runs. Reads pass. Edit passes ordinary changes inside the project. Auto is
+  runs. Verified ordinary project reads pass. A native read of a sensitive or
+  external path asks the reader. Edit passes ordinary changes inside the project. Auto is
   StashBase's own rule set rather than Antigravity's, whose Auto refuses
   StashBase's tools and asks no one: it also passes recognized read commands
-  in a restricted POSIX syntax, plus web searches and page reads whose
+  with verified project operands in a restricted POSIX syntax, plus web searches and page reads whose
   address carries no query. Plan refuses changes. Anything else shows the same
   approval card the other runtimes use, and an unanswered card never becomes a
   grant. A command approval also offers to allow all commands for this open
@@ -331,13 +332,20 @@ for unsent text.
   and a denied review retains its explanation. Stop cancels unanswered approvals,
   retires model/tool work, and preserves transcripts and completed file edits.
   Cancellation is confirmed before reporting Stopped; it does not roll back edits.
+- Project file reads and listings pass when the target is an ordinary path in
+  the bound project. Sensitive names such as environment files, private keys
+  and credential stores require confirmation, including when a link points to
+  one. Project search omits sensitive results from Chat. External paths require
+  native file access and its approval. Read approval applies to one request.
+  Rebuild the search index is a separate maintenance approval in an Agent chat.
+  Plan refuses a rebuild. The reader can still start maintenance in the Workbench.
 - StashBase Agent offers Auto, Ask, Edit, and Plan. Ask confirms changes and commands; Edit
   approves only ordinary project document writes and asks for other actions.
-  Auto also approves those writes, then uses the default model to review routine
-  commands, web fetches, and external reads against the current user request.
-  Standalone shell location queries run without a review. Commands with file
-  arguments or compound syntax go through review. Recognized shell writes and
-  installs show an approval card directly.
+  Auto also approves those writes and uses the default model to review routine
+  web fetches against the current user request. Standalone shell location
+  queries run without a review. Other commands and native external or sensitive
+  reads ask the reader directly. Project file and search tools handle ordinary
+  file access.
   Uncertain, failed, or five-second overdue reviews ask the reader instead.
   That decision deadline prevents new review dispatch, but an already dispatched
   review finishes within its own bounded output and time budget so its actual
@@ -351,7 +359,9 @@ for unsent text.
   including when a conversation resumes.
 - The permission menu shares mode names but describes each agent's actual
   rules. Auto does not mean allowing every tool or eliminating every approval.
-  Claude uses native rules and its own Auto reviewer. Its Ask mode can reuse
+  Claude uses native rules and its own Auto reviewer. Its Chat hook asks for
+  protected native file reads and for content searches whose file cannot be
+  verified. Its Ask mode can reuse
   native grants, Edit can allow file commands as well as file tools, and Plan
   requests outside native plan rules may still ask. Native fallback updates
   the selected mode with a visible notice. A rejected mode change restores the
@@ -439,9 +449,17 @@ model has never read. Saved history and attachments remain intact; the queue
 pauses, and the message says whether the new files are too large on their own or
 the chat is too long to add them. Files the model has already answered are
 compacted with the rest of the history, so a long chat that once had attachments
-keeps going. Upload-size refusals also stop visibly and
-never trigger lossy context recovery.
+keeps going. The local upload ceiling applies to the entire request, including
+its text. When compaction fails or the request stops at either size limit,
+**Continue in a new chat** prepares a draft in the same project. It carries the
+failed request, available attachments, and a few editable excerpts from the
+previous chat. The reader can shorten the request, remove files, or check
+completed changes before sending. The old chat, draft, and paused queue stay in
+place. Nothing is automatically sent.
 Hosted retry responses carry the service's suggested delay to the native runtime.
+An unavailable hosted gateway or model provider stops the turn with a message
+that offers trying later or switching agents. A recognized provider refusal can
+retry once when the gateway suggests a delay of at most five seconds.
 An open StashBase Agent chat uses the service's current default for its next
 turn after an operator publishes a model change. Local compaction uses the
 catalog read when the chat opened. If the new model has a smaller context

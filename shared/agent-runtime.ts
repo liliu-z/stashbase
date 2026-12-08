@@ -33,6 +33,11 @@ export type AgentBootstrapFailureCode =
 export type AgentBootstrapManualRecovery = 'install-command' | 'mcp-settings';
 export type AgentBootstrapAction = 'bootstrap' | 'login' | 'update';
 
+export interface AgentSignInAttempt {
+  id: string;
+  enterprise?: true;
+}
+
 export interface AgentBootstrapFailure {
   stage: AgentBootstrapFailureStage;
   code: AgentBootstrapFailureCode;
@@ -50,6 +55,7 @@ export interface AgentBootstrapStatus {
   /** While signing in: the provider page the runtime's own login printed,
    * for a browser that did not open by itself. */
   signInUrl?: string;
+  signInAttempt?: AgentSignInAttempt;
   failure?: AgentBootstrapFailure;
 }
 

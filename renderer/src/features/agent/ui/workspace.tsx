@@ -8,7 +8,6 @@ import type { AgentCatalogPort } from '@/features/agent/application/ports';
 import type { AgentSessionRuntime } from '@/features/agent/application/session-runtime';
 import { honoredAccessMode } from '@/features/agent/domain/access';
 import {
-  type Agent,
   agentGate,
   offersRuntimeUpdate,
   undescribedAgent,
@@ -65,7 +64,7 @@ function ChatWorkspace({
   active,
 }: Omit<AgentWorkspaceProps, 'catalog'> & {
   active: AgentSessionRuntime;
-  catalog: { agents: Agent[]; error: boolean; loading: boolean; refresh(): void };
+  catalog: ReturnType<typeof useAgentCatalog>;
   catalogPort: AgentCatalogPort;
 }) {
   const activeId = active.id;
@@ -108,6 +107,7 @@ function ChatWorkspace({
     catalog: catalogPort,
     onSignIn,
     onRefresh: catalog.refresh,
+    onReady: catalog.publishReady,
   });
   const runtimeUpdate = useAgentRuntimeUpdate(
     active,
@@ -224,6 +224,11 @@ function ChatWorkspace({
               onOpenExternal={onOpenExternal}
               onOpenSource={onOpenSource}
               onPermission={active.replyPermission}
+              onContinueInNewChat={
+                composerShown && !busy && state.delivery !== 'unknown'
+                  ? runtime.continueInNewChat
+                  : undefined
+              }
               onRetry={active.retry}
               onSignIn={onOpenAgentSettings}
               onUpdateApp={onOpenAppSettings}
@@ -358,7 +363,8 @@ function ChatWorkspace({
         startedAt={access.startedAt}
         preparation={access.preparation}
         failure={access.failure}
-        onConfirm={() => void access.confirm()}
+        enterprise={access.enterprise}
+        onConfirm={(enterprise) => void access.confirm(enterprise)}
         onCancel={access.cancel}
         onOpenSignIn={onOpenExternal}
         onStopWaiting={access.stopWaiting}

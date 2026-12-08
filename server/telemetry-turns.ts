@@ -22,6 +22,11 @@ export function recordTelemetryToolResult(turn: PendingTurn, input: AgentToolRes
   (turn.toolCallIds ??= []).push(result.call_id);
   const category = summary.by_category[result.category] ??= { success: 0, failed: 0 };
   category[result.outcome]++;
+  if (result.operation) {
+    const operations = summary.by_operation ??= {};
+    const operation = operations[result.operation] ??= { success: 0, failed: 0 };
+    operation[result.outcome]++;
+  }
   summary[result.outcome]++;
   return true;
 }

@@ -23,17 +23,20 @@ import type {
   AgentTranscriptBlock,
 } from '@/features/agent/domain/session';
 import type { AgentSessionCommand } from '@/features/agent/domain/session-command';
+import type { AgentPreparationRequestOptions } from '@/shared/domain/agent-sign-in';
 import { featureErrorClass, type FeatureError } from '@/shared/domain/feature-error';
 import type { SourceReference } from '@/shared/domain/source-reference';
 
 export interface AgentCatalogPort {
-  listAgents(signal: AbortSignal): Promise<AgentCatalog>;
+  /** Setup and chat read readiness immediately. Chat also refreshes model information. */
+  listAgents(signal: AbortSignal, view?: 'setup' | 'chat'): Promise<AgentCatalog>;
   /** Starts a preparation step, or `stop`s waiting on one the reader started,
    *  such as a browser sign-in; the answer is the catalog that follows. */
   prepareAgent(
     id: AgentId,
     action: 'bootstrap' | 'login' | 'stop' | 'update',
     signal: AbortSignal,
+    options?: AgentPreparationRequestOptions,
   ): Promise<AgentCatalog>;
 }
 

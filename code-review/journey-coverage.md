@@ -49,6 +49,49 @@ The map is navigation, not proof that every caller has been reviewed.
 
 ## J01: Onboarding
 
+**Antigravity sign-in (2026-12-07):** Chat first-send and Settings use the
+shared runtime sign-in coordinator. Antigravity now starts provider-owned
+browser OAuth through `agy acp` without a terminal. It exposes the printed
+Google URL as a fallback when it has a local callback. After ACP confirms
+authorization, the coordinator checks that the account can use Antigravity
+before configuring MCP. An explicit reauthentication does not accept cached
+sign-in, and a newer refusal cannot be cleared by an earlier attempt.
+Use Gemini Enterprise selects the business OAuth method in both entry points.
+Older runtimes can reuse a saved sign-in and must update to start browser
+authorization. Existing managed installations use `agy update`; a CLI
+that still lacks ACP after the update fails the installation stage.
+Standalone `usage` is preferred when advertised because a signed-out `agy`
+1.5.25 reports its state directly; the legacy slash-command check could enter
+its own OAuth wait. Focused checks cover selection of the read-only command,
+ACP completion followed by account refusal, enterprise method selection,
+joining an enterprise flow across windows, attempt-scoped cancellation,
+accurate diagnostics, fallback link validation, and successful and
+ineffective updates. Controlled onboarding tests cover native sign-in
+and a completed first reply for Codex and Claude. In the rebuilt macOS app, clicking Sign in in
+the isolated profile reached the browser wait, and the official `agy` 1.5.25
+recorded opening the browser for `oauth-personal` with a loopback callback.
+Stop waiting restored the sign-in action. The canceled attempt's old browser
+tab had no listener. A fresh attempt received Google authorization; `agy`
+reported a macOS Keychain write timeout and used its fallback. StashBase
+reached Ready and completed a real reply, then reused the sign-in and
+completed another reply after reopening the private profile. The official
+1.5.25 CLI opened an enterprise browser authorization from a fresh profile
+and ran its signed-out updater with the latest version already installed.
+Enterprise authorization and first reply, an actual upgrade from a legacy
+version, fresh Codex and Claude OAuth, and Windows authorization and browser
+foreground behavior remain unverified.
+
+**Antigravity return from browser (2026-12-08):** A slow model query could
+hold the first-send dialog after setup reached Ready, since it polled the full
+catalog. Chat, Settings and update recovery can now act on readiness while model
+and version metadata are pending (`agent-contract.test.ts`). The controlled
+onboarding flow sends a second Antigravity message before the Chat catalog refresh
+returns. Workspace recovery also checks that finishing sign-in in Settings clears
+the Chat sign-in action while models are still loading. The earlier macOS OAuth log
+also shows a keychain write timing out before ACP confirmed sign-in. The app now
+names the account access check after ACP confirms authorization. The reported
+wait in the packaged app still needs fresh OAuth timing on the affected machine.
+
 **Microsoft Store distribution (2026-11-25):** The Windows release Adapter
 produces an unsigned MSIX submission artifact through MakeAppx; the manual
 `build-msix.yml` path reuses the same Adapter after the exact-commit CI gate.
@@ -979,10 +1022,22 @@ Electron source pass visually confirmed the HTML preview, closure through a
 focus refresh, kept-tab restoration, and no default for a nested-only project.
 Packaged and Windows/Linux behavior remains unverified.
 
-**Implementation:** Renderer: `renderer/src/features/workspace/hooks/use-project-entry.ts`, `renderer/src/features/workspace/hooks/use-project-entry-receiver.ts`, `renderer/src/features/workspace/ui/sidebar.tsx`, `renderer/src/features/workspace/application/open-folder.ts`, `renderer/src/features/workspace/application/remove-folder.ts`.
-Host/services: `server/folder.ts`, `server/github-import.ts`, `server/project-file-mutations.ts`, `electron/window-restore.cjs`.
+**Implementation:** Renderer: `renderer/src/features/workspace/hooks/use-project-entry.ts`, `renderer/src/features/workspace/hooks/use-project-entry-receiver.ts`, `renderer/src/features/workspace/hooks/use-folder-drop.ts`, `renderer/src/features/workspace/ui/welcome.tsx`, `renderer/src/features/workspace/ui/folder-drop-overlay.tsx`, `renderer/src/features/workspace/ui/sidebar.tsx`, `renderer/src/features/workspace/application/open-folder.ts`, `renderer/src/features/workspace/application/remove-folder.ts`.
+Host/services: `electron/project/dialog.ts`, `electron/project/preload.ts`, `server/folder.ts`, `server/github-import.ts`, `server/project-file-mutations.ts`, `electron/window-restore.cjs`.
 
 **Status:** Partial and release-dependent.
+
+- **Welcome folder drop (2026-12-08):** Welcome accepts one local folder dropped
+  onto the pane, resolving its path in preload via `webUtils.getPathForFile`,
+  verifying `isDirectory()` behind `authorizeSender` in `electron/project/dialog.ts`,
+  and routing through `useProjectEntry.openDropped`. `project.test.ts`,
+  `dialog.test.cjs`, `preload.test.cjs`, `folder-picker.test.ts`,
+  `use-folder-drop.test.tsx`, `use-project-entry.test.ts`, and `welcome.test.tsx`
+  cover schema validation, sender/path/directory checks, neutral `DROP_TARGET`
+  overlay state, modal/disabled gating, and multi-item/file refusals; `smoke.cjs`
+  verifies that a scripted `File` returns `invalid-request` in the live Electron
+  preload. Real Finder/Explorer OS drags and painted overlay inspection remain
+  unproven.
 
 - **Launch reopens the last projects (2026-10-18):** main records the projects
   its windows show and reopens them, one window each, through the project-entry
@@ -1588,6 +1643,12 @@ and verifies the reported paths and unchanged archive bytes. Use
 [`make_repro_library.py`](../scripts/fixtures/make_repro_library.py) to generate
 the synthetic Lantern Bay project used in the Windows evidence.
 
+The bounded link planner reads eight candidates at a time and preserves plan
+order, exact source versions and rollback. The project-move scenario planned
+all 60 rewrites across 2,400 mixed Markdown and HTML files. Three source runs
+took 3.26–4.96 seconds before and 1.13–1.87 seconds after. This measures planning
+on a synthetic macOS archive, apart from publication, indexing and UI latency.
+
 **Missing, folder, and overlapping moves (2026-12-07):** telemetry showed
 parallel Agent `move_file` calls refused as "source is not a regular file" when
 the source was missing, and raw `ENOENT` realpath 500s when a source vanished
@@ -1920,6 +1981,15 @@ Preparation readiness uses current source-path failure records directly.
 work and summary deduplication; `server/app-config.test.ts` verifies the single
 semantic indexing state without contacting the embedding provider.
 
+**DOCX stray field end (2026-12-07):** 2.19.4 telemetry showed 35 failures
+across 23 edited Word drafts with `Cannot read properties of undefined (reading
+'type')`. Mammoth 1.12.0 threw on a complex field end with no matching begin,
+which broke both host preparation and the renderer preview. Mammoth is now
+1.13.1 for both. `server/docx.test.ts` converts such a document through the
+host worker; the same bytes fail on 1.12.0. The original drafts are unavailable.
+A hyperlink whose relationship id is missing still fails in 1.13.1; no
+telemetry shows it yet.
+
 **Replaced app working directory (2026-11-02):** 98 different PDFs on one macOS
 2.18.3 installation failed before batch execution with `ENOENT`. The live host's
 Resources cwd inode differs from the replacement bundle's directory. The installed
@@ -2218,6 +2288,11 @@ Host/services: `server/retrieval/index.ts`, `server/indexer.mfs.ts`, `python/sta
   reading (its row is removed and the sync succeeds), and removes the root with
   the child (the scan fails before any index mutation). **Gap:** a real drive
   unmount during a scan is not exercised.
+- **Extractor recovery:** the PDF worker fixture forces both a deadline and a
+  process exit, then recovers a real PDF's text layer in a fresh process.
+  A page without a readable layer still fails after text-only fallback. The
+  DOCX worker can recover escaped plain text when rich output is unavailable.
+  OCR reports source access, recognition and output-write failures separately.
 - **Background fixes (2026-09-16):** Real sync
   orchestration tests inject daemon retirement during upsert and deletion,
   verifying rebind, retry, and a successful result without false file failures.
@@ -2244,7 +2319,11 @@ turn or partial transcript. A loopback WebSocket test covers takeover of a
 stale socket, repeated replay of a native exit, and scoped retirement. Native
 lifecycle tests cover correlated suspend and
 resume events. Packaged sleep/wake with an authenticated provider remains
-unverified.
+unverified. An invalid cursor leaves a still-connected WebSocket in place.
+The loopback test rejects it before taking over with a valid cursor. Expired
+grace and missing replay are identified on terminal connection diagnostics.
+Successful host reattachment reports both connection IDs and the replay size
+so a recovered drop can be distinguished from a lost turn.
 
 **Buffered-stream integration (2026-11-17):** the native worker now uses the
 Parakeet buffered-streaming API, with finite input retention and finalized
@@ -2658,6 +2737,13 @@ additional upload-ceiling regression; its installer-capability assertion also
 failed in the previous untouched-HEAD reproduction. The upload-ceiling test
 verifies a visible terminal error instead of a socket close. No deployment,
 packaged Windows pass or real-provider validation was performed.
+
+When automatic recovery cannot continue, the OpenCode adapter publishes a
+typed size-limit failure. The workspace can seed an editable same-project
+draft with the failed message, live attachments and bounded conversation
+excerpts. The original draft and paused queue stay with the original chat.
+The native smoke exercises the failure type and the workspace recovery fixture
+exercises opening the new draft without dispatching another prompt.
 
 **Cleanup timeout recovery (2026-10-20):** `agent-process.ts` owns one bounded
 retirement attempt and a separate final-closure barrier. A deadline rejects its
@@ -3156,24 +3242,36 @@ PATH advice line can briefly show as the install step, and a runtime-level
 model read refused by a broken copy is not repeated for five minutes after
 native installation.
 
+**Read and maintenance approvals:** the project bridge confirms sensitive paths
+and reindex on the calling chat's socket. The HTTP fixture covers ordinary,
+external and aliased sensitive reads, denied, accepted and retired cards, and
+Plan's reindex refusal. It also exercises per-call cancellation through the
+stdio MCP bridge and rejects a request captured by an earlier turn. Claude's
+read guard retains the actual tool working directory through the SDK callback.
+The Antigravity hook fixture covers native project and
+external paths and a protected shell operand. The pinned OpenCode fixture
+checks a direct project read and a denied sensitive read before model output.
+Codex keeps its native sandbox. This evidence covers the StashBase bridge and
+controlled native tools, with packaged Windows and live-provider use unverified.
+
 **Fewer Auto approval cards (2026-12-04):** `default-agent-permissions.ts`
 allows standalone location queries and asks directly for recognized shell writes
 and installs. Command text alone cannot establish operand or directory authority,
-so path-bearing and compound requests go through review.
+so path-bearing and compound requests now go directly to the reader.
 `opencode-agent.ts` offers Allow moves for this chat for the structured
 project move tool. The grant expires on mode change or chat reopen. Native shell
 approval applies only to the pending action. `default-agent-permissions.test.ts`
-covers allowed commands and rejected variants (`find -delete`, `tail -f`,
+covers direct cards for `find -delete`, shell output redirects and
+`sort -o` as well as other manual cases (`tail -f`,
 `Get-Content -Wait`, `sort -o`, redirects, `&&`, substitution, outside paths,
 `.env`); `opencode-agent.test.ts` covers the move grant, an out-of-project
 destination, single and compound shell requests, the reset on mode change, and
 a native acknowledgement that arrives after that reset.
 The pinned native smoke runs `pwd` in Auto through the real panel and OpenCode
-with no review and no card, still reviews `echo $PWD`, and drives two fixture
+with no review and no card, reviews a controlled web fetch, and drives two fixture
 moves with one approval. A built Windows app previously verified the
 read-only PowerShell check. **Gap:** the
-drop in cards and review calls across real sessions is unmeasured; read-only
-commands outside the allowlist (`git status`) are still reviewed.
+drop in cards and review calls across real sessions is unmeasured.
 
 **Default Auto and connection latency (2026-10-13):** Default now exposes all
 four access modes. `default-agent-permissions.ts` owns the bounded hosted review
@@ -4841,6 +4939,18 @@ Host/services: `server/routes/gallery.ts`, `server/github-import.ts`, `server/gi
   publication.
 
 ## J14: Scheduled tasks
+
+**Unanswered checks and native operation names (2026-12-07):** 2.19.x telemetry
+from two users showed the clock reporting one error for every check that
+the busy or sleeping host did not answer: 68 of one user's 85 errors in a day.
+They arrived as `operation: other`, because the send-time allowlist in
+`server/error-diagnostics.ts` did not know `scheduled-task`. The `window-`,
+`power-` and `host-lifecycle` names were missing for the same reason. Only the
+first check of a failing run is now reported. Recovery adds one warning with the
+count. The allowlist names all four. `scheduler.test.cjs` covers a run of
+failures, its recovery and a single failure. `native-diagnostics.test.ts` sends
+native records through the drain and expects their names. Why these hosts did
+not answer is still unknown.
 
 **Project-list isolation and diagnosis (2026-11-03):** a held unrelated directory
 stat reproduced a healthy registered-project lookup waiting on all projects.

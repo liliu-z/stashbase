@@ -22,7 +22,7 @@ import type { CapturedScope } from '@/shared/runtime/scope-guard';
 
 import type { AgentSendResult, AgentSessionEnvironment } from './dispatch';
 import type { AgentFilesChanged } from './files-changed';
-import type { QueueEntry } from './prompts';
+import type { AgentContinuationDraft, QueueEntry } from './prompts';
 
 /** What one session operation was started under. */
 type AgentSessionScope = CapturedScope<AgentScope>;
@@ -63,6 +63,8 @@ export interface AgentSessionRuntime {
    *  armed skill become a new draft. Refused while busy, when another draft
    *  needs keeping, or when the block is not a prompt. */
   editPrompt(blockId: string): boolean;
+  continuationDraft(errorBlockId: string): AgentContinuationDraft | null;
+  seedContinuation(draft: AgentContinuationDraft): boolean;
   addContext(item: AgentContextItem): void;
   removeContext(key: string): void;
   /** Asks the composer to take focus, or with false records that it did. */

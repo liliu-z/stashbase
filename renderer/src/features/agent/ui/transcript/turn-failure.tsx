@@ -29,6 +29,7 @@ import { cn } from '@/lib/utils';
 export function TurnFailure({
   block,
   modelRefresh,
+  onContinueInNewChat,
   onSignIn,
   onUpdateApp,
   onRetry,
@@ -37,6 +38,7 @@ export function TurnFailure({
 }: {
   block: Extract<AgentTranscriptBlock, { kind: 'error' }>;
   modelRefresh?: AgentModelRefreshView | undefined;
+  onContinueInNewChat?: ((errorBlockId: string) => boolean) | undefined;
   onSignIn?: (() => void) | undefined;
   onUpdateApp?: (() => void) | undefined;
   onRetry(errorBlockId: string): boolean;
@@ -52,6 +54,7 @@ export function TurnFailure({
   const updated = outdated && runtimeUpdate?.completedBlockId === block.id;
   const modelChanged = block.failure === 'model-changed';
   const refreshed = modelChanged && modelRefresh?.refreshedBlockId === block.id;
+  const contextTooLarge = block.failure === 'context-too-large';
   const retryable =
     block.retryablePrompt !== undefined &&
     agentTurnFailureIsRetryable(block.failure) &&
@@ -81,21 +84,23 @@ export function TurnFailure({
             : 'Sign in to this agent in Settings, then send again. Your chat and draft are kept.'
           : appOutdated
             ? 'Install the StashBase update in Settings, then send again. Your chat and draft are kept.'
-            : modelChanged
-              ? refreshed
-                ? 'The models are refreshed. Check the model below, then send again. Your chat, draft, and queued messages are kept.'
-                : modelRefresh?.busy
-                  ? 'Refreshing the models. Your chat, draft, and queued messages are kept.'
-                  : 'Refresh the models, check your choice, then send again. Your chat, draft, and queued messages are kept.'
-              : outdated && !updated
-                ? runtimeUpdate
-                  ? runtimeUpdate.signIn
-                    ? `Sign in to finish preparing ${runtimeUpdate.label}. Your chat and draft are kept.`
-                    : runtimeUpdate.busy
-                      ? `Updating ${runtimeUpdate.label}. The same request is sent again once it is done.`
-                      : `Update ${runtimeUpdate.label} here and the same request is sent again. Partial output and completed file changes are kept.`
-                  : 'This installation cannot be updated here. Update it externally or remove the executable override, then reconnect. Your chat is kept.'
-                : 'Partial output and completed file changes are kept. Retrying may repeat work.'}
+            : contextTooLarge
+              ? 'Review the request and its attachments before sending it in a new chat. Check any file changes from the interrupted turn.'
+              : modelChanged
+                ? refreshed
+                  ? 'The models are refreshed. Check the model below, then send again. Your chat, draft, and queued messages are kept.'
+                  : modelRefresh?.busy
+                    ? 'Refreshing the models. Your chat, draft, and queued messages are kept.'
+                    : 'Refresh the models, check your choice, then send again. Your chat, draft, and queued messages are kept.'
+                : outdated && !updated
+                  ? runtimeUpdate
+                    ? runtimeUpdate.signIn
+                      ? `Sign in to finish preparing ${runtimeUpdate.label}. Your chat and draft are kept.`
+                      : runtimeUpdate.busy
+                        ? `Updating ${runtimeUpdate.label}. The same request is sent again once it is done.`
+                        : `Update ${runtimeUpdate.label} here and the same request is sent again. Partial output and completed file changes are kept.`
+                    : 'This installation cannot be updated here. Update it externally or remove the executable override, then reconnect. Your chat is kept.'
+                  : 'Partial output and completed file changes are kept. Retrying may repeat work.'}
       </p>
       {appOutdated && onUpdateApp && (
         <Button className="mt-2" onClick={onUpdateApp} size="compact" variant="tertiary">
@@ -154,6 +159,16 @@ export function TurnFailure({
           variant="tertiary"
         >
           Retry
+        </Button>
+      )}
+      {contextTooLarge && block.retryablePrompt !== undefined && onContinueInNewChat && (
+        <Button
+          className="mt-2"
+          onClick={() => onContinueInNewChat(block.id)}
+          size="compact"
+          variant="tertiary"
+        >
+          Continue in a new chat
         </Button>
       )}
     </section>

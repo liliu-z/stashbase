@@ -67,7 +67,7 @@ export function createProjectMcpServer(opts: ProjectMcpServerOptions): Server {
     tools: BUILTIN_TOOLS,
   }));
 
-  server.setRequestHandler(CallToolRequestSchema, async (req) => {
+  server.setRequestHandler(CallToolRequestSchema, async (req, { signal }) => {
     try {
     const args = (req.params.arguments ?? {}) as Record<string, unknown>;
     const folder = typeof args.folder === 'string' && args.folder.trim() ? args.folder : undefined;
@@ -126,7 +126,7 @@ export function createProjectMcpServer(opts: ProjectMcpServerOptions): Server {
     }
 
     if (req.params.name === 'list_directory') {
-      const result = await operations.listDirectory(args.path);
+      const result = await operations.listDirectory(args.path, signal);
       return {
         content: [{ type: 'text', text: JSON.stringify(result, null, 2) }],
       };
@@ -138,6 +138,7 @@ export function createProjectMcpServer(opts: ProjectMcpServerOptions): Server {
       const result = await operations.read(
         filePathArg(args),
         offset == null && limit == null ? undefined : { offset, limit },
+        signal,
       );
       return {
         content: [{ type: 'text', text: JSON.stringify(result, null, 2) }],
@@ -178,7 +179,7 @@ export function createProjectMcpServer(opts: ProjectMcpServerOptions): Server {
     }
 
     if (req.params.name === 'reindex') {
-      const result = await operations.reindex({ folder });
+      const result = await operations.reindex({ folder }, signal);
       return {
         content: [{ type: 'text', text: JSON.stringify(result, null, 2) }],
       };
@@ -279,7 +280,7 @@ const BUILTIN_TOOLS = [
         'saved in the file and are not recalculated, and any rows or columns left out are stated. Images are visible in ' +
         '`list_directory` and searchable through OCR evidence, but are not returned as bytes. ' +
         'Files omitted from `list_directory`, including code and dotfiles, can be read by their exact path. ' +
-        'Binary files and invalid UTF-8 are refused. ' +
+        'Supported legacy HTML and TXT encodings return read-only text. Binary sources and unsupported encodings are refused. ' +
         'Use `offset` and `limit` to read a long file one window at a time instead of ' +
         'spending your context on the whole file. A windowed response sets `partial: true`, ' +
         'reports `totalLines`, and returns `nextOffset` until the window reaches the end. ' +
@@ -339,13 +340,16 @@ const BUILTIN_TOOLS = [
         'extensionless files, by exact string replacement. Preserve the exact path. Binary files and invalid ' +
         'UTF-8 are refused. By default ' +
         '`old_text` must match exactly once; set `replace_all` for global replacement. Empty `old_text` ' +
-        'is allowed only for an existing empty file. Changes are saved directly; the reader can review ' +
+        'is allowed only for an existing empty file. Copy old_text from a current read_file result, ' +
+        'preserving whitespace and line endings, and pass its version as baseVersion when available. ' +
+        'After a mismatch or version conflict, re-read the file and select a unique excerpt before trying again. ' +
+        'Changes are saved directly; the reader can review ' +
         'a built-in Chat turn afterwards with Undo/Keep.',
       inputSchema: {
         type: 'object',
         properties: {
           path: { type: 'string', description: 'Absolute file path under one of your folders.' },
-          old_text: { type: 'string', description: 'Exact text to replace.' },
+          old_text: { type: 'string', description: 'Exact text to replace, copied from the current source with its whitespace and line endings.' },
           new_text: { type: 'string', description: 'Literal replacement text. In JavaScript wrappers, use String.raw or escape every Markdown/LaTeX backslash.' },
           replace_all: { type: 'boolean', description: 'Replace every occurrence instead of requiring a single match.' },
           baseVersion: { type: 'string', description: 'Optional version from read_file for optimistic conflict checks.' },
@@ -484,6 +488,7 @@ const BUILTIN_TOOLS = [
     {
       name: 'reindex',
       description:
+        'Rebuild this project’s search index as a maintenance action. In an Agent chat, this requires approval. ' +
         'Reconcile search data with the files currently on disk, then report ' +
         'index health. StashBase file tools update the index themselves when possible; ' +
         'call this after bulk external changes or when a file tool returns an index warning. ' +

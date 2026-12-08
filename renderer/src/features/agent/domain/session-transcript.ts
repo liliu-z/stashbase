@@ -18,7 +18,8 @@ export type AgentTurnFailureReason =
   | 'network'
   | 'runtime-outdated'
   | 'app-outdated'
-  | 'model-changed';
+  | 'model-changed'
+  | 'context-too-large';
 
 /** Whether a failed turn may be sent again as it is: a transient failure, a
  *  runtime too old for its model once that runtime's update ran, or a hosted

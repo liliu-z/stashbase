@@ -5,6 +5,9 @@ import { agentModelSchema } from '../agent-model';
 
 export const agentIdSchema = z.enum(['stashbase', 'claude', 'codex', 'antigravity']);
 
+export const antigravitySignInRequestSchema = z.object({ enterprise: z.literal(true) }).strict();
+export const agentStopRequestSchema = z.object({ signInAttemptId: z.string().uuid() }).strict();
+
 const agentBootstrapPhaseSchema = z.enum([
   'idle',
   'installing',
@@ -50,6 +53,7 @@ const agentBootstrapStatusSchema = z
     progress: z.number().finite().optional(),
     message: z.string().max(2000).optional(),
     signInUrl: z.string().max(4000).regex(/^https:\/\//).optional(),
+    signInAttempt: z.object({ id: z.string().uuid(), enterprise: z.literal(true).optional() }).strict().optional(),
     failure: agentBootstrapFailureSchema.optional(),
   })
   .strict();
@@ -137,6 +141,7 @@ const agentSchema = z
     installed: z.boolean(),
     source: agentSourceSchema.nullable().optional(),
     version: z.string().max(64).nullable().optional(),
+    metadataPending: z.literal(true).optional(),
     updatable: z.boolean().optional(),
     availableVersion: z.string().min(1).max(64).optional(),
     upgrade: agentUpgradeOfferSchema.optional(),

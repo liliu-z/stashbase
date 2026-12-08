@@ -80,14 +80,16 @@ export function describeRuntime(
     // that does not run, which connecting again replaces. Every other
     // failure is recovered by Retry, whatever it reruns.
     const offered: AgentRuntimeAction =
-      failure.stage === 'authenticate' &&
-      failure.refusal !== 'account-refused' &&
-      failure.refusal !== 'authentication-check-failed'
-        ? { kind: 'login', label: 'Sign in' }
-        : {
-            kind: failure.stage === 'configure' ? 'retry' : (failure.retryAction ?? 'retry'),
-            label: 'Retry',
-          };
+      failure.retryAction === 'update' && failure.stage === 'authenticate'
+        ? { kind: 'update', label: 'Update' }
+        : failure.stage === 'authenticate' &&
+            failure.refusal !== 'account-refused' &&
+            failure.refusal !== 'authentication-check-failed'
+          ? { kind: 'login', label: 'Sign in' }
+          : {
+              kind: failure.stage === 'configure' ? 'retry' : (failure.retryAction ?? 'retry'),
+              label: 'Retry',
+            };
     return offering(
       { description: failure.note ?? PREPARATION_FAILED, stage: failure.stage },
       offered,

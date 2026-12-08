@@ -11,6 +11,7 @@
  * through the panel.
  */
 import type { AgentId } from '@/shared/domain/agent-id';
+import type { AgentSignInAttempt } from '@/shared/domain/agent-sign-in';
 
 /** The four staged-preparation segments the track renders, in order, plus the
  *  terminal `ready` state that owns no segment of its own. */
@@ -65,6 +66,7 @@ export type AgentPreparation =
       readonly note: string | null;
       /** While signing in: the provider page the runtime's login printed. */
       readonly signInUrl?: string;
+      readonly signInAttempt?: AgentSignInAttempt;
     }
   | { readonly kind: 'ready' }
   | { readonly kind: 'failed'; readonly failure: AgentPreparationFailure };
@@ -128,6 +130,7 @@ export type AgentDebugPatch = Partial<AgentDebugControls>;
 
 export interface AgentCatalog {
   readonly runtimes: readonly AgentRuntime[];
+  readonly metadataPending?: true;
   /** Development-only controls, or null when the service withheld them. */
   readonly debug: AgentDebugControls | null;
 }

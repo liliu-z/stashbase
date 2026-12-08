@@ -133,3 +133,29 @@ test('a new renderer claims a missed entry event and acknowledges only after rea
   assert.deepEqual(ipc.invocations.at(-1), ['project:entry-finished', { ...request, failure: null }]);
   unsubscribe();
 });
+
+test('project preload resolves dropped folders via pathForFile and validates responses', async () => {
+  const ipc = createIpc({ ok: true, folderPath: '/workspace/notes' });
+  const file = { name: 'notes' };
+  const api = createProjectPreload(ipc, (candidate) => (candidate === file ? '/workspace/notes' : ''));
+  assert.deepEqual(await api.resolveDroppedFolder(file), { ok: true, folderPath: '/workspace/notes' });
+  assert.deepEqual(ipc.invocations, [['project:resolve-dropped-folder', { folderPath: '/workspace/notes' }]]);
+
+  assert.deepEqual(await api.resolveDroppedFolder({ name: 'virtual' }), {
+    ok: false,
+    failure: { kind: 'invalid-request', message: 'That item has no folder path on disk.' },
+  });
+  assert.equal(ipc.invocations.length, 1);
+
+  const malformed = createProjectPreload(createIpc({ ok: true, folderPath: 42 }), () => '/workspace/notes');
+  assert.deepEqual(await malformed.resolveDroppedFolder(file), {
+    ok: false,
+    failure: { kind: 'invalid-response', message: 'The folder response was invalid.' },
+  });
+
+  const unavailable = createProjectPreload(createIpc(new Error('ipc down')), () => '/workspace/notes');
+  assert.deepEqual(await unavailable.resolveDroppedFolder(file), {
+    ok: false,
+    failure: { kind: 'unavailable', message: 'That folder could not be opened.' },
+  });
+});

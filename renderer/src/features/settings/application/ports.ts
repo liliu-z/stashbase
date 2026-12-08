@@ -20,6 +20,7 @@ import type { LocalComponentStatus } from '@/features/settings/domain/local-comp
 import type { McpAccess, McpHttpAccess } from '@/features/settings/domain/mcp-access';
 import type { ReferralCheckoutInput } from '@/features/settings/domain/referrals';
 import type { AgentId } from '@/shared/domain/agent-id';
+import type { AgentPreparationRequestOptions } from '@/shared/domain/agent-sign-in';
 import {
   featureErrorClass,
   type FeatureError,
@@ -35,6 +36,7 @@ export interface AgentRuntimePort {
     id: AgentId,
     action: 'check' | 'bootstrap' | 'login' | 'stop' | 'update',
     signal: AbortSignal,
+    options?: AgentPreparationRequestOptions,
   ): Promise<AgentCatalog>;
   updateDebug(patch: AgentDebugPatch, signal: AbortSignal): Promise<AgentCatalog>;
   getAllowance(signal: AbortSignal, generation?: string): Promise<AgentAllowance>;

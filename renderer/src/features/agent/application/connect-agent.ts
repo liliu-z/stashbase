@@ -55,7 +55,9 @@ async function settledAgent(
     onStep(entry.preparation);
     await wait(signal);
     signal.throwIfAborted();
-    entry = (await port.listAgents(signal)).agents.find((candidate) => candidate.id === agent);
+    entry = (await port.listAgents(signal, 'setup')).agents.find(
+      (candidate) => candidate.id === agent,
+    );
   }
   return entry;
 }
@@ -66,47 +68,58 @@ export async function connectAgent(
   agent: AgentId,
   known: Agent | undefined,
   signal: AbortSignal,
-  { onStep, wait = pause }: PreparationFollow = {},
-): Promise<void> {
+  { enterprise, onStep, wait = pause }: PreparationFollow & { enterprise?: true } = {},
+): Promise<Agent> {
   const bounded = boundedPreparation(signal);
   const settled = (catalog: AgentCatalog) =>
     settledAgent(port, agent, catalog, bounded, wait, onStep);
+  const enterpriseLogin = enterprise === true && agent === 'antigravity';
   let current = known;
   if (current?.preparation) {
     // A preparation already running, such as a sign-in started in Settings or
     // one left going behind Not now, is followed: the service refuses a second.
-    let signingIn = false;
+    let signingIn = current.preparation.signInAttempt !== undefined;
+    let followingEnterprise = current.preparation.signInAttempt?.enterprise === true;
     current = await settledAgent(
       port,
       agent,
-      await port.listAgents(bounded),
+      await port.listAgents(bounded, 'setup'),
       bounded,
       wait,
       (step) => {
-        signingIn ||= step.step === 'sign-in';
+        signingIn ||= step.step === 'sign-in' || step.signInAttempt !== undefined;
+        if (step.signInAttempt) followingEnterprise = step.signInAttempt.enterprise === true;
         onStep?.(step);
       },
     );
     bounded.throwIfAborted();
-    if (current?.ready) return;
+    if (current?.ready && (!enterpriseLogin || followingEnterprise)) return current;
     // A browser sign-in followed to an end without signing in, such as one
     // stopped in Settings, is this answer too: it is reported rather than
     // opened again, and answering once more starts a new one.
-    if (signingIn) throw new AgentSetupRefused(current?.setupFailure);
+    if (signingIn && !current?.ready) throw new AgentSetupRefused(current?.setupFailure);
   }
-  const loginFirst = current?.needsSignIn;
+  const loginFirst =
+    current?.needsSignIn ||
+    (enterpriseLogin && (current?.ready || current?.setupFailure?.accountRefused));
+  const login = () =>
+    enterpriseLogin
+      ? port.prepareAgent(agent, 'login', bounded, { enterprise: true })
+      : port.prepareAgent(agent, 'login', bounded);
+  const action = loginFirst ? 'login' : (current?.setupFailure?.retryAction ?? 'bootstrap');
   let entry = await settled(
-    await port.prepareAgent(
-      agent,
-      loginFirst ? 'login' : (current?.setupFailure?.retryAction ?? 'bootstrap'),
-      bounded,
-    ),
+    await (action === 'login' ? login() : port.prepareAgent(agent, action, bounded)),
   );
-  if (entry?.needsSignIn && !loginFirst) {
-    entry = await settled(await port.prepareAgent(agent, 'login', bounded));
+  if (
+    action !== 'login' &&
+    (entry?.needsSignIn ||
+      (enterpriseLogin && (entry?.ready || entry?.setupFailure?.accountRefused)))
+  ) {
+    entry = await settled(await login());
   }
   bounded.throwIfAborted();
   if (!entry?.ready) throw new AgentSetupRefused(entry?.setupFailure);
+  return entry;
 }
 
 /** Keep the failed step and its explanation through the first-send gate. */

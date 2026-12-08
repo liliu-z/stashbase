@@ -152,3 +152,26 @@ test('Run now runs in the asking window without a scheduled occurrence, one at a
   assert.deepEqual(calls[0][1], { folderPath: '/p', taskId: 'brief', trigger: 'manual' });
   assert.equal(calls[1][1].window, window);
 });
+
+test('a host that stops answering is reported once, then with its count when it answers again', async () => {
+  const reports = [];
+  const answers = [false, false, false, true, true, false, true];
+  const scheduler = createScheduledTaskScheduler({
+    server: {
+      listProjects: async () => {
+        if (!answers.shift()) throw new Error('The operation was aborted due to timeout');
+        return [];
+      },
+    },
+    dispatch: async () => ({}),
+    onDiagnostic: (error, action, severity) => reports.push([error.message, action, severity]),
+    setTimer: () => null,
+    clearTimer: () => {},
+  });
+  for (let i = 0; i < 7; i += 1) await scheduler.check();
+  assert.deepEqual(reports, [
+    ['The operation was aborted due to timeout', 'list', undefined],
+    ['Scheduled task checks failed 3 times in a row before the host answered.', 'list', 'warning'],
+    ['The operation was aborted due to timeout', 'list', undefined],
+  ]);
+});

@@ -316,6 +316,10 @@ evaluate that path as shell code or share a mutable temporary constraint copy.
   page text falls back to native text and then direct local OCR inside the bounded
   batch worker. OCR failure or timeout cannot publish empty success. Checkpoints
   are not completion. Media playback never creates prepared text.
+  A lost or timed-out PDF worker gets one bounded text-only attempt in a fresh
+  process. It must recover text for every affected page to complete the batch.
+  DOCX plain-text recovery runs inside the same worker deadline as rich
+  extraction and escapes the text before publishing fallback HTML.
 - One process scheduler owns capacity and prioritizes explicit interaction, open
   projects, then background work. Cooperative yield preserves task identity while
   releasing capacity. Status storage errors fail closed and reject cancellation
@@ -544,16 +548,20 @@ The updater re-enables the window and can be retried after the draft is resolved
   credential. Bounded probe output remains available in diagnostics.
   The chat catalog maps the host's `retryAction: login` to its
   sign-in prerequisite, so first-send and Settings follow the same recovery.
-  Stop ends only a running sign-in; a stop that finds another
-  run in its place leaves that run alone and answers at once.
+  Stop ends only a running sign-in. Antigravity publishes the active sign-in
+  attempt so a stop from an older window cannot cancel its replacement.
   While a flight runs, its status carries the step sentence the service wrote
   and, during browser sign-in, the complete `https` page the login command
   printed when its OAuth redirect stays on loopback; the first-send prompt and
   Settings both present them. Claude prints a page that redirects to its
   provider for a pasted code, and login stdin is not relayed, so it carries none.
-  Only identical explicit actions share a flight; a conflicting action receives
+  Only identical explicit actions share a flight, including the chosen
+  Antigravity sign-in option. A conflicting action receives
   an HTTP 409 and never observes another operation as its own success. Startup
   discovery may observe an existing flight without changing its intent.
+  Chat follows an existing Antigravity sign-in without reopening the same
+  enterprise flow when it succeeds. A failed attempt it observed is shown
+  even if it ended before the next catalog read.
   Installation has an eight-minute host deadline, installer-script downloads a
   one-minute deadline, and browser sign-in a ten-minute deadline. Timeout awaits
   process-tree retirement before releasing the flight. Renderer polling allows
@@ -583,8 +591,13 @@ The updater re-enables the window and can be retried after the draft is resolved
   cannot clear it.
   A refusal survives concurrent and later local status checks, even when the
   CLI reports cached credentials as signed in. Only an explicit successful
-  sign-in clears it; that sign-in waits for the login command itself. Sign-in failures keep the login's last output with URL query strings
-  removed. A provider that refuses a signed-in account
+  sign-in clears it. Claude and Codex wait for their explicit login command;
+  Antigravity waits for ACP `authenticate` and then checks readiness with
+  `usage` before writing MCP settings. If the initial readiness check found an
+  existing usable sign-in, Antigravity reuses that result. A refusal from a
+  newer session cannot be cleared by an earlier check.
+  Sign-in failure diagnostics remove query strings and fragments from the
+  login's captured URLs. A provider that refuses a signed-in account
   (`AgentAccountRefusedError`, code `account-refused`) offers a recheck
   instead, because signing in again cannot change its answer. Setup errors retain bounded stdout/stderr and
   nested network causes, with agent/action/stage context. Settings and chat
@@ -597,6 +610,9 @@ The updater re-enables the window and can be retried after the draft is resolved
   executable overrides remain authoritative. Updates preserve old npm copies;
   success requires verification and subsequent discovery of the native launcher.
   Overrides outside the native layout do not offer in-app updates.
+  Antigravity updates an existing managed native launcher with `agy update`,
+  because its installer exits successfully when the launcher already exists.
+  The resulting launcher must run and advertise ACP before setup continues.
 - Installer completion means successful native exit plus verified discoverable
   output. Own temporary scripts and descendant cancellation; neither cleanup nor
   shell wrappers may mask failure. Do not redirect official installs into private
@@ -636,19 +652,28 @@ The updater re-enables the window and can be retried after the draft is resolved
 - `server/native-agents.ts` owns each bring-your-own CLI's names, executable
   overrides, npm package, official installer, and Windows bin directory.
   Discovery, installation, readiness, and the CLI listing read them there.
-  Antigravity readiness runs `agy --output-format json -p /usage`, which needs
-  the cached sign-in but starts no turn. Its sign-in entry runs that same check
-  before starting a terminal: a signed-in account returns immediately and a
+  Antigravity readiness prefers the standalone `agy usage --output-format json`
+  advertised by the CLI, which can report a missing sign-in without opening
+  OAuth. Older CLIs use the read-only `agy --output-format json -p /usage`;
+  explicit signed-out output from a timed-out legacy probe still proves sign-out.
+  The sign-in entry runs that same check
+  before starting browser authorization: a signed-in account returns immediately and a
   refused account or explicit backend configuration failure keeps its error
   without opening login. A check that cannot
-  answer starts the terminal, because an answer it does not recognize may be a
+  answer can start browser authorization, because an unrecognized answer may be a
   signed-out account, and the readiness failure it leaves names sign-in as its
   retry action. Cancellation
-  during that check cannot start a terminal or report success.
-  `agy` has no login command, so its
-  sign-in gives an interactive `agy` a pseudo-terminal (`script`) or, on Windows,
-  its own console, polls readiness, and retires that run after success,
-  cancellation, or the shared ten-minute deadline.
+  during that check cannot start authorization or report success.
+  Antigravity uses `agy acp` over pipes without a terminal. The host negotiates
+  the browser method via `initialize` and sends `authenticate`. The CLI owns
+  the browser launch, loopback callback and credential storage. A printed link
+  is offered only if it is a Google authorization page with a local callback.
+  The default method honors the CLI's existing OAuth choice. An explicit
+  Gemini Enterprise request selects `oauth-business` from a fresh profile
+  and requests browser authorization even if credentials are already cached.
+  User cancellation and the ten-minute deadline retire the owned process tree
+  before the flight resolves. An older CLI can continue with previously saved
+  credentials; starting a new sign-in requires a runtime with ACP browser auth.
 - Each OpenQuill chat owns an authenticated loopback OpenCode process; each Codex
   chat owns its app-server/thread. After a StashBase Agent turn, the host may prepare one
   unused OpenCode process and its MCP connection for the next chat. Claiming that
@@ -976,7 +1001,11 @@ The updater re-enables the window and can be retried after the draft is resolved
   reads the request's `_meta.persist` and returns only an offered scope in response
   metadata. Codex owns its remembered grants; StashBase does not cache blanket
   tool authorization for Codex. Native automatic-review denials remain visible and are not replayed.
-  Read/orientation/reindex may use the low-risk path. Document writes remain
+  Ordinary project reads and orientation use the low-risk path. The scoped
+  project bridge confirms sensitive reads and reindex through the attributed
+  live session's socket. Each card settles one request, and Stop, a mode change,
+  turn retirement or request cancellation withdraws it. Plan denies reindex.
+  Native runtime read controls and project scope stay in force. Document writes remain
   permissioned and Review never grants a write in advance. Edit policy grants only its
   bounded writes; move/delete/commands/network/broader access require their own
   authority. `create_project` needs an explicit request or visible approval.
@@ -1015,12 +1044,13 @@ The updater re-enables the window and can be retried after the draft is resolved
   live Antigravity session named by the private attribution id its process
   inherited, from that session's conversation, during its running turn; an
   unknown or retired id is denied, and another runtime's id is left to that
-  run's own rules. `server/antigravity-protocol.ts` owns the policy: reads pass,
-  Edit passes ordinary writes inside the bound project. Native file requests use
-  the shared writable-path policy, including real landing checks for symlinks and
+  run's own rules. `server/antigravity-protocol.ts` checks the requested and real
+  landing paths for ordinary native reads. A sensitive, external or unknown
+  native target asks. Edit passes ordinary writes inside the bound project.
+  Native writes use the shared writable-path policy, including real landing checks for symlinks and
   missing targets. Late decisions retire with the owning turn and mode. Auto adds read-only command lines
   (`isReadOnlyCommand`: a narrow POSIX subset with decoded quoted arguments,
-  known programs/options, pipes only, no unquoted glob expansion, chaining,
+  known programs/options and verified project operands, pipes only, no unquoted glob expansion, chaining,
   substitution or redirection). Options that can write or run programs require
   approval, including quoted and combined forms. Git requires approval because
   repository configuration can invoke helpers; Windows commands ask because the
@@ -1043,8 +1073,9 @@ The updater re-enables the window and can be retried after the draft is resolved
   ordinary StashBase document writes inside the bound project (including
   realpath checks). Plan denies unlisted tools in the native profile and rejects
   unexpected mutating permission requests. `default-agent-permissions.ts`
-  reviews Auto's routine commands, web fetches, and external reads with the
-  default hosted model, no tools, and the same turn's accounting. Only an exact
+  reviews Auto's routine web fetches with the default hosted model, no tools,
+  and the same turn's accounting. Shell commands other than standalone location
+  queries and native reads without an ordinary project file target ask directly. Only an exact
   ALLOW answer grants the pending action; uncertain output, errors, or a
   five-second deadline return to manual approval. Destructive and unfamiliar
   tools bypass review and still ask. A native shell ask enters command
@@ -1117,11 +1148,14 @@ The updater re-enables the window and can be retried after the draft is resolved
   on window focus.
   `use-agent-catalog.ts` also follows host-reported preparation until it settles,
   so the first listing cannot strand a mounted composer before startup checks
-  finish. The host listing (`routes/terminal.ts`) completes a runtime's model
-  catalog memory before it answers only for a ready runtime: a signed-out
-  Antigravity's `-p /model` waits about a minute on a sign-in of its own, and
-  every listing that follows a sign-in in progress would wait with it. Only running preparation is polled; ready, missing, signed-out and
-  failed runtimes stop it. A read failure retains the last catalog and stops
+  finish. The Chat and setup views of the host listing (`routes/terminal.ts`)
+  return readiness and cached metadata while executable versions are probed.
+  The Chat view also starts model discovery for ready runtimes and reports when
+  metadata is still pending, so a model or version read cannot delay another
+  runtime's readiness. Settings and the Chat setup and update flows use the
+  setup view. Chat publishes a setup completion to its catalog before releasing
+  a retained send. Polling stops once preparation and background metadata reads
+  settle. Empty model results respect the model catalog retry interval. A read failure retains the last catalog and stops
   automatic reads until explicit Retry; unmount cancels outstanding reads.
   Readiness refreshes never launch a session, send a draft or change its agent.
   Each feed is the one the provider's installer reads (Claude's channel from

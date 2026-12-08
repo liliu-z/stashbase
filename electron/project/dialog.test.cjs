@@ -105,3 +105,36 @@ test('native picker preserves the exact spelling of a folder ending in a space',
     ok: true, folderPath,
   });
 });
+
+test('dropped folder handler authorizes sender, verifies directory status, and refuses files', async () => {
+  const path = require('node:path');
+  const folderPath = path.resolve('/workspace/notes');
+  const filePath = path.resolve('/workspace/draft.md');
+  const setup = harness({
+    statPath: async (target) => {
+      if (target === folderPath) return { isDirectory: () => true };
+      if (target === filePath) return { isDirectory: () => false };
+      throw new Error('ENOENT');
+    },
+  });
+  registerDialog(setup.dependencies);
+  const handler = setup.handlers.get('project:resolve-dropped-folder');
+
+  assert.deepEqual(await handler(setup.event, { folderPath }), { ok: true, folderPath });
+  assert.deepEqual(await handler(setup.event, { folderPath: filePath }), {
+    ok: false,
+    failure: { kind: 'not-directory', message: 'Drop a folder, not a file.' },
+  });
+  assert.deepEqual(await handler(setup.event, { folderPath: 'relative/path' }), {
+    ok: false,
+    failure: { kind: 'invalid-request', message: 'That item has no folder path on disk.' },
+  });
+  assert.deepEqual(await handler(setup.event, { folderPath: path.resolve('/workspace/missing') }), {
+    ok: false,
+    failure: { kind: 'unavailable', message: 'That folder could not be opened.' },
+  });
+  assert.deepEqual(await handler({ ...setup.event, senderFrame: { url: 'https://example.com/' } }, { folderPath }), {
+    ok: false,
+    failure: { kind: 'unauthorized', message: 'This window cannot open folders.' },
+  });
+});
