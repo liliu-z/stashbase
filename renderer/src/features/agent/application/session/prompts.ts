@@ -1,3 +1,4 @@
+/** Prompt submission, retry, edit, and continuation-draft ledger for one chat session. */
 import type { AgentContextItem } from '@/features/agent/domain/context';
 import type { AgentSkill } from '@/features/agent/domain/runtime-catalog';
 import {

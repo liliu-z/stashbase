@@ -368,7 +368,7 @@ describe('Agent workspace', () => {
       (await screen.findAllByRole('menuitemradio')).map((row) => row.getAttribute('aria-label')),
     ).toEqual([
       'Ask. Asks before changes, commands, web fetches and outside access',
-      'Plan. Reads and explores; refuses changes and commands',
+      'Plan. Reads and searches the project. Sensitive and outside reads ask',
     ]);
   });
 

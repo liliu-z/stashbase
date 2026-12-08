@@ -21,7 +21,7 @@ import {
 } from '@/features/agent/domain/session';
 import { EMPTY_CHAT_PROMPT } from '@/features/agent/domain/starters';
 import { useAgentAccess } from '@/features/agent/hooks/use-agent-access';
-import { useAgentCatalog } from '@/features/agent/hooks/use-agent-catalog';
+import { useAgentCatalog, type AgentCatalogView } from '@/features/agent/hooks/use-agent-catalog';
 import { useAgentModelRefresh } from '@/features/agent/hooks/use-agent-model-refresh';
 import { useAgentRuntimeUpdate } from '@/features/agent/hooks/use-agent-runtime-update';
 import { useAgentSignInRecovered } from '@/features/agent/hooks/use-agent-sign-in-recovery';
@@ -64,7 +64,7 @@ function ChatWorkspace({
   active,
 }: Omit<AgentWorkspaceProps, 'catalog'> & {
   active: AgentSessionRuntime;
-  catalog: ReturnType<typeof useAgentCatalog>;
+  catalog: AgentCatalogView;
   catalogPort: AgentCatalogPort;
 }) {
   const activeId = active.id;

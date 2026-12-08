@@ -207,7 +207,7 @@ const modelAbilities = () => ({
  * Cap the local context window so long chats compact proactively instead of
  * replaying 400K+ token histories, while leaving the hosted gateway's higher
  * model limit intact for occasional large single-turn requests. */
-export const OPENCODE_COMPACTION_CONTEXT_LIMIT = 200_000;
+const OPENCODE_COMPACTION_CONTEXT_LIMIT = 200_000;
 const OPENCODE_FALLBACK_OUTPUT_LIMIT = 32_000;
 
 function openCodeModels(
