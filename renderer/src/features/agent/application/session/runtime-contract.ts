@@ -22,17 +22,10 @@ import type { CapturedScope } from '@/shared/runtime/scope-guard';
 
 import type { AgentSendResult, AgentSessionEnvironment } from './dispatch';
 import type { AgentFilesChanged } from './files-changed';
-import type { QueueEntry } from './prompts';
+import type { AgentContinuationDraft, QueueEntry } from './prompts';
 
 /** What one session operation was started under. */
 type AgentSessionScope = CapturedScope<AgentScope>;
-
-export interface AgentContinuationDraft {
-  text: string;
-  context: readonly AgentContextItem[];
-  uploads: ReadonlyMap<string, File>;
-  skill: string | null;
-}
 
 export interface AgentSessionRuntime {
   readonly voice?: VoiceTypingRuntime;
