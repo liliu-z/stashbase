@@ -1649,6 +1649,20 @@ all 60 rewrites across 2,400 mixed Markdown and HTML files. Three source runs
 took 3.26–4.96 seconds before and 1.13–1.87 seconds after. This measures planning
 on a synthetic macOS archive, apart from publication, indexing and UI latency.
 
+**Missing, folder, and overlapping moves (2026-12-07):** telemetry showed
+parallel Agent `move_file` calls refused as "source is not a regular file" when
+the source was missing, and raw `ENOENT` realpath 500s when a source vanished
+mid-move. `moveProjectFile` now runs moves one at a time per host, reports a
+missing source as not found (404) and names folders in its refusal.
+`renameOnDiskAsync` reports a source that vanished after validation as 404.
+`project-file-mutations.test.ts` covers a missing source, a folder, and two
+parallel MCP moves of one file: one succeeds with the file at its reported
+path, and the other is not found. Before the queue, both parallel moves
+reported success in 3 of 7 local Windows runs, with the file at the second
+path. `active-file-operations.test.ts` covers the 404 for an already-moved
+source. **Gap:** the macOS race is inferred from telemetry and POSIX rename
+semantics; no packaged-app pass.
+
 **Local image preview (2026-10-12):** `electron/app-protocol.cjs` permits the
 configured server's `/asset/` image route in production CSP. Previously a valid
 PNG returned HTTP 200 and decoded as a blob, while the same URL failed as an
@@ -2266,6 +2280,14 @@ Host/services: `server/retrieval/index.ts`, `server/indexer.mfs.ts`, `python/sta
   Retry/Dismiss controls and usable keyword result without a meaning-search key.
   The reporter's macOS
   permissions/ACL/TCC cause and packaged-device behavior remain unverified.
+- **Folders moved during a scan (2026-12-07):** telemetry showed every sync of a
+  large library on an external drive failing with `ENOENT scandir` whenever the
+  reader moved a folder while the scan ran. `walkSources` in `conversion.ts`
+  now treats a child `ENOENT`/`ENOTDIR` as absence while the scan root still
+  exists. `semantic-index-inputs.test.ts` removes a child between listing and
+  reading (its row is removed and the sync succeeds), and removes the root with
+  the child (the scan fails before any index mutation). **Gap:** a real drive
+  unmount during a scan is not exercised.
 - **Extractor recovery:** the PDF worker fixture forces both a deadline and a
   process exit, then recovers a real PDF's text layer in a fresh process.
   A page without a readable layer still fails after text-only fallback. The

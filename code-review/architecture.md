@@ -205,7 +205,11 @@ preview, content editing, and rename/delete are separate permissions.
   image, script and link resource URLs. Shared or occupied companion folders
   refuse relocation before changing disk. The host checks collisions again
   before publishing the note and checks the moved entries before rollback.
-  These checks leave a window between validation and the OS rename. Link paths are percent-decoded per segment
+  These checks leave a window between validation and the OS rename. File moves
+  run one at a time per host, so two moves of one file cannot both pass
+  validation: a Windows rename follows the opened file, and overlapping moves
+  both reported success. A source that vanishes after validation, such as one
+  moved by a shell command, is reported as not found (404). Link paths are percent-decoded per segment
   before matching, as the reader resolves them, and a rewritten path encodes only
   characters that would break or change the link (`links.test.ts`). Markdown
   `<destinations>` keep their form, titles may use any CommonMark quoting, and a
@@ -360,9 +364,11 @@ evaluate that path as shell code or share a mutable temporary constraint copy.
   A child directory denied with `EACCES` or `EPERM` is recorded as a partial-scan
   failure. Reconciliation preserves index rows, derived artifacts and preparation
   state beneath that directory while processing readable peers, including their
-  confirmed removals. Root scan failures and unexpected traversal errors still
-  fail reconciliation before cleanup. The next readable scan reconciles the
-  retained subtree normally. Status polling clears durable preparation problems
+  confirmed removals. A child directory that returns `ENOENT`/`ENOTDIR` while
+  the root still exists was moved or deleted mid-scan and counts as absent.
+  Root scan failures, including a root that vanished with the child, and
+  unexpected traversal errors still fail reconciliation before cleanup. The
+  next readable scan reconciles the retained subtree normally. Status polling clears durable preparation problems
   only after `ENOENT`/`ENOTDIR` confirms absence; permission and I/O errors retain
   failed and cancelled records. Folder-scoped index warnings name skipped paths and
   reach Search even without an embedding key. Queuing invalidates stale final

@@ -152,10 +152,15 @@ export async function renameOnDiskAsync(
 ): Promise<() => Promise<void>> {
   // Moving a file out also changes its folder, so the source must land in a
   // writable place too: an alias must not move files out of `.git`.
-  const o = await resolveSafeAsync(oldRel, 'existing', 'source file', { writable: true });
+  // The source can vanish after a caller's checks, e.g. moved by a shell
+  // command or Finder; report that as missing rather than a raw realpath failure.
+  const sourceMissing = () => Object.assign(new Error('source file not found'), { status: 404 });
+  const o = await resolveSafeAsync(oldRel, 'existing', 'source file', { writable: true }).catch((error: unknown) => {
+    throw errorCode(error) === 'ENOENT' ? sourceMissing() : error;
+  });
   const n = await resolveSafeAsync(newRel, 'creatable', 'target file', { writable: true });
   const oldStat = await fs.promises.stat(o).catch(() => null);
-  if (!oldStat?.isFile()) throw new Error('source file not found');
+  if (!oldStat?.isFile()) throw sourceMissing();
   const source = await fs.promises.lstat(o);
   await assertRenameDestination(o, n, 'target already exists');
   await fs.promises.mkdir(path.dirname(n), { recursive: true });
