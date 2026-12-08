@@ -30,6 +30,7 @@ import { indexer } from './state.ts';
 import { noteTreeChanged } from './watcher.ts';
 import { isWriteDiagnosticActive, writeDiagnosticEvidence, writeDiagnosticStep } from './write-diagnostic-context.ts';
 import { writeDiagnosticTextMetrics } from './write-diagnostic-text.ts';
+import { fileChanged } from './text-file-transaction.ts';
 
 const log = logger('project-file-mutations');
 
@@ -67,6 +68,9 @@ export async function editProjectFile(
         'UNSUPPORTED_ENCODING',
       );
     }
+    if (opts.baseVersion !== undefined && opts.baseVersion !== current.version) {
+      throw fileChanged(current.version ?? null);
+    }
     const count = oldText ? countOccurrences(current.content, oldText) : Number(current.content === '');
     // These comparisons explain a refused literal edit; they never authorize a
     // replacement or retain either string in the diagnostic attachment.
@@ -94,12 +98,14 @@ export async function editProjectFile(
       request_version: opts.baseVersion ?? null,
     });
     if (!oldText) {
-      if (count === 0) throw routeError('empty old_text only matches an empty file', 409, 'EDIT_MISMATCH');
+      if (count === 0) throw routeError('empty old_text only matches an empty file. Read the current file and copy the exact text to replace.', 409, 'EDIT_MISMATCH');
       return { next: newText, replacements: 1 };
     }
-    if (count === 0) throw routeError('old_text not found', 409, 'EDIT_MISMATCH');
+    if (count === 0) {
+      throw routeError('old_text not found. Read the current file and copy a literal excerpt, including whitespace and line endings.', 409, 'EDIT_MISMATCH');
+    }
     if (!opts.replaceAll && count > 1) {
-      throw routeError('old_text matched multiple times; set replace_all=true or provide a more specific old_text', 409, 'EDIT_AMBIGUOUS');
+      throw routeError('old_text matched multiple times. Include surrounding text to match one occurrence. Set replace_all=true only to change every match.', 409, 'EDIT_AMBIGUOUS');
     }
     return {
       next: opts.replaceAll ? current.content.split(oldText).join(newText) : current.content.replace(oldText, () => newText),

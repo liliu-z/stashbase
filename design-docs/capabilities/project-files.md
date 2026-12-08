@@ -300,8 +300,11 @@ remain explicit. This does not change permission, matching or version rules.
 
 An agent applies requested document changes directly through StashBase's file
 tools: `edit_file` for existing documents and `write_file` for new ones. Editing
-an existing empty file may match empty text only while the source is still empty;
-ordinary version checks protect concurrent changes. There is no pending-proposal
+an existing empty file may match empty text only while the source is still empty.
+If the provided source version is stale, the edit asks for a fresh read before
+trying to match an excerpt. A missing or ambiguous match explains how to select
+literal text from the current source. Ordinary version checks protect concurrent
+changes through publication. There is no pending-proposal
 tool or Accept/Reject workflow. A request to discuss or preview wording before
 applying it stays in Chat until the reader authorizes the write.
 

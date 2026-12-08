@@ -1620,6 +1620,12 @@ and verifies the reported paths and unchanged archive bytes. Use
 [`make_repro_library.py`](../scripts/fixtures/make_repro_library.py) to generate
 the synthetic Lantern Bay project used in the Windows evidence.
 
+The bounded link planner reads eight candidates at a time and preserves plan
+order, exact source versions and rollback. The project-move scenario planned
+all 60 rewrites across 2,400 mixed Markdown and HTML files. Three source runs
+took 3.26–4.96 seconds before and 1.13–1.87 seconds after. This measures planning
+on a synthetic macOS archive, apart from publication, indexing and UI latency.
+
 **Local image preview (2026-10-12):** `electron/app-protocol.cjs` permits the
 configured server's `/asset/` image route in production CSP. Previously a valid
 PNG returned HTTP 200 and decoded as a blob, while the same URL failed as an

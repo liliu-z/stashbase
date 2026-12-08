@@ -379,6 +379,7 @@ function dirOf(name: string): string {
 /** A file that can't be read as text can't have a link rewritten, so it must
  *  not block a move elsewhere in the project. */
 const UNREADABLE_TEXT_CODES = new Set(['UNSUPPORTED_ENCODING', 'UNSUPPORTED_FORMAT', 'FILE_TOO_LARGE', 'EACCES', 'EPERM']);
+const LINK_SCAN_BATCH = 8;
 
 /** `skipped` collects the Markdown/HTML files left unchanged because they
  *  can't be read as text (for example a Windows-1252 HTML export). */
@@ -394,9 +395,9 @@ export async function planRenameLinksAsync(renames: RenameEntry[], skipped: stri
     files.delete(source);
     files.add(source);
   }
-  for (const fromName of files) {
+  const planFile = async (fromName: string): Promise<PlanEntry | 'skipped' | undefined> => {
     const format = detectFormat(fromName);
-    if (format !== 'md' && format !== 'html') continue;
+    if (format !== 'md' && format !== 'html') return;
     let snapshot: Awaited<ReturnType<typeof readTextSnapshotAsync>>;
     try {
       snapshot = await readTextSnapshotAsync(fromName);
@@ -405,10 +406,9 @@ export async function planRenameLinksAsync(renames: RenameEntry[], skipped: stri
       if (renamesCompanion && fromName === source) {
         throw projectOperationError('The companion folder cannot be renamed because its document links cannot be safely updated.', 409, 'COMPANION_LINKS_UNREADABLE');
       }
-      skipped.push(fromName);
-      continue;
+      return 'skipped';
     }
-    if (!snapshot) continue;
+    if (!snapshot) return;
     const { content } = snapshot;
     const toName = applyRenameForward(fromName, renames);
     const rewritten = rewriteLinks({
@@ -418,8 +418,20 @@ export async function planRenameLinksAsync(renames: RenameEntry[], skipped: stri
       toDir: dirOf(toName),
       renames,
     });
-    if (rewritten.changes === 0) continue;
-    out.push({ fromName, toName, newContent: rewritten.content, changes: rewritten.changes, baseVersion: snapshot.version });
+    if (rewritten.changes === 0) return;
+    return { fromName, toName, newContent: rewritten.content, changes: rewritten.changes, baseVersion: snapshot.version };
+  };
+  const names = [...files];
+  // Bound simultaneous reads without changing plan, skip, or error order.
+  // Every write still checks the version captured by its own bounded read.
+  for (let start = 0; start < names.length; start += LINK_SCAN_BATCH) {
+    const batch = names.slice(start, start + LINK_SCAN_BATCH);
+    const results = await Promise.allSettled(batch.map(planFile));
+    for (const [index, result] of results.entries()) {
+      if (result.status === 'rejected') throw result.reason;
+      if (result.value === 'skipped') skipped.push(batch[index]!);
+      else if (result.value) out.push(result.value);
+    }
   }
   return out;
 }
