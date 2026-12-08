@@ -864,5 +864,5 @@ try {
       if (child.exitCode == null) child.kill('SIGKILL');
     }),
   ]);
-  fs.rmSync(home, { recursive: true, force: true });
+  fs.rmSync(home, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
 }
