@@ -243,6 +243,13 @@ remain separate aggregation keys. Download/install failures and unexpected check
 failures retain error severity. Queued native reports preserve occurrence order,
 and shutdown queues pending repeat counts; opt-out erases them.
 
+The scheduled-task clock asks the host for due tasks every minute. When the host
+stops answering, only the first failed check is reported as an error, with its
+request ID. The checks that fail after it are not reported. When the host answers
+again, one warning gives how many checks failed in a row. Native operation names
+such as `scheduled-task` and the `*-lifecycle` observations are reported as
+named; unrecognized names become `other`.
+
 Save, project-open and billing operations retain their initiating identity across
 an asynchronous account switch. Admitted turns persist their initiating identity,
 session, app version, start time and last observed stage. Renderer preparation

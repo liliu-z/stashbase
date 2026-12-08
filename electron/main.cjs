@@ -538,7 +538,7 @@ function installReplacementBoundary() {
     dispatch: dispatchScheduledRun,
     // An update install closes every window; nothing new starts meanwhile.
     paused: () => desktopUpdateWindows.isActive(),
-    onDiagnostic: (error, action) => nativeDiagnostics.record(error, 'scheduled-task', { action, process: 'electron-main' }),
+    onDiagnostic: (error, action, severity) => nativeDiagnostics.record(error, 'scheduled-task', { action, process: 'electron-main' }, severity),
   });
   replacementBoundaryInstalled = true;
 }
