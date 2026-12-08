@@ -141,28 +141,40 @@ async function startHost(profile, logFile) {
   });
   fs.closeSync(output);
   const origin = `http://127.0.0.1:${options.port}`;
-  for (;;) {
-    if (child.exitCode !== null) throw new Error(`The host exited with code ${child.exitCode}. Log: ${logFile}`);
-    if (performance.now() - started > 120_000) throw new Error(`The host did not start. Log: ${logFile}`);
-    try {
-      if ((await fetch(`${origin}/api/health`, { signal: AbortSignal.timeout(1000) })).ok) break;
-    } catch {
-      // Not listening yet.
-    }
-    await delay(100);
-  }
-  const startupMs = performance.now() - started;
+  const childExited = () => child.exitCode !== null || child.signalCode !== null;
   const stop = async () => {
-    if (child.exitCode !== null) return;
+    if (childExited()) return;
     const exited = new Promise((resolve) => child.once('exit', resolve));
     // The same graceful shutdown Electron uses, so the daemon closes its store.
     await fetch(`${origin}/api/internal/shutdown`, { method: 'POST', headers: { 'x-stashbase-shutdown-token': token } })
       .catch(() => undefined);
     if (await Promise.race([exited.then(() => true), delay(20_000).then(() => false)])) return;
-    if (process.platform === 'win32') execFileSync('taskkill', ['/pid', String(child.pid), '/T', '/F'], { stdio: 'ignore' });
-    else process.kill(-child.pid, 'SIGKILL');
-    await exited;
+    try {
+      if (process.platform === 'win32') execFileSync('taskkill', ['/pid', String(child.pid), '/T', '/F'], { stdio: 'ignore' });
+      else process.kill(-child.pid, 'SIGKILL');
+    } catch {
+      // Already exited.
+    }
+    if (!childExited()) await exited;
   };
+  try {
+    for (;;) {
+      if (childExited()) {
+        throw new Error(`The host exited (${child.signalCode ? `signal ${child.signalCode}` : `code ${child.exitCode}`}). Log: ${logFile}`);
+      }
+      if (performance.now() - started > 120_000) throw new Error(`The host did not start. Log: ${logFile}`);
+      try {
+        if ((await fetch(`${origin}/api/health`, { signal: AbortSignal.timeout(1000) })).ok) break;
+      } catch {
+        // Not listening yet.
+      }
+      await delay(100);
+    }
+  } catch (error) {
+    await stop();
+    throw error;
+  }
+  const startupMs = performance.now() - started;
   return { origin, startupMs, stop };
 }
 
@@ -331,8 +343,9 @@ async function run() {
         let firstPreparedMs = null;
         const outcome = await waitForPreparation(host.origin, project, () => { firstPreparedMs = performance.now() - openedAt; });
         const allPreparedMs = performance.now() - openedAt;
-        fs.writeFileSync(preparedMarker, `${JSON.stringify({ revision: sourceRevision(), ...outcome })}
-`);
+        if (outcome.failed.length === 0) {
+          fs.writeFileSync(preparedMarker, `${JSON.stringify({ revision: sourceRevision(), ...outcome })}\n`);
+        }
         const empty = [];
         for (const paper of manifest.papers) {
           const read = await readPrepared(host.origin, project, paper).catch(() => null);
