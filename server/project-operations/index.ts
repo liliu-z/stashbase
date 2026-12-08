@@ -39,7 +39,8 @@ import type { SearchTypeCategory } from '../../shared/search-types.ts';
 import type { ProjectKeywordFile } from '../../shared/search-results.ts';
 import { EMBEDDER_KEY_REQUIRED_CODE } from '../../shared/protocols/http/semantic-search.ts';
 import { telemetry } from '../telemetry.ts';
-import { projectFileOperationOrigin, currentProjectDiagnosticScope } from '../project-request-scope.ts';
+import { projectFileOperationOrigin, currentProjectDiagnosticScope, confirmProjectReindex } from '../project-request-scope.ts';
+import { isSensitiveAgentReadPath } from '../agent-file-permissions.ts';
 import { diagnosticScope } from '../diagnostic-context.ts';
 import { writeDiagnosticStep, copyWriteDiagnosticErrorIds, writeDiagnosticErrorIds } from '../write-diagnostic-context.ts';
 import { diagnoseFileWrite } from '../write-diagnostics.ts';
@@ -215,7 +216,10 @@ export function createProjectOperations(
       return {
         mode: effectiveMode,
         folder: scope.folderRoot,
-        hits: searchHitsFromEvidence(result.evidence, [scope.folderRoot]),
+        hits: searchHitsFromEvidence(
+          session ? result.evidence.filter(hit => !isSensitiveAgentReadPath(hit.sourcePath)) : result.evidence,
+          [scope.folderRoot],
+        ),
         ...(result.truncated ? { truncated: true } : {}),
       };
     },
@@ -232,7 +236,9 @@ export function createProjectOperations(
         caseStrict: caseStrict === true,
         wholeWord: wholeWord === true,
       });
-      const files = keywordFilesFromEvidence(result.evidence, scope.folderRoot)
+      const evidence = currentProjectDiagnosticScope().runtime
+        ? result.evidence.filter(hit => !isSensitiveAgentReadPath(hit.sourcePath)) : result.evidence;
+      const files = keywordFilesFromEvidence(evidence, scope.folderRoot)
         .map((file) => ({ ...file, folder: scope.folderRoot }));
       return {
         files,
@@ -243,6 +249,7 @@ export function createProjectOperations(
 
     async reindex({ folder } = {}) {
       const { folderRoot } = await deps.normalizeSearchScope(folder, undefined);
+      await confirmProjectReindex(folderRoot);
       const result = await deps.reindexFolder(folderRoot);
       const status = await deps.indexStatus(folderRoot);
       return { folders: [{ folder: folderRoot, ...result }], ...status };

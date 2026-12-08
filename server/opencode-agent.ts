@@ -36,7 +36,7 @@ import { filesystemPath } from './filesystem-path.ts';
 import { agentSessionExitEvent, agentTurnErrorEvent } from './agent-turn-failure.ts';
 import { isTransientAttachmentPath } from './routes/attach.ts';
 import { historyImageAttachment, restoreHistoryAttachments } from './agent-history-attachments.ts';
-import { isPathWithinWorkspace, isStashbaseWorkspaceEdit } from './agent-file-permissions.ts';
+import { isOrdinaryProjectRead, isPathWithinWorkspace, isStashbaseWorkspaceEdit } from './agent-file-permissions.ts';
 import type { AgentAccessMode } from '../shared/agent-runtime.ts';
 import {
   createOpenCodeSessionRuntime,
@@ -271,7 +271,7 @@ export class OpenCodeEventTranslator {
         const callId = 'permission' in permission ? permission.tool?.callID : permission.callID;
         const name = 'permission' in permission ? permission.permission : permission.type;
         const toolName = (callId && this.toolNames.get(callId)) || normalizeOpenCodeToolName(name);
-        const input = (toolName.startsWith('stashbase_') && callId && this.toolInputs.get(callId))
+        const input = ((toolName.startsWith('stashbase_') || ['Read', 'Glob', 'Grep', 'List'].includes(toolName)) && callId && this.toolInputs.get(callId))
           || (permission.metadata && typeof permission.metadata === 'object' ? permission.metadata : {});
         return [{
           t: 'permission',
@@ -425,7 +425,7 @@ export class OpenCodePanelSession {
     this.stopRuntimeExitListener = this.runtime.onExit((error) => {
       if (!this.disposed) this.fail(error, true);
     });
-    registerAttributedAgentSession(this.attributionId, this);
+    registerAttributedAgentSession(this.attributionId, this, this.ws, () => this.access === 'plan');
     ws.on('message', this.onMessage);
     ws.on('close', this.onClose);
     void this.initialize();
@@ -693,6 +693,18 @@ export class OpenCodePanelSession {
       observe('policy_deny');
       await this.replyPermission(item.id, false);
       return;
+    }
+    if (['Read', 'List'].includes(item.name)) {
+      const owner = this.permissionReview;
+      const path = item.input.filePath ?? item.input.filepath ?? item.input.file_path ?? item.input.path;
+      if (await isOrdinaryProjectRead(path, this.cwd)) {
+        if (!owner.signal.aborted && this.permissionReview === owner && this.turnInFlight()) {
+          observe('local_allow');
+          await this.replyPermission(item.id, true);
+        }
+        return;
+      }
+      if (owner.signal.aborted || this.permissionReview !== owner || !this.turnInFlight()) return;
     }
     const projectEdit = item.name.startsWith('stashbase_') && isStashbaseWorkspaceEdit({
       input: { server: 'stashbase', tool: item.name.slice('stashbase_'.length), arguments: item.input },

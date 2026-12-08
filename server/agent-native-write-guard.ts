@@ -4,7 +4,9 @@
  * permission modes, so Edit and Auto cannot approve an in-project native
  * write first, and they also cover subagent tool calls. */
 import type { HookCallbackMatcher, HookJSONOutput } from '@anthropic-ai/claude-agent-sdk';
+import fs from 'node:fs';
 import { filesystemPath, realLandingPathAsync } from './filesystem-path.ts';
+import { isOrdinaryProjectRead } from './agent-file-permissions.ts';
 
 const NATIVE_WRITE_TOOLS = ['Write', 'Edit', 'MultiEdit', 'NotebookEdit'] as const;
 
@@ -51,6 +53,33 @@ export function projectNativeWriteGuard(project: string): HookCallbackMatcher {
           hookEventName: 'PreToolUse',
           permissionDecision: 'deny',
           permissionDecisionReason: PROJECT_NATIVE_WRITE_REASON,
+        },
+      };
+    }],
+  };
+}
+
+export async function isOrdinaryClaudeRead(name: string, input: Record<string, unknown>, project: string, cwd = project): Promise<boolean> {
+  const target = input.file_path ?? input.path ?? cwd;
+  if (typeof target !== 'string' || !await isOrdinaryProjectRead(target, project, cwd)) return false;
+  // A recursive native content search can include protected descendants.
+  return name !== 'Grep' || (await fs.promises.stat(filesystemPath.absolute(target, cwd)).catch(() => null))?.isFile() === true;
+}
+
+/** Protect reads even when the native approval mode would skip canUseTool. */
+export function projectNativeReadGuard(project: string): HookCallbackMatcher {
+  return {
+    matcher: 'Read|Glob|Grep|LS',
+    hooks: [async (input): Promise<HookJSONOutput> => {
+      if (input.hook_event_name !== 'PreToolUse') return {};
+      const cwd = typeof input.cwd === 'string' && input.cwd ? input.cwd : project;
+      const args = input.tool_input as Record<string, unknown> | null;
+      if (await isOrdinaryClaudeRead(input.tool_name, args ?? {}, project, cwd)) return {};
+      return {
+        hookSpecificOutput: {
+          hookEventName: 'PreToolUse',
+          permissionDecision: 'ask',
+          permissionDecisionReason: 'Confirm access to this path before reading.',
         },
       };
     }],

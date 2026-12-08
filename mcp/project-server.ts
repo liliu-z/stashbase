@@ -487,6 +487,7 @@ const BUILTIN_TOOLS = [
     {
       name: 'reindex',
       description:
+        'Rebuild this project’s search index as a maintenance action. In an Agent chat, this requires approval. ' +
         'Reconcile search data with the files currently on disk, then report ' +
         'index health. StashBase file tools update the index themselves when possible; ' +
         'call this after bulk external changes or when a file tool returns an index warning. ' +

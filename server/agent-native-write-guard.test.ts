@@ -103,7 +103,7 @@ test('the PreToolUse guard denies in-project native writes and leaves external o
 });
 
 test('Claude sessions install the guard for their bound project', async (t) => {
-  const { project } = fixture(t);
+  const { project, outside } = fixture(t);
   let hooks: { PreToolUse?: HookCallbackMatcher[] } | undefined;
   const ws = Object.assign(new EventEmitter(), { readyState: 1, send() {}, close() {} });
   const session = new AgentSession(
@@ -127,10 +127,20 @@ test('Claude sessions install the guard for their bound project', async (t) => {
   session.begin();
   for (let i = 0; i < 20 && !hooks; i++) await new Promise((resolve) => setImmediate(resolve));
 
-  const [guard] = hooks?.PreToolUse ?? [];
+  const [guard, readGuard] = hooks?.PreToolUse ?? [];
   assert.ok(guard, 'Claude must receive the PreToolUse guard');
   const result = await decide(guard, preToolUse('Write', write(path.join(project, 'note.md')), project)) as {
     hookSpecificOutput?: { permissionDecision?: string };
   };
   assert.equal(result.hookSpecificOutput?.permissionDecision, 'deny');
+  assert.ok(readGuard, 'Claude must check native reads before its permission mode');
+  assert.deepEqual(await decide(readGuard, preToolUse('Read', { file_path: 'note.md' }, project)), {});
+  for (const [tool, file] of [
+    ['Read', path.join(project, '.env')], ['Read', path.join(outside, 'draft.txt')], ['Grep', project],
+  ] as const) {
+    const checked = await decide(readGuard, preToolUse(tool, { path: file }, project)) as {
+      hookSpecificOutput?: { permissionDecision?: string };
+    };
+    assert.equal(checked.hookSpecificOutput?.permissionDecision, 'ask');
+  }
 });

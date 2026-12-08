@@ -35,7 +35,7 @@ import { agentWriteDiagnosticContext, agentDiagnosticStage, beginAgentDiagnostic
  *     { t: "exit", message? }                          // normal or fatal session end
  */
 import { isStashbaseWorkspaceEdit } from './agent-file-permissions.ts';
-import { projectNativeWriteGuard } from './agent-native-write-guard.ts';
+import { isOrdinaryClaudeRead, projectNativeReadGuard, projectNativeWriteGuard } from './agent-native-write-guard.ts';
 import { agentBootstrapCoordinator } from './agent-runtime-installer.ts';
 import { randomUUID } from 'node:crypto';
 import { spawn } from 'node:child_process';
@@ -190,8 +190,8 @@ function spawnClaudeCodeProcess(options: SpawnOptions): SpawnedProcess {
 
 const LOW_RISK_TOOLS = new Set([
   'Read', 'Glob', 'Grep', 'LS', 'ToolSearch',
-  'ListMcpResourcesTool', 'ReadMcpResourceTool',
-  ...['list_projects', 'list_directory', 'read_file', 'search_project', 'reindex']
+  'ListMcpResourcesTool',
+  ...['list_projects', 'list_directory', 'read_file', 'search_project']
     .map((name) => `mcp__stashbase__${name}`),
 ]);
 
@@ -360,7 +360,7 @@ export class AgentSession implements AttributedAgentSession {
     private folder?: string,
   ) {
     this.windowId = normalizeWindowId(windowId);
-    registerAttributedAgentSession(this.attributionId, this);
+    registerAttributedAgentSession(this.attributionId, this, this.ws, () => this.access === 'plan');
     ws.on('message', (raw) => this.onMessage(String(raw)));
     ws.on('close', () => this.dispose());
     ws.on('error', () => this.dispose());
@@ -505,7 +505,7 @@ export class AgentSession implements AttributedAgentSession {
           spawnClaudeCodeProcess,
           // Runs before the permission mode, so Edit and Auto cannot approve
           // a native write that bypasses StashBase's project file tools.
-          hooks: { PreToolUse: [projectNativeWriteGuard(cwd)] },
+          hooks: { PreToolUse: [projectNativeWriteGuard(cwd), projectNativeReadGuard(cwd)] },
           canUseTool: (name, input, opts) => this.onPermission(name, input, opts),
           stderr: (d: string) => log.debug(d),
         },
@@ -832,15 +832,23 @@ export class AgentSession implements AttributedAgentSession {
     // Use the session's bound folder, not the window's possibly-different
     // current folder — the redirect must reflect the cwd the agent runs in.
     const cwd = this.cwd ?? getCurrentFolder();
-    if (cwd) {
+    const nativeRead = ['Read', 'Glob', 'Grep', 'LS'].includes(name);
+    const ordinaryRead = nativeRead && cwd ? await isOrdinaryClaudeRead(name, input, cwd) : false;
+    if (opts.signal.aborted || this.closed) return { behavior: 'deny', message: 'Interrupted.' };
+    if (ordinaryRead && cwd) {
       const redirect = await nativeDerivedReadRedirect(name, input, cwd, this.nativeDerivedReadRedirected);
       if (redirect) return redirect;
     }
     if (opts.signal.aborted || this.closed) return { behavior: 'deny', message: 'Interrupted.' };
+    if (name === 'mcp__stashbase__reindex') {
+      return this.access === 'plan'
+        ? { behavior: 'deny', message: 'Plan mode cannot rebuild the search index.' }
+        : { behavior: 'allow', updatedInput: input }; // The project operation shows the approval card.
+    }
     const projectEdit = name.startsWith('mcp__stashbase__') && isStashbaseWorkspaceEdit({
       input: { server: 'stashbase', tool: name.slice('mcp__stashbase__'.length), arguments: input },
     }, cwd ?? null);
-    if (!needsPrompt(name) || (this.access === 'acceptEdits' && projectEdit)) {
+    if ((nativeRead ? ordinaryRead : !needsPrompt(name)) || (this.access === 'acceptEdits' && projectEdit)) {
       return { behavior: 'allow', updatedInput: input };
     }
     return new Promise<PermissionResult>((resolve) => {

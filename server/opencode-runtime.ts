@@ -235,6 +235,10 @@ export function buildOpenCodeConfig(
     // Their grants stay separate from automatic project MCP edits.
     edit: 'ask',
     bash: 'ask',
+    read: 'ask',
+    glob: 'ask',
+    grep: 'ask',
+    list: 'ask',
     webfetch: 'ask',
     doom_loop: 'ask',
     external_directory: 'ask',
@@ -244,6 +248,7 @@ export function buildOpenCodeConfig(
     stashbase_delete_file: 'ask',
     stashbase_create_project: 'ask',
     stashbase_create_interactive_note: 'ask',
+    stashbase_reindex: 'allow', // The scoped host operation owns its approval.
     // Keep Default on one native agent for the project.
     task: 'deny',
   } as NonNullable<Config['permission']> & Record<string, 'ask' | 'allow' | 'deny'>;
@@ -293,7 +298,7 @@ export function buildOpenCodeConfig(
         prompt: `${runtimeInstructions}\n\nPlan mode: read, discuss, and show proposed text in chat. Do not write files or run commands.`,
         permission: {
           '*': 'deny',
-          read: 'allow', glob: 'allow', grep: 'allow', list: 'allow',
+          read: 'ask', glob: 'ask', grep: 'ask', list: 'ask',
           webfetch: 'ask', websearch: 'allow', external_directory: 'ask', question: 'allow',
           stashbase_list_projects: 'allow', stashbase_list_directory: 'allow',
           stashbase_read_file: 'allow', stashbase_search_project: 'allow',

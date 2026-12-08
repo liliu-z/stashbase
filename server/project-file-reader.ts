@@ -21,6 +21,7 @@ import {
   type AgentContextFile,
 } from './project-file-access.ts';
 import { writeDiagnosticStep } from './write-diagnostic-context.ts';
+import { confirmSensitiveProjectRead } from './project-request-scope.ts';
 
 export interface ProjectFileRead {
   path: string;
@@ -155,6 +156,7 @@ export function applyLineRange(
 
 async function readWholeProjectFile(rawPath: unknown): Promise<ProjectFileRead> {
   const target = await normalizeProjectFilePath(rawPath);
+  await confirmSensitiveProjectRead(target.abs);
   return runWithFolderRoot(target.folderRoot, () => writeDiagnosticStep('read', 'read_project_source', async () => {
     const format = detectFormat(target.folderRel);
     if (!format) {

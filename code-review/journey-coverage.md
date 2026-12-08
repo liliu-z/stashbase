@@ -3188,25 +3188,33 @@ PATH advice line can briefly show as the install step, and a runtime-level
 model read refused by a broken copy is not repeated for five minutes after
 native installation.
 
+**Read and maintenance approvals:** the project bridge confirms sensitive paths
+and reindex on the calling chat's socket. The HTTP fixture covers ordinary,
+external and aliased sensitive reads, denied, accepted and retired cards, and
+Plan's reindex refusal. The Antigravity hook fixture covers native project and
+external paths and a protected shell operand. The pinned OpenCode fixture
+checks a direct project read and a denied sensitive read before model output.
+Codex keeps its native sandbox. This evidence covers the StashBase bridge and
+controlled native tools, with packaged Windows and live-provider use unverified.
+
 **Fewer Auto approval cards (2026-12-04):** `default-agent-permissions.ts`
 allows standalone location queries and asks directly for recognized shell writes
 and installs. Command text alone cannot establish operand or directory authority,
-so path-bearing and compound requests go through review.
+so path-bearing and compound requests now go directly to the reader.
 `opencode-agent.ts` offers Allow moves for this chat for the structured
 project move tool. The grant expires on mode change or chat reopen. Native shell
 approval applies only to the pending action. `default-agent-permissions.test.ts`
 covers direct cards for `find -delete`, shell output redirects and
-`sort -o` as well as reviewed variants (`tail -f`,
+`sort -o` as well as other manual cases (`tail -f`,
 `Get-Content -Wait`, `sort -o`, redirects, `&&`, substitution, outside paths,
 `.env`); `opencode-agent.test.ts` covers the move grant, an out-of-project
 destination, single and compound shell requests, the reset on mode change, and
 a native acknowledgement that arrives after that reset.
 The pinned native smoke runs `pwd` in Auto through the real panel and OpenCode
-with no review and no card, still reviews `echo $PWD`, and drives two fixture
+with no review and no card, reviews a controlled web fetch, and drives two fixture
 moves with one approval. A built Windows app previously verified the
 read-only PowerShell check. **Gap:** the
-drop in cards and review calls across real sessions is unmeasured; read-only
-commands outside the allowlist (`git status`) are still reviewed.
+drop in cards and review calls across real sessions is unmeasured.
 
 **Default Auto and connection latency (2026-10-13):** Default now exposes all
 four access modes. `default-agent-permissions.ts` owns the bounded hosted review

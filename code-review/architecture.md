@@ -995,7 +995,11 @@ The updater re-enables the window and can be retried after the draft is resolved
   reads the request's `_meta.persist` and returns only an offered scope in response
   metadata. Codex owns its remembered grants; StashBase does not cache blanket
   tool authorization for Codex. Native automatic-review denials remain visible and are not replayed.
-  Read/orientation/reindex may use the low-risk path. Document writes remain
+  Ordinary project reads and orientation use the low-risk path. The scoped
+  project bridge confirms sensitive reads and reindex through the attributed
+  live session's socket. Each card settles one request, and Stop, a mode change,
+  turn retirement or request cancellation withdraws it. Plan denies reindex.
+  Native runtime read controls and project scope stay in force. Document writes remain
   permissioned and Review never grants a write in advance. Edit policy grants only its
   bounded writes; move/delete/commands/network/broader access require their own
   authority. `create_project` needs an explicit request or visible approval.
@@ -1034,12 +1038,13 @@ The updater re-enables the window and can be retried after the draft is resolved
   live Antigravity session named by the private attribution id its process
   inherited, from that session's conversation, during its running turn; an
   unknown or retired id is denied, and another runtime's id is left to that
-  run's own rules. `server/antigravity-protocol.ts` owns the policy: reads pass,
-  Edit passes ordinary writes inside the bound project. Native file requests use
-  the shared writable-path policy, including real landing checks for symlinks and
+  run's own rules. `server/antigravity-protocol.ts` checks the requested and real
+  landing paths for ordinary native reads. A sensitive, external or unknown
+  native target asks. Edit passes ordinary writes inside the bound project.
+  Native writes use the shared writable-path policy, including real landing checks for symlinks and
   missing targets. Late decisions retire with the owning turn and mode. Auto adds read-only command lines
   (`isReadOnlyCommand`: a narrow POSIX subset with decoded quoted arguments,
-  known programs/options, pipes only, no unquoted glob expansion, chaining,
+  known programs/options and verified project operands, pipes only, no unquoted glob expansion, chaining,
   substitution or redirection). Options that can write or run programs require
   approval, including quoted and combined forms. Git requires approval because
   repository configuration can invoke helpers; Windows commands ask because the
@@ -1062,8 +1067,9 @@ The updater re-enables the window and can be retried after the draft is resolved
   ordinary StashBase document writes inside the bound project (including
   realpath checks). Plan denies unlisted tools in the native profile and rejects
   unexpected mutating permission requests. `default-agent-permissions.ts`
-  reviews Auto's routine commands, web fetches, and external reads with the
-  default hosted model, no tools, and the same turn's accounting. Only an exact
+  reviews Auto's routine web fetches with the default hosted model, no tools,
+  and the same turn's accounting. Shell commands other than standalone location
+  queries and native reads without an ordinary project file target ask directly. Only an exact
   ALLOW answer grants the pending action; uncertain output, errors, or a
   five-second deadline return to manual approval. Destructive and unfamiliar
   tools bypass review and still ask. A native shell ask enters command

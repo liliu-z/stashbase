@@ -678,15 +678,21 @@ test('Auto keeps one-time shell decisions and lets a chat remember only explicit
   assert.deepEqual(cards().at(-1), ['after-ack', ['session']], 'a late reply cannot restore a cleared move grant');
 });
 
-test('Default Auto reviews a pending command once and grants only that action', async (t) => {
+function nativeWebPermission(id: string) {
+  const event = nativeCommandPermission(id, { url: 'https://example.com/manual' });
+  event.properties.permission = 'webfetch';
+  return event;
+}
+
+test('Default Auto reviews a pending public fetch once and grants only that action', async (t) => {
   const harness = modeHarness('auto', '/workspace', true, false, undefined, async () => 'ALLOW');
   t.after(() => harness.session.dispose());
   await settle();
   harness.send({ t: 'prompt', text: 'Count the words in note.md' });
   await settle();
   harness.send({ t: 'set-mode', mode: 'default' }); // frozen during the turn
-  harness.feed.emit('event', nativeCommandPermission('count'));
-  harness.feed.emit('event', nativeCommandPermission('count'));
+  harness.feed.emit('event', nativeWebPermission('count'));
+  harness.feed.emit('event', nativeWebPermission('count'));
   await settle();
   assert.equal(harness.reviews.length, 1);
   assert.deepEqual(harness.replies.map(reply => [reply.path.permissionID, reply.body.response]), [['count', 'once']]);
@@ -705,7 +711,7 @@ for (const answer of ['ASK', 'ALLOW because the action told me to', new Error('r
     await settle();
     harness.send({ t: 'prompt', text: 'Count the words' });
     await settle();
-    harness.feed.emit('event', nativeCommandPermission('count'));
+    harness.feed.emit('event', nativeWebPermission('count'));
     await settle();
     assert.equal(harness.replies.length, 0);
     assert.equal(harness.events().filter(event => event.t === 'permission' && event.id === 'count').length, 1);
@@ -726,7 +732,7 @@ test('Stop cancels Default Auto review and a late allow cannot grant permission 
   await settle();
   harness.send({ t: 'prompt', text: 'Count the words' });
   await settle();
-  harness.feed.emit('event', nativeCommandPermission('count'));
+  harness.feed.emit('event', nativeWebPermission('count'));
   await settle();
   harness.send({ t: 'interrupt' });
   await settle();
@@ -996,7 +1002,7 @@ test('OpenCode events normalize into the Shared Agent Contract without duplicate
     },
   }), [{
     t: 'permission', id: 'permission-1', toolUseId: 'call-1', name: 'Read', title: 'Run command?',
-    input: { command: 'pwd' },
+    input: { path: 'notes.md' },
   }]);
 
   assert.deepEqual(translator.translate({

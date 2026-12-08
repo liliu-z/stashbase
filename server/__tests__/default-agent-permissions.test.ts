@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { reviewDefaultAgentPermission } from '../default-agent-permissions.ts';
 
-const request = { name: 'Bash', input: { command: 'git status' }, project: '/project', userRequest: 'Show the repository status.' };
+const request = { name: 'WebFetch', input: { url: 'https://example.com/manual' }, project: '/project', userRequest: 'Read the public manual.' };
 
 test('Auto returns to manual approval at its deadline even if credential acquisition is still pending', async (t) => {
   const timeout = new AbortController();
@@ -37,7 +37,7 @@ test('Auto retains explicit authority for destructive tools, missing arguments, 
 test('Auto allows plainly read-only commands and asks for shell writes without a review call', async () => {
   let calls = 0;
   const decide = (command: string, input: Record<string, unknown> = { command }) =>
-    reviewDefaultAgentPermission({ ...request, input }, async () => { calls++; return 'ALLOW'; }, new AbortController().signal);
+    reviewDefaultAgentPermission({ ...request, name: 'Bash', input }, async () => { calls++; return 'ALLOW'; }, new AbortController().signal);
   for (const command of ['pwd', 'Get-Location']) assert.equal(await decide(command), 'local_allow', command);
   for (const command of [
     'mv a.md b.md', 'cd minutes && cp a b', 'Move-Item a.md archive', 'mkdir drafts', 'npm install left-pad',
@@ -46,8 +46,8 @@ test('Auto allows plainly read-only commands and asks for shell writes without a
     assert.equal(await decide(command), 'card_shown', command);
   }
   assert.equal(calls, 0);
-  // Anything else still goes to review, which this fixture always allows.
-  const reviewed = [
+  // A hosted review cannot establish the actual shell scope.
+  const manual = [
     'ls -la', 'head -n 20 "minutes/spring meeting.md"', 'Get-Content minutes\\notes.md', 'ls | sort',
     'Test-Path minutes; Get-ChildItem | Select-Object Name',
     'tail -f log.txt', 'Get-Content -Wait log.txt', 'rg --pre ./x foo',
@@ -59,9 +59,7 @@ test('Auto allows plainly read-only commands and asks for shell writes without a
     'find . -d\\elete', 'rg --p\\re ./evil foo', 'cat .\\./outside.md', 'cat .e\\nv',
     'diff --from-file=/etc/passwd a b', 'grep -f/etc/passwd a', 'toString',
   ];
-  for (const command of reviewed) assert.equal(await decide(command), 'review_allow', command);
-  assert.equal(calls, reviewed.length);
-  // An outside-path ask for a read-only command is reviewed, not allowlisted.
-  assert.equal(await decide('cat notes.md', { command: 'cat notes.md', directories: ['/outside'] }), 'review_allow');
-  assert.equal(calls, reviewed.length + 1);
+  for (const command of manual) assert.equal(await decide(command), 'card_shown', command);
+  assert.equal(await decide('cat notes.md', { command: 'cat notes.md', directories: ['/outside'] }), 'card_shown');
+  assert.equal(calls, 0);
 });
