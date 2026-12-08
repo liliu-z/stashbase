@@ -1354,7 +1354,10 @@ data migration is not required by [maintenance policy](../MAINTENANCE.md#previou
   insufficient turn budget and preserve their recovery classification through
   the native runtime message boundary. `server/hosted-agent-models.ts` reads
   the approved model profiles. Each OpenCode chat uses its startup catalog
-  for native prompt metadata and compaction limits. StashBase Agent omits
+  for native prompt metadata and compaction limits, with local OpenCode
+  compaction context capped at 200,000 tokens (while the hosted gateway still
+  enforces each model's full catalog limit) and internal compaction summaries
+  filtered from live transcript prose and history replay. StashBase Agent omits
   profile selection headers for its model calls and Auto permission reviews
   over v1. The gateway selects the current default for a new root turn, pins
   it for the turn, and checks context against the selected model. OpenCode

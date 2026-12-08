@@ -464,8 +464,13 @@ that offers trying later or switching agents. A recognized provider refusal can
 retry once when the gateway suggests a delay of at most five seconds.
 An open StashBase Agent chat uses the service's current default for its next
 turn after an operator publishes a model change. Local compaction uses the
-catalog read when the chat opened. If the new model has a smaller context
-window, the service's limit applies and the context recovery above can run.
+catalog read when the chat opened, capped at a 200,000-token context window so
+long conversations compact proactively while the service still enforces the
+model's full context limit. Proactive compaction announces itself with a notice,
+keeps its internal summary text out of the visible transcript and history
+replay, and surfaces summary failures for recovery. If the new model has a
+smaller context window, the service's limit applies and the context recovery
+above can run.
 Emergency withdrawal can stop further calls within a turn already using that
 model. A model refusal offers **Refresh models** to reload local runtime
 metadata. For an unavailable provider or exhausted provider budget, the broker

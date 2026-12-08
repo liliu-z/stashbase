@@ -439,6 +439,54 @@ test('context overflow waits for continuation, fails unfinished recovery, and re
   assert.deepEqual(translator.translate(idle), [{ t: 'turn-end', isError: false }], 'pending overflow cannot leak into a new turn');
 });
 
+test('proactive compaction announces itself, keeps summary prose out of chat, and classifies summary errors', () => {
+  const translator = new OpenCodeEventTranslator();
+  translator.bindSession('session-1');
+  const busy: Event = { type: 'session.status', properties: { sessionID: 'session-1', status: { type: 'busy' } } };
+  const idle: Event = { type: 'session.idle', properties: { sessionID: 'session-1' } };
+  translator.translate(busy);
+  const summaryStart = { type: 'message.updated', properties: { info: {
+    id: 'summary-1', sessionID: 'session-1', role: 'assistant', summary: true,
+    tokens: { input: 0, output: 0, reasoning: 0 },
+  } } } as Event;
+  const firstNotice = translator.translate(summaryStart);
+  assert.equal(firstNotice.length, 1);
+  assert.equal(firstNotice[0]?.t, 'notice');
+  assert.match(firstNotice[0]?.t === 'notice' ? firstNotice[0].message : '', /compacting/i);
+  assert.deepEqual(translator.translate(summaryStart), [], 'one notice per compaction summary');
+  assert.deepEqual(translator.translate({
+    type: 'message.part.updated',
+    properties: { part: { id: 'p-sum', sessionID: 'session-1', messageID: 'summary-1', type: 'text', text: 'Internal summary' } },
+  } as Event), [], 'internal compaction text must not stream into the reply');
+  assert.deepEqual(translator.translate({
+    type: 'message.part.delta',
+    properties: { sessionID: 'session-1', messageID: 'summary-1', partID: 'p-sum', field: 'text', delta: ' more' },
+  } as Parameters<OpenCodeEventTranslator['translate']>[0]), []);
+  assert.deepEqual(translator.translate({
+    type: 'message.part.updated',
+    properties: { part: { id: 'p-ans', sessionID: 'session-1', messageID: 'answer-1', type: 'text', text: 'Continuing now.' } },
+  } as Event), [{ t: 'text', delta: 'Continuing now.' }]);
+  assert.deepEqual(translator.translate(idle), [{ t: 'turn-end', isError: false }]);
+
+  translator.translate(busy);
+  const failed = translator.translate({ type: 'message.updated', properties: { info: {
+    id: 'summary-2', sessionID: 'session-1', role: 'assistant', summary: true, finish: 'error',
+    tokens: { input: 1, output: 0, reasoning: 0 },
+    error: { name: 'UnknownError', data: { message: 'Compaction failed.' } },
+  } } } as Event);
+  assert.ok(failed.some((event) => event.t === 'error' && event.failure?.kind === 'context-too-large'));
+  assert.deepEqual(translator.translate(idle), [{ t: 'turn-end', isError: true }]);
+
+  assert.deepEqual(
+    blocksForMessage(
+      { id: 'summary-1', sessionID: 'session-1', role: 'assistant', summary: true } as unknown as Parameters<typeof blocksForMessage>[0],
+      [{ id: 'p-sum', sessionID: 'session-1', messageID: 'summary-1', type: 'text', text: 'Internal summary' }] as unknown as Parameters<typeof blocksForMessage>[1],
+    ),
+    [],
+    'history replay must omit internal compaction summaries',
+  );
+});
+
 test('repeated native retry status does not repeat the same provider error in one turn', () => {
   const translator = new OpenCodeEventTranslator();
   translator.bindSession('session-1');
@@ -1320,15 +1368,21 @@ test('an unreadable model list leaves the StashBase Agent on its unversioned def
   assert.deepEqual(harness.prompts[0]?.model, { providerID: 'stashbase', modelID: 'stashbase-agent-default' });
 });
 
-test('OpenCode config lists one model per hosted profile with its own limits', () => {
-  const config = buildOpenCodeConfig({ apiKey: 'k', baseUrl: 'http://127.0.0.1:1/v1', model: 'stashbase-agent-default' }, '/mcp', {}, PROFILES);
+test('OpenCode config lists one model per hosted profile and caps local compaction context at 200K', () => {
+  const smaller: HostedAgentProfile = {
+    id: 'writer-compact', version: 1, displayName: 'Writer Compact', contextTokenLimit: 128_000, outputTokenLimit: 16_000, isDefault: false,
+  };
+  const config = buildOpenCodeConfig({ apiKey: 'k', baseUrl: 'http://127.0.0.1:1/v1', model: 'stashbase-agent-default' }, '/mcp', {}, [...PROFILES, smaller]);
   assert.equal(config.model, 'stashbase/writer-fast');
   const models = config.provider!.stashbase!.models!;
-  assert.deepEqual(Object.keys(models), ['writer-fast', 'writer-pro']);
+  assert.deepEqual(Object.keys(models), ['writer-fast', 'writer-pro', 'writer-compact']);
+  assert.deepEqual(models['writer-fast']!.limit, { context: 200_000, output: 65_536 });
   assert.deepEqual(models['writer-pro']!.limit, { context: 200_000, output: 32_000 });
+  assert.deepEqual(models['writer-compact']!.limit, { context: 128_000, output: 16_000 });
   const legacy = buildOpenCodeConfig({ apiKey: 'k', baseUrl: 'http://127.0.0.1:1/v1', model: 'stashbase-agent-default' }, '/mcp');
   assert.equal(legacy.model, 'stashbase/stashbase-agent-default');
   assert.deepEqual(Object.keys(legacy.provider!.stashbase!.models!), ['stashbase-agent-default']);
+  assert.deepEqual(legacy.provider!.stashbase!.models!['stashbase-agent-default']!.limit, { context: 200_000, output: 32_000 });
 });
 
 test('unknown model completion retains native finish evidence and the upstream stream failure on its turn', async (t) => {

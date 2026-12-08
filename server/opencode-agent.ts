@@ -158,8 +158,10 @@ export class OpenCodeEventTranslator {
   private pendingContextOverflow: string | undefined;
   private readonly retryNotices = new Set<string>();
   /** OpenCode streams the reader's own prompt as parts too; only its role,
-   * announced on the message before its parts, tells them from the reply. */
+   * announced on the message before its parts, tells them from the reply.
+   * Internal compaction summaries are likewise kept out of visible prose. */
   private readonly userMessages = new Set<string>();
+  private readonly summaryMessages = new Set<string>();
 
   bindSession(id: string): void { this.sessionId = id; }
   beginTurn(): AgentServerEvent[] {
@@ -243,23 +245,32 @@ export class OpenCodeEventTranslator {
         if (!this.messageTurns.has(info.id)) this.messageTurns.set(info.id, this.turnNumber);
         if (info.role === 'user') this.userMessages.add(info.id);
         if (info.role !== 'assistant' || !this.turnActive || this.messageTurns.get(info.id) !== this.turnNumber) return [];
+        const events: AgentServerEvent[] = [];
+        if (info.summary) {
+          const first = !this.summaryMessages.has(info.id);
+          this.summaryMessages.add(info.id);
+          if (first && this.pendingContextOverflow === undefined && !info.error) {
+            events.push({ t: 'notice', message: 'Compacting conversation history to stay within the context window.' });
+          }
+        }
         if (info.finish) this.recordCompletion(info.id, info.finish, info.tokens);
         if (!info.summary && !info.error && info.finish && !['unknown', 'error'].includes(info.finish)) {
           this.pendingContextOverflow = undefined;
         }
-        if (!info.error) return [];
-        if (this.stopping && info.error.name === 'MessageAbortedError') return [];
+        if (!info.error) return events;
+        if (this.stopping && info.error.name === 'MessageAbortedError') return events;
         const message = nativeErrorMessage(info.error);
-        if (this.errors.has(message)) return [];
+        if (this.errors.has(message)) return events;
         this.errors.add(message);
-        return [nativeTurnError(info.error, this.pendingContextOverflow !== undefined)];
+        return [...events, nativeTurnError(info.error, this.pendingContextOverflow !== undefined || Boolean(info.summary))];
       }
       case 'message.part.updated':
         return this.part(event.properties.part, event.properties.delta);
       case 'message.part.delta': {
         const { sessionID, messageID, partID, field, delta } = event.properties;
         if (!this.matches(sessionID) || !this.turnActive || field !== 'text'
-            || this.userMessages.has(messageID) || this.messageTurns.get(messageID) !== this.turnNumber) return [];
+            || this.userMessages.has(messageID) || this.summaryMessages.has(messageID)
+            || this.messageTurns.get(messageID) !== this.turnNumber) return [];
         const part = this.content.get(partID);
         if (!part || part.messageID !== messageID || !delta) return [];
         part.text += delta;
@@ -317,6 +328,12 @@ export class OpenCodeEventTranslator {
     if (!this.matches(part.sessionID) || this.userMessages.has(part.messageID)) return [];
     if (!this.messageTurns.has(part.messageID)) this.messageTurns.set(part.messageID, this.turnNumber);
     if (this.messageTurns.get(part.messageID) !== this.turnNumber) return [];
+    if (this.summaryMessages.has(part.messageID)) {
+      if (part.type === 'retry') {
+        return [{ t: 'notice', message: `Retrying the model request (attempt ${part.attempt}).` }];
+      }
+      return [];
+    }
     if (part.type === 'step-finish' && this.turnActive) this.recordCompletion(part.messageID, part.reason, part.tokens);
     if (part.type === 'text' || part.type === 'reasoning') {
       const previous = this.content.get(part.id)?.text ?? '';
@@ -835,6 +852,7 @@ export function blocksForMessage(info: Message, parts: Part[]): SessionBlock[] {
     }
     return blocks;
   }
+  if (info.role === 'assistant' && info.summary) return blocks;
   const reasoning = textOf(parts, 'reasoning');
   if (reasoning) blocks.push({ kind: 'thinking', id: `${info.id}:reasoning`, text: reasoning });
   const text = textOf(parts, 'text');
