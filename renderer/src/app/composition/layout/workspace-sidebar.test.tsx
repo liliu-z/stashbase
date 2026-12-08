@@ -44,7 +44,9 @@ describe('account row', () => {
 
     // The row is the action alone; the free-credits offer lives in
     // Settings → Account, not in the sidebar's label.
-    const signIn = await screen.findByRole('button', { name: 'Sign in' });
+    const sidebar = within(await screen.findByRole('complementary', { name: 'Sidebar' }));
+    const signIn = await sidebar.findByRole('button', { name: 'Sign in' });
+    await waitFor(() => expect((signIn as HTMLButtonElement).disabled).toBe(false));
     await userEvent.setup().click(signIn);
     await userEvent
       .setup()

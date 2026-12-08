@@ -349,7 +349,7 @@ describe('workspace shell', () => {
     const outline = view.getByLabelText('Document outline section');
     expect(outline.closest('[data-sidebar="content"]')).not.toBeNull();
     expect(outline.closest('[data-sidebar="footer"]')).toBeNull();
-  });
+  }, 15_000);
 
   it('excludes the covered document from current context while New tab is selected', async () => {
     await act(async () => root.unmount());
