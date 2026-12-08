@@ -1,5 +1,27 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { filesystemPath, realLandingPathAsync } from './filesystem-path.ts';
+
+/** Files identifiable as credentials by name, including through a path alias. */
+export function isSensitiveAgentReadPath(path: string): boolean {
+  return path.replace(/\\/g, '/').split('/').some(segment =>
+    /^(?:\.env(?:\..*)?|\.ssh|\.gnupg|\.aws|\.kube|\.netrc|_netrc|\.npmrc|\.pypirc|credentials(?:\.[a-z0-9_-]+)?|id_(?:rsa|dsa|ecdsa|ed25519)(?:_sk)?|.*\.(?:pem|key|p12|pfx|kdbx))$/i.test(segment));
+}
+
+export async function isOrdinaryProjectRead(target: unknown, folder: string | null, cwd = folder): Promise<boolean> {
+  if (!folder || !cwd || typeof target !== 'string' || !target.trim()) return false;
+  // A native tool can resolve "link/.." after following the link, unlike
+  // lexical normalization. Leave parent traversal to explicit approval.
+  if (target.split(/[\\/]/).includes('..') || cwd.split(/[\\/]/).includes('..')) return false;
+  try {
+    const abs = filesystemPath.absolute(target, cwd);
+    if (isSensitiveAgentReadPath(abs) || !await filesystemPath.containsAsync(folder, abs)) return false;
+    const [project, landing] = await Promise.all([realLandingPathAsync(folder), realLandingPathAsync(abs)]);
+    return !!(project && landing && !isSensitiveAgentReadPath(landing) && await filesystemPath.containsAsync(project, landing));
+  } catch {
+    return false;
+  }
+}
 
 /** Whether a file-change grant remains entirely inside the opened folder. */
 export function isWorkspaceFileChange(
