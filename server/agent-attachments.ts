@@ -30,7 +30,7 @@ export async function prepareAgentAttachments(
     const bytes = await readSubmittedAttachment(reference, folder, signal);
     signal.throwIfAborted();
     total += bytes.length;
-    if (total > MAX_TOTAL_BYTES) throw new Error('The StashBase Agent accepts up to 8 MiB of attachments per message.');
+    if (total > MAX_TOTAL_BYTES) throw new Error('The StashBase Agent accepts up to 8 MiB of attachments per message. Put larger files in your project folder so the agent can read them in sections.');
     const filename = path.basename(reference);
     if (!bytes.length) throw new Error(`${filename} is empty. Choose a file with content.`);
     let mime = mediaType(bytes);
@@ -50,7 +50,7 @@ export async function prepareAgentAttachments(
       }
       signal.throwIfAborted();
       textLength += text.length;
-      if (textLength > MAX_TEXT_CHARACTERS) throw new Error('Attachment text exceeds 200,000 characters. Attach a smaller excerpt.');
+      if (textLength > MAX_TEXT_CHARACTERS) throw new Error('Attachment text exceeds 200,000 characters. Put the file in your project folder so the agent can read it in sections, or attach a smaller excerpt.');
       content = Buffer.from(text);
       mime = 'text/plain';
     }

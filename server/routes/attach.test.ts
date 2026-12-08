@@ -162,9 +162,9 @@ test('Default prepares only unchanged uploads in its project, with bounded suppo
   const binary = await upload('archive.zip', new Uint8Array([0, 255, 128]));
   await assert.rejects(prepareAgentAttachments([binary], project, signal), /supports UTF-8/);
   const longText = await upload('long.txt', 'x'.repeat(200_001));
-  await assert.rejects(prepareAgentAttachments([longText], project, signal), /200,000/);
+  await assert.rejects(prepareAgentAttachments([longText], project, signal), /200,000.*project folder/i);
   const big = await upload('big.txt', 'x'.repeat(8 * 1024 * 1024 + 1));
-  await assert.rejects(prepareAgentAttachments([big], project, signal), /8 MiB/);
+  await assert.rejects(prepareAgentAttachments([big], project, signal), /8 MiB.*project folder/i);
   await assert.rejects(prepareAgentAttachments(Array(11).fill(pdf), project, signal), /10 attachments/);
   const cancelled = new AbortController();
   cancelled.abort();

@@ -223,7 +223,9 @@ for unsent text.
   extracted text and explicitly excludes embedded images and page layout.
   Each message accepts up to ten files totaling 8 MiB, with at most 200,000
   extracted text characters. Oversize, unavailable, changed, and unsupported
-  files fail visibly; content is never silently truncated or omitted. The full
+  files fail visibly, and oversize messages guide the reader to place larger
+  files in the project folder so the agent can read them in sections; content is
+  never silently truncated or omitted. The full
   model request, including retained history, also has a transport size limit.
 - Model, effort, skills, and permission options follow the selected runtime.
   Remember explicitly chosen models and thinking effort per project and agent
