@@ -2228,6 +2228,11 @@ Host/services: `server/retrieval/index.ts`, `server/indexer.mfs.ts`, `python/sta
   Retry/Dismiss controls and usable keyword result without a meaning-search key.
   The reporter's macOS
   permissions/ACL/TCC cause and packaged-device behavior remain unverified.
+- **Extractor recovery:** the PDF worker fixture forces both a deadline and a
+  process exit, then recovers a real PDF's text layer in a fresh process.
+  A page without a readable layer still fails after text-only fallback. The
+  DOCX worker can recover escaped plain text when rich output is unavailable.
+  OCR reports source access, recognition and output-write failures separately.
 - **Background fixes (2026-09-16):** Real sync
   orchestration tests inject daemon retirement during upsert and deletion,
   verifying rebind, retry, and a successful result without false file failures.

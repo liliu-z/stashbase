@@ -312,6 +312,10 @@ evaluate that path as shell code or share a mutable temporary constraint copy.
   page text falls back to native text and then direct local OCR inside the bounded
   batch worker. OCR failure or timeout cannot publish empty success. Checkpoints
   are not completion. Media playback never creates prepared text.
+  A lost or timed-out PDF worker gets one bounded text-only attempt in a fresh
+  process. It must recover text for every affected page to complete the batch.
+  DOCX plain-text recovery runs inside the same worker deadline as rich
+  extraction and escapes the text before publishing fallback HTML.
 - One process scheduler owns capacity and prioritizes explicit interaction, open
   projects, then background work. Cooperative yield preserves task identity while
   releasing capacity. Status storage errors fail closed and reject cancellation
