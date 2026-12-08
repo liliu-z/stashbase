@@ -22,6 +22,7 @@ import {
 } from '@/features/agent/application/session/files-changed';
 import {
   attachmentFields,
+  createContinuationDraft,
   createPromptLedger,
   promptTitleHint,
   queueWith,
@@ -264,6 +265,17 @@ export function createAgentSessionRuntime({
       transition,
     }),
     editPrompt: (promptId) => !state().draftLocked && controls.editPrompt(promptId),
+    continuationDraft: (errorBlockId) =>
+      disposed ? null : createContinuationDraft(state(), errorBlockId, ledger, transientFiles),
+    seedContinuation(draft) {
+      if (disposed || !agentSessionIsBlank(state())) return false;
+      for (const [path, file] of draft.uploads) transientFiles.set(path, file);
+      transition({ kind: 'set-draft', draft: draft.text });
+      transition({ kind: 'set-context', context: [...draft.context] });
+      transition({ kind: 'set-skill', skill: draft.skill });
+      controls.requestComposerFocus();
+      return true;
+    },
     addContext(item) {
       if (disposed || state().draftLocked) return;
       transition({ context: addContextItem(state().context, item), kind: 'set-context' });

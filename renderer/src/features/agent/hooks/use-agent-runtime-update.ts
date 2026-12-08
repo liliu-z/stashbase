@@ -127,7 +127,7 @@ export function useAgentRuntimeUpdate(
           if (needsSignIn) {
             // The installer already finished. Resume only after Settings has
             // completed sign-in; never download the same update again.
-            const entry = (await catalog.listAgents(signal)).agents.find(
+            const entry = (await catalog.listAgents(signal, 'setup')).agents.find(
               (item) => item.id === agent,
             );
             if (!entry?.ready) throw new AgentUpdateRefused(entry);

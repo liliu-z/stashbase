@@ -74,7 +74,7 @@ describe('agent runtime API', () => {
     });
     expect(client.request).toHaveBeenCalledWith({
       method: 'GET',
-      path: '/api/terminal/clis',
+      path: '/api/terminal/clis?view=setup',
       signal,
     });
   });

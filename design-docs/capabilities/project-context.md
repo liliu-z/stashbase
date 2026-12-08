@@ -17,6 +17,10 @@ an empty project and a conversation without references are valid.
   or orphaned output cannot serve as evidence. Empty completed OCR, including a
   textless PDF, is a valid non-searchable result; an OCR execution failure is not.
   PDFs with missing extracted text try local OCR without changing the original.
+  If a PDF batch times out or its process exits before finishing, preparation
+  tries once in a fresh process using the existing text layer. A page with no
+  readable layer keeps preparation failed. When rich DOCX conversion fails or
+  produces no content, preparation can use the document's plain text.
   The [format matrix](project-files.md#format-capability-matrix)
   defines which sources participate.
 - Preview, preparation, and semantic-index readiness are separate. Background work
@@ -104,9 +108,11 @@ Skip that subtree, retain its existing index and prepared state, and identify th
 directory in the project's Search warning with a retry action, including when
 only keyword search is configured. Missing inventory is not proof of deletion.
 After access returns, Retry uses a fresh scan. It updates or removes retained
-entries normally and clears the warning after a successful run. An unreadable
-project root or unexpected scan failure still stops reconciliation without
-cleaning unseen files.
+entries normally and clears the warning after a successful run. A child
+directory that disappears during the scan, for example because the reader moved
+it, counts as removed while the project root is still present. An unreadable or
+missing project root or unexpected scan failure still stops reconciliation
+without cleaning unseen files.
 
 ## Related Journeys
 

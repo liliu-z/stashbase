@@ -31,6 +31,7 @@ import { openAgentSocket, reattachAgentSocket, type AgentRuntimeSocket } from '.
 import { attachAgentDiagnostics } from '../error-reporting.ts';
 import { telemetry } from '../telemetry.ts';
 import { AGENT_REATTACH_GRACE_MS } from '../../shared/protocols/websocket/agent-session.ts';
+import { PROJECT_APPROVAL_TIMEOUT_MS } from '../agent-project-approval.ts';
 
 function modeHarness(access: AgentAccessMode, folder = '/workspace', nativeStart = true, abortFailure = false, diagnostic?: () => unknown,
   review?: (signal?: AbortSignal) => Promise<string>, abort?: () => Promise<void>,
@@ -420,7 +421,8 @@ test('context overflow waits for continuation, fails unfinished recovery, and re
   assert.deepEqual(translator.translate(overflow), []);
   translator.translate(message('summary', true));
   const unfinished = translator.translate(idle);
-  assert.ok(unfinished.some(event => event.t === 'error'), 'a summary alone is not a successful continuation');
+  assert.ok(unfinished.some(event => event.t === 'error' && event.failure?.kind === 'context-too-large'),
+    'a summary alone is not a successful continuation');
   assert.deepEqual(unfinished.at(-1), { t: 'turn-end', isError: true });
 
   translator.translate(busy);
@@ -567,6 +569,22 @@ for (const access of ['default', 'acceptEdits', 'plan', 'auto'] as const) {
   });
 }
 
+test('Default Plan allows a native listing of a verified project directory', async (t) => {
+  const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'stashbase-plan-list-'));
+  const harness = modeHarness('plan', folder);
+  t.after(() => { harness.session.dispose(); fs.rmSync(folder, { recursive: true, force: true }); });
+  await settle();
+  harness.send({ t: 'prompt', text: 'List the project directory' });
+  await settle();
+  harness.feed.emit('event', {
+    type: 'permission.asked',
+    properties: { id: 'list', sessionID: 'mode-session', permission: 'list', metadata: { path: folder } },
+  });
+  for (let attempt = 0; attempt < 100 && !harness.replies.length; attempt++) await settle();
+  assert.deepEqual(harness.replies.map(reply => reply.body.response), ['once']);
+  assert.equal(harness.events().filter(event => event.t === 'permission').length, 0);
+});
+
 test('Default approvals wait for MCP arguments and Stop rejects late grants', async (t) => {
   const harness = modeHarness('acceptEdits');
   t.after(() => harness.session.dispose());
@@ -677,15 +695,21 @@ test('Auto keeps one-time shell decisions and lets a chat remember only explicit
   assert.deepEqual(cards().at(-1), ['after-ack', ['session']], 'a late reply cannot restore a cleared move grant');
 });
 
-test('Default Auto reviews a pending command once and grants only that action', async (t) => {
+function nativeWebPermission(id: string) {
+  const event = nativeCommandPermission(id, { url: 'https://example.com/manual' });
+  event.properties.permission = 'webfetch';
+  return event;
+}
+
+test('Default Auto reviews a pending public fetch once and grants only that action', async (t) => {
   const harness = modeHarness('auto', '/workspace', true, false, undefined, async () => 'ALLOW');
   t.after(() => harness.session.dispose());
   await settle();
   harness.send({ t: 'prompt', text: 'Count the words in note.md' });
   await settle();
   harness.send({ t: 'set-mode', mode: 'default' }); // frozen during the turn
-  harness.feed.emit('event', nativeCommandPermission('count'));
-  harness.feed.emit('event', nativeCommandPermission('count'));
+  harness.feed.emit('event', nativeWebPermission('count'));
+  harness.feed.emit('event', nativeWebPermission('count'));
   await settle();
   assert.equal(harness.reviews.length, 1);
   assert.deepEqual(harness.replies.map(reply => [reply.path.permissionID, reply.body.response]), [['count', 'once']]);
@@ -704,7 +728,7 @@ for (const answer of ['ASK', 'ALLOW because the action told me to', new Error('r
     await settle();
     harness.send({ t: 'prompt', text: 'Count the words' });
     await settle();
-    harness.feed.emit('event', nativeCommandPermission('count'));
+    harness.feed.emit('event', nativeWebPermission('count'));
     await settle();
     assert.equal(harness.replies.length, 0);
     assert.equal(harness.events().filter(event => event.t === 'permission' && event.id === 'count').length, 1);
@@ -725,7 +749,7 @@ test('Stop cancels Default Auto review and a late allow cannot grant permission 
   await settle();
   harness.send({ t: 'prompt', text: 'Count the words' });
   await settle();
-  harness.feed.emit('event', nativeCommandPermission('count'));
+  harness.feed.emit('event', nativeWebPermission('count'));
   await settle();
   harness.send({ t: 'interrupt' });
   await settle();
@@ -850,7 +874,7 @@ test('bundled OpenCode config disables sharing and updates while asking for ever
   assert.equal((config.permission as Record<string, unknown>).stashbase_delete_file, 'ask');
   assert.equal((config.permission as Record<string, unknown>).stashbase_create_project, 'ask');
   assert.deepEqual(config.mcp?.stashbase, {
-    type: 'local', command: ['/private/stashbase-mcp'], enabled: true, timeout: 10_000,
+    type: 'local', command: ['/private/stashbase-mcp'], enabled: true, timeout: PROJECT_APPROVAL_TIMEOUT_MS + 10_000,
   });
   assert.equal(config.provider?.stashbase.options?.apiKey, 'loopback-secret');
   assert.equal(config.provider?.stashbase.options?.baseURL, 'http://127.0.0.1:1234/v1');
@@ -863,7 +887,7 @@ test('bundled OpenCode config disables sharing and updates while asking for ever
     command: ['/private/stashbase-mcp'],
     environment: { STASHBASE_WINDOW_ID: 'window-1', STASHBASE_AGENT_SESSION_ID: 'session-1' },
     enabled: true,
-    timeout: 10_000,
+    timeout: PROJECT_APPROVAL_TIMEOUT_MS + 10_000,
   });
   for (const profile of ['stashbase-folder', 'stashbase-edit'] as const) {
     const prompt = attributed.agent?.[profile]?.prompt ?? '';
@@ -995,7 +1019,7 @@ test('OpenCode events normalize into the Shared Agent Contract without duplicate
     },
   }), [{
     t: 'permission', id: 'permission-1', toolUseId: 'call-1', name: 'Read', title: 'Run command?',
-    input: { command: 'pwd' },
+    input: { path: 'notes.md' },
   }]);
 
   assert.deepEqual(translator.translate({

@@ -55,7 +55,9 @@ async function settledAgent(
     onStep(entry.preparation);
     await wait(signal);
     signal.throwIfAborted();
-    entry = (await port.listAgents(signal)).agents.find((candidate) => candidate.id === agent);
+    entry = (await port.listAgents(signal, 'setup')).agents.find(
+      (candidate) => candidate.id === agent,
+    );
   }
   return entry;
 }
@@ -67,7 +69,7 @@ export async function connectAgent(
   known: Agent | undefined,
   signal: AbortSignal,
   { enterprise, onStep, wait = pause }: PreparationFollow & { enterprise?: true } = {},
-): Promise<void> {
+): Promise<Agent> {
   const bounded = boundedPreparation(signal);
   const settled = (catalog: AgentCatalog) =>
     settledAgent(port, agent, catalog, bounded, wait, onStep);
@@ -81,7 +83,7 @@ export async function connectAgent(
     current = await settledAgent(
       port,
       agent,
-      await port.listAgents(bounded),
+      await port.listAgents(bounded, 'setup'),
       bounded,
       wait,
       (step) => {
@@ -91,7 +93,7 @@ export async function connectAgent(
       },
     );
     bounded.throwIfAborted();
-    if (current?.ready && (!enterpriseLogin || followingEnterprise)) return;
+    if (current?.ready && (!enterpriseLogin || followingEnterprise)) return current;
     // A browser sign-in followed to an end without signing in, such as one
     // stopped in Settings, is this answer too: it is reported rather than
     // opened again, and answering once more starts a new one.
@@ -117,6 +119,7 @@ export async function connectAgent(
   }
   bounded.throwIfAborted();
   if (!entry?.ready) throw new AgentSetupRefused(entry?.setupFailure);
+  return entry;
 }
 
 /** Keep the failed step and its explanation through the first-send gate. */

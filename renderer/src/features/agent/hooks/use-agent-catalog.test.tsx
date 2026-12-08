@@ -33,6 +33,23 @@ async function advance(ms = 1_000) {
 }
 
 describe('Agent catalog preparation', () => {
+  it('keeps a ready runtime usable while following pending metadata', async () => {
+    const withoutModels = { ...CLAUDE_AGENT, models: [] };
+    const listAgents = vi
+      .fn()
+      .mockResolvedValue({ agents: [withoutModels], metadataPending: true });
+    const hook = await observe(listAgents);
+    expect(hook.result.current.readyAgents).toEqual([withoutModels]);
+    expect(listAgents).toHaveBeenCalledWith(expect.anything(), 'chat');
+
+    listAgents.mockResolvedValue({ agents: [CLAUDE_AGENT] });
+    await advance();
+    expect(hook.result.current.readyAgents).toEqual([CLAUDE_AGENT]);
+    const reads = listAgents.mock.calls.length;
+    await advance(30_000);
+    expect(listAgents).toHaveBeenCalledTimes(reads);
+  });
+
   it.each([
     { ...CLAUDE_AGENT },
     { ...CLAUDE_AGENT, ready: false },

@@ -99,6 +99,7 @@ export interface AgentUpgradeOffer {
  *  transport's own field name — is the vocabulary every reader uses. */
 export interface AgentCatalog {
   readonly agents: readonly Agent[];
+  readonly metadataPending?: true;
 }
 
 /** A declared runtime: the id the transport names it by and the label a

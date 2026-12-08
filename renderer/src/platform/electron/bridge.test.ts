@@ -10,6 +10,7 @@ const externalNavigation = {
 };
 const project = {
   chooseFolder: async () => ({ ok: true as const, folderPath: null }),
+  resolveDroppedFolder: async () => ({ ok: true as const, folderPath: '/workspace/notes' }),
   cancelEntry: async () => ({ ok: true as const }),
   onEntryCancelled: () => () => {},
   onEnterFolder: () => () => {},

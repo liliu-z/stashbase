@@ -1,13 +1,21 @@
+import fs from 'node:fs/promises';
+import path from 'node:path';
 import type { BrowserWindow, Dialog, IpcMain, IpcMainInvokeEvent, WebContents } from 'electron';
 
 import {
+  PROJECT_DROPPED_FOLDER_CHANNEL,
   PROJECT_FOLDER_DIALOG_CAPABILITY,
   PROJECT_FOLDER_DIALOG_CHANNEL,
+  type ProjectDroppedFolderFailure,
+  type ProjectDroppedFolderResponse,
   type ProjectFolderDialogFailure,
   type ProjectFolderDialogResponse,
+  projectDroppedFolderFailureSchema,
+  projectDroppedFolderResponseSchema,
   projectFolderDialogFailureSchema,
   projectFolderDialogRequestSchema,
   projectFolderDialogResponseSchema,
+  projectFolderPathRequestSchema,
 } from '../../shared/protocols/electron/project.ts';
 
 export { PROJECT_FOLDER_DIALOG_CAPABILITY };
@@ -29,6 +37,7 @@ export interface SenderAuthorization extends DialogAuthorization {
 export interface DialogDependencies extends SenderAuthorization {
   dialog: Pick<Dialog, 'showOpenDialog'>;
   ipcMain: Pick<IpcMain, 'handle'>;
+  statPath?: (targetPath: string) => Promise<{ isDirectory(): boolean }>;
 }
 
 const failure = (
@@ -36,6 +45,12 @@ const failure = (
   message: string,
 ): ProjectFolderDialogFailure =>
   projectFolderDialogFailureSchema.parse({ ok: false, failure: { kind, message } });
+
+const droppedFailure = (
+  kind: ProjectDroppedFolderFailure['failure']['kind'],
+  message: string,
+): ProjectDroppedFolderFailure =>
+  projectDroppedFolderFailureSchema.parse({ ok: false, failure: { kind, message } });
 
 function frameOrigin(rawUrl: string): string | null {
   try {
@@ -94,6 +109,35 @@ export function registerDialog(
         });
       } catch {
         return failure('unavailable', 'The folder picker is unavailable.');
+      }
+    },
+  );
+
+  const statPath = dependencies.statPath ?? ((targetPath: string) => fs.stat(targetPath));
+  dependencies.ipcMain.handle(
+    PROJECT_DROPPED_FOLDER_CHANNEL,
+    async (event, rawRequest): Promise<ProjectDroppedFolderResponse> => {
+      const senderWindow = authorizeSender(event, dependencies);
+      if (!senderWindow) {
+        return droppedFailure('unauthorized', 'This window cannot open folders.');
+      }
+
+      const request = projectFolderPathRequestSchema.safeParse(rawRequest);
+      if (!request.success || !path.isAbsolute(request.data.folderPath)) {
+        return droppedFailure('invalid-request', 'That item has no folder path on disk.');
+      }
+
+      try {
+        const stats = await statPath(request.data.folderPath);
+        if (!stats.isDirectory()) {
+          return droppedFailure('not-directory', 'Drop a folder, not a file.');
+        }
+        return projectDroppedFolderResponseSchema.parse({
+          ok: true,
+          folderPath: request.data.folderPath,
+        });
+      } catch {
+        return droppedFailure('unavailable', 'That folder could not be opened.');
       }
     },
   );

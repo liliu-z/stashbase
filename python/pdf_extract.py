@@ -540,10 +540,15 @@ def _store_batch(
 def _batch_child_main(
     out_queue: "multiprocessing.Queue[tuple[str, tuple[int, str, str, bool] | str]]",
     args: tuple[str, list[int], int, int, str, str, float],
+    fallback_reason: str | None = None,
 ) -> None:
     faulthandler.enable()
     try:
-        out_queue.put(("ok", _convert_batch_worker(args)))
+        if fallback_reason is None:
+            result = _convert_batch_worker(args)
+        else:
+            result = _convert_batch_plain_text_worker(args, fallback_reason, ocr=False)
+        out_queue.put(("ok", result))
     except BaseException:
         out_queue.put(("err", traceback.format_exc()))
 
@@ -560,44 +565,61 @@ def _multiprocessing_context() -> multiprocessing.context.BaseContext:
     return multiprocessing.get_context()
 
 
-def _run_batch_with_timeout(
+class _BatchWorkerInterrupted(RuntimeError):
+    """A worker could not report an extraction result."""
+
+
+def _run_batch_child(
     args: tuple[str, list[int], int, int, str, str, float],
     batch_timeout_s: float,
+    fallback_reason: str | None = None,
 ) -> tuple[int, str, str, bool]:
-    if batch_timeout_s == 0:
-        return _convert_batch_worker(args)
-
-    _pdf_path_raw, page_batch, batch_index, _batch_count, _bundle_name, _tmp_parent_raw, _ocr_max_mpix = args
     ctx = _multiprocessing_context()
     out_queue = ctx.Queue(maxsize=1)
-    proc = ctx.Process(target=_batch_child_main, args=(out_queue, args))
-    proc.start()
-    proc.join(batch_timeout_s)
-    if proc.is_alive():
-        proc.terminate()
-        proc.join(5)
-        if proc.is_alive():
-            proc.kill()
-            proc.join()
-        return _convert_batch_plain_text_worker(
-            args,
-            f"batch timed out after {batch_timeout_s:g}s",
-            # Do not restart potentially hung OCR outside the bounded worker.
-            ocr=False,
-        )
-
+    proc = ctx.Process(target=_batch_child_main, args=(out_queue, args, fallback_reason))
     try:
-        status, payload = out_queue.get_nowait()
-    except queue.Empty:
-        if proc.exitcode == 0:
-            raise RuntimeError("batch worker exited without a result")
-        raise RuntimeError(f"batch worker exited {proc.exitcode}")
+        proc.start()
+        proc.join(batch_timeout_s)
+        if proc.is_alive():
+            proc.terminate()
+            proc.join(5)
+            if proc.is_alive():
+                proc.kill()
+                proc.join()
+            raise _BatchWorkerInterrupted(f"batch timed out after {batch_timeout_s:g}s")
+        if proc.exitcode != 0:
+            raise _BatchWorkerInterrupted(f"batch worker exited {proc.exitcode}")
+        try:
+            status, payload = out_queue.get_nowait()
+        except queue.Empty as err:
+            raise _BatchWorkerInterrupted("batch worker exited without a result") from err
+    finally:
+        out_queue.close()
+        if not proc.is_alive():
+            proc.close()
 
     if status == "ok":
         return payload  # type: ignore[return-value]
     if status == "err":
         raise RuntimeError(str(payload).strip())
     raise RuntimeError(f"batch worker returned unknown status {status!r}")
+
+
+def _run_batch_with_timeout(
+    args: tuple[str, list[int], int, int, str, str, float],
+    batch_timeout_s: float,
+) -> tuple[int, str, str, bool]:
+    if batch_timeout_s == 0:
+        return _convert_batch_worker(args)
+    try:
+        return _run_batch_child(args, batch_timeout_s)
+    except _BatchWorkerInterrupted as err:
+        # The plain extractor still calls native code. Isolate it from the
+        # parent too, and skip OCR because it may have caused the interruption.
+        try:
+            return _run_batch_child(args, batch_timeout_s, str(err))
+        except _BatchWorkerInterrupted as fallback_error:
+            raise RuntimeError(f"{err}; text-only fallback: {fallback_error}") from fallback_error
 
 
 def _run_batches(

@@ -35,6 +35,7 @@ export interface AgentWorkspaceRuntime {
   dispose(): void;
   listHistory(agent: AgentId, scope: AgentScope, signal: AbortSignal): Promise<AgentHistoryEntry[]>;
   newChat(agent?: AgentId, scope?: AgentScope): AgentSessionRuntime;
+  continueInNewChat(errorBlockId: string): boolean;
   /** A new chat that does not take the window: it is not shown, never
    *  reuses a blank chat the reader may be about to type into, keeps the
    *  Agent it was started on, and keeps `title` as a name of its own. A

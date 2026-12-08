@@ -130,14 +130,20 @@ describe('agent catalog adapter', () => {
       const connection = createAgentCatalogAdapter({
         request: async (request) => {
           paths.push(request.path);
-          return { status: 200, body: { clis: [runtime({ id })] } };
+          const bootstrap = request.method === 'POST' ? { phase: 'authenticating' } : undefined;
+          return {
+            status: 200,
+            body: { clis: [runtime(bootstrap ? { id, bootstrap } : { id })] },
+          };
         },
       });
-      await connectAgent(connection, id, agents[index], signal);
+      await connectAgent(connection, id, agents[index], signal, { wait: async () => undefined });
     }
     expect(paths).toEqual([
       '/api/terminal/clis/antigravity/login',
+      '/api/terminal/clis?view=setup',
       '/api/terminal/clis/claude/login',
+      '/api/terminal/clis?view=setup',
     ]);
   });
 

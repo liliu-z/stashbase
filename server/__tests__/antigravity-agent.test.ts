@@ -197,6 +197,55 @@ test('a chat opens on the remembered models at once and takes the runtime\'s cur
   );
 });
 
+test('the approval hook asks before reading outside the project or reading a sensitive file', async (t) => {
+  const h = harness(t);
+  h.session.begin();
+  await until(() => h.ws.events('ready').length === 1, 'ready');
+  await startTurn(h, 'Review the project notes');
+  const review = (target: string) => h.session.reviewToolCall({
+    conversationId: 'conv-1', stepIdx: 4, toolCall: { name: 'view_file', args: { AbsolutePath: target } },
+  }, new AbortController().signal);
+  assert.equal((await review(path.join(h.folder, 'notes.md'))).decision, 'allow');
+
+  const outside = path.join(h.folder, '..', 'outside.md');
+  const secret = path.join(h.folder, '.env');
+  fs.writeFileSync(secret, 'fixture');
+  const credentialStore = path.join(h.folder, '.git-credentials');
+  fs.writeFileSync(credentialStore, 'fixture');
+  const alias = path.join(h.folder, 'config.txt');
+  const targets = [secret, outside, credentialStore, ...(fileSymlink(secret, alias, t) ? [alias] : [])];
+  for (const [index, target] of targets.entries()) {
+    const pending = review(target);
+    const first = await Promise.race([
+      pending.then(({ decision }) => decision),
+      until(() => h.ws.events('permission').length === index + 1, 'read approval').then(() => 'card'),
+    ]);
+    assert.equal(first, 'card');
+    const card = h.ws.events('permission')[index]!;
+    h.ws.client({ t: 'permission-reply', id: card.id, allow: index === 1 });
+    assert.equal((await pending).decision, index === 1 ? 'allow' : 'deny');
+  }
+
+  if (process.platform !== 'win32') {
+    h.ws.client({ t: 'set-mode', mode: 'auto' });
+    const shell = h.session.reviewToolCall({
+      conversationId: 'conv-1', stepIdx: 5, toolCall: { name: 'run_command', args: { CommandLine: 'cat .env' } },
+    }, new AbortController().signal);
+    const first = await Promise.race([
+      shell.then(({ decision }) => decision),
+      until(() => h.ws.events('permission').length === targets.length + 1, 'shell approval').then(() => 'card'),
+    ]);
+    assert.equal(first, 'card');
+    h.ws.client({ t: 'permission-reply', id: h.ws.events('permission').at(-1)!.id, allow: false });
+    assert.equal((await shell).decision, 'deny');
+  }
+  h.ws.client({ t: 'set-mode', mode: 'plan' });
+  const decision = await h.session.reviewToolCall({
+    conversationId: 'conv-1', stepIdx: 5, toolCall: { name: 'reindex', args: { folder: h.folder } },
+  }, new AbortController().signal);
+  assert.equal(decision.decision, 'deny');
+});
+
 test('the approval hook passes reads, asks the reader before changes, and refuses them in Plan', async (t) => {
   const h = harness(t);
   h.session.begin();
@@ -240,7 +289,7 @@ test('the approval hook passes reads, asks the reader before changes, and refuse
   assert.equal((await review('write_to_file', { TargetFile: path.join(h.folder, 'a.md') })).decision, 'deny');
   assert.equal((await review('edit_file', { path: path.join(h.folder, 'a.md') })).decision, 'deny');
   assert.equal((await review('run_command', { CommandLine: 'git status' })).decision, 'deny');
-  assert.deepEqual(await review('grep_search', { Query: 'x' }), { decision: 'allow' });
+  assert.deepEqual(await review('list_dir', { DirectoryPath: h.folder }), { decision: 'allow' });
 
   // Auto is StashBase's rule set: edits, read-only commands, searches and plain page reads pass.
   h.ws.client({ t: 'set-mode', mode: 'auto' });

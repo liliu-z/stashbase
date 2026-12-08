@@ -14,9 +14,9 @@ const MODE_LABELS = { default: 'Ask', plan: 'Plan', acceptEdits: 'Edit', auto: '
 const MODE_DESCRIPTIONS = {
   stashbase: {
     default: 'Asks before changes, commands, web fetches and outside access',
-    plan: 'Reads and explores; refuses changes and commands',
+    plan: 'Reads and searches the project. Sensitive and outside reads ask',
     acceptEdits: 'Allows ordinary project document writes; asks for other actions',
-    auto: 'Allows project document writes; AI reviews commands, web fetches and outside reads. Uncertain reviews ask you',
+    auto: 'Allows project document writes. AI reviews web fetches. Commands and protected reads ask',
   },
   claude: {
     default: 'Claude asks when its permission rules require approval',
@@ -32,10 +32,10 @@ const MODE_DESCRIPTIONS = {
     auto: 'Runs within the sandbox; Codex reviews additional access. Some requests still ask and denied actions stay blocked',
   },
   antigravity: {
-    default: 'Allows reads; asks before changes, commands and web access',
-    plan: 'Allows reads; refuses changes and commands. Web access asks',
+    default: 'Allows ordinary project reads. Protected reads, changes, commands and web access ask',
+    plan: 'Allows ordinary project reads. Protected reads and web access ask',
     acceptEdits: 'Allows ordinary project writes; commands, web access and other changes ask',
-    auto: 'Allows project writes, recognized read commands, searches and query-free page reads; other actions ask',
+    auto: 'Allows project writes, scoped read commands, web searches and query-free page reads. Other actions ask',
   },
 } satisfies Record<AgentId, Record<AgentAccessMode, string>>;
 

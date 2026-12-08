@@ -241,7 +241,55 @@ for (const code of ['EACCES', 'EPERM']) test(`${code} skips only unreadable subt
   }
 });
 
-for (const [location, code] of [['root', 'EACCES'], ['root', 'EPERM'], ['child', 'EIO'], ['child', 'ENOENT']]) {
+test('a child folder moved away mid-scan is reconciled as gone while the root remains', async (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'stashbase-moved-child-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const child = path.join(root, 'Series');
+  fs.mkdirSync(child);
+  const moved = path.join(child, 'issue.md');
+  const peer = path.join(root, 'visible.md');
+  fs.writeFileSync(moved, 'moved away');
+  fs.writeFileSync(peer, 'readable');
+  const readdir = fs.promises.readdir.bind(fs.promises);
+  t.mock.method(fs.promises, 'readdir', async (candidate: string, ...args: unknown[]) => {
+    // The user moves the folder after the root listing but before it is read.
+    if (candidate === child) fs.rmSync(child, { recursive: true });
+    return (readdir as Function)(candidate, ...args);
+  });
+  const documents = new Set([moved, peer]);
+  const result = await syncIndex({
+    listDocuments: async () => [...documents],
+    deleteFile: async (name: string) => { documents.delete(name); },
+    upsertFile: async (name: string) => ({ outcome: documents.has(name) ? 'updated' : 'added' }),
+  } as unknown as Indexer, root);
+  assert.deepEqual(result.failed, []);
+  assert.deepEqual(result.removed, ['Series/issue.md']);
+  assert.deepEqual([...documents], [peer]);
+});
+
+test('a child folder vanishing with its root still stops before index cleanup', async (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'stashbase-unmounted-root-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const child = path.join(root, 'Series');
+  fs.mkdirSync(child);
+  const peer = path.join(root, 'visible.md');
+  fs.writeFileSync(peer, 'readable');
+  const readdir = fs.promises.readdir.bind(fs.promises);
+  t.mock.method(fs.promises, 'readdir', async (candidate: string, ...args: unknown[]) => {
+    // An unmounted drive takes the whole project with it.
+    if (candidate === child) fs.rmSync(root, { recursive: true });
+    return (readdir as Function)(candidate, ...args);
+  });
+  const mutations: string[] = [];
+  await assert.rejects(syncIndex({
+    listDocuments: async () => [peer],
+    deleteFile: async (name: string) => { mutations.push(name); },
+    upsertFile: async (name: string) => { mutations.push(name); return { outcome: 'added' }; },
+  } as unknown as Indexer, root), { code: 'ENOENT' });
+  assert.deepEqual(mutations, []);
+});
+
+for (const [location, code] of [['root', 'EACCES'], ['root', 'EPERM'], ['child', 'EIO']]) {
   test(`${location} scan failure ${code} still stops before index or derived cleanup`, async (t) => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'stashbase-fatal-scan-'));
     t.after(() => fs.rmSync(root, { recursive: true, force: true }));

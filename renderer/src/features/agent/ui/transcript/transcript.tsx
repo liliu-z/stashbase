@@ -49,6 +49,7 @@ interface TranscriptDecisions {
     decision?: AgentPermissionDecision,
   ): boolean;
   onRetry(errorBlockId: string): boolean;
+  onContinueInNewChat?: ((errorBlockId: string) => boolean) | undefined;
   onSignIn?: (() => void) | undefined;
   onUpdateApp?: (() => void) | undefined;
   /** The chat's agent was signed in again after refusing its credentials. */
@@ -70,6 +71,7 @@ const TranscriptBlock = memo(function TranscriptBlock({
   projectPathFor,
   sourceFor,
   onPermission,
+  onContinueInNewChat,
   onRetry,
   onSignIn,
   onUpdateApp,
@@ -155,6 +157,7 @@ const TranscriptBlock = memo(function TranscriptBlock({
       <TurnFailure
         block={block}
         modelRefresh={modelRefresh}
+        onContinueInNewChat={onContinueInNewChat}
         onRetry={onRetry}
         onSignIn={onSignIn}
         onUpdateApp={onUpdateApp}
@@ -187,6 +190,7 @@ export const AgentTranscript = memo(function AgentTranscript({
   onOpenExternal,
   onOpenSource,
   onPermission,
+  onContinueInNewChat,
   onRetry,
   onSignIn,
   onUpdateApp,
@@ -301,6 +305,7 @@ export const AgentTranscript = memo(function AgentTranscript({
             projectPathFor={projectPathFor}
             sourceFor={sourceFor}
             onPermission={decide}
+            onContinueInNewChat={onContinueInNewChat}
             onRetry={onRetry}
             onSignIn={onSignIn}
             onUpdateApp={onUpdateApp}

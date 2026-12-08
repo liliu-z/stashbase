@@ -31,6 +31,7 @@ it('cancelling access aborts sign-in and rejects its late completion without sen
       catalog: agentCatalogPort(),
       onSignIn,
       onRefresh: vi.fn(),
+      onReady: vi.fn(async () => undefined),
     }),
   );
   act(() => hook.result.current.send('Retained request'));

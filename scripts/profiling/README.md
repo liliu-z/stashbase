@@ -86,6 +86,14 @@ index inventory, and projection calls across the scans. The first single
 request immediately follows the initial index build and can still pay for
 background index work, so compare bursts separately from that measurement.
 
+## Link planning for a project move
+
+Run `node --import tsx --import ./server/__tests__/isolated-home.ts scripts/profiling/project-move.mjs --label before`
+and repeat with `--label after`. The planner reads 2,400 Markdown and HTML files
+and verifies every affected link. Each run reports `planningMs` in
+`profiling.nosync/project-move/results.jsonl`. Use the same `--files` and
+`--runs` in both checkouts. Publication and indexing are outside this measurement.
+
 ## What the harness guarantees
 
 `harness.mjs` sets up the following:

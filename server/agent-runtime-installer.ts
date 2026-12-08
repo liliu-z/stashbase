@@ -403,7 +403,7 @@ export class AgentBootstrapCoordinator {
       signal.throwIfAborted();
       if (result === 'verified') return true;
       if (id === 'antigravity') {
-        this.statuses.set(id, { phase: 'configuring', message: 'Checking Antigravity sign-in…' });
+        this.statuses.set(id, { phase: 'configuring', message: 'Browser sign-in complete. Checking Antigravity account access…' });
       }
     }
     return this.checkAuthentication(id, executable, action, signal);

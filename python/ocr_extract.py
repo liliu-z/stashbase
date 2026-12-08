@@ -20,6 +20,7 @@ Exits 0 on success, non-zero on failure with a diagnostic on stderr.
 from __future__ import annotations
 
 import argparse
+import stat
 import sys
 import faulthandler
 from pathlib import Path
@@ -41,7 +42,10 @@ def load_image(path: Path):
             arr = np.asarray(rgb)
         # RapidOCR is OpenCV-oriented (BGR); flip the channel order.
         return arr[:, :, ::-1]
-    except Exception:
+    except PermissionError as err:
+        raise PermissionError(err.errno, "Cannot read the source image") from err
+    except Exception as err:
+        print(f"[ocr_extract] Pillow fallback: {type(err).__name__}", file=sys.stderr)
         return str(path)
 
 
@@ -75,20 +79,30 @@ def main() -> int:
     parser.add_argument("out_path", help="Target note path (`.<stem>.md`).")
     args = parser.parse_args()
 
-    image_path = Path(args.image).resolve()
-    out_path = Path(args.out_path).resolve()
-    if not image_path.is_file():
-        print(f"[ocr_extract] not a file: {image_path}", file=sys.stderr)
+    try:
+        image_path = Path(args.image).resolve(strict=True)
+        if not stat.S_ISREG(image_path.stat().st_mode):
+            print("[ocr_extract] source is not a regular file", file=sys.stderr)
+            return 2
+    except OSError as err:
+        print(f"[ocr_extract] source access failed: errno={err.errno} {err.strerror}", file=sys.stderr)
         return 2
 
     try:
         text = extract_text(image_path)
+    except OSError as err:
+        print(f"[ocr_extract] OCR read failed: errno={err.errno} {err.strerror}", file=sys.stderr)
+        return 1
     except Exception as err:
         print(f"[ocr_extract] OCR failed: {err}", file=sys.stderr)
         return 1
 
     content = f"{text}\n\n" if text else ""
-    out_path.write_text(f"{content}{OCR_COMPLETE_MARKER}\n", encoding="utf-8")
+    try:
+        Path(args.out_path).write_text(f"{content}{OCR_COMPLETE_MARKER}\n", encoding="utf-8")
+    except OSError as err:
+        print(f"[ocr_extract] output write failed: errno={err.errno} {err.strerror}", file=sys.stderr)
+        return 1
     return 0
 
 

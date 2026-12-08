@@ -168,6 +168,7 @@ test('socket loss joins native lifecycle observations without classifying normal
     connection.emit('close', 1006);
     native.record({ message: 'Window closed' }, 'window-lifecycle', { window_id: windowId, host_instance_id: hostId, stage: 'closed' }, 'info');
     native.record({ message: 'Renderer exited: oom', exitCode: -1 }, 'window-lifecycle', { window_id: windowId, host_instance_id: hostId, stage: 'exit' });
+    native.record(new Error('The operation was aborted due to timeout'), 'scheduled-task', { action: 'list' });
     t.mock.timers.tick(5000);
     await service.flush();
     const closed = sent.find(row => row.event === 'agent_connection_closed').properties;
@@ -179,7 +180,10 @@ test('socket loss joins native lifecycle observations without classifying normal
     const observation = sent.find(row => row.event === 'native_lifecycle').properties;
     assert.equal(observation.context.window_id, windowId);
     assert.equal(observation.context.host_instance_id, hostId);
-    assert.equal(sent.filter(row => row.event === 'application_error').length, 1);
+    // Native operation names reach analytics instead of collapsing to `other`.
+    assert.equal(observation.operation, 'window-lifecycle');
+    assert.deepEqual(sent.filter(row => row.event === 'application_error').map(row => row.properties.operation).sort(),
+      ['scheduled-task', 'window-lifecycle']);
     assert.equal(rendererTelemetryEventSchema.safeParse({ event: 'native_lifecycle', operation: 'window-lifecycle', diagnostic: { message: 'spoof' }, context: {} }).success, false);
     service.update({ enabled: false });
     native.record({ message: 'disabled' }, 'window-lifecycle', {}, 'info');
