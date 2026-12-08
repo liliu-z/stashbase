@@ -824,7 +824,7 @@ it does not establish the next signed installer or third-party agent login UI.
 
 **Intent:** [J01](../design-docs/journeys/README.md#j01-complete-onboarding-and-reach-first-value).
 
-**Implementation:** Renderer: `renderer/src/app/bootstrap/startup.tsx`, `renderer/src/features/workspace/ui/welcome.tsx`.
+**Implementation:** Renderer: `renderer/src/app/bootstrap/startup.tsx`, `renderer/src/app/composition/layout/workspace-titlebar.tsx`, `renderer/src/features/settings/ui/account/titlebar-account-controls.tsx`, `renderer/src/features/workspace/ui/welcome.tsx`.
 Host/services: `electron/main.cjs`, `server/folder.ts`.
 
 **Status:** Release-dependent.
@@ -1022,7 +1022,7 @@ Electron source pass visually confirmed the HTML preview, closure through a
 focus refresh, kept-tab restoration, and no default for a nested-only project.
 Packaged and Windows/Linux behavior remains unverified.
 
-**Implementation:** Renderer: `renderer/src/features/workspace/hooks/use-project-entry.ts`, `renderer/src/features/workspace/hooks/use-project-entry-receiver.ts`, `renderer/src/features/workspace/hooks/use-folder-drop.ts`, `renderer/src/features/workspace/ui/welcome.tsx`, `renderer/src/features/workspace/ui/folder-drop-overlay.tsx`, `renderer/src/features/workspace/ui/sidebar.tsx`, `renderer/src/features/workspace/application/open-folder.ts`, `renderer/src/features/workspace/application/remove-folder.ts`.
+**Implementation:** Renderer: `renderer/src/features/workspace/hooks/use-project-entry.ts`, `renderer/src/features/workspace/hooks/use-project-entry-receiver.ts`, `renderer/src/features/workspace/hooks/use-folder-drop.ts`, `renderer/src/features/workspace/ui/welcome.tsx`, `renderer/src/features/workspace/ui/framed-column.tsx`, `renderer/src/features/workspace/ui/recent-projects.tsx`, `renderer/src/features/workspace/ui/folder-drop-overlay.tsx`, `renderer/src/features/workspace/ui/sidebar.tsx`, `renderer/src/features/workspace/application/open-folder.ts`, `renderer/src/features/workspace/application/remove-folder.ts`.
 Host/services: `electron/project/dialog.ts`, `electron/project/preload.ts`, `server/folder.ts`, `server/github-import.ts`, `server/project-file-mutations.ts`, `electron/window-restore.cjs`.
 
 **Status:** Partial and release-dependent.
@@ -1038,6 +1038,19 @@ Host/services: `electron/project/dialog.ts`, `electron/project/preload.ts`, `ser
   verifies that a scripted `File` returns `invalid-request` in the live Electron
   preload. Real Finder/Explorer OS drags and painted overlay inspection remain
   unproven.
+
+- **Welcome chrome & Recent row actions (2026-12-08):** With no folder open,
+  `workspace-layout.tsx` omits the sidebar and disables its toggle shortcut,
+  while `workspace-titlebar.tsx` surfaces compact Settings and Account controls
+  (`titlebar-account-controls.tsx`) sharing `account-menu-content.tsx` with the
+  sidebar footer. `recent-projects.tsx` opens a row on click, offers a hover `X`
+  button with a "Remove from recent" tooltip that removes only from the recent
+  registry, and shows a compact filter once more than five projects are listed.
+  `workspace-layout.test.tsx`, `titlebar-account-controls.test.tsx`,
+  `recent-projects.test.tsx`, `welcome.test.tsx`, `app.test.tsx`, and
+  `smoke.cjs` cover these contracts; visual inspection of the live Welcome
+  titlebar and layout across window sizes remains to be checked in the running
+  app.
 
 - **Launch reopens the last projects (2026-10-18):** main records the projects
   its windows show and reopens them, one window each, through the project-entry
@@ -5109,10 +5122,14 @@ not the truth of a test's claims or intent metadata.
   banner. The file-tree menu, opened without a trigger, is named through
   `DropdownContent`'s `aria-label`. Document open and link failures float in
   `documents/ui/workspace/workspace.tsx` and the HTML, DOCX and Markdown viewers;
-  `features/updates/ui/update-notice.tsx` is a corner card, and
+  `features/updates/ui/update-notice.tsx` is a corner card while a folder's
+  sidebar is mounted (and falls back to the top `NoticeStrip` on Welcome via
+  `app/composition/layout/workspace-notice-slots.tsx` so no empty sidebar is
+  revived), and
   `app/composition/layout/workspace-titlebar.tsx` marks the collapsed sidebar's
-  control while the corner holds a notice. `use-workspace-notices.test.ts`
-  covers the sorting and `workspace-titlebar.test.tsx` the collapsed mark.
+  control while the corner holds a notice. `use-workspace-notices.test.ts`,
+  `update-notice.test.tsx`, and `app.test.tsx` cover sorting, the Welcome
+  strip fallback, and `workspace-titlebar.test.tsx` the collapsed mark.
   A driven pass of the built app refused a Markdown link with the external
   open stubbed to fail. The card floated on one line below the pane's reading
   bar, left its controls uncovered, and Dismiss cleared it, in light and dark.

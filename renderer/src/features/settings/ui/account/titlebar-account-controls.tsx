@@ -1,0 +1,99 @@
+/** Compact Settings and Account controls hosted in the Welcome titlebar when
+ *  no project folder (and thus no sidebar) is open. */
+import { Settings as SettingsIcon, UserRound } from 'lucide-react';
+
+import { Button } from '@/components/ui/button';
+import { DropdownMenu, DropdownTrigger } from '@/components/ui/dropdown';
+import type { AgentRuntimePort } from '@/features/settings/application/ports';
+import { accountLabel } from '@/features/settings/domain/account';
+import { SizeProvider } from '@/lib/size-context';
+
+import { AccountAvatar } from './account-avatar';
+import { AccountMenuContent, useAccountMenuState } from './account-menu-content';
+
+export interface TitlebarAccountControlsProps {
+  agentRuntimeApi: AgentRuntimePort;
+  onOpenAccount(): void;
+  onOpenSettings(): void;
+}
+
+export function TitlebarAccountControls({
+  agentRuntimeApi,
+  onOpenAccount,
+  onOpenSettings,
+}: TitlebarAccountControlsProps) {
+  const { account, credits, person, signedIn } = useAccountMenuState(agentRuntimeApi);
+
+  const settingsButton = (
+    <Button
+      aria-label="Settings"
+      leadingIcon={SettingsIcon}
+      onClick={onOpenSettings}
+      size="compact"
+      variant="ghost"
+    >
+      Settings
+    </Button>
+  );
+
+  if (!person || !signedIn) {
+    return (
+      <SizeProvider size="compact">
+        <div className="flex items-center gap-1">
+          {settingsButton}
+          <Button
+            disabled={account.loading || (!person && !account.loadFailed)}
+            leadingIcon={UserRound}
+            loading={account.signInPending}
+            onClick={account.loadFailed ? account.retryAccount : account.signIn}
+            size="compact"
+            title={account.failure?.message}
+            variant="ghost"
+          >
+            {account.loadFailed ? 'Retry' : 'Sign in'}
+          </Button>
+        </div>
+      </SizeProvider>
+    );
+  }
+
+  const label = accountLabel(person);
+  return (
+    <SizeProvider size="compact">
+      <div className="flex items-center gap-1">
+        {settingsButton}
+        <DropdownMenu
+          disabled={account.busy}
+          onOpenChange={(open) => {
+            if (open) void credits.refetch();
+          }}
+        >
+          <DropdownTrigger
+            render={
+              <Button
+                aria-label={`Account: ${label}`}
+                leading={<AccountAvatar account={person} size={18} />}
+                size="compact"
+                title={account.failure?.message}
+                variant="ghost"
+              >
+                <span className="-my-1 block max-w-40 truncate py-1">{label}</span>
+              </Button>
+            }
+          />
+          <AccountMenuContent
+            account={person}
+            align="end"
+            allowance={credits.isError ? undefined : credits.data}
+            creditsError={credits.isError}
+            label={label}
+            onOpenAccount={onOpenAccount}
+            onOpenSettings={onOpenSettings}
+            onSignOut={() => account.signOut()}
+            side="bottom"
+          />
+        </DropdownMenu>
+      </div>
+    </SizeProvider>
+  );
+}

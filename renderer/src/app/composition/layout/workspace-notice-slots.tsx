@@ -18,15 +18,33 @@ export interface WorkspaceNoticeSlots {
 }
 
 export function workspaceNoticeSlots({
+  hasActiveFolder = true,
   notices,
   preview,
   update,
 }: {
+  hasActiveFolder?: boolean;
   notices: WorkspaceNoticePlacement;
   /** True while Developer tools shows an update in place of the real one. */
   preview: boolean;
   update: UpdateNoticeViewModel;
 }): WorkspaceNoticeSlots {
+  if (!hasActiveFolder) {
+    // Welcome hides the sidebar, so background notices that would live at its
+    // foot fall back to the window's top notice strip rather than reviving an
+    // empty rail.
+    return {
+      corner: null,
+      cornerShown: false,
+      floating: <FloatingWorkspaceNotices notices={notices.floating} />,
+      strip: (
+        <>
+          <WorkspaceNoticeStrip notices={[...notices.strip, ...notices.corner]} />
+          <UpdateNotice notice={update} preview={preview} variant="strip" />
+        </>
+      ),
+    };
+  }
   return {
     corner: (
       <>

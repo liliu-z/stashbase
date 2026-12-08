@@ -302,7 +302,7 @@ buffered input and minimum output cannot fit, report insufficient credits for th
 without claiming the balance is zero. A shorter conversation can reduce input
 cost; otherwise the user can wait for refill or manage their plan.
 
-The sidebar and Settings read the same available-credit snapshot. Refresh it when
+The sidebar, Welcome titlebar, and Settings read the same available-credit snapshot. Refresh it when
 opening the account menu, returning to the window, and finishing a StashBase Agent
 turn (including failures and cancellations); poll while the signed-in surface is
 mounted so other-device usage and settlement become visible. A stalled credit
@@ -325,8 +325,8 @@ credits are temporarily held and directs the reader to their available balance.
   and on foreground return or system wake, with a shared five-minute activity
   throttle. Disabling automatic checks still permits a manual check at any time.
   A check that finds a release, automatic or manual, downloads it in the
-  background without a notice. The sidebar speaks up only when the download is
-  ready, offering Restart to update. Ready downloads remain eligible for
+  background without a notice. When the download is ready, the sidebar speaks up
+  (or the top notice strip on Welcome, where no sidebar is mounted), offering Restart to update. Ready downloads remain eligible for
   automatic checks, and Settings offers Check again alongside Restart to update.
   A matching release reuses the existing download; a newly selected release
   replaces it, with installation unavailable until that download finishes.

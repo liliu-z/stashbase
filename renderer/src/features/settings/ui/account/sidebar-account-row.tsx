@@ -12,40 +12,17 @@
  * initials disc, then the credits, Plans and billing (the plan in
  * Settings → Account), Sign-in methods, Settings, and sign-out.
  */
-import { useQuery } from '@tanstack/react-query';
-import {
-  CreditCard,
-  Gauge,
-  KeyRound,
-  LoaderCircle,
-  LogOut,
-  Settings as SettingsIcon,
-  UserRound,
-} from 'lucide-react';
+import { LoaderCircle, Settings as SettingsIcon, UserRound } from 'lucide-react';
 
-import {
-  DropdownContent,
-  DropdownLabel,
-  DropdownMenu,
-  DropdownSeparator,
-  DropdownTrigger,
-} from '@/components/ui/dropdown';
-import { MenuItem } from '@/components/ui/menu-item';
+import { DropdownMenu, DropdownTrigger } from '@/components/ui/dropdown';
 import { SidebarMenuButton, SidebarMenuItem } from '@/components/ui/sidebar-menu';
 import type { AgentRuntimePort } from '@/features/settings/application/ports';
-import { agentAllowanceQuery } from '@/features/settings/application/queries';
 import { accountLabel } from '@/features/settings/domain/account';
-import { formatCredits } from '@/features/settings/domain/agent-allowance';
-import { useAccountView } from '@/features/settings/hooks/account-context';
-import { ProgressBar } from '@/features/settings/ui/rows';
 import type { IconComponentProps } from '@/lib/icon-context';
-import { useSize } from '@/lib/size-context';
 import { cn } from '@/lib/utils';
-import { useWindowFocus } from '@/shared/runtime/use-window-focus';
 import { FailureNotice } from '@/shared/ui/failure-notice';
-import { clamp } from '@/shared/utils/clamp';
 
-import { AccountAvatar } from './account-avatar';
+import { AccountMenuContent, useAccountMenuState } from './account-menu-content';
 
 export interface SidebarAccountRowProps {
   agentRuntimeApi: AgentRuntimePort;
@@ -73,20 +50,7 @@ export function SidebarAccountRow({
   onOpenAccount,
   onOpenSettings,
 }: SidebarAccountRowProps) {
-  const account = useAccountView();
-  // The menu inherits the sidebar's compact step through the portal, so its
-  // glyphs are the column's own 14px. Only the icon size comes from the step:
-  // the inset and the glyph gap are the sidebar's, not the step's — see
-  // SIDEBAR_ROW below.
-  const sizeClasses = useSize();
-  const person = account.account;
-  const signedIn = person?.signedIn ?? false;
-  const credits = useQuery({
-    ...agentAllowanceQuery(agentRuntimeApi, person?.generation),
-    enabled: signedIn,
-  });
-
-  useWindowFocus(credits.refetch, signedIn);
+  const { account, credits, person, signedIn } = useAccountMenuState(agentRuntimeApi);
 
   if (!person || !signedIn) {
     return (
@@ -119,9 +83,6 @@ export function SidebarAccountRow({
   }
 
   const label = accountLabel(person);
-  const allowance = credits.isError ? undefined : credits.data;
-  const percent = allowance ? clamp(Math.round(allowance.remainingPercent), 0, 100) : null;
-  const bonus = allowance?.creditBreakdown?.bonus.availableCredits;
   return (
     <SidebarMenuItem>
       <DropdownMenu
@@ -143,81 +104,18 @@ export function SidebarAccountRow({
             />
           }
         />
-        <DropdownContent align="start" className="w-72" side="top">
-          <DropdownLabel className="flex items-center gap-2.5 text-foreground">
-            <AccountAvatar account={person} size={32} />
-            <span className="min-w-0">
-              <span className="block truncate font-medium">{label}</span>
-              {person.email && person.email !== label && (
-                <span className="block truncate text-muted-foreground">{person.email}</span>
-              )}
-            </span>
-          </DropdownLabel>
-          <DropdownSeparator />
-          <DropdownLabel>
-            <span
-              className={cn(
-                'flex items-center justify-between gap-3 text-foreground',
-                sizeClasses.text,
-              )}
-            >
-              <span className="flex items-center gap-2 font-medium">
-                <Gauge
-                  aria-hidden="true"
-                  className="text-muted-foreground"
-                  size={sizeClasses.icon}
-                  strokeWidth={1.5}
-                />
-                Monthly base credits
-              </span>
-              <span className="text-muted-foreground">
-                {percent !== null ? `${percent}%` : credits.isError ? 'Unavailable' : '…'}
-              </span>
-            </span>
-            {percent !== null && (
-              <div
-                aria-label="Monthly base credits remaining"
-                aria-valuemax={100}
-                aria-valuemin={0}
-                aria-valuenow={percent}
-                className="mt-1.5"
-                role="meter"
-              >
-                <ProgressBar value={percent} />
-              </div>
-            )}
-            {bonus && Number(bonus) > 0 && (
-              <span className="mt-1.5 block text-muted-foreground">
-                {formatCredits(bonus)} bonus credits
-              </span>
-            )}
-          </DropdownLabel>
-          <MenuItem
-            className={SIDEBAR_ROW}
-            icon={CreditCard}
-            label="Plans and billing"
-            onSelect={onOpenAccount}
-          />
-          <DropdownSeparator />
-          <MenuItem
-            className={SIDEBAR_ROW}
-            icon={KeyRound}
-            label="Sign-in methods"
-            onSelect={onOpenAccount}
-          />
-          <MenuItem
-            className={SIDEBAR_ROW}
-            icon={SettingsIcon}
-            label="Settings"
-            onSelect={onOpenSettings}
-          />
-          <MenuItem
-            className={SIDEBAR_ROW}
-            icon={LogOut}
-            label="Sign out"
-            onSelect={() => account.signOut()}
-          />
-        </DropdownContent>
+        <AccountMenuContent
+          account={person}
+          align="start"
+          allowance={credits.isError ? undefined : credits.data}
+          creditsError={credits.isError}
+          label={label}
+          onOpenAccount={onOpenAccount}
+          onOpenSettings={onOpenSettings}
+          onSignOut={() => account.signOut()}
+          rowClassName={SIDEBAR_ROW}
+          side="top"
+        />
       </DropdownMenu>
       {account.failure && <FailureNotice className="px-2 pb-1" failure={account.failure} />}
     </SidebarMenuItem>

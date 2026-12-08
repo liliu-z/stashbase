@@ -17,10 +17,12 @@ export function AccountAvatar({
   return (
     <span
       aria-hidden="true"
-      className="inline-flex shrink-0 items-center justify-center rounded-full bg-accent leading-none font-medium text-accent-foreground select-none"
-      style={{ fontSize: Math.max(8, Math.round(size * 0.38)), height: size, width: size }}
+      className="inline-grid shrink-0 place-items-center rounded-full bg-accent text-center leading-none font-medium text-accent-foreground select-none"
+      style={{ fontSize: Math.max(9, Math.round(size * 0.44)), height: size, width: size }}
     >
-      {accountInitials(account)}
+      <span className="block leading-none [text-box:trim-both_cap_alphabetic]">
+        {accountInitials(account)}
+      </span>
     </span>
   );
 }

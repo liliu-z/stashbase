@@ -95,4 +95,25 @@ describe('UpdateNotice', () => {
     mount({ failure: { message: 'That folder is not writable.', tone: 'input' }, offer: null });
     expect(screen.getByRole('alert').textContent).toBe('That folder is not writable.');
   });
+
+  it('renders an inline strip notice on Welcome and routes its controls', async () => {
+    const notice: UpdateNoticeViewModel = {
+      act: vi.fn(),
+      dismiss: vi.fn(),
+      failure: null,
+      offer: READY,
+    };
+    render(<UpdateNotice notice={notice} preview variant="strip" />);
+
+    const status = screen.getByRole('status');
+    expect(status.textContent).toContain('Update preview');
+    expect(status.textContent).toContain(READY.message);
+
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: 'Restart to update' }));
+    await user.click(screen.getByRole('button', { name: 'Dismiss update notification' }));
+
+    expect(notice.act).toHaveBeenCalledOnce();
+    expect(notice.dismiss).toHaveBeenCalledOnce();
+  });
 });

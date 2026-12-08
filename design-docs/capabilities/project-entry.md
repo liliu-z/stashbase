@@ -44,7 +44,7 @@ usable; agent setup and indexing are independent.
 |---|---|
 | Open / Create | Select an existing directory, or create one in the system picker. An empty project is valid. |
 | Welcome folder drop | Drop one local directory onto Welcome; preload resolves its path from the dropped `File` and main confirms it is a directory. Multi-item and non-directory drops are refused before entry; drops stay disabled while another entry or removal dialog is active. |
-| Recent | Resolve a remembered directory; retain the record if it is unavailable. |
+| Recent | Resolve a remembered directory; retain the record if it is unavailable. Each row opens on click, exposes a hover remove action (removing from recent without deleting files), and gains a compact filter once the list exceeds the visible rows. |
 | GitHub / Gallery | Confirm the folder name and its location, then download a public repository’s default-branch file snapshot and register the local copy before attempting window entry. Nothing downloads before the confirmation. A Gallery copy names its entry and never shows the repository URL. |
 | MCP-created project | Explicit authorized creation registers a folder. Opening it follows ordinary entry; existing conversations keep their project. |
 
