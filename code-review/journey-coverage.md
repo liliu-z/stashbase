@@ -1022,10 +1022,22 @@ Electron source pass visually confirmed the HTML preview, closure through a
 focus refresh, kept-tab restoration, and no default for a nested-only project.
 Packaged and Windows/Linux behavior remains unverified.
 
-**Implementation:** Renderer: `renderer/src/features/workspace/hooks/use-project-entry.ts`, `renderer/src/features/workspace/hooks/use-project-entry-receiver.ts`, `renderer/src/features/workspace/ui/sidebar.tsx`, `renderer/src/features/workspace/application/open-folder.ts`, `renderer/src/features/workspace/application/remove-folder.ts`.
-Host/services: `server/folder.ts`, `server/github-import.ts`, `server/project-file-mutations.ts`, `electron/window-restore.cjs`.
+**Implementation:** Renderer: `renderer/src/features/workspace/hooks/use-project-entry.ts`, `renderer/src/features/workspace/hooks/use-project-entry-receiver.ts`, `renderer/src/features/workspace/hooks/use-folder-drop.ts`, `renderer/src/features/workspace/ui/welcome.tsx`, `renderer/src/features/workspace/ui/folder-drop-overlay.tsx`, `renderer/src/features/workspace/ui/sidebar.tsx`, `renderer/src/features/workspace/application/open-folder.ts`, `renderer/src/features/workspace/application/remove-folder.ts`.
+Host/services: `electron/project/dialog.ts`, `electron/project/preload.ts`, `server/folder.ts`, `server/github-import.ts`, `server/project-file-mutations.ts`, `electron/window-restore.cjs`.
 
 **Status:** Partial and release-dependent.
+
+- **Welcome folder drop (2026-12-08):** Welcome accepts one local folder dropped
+  onto the pane, resolving its path in preload via `webUtils.getPathForFile`,
+  verifying `isDirectory()` behind `authorizeSender` in `electron/project/dialog.ts`,
+  and routing through `useProjectEntry.openDropped`. `project.test.ts`,
+  `dialog.test.cjs`, `preload.test.cjs`, `folder-picker.test.ts`,
+  `use-folder-drop.test.tsx`, `use-project-entry.test.ts`, and `welcome.test.tsx`
+  cover schema validation, sender/path/directory checks, neutral `DROP_TARGET`
+  overlay state, modal/disabled gating, and multi-item/file refusals; `smoke.cjs`
+  verifies that a scripted `File` returns `invalid-request` in the live Electron
+  preload. Real Finder/Explorer OS drags and painted overlay inspection remain
+  unproven.
 
 - **Launch reopens the last projects (2026-10-18):** main records the projects
   its windows show and reopens them, one window each, through the project-entry

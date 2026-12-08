@@ -24,7 +24,7 @@ contextBridge.exposeInMainWorld(
     notifications: createNotificationsPreload(ipcRenderer),
     speech: createSpeechCapturePreload(ipcRenderer),
     runtime: createRuntimeConfig(process.argv),
-    project: createProjectPreload(ipcRenderer),
+    project: createProjectPreload(ipcRenderer, (file) => webUtils.getPathForFile(file)),
     scheduledTasks: createScheduledTasksPreload(ipcRenderer),
     textServices: createTextServicesPreload(ipcRenderer),
     workspaceSession: createWorkspaceSessionPreload(ipcRenderer),

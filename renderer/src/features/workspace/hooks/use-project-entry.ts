@@ -4,6 +4,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useRef, useState } from 'react';
 
 import {
+  droppedFolderFailure,
   projectEntryFailure,
   projectFailureMessage,
 } from '@/features/workspace/application/failure-messages';
@@ -44,7 +45,10 @@ export interface GitHubImportView {
   startAnotherCopy(): void;
 }
 
-type Request = { kind: 'open' | 'create' | 'copy' } | { kind: 'select'; path: string };
+type Request =
+  | { kind: 'open' | 'create' | 'copy' }
+  | { kind: 'drop'; file: File }
+  | { kind: 'select'; path: string };
 type Draft = {
   templateId?: string;
   url: string;
@@ -120,10 +124,19 @@ export function useProjectEntry(
         }
         path = acquired;
       } else if (request.kind === 'select') path = request.path;
-      else {
+      else if (request.kind === 'drop') {
+        const resolved = await picker.resolveDroppedFolder(request.file);
+        if (!mounted.current || operation.current !== signal || signal.aborted) return;
+        if (resolved.status === 'failed') {
+          setFailure(droppedFolderFailure(resolved.failure.kind));
+          return;
+        }
+        path = resolved.folderPath;
+      } else {
         const chosen = await picker.chooseFolder(
           homeDirectory ? { defaultPath: homeDirectory } : undefined,
         );
+        if (!mounted.current || operation.current !== signal || signal.aborted) return;
         if (chosen.status === 'cancelled') return;
         if (chosen.status === 'failed') {
           setFailure({
@@ -259,6 +272,16 @@ export function useProjectEntry(
     open: () => {
       void run({ kind: 'open' });
     },
+    openDropped: (files) => {
+      const list = Array.from(files);
+      if (list.length === 0 || operation.current) return;
+      if (list.length > 1) {
+        setFailure({ tone: 'input', message: 'Drop a single folder to open it.' });
+        return;
+      }
+      const [file] = list;
+      if (file) void run({ kind: 'drop', file });
+    },
     select: (path: string) => {
       void run({ kind: 'select', path });
     },
@@ -319,6 +342,7 @@ export interface ProjectEntry {
   pendingRequest: Request | null;
   create(homeDirectory: string): void;
   open(): void;
+  openDropped(files: FileList | readonly File[]): void;
   select(path: string): void;
   copy(source: { id?: string; repo: string; name: string }): void;
   importDialog: {
