@@ -67,7 +67,7 @@ export function createProjectMcpServer(opts: ProjectMcpServerOptions): Server {
     tools: BUILTIN_TOOLS,
   }));
 
-  server.setRequestHandler(CallToolRequestSchema, async (req) => {
+  server.setRequestHandler(CallToolRequestSchema, async (req, { signal }) => {
     try {
     const args = (req.params.arguments ?? {}) as Record<string, unknown>;
     const folder = typeof args.folder === 'string' && args.folder.trim() ? args.folder : undefined;
@@ -126,7 +126,7 @@ export function createProjectMcpServer(opts: ProjectMcpServerOptions): Server {
     }
 
     if (req.params.name === 'list_directory') {
-      const result = await operations.listDirectory(args.path);
+      const result = await operations.listDirectory(args.path, signal);
       return {
         content: [{ type: 'text', text: JSON.stringify(result, null, 2) }],
       };
@@ -138,6 +138,7 @@ export function createProjectMcpServer(opts: ProjectMcpServerOptions): Server {
       const result = await operations.read(
         filePathArg(args),
         offset == null && limit == null ? undefined : { offset, limit },
+        signal,
       );
       return {
         content: [{ type: 'text', text: JSON.stringify(result, null, 2) }],
@@ -178,7 +179,7 @@ export function createProjectMcpServer(opts: ProjectMcpServerOptions): Server {
     }
 
     if (req.params.name === 'reindex') {
-      const result = await operations.reindex({ folder });
+      const result = await operations.reindex({ folder }, signal);
       return {
         content: [{ type: 'text', text: JSON.stringify(result, null, 2) }],
       };

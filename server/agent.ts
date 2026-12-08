@@ -331,6 +331,7 @@ export class AgentSession implements AttributedAgentSession {
    *  it reads input; they go in once it has shown both. */
   private earlySteers: Array<{ id: string; body: string }> = [];
   private nativeDerivedReadRedirected = new Set<string>();
+  private readonly protectedReadCwds = new Map<string, string>();
   /** The SDK session_id, captured from the init message. Sent to the
    *  client so the history dropdown can mark this session active. */
   private sessionId: string | null = null;
@@ -505,7 +506,10 @@ export class AgentSession implements AttributedAgentSession {
           spawnClaudeCodeProcess,
           // Runs before the permission mode, so Edit and Auto cannot approve
           // a native write that bypasses StashBase's project file tools.
-          hooks: { PreToolUse: [projectNativeWriteGuard(cwd), projectNativeReadGuard(cwd)] },
+          hooks: { PreToolUse: [
+            projectNativeWriteGuard(cwd),
+            projectNativeReadGuard(cwd, (id, actualCwd) => this.protectedReadCwds.set(id, actualCwd)),
+          ] },
           canUseTool: (name, input, opts) => this.onPermission(name, input, opts),
           stderr: (d: string) => log.debug(d),
         },
@@ -769,6 +773,7 @@ export class AgentSession implements AttributedAgentSession {
     const wasCancelled = this.interruptRequested;
     this.returnSteers();
     this.turnActive = false;
+    this.protectedReadCwds.clear();
     this.pendingResult = null;
     this.interruptRequested = false;
     this.interruptTask = null;
@@ -833,7 +838,10 @@ export class AgentSession implements AttributedAgentSession {
     // current folder — the redirect must reflect the cwd the agent runs in.
     const cwd = this.cwd ?? getCurrentFolder();
     const nativeRead = ['Read', 'Glob', 'Grep', 'LS'].includes(name);
-    const ordinaryRead = nativeRead && cwd ? await isOrdinaryClaudeRead(name, input, cwd) : false;
+    // A protected relative path was checked by PreToolUse using the tool's
+    // cwd. Do not reclassify the same spelling against the project root.
+    const protectedCwd = this.protectedReadCwds.get(opts.toolUseID);
+    const ordinaryRead = nativeRead && cwd && !protectedCwd ? await isOrdinaryClaudeRead(name, input, cwd) : false;
     if (opts.signal.aborted || this.closed) return { behavior: 'deny', message: 'Interrupted.' };
     if (ordinaryRead && cwd) {
       const redirect = await nativeDerivedReadRedirect(name, input, cwd, this.nativeDerivedReadRedirected);
@@ -867,7 +875,8 @@ export class AgentSession implements AttributedAgentSession {
         suggestions: opts.suggestions,
         cleanup: () => opts.signal.removeEventListener('abort', onAbort),
       });
-      this.send({ t: 'permission', id, toolUseId: opts.toolUseID, name, title: opts.title ?? null, input });
+      this.send({ t: 'permission', id, toolUseId: opts.toolUseID, name, title: opts.title ?? null,
+        input: protectedCwd ? { ...input, cwd: protectedCwd } : input });
     });
   }
 

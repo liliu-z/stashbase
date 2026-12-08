@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { EventEmitter, once } from 'node:events';
+import { setTimeout as wait } from 'node:timers/promises';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -11,6 +12,10 @@ import { registerAttributedAgentSession, unregisterAttributedAgentSession } from
 import { mount } from './project-files.ts';
 import { registerProjectFolderAsync } from '../folder.ts';
 import { fileSymlink } from '../__tests__/filesystem-links.ts';
+import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
+import { createProjectMcpServer } from '../../mcp/project-server.ts';
+import { withAgentProjectScope, confirmProjectReindex } from '../project-request-scope.ts';
 
 test('project reads and maintenance use exact, temporary approvals on the originating chat', { timeout: 5_000 }, async (t) => {
   const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'stashbase-project-approval-'));
@@ -91,6 +96,8 @@ test('project reads and maintenance use exact, temporary approvals on the origin
   socket.emit('message', JSON.stringify({ t: 'interrupt' }));
   reply(stopped, true);
   assert.equal((await stoppedRead).status, 403, 'Stop retires a pending host approval');
+  socket.send(JSON.stringify({ t: 'turn-end', isError: false }));
+  socket.send(JSON.stringify({ t: 'turn-start' }));
 
   plan = true;
   assert.equal((await reindex()).status, 403);
@@ -103,6 +110,39 @@ test('project reads and maintenance use exact, temporary approvals on the origin
   reply(operation, true);
   assert.equal((await rebuilding).status, 200);
   assert.equal(reindexed, 1);
+
+  const [fromClient, fromServer] = InMemoryTransport.createLinkedPair();
+  const mcpServer = createProjectMcpServer({ webBase: new URL(base).origin, agentSessionId: id });
+  const client = new Client({ name: 'approval-test', version: '1' });
+  t.after(async () => { await client.close(); await mcpServer.close(); });
+  await mcpServer.connect(fromServer);
+  await client.connect(fromClient);
+  const abort = new AbortController();
+  const callCard = cardFor();
+  const pendingTool = client.callTool({ name: 'reindex', arguments: { folder } }, undefined, { signal: abort.signal });
+  const cancelledApproval = await callCard;
+  const withdrawal = cardFor();
+  abort.abort();
+  await assert.rejects(pendingTool);
+  const terminal = await Promise.race([withdrawal, wait(300).then(() => undefined)]);
+  assert.equal(terminal?.t, 'tool-result', 'MCP cancellation withdraws the host card');
+  reply(cancelledApproval, true);
+  assert.equal(reindexed, 1);
+
+  let release!: () => void;
+  const beforePathCheck = new Promise<void>(resolve => { release = resolve; });
+  const oldTurn = withAgentProjectScope(id, async () => {
+    await beforePathCheck;
+    await confirmProjectReindex(folder);
+  });
+  socket.send(JSON.stringify({ t: 'turn-end', isError: false }));
+  socket.send(JSON.stringify({ t: 'turn-start' }));
+  release();
+  const stale = await Promise.race([
+    oldTurn.then(() => undefined, (reason: { code?: string }) => reason.code),
+    wait(300).then(() => undefined),
+  ]);
+  assert.equal(stale, 'REINDEX_APPROVAL_REQUIRED', 'an operation captured by the previous turn cannot open a card in the new one');
 });
 
 test('project search validates and forwards file-type filters', async (t) => {

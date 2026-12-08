@@ -3191,7 +3191,10 @@ native installation.
 **Read and maintenance approvals:** the project bridge confirms sensitive paths
 and reindex on the calling chat's socket. The HTTP fixture covers ordinary,
 external and aliased sensitive reads, denied, accepted and retired cards, and
-Plan's reindex refusal. The Antigravity hook fixture covers native project and
+Plan's reindex refusal. It also exercises per-call cancellation through the
+stdio MCP bridge and rejects a request captured by an earlier turn. Claude's
+read guard retains the actual tool working directory through the SDK callback.
+The Antigravity hook fixture covers native project and
 external paths and a protected shell operand. The pinned OpenCode fixture
 checks a direct project read and a denied sensitive read before model output.
 Codex keeps its native sandbox. This evidence covers the StashBase bridge and

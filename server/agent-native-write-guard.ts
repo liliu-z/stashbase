@@ -67,7 +67,7 @@ export async function isOrdinaryClaudeRead(name: string, input: Record<string, u
 }
 
 /** Protect reads even when the native approval mode would skip canUseTool. */
-export function projectNativeReadGuard(project: string): HookCallbackMatcher {
+export function projectNativeReadGuard(project: string, requireApproval: (toolId: string, cwd: string) => void): HookCallbackMatcher {
   return {
     matcher: 'Read|Glob|Grep|LS',
     hooks: [async (input): Promise<HookJSONOutput> => {
@@ -75,6 +75,7 @@ export function projectNativeReadGuard(project: string): HookCallbackMatcher {
       const cwd = typeof input.cwd === 'string' && input.cwd ? input.cwd : project;
       const args = input.tool_input as Record<string, unknown> | null;
       if (await isOrdinaryClaudeRead(input.tool_name, args ?? {}, project, cwd)) return {};
+      requireApproval(input.tool_use_id, cwd);
       return {
         hookSpecificOutput: {
           hookEventName: 'PreToolUse',

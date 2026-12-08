@@ -31,6 +31,7 @@ import { openAgentSocket, reattachAgentSocket, type AgentRuntimeSocket } from '.
 import { attachAgentDiagnostics } from '../error-reporting.ts';
 import { telemetry } from '../telemetry.ts';
 import { AGENT_REATTACH_GRACE_MS } from '../../shared/protocols/websocket/agent-session.ts';
+import { PROJECT_APPROVAL_TIMEOUT_MS } from '../agent-project-approval.ts';
 
 function modeHarness(access: AgentAccessMode, folder = '/workspace', nativeStart = true, abortFailure = false, diagnostic?: () => unknown,
   review?: (signal?: AbortSignal) => Promise<string>, abort?: () => Promise<void>,
@@ -568,6 +569,22 @@ for (const access of ['default', 'acceptEdits', 'plan', 'auto'] as const) {
   });
 }
 
+test('Default Plan allows a native listing of a verified project directory', async (t) => {
+  const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'stashbase-plan-list-'));
+  const harness = modeHarness('plan', folder);
+  t.after(() => { harness.session.dispose(); fs.rmSync(folder, { recursive: true, force: true }); });
+  await settle();
+  harness.send({ t: 'prompt', text: 'List the project directory' });
+  await settle();
+  harness.feed.emit('event', {
+    type: 'permission.asked',
+    properties: { id: 'list', sessionID: 'mode-session', permission: 'list', metadata: { path: folder } },
+  });
+  for (let attempt = 0; attempt < 100 && !harness.replies.length; attempt++) await settle();
+  assert.deepEqual(harness.replies.map(reply => reply.body.response), ['once']);
+  assert.equal(harness.events().filter(event => event.t === 'permission').length, 0);
+});
+
 test('Default approvals wait for MCP arguments and Stop rejects late grants', async (t) => {
   const harness = modeHarness('acceptEdits');
   t.after(() => harness.session.dispose());
@@ -857,7 +874,7 @@ test('bundled OpenCode config disables sharing and updates while asking for ever
   assert.equal((config.permission as Record<string, unknown>).stashbase_delete_file, 'ask');
   assert.equal((config.permission as Record<string, unknown>).stashbase_create_project, 'ask');
   assert.deepEqual(config.mcp?.stashbase, {
-    type: 'local', command: ['/private/stashbase-mcp'], enabled: true, timeout: 10_000,
+    type: 'local', command: ['/private/stashbase-mcp'], enabled: true, timeout: PROJECT_APPROVAL_TIMEOUT_MS + 10_000,
   });
   assert.equal(config.provider?.stashbase.options?.apiKey, 'loopback-secret');
   assert.equal(config.provider?.stashbase.options?.baseURL, 'http://127.0.0.1:1234/v1');
@@ -870,7 +887,7 @@ test('bundled OpenCode config disables sharing and updates while asking for ever
     command: ['/private/stashbase-mcp'],
     environment: { STASHBASE_WINDOW_ID: 'window-1', STASHBASE_AGENT_SESSION_ID: 'session-1' },
     enabled: true,
-    timeout: 10_000,
+    timeout: PROJECT_APPROVAL_TIMEOUT_MS + 10_000,
   });
   for (const profile of ['stashbase-folder', 'stashbase-edit'] as const) {
     const prompt = attributed.agent?.[profile]?.prompt ?? '';

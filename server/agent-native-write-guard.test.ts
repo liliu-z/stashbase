@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
-import { EventEmitter } from 'node:events';
+import { EventEmitter, once } from 'node:events';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test, { type TestContext } from 'node:test';
-import type { HookCallbackMatcher, HookInput, Query } from '@anthropic-ai/claude-agent-sdk';
+import type { CanUseTool, HookCallbackMatcher, HookInput, Query } from '@anthropic-ai/claude-agent-sdk';
 import type { WebSocket } from 'ws';
 import { AgentSession } from './agent.ts';
 import { nativeWriteTargetsProject, projectNativeWriteGuard } from './agent-native-write-guard.ts';
@@ -105,13 +105,22 @@ test('the PreToolUse guard denies in-project native writes and leaves external o
 test('Claude sessions install the guard for their bound project', async (t) => {
   const { project, outside } = fixture(t);
   let hooks: { PreToolUse?: HookCallbackMatcher[] } | undefined;
-  const ws = Object.assign(new EventEmitter(), { readyState: 1, send() {}, close() {} });
+  let canUseTool: CanUseTool | undefined;
+  const ws = new class extends EventEmitter {
+    readyState = 1;
+    send(raw: string) {
+      const event = JSON.parse(raw);
+      if (event.t === 'permission') this.emit('approval', event);
+    }
+    close() {}
+  }();
   const session = new AgentSession(
     ws as unknown as WebSocket, 'native-write-guard-window', undefined, undefined, 'acceptEdits', undefined, undefined,
-    ((request: { options: { hooks?: typeof hooks } }) => {
+    ((request: { prompt: AsyncIterable<unknown>; options: { hooks?: typeof hooks; canUseTool: CanUseTool } }) => {
       hooks = request.options.hooks;
+      canUseTool = request.options.canUseTool;
       return {
-        async *[Symbol.asyncIterator]() {},
+        async *[Symbol.asyncIterator]() { for await (const _ of request.prompt) { /* Stay live until disposal. */ } },
         supportedModels: async () => [],
         supportedCommands: async () => [],
         setModel: async () => {},
@@ -143,4 +152,14 @@ test('Claude sessions install the guard for their bound project', async (t) => {
     };
     assert.equal(checked.hookSpecificOutput?.permissionDecision, 'ask');
   }
+
+  assert.ok(canUseTool);
+  const input = { file_path: 'note.md' };
+  await decide(readGuard, preToolUse('Read', input, outside));
+  const approval = once(ws, 'approval').then(([card]) => card);
+  const read = canUseTool('Read', input, { toolUseID: 'tool-1', signal: new AbortController().signal });
+  const card = await Promise.race([approval, read.then(() => undefined)]);
+  assert.equal(card?.input.cwd, outside, 'the callback honors the hook’s working directory');
+  ws.emit('message', JSON.stringify({ t: 'permission-reply', id: card.id, allow: false }));
+  assert.equal((await read).behavior, 'deny');
 });

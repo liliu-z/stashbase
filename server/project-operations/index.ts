@@ -75,12 +75,12 @@ export interface ProjectOperations {
     folder?: string;
     pathPrefix?: string;
   }): Promise<{ files: ProjectKeywordFile[]; totalMatches: number; truncated: boolean }>;
-  reindex(input?: { folder?: string }): Promise<unknown>;
+  reindex(input?: { folder?: string }, signal?: AbortSignal): Promise<unknown>;
   /** Explicitly create and register a project without changing any conversation. */
   createProject(input: { name: unknown; location?: unknown }): Promise<unknown>;
   createInteractiveNote(input: { path: unknown; name?: unknown }): Promise<unknown>;
-  listDirectory(path?: unknown): Promise<unknown>;
-  read(path: unknown, range?: ProjectFileLineRange): Promise<unknown>;
+  listDirectory(path?: unknown, signal?: AbortSignal): Promise<unknown>;
+  read(path: unknown, range?: ProjectFileLineRange, signal?: AbortSignal): Promise<unknown>;
   write(input: { path: unknown; content: unknown; baseVersion?: string }): Promise<unknown>;
   edit(input: { path: unknown; oldText: unknown; newText: unknown; replaceAll?: boolean; baseVersion?: string }): Promise<unknown>;
   move(input: { path: unknown; newPath: unknown; cascade?: boolean }): Promise<unknown>;

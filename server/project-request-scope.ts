@@ -1,5 +1,5 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
-import { attributedAgentInPlan, attributedAgentSession, requestAgentProjectApproval, type AttributedAgentId, type AttributedAgentSession } from './agent-session-registry.ts';
+import { attributedAgentInPlan, attributedAgentSession, captureAgentProjectApprovalTurn, requestAgentProjectApproval, type AttributedAgentId, type AttributedAgentSession } from './agent-session-registry.ts';
 import { filesystemPath, realLandingPathAsync } from './filesystem-path.ts';
 import { isSensitiveAgentReadPath } from './agent-file-permissions.ts';
 import { ProjectOperationError } from './project-operations/errors.ts';
@@ -14,7 +14,9 @@ export function withAgentProjectScope<T>(sessionId: string | undefined, work: ()
   if (sessionId == null) return requestOrigin.run(origin, work);
   const session = attributedAgentSession(sessionId);
   if (!session) throw new ProjectOperationError('The Chat session is no longer available.', 409, 'SESSION_UNAVAILABLE');
-  return requestScope.run({ folder: session.boundFolder(), runtime: session.agentId, session, signal, ...session.diagnosticContext?.() }, work);
+  const turn = captureAgentProjectApprovalTurn(session);
+  const lifetime = signal && turn ? AbortSignal.any([signal, turn]) : signal ?? turn;
+  return requestScope.run({ folder: session.boundFolder(), runtime: session.agentId, session, signal: lifetime, ...session.diagnosticContext?.() }, work);
 }
 
 /** Transport hints never establish agent identity or change access. Only the

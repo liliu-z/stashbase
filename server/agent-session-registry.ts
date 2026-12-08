@@ -47,6 +47,10 @@ export function requestAgentProjectApproval(session: AttributedAgentSession, app
   return projectApprovals.get(session)?.request(approval, signal) ?? Promise.resolve(false);
 }
 
+export function captureAgentProjectApprovalTurn(session: AttributedAgentSession): AbortSignal | undefined {
+  return projectApprovals.get(session)?.captureTurn();
+}
+
 export function attributedAgentInPlan(session: AttributedAgentSession): boolean {
   return projectApprovals.get(session)?.inPlan() ?? false;
 }

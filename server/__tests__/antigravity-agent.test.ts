@@ -210,8 +210,10 @@ test('the approval hook asks before reading outside the project or reading a sen
   const outside = path.join(h.folder, '..', 'outside.md');
   const secret = path.join(h.folder, '.env');
   fs.writeFileSync(secret, 'fixture');
+  const credentialStore = path.join(h.folder, '.git-credentials');
+  fs.writeFileSync(credentialStore, 'fixture');
   const alias = path.join(h.folder, 'config.txt');
-  const targets = [secret, outside, ...(fileSymlink(secret, alias, t) ? [alias] : [])];
+  const targets = [secret, outside, credentialStore, ...(fileSymlink(secret, alias, t) ? [alias] : [])];
   for (const [index, target] of targets.entries()) {
     const pending = review(target);
     const first = await Promise.race([

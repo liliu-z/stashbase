@@ -71,7 +71,8 @@ function normalizeOpenCodeToolName(name: string): string {
     case 'write': return 'Write';
     case 'edit': case 'patch': case 'apply_patch': return 'Edit';
     case 'multiedit': case 'multi_edit': return 'MultiEdit';
-    case 'glob': case 'list': return 'Glob';
+    case 'glob': return 'Glob';
+    case 'list': return 'List';
     case 'grep': return 'Grep';
     case 'webfetch': case 'web_fetch': return 'WebFetch';
     case 'websearch': case 'web_search': return 'WebSearch';
@@ -687,7 +688,7 @@ export class OpenCodePanelSession {
     const observe = (decision: Parameters<typeof observeAgentPermission>[1]['decision']) =>
       observeAgentPermission(this.ws, { decision, permission_mode: this.access, tool_operation: operation });
     if (this.access === 'plan' && ![
-      'Read', 'Glob', 'Grep', 'WebFetch', 'WebSearch', 'AskUserQuestion', 'external_directory',
+      'Read', 'Glob', 'Grep', 'List', 'WebFetch', 'WebSearch', 'AskUserQuestion', 'external_directory',
       'stashbase_read_file', 'stashbase_list_directory', 'stashbase_list_projects', 'stashbase_search_project',
     ].includes(item.name)) {
       observe('policy_deny');
@@ -696,7 +697,7 @@ export class OpenCodePanelSession {
     }
     if (['Read', 'List'].includes(item.name)) {
       const owner = this.permissionReview;
-      const path = item.input.filePath ?? item.input.filepath ?? item.input.file_path ?? item.input.path;
+      const path = item.input.filePath ?? item.input.filepath ?? item.input.file_path ?? item.input.path ?? item.input.directory;
       if (await isOrdinaryProjectRead(path, this.cwd)) {
         if (!owner.signal.aborted && this.permissionReview === owner && this.turnInFlight()) {
           observe('local_allow');

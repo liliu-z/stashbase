@@ -21,6 +21,7 @@ import {
   type OpencodeClient,
 } from '@opencode-ai/sdk';
 import type { Config as NativeConfig } from '@opencode-ai/sdk/v2/types';
+import { PROJECT_APPROVAL_TIMEOUT_MS } from './agent-project-approval.ts';
 import { getHostedAccountSession } from './app-config.ts';
 import { ensureMcpLauncher } from './agent-mcp.ts';
 import { composeAgentRuntimeInstructions } from './agent-runtime-instructions.ts';
@@ -278,7 +279,8 @@ export function buildOpenCodeConfig(
         command: [mcp],
         ...(Object.keys(mcpEnvironment).length ? { environment: mcpEnvironment } : {}),
         enabled: true,
-        timeout: 10_000,
+        // OpenCode applies this to tool calls as well as its MCP handshake.
+        timeout: PROJECT_APPROVAL_TIMEOUT_MS + 10_000,
       },
     },
     agent: {
