@@ -194,8 +194,8 @@ $$`;
     path: emptyPath, old_text: '', new_text: 'Overwritten',
   }), /EDIT_MISMATCH/);
   await assert.rejects(callTool(base, token, 'edit_file', {
-    path: emptyPath, old_text: 'First', new_text: 'Stale', baseVersion: empty.version,
-  }), /CONFLICT|changed|version/i);
+    path: emptyPath, old_text: 'Text from the older snapshot', new_text: 'Stale', baseVersion: empty.version,
+  }), /FILE_CHANGED/);
   assert.deepEqual(fileEvents.slice(-2), [
     { event: 'project_file_operation', operation: 'edit', origin: 'mcp', outcome: 'failed' },
     { event: 'project_file_operation', operation: 'edit', origin: 'mcp', outcome: 'conflict' },

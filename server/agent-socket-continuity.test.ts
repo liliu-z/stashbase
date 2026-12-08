@@ -5,8 +5,14 @@ import { WebSocket, WebSocketServer } from 'ws';
 import {
   openAgentSocket, reattachAgentSocket, type AgentRuntimeSocket,
 } from './agent-socket-continuity.ts';
+import { attachAgentDiagnostics } from './error-reporting.ts';
+import { telemetry } from './telemetry.ts';
+import type { TelemetryEvent } from '../shared/protocols/http/telemetry.ts';
 
 test('real WebSockets can replace a stale leg and recover an exit more than once', { timeout: 5_000 }, async (t) => {
+  const observed: TelemetryEvent[] = [];
+  t.mock.method(telemetry, 'scoped', () => (event: TelemetryEvent) => observed.push(event));
+  const originalConnectionId = 'd810ad3c-1ad2-4169-99be-7755c336b617';
   const server = new WebSocketServer({ host: '127.0.0.1', port: 0 });
   const clients: WebSocket[] = [];
   let runtime: AgentRuntimeSocket | undefined;
@@ -32,6 +38,7 @@ test('real WebSockets can replace a stale leg and recover an exit more than once
       return;
     }
     runtime = openAgentSocket(socket, binding);
+    attachAgentDiagnostics(runtime, 'stashbase', originalConnectionId);
     runtime.once('close', () => { closed += 1; });
     runtime.send(JSON.stringify({ t: 'ready' }));
   });
@@ -48,12 +55,21 @@ test('real WebSockets can replace a stale leg and recover an exit more than once
   assert.deepEqual(await initial.receive(), { t: 'stream', sequence: 1, event: { t: 'ready' } });
   assert.ok(runtime);
 
+  const invalidCursor = connect(`/?ticket=${ticket}&after=5`);
+  assert.deepEqual(await invalidCursor.receive(), { t: 'reconnect-expired' });
+  assert.equal(initial.client.readyState, WebSocket.OPEN);
+  assert.equal(closed, 0);
+
   // The new leg can reach the host before the old TCP connection reports loss.
   const oldClosed = once(initial.client, 'close');
   const replacement = connect(`/?ticket=${ticket}&after=1`);
   assert.deepEqual(await replacement.receive(), { t: 'reattached', through: 1 });
   assert.deepEqual(await oldClosed, [1000, Buffer.from('session_disposed')]);
   assert.equal(closed, 0);
+  const recovery = observed.find(event => event.event === 'agent_connection_reattached');
+  assert.equal(recovery?.previous_connection_id, originalConnectionId);
+  assert.notEqual(recovery?.connection_id, originalConnectionId);
+  assert.equal(recovery?.replayed_frames, 0);
   const input = new Promise<string>((resolve) => runtime?.once('message', (data) => resolve(String(data))));
   const receipt = '3b909c21-964f-4b12-a8f3-0d53131263ac';
   const command = { t: 'permission-reply', id: 'permission-1', allow: false, receipt };

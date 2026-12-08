@@ -41,6 +41,7 @@ function onboarding(provider: Provider) {
   let outdated = false;
   let updated = false;
   let rejectAuthentication = false;
+  let chatRefresh: Promise<void> | undefined;
   const prompts: string[] = [];
   const catalog = () => ({
     agents: providers.map((entry) =>
@@ -104,7 +105,10 @@ function onboarding(provider: Provider) {
     if (failure) throw new Error(failure);
   });
   dependencies.agent.catalog = {
-    listAgents: vi.fn(async () => catalog()),
+    listAgents: vi.fn(async (_signal, view) => {
+      if (view !== 'setup') await chatRefresh;
+      return catalog();
+    }),
     prepareAgent: vi.fn(async (id, action) => {
       expect(id).toBe(provider.id);
       if (action === 'bootstrap') installed = true;
@@ -220,6 +224,13 @@ function onboarding(provider: Provider) {
     signIn: () => {
       signedIn = true;
     },
+    holdChatRefresh: () => {
+      let resume!: () => void;
+      chatRefresh = new Promise<void>((resolve) => {
+        resume = resolve;
+      });
+      return resume;
+    },
     requireUpdate: () => {
       outdated = true;
     },
@@ -241,7 +252,7 @@ async function recoverAuthentication(
   fixture: ReturnType<typeof onboarding>,
   provider: Provider,
   user: ReturnType<typeof userEvent.setup>,
-  request: string,
+  sentBeforeRecovery: readonly string[],
   signInRequests: () => readonly unknown[],
 ) {
   fixture.refuseAuthentication();
@@ -249,7 +260,7 @@ async function recoverAuthentication(
   await user.click(screen.getByRole('button', { name: 'Send' }));
   const refusal = await screen.findByRole('heading', { name: 'Sign in to continue' });
   expect(screen.getByText('workspace routing discovery unauthorized (401)')).not.toBeNull();
-  expect(fixture.prompts).toEqual([request, 'Check my introduction']);
+  expect(fixture.prompts).toEqual([...sentBeforeRecovery, 'Check my introduction']);
   // A refused credential invalidates the mounted catalog. Opening its
   // recovery must preserve the next draft and never replay the failed turn.
   typeInto(screen.getByRole('textbox', { name: 'Message' }), 'Keep this next idea');
@@ -271,7 +282,7 @@ async function recoverAuthentication(
   expect(dialog.getByRole('heading', { name: `Sign in to use ${provider.label}` })).not.toBeNull();
   await user.click(dialog.getByRole('button', { name: 'Sign in' }));
   await waitFor(() => expect(signInRequests()).toHaveLength(2));
-  expect(fixture.prompts).toEqual([request, 'Check my introduction']);
+  expect(fixture.prompts).toEqual([...sentBeforeRecovery, 'Check my introduction']);
   await act(async () => fixture.signIn());
   await screen.findByText(`${provider.label} reply: Keep this next idea`, {}, { timeout: 5000 });
   // The refused turn stays in the chat, but no longer asks for a sign-in
@@ -337,9 +348,23 @@ it.each(providers)(
       provider.id === 'antigravity' ? { enterprise: true } : undefined,
     );
     expect(fixture.prompts).toHaveLength(0);
+    const resumeRefresh = provider.id === 'antigravity' ? fixture.holdChatRefresh() : undefined;
     await act(async () => fixture.signIn());
     await screen.findByText(`${provider.label} reply: ${request}`, {}, { timeout: 5000 });
-    expect(fixture.prompts).toEqual([request]);
+    const firstPrompts = [request];
+    expect(fixture.prompts).toEqual(firstPrompts);
+    if (resumeRefresh) {
+      try {
+        typeInto(screen.getByRole('textbox', { name: 'Message' }), 'Draft the opening');
+        await user.click(screen.getByRole('button', { name: 'Send' }));
+        await screen.findByText('Antigravity reply: Draft the opening');
+        firstPrompts.push('Draft the opening');
+      } finally {
+        resumeRefresh();
+      }
+    }
+    expect(signInRequests()).toHaveLength(1);
+    expect(fixture.prompts).toEqual(firstPrompts);
     if (provider.id === 'stashbase') {
       await user.click(await screen.findByRole('button', { name: 'Account: Ada Lovelace' }));
       await screen.findByText('0.5 bonus credits');
@@ -363,7 +388,7 @@ it.each(providers)(
       );
       act(() => screen.getByRole('slider', { name: 'Thinking' }).focus());
       await user.keyboard('{End}{Escape}');
-      await recoverAuthentication(fixture, provider, user, request, signInRequests);
+      await recoverAuthentication(fixture, provider, user, firstPrompts, signInRequests);
 
       fixture.requireUpdate();
       typeInto(screen.getByRole('textbox', { name: 'Message' }), 'Use the newer model');
@@ -372,7 +397,7 @@ it.each(providers)(
       await screen.findByText(`${provider.label} reply: Use the newer model`);
     }
     expect(fixture.prompts).toEqual([
-      request,
+      ...firstPrompts,
       ...(provider.id === 'stashbase'
         ? []
         : [

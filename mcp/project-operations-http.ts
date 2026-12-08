@@ -68,22 +68,23 @@ export function createHttpProjectOperations(
         ...(pathPrefix ? { path_prefix: pathPrefix } : {}),
       }),
     }),
-    reindex: ({ folder } = {}) => json(`${webBase}/api/project/reindex`, {
+    reindex: ({ folder } = {}, signal) => json(`${webBase}/api/project/reindex`, {
       method: 'POST', headers: headers({ 'content-type': 'application/json' }), body: JSON.stringify(folder ? { folder } : {}),
+      signal,
     }),
     createProject: ({ name, location }) => json(`${webBase}/api/project/create-project`, {
       method: 'POST', headers: headers({ 'content-type': 'application/json' }),
       body: JSON.stringify({ name, ...(location != null ? { location } : {}) }),
     }),
-    listDirectory: (path) => json(`${webBase}/api/project/directory?${pathQuery(path)}`, { headers: headers() }),
+    listDirectory: (path, signal) => json(`${webBase}/api/project/directory?${pathQuery(path)}`, { headers: headers(), signal }),
     createInteractiveNote: ({ path, name }) => json(`${webBase}/api/project/interactive-note`, {
       method: 'POST', headers: headers({ 'content-type': 'application/json' }), body: JSON.stringify({ path, name }),
     }),
-    read: (path, range) => json(
+    read: (path, range, signal) => json(
       `${webBase}/api/project/file?${pathQuery(path)}`
         + (range?.offset != null ? `&offset=${range.offset}` : '')
         + (range?.limit != null ? `&limit=${range.limit}` : ''),
-      { headers: headers() },
+      { headers: headers(), signal },
     ),
     write: ({ path, content, baseVersion }) => json(`${webBase}/api/project/file`, {
       method: 'PUT', headers: headers({ 'content-type': 'application/json' }), body: JSON.stringify({ path, content, ...(typeof baseVersion === 'string' ? { baseVersion } : {}) }),

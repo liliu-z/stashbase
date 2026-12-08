@@ -1,10 +1,12 @@
 import json
 import multiprocessing
+import os
 import sys
 import time
 import types
 import unittest
 from pathlib import Path
+from functools import partial
 from tempfile import TemporaryDirectory
 from unittest import mock
 
@@ -12,8 +14,16 @@ sys.path.insert(0, str(Path(__file__).parent))
 import pdf_extract
 
 
-def _hung_batch(out_queue, args):
-    time.sleep(10)
+_real_batch_child = pdf_extract._batch_child_main
+
+
+def _interrupted_batch(interruption, out_queue, args, fallback_reason):
+    if fallback_reason is not None:
+        _real_batch_child(out_queue, args, fallback_reason)
+    elif interruption == "timeout":
+        time.sleep(10)
+    else:
+        os._exit(86)
 
 
 class _FakePage:
@@ -296,24 +306,22 @@ class PdfExtractTests(unittest.TestCase):
 
             self.assertLess(pdf_extract._ocr_dpi_for_pages(pdf, [0], max_mpix=12), 300)
 
-    def test_pymupdf_converter_falls_back_when_batch_times_out(self) -> None:
-        plain = types.ModuleType("pymupdf")
-        plain.open = lambda path: _FakeDoc([_FakePage("rescued text")])
-        sys.modules["pymupdf"] = plain
+    def test_pymupdf_converter_recovers_after_a_worker_timeout_or_crash(self) -> None:
+        import pymupdf
+        for interruption in ("timeout", "crash"):
+            with self.subTest(interruption=interruption), TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                pdf = root / "Source.pdf"
+                with pymupdf.open() as document:
+                    document.new_page().insert_text((72, 72), "rescued text")
+                    document.save(pdf)
+                out = root / "note.md"
+                with mock.patch.object(pdf_extract, "_batch_child_main", partial(_interrupted_batch, interruption)):
+                    pdf_extract.convert_with_pymupdf(pdf, out, root / "assets", batch_timeout_s=2)
 
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            pdf = root / "Hung Batch.pdf"
-            pdf.write_bytes(b"%PDF-1.7\n")
-            out = root / ".Hung Batch.pdf.md"
-            bundle = root / ".Hung Batch.pdf_files"
-
-            with mock.patch.object(pdf_extract, "_batch_child_main", _hung_batch):
-                pdf_extract.convert_with_pymupdf(pdf, out, bundle, batch_timeout_s=0.05)
-
-            text = out.read_text(encoding="utf-8")
-            self.assertIn("# Hung Batch", text)
-            self.assertIn("rescued text", text)
+                text = out.read_text(encoding="utf-8")
+                self.assertIn("rescued text", text)
+                self.assertIn(pdf_extract.PDF_COMPLETE_MARKER, text)
 
     def test_spawned_batches_extract_real_pdf_without_inheriting_native_parent_state(self) -> None:
         import pymupdf

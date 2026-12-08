@@ -12,7 +12,7 @@
  * (`antigravity-approval.ts`). The policy that hook applies lives here.
  */
 import type { AgentAccessMode } from './agent-contract.ts';
-import { isStashbaseWorkspaceEdit } from './agent-file-permissions.ts';
+import { isOrdinaryProjectRead, isStashbaseWorkspaceEdit } from './agent-file-permissions.ts';
 import { resolveWritableUnderAsync } from './file-paths.ts';
 import { filesystemPath, realLandingPathAsync } from './filesystem-path.ts';
 
@@ -167,15 +167,16 @@ const STASHBASE_TOOLS = new Set([
   'list_projects', 'list_directory', 'read_file', 'write_file', 'edit_file',
   'move_file', 'delete_file', 'search_project', 'create_project', 'create_interactive_note', 'reindex',
 ]);
-const STASHBASE_READ_TOOLS = new Set(['list_projects', 'list_directory', 'read_file', 'search_project', 'reindex']);
+const STASHBASE_READ_TOOLS = new Set(['list_projects', 'list_directory', 'read_file', 'search_project']);
 const STASHBASE_WRITE_TOOLS = new Set(['write_file', 'edit_file', 'create_interactive_note']);
 
 /** Native tools that only read the filesystem, report progress, or end the
  * turn. Names as `agy` 1.4.0 lists them in its `init` event. */
+const NATIVE_FILE_READ_TOOLS = new Set(['view_file', 'view_file_outline', 'view_code_item', 'view_content_chunk', 'list_dir']);
+const NATIVE_UNSCOPED_READ_TOOLS = new Set(['find_by_name', 'grep_search', 'codebase_search', 'code_search', 'read_resource', 'list_resources']);
+const NATIVE_FILE_ARGS = ['TargetFile', 'targetFile', 'target_file', 'AbsolutePath', 'absolutePath', 'file_path', 'filePath', 'path', 'File', 'file'];
 const NATIVE_READ_TOOLS = new Set([
-  'view_file', 'view_file_outline', 'view_code_item', 'view_content_chunk',
-  'list_dir', 'find_by_name', 'grep_search', 'codebase_search', 'code_search',
-  'read_resource', 'list_resources', 'command_status', 'read_terminal',
+  'command_status', 'read_terminal',
   'list_permissions', 'list_plugin_accounts',
   'task_boundary', 'notify_user', 'update_plan', 'finish', 'wait', 'wait_5_seconds',
   // Questions to the reader: headless runs answer them without the reader.
@@ -189,9 +190,12 @@ const NATIVE_NETWORK_TOOLS = new Set(['read_url_content', 'search_web']);
 
 type AntigravityToolKind =
   | 'read'
+  | 'file-read'
+  | 'unscoped-read'
   | 'stashbase-read'
   | 'stashbase-write'
   | 'stashbase-other'
+  | 'maintenance'
   | 'file-write'
   | 'command'
   | 'network'
@@ -210,6 +214,7 @@ export interface ClassifiedTool {
   path?: string;
   /** The command line a shell tool runs. */
   command?: string;
+  cwd?: string;
   /** What a web tool does, and the address it reads. */
   web?: { kind: 'search' | 'url' | 'browser'; url?: string };
 }
@@ -217,19 +222,27 @@ export interface ClassifiedTool {
 export function classifyAntigravityTool(call: AntigravityToolCall): ClassifiedTool {
   const stashbase = stashbaseToolCall(call);
   if (stashbase) {
+    if (stashbase.tool === 'reindex') return { kind: 'maintenance', stashbase };
     const kind = STASHBASE_READ_TOOLS.has(stashbase.tool)
       ? 'stashbase-read'
       : STASHBASE_WRITE_TOOLS.has(stashbase.tool) ? 'stashbase-write' : 'stashbase-other';
     return { kind, stashbase };
   }
   const name = call.name.toLowerCase();
+  if (NATIVE_FILE_READ_TOOLS.has(name)) {
+    const targets = [...NATIVE_FILE_ARGS, 'DirectoryPath', 'directory_path', 'directoryPath']
+      .map(key => stringValue(call.args[key])).filter(Boolean);
+    return { kind: 'file-read', ...(new Set(targets).size === 1 ? { path: targets[0] } : {}) };
+  }
+  if (NATIVE_UNSCOPED_READ_TOOLS.has(name)) return { kind: 'unscoped-read' };
   if (NATIVE_READ_TOOLS.has(name)) return { kind: 'read' };
   if (NATIVE_WRITE_TOOLS.has(name)) {
     const target = nativeTargetPath(call.args);
     return { kind: 'file-write', ...(target ? { path: target } : {}) };
   }
   if (name === 'run_command') {
-    return { kind: 'command', command: stringValue(call.args.CommandLine ?? call.args.commandLine ?? call.args.command) };
+    return { kind: 'command', command: stringValue(call.args.CommandLine ?? call.args.commandLine ?? call.args.command),
+      cwd: stringValue(call.args.Cwd ?? call.args.cwd) };
   }
   if (NATIVE_COMMAND_TOOLS.has(name)) return { kind: 'command' };
   if (name === 'search_web') return { kind: 'network', web: { kind: 'search' } };
@@ -257,11 +270,18 @@ export function antigravityToolDecision(
     case 'read':
     case 'stashbase-read':
       return 'allow';
+    case 'maintenance':
+      // The project operation owns the confirmation, across all runtimes.
+      return mode === 'plan' ? 'deny' : 'allow';
+    case 'file-read':
+      return isOrdinaryProjectRead(tool.path, cwd).then(allowed => allowed ? 'allow' : 'ask');
+    case 'unscoped-read':
+      return 'ask';
     case 'network':
       return mode === 'auto' && isRoutineWebRead(tool.web) ? 'allow' : 'ask';
     case 'command':
       if (mode === 'plan') return 'deny';
-      return mode === 'auto' && isReadOnlyCommand(tool.command ?? '') ? 'allow' : 'ask';
+      return mode === 'auto' && isReadOnlyCommand(tool.command ?? '') ? projectCommandDecision(tool, cwd) : 'ask';
     case 'stashbase-write':
       if (mode === 'plan') return 'deny';
       return edits && isStashbaseWorkspaceEdit(
@@ -276,6 +296,40 @@ export function antigravityToolDecision(
     default:
       return mode === 'plan' ? 'deny' : 'ask';
   }
+}
+
+/** Only formats whose operands can be checked individually are eligible.
+ * A recursive search or an unsupported option stays with the approval card. */
+async function projectCommandDecision(tool: ClassifiedTool, folder: string | null): Promise<AntigravityHookDecision> {
+  const command = tool.command?.trim() ?? '';
+  if (!folder) return 'ask';
+  if (tool.cwd?.split(/[\\/]/).includes('..')) return 'ask';
+  let cwd: string;
+  try { cwd = filesystemPath.absolute(tool.cwd || folder, folder); }
+  catch { return 'ask'; }
+  if (!await isOrdinaryProjectRead(cwd, folder)) return 'ask';
+  for (const [index, [program, ...args]] of (commandWords(command) ?? []).entries()) {
+    if (program === 'pwd' || program === 'echo' || program === 'date') continue;
+    const targets: string[] = [];
+    for (let i = 0; i < args.length; i++) {
+      const arg = args[i]!;
+      if ((program === 'head' || program === 'tail') && (arg === '-n' || arg === '-c') && /^\d+$/.test(args[i + 1] ?? '')) {
+        i++;
+      } else if (/^(?:head|tail)$/.test(program ?? '') && /^-\d+$/.test(arg)) {
+        continue;
+      } else if (program === 'ls' && /^-[alh1]+$/.test(arg)) {
+        continue;
+      } else if (arg.startsWith('-')) {
+        return 'ask';
+      } else {
+        targets.push(arg);
+      }
+    }
+    if (program === 'ls' && !targets.length) targets.push('.');
+    if (!['ls', 'cat', 'head', 'tail', 'wc', 'stat', 'nl'].includes(program ?? '') || (!targets.length && index === 0)) return 'ask';
+    if (!(await Promise.all(targets.map(target => isOrdinaryProjectRead(target, folder, cwd)))).every(Boolean)) return 'ask';
+  }
+  return 'allow';
 }
 
 async function nativeFileDecision(toolPath: string, cwd: string, edits: boolean): Promise<AntigravityHookDecision> {
@@ -406,6 +460,8 @@ export function antigravityToolDisplay(call: AntigravityToolCall): { name: strin
 export function antigravityApprovalTitle(tool: ClassifiedTool, display: { name: string }): string {
   switch (tool.kind) {
     case 'command': return 'Allow Antigravity to run this command?';
+    case 'file-read': return 'Allow Antigravity to read this path?';
+    case 'unscoped-read': return 'Allow Antigravity to read using this tool?';
     case 'file-write': return 'Allow Antigravity to change this file?';
     case 'stashbase-write': return 'Allow Antigravity to change this document?';
     case 'network': return 'Allow Antigravity to access the web?';
@@ -426,7 +482,7 @@ function stashbaseToolCall(call: AntigravityToolCall): { tool: string; arguments
 }
 
 function nativeTargetPath(args: JsonObject): string {
-  for (const key of ['TargetFile', 'targetFile', 'target_file', 'AbsolutePath', 'absolutePath', 'file_path', 'filePath', 'path', 'File', 'file']) {
+  for (const key of NATIVE_FILE_ARGS) {
     const value = stringValue(args[key]);
     if (value) return value;
   }

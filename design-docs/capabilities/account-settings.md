@@ -136,9 +136,10 @@ platform capabilities stay named and disabled in navigation.
   completes authorization in the browser. Sign in uses the Google personal
   flow by default and honors a Gemini Enterprise selection in Antigravity's
   native settings. Use Gemini Enterprise opens the organization's sign-in
-  directly. Antigravity checks access with Google after authorization,
-  before reporting Ready. An older CLI without browser integration prompts
-  the reader to update. Update runs `agy update` for the managed installation
+  directly. Once Antigravity confirms browser sign-in, Settings shows that
+  authorization completed and that the Google account access check is still
+  running. Ready follows that check and MCP setup. An older CLI without browser
+  integration prompts the reader to update. Update runs `agy update` for the managed installation
   and verifies that the updated CLI advertises ACP. Sign in checks that the
   CLI offers the requested browser method.
   A signed-in account the provider refuses, for example outside its available

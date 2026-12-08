@@ -122,7 +122,7 @@ export interface SchedulerDependencies<W> {
   dispatch(run: ScheduledDispatch<W>): Promise<ScheduledRunOutcome>;
   /** True while nothing may run, such as during an update install. */
   paused?(): boolean;
-  onDiagnostic?(error: unknown, action: string): void;
+  onDiagnostic?(error: unknown, action: string, severity?: 'warning'): void;
   now?(): Date;
   setTimer?(callback: () => void, ms: number): unknown;
   clearTimer?(timer: unknown): void;
@@ -149,6 +149,7 @@ export function createScheduledTaskScheduler<W>({
   let timer: unknown = null;
   let disposed = false;
   let checking: Promise<void> | null = null;
+  let listFailures = 0;
   const running = new Set<string>();
 
   async function run(
@@ -214,9 +215,15 @@ export function createScheduledTaskScheduler<W>({
     try {
       projects = await server.listProjects();
     } catch (error) {
-      onDiagnostic(error, 'list');
+      // A busy or sleeping host fails every check until it answers again:
+      // report the first failure, then how many there were once it recovers.
+      if (listFailures++ === 0) onDiagnostic(error, 'list');
       return;
     }
+    if (listFailures > 1) {
+      onDiagnostic(new Error(`Scheduled task checks failed ${listFailures} times in a row before the host answered.`), 'list', 'warning');
+    }
+    listFailures = 0;
     for (const project of projects) {
       for (const task of project.tasks) {
         if (disposed || paused()) return;

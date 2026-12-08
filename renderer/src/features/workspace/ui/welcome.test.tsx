@@ -12,6 +12,7 @@ import {
 } from '@/features/workspace/application/ports';
 import { workspaceQueryKeys } from '@/features/workspace/application/queries';
 import { useProjectEntry } from '@/features/workspace/hooks/use-project-entry';
+import { fireDrag } from '@/test/dom';
 import {
   folderPicker,
   githubImportApi,
@@ -73,6 +74,10 @@ function renderWelcome({
 
 function recentList() {
   return within(screen.getByRole('list', { name: 'Recent projects' }));
+}
+
+function transfer(types: string[], files: File[] = []): DataTransfer {
+  return { dropEffect: 'none', files, types } as unknown as DataTransfer;
 }
 
 afterEach(cleanup);
@@ -319,5 +324,110 @@ describe('project welcome', () => {
         name: 'Or start from a project in the Gallery',
       }),
     ).toBeNull();
+  });
+
+  it('opens a dropped local folder, highlights neutrally, and rejects non-folder or multi-item drops', async () => {
+    const folderItem = new File([], 'Dropped');
+    const fileItem = new File(['text'], 'note.md');
+    const opened = projectRegistrySnapshot({
+      ...emptyProject,
+      activeFolder: { name: 'Dropped', path: '/home/person/Dropped' },
+      projects: [
+        {
+          favorite: false,
+          openedAt: '2026-12-07T00:00:00.000Z',
+          path: '/home/person/Dropped',
+        },
+      ],
+    });
+    const openFolder = vi.fn(async () => opened);
+    const resolveDroppedFolder = vi.fn(async (file: File) =>
+      file === folderItem
+        ? { status: 'selected' as const, folderPath: '/home/person/Dropped' }
+        : {
+            status: 'failed' as const,
+            failure: { kind: 'not-directory' as const, message: 'Drop a folder, not a file.' },
+          },
+    );
+
+    renderWelcome({
+      api: { load: vi.fn(async () => emptyProject), openFolder },
+      folderPicker: folderPicker({ resolveDroppedFolder }),
+    });
+
+    const heading = await screen.findByRole('heading', { level: 1, name: 'StashBase' });
+    const dropSurface = heading.closest('[class*="relative"]') as HTMLElement;
+
+    // Internal non-file drags do not activate the drop highlight.
+    fireDrag(dropSurface, 'dragenter', transfer(['text/plain']));
+    expect(screen.queryByTestId('welcome-drop-veil')).toBeNull();
+
+    // Desktop file drags show the shared neutral highlight and clear on leave.
+    fireDrag(dropSurface, 'dragenter', transfer(['Files'], [folderItem]));
+    const veil = screen.getByTestId('welcome-drop-veil');
+    expect(veil.className).toContain('bg-hover');
+    expect(veil.className).toContain('ring-border');
+    expect(veil.textContent).toContain('Drop a folder to open it');
+    expect(veil.textContent).toContain(
+      'Release to open this local directory as a StashBase project.',
+    );
+    fireDrag(dropSurface, 'dragleave', transfer(['Files']));
+    expect(screen.queryByTestId('welcome-drop-veil')).toBeNull();
+
+    // Multi-item drops are rejected cleanly.
+    fireDrag(dropSurface, 'drop', transfer(['Files'], [folderItem, fileItem]));
+    expect((await screen.findByRole('alert')).textContent).toContain(
+      'Drop a single folder to open it.',
+    );
+    expect(openFolder).not.toHaveBeenCalled();
+
+    // Non-folder drops are rejected cleanly.
+    fireDrag(dropSurface, 'drop', transfer(['Files'], [fileItem]));
+    expect((await screen.findByRole('alert')).textContent).toContain('Drop a folder, not a file.');
+    expect(openFolder).not.toHaveBeenCalled();
+
+    // Dropping a single folder enters the project.
+    fireDrag(dropSurface, 'drop', transfer(['Files'], [folderItem]));
+    await waitFor(() =>
+      expect(openFolder).toHaveBeenCalledWith('/home/person/Dropped', expect.any(AbortSignal)),
+    );
+    expect(screen.queryByRole('heading', { name: 'StashBase' })).toBeNull();
+  });
+
+  it('ignores folder drops while the remove-project dialog is open', async () => {
+    const user = userEvent.setup();
+    const folderItem = new File([], 'Dropped');
+    const resolveDroppedFolder = vi.fn(async () => ({
+      status: 'selected' as const,
+      folderPath: '/home/person/Dropped',
+    }));
+    const withRecent = projectRegistrySnapshot({
+      ...emptyProject,
+      projects: [
+        {
+          favorite: false,
+          openedAt: '2026-12-07T00:00:00.000Z',
+          path: '/home/person/Existing',
+        },
+      ],
+    });
+    renderWelcome({
+      api: { load: vi.fn(async () => withRecent) },
+      folderPicker: folderPicker({ resolveDroppedFolder }),
+    });
+
+    const heading = await screen.findByRole('heading', { level: 1, name: 'StashBase' });
+    const dropSurface = heading.closest('[class*="relative"]') as HTMLElement;
+    const removeButton = screen.getByRole('button', { name: 'Remove Existing' });
+    await user.click(removeButton);
+    const dialog = await screen.findByRole('dialog');
+
+    fireDrag(dialog, 'dragenter', transfer(['Files'], [folderItem]));
+    fireDrag(dropSurface, 'dragenter', transfer(['Files'], [folderItem]));
+    expect(screen.queryByTestId('welcome-drop-veil')).toBeNull();
+
+    fireDrag(dialog, 'drop', transfer(['Files'], [folderItem]));
+    fireDrag(dropSurface, 'drop', transfer(['Files'], [folderItem]));
+    expect(resolveDroppedFolder).not.toHaveBeenCalled();
   });
 });

@@ -1,10 +1,149 @@
 import assert from 'node:assert/strict';
+import { EventEmitter, once } from 'node:events';
+import { setTimeout as wait } from 'node:timers/promises';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import test from 'node:test';
 import express from 'express';
 import { applyLineRange } from '../project-file-reader.ts';
 import { createProjectOperations } from '../project-operations/index.ts';
 import { registerAttributedAgentSession, unregisterAttributedAgentSession } from '../agent-session-registry.ts';
 import { mount } from './project-files.ts';
+import { registerProjectFolderAsync } from '../folder.ts';
+import { fileSymlink } from '../__tests__/filesystem-links.ts';
+import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
+import { createProjectMcpServer } from '../../mcp/project-server.ts';
+import { withAgentProjectScope, confirmProjectReindex } from '../project-request-scope.ts';
+
+test('project reads and maintenance use exact, temporary approvals on the originating chat', { timeout: 5_000 }, async (t) => {
+  const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'stashbase-project-approval-'));
+  const folder = path.join(scratch, 'project');
+  const other = path.join(scratch, 'other');
+  fs.mkdirSync(folder);
+  fs.mkdirSync(other);
+  t.after(() => fs.rmSync(scratch, { force: true, recursive: true }));
+  await registerProjectFolderAsync(folder);
+  await registerProjectFolderAsync(other);
+  const normal = path.join(folder, 'notes.md');
+  const secret = path.join(folder, '.env');
+  const outside = path.join(other, 'notes.md');
+  const alias = path.join(folder, 'config.txt');
+  fs.writeFileSync(normal, 'ordinary notes\n');
+  fs.writeFileSync(secret, 'fixture credential\n');
+  fs.writeFileSync(outside, 'other project\n');
+  const hasAlias = fileSymlink(secret, alias, t);
+
+  type Card = { id: string; t: string; name: string };
+  const socket = new class extends EventEmitter {
+    readyState = 1;
+    OPEN = 1;
+    send(data: string) { this.emit('outbound', JSON.parse(data)); }
+    close() { this.emit('close'); }
+  }();
+  let plan = false;
+  let reindexed = 0;
+  const id = 'sensitive-read-test';
+  registerAttributedAgentSession(id, {
+    agentId: 'codex', windowId: 'approval-window', boundFolder: () => folder, turnInFlight: () => true,
+  }, socket, () => plan);
+  t.after(() => unregisterAttributedAgentSession(id));
+  const operations = createProjectOperations({
+    reindexFolder: (async () => { reindexed++; return {}; }) as never,
+    indexStatus: (async () => ({})) as never,
+  });
+  const app = express();
+  app.use(express.json());
+  mount(app, operations);
+  const server = app.listen(0, '127.0.0.1');
+  t.after(() => { server.closeAllConnections(); server.close(); });
+  await once(server, 'listening');
+  const address = server.address();
+  assert.ok(address && typeof address === 'object');
+  const base = `http://127.0.0.1:${address.port}/api/project`;
+  const headers = { 'x-stashbase-agent-session-id': id };
+  const read = (source: string) => fetch(`${base}/file?path=${encodeURIComponent(source)}`, { headers });
+  const reindex = () => fetch(`${base}/reindex`, { method: 'POST', headers: { ...headers, 'content-type': 'application/json' }, body: JSON.stringify({ folder }) });
+  const reply = (card: Card, allow: boolean) => socket.emit('message', JSON.stringify({ t: 'permission-reply', id: card.id, allow }));
+  const cardFor = () => once(socket, 'outbound').then(([card]) => card as Card);
+
+  assert.match(await (await read(normal)).text(), /ordinary notes/);
+  assert.equal((await read(outside)).status, 403);
+
+  const deniedCard = cardFor();
+  const deniedRead = read(secret);
+  reply(await deniedCard, false);
+  const denied = await deniedRead;
+  assert.equal(denied.status, 403);
+  assert.doesNotMatch(await denied.text(), /fixture credential/);
+
+  const allowedCard = cardFor();
+  const allowedRead = read(hasAlias ? alias : secret);
+  const approval = await allowedCard;
+  assert.equal(approval.name, 'Read');
+  reply(approval, true);
+  assert.match(await (await allowedRead).text(), /fixture credential/);
+  const nextCard = cardFor();
+  const nextRead = read(secret);
+  reply(approval, true);
+  reply(await nextCard, false);
+  assert.equal((await nextRead).status, 403, 'an earlier approval does not authorize another read');
+
+  const stoppedCard = cardFor();
+  const stoppedRead = read(secret);
+  const stopped = await stoppedCard;
+  socket.emit('message', JSON.stringify({ t: 'interrupt' }));
+  reply(stopped, true);
+  assert.equal((await stoppedRead).status, 403, 'Stop retires a pending host approval');
+  socket.send(JSON.stringify({ t: 'turn-end', isError: false }));
+  socket.send(JSON.stringify({ t: 'turn-start' }));
+
+  plan = true;
+  assert.equal((await reindex()).status, 403);
+  plan = false;
+  const maintenanceCard = cardFor();
+  const rebuilding = reindex();
+  const operation = await maintenanceCard;
+  assert.equal(operation.name, 'Reindex');
+  assert.equal(reindexed, 0);
+  reply(operation, true);
+  assert.equal((await rebuilding).status, 200);
+  assert.equal(reindexed, 1);
+
+  const [fromClient, fromServer] = InMemoryTransport.createLinkedPair();
+  const mcpServer = createProjectMcpServer({ webBase: new URL(base).origin, agentSessionId: id });
+  const client = new Client({ name: 'approval-test', version: '1' });
+  t.after(async () => { await client.close(); await mcpServer.close(); });
+  await mcpServer.connect(fromServer);
+  await client.connect(fromClient);
+  const abort = new AbortController();
+  const callCard = cardFor();
+  const pendingTool = client.callTool({ name: 'reindex', arguments: { folder } }, undefined, { signal: abort.signal });
+  const cancelledApproval = await callCard;
+  const withdrawal = cardFor();
+  abort.abort();
+  await assert.rejects(pendingTool);
+  const terminal = await Promise.race([withdrawal, wait(300).then(() => undefined)]);
+  assert.equal(terminal?.t, 'tool-result', 'MCP cancellation withdraws the host card');
+  reply(cancelledApproval, true);
+  assert.equal(reindexed, 1);
+
+  let release!: () => void;
+  const beforePathCheck = new Promise<void>(resolve => { release = resolve; });
+  const oldTurn = withAgentProjectScope(id, async () => {
+    await beforePathCheck;
+    await confirmProjectReindex(folder);
+  });
+  socket.send(JSON.stringify({ t: 'turn-end', isError: false }));
+  socket.send(JSON.stringify({ t: 'turn-start' }));
+  release();
+  const stale = await Promise.race([
+    oldTurn.then(() => undefined, (reason: { code?: string }) => reason.code),
+    wait(300).then(() => undefined),
+  ]);
+  assert.equal(stale, 'REINDEX_APPROVAL_REQUIRED', 'an operation captured by the previous turn cannot open a card in the new one');
+});
 
 test('project search validates and forwards file-type filters', async (t) => {
   registerAttributedAgentSession('panel-session', {

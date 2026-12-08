@@ -181,7 +181,7 @@ export class AntigravitySession implements AttributedAgentSession {
     this.accessMode = antigravityAccessMode(access);
     this.conversationId = typeof resume === 'string' && resume.trim() ? resume.trim() : null;
     this.resumed = this.conversationId !== null;
-    registerAttributedAgentSession(this.attributionId, this);
+    registerAttributedAgentSession(this.attributionId, this, this.ws, () => this.accessMode === 'plan');
     antigravitySessions.set(this.attributionId, this);
     ws.on('message', (raw) => this.onMessage(String(raw)));
     ws.on('close', () => this.dispose());

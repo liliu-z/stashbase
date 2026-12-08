@@ -199,4 +199,41 @@ describe('shared project entry', () => {
       ),
     );
   });
+
+  it('opens a single dropped folder and rejects multi-item or non-folder drops', async () => {
+    const enterFolder = vi.fn(async () => {});
+    const folderFile = new File([], 'Notes');
+    const noteFile = new File(['hello'], 'note.md');
+    const resolveDroppedFolder = vi.fn(async (file: File) =>
+      file === folderFile
+        ? { status: 'selected' as const, folderPath: '/home/person/Notes' }
+        : {
+            status: 'failed' as const,
+            failure: { kind: 'not-directory' as const, message: 'not dir' },
+          },
+    );
+    const { result } = renderHook(
+      () =>
+        useProjectEntry(
+          folderPicker({ resolveDroppedFolder }),
+          projectLifecycle({ enterFolder }),
+          githubImportApi(),
+        ),
+      { wrapper: queryWrapper(createTestQueryClient()) },
+    );
+
+    act(() => result.current.openDropped([folderFile, noteFile]));
+    expect(result.current.failure).toBe('Drop a single folder to open it.');
+    expect(resolveDroppedFolder).not.toHaveBeenCalled();
+
+    act(() => result.current.openDropped([noteFile]));
+    await waitFor(() => expect(result.current.failure).toBe('Drop a folder, not a file.'));
+    expect(enterFolder).not.toHaveBeenCalled();
+
+    act(() => result.current.openDropped([folderFile]));
+    await waitFor(() =>
+      expect(enterFolder).toHaveBeenCalledWith('/home/person/Notes', expect.any(AbortSignal)),
+    );
+    expect(result.current.failure).toBeNull();
+  });
 });

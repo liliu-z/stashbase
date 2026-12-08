@@ -174,6 +174,11 @@ test('pinned bundled OpenCode completes one SDK session against a fake compatibl
   let partialInterruption = false;
   let finishPartial: () => void;
   const gateway = http.createServer(async (request, response) => {
+    if (request.url === '/fixture-manual') {
+      response.writeHead(200, { 'content-type': 'text/plain' });
+      response.end('LOCAL_MANUAL_CONTENT');
+      return;
+    }
     const chunks: Buffer[] = [];
     for await (const chunk of request) chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
     gatewayRequests.push(JSON.parse(Buffer.concat(chunks).toString('utf8')) as Record<string, unknown>);
@@ -539,6 +544,22 @@ test('pinned bundled OpenCode completes one SDK session against a fake compatibl
   assert.equal(readOnlyEvents.filter(event => event.t === 'permission').length, 0);
   assert.ok(readOnlyEvents.some(event => event.t === 'tool-result' && !event.isError && event.content?.includes(temporaryRoot)));
 
+  stage = 'Auto project read and protected read';
+  const ordinaryStart = socket.events.length;
+  nextTool = { name: 'read', arguments: JSON.stringify({ filePath: modeFile }) };
+  await runPanelTurn(false, 'Read the project document.');
+  assert.equal(socket.events.slice(ordinaryStart).filter(event => event.t === 'permission').length, 0);
+  const sensitive = path.join(temporaryRoot, '.env');
+  fs.writeFileSync(sensitive, 'PRIVATE_FIXTURE_VALUE');
+  const protectedStart = socket.events.length;
+  const protectedCalls = gatewayRequests.length;
+  allowPermission = false;
+  nextTool = { name: 'read', arguments: JSON.stringify({ filePath: sensitive }) };
+  await runPanelTurn(false, 'Check the protected path.');
+  assert.equal(socket.events.slice(protectedStart).filter(event => event.t === 'permission').length, 1);
+  assert.doesNotMatch(JSON.stringify(gatewayRequests.slice(protectedCalls)), /PRIVATE_FIXTURE_VALUE/);
+  allowPermission = true;
+
   stage = 'Auto project move grant';
   const moveStart = socket.events.length;
   const plan = path.join(temporaryRoot, 'plan.md');
@@ -553,23 +574,24 @@ test('pinned bundled OpenCode completes one SDK session against a fake compatibl
   assert.equal(socket.events.slice(moveStart).filter(event => event.t === 'permission').length, 1);
   assert.equal(reviews.length, 0, 'project moves use the reader grant without hosted review');
 
-  stage = 'Auto command review';
+  stage = 'Auto public read review';
   const autoStart = socket.events.length;
-  nextTool = { name: 'bash', arguments: JSON.stringify({ command: 'echo $PWD', description: 'Print the project directory' }) };
-  await runPanelTurn(false, 'Print the project directory with echo.');
-  assert.equal(reviews.length, 1, 'Auto must review the exact native command through the hosted broker');
+  const fixtureUrl = `http://127.0.0.1:${gatewayPort}/fixture-manual`;
+  nextTool = { name: 'webfetch', arguments: JSON.stringify({ url: fixtureUrl, format: 'text' }) };
+  await runPanelTurn(false, 'Read the fixture manual.');
+  assert.equal(reviews.length, 1, 'Auto must review the exact URL through the hosted broker');
   assert.equal(reviews[0].tools, undefined, 'the reviewer has no tools');
-  assert.match(JSON.stringify(reviews[0].messages), /Print the project directory with echo/);
+  assert.match(JSON.stringify(reviews[0].messages), /Read the fixture manual/);
   const autoEvents = socket.events.slice(autoStart) as Array<{ t: string; content?: string; isError?: boolean }>;
   assert.equal(autoEvents.filter(event => event.t === 'permission').length, 0);
-  assert.ok(autoEvents.some(event => event.t === 'tool-result' && !event.isError && event.content?.includes(temporaryRoot)));
+  assert.ok(autoEvents.some(event => event.t === 'tool-result' && !event.isError && event.content?.includes('LOCAL_MANUAL_CONTENT')));
 
   stage = 'Auto decision timeout with delayed accounting';
   delayedReview = new Promise<void>(resolve => { releaseReview = resolve; });
   const drained = new Promise<void>(resolve => { finishReview = resolve; });
   const delayedStart = socket.events.length;
-  nextTool = { name: 'bash', arguments: JSON.stringify({ command: 'echo $PWD', description: 'Show the project directory again' }) };
-  await runPanelTurn(false, 'Show the project directory again with pwd.');
+  nextTool = { name: 'webfetch', arguments: JSON.stringify({ url: fixtureUrl, format: 'text' }) };
+  await runPanelTurn(false, 'Read the fixture manual again.');
   assert.equal(socket.events.slice(delayedStart).filter(event => event.t === 'permission').length, 1,
     'slow Auto review must fall back to manual approval');
   await runPanelTurn();
@@ -738,7 +760,8 @@ test('pinned bundled OpenCode completes one SDK session against a fake compatibl
   });
   await mediaConsumed;
   assert.equal(gatewayRequests.length - beforeMediaRefusal, 1, 'no summary or continuation may drop unread media');
-  assert.ok(mediaEvents.some(event => event.t === 'error' && event.message.includes('new chat')), JSON.stringify(mediaEvents));
+  assert.ok(mediaEvents.some(event => event.t === 'error' && event.failure?.kind === 'context-too-large'
+    && event.message.includes('new chat')), JSON.stringify(mediaEvents));
   assert.deepEqual(mediaEvents.filter(event => event.t === 'turn-end'), [{ t: 'turn-end', isError: true }], 'the queue must pause');
   const refusedHistory = (await client.session.messages({ throwOnError: true, path: { id: attachmentsSession.id } })).data;
   assert.ok(!refusedHistory.some(message => message.info.role === 'assistant' && message.info.summary));

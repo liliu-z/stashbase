@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { rendererDeliverySchema } from '../telemetry-delivery';
+import { agentAccessModeSchema } from '../websocket/agent-session';
 export { countDelivery, type RendererDelivery } from '../telemetry-delivery';
 
 const runtime = z.enum(['stashbase', 'claude', 'codex', 'antigravity']);
@@ -23,8 +24,12 @@ const agentTurnReasonSchema = z.enum(['completed', 'runtime_error', 'user_cancel
 export type AgentTurnStage = z.infer<typeof agentTurnStageSchema>;
 export const AGENT_TOOL_RESULT_LIMIT = 1000;
 const agentToolCategorySchema = z.enum(['read', 'write', 'shell', 'search', 'agent', 'other']);
+const agentToolOperationSchema = z.enum([
+  'project_read', 'native_read', 'move', 'shell_location', 'shell_file_change', 'shell_package_change', 'shell_other',
+]);
 export const agentToolResultSchema = z.object({
   call_id: z.string().min(1).max(512), category: agentToolCategorySchema,
+  operation: agentToolOperationSchema.optional(),
   outcome: z.enum(['success', 'failed']),
 }).strict();
 export type AgentToolResult = z.infer<typeof agentToolResultSchema>;
@@ -37,10 +42,16 @@ const toolCounts = z.object({
 export const agentToolSummarySchema = toolCounts.extend({
   by_category: z.object({ read: toolCounts.optional(), write: toolCounts.optional(),
     shell: toolCounts.optional(), search: toolCounts.optional(), agent: toolCounts.optional(), other: toolCounts.optional() }).strict(),
+  by_operation: z.record(agentToolOperationSchema, toolCounts).optional(),
   limited: z.boolean(),
 }).strict();
 
 const outcome = z.enum(['success', 'failed', 'cancelled', 'blocked']);
+const requestSize = {
+  request_bytes: z.number().int().positive(),
+  media_parts: z.number().int().nonnegative().optional(),
+  media_encoded_bytes: z.number().int().nonnegative().optional(),
+};
 export { errorDiagnostic } from '../diagnostics';
 export type { ErrorDiagnostic } from '../diagnostics';
 import { diagnosticText, diagnosticSchema as diagnostic } from '../diagnostics';
@@ -57,9 +68,11 @@ export const diagnosticContextSchema = z.object({
   method: z.string().max(16).optional(), route: z.string().max(500).optional(),
   action: z.string().max(200).optional(), stage: z.string().max(100).optional(),
   model: z.string().max(200).optional(), runtime_version: z.string().max(100).optional(),
+  permission_mode: agentAccessModeSchema.optional(),
   turn_id: z.string().uuid().optional(),
   call_id: z.string().uuid().optional(), call_attempt: z.number().int().positive().optional(),
   tool_call_id: z.string().max(512).optional(), tool_category: agentToolCategorySchema.optional(),
+  tool_operation: agentToolOperationSchema.optional(),
   tool_failure_kind: z.enum(['not_found', 'permission_denied', 'invalid_arguments', 'timeout', 'path_rejected', 'edit_mismatch', 'edit_ambiguous', 'version_conflict', 'unsupported_file', 'unknown']).optional(),
   close_code: z.number().int().min(0).max(65535).optional(), was_clean: z.boolean().optional(),
   close_initiator: z.enum(['client', 'server', 'unknown']).optional(),
@@ -153,6 +166,33 @@ export const telemetryEventSchema = z.discriminatedUnion('event', [
   z.object({ event: z.literal('agent_turn_stage'), runtime, turn_id: z.string().uuid(),
     stage: agentTurnStageSchema, sequence: z.number().int().nonnegative(),
     context: diagnosticContextSchema.optional(),
+  }).strict(),
+  z.object({
+    event: z.literal('agent_permission_result'), runtime: z.literal('stashbase'), turn_id: z.string().uuid(),
+    permission_mode: agentAccessModeSchema,
+    decision: z.enum(['local_allow', 'policy_deny', 'card_shown', 'card_allow', 'card_deny',
+      'review_allow', 'review_ask', 'review_timeout', 'review_failed']),
+    tool_operation: agentToolOperationSchema.optional(),
+  }).strict(),
+  z.object({
+    event: z.literal('agent_model_call'), runtime: z.literal('stashbase'), turn_id: z.string().uuid(),
+    call_id: z.string().uuid(), attempt: z.number().int().positive(),
+    purpose: z.enum(['response', 'permission_review']),
+    elapsed_ms: z.number().nonnegative(), response_status: z.number().int().min(100).max(599).optional(),
+    stream_ended: z.boolean(),
+    input_tokens: z.number().int().nonnegative().optional(),
+    output_tokens: z.number().int().nonnegative().optional(),
+    cached_tokens: z.number().int().nonnegative().optional(),
+    cache_write_tokens: z.number().int().nonnegative().optional(),
+  }).strict(),
+  z.object({
+    event: z.literal('agent_request_size_refused'), runtime: z.literal('stashbase'), turn_id: z.string().uuid(),
+    via: z.enum(['local_upload_limit', 'gateway']), ...requestSize,
+  }).strict(),
+  z.object({
+    event: z.literal('agent_connection_reattached'), runtime, turn_id: z.string().uuid().optional(),
+    previous_connection_id: z.string().uuid(), connection_id: z.string().uuid(),
+    replayed_frames: z.number().int().nonnegative(),
   }).strict(),
   z.object({ event: z.literal('document_write_result'), ...correlation, outcome: z.enum(['success', 'failed', 'conflict']), changed: z.boolean().optional() }).strict(),
   z.object({ event: z.literal('project_file_operation'), ...correlation,

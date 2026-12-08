@@ -70,6 +70,7 @@ export function readBridge(globalWindow: Window = window): DesktopBridge {
   if (
     !project ||
     typeof project.chooseFolder !== 'function' ||
+    typeof project.resolveDroppedFolder !== 'function' ||
     typeof project.notifyFolderRemoved !== 'function' ||
     typeof project.onFolderRemoved !== 'function' ||
     typeof project.onPrepareFolderRemoval !== 'function' ||

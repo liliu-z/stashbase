@@ -1,6 +1,7 @@
 import { runWithFolderRoot } from './folder.ts';
 import { filesystemPath } from './filesystem-path.ts';
 import { listImmediateDirectoryAsync } from './file-listing.ts';
+import { confirmSensitiveProjectRead } from './project-request-scope.ts';
 import {
   normalizeProjectDirectoryPath,
   routeError,
@@ -9,6 +10,7 @@ import {
 
 export async function listProjectDirectory(rawPath: unknown): Promise<{ path: string; entries: ProjectDirectoryEntry[] }> {
   const target = await normalizeProjectDirectoryPath(rawPath);
+  await confirmSensitiveProjectRead(target.abs);
   const folderRoot = target.folderRoot;
   return runWithFolderRoot(folderRoot, async () => {
     const prefix = target.folderRel ? target.folderRel.replace(/\/+$/, '') : '';

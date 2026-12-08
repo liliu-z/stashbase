@@ -1,8 +1,8 @@
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useCallback, useEffect, useMemo, useRef } from 'react';
 
 import type { AgentCatalogPort } from '@/features/agent/application/ports';
-import { AGENT_ORDER } from '@/features/agent/domain/agent-catalog';
+import { AGENT_ORDER, type Agent, type AgentCatalog } from '@/features/agent/domain/agent-catalog';
 
 const AGENT_CATALOG_QUERY_KEY = ['agent', 'catalog'] as const;
 const PREPARATION_POLL_MS = 500;
@@ -17,17 +17,18 @@ export function useAgentCatalog(
     settingsOpen?: boolean | undefined;
   } = {},
 ) {
+  const queryClient = useQueryClient();
   const query = useQuery({
     queryKey: AGENT_CATALOG_QUERY_KEY,
-    queryFn: ({ signal }) => port.listAgents(signal),
+    queryFn: ({ signal }) => port.listAgents(signal, 'chat'),
     retry: false,
     staleTime: 10_000,
-    // Startup checks finish after the first listing can answer. Follow only
-    // work the host says is running; settled setup needs a user action, and
-    // a failed read uses the composer's Retry instead of polling stale data.
+    // Readiness is usable while optional metadata is still loading. Stop once
+    // the host has finished both, or leave a failed read for the composer's Retry.
     refetchInterval: ({ state }) =>
       state.status !== 'error' &&
-      state.data?.agents.some((agent) => agent.preparation !== undefined)
+      (state.data?.metadataPending === true ||
+        state.data?.agents.some((agent) => agent.preparation !== undefined))
         ? PREPARATION_POLL_MS
         : false,
   });
@@ -44,6 +45,19 @@ export function useAgentCatalog(
   const refresh = useCallback(() => {
     void refetch();
   }, [refetch]);
+
+  const publishReady = useCallback(
+    async (agent: Agent, signal: AbortSignal) => {
+      // A read started before setup completed cannot replace its ready result.
+      await queryClient.cancelQueries({ queryKey: AGENT_CATALOG_QUERY_KEY });
+      signal.throwIfAborted();
+      queryClient.setQueryData<AgentCatalog>(AGENT_CATALOG_QUERY_KEY, (current) => ({
+        ...current,
+        agents: [...(current?.agents.filter((entry) => entry.id !== agent.id) ?? []), agent],
+      }));
+    },
+    [queryClient],
+  );
 
   useEffect(() => {
     if (accountSignedIn !== undefined) refresh();
@@ -65,5 +79,6 @@ export function useAgentCatalog(
     loading: query.isLoading,
     readyAgents,
     refresh,
+    publishReady,
   };
 }
