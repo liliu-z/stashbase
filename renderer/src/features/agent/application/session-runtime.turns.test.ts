@@ -51,7 +51,8 @@ describe('AgentSessionRuntime turns', () => {
     await expect(runtime.sendPrompt()).resolves.toEqual({ ok: true });
     expect(runtime.store.getState()).toMatchObject({
       connection: { attempt: 0, kind: 'connecting' },
-      draft: '  Inspect the project  ',
+      draft: '',
+      preparingDraft: { text: '  Inspect the project  ' },
     });
     expect(test.sent).toEqual([]);
 

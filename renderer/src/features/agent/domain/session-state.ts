@@ -78,6 +78,14 @@ export interface AgentQueuedPrompt {
   skill: string | null;
 }
 
+/** What a send takes out of the composer, kept so a failed or stopped
+ *  preparation can put it back without overwriting newer input. */
+export interface AgentComposerDraft {
+  text: string;
+  context: AgentContextItem[];
+  skill: string | null;
+}
+
 export interface AgentSessionState {
   readonly id: string;
   readonly agent: AgentId;
@@ -86,8 +94,12 @@ export interface AgentSessionState {
   titleEdited: boolean;
   delivery: 'idle' | 'preparing' | 'stopping' | 'stopped' | 'completed' | 'failed' | 'unknown';
   /** Visible while context or the first connection is being prepared. The
-   *  draft stays intact until the transport accepts this snapshot. */
+   *  draft clears on send and this snapshot is what a refusal or Stop puts
+   *  back, provided the reader has not typed something newer. */
   preparingPrompt: AgentQueuedPrompt | null;
+  /** The composer snapshot the in-flight send cleared, alongside
+   *  `preparingPrompt`. Null once the transport accepts the prompt. */
+  preparingDraft: AgentComposerDraft | null;
   queuePaused: boolean;
   accessMode: AgentAccessMode;
   /** The mode each other Agent was left in, so switching Agents never carries
@@ -140,6 +152,7 @@ export function createAgentSessionState(options: {
     titleEdited: false,
     delivery: 'idle',
     preparingPrompt: null,
+    preparingDraft: null,
     queuePaused: false,
     accessMode: 'auto',
     accessModes: {},
@@ -261,6 +274,11 @@ type AgentSessionLocalAction =
   | { kind: 'reset-draft-connection' }
   | { kind: 'rename'; title: string }
   | { kind: 'delivery'; value: AgentSessionState['delivery']; prompt?: AgentQueuedPrompt }
+  /** Clears the composer for a send that has passed validation, keeping the
+   *  snapshot so a refusal or Stop can restore it when nothing newer is typed. */
+  | { kind: 'clear-draft-for-send'; draft: AgentComposerDraft; prompt: AgentQueuedPrompt }
+  /** Puts the cleared snapshot back only when the composer is still empty. */
+  | { kind: 'restore-preparing-draft' }
   | { kind: 'pause-queue'; paused: boolean }
   | { kind: 'set-context'; context: AgentContextItem[] }
   | { kind: 'set-context-issue'; message: string | null }

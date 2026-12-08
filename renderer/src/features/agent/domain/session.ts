@@ -27,6 +27,7 @@ export {
 } from './session-selectors';
 import {
   type AgentActiveTurn,
+  type AgentComposerDraft,
   type AgentConnection,
   type AgentSessionAction,
   type AgentSessionState,
@@ -90,19 +91,21 @@ export function transitionAgentSession(
         delivery: agentTurnIsActive(state.connection) ? 'unknown' : state.delivery,
         connection: { attempt: action.attempt, kind: 'connecting' },
       };
-    case 'schedule-reconnect':
-      return {
+    case 'schedule-reconnect': {
+      const next = {
         ...state,
         preparingPrompt: null,
         ...returnSteers(state),
         queuePaused: true,
         delivery: agentTurnIsActive(state.connection)
-          ? 'unknown'
+          ? ('unknown' as const)
           : state.delivery === 'preparing'
-            ? 'failed'
+            ? ('failed' as const)
             : state.delivery,
-        connection: { attempt: action.attempt, kind: 'reconnecting' },
+        connection: { attempt: action.attempt, kind: 'reconnecting' as const },
       };
+      return state.preparingDraft ? restoreClearedDraft(next, state.preparingDraft) : next;
+    }
     case 'ready':
       return { ...state, connection: { kind: 'live', turn: null } };
     case 'schedule-reattach': {
@@ -124,11 +127,36 @@ export function transitionAgentSession(
         ...state,
         delivery: action.value,
         preparingPrompt: action.value === 'preparing' ? (action.prompt ?? null) : null,
+        // A send that reached `delivery` is no longer holding a composer
+        // snapshot; only the clear action may leave one available to restore.
+        preparingDraft: null,
       };
+    case 'clear-draft-for-send':
+      return {
+        ...state,
+        delivery: 'preparing',
+        preparingPrompt: action.prompt,
+        preparingDraft: action.draft,
+        context: [],
+        contextIssue: null,
+        draft: '',
+        skill: null,
+      };
+    case 'restore-preparing-draft':
+      return state.preparingDraft
+        ? restoreClearedDraft(state, state.preparingDraft)
+        : state;
     case 'pause-queue':
       return { ...state, queuePaused: action.paused };
-    case 'reset-draft-connection':
-      return { ...state, connection: { kind: 'draft' }, delivery: 'idle', preparingPrompt: null };
+    case 'reset-draft-connection': {
+      const next = {
+        ...state,
+        connection: { kind: 'draft' as const },
+        delivery: 'idle' as const,
+        preparingPrompt: null,
+      };
+      return state.preparingDraft ? restoreClearedDraft(next, state.preparingDraft) : next;
+    }
     case 'select-agent':
       return {
         ...state,
@@ -199,6 +227,7 @@ export function transitionAgentSession(
       return {
         ...state,
         preparingPrompt: null,
+        preparingDraft: null,
         connection: withTurn(state.connection, { promptBlockId: action.id }),
         delivery: 'idle',
         title: !state.titleEdited && action.titleHint ? action.titleHint : state.title,
@@ -268,13 +297,13 @@ export function transitionAgentSession(
         ),
       };
     case 'settle-turn': {
-      const delivery =
+      const delivery: AgentSessionState['delivery'] =
         state.delivery === 'stopping'
           ? 'stopped'
           : state.delivery === 'failed' || action.isError
             ? 'failed'
             : 'completed';
-      return {
+      const next = {
         ...state,
         ...returnSteers(state),
         connection: withTurn(state.connection, null),
@@ -292,6 +321,7 @@ export function transitionAgentSession(
           delivery,
         ),
       };
+      return next;
     }
     case 'append-notice':
       return {
@@ -302,22 +332,24 @@ export function transitionAgentSession(
           text: action.message,
         }),
       };
-    case 'turn-fail':
-      return {
+    case 'turn-fail': {
+      const next = {
         ...state,
         preparingPrompt: null,
         ...returnSteers(state),
-        delivery: 'failed',
+        delivery: 'failed' as const,
         queuePaused: true,
         connection: withTurn(state.connection, null),
         transcript: appendBlock(settlePendingTools(state.transcript, 'error'), {
           failure: action.failure,
           id: action.id,
-          kind: 'error',
+          kind: 'error' as const,
           retryablePrompt: action.retryablePrompt,
           text: action.message,
         }),
       };
+      return next;
+    }
     case 'settle-error':
       return { ...state, transcript: settleErrorBlock(state.transcript, action.id) };
     case 'fail':
@@ -335,20 +367,21 @@ export function transitionAgentSession(
               message: action.message ?? (failure ? (previous?.message ?? null) : null),
               ...(failure ? { failure } : {}),
             };
-      return {
+      const next = {
         ...state,
         ...returnSteers(state),
         queuePaused: true,
         preparingPrompt: null,
         delivery:
           agentTurnIsActive(state.connection) || state.delivery === 'unknown'
-            ? 'unknown'
+            ? ('unknown' as const)
             : action.kind === 'fail' || action.message || state.delivery === 'preparing'
-              ? 'failed'
+              ? ('failed' as const)
               : state.delivery,
         connection,
         transcript: settlePendingTools(state.transcript, 'error'),
       };
+      return state.preparingDraft ? restoreClearedDraft(next, state.preparingDraft) : next;
     }
     case 'begin-restore':
       return {
@@ -374,6 +407,7 @@ export function transitionAgentSession(
       return {
         ...state,
         preparingPrompt: null,
+        preparingDraft: null,
         connection: { kind: 'retired' },
         delivery: 'stopped',
         queuePaused: true,
@@ -381,12 +415,34 @@ export function transitionAgentSession(
         ...retireQueue(state),
       };
     case 'dispose':
-      return { ...state, connection: { kind: 'disposed' }, preparingPrompt: null };
+      return {
+        ...state,
+        connection: { kind: 'disposed' },
+        preparingPrompt: null,
+        preparingDraft: null,
+      };
     default: {
       const unreachable: never = action;
       return unreachable;
     }
   }
+}
+
+/** Puts a send's cleared snapshot back only while the composer is still empty,
+ *  so a reader who has typed something newer never has it overwritten. */
+function restoreClearedDraft(
+  state: AgentSessionState,
+  draft: AgentComposerDraft,
+): AgentSessionState {
+  if (state.draft !== '' || state.context.length > 0 || state.skill !== null)
+    return { ...state, preparingDraft: null };
+  return {
+    ...state,
+    preparingDraft: null,
+    draft: draft.text,
+    context: draft.context,
+    skill: draft.skill,
+  };
 }
 
 /** Declined edits preserve state identity and avoid subscriber re-renders. */

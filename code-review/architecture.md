@@ -805,8 +805,9 @@ The updater re-enables the window and can be retried after the draft is resolved
   snapshot before context resolution or transport startup. The transcript renders
   it through its pending-message presentation; it is neither native history nor a
   delivered turn. Transport acceptance replaces it with one committed transcript
-  block. Refusal, cancellation, retirement and disposal clear it, preserving the
-  existing draft-until-acceptance rule and any newer draft edits.
+  block. The composer clears when that snapshot is taken. Refusal, cancellation,
+  retirement and disposal restore it only while the composer is still empty, so a
+  newer draft is never overwritten.
 - Unstarted means no session/transcript/turn; blank also means no pending user work.
   Blank chats may follow the window and be reused; user work pins scope. Runtime
   adoption preserves drafts, source bindings, and transient upload bytes. Catalog
@@ -919,7 +920,8 @@ The updater re-enables the window and can be retried after the draft is resolved
   turn; failure and connection loss hold them until a later turn completes or an
   uncertain outcome is confirmed. Transport refusal retains the queued
   request; uncertain delivery retains the visible submission and forbids automatic
-  resend. Clear only the accepted draft snapshot, never newer input. Explicit
+  resend. Clear the composer when a send is dispatched; restore that snapshot on
+  refusal or Stop only while it is still empty, never over newer input. Explicit
   queue/message reuse refuses to overwrite another draft. A reused prompt starts a new turn rather
   than truncating history. Historical metadata cannot restore attachment bytes.
 - Explicit file-tree drags carry ordinary file identity independently of retrieval

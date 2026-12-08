@@ -42,6 +42,9 @@ export interface AgentEventContext {
 function flushHeldPrompt(context: AgentEventContext) {
   const prompt = context.ledger.takeHeld();
   if (!prompt || context.submit(prompt)) return;
+  // The composer cleared on send; a refused held prompt puts it back when
+  // nothing newer has been typed.
+  context.transition({ kind: 'restore-preparing-draft' });
   context.transition({ kind: 'delivery', value: 'failed' });
   context.transition({
     kind: 'set-context-issue',
