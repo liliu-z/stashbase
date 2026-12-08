@@ -16,17 +16,17 @@ export function WorkspaceNoticeStrip({
 }) {
   const offers = useAccountOffers();
   const account = useAccountView();
-  const accountFailure: WorkspaceNotice[] =
-    showAccountFailure && account.failure
-      ? [
-          {
-            action: account.loadFailed ? { label: 'Retry', onAct: account.retryAccount } : null,
-            dismissLabel: 'Dismiss',
-            message: account.failure.message,
-            onDismiss: null,
-            tone: account.failure.tone,
-          },
-        ]
-      : [];
+  const accountNotice = showAccountFailure ? account.failure : null;
+  const accountFailure: WorkspaceNotice[] = accountNotice
+    ? [
+        {
+          action: account.loadFailed ? { label: 'Retry', onAct: account.retryAccount } : null,
+          dismissLabel: 'Dismiss',
+          message: accountNotice.message,
+          onDismiss: null,
+          tone: accountNotice.tone,
+        },
+      ]
+    : [];
   return <WorkspaceNotices notices={[...notices, ...accountFailure, ...offers]} />;
 }
