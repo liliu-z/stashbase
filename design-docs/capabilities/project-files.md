@@ -217,7 +217,7 @@ and app data) do not open from a drop.
 
 ## Tables
 
-CSV, TSV, and XLSX open as tables: column letters stay on top and row numbers on
+CSV, TSV, XLSX, and ODS open as tables: column letters stay on top and row numbers on
 the left while the reader scrolls either way. Only the rows in view are drawn,
 so a long table scrolls as freely as a short one.
 
@@ -236,7 +236,7 @@ so a long table scrolls as freely as a short one.
   with UTF-16 named outright and GBK/GB18030, as Excel writes on Chinese
   Windows, offered as a likely encoding. CSV is never indexed or offered as
   automatic chat context.
-- **XLSX.** Visible worksheets, row and column coordinates, and formatted cell
+- **XLSX and ODS.** Visible worksheets, row and column coordinates, and formatted cell
   values, read-only. The reader switches sheets. Formulas show saved results
   when present, or their formula text when no result was saved; StashBase does
   not recalculate them. Preview limits are stated beside the table; a sheet's
@@ -244,7 +244,7 @@ so a long table scrolls as freely as a short one.
   damaged, encrypted, and oversized workbooks, including one with more than
   500,000 cells in its sheets' first 1,000 rows, have explicit states. Preview
   never changes the workbook or adds search eligibility.
-- **Agent reading.** `read_file` returns an XLSX from the same parse the
+- **Agent reading.** `read_file` returns an XLSX or ODS workbook from the same parse the
   preview uses: Markdown tables of its visible worksheets with each sheet's
   name, column letters, and row numbers, empty rows and columns left out,
   formula cells listed as saved results that were not recalculated, and every

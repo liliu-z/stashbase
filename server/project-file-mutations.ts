@@ -59,7 +59,7 @@ export async function editProjectFile(
   const current = await readProjectFile(rawPath);
   const { next, replacements } = writeDiagnosticStep('edit_match', 'match_edit_text', () => {
     if (current.derived) {
-      throw routeError('edit_file cannot edit derived PDF, DOCX or XLSX text; create or edit a UTF-8 text source file instead', 415, 'UNSUPPORTED_FORMAT');
+      throw routeError('edit_file cannot edit derived PDF, DOCX, XLSX or ODS text; create or edit a UTF-8 text source file instead', 415, 'UNSUPPORTED_FORMAT');
     }
     if (current.readOnly) {
       throw routeError(

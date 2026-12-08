@@ -341,13 +341,15 @@ test('Claude permission callback asks for mutations and unknown tools, and settl
   if (redirect.behavior === 'deny') assert.match(redirect.message, /read_file/);
   assert.equal((await nativeRead()).behavior, 'allow', 'the source redirect is only a one-time hint');
   // A workbook is parsed when read_file asks, so there is no preparation to wait for.
-  const workbook = path.join(project, 'sales.xlsx');
-  fs.writeFileSync(workbook, 'workbook bytes');
-  const workbookRead = () => canUseTool!('Read', { file_path: workbook }, { signal: new AbortController().signal, toolUseID: 'xlsx' });
-  const workbookRedirect = await workbookRead();
-  assert.equal(workbookRedirect.behavior, 'deny');
-  if (workbookRedirect.behavior === 'deny') assert.match(workbookRedirect.message, /worksheet tables ready for this XLSX/);
-  assert.equal((await workbookRead()).behavior, 'allow', 'the workbook redirect is only a one-time hint');
+  for (const [file, label] of [['sales.xlsx', 'XLSX'], ['parts.ods', 'ODS']] as const) {
+    const workbook = path.join(project, file);
+    fs.writeFileSync(workbook, 'workbook bytes');
+    const workbookRead = () => canUseTool!('Read', { file_path: workbook }, { signal: new AbortController().signal, toolUseID: file });
+    const workbookRedirect = await workbookRead();
+    assert.equal(workbookRedirect.behavior, 'deny');
+    if (workbookRedirect.behavior === 'deny') assert.match(workbookRedirect.message, new RegExp(`worksheet tables ready for this ${label}`));
+    assert.equal((await workbookRead()).behavior, 'allow', 'the workbook redirect is only a one-time hint');
+  }
   for (const name of ['mcp__stashbase__edit_file', 'mcp__stashbase__move_file', 'mcp__stashbase__write_file', 'mcp__stashbase__create_interactive_note', 'mcp__stashbase__delete_file', 'Bash', 'new_tool', 'mcp__other__read_file']) {
     let settled = false;
     const input = { path: '/project/note.md' };

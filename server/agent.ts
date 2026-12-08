@@ -213,10 +213,10 @@ function answeredInput(p: Pending, answers: unknown): Record<string, unknown> {
   return { ...p.input, answers };
 }
 
-type AgentReadableDerivedFormat = 'pdf' | 'docx' | 'xlsx';
+type AgentReadableDerivedFormat = 'pdf' | 'docx' | 'xlsx' | 'ods';
 
 function agentReadableDerivedFormat(rel: string): AgentReadableDerivedFormat | null {
-  if (isSpreadsheetFile(rel)) return 'xlsx';
+  if (isSpreadsheetFile(rel)) return /\.ods$/i.test(rel) ? 'ods' : 'xlsx';
   const format = detectViewerFormat(rel);
   return format === 'pdf' || format === 'docx' ? format : null;
 }
@@ -250,13 +250,13 @@ async function nativeDerivedReadRedirect(
   if (!rel) return null;
   const sourceFormat = agentReadableDerivedFormat(rel);
   // A workbook is parsed when read, so it has no prepared file to wait for.
-  if (!sourceFormat || (sourceFormat !== 'xlsx' && !await currentPreparedTextPathAsync(abs))) return null;
+  if (!sourceFormat || (sourceFormat !== 'xlsx' && sourceFormat !== 'ods' && !await currentPreparedTextPathAsync(abs))) return null;
   const key = filesystemPath.identity(abs);
   if (alreadyRedirected.has(key)) return null;
   alreadyRedirected.add(key);
   const textKind = sourceFormat === 'docx'
     ? 'derived HTML'
-    : sourceFormat === 'xlsx'
+    : sourceFormat === 'xlsx' || sourceFormat === 'ods'
       ? 'worksheet tables'
       : 'extracted Markdown';
   return {

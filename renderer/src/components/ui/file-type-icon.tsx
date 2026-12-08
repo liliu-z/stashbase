@@ -40,6 +40,7 @@ const EXTENSION_ICONS: Record<string, LucideIcon> = {
   mov: FileVideo,
   mp3: FileAudio,
   mp4: FileVideo,
+  ods: FileSpreadsheet,
   ogg: FileAudio,
   pdf: FileType2,
   png: FileImage,

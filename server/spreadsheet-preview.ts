@@ -11,7 +11,7 @@ let xlsxModule: string | null = null;
 const cache = new Map<string, Workbook>();
 
 export function isSpreadsheetFile(name: string): boolean {
-  return /\.xlsx$/i.test(name) && !/(?:^|[/\\])~\$/.test(name);
+  return /\.(?:xlsx|ods)$/i.test(name) && !/(?:^|[/\\])(?:~\$|\.~)/.test(name);
 }
 
 // Resolve the installed parser explicitly, as DOCX does, so this worker works
@@ -64,18 +64,167 @@ function scanCells(data) {
   return found;
 }
 
+/** Style names whose table-properties mark an ODS worksheet hidden. */
+function findHiddenOdsStyles(xml) {
+  const hidden = new Set();
+  const styleTag = /<(?:[\w.-]+:)?style\b([^>]*)>([\s\S]*?)<\/(?:[\w.-]+:)?style>/g;
+  for (let match; (match = styleTag.exec(xml)); ) {
+    const attrs = match[1];
+    if (!/\s(?:[\w.-]+:)?family="table"/.test(attrs)) continue;
+    const name = /\s(?:[\w.-]+:)?name="([^"]+)"/.exec(attrs)?.[1];
+    if (name && /<(?:[\w.-]+:)?table-properties\b[^>]*\s(?:[\w.-]+:)?display="false"/.test(match[2])) {
+      hidden.add(name);
+    }
+  }
+  return hidden;
+}
+
+function odsRepeat(attrs, name) {
+  const raw = new RegExp('\\s(?:[\\w.-]+:)?' + name + '="(\\d+)"').exec(attrs)?.[1];
+  if (!raw) return 1;
+  const value = Number(raw);
+  return value >= 1 ? value : 1;
+}
+
+/** Count valued cells per top-level ODS table before SheetJS parses content.xml.
+ *  Trailing empty repeated rows/columns (which LibreOffice Calc always writes)
+ *  add zero cells, while repeated valued rows/columns count every materialized
+ *  cell because SheetJS expands an entire row repeat once the row starts before
+ *  its sheetRows limit. */
+function scanOds(contentXml, stylesXml) {
+  const hiddenStyles = new Set([...findHiddenOdsStyles(stylesXml), ...findHiddenOdsStyles(contentXml)]);
+  const startMatch = /<(?:[\w.-]+:)?spreadsheet\b[^>]*>/.exec(contentXml);
+  if (!startMatch) return null;
+  const bodyStart = startMatch.index + startMatch[0].length;
+  const closeMatches = [...contentXml.slice(bodyStart).matchAll(/<\/(?:[\w.-]+:)?spreadsheet\s*>/g)];
+  const body = closeMatches.length > 0
+    ? contentXml.slice(bodyStart, bodyStart + closeMatches[closeMatches.length - 1].index)
+    : contentXml.slice(bodyStart);
+  const token = /<!--[\s\S]*?-->|<(\/?)(?:[\w.-]+:)?(covered-table-cell|table-cell|table-row|table)(?=[\s/>])([^>]*)>/g;
+  const sheets = [];
+  let tableDepth = 0, current = null;
+  let row = 0, inRow = false, rowRepeat = 1, column = 0;
+  let inCell = false, cellColRepeat = 1, cellHasValue = false, cellBodyStart = 0;
+  let totalEarly = 0;
+
+  const recordCell = (colRepeat) => {
+    const count = rowRepeat * colRepeat;
+    current.cells += count;
+    current.firstRow = Math.min(current.firstRow, row);
+    current.lastRow = Math.max(current.lastRow, row + rowRepeat - 1);
+    current.firstColumn = Math.min(current.firstColumn, column);
+    current.lastColumn = Math.max(current.lastColumn, column + colRepeat - 1);
+    if (row < ROWS) {
+      current.early += count;
+      totalEarly += count;
+      if (totalEarly > CELL_BUDGET) throw tooLarge();
+    }
+    const bucket = Math.floor(row / ROWS);
+    current.buckets.set(bucket, (current.buckets.get(bucket) ?? 0) + count);
+  };
+
+  for (let match; (match = token.exec(body)); ) {
+    if (match[0].startsWith('<!--')) continue;
+    const closing = match[1] === '/';
+    const name = match[2];
+    const attrs = match[3] ?? '';
+    const selfClosing = !closing && /\/\s*$/.test(attrs);
+    if (name === 'table') {
+      if (closing) {
+        if (tableDepth === 1 && current) {
+          sheets.push(current);
+          current = null;
+          inRow = false;
+          inCell = false;
+        }
+        tableDepth = Math.max(0, tableDepth - 1);
+      } else {
+        const styleName = /\s(?:[\w.-]+:)?style-name="([^"]+)"/.exec(attrs)?.[1];
+        const entry = {
+          hidden: Boolean(styleName && hiddenStyles.has(styleName)),
+          cells: 0, early: 0, firstRow: Infinity, lastRow: -1, firstColumn: Infinity, lastColumn: -1,
+          buckets: new Map(),
+        };
+        if (selfClosing) {
+          if (tableDepth === 0) sheets.push(entry);
+        } else {
+          tableDepth += 1;
+          if (tableDepth === 1) {
+            current = entry;
+            row = 0;
+            inRow = false;
+            inCell = false;
+          }
+        }
+      }
+      continue;
+    }
+    if (tableDepth !== 1 || !current) continue;
+    if (name === 'table-row') {
+      if (closing) {
+        if (inRow) {
+          row += rowRepeat;
+          inRow = false;
+          inCell = false;
+        }
+      } else {
+        const repeat = odsRepeat(attrs, 'number-rows-repeated');
+        if (selfClosing) {
+          row += repeat;
+        } else {
+          inRow = true;
+          rowRepeat = repeat;
+          column = 0;
+          inCell = false;
+        }
+      }
+      continue;
+    }
+    if (!inRow) continue;
+    if (name === 'covered-table-cell') {
+      if (!closing && !inCell) column += odsRepeat(attrs, 'number-columns-repeated');
+      continue;
+    }
+    if (name === 'table-cell') {
+      if (closing) {
+        if (inCell) {
+          if (cellHasValue || body.slice(cellBodyStart, match.index).trim().length > 0) {
+            recordCell(cellColRepeat);
+          }
+          column += cellColRepeat;
+          inCell = false;
+        }
+      } else {
+        const colRepeat = odsRepeat(attrs, 'number-columns-repeated');
+        const hasAttrValue = /\s(?:[\w.-]+:)?(?:value-type|formula)="[^"]+"/.test(attrs);
+        if (selfClosing) {
+          if (hasAttrValue) recordCell(colRepeat);
+          column += colRepeat;
+        } else {
+          inCell = true;
+          cellColRepeat = colRepeat;
+          cellHasValue = hasAttrValue;
+          cellBodyStart = token.lastIndex;
+        }
+      }
+    }
+  }
+  if (tableDepth === 1 && current) sheets.push(current);
+  return { sheets, totalEarly };
+}
+
 try {
   const bytes = Buffer.from(workerData.bytes);
-  // Bound expansion before the parser inflates OOXML entries. SheetJS reads
-  // the last end-of-directory record in the file, so that record must be the
-  // one that ends the file; another inside its comment could list entries
+  // Bound expansion before the parser inflates OOXML or ODF entries. SheetJS
+  // reads the last end-of-directory record in the file, so that record must be
+  // the one that ends the file; another inside its comment could list entries
   // this check never saw. ZIP64 and encrypted containers are not supported.
   let end = bytes.length - 4;
   const floor = Math.max(0, bytes.length - 22 - 65535);
   while (end >= floor && bytes.readUInt32LE(end) !== 0x06054b50) end--;
   if (end < floor || end + 22 > bytes.length || end + 22 + bytes.readUInt16LE(end + 20) !== bytes.length
     || bytes.readUInt16LE(end + 4) || bytes.readUInt16LE(end + 6) || bytes.readUInt16LE(end + 8) !== bytes.readUInt16LE(end + 10))
-    throw new Error('This file is not a supported XLSX workbook.');
+    throw new Error('This file is not a supported spreadsheet workbook.');
   const count = bytes.readUInt16LE(end + 10);
   const directoryStart = bytes.readUInt32LE(end + 16);
   const worksheets = new Map(), parts = new Map();
@@ -104,30 +253,51 @@ try {
     if (unpacked.length !== uncompressed) throw new Error('This workbook archive is damaged.');
     const name = bytes.toString('utf8', offset + 46, offset + 46 + bytes.readUInt16LE(offset + 28)).toLowerCase();
     if (/^xl\/(?:worksheets|macrosheets)\/[^/]+\.xml$/.test(name)) worksheets.set(name, scanCells(unpacked));
-    else if (name === 'xl/workbook.xml' || name === 'xl/_rels/workbook.xml.rels') parts.set(name, unpacked.toString('utf8'));
+    else if (name === 'xl/workbook.xml' || name === 'xl/_rels/workbook.xml.rels'
+      || name === 'content.xml' || name === 'styles.xml' || name === 'meta-inf/manifest.xml') {
+      parts.set(name, unpacked.toString('utf8'));
+    }
     offset += 46 + bytes.readUInt16LE(offset + 28) + bytes.readUInt16LE(offset + 30) + bytes.readUInt16LE(offset + 32);
   }
-  // SheetJS parses every worksheet, hidden ones too, up to the rows asked for.
-  let early = 0;
-  for (const found of worksheets.values()) early += found.early;
-  if (early > CELL_BUDGET) throw tooLarge();
-  // Each sheet's XML by workbook order, as its relationship names it.
-  const targets = new Map();
-  for (const [relationship] of (parts.get('xl/_rels/workbook.xml.rels') ?? '').matchAll(/<(?:[\w.-]+:)?Relationship\b[^>]*>/g)) {
-    const id = /\sId="([^"]*)"/.exec(relationship)?.[1], target = /\sTarget="([^"]*)"/.exec(relationship)?.[1];
-    if (id && target) targets.set(id, (target.startsWith('/') ? target.slice(1) : 'xl/' + target).toLowerCase());
+  const manifest = parts.get('meta-inf/manifest.xml') ?? '';
+  if (/<(?:[\w.-]+:)?encryption-data\b/i.test(manifest)) {
+    throw new Error('This workbook is password-protected. Open it in a spreadsheet app.');
   }
-  const paths = [...(parts.get('xl/workbook.xml') ?? '').matchAll(/<(?:[\w.-]+:)?sheet\b[^>]*>/g)]
-    .map(([sheet]) => targets.get(/\s[\w.-]+:id="([^"]*)"/.exec(sheet)?.[1]));
+  const isOoxml = parts.has('xl/workbook.xml');
+  const odsScan = !isOoxml && parts.has('content.xml')
+    ? scanOds(parts.get('content.xml'), parts.get('styles.xml') ?? '')
+    : null;
+  const isOds = odsScan !== null;
+  if (!isOoxml && !isOds) throw new Error('This file is not a supported spreadsheet workbook.');
+  const paths = [];
+  if (isOoxml) {
+    // SheetJS parses every worksheet, hidden ones too, up to the rows asked for.
+    let early = 0;
+    for (const found of worksheets.values()) early += found.early;
+    if (early > CELL_BUDGET) throw tooLarge();
+    // Each sheet's XML by workbook order, as its relationship names it.
+    const targets = new Map();
+    for (const [relationship] of (parts.get('xl/_rels/workbook.xml.rels') ?? '').matchAll(/<(?:[\w.-]+:)?Relationship\b[^>]*>/g)) {
+      const id = /\sId="([^"]*)"/.exec(relationship)?.[1], target = /\sTarget="([^"]*)"/.exec(relationship)?.[1];
+      if (id && target) targets.set(id, (target.startsWith('/') ? target.slice(1) : 'xl/' + target).toLowerCase());
+    }
+    for (const [sheet] of (parts.get('xl/workbook.xml') ?? '').matchAll(/<(?:[\w.-]+:)?sheet\b[^>]*>/g)) {
+      paths.push(targets.get(/\s[\w.-]+:id="([^"]*)"/.exec(sheet)?.[1]));
+    }
+  } else if (odsScan.totalEarly > CELL_BUDGET) {
+    throw tooLarge();
+  }
   const XLSX = require(workerData.xlsxModule);
   const read = (options) => XLSX.read(bytes, { type: 'buffer', cellHTML: false, cellFormula: true, dense: true, ...options });
   const book = read({ sheetRows: ROWS });
-  if (!book.Workbook) throw new Error('This file is not an XLSX workbook.');
-  const visible = book.SheetNames.map((name, index) => ({ name, index })).filter(({ index }) => !book.Workbook.Sheets?.[index]?.Hidden);
+  if (isOoxml && !book.Workbook) throw new Error('This file is not an XLSX workbook.');
+  const visible = book.SheetNames
+    .map((name, index) => ({ name, index }))
+    .filter(({ index }) => isOds ? !odsScan.sheets[index]?.hidden : !book.Workbook.Sheets?.[index]?.Hidden);
   let characters = 0, hasFormulas = false;
   const sheets = visible.slice(0, 20).map(({ name, index }) => {
     let sheet = book.Sheets[name], limit = ROWS;
-    const found = worksheets.get(paths[index]);
+    const found = isOds ? odsScan.sheets[index] : worksheets.get(paths[index]);
     // The extent covers the declared range, the cells the XML lists and the
     // cells parsed, so a wrong <dimension> neither hides nor miscounts data.
     const range = { s: { r: Infinity, c: Infinity }, e: { r: -1, c: -1 } };
@@ -135,17 +305,40 @@ try {
       range.s = { r: Math.min(range.s.r, s.r), c: Math.min(range.s.c, s.c) };
       range.e = { r: Math.max(range.e.r, e.r), c: Math.max(range.e.c, e.c) };
     };
+    let hasParsedCells = false;
+    (sheet?.['!data'] ?? []).forEach((cells, r) => cells?.forEach((cell, c) => {
+      if (cell) {
+        hasParsedCells = true;
+        cover({ r, c }, { r, c });
+      }
+    }));
     const declared = sheet?.['!fullref'] ?? sheet?.['!ref'];
-    if (declared) { const d = XLSX.utils.decode_range(declared); cover(d.s, d.e); }
+    if (declared && (!isOds || found?.cells || hasParsedCells)) {
+      const d = XLSX.utils.decode_range(declared);
+      if (d.e.r >= d.s.r && d.e.c >= d.s.c) cover(d.s, d.e);
+    }
     if (found?.cells) cover({ r: found.firstRow, c: found.firstColumn }, { r: found.lastRow, c: found.lastColumn });
-    (sheet?.['!data'] ?? []).forEach((cells, r) => cells?.forEach((cell, c) => cell && cover({ r, c }, { r, c })));
     if (range.e.r < 0) return { name, firstRow: 0, firstColumn: 0, rowCount: 0, columnCount: 0, rows: [], formulas: [] };
     // A sheet whose cells start past the rows read is read again from there;
     // no cells precede its first, so the same bound holds.
     if (range.s.r >= limit && found?.cells) {
-      if (found.window > CELL_BUDGET) throw tooLarge();
       limit = range.s.r + ROWS;
-      sheet = read({ sheets: index, sheetRows: limit }).Sheets[name];
+      if (isOds) {
+        // SheetJS's ODS reader parses all tables up to sheetRows, so bound the
+        // sum of cells across every sheet through the target bucket first.
+        const maxBucket = Math.floor((limit - 1) / ROWS);
+        let budget = 0;
+        for (const entry of odsScan.sheets) {
+          for (const [bucket, count] of entry.buckets) {
+            if (bucket <= maxBucket) budget += count;
+          }
+        }
+        if (budget > CELL_BUDGET) throw tooLarge();
+        sheet = read({ sheetRows: limit }).Sheets[name];
+      } else {
+        if (found.window > CELL_BUDGET) throw tooLarge();
+        sheet = read({ sheets: index, sheetRows: limit }).Sheets[name];
+      }
     }
     const rowCount = range.e.r - range.s.r + 1, columnCount = range.e.c - range.s.c + 1;
     const data = sheet?.['!data'] ?? [];
@@ -190,10 +383,12 @@ async function parseWorkbook(bytes: Buffer, signal?: AbortSignal): Promise<Workb
   });
   try {
     return await new Promise<Workbook>((resolve, reject) => {
-      const abort = () => reject(signal?.reason ?? new Error('Preview cancelled.'));
-      const timer = setTimeout(() => reject(new Error('This workbook took too long to preview.')), 15_000);
-      signal?.addEventListener('abort', abort, { once: true });
       const cleanup = () => { clearTimeout(timer); signal?.removeEventListener('abort', abort); };
+      const abort = () => { cleanup(); reject(signal?.reason ?? new Error('Preview cancelled.')); };
+      const timer = setTimeout(() => { cleanup(); reject(new Error('This workbook took too long to preview.')); }, 15_000);
+      timer.unref?.();
+      signal?.addEventListener('abort', abort, { once: true });
+      if (signal?.aborted) abort();
       worker.once('message', (message: { workbook?: unknown; error?: string }) => {
         cleanup();
         const parsed = spreadsheetPreviewSchema.safeParse(message.workbook);
@@ -261,10 +456,11 @@ const tableCell = (value: string) => value.replace(/\\/g, '\\\\').replace(/\|/g,
  * dropped silently.
  */
 export function spreadsheetAgentText(name: string, workbook: Workbook): string {
+  const kind = /\.ods$/i.test(name) ? 'ODS' : 'XLSX';
   const lines = [
     `# ${name}`,
     '',
-    `Worksheet values as saved in this XLSX file. ${counted(workbook.sheetCount, 'visible worksheet')}; hidden worksheets are not included.`,
+    `Worksheet values as saved in this ${kind} file. ${counted(workbook.sheetCount, 'visible worksheet')}; hidden worksheets are not included.`,
   ];
   if (workbook.hasFormulas) {
     lines.push('Formula cells show the result saved in the file. StashBase did not recalculate them.');

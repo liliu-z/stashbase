@@ -127,7 +127,7 @@ function rowTitle(row: TreeRow, { marker, revealLabel }: RowDescription): string
 export function rowIcon(row: TreeRow, expanded: boolean): LucideIcon {
   if (row.node.type !== 'folder') {
     // A workbook has no format of its own yet opens as a worksheet preview.
-    return row.node.format === 'generic' && /\.xlsx$/i.test(row.node.path)
+    return row.node.format === 'generic' && /\.(?:xlsx|ods)$/i.test(row.node.path)
       ? FileSpreadsheet
       : FILE_ICONS[row.node.format];
   }
