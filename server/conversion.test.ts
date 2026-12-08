@@ -428,3 +428,50 @@ test('converted indexing hands the complete derived projection to MFS', async ()
     fs.rmSync(root, { recursive: true, force: true });
   }
 });
+
+test('a full disk records its remedy, holds queued work, and resumes once there is room', async (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'stashbase-disk-full-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const { discoverCandidateSources, isConversionPending, maybeConvert } = await import('./conversion.ts');
+  const { PREPARATION_DISK_FULL_ERROR } = await import('../shared/protocols/http/index-status.ts');
+  const { clearRecord, stoppedConversion } = await import('./conversion-status.ts');
+  let free = 0;
+  t.mock.method(fs, 'statfsSync', () => ({ bavail: free, bsize: 1 }));
+  const [first, queued] = ['first.pdf', 'queued.pdf'].map((name) => path.join(root, name));
+  for (const source of [first, queued]) fs.writeFileSync(source, 'source');
+  t.after(() => { clearRecord(first); clearRecord(queued); });
+  const ran: string[] = [];
+  let prepared = 0;
+  const spec = {
+    kind: 'disk_full_test',
+    lane: 'light' as const,
+    cost: 0,
+    matches: (name: string) => name.endsWith('.pdf'),
+    derivedNote: (source: string) => `${source}.md`,
+    extractor: {
+      version: async () => 'v1',
+      prepare: async () => { prepared += 1; return 'v1'; },
+    },
+    convert: async (source: string) => {
+      ran.push(path.basename(source));
+      if (free === 0) throw new Error('pdf_extract exit 1: [pdf_extract] pymupdf failed: [WinError 112] There is not enough space on the disk');
+      fs.writeFileSync(`${source}.md`, 'searchable text');
+    },
+    cleanupDerived: (source: string) => fs.rmSync(`${source}.md`, { force: true }),
+  };
+  await maybeConvert(first, spec);
+  await maybeConvert(queued, spec);
+  assert.deepEqual(ran, ['first.pdf'], 'later work waits without running the extractor');
+  assert.equal(prepared, 1, 'later work does not prepare or download an extractor onto a full disk');
+  for (const source of [first, queued]) assert.equal(stoppedConversion(source)?.lastError, PREPARATION_DISK_FULL_ERROR);
+
+  await discoverCandidateSources([first, queued], spec);
+  assert.deepEqual(ran, ['first.pdf'], 'a scan while the disk is still full retries nothing');
+
+  free = 2 * 1024 ** 3;
+  await discoverCandidateSources([first, queued], spec);
+  for (let count = 0; count < 50 && (isConversionPending(first) || isConversionPending(queued)); count++) await tick();
+  assert.deepEqual(ran.sort(), ['first.pdf', 'first.pdf', 'queued.pdf'], 'freed space needs no Reprocess per file');
+  assert.equal(stoppedConversion(first), undefined);
+  assert.equal(stoppedConversion(queued), undefined);
+});

@@ -49,7 +49,8 @@ import {
   isIndexExcludedDirName,
   yieldToEventLoop,
 } from './indexable.ts';
-import { registerDerivedSource } from './derived-store.ts';
+import { derivedDir, registerDerivedSource } from './derived-store.ts';
+import { PREPARATION_DISK_FULL_ERROR } from '../shared/protocols/http/index-status.ts';
 import { recordExtractorVersion } from './state-db.ts';
 import {
   ConversionScheduler,
@@ -131,6 +132,33 @@ export class TransientConversionError extends Error {
 
 function isTransientConversionError(err: unknown): boolean {
   return err instanceof TransientConversionError;
+}
+
+// A disk-full failure records PREPARATION_DISK_FULL_ERROR in place of the
+// extractor's raw stderr. Reconciliation retries it once there is room.
+const DISK_FULL = /\bENOSPC\b|no space left on device|not enough space on the disk|\[WinError 112\]|\[Errno 28\]/i;
+// ponytail: fixed headroom in app data before writing again; tune if one
+// large file needs more.
+const RESUME_FREE_BYTES = 1024 ** 3;
+/** Set by a disk-full failure. Queued work then fails without running the
+ *  extractor until the derived store's volume has room again. */
+let diskFull = false;
+
+function roomOnDisk(): boolean {
+  try {
+    const { bavail, bsize } = fs.statfsSync(derivedDir());
+    return bavail * bsize >= RESUME_FREE_BYTES;
+  } catch {
+    return true; // Unknown free space must not stop preparation.
+  }
+}
+
+function isDiskFullError(error: unknown, depth = 0): boolean {
+  if (!error || depth > 3) return false;
+  const candidate = error as NodeJS.ErrnoException & { cause?: unknown };
+  if (candidate.code === 'ENOSPC') return true;
+  if (typeof candidate.message === 'string' && DISK_FULL.test(candidate.message)) return true;
+  return isDiskFullError(candidate.cause, depth + 1);
 }
 
 /** Wired at boot (`server/index.ts`): index a freshly written derived text
@@ -376,6 +404,14 @@ async function executeConversion(
   };
   try {
     signal.throwIfAborted();
+    // On a full disk every queued file would download or extract onto the same
+    // volume and fail the same way, so hold the queue before preparing extractors.
+    if (diskFull) diskFull = !roomOnDisk();
+    if (diskFull) {
+      if (!existsSync(absPath)) clearRecord(sourcePath);
+      else markFailed(sourcePath, PREPARATION_DISK_FULL_ERROR);
+      return 'settled';
+    }
     if (spec.extractor) extractorVersion = await spec.extractor.prepare(signal, context.yieldLane);
     signal.throwIfAborted();
     const current = sourceSignature(absPath);
@@ -386,6 +422,11 @@ async function executeConversion(
     if (!sameSourceSignature(startedWith, current)) {
       clearRecord(sourcePath);
       return 'rediscover';
+    }
+    if (diskFull) diskFull = !roomOnDisk();
+    if (diskFull) {
+      markFailed(sourcePath, PREPARATION_DISK_FULL_ERROR, extractorVersion);
+      return 'settled';
     }
     if (retryFromVersion !== undefined) {
       // Download or installation can wait outside the lane, then fail,
@@ -511,7 +552,10 @@ async function executeConversion(
       log.warn(`${spec.kind}: failed-conversion cleanup failed for ${absPath}:`, cleanupErr);
     }
     log.warn(`${spec.kind}: failed for ${absPath}:`, error);
-    markFailed(sourcePath, error.message, extractorVersion);
+    // The raw stderr above stays in diagnostics; the user and Agent get the remedy.
+    const full = isDiskFullError(error);
+    if (full) diskFull = true;
+    markFailed(sourcePath, full ? PREPARATION_DISK_FULL_ERROR : error.message, extractorVersion);
     return 'settled';
   } finally {
     clearConversionProgress(sourcePath);
@@ -688,6 +732,13 @@ function discoverSource(
   if (isPendingOrFailed(sourcePath)) {
     const previous = extractorVersion ? failedExtractorVersion(sourcePath, extractorVersion) : undefined;
     if (previous !== undefined) queueConversion(abs, previous);
+    // Freed space needs no Reprocess per file; the next scan resumes them.
+    else {
+      const stopped = stoppedConversion(sourcePath);
+      if (stopped?.status === 'failed' && stopped.lastError === PREPARATION_DISK_FULL_ERROR && roomOnDisk()) {
+        queueConversion(abs);
+      }
+    }
     return;
   }
   if (derivedIsFresh(spec, abs)) return;

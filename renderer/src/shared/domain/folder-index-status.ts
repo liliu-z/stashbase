@@ -16,6 +16,8 @@ export type PreparationProgress =
 
 interface PreparationFailure {
   readonly attempts: number;
+  /** A full disk stopped it: freeing space, not the file, is the remedy. */
+  readonly diskFull?: true;
   readonly lastError: string;
   readonly path: string;
   readonly status: 'failed' | 'cancelled';

@@ -7,6 +7,7 @@ import type { HttpClient } from '@/platform/http/client';
 import {
   indexStatusFailureSchema,
   indexStatusResponseSchema,
+  PREPARATION_DISK_FULL_ERROR,
   type IndexStatusResponseWire,
 } from '@/protocols/http/index-status';
 import type {
@@ -69,7 +70,9 @@ function mapIndexStatus(wire: IndexStatusResponseWire): FolderIndexStatus {
     },
     indexed: wire.indexed,
     pendingConversions: wire.pendingConversions,
-    preparationFailures: wire.preparationFailures,
+    preparationFailures: wire.preparationFailures.map((failure) =>
+      failure.lastError === PREPARATION_DISK_FULL_ERROR ? { ...failure, diskFull: true } : failure,
+    ),
     semantic: mapSemanticStatus(wire),
     total: wire.total,
     treeVersion: wire.treeVersion,

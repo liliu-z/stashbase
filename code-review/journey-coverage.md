@@ -1981,6 +1981,22 @@ Preparation readiness uses current source-path failure records directly.
 work and summary deduplication; `server/app-config.test.ts` verifies the single
 semantic indexing state without contacting the embedding provider.
 
+**Full disk during preparation (2026-12-08):** 2.19.4 telemetry from one Windows
+user showed four PDFs failing with `[WinError 112] There is not enough space on
+the disk`. Each ran for minutes before failing, and each was stored as a permanent
+failure with raw stderr as its reason. `server/conversion.ts` now records such
+failures as `not enough disk space…; free up space, then Reprocess`. While
+`fs.statfs` on the derived store shows less than 1 GiB free, later queued files
+fail the same way without preparing or running the extractor. Once there is room,
+reconciliation queues them again. The test in `server/conversion.test.ts`
+replaces `statfs` to simulate a full and then freed disk; it fails on the
+previous code. The host records the shared `PREPARATION_DISK_FULL_ERROR`
+sentence. The renderer status adapter marks it, and the viewer line and tree
+marker then name disk space as the remedy (`readiness.test.ts`,
+`status-api.test.ts`). A temporary Story showed the line wrapping beside
+Reprocess like the existing failed line. Real disk exhaustion was not
+reproduced.
+
 **DOCX stray field end (2026-12-07):** 2.19.4 telemetry showed 35 failures
 across 23 edited Word drafts with `Cannot read properties of undefined (reading
 'type')`. Mammoth 1.12.0 threw on a complex field end with no matching begin,
