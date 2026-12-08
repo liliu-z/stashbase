@@ -80,7 +80,7 @@ export interface AgentQueuedPrompt {
 
 /** What a send takes out of the composer, kept so a failed or stopped
  *  preparation can put it back without overwriting newer input. */
-export interface AgentComposerDraft {
+interface AgentComposerDraft {
   text: string;
   context: AgentContextItem[];
   skill: string | null;
