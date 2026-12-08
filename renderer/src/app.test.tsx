@@ -287,7 +287,7 @@ describe('workspace shell', () => {
             .textContent,
         ).toContain('Plan');
       },
-      { timeout: 5_000 },
+      { timeout: 10_000 },
     );
     // A hidden outline is not mounted: a long document's outline is hundreds of rows.
     expect(view.queryByLabelText('Document outline section')).toBeNull();

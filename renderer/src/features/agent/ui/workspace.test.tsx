@@ -1,4 +1,4 @@
- /** The workspace canvas itself: what it offers with no Agent to talk to, what
+/** The workspace canvas itself: what it offers with no Agent to talk to, what
  *  the empty canvas keeps quiet, where provider, model and thinking are
  *  chosen, and the first composer turn through its permission decision. The
  *  header that names the Chat is a suite of its own. */
