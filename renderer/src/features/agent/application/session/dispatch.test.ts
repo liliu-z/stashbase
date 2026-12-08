@@ -39,7 +39,11 @@ function harness(
   });
   let disposed = false;
   const submit = vi.fn(() => true);
-  const start = vi.fn();
+  // The real runtime opens the transport, which moves the connection to
+  // `connecting` before `send` returns.
+  const start = vi.fn(() => {
+    state = transitionAgentSession(state, { attempt: 0, kind: 'connect' });
+  });
   const dispatcher = createPromptDispatcher({
     contextPort: options.contextPort ?? agentContextPort(),
     disposed: () => disposed,
@@ -81,14 +85,73 @@ describe('prompt dispatcher', () => {
     expect(test.submit).not.toHaveBeenCalled();
   });
 
-  it('opens the transport for the first prompt of a draft and holds it', async () => {
+  it('opens the transport for the first prompt of a draft, clearing the composer and holding it', async () => {
     const test = harness();
 
     await expect(test.dispatcher.send('Map the repo')).resolves.toEqual({ ok: true });
 
     expect(test.start).toHaveBeenCalledOnce();
     expect(test.submit).not.toHaveBeenCalled();
-    expect(test.state().draft).toBe('Map the repo');
+    expect(test.state().draft).toBe('');
+    expect(test.state().preparingDraft).toMatchObject({ text: 'Map the repo' });
+    expect(test.state().delivery).toBe('preparing');
+  });
+
+  it('clears draft, context and skill as soon as a live send is accepted', async () => {
+    const test = harness();
+    test.goLive();
+    test.setState({ context: [report], draft: 'Summarise it' });
+
+    await expect(test.dispatcher.send('Summarise it')).resolves.toEqual({ ok: true });
+
+    expect(test.state().draft).toBe('');
+    expect(test.state().context).toEqual([]);
+    expect(test.state().skill).toBeNull();
+  });
+
+  it('restores the cleared composer when a send is refused', async () => {
+    const test = harness({
+      contextPort: agentContextPort({
+        resolve: vi.fn(() => Promise.reject(new AgentContextError('not-found', 'gone'))),
+      }),
+    });
+    test.goLive();
+    test.setState({ context: [report], draft: 'Summarise it' });
+
+    await expect(test.dispatcher.send('Summarise it')).resolves.toEqual({
+      ok: false,
+      reason: 'stale',
+    });
+
+    expect(test.state().draft).toBe('Summarise it');
+    expect(test.state().context).toEqual([report]);
+    expect(test.state().preparingDraft).toBeNull();
+  });
+
+  it('does not overwrite text typed after the composer cleared', async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const test = harness({
+      contextPort: agentContextPort({
+        resolve: async () => {
+          await gate;
+          throw new AgentContextError('not-found', 'gone');
+        },
+      }),
+    });
+    test.goLive();
+    test.setState({ context: [report], draft: 'Summarise it' });
+
+    const sending = test.dispatcher.send('Summarise it');
+    await Promise.resolve();
+    expect(test.state().draft).toBe('');
+    test.setState({ draft: 'Newer idea' });
+    release();
+
+    await expect(sending).resolves.toEqual({ ok: false, reason: 'stale' });
+    expect(test.state().draft).toBe('Newer idea');
   });
 
   it('puts a prompt on a live socket with its bound context rendered in', async () => {

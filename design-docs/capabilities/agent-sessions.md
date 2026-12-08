@@ -112,11 +112,13 @@ for unsent text.
   whether the file still exists before retrying. This fallback does not change
   the project-tool requirement for text content edits and writes.
 
-- Capture text, context, and choices on Send. Clear only the accepted snapshot.
-  Refused delivery retains it; uncertain delivery forbids automatic resend.
-  Show that snapshot as a pending user message while resolving context or
-  starting the session. It becomes a sent message only after transport acceptance;
-  preparation failure or cancellation removes the pending bubble and keeps the draft.
+- Capture text, context, and choices on Send. Clear the composer as soon as access
+  and validation pass, keeping that snapshot beside the pending message. Refused
+  delivery or cancellation restores it only while the composer is still empty;
+  newer typing is never overwritten. Uncertain delivery forbids automatic resend.
+  Show the snapshot as a pending user message while resolving context or starting
+  the session. It becomes a sent message only after transport acceptance;
+  preparation failure or cancellation removes the pending bubble and restores the draft.
 - One turn runs per conversation. Follow-ups queue explicitly and advance on
   their own; the queue never needs starting. Stop ends only the running turn,
   and once it is confirmed the next queued message goes. Failure, connection

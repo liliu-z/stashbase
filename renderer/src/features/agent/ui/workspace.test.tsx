@@ -247,7 +247,7 @@ describe('Agent workspace', () => {
     const composer = screen.getByRole('textbox', { name: 'Message' });
     typeInto(composer, 'Inspect the workspace');
     await userEvent.click(screen.getByRole('button', { name: 'Send' }));
-    expect(draftOf(runtime)).toBe('Inspect the workspace');
+    expect(draftOf(runtime)).toBe('');
     // A cold native session has not reported ready yet. Its startup must
     // not hold back the reader's own message or put anything on the wire.
     expect(within(screen.getByRole('log')).getByText('Inspect the workspace')).not.toBeNull();

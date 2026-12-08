@@ -151,11 +151,6 @@ export function createAgentSessionRuntime({
     });
     transition({
       at: Date.now(),
-      clearDraft: prompt.draft
-        ? state().draft === prompt.draft.text &&
-          state().context === prompt.draft.context &&
-          state().skill === prompt.draft.skill
-        : false,
       ...(titleHint ? { titleHint } : {}),
       context: prompt.context,
       id: blockId,

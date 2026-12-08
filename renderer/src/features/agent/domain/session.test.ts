@@ -345,14 +345,32 @@ describe('Agent session domain', () => {
       null,
     );
 
-    const sent = transitionAgentSession(refused, {
+    const cleared = transitionAgentSession(refused, {
+      draft: { context, skill: null, text: 'Summarize @papers/report.pdf' },
+      kind: 'clear-draft-for-send',
+      prompt: {
+        context,
+        id: 'pending-1',
+        skill: null,
+        text: 'Summarize @papers/report.pdf',
+      },
+    });
+    expect(cleared).toMatchObject({ context: [], contextIssue: null, draft: '' });
+
+    const sent = transitionAgentSession(cleared, {
       at: 7,
       context,
       id: 'user-1',
       text: 'Summarize @papers/report.pdf',
       kind: 'submit-prompt',
     });
-    expect(sent).toMatchObject({ context: [], contextIssue: null, draft: '' });
+    expect(sent).toMatchObject({
+      context: [],
+      contextIssue: null,
+      draft: '',
+      preparingDraft: null,
+      preparingPrompt: null,
+    });
     expect(sent.transcript).toEqual([
       { at: 7, context, id: 'user-1', kind: 'user', text: 'Summarize @papers/report.pdf' },
     ]);
@@ -390,7 +408,19 @@ describe('Agent session domain', () => {
     expect(armed.skill).toBe('review');
     expect(agentSessionIsBlank(armed)).toBe(false);
 
-    const sent = transitionAgentSession(armed, {
+    const cleared = transitionAgentSession(armed, {
+      draft: { context: [], skill: 'review', text: 'Check the intro' },
+      kind: 'clear-draft-for-send',
+      prompt: {
+        context: [],
+        id: 'pending-1',
+        skill: 'review',
+        text: '/review Check the intro',
+      },
+    });
+    expect(cleared.skill).toBe(null);
+
+    const sent = transitionAgentSession(cleared, {
       at: 9,
       context: [],
       id: 'user-1',
@@ -398,6 +428,7 @@ describe('Agent session domain', () => {
       kind: 'submit-prompt',
     });
     expect(sent.skill).toBe(null);
+    expect(sent.preparingDraft).toBe(null);
     expect(sent.transcript).toEqual([
       { at: 9, id: 'user-1', kind: 'user', text: '/review Check the intro' },
     ]);

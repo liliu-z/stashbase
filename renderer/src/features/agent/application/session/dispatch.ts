@@ -161,7 +161,7 @@ export function createPromptDispatcher({
       ledger.takeHeld();
     },
     async send(text, options = {}) {
-      let opening = state();
+      const opening = state();
       if (disposed() || agentSessionIsBusy(opening) || opening.delivery === 'unknown' || sending) {
         return { ok: false, reason: 'busy' };
       }
@@ -194,28 +194,35 @@ export function createPromptDispatcher({
         refuse('This skill is unavailable. Remove it or select another skill before sending.');
         return { ok: false, reason: 'stale' };
       }
-      if (!queued && !opening.draft && text.trim()) {
-        transition({ kind: 'set-draft', draft: text });
-        opening = state();
-      }
       const captured = generation;
       const draft = queued
         ? undefined
-        : { text: opening.draft, context: opening.context, skill: opening.skill };
+        : {
+            text: opening.draft || (text.trim() ? text : ''),
+            context: opening.context,
+            skill: opening.skill,
+          };
+      const promptSnapshot = {
+        id: crypto.randomUUID(),
+        text: skill ? `/${skill.label} ${prompt}`.trimEnd() : prompt,
+        context,
+        skill: skillId,
+      };
+      // Validation has passed: clear the composer now, keeping the snapshot
+      // beside the pending prompt. A refusal, startup failure or Stop puts it
+      // back only when the reader has not typed something newer since.
+      const restore = () => {
+        if (draft) transition({ kind: 'restore-preparing-draft' });
+      };
       sending = true;
-      transition({
-        kind: 'delivery',
-        value: 'preparing',
-        prompt: {
-          id: crypto.randomUUID(),
-          text: skill ? `/${skill.label} ${prompt}`.trimEnd() : prompt,
-          context,
-          skill: skillId,
-        },
-      });
+      if (draft) transition({ kind: 'clear-draft-for-send', draft, prompt: promptSnapshot });
+      else transition({ kind: 'delivery', value: 'preparing', prompt: promptSnapshot });
       try {
         const lines = await resolveLines(context);
-        if (disposed() || captured !== generation) return { ok: false, reason: 'disconnected' };
+        if (disposed() || captured !== generation) {
+          if (!disposed()) restore();
+          return { ok: false, reason: 'disconnected' };
+        }
         const current = state();
         const currentStale = staleContext(
           validateContext(context, {
@@ -225,20 +232,24 @@ export function createPromptDispatcher({
           }),
         );
         if (currentStale.length) {
+          restore();
           refuse(currentStale[0]?.reason ?? 'Review the request context before sending.');
           return { ok: false, reason: 'stale' };
         }
         if (lines === 'stale') {
+          restore();
           refuse('That file is no longer in this project.');
           return { ok: false, reason: 'stale' };
         }
-        if (agentTurnIsActive(current.connection)) return { ok: false, reason: 'busy' };
+        if (agentTurnIsActive(current.connection)) {
+          restore();
+          return { ok: false, reason: 'busy' };
+        }
         const pending: PendingPrompt = {
           context,
           display: prompt,
           skill,
           wire: renderPromptContext(prompt, lines),
-          ...(draft ? { draft } : {}),
           ...(queued ? { queuedId: queued.id } : {}),
         };
         if (current.connection.kind === 'draft') {
@@ -246,11 +257,19 @@ export function createPromptDispatcher({
           start();
           return { ok: true };
         }
-        if (current.connection.kind !== 'live') return { ok: false, reason: 'disconnected' };
+        if (current.connection.kind !== 'live') {
+          restore();
+          return { ok: false, reason: 'disconnected' };
+        }
         const sent = submit(pending);
-        if (!sent)
+        if (!sent) {
+          restore();
           refuse('The request was not sent. Your input was kept; reconnect and try again.');
+        }
         return sent ? { ok: true } : { ok: false, reason: 'disconnected' };
+      } catch (error) {
+        restore();
+        throw error;
       } finally {
         if (captured === generation) {
           sending = false;

@@ -1,13 +1,7 @@
 /** The reducer and selectors keep transport state separate from turn outcomes.
  * Transcript work belongs to session-transcript; one exhaustive switch owns
  * the connection, composer, catalog and project scope. */
-import { supportedEffort } from './model-choice';
-import {
-  agentActiveTurn,
-  agentTurnIsActive,
-  skillCatalogOf,
-  agentSkills,
-} from './session-selectors';
+import { agentActiveTurn, agentTurnIsActive } from './session-selectors';
 export {
   agentReconnectAttempt,
   agentTurnIsActive,
@@ -25,6 +19,7 @@ export {
   agentWorkStatus,
   agentSessionIsBusy,
 } from './session-selectors';
+import { restorePreparingDraft, transitionComposer } from './session-draft';
 import {
   type AgentActiveTurn,
   type AgentConnection,
@@ -94,6 +89,7 @@ export function transitionAgentSession(
       return {
         ...state,
         preparingPrompt: null,
+        ...restorePreparingDraft(state),
         ...returnSteers(state),
         queuePaused: true,
         delivery: agentTurnIsActive(state.connection)
@@ -124,11 +120,20 @@ export function transitionAgentSession(
         ...state,
         delivery: action.value,
         preparingPrompt: action.value === 'preparing' ? (action.prompt ?? null) : null,
+        // A send that reached `delivery` is no longer holding a composer
+        // snapshot; only the clear action may leave one available to restore.
+        preparingDraft: null,
       };
     case 'pause-queue':
       return { ...state, queuePaused: action.paused };
     case 'reset-draft-connection':
-      return { ...state, connection: { kind: 'draft' }, delivery: 'idle', preparingPrompt: null };
+      return {
+        ...state,
+        ...restorePreparingDraft(state),
+        connection: { kind: 'draft' },
+        delivery: 'idle',
+        preparingPrompt: null,
+      };
     case 'select-agent':
       return {
         ...state,
@@ -152,41 +157,15 @@ export function transitionAgentSession(
       return { ...state, model: action.model };
     case 'set-effort':
       return { ...state, effort: action.effort };
-    case 'models': {
-      const catalogIds = new Set(action.models.map((model) => model.id));
-      const unavailable = state.model !== null && !catalogIds.has(state.model);
-      const fallback = action.fallback || (state.agent !== 'codex' && unavailable);
-      const next = {
-        ...state,
-        activeModel: action.activeModel ?? state.activeModel,
-        models: action.models,
-        model: fallback ? null : state.model,
-      };
-      const effort = state.effort ?? action.effort ?? null;
-      return { ...next, effort: state.agent === 'codex' ? effort : supportedEffort(next, effort) };
-    }
-    case 'skills': {
-      const catalogIds = new Set(action.skills.map((skill) => skill.id));
-      return {
-        ...state,
-        skill: state.skill && !catalogIds.has(state.skill) ? null : state.skill,
-        skillCatalog: skillCatalogOf(action),
-      };
-    }
+    case 'clear-draft-for-send':
+    case 'restore-preparing-draft':
+    case 'models':
+    case 'skills':
     case 'set-skill':
-      return {
-        ...state,
-        skill:
-          action.skill && agentSkills(state.skillCatalog).some((skill) => skill.id === action.skill)
-            ? action.skill
-            : null,
-      };
     case 'set-draft':
-      return { ...state, contextIssue: null, draft: action.draft };
     case 'set-context':
-      return { ...state, context: action.context, contextIssue: null };
     case 'set-context-issue':
-      return { ...state, contextIssue: action.message };
+      return transitionComposer(state, action);
     case 'request-composer-focus':
       return { ...state, composerFocusRequested: action.requested };
     case 'set-queue':
@@ -199,13 +178,11 @@ export function transitionAgentSession(
       return {
         ...state,
         preparingPrompt: null,
+        preparingDraft: null,
         connection: withTurn(state.connection, { promptBlockId: action.id }),
         delivery: 'idle',
         title: !state.titleEdited && action.titleHint ? action.titleHint : state.title,
-        context: action.clearDraft === false ? state.context : [],
         contextIssue: null,
-        draft: action.clearDraft === false ? state.draft : '',
-        skill: action.clearDraft === false ? state.skill : null,
         transcript: appendBlock(state.transcript, {
           at: action.at,
           ...(action.context.length > 0 ? { context: action.context } : {}),
@@ -337,6 +314,7 @@ export function transitionAgentSession(
             };
       return {
         ...state,
+        ...restorePreparingDraft(state),
         ...returnSteers(state),
         queuePaused: true,
         preparingPrompt: null,
@@ -354,6 +332,7 @@ export function transitionAgentSession(
       return {
         ...state,
         preparingPrompt: null,
+        preparingDraft: null,
         // New-chat preferences must not override the resumed native conversation.
         model: null,
         activeModel: null,
@@ -374,6 +353,7 @@ export function transitionAgentSession(
       return {
         ...state,
         preparingPrompt: null,
+        ...restorePreparingDraft(state),
         connection: { kind: 'retired' },
         delivery: 'stopped',
         queuePaused: true,
@@ -381,7 +361,12 @@ export function transitionAgentSession(
         ...retireQueue(state),
       };
     case 'dispose':
-      return { ...state, connection: { kind: 'disposed' }, preparingPrompt: null };
+      return {
+        ...state,
+        connection: { kind: 'disposed' },
+        preparingPrompt: null,
+        preparingDraft: null,
+      };
     default: {
       const unreachable: never = action;
       return unreachable;
