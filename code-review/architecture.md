@@ -806,8 +806,8 @@ The updater re-enables the window and can be retried after the draft is resolved
   it through its pending-message presentation; it is neither native history nor a
   delivered turn. Transport acceptance replaces it with one committed transcript
   block. The composer clears when that snapshot is taken. Refusal, cancellation,
-  retirement and disposal restore it only while the composer is still empty, so a
-  newer draft is never overwritten.
+  and retirement restore it only while the composer is still empty, so a newer
+  draft is never overwritten; disposal clears it.
 - Unstarted means no session/transcript/turn; blank also means no pending user work.
   Blank chats may follow the window and be reused; user work pins scope. Runtime
   adoption preserves drafts, source bindings, and transient upload bytes. Catalog

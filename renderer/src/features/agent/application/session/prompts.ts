@@ -15,7 +15,6 @@ export interface PendingPrompt {
   skill: AgentSkill | null;
   wire: string;
   queuedId?: string;
-  draft?: { text: string; context: AgentContextItem[]; skill: string | null };
 }
 
 /** What went out for one user turn: the wire text a retry resends exactly,

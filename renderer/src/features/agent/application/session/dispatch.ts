@@ -161,7 +161,7 @@ export function createPromptDispatcher({
       ledger.takeHeld();
     },
     async send(text, options = {}) {
-      let opening = state();
+      const opening = state();
       if (disposed() || agentSessionIsBusy(opening) || opening.delivery === 'unknown' || sending) {
         return { ok: false, reason: 'busy' };
       }
@@ -194,14 +194,14 @@ export function createPromptDispatcher({
         refuse('This skill is unavailable. Remove it or select another skill before sending.');
         return { ok: false, reason: 'stale' };
       }
-      if (!queued && !opening.draft && text.trim()) {
-        transition({ kind: 'set-draft', draft: text });
-        opening = state();
-      }
       const captured = generation;
       const draft = queued
         ? undefined
-        : { text: opening.draft, context: opening.context, skill: opening.skill };
+        : {
+            text: opening.draft || (text.trim() ? text : ''),
+            context: opening.context,
+            skill: opening.skill,
+          };
       const promptSnapshot = {
         id: crypto.randomUUID(),
         text: skill ? `/${skill.label} ${prompt}`.trimEnd() : prompt,
@@ -220,7 +220,7 @@ export function createPromptDispatcher({
       try {
         const lines = await resolveLines(context);
         if (disposed() || captured !== generation) {
-          restore();
+          if (!disposed()) restore();
           return { ok: false, reason: 'disconnected' };
         }
         const current = state();
@@ -250,7 +250,6 @@ export function createPromptDispatcher({
           display: prompt,
           skill,
           wire: renderPromptContext(prompt, lines),
-          ...(draft ? { draft } : {}),
           ...(queued ? { queuedId: queued.id } : {}),
         };
         if (current.connection.kind === 'draft') {

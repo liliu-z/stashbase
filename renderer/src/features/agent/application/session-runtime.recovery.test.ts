@@ -357,6 +357,90 @@ describe('conversation recovery and pending work', () => {
     expect(fake.sent.filter((command) => command.kind === 'prompt')).toHaveLength(0);
   });
 
+  it('restores a cleared draft on folder retirement only when the composer is still empty', async () => {
+    const fake = agentSessionPort();
+    const session = createAgentSessionRuntime({
+      agent: 'codex',
+      autostart: false,
+      id: 'chat',
+      port: fake.port,
+      scheduler: heldScheduler().scheduler,
+      scope: { kind: 'folder', path: '/project' },
+    });
+    sessions.push(session);
+    session.setDraft('Unsent before retirement');
+    await session.sendPrompt();
+    expect(session.store.getState().draft).toBe('');
+
+    session.retire('/project');
+
+    expect(session.store.getState()).toMatchObject({
+      connection: { kind: 'retired' },
+      draft: 'Unsent before retirement',
+      preparingDraft: null,
+      preparingPrompt: null,
+    });
+
+    // Newer input typed before retirement is never overwritten.
+    const edited = createAgentSessionRuntime({
+      agent: 'codex',
+      autostart: false,
+      id: 'chat-edited',
+      port: fake.port,
+      scheduler: heldScheduler().scheduler,
+      scope: { kind: 'folder', path: '/project' },
+    });
+    sessions.push(edited);
+    edited.setDraft('First draft');
+    await edited.sendPrompt();
+    edited.setDraft('Newer draft');
+
+    edited.retire('/project');
+
+    expect(edited.store.getState()).toMatchObject({
+      connection: { kind: 'retired' },
+      draft: 'Newer draft',
+      preparingDraft: null,
+    });
+  });
+
+  it('clears a held preparingDraft when begin-restore replaces the conversation', async () => {
+    const fake = agentSessionPort({
+      replay: vi.fn(async () => {
+        throw new Error('offline');
+      }),
+    });
+    const session = createAgentSessionRuntime({
+      agent: 'codex',
+      autostart: false,
+      id: 'chat',
+      port: fake.port,
+      scheduler: heldScheduler().scheduler,
+      scope: { kind: 'folder', path: '/project' },
+    });
+    sessions.push(session);
+    session.setDraft('Old unsent draft');
+    await session.sendPrompt();
+    expect(session.store.getState().preparingDraft).toMatchObject({ text: 'Old unsent draft' });
+
+    await expect(
+      session.restore({
+        agent: 'codex',
+        hasContent: true,
+        id: 'native-1',
+        lastModified: 1,
+        scope: { kind: 'folder', path: '/project' },
+        title: 'Previous chat',
+      }),
+    ).resolves.toBe(false);
+
+    expect(session.store.getState()).toMatchObject({
+      draft: '',
+      preparingDraft: null,
+      preparingPrompt: null,
+    });
+  });
+
   it('preserves newer input during preparation and cancels a later preparation before sending', async () => {
     const fake = agentSessionPort();
     let release: (() => void) | undefined;

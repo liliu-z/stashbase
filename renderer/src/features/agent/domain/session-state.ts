@@ -296,7 +296,6 @@ type AgentSessionLocalAction =
       text: string;
       context: AgentContextItem[];
       at: number;
-      clearDraft?: boolean;
       titleHint?: string;
     }
   | { kind: 'append-text'; id: string; delta: string }

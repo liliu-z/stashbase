@@ -143,9 +143,7 @@ export function transitionAgentSession(
         skill: null,
       };
     case 'restore-preparing-draft':
-      return state.preparingDraft
-        ? restoreClearedDraft(state, state.preparingDraft)
-        : state;
+      return state.preparingDraft ? restoreClearedDraft(state, state.preparingDraft) : state;
     case 'pause-queue':
       return { ...state, queuePaused: action.paused };
     case 'reset-draft-connection': {
@@ -231,10 +229,7 @@ export function transitionAgentSession(
         connection: withTurn(state.connection, { promptBlockId: action.id }),
         delivery: 'idle',
         title: !state.titleEdited && action.titleHint ? action.titleHint : state.title,
-        context: action.clearDraft === false ? state.context : [],
         contextIssue: null,
-        draft: action.clearDraft === false ? state.draft : '',
-        skill: action.clearDraft === false ? state.skill : null,
         transcript: appendBlock(state.transcript, {
           at: action.at,
           ...(action.context.length > 0 ? { context: action.context } : {}),
@@ -297,13 +292,13 @@ export function transitionAgentSession(
         ),
       };
     case 'settle-turn': {
-      const delivery: AgentSessionState['delivery'] =
+      const delivery =
         state.delivery === 'stopping'
           ? 'stopped'
           : state.delivery === 'failed' || action.isError
             ? 'failed'
             : 'completed';
-      const next = {
+      return {
         ...state,
         ...returnSteers(state),
         connection: withTurn(state.connection, null),
@@ -321,7 +316,6 @@ export function transitionAgentSession(
           delivery,
         ),
       };
-      return next;
     }
     case 'append-notice':
       return {
@@ -332,24 +326,22 @@ export function transitionAgentSession(
           text: action.message,
         }),
       };
-    case 'turn-fail': {
-      const next = {
+    case 'turn-fail':
+      return {
         ...state,
         preparingPrompt: null,
         ...returnSteers(state),
-        delivery: 'failed' as const,
+        delivery: 'failed',
         queuePaused: true,
         connection: withTurn(state.connection, null),
         transcript: appendBlock(settlePendingTools(state.transcript, 'error'), {
           failure: action.failure,
           id: action.id,
-          kind: 'error' as const,
+          kind: 'error',
           retryablePrompt: action.retryablePrompt,
           text: action.message,
         }),
       };
-      return next;
-    }
     case 'settle-error':
       return { ...state, transcript: settleErrorBlock(state.transcript, action.id) };
     case 'fail':
@@ -387,6 +379,7 @@ export function transitionAgentSession(
       return {
         ...state,
         preparingPrompt: null,
+        preparingDraft: null,
         // New-chat preferences must not override the resumed native conversation.
         model: null,
         activeModel: null,
@@ -403,17 +396,18 @@ export function transitionAgentSession(
         nativeSessionId: action.nativeSessionId,
         transcript: action.transcript,
       };
-    case 'retire':
-      return {
+    case 'retire': {
+      const next = {
         ...state,
         preparingPrompt: null,
-        preparingDraft: null,
-        connection: { kind: 'retired' },
-        delivery: 'stopped',
+        connection: { kind: 'retired' as const },
+        delivery: 'stopped' as const,
         queuePaused: true,
         contextIssue: null,
         ...retireQueue(state),
       };
+      return state.preparingDraft ? restoreClearedDraft(next, state.preparingDraft) : next;
+    }
     case 'dispose':
       return {
         ...state,
