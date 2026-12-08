@@ -89,9 +89,11 @@ describe('workspace layout', () => {
     expect(screen.getByTestId('titlebar')).not.toBeNull();
   });
 
-  it('keeps the panes mounted but hidden while no folder is open', () => {
+  it('omits the sidebar and keeps the panes hidden while no folder is open', () => {
     mount({ hasActiveFolder: false });
 
+    expect(screen.queryByTestId('sidebar')).toBeNull();
+    expect(screen.getByTestId('titlebar')).not.toBeNull();
     // Mounted, so the Agent keeps its transcript across a folder change, and
     // out of the accessibility tree, so the welcome has the section to itself.
     expect(screen.getByTestId('panes').parentElement?.getAttribute('aria-hidden')).toBe('true');

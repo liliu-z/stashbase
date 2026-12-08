@@ -5,7 +5,7 @@
  * in its own window, or focuses the window already showing it; removing a
  * project stays on the welcome screen.
  */
-import { useMutation, useQuery } from '@tanstack/react-query';
+import { useQuery } from '@tanstack/react-query';
 import { motion } from 'framer-motion';
 import {
   ChevronDown,
@@ -40,13 +40,13 @@ import {
   parentFolderPath,
 } from '@/features/workspace/domain/project';
 import type { ProjectEntry } from '@/features/workspace/hooks/use-project-entry';
+import { useRevealFolder } from '@/features/workspace/hooks/use-reveal-folder';
 import { FOCUS_RING } from '@/lib/focus-ring';
 import { fontWeights } from '@/lib/font-weight';
 import { useShape } from '@/lib/shape-context';
 import { spring } from '@/lib/springs';
 import { useMotionTier } from '@/lib/use-motion-tier';
 import { cn } from '@/lib/utils';
-import { useRequestSignals } from '@/shared/runtime/use-request-signals';
 import { FailureLine } from '@/shared/ui/failure-notice';
 
 export interface ProjectSidebarProps {
@@ -90,11 +90,7 @@ export function ProjectSidebar({
   revealLabel,
 }: ProjectSidebarProps) {
   const project = useQuery(projectQuery(api));
-  // A second reveal replaces the one still in flight, and unmounting drops it.
-  const signalFor = useRequestSignals<'reveal'>();
-  const reveal = useMutation({
-    mutationFn: (path: string) => api.revealFolder(path, signalFor('reveal')),
-  });
+  const reveal = useRevealFolder(api);
   // The section header is the kit's collapsible group label, fed the group
   // context by hand: the region it folds is the sidebar's filling pane
   // column, which a measured-height group could not hold, so the fold lives

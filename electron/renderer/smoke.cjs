@@ -473,15 +473,21 @@ app
       while (document.body.dataset.bootSettled !== '1' && Date.now() < deadline) {
         await new Promise((resolve) => setTimeout(resolve, 25));
       }
-      const toggle = document.querySelector('button[aria-label="Show files sidebar"]');
-      if (!toggle) throw new Error('new window did not reach Welcome');
-      toggle.click();
-      while (Date.now() < deadline) {
-        const response = await window.stashbase.workspaceSession.read();
-        if (response.session?.shell.sidebarOpen === true) return;
-        await new Promise((resolve) => setTimeout(resolve, 25));
-      }
-      throw new Error('sidebar change was not persisted');
+      const reachedWelcome =
+        document.querySelector('h1')?.textContent?.trim() === 'StashBase' &&
+        document.querySelector('button[aria-label="Settings"]') !== null &&
+        document.querySelector('button[aria-label="Show files sidebar"]') === null;
+      if (!reachedWelcome) throw new Error('new window did not reach Welcome');
+      const written = await window.stashbase.workspaceSession.write({
+        version: 1,
+        activeFolderPath: null,
+        folders: [],
+        shell: { agentPaneWidth: 640, sidebarOpen: false, sidebarWidth: 288 },
+      });
+      if (!written.ok) throw new Error('welcome layout write failed');
+      const response = await window.stashbase.workspaceSession.read();
+      if (response.session?.shell.agentPaneWidth === 640) return;
+      throw new Error('layout change was not persisted');
     })()`);
     const reopenedStore = workspaceSession.createWorkspaceSessionStore({ filePath: sessionFile });
     assert.deepEqual((await reopenedStore.read()).folders, savedSession.folders);

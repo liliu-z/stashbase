@@ -1,5 +1,6 @@
 /** Composes the window title row across welcome, document, and Chat states. */
 import { AnimatePresence, motion } from 'framer-motion';
+import type { ReactNode } from 'react';
 
 import type { SidebarMode } from '@/app/composition/commands/use-workspace-commands';
 import { Button } from '@/components/ui/button';
@@ -58,6 +59,7 @@ export function WorkspaceTitlebar({
   onToggleChatPane,
   sidebarNotices,
   tabMenu,
+  welcomeActions,
 }: {
   agent: AgentWorkspaceRuntime;
   chatPaneOpen: boolean;
@@ -74,6 +76,8 @@ export function WorkspaceTitlebar({
   sidebarNotices: boolean;
   /** Showing a tab's file on disk and copying its path, for the tab menu. */
   tabMenu?: DocumentTabMenuActions | undefined;
+  /** Compact Settings and Account controls shown on Welcome while no sidebar is mounted. */
+  welcomeActions?: ReactNode;
 }) {
   const PanelRight = useIcon('panel-right');
   // The compact square, the one the sidebar's band draws its toggle and
@@ -89,19 +93,21 @@ export function WorkspaceTitlebar({
   // While the sidebar is on screen the collapse control lives in its own
   // header; this titlebar hosts the reopening trigger only once the sidebar
   // is away (or renders as a sheet), in the same window corner it left.
-  const showsTrigger = isMobile || !open;
+  // Welcome has no sidebar, so it omits the trigger entirely.
+  const showsTrigger = hasActiveFolder && (isMobile || !open);
   return (
-    <header className="workspace-titlebar relative flex h-11 shrink-0 items-center border-b border-border px-2">
+    <header className="workspace-titlebar @container relative flex h-11 shrink-0 items-center border-b border-border px-2">
       {/* Welcome is centred on the whole row, not on the slot between the
        *  corners: the left corner also holds the traffic lights' room, so the
        *  slot's centre sits right of the window's and the word would miss the
        *  lockup centred beneath it. It takes no pointer, so the corner's
-       *  trigger stays reachable under it. */}
+       *  trigger stays reachable under it, and steps aside in narrow windows so
+       *  the right-hand Settings and Account controls never collide with it. */}
       <AnimatePresence initial={false}>
         {!hasActiveFolder && (
           <motion.div
             {...FADE}
-            className="pointer-events-none absolute inset-0 flex items-center justify-center"
+            className="pointer-events-none absolute inset-0 hidden items-center justify-center @min-[38rem]:flex"
             key="welcome"
           >
             <span className="truncate text-caption font-medium text-foreground">Welcome</span>
@@ -219,6 +225,10 @@ export function WorkspaceTitlebar({
               <PanelRight aria-hidden="true" />
             </Button>
           </Tooltip>
+        </div>
+      ) : !hasActiveFolder && welcomeActions ? (
+        <div className="workspace-titlebar-controls flex shrink-0 items-center">
+          {welcomeActions}
         </div>
       ) : (
         <div aria-hidden="true" className="size-7 shrink-0" />

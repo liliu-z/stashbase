@@ -259,7 +259,8 @@ describe('project welcome', () => {
     });
 
     const user = userEvent.setup();
-    await user.click(await screen.findByRole('button', { name: 'Remove Notes' }));
+    await user.click(await screen.findByRole('button', { name: 'Actions for Notes' }));
+    await user.click(await screen.findByRole('menuitem', { name: 'Remove from recent' }));
 
     expect(await screen.findByRole('heading', { name: 'Remove this project?' })).not.toBeNull();
     await user.click(screen.getByRole('button', { name: 'Remove' }));
@@ -416,8 +417,8 @@ describe('project welcome', () => {
 
     const heading = await screen.findByRole('heading', { level: 1, name: 'StashBase' });
     const dropSurface = heading.closest('[class*="relative"]') as HTMLElement;
-    const removeButton = screen.getByRole('button', { name: 'Remove Existing' });
-    await user.click(removeButton);
+    await user.click(screen.getByRole('button', { name: 'Actions for Existing' }));
+    await user.click(await screen.findByRole('menuitem', { name: 'Remove from recent' }));
     const dialog = await screen.findByRole('dialog');
 
     fireDrag(dialog, 'dragenter', transfer(['Files'], [folderItem]));
@@ -427,5 +428,52 @@ describe('project welcome', () => {
     fireDrag(dialog, 'drop', transfer(['Files'], [folderItem]));
     fireDrag(dropSurface, 'drop', transfer(['Files'], [folderItem]));
     expect(resolveDroppedFolder).not.toHaveBeenCalled();
+  });
+
+  it('shows a retry recovery state when loading projects fails', async () => {
+    const load = vi
+      .fn<ProjectRegistryPort['load']>()
+      .mockRejectedValueOnce(new ProjectError('unavailable', 'Disk offline'))
+      .mockResolvedValueOnce(emptyProject);
+    renderWelcome({ api: { load } });
+
+    expect(await screen.findByText('Projects unavailable.')).not.toBeNull();
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: 'Retry' }));
+    await waitFor(() =>
+      expect(screen.getByText('Projects you open will appear here.')).not.toBeNull(),
+    );
+  });
+
+  it('reveals a recent folder from its row menu and reports when it cannot be shown', async () => {
+    const revealFolder = vi
+      .fn<ProjectRegistryPort['revealFolder']>()
+      .mockResolvedValueOnce(undefined)
+      .mockRejectedValueOnce(new ProjectError('unavailable', 'Folder missing'));
+    const withRecent = projectRegistrySnapshot({
+      activeFolder: null,
+      projects: [
+        { favorite: false, openedAt: '2026-12-07T00:00:00.000Z', path: '/home/person/Notes' },
+      ],
+    });
+    renderWelcome({
+      api: { load: vi.fn(async () => withRecent), revealFolder },
+      revealLabel: 'Show in Finder',
+    });
+
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('button', { name: 'Actions for Notes' }));
+    await user.click(await screen.findByRole('menuitem', { name: 'Show in Finder' }));
+    await waitFor(() =>
+      expect(revealFolder).toHaveBeenCalledWith('/home/person/Notes', expect.any(AbortSignal)),
+    );
+
+    await user.click(screen.getByRole('button', { name: 'Actions for Notes' }));
+    await user.click(await screen.findByRole('menuitem', { name: 'Show in Finder' }));
+    expect(
+      await screen.findByText(
+        'The project folder could not be shown. Check that it is still available.',
+      ),
+    ).not.toBeNull();
   });
 });

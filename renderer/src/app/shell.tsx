@@ -22,7 +22,11 @@ import {
   type DocumentSelection,
 } from '@/features/documents/public';
 import { useFolderStatus } from '@/features/preparation/public';
-import { AccountProvider, useSearchKeyConfigured } from '@/features/settings/public';
+import {
+  AccountProvider,
+  TitlebarAccountControls,
+  useSearchKeyConfigured,
+} from '@/features/settings/public';
 import { UpdatePreview, useUpdateNotice, useUpdatePreview } from '@/features/updates/public';
 import {
   ProjectWelcome,
@@ -225,6 +229,7 @@ function WorkspaceWindow() {
   const updateNotice = useUpdateNotice(dependencies.updates);
   const updatePreview = useUpdatePreview(import.meta.env.DEV);
   const notices = workspaceNoticeSlots({
+    hasActiveFolder: activeFolder !== null,
     notices: chrome.notices,
     preview: updatePreview.notice !== null,
     update: updatePreview.notice ?? updateNotice,
@@ -293,7 +298,7 @@ function WorkspaceWindow() {
                     onShow={(previewStatus) => {
                       updatePreview.show(previewStatus);
                       closeDeveloper();
-                      session.runtime.setSidebarOpen(true);
+                      if (activeFolder !== null) session.runtime.setSidebarOpen(true);
                       chrome.settings.close();
                     }}
                     onStop={updatePreview.stop}
@@ -367,6 +372,15 @@ function WorkspaceWindow() {
             documents={documents}
             hasActiveFolder={activeFolder !== null}
             mode={chrome.navigator.mode}
+            welcomeActions={
+              session.status.kind === 'restoring' ? undefined : (
+                <TitlebarAccountControls
+                  agentRuntimeApi={dependencies.settings.agentRuntimeApi}
+                  onOpenAccount={() => chrome.settings.openSettings('account')}
+                  onOpenSettings={() => chrome.settings.openSettings()}
+                />
+              )
+            }
           />
         }
         welcome={
@@ -375,6 +389,7 @@ function WorkspaceWindow() {
             gallery={gallery.band}
             entry={entry}
             isRestoringSession={session.status.kind === 'restoring'}
+            revealLabel={dependencies.workspace.revealLabel}
           />
         }
       />

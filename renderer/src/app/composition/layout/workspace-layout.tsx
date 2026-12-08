@@ -11,6 +11,8 @@ import type { ReactNode } from 'react';
 
 import { SidebarInset, SidebarProvider } from '@/components/ui/sidebar';
 import type { WorkspaceSessionController } from '@/features/workspace/public';
+import { useShape } from '@/lib/shape-context';
+import { cn } from '@/lib/utils';
 
 import '@/app/shell.css';
 
@@ -46,22 +48,31 @@ export function WorkspaceLayout({
   titlebar,
   welcome,
 }: WorkspaceComposition) {
+  const shape = useShape();
   return (
     <SidebarProvider
       className="workspace-shell h-svh min-h-0 overflow-hidden bg-surface-1"
       persist={false}
-      onOpenChange={session.runtime.setSidebarOpen}
+      onOpenChange={(next) => {
+        if (hasActiveFolder) session.runtime.setSidebarOpen(next);
+      }}
       onWidthChange={(width) => {
         const pixels = Number.parseFloat(width);
         if (Number.isFinite(pixels)) session.runtime.setSidebarWidth(pixels);
       }}
-      open={session.shell.sidebarOpen}
+      open={hasActiveFolder ? session.shell.sidebarOpen : false}
+      {...(hasActiveFolder ? {} : { shortcut: null })}
       width={`${session.shell.sidebarWidth}px`}
     >
       {dialogs}
-      {sidebar}
+      {hasActiveFolder && sidebar}
 
-      <SidebarInset className="min-h-0 overflow-hidden">
+      <SidebarInset
+        className={cn(
+          'min-h-0 overflow-hidden',
+          !hasActiveFolder && cn('m-2 bg-surface-2 shadow-surface-2', shape.card),
+        )}
+      >
         {titlebar}
         {notices}
 
