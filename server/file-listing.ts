@@ -13,7 +13,7 @@ import {
   type ViewerFormat,
 } from './format.ts';
 import {
-  FILESYSTEM_SCAN_YIELD_EVERY,
+  createEventLoopYielder,
   isCloudPlaceholderName,
   isHiddenDirName,
   isIndexExcludedDirName,
@@ -173,7 +173,7 @@ async function scanWorkspaceFileAsync(entry: fs.Dirent, rel: string, full: strin
 }
 
 interface AsyncScanState {
-  entriesSinceYield: number;
+  maybeYield: () => Promise<void> | undefined;
 }
 
 /** Async counterpart for request handling. It preserves the workspace tree's exact
@@ -200,11 +200,8 @@ async function scanDirectoryAsync(
   const folders: FolderEntry[] = [];
 
   for (const e of workspaceDirectoryEntries(entries, opts)) {
-    state.entriesSinceYield += 1;
-    if (state.entriesSinceYield >= FILESYSTEM_SCAN_YIELD_EVERY) {
-      state.entriesSinceYield = 0;
-      await new Promise<void>((resolve) => setImmediate(resolve));
-    }
+    const wait = state.maybeYield();
+    if (wait) await wait;
     const rel = prefix ? `${prefix}/${e.name}` : e.name;
     const full = path.join(dir, e.name);
 
@@ -228,7 +225,7 @@ async function scanDirectoryAsync(
 }
 
 export async function listFilesAndFoldersAsync(opts: FolderListingOptions = {}): Promise<FolderListing> {
-  const scanResult = await scanDirectoryAsync(folderRoot(), '', { entriesSinceYield: 0 }, opts);
+  const scanResult = await scanDirectoryAsync(folderRoot(), '', { maybeYield: createEventLoopYielder() }, opts);
   scanResult.files.sort((a, b) => (a.name < b.name ? -1 : 1));
   scanResult.folders.sort((a, b) => (a.path < b.path ? -1 : 1));
   return {

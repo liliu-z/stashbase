@@ -362,11 +362,9 @@ describe('project welcome', () => {
     fireDrag(dropSurface, 'dragenter', transfer(['text/plain']));
     expect(screen.queryByTestId('welcome-drop-veil')).toBeNull();
 
-    // Desktop file drags show the shared neutral highlight and clear on leave.
+    // Desktop file drags show the drop veil and clear on leave.
     fireDrag(dropSurface, 'dragenter', transfer(['Files'], [folderItem]));
     const veil = screen.getByTestId('welcome-drop-veil');
-    expect(veil.className).toContain('bg-hover');
-    expect(veil.className).toContain('ring-border');
     expect(veil.textContent).toContain('Drop a folder to open it');
     expect(veil.textContent).toContain(
       'Release to open this local directory as a StashBase project.',

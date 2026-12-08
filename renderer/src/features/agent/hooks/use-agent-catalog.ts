@@ -7,6 +7,15 @@ import { AGENT_ORDER, type Agent, type AgentCatalog } from '@/features/agent/dom
 const AGENT_CATALOG_QUERY_KEY = ['agent', 'catalog'] as const;
 const PREPARATION_POLL_MS = 500;
 
+export interface AgentCatalogView {
+  readonly agents: Agent[];
+  readonly error: boolean;
+  readonly loading: boolean;
+  readonly readyAgents: Agent[];
+  readonly refresh: () => void;
+  readonly publishReady: (agent: Agent, signal: AbortSignal) => Promise<void>;
+}
+
 export function useAgentCatalog(
   port: AgentCatalogPort,
   {
@@ -16,7 +25,7 @@ export function useAgentCatalog(
     accountSignedIn?: boolean | undefined;
     settingsOpen?: boolean | undefined;
   } = {},
-) {
+): AgentCatalogView {
   const queryClient = useQueryClient();
   const query = useQuery({
     queryKey: AGENT_CATALOG_QUERY_KEY,

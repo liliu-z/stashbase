@@ -475,3 +475,59 @@ test('a full disk records its remedy, holds queued work, and resumes once there 
   assert.equal(stoppedConversion(first), undefined);
   assert.equal(stoppedConversion(queued), undefined);
 });
+
+test('discoverCandidateSources checks freshness asynchronously and yields on time slices', async (t) => {
+  const { discoverCandidateSources } = await import('./conversion.ts');
+  const { createEventLoopYielder } = await import('./indexable.ts');
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'stashbase-conv-async-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const fresh = path.join(root, 'fresh.pdf');
+  const freshDerived = path.join(root, 'fresh.pdf.md');
+  const stale = path.join(root, 'stale.pdf');
+  fs.writeFileSync(fresh, 'pdf');
+  fs.writeFileSync(freshDerived, 'extracted <!-- done -->');
+  fs.writeFileSync(stale, 'pdf');
+
+  const syncStatPaths: string[] = [];
+  const origStatSync = fs.statSync;
+  t.mock.method(fs, 'statSync', (...args: Parameters<typeof fs.statSync>) => {
+    syncStatPaths.push(String(args[0]));
+    return origStatSync(...args);
+  });
+  const asyncStatPaths: string[] = [];
+  const origStatAsync = fs.promises.stat;
+  t.mock.method(fs.promises, 'stat', (...args: Parameters<typeof fs.promises.stat>) => {
+    asyncStatPaths.push(String(args[0]));
+    return origStatAsync(...args);
+  });
+
+  const queued: string[] = [];
+  await discoverCandidateSources(
+    [fresh, stale],
+    {
+      kind: 'pdf_extract',
+      lane: 'heavy',
+      cost: 100,
+      matches: (name: string) => name.endsWith('.pdf'),
+      derivedNote: (source: string) => `${source}.md`,
+      completeMarker: { text: '<!-- done -->', tailBytes: 64 },
+      convert: async () => undefined,
+    },
+    (abs) => queued.push(abs),
+  );
+  assert.ok(!syncStatPaths.includes(freshDerived), 'derived freshness must not use synchronous fs.statSync');
+  assert.ok(asyncStatPaths.includes(freshDerived) && asyncStatPaths.includes(fresh),
+    'derived freshness must use async fs.promises.stat');
+  assert.deepEqual(queued, [stale]);
+
+  // Time-slice yielder yields well before the entry-count bound when time advances.
+  let now = 100;
+  t.mock.method(performance, 'now', () => now);
+  const maybeYield = createEventLoopYielder(10_000, 20);
+  assert.equal(maybeYield(), undefined);
+  now = 125;
+  const yielded = maybeYield();
+  assert.ok(yielded instanceof Promise, 'elapsed slice yields before entry count bound');
+  await yielded;
+  assert.equal(maybeYield(), undefined, 'slice clock resets after yielding');
+});

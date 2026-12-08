@@ -204,16 +204,32 @@ const modelAbilities = () => ({
 });
 
 /** OpenCode uses the catalog for local message metadata and compaction limits.
- * The hosted gateway resolves the actual upstream model per turn. */
+ * Cap the local context window so long chats compact proactively instead of
+ * replaying 400K+ token histories, while leaving the hosted gateway's higher
+ * model limit intact for occasional large single-turn requests. */
+const OPENCODE_COMPACTION_CONTEXT_LIMIT = 200_000;
+const OPENCODE_FALLBACK_OUTPUT_LIMIT = 32_000;
+
 function openCodeModels(
   fallback: string,
   profiles: readonly HostedAgentProfile[],
 ): NonNullable<NonNullable<Config['provider']>[string]['models']> {
-  if (profiles.length === 0) return { [fallback]: { name: 'StashBase Agent', ...modelAbilities() } };
+  if (profiles.length === 0) {
+    return {
+      [fallback]: {
+        name: 'StashBase Agent',
+        ...modelAbilities(),
+        limit: { context: OPENCODE_COMPACTION_CONTEXT_LIMIT, output: OPENCODE_FALLBACK_OUTPUT_LIMIT },
+      },
+    };
+  }
   return Object.fromEntries(profiles.map((profile) => [profile.id, {
     name: profile.displayName,
     ...modelAbilities(),
-    limit: { context: profile.contextTokenLimit, output: profile.outputTokenLimit },
+    limit: {
+      context: Math.min(profile.contextTokenLimit, OPENCODE_COMPACTION_CONTEXT_LIMIT),
+      output: profile.outputTokenLimit,
+    },
   }]));
 }
 
