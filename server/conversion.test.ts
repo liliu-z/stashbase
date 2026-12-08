@@ -432,7 +432,8 @@ test('converted indexing hands the complete derived projection to MFS', async ()
 test('a full disk records its remedy, holds queued work, and resumes once there is room', async (t) => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'stashbase-disk-full-'));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
-  const { DISK_FULL_ERROR, discoverCandidateSources, isConversionPending, maybeConvert } = await import('./conversion.ts');
+  const { discoverCandidateSources, isConversionPending, maybeConvert } = await import('./conversion.ts');
+  const { PREPARATION_DISK_FULL_ERROR } = await import('../shared/protocols/http/index-status.ts');
   const { clearRecord, stoppedConversion } = await import('./conversion-status.ts');
   let free = 0;
   t.mock.method(fs, 'statfsSync', () => ({ bavail: free, bsize: 1 }));
@@ -456,7 +457,7 @@ test('a full disk records its remedy, holds queued work, and resumes once there 
   await maybeConvert(first, spec);
   await maybeConvert(queued, spec);
   assert.deepEqual(ran, ['first.pdf'], 'later work waits without running the extractor');
-  for (const source of [first, queued]) assert.equal(stoppedConversion(source)?.lastError, DISK_FULL_ERROR);
+  for (const source of [first, queued]) assert.equal(stoppedConversion(source)?.lastError, PREPARATION_DISK_FULL_ERROR);
 
   await discoverCandidateSources([first, queued], spec);
   assert.deepEqual(ran, ['first.pdf'], 'a scan while the disk is still full retries nothing');

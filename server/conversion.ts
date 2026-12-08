@@ -50,6 +50,7 @@ import {
   yieldToEventLoop,
 } from './indexable.ts';
 import { derivedDir, registerDerivedSource } from './derived-store.ts';
+import { PREPARATION_DISK_FULL_ERROR } from '../shared/protocols/http/index-status.ts';
 import { recordExtractorVersion } from './state-db.ts';
 import {
   ConversionScheduler,
@@ -133,9 +134,8 @@ function isTransientConversionError(err: unknown): boolean {
   return err instanceof TransientConversionError;
 }
 
-/** Recorded for a source that failed because the disk was full, in place of
- *  the extractor's raw stderr. Reconciliation retries it once there is room. */
-export const DISK_FULL_ERROR = 'not enough disk space to prepare this file; free up space, then Reprocess';
+// A disk-full failure records PREPARATION_DISK_FULL_ERROR in place of the
+// extractor's raw stderr. Reconciliation retries it once there is room.
 const DISK_FULL = /\bENOSPC\b|no space left on device|not enough space on the disk|\[WinError 112\]|\[Errno 28\]/i;
 // ponytail: fixed headroom in app data before writing again; tune if one
 // large file needs more.
@@ -411,7 +411,7 @@ async function executeConversion(
     // fail the same way, so the rest wait without running the extractor.
     if (diskFull) diskFull = !roomOnDisk();
     if (diskFull) {
-      markFailed(sourcePath, DISK_FULL_ERROR, extractorVersion);
+      markFailed(sourcePath, PREPARATION_DISK_FULL_ERROR, extractorVersion);
       return 'settled';
     }
     if (retryFromVersion !== undefined) {
@@ -541,7 +541,7 @@ async function executeConversion(
     // The raw stderr above stays in diagnostics; the user and Agent get the remedy.
     const full = (error as NodeJS.ErrnoException).code === 'ENOSPC' || DISK_FULL.test(error.message);
     if (full) diskFull = true;
-    markFailed(sourcePath, full ? DISK_FULL_ERROR : error.message, extractorVersion);
+    markFailed(sourcePath, full ? PREPARATION_DISK_FULL_ERROR : error.message, extractorVersion);
     return 'settled';
   } finally {
     clearConversionProgress(sourcePath);
@@ -719,7 +719,7 @@ function discoverSource(
     const previous = extractorVersion ? failedExtractorVersion(sourcePath, extractorVersion) : undefined;
     if (previous !== undefined) queueConversion(abs, previous);
     // Freed space needs no Reprocess per file; the next scan resumes them.
-    else if (stoppedConversion(sourcePath)?.lastError === DISK_FULL_ERROR && roomOnDisk()) queueConversion(abs);
+    else if (stoppedConversion(sourcePath)?.lastError === PREPARATION_DISK_FULL_ERROR && roomOnDisk()) queueConversion(abs);
     return;
   }
   if (derivedIsFresh(spec, abs)) return;

@@ -17,6 +17,11 @@ export const conversionProgressSchema = z.discriminatedUnion('phase', [
   z.object({ phase: z.literal('indexing') }).strict(),
 ]);
 
+/** The `lastError` the host records when a full disk stopped preparation,
+ *  so the renderer can name the remedy instead of a generic failure. */
+export const PREPARATION_DISK_FULL_ERROR =
+  'not enough disk space to prepare this file; free up space, then Reprocess';
+
 export const preparationFailureSchema = z
   .object({
     attempts: countSchema,

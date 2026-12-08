@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vite-plus/test';
 
 import { PreparationError } from '@/features/preparation/application/ports';
 import type { HttpClient } from '@/platform/http/client';
+import { PREPARATION_DISK_FULL_ERROR } from '@/protocols/http/index-status';
 
 import { createPreparationStatusAdapter } from './status-api';
 
@@ -43,6 +44,27 @@ describe('preparation status API', () => {
       at: '2026-09-09T00:00:00.000Z',
       sentence: 'daemon restarted',
     });
+  });
+
+  it('marks only the host’s disk-full failure so its remedy can be shown', async () => {
+    const failures = [
+      { attempts: 1, lastError: PREPARATION_DISK_FULL_ERROR, path: 'a.pdf', status: 'failed' },
+      { attempts: 1, lastError: 'pymupdf failed', path: 'b.pdf', status: 'failed' },
+    ];
+    const request = vi.fn(async () => ({
+      body: { ...wire, preparationFailures: failures },
+      status: 200,
+    }));
+
+    const status = await createPreparationStatusAdapter({ request }).load(
+      '/project/research',
+      new AbortController().signal,
+    );
+
+    expect(status.preparationFailures.map((failure) => failure.diskFull)).toEqual([
+      true,
+      undefined,
+    ]);
   });
 
   it('folds a partial daemon state into the variant that carries what it means', async () => {

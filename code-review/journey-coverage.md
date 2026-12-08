@@ -1947,9 +1947,12 @@ failures as `not enough disk space…; free up space, then Reprocess`. While
 fail the same way without running the extractor. Once there is room,
 reconciliation queues them again. The test in `server/conversion.test.ts`
 replaces `statfs` to simulate a full and then freed disk; it fails on the
-previous code. The viewer still shows its generic failed-PDF line, because
-the readiness domain does not receive the reason. Real disk exhaustion was
-not reproduced.
+previous code. The host records the shared `PREPARATION_DISK_FULL_ERROR`
+sentence. The renderer status adapter marks it, and the viewer line and tree
+marker then name disk space as the remedy (`readiness.test.ts`,
+`status-api.test.ts`). A temporary Story showed the line wrapping beside
+Reprocess like the existing failed line. Real disk exhaustion was not
+reproduced.
 
 **Replaced app working directory (2026-11-02):** 98 different PDFs on one macOS
 2.18.3 installation failed before batch execution with `ENOENT`. The live host's
