@@ -153,6 +153,14 @@ function roomOnDisk(): boolean {
   }
 }
 
+function isDiskFullError(error: unknown, depth = 0): boolean {
+  if (!error || depth > 3) return false;
+  const candidate = error as NodeJS.ErrnoException & { cause?: unknown };
+  if (candidate.code === 'ENOSPC') return true;
+  if (typeof candidate.message === 'string' && DISK_FULL.test(candidate.message)) return true;
+  return isDiskFullError(candidate.cause, depth + 1);
+}
+
 /** Wired at boot (`server/index.ts`): index a freshly written derived text
  *  UNDER its source path (the derived representation lives in app data; the
  *  source PDF/image/DOCX is the indexed entity). Injected to avoid a module
@@ -396,6 +404,14 @@ async function executeConversion(
   };
   try {
     signal.throwIfAborted();
+    // On a full disk every queued file would download or extract onto the same
+    // volume and fail the same way, so hold the queue before preparing extractors.
+    if (diskFull) diskFull = !roomOnDisk();
+    if (diskFull) {
+      if (!existsSync(absPath)) clearRecord(sourcePath);
+      else markFailed(sourcePath, PREPARATION_DISK_FULL_ERROR);
+      return 'settled';
+    }
     if (spec.extractor) extractorVersion = await spec.extractor.prepare(signal, context.yieldLane);
     signal.throwIfAborted();
     const current = sourceSignature(absPath);
@@ -407,8 +423,6 @@ async function executeConversion(
       clearRecord(sourcePath);
       return 'rediscover';
     }
-    // On a full disk every queued file would extract for minutes and then
-    // fail the same way, so the rest wait without running the extractor.
     if (diskFull) diskFull = !roomOnDisk();
     if (diskFull) {
       markFailed(sourcePath, PREPARATION_DISK_FULL_ERROR, extractorVersion);
@@ -539,7 +553,7 @@ async function executeConversion(
     }
     log.warn(`${spec.kind}: failed for ${absPath}:`, error);
     // The raw stderr above stays in diagnostics; the user and Agent get the remedy.
-    const full = (error as NodeJS.ErrnoException).code === 'ENOSPC' || DISK_FULL.test(error.message);
+    const full = isDiskFullError(error);
     if (full) diskFull = true;
     markFailed(sourcePath, full ? PREPARATION_DISK_FULL_ERROR : error.message, extractorVersion);
     return 'settled';
@@ -719,7 +733,12 @@ function discoverSource(
     const previous = extractorVersion ? failedExtractorVersion(sourcePath, extractorVersion) : undefined;
     if (previous !== undefined) queueConversion(abs, previous);
     // Freed space needs no Reprocess per file; the next scan resumes them.
-    else if (stoppedConversion(sourcePath)?.lastError === PREPARATION_DISK_FULL_ERROR && roomOnDisk()) queueConversion(abs);
+    else {
+      const stopped = stoppedConversion(sourcePath);
+      if (stopped?.status === 'failed' && stopped.lastError === PREPARATION_DISK_FULL_ERROR && roomOnDisk()) {
+        queueConversion(abs);
+      }
+    }
     return;
   }
   if (derivedIsFresh(spec, abs)) return;

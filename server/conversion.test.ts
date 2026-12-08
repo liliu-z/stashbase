@@ -441,12 +441,17 @@ test('a full disk records its remedy, holds queued work, and resumes once there 
   for (const source of [first, queued]) fs.writeFileSync(source, 'source');
   t.after(() => { clearRecord(first); clearRecord(queued); });
   const ran: string[] = [];
+  let prepared = 0;
   const spec = {
     kind: 'disk_full_test',
     lane: 'light' as const,
     cost: 0,
     matches: (name: string) => name.endsWith('.pdf'),
     derivedNote: (source: string) => `${source}.md`,
+    extractor: {
+      version: async () => 'v1',
+      prepare: async () => { prepared += 1; return 'v1'; },
+    },
     convert: async (source: string) => {
       ran.push(path.basename(source));
       if (free === 0) throw new Error('pdf_extract exit 1: [pdf_extract] pymupdf failed: [WinError 112] There is not enough space on the disk');
@@ -457,6 +462,7 @@ test('a full disk records its remedy, holds queued work, and resumes once there 
   await maybeConvert(first, spec);
   await maybeConvert(queued, spec);
   assert.deepEqual(ran, ['first.pdf'], 'later work waits without running the extractor');
+  assert.equal(prepared, 1, 'later work does not prepare or download an extractor onto a full disk');
   for (const source of [first, queued]) assert.equal(stoppedConversion(source)?.lastError, PREPARATION_DISK_FULL_ERROR);
 
   await discoverCandidateSources([first, queued], spec);
