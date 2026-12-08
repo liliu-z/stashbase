@@ -328,6 +328,7 @@ function sourceKindNoFollow(folderRel: string): 'file' | 'missing' | 'other' {
   try {
     return fs.lstatSync(resolveSafe(folderRel)).isFile() ? 'file' : 'other';
   } catch (error: unknown) {
-    return errorCode(error) === 'ENOENT' ? 'missing' : 'other';
+    const code = errorCode(error);
+    return code === 'ENOENT' || code === 'ENOTDIR' ? 'missing' : 'other';
   }
 }
