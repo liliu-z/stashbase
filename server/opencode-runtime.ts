@@ -486,7 +486,7 @@ class OpenCodeRuntime {
       const username = 'stashbase';
       const password = cryptoRandomSecret();
       const authorization = `Basic ${Buffer.from(`${username}:${password}`).toString('base64')}`;
-      const model = hostedAgentRuntime(this.agentSessionId);
+      const model = hostedAgentRuntime(this.agentSessionId, this.purpose === 'history' ? undefined : directory);
       if (!model) throw new Error('The agent model broker is not running.');
       // Private-directory/config preparation can be slow independently of the
       // native spawn call. Neither belongs to the ready-announcement deadline.

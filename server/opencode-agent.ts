@@ -1,4 +1,4 @@
-import { isAbsolute } from 'node:path';
+import { isAbsolute, resolve } from 'node:path';
 import { AGENT_SESSION_CLOSE } from '../shared/agent-protocol.ts';
 import { agentWriteDiagnosticContext, agentDiagnosticStage, agentToolOperation, beginAgentDiagnosticTurn, markAgentDiagnosticClosing, observeAgentPermission, reportAgentRuntimeError } from './error-reporting.ts';
 /** OpenCode implementation of StashBase's Shared Agent Contract. */
@@ -60,6 +60,7 @@ const DATA_REQUEST = { throwOnError: true as const };
 // The pinned native binary emits this recovery event; the legacy SDK's Event
 // union omits it. Keep the extension at the native protocol boundary.
 type ContextOverflowEvent = { type: 'session.error'; properties: { sessionID?: string; error: ContextOverflowError } };
+type OpenCodeEvent = Event | EventPermissionAsked | EventMessagePartDelta | ContextOverflowEvent;
 
 /** Keep OpenCode's provider-specific tool vocabulary behind the adapter.
  * The renderer, history replay, and permission cards all consume the same
@@ -191,7 +192,7 @@ export class OpenCodeEventTranslator {
   requestInterrupt(): void { this.stopping = true; }
   endTurnAfterInterrupt(): AgentServerEvent[] { return this.finishTurn(false, true); }
 
-  translate(event: Event | EventPermissionAsked | EventMessagePartDelta | ContextOverflowEvent): AgentServerEvent[] {
+  translate(event: OpenCodeEvent): AgentServerEvent[] {
     switch (event.type) {
       case 'session.status': {
         if (!this.matches(event.properties.sessionID)) return [];
@@ -414,6 +415,7 @@ export class OpenCodePanelSession {
   private moveGrantGeneration = 0;
   private readonly seenPermissions = new Set<string>();
   private readonly waitingToolPermissions = new Map<string, Extract<AgentServerEvent, { t: 'permission' }>>();
+  private readonly externalReadTargets = new Map<string, string>();
   private readonly stopRuntimeExitListener: () => void;
   private readonly onMessage = (data: RawData) => { void this.handleMessage(data); };
   private readonly onClose = () => this.dispose();
@@ -462,6 +464,7 @@ export class OpenCodePanelSession {
     this.pendingPermissions.clear();
     this.seenPermissions.clear();
     this.waitingToolPermissions.clear();
+    this.externalReadTargets.clear();
     this.preparingAttachments?.abort();
     this.permissionReview.abort();
     this.abort.abort();
@@ -521,7 +524,7 @@ export class OpenCodePanelSession {
     }
   }
 
-  private async consume(stream: AsyncGenerator<Event>): Promise<void> {
+  private async consume(stream: AsyncGenerator<OpenCodeEvent>): Promise<void> {
     try {
       for await (const event of stream) {
         if (this.disposed) return;
@@ -537,7 +540,7 @@ export class OpenCodePanelSession {
               this.waitingToolPermissions.set(item.id, item);
               continue;
             }
-            await this.handlePermission(item);
+            await this.handlePermission(item, event.type === 'permission.asked' ? event.properties : undefined);
             continue;
           }
           const nativeError = event.type === 'session.error' ? event.properties.error
@@ -559,6 +562,7 @@ export class OpenCodePanelSession {
           this.pendingPermissions.clear();
           this.seenPermissions.clear();
           this.waitingToolPermissions.clear();
+          this.externalReadTargets.clear();
           this.runtime.endTurn();
         }
       }
@@ -654,6 +658,7 @@ export class OpenCodePanelSession {
           this.translator.requestInterrupt();
           this.pendingPermissions.clear();
           this.waitingToolPermissions.clear();
+          this.externalReadTargets.clear();
           if (this.attachmentPreparation) await this.attachmentPreparation.catch(() => undefined);
           await this.client.session.abort({ ...DATA_REQUEST, path: { id: this.sessionId } });
           for (const item of this.translator.endTurnAfterInterrupt()) send(this.ws, item);
@@ -694,7 +699,10 @@ export class OpenCodePanelSession {
     }
   }
 
-  private async handlePermission(item: Extract<AgentServerEvent, { t: 'permission' }>): Promise<void> {
+  private async handlePermission(
+    item: Extract<AgentServerEvent, { t: 'permission' }>,
+    native?: EventPermissionAsked['properties'],
+  ): Promise<void> {
     if (this.seenPermissions.has(item.id)) return;
     this.seenPermissions.add(item.id);
     if (this.interrupted || !this.turnInFlight()) {
@@ -704,6 +712,34 @@ export class OpenCodePanelSession {
     const operation = agentToolOperation(item.name, item.input);
     const observe = (decision: Parameters<typeof observeAgentPermission>[1]['decision']) =>
       observeAgentPermission(this.ws, { decision, permission_mode: this.access, tool_operation: operation });
+    // Pinned OpenCode's Read checks external_directory and then asks for Read
+    // before accessing content. Leave the decision to that second gate when
+    // the preflight belongs to the same Read call and exact target.
+    const isExternalPreflight = native?.permission === 'external_directory';
+    if (isExternalPreflight && (item.name === 'Read' || item.name === 'List')) {
+      const metadata = native.metadata ?? {};
+      const actual = metadata.filepath;
+      const readPath = item.input.filePath;
+      if (item.name === 'Read' && native.tool?.callID && typeof readPath === 'string' && readPath && typeof actual === 'string') {
+        const requested = isAbsolute(readPath) ? readPath : resolve(this.cwd, readPath);
+        const owner = this.permissionReview;
+        let samePath = process.platform === 'win32'
+          ? requested.replaceAll('\\', '/') === actual.replaceAll('\\', '/')
+          : requested === actual;
+        if (!samePath && process.platform === 'win32' && isAbsolute(actual)
+            && ![requested, actual].some(path => path.split(/[\\/]/).includes('..'))) {
+          try { samePath = await filesystemPath.sameExistingPathAsync(requested, actual); }
+          catch { /* An unverified alias still needs confirmation. */ }
+        }
+        if (owner.signal.aborted || this.permissionReview !== owner || this.disposed || !this.turnInFlight()) return;
+        if (samePath) {
+          this.externalReadTargets.set(item.toolUseId, actual);
+          await this.replyPermission(item.id, true);
+          return;
+        }
+      }
+      item = { ...item, input: metadata };
+    }
     if (this.access === 'plan' && ![
       'Read', 'Glob', 'Grep', 'List', 'WebFetch', 'WebSearch', 'AskUserQuestion', 'external_directory',
       'stashbase_read_file', 'stashbase_list_directory', 'stashbase_list_projects', 'stashbase_search_project',
@@ -712,7 +748,14 @@ export class OpenCodePanelSession {
       await this.replyPermission(item.id, false);
       return;
     }
-    if (['Read', 'List'].includes(item.name)) {
+    const externalReadTarget = native?.permission === 'read' && item.name === 'Read'
+      ? this.externalReadTargets.get(item.toolUseId) : undefined;
+    if (externalReadTarget) {
+      this.externalReadTargets.delete(item.toolUseId);
+      // OpenCode uses the path from its preflight. Rechecking a link's current
+      // landing could authorize a different file from the one it will open.
+      item = { ...item, input: { ...item.input, filePath: externalReadTarget } };
+    } else if (!isExternalPreflight && ['Read', 'List'].includes(item.name)) {
       const owner = this.permissionReview;
       const path = item.input.filePath ?? item.input.filepath ?? item.input.file_path ?? item.input.path ?? item.input.directory;
       if (await isOrdinaryProjectRead(path, this.cwd)) {
@@ -776,6 +819,7 @@ export class OpenCodePanelSession {
     this.pendingPermissions.clear();
     this.seenPermissions.clear();
     this.waitingToolPermissions.clear();
+    this.externalReadTargets.clear();
     const message = errorMessage(error);
     reportAgentRuntimeError('stashbase', agentTurnErrorEvent(message), this.ws, error);
     if (this.ws.readyState === this.ws.OPEN) this.ws.send(JSON.stringify(agentTurnErrorEvent(message)));

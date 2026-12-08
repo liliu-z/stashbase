@@ -29,6 +29,7 @@ import {
 import { telemetry } from '../telemetry.ts';
 import { telemetryEventSchema, type TelemetryEvent } from '../../shared/protocols/http/telemetry.ts';
 import { readAppConfigStrict, setHostedAccountSession, writeAppConfigStrict } from '../app-config.ts';
+import { DIRECTORY_LINK } from './filesystem-links.ts';
 
 type Event = LegacyEvent | EventPermissionAsked;
 
@@ -147,6 +148,7 @@ test('pinned bundled OpenCode completes one SDK session against a fake compatibl
   const gatewayRequests: Array<Record<string, unknown>> = [];
   const gatewayModels: Array<{ profile: string | undefined; version: string | undefined }> = [];
   let nextTool: { name: string; arguments: string } | undefined;
+  const queuedTools: Array<{ name: string; arguments: string }> = [];
   const reviews: Array<Record<string, unknown>> = [];
   t.signal.addEventListener('abort', () => {
     if (!completed) {
@@ -203,7 +205,7 @@ test('pinned bundled OpenCode completes one SDK session against a fake compatibl
         await delayedReview;
       }
     }
-    const tool = nextTool ?? (gatewayRequests.length === 1
+    const tool = nextTool ?? queuedTools.shift() ?? (gatewayRequests.length === 1
       ? { name: 'read', arguments: JSON.stringify({ filePath: externalFile }) }
       : gatewayRequests.length === 3
         ? { name: 'bash', arguments: JSON.stringify({ command: 'node -p process.versions.node', description: 'Check installed Node' }) }
@@ -280,7 +282,7 @@ test('pinned bundled OpenCode completes one SDK session against a fake compatibl
   });
   ownedBroker = broker;
   await broker.start();
-  const model = broker.runtime('native-smoke')!;
+  const model = broker.runtime('native-smoke', temporaryRoot)!;
   broker.beginTurn('native-smoke', '00000000-0000-4000-8000-000000000001');
   const serverPort = await unusedPort();
   const username = 'stashbase';
@@ -457,14 +459,25 @@ test('pinned bundled OpenCode completes one SDK session against a fake compatibl
     import { StdioServerTransport } from ${JSON.stringify(moduleUrl('@modelcontextprotocol/sdk/server/stdio.js'))};
     import { ListToolsRequestSchema, CallToolRequestSchema } from ${JSON.stringify(moduleUrl('@modelcontextprotocol/sdk/types.js'))};
     const server = new Server({ name: 'fixture', version: '1' }, { capabilities: { tools: {} } });
+    const reader = (name, argument) => ({
+      name, description: 'Read from the fixture project',
+      inputSchema: { type: 'object', properties: { [argument]: { type: 'string' } }, required: [argument] },
+    });
     server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: [{
       name: 'write_file', description: 'Write a fixture file',
       inputSchema: { type: 'object', properties: { path: { type: 'string' }, content: { type: 'string' } }, required: ['path', 'content'] },
     }, {
       name: 'move_file', description: 'Move a fixture file',
       inputSchema: { type: 'object', properties: { path: { type: 'string' }, new_path: { type: 'string' } }, required: ['path', 'new_path'] },
-    }] }));
+    }, reader('read_file', 'path'), reader('list_directory', 'path'), reader('search_project', 'query')] }));
     server.setRequestHandler(CallToolRequestSchema, async ({ params }) => {
+      const text = (value) => ({ content: [{ type: 'text', text: value }] });
+      if (params.name === 'read_file') return text(fs.readFileSync(params.arguments.path, 'utf8'));
+      if (params.name === 'list_directory') return text(fs.readdirSync(params.arguments.path).join(', '));
+      if (params.name === 'search_project') {
+        const draft = fs.readFileSync(${JSON.stringify(path.join(temporaryRoot, 'mode-result.md'))}, 'utf8');
+        return text(draft.includes(params.arguments.query) ? 'Match in mode-result.md' : 'No match');
+      }
       if (params.name === 'move_file') {
         fs.renameSync(params.arguments.path, params.arguments.new_path);
         return { content: [{ type: 'text', text: 'fixture moved' }] };
@@ -534,8 +547,65 @@ test('pinned bundled OpenCode completes one SDK session against a fake compatibl
   assert.equal(fs.readFileSync(modeFile, 'utf8'), 'Ask approved', 'switching out of Plan must restore approved writes');
   assert.equal(socket.events.filter(event => event.t === 'permission').length, 1);
 
-  stage = 'Auto read-only command';
+  stage = 'ordinary reads via project tools';
   socket.request({ t: 'set-mode', mode: 'auto' });
+  const readRequest = gatewayRequests.length;
+  for (const [name, args, expected] of [
+    ['stashbase_read_file', { path: modeFile }, 'Ask approved'],
+    ['stashbase_list_directory', { path: temporaryRoot }, 'mode-result.md'],
+    ['stashbase_search_project', { query: 'Ask approved' }, 'Match in mode-result.md'],
+  ] as const) {
+    const start = socket.events.length;
+    nextTool = { name, arguments: JSON.stringify(args) };
+    await runPanelTurn();
+    const activity = socket.events.slice(start) as Array<{ t: string; content?: string; isError?: boolean }>;
+    assert.equal(activity.filter(event => event.t === 'permission').length, 0, name);
+    assert.ok(activity.some(event => event.t === 'tool-result' && !event.isError && event.content?.includes(expected)), name);
+  }
+  const tools = gatewayRequests[readRequest]!.tools as Array<{ function: { name: string; description: string } }>;
+  const bashDescription = tools.find((entry) => entry.function.name === 'bash')?.function.description;
+  assert.match(bashDescription ?? '', /stashbase_read_file.*stashbase_list_directory.*stashbase_search_project/);
+
+  stage = 'ordinary whole-file reads routed before native execution';
+  const fallbackStart = socket.events.length;
+  const shellRead = process.platform === 'win32' ? 'Get-Content -LiteralPath mode-result.md' : 'cat mode-result.md';
+  const ordinaryRead = { name: 'bash', arguments: JSON.stringify({ command: shellRead, description: 'Read draft' }) };
+  queuedTools.push(ordinaryRead, ordinaryRead);
+  await runPanelTurn(false, 'Read the project draft.');
+  const fallbackActivity = socket.events.slice(fallbackStart) as Array<{ t: string; name?: string; isError?: boolean }>;
+  assert.equal(fallbackActivity.filter(event => event.t === 'permission').length, 0);
+  assert.deepEqual(fallbackActivity.filter(event => event.t === 'tool').map(event => event.name), ['stashbase_read_file', 'stashbase_read_file']);
+  assert.equal(fallbackActivity.filter(event => event.t === 'tool-result' && !event.isError).length, 2);
+
+  stage = 'raw directory and search calls retain native results';
+  const sourceFile = 'raw-source.ts';
+  fs.writeFileSync(path.join(temporaryRoot, sourceFile), 'export const sourceOnlyNeedle = true;');
+  const nativeStart = socket.events.length;
+  queuedTools.push(
+    { name: 'glob', arguments: JSON.stringify({ pattern: sourceFile, path: temporaryRoot }) },
+    { name: 'grep', arguments: JSON.stringify({ pattern: 'sourceOnlyNeedle', path: temporaryRoot }) },
+    { name: 'grep', arguments: JSON.stringify({ pattern: 'absentNeedle', path: temporaryRoot, include: sourceFile }) },
+    { name: 'bash', arguments: JSON.stringify({
+      command: process.platform === 'win32' ? 'Get-ChildItem -LiteralPath .' : 'ls', description: 'List project',
+    }) },
+  );
+  await runPanelTurn(false, 'Find the source file and check the matching lines.');
+  const nativeActivity = socket.events.slice(nativeStart) as Array<{ t: string; name?: string; content?: string; isError?: boolean }>;
+  assert.deepEqual(nativeActivity.filter(event => event.t === 'permission').map(event => event.name), ['Glob', 'Grep', 'Grep', 'Bash']);
+  const rawResults = nativeActivity.filter(event => event.t === 'tool-result' && !event.isError).map(event => event.content ?? '');
+  assert.equal(rawResults.length, 4);
+  assert.match(rawResults[0]!, /raw-source\.ts/);
+  assert.match(rawResults[1]!, /export const sourceOnlyNeedle = true;/);
+  assert.match(rawResults[2]!, /No files found/);
+  assert.match(rawResults[3]!, /raw-source\.ts/);
+
+  const explicitReadStart = socket.events.length;
+  nextTool = ordinaryRead;
+  const commandName = process.platform === 'win32' ? 'Get-Content' : 'cat';
+  await runPanelTurn(false, `Run \`${commandName}\` on mode-result.md.`);
+  assert.equal(socket.events.slice(explicitReadStart).filter(event => event.t === 'permission').length, 1);
+
+  stage = 'Auto read-only command';
   const readOnlyStart = socket.events.length;
   nextTool = { name: 'bash', arguments: JSON.stringify({ command: 'pwd', description: 'Show the project directory' }) };
   await runPanelTurn(false, 'Show the project directory with pwd.');
@@ -558,6 +628,27 @@ test('pinned bundled OpenCode completes one SDK session against a fake compatibl
   await runPanelTurn(false, 'Check the protected path.');
   assert.equal(socket.events.slice(protectedStart).filter(event => event.t === 'permission').length, 1);
   assert.doesNotMatch(JSON.stringify(gatewayRequests.slice(protectedCalls)), /PRIVATE_FIXTURE_VALUE/);
+  allowPermission = true;
+
+  stage = 'one decision per external native read';
+  const externalRead = path.join(outside, 'other-reference.txt');
+  const externalAlias = path.join(fixtureRoot, 'references');
+  fs.symlinkSync(outside, externalAlias, DIRECTORY_LINK);
+  for (const allow of [true, false]) {
+    const start = socket.events.length;
+    const calls: number = gatewayRequests.length;
+    const content = allow ? 'EXTERNAL_FIXTURE_ALLOWED' : 'EXTERNAL_FIXTURE_DENIED';
+    fs.writeFileSync(externalRead, content);
+    allowPermission = allow;
+    const filePath = allow ? externalRead : path.join(externalAlias, path.basename(externalRead));
+    nextTool = { name: 'read', arguments: JSON.stringify({ filePath }) };
+    await runPanelTurn(false, `Read ${filePath}.`);
+    const decisions = socket.events.slice(start).filter(event => event.t === 'permission');
+    assert.equal(decisions.length, 1, 'each external read needs its own decision, once');
+    const result = socket.events.slice(start) as Array<{ t: string; content?: string; isError?: boolean }>;
+    assert.equal(result.some(event => event.t === 'tool-result' && !event.isError && event.content?.includes(content)), allow);
+    assert.equal(JSON.stringify(gatewayRequests.slice(calls)).includes(content), allow);
+  }
   allowPermission = true;
 
   stage = 'Auto project move grant';

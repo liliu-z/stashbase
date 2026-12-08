@@ -78,7 +78,11 @@ async function* frames(reader: ReadableStreamDefaultReader<Uint8Array>, signal: 
 
 /** Hold empty framing until output or a known hosted interruption. Only the
  * latter is normalized; unknown provider extensions retain their own meaning. */
-export async function modelStream(upstream: Response, signal: AbortSignal): Promise<Readable | 'empty' | 'interrupted'> {
+export async function modelStream(
+  upstream: Response,
+  signal: AbortSignal,
+  mapFrames?: (source: AsyncIterable<string>) => AsyncIterable<string>,
+): Promise<Readable | 'empty' | 'interrupted'> {
   if (!upstream.body) return 'empty';
   if (!upstream.headers.get('content-type')?.includes('text/event-stream')) return Readable.fromWeb(upstream.body);
   const reader = upstream.body.getReader();
@@ -101,7 +105,7 @@ export async function modelStream(upstream: Response, signal: AbortSignal): Prom
       const frame = next.value;
       if (frame.interrupted && frame.empty) return 'interrupted';
       if (!frame.empty) {
-        const stream = Readable.from((async function* () {
+        const output = (async function* () {
           try {
             yield* prefix;
             let current = frame;
@@ -118,7 +122,8 @@ export async function modelStream(upstream: Response, signal: AbortSignal): Prom
               current = next.value;
             }
           } finally { await cleanup(); }
-        })());
+        })();
+        const stream = Readable.from(mapFrames ? mapFrames(output) : output);
         stream.once('close', () => { void cleanup(); });
         handedOff = true;
         return stream;

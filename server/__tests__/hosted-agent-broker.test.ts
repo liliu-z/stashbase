@@ -1,6 +1,11 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import http from 'node:http';
+import { mkdtempSync, mkdirSync, realpathSync, rmSync, symlinkSync, truncateSync, writeFileSync } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { DIRECTORY_LINK } from './filesystem-links.ts';
+import { MAX_TEXT_READ_BYTES } from '../active-file-operations.ts';
 import { reviewDefaultAgentPermission } from '../default-agent-permissions.ts';
 import { HostedAgentBroker } from '../hosted-agent-broker.ts';
 import { OpenCodeEventTranslator } from '../opencode-agent.ts';
@@ -83,6 +88,149 @@ test('hosted Agent broker retains the gateway retry delay on a short-term limit'
     message: 'Too many Agent requests or too much short-term usage.',
     type: 'stashbase_hosted_error', code: 'agent_rate_limited',
   } });
+});
+
+test('the hosted tool menu guides ordinary reads to available project tools', async (t) => {
+  const requests: Array<{ tools: Array<{ type: string; function: { name: string; description: string; parameters: object } }>; tool_choice?: string }> = [];
+  const broker = new HostedAgentBroker({
+    accessToken: async () => 'fixture-token',
+    fetch: async (_url, init) => {
+      requests.push(JSON.parse(String(init?.body)));
+      return new Response('data: {"choices":[{"delta":{"content":"ok"}}]}\n\ndata: [DONE]\n\n', {
+        headers: { 'content-type': 'text/event-stream' },
+      });
+    },
+    upstreamUrl: 'https://gateway.invalid', clientVersion: () => 'fixture',
+  });
+  await broker.start();
+  t.after(() => broker.close());
+  const runtime = broker.runtime('project-tools')!;
+  broker.beginTurn('project-tools', '00000000-0000-4000-8000-000000000016');
+  const tool = (name: string) => ({ type: 'function', function: {
+    name, description: `Original ${name} description.`, parameters: { type: 'object' },
+  } });
+  const bash = tool('bash');
+  const write = tool('write');
+  const read = tool('read');
+  const glob = tool('glob');
+  const grep = tool('grep');
+  const projectTools = ['stashbase_read_file', 'stashbase_list_directory', 'stashbase_search_project'].map(tool);
+  const send = async (tools: typeof projectTools) => {
+    const reply = await fetch(`${runtime.baseUrl}/chat/completions`, {
+      method: 'POST', headers: { authorization: `Bearer ${runtime.apiKey}` },
+      body: JSON.stringify({ messages: [{ role: 'user', content: 'Read the draft and search the project.' }], tools, tool_choice: 'auto', stream: true }),
+    });
+    assert.equal(reply.status, 200);
+    await reply.text();
+    return requests.at(-1)!;
+  };
+
+  const nativeTools = [bash, read, glob, grep];
+  const primary = await send([...nativeTools, write, ...projectTools]);
+  for (const [index, nativeTool] of nativeTools.entries()) {
+    const definition = primary.tools[index]!.function;
+    assert.deepEqual({ ...definition, description: nativeTool.function.description }, nativeTool.function);
+    assert.ok(definition.description.endsWith(nativeTool.function.description));
+    assert.deepEqual(projectTools.filter(tool => definition.description.includes(tool.function.name)).map(tool => tool.function.name), [
+      ['stashbase_read_file', 'stashbase_list_directory', 'stashbase_search_project'],
+      ['stashbase_read_file', 'stashbase_list_directory'],
+      ['stashbase_list_directory'],
+      ['stashbase_search_project'],
+    ][index]);
+  }
+  assert.deepEqual(primary.tools.slice(nativeTools.length), [write, ...projectTools]);
+  assert.equal(primary.tool_choice, 'auto');
+
+  const partial = await send([bash, projectTools[0]!]);
+  assert.match(partial.tools[0]!.function.description, /stashbase_read_file/);
+  assert.doesNotMatch(partial.tools[0]!.function.description, /stashbase_list_directory|stashbase_search_project/);
+  assert.deepEqual((await send([...nativeTools, write])).tools, [...nativeTools, write], 'no instruction to use unavailable tools');
+});
+
+test('scoped read routing keeps other tool calls and interrupted batches on their native path', async (t) => {
+  const root = realpathSync.native(mkdtempSync(path.join(os.tmpdir(), 'stashbase-read-routing-')));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const project = path.join(root, 'project');
+  const outside = path.join(root, 'outside');
+  mkdirSync(project);
+  mkdirSync(outside);
+  writeFileSync(path.join(project, 'draft.md'), 'Ordinary draft');
+  writeFileSync(path.join(project, 'script.ts'), 'const sourceOnlyNeedle = true;');
+  writeFileSync(path.join(project, 'large.md'), '');
+  truncateSync(path.join(project, 'large.md'), MAX_TEXT_READ_BYTES + 1);
+  writeFileSync(path.join(project, 'credentials.md'), 'sensitive fixture');
+  writeFileSync(path.join(outside, 'draft.md'), 'external fixture');
+  symlinkSync(outside, path.join(project, 'other'), DIRECTORY_LINK);
+
+  const frame = (delta: object, finish: string | null = null, extra: object = {}) =>
+    `data: ${JSON.stringify({ choices: [{ index: 0, delta, finish_reason: finish, ...extra }] })}\r\n\r\n`;
+  const call = (index: number, name: string, input: object) => ({
+    index, id: `call-${index}`, type: 'function', function: { name, arguments: JSON.stringify(input) },
+  });
+  const shell = (index: number, command: string, extra: object = {}) => call(index, 'bash', { command, ...extra });
+  const first = shell(0, 'cat draft.md');
+  const args = first.function.arguments;
+  first.function.arguments = args.slice(0, 13);
+  const kept = [
+    shell(1, 'cat draft.md > copy.md'), shell(2, 'cat credentials.md'), shell(3, 'cat other/draft.md'),
+    shell(4, 'cat draft.md', { workdir: outside }), shell(5, 'cat draft.md missing.md'), shell(6, 'ls'),
+    call(7, 'grep', { pattern: 'absentNeedle', include: 'draft.md' }),
+    call(8, 'grep', { pattern: 'sourceOnlyNeedle' }), call(9, 'glob', { pattern: 'script.ts' }),
+    shell(10, 'cat large.md'),
+  ];
+  const output = [
+    frame({ content: 'Reading the project.' }),
+    frame({ tool_calls: [first, ...kept] }),
+    frame({ tool_calls: [{ index: 0, function: { arguments: args.slice(13) } }] }),
+  ].join('');
+  const done = 'data: [DONE]\r\n\r\n';
+  const usage = 'data: {"choices":[],"usage":{"completion_tokens":20}}\r\n\r\n';
+  let upstream = output + frame({}, 'tool_calls') + usage + done;
+  const broker = new HostedAgentBroker({
+    accessToken: async () => 'fixture-account',
+    fetch: async () => new Response(upstream, { headers: { 'content-type': 'text/event-stream' } }),
+    upstreamUrl: 'https://gateway.invalid', clientVersion: () => 'test-version',
+  });
+  await broker.start();
+  t.after(() => broker.close());
+  const runtime = broker.runtime('project-routing', project)!;
+  broker.beginTurn('project-routing', '00000000-0000-4000-8000-000000000017');
+  const send = async (userText = 'What is in the draft?', choice: unknown = 'auto') => {
+    const reply = await fetch(`${runtime.baseUrl}/chat/completions`, {
+      method: 'POST', headers: { authorization: `Bearer ${runtime.apiKey}` },
+      body: JSON.stringify({
+        messages: [{ role: 'user', content: [{ type: 'text', text: userText }] }],
+        tools: ['bash', 'grep', 'glob', 'stashbase_read_file', 'stashbase_list_directory', 'stashbase_search_project']
+          .map(name => ({ type: 'function', function: { name } })),
+        tool_choice: choice,
+      }),
+    });
+    assert.equal(reply.status, 200);
+    return reply.text();
+  };
+  const routed = await send();
+  const chunks = routed.split(/\r?\n\r?\n/).filter(data => data && data !== 'data: [DONE]');
+  const deltas = chunks.flatMap(data => JSON.parse(data.slice(6)).choices.map((choice: { delta: Record<string, unknown> }) => choice.delta));
+  assert.equal(deltas[0].content, 'Reading the project.');
+  assert.deepEqual(deltas.flatMap(delta => delta.tool_calls ?? []), [{
+    ...first, function: { name: 'stashbase_read_file', arguments: JSON.stringify({ path: path.join(project, 'draft.md') }) },
+  }, ...kept]);
+  assert.ok(routed.endsWith(frame({}, 'tool_calls') + usage + done));
+
+  assert.equal(await send('Run `cat draft.md` in my terminal.'), upstream);
+  assert.equal(await send('Run `cat` on draft.md.'), upstream);
+  assert.equal(await send('What is in the draft?', { type: 'function', function: { name: 'bash' } }), upstream);
+  upstream = output + frame({}, 'length') + done;
+  assert.equal(await send(), upstream);
+  const choiceError = { error: { code: 'fixture_error', message: 'Tool call incomplete' } };
+  upstream = output + frame({}, 'tool_calls', choiceError) + done;
+  assert.equal(await send(), upstream);
+  upstream = output + frame({}, 'tool_calls') + frame({}, null, choiceError) + done;
+  assert.equal(await send(), upstream);
+  upstream = frame({}, null, choiceError) + output + frame({}, 'tool_calls') + done;
+  assert.equal(await send(), upstream);
+  upstream = output + frame({}, 'tool_calls');
+  assert.equal(await send(), upstream);
 });
 
 test('model calls and permission reviews share a turn and leave model routing to the service', async (t) => {

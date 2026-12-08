@@ -350,8 +350,14 @@ for unsent text.
   Auto also approves those writes and uses the default model to review routine
   web fetches against the current user request. Standalone shell location
   queries run without a review. Other commands and native external or sensitive
-  reads ask the reader directly. Project file and search tools handle ordinary
-  file access.
+  reads ask the reader directly. For ordinary project access, StashBase Agent
+  prioritizes the project tools for reading files, listing directories, and
+  searching content. It also routes supported implicit whole-file text reads
+  to the project file tool after verifying the target. Explicit shell requests,
+  native directory listings and on-disk searches retain their own permission
+  checks so the operation follows the requested visibility and matching rules.
+  A native read of an external path asks once for that call when the runtime's
+  two checks refer to the same target. A later read asks again.
   Uncertain, failed, or five-second overdue reviews ask the reader instead.
   That decision deadline prevents new review dispatch, but an already dispatched
   review finishes within its own bounded output and time budget so its actual

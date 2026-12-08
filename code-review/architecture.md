@@ -530,6 +530,17 @@ The updater re-enables the window and can be retried after the draft is resolved
   events into the shared permission flow alongside `permission.updated`. Claude’s prepared-text redirect applies only inside its
   bound project; external reads must not be routed to project-scoped MCP.
   This guidance does not broaden HTTP/MCP authorization or write permissions.
+  The bundled Agent's model broker puts project read, list, and search tools
+  first in Bash and the corresponding native file tools' model-facing guidance.
+  It names only tools included in that request. For a channel bound to a project,
+  `hosted-agent-project-reads.ts` can route a supported implicit whole-file read
+  to the project file tool before OpenCode executes it. It verifies the requested
+  and real paths and uses the project bridge for the actual access. The original
+  directory listing and search calls retain their matching and visibility rules.
+  Replacements require a successful tool finish and the stream's `[DONE]`
+  marker. Forced tool choices, explicit shell requests, compound commands,
+  unresolved targets, and failed or incomplete streams retain original
+  dispatch. Other calls in the same batch keep their arguments and approvals.
 
 - Boot performs bounded asynchronous discovery/auth/MCP preparation, never install
   or login. Explicit installation and updates run only the selected runtime's
@@ -1094,7 +1105,15 @@ The updater re-enables the window and can be retried after the draft is resolved
   unexpected mutating permission requests. `default-agent-permissions.ts`
   reviews Auto's routine web fetches with the default hosted model, no tools,
   and the same turn's accounting. Shell commands other than standalone location
-  queries and native reads without an ordinary project file target ask directly. Only an exact
+  queries and native reads without an ordinary project file target ask directly.
+  For the pinned `Read` tool, the adapter acknowledges `external_directory`
+  before the native read prompt only when the resolved request spelling matches
+  that preflight's path for the same tool call. On Windows, alternate spellings
+  must resolve to the same existing filesystem entry and canonical path. The
+  following `read` check always asks for the target captured by that preflight,
+  even if the original spelling now resolves inside the project. Unknown or
+  mismatched preflights ask using their own metadata. No read grant is saved or
+  reused. Only an exact
   ALLOW answer grants the pending action; uncertain output, errors, or a
   five-second deadline return to manual approval. Destructive and unfamiliar
   tools bypass review and still ask. A native shell ask enters command
@@ -1110,9 +1129,9 @@ The updater re-enables the window and can be retried after the draft is resolved
   `stashbase_move_file` tool with both paths inside the chat project. The tool
   host enforces its normal file mutation rules on every call. A mode change
   clears the grant. A delayed acknowledgement cannot restore a cleared grant
-  or fail a later turn. Shell cards have no reusable authorization. Since a
-  shell ask lacks resolved file operands, only standalone location queries
-  qualify for the local read-only shortcut.
+  or fail a later turn. Shell cards have no reusable authorization. Standalone
+  location queries are the only commands the native permission reviewer allows
+  locally. A verified read routed through the project bridge never runs a shell.
   Options stay frozen while a turn runs.
   The bundled runtime filters inherited credentials and injection flags while
   using `agentCliPath` to restore CLI directories omitted by desktop launchers.

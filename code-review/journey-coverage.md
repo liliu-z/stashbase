@@ -3338,6 +3338,26 @@ moves with one approval. A built Windows app previously verified the
 read-only PowerShell check. **Gap:** the
 drop in cards and review calls across real sessions is unmeasured.
 
+**Project tool choice and read approvals (2026-12-08):** The bundled Agent's
+model request points Bash and the corresponding native file tools to the project
+read, list and search tools when they are available. The hosted broker fixture
+checks tool availability and preserves the request's other tools and choice. A
+stream fixture checks a fragmented read in a parallel batch alongside shell
+writes, a sensitive filename, an external link and native search and listing.
+Forced, explicit, and incomplete calls stay native, including streams with
+choice-level errors. A pinned-runtime turn verifies zero cards for repeated
+ordinary file reads. Native Glob, Grep and directory listing preserve their
+results and approvals, including matches in an unindexed source file and a
+filtered search with no matching lines.
+The pinned OpenCode fixture exercises all three project calls without an
+approval card, alongside the protected read and shell approval paths. An
+external native read now asks once for the same call and target. The fixture
+proves that a later denial cannot reuse the first read's approval or expose new
+content. The adapter exercises a mismatched preflight and a changed read target
+after a matched preflight. The native fixture uses both a direct path and a
+directory alias. Windows packaged behavior, live model tool choices, and the
+change in production approval frequency remain unverified.
+
 **Default Auto and connection latency (2026-10-13):** Default now exposes all
 four access modes. `default-agent-permissions.ts` owns the bounded hosted review
 for Auto; `opencode-agent.test.ts` covers exact-action grants, manual fallback

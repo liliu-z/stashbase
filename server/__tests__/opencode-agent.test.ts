@@ -633,6 +633,58 @@ test('Default Plan allows a native listing of a verified project directory', asy
   assert.equal(harness.events().filter(event => event.t === 'permission').length, 0);
 });
 
+test('StashBase Agent asks when a native read preflight names a different path', async (t) => {
+  const project = fs.mkdtempSync(path.join(os.tmpdir(), 'stashbase-read-preflight-'));
+  const harness = modeHarness('auto', project);
+  t.after(() => { harness.session.dispose(); fs.rmSync(project, { recursive: true, force: true }); });
+  const filePath = path.join(project, 'draft.md');
+  const filepath = path.join(path.dirname(project), 'outside.md');
+  await settle();
+  harness.send({ t: 'prompt', text: 'Read the draft' });
+  await settle();
+  harness.feed.emit('event', { type: 'message.part.updated', properties: {
+    part: { id: 'native-read', sessionID: 'mode-session', messageID: 'message', type: 'tool', callID: 'call', tool: 'read',
+      state: { status: 'running', input: { filePath }, time: { start: 1 } } },
+  } });
+  harness.feed.emit('event', { type: 'permission.asked', properties: {
+    id: 'external', sessionID: 'mode-session', permission: 'external_directory', metadata: { filepath },
+    tool: { messageID: 'message', callID: 'call' },
+  } });
+  await settle();
+  assert.deepEqual(harness.replies, []);
+  const card = harness.events().find(event => event.t === 'permission');
+  assert.deepEqual(card?.input, { filepath });
+});
+
+test('StashBase Agent keeps a matched external read preflight bound to its original target', async (t) => {
+  const project = fs.mkdtempSync(path.join(os.tmpdir(), 'stashbase-external-read-'));
+  const outside = path.join(path.dirname(project), 'outside.md');
+  const harness = modeHarness('auto', project);
+  t.after(() => { harness.session.dispose(); fs.rmSync(project, { recursive: true, force: true }); });
+  const source = (filePath: string) => ({ type: 'message.part.updated', properties: {
+    part: { id: 'native-read', sessionID: 'mode-session', messageID: 'message', type: 'tool', callID: 'call', tool: 'read',
+      state: { status: 'running', input: { filePath }, time: { start: 1 } } },
+  } });
+  const permission = (id: string, permission: string, metadata: object) => ({ type: 'permission.asked', properties: {
+    id, sessionID: 'mode-session', permission, metadata, tool: { messageID: 'message', callID: 'call' },
+  } });
+  await settle();
+  harness.send({ t: 'prompt', text: 'Read the reference' });
+  await settle();
+  harness.feed.emit('event', source(outside));
+  harness.feed.emit('event', permission('external', 'external_directory', { filepath: outside }));
+  await settle();
+  assert.deepEqual(harness.replies.map(reply => reply.path.permissionID), ['external']);
+
+  harness.feed.emit('event', source(path.join(project, 'draft.md')));
+  harness.feed.emit('event', permission('read', 'read', {}));
+  await settle();
+  assert.deepEqual(harness.replies.map(reply => reply.path.permissionID), ['external']);
+  const card = harness.events().find(event => event.t === 'permission');
+  assert.equal(card?.id, 'read');
+  assert.deepEqual(card?.input, { filePath: outside });
+});
+
 test('Default approvals wait for MCP arguments and Stop rejects late grants', async (t) => {
   const harness = modeHarness('acceptEdits');
   t.after(() => harness.session.dispose());

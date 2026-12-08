@@ -22,6 +22,7 @@ import { logger } from './log.ts';
 import { HostedAgentRequestDiagnostic } from './hosted-agent-diagnostics.ts';
 import { telemetry } from './telemetry.ts';
 import { modelStream, INTERRUPTED_MODEL_RESPONSE } from './hosted-agent-stream.ts';
+import { projectReadRoute, routeProjectReadStream } from './hosted-agent-project-reads.ts';
 
 const log = logger('hosted-agent-broker');
 const MAX_BODY_BYTES = 16 * 1024 * 1024;
@@ -92,6 +93,7 @@ interface BrokerRequest {
   mediaEncodedBytes: number;
   unreadMedia: boolean;
   hasPriorReply: boolean;
+  readIntent?: string;
 }
 
 class RequestSizeLimitError extends Error {
@@ -99,6 +101,41 @@ class RequestSizeLimitError extends Error {
   constructor(readonly requestBytes: number) {
     super('This request exceeds the upload size limit. Open a new chat and shorten the request before sending.');
   }
+}
+
+type ModelFunction = { name?: string; description?: string };
+type ModelTool = { type?: string; function?: ModelFunction };
+
+const PROJECT_READ_ROUTES = [
+  ['stashbase_read_file', 'to read a known project file', ['bash', 'read']],
+  ['stashbase_list_directory', 'to list project documents', ['bash', 'read', 'list', 'glob']],
+  ['stashbase_search_project', 'to search indexed project content (use keyword mode for literal text)', ['bash', 'grep']],
+] as const;
+
+const PROJECT_READ_FALLBACKS = new Map([
+  ['bash', 'Use Bash when the task requires a shell command or the exact on-disk directory listing. '],
+  ['glob', 'Use Glob for on-disk filename matching when the project listing lacks the requested files. '],
+  ['grep', 'Use Grep when the task requires on-disk matches, a regular expression, or sources outside the project index. '],
+]);
+
+/** Put project routing on the competing tools where the model makes its choice.
+ * Only name project tools OpenCode actually supplied for this request. */
+function guideProjectReads(functions: ModelFunction[]): boolean {
+  const names = new Set(functions.map((definition) => definition.name));
+  const available = PROJECT_READ_ROUTES.filter(([name]) => names.has(name));
+  let changed = false;
+  for (const definition of functions) {
+    const alternatives = available.filter(([, , nativeTools]) => nativeTools.some((name) => name === definition.name))
+      .map(([name, purpose]) => `${name} ${purpose}`);
+    if (alternatives.length === 0) continue;
+    const fallback = PROJECT_READ_FALLBACKS.get(definition.name ?? '')
+      ?? 'Use this native tool for explicitly requested external paths or when the project tools lack the required capability. ';
+    definition.description = `For ordinary project access, call ${alternatives.join(', ')} first. `
+      + fallback + 'Respect the existing permissions, including any approval requirement or refusal for the same access.\n\n'
+      + (definition.description ?? '');
+    changed = true;
+  }
+  return changed;
 }
 
 async function readBody(request: http.IncomingMessage): Promise<BrokerRequest> {
@@ -122,9 +159,20 @@ async function readBody(request: http.IncomingMessage): Promise<BrokerRequest> {
   // The bundled SDK emits OpenAI file parts. The current Gemini-compatible
   // gateway accepts inline PDFs through image_url instead (verified against
   // the hosted provider). Preserve the original bytes; no URL fetch or upload.
-  // Other parts, tools, and provider options pass through untouched.
-  const payload = parsed as { messages?: Array<{ role?: string; content?: unknown }> };
-  let changed = false;
+  const payload = parsed as { messages?: Array<{ role?: string; content?: unknown }>; tools?: ModelTool[]; tool_choice?: unknown };
+  const functions = Array.isArray(payload.tools)
+    ? payload.tools.flatMap(tool => tool?.type === 'function' && tool.function ? [tool.function] : []) : [];
+  let changed = guideProjectReads(functions);
+  // A forced tool choice belongs to the caller. Only offer a local read route
+  // when the original tool and its replacement are both in the native menu.
+  let readIntent: string | undefined;
+  if ((payload.tool_choice == null || payload.tool_choice === 'auto') && Array.isArray(payload.messages)
+      && functions.some(tool => tool.name === 'bash') && functions.some(tool => tool.name === 'stashbase_read_file')) {
+    const content = payload.messages.filter(message => message?.role === 'user').at(-1)?.content;
+    const userText = typeof content === 'string' ? content : Array.isArray(content)
+      ? content.flatMap(part => part?.type === 'text' && typeof part.text === 'string' ? [part.text] : []).join('\n') : '';
+    if (userText.trim()) readIntent = userText;
+  }
   let mediaParts = 0;
   let mediaEncodedBytes = 0;
   let unreadMedia = false;
@@ -153,7 +201,7 @@ async function readBody(request: http.IncomingMessage): Promise<BrokerRequest> {
     }
   }
   return { body: changed ? Buffer.from(JSON.stringify(parsed)) : body,
-    mediaParts, mediaEncodedBytes, unreadMedia, hasPriorReply };
+    mediaParts, mediaEncodedBytes, unreadMedia, hasPriorReply, readIntent };
 }
 
 /** Why a refused request must stop instead of compacting, if it must. Native
@@ -198,6 +246,7 @@ export class HostedAgentBroker {
   private port = 0;
   private readonly channels = new Map<string, {
     agentSessionId: string;
+    project?: string;
     turnId: string | null;
     turnAbort: AbortController;
     model: HostedAgentTurnModel;
@@ -256,7 +305,7 @@ export class HostedAgentBroker {
     return this.startPromise;
   }
 
-  runtime(agentSessionId = 'history'): { apiKey: string; baseUrl: string; model: string } | null {
+  runtime(agentSessionId = 'history', project?: string): { apiKey: string; baseUrl: string; model: string } | null {
     if (!this.server) return null;
     let apiKey = this.channelBySession.get(agentSessionId);
     if (!apiKey) {
@@ -264,6 +313,7 @@ export class HostedAgentBroker {
       this.channelBySession.set(agentSessionId, apiKey);
       this.channels.set(apiKey, {
         agentSessionId,
+        project,
         turnId: null,
         turnAbort: new AbortController(),
         model: { profile: DEFAULT_HOSTED_AGENT_PROFILE },
@@ -452,6 +502,8 @@ export class HostedAgentBroker {
     try {
       const prepared = await readBody(request);
       const { body } = prepared;
+      const route = channel.project && prepared.readIntent ? projectReadRoute(channel.project, prepared.readIntent) : undefined;
+      const mapFrames = route ? (source: AsyncIterable<string>) => routeProjectReadStream(source, route, signal) : undefined;
       signal.throwIfAborted();
       let idempotencyKey = crypto.randomUUID();
 
@@ -500,7 +552,7 @@ export class HostedAgentBroker {
       let stream: Readable | 'empty' | 'interrupted' = 'empty';
       let interrupted = false;
       if (upstream.ok) {
-        stream = await modelStream(upstream, signal);
+        stream = await modelStream(upstream, signal, mapFrames);
         interrupted = stream === 'interrupted';
         if (typeof stream === 'string' && !retriedOutage) {
           // A fresh model attempt has its own accounting identity, but keeps
@@ -508,7 +560,7 @@ export class HostedAgentBroker {
           log.warn(`${stream} model response; retrying the current model call once`);
           idempotencyKey = crypto.randomUUID();
           upstream = await authenticatedCall();
-          if (upstream.ok) stream = await modelStream(upstream, signal);
+          if (upstream.ok) stream = await modelStream(upstream, signal, mapFrames);
           interrupted ||= stream === 'interrupted';
         }
       }
@@ -618,7 +670,7 @@ const broker = new HostedAgentBroker();
 
 export const startHostedAgentBroker = (): Promise<void> => broker.start();
 export const stopHostedAgentBroker = (): Promise<void> => broker.close();
-export const hostedAgentRuntime = (agentSessionId?: string) => broker.runtime(agentSessionId);
+export const hostedAgentRuntime = (...args: Parameters<HostedAgentBroker['runtime']>) => broker.runtime(...args);
 export const beginHostedAgentTurn = (agentSessionId: string, turnId: string, model?: HostedAgentTurnModel) =>
   broker.beginTurn(agentSessionId, turnId, model);
 export const completeHostedAgentModel = (...args: Parameters<HostedAgentBroker['complete']>) => broker.complete(...args);
