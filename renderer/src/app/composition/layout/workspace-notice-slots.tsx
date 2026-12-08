@@ -39,7 +39,10 @@ export function workspaceNoticeSlots({
       floating: <FloatingWorkspaceNotices notices={notices.floating} />,
       strip: (
         <>
-          <WorkspaceNoticeStrip notices={[...notices.strip, ...notices.corner]} />
+          <WorkspaceNoticeStrip
+            notices={[...notices.strip, ...notices.corner]}
+            showAccountFailure
+          />
           <UpdateNotice notice={update} preview={preview} variant="strip" />
         </>
       ),

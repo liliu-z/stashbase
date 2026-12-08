@@ -1,12 +1,20 @@
-/** The Welcome screen's Recent projects column: single-line rows, a hover
- *  remove button (`X`) that removes from the recent list without deleting
- *  files, and a compact filter once the list grows past the five visible rows. */
-import { LoaderCircle, Search, X } from 'lucide-react';
+/** The Welcome screen's Recent projects column: single-line rows, one shared
+ *  right-click and "…" menu per row (Reveal + Remove from recent), and a
+ *  compact filter once the list grows past the five visible rows. */
+import { ExternalLink, LoaderCircle, MoreHorizontal, Search, Trash2, X } from 'lucide-react';
 import { useState } from 'react';
 
 import { Button } from '@/components/ui/button';
+import {
+  DropdownContent,
+  DropdownMenu,
+  DropdownSeparator,
+  DropdownTrigger,
+  pointAnchor,
+  type DropdownAnchor,
+} from '@/components/ui/dropdown';
 import { InputField, InputGroup } from '@/components/ui/input-group';
-import { Tooltip } from '@/components/ui/tooltip';
+import { MenuItem } from '@/components/ui/menu-item';
 import {
   displayFolderPath,
   folderName,
@@ -15,6 +23,7 @@ import {
 } from '@/features/workspace/domain/project';
 import type { ProjectEntry } from '@/features/workspace/hooks/use-project-entry';
 import { focusRing } from '@/lib/focus-ring';
+import { useShape } from '@/lib/shape-context';
 import { useSize } from '@/lib/size-context';
 import { cn } from '@/lib/utils';
 import { PathTail } from '@/shared/ui/path-tail';
@@ -25,6 +34,13 @@ import { FramedColumn } from './framed-column';
 /** Five 2.75rem rows fit before the list scrolls. */
 const FILTER_THRESHOLD = 5;
 
+/** The row's one menu. Its "…" button opens it beneath itself; a right click
+ *  on the row opens the same menu at the pointer. */
+interface RowMenu {
+  anchor: DropdownAnchor | undefined;
+  open: boolean;
+}
+
 function RecentRow({
   disabled,
   homeDirectory,
@@ -32,6 +48,8 @@ function RecentRow({
   member,
   onOpen,
   onRemove,
+  onReveal,
+  revealLabel,
 }: {
   disabled: boolean;
   homeDirectory: string;
@@ -39,15 +57,21 @@ function RecentRow({
   member: RegisteredProject;
   onOpen(): void;
   onRemove(): void;
+  onReveal(): void;
+  revealLabel: string;
 }) {
+  const shape = useShape();
   const sizeClasses = useSize();
+  const [menu, setMenu] = useState<RowMenu>({ anchor: undefined, open: false });
   const name = folderName(member.path);
+  const parentPath = displayFolderPath(parentFolderPath(member.path), homeDirectory);
 
   return (
     <li className="group relative col-span-2 grid grid-cols-subgrid">
       <button
         className={cn(
-          'col-span-2 grid h-11 cursor-pointer grid-cols-subgrid items-center pr-11 pl-4 text-left transition-colors duration-fast outline-none group-hover:bg-hover disabled:pointer-events-none disabled:opacity-50',
+          'col-span-2 grid h-11 cursor-pointer grid-cols-subgrid items-center pr-12 pl-4 text-left transition-colors duration-fast outline-none group-hover:bg-hover disabled:pointer-events-none disabled:opacity-50',
+          menu.open && 'bg-hover',
           sizeClasses.radius,
           focusRing(),
         )}
@@ -55,6 +79,18 @@ function RecentRow({
         onClick={(event) => {
           if (holdsTextSelection(event.currentTarget)) return;
           onOpen();
+        }}
+        onContextMenu={(event) => {
+          if (disabled) return;
+          event.preventDefault();
+          setMenu({ anchor: pointAnchor(event.clientX, event.clientY), open: true });
+        }}
+        onKeyDown={(event) => {
+          if (disabled) return;
+          if (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')) {
+            event.preventDefault();
+            setMenu({ anchor: undefined, open: true });
+          }
         }}
         title={member.path}
         type="button"
@@ -69,26 +105,49 @@ function RecentRow({
             />
           )}
         </span>
-        <PathTail
-          className="text-caption text-muted-foreground select-text"
-          path={displayFolderPath(parentFolderPath(member.path), homeDirectory)}
-        />
+        <PathTail className="text-caption text-muted-foreground select-text" path={parentPath} />
       </button>
-      <Tooltip content="Remove from recent" side="left">
-        <Button
-          aria-label={`Remove ${name} from recent`}
-          className={cn(
-            'absolute top-1/2 right-2 -translate-y-1/2 opacity-0 transition-opacity duration-fast',
-            'group-focus-within:opacity-100 group-hover:opacity-100 pointer-coarse:opacity-100',
-          )}
-          disabled={disabled}
-          onClick={onRemove}
-          size="icon-compact"
-          variant="ghost"
+      <DropdownMenu
+        disabled={disabled}
+        onOpenChange={(open) => setMenu({ anchor: open ? undefined : menu.anchor, open })}
+        open={menu.open}
+      >
+        <DropdownTrigger
+          render={
+            <button
+              aria-label={`Actions for ${name}`}
+              className={cn(
+                // A bare button rather than ghost: its hover fill would nest a
+                // second gray box inside the row's own tint, so hover feedback
+                // is ink alone and only press paints a fill.
+                'absolute top-1/2 right-2 flex size-7 -translate-y-1/2 cursor-pointer items-center justify-center text-muted-foreground opacity-0 transition-[color,opacity] duration-fast outline-none',
+                shape.item,
+                // group-has-[:focus-visible], not group-focus-within: a mouse
+                // click on the row leaves focus inside it, and focus-within
+                // would keep the control standing over an untinted row after
+                // the pointer left.
+                'group-hover:opacity-100 group-has-[:focus-visible]:opacity-100 data-[popup-open]:opacity-100 pointer-coarse:opacity-100',
+                'hover:text-foreground active:bg-hover disabled:pointer-events-none',
+                '[&_svg]:size-4 [&_svg]:stroke-[1.5]',
+                focusRing(),
+              )}
+              disabled={disabled}
+              type="button"
+            >
+              <MoreHorizontal aria-hidden="true" />
+            </button>
+          }
+        />
+        <DropdownContent
+          align={menu.anchor ? 'start' : 'end'}
+          {...(menu.anchor ? { anchor: menu.anchor } : {})}
+          className="w-52"
         >
-          <X aria-hidden="true" />
-        </Button>
-      </Tooltip>
+          <MenuItem icon={ExternalLink} label={revealLabel} onSelect={onReveal} />
+          <DropdownSeparator />
+          <MenuItem destructive icon={Trash2} label="Remove from recent" onSelect={onRemove} />
+        </DropdownContent>
+      </DropdownMenu>
     </li>
   );
 }
@@ -97,21 +156,32 @@ export function RecentProjects({
   folders,
   homeDirectory,
   onRemove,
+  onReveal,
   projects,
   removalPending,
+  revealLabel,
 }: {
   folders: ProjectEntry;
   homeDirectory: string;
   onRemove(path: string): void;
+  onReveal(path: string): void;
   projects: readonly RegisteredProject[];
   removalPending: boolean;
+  revealLabel: string;
 }) {
   const [query, setQuery] = useState('');
 
   const filterShown = projects.length > FILTER_THRESHOLD;
   const normalized = filterShown ? query.trim().toLowerCase() : '';
   const visible = normalized
-    ? projects.filter((member) => member.path.toLowerCase().includes(normalized))
+    ? projects.filter((member) => {
+        const name = folderName(member.path).toLowerCase();
+        const displayParent = displayFolderPath(
+          parentFolderPath(member.path),
+          homeDirectory,
+        ).toLowerCase();
+        return name.includes(normalized) || displayParent.includes(normalized);
+      })
     : projects;
 
   const filterControl = filterShown ? (
@@ -168,6 +238,8 @@ export function RecentProjects({
               member={member}
               onOpen={() => folders.select(member.path)}
               onRemove={() => onRemove(member.path)}
+              onReveal={() => onReveal(member.path)}
+              revealLabel={revealLabel}
             />
           ))}
         </ul>

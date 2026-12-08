@@ -1,7 +1,14 @@
 /** Shared signed-in account dropdown content for the sidebar footer and the
  *  Welcome titlebar. */
 import { useQuery } from '@tanstack/react-query';
-import { CreditCard, Gauge, KeyRound, LogOut, Settings as SettingsIcon } from 'lucide-react';
+import {
+  CreditCard,
+  Gauge,
+  KeyRound,
+  LoaderCircle,
+  LogOut,
+  Settings as SettingsIcon,
+} from 'lucide-react';
 
 import { DropdownContent, DropdownLabel, DropdownSeparator } from '@/components/ui/dropdown';
 import { MenuItem } from '@/components/ui/menu-item';
@@ -12,12 +19,19 @@ import { formatCredits } from '@/features/settings/domain/agent-allowance';
 import type { AgentAllowance } from '@/features/settings/domain/agent-catalog';
 import { useAccountView } from '@/features/settings/hooks/account-context';
 import { ProgressBar } from '@/features/settings/ui/rows';
+import type { IconComponentProps } from '@/lib/icon-context';
 import { useSize } from '@/lib/size-context';
 import { cn } from '@/lib/utils';
 import { useWindowFocus } from '@/shared/runtime/use-window-focus';
 import { clamp } from '@/shared/utils/clamp';
 
 import { AccountAvatar } from './account-avatar';
+
+/** The control's glyph while a browser sign-in waits: ongoing work is a spinner,
+ *  never a dot, and the label keeps the action's name. */
+export function SignInWaiting({ className, ...props }: IconComponentProps) {
+  return <LoaderCircle {...props} className={cn(className, 'motion-safe:animate-spin')} />;
+}
 
 export function useAccountMenuState(agentRuntimeApi: AgentRuntimePort) {
   const account = useAccountView();

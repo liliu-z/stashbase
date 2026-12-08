@@ -14,6 +14,7 @@ import { isTemporaryFolderPath } from '@/features/workspace/domain/project';
 import { useFolderDrop } from '@/features/workspace/hooks/use-folder-drop';
 import type { ProjectEntry } from '@/features/workspace/hooks/use-project-entry';
 import { useRemoveFolder } from '@/features/workspace/hooks/use-remove-folder';
+import { useRevealFolder } from '@/features/workspace/hooks/use-reveal-folder';
 import { Logo } from '@/shared/brand/logo';
 import { FailureLine } from '@/shared/ui/failure-notice';
 
@@ -21,7 +22,6 @@ import { FolderDropOverlay } from './folder-drop-overlay';
 import { FramedColumn } from './framed-column';
 import { RecentProjects } from './recent-projects';
 import { RemoveFolderDialog } from './remove-folder-dialog';
-import { WelcomeDoodles } from './welcome-doodles';
 
 export interface ProjectWelcomeProps {
   api: ProjectRegistryPort;
@@ -31,6 +31,8 @@ export interface ProjectWelcomeProps {
   gallery?: ReactNode;
   isRestoringSession?: boolean;
   lifecycle: ProjectLifecyclePort;
+  /** Platform label for revealing a folder in the file manager. */
+  revealLabel?: string;
 }
 
 export function ProjectWelcome({
@@ -39,9 +41,11 @@ export function ProjectWelcome({
   gallery,
   isRestoringSession = false,
   lifecycle,
+  revealLabel = 'Show in file manager',
 }: ProjectWelcomeProps) {
   const project = useQuery(projectQuery(api));
   const removal = useRemoveFolder(api, lifecycle);
+  const reveal = useRevealFolder(api);
   const importDialog = folders.importDialog;
   const drop = useFolderDrop({
     disabled:
@@ -127,24 +131,23 @@ export function ProjectWelcome({
   return (
     <>
       <div className="relative flex h-full flex-col" {...drop.handlers} ref={drop.surfaceRef}>
-        <WelcomeDoodles />
-        <div className="relative z-10 flex h-full flex-col overflow-y-auto px-6 py-9">
+        <div className="flex h-full flex-col overflow-y-auto px-6 py-11">
           <main className="@container my-auto flex w-full flex-col items-center">
             {/* The mark is a lockup, not a paragraph: name on one line, tagline
              * on one line. The measure is wide enough for the tagline to stay
              * single at the default size, so a centered two-line block never
              * argues with the hard left edge below it. */}
             <div className="flex w-full max-w-2xl flex-col items-center text-center">
-              <div className="flex items-center gap-3.5">
-                <Logo aria-hidden="true" className="size-12" />
-                <h1 className="brand-wordmark text-ui-36 leading-none">StashBase</h1>
+              <div className="flex items-center gap-3">
+                <Logo aria-hidden="true" className="size-10" />
+                <h1 className="brand-wordmark text-display">StashBase</h1>
               </div>
-              <p className="mt-3.5 text-subtitle leading-relaxed text-muted-foreground">
+              <p className="mt-3 text-body leading-relaxed text-muted-foreground">
                 Keep your context in one place for recurring work.
               </p>
             </div>
 
-            <section aria-label="Choose a project" className="mt-9 w-full max-w-5xl">
+            <section aria-label="Choose a project" className="mt-10 w-full max-w-5xl">
               <div className="grid grid-cols-1 gap-6 @min-[44rem]:grid-cols-2">
                 {/* Rules run edge to edge, as they do in every framed list in the
                  * app, so the inset lives on the rows rather than the frame. */}
@@ -170,14 +173,24 @@ export function ProjectWelcome({
                 <RecentProjects
                   folders={folders}
                   homeDirectory={homeDirectory}
-                  onRemove={(folderPath) => removal.request(folderPath)}
+                  onRemove={(folderPath) => {
+                    reveal.reset();
+                    removal.request(folderPath);
+                  }}
+                  onReveal={(folderPath) => reveal.mutate(folderPath)}
                   projects={recent}
                   removalPending={removal.isPending}
+                  revealLabel={revealLabel}
                 />
               </div>
               {folders.failure && (
                 <FailureLine className="mt-3" tone="input">
                   {folders.failure}
+                </FailureLine>
+              )}
+              {reveal.isError && (
+                <FailureLine className="mt-3" tone="input">
+                  The project folder could not be shown. Check that it is still available.
                 </FailureLine>
               )}
               {removal.warning && (

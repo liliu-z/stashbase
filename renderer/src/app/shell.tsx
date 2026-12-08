@@ -298,7 +298,7 @@ function WorkspaceWindow() {
                     onShow={(previewStatus) => {
                       updatePreview.show(previewStatus);
                       closeDeveloper();
-                      session.runtime.setSidebarOpen(true);
+                      if (activeFolder !== null) session.runtime.setSidebarOpen(true);
                       chrome.settings.close();
                     }}
                     onStop={updatePreview.stop}
@@ -373,11 +373,13 @@ function WorkspaceWindow() {
             hasActiveFolder={activeFolder !== null}
             mode={chrome.navigator.mode}
             welcomeActions={
-              <TitlebarAccountControls
-                agentRuntimeApi={dependencies.settings.agentRuntimeApi}
-                onOpenAccount={() => chrome.settings.openSettings('account')}
-                onOpenSettings={() => chrome.settings.openSettings()}
-              />
+              session.status.kind === 'restoring' ? undefined : (
+                <TitlebarAccountControls
+                  agentRuntimeApi={dependencies.settings.agentRuntimeApi}
+                  onOpenAccount={() => chrome.settings.openSettings('account')}
+                  onOpenSettings={() => chrome.settings.openSettings()}
+                />
+              )
             }
           />
         }
@@ -387,6 +389,7 @@ function WorkspaceWindow() {
             gallery={gallery.band}
             entry={entry}
             isRestoringSession={session.status.kind === 'restoring'}
+            revealLabel={dependencies.workspace.revealLabel}
           />
         }
       />

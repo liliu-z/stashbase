@@ -111,7 +111,7 @@ describe('UpdateNotice', () => {
 
     const user = userEvent.setup();
     await user.click(screen.getByRole('button', { name: 'Restart to update' }));
-    await user.click(screen.getByRole('button', { name: 'Dismiss update notification' }));
+    await user.click(screen.getByRole('button', { name: 'Dismiss' }));
 
     expect(notice.act).toHaveBeenCalledOnce();
     expect(notice.dismiss).toHaveBeenCalledOnce();

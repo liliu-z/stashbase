@@ -102,4 +102,30 @@ describe('TitlebarAccountControls', () => {
     await user.click(await screen.findByRole('menuitem', { name: 'Sign out' }));
     expect(signOut).toHaveBeenCalledOnce();
   });
+
+  it('keeps Sign in clickable while a browser sign-in is waiting so the dialog can reopen', async () => {
+    const startSignIn = vi.fn(async () => ({
+      flowId: 'flow-1',
+      url: 'https://accounts.example/sign-in',
+    }));
+    renderControls({
+      account: accountPort(SIGNED_OUT_ACCOUNT, { startSignIn }),
+    });
+
+    const user = userEvent.setup();
+    const signInButton = await screen.findByRole('button', { name: 'Sign in' });
+    await waitFor(() => expect((signInButton as HTMLButtonElement).disabled).toBe(false));
+    await user.click(signInButton);
+    await user.click(await screen.findByRole('button', { name: 'Continue with Google' }));
+    await waitFor(() => expect(startSignIn).toHaveBeenCalledOnce());
+
+    // Closing the dialog while the browser wait continues leaves the button
+    // live and labelled "Sign in" so the reader can return to it.
+    await user.keyboard('{Escape}');
+    await waitFor(() => expect(screen.getByTestId('access-open').textContent).toBe('false'));
+    const waitingButton = screen.getByRole('button', { name: 'Sign in' }) as HTMLButtonElement;
+    expect(waitingButton.disabled).toBe(false);
+    await user.click(waitingButton);
+    expect(screen.getByTestId('access-open').textContent).toBe('true');
+  });
 });

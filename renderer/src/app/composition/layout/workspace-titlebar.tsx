@@ -96,20 +96,21 @@ export function WorkspaceTitlebar({
   // Welcome has no sidebar, so it omits the trigger entirely.
   const showsTrigger = hasActiveFolder && (isMobile || !open);
   return (
-    <header className="workspace-titlebar relative flex h-11 shrink-0 items-center border-b border-border px-2">
+    <header className="workspace-titlebar @container relative flex h-11 shrink-0 items-center border-b border-border px-2">
       {/* Welcome is centred on the whole row, not on the slot between the
        *  corners: the left corner also holds the traffic lights' room, so the
        *  slot's centre sits right of the window's and the word would miss the
        *  lockup centred beneath it. It takes no pointer, so the corner's
-       *  trigger stays reachable under it. */}
+       *  trigger stays reachable under it, and steps aside in narrow windows so
+       *  the right-hand Settings and Account controls never collide with it. */}
       <AnimatePresence initial={false}>
         {!hasActiveFolder && (
           <motion.div
             {...FADE}
-            className="pointer-events-none absolute inset-0 flex items-center justify-center"
+            className="pointer-events-none absolute inset-0 hidden items-center justify-center @min-[38rem]:flex"
             key="welcome"
           >
-            <span className="truncate text-body font-medium text-foreground">Welcome</span>
+            <span className="truncate text-caption font-medium text-foreground">Welcome</span>
           </motion.div>
         )}
       </AnimatePresence>

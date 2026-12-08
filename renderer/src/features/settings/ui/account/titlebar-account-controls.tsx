@@ -8,8 +8,7 @@ import type { AgentRuntimePort } from '@/features/settings/application/ports';
 import { accountLabel } from '@/features/settings/domain/account';
 import { SizeProvider } from '@/lib/size-context';
 
-import { AccountAvatar } from './account-avatar';
-import { AccountMenuContent, useAccountMenuState } from './account-menu-content';
+import { AccountMenuContent, SignInWaiting, useAccountMenuState } from './account-menu-content';
 
 export interface TitlebarAccountControlsProps {
   agentRuntimeApi: AgentRuntimePort;
@@ -42,9 +41,11 @@ export function TitlebarAccountControls({
         <div className="flex items-center gap-1">
           {settingsButton}
           <Button
+            // A browser wait leaves the button live so clicking it reopens the
+            // dialog on that wait (with Open page again and Stop waiting), and
+            // keeps the action's name visible beside the spinner.
             disabled={account.loading || (!person && !account.loadFailed)}
-            leadingIcon={UserRound}
-            loading={account.signInPending}
+            leadingIcon={account.signInPending ? SignInWaiting : UserRound}
             onClick={account.loadFailed ? account.retryAccount : account.signIn}
             size="compact"
             title={account.failure?.message}
@@ -72,7 +73,7 @@ export function TitlebarAccountControls({
             render={
               <Button
                 aria-label={`Account: ${label}`}
-                leading={<AccountAvatar account={person} size={18} />}
+                leadingIcon={UserRound}
                 size="compact"
                 title={account.failure?.message}
                 variant="ghost"

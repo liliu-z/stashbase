@@ -24,12 +24,7 @@ export function UpdateNotice({
 
   if (variant === 'strip') {
     return (
-      <NoticeStrip
-        action={action}
-        dismissLabel="Dismiss update notification"
-        onDismiss={notice.dismiss}
-        role={role}
-      >
+      <NoticeStrip action={action} dismissLabel="Dismiss" onDismiss={notice.dismiss} role={role}>
         {preview && <span className="font-medium text-muted-foreground">Update preview</span>}
         <span>{sentence}</span>
       </NoticeStrip>

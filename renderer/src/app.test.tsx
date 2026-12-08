@@ -11,6 +11,7 @@ import { agentSessionPort } from '@/test/fakes/agent';
 import { appDependencies } from '@/test/fakes/app';
 import { documentAdapters, sourceApi } from '@/test/fakes/documents';
 import { preparationStatusApi } from '@/test/fakes/preparation';
+import { accountPort, SIGNED_OUT_ACCOUNT } from '@/test/fakes/settings';
 import {
   filesApi,
   folderSession,
@@ -124,6 +125,27 @@ describe('workspace shell', () => {
       expect(view.getByRole('status').textContent).toContain('1.5.0');
     });
     expect(view.getByRole('button', { name: 'Restart to update' })).not.toBeNull();
+    expect(container.querySelectorAll('[data-slot="sidebar"]')).toHaveLength(0); // dom-contract: sidebar primitive state
+  });
+
+  it('surfaces account load failures in the Welcome notice strip without reviving the sidebar', async () => {
+    await act(async () => root.unmount());
+    await mount({
+      ...dependencies,
+      settings: {
+        ...dependencies.settings,
+        accountApi: accountPort(SIGNED_OUT_ACCOUNT, {
+          load: vi.fn(async () => {
+            throw new Error('Account service unreachable.');
+          }),
+        }),
+      },
+    });
+
+    const view = within(container);
+    await waitFor(() => {
+      expect(view.getByRole('status').textContent).toContain('StashBase is unavailable.');
+    });
     expect(container.querySelectorAll('[data-slot="sidebar"]')).toHaveLength(0); // dom-contract: sidebar primitive state
   });
 

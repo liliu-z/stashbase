@@ -12,17 +12,15 @@
  * initials disc, then the credits, Plans and billing (the plan in
  * Settings → Account), Sign-in methods, Settings, and sign-out.
  */
-import { LoaderCircle, Settings as SettingsIcon, UserRound } from 'lucide-react';
+import { Settings as SettingsIcon, UserRound } from 'lucide-react';
 
 import { DropdownMenu, DropdownTrigger } from '@/components/ui/dropdown';
 import { SidebarMenuButton, SidebarMenuItem } from '@/components/ui/sidebar-menu';
 import type { AgentRuntimePort } from '@/features/settings/application/ports';
 import { accountLabel } from '@/features/settings/domain/account';
-import type { IconComponentProps } from '@/lib/icon-context';
-import { cn } from '@/lib/utils';
 import { FailureNotice } from '@/shared/ui/failure-notice';
 
-import { AccountMenuContent, useAccountMenuState } from './account-menu-content';
+import { AccountMenuContent, SignInWaiting, useAccountMenuState } from './account-menu-content';
 
 export interface SidebarAccountRowProps {
   agentRuntimeApi: AgentRuntimePort;
@@ -38,12 +36,6 @@ export interface SidebarAccountRowProps {
  *  sidebar-menu-button writes, around the same 14px glyph. Without it a menu
  *  row's label sat 6px left of the sidebar label directly beneath it. */
 const SIDEBAR_ROW = 'gap-2 px-2';
-
-/** The row's glyph while a browser sign-in waits: ongoing work is a spinner,
- *  never a dot, and the label keeps the action's name. */
-function SignInWaiting({ className, ...props }: IconComponentProps) {
-  return <LoaderCircle {...props} className={cn(className, 'motion-safe:animate-spin')} />;
-}
 
 export function SidebarAccountRow({
   agentRuntimeApi,

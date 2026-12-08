@@ -81,8 +81,6 @@ interface ButtonProps
   /** When true, the given single React-element child becomes the rendered element (slot-style). */
   asChild?: boolean;
   loading?: boolean;
-  /** Custom leading visual (such as an avatar) aligned identically to `leadingIcon`. */
-  leading?: ReactNode;
   leadingIcon?: IconComponent;
   trailingIcon?: IconComponent;
   /** Force the visual pressed/held state. Useful when the button drives an
@@ -152,7 +150,6 @@ const Button = forwardRef<HTMLButtonElement, ButtonProps>(
       size,
       asChild = false,
       loading = false,
-      leading,
       leadingIcon: LeadingIcon,
       trailingIcon: TrailingIcon,
       active = false,
@@ -219,7 +216,6 @@ const Button = forwardRef<HTMLButtonElement, ButtonProps>(
           {loading ? (
             <>
               <span className="flex items-center justify-center gap-[inherit] opacity-0">
-                {leading}
                 {LeadingIcon && !isIconOnly && <LeadingIcon size={iconSize} strokeWidth={2} />}
                 {label}
                 {TrailingIcon && !isIconOnly && <TrailingIcon size={iconSize} strokeWidth={2} />}
@@ -247,7 +243,6 @@ const Button = forwardRef<HTMLButtonElement, ButtonProps>(
             </span>
           ) : (
             <>
-              {leading}
               {LeadingIcon && (
                 <LeadingIcon
                   size={iconSize}
@@ -277,7 +272,7 @@ const Button = forwardRef<HTMLButtonElement, ButtonProps>(
       buttonVariants({
         variant,
         iconOnly: isIconOnly,
-        iconLeft: !isIconOnly && !!(LeadingIcon || leading),
+        iconLeft: !isIconOnly && !!LeadingIcon,
         iconRight: !isIconOnly && !!TrailingIcon,
       }),
       sizeClasses.control,

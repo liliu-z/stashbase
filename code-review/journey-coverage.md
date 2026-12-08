@@ -1043,14 +1043,14 @@ Host/services: `electron/project/dialog.ts`, `electron/project/preload.ts`, `ser
   `workspace-layout.tsx` omits the sidebar and disables its toggle shortcut,
   while `workspace-titlebar.tsx` surfaces compact Settings and Account controls
   (`titlebar-account-controls.tsx`) sharing `account-menu-content.tsx` with the
-  sidebar footer. `recent-projects.tsx` opens a row on click, offers a hover `X`
-  button with a "Remove from recent" tooltip that removes only from the recent
-  registry, and shows a compact filter once more than five projects are listed.
-  `workspace-layout.test.tsx`, `titlebar-account-controls.test.tsx`,
-  `recent-projects.test.tsx`, `welcome.test.tsx`, `app.test.tsx`, and
-  `smoke.cjs` cover these contracts; visual inspection of the live Welcome
-  titlebar and layout across window sizes remains to be checked in the running
-  app.
+  sidebar footer. `recent-projects.tsx` opens a row on click, shares one
+  right-click and `"…"` row menu (reveal in file manager and destructive remove
+  from recent without deleting files), and shows a compact filter once more than
+  five projects are listed. `workspace-layout.test.tsx`,
+  `titlebar-account-controls.test.tsx`, `recent-projects.test.tsx`,
+  `welcome.test.tsx`, `app.test.tsx`, and `smoke.cjs` cover these contracts;
+  visual inspection of the live Welcome titlebar and layout across window sizes
+  remains to be checked in the running app.
 
 - **Launch reopens the last projects (2026-10-18):** main records the projects
   its windows show and reopens them, one window each, through the project-entry
