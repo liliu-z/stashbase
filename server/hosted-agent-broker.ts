@@ -24,6 +24,7 @@ import { modelStream, INTERRUPTED_MODEL_RESPONSE } from './hosted-agent-stream.t
 
 const log = logger('hosted-agent-broker');
 const MAX_BODY_BYTES = 16 * 1024 * 1024;
+const UPLOAD_LIMIT_CODE = 'agent_request_size_limit';
 const AGENT_GATEWAY_PATH = '/v1/agent/chat/completions';
 const UUID_PATTERN = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 
@@ -92,7 +93,9 @@ async function readBody(request: http.IncomingMessage): Promise<Buffer> {
     size += buffer.length;
     if (size > MAX_BODY_BYTES) {
       request.resume();
-      throw Object.assign(new Error('This request exceeds the upload size limit. Start a new chat with fewer or smaller attachments.'), { status: 422 });
+      throw Object.assign(new Error('This request exceeds the upload size limit. Open a new chat and shorten the message or remove large attachments before sending.'), {
+        status: 422, code: UPLOAD_LIMIT_CODE, requestBytes: size,
+      });
     }
     chunks.push(buffer);
   }
@@ -210,7 +213,8 @@ export class HostedAgentBroker {
             error: {
               message: error instanceof Error ? error.message : String(error),
               type: 'stashbase_broker_error',
-              code: status === 401 ? 'authentication_required' : 'broker_error',
+              code: (error as { code?: unknown })?.code === UPLOAD_LIMIT_CODE
+                ? UPLOAD_LIMIT_CODE : status === 401 ? 'authentication_required' : 'broker_error',
             },
           });
         });
@@ -556,6 +560,12 @@ export class HostedAgentBroker {
       // Keep the original socket/decoder cause before the native SDK reduces it
       // to an unknown finish. The request owns this trace across turn changes.
       if (!signal.aborted) {
+        const refusal = error as { code?: unknown; requestBytes?: unknown } | null;
+        if (refusal?.code === UPLOAD_LIMIT_CODE) {
+          log.info('model request exceeded local size limit', {
+            turn_id: turnId, request_bytes_at_least: refusal.requestBytes, limit_bytes: MAX_BODY_BYTES,
+          });
+        }
         diagnostic?.fail(error);
         if (retriedOutage && !response.headersSent && (error as { status?: unknown })?.status !== 401) {
           writeJson(response, 422, { error: { message: PROVIDER_OUTAGES[retriedOutage], type: 'stashbase_hosted_error', code: retriedOutage } });

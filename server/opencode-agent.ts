@@ -115,6 +115,27 @@ function nativeErrorMessage(error: Extract<Event, { type: 'session.error' }>['pr
   return error.name;
 }
 
+function nativeTurnError(
+  error: Extract<Event, { type: 'session.error' }>['properties']['error'] | ContextOverflowError,
+  compacting: boolean,
+): Extract<AgentServerEvent, { t: 'error' }> {
+  const event = agentTurnErrorEvent(nativeErrorMessage(error));
+  const data = error?.data as { responseBody?: string; message?: string } | undefined;
+  for (const body of [data?.responseBody, data?.message]) {
+    if (!body?.startsWith('{')) continue;
+    try {
+      const { error: refusal } = JSON.parse(body);
+      if (typeof refusal?.message === 'string'
+        && (refusal.code === 'agent_attachment_recovery_required' || refusal.code === 'agent_request_size_limit')) {
+        return { t: 'error', message: refusal.message, failure: { kind: 'context-too-large' } };
+      }
+    } catch { /* ordinary provider prose */ }
+  }
+  return compacting && !event.failure
+    ? { ...event, failure: { kind: 'context-too-large' } }
+    : event;
+}
+
 /** Stateful because OpenCode may send cumulative parts without `delta`, and
  * because its busy/idle events can overlap the prompt acknowledgement. */
 export class OpenCodeEventTranslator {
@@ -201,7 +222,7 @@ export class OpenCodeEventTranslator {
         const events: AgentServerEvent[] = [];
         if (!this.errors.has(message)) {
           this.errors.add(message);
-          events.push(agentTurnErrorEvent(message));
+          events.push(nativeTurnError(event.properties.error, this.pendingContextOverflow !== undefined));
         }
         // A running native turn still owns cleanup until idle. Its message
         // error can arrive even after idle, so retain message/turn attribution.
@@ -230,7 +251,7 @@ export class OpenCodeEventTranslator {
         const message = nativeErrorMessage(info.error);
         if (this.errors.has(message)) return [];
         this.errors.add(message);
-        return [agentTurnErrorEvent(message)];
+        return [nativeTurnError(info.error, this.pendingContextOverflow !== undefined)];
       }
       case 'message.part.updated':
         return this.part(event.properties.part, event.properties.delta);
@@ -277,7 +298,7 @@ export class OpenCodeEventTranslator {
     if (!isError && !interrupted && !this.nativeTurnStarted) return [];
     const events: AgentServerEvent[] = [];
     if (!interrupted && this.pendingContextOverflow && !this.errors.size) {
-      events.push(agentTurnErrorEvent(this.pendingContextOverflow));
+      events.push({ t: 'error', message: this.pendingContextOverflow, failure: { kind: 'context-too-large' } });
       isError = true;
     }
     this.pendingContextOverflow = undefined;

@@ -224,6 +224,11 @@ function ChatWorkspace({
               onOpenExternal={onOpenExternal}
               onOpenSource={onOpenSource}
               onPermission={active.replyPermission}
+              onContinueInNewChat={
+                composerShown && !busy && state.delivery !== 'unknown'
+                  ? runtime.continueInNewChat
+                  : undefined
+              }
               onRetry={active.retry}
               onSignIn={onOpenAgentSettings}
               onUpdateApp={onOpenAppSettings}

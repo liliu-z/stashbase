@@ -738,7 +738,8 @@ test('pinned bundled OpenCode completes one SDK session against a fake compatibl
   });
   await mediaConsumed;
   assert.equal(gatewayRequests.length - beforeMediaRefusal, 1, 'no summary or continuation may drop unread media');
-  assert.ok(mediaEvents.some(event => event.t === 'error' && event.message.includes('new chat')), JSON.stringify(mediaEvents));
+  assert.ok(mediaEvents.some(event => event.t === 'error' && event.failure?.kind === 'context-too-large'
+    && event.message.includes('new chat')), JSON.stringify(mediaEvents));
   assert.deepEqual(mediaEvents.filter(event => event.t === 'turn-end'), [{ t: 'turn-end', isError: true }], 'the queue must pause');
   const refusedHistory = (await client.session.messages({ throwOnError: true, path: { id: attachmentsSession.id } })).data;
   assert.ok(!refusedHistory.some(message => message.info.role === 'assistant' && message.info.summary));

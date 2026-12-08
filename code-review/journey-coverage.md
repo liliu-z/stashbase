@@ -2669,6 +2669,13 @@ failed in the previous untouched-HEAD reproduction. The upload-ceiling test
 verifies a visible terminal error instead of a socket close. No deployment,
 packaged Windows pass or real-provider validation was performed.
 
+When automatic recovery cannot continue, the OpenCode adapter publishes a
+typed size-limit failure. The workspace can seed an editable same-project
+draft with the failed message, live attachments and bounded conversation
+excerpts. The original draft and paused queue stay with the original chat.
+The native smoke exercises the failure type and the workspace recovery fixture
+exercises opening the new draft without dispatching another prompt.
+
 **Cleanup timeout recovery (2026-10-20):** `agent-process.ts` owns one bounded
 retirement attempt and a separate final-closure barrier. A deadline rejects its
 original callers with `AGENT_PROCESS_CLOSE_TIMEOUT` while retaining the child;

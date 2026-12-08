@@ -829,6 +829,8 @@ test('the broker upload ceiling stops before dispatch and cannot trigger context
     body: JSON.stringify({ messages: [{ role: 'user', content: 'x'.repeat(16 * 1024 * 1024) }] }),
   });
   assert.equal(response.status, 422);
-  assert.match(await response.text(), /upload size limit/);
+  const payload = await response.json() as { error: { code: string; message: string } };
+  assert.equal(payload.error.code, 'agent_request_size_limit');
+  assert.match(payload.error.message, /upload size limit.*shorten the message/);
   assert.equal(calls, 0);
 });

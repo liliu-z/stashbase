@@ -439,8 +439,13 @@ model has never read. Saved history and attachments remain intact; the queue
 pauses, and the message says whether the new files are too large on their own or
 the chat is too long to add them. Files the model has already answered are
 compacted with the rest of the history, so a long chat that once had attachments
-keeps going. Upload-size refusals also stop visibly and
-never trigger lossy context recovery.
+keeps going. The local upload ceiling applies to the entire request, including
+its text. When compaction fails or the request stops at either size limit,
+**Continue in a new chat** prepares a draft in the same project. It carries the
+failed request, available attachments, and a few editable excerpts from the
+previous chat. The reader can shorten the request, remove files, or check
+completed changes before sending. The old chat, draft, and paused queue stay in
+place. Nothing is automatically sent.
 Hosted retry responses carry the service's suggested delay to the native runtime.
 An open StashBase Agent chat uses the service's current default for its next
 turn after an operator publishes a model change. Local compaction uses the

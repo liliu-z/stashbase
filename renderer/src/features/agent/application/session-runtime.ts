@@ -38,6 +38,7 @@ import { addContextItem, removeContextItem } from '@/features/agent/domain/conte
 import {
   agentScopesEqual,
   agentSessionIsBlank,
+  agentSessionIsBusy,
   agentTurnIsActive,
   createAgentSessionState,
   transitionAgentSession,
@@ -264,6 +265,47 @@ export function createAgentSessionRuntime({
       transition,
     }),
     editPrompt: (promptId) => !state().draftLocked && controls.editPrompt(promptId),
+    continuationDraft(errorBlockId) {
+      const current = state();
+      if (disposed || agentSessionIsBusy(current) || current.delivery === 'unknown') return null;
+      const errorIndex = current.transcript.findIndex((block) => block.id === errorBlockId);
+      const failure = current.transcript[errorIndex];
+      const turn = ledger.turnFor(errorBlockId);
+      if (failure?.kind !== 'error' || failure.failure !== 'context-too-large' || !turn)
+        return null;
+
+      const beforeFailure = current.transcript.slice(0, errorIndex);
+      const promptIndex = beforeFailure.findLastIndex((block) => block.kind === 'user');
+      const recent = beforeFailure
+        .slice(0, promptIndex)
+        .filter((block) => block.kind === 'user' || block.kind === 'assistant')
+        .filter((block) => block.kind === 'user' || block.turnOutcome === 'completed')
+        .slice(-4)
+        .map(
+          (block) =>
+            `${block.kind === 'user' ? 'Earlier request' : 'Earlier reply'}\n${block.text.slice(0, 800)}`,
+        );
+      const text = recent.length
+        ? `Current request\n${turn.display}\n\nSelected excerpts from the previous chat\n${recent.join('\n\n')}`
+        : turn.display;
+      const context = turn.context ?? [];
+      const uploads = new Map<string, File>();
+      for (const item of context) {
+        if (item.kind !== 'transient') continue;
+        const file = transientFiles.get(item.path);
+        if (file) uploads.set(item.path, file);
+      }
+      return { text, context, uploads, skill: turn.skill };
+    },
+    seedContinuation(draft) {
+      if (disposed || !agentSessionIsBlank(state())) return false;
+      for (const [path, file] of draft.uploads) transientFiles.set(path, file);
+      transition({ kind: 'set-draft', draft: draft.text });
+      transition({ kind: 'set-context', context: [...draft.context] });
+      transition({ kind: 'set-skill', skill: draft.skill });
+      controls.requestComposerFocus();
+      return true;
+    },
     addContext(item) {
       if (disposed || state().draftLocked) return;
       transition({ context: addContextItem(state().context, item), kind: 'set-context' });

@@ -21,6 +21,7 @@ const agentTurnFailureKindSchema = z.enum([
   "runtime-outdated",
   "app-outdated",
   "model-changed",
+  "context-too-large",
 ]);
 
 const agentTurnFailureSchema = z.object({ kind: agentTurnFailureKindSchema }).strict();

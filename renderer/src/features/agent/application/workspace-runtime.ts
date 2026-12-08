@@ -259,6 +259,14 @@ export function createAgentWorkspaceRuntime({
       store.setState((state) => activateAgentTab(state, id), true);
       return mounted.runtime;
     },
+    continueInNewChat(errorBlockId) {
+      if (disposed) return false;
+      const source = runtime.activeSession();
+      const draft = source.continuationDraft(errorBlockId);
+      if (!draft) return false;
+      const { agent, scope } = source.store.getState();
+      return runtime.newChat(agent, scope).seedContinuation(draft);
+    },
     startBackgroundChat({ agent, scope, title }) {
       const id = createId();
       if (disposed || !id.trim() || sessions.has(id)) throw new Error('Cannot start a chat.');

@@ -420,7 +420,8 @@ test('context overflow waits for continuation, fails unfinished recovery, and re
   assert.deepEqual(translator.translate(overflow), []);
   translator.translate(message('summary', true));
   const unfinished = translator.translate(idle);
-  assert.ok(unfinished.some(event => event.t === 'error'), 'a summary alone is not a successful continuation');
+  assert.ok(unfinished.some(event => event.t === 'error' && event.failure?.kind === 'context-too-large'),
+    'a summary alone is not a successful continuation');
   assert.deepEqual(unfinished.at(-1), { t: 'turn-end', isError: true });
 
   translator.translate(busy);
