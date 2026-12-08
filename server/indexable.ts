@@ -36,7 +36,11 @@ export const INDEX_EXCLUDED_DIRS = new Set<string>([
 
 /** Large recursive scans yield after this many entries so folder entry and
  * reconcile cannot monopolize the shared Node event loop on flat code trees. */
-export const FILESYSTEM_SCAN_YIELD_EVERY = 2_048;
+const FILESYSTEM_SCAN_YIELD_EVERY = 2_048;
+
+/** Wall-clock slice bound for background scans and reconcile loops so slow
+ * external drives yield the shared Node event loop well before 2,048 entries. */
+const FILESYSTEM_SCAN_YIELD_MS = 20;
 
 /** Reconcile offers sources to MFS in batches of this size and yields the
  * event loop between batches. Per-file admission already awaits real I/O,
@@ -47,8 +51,24 @@ export const RECONCILE_BATCH_SIZE = 32;
 
 /** One macrotask turn: lets queued I/O callbacks and HTTP handlers run
  * before a long scan or reconcile continues. */
-export function yieldToEventLoop(): Promise<void> {
+function yieldToEventLoop(): Promise<void> {
   return new Promise<void>((resolve) => setImmediate(resolve));
+}
+
+/** Yield once either `maxEntries` items or `maxSliceMs` of wall time have
+ * elapsed since the last turn, without allocating a Promise on fast iterations. */
+export function createEventLoopYielder(
+  maxEntries = FILESYSTEM_SCAN_YIELD_EVERY,
+  maxSliceMs = FILESYSTEM_SCAN_YIELD_MS,
+): () => Promise<void> | undefined {
+  let entries = 0;
+  let lastYieldAt = performance.now();
+  return () => {
+    entries += 1;
+    if (entries < maxEntries && performance.now() - lastYieldAt < maxSliceMs) return undefined;
+    entries = 0;
+    return yieldToEventLoop().then(() => { lastYieldAt = performance.now(); });
+  };
 }
 
 /** Hard ceiling for a single source text that we will send to the daemon.

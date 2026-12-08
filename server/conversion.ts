@@ -42,12 +42,11 @@ import { filesystemPath } from './filesystem-path.ts';
 import type { IndexUpsertResult } from './indexer.ts';
 import { logger } from './log.ts';
 import {
-  FILESYSTEM_SCAN_YIELD_EVERY,
+  createEventLoopYielder,
   hasNoExtractableText,
   indexableFileSizeError,
   isCloudPlaceholderName,
   isIndexExcludedDirName,
-  yieldToEventLoop,
 } from './indexable.ts';
 import { derivedDir, registerDerivedSource } from './derived-store.ts';
 import { PREPARATION_DISK_FULL_ERROR } from '../shared/protocols/http/index-status.ts';
@@ -188,6 +187,25 @@ function derivedIsFresh(
     const derivedMtime = known?.derivedMtimeMs ?? fs.statSync(derivedAbs).mtimeMs;
     const sourceMtime = known?.sourceMtimeMs ?? fs.statSync(absPath).mtimeMs;
     return derivedMtime >= sourceMtime && derivedIsComplete(spec, absPath, derivedAbs);
+  } catch {
+    return false; // derived missing (or source gone) → not fresh
+  }
+}
+
+/** Async counterpart for reconcile/discovery loops so slow external volumes do
+ *  not stall the shared Node event loop while checking thousands of candidates. */
+async function derivedIsFreshAsync(
+  spec: DerivedFreshnessSpec,
+  absPath: string,
+  known?: { sourceMtimeMs: number; derivedMtimeMs: number },
+): Promise<boolean> {
+  try {
+    const derivedAbs = spec.derivedNote(absPath);
+    const derivedMtime = known?.derivedMtimeMs ?? (await fs.promises.stat(derivedAbs)).mtimeMs;
+    const sourceMtime = known?.sourceMtimeMs ?? (await fs.promises.stat(absPath)).mtimeMs;
+    if (derivedMtime < sourceMtime) return false;
+    if (spec.completeMarker && !await derivedTailContains(derivedAbs, spec.completeMarker)) return false;
+    return spec.derivedReady?.(absPath, derivedAbs) ?? true;
   } catch {
     return false; // derived missing (or source gone) → not fresh
   }
@@ -652,7 +670,7 @@ export async function indexFreshDerived(
 ): Promise<IndexUpsertResult | null> {
   const sourcePath = sourcePathOf(absPath);
   if (isPendingOrFailed(sourcePath) || scheduler.has(sourcePath)) return null;
-  if (!derivedIsFresh(spec, absPath)) return null;
+  if (!await derivedIsFreshAsync(spec, absPath)) return null;
   const derivedAbs = spec.derivedNote(absPath);
   // Reindexing owns no conversion state. A new run or cancellation can
   // publish status while the indexer is working.
@@ -687,8 +705,8 @@ export async function collectSourceCandidates(
   onUnreadableDirectory?: (directory: UnreadableSourceDirectory) => void,
 ): Promise<string[]> {
   const candidates: string[] = [];
-  await walkSources(folderAbs, '', matches, (_rel, abs) => candidates.push(abs), {
-    entriesSinceYield: 0,
+  await walkSources(folderAbs, '', matches, (_rel, abs) => { candidates.push(abs); }, {
+    maybeYield: createEventLoopYielder(),
     onUnreadableDirectory,
   });
   return candidates;
@@ -703,14 +721,11 @@ export async function discoverCandidateSources(
   queueConversion: (absPath: string, retryFromVersion?: string) => void = defaultDiscoveryQueue(spec),
 ): Promise<void> {
   const extractorVersion = await spec.extractor?.version();
-  let candidatesSinceYield = 0;
+  const maybeYield = createEventLoopYielder();
   for (const abs of candidates) {
-    candidatesSinceYield += 1;
-    if (candidatesSinceYield >= FILESYSTEM_SCAN_YIELD_EVERY) {
-      candidatesSinceYield = 0;
-      await yieldToEventLoop();
-    }
-    if (spec.matches(path.basename(abs))) discoverSource(abs, spec, queueConversion, extractorVersion);
+    const wait = maybeYield();
+    if (wait) await wait;
+    if (spec.matches(path.basename(abs))) await discoverSource(abs, spec, queueConversion, extractorVersion);
   }
 }
 
@@ -721,12 +736,12 @@ function defaultDiscoveryQueue(spec: ConversionSpec): (absPath: string, retryFro
   };
 }
 
-function discoverSource(
+async function discoverSource(
   abs: string,
   spec: ConversionSpec,
   queueConversion: (absPath: string, retryFromVersion?: string) => void,
   extractorVersion?: string,
-): void {
+): Promise<void> {
   const sourcePath = sourcePathOf(abs);
   if (scheduler.has(sourcePath)) return;
   if (isPendingOrFailed(sourcePath)) {
@@ -741,7 +756,7 @@ function discoverSource(
     }
     return;
   }
-  if (derivedIsFresh(spec, abs)) return;
+  if (await derivedIsFreshAsync(spec, abs)) return;
   log.info(`reconcile: queueing untracked ${spec.kind} source ${sourcePath}`);
   queueConversion(abs);
 }
@@ -758,7 +773,7 @@ export function getInFlightConversions(folderRoot?: string): string[] {
 }
 
 interface DiscoveryWalkState {
-  entriesSinceYield: number;
+  maybeYield: () => Promise<void> | undefined;
   onUnreadableDirectory?: (directory: UnreadableSourceDirectory) => void;
   root?: string;
 }
@@ -767,8 +782,8 @@ async function walkSources(
   dir: string,
   prefix: string,
   matches: (name: string) => boolean,
-  fn: (rel: string, full: string) => void,
-  state: DiscoveryWalkState = { entriesSinceYield: 0 },
+  fn: (rel: string, full: string) => void | Promise<void>,
+  state: DiscoveryWalkState = { maybeYield: createEventLoopYielder() },
 ): Promise<void> {
   if (!prefix) state.root = dir;
   let entries: fs.Dirent[];
@@ -787,11 +802,8 @@ async function walkSources(
     return;
   }
   for (const e of entries) {
-    state.entriesSinceYield += 1;
-    if (state.entriesSinceYield >= FILESYSTEM_SCAN_YIELD_EVERY) {
-      state.entriesSinceYield = 0;
-      await yieldToEventLoop();
-    }
+    const wait = state.maybeYield();
+    if (wait) await wait;
     if (isCloudPlaceholderName(e.name)) continue;
     // Match the index/sidebar project-directory policy so opening a code
     // checkout never walks dependency caches once per prepared format.
@@ -801,6 +813,9 @@ async function walkSources(
     const full = path.join(dir, e.name);
     const rel = prefix ? `${prefix}/${e.name}` : e.name;
     if (e.isDirectory()) await walkSources(full, rel, matches, fn, state);
-    else if (e.isFile() && matches(e.name)) fn(rel, full);
+    else if (e.isFile() && matches(e.name)) {
+      const pending = fn(rel, full);
+      if (pending) await pending;
+    }
   }
 }
