@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import {
+  projectDroppedFolderResponseSchema,
   projectFolderDialogRequestSchema,
   projectFolderDialogResponseSchema,
   projectFolderRemovalReadySchema,
@@ -100,4 +101,41 @@ test('folder lifecycle preserves whitespace in paths while rejecting blank value
     folderPath, requestId: 'r', ready: true,
   });
   assert.equal(projectFolderDialogRequestSchema.safeParse({ defaultPath: '   ' }).success, false);
+});
+
+test('dropped folder protocol validates absolute folder responses and classified failures', () => {
+  const folderPath = '/workspace/notes ';
+  assert.deepEqual(projectDroppedFolderResponseSchema.parse({ ok: true, folderPath }), {
+    ok: true,
+    folderPath,
+  });
+  assert.deepEqual(
+    projectDroppedFolderResponseSchema.parse({
+      ok: false,
+      failure: { kind: 'not-directory', message: 'Drop a folder, not a file.' },
+    }),
+    {
+      ok: false,
+      failure: { kind: 'not-directory', message: 'Drop a folder, not a file.' },
+    },
+  );
+  assert.equal(
+    projectDroppedFolderResponseSchema.safeParse({ ok: true, folderPath: '' }).success,
+    false,
+  );
+  assert.equal(
+    projectDroppedFolderResponseSchema.safeParse({
+      ok: true,
+      folderPath: '/workspace/notes',
+      extra: true,
+    }).success,
+    false,
+  );
+  assert.equal(
+    projectDroppedFolderResponseSchema.safeParse({
+      ok: false,
+      failure: { kind: 'unknown', message: 'nope' },
+    }).success,
+    false,
+  );
 });

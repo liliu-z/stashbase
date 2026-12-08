@@ -126,6 +126,7 @@ export function useProjectEntry(
       } else if (request.kind === 'select') path = request.path;
       else if (request.kind === 'drop') {
         const resolved = await picker.resolveDroppedFolder(request.file);
+        if (!mounted.current || operation.current !== signal || signal.aborted) return;
         if (resolved.status === 'failed') {
           setFailure(droppedFolderFailure(resolved.failure.kind));
           return;
@@ -135,6 +136,7 @@ export function useProjectEntry(
         const chosen = await picker.chooseFolder(
           homeDirectory ? { defaultPath: homeDirectory } : undefined,
         );
+        if (!mounted.current || operation.current !== signal || signal.aborted) return;
         if (chosen.status === 'cancelled') return;
         if (chosen.status === 'failed') {
           setFailure({

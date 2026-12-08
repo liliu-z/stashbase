@@ -125,7 +125,8 @@ export function ProjectWelcome({
   const importDialog = folders.importDialog;
   const sizeClasses = useSize();
   const drop = useFolderDrop({
-    disabled: folders.isPending,
+    disabled:
+      folders.isPending || removal.target !== null || removal.isPending || importDialog.open,
     onDropFiles: folders.openDropped,
   });
 
@@ -192,190 +193,195 @@ export function ProjectWelcome({
   ];
 
   return (
-    <div className="relative flex h-full flex-col" {...drop.handlers} ref={drop.surfaceRef}>
-      <div className="flex h-full flex-col overflow-y-auto px-6 py-11">
-        <main className="@container my-auto flex w-full flex-col items-center">
-          {/* The mark is a lockup, not a paragraph: name on one line, tagline
-           * on one line. The measure is wide enough for the tagline to stay
-           * single at the default size, so a centered two-line block never
-           * argues with the hard left edge below it. */}
-          <div className="flex w-full max-w-2xl flex-col items-center text-center">
-            <div className="flex items-center gap-3">
-              <Logo aria-hidden="true" className="size-10" />
-              <h1 className="brand-wordmark text-display">StashBase</h1>
+    <>
+      <div className="relative flex h-full flex-col" {...drop.handlers} ref={drop.surfaceRef}>
+        <div className="flex h-full flex-col overflow-y-auto px-6 py-11">
+          <main className="@container my-auto flex w-full flex-col items-center">
+            {/* The mark is a lockup, not a paragraph: name on one line, tagline
+             * on one line. The measure is wide enough for the tagline to stay
+             * single at the default size, so a centered two-line block never
+             * argues with the hard left edge below it. */}
+            <div className="flex w-full max-w-2xl flex-col items-center text-center">
+              <div className="flex items-center gap-3">
+                <Logo aria-hidden="true" className="size-10" />
+                <h1 className="brand-wordmark text-display">StashBase</h1>
+              </div>
+              <p className="mt-3 text-body leading-relaxed text-muted-foreground">
+                Keep your context in one place for recurring work.
+              </p>
             </div>
-            <p className="mt-3 text-body leading-relaxed text-muted-foreground">
-              Keep your context in one place for recurring work.
-            </p>
-          </div>
 
-          {/* Everything under the mark shares one measure, one left edge, and
-           * one grid: the ways in, the recent list, and the shelf. Only the
-           * mark stays centered, because it is a mark rather than a column.
-           * The two cards are equal halves with the shelf's own gutter, so
-           * their outer and inner edges land on the shelf's column lines
-           * below; any other split leaves the screen with two grids. The card
-           * leads: left of the list once the pane can hold both without the
-           * card's rows stacking, above the list when it cannot. The two
-           * columns share one height, so the card's rows spread to meet the
-           * foot of the list's frame rather than leaving the card hanging
-           * short beside it. The pane is what is measured, not the window: a
-           * sidebar takes its share before this screen sees any width. */}
-          <section aria-label="Choose a project" className="mt-10 w-full max-w-5xl">
-            <div className="grid grid-cols-1 gap-6 @min-[44rem]:grid-cols-2">
-              {/* Rules run edge to edge, as they do in every framed list in the
-               * app, so the inset lives on the rows rather than the frame. */}
-              <FramedColumn hint="Or drop a folder" title="Start">
-                <ul
-                  aria-label="Add a project"
-                  className="flex flex-1 flex-col divide-y divide-border"
-                >
-                  {ways.map((way) => (
-                    <li className="flex flex-1 items-center gap-4 px-4 py-3.5" key={way.title}>
-                      <div className="min-w-0 flex-1">
-                        <p className="text-body font-medium">{way.title}</p>
-                        <p className="mt-0.5 text-caption leading-snug text-muted-foreground">
-                          {way.detail}
-                        </p>
-                      </div>
-                      {way.action}
-                    </li>
-                  ))}
-                </ul>
-              </FramedColumn>
-
-              {/* The list gets a frame of its own, the same paper and hairline
-               * as the card beside it, so the column's weight is the box and
-               * not however long the reader's paths happen to be: a short path
-               * no longer leaves the right half empty, and a long one truncates
-               * at the frame instead of running off. */}
-              <FramedColumn title="Recent">
-                {recent.length > 0 ? (
-                  /* Five 2.75rem rows plus the ring padding, so the list ends on
-                   * a whole row: the fade at its foot then sits in the blank
-                   * below the fifth row's text, never across a sliver of the
-                   * sixth. Keep this sum in step with the row height below.
-                   * The rows share the list's two columns through subgrid, so
-                   * every path starts on one line. The split is fixed at two to
-                   * three rather than sized to the longest name, so opening or
-                   * removing a project never moves every path. */
+            {/* Everything under the mark shares one measure, one left edge, and
+             * one grid: the ways in, the recent list, and the shelf. Only the
+             * mark stays centered, because it is a mark rather than a column.
+             * The two cards are equal halves with the shelf's own gutter, so
+             * their outer and inner edges land on the shelf's column lines
+             * below; any other split leaves the screen with two grids. The card
+             * leads: left of the list once the pane can hold both without the
+             * card's rows stacking, above the list when it cannot. The two
+             * columns share one height, so the card's rows spread to meet the
+             * foot of the list's frame rather than leaving the card hanging
+             * short beside it. The pane is what is measured, not the window: a
+             * sidebar takes its share before this screen sees any width. */}
+            <section aria-label="Choose a project" className="mt-10 w-full max-w-5xl">
+              <div className="grid grid-cols-1 gap-6 @min-[44rem]:grid-cols-2">
+                {/* Rules run edge to edge, as they do in every framed list in the
+                 * app, so the inset lives on the rows rather than the frame. */}
+                <FramedColumn hint="Or drop a folder" title="Start">
                   <ul
-                    aria-label="Recent projects"
-                    className="scroll-fade grid max-h-[14.25rem] grid-cols-[minmax(0,2fr)_minmax(0,3fr)] gap-x-3 overflow-y-auto p-1 [--scroll-fade-size:1rem]"
+                    aria-label="Add a project"
+                    className="flex flex-1 flex-col divide-y divide-border"
                   >
-                    {recent.map((member) => {
-                      const name = folderName(member.path);
-                      const isOpening =
-                        folders.pendingRequest?.kind === 'select' &&
-                        folders.pendingRequest.path === member.path;
-                      return (
-                        <li
-                          className="group relative col-span-2 grid grid-cols-subgrid"
-                          key={member.path}
-                        >
-                          <button
-                            className={cn(
-                              // One line, no leading glyph: every row here is
-                              // a folder, so the name carries the row and the
-                              // path follows in the caption voice. The two-line
-                              // stack read as a dense text block against the
-                              // card's empty right.
-                              // group-hover, not hover: the remove control is the row's sibling,
-                              // outside this button, so the tint follows the pointer
-                              // over the whole row, the ✕ included.
-                              'col-span-2 grid h-11 cursor-pointer grid-cols-subgrid items-center pr-12 pl-4 text-left transition-colors duration-fast outline-none group-hover:bg-hover disabled:pointer-events-none disabled:opacity-50',
-                              // The row is 44px, taller than the 28px sidebar
-                              // row `shape.item` is cut for, so it takes the
-                              // ladder's own corner for a full-size control.
-                              sizeClasses.radius,
-                              focusRing(),
-                            )}
-                            disabled={folders.isPending}
-                            // The row's own text is selectable (see the spans
-                            // below), so a drag that ends inside it arrives here
-                            // as a click. Opening the project on the gesture that
-                            // just copied its path would be the wrong answer.
-                            onClick={(event) => {
-                              if (holdsTextSelection(event.currentTarget)) return;
-                              folders.select(member.path);
-                            }}
-                            title={member.path}
-                            type="button"
+                    {ways.map((way) => (
+                      <li className="flex flex-1 items-center gap-4 px-4 py-3.5" key={way.title}>
+                        <div className="min-w-0 flex-1">
+                          <p className="text-body font-medium">{way.title}</p>
+                          <p className="mt-0.5 text-caption leading-snug text-muted-foreground">
+                            {way.detail}
+                          </p>
+                        </div>
+                        {way.action}
+                      </li>
+                    ))}
+                  </ul>
+                </FramedColumn>
+
+                {/* The list gets a frame of its own, the same paper and hairline
+                 * as the card beside it, so the column's weight is the box and
+                 * not however long the reader's paths happen to be: a short path
+                 * no longer leaves the right half empty, and a long one truncates
+                 * at the frame instead of running off. */}
+                <FramedColumn title="Recent">
+                  {recent.length > 0 ? (
+                    /* Five 2.75rem rows plus the ring padding, so the list ends on
+                     * a whole row: the fade at its foot then sits in the blank
+                     * below the fifth row's text, never across a sliver of the
+                     * sixth. Keep this sum in step with the row height below.
+                     * The rows share the list's two columns through subgrid, so
+                     * every path starts on one line. The split is fixed at two to
+                     * three rather than sized to the longest name, so opening or
+                     * removing a project never moves every path. */
+                    <ul
+                      aria-label="Recent projects"
+                      className="scroll-fade grid max-h-[14.25rem] grid-cols-[minmax(0,2fr)_minmax(0,3fr)] gap-x-3 overflow-y-auto p-1 [--scroll-fade-size:1rem]"
+                    >
+                      {recent.map((member) => {
+                        const name = folderName(member.path);
+                        const isOpening =
+                          folders.pendingRequest?.kind === 'select' &&
+                          folders.pendingRequest.path === member.path;
+                        return (
+                          <li
+                            className="group relative col-span-2 grid grid-cols-subgrid"
+                            key={member.path}
                           >
-                            {/* select-text: a button's text is not selectable by
+                            <button
+                              className={cn(
+                                // One line, no leading glyph: every row here is
+                                // a folder, so the name carries the row and the
+                                // path follows in the caption voice. The two-line
+                                // stack read as a dense text block against the
+                                // card's empty right.
+                                // group-hover, not hover: the remove control is the row's sibling,
+                                // outside this button, so the tint follows the pointer
+                                // over the whole row, the ✕ included.
+                                'col-span-2 grid h-11 cursor-pointer grid-cols-subgrid items-center pr-12 pl-4 text-left transition-colors duration-fast outline-none group-hover:bg-hover disabled:pointer-events-none disabled:opacity-50',
+                                // The row is 44px, taller than the 28px sidebar
+                                // row `shape.item` is cut for, so it takes the
+                                // ladder's own corner for a full-size control.
+                                sizeClasses.radius,
+                                focusRing(),
+                              )}
+                              disabled={folders.isPending}
+                              // The row's own text is selectable (see the spans
+                              // below), so a drag that ends inside it arrives here
+                              // as a click. Opening the project on the gesture that
+                              // just copied its path would be the wrong answer.
+                              onClick={(event) => {
+                                if (holdsTextSelection(event.currentTarget)) return;
+                                folders.select(member.path);
+                              }}
+                              title={member.path}
+                              type="button"
+                            >
+                              {/* select-text: a button's text is not selectable by
                               default, and the name and the path beneath the
                               pointer are exactly what a reader reaches for
                               when they want to paste this project somewhere. */}
-                            <span className="flex min-w-0 items-center gap-2">
-                              <span className="min-w-0 truncate text-body font-medium select-text">
-                                {name}
+                              <span className="flex min-w-0 items-center gap-2">
+                                <span className="min-w-0 truncate text-body font-medium select-text">
+                                  {name}
+                                </span>
+                                {isOpening && (
+                                  <LoaderCircle
+                                    aria-label="Opening"
+                                    className="size-3.5 shrink-0 motion-safe:animate-spin"
+                                    strokeWidth={1.5}
+                                  />
+                                )}
                               </span>
-                              {isOpening && (
-                                <LoaderCircle
-                                  aria-label="Opening"
-                                  className="size-3.5 shrink-0 motion-safe:animate-spin"
-                                  strokeWidth={1.5}
-                                />
-                              )}
-                            </span>
-                            {/* The path trails the name in the caption voice,
-                             * left-anchored in its column, because pushing it to
-                             * the card's far edge leaves a dead gap this wide
-                             * card cannot close. It stops at the directory the
-                             * folder sits in; the name is already the row. */}
-                            <PathTail
-                              className="text-caption text-muted-foreground select-text"
-                              path={displayFolderPath(parentFolderPath(member.path), homeDirectory)}
+                              {/* The path trails the name in the caption voice,
+                               * left-anchored in its column, because pushing it to
+                               * the card's far edge leaves a dead gap this wide
+                               * card cannot close. It stops at the directory the
+                               * folder sits in; the name is already the row. */}
+                              <PathTail
+                                className="text-caption text-muted-foreground select-text"
+                                path={displayFolderPath(
+                                  parentFolderPath(member.path),
+                                  homeDirectory,
+                                )}
+                              />
+                            </button>
+                            <RecentFolderActions
+                              disabled={folders.isPending || removal.isPending}
+                              name={name}
+                              onRemove={() => removal.request(member.path)}
                             />
-                          </button>
-                          <RecentFolderActions
-                            disabled={folders.isPending || removal.isPending}
-                            name={name}
-                            onRemove={() => removal.request(member.path)}
-                          />
-                        </li>
-                      );
-                    })}
-                  </ul>
-                ) : (
-                  <p className="px-4 py-3 text-body leading-relaxed text-muted-foreground">
-                    Projects you open will appear here.
-                  </p>
-                )}
-              </FramedColumn>
-            </div>
-            {folders.failure && (
-              <FailureLine className="mt-3" tone="input">
-                {folders.failure}
-              </FailureLine>
-            )}
-            {removal.warning && (
-              <p className="mt-3 text-caption text-muted-foreground" role="status">
-                {removal.warning}
-              </p>
-            )}
-          </section>
-
-          {gallery && (
-            <section className="mt-10 w-full max-w-5xl">
-              <h2 className="text-title font-medium">Or start from a project in the Gallery</h2>
-              <p className="mt-1 text-body leading-relaxed text-muted-foreground">
-                Find ideas for your own workflow.
-              </p>
-              <div className="mt-4">{gallery}</div>
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  ) : (
+                    <p className="px-4 py-3 text-body leading-relaxed text-muted-foreground">
+                      Projects you open will appear here.
+                    </p>
+                  )}
+                </FramedColumn>
+              </div>
+              {folders.failure && (
+                <FailureLine className="mt-3" tone="input">
+                  {folders.failure}
+                </FailureLine>
+              )}
+              {removal.warning && (
+                <p className="mt-3 text-caption text-muted-foreground" role="status">
+                  {removal.warning}
+                </p>
+              )}
             </section>
-          )}
-        </main>
-        <RemoveFolderDialog
-          failure={removal.failure}
-          folderPath={removal.target}
-          homeDirectory={homeDirectory}
-          onCancel={removal.cancel}
-          onConfirm={removal.confirm}
-          pending={removal.isPending}
-        />
+
+            {gallery && (
+              <section className="mt-10 w-full max-w-5xl">
+                <h2 className="text-title font-medium">Or start from a project in the Gallery</h2>
+                <p className="mt-1 text-body leading-relaxed text-muted-foreground">
+                  Find ideas for your own workflow.
+                </p>
+                <div className="mt-4">{gallery}</div>
+              </section>
+            )}
+          </main>
+        </div>
+        {drop.dragging && <FolderDropOverlay />}
       </div>
-      {drop.dragging && <FolderDropOverlay />}
-    </div>
+      <RemoveFolderDialog
+        failure={removal.failure}
+        folderPath={removal.target}
+        homeDirectory={homeDirectory}
+        onCancel={removal.cancel}
+        onConfirm={removal.confirm}
+        pending={removal.isPending}
+      />
+    </>
   );
 }

@@ -1,4 +1,4 @@
-import { act, cleanup, render, screen } from '@testing-library/react';
+import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vite-plus/test';
 
 import { fireDrag } from '@/test/dom';
@@ -80,5 +80,27 @@ describe('useFolderDrop', () => {
     expect(screen.queryByTestId('active')).toBeNull();
     fireDrag(surface, 'drop', transfer(['Files'], [folder]));
     expect(onDropFiles).toHaveBeenCalledTimes(1);
+  });
+
+  it('clears drag state when disabled mid-drag or dropped outside the surface', async () => {
+    const onDropFiles = vi.fn();
+    const { rerender } = render(<Harness onDropFiles={onDropFiles} />);
+    const surface = screen.getByTestId('surface');
+    const fileTransfer = transfer(['Files'], [new File([], 'notes')]);
+
+    // Toggling disabled during a drag resets internal depth so re-enabling does not stick.
+    fireDrag(surface, 'dragenter', fileTransfer);
+    expect(screen.getByTestId('active')).not.toBeNull();
+    rerender(<Harness disabled onDropFiles={onDropFiles} />);
+    expect(screen.queryByTestId('active')).toBeNull();
+    rerender(<Harness disabled={false} onDropFiles={onDropFiles} />);
+    expect(screen.queryByTestId('active')).toBeNull();
+
+    // A drop landing outside the surface still clears the highlight via document capture.
+    fireDrag(surface, 'dragenter', fileTransfer);
+    expect(screen.getByTestId('active')).not.toBeNull();
+    fireDrag(document.body, 'drop', fileTransfer);
+    await waitFor(() => expect(screen.queryByTestId('active')).toBeNull());
+    expect(onDropFiles).not.toHaveBeenCalled();
   });
 });

@@ -362,11 +362,11 @@ describe('project welcome', () => {
     fireDrag(dropSurface, 'dragenter', transfer(['text/plain']));
     expect(screen.queryByTestId('welcome-drop-veil')).toBeNull();
 
-    // Desktop file drags show the neutral highlight and clear on leave.
+    // Desktop file drags show the shared neutral highlight and clear on leave.
     fireDrag(dropSurface, 'dragenter', transfer(['Files'], [folderItem]));
     const veil = screen.getByTestId('welcome-drop-veil');
-    expect(veil.innerHTML).toContain('bg-hover');
-    expect(veil.innerHTML).toContain('border-border');
+    expect(veil.className).toContain('bg-hover');
+    expect(veil.className).toContain('ring-border');
     expect(veil.textContent).toContain('Drop a folder to open it');
     expect(veil.textContent).toContain(
       'Release to open this local directory as a StashBase project.',
@@ -392,5 +392,42 @@ describe('project welcome', () => {
       expect(openFolder).toHaveBeenCalledWith('/home/person/Dropped', expect.any(AbortSignal)),
     );
     expect(screen.queryByRole('heading', { name: 'StashBase' })).toBeNull();
+  });
+
+  it('ignores folder drops while the remove-project dialog is open', async () => {
+    const user = userEvent.setup();
+    const folderItem = new File([], 'Dropped');
+    const resolveDroppedFolder = vi.fn(async () => ({
+      status: 'selected' as const,
+      folderPath: '/home/person/Dropped',
+    }));
+    const withRecent = projectRegistrySnapshot({
+      ...emptyProject,
+      projects: [
+        {
+          favorite: false,
+          openedAt: '2026-12-07T00:00:00.000Z',
+          path: '/home/person/Existing',
+        },
+      ],
+    });
+    renderWelcome({
+      api: { load: vi.fn(async () => withRecent) },
+      folderPicker: folderPicker({ resolveDroppedFolder }),
+    });
+
+    const heading = await screen.findByRole('heading', { level: 1, name: 'StashBase' });
+    const dropSurface = heading.closest('[class*="relative"]') as HTMLElement;
+    const removeButton = screen.getByRole('button', { name: 'Remove Existing' });
+    await user.click(removeButton);
+    const dialog = await screen.findByRole('dialog');
+
+    fireDrag(dialog, 'dragenter', transfer(['Files'], [folderItem]));
+    fireDrag(dropSurface, 'dragenter', transfer(['Files'], [folderItem]));
+    expect(screen.queryByTestId('welcome-drop-veil')).toBeNull();
+
+    fireDrag(dialog, 'drop', transfer(['Files'], [folderItem]));
+    fireDrag(dropSurface, 'drop', transfer(['Files'], [folderItem]));
+    expect(resolveDroppedFolder).not.toHaveBeenCalled();
   });
 });

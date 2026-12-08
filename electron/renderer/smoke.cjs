@@ -284,7 +284,8 @@ app
       const popup = window.open('https://example.com/');
       return {
         // A File built in script has no location on disk, so it can never
-        // name a file for main to grant.
+        // name a file or folder for main to grant or open.
+        droppedFolderScripted: await window.stashbase.project.resolveDroppedFolder(new File([], 'scripted')),
         externalFilesScripted: await window.stashbase.externalFiles.open(new File(['# x'], 'scripted.md')),
         externalFilesFrozen: Object.isFrozen(window.stashbase.externalFiles),
         externalNavigation: await window.stashbase.externalNavigation.open('https://example.com/docs'),
@@ -329,6 +330,10 @@ app
   `);
 
     assert.deepEqual(result, {
+      droppedFolderScripted: {
+        failure: { kind: 'invalid-request', message: 'That item has no folder path on disk.' },
+        ok: false,
+      },
       externalFilesFrozen: true,
       externalFilesScripted: {
         failure: { kind: 'invalid-request', message: 'This file has no location on disk.' },
