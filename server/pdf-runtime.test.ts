@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import test from 'node:test';
+import { extractorInstallDirName } from './extractor-runtime.ts';
 import { extractorAssetName } from '../shared/extractor-runtime.ts';
 
 test('packaged PDF probes wait for an installed component without demanding a download or dev scripts', async (t) => {
@@ -72,6 +73,15 @@ test('packaged PDF probes wait for an installed component without demanding a do
               });
             }
           }
+          outcome = {
+            code: 1,
+            signal: null,
+            stderr: "FileNotFoundError: [Errno 2] No such file or directory: 'C:\\\\ext\\\\_internal\\\\pymupdf\\\\layout/resources/onnx/layout_rf2.4.1+imf1.yaml'",
+          };
+          await assert.rejects(PDF_SPEC.convert('/fixture.pdf'), (error) => {
+            assert.equal(error.name, 'EnvironmentUnavailableConversionError');
+            return true;
+          });
         } else {
           assert.equal(launches.length, 0);
           assert.throws(() => host.extractorSpawn('pdf', 'pdf_extract.py', []), /component is not ready/);
@@ -91,10 +101,10 @@ test('packaged PDF probes wait for an installed component without demanding a do
   });
   const missing = await run(false);
   assert.doesNotMatch(missing.stdout + missing.stderr, /text probe skipped|script not found/i);
-  await assert.rejects(fs.access(path.join(data, 'components', 'extractor', 'requested.json')));
-  const installed = path.join(data, 'components', 'extractor', manifest.sha256);
-  await fs.mkdir(path.join(installed, 'stashbase-extract'), { recursive: true });
+  await assert.rejects(fs.access(path.join(data, 'ext', 'requested.json')));
+  const installed = path.join(data, 'ext', extractorInstallDirName(manifest.sha256));
+  await fs.mkdir(installed, { recursive: true });
   await fs.writeFile(path.join(installed, 'installed.json'), JSON.stringify({ sha256: manifest.sha256 }));
-  await fs.writeFile(path.join(installed, 'stashbase-extract', process.platform === 'win32' ? 'stashbase-extract.exe' : 'stashbase-extract'), 'fixture');
+  await fs.writeFile(path.join(installed, process.platform === 'win32' ? 'stashbase-extract.exe' : 'stashbase-extract'), 'fixture');
   await run(true);
 });

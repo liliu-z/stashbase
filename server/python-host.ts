@@ -29,7 +29,10 @@ export const RESOURCES_ROOT = process.env.STASHBASE_RESOURCES_PATH
 const DEVELOPMENT_RUNTIME = isDevelopmentRuntime();
 const extractorRuntime = createExtractorRuntime({
   manifest: async () => JSON.parse(await fs.readFile(path.join(RESOURCES_ROOT, 'python', 'extractor-runtime.json'), 'utf8')),
-  root: path.join(appDataRoot(), 'components', 'extractor'),
+  // Keep the component root short: Windows Store (MSIX) virtualizes %LOCALAPPDATA%
+  // under a ~90-char Packages\...\LocalCache\Local prefix, leaving little headroom
+  // under Windows MAX_PATH (260) for nested PyInstaller bundle resources.
+  root: path.join(appDataRoot(), 'ext'),
   onFailure: (error) => logger('extractor-runtime').warn('component download paused:', error),
 });
 

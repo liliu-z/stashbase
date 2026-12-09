@@ -331,8 +331,10 @@ evaluate that path as shell code or share a mutable temporary constraint copy.
   User Cancel is durable until Reprocess. An earlier interruption draining in the
   scheduler and a reconciliation indexing an existing artifact both preserve
   that decision. Shutdown/mutation interruption remains recoverable. Cancel the full native process tree and await
-  handle release. A Windows extractor launch returning `UNKNOWN` retries once
-  after a cancellable 250 ms delay; no successfully started extraction is replayed.
+  handle release. A Windows extractor launch returning `UNKNOWN` retries with
+  bounded cancellable backoff (250 ms, 750 ms, 1.5 s, 3 s) to absorb brief
+  antivirus locks on freshly unpacked binaries; no successfully started
+  extraction is replayed.
   Persistent launch failure retains its cause, errno/syscall and attempt count.
   Extractor stdout is drained even though artifacts are written to files.
   PDF/OCR launches use the OS temporary directory as their working directory,
@@ -441,7 +443,10 @@ survive source cancellation. Shutdown retains unfinished demand.
 
 Only the app's embedded version/platform/asset/size/hash manifest authorizes
 bytes. Verify before confined, bounded extraction and atomic versioned publication;
-validate links and never execute partial staging. Component identity is independent
+validate links and never execute partial staging. Installed and staging paths
+stay compact (`ext/<12-char-sha256>` with the outer wrapper stripped, while full
+SHA-256 verification stays in the installation marker) so nested bundle resources remain
+under Windows `MAX_PATH` inside MSIX's virtualized `LocalCache` root. Component identity is independent
 of the desktop version: an application update pinning the same component reuses
 the verified installation offline. A changed component still requires its exact
 embedded manifest; remote release metadata never authorizes runtime bytes.

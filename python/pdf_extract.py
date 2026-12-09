@@ -439,7 +439,6 @@ def _convert_batch_worker(args: tuple[str, list[int], int, int, str, str, float]
     pdf_path_raw, page_batch, batch_index, batch_count, bundle_name, tmp_parent_raw, ocr_max_mpix = args
     pdf_path = Path(pdf_path_raw)
     _log(f"batch {batch_index}/{batch_count} pages {_page_span(page_batch)} started")
-    import pymupdf4llm  # type: ignore[import-not-found]
 
     ocr_dpi = _ocr_dpi_for_pages(pdf_path, page_batch, max_mpix=ocr_max_mpix)
     if ocr_dpi < DEFAULT_OCR_DPI:
@@ -449,6 +448,11 @@ def _convert_batch_worker(args: tuple[str, list[int], int, int, str, str, float]
         )
     batch_bundle = _new_batch_bundle(bundle_name, batch_index, tmp_parent_raw)
     try:
+        # Import lazily inside the rich-extraction guard: pymupdf4llm activates
+        # pymupdf.layout at import time, which loads ONNX/YAML package data.
+        # If rich layout initialization fails, fall back to plain PyMuPDF + OCR.
+        import pymupdf4llm  # type: ignore[import-not-found]
+
         md = pymupdf4llm.to_markdown(
             str(pdf_path),
             write_images=True,

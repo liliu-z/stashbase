@@ -199,6 +199,33 @@ class PdfExtractTests(unittest.TestCase):
             self.assertFalse((bundle / "partial.png").exists())
             self.assertEqual(list(root.glob(".*.tmp-*")), [])
 
+    def test_pymupdf_converter_falls_back_to_plain_text_when_pymupdf4llm_import_fails(self) -> None:
+        plain = types.ModuleType("pymupdf")
+        plain.open = lambda path: _FakeDoc()
+        sys.modules["pymupdf"] = plain
+        sys.modules.pop("pymupdf4llm", None)
+
+        real_import = __import__
+
+        def failing_import(name, globals=None, locals=None, fromlist=(), level=0):
+            if name == "pymupdf4llm":
+                raise FileNotFoundError(2, "No such file or directory", r"C:\bundle\_internal\pymupdf\layout\resources\onnx\layout_rf2.4.1+imf1.yaml")
+            return real_import(name, globals, locals, fromlist, level)
+
+        with TemporaryDirectory() as tmp, mock.patch("builtins.__import__", side_effect=failing_import):
+            root = Path(tmp)
+            pdf = root / "Import Broken Layout.pdf"
+            pdf.write_bytes(b"%PDF-1.7\n")
+            out = root / ".Import Broken Layout.pdf.md"
+            bundle = root / ".Import Broken Layout.pdf_files"
+
+            pdf_extract.convert_with_pymupdf(pdf, out, bundle, batch_timeout_s=0)
+
+            text = out.read_text(encoding="utf-8")
+            self.assertIn("# Import Broken Layout", text)
+            self.assertIn("first page text", text)
+            self.assertIn("second page text", text)
+
     def test_plain_text_fallback_fails_when_pdf_has_no_text_layer(self) -> None:
         plain = types.ModuleType("pymupdf")
         plain.open = lambda path: _FakeDoc([_FakePage("   ")])
