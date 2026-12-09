@@ -148,6 +148,48 @@ describe('folder refresh on application focus', () => {
     expect(result.current.listing?.files.map((file) => file.path)).toEqual(['slow-result.md']);
   });
 
+  it('does not abort an in-flight listing read when tree revisions advance rapidly', async () => {
+    let disk = listing(['notes.md']);
+    let finish: ((value: ReturnType<typeof listing>) => void) | undefined;
+    let signal: AbortSignal | undefined;
+    const files = filesApi({
+      load: vi.fn((_folder: string, captured: AbortSignal) => {
+        signal = captured;
+        return new Promise<ReturnType<typeof listing>>((resolve) => (finish = resolve));
+      }),
+    });
+    const client = createRetainingTestQueryClient();
+    const control = preparationControlApi();
+    const view = renderHook(
+      ({ treeVersion }: { treeVersion: number }) => {
+        const commands = usePreparationCommands(control);
+        useFolderRefresh({
+          folderPath: FIRST,
+          reprocessSource: commands.reprocess,
+          syncFolder: commands.sync,
+          treeVersion,
+        });
+        return useFiles(workspace(), files).data;
+      },
+      { initialProps: { treeVersion: 1 }, wrapper: queryWrapper(client) },
+    );
+
+    await advance();
+    expect(files.load).toHaveBeenCalledTimes(1);
+
+    view.rerender({ treeVersion: 2 });
+    view.rerender({ treeVersion: 3 });
+    view.rerender({ treeVersion: 4 });
+    await advance();
+    expect(files.load).toHaveBeenCalledTimes(1);
+    expect(signal?.aborted).toBe(false);
+
+    disk = listing(['notes.md', 'added.md']);
+    await act(async () => finish?.(disk));
+    await advance();
+    expect(view.result.current?.files.map((file) => file.path)).toEqual(['notes.md', 'added.md']);
+  });
+
   it('polls only the selected project and stops after project closure', async () => {
     const { rerender, files, control } = mount();
     await advance();

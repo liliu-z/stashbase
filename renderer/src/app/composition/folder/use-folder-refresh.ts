@@ -117,7 +117,9 @@ export function useFolderRefresh({
     seenTreeVersion.current = { folder: folderPath, version: treeVersion };
     if (seen.folder !== folderPath || seen.version === undefined) return;
     if (seen.version === treeVersion) return;
-    refreshFolder(queryClient, folderPath, { listing: true, status: false });
+    // Share an in-flight listing read so repeated tree-version ticks on a slow
+    // folder never starve the tree in an abort loop.
+    void refreshFolderListing(queryClient, folderPath, { cancelRefetch: false });
   }, [folderPath, queryClient, treeVersion]);
 
   const refresh = useCallback(() => {

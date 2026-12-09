@@ -44,7 +44,6 @@ import { reapOrphanDaemons, reclaimStaleServerPort } from './stale-lock.ts';
 import { startParentWatchdog } from './parent-watchdog.ts';
 import { logger } from './log.ts';
 import { cancelAllConversions, setDerivedNoteIndexer } from './conversion.ts';
-import { noteTreeChanged } from './watcher.ts';
 import { indexer } from './state.ts';
 import { checkPreparationStorage, closeStateDb } from './state-db.ts';
 import { requireFolder, withWindowContext } from './http.ts';
@@ -113,7 +112,8 @@ setDerivedNoteIndexer(async (sourceAbs, derivedAbs) => {
     derivedContent,
     path.extname(derivedAbs),
   );
-  noteTreeChanged();
+  // Derived notes live in AppData, never in the user's visible folder, so
+  // indexing a converted artifact does not change the visible directory tree.
   return result;
 });
 

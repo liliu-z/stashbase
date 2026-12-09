@@ -1761,7 +1761,8 @@ registered host boundaries; renderer shared types are a different layer.
   refreshes immediately on return, and retires its timer on project switch,
   closure, or unmount. Every window focus refreshes the listing before applying
   the throttle to folder-explicit reconciliation through preparation commands.
-  Focus and periodic listing reads share an in-flight request; mutation-driven
+  Focus, periodic, and tree-revision listing reads share an in-flight request so
+  slow directories are never starved by rapid revisions; explicit mutation-driven
   invalidations still cancel older reads. Reconciliation remains throttled and
   does not overlap; folder switches and closure retire its completions and
   failure notices through a scope lifetime signal. Listing polls never start
