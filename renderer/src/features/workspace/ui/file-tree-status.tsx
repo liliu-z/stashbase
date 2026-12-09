@@ -1,19 +1,64 @@
 import { LoaderCircle } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
 
 import { Button } from '@/components/ui/button';
 import { filesFailure } from '@/features/workspace/application/failure-messages';
 import { FailureNotice } from '@/shared/ui/failure-notice';
 
-/** The tree before it has a listing to show. */
-export function FileTreeLoading() {
+const SLOW_LOADING_NOTICE_MS = 4_000;
+
+export interface FileTreeLoadingProps {
+  onChooseAnotherFolder?: (() => void) | undefined;
+  onSlowNoticeShown?: (() => void) | undefined;
+  slowThresholdMs?: number | undefined;
+}
+
+/** The tree before it has a listing to show. When a large or cloud-synced
+ *  folder takes longer than a few seconds, surface an explicit escape hatch to
+ *  switch folders instead of leaving the reader staring at a silent spinner. */
+export function FileTreeLoading({
+  onChooseAnotherFolder,
+  onSlowNoticeShown,
+  slowThresholdMs = SLOW_LOADING_NOTICE_MS,
+}: FileTreeLoadingProps) {
+  const [slow, setSlow] = useState(false);
+  const reportedRef = useRef(false);
+  const onShownRef = useRef(onSlowNoticeShown);
+  onShownRef.current = onSlowNoticeShown;
+
+  useEffect(() => {
+    if (!onChooseAnotherFolder) return;
+    const timer = setTimeout(() => {
+      setSlow(true);
+      if (!reportedRef.current) {
+        reportedRef.current = true;
+        onShownRef.current?.();
+      }
+    }, slowThresholdMs);
+    return () => clearTimeout(timer);
+  }, [onChooseAnotherFolder, slowThresholdMs]);
+
   return (
-    <div className="flex items-center gap-2 px-4 py-5 text-caption text-muted-foreground">
-      <LoaderCircle
-        aria-hidden="true"
-        className="size-3.5 motion-safe:animate-spin"
-        strokeWidth={1.5}
-      />
-      Loading files
+    <div className="px-4 py-5">
+      <div className="flex items-center gap-2 text-caption text-muted-foreground">
+        <LoaderCircle
+          aria-hidden="true"
+          className="size-3.5 motion-safe:animate-spin"
+          strokeWidth={1.5}
+        />
+        Loading files
+      </div>
+      {slow && onChooseAnotherFolder && (
+        <div className="mt-3 space-y-2 text-caption text-muted-foreground" role="status">
+          <p>
+            This folder is taking a while to read. StashBase works best with a smaller project
+            folder.
+          </p>
+          <Button onClick={onChooseAnotherFolder} size="compact" variant="tertiary">
+            Choose another folder
+          </Button>
+        </div>
+      )}
     </div>
   );
 }

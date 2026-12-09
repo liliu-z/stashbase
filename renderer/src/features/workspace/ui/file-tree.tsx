@@ -77,6 +77,10 @@ export interface FileTreeProps {
   /** The Workbench-wide hidden-entry visibility, offered on the tree's own
    *  space. Absent when the window has no folder to list. */
   hiddenFiles?: { readonly disabled: boolean; readonly shown: boolean; toggle(): void } | undefined;
+  /** Offered when initial listing takes unusually long, so the reader can pick
+   *  a smaller project folder instead of waiting on a slow scan. */
+  onChooseAnotherFolder?: (() => void) | undefined;
+  onSlowLoadingNotice?: (() => void) | undefined;
   onReprocess?: ((source: SourceReference) => void) | undefined;
   onScopeLost?: ((scope: WorkspaceScope) => void) | undefined;
   /** Settles the open documents under an entry before it is renamed or
@@ -95,9 +99,11 @@ export function FileTree({
   api,
   hiddenFiles,
   importFiles,
+  onChooseAnotherFolder,
   onOpenSource,
   onReprocess,
   onScopeLost,
+  onSlowLoadingNotice,
   mutateSources,
   revealLabel,
   rowMarkers,
@@ -213,7 +219,14 @@ export function FileTree({
   const menuTarget = (row: TreeRow | undefined) =>
     fileTreeMenuTarget(row, row && markerOf(row), Boolean(onReprocess));
 
-  if (files.isPending) return <FileTreeLoading />;
+  if (files.isPending) {
+    return (
+      <FileTreeLoading
+        onChooseAnotherFolder={onChooseAnotherFolder}
+        onSlowNoticeShown={onSlowLoadingNotice}
+      />
+    );
+  }
   if (files.isError && !files.data) {
     return <FileTreeUnavailable error={files.error} onRetry={() => void files.refetch()} />;
   }

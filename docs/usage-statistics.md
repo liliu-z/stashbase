@@ -51,6 +51,7 @@ in provider history; absence is not evidence of source use.
 | `app_active` | Trusted pointer, keyboard or wheel input in a visible, focused app window | `mode`: welcome / documents / chat |
 | `document_engaged` | Interaction inside the active document surface, or an actual editor change | `activity`: read / edit; allowlisted `format` |
 | `project_entry_result` | Host project-open operation settles | `outcome` |
+| `project_folder_scope` | Pre-entry folder scope inspection settles on the host, or the renderer presents/resolves a folder-scope warning or slow-loading switch prompt | `stage`: inspect / dialog / loading; bounded `outcome`; optional `warning_kind` (`broad_root` / `large_folder` / `slow_folder`) and host `elapsed_ms`; no folder paths |
 | `agent_turn_started` | Submission preparation, or first host acceptance when the submission report is missing | `runtime`, random `turn_id`, `source`: renderer / host |
 | `agent_turn_stage` | Host observes a significant execution boundary | `runtime`, `turn_id`, `stage`, per-turn `sequence`, bounded correlation context |
 | `agent_turn_finished` | Submission completes, fails, is blocked, cancelled or interrupted | `runtime`, `turn_id`, `outcome`, `source`, optional `reason`, last stage, sequence and observation times; duration only for an observed end; host-observed `tool_summary` when available |

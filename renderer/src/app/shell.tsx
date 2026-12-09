@@ -207,6 +207,19 @@ function WorkspaceWindow() {
     workspaceDeps.adapters.lifecycle,
     workspaceDeps.adapters.githubImport,
     workspaceDeps.adapters.project,
+    ({ outcome, warningKind }) => {
+      dependencies.recordUsage({
+        event: 'project_folder_scope',
+        stage: 'dialog',
+        outcome,
+        warning_kind:
+          warningKind === 'broad-root'
+            ? 'broad_root'
+            : warningKind === 'large-folder'
+              ? 'large_folder'
+              : 'slow_folder',
+      });
+    },
   );
   useProjectEntryReceiver(
     workspaceDeps.adapters.project,
@@ -348,7 +361,22 @@ function WorkspaceWindow() {
             navigator={chrome.navigator}
             notices={notices.corner}
             onBrowseGallery={gallery.browse}
+            onChooseAnotherFolder={() => {
+              dependencies.recordUsage({
+                event: 'project_folder_scope',
+                stage: 'loading',
+                outcome: 'switch_folder',
+              });
+              entry.open();
+            }}
             onReprocess={refresh.reprocess}
+            onSlowLoadingNotice={() =>
+              dependencies.recordUsage({
+                event: 'project_folder_scope',
+                stage: 'loading',
+                outcome: 'slow_notice_shown',
+              })
+            }
             projectEntry={entry}
             settings={chrome.settings}
             sources={sources}

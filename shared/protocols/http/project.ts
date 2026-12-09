@@ -41,6 +41,7 @@ const projectInspectFolderWarningSchema = z.discriminatedUnion('kind', [
       kind: z.literal('large-folder'),
     })
     .strict(),
+  z.object({ kind: z.literal('slow-folder') }).strict(),
 ]);
 
 export const projectInspectFolderResponseSchema = z

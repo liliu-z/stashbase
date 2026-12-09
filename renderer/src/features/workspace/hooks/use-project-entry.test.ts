@@ -265,6 +265,7 @@ describe('shared project entry', () => {
 
   it('pauses on broad or large folder warnings and supports choosing another folder, opening anyway, and failing open', async () => {
     const enterFolder = vi.fn(async () => {});
+    const scopeEvents: Array<{ outcome: string; warningKind: string }> = [];
     const chooseFolder = vi
       .fn()
       .mockResolvedValueOnce({ status: 'selected' as const, folderPath: '/home/person/Documents' })
@@ -293,6 +294,7 @@ describe('shared project entry', () => {
           projectLifecycle({ enterFolder }),
           githubImportApi(),
           { inspectFolder },
+          (event) => scopeEvents.push(event),
         ),
       { wrapper: queryWrapper(createTestQueryClient()) },
     );
@@ -331,5 +333,11 @@ describe('shared project entry', () => {
     await waitFor(() =>
       expect(enterFolder).toHaveBeenCalledWith('/home/person/Unchecked', expect.any(AbortSignal)),
     );
+    expect(scopeEvents).toEqual([
+      { outcome: 'shown', warningKind: 'broad-root' },
+      { outcome: 'choose_another', warningKind: 'broad-root' },
+      { outcome: 'shown', warningKind: 'large-folder' },
+      { outcome: 'open_anyway', warningKind: 'large-folder' },
+    ]);
   });
 });

@@ -51,6 +51,11 @@ const emptyDraft: Draft = {
 };
 const COPY_LOCATION_KEY = ['project', 'copy-location'] as const;
 
+export interface FolderScopeDecisionEvent {
+  outcome: 'shown' | 'open_anyway' | 'choose_another' | 'cancelled';
+  warningKind: FolderScopeWarning['kind'];
+}
+
 /** One user operation per window, from acquisition through workspace readiness.
  * A retained path is a completed acquisition, so Retry cannot download it again. */
 export function useProjectEntry(
@@ -58,6 +63,7 @@ export function useProjectEntry(
   lifecycle: ProjectLifecyclePort,
   importer: GitHubImportPort,
   inspector?: Pick<ProjectRegistryPort, 'inspectFolder'>,
+  onFolderScopeEvent?: (event: FolderScopeDecisionEvent) => void,
 ): ProjectEntry {
   const cache = useQueryClient();
   const [draft, setDraft] = useState<Draft>(emptyDraft);
@@ -151,6 +157,7 @@ export function useProjectEntry(
         if (!mounted.current || operation.current !== signal || signal.aborted) return;
         if (checked.warning) {
           setFolderWarning({ path, warning: checked.warning });
+          onFolderScopeEvent?.({ outcome: 'shown', warningKind: checked.warning.kind });
           return;
         }
       }
@@ -277,18 +284,29 @@ export function useProjectEntry(
     failure: folderWarning ? (failure?.message ?? null) : null,
     pending: pendingRequest?.kind === 'confirm-open',
     cancel: () => {
+      if (folderWarning) {
+        onFolderScopeEvent?.({ outcome: 'cancelled', warningKind: folderWarning.warning.kind });
+      }
       signalFor('entry');
       setFailure(null);
       setFolderWarning(null);
     },
     chooseAnother: () => {
       if (operation.current) return;
+      if (folderWarning) {
+        onFolderScopeEvent?.({
+          outcome: 'choose_another',
+          warningKind: folderWarning.warning.kind,
+        });
+      }
       setFailure(null);
       setFolderWarning(null);
       void run({ kind: 'open' });
     },
     openAnyway: () => {
-      if (folderWarning) void run({ kind: 'confirm-open', path: folderWarning.path });
+      if (!folderWarning || operation.current) return;
+      onFolderScopeEvent?.({ outcome: 'open_anyway', warningKind: folderWarning.warning.kind });
+      void run({ kind: 'confirm-open', path: folderWarning.path });
     },
   };
   return {

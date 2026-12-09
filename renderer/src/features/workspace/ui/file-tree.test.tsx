@@ -1,5 +1,5 @@
 import type { QueryClient } from '@tanstack/react-query';
-import { act, cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { ComponentProps } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vite-plus/test';
@@ -22,6 +22,7 @@ import {
 import { createTestQueryClient, withQueryClient } from '@/test/query';
 
 import { FileTree } from './file-tree';
+import { FileTreeLoading } from './file-tree-status';
 
 const PLAN = listingFile({ path: 'docs/plan.md', size: 42 });
 const ARCHIVE = listingFile({
@@ -402,5 +403,27 @@ describe('file tree reveal', () => {
     expect(scroll.mock.contexts.at(-1)).toBe(fresh);
     expect(runtime?.store.getState().pendingReveal).toBeNull();
     scroll.mockRestore();
+  });
+});
+
+describe('FileTreeLoading slow-folder escape hatch', () => {
+  it('offers Choose another folder once loading crosses the slow threshold', async () => {
+    const onChooseAnotherFolder = vi.fn();
+    const onSlowNoticeShown = vi.fn();
+    render(
+      <FileTreeLoading
+        onChooseAnotherFolder={onChooseAnotherFolder}
+        onSlowNoticeShown={onSlowNoticeShown}
+        slowThresholdMs={20}
+      />,
+    );
+
+    expect(screen.queryByRole('button', { name: 'Choose another folder' })).toBeNull();
+    const button = await screen.findByRole('button', { name: 'Choose another folder' });
+    expect(onSlowNoticeShown).toHaveBeenCalledOnce();
+
+    const user = userEvent.setup();
+    await user.click(button);
+    expect(onChooseAnotherFolder).toHaveBeenCalledOnce();
   });
 });

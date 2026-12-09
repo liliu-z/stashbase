@@ -1027,19 +1027,29 @@ Host/services: `electron/project/dialog.ts`, `electron/project/preload.ts`, `ser
 
 **Status:** Partial and release-dependent.
 
-- **Broad and large-folder advisory confirmation (2026-12-09):** Before
+- **Broad, large, and slow-folder advisory confirmation + listing resilience (2026-12-09):** Before
   entering an unregistered directory chosen via the folder picker or Welcome
   drop, `useProjectEntry` calls `POST /api/projects/inspect`
   (`server/project-folder-guard.ts`). Already-registered projects skip
-  inspection; broad system, volume, home, and top-level personal roots return
-  `broad-root` without scanning disk, while other directories run a bounded
-  BFS probe (3,000 visible entries or 200 ms budget, skipping hidden and
-  excluded cache directories). When a warning returns, `FolderScopeDialog`
-  mounted in `renderer/src/app/shell.tsx` pauses entry and offers **Choose
-  another folder** or **Open anyway**; inspection errors fail open.
-  `server/project-folder-guard.test.ts`, `api.test.ts`,
-  `use-project-entry.test.ts`, and `folder-scope-dialog.test.tsx` cover these
-  rules. Visual verification on a real broad or multi-thousand-file local folder
+  inspection; broad system, volume, home, and top-level personal roots
+  (including Windows `AppData`, `OneDrive` / `OneDrive - *`, and redirected
+  OneDrive personal buckets) return `broad-root` without scanning disk, while
+  other directories run a bounded-concurrency BFS probe (3,000 visible entries
+  or 600 ms budget, skipping hidden, excluded cache, and OS system directories).
+  Exhausting the budget with unread subdirectories warns as `large-folder` (at
+  or above 500 seen entries) or `slow-folder` (below 500). When a warning
+  returns, `FolderScopeDialog` mounted in `renderer/src/app/shell.tsx` pauses
+  entry and offers **Choose another folder** or **Open anyway**; missing or
+  unreadable paths fail open. Host inspect outcomes and renderer dialog/loading
+  decisions emit bounded `project_folder_scope` telemetry without paths.
+  `GET /api/files` (`server/file-listing.ts`, `server/routes/files.ts`)
+  traverses directories concurrently without per-file `lstat` on known dirent
+  types, aborts on response close, and `FileTreeLoading` surfaces a **Choose
+  another folder** escape hatch if initial listing stays pending past 4 s.
+  `server/project-folder-guard.test.ts`, `server/__tests__/file-listing.test.ts`,
+  `server/telemetry.test.ts`, `api.test.ts`, `use-project-entry.test.ts`,
+  `folder-scope-dialog.test.tsx`, and `file-tree.test.tsx` cover these rules.
+  Visual verification on a real broad, slow, or multi-thousand-file local folder
   across light and dark themes remains to be checked in the running app.
 
 - **Welcome folder drop (2026-12-08):** Welcome accepts one local folder dropped

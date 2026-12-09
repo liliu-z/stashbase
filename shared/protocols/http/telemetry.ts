@@ -150,6 +150,18 @@ export const telemetryEventSchema = z.discriminatedUnion('event', [
     operation_id: z.string().uuid(),
   }).strict(),
   z.object({ event: z.literal('project_entry_result'), ...correlation, outcome }).strict(),
+  z.object({
+    event: z.literal('project_folder_scope'),
+    stage: z.enum(['inspect', 'dialog', 'loading']),
+    warning_kind: z.enum(['broad_root', 'large_folder', 'slow_folder']).optional(),
+    outcome: z.enum([
+      'clear', 'broad_root', 'large_folder', 'slow_folder', 'skipped_registered', 'failed_open',
+      'shown', 'open_anyway', 'choose_another', 'cancelled',
+      'slow_notice_shown', 'switch_folder',
+    ]),
+    elapsed_ms: z.number().nonnegative().optional(),
+    ...correlation,
+  }).strict(),
   z.object({ event: z.literal('agent_turn_started'), runtime, turn_id: z.string().uuid().optional(),
     source: z.enum(['renderer', 'host']).optional() }).strict(),
   z.object({
@@ -250,7 +262,8 @@ export type TelemetryEvent = z.infer<typeof telemetryEventSchema>;
 /** Authentication, billing and persisted writes are host facts. Renderers
  * cannot manufacture identity links or account/conversion outcomes. */
 export const rendererTelemetryEventSchema = telemetryEventSchema.refine((value) =>
-  ['app_opened', 'app_active', 'document_engaged', 'agent_turn_started', 'agent_turn_finished'].includes(value.event)
+  (['app_opened', 'app_active', 'document_engaged', 'agent_turn_started', 'agent_turn_finished'].includes(value.event)
+    || (value.event === 'project_folder_scope' && (value.stage === 'dialog' || value.stage === 'loading')))
   && !('tool_summary' in value && value.tool_summary !== undefined)
   && (!('source' in value) || value.source === undefined || value.source === 'renderer'));
 export const rendererTelemetryRequestSchema = z.object({

@@ -41,7 +41,8 @@ type ProjectDroppedFolderResult =
 
 export type FolderScopeWarning =
   | { kind: 'broad-root' }
-  | { entryThreshold?: number | undefined; kind: 'large-folder' };
+  | { entryThreshold?: number | undefined; kind: 'large-folder' }
+  | { kind: 'slow-folder' };
 
 export interface ProjectRegistryPort {
   /** Advisory pre-entry scope check for a newly chosen folder. */

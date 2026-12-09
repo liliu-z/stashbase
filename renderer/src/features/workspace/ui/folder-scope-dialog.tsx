@@ -33,17 +33,22 @@ export function FolderScopeDialog({ dialog, homeDirectory }: FolderScopeDialogPr
   const { cancel, chooseAnother, failure, folderPath, open, openAnyway, pending, warning } = dialog;
   const displayPath = folderPath ? displayFolderPath(folderPath, homeDirectory) : '';
   const isBroadRoot = warning?.kind === 'broad-root';
+  const isSlowFolder = warning?.kind === 'slow-folder';
   const threshold = warning?.kind === 'large-folder' ? warning.entryThreshold : undefined;
 
   const title = isBroadRoot
     ? broadRootTitle(folderPath ?? '')
-    : threshold
-      ? `This folder has over ${threshold.toLocaleString('en-US')} files`
-      : 'Open a large folder as a project?';
+    : isSlowFolder
+      ? 'This folder is slow to scan or very large'
+      : threshold
+        ? `This folder has over ${threshold.toLocaleString('en-US')} files`
+        : 'Open a large folder as a project?';
 
   const description = isBroadRoot
     ? 'StashBase works best with one folder per project. Opening a broad folder gives your agent access to unrelated files and can feel slow.'
-    : 'StashBase works best with one folder per project. Opening a very large folder can feel slow and mix unrelated context for your agent.';
+    : isSlowFolder
+      ? 'StashBase works best with one focused folder per project. Opening a large or cloud-synced folder can feel slow and mix unrelated context for your agent.'
+      : 'StashBase works best with one folder per project. Opening a very large folder can feel slow and mix unrelated context for your agent.';
 
   return (
     <Dialog onOpenChange={(next) => !next && !pending && cancel()} open={open}>

@@ -44,6 +44,11 @@ test('isBroadRootFolder flags system, volume, home, and personal roots without f
   assert.equal(isBroadRootFolder('C:\\Windows', { homeDir: winHome, platform: 'win32' }), true);
   assert.equal(isBroadRootFolder('C:\\Users\\person', { homeDir: winHome, platform: 'win32' }), true);
   assert.equal(isBroadRootFolder('C:\\Users\\person\\Documents', { homeDir: winHome, platform: 'win32' }), true);
+  assert.equal(isBroadRootFolder('C:\\Users\\person\\AppData', { homeDir: winHome, platform: 'win32' }), true);
+  assert.equal(isBroadRootFolder('C:\\Users\\person\\OneDrive - Acme Corp', { homeDir: winHome, platform: 'win32' }), true);
+  assert.equal(isBroadRootFolder('C:\\Users\\person\\OneDrive - Acme Corp\\Documents', { homeDir: winHome, platform: 'win32' }), true);
+  assert.equal(isBroadRootFolder('C:\\Users\\person\\OneDrive\\Desktop', { homeDir: winHome, platform: 'win32' }), true);
+  assert.equal(isBroadRootFolder('C:\\Users\\person\\OneDrive - Acme Corp\\Documents\\Book', { homeDir: winHome, platform: 'win32' }), false);
   assert.equal(isBroadRootFolder('C:\\Users\\person\\Documents\\Book', { homeDir: winHome, platform: 'win32' }), false);
 });
 
@@ -58,19 +63,22 @@ test('inspectProjectFolderEntry warns on broad roots and skips already-registere
       homeDir: () => root,
       isRegistered: async () => false,
     });
-    assert.deepEqual(broad, { warning: { kind: 'broad-root' } });
+    assert.deepEqual(broad.warning, { kind: 'broad-root' });
+    assert.equal(broad.outcome, 'broad_root');
 
     const registered = await inspectProjectFolderEntry(docs, {
       homeDir: () => root,
       isRegistered: async () => true,
     });
-    assert.deepEqual(registered, { warning: null });
+    assert.equal(registered.warning, null);
+    assert.equal(registered.outcome, 'skipped_registered');
 
     const sub = await inspectProjectFolderEntry(project, {
       homeDir: () => root,
       isRegistered: async () => false,
     });
-    assert.deepEqual(sub, { warning: null });
+    assert.equal(sub.warning, null);
+    assert.equal(sub.outcome, 'clear');
   });
 });
 
@@ -95,7 +103,8 @@ test('inspectProjectFolderEntry stops at entry threshold and ignores excluded ca
       homeDir: () => '/nonexistent-home',
       isRegistered: async () => false,
     });
-    assert.deepEqual(small, { warning: null });
+    assert.equal(small.warning, null);
+    assert.equal(small.outcome, 'clear');
 
     // Exceeding the visible entry threshold reports large-folder with that threshold.
     for (let i = 4; i < 12; i += 1) {
@@ -106,16 +115,37 @@ test('inspectProjectFolderEntry stops at entry threshold and ignores excluded ca
       homeDir: () => '/nonexistent-home',
       isRegistered: async () => false,
     });
-    assert.deepEqual(large, { warning: { entryThreshold: 10, kind: 'large-folder' } });
+    assert.deepEqual(large.warning, { entryThreshold: 10, kind: 'large-folder' });
+    assert.equal(large.outcome, 'large_folder');
   });
 });
 
-test('inspectProjectFolderEntry fails open on slow small folders and missing paths, and warns on sprawling timed-out trees', async () => {
+test('inspectProjectFolderEntry fails open on missing paths and warns on slow or sprawling timed-out trees', async () => {
   await withTempDir(async (root) => {
     const missing = await inspectProjectFolderEntry(path.join(root, 'missing'), {
       isRegistered: async () => false,
     });
-    assert.deepEqual(missing, { warning: null });
+    assert.equal(missing.warning, null);
+    assert.equal(missing.outcome, 'failed_open');
+
+    // A tiny flat folder that finishes in-memory after a one-off disk wake-up stays clear.
+    const tinyFlat = path.join(root, 'TinyFlat');
+    await fs.mkdir(tinyFlat, { recursive: true });
+    await fs.writeFile(path.join(tinyFlat, 'only.md'), '# hi', 'utf8');
+    let clock = 0;
+    const coldTiny = await inspectProjectFolderEntry(tinyFlat, {
+      entryThreshold: 100,
+      homeDir: () => '/nonexistent-home',
+      isRegistered: async () => false,
+      now: () => {
+        clock += 150;
+        return clock;
+      },
+      timeBudgetMs: 100,
+      timeoutMinEntries: 50,
+    });
+    assert.equal(coldTiny.warning, null);
+    assert.equal(coldTiny.outcome, 'clear');
 
     const sprawling = path.join(root, 'Sprawling');
     await fs.mkdir(path.join(sprawling, 'a'), { recursive: true });
@@ -124,34 +154,38 @@ test('inspectProjectFolderEntry fails open on slow small folders and missing pat
       await fs.writeFile(path.join(sprawling, `top-${i}.md`), '', 'utf8');
     }
 
-    // Slow disk with few seen entries fails open instead of lying about folder size.
-    let clock = 0;
-    const slowSmall = await inspectProjectFolderEntry(sprawling, {
+    // Slow disk that exhausts the budget with unread subdirectories warns as slow-folder.
+    clock = 0;
+    const slowUnfinished = await inspectProjectFolderEntry(sprawling, {
+      concurrency: 1,
       entryThreshold: 100,
       homeDir: () => '/nonexistent-home',
       isRegistered: async () => false,
       now: () => {
-        clock += 50;
+        clock += 60;
         return clock;
       },
       timeBudgetMs: 100,
       timeoutMinEntries: 50,
     });
-    assert.deepEqual(slowSmall, { warning: null });
+    assert.deepEqual(slowUnfinished.warning, { kind: 'slow-folder' });
+    assert.equal(slowUnfinished.outcome, 'slow_folder');
 
-    // Sprawling tree that already crossed timeoutMinEntries with queued subdirs warns honestly.
+    // Sprawling tree that already crossed timeoutMinEntries with queued subdirs warns as large-folder.
     clock = 0;
     const timedOutLarge = await inspectProjectFolderEntry(sprawling, {
+      concurrency: 1,
       entryThreshold: 100,
       homeDir: () => '/nonexistent-home',
       isRegistered: async () => false,
       now: () => {
-        clock += 35;
+        clock += 60;
         return clock;
       },
       timeBudgetMs: 100,
       timeoutMinEntries: 2,
     });
-    assert.deepEqual(timedOutLarge, { warning: { kind: 'large-folder' } });
+    assert.deepEqual(timedOutLarge.warning, { kind: 'large-folder' });
+    assert.equal(timedOutLarge.outcome, 'large_folder');
   });
 });

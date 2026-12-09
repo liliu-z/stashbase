@@ -43,3 +43,12 @@ export const LargeFolder: Story = {
     }),
   },
 };
+
+export const SlowFolder: Story = {
+  args: {
+    dialog: view({
+      folderPath: '/Users/person/OneDrive - Acme',
+      warning: { kind: 'slow-folder' },
+    }),
+  },
+};

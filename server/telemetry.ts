@@ -315,7 +315,10 @@ export function createTelemetry(options: {
     if (!occurrences.size) { clearInterval(occurrenceTimer); occurrenceTimer = undefined; }
   };
   const withScope = (input: TelemetryEvent, scope: DiagnosticScope = diagnosticScope.getStore() ?? {}): TelemetryEvent => {
-    if (!['application_error', 'application_warning', 'account_login_result', 'billing_checkout_result', 'billing_portal_result', 'project_entry_result', 'document_write_result', 'project_file_operation', 'agent_setup_result', 'agent_setup_stage', 'agent_runtime_start_result'].includes(input.event)) return input;
+    const scopedHostEvent =
+      ['application_error', 'application_warning', 'account_login_result', 'billing_checkout_result', 'billing_portal_result', 'project_entry_result', 'document_write_result', 'project_file_operation', 'agent_setup_result', 'agent_setup_stage', 'agent_runtime_start_result'].includes(input.event)
+      || (input.event === 'project_folder_scope' && input.stage === 'inspect');
+    if (!scopedHostEvent) return input;
     return { ...scope, ...input, ...('context' in input || scope.context ? { context: { ...scope.context, ...('context' in input ? input.context : {}) } } : {}) } as TelemetryEvent;
   };
   const capture = (input: TelemetryEvent, captured?: UsageIdentity, capturedGeneration = generation, rollup = false,

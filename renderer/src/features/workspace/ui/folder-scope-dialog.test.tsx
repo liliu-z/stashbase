@@ -61,4 +61,26 @@ describe('FolderScopeDialog', () => {
       await screen.findByRole('heading', { name: 'This folder has over 3,000 files' }),
     ).not.toBeNull();
   });
+
+  it('presents slow-folder guidance with Choose another folder and Open anyway', async () => {
+    render(
+      <FolderScopeDialog
+        dialog={{
+          cancel: vi.fn(),
+          chooseAnother: vi.fn(),
+          failure: null,
+          folderPath: '/Users/person/OneDrive - Acme',
+          open: true,
+          openAnyway: vi.fn(),
+          pending: false,
+          warning: { kind: 'slow-folder' },
+        }}
+        homeDirectory="/Users/person"
+      />,
+    );
+
+    expect(
+      await screen.findByRole('heading', { name: 'This folder is slow to scan or very large' }),
+    ).not.toBeNull();
+  });
 });

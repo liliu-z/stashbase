@@ -159,9 +159,26 @@ export function mount(app: express.Express): void {
     const controller = new AbortController();
     const closed = () => { if (!res.writableEnded) controller.abort(); };
     res.once('close', closed);
+    const record = telemetry.scoped();
     try {
       const result = await inspectProjectFolderEntry(request.data.path, undefined, controller.signal);
-      if (!controller.signal.aborted && !res.destroyed) res.json(result);
+      if (!controller.signal.aborted && !res.destroyed) {
+        const warningKind = result.warning?.kind === 'broad-root'
+          ? 'broad_root'
+          : result.warning?.kind === 'large-folder'
+            ? 'large_folder'
+            : result.warning?.kind === 'slow-folder'
+              ? 'slow_folder'
+              : undefined;
+        record({
+          event: 'project_folder_scope',
+          stage: 'inspect',
+          outcome: result.outcome,
+          elapsed_ms: result.elapsedMs,
+          ...(warningKind ? { warning_kind: warningKind } : {}),
+        });
+        res.json({ warning: result.warning });
+      }
     } catch (err: unknown) {
       if (!controller.signal.aborted && !res.destroyed) sendFolderOperationError(res, err);
     } finally {

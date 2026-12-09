@@ -253,6 +253,7 @@ test('renderer intake acknowledges durable admission, retries storage failures, 
     const envelope = (event: unknown) => ({ id: crypto.randomUUID(), timestamp: new Date(f.options.now()).toISOString(), event });
     assert.equal((await post('/events', envelope({ event: 'agent_turn_started', runtime: 'codex', prompt: 'private' }))).status, 400);
     assert.equal((await post('/events', envelope({ event: 'agent_turn_started', runtime: 'codex', source: 'host' }))).status, 400);
+    assert.equal((await post('/events', envelope({ event: 'project_folder_scope', stage: 'inspect', outcome: 'clear' }))).status, 400);
     assert.equal((await post('/events', { ...envelope({ event: 'app_opened' }), userId: 'injected' })).status, 400);
     assert.equal((await post('', { enabled: false, installationId: 'injected' }, 'PUT')).status, 400);
     const request = envelope({ event: 'app_opened' });
@@ -269,6 +270,10 @@ test('renderer intake acknowledges durable admission, retries storage failures, 
     assert.equal(f.sent.length, 1);
     assert.equal(f.sent[0].body.uuid, request.id);
     assert.equal(f.sent[0].body.timestamp, request.timestamp);
+    const dialogDecision = envelope({ event: 'project_folder_scope', stage: 'dialog', warning_kind: 'slow_folder', outcome: 'choose_another' });
+    assert.deepEqual(await (await post('/events', dialogDecision)).json(), { status: 'accepted' });
+    await f.service.flush();
+    assert.equal(f.sent.at(-1)?.body.event, 'project_folder_scope');
     assert.deepEqual(await (await fetch(url)).json(), { enabled: true, available: true });
     assert.equal((await post('', { enabled: false }, 'PUT')).status, 200);
     assert.equal(f.config().telemetry?.enabled, false);

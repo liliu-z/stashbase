@@ -66,6 +66,11 @@ export interface WorkspaceSidebarProps {
   navigator: SidebarNavigatorState;
   /** Opens the Gallery over this window. The folder stays where it is. */
   onBrowseGallery(): void;
+  /** Called if the initial file listing stays slow long enough to show a
+   *  switch-folder escape hatch. */
+  onSlowLoadingNotice?: (() => void) | undefined;
+  /** Opens another project folder from the slow-loading escape hatch. */
+  onChooseAnotherFolder?: (() => void) | undefined;
   /** The window's entry operation, which the folder header's switcher starts. */
   projectEntry: ProjectEntry;
   /** The corner: cards for work the reader was not watching, such as an
@@ -85,7 +90,9 @@ export function WorkspaceSidebar({
   navigator: sidebar,
   notices,
   onBrowseGallery,
+  onChooseAnotherFolder,
   onReprocess,
+  onSlowLoadingNotice,
   projectEntry,
   settings,
   sources,
@@ -230,9 +237,11 @@ export function WorkspaceSidebar({
                       importFiles={importFiles}
                       {...(folder.hiddenFiles ? { hiddenFiles: folder.hiddenFiles } : {})}
                       key={workspace.scope.generation}
+                      onChooseAnotherFolder={onChooseAnotherFolder}
                       onOpenSource={sources.open}
                       onReprocess={onReprocess}
                       onScopeLost={sources.recoverLostScope}
+                      onSlowLoadingNotice={onSlowLoadingNotice}
                       mutateSources={sources.mutate}
                       revealLabel={dependencies.workspace.revealLabel}
                       rowMarkers={folder.rowMarkers}
