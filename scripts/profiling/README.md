@@ -419,23 +419,35 @@ instead, so the two sizes are never compared with each other; pass
 A snapshot difference is not automatically a regression, but the change that
 introduces it must explain it. A known-answer failure is always a defect.
 
-**Reference ranges** (Windows 11, Ryzen 5 5600H, 8 GB, `b889ef7f` with MFS,
-one preparation, two search runs and a `--reuse` run, all with identical
-snapshots)
+**Reference ranges** (Windows 11, Ryzen 5 5600H, 8 GB, on AC power, Defender
+on, `4260bee4` with MFS. Each variant ran twice: once with five search runs
+and once with one, so two preparations and six search runs per variant. Both
+commands of a variant produced identical snapshots, and the ordinary
+snapshots match the earlier `b889ef7f` baseline.)
 
-| Metric | Measured |
-|---|---|
-| Host startup | 3.9–9.5 s |
-| Preparation of 54 sources, first paper / all | 67.9 s / 1,220 s, 0 failed |
-| Search during preparation (first paper prepared), per query | 0.04–2.8 s; preparation still running |
-| Search that stops at the 500-match limit early (`the`, `network`), median | 243–424 ms |
-| Search that reaches the limit late (`Theorem`), median | 3.26–3.41 s |
-| Search that reads every file (rare word, phrase, no match, fixtures), median | 4.15–4.78 s |
-| Type-filtered search, median | 3.10–3.14 s |
-| Prepared read, median | 6.2–7.8 ms |
-| Freshness, note saved through the editor | 4.5–4.7 s (about one full search) |
-| Freshness, note written straight to disk | not found within 30 s |
-| `--without-mfs` | fails: the sync returns HTTP 500 "MFS daemon exited" and the new paper is never discovered |
+| Metric | Ordinary (300 notes) | Large (10,000 notes) |
+|---|---|---|
+| Host startup | 3.3–9.2 s | 3.3–19.5 s |
+| Preparation of 54 sources, first paper / all | 52–60 s / 1,003–1,008 s, 0 failed | 58–61 s / 1,130–1,233 s, 0 failed |
+| Search during preparation (first paper prepared), per query | 0.03–2.5 s, 0 errors | 11 of 14 queries fail with `WaitTimeout` after 35 s; `the`, `network` and the type filter answer in 6.1–7.6 s |
+| Project open (folder open until preparation is idle) | 9.8–10.6 s | 132–137 s |
+| Search that stops at the 500-match limit early (`the`, `network`), median | 220–371 ms | 244–431 ms |
+| Search that reaches the limit late (`Theorem`), median | 2.98–3.02 s | fails with `WaitTimeout` after 35 s |
+| Search that reads every file (rare word, phrase, no match, fixtures), median | 4.11–4.35 s | fails with `WaitTimeout` after 35 s |
+| Type-filtered search, median | 2.99–3.02 s | 3.16–3.19 s |
+| Prepared read, median | 5.0–5.6 ms | 5.3–7.6 ms |
+| Freshness, note saved through the editor | 4.2–4.5 s (about one full search) | not found |
+| Freshness, note written straight to disk | not found within 30 s | not found |
+| Event-loop delay, worst p99 / worst max in any phase | 22.2 ms / 68 ms | 23.3 ms / 72 ms, plus one 237 ms pause in one run's first search |
+| Event-loop utilization | under 0.1; 0.34–0.39 during reads | under 0.1; 0.32–0.43 during reads |
+| Memory before the project opens | one host process, no Python | one host process, no Python |
+| Memory after open, idle (host + Python) | 438–444 MB (224–227 + 206–210) | 450–456 MB (175–182 + 264–268) |
+| `--without-mfs` | fails: the sync returns HTTP 500 "MFS daemon exited" and the new paper is never discovered | not run |
+
+Event-loop delays include the timer interval: an idle loop reads about 15.6 ms
+on Windows. In the large project, every search except `the`, `network` and the
+type filter fails, so those known answers fail too: this is the current
+behavior the baseline records, not a scenario error.
 
 The image-only fixtures are queued before the papers, so the first paper waits
 for their OCR. On this machine, most page batches log "pymupdf4llm rich
