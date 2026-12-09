@@ -395,7 +395,7 @@ const BUILTIN_TOOLS = [
         'Omit `mode` to use hybrid retrieval when an embedding key is configured, or grep otherwise. ' +
         'Two explicit modes: `semantic` searches by meaning — hybrid ' +
         '(vector + full-text) retrieval that needs an embedding provider set up in StashBase; `keyword` is ' +
-        'exact literal search through the local MFS text index for identifiers, error codes, config keys, or quoted ' +
+        'exact literal search over the project\'s current files and prepared text for identifiers, error codes, config keys, or quoted ' +
         'phrases that meaning-based matching may blur, and it works without any setup. ' +
         'Explicit `semantic` requires a key and reports configuration or provider errors without silently changing strategy. ' +
         'The response `mode` reports the strategy used in the same wire vocabulary. ' +

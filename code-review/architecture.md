@@ -20,7 +20,7 @@ Electron windows → shared Node server → Python daemon → one MFS store
 | User filesystem | Source files, Wiki Pages, and native instruction files |
 | Electron main | Window/capability identity, server-child lifetime, native save barriers, updates |
 | Node server | Registered projects, authorized file operations, preparation, Settings, MCP operations, agent adapters, voice model and recording ownership |
-| Python/MFS | Completed text projections, revisions, chunking, embeddings, status, and retrieval through public APIs |
+| Python/MFS | Completed text projections, revisions, chunking, embeddings, status, and search by meaning through public APIs |
 | Native agent runtime | Sessions, conversation history, native capabilities and tool execution |
 | Renderer | Window-local presentation, live buffers, scoped commands, and caches; no durable data authority |
 
@@ -40,7 +40,7 @@ Journey-specific entry points and evidence stay in [Journey Coverage](journey-co
 | [Project entry and lifetime](../design-docs/capabilities/project-entry.md) | Renderer coordinates entry; Electron selects windows and hands off; Node validates directory identity and membership. See [project scope](#project-scope-and-paths) and [import publication](#import-publication). |
 | [Project files](../design-docs/capabilities/project-files.md) | Renderer owns live drafts; Node owns source/version transactions shared by HTTP, agent, and MCP; Electron gates window release. See [source transactions](#source-transactions) and [draft durability](#draft-durability). |
 | [Agent sessions](../design-docs/capabilities/agent-sessions.md) | Renderer owns draft/turn interaction; Node owns session routing and adapter lifetime; native runtimes own their sessions and execution. See [sessions and permissions](#agent-sessions-and-permissions). |
-| [Project context](../design-docs/capabilities/project-context.md) | Node schedules preparation and binds project scope; Python/MFS owns published index state and retrieval. See [preparation and retrieval](#preparation-and-retrieval). |
+| [Project context](../design-docs/capabilities/project-context.md) | Node schedules preparation, binds project scope, and runs keyword search; Python/MFS owns published index state and search by meaning. See [preparation and retrieval](#preparation-and-retrieval). |
 | [Account and settings](../design-docs/capabilities/account-settings.md) | Node owns persistent settings, account state, and external credentials; renderer owns scoped interaction. See [credentials and access](#credentials-and-external-access) and [native lifecycle](#native-lifecycle-and-updates). |
 
 ## Project Scope and Paths
@@ -394,8 +394,15 @@ evaluate that path as shell code or share a mutable temporary constraint copy.
   retires ancestor projections in order with admission. Daemon readiness waits
   for current config/bindings; reset/removal races retry the authoritative operation
   once from bind instead of recording expected retirement as source failure.
-- Existing namespaces remain usable for exact retrieval without an embedding key.
-  Direct reconcile and prepared-text admission acknowledge accepted revisions
+- Keyword search never uses the index. `server/retrieval/grep.ts` reads the
+  same text MFS receives: direct text from disk (HTML flattened) and the
+  current, complete prepared text, through `currentPreparedTextPathAsync`.
+  It walks the owning folder with the shared source walk, skips nested
+  registered projects, applies path and type filters before any budget, and
+  keeps MFS's match rules, path order and budgets so results do not change.
+  Reads are asynchronous and the event loop is yielded between files; the
+  route's close signal stops the scan between files.
+- Direct reconcile and prepared-text admission acknowledge accepted revisions
   without awaiting semantic builds; completed parsing releases its lane and text.
   The MFS daemon provides one light slot per worker for its UTF-8 processor and
   chunker. This avoids failed reservations and repeated walks of the pending

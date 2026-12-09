@@ -1,0 +1,364 @@
+/**
+ * Keyword search in Node, without an index.
+ *
+ * Searches the same text MFS used to receive: direct text sources from disk
+ * (HTML flattened by `analyzeHtml`) and the current, complete prepared text of
+ * PDF/image/DOCX sources. Matching keeps MFS's rules so results do not change:
+ * literal, smart case, whole word decided after matching, documents in
+ * folder-relative path order, and the same budgets. Files are read
+ * asynchronously and the event loop is yielded between files.
+ */
+import fs from 'node:fs';
+import path from 'node:path';
+import { collectSourceCandidates } from '../conversion.ts';
+import { currentPreparedTextPathAsync } from '../conversion-dispatch.ts';
+import { filesystemPath } from '../filesystem-path.ts';
+import { registeredFolderRoots } from '../folder.ts';
+import { detectFormat, isConvertibleSource } from '../format.ts';
+import { analyzeHtml } from '../html.ts';
+import { createEventLoopYielder, isRetrievalEligiblePath, MAX_INDEXABLE_BYTES } from '../indexable.ts';
+import type { KeywordHitFile } from '../search-display.ts';
+import { decodeDirectTextBytes } from '../text-decoding.ts';
+
+export interface ExactSearchOptions {
+  caseStrict: boolean;
+  wholeWord: boolean;
+  /** Absolute folder inside `folderRoot`; only sources under it are read. */
+  pathPrefix?: string;
+  /** Lowercase dot-prefixed source extensions. */
+  extensions?: string[];
+  /** Stops the search between files, e.g. when the request closes. */
+  signal?: AbortSignal;
+}
+
+export interface ExactSearchResult {
+  /** Folder-relative source paths, sorted. */
+  files: KeywordHitFile[];
+  totalMatches: number;
+  /** A budget was reached or a path could not be read. */
+  truncated: boolean;
+}
+
+export const GREP_BUDGET = {
+  maxDocuments: 10_000,
+  maxBytes: 64 * 1024 * 1024,
+  maxFileBytes: 5 * 1024 * 1024,
+  maxMatches: 500,
+} as const;
+
+const SNIPPET_MAX_CHARS = 240;
+
+interface Candidate {
+  relative: string;
+  absolute: string;
+  convertible: boolean;
+}
+
+/** Python `str.isalnum()` or `_`, the word rule MFS applies around a match. */
+const WORD_CHARACTER = /^[\p{L}\p{N}_]$/u;
+const UPPERCASE = /\p{Uppercase}/u;
+
+function isWordCharacter(character: string | undefined): boolean {
+  return character !== undefined && WORD_CHARACTER.test(character);
+}
+
+function escapeRegExp(text: string): string {
+  // Only syntax characters may be escaped in a `u` pattern.
+  return text.replace(/[\\^$.*+?()[\]{}|/]/g, '\\$&');
+}
+
+/** Non-overlapping literal matches as UTF-16 [start, end) offsets. Whole-word
+ * filtering happens after matching, as in MFS, so `art` in `artart art`
+ * matches only the last word. */
+export function literalMatches(
+  text: string,
+  query: string,
+  options: { caseStrict: boolean; wholeWord: boolean },
+  limit: number,
+): Array<[number, number]> {
+  const sensitive = options.caseStrict || UPPERCASE.test(query);
+  const pattern = new RegExp(escapeRegExp(query), sensitive ? 'gu' : 'giu');
+  const found: Array<[number, number]> = [];
+  for (const match of text.matchAll(pattern)) {
+    const start = match.index;
+    const end = start + match[0].length;
+    if (options.wholeWord) {
+      const before = start > 0 ? String.fromCodePoint(text.codePointAt(previousCodePointIndex(text, start))!) : undefined;
+      const after = end < text.length ? String.fromCodePoint(text.codePointAt(end)!) : undefined;
+      if (isWordCharacter(before) || isWordCharacter(after)) continue;
+    }
+    found.push([start, end]);
+    if (found.length >= limit) break;
+  }
+  return found;
+}
+
+function previousCodePointIndex(text: string, index: number): number {
+  const low = text.charCodeAt(index - 1);
+  if (index >= 2 && low >= 0xdc00 && low <= 0xdfff) {
+    const high = text.charCodeAt(index - 2);
+    if (high >= 0xd800 && high <= 0xdbff) return index - 2;
+  }
+  return index - 1;
+}
+
+/** Overlapping or touching ranges become one, as in MFS `_merge_ranges`. */
+function mergeRanges(ranges: Array<[number, number]>): Array<[number, number]> {
+  const merged: Array<[number, number]> = [];
+  for (const [start, end] of [...ranges].sort((a, b) => a[0] - b[0] || a[1] - b[1])) {
+    const last = merged.at(-1);
+    if (last && start <= last[1]) last[1] = Math.max(last[1], end);
+    else merged.push([start, end]);
+  }
+  return merged;
+}
+
+const LINE_BREAK = /\r\n|\r|\n/g;
+
+/** Split matches into 1-based lines with line-relative UTF-16 ranges. Lines
+ * end at `\n`, `\r\n` or `\r`, like Python `bytes.splitlines`. The count is
+ * taken before snippets drop ranges outside their window, as in MFS. */
+function matchesByLine(text: string, ranges: Array<[number, number]>): { matches: KeywordHitFile['matches']; count: number } {
+  const lines: Array<{ start: number; end: number }> = [];
+  let offset = 0;
+  for (const lineBreak of text.matchAll(LINE_BREAK)) {
+    lines.push({ start: offset, end: lineBreak.index });
+    offset = lineBreak.index + lineBreak[0].length;
+  }
+  if (offset < text.length || lines.length === 0) lines.push({ start: offset, end: text.length });
+
+  const byLine = new Map<number, Array<[number, number]>>();
+  let index = 0;
+  for (const [start, end] of ranges) {
+    while (index < lines.length - 1 && lines[index]!.end < start && lines[index + 1]!.start <= start) index += 1;
+    for (let line = index; line < lines.length && lines[line]!.start < end; line += 1) {
+      const { start: lineStart, end: lineEnd } = lines[line]!;
+      if (start >= lineEnd || end <= lineStart) continue;
+      const list = byLine.get(line) ?? [];
+      list.push([Math.max(start, lineStart) - lineStart, Math.min(end, lineEnd) - lineStart]);
+      byLine.set(line, list);
+    }
+  }
+  let count = 0;
+  const matches = [...byLine.entries()]
+    .sort((a, b) => a[0] - b[0])
+    .map(([line, lineRanges]) => {
+      count += lineRanges.length;
+      return snippet(line + 1, text.slice(lines[line]!.start, lines[line]!.end), lineRanges);
+    });
+  return { matches, count };
+}
+
+/** A window of at most 240 characters around the first range. */
+function snippet(line: number, text: string, ranges: Array<[number, number]>): KeywordHitFile['matches'][number] {
+  let windowStart = 0;
+  if (text.length > SNIPPET_MAX_CHARS && ranges.length > 0) {
+    windowStart = Math.max(0, Math.min(text.length - SNIPPET_MAX_CHARS, (ranges[0]?.[0] ?? 0) - Math.floor(SNIPPET_MAX_CHARS / 3)));
+  }
+  const windowEnd = Math.min(text.length, windowStart + SNIPPET_MAX_CHARS);
+  const leading = windowStart > 0 ? '…' : '';
+  const trailing = windowEnd < text.length ? '…' : '';
+  const shown = leading + text.slice(windowStart, windowEnd) + trailing;
+  return {
+    line,
+    text: shown,
+    ranges: ranges.flatMap(([start, end]) => {
+      const localStart = start - windowStart + leading.length;
+      const localEnd = end - windowStart + leading.length;
+      if (localEnd <= leading.length || localStart >= shown.length - trailing.length) return [];
+      return [[Math.max(leading.length, localStart), Math.min(shown.length - trailing.length, localEnd)] as [number, number]];
+    }),
+  };
+}
+
+/** UTF-16 code unit ranked so that string order equals UTF-8 byte order
+ * (MFS sorts documents by their UTF-8 path): surrogates, which encode code
+ * points above U+FFFF, rank after U+E000–U+FFFF. */
+function codePointRank(unit: number): number {
+  if (unit < 0xd800) return unit;
+  return unit <= 0xdfff ? unit + 0x2000 : unit - 0x800;
+}
+
+/** Compare as UTF-8 bytes without encoding: sorting 10,000 paths by
+ * encoding each pair blocked the event loop for about 45 ms. */
+function compareBytes(left: string, right: string): number {
+  if (left === right) return 0;
+  const shared = Math.min(left.length, right.length);
+  for (let index = 0; index < shared; index += 1) {
+    const a = left.charCodeAt(index);
+    const b = right.charCodeAt(index);
+    if (a !== b) return codePointRank(a) - codePointRank(b);
+  }
+  return left.length - right.length;
+}
+
+async function candidates(
+  folderRoot: string,
+  options: ExactSearchOptions,
+): Promise<{ list: Candidate[]; unreadable: boolean }> {
+  let unreadable = false;
+  const owner = filesystemPath.absolute(folderRoot);
+  const prefix = options.pathPrefix ? await filesystemPath.relativeAsync(owner, options.pathPrefix) : '';
+  if (prefix === null) throw new Error('Search scope is outside the bound folder.');
+  const scopePrefix = prefix ? `${await filesystemPath.canonicalRelativeAsync(owner, prefix)}/` : '';
+  const extensions = options.extensions?.map((extension) => extension.toLowerCase());
+  // A nested registered project owns its own files.
+  const nested = registeredFolderRoots().filter((root) => !filesystemPath.equal(root, owner) && filesystemPath.contains(owner, root));
+  const paths = await collectSourceCandidates(
+    owner,
+    (name) => detectFormat(name) !== null || isConvertibleSource(name),
+    () => { unreadable = true; },
+  );
+  const list: Candidate[] = [];
+  const maybeYield = createEventLoopYielder();
+  for (const absolute of paths) {
+    const wait = maybeYield();
+    if (wait) await wait;
+    const relative = path.relative(owner, absolute).replace(/\\/g, '/');
+    if (!relative || relative.startsWith('../') || !isRetrievalEligiblePath(relative)) continue;
+    // Scope filters apply before any budget is spent.
+    if (scopePrefix && !relative.startsWith(scopePrefix)) continue;
+    if (extensions && !extensions.some((extension) => relative.toLowerCase().endsWith(extension))) continue;
+    if (nested.some((root) => filesystemPath.contains(root, absolute))) continue;
+    list.push({ relative, absolute, convertible: isConvertibleSource(absolute) });
+  }
+  list.sort((left, right) => compareBytes(left.relative, right.relative));
+  return { list, unreadable };
+}
+
+/** Read at most `maximum` bytes of `file`, with its full size. */
+async function readBounded(file: string, maximum: number): Promise<{ bytes: Buffer; cut: boolean; size: number }> {
+  const handle = await fs.promises.open(file, 'r');
+  try {
+    const { size } = await handle.stat();
+    const length = Math.min(size, maximum);
+    // Only the bytes actually read are returned, so the buffer need not be zeroed.
+    const bytes = Buffer.allocUnsafe(length);
+    let read = 0;
+    while (read < length) {
+      const { bytesRead } = await handle.read(bytes, read, length - read, read);
+      if (bytesRead === 0) break;
+      read += bytesRead;
+    }
+    return { bytes: bytes.subarray(0, read), cut: size > maximum, size };
+  } finally {
+    await handle.close();
+  }
+}
+
+/** Drop a UTF-8 character split by a byte limit. */
+function trimPartialCharacter(bytes: Buffer): Buffer {
+  let end = bytes.length;
+  let continuation = 0;
+  while (end > 0 && continuation < 3 && (bytes[end - 1]! & 0xc0) === 0x80) { end -= 1; continuation += 1; }
+  if (end === 0) return bytes;
+  const lead = bytes[end - 1]!;
+  const expected = lead >= 0xf0 ? 4 : lead >= 0xe0 ? 3 : lead >= 0xc0 ? 2 : 1;
+  return expected > continuation + 1 ? bytes.subarray(0, end - 1) : bytes;
+}
+
+type SearchableText = { text: string; cut: boolean; used: number };
+
+const HAS_TEXT = /\S/u;
+
+/** Cut a projection to the bytes the budget still allows, as MFS's grep read did. */
+function withinBudget(text: string, limit: number): SearchableText | null {
+  if (!HAS_TEXT.test(text)) return null;
+  const length = Buffer.byteLength(text, 'utf8');
+  if (length <= limit) return { text, cut: false, used: length };
+  return { text: trimPartialCharacter(Buffer.from(text, 'utf8').subarray(0, limit)).toString('utf8'), cut: true, used: limit };
+}
+
+/** The searchable text of one source, or null when MFS would not have
+ * indexed it (unsupported, too large, undecodable, not prepared, empty). */
+async function searchableText(candidate: Candidate, remaining: number): Promise<SearchableText | null> {
+  const limit = Math.min(GREP_BUDGET.maxFileBytes, remaining);
+  if (candidate.convertible) {
+    const prepared = await currentPreparedTextPathAsync(candidate.absolute, candidate.absolute);
+    if (!prepared) return null;
+    if (/\.html?$/i.test(prepared)) {
+      // DOCX: the projection is the body text of the prepared HTML.
+      const { bytes, size } = await readBounded(prepared, MAX_INDEXABLE_BYTES);
+      if (size === 0 || size > MAX_INDEXABLE_BYTES) return null;
+      return withinBudget(analyzeHtml(bytes.toString('utf8')).plaintext, limit);
+    }
+    // Prepared Markdown is the projection; read only what the budget allows.
+    const { bytes, cut, size } = await readBounded(prepared, limit);
+    if (size === 0 || size > MAX_INDEXABLE_BYTES) return null;
+    const text = (cut ? trimPartialCharacter(bytes) : bytes).toString('utf8');
+    return HAS_TEXT.test(text) ? { text, cut, used: bytes.length } : null;
+  }
+  // Direct text: MFS limited the decoded text. Legacy UTF-16 and
+  // Windows-1252 exports decode to between half and three times their size.
+  const { bytes, size } = await readBounded(candidate.absolute, 2 * MAX_INDEXABLE_BYTES);
+  if (size === 0 || size > 2 * MAX_INDEXABLE_BYTES) return null;
+  let text: string;
+  try {
+    text = decodeDirectTextBytes(candidate.relative, bytes);
+  } catch {
+    return null;
+  }
+  if (Buffer.byteLength(text, 'utf8') > MAX_INDEXABLE_BYTES) return null;
+  if (detectFormat(candidate.relative) === 'html') text = analyzeHtml(text).plaintext;
+  return withinBudget(text, limit);
+}
+
+export async function grepFolder(query: string, folderRoot: string, options: ExactSearchOptions): Promise<ExactSearchResult> {
+  const text = query.trim();
+  if (!text) return { files: [], totalMatches: 0, truncated: false };
+  const { list, unreadable } = await candidates(folderRoot, options);
+  const files: KeywordHitFile[] = [];
+  let truncated = unreadable;
+  let bytesRead = 0;
+  let matchesSeen = 0;
+  let documentsSeen = 0;
+  const maybeYield = createEventLoopYielder(8);
+  for (const candidate of list) {
+    options.signal?.throwIfAborted();
+    const wait = maybeYield();
+    if (wait) await wait;
+    // With no bytes left, a prepared source would read as empty; stop here
+    // so the result is reported as incomplete.
+    if (bytesRead >= GREP_BUDGET.maxBytes) {
+      truncated = true;
+      break;
+    }
+    let source: Awaited<ReturnType<typeof searchableText>>;
+    try {
+      source = await searchableText(candidate, GREP_BUDGET.maxBytes - bytesRead);
+    } catch (error) {
+      // A file removed since the listing is simply absent; any other read
+      // failure leaves the result incomplete.
+      const code = (error as NodeJS.ErrnoException).code;
+      if (code !== 'ENOENT' && code !== 'ENOTDIR') truncated = true;
+      continue;
+    }
+    if (!source) continue;
+    if (documentsSeen >= GREP_BUDGET.maxDocuments) {
+      truncated = true;
+      break;
+    }
+    documentsSeen += 1;
+    bytesRead += source.used;
+    truncated ||= source.cut;
+    const allowed = GREP_BUDGET.maxMatches - matchesSeen;
+    const found = literalMatches(source.text, text, options, allowed + 1);
+    if (found.length > allowed) truncated = true;
+    const kept = found.slice(0, allowed);
+    matchesSeen += kept.length;
+    if (kept.length > 0) {
+      const { matches, count } = matchesByLine(source.text, mergeRanges(kept));
+      if (count > 0) files.push({ path: candidate.relative, matches, totalMatches: count });
+    }
+    if (matchesSeen >= GREP_BUDGET.maxMatches) {
+      truncated = true;
+      break;
+    }
+  }
+  files.sort((left, right) => compareBytes(left.path, right.path));
+  return {
+    files,
+    totalMatches: files.reduce((sum, file) => sum + file.totalMatches, 0),
+    truncated,
+  };
+}

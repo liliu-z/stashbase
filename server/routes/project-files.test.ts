@@ -203,7 +203,11 @@ test('project search validates and forwards file-type filters', async (t) => {
       }),
     });
     assert.equal(keyword.status, 200);
-    assert.deepEqual(searchInput, {
+    // The request's close signal reaches retrieval so a dropped search stops.
+    // Assigned by the retrieval stub during the request.
+    const { signal, ...forwarded } = searchInput as unknown as Record<string, unknown>;
+    assert.ok(signal instanceof AbortSignal);
+    assert.deepEqual(forwarded, {
       mode: 'grep',
       query: 'ExactMatch',
       topK: 3,

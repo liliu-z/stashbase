@@ -8,7 +8,7 @@ import type { KeywordHitFile } from '../shared/search-results.ts';
 export type { KeywordHitFile } from '../shared/search-results.ts';
 
 /**
- * The MFS exact-search output after product display mapping, before a route
+ * The keyword search output after product display mapping, before a route
  * echoes the request onto it. Deliberately NOT the `/api/keyword-search` response — that is
  * `exactSearchResponseSchema`, whose files (`ProjectKeywordFile` in
  * `shared/search-results.ts`) additionally carry the member `folder`.

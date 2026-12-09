@@ -357,17 +357,20 @@ is wrong, or runs disagree.
 
 **Without MFS**
 
-`pnpm profile:pdf-search --label before --without-mfs` checks the first
-requirement of the MFS removal plan's PR 1: with MFS unavailable, a newly added
-PDF can still be discovered, prepared and read through `read_file`. It starts
-the host with a daemon command that exits at once, opens a small project, adds
-one paper, asks for a sync as a window focus or an agent's reindex would, and
-waits up to 120 seconds for the paper's prepared text. It writes one
-`without-mfs` record and exits with an error when the paper is not readable.
+`pnpm profile:pdf-search --label before --without-mfs` checks the MFS removal
+plan's PR 1 and PR 2: with MFS unavailable, a newly added PDF can still be
+discovered, prepared and read through `read_file`, and keyword search finds it
+and an ordinary note. It starts the host with a daemon command that exits at
+once, opens a small project, adds one paper, asks for a sync as a window focus
+or an agent's reindex would, and waits up to 120 seconds for the paper's
+prepared text. Then it searches by keyword for a word in the paper and one in
+the note. It writes one `without-mfs` record and exits with an error when the
+paper is not readable or either search misses.
 Since PR 1 the paper must become readable: discovery and preparation run before
 the index is bound, so only the sync's index step fails (`syncError` records
-it). Before PR 1 the paper was never discovered. It takes under a minute when it
-passes and uses its own `work-without-mfs/` folder.
+it). Since PR 2 keyword search runs in Node and finds both. Before PR 1 the
+paper was never discovered. It takes under a minute when it passes and uses its
+own `work-without-mfs/` folder.
 
 **Output**
 

@@ -9,7 +9,7 @@
  * operate in Folder-relative terms translate at the route/files boundary;
  * the daemon converts them to MFS namespace-relative DocumentIds.
  */
-import type { KeywordHitFile, SearchHit } from '../shared/search-results.ts';
+import type { SearchHit } from '../shared/search-results.ts';
 import type { EmbedderProvider } from '../shared/embedding.ts';
 
 export type { SearchHit } from '../shared/search-results.ts';
@@ -32,19 +32,6 @@ export interface IndexUpsertResult {
   /** MFS owns projection content identity and reports whether this accepted
    * body created, replaced, or matched the current document revision. */
   outcome: 'added' | 'updated' | 'unchanged' | 'removed';
-}
-
-export interface ExactSearchOptions {
-  caseStrict: boolean;
-  wholeWord: boolean;
-  pathPrefix?: string;
-  extensions?: string[];
-}
-
-export interface ExactSearchResult {
-  files: KeywordHitFile[];
-  totalMatches: number;
-  truncated: boolean;
 }
 
 export interface Indexer {
@@ -99,10 +86,6 @@ export interface Indexer {
    *  final top-k selection. Returns at most `topK` hits ordered by
    *  descending score, with `fileName` absolute. */
   search(query: string, topK: number, folder: string, pathPrefix?: string, extensions?: string[]): Promise<SearchHit[]>;
-
-  /** Exact literal search over MFS's accepted text projections. It remains
-   * available when vector indexing is off and requires one Folder namespace. */
-  grep(query: string, folder: string, options: ExactSearchOptions): Promise<ExactSearchResult>;
 
   /** Lightweight progress check. With a Folder it reports that namespace;
    *  omission aggregates status for non-search maintenance surfaces. */

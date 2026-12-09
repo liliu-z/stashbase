@@ -1,0 +1,134 @@
+import '../__tests__/isolated-home.ts';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import test from 'node:test';
+import { GREP_BUDGET, grepFolder, literalMatches } from './grep.ts';
+
+const plain = { caseStrict: false, wholeWord: false };
+
+function project(t: test.TestContext, files: Record<string, string | Buffer>): string {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'stashbase-node-grep-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  for (const [name, content] of Object.entries(files)) {
+    fs.mkdirSync(path.dirname(path.join(root, name)), { recursive: true });
+    fs.writeFileSync(path.join(root, name), content);
+  }
+  return root;
+}
+
+test('literal matching follows the MFS rules for case, whole words and special characters', () => {
+  // Smart case: lowercase queries ignore case, any uppercase letter makes it exact.
+  assert.deepEqual(literalMatches('Theorem theorem THEOREM', 'theorem', plain, 10), [[0, 7], [8, 15], [16, 23]]);
+  assert.deepEqual(literalMatches('Theorem theorem THEOREM', 'Theorem', plain, 10), [[0, 7]]);
+  assert.deepEqual(literalMatches('Theorem theorem', 'theorem', { caseStrict: true, wholeWord: false }, 10), [[8, 15]]);
+  // Whole word is decided after matching, so `artart` hides both of its matches.
+  assert.deepEqual(literalMatches('artart art state-of-the-art', 'art', { caseStrict: false, wholeWord: true }, 10), [[7, 10], [24, 27]]);
+  assert.deepEqual(literalMatches('_art art2 Ärt', 'ärt', { caseStrict: false, wholeWord: true }, 10), [[10, 13]]);
+  // Queries are literal text, including regular-expression syntax and hyphens.
+  assert.deepEqual(literalMatches('cost (a+b)* and a-b', '(a+b)*', plain, 10), [[5, 11]]);
+  assert.deepEqual(literalMatches('a-b-c', '-b-', plain, 10), [[1, 4]]);
+  assert.deepEqual(literalMatches('aaaa', 'aa', plain, 10), [[0, 2], [2, 4]]);
+  assert.deepEqual(literalMatches('x x x', 'x', plain, 2), [[0, 1], [2, 3]]);
+});
+
+test('Node grep reports lines, UTF-16 ranges and counts the way the MFS adapter did', async (t) => {
+  const root = project(t, {
+    'notes/a.md': 'first line\r\nweitzenböck 😀 Weitzenböck\rthird aaaa\n',
+    'page.html': '<html><head><script>var hidden = "weitzenböck";</script></head><body><h1>Title</h1><p>Weitzenböck body</p></body></html>',
+    'long.txt': `${'x'.repeat(400)} needle ${'y'.repeat(400)}`,
+  });
+  const result = await grepFolder('weitzenböck', root, plain);
+  assert.equal(result.truncated, false);
+  assert.deepEqual(result.files.map((file) => [file.path, file.totalMatches]), [['notes/a.md', 2], ['page.html', 1]]);
+  const [note] = result.files;
+  assert.equal(note!.matches[0]!.line, 2);
+  // The emoji is two UTF-16 units, so the second match starts at 15.
+  assert.deepEqual(note!.matches[0]!.ranges, [[0, 11], [15, 26]]);
+  assert.match(result.files[1]!.matches[0]!.text, /Weitzenböck body/);
+
+  const adjacent = await grepFolder('aa', root, plain);
+  assert.deepEqual(adjacent.files[0]!.matches, [{ line: 3, text: 'third aaaa', ranges: [[6, 10]] }]);
+  assert.equal(adjacent.files[0]!.totalMatches, 1);
+
+  const long = await grepFolder('needle', root, plain);
+  const snippet = long.files[0]!.matches[0]!;
+  assert.equal(snippet.text.length, 242);
+  assert.equal(snippet.text.slice(snippet.ranges[0]![0], snippet.ranges[0]![1]), 'needle');
+});
+
+test('scope and type filters apply before the match budget, and the budget stops in path order', async (t) => {
+  const many = 'hit '.repeat(300);
+  const root = project(t, {
+    'a.md': many,
+    'b.md': many,
+    'c.md': many,
+    'sub/d.txt': 'hit',
+    '.hidden/e.md': 'hit',
+    'node_modules/f.md': 'hit',
+  });
+  const all = await grepFolder('hit', root, plain);
+  // 300 from a.md, then b.md is cut at the 500-match budget; c.md is not read.
+  assert.equal(all.truncated, true);
+  assert.equal(GREP_BUDGET.maxMatches, 500);
+  assert.deepEqual(all.files.map((file) => [file.path, file.totalMatches]), [['a.md', 300], ['b.md', 200]]);
+
+  const scoped = await grepFolder('hit', root, { ...plain, pathPrefix: path.join(root, 'sub') });
+  assert.deepEqual(scoped.files.map((file) => file.path), ['sub/d.txt']);
+  assert.equal(scoped.truncated, false);
+  const typed = await grepFolder('hit', root, { ...plain, extensions: ['.txt'] });
+  assert.deepEqual(typed.files.map((file) => file.path), ['sub/d.txt']);
+  await assert.rejects(grepFolder('hit', root, { ...plain, pathPrefix: os.tmpdir() }), /outside the bound folder/);
+});
+
+test('newly written text is searchable at once, and an aborted search stops', async (t) => {
+  const root = project(t, { 'draft.md': 'before' });
+  assert.equal((await grepFolder('quillwort', root, plain)).files.length, 0);
+  fs.writeFileSync(path.join(root, 'draft.md'), 'now mentions quillwort');
+  assert.deepEqual((await grepFolder('quillwort', root, plain)).files.map((file) => file.path), ['draft.md']);
+  const controller = new AbortController();
+  controller.abort();
+  await assert.rejects(grepFolder('quillwort', root, { ...plain, signal: controller.signal }), { name: 'AbortError' });
+});
+
+test('the 8 MiB limit applies to decoded text, as it did for the index', async (t) => {
+  const MiB = 1024 * 1024;
+  const line = 'legacy export line\n';
+  const body = line.repeat(Math.ceil(4.5 * MiB / line.length));
+  const root = project(t, {
+    // About 9 MiB on disk, about 4.5 MiB once decoded: searchable.
+    'legacy.txt': Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from(body, 'utf16le')]),
+    // About 9 MiB of UTF-8 text: too large.
+    'large.txt': body + body,
+  });
+  const result = await grepFolder('legacy export', root, plain);
+  assert.deepEqual(result.files.map((file) => file.path), ['legacy.txt']);
+});
+
+test('a file removed after the listing is absent, but an unreadable file makes the result incomplete', async (t) => {
+  const root = project(t, { 'gone.md': 'needle', 'kept.md': 'needle', 'locked.md': 'other' });
+  const open = fs.promises.open;
+  const failing = new Map([['gone.md', 'ENOENT'], ['locked.md', 'EACCES']]);
+  t.mock.method(fs.promises, 'open', (file: fs.PathLike, ...rest: [fs.OpenMode?]) => {
+    const code = failing.get(path.basename(String(file)));
+    if (code) return Promise.reject(Object.assign(new Error(code), { code }));
+    return open(file, ...rest);
+  });
+  failing.delete('locked.md');
+  const removed = await grepFolder('needle', root, plain);
+  assert.deepEqual(removed.files.map((file) => file.path), ['kept.md']);
+  assert.equal(removed.truncated, false);
+  failing.set('locked.md', 'EACCES');
+  const locked = await grepFolder('needle', root, plain);
+  assert.deepEqual(locked.files.map((file) => file.path), ['kept.md']);
+  assert.equal(locked.truncated, true);
+});
+
+test('sources are searched in UTF-8 byte order of their paths, as MFS ordered documents', async (t) => {
+  // JavaScript string order would put the emoji before U+E000.
+  const names = ['😀.md', '.md', 'é.md', 'z.md'];
+  const root = project(t, Object.fromEntries(names.map((name) => [name, 'needle'])));
+  const result = await grepFolder('needle', root, plain);
+  assert.deepEqual(result.files.map((file) => file.path), ['z.md', 'é.md', '.md', '😀.md']);
+});

@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { filesystemPath } from '../filesystem-path.ts';
-import type { ExactSearchOptions } from '../indexer.ts';
+import type { ExactSearchOptions } from './grep.ts';
 import { createRetrieval } from './index.ts';
 
 test('Retrieval reports unavailable semantic mode without invoking its adapter', async () => {
@@ -98,7 +98,7 @@ test('Retrieval applies top_k to keyword evidence and reports truncation', async
   assert.equal(result.truncated, true);
 });
 
-test('Retrieval passes exact scope and source filters to MFS grep', async () => {
+test('Retrieval passes exact scope and source filters to keyword search', async () => {
   let options: ExactSearchOptions | undefined;
   const retrieval = createRetrieval({
     sourceAvailable: async () => true,
@@ -191,7 +191,7 @@ test('Retrieval remaps scoped semantic legacy-derived hits to their visible sour
   }
 });
 
-test('both retrieval modes reject deleted, cancelled, failed, and stale prepared sources', () => {
+test('both retrieval modes reject deleted, cancelled, failed, stale, and incomplete prepared sources', () => {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'stashbase-retrieval-availability-'));
   try {
     const result = spawnSync(process.execPath, ['--import', 'tsx', '--eval', `(async () => {
@@ -216,11 +216,10 @@ test('both retrieval modes reject deleted, cancelled, failed, and stale prepared
         hasEmbeddingKey: () => true,
         hybridSearch: async () => [{ fileName: legacy ? path.join(root, '.paper.pdf.md') : source,
           chunkIndex: 0, content: 'needle', heading: '', score: 1 }],
-        grep: async () => ({ files: [{ path: legacy ? '.paper.pdf.md' : path.relative(root, source),
-          totalMatches: 1, matches: [{ line: 1, text: 'needle', ranges: [[0, 6]] }] }], truncated: false }),
       });
       async function expectCount(count, label) {
-        for (const mode of ['keyword', 'semantic']) {
+        // Keyword mode runs the real Node grep over these files.
+        for (const mode of ['grep', 'hybrid']) {
           const result = await retrieval.search({ mode, query: 'needle', folderRoot: root });
           assert.equal(result.evidence.length, count, mode + ': ' + label);
           if (count) assert.equal(result.evidence[0].sourcePath, filesystemPath.absolute(source));
