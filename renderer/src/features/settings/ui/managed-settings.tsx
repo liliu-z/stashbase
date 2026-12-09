@@ -25,6 +25,7 @@ export default function ManagedSettings({
   appearanceApi,
   embedderApi,
   mcpAccessApi,
+  onboardingSection,
   onClose,
   onOpenExternal,
   onSectionChange,
@@ -97,6 +98,7 @@ export default function ManagedSettings({
           voiceModelApi={voiceModelApi}
           telemetryApi={telemetryApi}
           onOpenExternal={onOpenExternal}
+          onboardingSection={onboardingSection}
           softwareUpdate={softwareUpdate}
         />
       ),

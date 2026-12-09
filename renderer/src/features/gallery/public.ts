@@ -10,5 +10,6 @@ export type { GalleryIndex, GalleryPort } from './application/ports';
 export type { GalleryEntry } from './domain/entry';
 export { createGalleryIndexAdapter } from './infrastructure/gallery-api';
 export { useGallery } from './hooks/use-gallery';
+export { GalleryEntryPage } from './ui/detail';
 export { GalleryOverlay } from './ui/overlay';
 export { GalleryShop } from './ui/shop';

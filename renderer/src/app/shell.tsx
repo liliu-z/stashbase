@@ -47,6 +47,7 @@ import { useFolderRefresh } from './composition/folder/use-folder-refresh';
 import { useTreeFollowsDocument } from './composition/folder/use-tree-follows-document';
 import { useTurnReview } from './composition/folder/use-turn-review';
 import { useGalleryShop } from './composition/gallery/use-gallery-shop';
+import { useOnboardingExperience } from './composition/onboarding/use-onboarding-experience';
 import { useTabMenuActions } from './composition/layout/use-tab-menu-actions';
 import { WorkspaceDialogs } from './composition/layout/workspace-dialogs';
 import { WorkspaceLayout } from './composition/layout/workspace-layout';
@@ -222,6 +223,12 @@ function WorkspaceWindow() {
     entry.isPending,
     activeFolder?.path ?? null,
   );
+  const onboarding = useOnboardingExperience({
+    dependencies,
+    isRestoringSession: session.status.kind === 'restoring',
+    onCloseSettings: chrome.settings.close,
+    project,
+  });
   const updateNotice = useUpdateNotice(dependencies.updates);
   const updatePreview = useUpdatePreview(import.meta.env.DEV);
   const notices = workspaceNoticeSlots({
@@ -269,6 +276,7 @@ function WorkspaceWindow() {
         dialogs={
           <>
             {gallery.surfaces}
+            {onboarding.modalSurface}
             <ImportGitHubDialog
               import={entry.importDialog.request}
               onClose={entry.importDialog.close}
@@ -276,6 +284,7 @@ function WorkspaceWindow() {
             />
             <WorkspaceDialogs
               documents={documents}
+              onboardingSection={onboarding.settingsSection}
               quickOpen={chrome.quickOpen}
               revisionPreview={
                 import.meta.env.DEV ? (
@@ -370,12 +379,18 @@ function WorkspaceWindow() {
           />
         }
         welcome={
-          <ProjectWelcome
-            {...dependencies.project}
-            gallery={gallery.band}
-            entry={entry}
-            isRestoringSession={session.status.kind === 'restoring'}
-          />
+          onboarding.showInWelcome ? (
+            onboarding.welcomeSurface
+          ) : (
+            <ProjectWelcome
+              {...dependencies.project}
+              gallery={gallery.band}
+              entry={entry}
+              isRestoringSession={
+                session.status.kind === 'restoring' || onboarding.checkingFirstRun
+              }
+            />
+          )
         }
       />
     </AccountProvider>
