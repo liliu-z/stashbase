@@ -2050,6 +2050,22 @@ Preparation readiness uses current source-path failure records directly.
 work and summary deduplication; `server/app-config.test.ts` verifies the single
 semantic indexing state without contacting the embedding provider.
 
+**Rich PDF extraction in paths with spaces (2026-12-10):** pymupdf4llm rewrites
+a figure path outside its working directory, replacing spaces, brackets and dash
+variants (`md_path` in `helpers/utils.py`), then saves the image to the rewritten
+path, which does not exist. Every batch in such a folder, for example macOS
+`Application Support` or a Windows checkout under `C:\MY Coding`, fell back to
+plain text and OCR without layout or figures. `python/pdf_extract.py` now runs
+`to_markdown` with the batch bundle as its working directory.
+`pdf_extract_test.py` extracts a real chart PDF from a folder named
+`Application Support (test)` in a spawned worker; it fails on the previous code.
+In `pnpm profile:pdf-search` on Windows (50 papers), rich-layout fallbacks fell
+from 273 to 5, 51 of 53 prepared notes now have figures, and every known answer
+passed.
+Preparing all sources took about 60% longer (1,606 s against 1,003–1,008 s)
+because the layout path now runs. The remaining 5 fallbacks come from a separate
+pymupdf4llm defect when OCR finds no text on a page. macOS was not run.
+
 **Full disk during preparation (2026-12-08):** 2.19.4 telemetry from one Windows
 user showed four PDFs failing with `[WinError 112] There is not enough space on
 the disk`. Each ran for minutes before failing, and each was stored as a permanent
