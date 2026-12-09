@@ -2322,9 +2322,13 @@ By meaning: `server/indexer.mfs.ts`, `python/stashbase_daemon.py`.
   (MFS: 4.2 s, or never). With 10,000 extra notes, full scans take 1.9 s where
   MFS timed out after 35 s; the event loop's longest search pause is 26–33 ms,
   as before, and its p99 is about 6 ms higher. The host holds about 160 MB more
-  after many searches. The kept 10,000-file budget stops that large project
-  before `papers/`, so its results are marked incomplete; without the budget a
-  full scan took 1.95 s and every known answer passed.
+  after many searches; over 80 scans it rises and falls (about 290–390 MB), so it
+  is reclaimed, not leaked. On 10,000 synthetic notes four parallel scans take
+  2.9 s each (one: 2.1 s) while `/api/health` answers within 39 ms, and a scan
+  started after five cancelled ones takes 2.05 s, so cancelled scans stop. The
+  kept 10,000-file budget stops that large project before `papers/`, so its
+  results are marked incomplete; without the budget a full scan took 1.95 s and
+  every known answer passed.
 
 - **First sync with an empty index (2026-12-05):** The MFS daemon gives each
   worker a light slot so idle workers do not repeatedly rescan pending text
