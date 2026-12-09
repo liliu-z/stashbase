@@ -8,6 +8,7 @@
  */
 
 export type { AppearancePreferencesWire as AppearancePreferences } from './protocols/http/appearance.ts';
+export type { OnboardingPreferencesWire as OnboardingPreferences } from './protocols/http/onboarding.ts';
 
 export interface WorkspacePreferences {
   /** Include eligible user-owned hidden dot-directories (`.github`,

@@ -53,6 +53,23 @@ export interface GitHubImportDeps {
   publish(stagedRepository: string, target: string, signal: AbortSignal, commit: () => Promise<void>): Promise<void>;
 }
 
+export async function inspectStagedRepository(stagedRepository: string, signal: AbortSignal): Promise<void> {
+  if (await pathExists(path.join(stagedRepository, '.gitmodules'))) {
+    throw new GitHubImportError(
+      'Repositories with submodules are not supported.',
+      'UNSUPPORTED_SUBMODULES',
+      400,
+    );
+  }
+  if (await repositoryDeclaresGitLfs(stagedRepository, signal)) {
+    throw new GitHubImportError(
+      'Repositories with Git LFS are not supported.',
+      'UNSUPPORTED_LFS',
+      400,
+    );
+  }
+}
+
 interface PublishedEntry {
   path: string;
   stat: fs.BigIntStats;
@@ -248,7 +265,7 @@ async function runImport(
   }
 
   throwIfCancelled(signal);
-  const location = await copyLocation(input.location, deps);
+  const location = await resolveCopyLocation(input.location, deps.folderHome);
   throwIfCancelled(signal);
   const target = path.join(location, rawFolderName);
   if (await pathExists(target)) throw destinationExists(rawFolderName);
@@ -266,20 +283,7 @@ async function runImport(
 
     stage = 'inspection';
     throwIfCancelled(signal);
-    if (await pathExists(path.join(stagedRepository, '.gitmodules'))) {
-      throw new GitHubImportError(
-        'Repositories with submodules are not supported.',
-        'UNSUPPORTED_SUBMODULES',
-        400,
-      );
-    }
-    if (await repositoryDeclaresGitLfs(stagedRepository, signal)) {
-      throw new GitHubImportError(
-        'Repositories with Git LFS are not supported.',
-        'UNSUPPORTED_LFS',
-        400,
-      );
-    }
+    await inspectStagedRepository(stagedRepository, signal);
 
     throwIfCancelled(signal);
     if (await pathExists(target)) throw destinationExists(rawFolderName);
@@ -313,9 +317,12 @@ async function runImport(
 /** The folder home is created on demand; a chosen location must already be a
  *  directory, since the reader picked it in the system picker and a missing
  *  one means it moved since. */
-async function copyLocation(raw: unknown, deps: GitHubImportDeps): Promise<string> {
+export async function resolveCopyLocation(
+  raw: unknown,
+  folderHomeFn: () => string = getFolderHome,
+): Promise<string> {
   if (raw === undefined) {
-    const folderHome = deps.folderHome();
+    const folderHome = folderHomeFn();
     await fs.promises.mkdir(folderHome, { recursive: true });
     return folderHome;
   }

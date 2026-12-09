@@ -14,16 +14,22 @@ import { logger } from './log.ts';
 import { writeFileAtomic } from './atomic-write.ts';
 import type {
   AppearancePreferences,
+  OnboardingPreferences,
   UpdatePreferences,
   WorkspacePreferences,
 } from '../shared/preferences.ts';
 import { normalizeAppearancePreferences } from '../shared/protocols/http/appearance.ts';
+import {
+  normalizeOnboardingPreferences,
+  type OnboardingPreferencesRequestWire,
+} from '../shared/protocols/http/onboarding.ts';
 import type { EmbedderProvider } from '../shared/embedding.ts';
 import type { HostedAccountOffer } from '../shared/account.ts';
 import { normalizeHostedDisplayName, parseGoogleAvatarUrl } from './hosted-account-profile.ts';
 
 export type {
   AppearancePreferences,
+  OnboardingPreferences,
   UpdatePreferences,
   WorkspacePreferences,
 } from '../shared/preferences.ts';
@@ -148,6 +154,8 @@ export interface AppConfigFile {
    * next one starts. A memory rather than a preference: losing it only
    * returns the next copy to the folder home. */
   lastCopyLocation?: string;
+  /** First-time onboarding selections and completion status. */
+  onboarding?: Partial<OnboardingPreferences>;
 }
 
 export function readAppConfigStrict(file = CONFIG_FILE): AppConfigFile {
@@ -494,4 +502,25 @@ export function getUpdatePreferences(): UpdatePreferences {
 
 export function setUpdatePreferences(next: Partial<UpdatePreferences>): UpdatePreferences {
   return updatePreferences.set(next);
+}
+
+export { normalizeOnboardingPreferences };
+
+export function getOnboardingPreferences(): OnboardingPreferences {
+  return normalizeOnboardingPreferences(readAppConfig().onboarding);
+}
+
+export function setOnboardingPreferences(
+  next: OnboardingPreferencesRequestWire,
+): OnboardingPreferences {
+  const cfg = readAppConfigStrict();
+  const current = normalizeOnboardingPreferences(cfg.onboarding);
+  const resolved = normalizeOnboardingPreferences({
+    ...current,
+    ...next,
+    updatedAt: new Date().toISOString(),
+  });
+  cfg.onboarding = resolved;
+  writeAppConfigStrict(cfg);
+  return resolved;
 }
