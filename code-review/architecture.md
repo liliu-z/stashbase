@@ -402,6 +402,8 @@ evaluate that path as shell code or share a mutable temporary constraint copy.
   keeps MFS's match rules, path order and budgets so results do not change.
   Reads are asynchronous and the event loop is yielded between files; the
   route's close signal stops the scan between files.
+  A file removed after the listing is absent. An unreadable file, or an
+  unreadable folder the search would have read, marks the result incomplete.
 - Direct reconcile and prepared-text admission acknowledge accepted revisions
   without awaiting semantic builds; completed parsing releases its lane and text.
   The MFS daemon provides one light slot per worker for its UTF-8 processor and

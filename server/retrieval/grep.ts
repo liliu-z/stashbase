@@ -196,7 +196,7 @@ async function candidates(
   folderRoot: string,
   options: ExactSearchOptions,
 ): Promise<{ list: Candidate[]; unreadable: boolean }> {
-  let unreadable = false;
+  const unreadableDirectories: string[] = [];
   const owner = filesystemPath.absolute(folderRoot);
   const prefix = options.pathPrefix ? await filesystemPath.relativeAsync(owner, options.pathPrefix) : '';
   if (prefix === null) throw new Error('Search scope is outside the bound folder.');
@@ -207,8 +207,16 @@ async function candidates(
   const paths = await collectSourceCandidates(
     owner,
     (name) => detectFormat(name) !== null || isConvertibleSource(name),
-    () => { unreadable = true; },
+    (directory) => { unreadableDirectories.push(directory.path); },
   );
+  // Only an unreadable folder this search would have read leaves it
+  // incomplete: one inside the scope or above it, outside nested projects.
+  const unreadable = unreadableDirectories.some((directory) => {
+    if (nested.some((root) => filesystemPath.contains(root, directory))) return false;
+    if (!scopePrefix) return true;
+    const relative = `${path.relative(owner, directory).replace(/\\/g, '/')}/`;
+    return relative.startsWith(scopePrefix) || scopePrefix.startsWith(relative);
+  });
   const list: Candidate[] = [];
   const maybeYield = createEventLoopYielder();
   for (const absolute of paths) {

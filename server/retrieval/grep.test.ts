@@ -173,3 +173,22 @@ test('an unprepared PDF is skipped without marking the result incomplete, and an
   setImmediate(() => controller.abort());
   await assert.rejects(search, { name: 'AbortError' });
 });
+
+test('an unreadable folder makes only the searches that would have read it incomplete', async (t) => {
+  const root = project(t, { 'open/a.md': 'needle', 'locked/b.md': 'needle', 'top.md': 'needle' });
+  const readdir = fs.promises.readdir;
+  t.mock.method(fs.promises, 'readdir', (directory: fs.PathLike, ...rest: unknown[]) => {
+    if (path.basename(String(directory)) === 'locked') {
+      return Promise.reject(Object.assign(new Error('EACCES'), { code: 'EACCES' }));
+    }
+    return (readdir as (...args: unknown[]) => Promise<unknown>)(directory, ...rest);
+  });
+  const everything = await grepFolder('needle', root, plain);
+  assert.deepEqual(everything.files.map((file) => file.path), ['open/a.md', 'top.md']);
+  assert.equal(everything.truncated, true);
+  const open = await grepFolder('needle', root, { ...plain, pathPrefix: path.join(root, 'open') });
+  assert.deepEqual(open.files.map((file) => file.path), ['open/a.md']);
+  assert.equal(open.truncated, false, 'the locked folder is outside this scope');
+  const locked = await grepFolder('needle', root, { ...plain, pathPrefix: path.join(root, 'locked') });
+  assert.equal(locked.truncated, true);
+});
