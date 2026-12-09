@@ -54,7 +54,11 @@ export function ProjectWelcome({
   const importDialog = folders.importDialog;
   const drop = useFolderDrop({
     disabled:
-      folders.isPending || removal.target !== null || removal.isPending || importDialog.open,
+      folders.isPending ||
+      removal.target !== null ||
+      removal.isPending ||
+      importDialog.open ||
+      folders.folderWarningDialog.open,
     onDropFiles: folders.openDropped,
   });
 

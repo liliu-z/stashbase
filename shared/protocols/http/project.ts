@@ -27,6 +27,28 @@ export const projectOpenFolderRequestSchema = z
   })
   .strict();
 
+export const projectInspectFolderRequestSchema = z
+  .object({
+    path: folderPathSchema,
+  })
+  .strict();
+
+const projectInspectFolderWarningSchema = z.discriminatedUnion('kind', [
+  z.object({ kind: z.literal('broad-root') }).strict(),
+  z
+    .object({
+      entryThreshold: z.number().int().positive().optional(),
+      kind: z.literal('large-folder'),
+    })
+    .strict(),
+]);
+
+export const projectInspectFolderResponseSchema = z
+  .object({
+    warning: projectInspectFolderWarningSchema.nullable(),
+  })
+  .strict();
+
 export const projectRemoveFolderRequestSchema = z
   .object({
     path: folderPathSchema,
@@ -75,4 +97,5 @@ export const projectFailureSchema = z.object({
 });
 
 export type ProjectCreateErrorCode = z.infer<typeof projectCreateErrorCodeSchema>;
+export type ProjectFolderScopeWarning = z.infer<typeof projectInspectFolderWarningSchema>;
 export type ProjectRegistrySnapshotWire = z.infer<typeof projectRegistrySnapshotSchema>;

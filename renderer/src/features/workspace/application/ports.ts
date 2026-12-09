@@ -39,7 +39,13 @@ type ProjectDroppedFolderResult =
     }
   | { status: 'selected'; folderPath: string };
 
+export type FolderScopeWarning =
+  | { kind: 'broad-root' }
+  | { entryThreshold?: number | undefined; kind: 'large-folder' };
+
 export interface ProjectRegistryPort {
+  /** Advisory pre-entry scope check for a newly chosen folder. */
+  inspectFolder(path: string, signal: AbortSignal): Promise<{ warning: FolderScopeWarning | null }>;
   load(signal: AbortSignal): Promise<ProjectRegistrySnapshot>;
   openFolder(path: string, signal: AbortSignal): Promise<ProjectRegistrySnapshot>;
   removeFolder(path: string, signal: AbortSignal): Promise<ProjectRegistrySnapshot>;

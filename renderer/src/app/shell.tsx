@@ -32,6 +32,7 @@ import {
   ProjectWelcome,
   useProjectEntry,
   useProjectEntryReceiver,
+  FolderScopeDialog,
   ImportGitHubDialog,
   useFiles,
   useHiddenFiles,
@@ -205,6 +206,7 @@ function WorkspaceWindow() {
     dependencies.project.folderPicker,
     workspaceDeps.adapters.lifecycle,
     workspaceDeps.adapters.githubImport,
+    workspaceDeps.adapters.project,
   );
   useProjectEntryReceiver(
     workspaceDeps.adapters.project,
@@ -235,27 +237,16 @@ function WorkspaceWindow() {
     update: updatePreview.notice ?? updateNotice,
   });
   const revisionPreview = useRevisionPreview(import.meta.env.DEV, documents);
-  // A new draft is the tree's to make, beside its selection, and its name is
-  // typed in the tree, so the request brings the Files panel on screen
-  // before the tree takes it up. It starts from the New tab's page; the
-  // draft opening in front is what closes that tab.
-  const newDraft = () => {
+  const openFilesPanel = (after: () => void) => {
     session.runtime.setSidebarOpen(true);
     chrome.navigator.select('files');
-    workspace?.requestCreate('draft');
+    after();
   };
-  // A folder named in the document's breadcrumb is shown where folders live:
-  // the Files panel comes on screen with the folder opened to and selected.
-  const revealFolder = (treeFolder: string) => {
-    session.runtime.setSidebarOpen(true);
-    chrome.navigator.select('files');
-    workspace?.revealPath(treeFolder);
-  };
-  const newInteractiveNote = () => {
-    session.runtime.setSidebarOpen(true);
-    chrome.navigator.select('files');
-    workspace?.requestCreate('interactive-note');
-  };
+  const newDraft = () => openFilesPanel(() => workspace?.requestCreate('draft'));
+  const revealFolder = (treeFolder: string) =>
+    openFilesPanel(() => workspace?.revealPath(treeFolder));
+  const newInteractiveNote = () =>
+    openFilesPanel(() => workspace?.requestCreate('interactive-note'));
 
   return (
     // One account for the window: the sidebar's footer row, the composer's
@@ -278,6 +269,10 @@ function WorkspaceWindow() {
               import={entry.importDialog.request}
               onClose={entry.importDialog.close}
               open={entry.importDialog.open}
+            />
+            <FolderScopeDialog
+              dialog={entry.folderWarningDialog}
+              homeDirectory={project?.homeDirectory ?? ''}
             />
             <WorkspaceDialogs
               documents={documents}

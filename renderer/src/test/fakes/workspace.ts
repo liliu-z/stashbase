@@ -99,6 +99,7 @@ export function filesApi(overrides: Partial<FilesPort> = {}): FilesPort {
 
 export function projectApi(overrides: Partial<ProjectRegistryPort> = {}): ProjectRegistryPort {
   return {
+    inspectFolder: vi.fn(async () => ({ warning: null })),
     load: vi.fn(async () => projectRegistrySnapshot()),
     openFolder: vi.fn(async () => projectRegistrySnapshot()),
     removeFolder: vi.fn(async () => projectRegistrySnapshot({ activeFolder: null, projects: [] })),

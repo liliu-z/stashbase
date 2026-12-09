@@ -41,11 +41,13 @@ import { deleteDerivedForSource, deleteDerivedUnderFolder, type DerivedCleanupSt
 import { stopAgentRuntimesForFolder } from '../agent-contract.ts';
 import {
   projectCreateRequestSchema,
+  projectInspectFolderRequestSchema,
   projectOpenFolderRequestSchema,
   projectRemoveFolderRequestSchema,
   projectRevealFolderRequestSchema,
 } from '../../shared/protocols/http/project.ts';
 import { GitHubImportError, importPublicGitHubRepository } from '../github-import.ts';
+import { inspectProjectFolderEntry } from '../project-folder-guard.ts';
 import { createStarterProject, StarterProjectError } from '../project-starter.ts';
 
 const log = logger('routes/folder');
@@ -145,6 +147,25 @@ export function mount(app: express.Express): void {
         return;
       }
       sendFolderOperationError(res, err);
+    }
+  });
+
+  app.post('/api/projects/inspect', async (req, res) => {
+    const request = projectInspectFolderRequestSchema.safeParse(req.body);
+    if (!request.success) {
+      res.status(400).json({ error: 'path required', code: 'INVALID_FOLDER' });
+      return;
+    }
+    const controller = new AbortController();
+    const closed = () => { if (!res.writableEnded) controller.abort(); };
+    res.once('close', closed);
+    try {
+      const result = await inspectProjectFolderEntry(request.data.path, undefined, controller.signal);
+      if (!controller.signal.aborted && !res.destroyed) res.json(result);
+    } catch (err: unknown) {
+      if (!controller.signal.aborted && !res.destroyed) sendFolderOperationError(res, err);
+    } finally {
+      res.removeListener('close', closed);
     }
   });
 

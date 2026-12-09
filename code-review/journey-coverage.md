@@ -1022,10 +1022,25 @@ Electron source pass visually confirmed the HTML preview, closure through a
 focus refresh, kept-tab restoration, and no default for a nested-only project.
 Packaged and Windows/Linux behavior remains unverified.
 
-**Implementation:** Renderer: `renderer/src/features/workspace/hooks/use-project-entry.ts`, `renderer/src/features/workspace/hooks/use-project-entry-receiver.ts`, `renderer/src/features/workspace/hooks/use-folder-drop.ts`, `renderer/src/features/workspace/ui/welcome.tsx`, `renderer/src/features/workspace/ui/framed-column.tsx`, `renderer/src/features/workspace/ui/recent-projects.tsx`, `renderer/src/features/workspace/ui/folder-drop-overlay.tsx`, `renderer/src/features/workspace/ui/sidebar.tsx`, `renderer/src/features/workspace/application/open-folder.ts`, `renderer/src/features/workspace/application/remove-folder.ts`.
-Host/services: `electron/project/dialog.ts`, `electron/project/preload.ts`, `server/folder.ts`, `server/github-import.ts`, `server/project-file-mutations.ts`, `electron/window-restore.cjs`.
+**Implementation:** Renderer: `renderer/src/features/workspace/hooks/use-project-entry.ts`, `renderer/src/features/workspace/hooks/use-project-entry-receiver.ts`, `renderer/src/features/workspace/hooks/use-folder-drop.ts`, `renderer/src/features/workspace/ui/welcome.tsx`, `renderer/src/features/workspace/ui/framed-column.tsx`, `renderer/src/features/workspace/ui/recent-projects.tsx`, `renderer/src/features/workspace/ui/folder-drop-overlay.tsx`, `renderer/src/features/workspace/ui/folder-scope-dialog.tsx`, `renderer/src/features/workspace/ui/sidebar.tsx`, `renderer/src/features/workspace/application/open-folder.ts`, `renderer/src/features/workspace/application/remove-folder.ts`.
+Host/services: `electron/project/dialog.ts`, `electron/project/preload.ts`, `server/folder.ts`, `server/project-folder-guard.ts`, `server/github-import.ts`, `server/project-file-mutations.ts`, `electron/window-restore.cjs`.
 
 **Status:** Partial and release-dependent.
+
+- **Broad and large-folder advisory confirmation (2026-12-09):** Before
+  entering an unregistered directory chosen via the folder picker or Welcome
+  drop, `useProjectEntry` calls `POST /api/projects/inspect`
+  (`server/project-folder-guard.ts`). Already-registered projects skip
+  inspection; broad system, volume, home, and top-level personal roots return
+  `broad-root` without scanning disk, while other directories run a bounded
+  BFS probe (3,000 visible entries or 200 ms budget, skipping hidden and
+  excluded cache directories). When a warning returns, `FolderScopeDialog`
+  mounted in `renderer/src/app/shell.tsx` pauses entry and offers **Choose
+  another folder** or **Open anyway**; inspection errors fail open.
+  `server/project-folder-guard.test.ts`, `api.test.ts`,
+  `use-project-entry.test.ts`, and `folder-scope-dialog.test.tsx` cover these
+  rules. Visual verification on a real broad or multi-thousand-file local folder
+  across light and dark themes remains to be checked in the running app.
 
 - **Welcome folder drop (2026-12-08):** Welcome accepts one local folder dropped
   onto the pane, resolving its path in preload via `webUtils.getPathForFile`,

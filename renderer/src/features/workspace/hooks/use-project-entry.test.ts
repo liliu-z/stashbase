@@ -262,4 +262,74 @@ describe('shared project entry', () => {
     );
     expect(result.current.failure).toBeNull();
   });
+
+  it('pauses on broad or large folder warnings and supports choosing another folder, opening anyway, and failing open', async () => {
+    const enterFolder = vi.fn(async () => {});
+    const chooseFolder = vi
+      .fn()
+      .mockResolvedValueOnce({ status: 'selected' as const, folderPath: '/home/person/Documents' })
+      .mockResolvedValueOnce({
+        status: 'selected' as const,
+        folderPath: '/home/person/Documents/Book',
+      })
+      .mockResolvedValueOnce({ status: 'selected' as const, folderPath: '/home/person/Huge' });
+    const inspectFolder = vi
+      .fn()
+      .mockResolvedValueOnce({ warning: { kind: 'broad-root' as const } })
+      .mockResolvedValueOnce({ warning: null })
+      .mockResolvedValueOnce({ warning: { entryThreshold: 3000, kind: 'large-folder' as const } })
+      .mockRejectedValueOnce(new Error('inspect failed'));
+
+    const { result } = renderHook(
+      () =>
+        useProjectEntry(
+          folderPicker({
+            chooseFolder,
+            resolveDroppedFolder: vi.fn(async () => ({
+              status: 'selected' as const,
+              folderPath: '/home/person/Unchecked',
+            })),
+          }),
+          projectLifecycle({ enterFolder }),
+          githubImportApi(),
+          { inspectFolder },
+        ),
+      { wrapper: queryWrapper(createTestQueryClient()) },
+    );
+
+    act(() => result.current.open());
+    await waitFor(() => expect(result.current.folderWarningDialog.open).toBe(true));
+    expect(result.current.folderWarningDialog.warning).toEqual({ kind: 'broad-root' });
+    expect(enterFolder).not.toHaveBeenCalled();
+
+    // Choosing another folder closes the warning, re-opens the picker, and enters cleanly.
+    act(() => result.current.folderWarningDialog.chooseAnother());
+    await waitFor(() =>
+      expect(enterFolder).toHaveBeenCalledWith(
+        '/home/person/Documents/Book',
+        expect.any(AbortSignal),
+      ),
+    );
+    expect(result.current.folderWarningDialog.open).toBe(false);
+
+    // Opening a large folder pauses until Open anyway, which bypasses re-inspection.
+    act(() => result.current.open());
+    await waitFor(() => expect(result.current.folderWarningDialog.open).toBe(true));
+    expect(result.current.folderWarningDialog.warning).toEqual({
+      entryThreshold: 3000,
+      kind: 'large-folder',
+    });
+
+    act(() => result.current.folderWarningDialog.openAnyway());
+    await waitFor(() =>
+      expect(enterFolder).toHaveBeenCalledWith('/home/person/Huge', expect.any(AbortSignal)),
+    );
+    expect(result.current.folderWarningDialog.open).toBe(false);
+
+    // Inspection errors fail open so advisory checks never block a legitimate folder open.
+    act(() => result.current.openDropped([new File([], 'Unchecked')]));
+    await waitFor(() =>
+      expect(enterFolder).toHaveBeenCalledWith('/home/person/Unchecked', expect.any(AbortSignal)),
+    );
+  });
 });

@@ -68,4 +68,24 @@ describe('project API', () => {
       signal,
     });
   });
+
+  it('posts folder inspection and parses scope warnings', async () => {
+    const client: HttpClient = {
+      request: vi.fn(async () => ({
+        body: { warning: { entryThreshold: 3000, kind: 'large-folder' } },
+        status: 200,
+      })),
+    };
+    const signal = new AbortController().signal;
+
+    await expect(
+      createProjectRegistryAdapter(client).inspectFolder('/home/person/Archive', signal),
+    ).resolves.toEqual({ warning: { entryThreshold: 3000, kind: 'large-folder' } });
+    expect(client.request).toHaveBeenCalledWith({
+      body: { path: '/home/person/Archive' },
+      method: 'POST',
+      path: '/api/projects/inspect',
+      signal,
+    });
+  });
 });

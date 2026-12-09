@@ -10,45 +10,26 @@ import {
 } from '@/features/workspace/application/failure-messages';
 import {
   ProjectImportError,
+  type FolderScopeWarning,
   type GitHubImportPort,
   type ProjectFolderPickerPort,
   type ProjectLifecyclePort,
+  type ProjectRegistryPort,
 } from '@/features/workspace/application/ports';
 import { workspaceQueryKeys } from '@/features/workspace/application/queries';
 import type { FailureView } from '@/shared/domain/feature-error';
 import { useRequestSignals } from '@/shared/runtime/use-request-signals';
 
-export interface GitHubImportView {
-  /** Whether the dialog is creating a brand-new starter project or copying a
-   *  Gallery entry. Both share the same folder-name and location confirmation. */
-  mode: 'create' | 'gallery';
-  folderName: string;
-  /** The directory the project is created in: the reader's choice, otherwise
-   *  where the last project went, otherwise the folder home. */
-  location: string | null;
-  /** The Gallery entry being copied, or null when creating a new project. */
-  source: string | null;
-  nameIssue: string | null;
-  failure: FailureView | null;
-  canSubmit: boolean;
-  pending: boolean;
-  url: string;
-  retainedPath: string | null;
-  existingPath: string | null;
-  inputLocked: boolean;
-  checkingOutcome: boolean;
-  cancel(): void;
-  chooseLocation(): void;
-  setFolderName(next: string): void;
-  submit(): void;
-  openExisting(): void;
-  startAnotherCopy(): void;
-}
+import type {
+  EntryRequest,
+  FolderWarningDialogView,
+  GitHubImportView,
+  ProjectEntry,
+} from './project-entry-types';
 
-type Request =
-  | { kind: 'open' | 'create' | 'copy' }
-  | { kind: 'drop'; file: File }
-  | { kind: 'select'; path: string };
+export type { FolderWarningDialogView, GitHubImportView, ProjectEntry };
+
+type Request = EntryRequest;
 type Draft = {
   mode: 'create' | 'gallery';
   templateId?: string;
@@ -76,10 +57,15 @@ export function useProjectEntry(
   picker: ProjectFolderPickerPort,
   lifecycle: ProjectLifecyclePort,
   importer: GitHubImportPort,
+  inspector?: Pick<ProjectRegistryPort, 'inspectFolder'>,
 ): ProjectEntry {
   const cache = useQueryClient();
   const [draft, setDraft] = useState<Draft>(emptyDraft);
   const [dialogOpen, setDialogOpen] = useState(false);
+  const [folderWarning, setFolderWarning] = useState<{
+    path: string;
+    warning: FolderScopeWarning;
+  } | null>(null);
   const [pendingRequest, setPendingRequest] = useState<Request | null>(null);
   const [failure, setFailure] = useState<FailureView | null>(null);
   const [conflict, setConflict] = useState<string | null>(null);
@@ -136,7 +122,7 @@ export function useProjectEntry(
             setDraft({ ...copy, location, name, path: acquired, unknown: false });
         }
         path = acquired;
-      } else if (request.kind === 'select') path = request.path;
+      } else if (request.kind === 'select' || request.kind === 'confirm-open') path = request.path;
       else if (request.kind === 'drop') {
         const resolved = await picker.resolveDroppedFolder(request.file);
         if (!mounted.current || operation.current !== signal || signal.aborted) return;
@@ -158,10 +144,21 @@ export function useProjectEntry(
         }
         path = chosen.folderPath;
       }
+      if ((request.kind === 'open' || request.kind === 'drop') && inspector) {
+        const checked = await inspector
+          .inspectFolder(path, signal)
+          .catch(() => ({ warning: null }));
+        if (!mounted.current || operation.current !== signal || signal.aborted) return;
+        if (checked.warning) {
+          setFolderWarning({ path, warning: checked.warning });
+          return;
+        }
+      }
       if (signal.aborted) return;
       await lifecycle.enterFolder(path, signal);
       if (mounted.current && operation.current === signal && !signal.aborted) {
         setDialogOpen(false);
+        setFolderWarning(null);
         if (request.kind === 'copy' || request.kind === 'create') setDraft(emptyDraft);
       }
     } catch (error) {
@@ -273,53 +270,56 @@ export function useProjectEntry(
       }
     },
   };
+  const folderWarningDialog: FolderWarningDialogView = {
+    open: folderWarning !== null,
+    folderPath: folderWarning?.path ?? null,
+    warning: folderWarning?.warning ?? null,
+    failure: folderWarning ? (failure?.message ?? null) : null,
+    pending: pendingRequest?.kind === 'confirm-open',
+    cancel: () => {
+      signalFor('entry');
+      setFailure(null);
+      setFolderWarning(null);
+    },
+    chooseAnother: () => {
+      if (operation.current) return;
+      setFailure(null);
+      setFolderWarning(null);
+      void run({ kind: 'open' });
+    },
+    openAnyway: () => {
+      if (folderWarning) void run({ kind: 'confirm-open', path: folderWarning.path });
+    },
+  };
   return {
-    failure: dialogOpen ? null : (failure?.message ?? null),
+    failure: dialogOpen || folderWarning ? null : (failure?.message ?? null),
     isPending: pendingRequest !== null,
     pendingRequest,
+    folderWarningDialog,
     create: () => {
       if (operation.current) return;
-      if (draft.unknown) {
-        setDialogOpen(true);
-        return;
-      }
-      if (draft.mode !== 'create' || !draft.path) {
-        setDraft({ ...emptyDraft, mode: 'create' });
-      }
+      if (draft.unknown) return setDialogOpen(true);
+      if (draft.mode !== 'create' || !draft.path) setDraft({ ...emptyDraft, mode: 'create' });
       setFailure(null);
       setConflict(null);
       setDialogOpen(true);
     },
-    open: () => {
-      void run({ kind: 'open' });
-    },
+    open: () => void run({ kind: 'open' }),
     openDropped: (files) => {
       const list = Array.from(files);
       if (list.length === 0 || operation.current) return;
-      if (list.length > 1) {
-        setFailure({ tone: 'input', message: 'Drop a single folder to open it.' });
-        return;
-      }
-      const [file] = list;
-      if (file) void run({ kind: 'drop', file });
+      if (list.length > 1)
+        return setFailure({ tone: 'input', message: 'Drop a single folder to open it.' });
+      if (list[0]) void run({ kind: 'drop', file: list[0] });
     },
-    select: (path: string) => {
-      void run({ kind: 'select', path });
-    },
-    importDialog: {
-      open: dialogOpen,
-      request,
-      close: cancel,
-    },
+    select: (path: string) => void run({ kind: 'select', path }),
+    importDialog: { open: dialogOpen, request, close: cancel },
     // A Gallery copy waits for the reader to confirm its name and location;
     // nothing is downloaded until they do.
     copy: (source: { id?: string; repo: string; name: string }) => {
       if (operation.current) return;
       // An unresolved receipt must be settled before starting another copy.
-      if (draft.unknown) {
-        setDialogOpen(true);
-        return;
-      }
+      if (draft.unknown) return setDialogOpen(true);
       const derived = importer.readUrl(source.repo);
       const name =
         importer.folderNameIssue(source.name) === null
@@ -327,41 +327,27 @@ export function useProjectEntry(
           : derived.ok
             ? derived.folderName
             : source.name;
-      const next =
+      const keep =
         draft.mode === 'gallery' &&
         draft.templateId === source.id &&
         draft.url === source.repo &&
         draft.name === name &&
-        draft.path
+        draft.path;
+      setDraft(
+        keep
           ? draft
           : {
               ...emptyDraft,
-              mode: 'gallery' as const,
+              mode: 'gallery',
               name,
               source: source.name,
               url: source.repo,
               ...(source.id ? { templateId: source.id } : {}),
-            };
-      setDraft(next);
+            },
+      );
       setFailure(null);
       setConflict(null);
       setDialogOpen(true);
     },
-  };
-}
-
-export interface ProjectEntry {
-  failure: string | null;
-  isPending: boolean;
-  pendingRequest: Request | null;
-  create(): void;
-  open(): void;
-  openDropped(files: FileList | readonly File[]): void;
-  select(path: string): void;
-  copy(source: { id?: string; repo: string; name: string }): void;
-  importDialog: {
-    open: boolean;
-    request: GitHubImportView;
-    close(): void;
   };
 }
