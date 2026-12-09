@@ -11,9 +11,9 @@ import {
 } from './indexable.ts';
 import { closeStateDb } from './state-db.ts';
 
-function deferred(): { promise: Promise<void>; resolve: () => void } {
-  let resolve!: () => void;
-  const promise = new Promise<void>((done) => { resolve = done; });
+function deferred<T = void>(): { promise: Promise<T>; resolve: (value: T) => void } {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((done) => { resolve = done; });
   return { promise, resolve };
 }
 
@@ -392,19 +392,21 @@ test('file operations cancel queued/running conversion work and await release', 
 });
 
 
-test('converted indexing hands the complete derived projection to MFS', async () => {
+test('preparation completes without waiting for the index, then publishes the complete derived projection', async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'stashbase-derived-projection-'));
   const previousDataRoot = process.env.STASHBASE_LOCAL_DATA_ROOT;
   process.env.STASHBASE_LOCAL_DATA_ROOT = path.join(root, 'data');
   const source = path.join(root, 'meeting.wav');
   const derived = path.join(root, 'meeting.md');
   fs.writeFileSync(source, 'old source bytes');
-  let indexed: { source: string; derived: string } | undefined;
+  const indexed = deferred<{ source: string; derived: string; textAvailable: boolean }>();
+  const releaseIndex = deferred();
   try {
-    const { maybeConvert, setDerivedNoteIndexer } = await import('./conversion.ts');
+    const { isConversionTextUnavailable, maybeConvert, setDerivedNoteIndexer } = await import('./conversion.ts');
     setDerivedNoteIndexer(async (sourceAbs, derivedAbs) => {
-      indexed = { source: sourceAbs, derived: derivedAbs };
-      return { outcome: 'added' };
+      indexed.resolve({ source: sourceAbs, derived: derivedAbs, textAvailable: !isConversionTextUnavailable(sourceAbs) });
+      await releaseIndex.promise;
+      throw new Error('MFS daemon exited (code=9, signal=null)');
     });
     const completion = maybeConvert(source, {
       kind: 'bound_hash_test',
@@ -417,9 +419,18 @@ test('converted indexing hands the complete derived projection to MFS', async ()
       cleanupDerived: () => fs.rmSync(derived, { force: true }),
     });
     assert.ok(completion);
+    // Completion does not wait for the index, and the prepared text is
+    // already servable when publication starts.
     await completion;
-    assert.deepEqual(indexed, { source, derived });
+    assert.deepEqual(await indexed.promise, { source, derived, textAvailable: true });
+    releaseIndex.resolve();
+    const { getConversionStatus } = await import('./state-db.ts');
+    // The failed publication leaves preparation complete, not failed.
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(getConversionStatus(source), undefined);
+    assert.equal(isConversionTextUnavailable(source), false);
   } finally {
+    releaseIndex.resolve();
     const { setDerivedNoteIndexer } = await import('./conversion.ts');
     setDerivedNoteIndexer(async () => null);
     closeStateDb();

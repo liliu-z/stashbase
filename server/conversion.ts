@@ -406,7 +406,31 @@ function sameSourceSignature(a: SourceSignature | null, b: SourceSignature | nul
     && a.ctimeMs === b.ctimeMs && a.ino === b.ino && a.dev === b.dev;
 }
 
-type ConversionOutcome = 'settled' | 'rediscover';
+type ConversionOutcome = 'settled' | 'rediscover' | 'prepared';
+
+/** Prepared text above the read ceiling cannot be read or searched, so it
+ * fails preparation; `indexableFileSizeError` also rejects empty output. */
+function preparedTextSizeError(noteAbs: string): string | null {
+  const error = indexableFileSizeError(noteAbs);
+  if (!error) return null;
+  return error.startsWith('file is too large')
+    ? `extracted text is too large to read or search ${error.slice(error.indexOf('('))}`
+    : `extracted text could not be read: ${error}`;
+}
+
+// One publication at a time keeps index writes bounded however many
+// preparations finish together. Each re-checks that its output is current.
+let publications: Promise<void> = Promise.resolve();
+
+function publishPrepared(absPath: string, spec: ConversionSpec): void {
+  publications = publications.then(async () => {
+    try {
+      await indexFreshDerived(absPath, spec);
+    } catch (err: unknown) {
+      log.warn(`${spec.kind}: prepared text could not be published to the search index for ${absPath}:`, err);
+    }
+  });
+}
 
 /** Execute one task after the scheduler grants its lane a slot. */
 async function executeConversion(
@@ -509,54 +533,31 @@ async function executeConversion(
       clearRecord(sourcePath);
       return 'rediscover';
     }
-    // Try to index the derived text before flipping the status. Conversion
-    // success is still defined by the derived text existing: semantic indexing
-    // can be unavailable or fail transiently while extracted text remains useful.
-    try {
-      const noteAbs = spec.derivedNote(absPath);
-      const indexSizeError = indexableFileSizeError(noteAbs);
-      if (indexSizeError) {
-        cleanupFailedOutput();
-        markFailed(sourcePath, `extracted text could not be indexed: ${indexSizeError}`, extractorVersion);
-        return 'settled';
-      }
-      if (hasNoExtractableText(noteAbs)) {
-        cleanupFailedOutput();
-        markFailed(sourcePath, 'extracted text is empty, so this file is not searchable', extractorVersion);
-        return 'settled';
-      }
-      setProgress(sourcePath, { phase: 'indexing' });
-      await indexDerivedNote?.(absPath, noteAbs);
-    } catch (err: unknown) {
-      log.warn(`${spec.kind}: derived-text index failed for ${absPath}:`, err);
-    }
-    if (signal.aborted) throw new TransientConversionError(`${spec.kind} cancelled`);
-    if (!existsSync(absPath)) {
-      try { spec.cleanupDerived?.(absPath); } catch (cleanupErr: unknown) {
-        log.warn(`${spec.kind}: derived cleanup failed for deleted source ${absPath}:`, cleanupErr);
-      }
-      clearRecord(sourcePath);
+    // Preparation succeeds when its text is complete and usable. Publication
+    // into the search index happens after the task settles (`publishPrepared`),
+    // so an unavailable or slow index never delays or fails preparation.
+    const noteAbs = spec.derivedNote(absPath);
+    const textSizeError = preparedTextSizeError(noteAbs);
+    if (textSizeError) {
+      cleanupFailedOutput();
+      markFailed(sourcePath, textSizeError, extractorVersion);
       return 'settled';
     }
-    if (!sameSourceSignature(startedWith, sourceSignature(absPath))) {
-      log.info(`${spec.kind}: source changed during indexing, retiring stale output for ${absPath}`);
-      try { spec.cleanupDerived?.(absPath); } catch (cleanupErr: unknown) {
-        log.warn(`${spec.kind}: stale derived cleanup failed for changed source ${absPath}:`, cleanupErr);
-      }
-      clearRecord(sourcePath);
-      return 'rediscover';
+    if (hasNoExtractableText(noteAbs)) {
+      cleanupFailedOutput();
+      markFailed(sourcePath, 'extracted text is empty, so this file is not searchable', extractorVersion);
+      return 'settled';
     }
-    const completedDerived = spec.derivedNote(absPath);
-    if (!derivedIsComplete(spec, absPath, completedDerived)) {
-      log.info(`${spec.kind}: derived output became stale during indexing, rediscovering ${absPath}`);
+    if (!derivedIsComplete(spec, absPath, noteAbs)) {
+      log.info(`${spec.kind}: derived output became stale before completion, rediscovering ${absPath}`);
       try { spec.cleanupDerived?.(absPath); } catch (cleanupErr: unknown) {
-        log.warn(`${spec.kind}: stale derived cleanup failed after indexing ${absPath}:`, cleanupErr);
+        log.warn(`${spec.kind}: stale derived cleanup failed for ${absPath}:`, cleanupErr);
       }
       clearRecord(sourcePath);
       return 'rediscover';
     }
     markDone(sourcePath);
-    return 'settled';
+    return 'prepared';
   } catch (err: unknown) {
     const error = err instanceof Error ? err : new Error(String(err));
     // Deleted, cancelled, changed and transient runs are expected outcomes;
@@ -623,6 +624,7 @@ function runConversion(
 ): Promise<void> {
   registerDerivedSource(absPath);
   let rediscoverAfterFinish = false;
+  let publishAfterFinish = false;
   const scheduled = scheduler.schedule({
     key: sourcePath,
     lane: spec.lane,
@@ -634,8 +636,10 @@ function runConversion(
     run: async (context) => {
       const outcome = await executeConversion(absPath, sourcePath, spec, context, retryFromVersion);
       rediscoverAfterFinish = outcome === 'rediscover';
+      publishAfterFinish = outcome === 'prepared';
     },
     onSettled: () => {
+      if (publishAfterFinish) publishPrepared(absPath, spec);
       if (!rediscoverAfterFinish) return;
       // Folder removal and source replacement both retire the old task first.
       // Re-check membership and disk state before safely enqueueing the current

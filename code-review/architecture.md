@@ -356,9 +356,17 @@ evaluate that path as shell code or share a mutable temporary constraint copy.
   until the derived store's volume has 1 GiB free. Reconciliation then queues
   those files again, so freed space needs no per-file Reprocess.
   Optional helpers must not block browsing or steal native focus.
+- Preparation never depends on the index. A conversion completes when its
+  current output is complete; publication into MFS runs after the task settles,
+  one publication at a time, and its failure is only logged. Prepared text above
+  the 8 MiB read ceiling fails preparation as unreadable, not as unindexable.
 - Reconcile is folder-explicit and rediscovers lost in-memory work. Boot binds
   every registered folder and reconciles none; a folder reconciles when a window
   opens it, offering sources in bounded batches that yield the shared event loop.
+  Each reconcile first runs Node-owned discovery (`discoverFolderSources`):
+  inventory, retirement of removed prepared output, and preparation queueing.
+  Only then does it bind MFS and project text, so an unavailable index cannot
+  stop discovery or preparation.
   Concurrent ordinary requests share the latest queued or running reconcile for
   that folder identity and generation. Requests requiring a fresh scan can
   share the queue tail until it starts. Window-owned cancellation keeps its own

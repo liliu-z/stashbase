@@ -22,7 +22,7 @@ import {
 } from './folder.ts';
 import { filesystemPath } from './filesystem-path.ts';
 import { getEmbedderConfig } from './app-config.ts';
-import { SLOW_RECONCILE_MS, syncIndex, type SyncResult } from './sync.ts';
+import { discoverFolderSources, SLOW_RECONCILE_MS, syncIndex, type SyncResult } from './sync.ts';
 import { getDaemon, isMfsDaemonRetiringError } from './mfs-daemon.ts';
 import { noteTreeChanged } from './watcher.ts';
 import { logger, errorMessage } from './log.ts';
@@ -303,6 +303,7 @@ export async function runFolderSyncOperation(
     indexer: Indexer;
     bind: (folderRoot: string) => Promise<void>;
     sync: typeof syncIndex;
+    discover?: typeof discoverFolderSources;
   } = { indexer, bind: bindIndexerForFolder, sync: syncIndex },
   scheduledGeneration = currentFolderSyncGeneration(folderRoot),
   queuedAt = performance.now(),
@@ -317,6 +318,12 @@ export async function runFolderSyncOperation(
         if (!shouldContinue()) {
           return { added: [], modified: [], removed: [], failed: [], cancelled: true };
         }
+        // Discovery and preparation are Node-owned and run before the index
+        // is bound, so an unavailable MFS cannot stop new files being prepared.
+        const inventory = await (deps.discover ?? discoverFolderSources)(folderRoot, { shouldContinue });
+        if (inventory.cancelled || !shouldContinue()) {
+          return { added: [], modified: [], removed: [], failed: [], cancelled: true };
+        }
         const bindStartedAt = performance.now();
         try {
           await deps.bind(folderRoot);
@@ -328,7 +335,7 @@ export async function runFolderSyncOperation(
         }
         const result = await deps.sync(deps.indexer, folderRoot, {
           shouldContinue,
-        });
+        }, inventory);
         if (daemonRecoveryRetries === 0 && hasLostIndexerBinding(result)) {
           daemonRecoveryRetries += 1;
           log.info(`indexer binding changed during sync for ${folderRoot}; retrying from bind`);

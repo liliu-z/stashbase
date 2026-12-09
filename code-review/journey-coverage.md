@@ -2050,6 +2050,20 @@ Preparation readiness uses current source-path failure records directly.
 work and summary deduplication; `server/app-config.test.ts` verifies the single
 semantic indexing state without contacting the embedding provider.
 
+**Preparation without MFS (2026-12-10):** first step of the MFS removal plan.
+Reconcile asked MFS for its document list and bound the daemon before it
+discovered new PDF/DOCX/image sources, so with MFS unavailable new files were
+never prepared; a completed conversion also waited for its index write before
+its text could be read. `runFolderSyncOperation` now calls
+`discoverFolderSources` before binding, and `executeConversion` marks the
+source done before `publishPrepared` hands its text to MFS after the task
+settles. `semantic-indexing-state.test.ts` proves discovery runs when binding
+fails; `conversion.test.ts` proves preparation completes and its text is
+servable while publication is still waiting and then fails. Both fail on the
+previous code. `pnpm profile:pdf-search --without-mfs` (daemon that exits at
+once) now prepares and reads the added paper in about 5 s on Windows; it was
+never discovered before. Keyword search still requires MFS until the next step.
+
 **Full disk during preparation (2026-12-08):** 2.19.4 telemetry from one Windows
 user showed four PDFs failing with `[WinError 112] There is not enough space on
 the disk`. Each ran for minutes before failing, and each was stored as a permanent

@@ -42,8 +42,8 @@ test('completed extraction releases its lane and text before semantic work finis
     cleanupDerived: () => fs.rmSync(derived, { force: true }),
   })!.then(() => { completed = true; });
   try {
-    await until(() => completed);
-    assert.equal(accepted, true);
+    // Completion no longer waits for the index; publication follows it.
+    await until(() => completed && accepted);
     assert.equal(getScheduledConversion(source), null);
     assert.equal(isConversionTextUnavailable(source), false);
     assert.equal(fs.readFileSync(derived, 'utf8'), 'finished extracted text');
