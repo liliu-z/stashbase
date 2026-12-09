@@ -118,6 +118,29 @@ class StashbaseMfsTests(unittest.TestCase):
                 release.set()
                 service.close()
 
+    def test_grep_falls_back_to_eventual_when_strong_wait_times_out(self) -> None:
+        with tempfile.TemporaryDirectory() as data, tempfile.TemporaryDirectory() as folder:
+            service = stashbase_daemon.StashbaseMFS(data)
+            try:
+                service.bind_folder({"folder": folder})
+                source = Path(folder) / "note.md"
+                service.upsert({"path": str(source), "content": "existing needle"})
+                real_grep = service._mfs.grep
+                calls: list[str] = []
+
+                def wrapped_grep(*args, **kwargs):
+                    calls.append(kwargs.get("consistency", ""))
+                    if kwargs.get("consistency") == "strong":
+                        raise stashbase_daemon.WaitTimeout("search exceeded its timeout")
+                    return real_grep(*args, **kwargs)
+
+                with mock.patch.object(service._mfs, "grep", side_effect=wrapped_grep):
+                    result = service.grep({"folder": folder, "query": "needle"})
+                self.assertEqual(calls, ["strong", "eventual"])
+                self.assertEqual(result["total_matches"], 1)
+            finally:
+                service.close()
+
     def test_internal_namespace_never_scans_the_user_folder(self) -> None:
         with tempfile.TemporaryDirectory() as data, tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
