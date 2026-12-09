@@ -321,7 +321,7 @@ def _plain_text_for_pages(
                     has_text = True
                     chunks.append(_page_marked_markdown(page_index + 1, f"## Page {page_index + 1}\n\n{text}"))
                 elif not allow_empty_pages:
-                    raise RuntimeError(f"no extractable text layer on page {page_index + 1}")
+                    _log(f"skipping page {page_index + 1}: no extractable text layer")
             title = pdf_path.stem.replace("_", " ").replace("-", " ").strip() or pdf_path.name
             body = "\n\n".join(chunks)
             if body:

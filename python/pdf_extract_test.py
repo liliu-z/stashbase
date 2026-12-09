@@ -143,6 +143,26 @@ class PdfExtractTests(unittest.TestCase):
             ocr.assert_not_called()
             self.assertEqual(list(Path(tmp).iterdir()), [])
 
+    def test_timeout_plain_text_fallback_skips_isolated_empty_pages_in_mixed_pdf(self) -> None:
+        plain = types.ModuleType("pymupdf")
+        plain.open = lambda path: _FakeDoc([_FakePage("lecture notes"), _FakePage("   "), _FakePage("summary")])
+        sys.modules["pymupdf"] = plain
+        with TemporaryDirectory() as tmp, mock.patch("ocr_extract.extract_text") as ocr:
+            args = (str(Path(tmp) / "mixed.pdf"), [0, 1, 2], 1, 1, "bundle", tmp, 12.0)
+            batch_index, note_path, bundle_path, has_text = pdf_extract._convert_batch_plain_text_worker(
+                args, "batch timed out", ocr=False
+            )
+            ocr.assert_not_called()
+            self.assertEqual(batch_index, 1)
+            self.assertTrue(has_text)
+            text = Path(note_path).read_text(encoding="utf-8")
+            self.assertIn("## Page 1", text)
+            self.assertIn("lecture notes", text)
+            self.assertNotIn("## Page 2", text)
+            self.assertIn("## Page 3", text)
+            self.assertIn("summary", text)
+            self.assertTrue(Path(bundle_path).is_dir())
+
     def test_pymupdf_converter_falls_back_to_plain_text_when_rich_extraction_fails(self) -> None:
         rich = types.ModuleType("pymupdf4llm")
 
