@@ -13,7 +13,7 @@ import path from 'node:path';
 import { collectSourceCandidates } from '../conversion.ts';
 import { currentPreparedTextPathAsync } from '../conversion-dispatch.ts';
 import { filesystemPath } from '../filesystem-path.ts';
-import { registeredFolderRoots } from '../folder.ts';
+import { registeredFolderRootsAsync } from '../folder.ts';
 import { detectFormat, isConvertibleSource } from '../format.ts';
 import { analyzeHtml } from '../html.ts';
 import { createEventLoopYielder, isRetrievalEligiblePath, MAX_INDEXABLE_BYTES } from '../indexable.ts';
@@ -203,7 +203,7 @@ async function candidates(
   const scopePrefix = prefix ? `${await filesystemPath.canonicalRelativeAsync(owner, prefix)}/` : '';
   const extensions = options.extensions?.map((extension) => extension.toLowerCase());
   // A nested registered project owns its own files.
-  const nested = registeredFolderRoots().filter((root) => !filesystemPath.equal(root, owner) && filesystemPath.contains(owner, root));
+  const nested = (await registeredFolderRootsAsync()).filter((root) => !filesystemPath.equal(root, owner) && filesystemPath.contains(owner, root));
   const paths = await collectSourceCandidates(
     owner,
     (name) => detectFormat(name) !== null || isConvertibleSource(name),
