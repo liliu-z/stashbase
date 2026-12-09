@@ -76,15 +76,15 @@ async function downloadPaper(paper, target) {
   throw new UsageError(`${url} kept returning 429/503; run again later to resume.`);
 }
 
-async function ensureCorpus() {
+async function ensureCorpus(papers = manifest.papers) {
   const directory = options.corpus ? path.resolve(options.corpus) : path.join(scenarioDirectory, 'corpus');
   fs.mkdirSync(directory, { recursive: true });
-  const missing = manifest.papers.filter((paper) => {
+  const missing = papers.filter((paper) => {
     const file = path.join(directory, paperFile(paper));
     return !fs.existsSync(file) || sha256(fs.readFileSync(file)) !== paper.sha256;
   });
   if (missing.length && !options.download) {
-    throw new UsageError(`${missing.length} of ${manifest.papers.length} papers are missing or changed in ${directory}. `
+    throw new UsageError(`${missing.length} of ${papers.length} papers are missing or changed in ${directory}. `
       + 'Pass --download to fetch them from arXiv, or --corpus <path> to use an existing copy.');
   }
   for (const [index, paper] of missing.entries()) {
@@ -517,10 +517,11 @@ async function run() {
   // Written only when preparation settles, so an interrupted run is never reused.
   const preparedMarker = path.join(work, 'prepared.json');
   // --reuse skips preparation and searches the project an earlier --keep run
-  // prepared, if that run built the same sources.
+  // prepared, if that run built the same sources and note count.
   const reusable = () => {
     try {
-      return JSON.stringify(readJson(preparedMarker).sources) === JSON.stringify(convertibles);
+      const marker = readJson(preparedMarker);
+      return JSON.stringify(marker.sources) === JSON.stringify(convertibles) && marker.notes === options.notes;
     } catch {
       return false; // No marker, or an unreadable one.
     }
@@ -553,7 +554,7 @@ async function run() {
         });
         const allPreparedMs = performance.now() - openedAt;
         if (outcome.failed.length === 0) {
-          fs.writeFileSync(preparedMarker, `${JSON.stringify({ revision: sourceRevision(), sources: convertibles, ...outcome })}\n`);
+          fs.writeFileSync(preparedMarker, `${JSON.stringify({ revision: sourceRevision(), sources: convertibles, notes: options.notes, ...outcome })}\n`);
         }
         const empty = [];
         for (const relative of convertibles.filter((file) => file.endsWith('.pdf'))) {
@@ -662,12 +663,14 @@ const httpError = (error) => error.message.replace(/^\S+ \S+ returned /u, '').sl
  * readable through read_file. Expected to fail before PR 1. Search is not
  * checked here. */
 async function runWithoutMfs() {
-  const corpus = await ensureCorpus();
+  const paper = findPaper('2112.07367v1.pdf');
+  assert.ok(paper, 'Without-MFS paper is missing from pdf-papers.json.');
+  const corpus = await ensureCorpus([paper]);
   const work = path.join(scenarioDirectory, 'work-without-mfs');
   const profile = path.join(work, 'profile');
   const project = path.join(work, 'Notes');
   const logFile = path.join(work, 'host.log');
-  const added = `papers/${paperFile(findPaper('2112.07367v1.pdf'))}`;
+  const added = `papers/${paperFile(paper)}`;
   const timeoutMs = 120_000;
   fs.rmSync(work, { recursive: true, force: true });
   for (const directory of ['home', 'data', 'config']) fs.mkdirSync(path.join(profile, directory), { recursive: true });

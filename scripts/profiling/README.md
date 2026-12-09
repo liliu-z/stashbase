@@ -412,7 +412,7 @@ reflects that path.
   `profiling.nosync/pdf-search/work/`.
 - `--reuse` skips preparation and searches the project a `--keep` run
   prepared. A run whose preparation did not finish, or that built a different
-  set of sources, is not reused. Preparation takes most of a run (about 16
+  set of sources or note count, is not reused. Preparation takes most of a run (about 16
   minutes on a 6-core Windows laptop), so use it when only search or reads
   changed. It writes no `preparation` record.
 - `--port` (default 8191), `--notes` (default 300, at least 1: the freshness
