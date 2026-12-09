@@ -651,6 +651,9 @@ test('StashBase Agent asks when a native read preflight names a different path',
     tool: { messageID: 'message', callID: 'call' },
   } });
   await settle();
+  for (let attempt = 0; attempt < 50 && !harness.events().some(event => event.t === 'permission'); attempt++) {
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
   assert.deepEqual(harness.replies, []);
   const card = harness.events().find(event => event.t === 'permission');
   assert.deepEqual(card?.input, { filepath });
