@@ -61,6 +61,11 @@ describe('useSoftwareUpdate', () => {
     await act(async () => result.current.act());
     expect(updates.port.runPrimaryAction).toHaveBeenCalledOnce();
     expect(updates.port.check).not.toHaveBeenCalled();
+
+    act(() => updates.push({ phase: 'store-available', version: '1.5.0' }));
+    expect(result.current.status).toBe('StashBase 1.5.0 is available in Microsoft Store.');
+    expect(result.current.actionLabel).toBe('Open Microsoft Store');
+    expect(result.current.setAutoCheck).toBeNull();
   });
   it('reports the running build, the auto-check flag, and the phase in one sentence', async () => {
     const updates = harness(accepted({ phase: 'current' }, false));

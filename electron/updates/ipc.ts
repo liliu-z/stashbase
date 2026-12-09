@@ -97,6 +97,7 @@ function describePhase(state: ManagerState): UpdatesSnapshot | null {
         : null;
     case 'available':
     case 'installing':
+    case 'store-available':
       return availableVersion ? { ...shared, availableVersion, phase: state.phase } : null;
     case 'downloading':
       if (!availableVersion) return null;

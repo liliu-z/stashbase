@@ -43,6 +43,16 @@ export const ReadyToInstall: Story = {
   },
 };
 
+/** A newer version is live in Microsoft Store. */
+export const AvailableInMicrosoftStore: Story = {
+  args: {
+    notice: offered({
+      actionLabel: 'Open Microsoft Store',
+      message: 'StashBase 1.5.0 is available in Microsoft Store.',
+    }),
+  },
+};
+
 /** Work already under way. Nothing to press, so the row is a sentence and the
  *  one way to stop hearing about it. */
 export const Installing: Story = {

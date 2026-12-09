@@ -18,6 +18,7 @@ const STATUS: { readonly [Phase in UpdatePhaseName]: Extract<UpdateStatus, { pha
   ready: { phase: 'ready', version: '2.1.0' },
   unsupported: { phase: 'unsupported' },
   store: { phase: 'store' },
+  'store-available': { phase: 'store-available', version: '2.1.0' },
 };
 
 const EVERY_STATUS: readonly UpdateStatus[] = Object.values(STATUS);
@@ -38,6 +39,9 @@ describe('updateOffer', () => {
     expect(updateOffer(STATUS.available).sentence).toBe('StashBase 2.1.0 is available.');
     expect(updateOffer(STATUS.downloading).sentence).toBe('Downloading StashBase 2.1.0… 42%');
     expect(updateOffer(STATUS.ready).sentence).toBe('StashBase 2.1.0 is ready to install.');
+    expect(updateOffer(STATUS['store-available']).sentence).toBe(
+      'StashBase 2.1.0 is available in Microsoft Store.',
+    );
   });
 
   it('reads the percentage only when main could read one', () => {
@@ -58,6 +62,7 @@ describe('updateOffer', () => {
       'error',
       'installing',
       'ready',
+      'store-available',
     ]);
   });
 
@@ -66,6 +71,10 @@ describe('updateOffer', () => {
       kind: 'primary',
       label: 'Restart to update',
     });
+    expect(updateOffer(STATUS['store-available']).action).toEqual({
+      kind: 'primary',
+      label: 'Open Microsoft Store',
+    });
     // A failed check and a failed install reach the same phase, and asking
     // again is the one recovery that fits both.
     expect(updateOffer(STATUS.error).action).toEqual({ kind: 'check', label: 'Retry' });
@@ -73,6 +82,7 @@ describe('updateOffer', () => {
       'error',
       'ready',
       'store',
+      'store-available',
     ]);
   });
 });

@@ -112,6 +112,28 @@ describe('useUpdateNotice', () => {
     expect(updates.port.check).not.toHaveBeenCalled();
   });
 
+  it('announces available Microsoft Store updates, opens Store, and re-announces newer versions after dismissal', async () => {
+    const updates = harness(accepted({ phase: 'store-available', version: '1.5.0' }));
+    const { result } = renderHook(() => useUpdateNotice(updates.port));
+    await waitFor(() =>
+      expect(result.current.offer).toEqual({
+        actionLabel: 'Open Microsoft Store',
+        message: 'StashBase 1.5.0 is available in Microsoft Store.',
+        recovers: false,
+      }),
+    );
+
+    await act(async () => result.current.act());
+    expect(updates.port.runPrimaryAction).toHaveBeenCalledTimes(1);
+    expect(updates.port.check).not.toHaveBeenCalled();
+
+    act(() => result.current.dismiss());
+    expect(result.current.offer).toBeNull();
+
+    act(() => updates.push({ phase: 'store-available', version: '1.6.0' }));
+    expect(result.current.offer?.message).toBe('StashBase 1.6.0 is available in Microsoft Store.');
+  });
+
   it('asks again when the table names the action a check', async () => {
     const updates = harness(accepted({ phase: 'error' }));
     const { result } = renderHook(() => useUpdateNotice(updates.port));

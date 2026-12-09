@@ -16,6 +16,7 @@ export const UPDATES_SET_SIMULATION_CHANNEL = 'updates:set-simulation';
 export const UPDATE_PHASES = [
   'unsupported',
   'store',
+  'store-available',
   'idle',
   'checking',
   'current',
@@ -45,6 +46,7 @@ const state = {
 export const updatesSnapshotSchema = z.discriminatedUnion('phase', [
   z.object({ ...state, phase: z.literal('unsupported') }).strict(),
   z.object({ ...state, phase: z.literal('store') }).strict(),
+  z.object({ ...state, availableVersion: version, phase: z.literal('store-available') }).strict(),
   z.object({ ...state, phase: z.literal('idle') }).strict(),
   z.object({ ...state, phase: z.literal('checking') }).strict(),
   z.object({ ...state, phase: z.literal('current') }).strict(),

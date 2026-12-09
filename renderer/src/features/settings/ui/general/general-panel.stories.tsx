@@ -59,6 +59,19 @@ export const MicrosoftStore: Story = {
   ),
 };
 
+export const MicrosoftStoreUpdateAvailable: Story = {
+  render: () => (
+    <GeneralHarness
+      updates={{
+        ...softwareUpdate,
+        actionLabel: 'Open Microsoft Store',
+        setAutoCheck: null,
+        status: 'StashBase 2.3.0 is available in Microsoft Store.',
+      }}
+    />
+  ),
+};
+
 export const ComponentDownloadFailed: Story = {
   render: () => (
     <LocalComponentRecovery

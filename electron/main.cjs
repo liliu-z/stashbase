@@ -34,7 +34,7 @@ const { captureWindowScreenshot } = require('./bug-report-screenshot.cjs');
 const { createBugReportHandoff } = require('./bug-report-handoff.cjs');
 const { createBugReportReviewWindow } = require('./bug-report-review-window.cjs');
 const { createUpdateInstaller } = require('./update-install-strategy.cjs');
-const { createUpdateManager } = require('./update-manager.cjs');
+const { createUpdateManager, createStoreVersionChecker } = require('./update-manager.cjs');
 const { createWindowLifecycleUpdateBarrier } = require('./update-window-barrier.cjs');
 const { createWindowRestoreRecord, foldersToRestore, reopenFolders } = require('./window-restore.cjs');
 const {
@@ -679,6 +679,9 @@ const desktopUpdates = createUpdateManager({
   isPackaged: app.isPackaged,
   readAutoCheck: readAutoUpdatePreference,
   isWindowsStore: process.windowsStore === true,
+  fetchStoreVersion: process.windowsStore === true
+    ? createStoreVersionChecker({ fetch: (url, init) => net.fetch(url, init) })
+    : null,
   // Every live window releases its unsaved work before an update closes it;
   // one refusal cancels the install and leaves the download ready for retry.
   beforeInstall: desktopUpdateWindows.prepare,

@@ -1,7 +1,7 @@
 const assert = require('node:assert/strict');
 const { EventEmitter } = require('node:events');
 const test = require('node:test');
-const { createUpdateManager } = require('./update-manager.cjs');
+const { createUpdateManager, createStoreVersionChecker } = require('./update-manager.cjs');
 
 class FakeUpdater extends EventEmitter {
   checks = 0;
@@ -185,6 +185,91 @@ test('Store installs never check, download or install NSIS updates, and open the
   manager.dispose();
   await manager.primaryAction();
   assert.equal(opened.length, 1);
+});
+
+test('Store installs announce newer published Store versions quietly and open the Store listing without touching NSIS', async () => {
+  const opened = [];
+  let published = '2.0.0';
+  let storeChecks = 0;
+  let time = 1000;
+  const { updater, manager, scheduled } = harness({
+    isWindowsStore: true,
+    currentVersion: '2.0.0',
+    readAutoCheck: async () => false,
+    now: () => time,
+    fetchStoreVersion: async () => {
+      storeChecks += 1;
+      if (published instanceof Error) throw published;
+      return published;
+    },
+    openReleasePage: async (url) => opened.push(url),
+  });
+  await manager.start();
+  assert.equal(scheduled.length, 1);
+  assert.equal(scheduled[0].delay, 30_000);
+  scheduled.shift().fn();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(storeChecks, 1);
+  assert.equal(manager.getState().phase, 'store');
+  assert.equal(scheduled[0].delay, 15 * 60_000);
+
+  // A newer Store version transitions to store-available and opens the Store listing.
+  published = '2.10.0';
+  scheduled.shift().fn();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(manager.getState().phase, 'store-available');
+  assert.equal(manager.getState().availableVersion, '2.10.0');
+
+  // Offline/timeout failures stay silent and preserve the known Store offer.
+  published = new Error('net::ERR_INTERNET_DISCONNECTED');
+  time += 10 * 60_000;
+  await manager.checkOnActivity();
+  assert.equal(manager.getState().phase, 'store-available');
+  assert.equal(manager.getState().availableVersion, '2.10.0');
+
+  // Clicking primary action opens the Store listing without invoking electron-updater.
+  await manager.primaryAction();
+  assert.deepEqual(opened, ['https://apps.microsoft.com/detail/9N1Z6TB2H2P5']);
+  assert.equal(updater.checks + updater.downloads + updater.installs, 0);
+  assert.equal(updater.listenerCount('update-available'), 0);
+
+  // Activity checks share the 5-minute throttle.
+  const countBeforeThrottle = storeChecks;
+  time += 2 * 60_000;
+  await manager.checkOnActivity();
+  assert.equal(storeChecks, countBeforeThrottle);
+  manager.dispose();
+});
+
+test('createStoreVersionChecker validates productId, version, HTTP status, and timeout', async () => {
+  const valid = createStoreVersionChecker({
+    fetch: async () => ({
+      ok: true,
+      json: async () => ({ productId: '9N1Z6TB2H2P5', version: '2.20.0' }),
+    }),
+  });
+  assert.equal(await valid(), '2.20.0');
+
+  const wrongProduct = createStoreVersionChecker({
+    fetch: async () => ({
+      ok: true,
+      json: async () => ({ productId: 'OTHER', version: '2.20.0' }),
+    }),
+  });
+  await assert.rejects(wrongProduct(), /product mismatch/);
+
+  const badVersion = createStoreVersionChecker({
+    fetch: async () => ({
+      ok: true,
+      json: async () => ({ productId: '9N1Z6TB2H2P5', version: '2.20' }),
+    }),
+  });
+  await assert.rejects(badVersion(), /invalid version/);
+
+  const httpError = createStoreVersionChecker({
+    fetch: async () => ({ ok: false, status: 404 }),
+  });
+  await assert.rejects(httpError(), /HTTP 404/);
 });
 
 test('development update simulation previews states without touching the real updater', async () => {

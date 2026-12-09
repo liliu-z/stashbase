@@ -349,3 +349,13 @@ test('projects failed rechecks without exposing native diagnostics or losing the
   assert.equal(result.snapshot.availableVersion, '2.1.0');
   assert.equal('message' in result.snapshot, false);
 });
+
+test('projects store-available with its version and refuses it without one', async () => {
+  const valid = harness({ state: { ...installerState, phase: 'store-available', availableVersion: '2.20.0' } });
+  assert.deepEqual(await valid.handlers.get('updates:read')(valid.fixtures[0].event), {
+    ok: true,
+    snapshot: { autoCheckEnabled: true, currentVersion: '1.4.2', availableVersion: '2.20.0', phase: 'store-available' },
+  });
+  const missingVersion = harness({ state: { ...installerState, phase: 'store-available' } });
+  assert.deepEqual(await missingVersion.handlers.get('updates:read')(missingVersion.fixtures[0].event), failed);
+});
