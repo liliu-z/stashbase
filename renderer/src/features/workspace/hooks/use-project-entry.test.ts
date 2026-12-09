@@ -304,13 +304,13 @@ describe('shared project entry', () => {
 
     // Choosing another folder closes the warning, re-opens the picker, and enters cleanly.
     act(() => result.current.folderWarningDialog.chooseAnother());
-    await waitFor(() =>
+    await waitFor(() => {
       expect(enterFolder).toHaveBeenCalledWith(
         '/home/person/Documents/Book',
         expect.any(AbortSignal),
-      ),
-    );
-    expect(result.current.folderWarningDialog.open).toBe(false);
+      );
+      expect(result.current.folderWarningDialog.open).toBe(false);
+    });
 
     // Opening a large folder pauses until Open anyway, which bypasses re-inspection.
     act(() => result.current.open());
@@ -321,10 +321,10 @@ describe('shared project entry', () => {
     });
 
     act(() => result.current.folderWarningDialog.openAnyway());
-    await waitFor(() =>
-      expect(enterFolder).toHaveBeenCalledWith('/home/person/Huge', expect.any(AbortSignal)),
-    );
-    expect(result.current.folderWarningDialog.open).toBe(false);
+    await waitFor(() => {
+      expect(enterFolder).toHaveBeenCalledWith('/home/person/Huge', expect.any(AbortSignal));
+      expect(result.current.folderWarningDialog.open).toBe(false);
+    });
 
     // Inspection errors fail open so advisory checks never block a legitimate folder open.
     act(() => result.current.openDropped([new File([], 'Unchecked')]));
