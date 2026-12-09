@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 
+import { filesystemPath } from './filesystem-path.ts';
 import {
   createStarterProject,
   StarterProjectError,
@@ -59,10 +60,10 @@ test('createStarterProject scaffolds a clean universal project and HTML guide', 
 
     const result = await createStarterProject({ name: 'Client Research' }, recorded.deps);
 
-    const expectedPath = path.join(home, 'Client Research');
+    const expectedPath = filesystemPath.join(home, 'Client Research');
     assert.equal(result.path, expectedPath);
     assert.deepEqual(recorded.registered, [expectedPath]);
-    assert.deepEqual(recorded.remembered, [home]);
+    assert.deepEqual(recorded.remembered, [filesystemPath.absolute(home)]);
 
     const entries = (await fs.readdir(expectedPath)).sort();
     assert.deepEqual(entries, ['AGENTS.md', 'CLAUDE.md', 'context', 'index.html', 'past-work', 'workflows']);
@@ -103,7 +104,10 @@ test('createStarterProject refuses existing destinations without modifying them'
         assert.ok(err instanceof StarterProjectError);
         assert.equal(err.code, 'DESTINATION_EXISTS');
         assert.equal(err.status, 409);
-        assert.deepEqual(err.destination, { directory: true, path: existing });
+        assert.deepEqual(err.destination, {
+          directory: true,
+          path: filesystemPath.absolute(existing),
+        });
         return true;
       },
     );
