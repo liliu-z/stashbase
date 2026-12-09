@@ -72,7 +72,6 @@ function SectionsNav({
             isActive={section.available && section.id === activeId}
             onClick={() => section.available && onSelect(section.id)}
             label={section.label}
-            tabIndex={section.available ? undefined : -1}
           >
             {!section.available && (
               <Badge className="ml-auto shrink-0" size="compact">

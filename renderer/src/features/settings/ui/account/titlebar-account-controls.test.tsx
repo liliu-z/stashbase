@@ -55,7 +55,9 @@ describe('TitlebarAccountControls', () => {
     });
 
     const user = userEvent.setup();
-    await user.click(screen.getByRole('button', { name: 'Settings' }));
+    const settingsButton = screen.getByRole('button', { name: 'Settings' });
+    expect(settingsButton.textContent).toBe('');
+    await user.click(settingsButton);
     expect(onOpenSettings).toHaveBeenCalledOnce();
 
     expect(screen.getByTestId('access-open').textContent).toBe('false');

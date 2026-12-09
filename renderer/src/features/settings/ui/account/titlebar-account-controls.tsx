@@ -4,6 +4,7 @@ import { Settings as SettingsIcon, UserRound } from 'lucide-react';
 
 import { Button } from '@/components/ui/button';
 import { DropdownMenu, DropdownTrigger } from '@/components/ui/dropdown';
+import { Tooltip } from '@/components/ui/tooltip';
 import type { AgentRuntimePort } from '@/features/settings/application/ports';
 import { accountLabel } from '@/features/settings/domain/account';
 import { SizeProvider } from '@/lib/size-context';
@@ -24,15 +25,11 @@ export function TitlebarAccountControls({
   const { account, credits, person, signedIn } = useAccountMenuState(agentRuntimeApi);
 
   const settingsButton = (
-    <Button
-      aria-label="Settings"
-      leadingIcon={SettingsIcon}
-      onClick={onOpenSettings}
-      size="compact"
-      variant="ghost"
-    >
-      Settings
-    </Button>
+    <Tooltip content="Settings" side="bottom">
+      <Button aria-label="Settings" onClick={onOpenSettings} size="icon-compact" variant="ghost">
+        <SettingsIcon aria-hidden="true" />
+      </Button>
+    </Tooltip>
   );
 
   if (!person || !signedIn) {
