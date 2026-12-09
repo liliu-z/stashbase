@@ -6,7 +6,9 @@ const UPDATE_SIMULATIONS = new Set(['off', 'available', 'downloading', 'ready', 
 const CHECK_NETWORK_ERRORS = new Set([
   'ERR_INTERNET_DISCONNECTED', 'ERR_NETWORK_CHANGED',
   'ERR_NETWORK_IO_SUSPENDED', 'ERR_NAME_NOT_RESOLVED',
+  'ETIMEDOUT', 'ERR_TIMED_OUT', 'ERR_CONNECTION_CLOSED', 'ERR_CONNECTION_RESET',
 ]);
+const WRAPPED_CHECK_NETWORK_ERROR = /Unable to find latest version on GitHub \([^\r\n]+\), please ensure a production release exists: Error: (?:net::(ERR_[A-Z_]+)(?:\s|$)|Update request received no data for \d+(?:\.\d+)? seconds\.)/;
 
 function checkNetworkError(error) {
   const code = error?.code ?? /^net::(ERR_[A-Z_]+)(?:\s|$)/.exec(errorMessage(error))?.[1];
@@ -16,8 +18,9 @@ function checkNetworkError(error) {
   // or arbitrary errors (in particular integrity/certificate failures).
   if (!['ERR_UPDATER_INVALID_RELEASE_FEED', 'ERR_UPDATER_LATEST_VERSION_NOT_FOUND'].includes(code)) return false;
   const explanation = errorMessage(error).split('\nXML:', 1)[0];
-  const nested = /Unable to find latest version on GitHub \([^\r\n]+\), please ensure a production release exists: Error: net::(ERR_[A-Z_]+)(?:\s|$)/.exec(explanation)?.[1];
-  return CHECK_NETWORK_ERRORS.has(nested);
+  const match = WRAPPED_CHECK_NETWORK_ERROR.exec(explanation);
+  if (!match) return false;
+  return match[1] ? CHECK_NETWORK_ERRORS.has(match[1]) : true;
 }
 
 function nextPatchVersion(version) {

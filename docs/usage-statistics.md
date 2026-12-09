@@ -234,8 +234,8 @@ per window; an isolated one produces a single event with `occurrences = 1`.
 Counts not yet sent at shutdown join the delivery queue. Older builds omit
 `occurrences` and reported warnings as `application_error`.
 
-Native update checks classify recognized offline, network-change, suspended-network
-and DNS failures as warnings, including known GitHub latest-release error wrappers.
+Native update checks classify recognized offline, network-change, suspended-network,
+timeout, connection-reset/closed and DNS failures as warnings, including known GitHub latest-release error wrappers.
 Release XML contents do not determine severity. Their identical diagnostics use a one-hour window,
 since periodic checks are fifteen minutes apart. The first warning is immediate;
 later reports carry the repeat count. Identity, source version and diagnostic
