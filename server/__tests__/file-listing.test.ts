@@ -73,6 +73,7 @@ test('file-listing reports the truthful workbench tree without traversing exclud
     // A row comes from metadata alone. Opening a cloud-only source downloads
     // it, so the listing must never open any file in the project.
     const opened: string[] = [];
+    const lstatCalls: string[] = [];
     for (const [owner, method] of [
       [fs.promises, 'open'],
       [fs.promises, 'readFile'],
@@ -85,6 +86,11 @@ test('file-listing reports the truthful workbench tree without traversing exclud
         return original(file, ...rest);
       });
     }
+    const originalLstat = fs.promises.lstat.bind(fs.promises);
+    t.mock.method(fs.promises, 'lstat', (file: unknown, ...rest: unknown[]) => {
+      if (String(file).startsWith(tempDir)) lstatCalls.push(String(file));
+      return originalLstat(file as fs.PathLike, ...(rest as []));
+    });
 
     // Run listing scan
     const result = await runWithFolderRoot(tempDir, async () => {
@@ -119,6 +125,7 @@ test('file-listing reports the truthful workbench tree without traversing exclud
     assert.ok(fileNames.includes('mixed/broken.txt'));
     assert.ok(fileNames.includes('mixed/config.json_files/asset.md'), 'JSON must not claim a note bundle');
     assert.deepEqual(opened, [], 'listing reads metadata only and never opens a source');
+    assert.deepEqual(lstatCalls, [], 'listing classifies dirents without per-file lstat syscalls');
 
     // The unchanged counts below double as the dot-file regression: the
     // two .DS_Store files must not appear in `other`/`otherExtensions`
@@ -295,6 +302,13 @@ test('show-hidden async traversal yields while scanning a large eligible dot-dir
     const listing = await runWithFolderRoot(tempDir, () => listFilesAndFoldersAsync({ showHidden: true }));
     assert.ok(explicitYieldCount >= 1, 'large hidden traversal must invoke the shared event-loop yield');
     assert.equal(listing.files.length, 2_050);
+
+    const aborted = new AbortController();
+    aborted.abort();
+    await assert.rejects(
+      () => runWithFolderRoot(tempDir, () => listFilesAndFoldersAsync({ showHidden: true, signal: aborted.signal })),
+      (err: unknown) => err instanceof Error && err.name === 'AbortError',
+    );
   } finally {
     fs.rmSync(tempDir, { recursive: true, force: true });
   }

@@ -182,10 +182,20 @@ export function mount(
   // Workbench visibility applies to both explicit and window-scoped listings.
   // Agent/MCP discovery uses the separate project-directory surface.
   app.get('/api/files', async (req, res) => {
+    const controller = new AbortController();
+    const closed = () => { if (!res.writableEnded) controller.abort(); };
+    res.once('close', closed);
     try {
       await runWithExplicitReadFolder(req, res, async () => {
         const showHidden = getWorkspacePreferences().showHiddenFiles;
-        const listing = await listFilesAndFoldersAsync({ showHidden });
+        let listing;
+        try {
+          listing = await listFilesAndFoldersAsync({ showHidden, signal: controller.signal });
+        } catch (err: unknown) {
+          if (controller.signal.aborted || res.destroyed) return;
+          throw err;
+        }
+        if (controller.signal.aborted || res.destroyed) return;
         res.json(workspaceFilesSchema.parse({
           folder: getCurrentFolderLabel() ?? getCurrentFolderBasename(),
           files: listing.files,
@@ -194,7 +204,10 @@ export function mount(
         }));
       });
     } catch (err: unknown) {
+      if (controller.signal.aborted || res.destroyed) return;
       sendError(res, err);
+    } finally {
+      res.removeListener('close', closed);
     }
   });
 
