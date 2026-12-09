@@ -58,7 +58,7 @@ test('renderer origin policy allows the exact app origin and answers preflight',
   const preflight = await fetch(`${baseUrl}/api/projects`, {
     method: 'OPTIONS',
     headers: {
-      'Access-Control-Request-Headers': 'content-type, x-stashbase-request-id',
+      'Access-Control-Request-Headers': 'content-type, x-stashbase-request-id, x-stashbase-agent-turn-id',
       'Access-Control-Request-Method': 'POST',
       Origin: 'app://renderer',
     },
@@ -67,6 +67,7 @@ test('renderer origin policy allows the exact app origin and answers preflight',
   assert.match(preflight.headers.get('access-control-allow-methods') ?? '', /POST/u);
   assert.match(preflight.headers.get('access-control-allow-headers') ?? '', /content-type/u);
   assert.match(preflight.headers.get('access-control-allow-headers') ?? '', /x-stashbase-request-id/u);
+  assert.match(preflight.headers.get('access-control-allow-headers') ?? '', /x-stashbase-agent-turn-id/u);
   assert.doesNotMatch(
     preflight.headers.get('access-control-allow-headers') ?? '',
     /x-stashbase-window-id/u,
