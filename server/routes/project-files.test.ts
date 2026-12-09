@@ -502,3 +502,45 @@ test('create-project enforces active session validation and blocks cross-project
   });
   assert.equal(crossProject.status, 403);
 });
+
+test('a keyword search stops when its client disconnects, without an error response', async (t) => {
+  let started!: () => void;
+  const searching = new Promise<void>((resolve) => { started = resolve; });
+  let stopped!: (reason: unknown) => void;
+  const stoppedWith = new Promise<unknown>((resolve) => { stopped = resolve; });
+  const operations = createProjectOperations({
+    hasEmbeddingKey: () => false,
+    normalizeSearchScope: async (folder) => ({ folderRoot: (folder as string | undefined) ?? '/project', pathPrefix: undefined }),
+    retrieval: { search: async (input) => {
+      const signal = (input as { signal?: AbortSignal }).signal;
+      started();
+      if (!signal) throw new Error('the route passed no close signal');
+      // Like Node grep: keep scanning until the request's signal aborts.
+      await new Promise<void>((_resolve, reject) => {
+        signal.addEventListener('abort', () => { stopped(signal.reason); reject(signal.reason); }, { once: true });
+      });
+      throw new Error('unreachable');
+    } },
+  });
+  const app = express();
+  app.use(express.json());
+  mount(app, operations);
+  const server = app.listen(0, '127.0.0.1');
+  t.after(() => new Promise<void>((resolve) => server.close(() => resolve())));
+  await once(server, 'listening');
+  const address = server.address();
+  assert.ok(address && typeof address === 'object');
+
+  const client = new AbortController();
+  const request = fetch(`http://127.0.0.1:${address.port}/api/project/keyword-search`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ query: 'needle', folder: '/project' }),
+    signal: client.signal,
+  });
+  await searching;
+  client.abort();
+  await assert.rejects(request, { name: 'AbortError' });
+  const reason = await Promise.race([stoppedWith, wait(2_000).then(() => 'still running')]);
+  assert.equal((reason as Error).name, 'AbortError', 'the search saw the request close');
+});
