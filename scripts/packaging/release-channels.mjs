@@ -41,6 +41,13 @@ export function checkCdnManifest(release, manifest) {
   }
 }
 
+export function checkStoreCdnManifest(release, manifest) {
+  const version = release.tag_name.slice(1);
+  if (manifest?.productId !== STORE_APP || manifest?.version !== version) {
+    throw new Error(`Store CDN manifest is ${manifest?.version ?? 'missing'} (${manifest?.productId ?? 'unknown'}), expected ${version} (${STORE_APP})`);
+  }
+}
+
 export function checkCask(release, source) {
   const version = release.tag_name.slice(1);
   if (!source.includes(`version "${version}"`) ||

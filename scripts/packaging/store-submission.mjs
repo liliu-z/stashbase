@@ -28,8 +28,29 @@ export function verifyStorePackageSource(source, expected) {
   }
 }
 
+function compareSemver(a, b) {
+  const left = a.split('.').map(Number);
+  const right = b.split('.').map(Number);
+  for (let i = 0; i < 3; i += 1) {
+    if (left[i] !== right[i]) return left[i] - right[i];
+  }
+  return 0;
+}
+
 function packageVersions(submission) {
   return (submission?.applicationPackages ?? []).filter(p => p.fileStatus !== 'PendingDelete').map(p => p.version).filter(Boolean);
+}
+
+export function publishedStoreVersion(submission) {
+  if (submission?.status !== 'Published') return null;
+  let latest = null;
+  for (const pkg of submission.applicationPackages ?? []) {
+    if (pkg.fileStatus !== 'Uploaded' || String(pkg.architecture).toLowerCase() !== 'x64') continue;
+    const match = /^(\d+\.\d+\.\d+)(?:\.\d+)?$/.exec(String(pkg.version ?? ''));
+    if (!match) continue;
+    if (!latest || compareSemver(match[1], latest) > 0) latest = match[1];
+  }
+  return latest;
 }
 
 function hasStoreVersion(submission, version) {
@@ -70,7 +91,7 @@ export function updateStorePackages(submission, fileName) {
 // A receipt is persisted BEFORE editing or uploading. A lost create response leaves
 // an unowned draft: stop and ask the operator to inspect it, never adopt/delete it.
 // This owner never cancels certification and never overwrites another submission.
-export async function advanceStore({ api, version, receipt, saveReceipt, preparePackage, upload }) {
+export async function advanceStore({ api, version, receipt, saveReceipt, preparePackage, upload, onPublishedVersion = () => {} }) {
   storeVersion(version);
   const app = await api.getApp();
   if (app.id !== STORE_APP || app.packageIdentityName !== STORE_IDENTITY || app.publisherName !== STORE_PUBLISHER) {
@@ -78,6 +99,8 @@ export async function advanceStore({ api, version, receipt, saveReceipt, prepare
   }
   const publishedId = app.lastPublishedApplicationSubmission?.id;
   const published = publishedId ? await api.getSubmission(publishedId) : null;
+  const publishedVer = publishedStoreVersion(published);
+  if (publishedVer) onPublishedVersion(publishedVer);
   if (published && hasStoreVersion(published, version)) return storeStatus(published, version, publishedId);
   const pendingId = app.pendingApplicationSubmission?.id;
   let submission = receipt?.submissionId ? await api.getSubmission(receipt.submissionId) :
@@ -116,5 +139,9 @@ export async function advanceStore({ api, version, receipt, saveReceipt, prepare
   await api.commitSubmission(submission.id);
   const result = await api.getSubmission(submission.id);
   const currentPublishedId = result.status === 'Published' ? (await api.getApp()).lastPublishedApplicationSubmission?.id : publishedId;
+  if (result.status === 'Published' && currentPublishedId === result.id) {
+    const nextPublishedVer = publishedStoreVersion(result);
+    if (nextPublishedVer) onPublishedVersion(nextPublishedVer);
+  }
   return storeStatus(result, version, currentPublishedId);
 }

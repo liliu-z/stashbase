@@ -5,6 +5,35 @@ import { stat } from 'node:fs/promises';
 export const DOWNLOAD_ORIGIN = 'https://downloads.stashbase.ai';
 export const DOWNLOAD_BUCKET = 'stashbase-downloads';
 export const IMMUTABLE_CACHE = 'public, max-age=31536000, immutable';
+export const STORE_MANIFEST_KEY = 'microsoft-store.json';
+export const STORE_MANIFEST_URL = `${DOWNLOAD_ORIGIN}/${STORE_MANIFEST_KEY}`;
+
+function compareSemver(a, b) {
+  const left = a.split('.').map(Number);
+  const right = b.split('.').map(Number);
+  for (let i = 0; i < 3; i += 1) {
+    if (left[i] !== right[i]) return left[i] - right[i];
+  }
+  return 0;
+}
+
+export async function syncStoreManifest({ version, productId, store, log = () => {} }) {
+  if (!/^\d+\.\d+\.\d+$/.test(String(version ?? ''))) throw new Error('Invalid published Store version');
+  if (!/^[A-Za-z0-9]+$/.test(String(productId ?? ''))) throw new Error('Invalid Store product ID');
+  const existing = await store.head(STORE_MANIFEST_KEY);
+  if (existing?.version === version && existing?.productId === productId) {
+    log(`Kept ${STORE_MANIFEST_KEY} (${version})`);
+    return { changed: false, manifest: { productId, version } };
+  }
+  if (existing?.version && /^\d+\.\d+\.\d+$/.test(existing.version) && compareSemver(version, existing.version) < 0) {
+    log(`Kept newer ${STORE_MANIFEST_KEY} (${existing.version})`);
+    return { changed: false, manifest: { productId: existing.productId ?? productId, version: existing.version } };
+  }
+  const manifest = { productId, version };
+  await store.putStoreManifest(manifest);
+  log(`Published ${STORE_MANIFEST_KEY} (${version})`);
+  return { changed: true, manifest };
+}
 
 export function releaseInstallers(release) {
   if (release.draft || release.prerelease || !/^v\d+\.\d+\.\d+$/.test(release.tag_name)) {

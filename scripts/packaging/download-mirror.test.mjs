@@ -4,7 +4,7 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { mirrorRelease, releaseInstallers } from './download-mirror.mjs';
+import { mirrorRelease, releaseInstallers, STORE_MANIFEST_KEY, syncStoreManifest } from './download-mirror.mjs';
 
 const bytes = Buffer.from('signed installer fixture');
 const sha256 = createHash('sha256').update(bytes).digest('hex');
@@ -93,4 +93,34 @@ test('rejects drafts, prereleases, incomplete releases and untrusted or unverifi
     Object.assign(r.assets[0], change);
     assert.throws(() => releaseInstallers(r), /unverifiable/);
   }
+});
+
+test('Store CDN manifest publishes once, skips matching versions, and never moves backwards', async () => {
+  const objects = new Map();
+  const writes = [];
+  const store = {
+    head: async (key) => objects.get(key) ?? null,
+    putStoreManifest: async (manifest) => {
+      writes.push(manifest);
+      objects.set(STORE_MANIFEST_KEY, manifest);
+    },
+  };
+  assert.deepEqual(
+    await syncStoreManifest({ version: '2.19.1', productId: '9N1Z6TB2H2P5', store }),
+    { changed: true, manifest: { productId: '9N1Z6TB2H2P5', version: '2.19.1' } },
+  );
+  assert.deepEqual(
+    await syncStoreManifest({ version: '2.19.1', productId: '9N1Z6TB2H2P5', store }),
+    { changed: false, manifest: { productId: '9N1Z6TB2H2P5', version: '2.19.1' } },
+  );
+  assert.deepEqual(
+    await syncStoreManifest({ version: '2.19.2', productId: '9N1Z6TB2H2P5', store }),
+    { changed: true, manifest: { productId: '9N1Z6TB2H2P5', version: '2.19.2' } },
+  );
+  assert.deepEqual(
+    await syncStoreManifest({ version: '2.19.1', productId: '9N1Z6TB2H2P5', store }),
+    { changed: false, manifest: { productId: '9N1Z6TB2H2P5', version: '2.19.2' } },
+  );
+  assert.equal(writes.length, 2);
+  await assert.rejects(syncStoreManifest({ version: '2.19', productId: '9N1Z6TB2H2P5', store }), /Invalid published Store version/);
 });

@@ -3,16 +3,67 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
 import { requireGreenCi } from './require-green-ci.mjs';
-import { advanceStore, STORE_APP, STORE_OVERVIEW, storeStatus, verifyStoreRun, verifyStorePackageSource } from './packaging/store-submission.mjs';
+import { DOWNLOAD_BUCKET, STORE_MANIFEST_KEY, syncStoreManifest } from './packaging/download-mirror.mjs';
+import { advanceStore, publishedStoreVersion, STORE_APP, STORE_OVERVIEW, storeStatus, verifyStoreRun, verifyStorePackageSource } from './packaging/store-submission.mjs';
 import { createStoreClient, STORE_CREDENTIALS, uploadStoreArchive } from './packaging/store-client.mjs';
 import { github, REPO, resolveRelease, saveReport } from './packaging/release-channel-io.mjs';
 
-const { values } = parseArgs({ options: { tag: { type: 'string' }, 'source-run': { type: 'string' }, 'read-only': { type: 'boolean' } } });
+const { values } = parseArgs({ options: { tag: { type: 'string' }, 'source-run': { type: 'string' }, 'read-only': { type: 'boolean' }, 'publish-cdn': { type: 'boolean' } } });
 const report = { tag: values.tag || 'latest', checkedAt: new Date().toISOString(), channels: {} };
 const readOnly = values['read-only'];
+const publishCdn = values['publish-cdn'] === true && !readOnly;
 let temporary;
 let deployment;
 let sha;
+let publishedVersion = null;
+
+async function publishStoreCdnManifest(version) {
+  const account = process.env.CLOUDFLARE_ACCOUNT_ID;
+  const accessKeyId = process.env.R2_ACCESS_KEY_ID;
+  const secretAccessKey = process.env.R2_SECRET_ACCESS_KEY;
+  if (!account || !accessKeyId || !secretAccessKey) {
+    throw new Error('Store CDN publication is not configured: CLOUDFLARE_ACCOUNT_ID, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY');
+  }
+  if (!/^[a-f0-9]{32}$/.test(account)) throw new Error('Invalid Cloudflare account ID');
+  const { S3Client, HeadObjectCommand, PutObjectCommand } = await import('@aws-sdk/client-s3');
+  const client = new S3Client({
+    region: 'auto',
+    endpoint: `https://${account}.r2.cloudflarestorage.com`,
+    credentials: { accessKeyId, secretAccessKey },
+    requestChecksumCalculation: 'WHEN_REQUIRED',
+    maxAttempts: 4,
+  });
+  try {
+    await syncStoreManifest({
+      version,
+      productId: STORE_APP,
+      log: console.log,
+      store: {
+        async head(Key) {
+          try {
+            const object = await client.send(new HeadObjectCommand({ Bucket: DOWNLOAD_BUCKET, Key }));
+            return { version: object.Metadata?.version, productId: object.Metadata?.productid };
+          } catch (error) {
+            if (error.$metadata?.httpStatusCode === 404) return null;
+            throw error;
+          }
+        },
+        async putStoreManifest(manifest) {
+          await client.send(new PutObjectCommand({
+            Bucket: DOWNLOAD_BUCKET,
+            Key: STORE_MANIFEST_KEY,
+            Body: `${JSON.stringify(manifest, null, 2)}\n`,
+            ContentType: 'application/json',
+            CacheControl: 'public, max-age=60, must-revalidate',
+            Metadata: { version: manifest.version, productid: manifest.productId },
+          }));
+        },
+      },
+    });
+  } finally {
+    client.destroy();
+  }
+}
 try {
   const resolved = resolveRelease(values.tag);
   sha = resolved.sha;
@@ -48,8 +99,11 @@ try {
   if (readOnly) {
     const app = await api.getApp();
     const publishedId = app.lastPublishedApplicationSubmission?.id;
+    const published = publishedId ? await api.getSubmission(publishedId) : null;
+    publishedVersion = publishedStoreVersion(published);
     const id = app.pendingApplicationSubmission?.id || publishedId;
-    report.channels['Microsoft Store'] = id ? storeStatus(await api.getSubmission(id), version, publishedId) :
+    const submission = id === publishedId ? published : id ? await api.getSubmission(id) : null;
+    report.channels['Microsoft Store'] = submission ? storeStatus(submission, version, publishedId) :
       { state: 'pending', detail: 'No Store submission exists' };
   } else if (github(`repos/${REPO}/releases/latest`).tag_name !== report.tag) {
     report.channels['Microsoft Store'] = { state: 'pending', detail: 'Superseded by a newer stable release; no Store mutation' };
@@ -57,6 +111,7 @@ try {
     report.channels['Microsoft Store'] = await advanceStore({ api, version, receipt,
       saveReceipt,
       upload: uploadStoreArchive,
+      onPublishedVersion: (ver) => { publishedVersion = ver; },
       preparePackage: async () => {
         if (!receipt?.sourceRun) throw new Error('No artifact receipt; dispatch with the original successful Release source-run ID');
         verifyRun(receipt.sourceRun);
@@ -98,6 +153,9 @@ print(json.dumps({'fileName': name, 'sha256': digest, 'zipPath': str(archive)}))
         return pkg;
       },
     });
+    if (publishCdn && publishedVersion && report.channels['Microsoft Store']?.state !== 'failure') {
+      await publishStoreCdnManifest(publishedVersion);
+    }
   }
 } catch (error) {
   report.channels['Microsoft Store'] = { state: 'failure', detail: error.code ? 'External command failed; inspect the artifact/configuration and retry' : error.message };
@@ -107,6 +165,7 @@ print(json.dumps({'fileName': name, 'sha256': digest, 'zipPath': str(archive)}))
 const status = report.channels['Microsoft Store'];
 report.partnerCenter = STORE_OVERVIEW;
 report.appId = STORE_APP;
+if (publishedVersion) report.publishedVersion = publishedVersion;
 saveReport('release.nosync/channel-status/store.json', report);
 if (!readOnly && sha) {
   github(`repos/${REPO}/statuses/${sha}`, { context: 'release/microsoft-store', state: status.state,

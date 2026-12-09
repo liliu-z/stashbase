@@ -5,7 +5,7 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import os from 'node:os';
 import path from 'node:path';
-import { advanceStore, STORE_APP, STORE_IDENTITY, STORE_PUBLISHER, storeStatus, updateStorePackages, verifyStoreRun, verifyStorePackageSource } from './store-submission.mjs';
+import { advanceStore, publishedStoreVersion, STORE_APP, STORE_IDENTITY, STORE_PUBLISHER, storeStatus, updateStorePackages, verifyStoreRun, verifyStorePackageSource } from './store-submission.mjs';
 import { createStoreClient, uploadStoreArchive, uploadTarget } from './store-client.mjs';
 
 const packageFor = version => ({ fileName: `StashBase-${version}-store-x64.msix`, fileStatus: 'Uploaded', version: `${version}.0`, architecture: 'X64' });
@@ -225,8 +225,11 @@ test('only a matching published x64 package is success; new and failed states fa
   assert.equal(storeStatus(sub, '2.19.1', '2').state, 'failure');
   sub.applicationPackages[0].version = '2.19.2.7';
   assert.equal(storeStatus(sub, '2.19.2', '2').state, 'success');
+  assert.equal(publishedStoreVersion(sub), '2.19.2');
+  assert.equal(publishedStoreVersion({ ...sub, status: 'Certification' }), null);
   sub.applicationPackages[0].architecture = 'ARM';
   assert.equal(storeStatus(sub, '2.19.2', '2').state, 'failure');
+  assert.equal(publishedStoreVersion(sub), null);
   for (const status of ['MysteryState', 'CommitFailed', 'PreProcessingFailed', 'Canceled', 'ReleaseFailed', 'PublishFailed']) {
     assert.equal(storeStatus({ ...sub, status }, '2.19.2', '2').state, 'failure');
   }
