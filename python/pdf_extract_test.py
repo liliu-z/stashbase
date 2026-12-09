@@ -391,6 +391,38 @@ class PdfExtractTests(unittest.TestCase):
             self.assertIn(pdf_extract.PDF_COMPLETE_MARKER, text)
             self.assertEqual(pdf.read_bytes(), original)
 
+    def test_rich_extraction_saves_figures_when_the_path_has_spaces_and_brackets(self) -> None:
+        import pymupdf
+        with TemporaryDirectory() as tmp:
+            # The macOS data folder is under "Application Support"; Windows
+            # profiles and project folders can contain spaces and brackets too.
+            root = Path(tmp) / "Application Support (test)"
+            root.mkdir()
+            pdf = root / "Figure.pdf"
+            with pymupdf.open() as document:
+                page = document.new_page()
+                for line in range(12):
+                    page.insert_text((72, 72 + 14 * line), f"Body line {line} keeps native text on this page.")
+                # Rectangles only, so pymupdf4llm saves a figure without running OCR.
+                for i in range(8):
+                    page.draw_rect(
+                        pymupdf.Rect(80 + 40 * i, 520 - 30 * i, 110 + 40 * i, 560),
+                        color=(0, 0, 0), fill=(i / 8, 0.4, 1 - i / 8),
+                    )
+                document.save(pdf)
+            out = root / ".Figure.pdf.md"
+            bundle = root / ".Figure.pdf_files"
+            # A fresh process loads the real pymupdf4llm; other tests replace
+            # pymupdf modules in this one. The text fallback saves no figures.
+            with mock.patch.object(pdf_extract, "_multiprocessing_context", return_value=multiprocessing.get_context("spawn")):
+                pdf_extract.convert_with_pymupdf(pdf, out, bundle, batch_timeout_s=60)
+
+            figures = [path.name for path in bundle.glob("*.png")]
+            self.assertEqual(len(figures), 1)
+            text = out.read_text(encoding="utf-8")
+            self.assertIn(f"]({bundle.name}/{figures[0]})", text)
+            self.assertIn("Body line 11", text)
+
     def test_pymupdf_converter_resumes_completed_batches(self) -> None:
         rich = types.ModuleType("pymupdf4llm")
 

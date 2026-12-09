@@ -27,6 +27,7 @@ on stderr.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import faulthandler
 import gc
 import json
@@ -39,7 +40,7 @@ import sys
 import tempfile
 import traceback
 from pathlib import Path
-from typing import Any
+from typing import Any, Iterator
 
 DEFAULT_BATCH_SIZE = 4
 DEFAULT_OCR_DPI = 300
@@ -453,15 +454,20 @@ def _convert_batch_worker(args: tuple[str, list[int], int, int, str, str, float]
         # If rich layout initialization fails, fall back to plain PyMuPDF + OCR.
         import pymupdf4llm  # type: ignore[import-not-found]
 
-        md = pymupdf4llm.to_markdown(
-            str(pdf_path),
-            write_images=True,
-            image_path=str(batch_bundle),
-            image_format="png",
-            ocr_dpi=ocr_dpi,
-            pages=page_batch,
-            page_chunks=True,
-        )
+        # pymupdf4llm replaces spaces, brackets and dashes in an image path
+        # that is not under the working directory, then saves to the altered
+        # path, which does not exist. An empty image_path saves bare file
+        # names into the working directory, so run from inside the bundle.
+        with _working_directory(batch_bundle):
+            md = pymupdf4llm.to_markdown(
+                str(pdf_path.absolute()),
+                write_images=True,
+                image_path="",
+                image_format="png",
+                ocr_dpi=ocr_dpi,
+                pages=page_batch,
+                page_chunks=True,
+            )
     except Exception as err:
         shutil.rmtree(batch_bundle, ignore_errors=True)
         return _convert_batch_plain_text_worker(args, _rich_fallback_reason(err))
@@ -503,6 +509,16 @@ def _convert_batch_plain_text_worker(
         shutil.rmtree(batch_bundle, ignore_errors=True)
         raise
     return _store_batch(args, batch_bundle, batch_text.strip(), has_text)
+
+
+@contextlib.contextmanager
+def _working_directory(directory: Path) -> Iterator[None]:
+    previous = os.getcwd()
+    os.chdir(directory)
+    try:
+        yield
+    finally:
+        os.chdir(previous)
 
 
 def _new_batch_bundle(bundle_name: str, batch_index: int, tmp_parent_raw: str) -> Path:
@@ -661,9 +677,9 @@ def convert_with_pymupdf(
     batch_timeout_s: float = DEFAULT_BATCH_TIMEOUT_S,
 ) -> None:
     """`pymupdf4llm.to_markdown` writes a markdown document and dumps
-    each figure / chart region as a PNG into `image_path`. We point
-    it at the dot-prefixed bundle dir and then rewrite the absolute
-    image URLs it emits into bundle-relative refs so the resulting
+    each figure / chart region as a PNG. Each batch runs it inside its
+    own scratch bundle, and the bare image names it emits are rewritten
+    into refs relative to the dot-prefixed bundle dir so the resulting
     markdown stays portable when the folder moves."""
     out_path.parent.mkdir(parents=True, exist_ok=True)
     bundle_dir.parent.mkdir(parents=True, exist_ok=True)
