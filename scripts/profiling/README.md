@@ -321,16 +321,30 @@ them, papers whose pages need OCR fail to prepare and the run fails.
 
 **What it does**
 
-1. Builds a project with the 50 papers under `papers/` and 300 generated
-   Markdown notes (`--notes`) with one fixed modification time.
+1. Builds a project with one fixed modification time:
+   - the 50 papers under `papers/`;
+   - under `fixtures/`, three image-only PDFs (the first two pages of three
+     papers rendered as images with PyMuPDF, so preparation must use OCR); an
+     HTML file whose body text must match while its markup, style and script
+     must not; and a Word document whose body text must match;
+   - 300 generated Markdown notes (`--notes`).
 2. **Preparation**, once per invocation: starts the host, opens the project and
-   waits until every paper is prepared or has failed, through the real
-   scheduler and extractor.
+   waits until every PDF and the Word document is prepared or has failed,
+   through the real scheduler and extractor. As soon as the first paper is
+   prepared, it runs the query set once, **during preparation**, and records
+   each query's time and file count and whether preparation was still running
+   when the queries ended.
 3. **Search and reads**, `--runs` times (default 2), each after a host restart:
    - runs each query in `pdf-search-expected.json` once (first search), then
      `--repeats` times (default 10) for the median and p95;
-   - reads the prepared text of 10 papers through `/api/project/file`, the
-     route an agent's `read_file` uses, and hashes it.
+   - reads the prepared text of 10 papers, the three image-only PDFs and the
+     Word document through `/api/project/file`, the route an agent's
+     `read_file` uses, and hashes it;
+   - measures **freshness**: the time from saving a note through the editor's
+     save route, and from writing a new note straight to disk (as another
+     editor or an agent's shell would), until keyword search returns it. No
+     sync is requested; 30 seconds without a result is recorded as `null`.
+     The project is restored afterwards.
    Queries go through `/api/project/keyword-search`, the Search UI's "By
    keyword" route. The type-filtered query uses `/api/project/search` in
    keyword mode, the route of MCP `search_project`.
@@ -338,15 +352,28 @@ them, papers whose pages need OCR fail to prepare and the run fails.
    results to `snapshot-<label>.json`. Every run must return the same results
    as run 1.
 
-The command exits with an error when a paper fails to prepare, a known answer
+The command exits with an error when a source fails to prepare, a known answer
 is wrong, or runs disagree.
+
+**Without MFS**
+
+`pnpm profile:pdf-search --label before --without-mfs` checks the first
+requirement of the MFS removal plan's PR 1: with MFS unavailable, a newly added
+PDF can still be discovered, prepared and read through `read_file`. It starts
+the host with a daemon command that exits at once, opens a small project, adds
+one paper, asks for a sync as a window focus or an agent's reindex would, and
+waits up to 120 seconds for the paper's prepared text. It writes one
+`without-mfs` record and exits with an error when the paper is not readable.
+Before PR 1 this is the expected result: the sync fails because MFS exited, and
+the paper is never discovered. It takes about two minutes and uses its own
+`work-without-mfs/` folder.
 
 **Output**
 
 `profiling.nosync/pdf-search/results.jsonl` holds one `preparation` record
-(host startup, time to the first and to all prepared papers, failed and empty
-counts) and one `search` record per run (first, median and p95 time per query;
-read median and p95).
+(host startup, time to the first prepared paper and to all prepared sources,
+failed and empty counts, the search during preparation) and one `search` record
+per run (first, median and p95 time per query; read median and p95; freshness).
 
 - Timings: `pnpm profile:compare pdf-search --labels before,after`.
 - Results: `pnpm profile:pdf-search --diff before,after` lists every missing or
@@ -356,32 +383,40 @@ read median and p95).
 A snapshot difference is not automatically a regression, but the change that
 introduces it must explain it. A known-answer failure is always a defect.
 
-**Reference ranges** (Windows 11, Ryzen 5 5600H, 8 GB, `caff4f43` with MFS,
-one preparation and two search runs; a second preparation returned an
-identical snapshot)
+**Reference ranges** (Windows 11, Ryzen 5 5600H, 8 GB, `b889ef7f` with MFS,
+one preparation, two search runs and a `--reuse` run, all with identical
+snapshots)
 
 | Metric | Measured |
 |---|---|
-| Host startup | 3.6–5.4 s |
-| Preparation of 50 papers, first / all | 15.5 s / 937 s, 0 failed |
-| Search that stops at the 500-match limit (`the`, `network`), median | 348–405 ms |
-| Search that reads every file (rare word, phrase, no match), median | 4.18–4.67 s |
-| Type-filtered search, median | 2.99–3.03 s |
-| Prepared read, median | 5.3–5.4 ms |
+| Host startup | 3.9–9.5 s |
+| Preparation of 54 sources, first paper / all | 67.9 s / 1,220 s, 0 failed |
+| Search during preparation (first paper prepared), per query | 0.04–2.8 s; preparation still running |
+| Search that stops at the 500-match limit early (`the`, `network`), median | 243–424 ms |
+| Search that reaches the limit late (`Theorem`), median | 3.26–3.41 s |
+| Search that reads every file (rare word, phrase, no match, fixtures), median | 4.15–4.78 s |
+| Type-filtered search, median | 3.10–3.14 s |
+| Prepared read, median | 6.2–7.8 ms |
+| Freshness, note saved through the editor | 4.5–4.7 s (about one full search) |
+| Freshness, note written straight to disk | not found within 30 s |
+| `--without-mfs` | fails: the sync returns HTTP 500 "MFS daemon exited" and the new paper is never discovered |
 
-On this machine, most page batches log "pymupdf4llm rich extraction
-unavailable" and use the text and OCR fallback, so preparation time reflects
-that path.
+The image-only fixtures are queued before the papers, so the first paper waits
+for their OCR. On this machine, most page batches log "pymupdf4llm rich
+extraction unavailable" and use the text and OCR fallback, so preparation time
+reflects that path.
 
 **Options**
 
 - `--keep` keeps the prepared project, profile and `host.log` under
   `profiling.nosync/pdf-search/work/`.
 - `--reuse` skips preparation and searches the project a `--keep` run
-  prepared. A run whose preparation did not finish is not reused. Preparation takes most of a run (about 16 minutes on a 6-core
-  Windows laptop), so use it when only search or reads changed. It writes no
-  `preparation` record.
-- `--port` (default 8191), `--notes` (default 300).
+  prepared. A run whose preparation did not finish, or that built a different
+  set of sources, is not reused. Preparation takes most of a run (about 16
+  minutes on a 6-core Windows laptop), so use it when only search or reads
+  changed. It writes no `preparation` record.
+- `--port` (default 8191), `--notes` (default 300, at least 1: the freshness
+  check edits the first note).
 
 ## Scenario: local speech
 

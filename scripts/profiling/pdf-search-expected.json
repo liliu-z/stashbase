@@ -1,5 +1,5 @@
 {
-  "description": "Query set and known answers for the pdf-search profiling scenario. Each answer was checked against the paper itself. A run fails when any answer is wrong.",
+  "description": "Query set and known answers for the pdf-search profiling scenario. Each answer was checked against the paper or fixture itself. A run fails when any answer is wrong.",
   "queries": [
     { "name": "common", "query": "the", "expect": { "truncated": true } },
     { "name": "term", "query": "network", "expect": { "minFiles": 20 } },
@@ -26,6 +26,15 @@
       "types": ["pdf"],
       "expect": { "minFiles": 24, "onlyExtension": ".pdf" }
     },
-    { "name": "no-match", "query": "zzqxjv", "expect": { "files": [], "truncated": false } }
+    { "name": "no-match", "query": "zzqxjv", "expect": { "files": [], "truncated": false } },
+    {
+      "name": "ocr",
+      "query": "MADUV",
+      "expect": { "files": ["fixtures/scanned-2501.04292v3.pdf", "papers/2501.04292v3.pdf"] }
+    },
+    { "name": "html-body", "query": "quillwort", "expect": { "files": ["fixtures/wetland-survey.html"] } },
+    { "name": "html-markup", "query": "marshwren", "expect": { "files": [] } },
+    { "name": "html-script", "query": "kestrelcount", "expect": { "files": [] } },
+    { "name": "docx-body", "query": "sandpiper", "expect": { "files": ["fixtures/tide-ledger.docx"] } }
   ]
 }
