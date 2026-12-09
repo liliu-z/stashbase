@@ -1,9 +1,12 @@
 import { LoaderCircle } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 
 import { Button } from '@/components/ui/button';
 import { filesFailure } from '@/features/workspace/application/failure-messages';
-import { FailureNotice } from '@/shared/ui/failure-notice';
+import type { FailureView } from '@/shared/domain/feature-error';
+import { FailureLine, FailureNotice } from '@/shared/ui/failure-notice';
+
+import { ClipboardFailure } from './file-tree-clipboard';
 
 const SLOW_LOADING_NOTICE_MS = 4_000;
 
@@ -81,7 +84,7 @@ export function FileTreeUnavailable({ error, onRetry }: FileTreeUnavailableProps
   );
 }
 
-export function FileTreeSkippedLinks({ paths }: { paths: readonly string[] }) {
+function FileTreeSkippedLinks({ paths }: { paths: readonly string[] }) {
   if (paths.length === 0) return null;
   return (
     <details className="px-2 pt-2 text-caption text-muted-foreground">
@@ -96,5 +99,33 @@ export function FileTreeSkippedLinks({ paths }: { paths: readonly string[] }) {
         ))}
       </ul>
     </details>
+  );
+}
+
+export function FileTreeStatusFooter({
+  clipboardRefused,
+  importRefusals,
+  linksSkipped,
+  refusal,
+  revealError,
+}: {
+  clipboardRefused: boolean;
+  importRefusals?: ReactNode;
+  linksSkipped: readonly string[];
+  refusal: FailureView | null;
+  revealError: string | null;
+}) {
+  return (
+    <>
+      {refusal && <FailureNotice className="px-2 pt-2" failure={refusal} />}
+      <FileTreeSkippedLinks paths={linksSkipped} />
+      {revealError && (
+        <FailureLine className="px-2 pt-2" tone="input">
+          {revealError}
+        </FailureLine>
+      )}
+      {clipboardRefused && <ClipboardFailure />}
+      {importRefusals}
+    </>
   );
 }

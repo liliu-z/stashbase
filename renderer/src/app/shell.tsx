@@ -52,6 +52,7 @@ import { useFolderRefresh } from './composition/folder/use-folder-refresh';
 import { useTreeFollowsDocument } from './composition/folder/use-tree-follows-document';
 import { useTurnReview } from './composition/folder/use-turn-review';
 import { useGalleryShop } from './composition/gallery/use-gallery-shop';
+import { folderScopeUsage } from './composition/layout/folder-scope-usage';
 import { useTabMenuActions } from './composition/layout/use-tab-menu-actions';
 import { WorkspaceDialogs } from './composition/layout/workspace-dialogs';
 import { WorkspaceLayout } from './composition/layout/workspace-layout';
@@ -202,24 +203,13 @@ function WorkspaceWindow() {
     newTab,
   });
 
+  const scopeUsage = folderScopeUsage(dependencies.recordUsage, () => entry.open());
   const entry = useProjectEntry(
     dependencies.project.folderPicker,
     workspaceDeps.adapters.lifecycle,
     workspaceDeps.adapters.githubImport,
     workspaceDeps.adapters.project,
-    ({ outcome, warningKind }) => {
-      dependencies.recordUsage({
-        event: 'project_folder_scope',
-        stage: 'dialog',
-        outcome,
-        warning_kind:
-          warningKind === 'broad-root'
-            ? 'broad_root'
-            : warningKind === 'large-folder'
-              ? 'large_folder'
-              : 'slow_folder',
-      });
-    },
+    scopeUsage.recordDialogDecision,
   );
   useProjectEntryReceiver(
     workspaceDeps.adapters.project,
@@ -361,22 +351,9 @@ function WorkspaceWindow() {
             navigator={chrome.navigator}
             notices={notices.corner}
             onBrowseGallery={gallery.browse}
-            onChooseAnotherFolder={() => {
-              dependencies.recordUsage({
-                event: 'project_folder_scope',
-                stage: 'loading',
-                outcome: 'switch_folder',
-              });
-              entry.open();
-            }}
+            onChooseAnotherFolder={scopeUsage.chooseAnotherFolder}
             onReprocess={refresh.reprocess}
-            onSlowLoadingNotice={() =>
-              dependencies.recordUsage({
-                event: 'project_folder_scope',
-                stage: 'loading',
-                outcome: 'slow_notice_shown',
-              })
-            }
+            onSlowLoadingNotice={scopeUsage.recordSlowLoadingNotice}
             projectEntry={entry}
             settings={chrome.settings}
             sources={sources}

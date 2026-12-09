@@ -159,7 +159,7 @@ export function isBroadRootFolder(
   return false;
 }
 
-export type FolderScopeInspectOutcome =
+type FolderScopeInspectOutcome =
   | 'clear'
   | 'broad_root'
   | 'large_folder'

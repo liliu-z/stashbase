@@ -1,4 +1,4 @@
-import { useCallback, useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 
 import type { TreeRow } from '@/features/workspace/domain/tree';
 
@@ -66,4 +66,36 @@ export function useTreeRowFocus(renderedPathKey: string): TreeRowFocus {
   const reset = useCallback(() => setRovingPath(null), []);
 
   return { focus, registerRow, reset, rovingPath, setRovingPath };
+}
+
+export function useProximityRowRegistration(
+  treeElement: RefObject<HTMLDivElement | null>,
+  registerItem: (index: number, element: HTMLElement | null) => void,
+  layoutRevision: number,
+  naming: unknown,
+  renderedPathKey: string,
+) {
+  useLayoutEffect(() => {
+    const rows = Array.from(
+      treeElement.current?.querySelectorAll<HTMLElement>('[data-proximity-index]') ?? [],
+    ).filter((row) => row.closest('[data-tree-exiting]') === null);
+    const indexOf = (row: HTMLElement) => Number(row.dataset.proximityIndex);
+    rows.forEach((row) => registerItem(indexOf(row), row));
+    return () => rows.forEach((row) => registerItem(indexOf(row), null));
+  }, [layoutRevision, naming, registerItem, renderedPathKey, treeElement]);
+}
+
+/** A settled mutation hands focus to the row it produced, once the refreshed listing shows it. */
+export function useSettledRowFocus(
+  settledPath: string | null,
+  consumeSettledPath: () => void,
+  renderedRows: readonly TreeRow[],
+  renderedPathKey: string,
+  focus: (path: string | null) => void,
+) {
+  useEffect(() => {
+    if (!settledPath || !renderedRows.some((row) => row.node.path === settledPath)) return;
+    focus(settledPath);
+    consumeSettledPath();
+  }, [consumeSettledPath, focus, renderedPathKey, renderedRows, settledPath]);
 }
