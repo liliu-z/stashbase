@@ -132,3 +132,44 @@ test('sources are searched in UTF-8 byte order of their paths, as MFS ordered do
   const result = await grepFolder('needle', root, plain);
   assert.deepEqual(result.files.map((file) => file.path), ['z.md', 'é.md', '.md', '😀.md']);
 });
+
+test('a nested registered project owns its files, scopes stay inside the project, and scope case follows the disk', async (t) => {
+  const { writeAppConfigStrict } = await import('../app-config.ts');
+  const root = project(t, { 'a.md': 'needle', 'inner/b.md': 'needle', 'sub/c.md': 'needle' });
+  const inner = path.join(root, 'inner');
+  const openedAt = '2026-01-01T00:00:00Z';
+  writeAppConfigStrict({ recentFolders: [{ path: root, openedAt }, { path: inner, openedAt }] });
+  t.after(() => writeAppConfigStrict({ recentFolders: [] }));
+
+  assert.deepEqual((await grepFolder('needle', root, plain)).files.map((file) => file.path), ['a.md', 'sub/c.md']);
+  assert.deepEqual((await grepFolder('needle', inner, plain)).files.map((file) => file.path), ['b.md']);
+  assert.deepEqual(
+    (await grepFolder('needle', root, { ...plain, pathPrefix: path.join(root, 'sub') })).files.map((file) => file.path),
+    ['sub/c.md'],
+  );
+  await assert.rejects(
+    grepFolder('needle', inner, { ...plain, pathPrefix: path.join(root, 'sub') }),
+    /outside the bound folder/,
+  );
+  if (process.platform === 'win32') {
+    // A scope typed in another case names the same folder on a case-insensitive disk.
+    assert.deepEqual(
+      (await grepFolder('needle', root, { ...plain, pathPrefix: path.join(root, 'SUB') })).files.map((file) => file.path),
+      ['sub/c.md'],
+    );
+  }
+});
+
+test('an unprepared PDF is skipped without marking the result incomplete, and an abort mid-scan stops the search', async (t) => {
+  const notes = Object.fromEntries(Array.from({ length: 40 }, (_, index) => [`notes/${index}.md`, 'needle']));
+  const root = project(t, { 'paper.pdf': '%PDF-1.4 needle', ...notes });
+  const result = await grepFolder('needle', root, plain);
+  assert.equal(result.files.length, 40);
+  assert.equal(result.files.some((file) => file.path === 'paper.pdf'), false);
+  assert.equal(result.truncated, false);
+
+  const controller = new AbortController();
+  const search = grepFolder('needle', root, { ...plain, signal: controller.signal });
+  setImmediate(() => controller.abort());
+  await assert.rejects(search, { name: 'AbortError' });
+});
