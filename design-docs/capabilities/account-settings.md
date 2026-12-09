@@ -318,9 +318,17 @@ credits are temporarily held and directs the reader to their available balance.
 ## Other Settings Decisions
 
 - Microsoft Store installations receive application updates through the Store.
-  General settings explains that ownership and offers Open Microsoft Store.
+  General settings explains that ownership and offers **Open Microsoft Store**.
   It does not offer the application's automatic update switch or an EXE download.
-  Native Agent runtime updates retain their existing owner and preferences.
+  While the application stays open, Store installations periodically check the
+  published Store version feed (with the same startup delay, 15-minute cadence,
+  and five-minute foreground/wake throttle as direct builds) without downloading
+  or installing outside the Store. When a newer Store version is published, the
+  sidebar footer (or Welcome notice strip) announces it and offers **Open
+  Microsoft Store**, and General settings reflects the same available version;
+  dismissing hides that version until a newer Store release appears, and check
+  failures stay quiet. Native Agent runtime updates retain their existing owner
+  and preferences.
 - Automatic update checks run throughout an open application, every 15 minutes
   and on foreground return or system wake, with a shared five-minute activity
   throttle. Disabling automatic checks still permits a manual check at any time.

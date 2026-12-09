@@ -105,6 +105,16 @@ MakeAppx build and Partner Center acceptance passed, and submission
 1152921505702500089 entered certification. Signed Store installation, first
 replies across all four Agents, OAuth/billing return, native notifications and
 Store updates remain unverified until the corresponding runtime passes complete.
+In-app Store update notices (2026-12-09) read `/microsoft-store.json` published
+by `scripts/store-release.mjs --publish-cdn` from verified Partner Center
+`Published` submissions, announce `store-available` through the shared
+`UpdateNotice` (sidebar footer / Welcome strip) and General settings with **Open
+Microsoft Store**, keep check failures quiet, and stay isolated from
+`electron-updater`. Focused tests cover CDN manifest sync/non-downgrade,
+channel audit, main Store polling/validation, IPC projection, and renderer offer
+and dismissal behavior; live R2 publication and installed MSIX runtime checks
+remain unverified until the next hosted `release-channels.yml` run and Windows
+Store runtime pass.
 
 **Release channel automation (2026-11-25):** The release coordinator invokes
 `release-channels.yml` after publication. Store submission/tracking belongs to

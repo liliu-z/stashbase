@@ -2030,8 +2030,15 @@ justified and bounded. Stories/axe do not prove painted contrast or composition.
 ## Native Lifecycle and Updates
 
 Microsoft Store installations are identified by Electron's `process.windowsStore`.
-The update manager exposes a Store-managed state without NSIS checks, downloads,
-listeners or installation. The host owns the fixed Store listing URL. MSIX owns
+The update manager exposes Store-managed phases (`store` and `store-available`)
+without NSIS checks, downloads, `electron-updater` listeners, or installation.
+The host owns the fixed Store listing URL and reads only the CDN's published
+Store version manifest (`/microsoft-store.json`) through Electron's `net.fetch`
+with a bounded timeout, staying quiet on check failures. Release automation
+(`scripts/store-release.mjs`) is the sole writer of `/microsoft-store.json`,
+updating it only from verified Partner Center `Published` x64 submissions and
+never moving it backwards; `download-mirror.yml` continues to own `/latest.json`
+separately. MSIX owns
 protocol registration and the Windows notification identity; startup must not
 replace them with the ordinary installer registrations. Packaged runtime and
 stdio MCP remain the same full-trust processes, with data outside the read-only

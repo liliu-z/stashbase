@@ -565,7 +565,12 @@ To resume an upload manually, disable **check-only** and supply the original
 artifact run ID (or reuse its saved receipt). Ordinary release calls and scheduled
 runs use submission/tracking mode; manual checks default to read-only.
 
-`scripts/store-release.mjs` owns Store submission and tracking. It validates the
+`scripts/store-release.mjs` owns Store submission, tracking, and CDN Store
+version publication (`/microsoft-store.json` in `stashbase-downloads`, enabled by
+`--publish-cdn` on non-read-only runs). It only writes `/microsoft-store.json`
+from Partner Center's verified `Published` x64 submission (skipping unchanged or
+older versions), so Store builds never announce releases that are still in
+certification. It validates the
 Partner Center identity and the tagged commit's artifact workflow, verifies the
 MSIX hash and embedded identity/version, creates an upload ZIP, and retains the
 last published listing, pricing, age ratings, declarations and certification
@@ -599,7 +604,9 @@ Prefer the next version, or finish the already reviewed submission manually.
 `scripts/check-release-channels.mjs` verifies public platform assets, all three
 updater metadata files and sidecars, CDN manifest digests and public file sizes,
 both Homebrew architectures and checksums, and all four direct-installer platforms
-in a fresh browser. A Microsoft Store website button must point to this product's
+in a fresh browser. Once the Store channel reaches `success`, it also verifies
+that the CDN Store manifest at https://downloads.stashbase.ai/microsoft-store.json matches the published
+product ID and release version. A Microsoft Store website button must point to this product's
 listing; its static version label may lag while certification runs and never
 substitutes for the Windows installer check. The browser uses no account/profile and
 blocks telemetry. Store completion requires a matching x64 package in the last
