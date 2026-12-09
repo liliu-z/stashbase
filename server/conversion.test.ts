@@ -531,3 +531,57 @@ test('discoverCandidateSources checks freshness asynchronously and yields on tim
   await yielded;
   assert.equal(maybeYield(), undefined, 'slice clock resets after yielding');
 });
+
+test('missing extractor environment trips per-kind breaker, suppresses repeat warnings, and retries on interactive reprocess', async (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'stashbase-env-unavailable-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const { EnvironmentUnavailableConversionError, maybeConvert } = await import('./conversion.ts');
+  const { clearRecord, stoppedConversion } = await import('./conversion-status.ts');
+  const { setLogErrorReporter } = await import('./log.ts');
+  const [first, second, third] = ['a.jpg', 'b.jpg', 'c.jpg'].map((name) => path.join(root, name));
+  for (const source of [first, second, third]) fs.writeFileSync(source, 'img');
+  t.after(() => {
+    setLogErrorReporter(() => {});
+    clearRecord(first);
+    clearRecord(second);
+    clearRecord(third);
+  });
+
+  const warnings: string[] = [];
+  setLogErrorReporter((scope, args, level) => {
+    if (scope === 'conversion' && level === 'warn') warnings.push(String(args[0] ?? ''));
+  });
+
+  let available = false;
+  const ran: string[] = [];
+  const remedy = 'OCR engine is not installed. Run `pnpm setup:python-extract` and restart StashBase.';
+  const spec = {
+    kind: 'ocr_breaker_test',
+    lane: 'light' as const,
+    cost: 0,
+    matches: (name: string) => name.endsWith('.jpg'),
+    derivedNote: (source: string) => `${source}.md`,
+    convert: async (source: string) => {
+      ran.push(path.basename(source));
+      if (!available) throw new EnvironmentUnavailableConversionError(remedy);
+      fs.writeFileSync(`${source}.md`, 'extracted text');
+    },
+    cleanupDerived: (source: string) => fs.rmSync(`${source}.md`, { force: true }),
+  };
+
+  await maybeConvert(first, spec);
+  await maybeConvert(second, spec);
+  await maybeConvert(third, spec);
+  assert.deepEqual(ran, ['a.jpg'], 'subsequent images fail fast without spawning the missing OCR extractor');
+  assert.equal(warnings.length, 1, 'only the first missing-environment failure emits a warning');
+  for (const source of [first, second, third]) {
+    assert.equal(stoppedConversion(source)?.lastError, remedy);
+  }
+
+  // An explicit interactive retry re-probes the environment.
+  available = true;
+  clearRecord(first);
+  await maybeConvert(first, spec, { urgency: 'interactive' });
+  assert.deepEqual(ran, ['a.jpg', 'a.jpg']);
+  assert.equal(stoppedConversion(first), undefined);
+});

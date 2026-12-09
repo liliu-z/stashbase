@@ -129,9 +129,26 @@ export class TransientConversionError extends Error {
   }
 }
 
+/** Raised when a format's local runtime dependency is missing (for example
+ *  RapidOCR in a source checkout). Trips a per-kind breaker so queued files
+ *  record the same remedy without respawning the missing extractor or flooding
+ *  diagnostics for every file in the folder. */
+export class EnvironmentUnavailableConversionError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'EnvironmentUnavailableConversionError';
+  }
+}
+
 function isTransientConversionError(err: unknown): boolean {
   return err instanceof TransientConversionError;
 }
+
+function isEnvironmentUnavailableError(err: unknown): err is EnvironmentUnavailableConversionError {
+  return err instanceof EnvironmentUnavailableConversionError;
+}
+
+const unavailableKinds = new Map<string, string>();
 
 // A disk-full failure records PREPARATION_DISK_FULL_ERROR in place of the
 // extractor's raw stderr. Reconciliation retries it once there is room.
@@ -430,6 +447,12 @@ async function executeConversion(
       else markFailed(sourcePath, PREPARATION_DISK_FULL_ERROR);
       return 'settled';
     }
+    const unavailableMessage = retryFromVersion === undefined ? unavailableKinds.get(spec.kind) : undefined;
+    if (unavailableMessage !== undefined) {
+      if (!existsSync(absPath)) clearRecord(sourcePath);
+      else markFailed(sourcePath, unavailableMessage);
+      return 'settled';
+    }
     if (spec.extractor) extractorVersion = await spec.extractor.prepare(signal, context.yieldLane);
     signal.throwIfAborted();
     const current = sourceSignature(absPath);
@@ -444,6 +467,11 @@ async function executeConversion(
     if (diskFull) diskFull = !roomOnDisk();
     if (diskFull) {
       markFailed(sourcePath, PREPARATION_DISK_FULL_ERROR, extractorVersion);
+      return 'settled';
+    }
+    const unavailableAfterPrepare = retryFromVersion === undefined ? unavailableKinds.get(spec.kind) : undefined;
+    if (unavailableAfterPrepare !== undefined) {
+      markFailed(sourcePath, unavailableAfterPrepare, extractorVersion);
       return 'settled';
     }
     if (retryFromVersion !== undefined) {
@@ -569,7 +597,11 @@ async function executeConversion(
     try { spec.cleanupDerived?.(absPath); } catch (cleanupErr: unknown) {
       log.warn(`${spec.kind}: failed-conversion cleanup failed for ${absPath}:`, cleanupErr);
     }
-    log.warn(`${spec.kind}: failed for ${absPath}:`, error);
+    const unavailable = isEnvironmentUnavailableError(error);
+    if (!unavailable || !unavailableKinds.has(spec.kind)) {
+      if (unavailable) unavailableKinds.set(spec.kind, error.message);
+      log.warn(`${spec.kind}: failed for ${absPath}:`, error);
+    }
     // The raw stderr above stays in diagnostics; the user and Agent get the remedy.
     const full = isDiskFullError(error);
     if (full) diskFull = true;
@@ -632,6 +664,7 @@ export function maybeConvert(
   spec: ConversionSpec,
   options: { urgency?: ConversionUrgency; cost?: number } = {},
 ): Promise<void> | null {
+  if (options.urgency === 'interactive') unavailableKinds.delete(spec.kind);
   const sourcePath = sourcePathOf(absPath);
   if (scheduler.has(sourcePath)) {
     return runConversion(
