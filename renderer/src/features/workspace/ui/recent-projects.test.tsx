@@ -97,7 +97,7 @@ describe('RecentProjects', () => {
     }));
 
     const five = renderRecentProjects({ projects: fiveProjects });
-    expect(screen.queryByRole('textbox', { name: 'Filter recent projects' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Filter recent' })).toBeNull();
     five.unmount();
 
     renderRecentProjects({
@@ -107,8 +107,9 @@ describe('RecentProjects', () => {
       ],
     });
 
-    const filter = screen.getByRole('textbox', { name: 'Filter recent projects' });
     const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: 'Filter recent' }));
+    const filter = screen.getByRole('textbox', { name: 'Filter recent projects' });
     // Matches the displayed parent path (~) rather than hidden home username segments.
     await user.type(filter, '~/work');
     expect(recentList().getAllByRole('listitem')).toHaveLength(1);
@@ -117,7 +118,7 @@ describe('RecentProjects', () => {
     await user.type(filter, '-missing');
     expect(screen.getByText('No matching projects.')).not.toBeNull();
 
-    await user.click(screen.getByRole('button', { name: 'Clear filter' }));
+    await user.click(screen.getByRole('button', { name: 'Close filter' }));
     expect(recentList().getAllByRole('listitem')).toHaveLength(6);
   });
 });

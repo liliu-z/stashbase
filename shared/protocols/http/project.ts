@@ -41,9 +41,38 @@ export const projectRevealFolderRequestSchema = z
 
 export const projectRevealFolderResponseSchema = z.object({}).strict();
 
+const projectCreateErrorCodeSchema = z.enum([
+  'DESTINATION_EXISTS',
+  'INVALID_FOLDER_NAME',
+  'INVALID_LOCATION',
+  'CREATE_FAILED',
+]);
+
+export const projectCreateRequestSchema = z
+  .object({
+    location: folderPathSchema.optional(),
+    name: z.string().trim().min(1).max(64),
+  })
+  .strict();
+
+export const projectCreateResponseSchema = z
+  .object({
+    path: folderPathSchema,
+  })
+  .strip();
+
+export const projectCreateFailureSchema = z
+  .object({
+    code: projectCreateErrorCodeSchema.optional(),
+    destination: z.object({ directory: z.boolean(), path: z.string().min(1) }).optional(),
+    error: z.string().trim().min(1).max(500),
+  })
+  .strip();
+
 export const projectFailureSchema = z.object({
   code: z.string().trim().min(1).max(64).optional(),
   error: z.string().trim().min(1).max(500),
 });
 
+export type ProjectCreateErrorCode = z.infer<typeof projectCreateErrorCodeSchema>;
 export type ProjectRegistrySnapshotWire = z.infer<typeof projectRegistrySnapshotSchema>;

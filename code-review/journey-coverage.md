@@ -1039,18 +1039,26 @@ Host/services: `electron/project/dialog.ts`, `electron/project/preload.ts`, `ser
   preload. Real Finder/Explorer OS drags and painted overlay inspection remain
   unproven.
 
-- **Welcome chrome & Recent row actions (2026-12-08):** With no folder open,
-  `workspace-layout.tsx` omits the sidebar and disables its toggle shortcut,
-  while `workspace-titlebar.tsx` surfaces compact Settings and Account controls
-  (`titlebar-account-controls.tsx`) sharing `account-menu-content.tsx` with the
-  sidebar footer. `recent-projects.tsx` opens a row on click, shares one
-  right-click and `"…"` row menu (reveal in file manager and destructive remove
-  from recent without deleting files), and shows a compact filter once more than
-  five projects are listed. `workspace-layout.test.tsx`,
+- **Welcome chrome, two-column entry & starter projects (2026-12-08; updated 2026-12-09):**
+  With no folder open, `workspace-layout.tsx` omits the sidebar and disables its
+  toggle shortcut, while `workspace-titlebar.tsx` surfaces an icon-only Settings
+  control (with Tooltip) alongside the Account control (`titlebar-account-controls.tsx`)
+  sharing `account-menu-content.tsx` with the sidebar footer. Welcome pairs
+  **Get started** (`Create a project`, opening the shared name/location
+  confirmation dialog in `import-github-dialog.tsx` backed by
+  `POST /api/projects/create` and `server/project-starter.ts`, scaffolding the
+  starter HTML guide, `AGENTS.md`, `CLAUDE.md`, setup workflow, profile,
+  work-notes folder, and past-work folder only into a brand-new directory
+  without touching existing folders, beside an inset dashed `Open folder` /
+  drop zone) with **Recent projects** (`recent-projects.tsx`, with single-line
+  rows, shared right-click/`"…"` row actions, and a seamless `CommandInput`
+  header filter toggle past five rows). `workspace-layout.test.tsx`,
   `titlebar-account-controls.test.tsx`, `recent-projects.test.tsx`,
-  `welcome.test.tsx`, `app.test.tsx`, and `smoke.cjs` cover these contracts;
-  visual inspection of the live Welcome titlebar and layout across window sizes
-  remains to be checked in the running app.
+  `welcome.test.tsx`, `use-project-entry.test.ts`, `github-import-api.test.ts`,
+  `server/project-starter.test.ts`, `app.test.tsx`, and `smoke.cjs` cover these
+  contracts; visual inspection of the live Welcome screen and newly created
+  starter `index.html` preview across window sizes and light/dark themes remains
+  to be checked in the running app.
 
 - **Launch reopens the last projects (2026-10-18):** main records the projects
   its windows show and reopens them, one window each, through the project-entry
@@ -1074,8 +1082,10 @@ Host/services: `electron/project/dialog.ts`, `electron/project/preload.ts`, `ser
   kept Markdown tab, quit cleanly, and restored both project and tab on relaunch.
   Telemetry reported unavailable, and both exits released the test port.
 
-- **Sidebar project switcher (2026-10-14):** the folder header's name opens a
-  menu of recent projects plus Open, Create, and Import from GitHub, driving the
+- **Sidebar project switcher (2026-10-14; updated 2026-12-09):** the folder
+  header's name opens a menu of recent projects plus Open and Create (the
+  standalone Import from GitHub entry was removed from Welcome and the switcher,
+  leaving Gallery Copy as the copy flow), driving the
   window's shared `useProjectEntry`; the leading folder glyph owns the fold.
   `sidebar.test.tsx` covers the routing to entry, the current project as a
   no-op, same-name disambiguation, the failure line, and Show in Finder
@@ -1088,7 +1098,7 @@ Host/services: `electron/project/dialog.ts`, `electron/project/preload.ts`, `ser
   macOS and Linux reveals remain undriven. An isolated macOS
   built-app pass opened a seeded project, chose another recent project from the
   switcher, and got a second window on it while the first kept its project and
-  closed the menu. Open, Create, and Import through the switcher reuse the
+  closed the menu. Open and Create through the switcher reuse the
   entry flow's existing evidence and were not driven again.
 - **Linux project entry (2026-10-13):** Main windows now keep the native menu
   visible on Linux, exposing File → New Window from an occupied project. The

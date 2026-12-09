@@ -91,24 +91,43 @@ describe('project welcome', () => {
 
   it('offers existing and new folder paths after membership settles', async () => {
     const chooseFolder = vi.fn(async () => ({ status: 'cancelled' as const }));
+    const create = vi.fn(async (name: string, location: string) => `${location}/${name}`);
+    const enterFolder = vi.fn(async () => undefined);
     renderWelcome({
       api: { load: vi.fn(async () => emptyProject) },
       folderPicker: folderPicker({ chooseFolder }),
+      githubImport: githubImportApi({ create }),
+      lifecycle: projectLifecycle({ enterFolder }),
     });
 
     const user = userEvent.setup();
     expect(await screen.findByRole('heading', { level: 1, name: 'StashBase' })).not.toBeNull();
-    expect(screen.getByText('Keep your context in one place for recurring work.')).not.toBeNull();
-    expect(screen.getByRole('heading', { level: 2, name: 'Recent' })).not.toBeNull();
+    expect(
+      screen.getByText(
+        'Stop re-explaining your work to AI. See your files update right beside chat.',
+      ),
+    ).not.toBeNull();
+    expect(screen.getByRole('heading', { level: 2, name: 'Get started' })).not.toBeNull();
+    expect(screen.getByRole('heading', { level: 2, name: 'Recent projects' })).not.toBeNull();
     expect(screen.getByText('Projects you open will appear here.')).not.toBeNull();
     expect(screen.queryByRole('list', { name: 'Recent projects' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Import from GitHub' })).toBeNull();
     await user.click(screen.getByRole('button', { name: 'Open a project' }));
-    expect(chooseFolder).toHaveBeenLastCalledWith(undefined);
+    expect(chooseFolder).toHaveBeenLastCalledWith();
 
     await user.click(screen.getByRole('button', { name: 'Create a project' }));
-    expect(chooseFolder).toHaveBeenLastCalledWith({
-      defaultPath: '/home/person',
-    });
+    const dialog = within(await screen.findByRole('dialog'));
+    await user.type(dialog.getByRole('textbox', { name: 'Project name' }), 'Client Notes');
+    const submit = dialog.getByRole('button', { name: 'Create project' }) as HTMLButtonElement;
+    await waitFor(() => expect(submit.disabled).toBe(false));
+    await user.click(submit);
+    const created = '/home/person/Documents/StashBase/Client Notes';
+    await waitFor(() => expect(enterFolder).toHaveBeenCalledWith(created, expect.any(AbortSignal)));
+    expect(create).toHaveBeenCalledWith(
+      'Client Notes',
+      '/home/person/Documents/StashBase',
+      expect.any(AbortSignal),
+    );
     expect(screen.queryByRole('alert')).toBeNull();
   });
 
@@ -167,9 +186,8 @@ describe('project welcome', () => {
       api: { load: vi.fn(async () => knownProject), openFolder },
     });
 
-    expect(await screen.findByRole('heading', { name: 'Recent' })).not.toBeNull();
+    expect(await screen.findByRole('heading', { name: 'Recent projects' })).not.toBeNull();
     expect(recentList().getAllByRole('listitem')).toHaveLength(2);
-    expect(screen.queryByText('Projects you open will appear here.')).toBeNull();
 
     const user = userEvent.setup();
     await user.click(screen.getByRole('button', { name: /^Writing/u }));
@@ -312,7 +330,7 @@ describe('project welcome', () => {
     expect(
       await screen.findByRole('heading', {
         level: 2,
-        name: 'Or start from a project in the Gallery',
+        name: 'Explore the Gallery',
       }),
     ).not.toBeNull();
     expect(screen.getByText('Widget Handbook')).not.toBeNull();
@@ -322,7 +340,7 @@ describe('project welcome', () => {
     expect(await screen.findByRole('heading', { level: 1, name: 'StashBase' })).not.toBeNull();
     expect(
       screen.queryByRole('heading', {
-        name: 'Or start from a project in the Gallery',
+        name: 'Explore the Gallery',
       }),
     ).toBeNull();
   });

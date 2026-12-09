@@ -42,7 +42,7 @@ function projectEntry(overrides: Partial<ProjectEntry> = {}): ProjectEntry {
     openDropped: vi.fn(),
     select: vi.fn(),
     copy: vi.fn(),
-    importDialog: { open: false, request: {} as never, close: vi.fn(), start: vi.fn() },
+    importDialog: { open: false, request: {} as never, close: vi.fn() },
     ...overrides,
   };
 }
@@ -129,7 +129,7 @@ describe('project sidebar', () => {
     expect(screen.getByRole('menuitemradio', { name: 'research. ~' })).not.toBeNull();
   });
 
-  it('opens, creates, and imports projects through the shared entry', async () => {
+  it('opens and creates projects through the shared entry', async () => {
     const entry = projectEntry();
     renderProject({ api: { load: vi.fn(async () => activeProject) }, entry });
     const user = userEvent.setup();
@@ -141,9 +141,9 @@ describe('project sidebar', () => {
     await choose('Open project…');
     expect(entry.open).toHaveBeenCalledOnce();
     await choose('Create project…');
-    expect(entry.create).toHaveBeenCalledWith('/project');
-    await choose('Import from GitHub…');
-    expect(entry.importDialog.start).toHaveBeenCalledOnce();
+    expect(entry.create).toHaveBeenCalledOnce();
+    await user.click(await screen.findByRole('button', { name: 'Switch project: Research' }));
+    expect(screen.queryByRole('menuitem', { name: /Import from GitHub/i })).toBeNull();
   });
 
   it('shows the current project in the file manager, and says when it cannot', async () => {

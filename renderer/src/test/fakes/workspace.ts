@@ -200,6 +200,7 @@ export function githubImportApi(overrides: Partial<GitHubImportPort> = {}): GitH
             ok: false as const,
           };
     },
+    create: vi.fn(async (folderName: string, location: string) => `${location}/${folderName}`),
     run: vi.fn(async (_url: string, folderName: string) => `/home/me/${folderName}`),
     ...overrides,
   };

@@ -19,15 +19,16 @@ import type { FailureView } from '@/shared/domain/feature-error';
 import { useRequestSignals } from '@/shared/runtime/use-request-signals';
 
 export interface GitHubImportView {
+  /** Whether the dialog is creating a brand-new starter project or copying a
+   *  Gallery entry. Both share the same folder-name and location confirmation. */
+  mode: 'create' | 'gallery';
   folderName: string;
-  /** The directory the copy is created in: the reader's choice, otherwise
-   *  where the last copy went, otherwise the folder home. */
+  /** The directory the project is created in: the reader's choice, otherwise
+   *  where the last project went, otherwise the folder home. */
   location: string | null;
-  /** The Gallery entry being copied. Its repository is fixed, so the URL is
-   *  not the reader's to see or change; null for an import from GitHub. */
+  /** The Gallery entry being copied, or null when creating a new project. */
   source: string | null;
   nameIssue: string | null;
-  urlIssue: string | null;
   failure: FailureView | null;
   canSubmit: boolean;
   pending: boolean;
@@ -39,7 +40,6 @@ export interface GitHubImportView {
   cancel(): void;
   chooseLocation(): void;
   setFolderName(next: string): void;
-  setUrl(next: string): void;
   submit(): void;
   openExisting(): void;
   startAnotherCopy(): void;
@@ -50,6 +50,7 @@ type Request =
   | { kind: 'drop'; file: File }
   | { kind: 'select'; path: string };
 type Draft = {
+  mode: 'create' | 'gallery';
   templateId?: string;
   url: string;
   name: string | null;
@@ -59,6 +60,7 @@ type Draft = {
   unknown: boolean;
 };
 const emptyDraft: Draft = {
+  mode: 'create',
   url: '',
   name: null,
   location: null,
@@ -98,17 +100,28 @@ export function useProjectEntry(
     };
   }, []);
 
-  const run = async (request: Request, copy = draft, homeDirectory?: string) => {
+  const run = async (request: Request, copy = draft) => {
     if (operation.current) return;
     const signal = signalFor('entry');
     operation.current = signal;
     setPendingRequest(request);
     setFailure(null);
     setConflict(null);
-    let acquired = request.kind === 'copy' ? copy.path : null;
+    let acquired = request.kind === 'copy' || request.kind === 'create' ? copy.path : null;
     try {
       let path: string;
-      if (request.kind === 'copy') {
+      if (request.kind === 'create') {
+        if (!acquired) {
+          const name = copy.name?.trim() ?? '';
+          const location = copy.location ?? remembered.data ?? null;
+          if (!name || importer.folderNameIssue(name) || !location) return;
+          acquired = await importer.create(name, location, signal);
+          void cache.invalidateQueries({ queryKey: COPY_LOCATION_KEY });
+          if (mounted.current && operation.current === signal)
+            setDraft({ ...copy, location, name, path: acquired, unknown: false });
+        }
+        path = acquired;
+      } else if (request.kind === 'copy') {
         if (!acquired) {
           const parsed = importer.readUrl(copy.url);
           const name = copy.name ?? (parsed.ok ? parsed.folderName : '');
@@ -133,9 +146,7 @@ export function useProjectEntry(
         }
         path = resolved.folderPath;
       } else {
-        const chosen = await picker.chooseFolder(
-          homeDirectory ? { defaultPath: homeDirectory } : undefined,
-        );
+        const chosen = await picker.chooseFolder();
         if (!mounted.current || operation.current !== signal || signal.aborted) return;
         if (chosen.status === 'cancelled') return;
         if (chosen.status === 'failed') {
@@ -151,7 +162,7 @@ export function useProjectEntry(
       await lifecycle.enterFolder(path, signal);
       if (mounted.current && operation.current === signal && !signal.aborted) {
         setDialogOpen(false);
-        if (request.kind === 'copy') setDraft(emptyDraft);
+        if (request.kind === 'copy' || request.kind === 'create') setDraft(emptyDraft);
       }
     } catch (error) {
       if (!mounted.current || operation.current !== signal) return;
@@ -171,8 +182,11 @@ export function useProjectEntry(
     }
   };
   const parsed = importer.readUrl(draft.url);
-  const folderName = draft.name ?? (parsed.ok ? parsed.folderName : '');
-  const nameIssue = folderName ? importer.folderNameIssue(folderName) : null;
+  const folderName =
+    draft.mode === 'create'
+      ? (draft.name ?? '')
+      : (draft.name ?? (parsed.ok ? parsed.folderName : ''));
+  const nameIssue = folderName.trim() ? importer.folderNameIssue(folderName.trim()) : null;
   const location = draft.location ?? remembered.data ?? null;
   const inputLocked = !!pendingRequest || !!draft.path || draft.unknown;
   const cancel = () => {
@@ -181,12 +195,12 @@ export function useProjectEntry(
     setDialogOpen(false);
   };
   const request: GitHubImportView = {
+    mode: draft.mode,
     url: draft.url,
     folderName,
     location,
     source: draft.source,
     nameIssue,
-    urlIssue: draft.url.trim() && !parsed.ok ? parsed.message : null,
     failure,
     retainedPath: draft.path,
     existingPath: conflict,
@@ -195,7 +209,10 @@ export function useProjectEntry(
     pending: pendingRequest !== null,
     canSubmit:
       !pendingRequest &&
-      (draft.path !== null || (parsed.ok && !!folderName && !nameIssue && !!location)),
+      (draft.path !== null ||
+        (draft.mode === 'create'
+          ? !!folderName.trim() && !nameIssue && !!location
+          : parsed.ok && !!folderName && !nameIssue && !!location)),
     cancel,
     chooseLocation: () => {
       if (inputLocked) return;
@@ -218,28 +235,22 @@ export function useProjectEntry(
         setConflict(null);
       })();
     },
-    setUrl: (url) => {
-      if (!operation.current && !draft.path && !draft.unknown) {
-        setDraft({ ...draft, url });
-        setFailure(null);
-        setConflict(null);
-      }
-    },
     startAnotherCopy: () => {
       if (operation.current) return;
       // A Gallery entry's repository is not on screen to type again, so its
       // next copy keeps the source, name and location for the reader to adjust.
       setDraft(
-        draft.source
+        draft.mode === 'gallery' && draft.source
           ? {
               ...emptyDraft,
+              mode: 'gallery',
               location: draft.location,
               name: draft.name,
               source: draft.source,
               ...(draft.templateId ? { templateId: draft.templateId } : {}),
               url: draft.url,
             }
-          : emptyDraft,
+          : { ...emptyDraft, location: draft.location, mode: 'create' },
       );
       setFailure(null);
       setConflict(null);
@@ -252,13 +263,13 @@ export function useProjectEntry(
       }
     },
     submit: () => {
-      void run({ kind: 'copy' });
+      void run({ kind: draft.mode === 'create' ? 'create' : 'copy' });
     },
     openExisting: () => {
       if (conflict) {
         const next = { ...draft, path: conflict };
         setDraft(next);
-        void run({ kind: 'copy' }, next);
+        void run({ kind: draft.mode === 'create' ? 'create' : 'copy' }, next);
       }
     },
   };
@@ -266,8 +277,18 @@ export function useProjectEntry(
     failure: dialogOpen ? null : (failure?.message ?? null),
     isPending: pendingRequest !== null,
     pendingRequest,
-    create: (directory: string) => {
-      void run({ kind: 'create' }, draft, directory);
+    create: () => {
+      if (operation.current) return;
+      if (draft.unknown) {
+        setDialogOpen(true);
+        return;
+      }
+      if (draft.mode !== 'create' || !draft.path) {
+        setDraft({ ...emptyDraft, mode: 'create' });
+      }
+      setFailure(null);
+      setConflict(null);
+      setDialogOpen(true);
     },
     open: () => {
       void run({ kind: 'open' });
@@ -289,15 +310,6 @@ export function useProjectEntry(
       open: dialogOpen,
       request,
       close: cancel,
-      start: () => {
-        if (!operation.current) {
-          // An unconfirmed Gallery copy is not an import someone began; a
-          // retained or unknown one still has to be settled first.
-          if (draft.source && !draft.path && !draft.unknown) setDraft(emptyDraft);
-          setDialogOpen(true);
-          setFailure(null);
-        }
-      },
     },
     // A Gallery copy waits for the reader to confirm its name and location;
     // nothing is downloaded until they do.
@@ -316,6 +328,7 @@ export function useProjectEntry(
             ? derived.folderName
             : source.name;
       const next =
+        draft.mode === 'gallery' &&
         draft.templateId === source.id &&
         draft.url === source.repo &&
         draft.name === name &&
@@ -323,6 +336,7 @@ export function useProjectEntry(
           ? draft
           : {
               ...emptyDraft,
+              mode: 'gallery' as const,
               name,
               source: source.name,
               url: source.repo,
@@ -340,7 +354,7 @@ export interface ProjectEntry {
   failure: string | null;
   isPending: boolean;
   pendingRequest: Request | null;
-  create(homeDirectory: string): void;
+  create(): void;
   open(): void;
   openDropped(files: FileList | readonly File[]): void;
   select(path: string): void;
@@ -349,6 +363,5 @@ export interface ProjectEntry {
     open: boolean;
     request: GitHubImportView;
     close(): void;
-    start(): void;
   };
 }

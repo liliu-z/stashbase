@@ -18,6 +18,12 @@ import {
   githubImportResultSchema,
   type GitHubImportErrorCode,
 } from '@/protocols/http/github-import';
+import {
+  projectCreateFailureSchema,
+  projectCreateRequestSchema,
+  projectCreateResponseSchema,
+  type ProjectCreateErrorCode,
+} from '@/protocols/http/project';
 
 const REFUSALS: Readonly<Record<GitHubImportErrorCode, string>> = {
   DOWNLOAD_FAILED: 'That repository could not be downloaded. Check your connection and try again.',
@@ -38,6 +44,15 @@ const REFUSALS: Readonly<Record<GitHubImportErrorCode, string>> = {
   PRIVATE_OR_NOT_FOUND: 'That repository is private or does not exist.',
   UNSUPPORTED_LFS: 'Repositories that use Git LFS are not supported yet.',
   UNSUPPORTED_SUBMODULES: 'Repositories with submodules are not supported yet.',
+};
+
+const CREATE_REFUSALS: Readonly<Record<ProjectCreateErrorCode, string>> = {
+  CREATE_FAILED:
+    'The project folder could not be created. Check destination permissions and disk space, then try again.',
+  DESTINATION_EXISTS:
+    'That folder already exists. Choose a different name, or open the existing folder.',
+  INVALID_FOLDER_NAME: 'That folder name cannot be used. Choose a different one.',
+  INVALID_LOCATION: 'That location is no longer available. Choose another one.',
 };
 
 export function createGitHubImportAdapter(client: HttpClient): GitHubImportPort {
@@ -62,6 +77,37 @@ export function createGitHubImportAdapter(client: HttpClient): GitHubImportPort 
       return parsed.ok
         ? { folderName: parsed.parsed.defaultFolderName, ok: true as const }
         : { message: parsed.message, ok: false as const };
+    },
+    async create(folderName, location, signal) {
+      const input = projectCreateRequestSchema.parse({ location, name: folderName });
+      let response;
+      try {
+        response = await client.request({
+          body: input,
+          method: 'POST',
+          path: '/api/projects/create',
+          signal,
+        });
+      } catch {
+        throw new ProjectImportError(CREATE_REFUSALS.CREATE_FAILED, 'refused');
+      }
+      if (response.status >= 200 && response.status < 300) {
+        const parsed = projectCreateResponseSchema.safeParse(response.body);
+        if (!parsed.success) throw new ProjectImportError(CREATE_REFUSALS.CREATE_FAILED, 'refused');
+        return parsed.data.path;
+      }
+      const failure = projectCreateFailureSchema.safeParse(response.body);
+      if (!failure.success || !failure.data.code) {
+        throw new ProjectImportError(CREATE_REFUSALS.CREATE_FAILED, 'refused');
+      }
+      const { code, destination } = failure.data;
+      throw new ProjectImportError(
+        code === 'DESTINATION_EXISTS' && destination?.directory === false
+          ? 'A file already uses that destination. Choose a different folder name.'
+          : CREATE_REFUSALS[code],
+        code === 'DESTINATION_EXISTS' ? 'conflict' : 'refused',
+        destination ?? null,
+      );
     },
     async run(url, folderName, location, signal, templateId) {
       const input = githubImportRequestSchema.parse({

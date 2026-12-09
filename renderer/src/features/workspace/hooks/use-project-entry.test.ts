@@ -184,11 +184,37 @@ describe('shared project entry', () => {
     );
   });
 
+  it('creates a starter project through the shared name/location dialog and enters it', async () => {
+    const create = vi.fn(async (name: string, location: string) => `${location}/${name}`);
+    const enterFolder = vi.fn(async (_path: string) => {});
+    const hook = renderHook(
+      () =>
+        useProjectEntry(
+          folderPicker(),
+          projectLifecycle({ enterFolder }),
+          githubImportApi({ create }),
+        ),
+      { wrapper: queryWrapper(createTestQueryClient()) },
+    );
+    act(() => hook.result.current.create());
+    expect(hook.result.current.importDialog.open).toBe(true);
+    expect(hook.result.current.importDialog.request.mode).toBe('create');
+    await waitFor(() => expect(hook.result.current.importDialog.request.location).toBe(HOME));
+    expect(hook.result.current.importDialog.request.canSubmit).toBe(false);
+
+    act(() => hook.result.current.importDialog.request.setFolderName('Weekly Notes'));
+    expect(hook.result.current.importDialog.request.canSubmit).toBe(true);
+    act(() => hook.result.current.importDialog.request.submit());
+    await waitFor(() => expect(hook.result.current.importDialog.open).toBe(false));
+    expect(create).toHaveBeenCalledWith('Weekly Notes', HOME, expect.any(AbortSignal));
+    expect(enterFolder).toHaveBeenCalledWith(`${HOME}/Weekly Notes`, expect.any(AbortSignal));
+  });
+
   it('treats native cancellation as no entry and shares the entry command with Recent', async () => {
     const { result, enterFolder, chooseFolder } = setup();
-    act(() => result.current.create('/home/person'));
+    act(() => result.current.open());
     await waitFor(() => expect(result.current.isPending).toBe(false));
-    expect(chooseFolder).toHaveBeenCalledWith({ defaultPath: '/home/person' });
+    expect(chooseFolder).toHaveBeenCalledWith();
     expect(enterFolder).not.toHaveBeenCalled();
     expect(result.current.failure).toBeNull();
     act(() => result.current.select('/arbitrary/.existing folder'));

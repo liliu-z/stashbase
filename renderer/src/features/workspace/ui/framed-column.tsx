@@ -1,4 +1,4 @@
-/** Framed card shared by the Welcome screen's Start and Recent columns. */
+/** Framed card shared by the Welcome screen's Get started and Recent projects columns. */
 import type { ReactNode } from 'react';
 
 import { useShape } from '@/lib/shape-context';
@@ -7,12 +7,13 @@ import { cn } from '@/lib/utils';
 export function FramedColumn({
   action,
   children,
-  hint,
+  header,
   title,
 }: {
   action?: ReactNode;
   children: ReactNode;
-  hint?: string;
+  /** Optional custom header row (exact h-11 height) replacing the default title row. */
+  header?: ReactNode;
   title: string;
 }) {
   const shape = useShape();
@@ -23,13 +24,14 @@ export function FramedColumn({
         shape.card,
       )}
     >
-      <div className="flex min-h-11 items-center justify-between gap-3 border-b border-border px-4 py-2">
-        <h2 className="text-caption font-medium tracking-wide text-muted-foreground uppercase">
-          {title}
-        </h2>
-        {action ??
-          (hint ? <span className="text-caption text-muted-foreground">{hint}</span> : null)}
-      </div>
+      {header ?? (
+        <div className="flex min-h-11 items-center justify-between gap-3 border-b border-border px-4 py-2">
+          <h2 className="text-caption font-medium tracking-wide text-muted-foreground uppercase">
+            {title}
+          </h2>
+          {action}
+        </div>
+      )}
       {children}
     </div>
   );

@@ -1,10 +1,11 @@
 /** The Welcome screen's Recent projects column: single-line rows, one shared
  *  right-click and "…" menu per row (Reveal + Remove from recent), and a
- *  compact filter once the list grows past the five visible rows. */
+ *  header search toggle once the list grows past the five visible rows. */
 import { ExternalLink, LoaderCircle, MoreHorizontal, Search, Trash2, X } from 'lucide-react';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 import { Button } from '@/components/ui/button';
+import { CommandInput } from '@/components/ui/command-menu';
 import {
   DropdownContent,
   DropdownMenu,
@@ -13,8 +14,8 @@ import {
   pointAnchor,
   type DropdownAnchor,
 } from '@/components/ui/dropdown';
-import { InputField, InputGroup } from '@/components/ui/input-group';
 import { MenuItem } from '@/components/ui/menu-item';
+import { Tooltip } from '@/components/ui/tooltip';
 import {
   displayFolderPath,
   folderName,
@@ -170,9 +171,22 @@ export function RecentProjects({
   revealLabel: string;
 }) {
   const [query, setQuery] = useState('');
+  const [filterOpen, setFilterOpen] = useState(false);
+  const filterField = useRef<HTMLDivElement>(null);
 
   const filterShown = projects.length > FILTER_THRESHOLD;
-  const normalized = filterShown ? query.trim().toLowerCase() : '';
+  const activeFilter = filterShown && filterOpen;
+  useEffect(() => {
+    if (!activeFilter) return;
+    filterField.current?.querySelector('input')?.focus();
+  }, [activeFilter]);
+
+  const closeFilter = () => {
+    setQuery('');
+    setFilterOpen(false);
+  };
+
+  const normalized = activeFilter ? query.trim().toLowerCase() : '';
   const visible = normalized
     ? projects.filter((member) => {
         const name = folderName(member.path).toLowerCase();
@@ -184,47 +198,71 @@ export function RecentProjects({
       })
     : projects;
 
-  const filterControl = filterShown ? (
-    <InputGroup className="w-44 shrink-0 gap-0" size="compact">
-      <InputField
-        action={
-          query ? (
-            <Button
-              aria-label="Clear filter"
-              className="size-5"
-              onClick={() => setQuery('')}
-              size="icon-compact"
-              variant="ghost"
-            >
-              <X aria-hidden="true" />
-            </Button>
-          ) : undefined
-        }
-        icon={Search}
-        label="Filter recent projects"
-        labelHidden
-        onChange={setQuery}
+  const headerAction = filterShown ? (
+    <Tooltip content="Filter recent" side="bottom">
+      <Button
+        aria-label="Filter recent"
+        onClick={() => setFilterOpen(true)}
+        size="icon-compact"
+        variant="ghost"
+      >
+        <Search aria-hidden="true" />
+      </Button>
+    </Tooltip>
+  ) : undefined;
+
+  const searchHeader = activeFilter ? (
+    <div
+      className="[&>div]:h-11 [&>div>svg]:size-3.5"
+      onBlur={(event) => {
+        if (query) return;
+        if (event.currentTarget.contains(event.relatedTarget)) return;
+        setFilterOpen(false);
+      }}
+      ref={filterField}
+    >
+      <CommandInput
+        aria-label="Filter recent projects"
+        autoComplete="off"
+        className="text-body"
+        onChange={(event) => setQuery(event.target.value)}
+        onKeyDown={(event) => {
+          if (event.key === 'Escape') {
+            event.preventDefault();
+            closeFilter();
+          }
+        }}
         placeholder="Filter recent…"
-        resting="outline"
+        spellCheck={false}
+        trailing={
+          <Button
+            aria-label="Close filter"
+            onClick={closeFilter}
+            size="icon-compact"
+            variant="ghost"
+          >
+            <X aria-hidden="true" />
+          </Button>
+        }
         value={query}
       />
-    </InputGroup>
+    </div>
   ) : undefined;
 
   return (
-    <FramedColumn action={filterControl} title="Recent">
+    <FramedColumn action={headerAction} header={searchHeader} title="Recent projects">
       {projects.length === 0 ? (
-        <p className="px-4 py-3 text-body leading-relaxed text-muted-foreground">
+        <p className="h-[14.25rem] shrink-0 px-4 py-3 text-body leading-relaxed text-muted-foreground">
           Projects you open will appear here.
         </p>
       ) : visible.length === 0 ? (
-        <p className="px-4 py-3 text-body leading-relaxed text-muted-foreground">
+        <p className="h-[14.25rem] shrink-0 px-4 py-3 text-body leading-relaxed text-muted-foreground">
           No matching projects.
         </p>
       ) : (
         <ul
           aria-label="Recent projects"
-          className="scroll-fade grid max-h-[14.25rem] grid-cols-[minmax(0,2fr)_minmax(0,3fr)] gap-x-3 overflow-y-auto p-1 [--scroll-fade-size:1rem]"
+          className="scroll-fade grid h-[14.25rem] shrink-0 grid-cols-[minmax(0,2fr)_minmax(0,3fr)] content-start gap-x-3 overflow-y-auto p-1 [--scroll-fade-size:1rem]"
         >
           {visible.map((member) => (
             <RecentRow

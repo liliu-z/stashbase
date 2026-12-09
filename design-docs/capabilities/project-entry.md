@@ -2,7 +2,7 @@
 
 ## Scope
 
-Open, Create, Recent, GitHub Import, and Gallery Copy converge on one local
+Open, Create, Recent, and Gallery Copy converge on one local
 project identity and window decision. Entry is complete when the workspace is
 usable; agent setup and indexing are independent.
 
@@ -30,7 +30,7 @@ usable; agent setup and indexing are independent.
   explicit removal forgets registration.
 - An occupied window keeps its project. Its sidebar's project name opens a
   switcher: recent projects, Show in Finder (the platform's file-manager name)
-  for the current project's folder, then Open, Create, and Import from GitHub.
+  for the current project's folder, then Open and Create.
   Each entry follows the window rule, so another project opens in its own window
   or focuses the window already showing it. File → New Window still opens Welcome, which
   also offers removal; keep that menu visible on Linux.
@@ -42,15 +42,16 @@ usable; agent setup and indexing are independent.
 
 | Entry | Work before the shared entry decision |
 |---|---|
-| Open / Create | Select an existing directory, or create one in the system picker. An empty project is valid. |
+| Open existing | Select an existing directory through the system picker (or drop one on Welcome). Existing folders are opened as-is without writing starter files. An empty project is valid. |
+| Create new | Confirm a project name and location (using the same confirmation dialog as Gallery Copy). StashBase creates a brand-new folder with a starter guide (`index.html`), `AGENTS.md`, `CLAUDE.md`, `workflows/setup.md`, `context/profile.md`, `context/work/`, and `past-work/`, registers it, and enters it. Existing destinations are refused without overwriting files. |
 | Welcome folder drop | Drop one local directory onto Welcome; preload resolves its path from the dropped `File` and main confirms it is a directory. Multi-item and non-directory drops are refused before entry; drops stay disabled while another entry or removal dialog is active. |
-| Recent | Resolve a remembered directory; retain the record if it is unavailable. Each row opens on click, shares one right-click and `"…"` menu (reveal in file manager, and remove from recent without deleting files), and gains a compact filter once the list exceeds the visible rows. |
-| GitHub / Gallery | Confirm the folder name and its location, then download a public repository’s default-branch file snapshot and register the local copy before attempting window entry. Nothing downloads before the confirmation. A Gallery copy names its entry and never shows the repository URL. |
+| Recent | Shown beside Start; resolves a remembered directory and retains the record if unavailable. Each row opens on click, shares one right-click and `"…"` menu (reveal in file manager, and remove from recent without deleting files), and gains a compact header filter toggle once the list exceeds the visible rows. |
+| Gallery Copy | Confirm the folder name and its location, then download a public repository’s default-branch file snapshot and register the local copy before attempting window entry. Nothing downloads before the confirmation. A Gallery copy names its entry and never shows the repository URL. |
 | MCP-created project | Explicit authorized creation registers a folder. Opening it follows ordinary entry; existing conversations keep their project. |
 
 The location starts where the last copy was created while that directory
 still exists, otherwise in the folder home, and the system folder picker
-changes it. GitHub Import and Gallery Copy require neither a local Git
+changes it. Gallery Copy requires neither a local Git
 installation nor a GitHub account. A copy contains project files without the source repository’s
 Git metadata or history; later upstream changes do not update it. Repositories
 using submodules or Git LFS remain unsupported.

@@ -13,7 +13,6 @@ import {
   ExternalLink,
   FilePlus,
   Folder,
-  FolderDown,
   FolderOpen,
   FoldVertical,
   FolderPlus,
@@ -276,13 +275,7 @@ export function ProjectSidebar({
               className={MENU_ROW}
               icon={Plus}
               label="Create project…"
-              onSelect={() => entry.create(homeDirectory)}
-            />
-            <MenuItem
-              className={MENU_ROW}
-              icon={FolderDown}
-              label="Import from GitHub…"
-              onSelect={entry.importDialog.start}
+              onSelect={entry.create}
             />
           </DropdownContent>
         </DropdownMenu>

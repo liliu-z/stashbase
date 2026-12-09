@@ -2,6 +2,7 @@
  *  folders, the three ways to add one, and the Gallery band the caller
  *  composes in. */
 import { useQuery } from '@tanstack/react-query';
+import { FolderDown, LoaderCircle, Plus } from 'lucide-react';
 import type { ReactNode } from 'react';
 
 import { Button } from '@/components/ui/button';
@@ -15,6 +16,9 @@ import { useFolderDrop } from '@/features/workspace/hooks/use-folder-drop';
 import type { ProjectEntry } from '@/features/workspace/hooks/use-project-entry';
 import { useRemoveFolder } from '@/features/workspace/hooks/use-remove-folder';
 import { useRevealFolder } from '@/features/workspace/hooks/use-reveal-folder';
+import { focusRing } from '@/lib/focus-ring';
+import { useShape } from '@/lib/shape-context';
+import { cn } from '@/lib/utils';
 import { Logo } from '@/shared/brand/logo';
 import { FailureLine } from '@/shared/ui/failure-notice';
 
@@ -46,6 +50,7 @@ export function ProjectWelcome({
   const project = useQuery(projectQuery(api));
   const removal = useRemoveFolder(api, lifecycle);
   const reveal = useRevealFolder(api);
+  const shape = useShape();
   const importDialog = folders.importDialog;
   const drop = useFolderDrop({
     disabled:
@@ -73,60 +78,7 @@ export function ProjectWelcome({
   // directories a smoke test or an import registers stay out of it, as they
   // do from the sidebar's switcher. They remain projects.
   const recent = project.data.projects.filter((member) => !isTemporaryFolderPath(member.path));
-  const creating = folders.pendingRequest?.kind === 'create';
   const opening = folders.pendingRequest?.kind === 'open';
-
-  // Each button is one verb; the row's text says what the verb acts on. The
-  // accessible name keeps the object, because a button read on its own has
-  // no row beside it.
-  const ways = [
-    {
-      action: (
-        <Button
-          aria-label="Open a project"
-          className="w-24 shrink-0"
-          disabled={folders.isPending}
-          loading={folders.isPending && opening}
-          onClick={folders.open}
-        >
-          Open
-        </Button>
-      ),
-      detail: 'Choose a local folder.',
-      title: 'Open a project',
-    },
-    {
-      action: (
-        <Button
-          aria-label="Create a project"
-          className="w-24 shrink-0"
-          disabled={folders.isPending}
-          loading={folders.isPending && creating}
-          onClick={() => folders.create(homeDirectory)}
-          variant="tertiary"
-        >
-          Create
-        </Button>
-      ),
-      detail: 'Create a new folder.',
-      title: 'Create a project',
-    },
-    {
-      action: (
-        <Button
-          aria-label="Import from GitHub"
-          className="w-24 shrink-0"
-          disabled={folders.isPending}
-          onClick={importDialog.start}
-          variant="tertiary"
-        >
-          Import
-        </Button>
-      ),
-      detail: 'Copy a public repository to your computer.',
-      title: 'Import from GitHub',
-    },
-  ];
 
   return (
     <>
@@ -143,30 +95,69 @@ export function ProjectWelcome({
                 <h1 className="brand-wordmark text-display">StashBase</h1>
               </div>
               <p className="mt-3 text-body leading-relaxed text-muted-foreground">
-                Keep your context in one place for recurring work.
+                Stop re-explaining your work to AI. See your files update right beside chat.
               </p>
             </div>
 
             <section aria-label="Choose a project" className="mt-10 w-full max-w-5xl">
               <div className="grid grid-cols-1 gap-6 @min-[44rem]:grid-cols-2">
-                {/* Rules run edge to edge, as they do in every framed list in the
-                 * app, so the inset lives on the rows rather than the frame. */}
-                <FramedColumn hint="Or drop a folder" title="Start">
+                <FramedColumn title="Get started">
                   <ul
                     aria-label="Add a project"
-                    className="flex flex-1 flex-col divide-y divide-border"
+                    className="@container grid flex-1 grid-cols-1 gap-4 @min-[24rem]:grid-cols-[1.25fr_1fr]"
                   >
-                    {ways.map((way) => (
-                      <li className="flex flex-1 items-center gap-4 px-4 py-3.5" key={way.title}>
-                        <div className="min-w-0 flex-1">
-                          <p className="text-body font-medium">{way.title}</p>
-                          <p className="mt-0.5 text-caption leading-snug text-muted-foreground">
-                            {way.detail}
-                          </p>
-                        </div>
-                        {way.action}
-                      </li>
-                    ))}
+                    <li className="flex flex-col justify-center py-6 pr-3 pl-5">
+                      <p className="text-body font-medium text-foreground">
+                        A structured folder in one click
+                      </p>
+                      <p className="mt-1 text-caption leading-relaxed text-muted-foreground">
+                        Then set up your context in chat.
+                      </p>
+                      <div className="mt-4">
+                        <Button
+                          aria-label="Create a project"
+                          disabled={folders.isPending}
+                          leadingIcon={Plus}
+                          onClick={folders.create}
+                          size="compact"
+                        >
+                          Create project
+                        </Button>
+                      </div>
+                    </li>
+                    <li className="mx-3.5 mb-3.5 flex @min-[24rem]:my-3.5 @min-[24rem]:mr-3.5 @min-[24rem]:ml-0">
+                      <button
+                        aria-label="Open a project"
+                        className={cn(
+                          'flex flex-1 cursor-pointer flex-col items-center justify-center gap-2 border border-dashed border-foreground/20 bg-surface-1/60 px-4 py-6 text-center transition-colors duration-fast outline-none hover:border-foreground/35 hover:bg-hover disabled:pointer-events-none disabled:opacity-50',
+                          shape.panel,
+                          focusRing(),
+                        )}
+                        disabled={folders.isPending}
+                        onClick={folders.open}
+                        type="button"
+                      >
+                        {opening ? (
+                          <LoaderCircle
+                            aria-hidden="true"
+                            className="size-5 text-muted-foreground motion-safe:animate-spin"
+                            strokeWidth={1.5}
+                          />
+                        ) : (
+                          <FolderDown
+                            aria-hidden="true"
+                            className="size-5 text-muted-foreground"
+                            strokeWidth={1.5}
+                          />
+                        )}
+                        <span className="flex flex-col gap-0.5">
+                          <span className="text-caption font-medium text-foreground">
+                            Open existing folder
+                          </span>
+                          <span className="text-caption text-muted-foreground">or drop here</span>
+                        </span>
+                      </button>
+                    </li>
                   </ul>
                 </FramedColumn>
 
@@ -202,7 +193,7 @@ export function ProjectWelcome({
 
             {gallery && (
               <section className="mt-10 w-full max-w-5xl">
-                <h2 className="text-title font-medium">Or start from a project in the Gallery</h2>
+                <h2 className="text-title font-medium">Explore the Gallery</h2>
                 <p className="mt-1 text-body leading-relaxed text-muted-foreground">
                   Find ideas for your own workflow.
                 </p>

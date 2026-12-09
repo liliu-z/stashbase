@@ -12,17 +12,16 @@ const view = (overrides: Partial<GitHubImportView>): GitHubImportView => ({
   folderName: 'LinkedIn Ghostwriter',
   inputLocked: false,
   location: '/Users/me/Documents/StashBase',
+  mode: 'gallery',
   nameIssue: null,
   pending: false,
   retainedPath: null,
   source: null,
   url: '',
-  urlIssue: null,
   cancel: () => undefined,
   chooseLocation: () => undefined,
   openExisting: () => undefined,
   setFolderName: () => undefined,
-  setUrl: () => undefined,
   startAnotherCopy: () => undefined,
   submit: () => undefined,
   ...overrides,
@@ -41,16 +40,20 @@ type Story = StoryObj<typeof meta>;
  *  and where it goes are asked, and nothing downloads until confirmed. */
 export const GalleryCopy: Story = {
   args: {
-    import: view({ source: 'LinkedIn Ghostwriter', url: 'https://github.com/owner/repo' }),
+    import: view({
+      mode: 'gallery',
+      source: 'LinkedIn Ghostwriter',
+      url: 'https://github.com/owner/repo',
+    }),
     onClose: () => undefined,
     open: true,
   },
 };
 
-/** The same acquisition from a pasted URL, with the same location row. */
-export const FromGitHub: Story = {
+/** Creating a brand-new local starter project with the same name and location row. */
+export const CreateProject: Story = {
   args: {
-    import: view({ folderName: 'repo', url: 'https://github.com/owner/repo' }),
+    import: view({ folderName: 'Client Research', mode: 'create', source: null, url: '' }),
     onClose: () => undefined,
     open: true,
   },

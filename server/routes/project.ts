@@ -40,11 +40,13 @@ import { noteTreeChanged } from '../watcher.ts';
 import { deleteDerivedForSource, deleteDerivedUnderFolder, type DerivedCleanupStats } from '../derived-store.ts';
 import { stopAgentRuntimesForFolder } from '../agent-contract.ts';
 import {
+  projectCreateRequestSchema,
   projectOpenFolderRequestSchema,
   projectRemoveFolderRequestSchema,
   projectRevealFolderRequestSchema,
 } from '../../shared/protocols/http/project.ts';
 import { GitHubImportError, importPublicGitHubRepository } from '../github-import.ts';
+import { createStarterProject, StarterProjectError } from '../project-starter.ts';
 
 const log = logger('routes/folder');
 
@@ -123,6 +125,27 @@ async function removeProjectFolder(rawPath: string): Promise<void> {
 export function mount(app: express.Express): void {
   app.get('/api/projects', async (_req, res) => {
     res.json(await getProjectRegistrySnapshot());
+  });
+
+  app.post('/api/projects/create', async (req, res) => {
+    const request = projectCreateRequestSchema.safeParse(req.body);
+    if (!request.success) {
+      res.status(400).json({ code: 'INVALID_FOLDER_NAME', error: 'Invalid project name.' });
+      return;
+    }
+    try {
+      res.json(await createStarterProject(request.data));
+    } catch (err: unknown) {
+      if (err instanceof StarterProjectError) {
+        res.status(err.status).json({
+          code: err.code,
+          error: err.message,
+          ...(err.destination ? { destination: err.destination } : {}),
+        });
+        return;
+      }
+      sendFolderOperationError(res, err);
+    }
   });
 
   app.post('/api/projects/open', async (req, res) => {
