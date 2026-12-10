@@ -58,17 +58,26 @@ let probeRequests = 0;
 export function readHostProbe(child) {
   const id = ++probeRequests;
   return new Promise((resolve, reject) => {
+    let settled = false;
     const finish = (error, value) => {
+      if (settled) return;
+      settled = true;
       clearTimeout(timer);
       child.off("message", answered);
+      child.off("exit", exited);
       if (error) reject(error);
       else resolve(value);
     };
     const answered = (message) => {
       if (message?.type === "stashbase-host-probe" && message.id === id) finish(null, { loop: message.loop, memory: message.memory });
     };
+    const exited = (code, signal) => {
+      finish(new Error(`The profiled host exited before answering the probe (${signal ? `signal ${signal}` : `code ${code}`}).`));
+    };
     const timer = setTimeout(() => finish(new Error("The host probe did not answer within 10 s.")), 10_000);
+    timer.unref?.();
     child.on("message", answered);
+    child.once("exit", exited);
     child.send({ type: "stashbase-host-probe", id }, (error) => error && finish(error));
   });
 }

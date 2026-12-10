@@ -1,5 +1,5 @@
-// Loaded into a profiled host with `--import` (see `startHostProbe` in
-// harness.mjs). Answers requests on the IPC channel with the event-loop delay
+// Loaded into a profiled host with `--import` (see `hostProbeArguments` and
+// `readHostProbe` in harness.mjs). Answers requests on the IPC channel with the event-loop delay
 // and utilisation since the previous request, and the host's memory. Product
 // code is unchanged; without an IPC channel this module does nothing.
 import { monitorEventLoopDelay, performance } from 'node:perf_hooks';

@@ -22,12 +22,12 @@ import { isolatedEnvironment } from '../testing/environment.ts';
 import { pythonBin } from '../../server/python-host.ts';
 
 const options = parseArguments(process.argv.slice(2), {
-  label: '', runs: 2, repeats: 10, download: false, corpus: '', notes: 0, port: 8191, keep: false, reuse: false, diff: '',
+  label: '', runs: 2, repeats: 10, download: false, corpus: '', notes: '', port: 8191, keep: false, reuse: false, diff: '',
   'without-mfs': false, variant: 'ordinary',
 });
 /** Project sizes. `large` measures scan cost over many direct-text files. */
 const variantNotes = { ordinary: 300, large: 10_000 };
-options.notes ||= variantNotes[options.variant] ?? 0;
+options.notes = options.notes === '' ? (variantNotes[options.variant] ?? 0) : Number(options.notes);
 // Each variant keeps its own results, snapshots and work folder, so
 // `profile:compare` never mixes the two sizes. Both share the corpus.
 const scenarioDirectory = profilingDirectory(options.variant === 'large' ? 'pdf-search-large' : 'pdf-search');
