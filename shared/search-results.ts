@@ -40,6 +40,6 @@ export interface SearchHit {
  *  member identity so a caller can open the result directly. */
 export type ProjectKeywordFile = z.infer<typeof exactSearchResponseSchema>['files'][number];
 
-/** The folder-local hit file the MFS adapter produces, before the route
+/** The folder-local hit file keyword search produces, before the route
  *  stamps the member folder on it. */
 export type KeywordHitFile = Omit<ProjectKeywordFile, 'folder'>;

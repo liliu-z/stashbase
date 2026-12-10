@@ -3,8 +3,7 @@
 
 Packaged by PyInstaller into a single self-contained `stashbase-extract`
 binary so the desktop build ships PDF conversion + image OCR without
-needing a separate Python interpreter on the user's machine — mirroring
-how the MFS daemon ships as `stashbase-daemon`. The Node side
+needing a separate Python interpreter on the user's machine. The Node side
 (`server/pdf.ts` / `server/image.ts`) spawns this binary with a mode
 subcommand when `STASHBASE_EXTRACT_BIN` is set; in dev it keeps spawning
 the individual scripts via the venv interpreter, so this entry only

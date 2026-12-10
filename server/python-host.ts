@@ -4,8 +4,8 @@
  * so `image.ts` and any future converter share one interpreter-discovery
  * path instead of each re-implementing the packaged-vs-dev venv probe.
  *
- * Packaged apps ship no Python interpreter: the index daemon is a bundled
- * PyInstaller binary and the extractor installs on first demand. Development
+ * Packaged apps ship no Python: the PyInstaller extractor installs as a
+ * component on first demand. Development
  * runs the repo's live `.venv.nosync` so built artifacts never shadow source
  * edits.
  */
@@ -80,7 +80,7 @@ export const managedConversionExtractor = {
 /** Absolute path to the Python interpreter to spawn. Honours
  *  `STASHBASE_PYTHON`, then the dev venv populated by `pnpm setup:python`,
  *  then bare `python3`. Packaged apps ship no interpreter; they run the
- *  PyInstaller daemon and extractor binaries instead. */
+ *  PyInstaller extractor component instead. */
 export function pythonBin(): string {
   if (process.env.STASHBASE_PYTHON) return process.env.STASHBASE_PYTHON;
   const venv = path.join(PROJECT_ROOT, 'python', '.venv.nosync');

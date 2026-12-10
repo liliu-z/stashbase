@@ -14,8 +14,7 @@ permissions:
 jobs:
   linux-packages:
     timeout-minutes: 60
-    # This runner defines the oldest supported native ABI. The sidecar build
-    # also rejects symbols newer than toolchain.json's declared baseline.
+    # This runner defines the oldest supported native ABI.
     runs-on: ubuntu-22.04
     env:
       RELEASE_TAG: ${{ startsWith(inputs.tag, 'v') && inputs.tag || format('v{0}', inputs.tag) }}
@@ -51,10 +50,6 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
-      - uses: ./.github/actions/prepare-native-components
-        with:
-          extractor: 'false'
-
       - name: Download the verified PDF/OCR component
         env:
           GH_TOKEN: ${{ github.token }}
@@ -63,7 +58,7 @@ jobs:
       - name: Build Linux packages
         env:
           GH_TOKEN: ${{ github.token }}
-          STASHBASE_SKIP_SIDECAR_BUILD: '1'
+          STASHBASE_SKIP_COMPONENT_DOWNLOAD: '1'
         run: pnpm dist:linux
 
       - name: Smoke packaged Linux server

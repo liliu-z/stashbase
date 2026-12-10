@@ -1,4 +1,3 @@
-import { smokeDaemon } from './packaging/smoke-daemon.mjs';
 import { createExtractorRuntime } from '../server/extractor-runtime.ts';
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
@@ -739,7 +738,7 @@ for (const [name, option] of [
 }
 console.log('[smoke] packaged Electron fuse policy verified');
 const serverEntry = path.join(appRoot, 'dist', 'server', 'index.mjs');
-const daemonBin = findSidecarExecutable(resourcesPath, 'stashbase-daemon');
+if (fs.existsSync(findSidecarExecutable(resourcesPath, 'stashbase-daemon'))) throw new Error('Installer still includes the retired index daemon');
 const bundledExtractBin = findSidecarExecutable(resourcesPath, 'stashbase-extract');
 if (fs.existsSync(bundledExtractBin)) throw new Error('Base installer unexpectedly includes the downloadable extractor');
 const openCodeBin = findPackagedOpenCode(resourcesPath);
@@ -748,7 +747,6 @@ assertFile(electronBin, 'packaged Electron binary');
 assertFile(appRoot, 'app.asar');
 assertFile(openCodeBin, 'packaged OpenCode binary');
 if (ripgrepBin) assertFile(ripgrepBin, 'packaged Windows ripgrep binary');
-assertFile(daemonBin, 'packaged Python daemon sidecar');
 assertFile(path.join(resourcesPath, 'python', 'extractor-runtime.json'), 'pinned extractor component manifest');
 
 await smokeElectronMainDependencies(electronBin, appRoot, resourcesPath);
@@ -765,7 +763,6 @@ if (ripgrepBin) {
   console.log('[smoke] packaged Windows ripgrep binary is executable');
 }
 await smokePackagedOpenCode(openCodeBin);
-await smokeDaemon(daemonBin);
 {
   const componentHome = fs.mkdtempSync(path.join(os.tmpdir(), 'stashbase-extractor-smoke-'));
   const manifest = JSON.parse(fs.readFileSync(path.join(resourcesPath, 'python', 'extractor-runtime.json'), 'utf8'));
