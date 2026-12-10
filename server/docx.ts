@@ -1,11 +1,13 @@
 /**
- * DOCX -> semantic HTML conversion, driven by Mammoth.
+ * DOCX -> text-only semantic HTML conversion, driven by Mammoth.
  *
  * DOCX stays as the user-facing source file. The renderer converts that source
- * directly for the immediate visible preview. This server-side path stores a
- * durable derived HTML representation in AppData for preview fallback, keyword
- * search, Agent text reads, and semantic indexing under the original `.docx`
- * path.
+ * directly for the immediate visible preview (including embedded images). This
+ * server-side path stores a durable text-only derived HTML representation in
+ * AppData for preview fallback, keyword search, and Agent text reads under the
+ * original `.docx` path. Embedded images are intentionally omitted so derived
+ * output stays compact on AppData and image-heavy documents remain under the
+ * 8 MiB search/read ceiling.
  */
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
@@ -43,12 +45,12 @@ const DOCX_WORKER_SOURCE = [
   '    const sanitizeHtml = sanitizeHtmlModule.default || sanitizeHtmlModule;',
   '    const input = typeof workerData.docxPath === "string" ? { path: workerData.docxPath } : { buffer: Buffer.from(workerData.docxPath) };',
   '    const rich = async () => {',
-  '      const result = await mammoth.convertToHtml(input, { convertImage: mammoth.images.dataUri });',
+  '      const result = await mammoth.convertToHtml(input, { convertImage: () => Promise.resolve([]) });',
   '      const html = sanitizeHtml(result.value, {',
   '        ...workerData.sanitizePolicy,',
   '        transformTags: {',
   "          input: (_tagName, attributes) => ({ tagName: 'input', attribs: { type: 'checkbox', disabled: '', ...(Object.hasOwn(attributes, 'checked') ? { checked: '' } : {}) } }),",
-  "          img: (_tagName, attributes) => { const { src, ...safeAttributes } = attributes; if (src && (!src.toLowerCase().startsWith('data:') || /^data:image\\/(?:png|jpe?g|gif|webp|bmp);base64,/i.test(src))) safeAttributes.src = src; return { tagName: 'img', attribs: safeAttributes }; },",
+  "          img: (_tagName, attributes) => { const { src, ...safeAttributes } = attributes; if (src && !src.toLowerCase().startsWith('data:')) safeAttributes.src = src; return { tagName: 'img', attribs: safeAttributes }; },",
   '        },',
   '      });',
   '      return { html, messages: result.messages.map((message) => message.message || String(message)) };',
