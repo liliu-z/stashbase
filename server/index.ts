@@ -38,7 +38,7 @@ import {
   type AgentConnectionOptions,
 } from './agent-contract.ts';
 import { onClose, ensureFolderHome, registeredFolderRoots } from './folder.ts';
-import { reapOrphanDaemons, reclaimStaleServerPort } from './stale-lock.ts';
+import { reclaimStaleServerPort } from './stale-lock.ts';
 import { startParentWatchdog } from './parent-watchdog.ts';
 import { logger } from './log.ts';
 import { cancelAllConversions } from './conversion.ts';
@@ -345,12 +345,6 @@ const server = app.listen(PORT, '127.0.0.1', () => {
     }
   }).catch((error) => log.warn(`Agent startup check failed:`, error));
   if (DEV_VITE) log.info(`dev-proxy → vite at http://localhost:${VITE_PORT}`);
-  // We own :8090 now → we're THE server. This version never starts the old
-  // index daemon, but one left by an earlier version that died hard
-  // (kill -9 / crash) would otherwise keep running, so reap it once.
-  try { reapOrphanDaemons(); } catch (err: unknown) {
-    log.warn(`reap orphan daemons failed:`, err);
-  }
   // Boot reconciles nothing: a folder reconciles when a window opens it, so a
   // long recent-folder list never queues every registered folder ahead of the
   // one the user is in.
