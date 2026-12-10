@@ -355,6 +355,14 @@ evaluate that path as shell code or share a mutable temporary constraint copy.
   It holds the queue: later tasks fail the same way without running the extractor
   until the derived store's volume has 1 GiB free. Reconciliation then queues
   those files again, so freed space needs no per-file Reprocess.
+  `server/derived-store.ts` caps `derived.nosync` at 512 MiB (evicting legacy
+  `*_files/` figure bundles first, then inactive-folder and least-recently-used
+  entries while protecting in-flight conversions). Automatic discovery, upload,
+  and move skip standalone image OCR (`IMAGE_SPEC` remains available on explicit
+  Reprocess); DOCX derived HTML omits embedded base64 images; PDF extraction
+  defaults to fast plain-text-first extraction with RapidOCR only on empty pages;
+  and each reconcile caps eager background queueing at 200 un-prepared files
+  while allowing on-demand interactive preparation for PDF and DOCX.
   Optional helpers must not block browsing or steal native focus.
 - A conversion completes when its current output is complete; nothing is
   published afterwards. Prepared text above the 8 MiB read ceiling fails

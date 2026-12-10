@@ -2219,6 +2219,31 @@ retries; real CLI runs on `2501.04292v3.pdf` (33,147 chars) and
 fallback. Native Windows execution and rebuilding the published extractor
 component remain unverified in this pass.
 
+**Bounded C: derived store, on-demand image OCR, text-only DOCX, and fast PDF
+extraction (2026-12-10):** opening large external drives previously ran eager
+OCR on standalone images, inlined base64 images into derived DOCX HTML, ran
+`pymupdf4llm`'s ONNX layout pass on every PDF page, and grew `derived.nosync`
+without a size cap. `server/conversion-dispatch.ts`, `server/sync.ts`, and
+`server/retrieval/grep.ts` now keep `IMAGE_SPEC` out of automatic discovery,
+upload, and move (leaving explicit Reprocess for on-demand OCR and skipping
+un-OCR'd images in O(1) during search); `server/docx.ts` drops embedded images
+from derived DOCX HTML (`convertImage: () => Promise.resolve([])`);
+`server/derived-store.ts` enforces a 512 MiB cap with legacy `*_files/` reclaim
+first and LRU eviction (`server/derived-store.test.ts`); `python/pdf_extract.py`
+defaults to `--mode fast` (native PyMuPDF text with 32-page batches for text
+PDFs, invoking RapidOCR only on pages without a text layer); and
+`server/conversion-dispatch.ts` caps eager background discovery at 200
+un-prepared files per reconcile while enabling interactive on-demand PDF
+preparation (`server/pdf.ts`). `server/retrieval/grep.ts` also reuses one
+per-search scratch read buffer. Verified by `pnpm test:python`, `pnpm test:server`
+(including `server/docx.test.ts`, `server/derived-store.test.ts`,
+`server/conversion.test.ts`, `server/background-recovery.test.ts`, and
+`server/retrieval/index.test.ts`), and `pnpm profile:pdf-search` on Apple M3
+(54 sources: preparation dropped from 776 s to 64.4 s, 54/54 prepared, 0 failed,
+all known-answer queries passed, open 303 ms, idle memory 316 MB with 0 Python
+processes). Packaged installer and native Windows runtime behavior remain to be
+verified in the `v2.21.0` release workflows.
+
 **DOCX stray field end (2026-12-07):** 2.19.4 telemetry showed 35 failures
 across 23 edited Word drafts with `Cannot read properties of undefined (reading
 'type')`. Mammoth 1.12.0 threw on a complex field end with no matching begin,
