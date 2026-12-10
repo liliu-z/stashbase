@@ -22,8 +22,6 @@ import { getDaemon } from './mfs-daemon.ts';
 import { filesystemPath } from './filesystem-path.ts';
 import type {
   EmbedderRuntimeConfig,
-  ExactSearchOptions,
-  ExactSearchResult,
   IndexUpsertResult,
   Indexer,
   IndexerStatus,
@@ -77,48 +75,6 @@ interface DaemonHit {
   end_line?: number;
   score: number;
   metadata?: Record<string, unknown>;
-}
-
-interface DaemonGrepMatch {
-  line: number;
-  text: string;
-  ranges: Array<[number, number]>;
-}
-
-interface DaemonGrepFile {
-  path: string;
-  matches: DaemonGrepMatch[];
-  total_matches: number;
-}
-
-const EXACT_MAX_LINE_CHARS = 240;
-
-function grepSnippet(match: DaemonGrepMatch): DaemonGrepMatch {
-  const { text, ranges } = match;
-  let windowStart = 0;
-  if (text.length > EXACT_MAX_LINE_CHARS && ranges.length > 0) {
-    windowStart = Math.max(0, Math.min(
-      text.length - EXACT_MAX_LINE_CHARS,
-      (ranges[0]?.[0] ?? 0) - Math.floor(EXACT_MAX_LINE_CHARS / 3),
-    ));
-  }
-  const windowEnd = Math.min(text.length, windowStart + EXACT_MAX_LINE_CHARS);
-  const leading = windowStart > 0 ? '…' : '';
-  const trailing = windowEnd < text.length ? '…' : '';
-  const snippet = leading + text.slice(windowStart, windowEnd) + trailing;
-  return {
-    line: match.line,
-    text: snippet,
-    ranges: ranges.flatMap(([start, end]) => {
-      const localStart = start - windowStart + leading.length;
-      const localEnd = end - windowStart + leading.length;
-      if (localEnd <= leading.length || localStart >= snippet.length - trailing.length) return [];
-      return [[
-        Math.max(leading.length, localStart),
-        Math.min(snippet.length - trailing.length, localEnd),
-      ] as [number, number]];
-    }),
-  };
 }
 
 export class MfsIndexer implements Indexer {
@@ -316,30 +272,6 @@ export class MfsIndexer implements Indexer {
       endLine: h.end_line,
       score: h.score,
     }));
-  }
-
-  async grep(query: string, folder: string, options: ExactSearchOptions): Promise<ExactSearchResult> {
-    const args: Record<string, unknown> = {
-      query,
-      ...await daemonFolderScope(folder, options.pathPrefix),
-      case_strict: options.caseStrict,
-      whole_word: options.wholeWord,
-    };
-    if (options.extensions?.length) args.extensions = options.extensions;
-    const result = await getDaemon().call<{
-      files: DaemonGrepFile[];
-      total_matches: number;
-      truncated: boolean;
-    }>('grep', args);
-    return {
-      files: result.files.map((file) => ({
-        path: file.path,
-        totalMatches: file.total_matches,
-        matches: file.matches.map(grepSnippet),
-      })),
-      totalMatches: result.total_matches,
-      truncated: result.truncated,
-    };
   }
 
   async status(folder?: string): Promise<IndexerStatus> {

@@ -1,15 +1,16 @@
 /**
  * Source-oriented retrieval.
  *
- * Grep and hybrid implementations stay private adapters. Callers receive
- * one flat evidence model keyed by the visible, absolute source path; prepared
- * representations never cross this seam.
+ * Grep (Node, `grep.ts`) and hybrid (MFS) implementations stay private
+ * adapters. Callers receive one flat evidence model keyed by the visible,
+ * absolute source path; prepared representations never cross this seam.
  */
 import { isEmbeddingConfigured } from '../app-config.ts';
 import { searchExtensionsForTypes } from '../format.ts';
-import type { ExactSearchOptions, SearchHit } from '../indexer.ts';
+import type { SearchHit } from '../indexer.ts';
 import { indexer } from '../state.ts';
 import type { RetrievalMode, SearchTypeCategory } from '../../shared/search-types.ts';
+import { grepFolder, type ExactSearchOptions } from './grep.ts';
 import { hybridEvidence } from './hybrid.ts';
 import { visibleKeywordEvidence } from './keyword.ts';
 import { availableEvidence, sourceAvailable } from './availability.ts';
@@ -31,6 +32,8 @@ interface RetrievalQuery {
   topK?: number;
   caseStrict?: boolean;
   wholeWord?: boolean;
+  /** Stops a keyword search between files. */
+  signal?: AbortSignal;
 }
 
 interface RetrievalResult {
@@ -51,7 +54,7 @@ const productionDependencies: RetrievalDependencies = {
   hasEmbeddingKey: isEmbeddingConfigured,
   hybridSearch: (query, topK, folderRoot, pathPrefix, extensions) =>
     indexer.search(query, topK, folderRoot, pathPrefix, extensions),
-  grep: (query, folderRoot, options) => indexer.grep(query, folderRoot, options),
+  grep: grepFolder,
 };
 
 /** The retrieval module interface shared by UI routes and project/MCP operations. */
@@ -89,6 +92,7 @@ export function createRetrieval(overrides: Partial<RetrievalDependencies> = {}):
         wholeWord: query.wholeWord === true,
         pathPrefix: query.pathPrefix,
         extensions: searchExtensionsForTypes(query.types ?? []) ?? undefined,
+        ...(query.signal ? { signal: query.signal } : {}),
       });
       const allEvidence = await availableEvidence(visibleKeywordEvidence(result.files, query.folderRoot), query.folderRoot, deps.sourceAvailable);
       const limit = query.topK == null ? undefined : Math.max(1, Math.floor(query.topK));

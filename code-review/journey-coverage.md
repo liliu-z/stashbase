@@ -2344,9 +2344,38 @@ the keyword query and does not submit semantic search.
 **Intent:** [J05](../design-docs/journeys/README.md#j05-search-and-open-source-evidence).
 
 **Implementation:** Renderer: `renderer/src/features/retrieval/ui/project-search.tsx`, `renderer/src/features/retrieval/ui/search/backends.ts`.
-Host/services: `server/retrieval/index.ts`, `server/indexer.mfs.ts`, `python/stashbase_daemon.py`.
+Host/services: `server/retrieval/index.ts`; By keyword: `server/retrieval/grep.ts`;
+By meaning: `server/indexer.mfs.ts`, `python/stashbase_daemon.py`.
 
 **Status:** Partial.
+
+- **Keyword search in Node (2026-12-10):** By keyword no longer calls MFS.
+  `server/retrieval/grep.ts` lists the project's eligible sources, applies the
+  path and type filters, then reads direct text from disk (HTML as body text)
+  and the current, complete prepared text of PDF, image and DOCX sources. It
+  keeps the MFS rules and budgets: literal matching, smart case, whole word
+  checked after matching, sources in path byte order, 10,000 files, 64 MiB,
+  5 MiB per file and 500 matches. A closed request stops the scan between
+  files. `grep.test.ts` covers the matching rules, line and UTF-16 ranges, HTML
+  flattening, filters before budgets, freshness and abort.
+  `retrieval/index.test.ts` runs the real Node grep against deleted, cancelled,
+  failed, stale and incomplete prepared sources; it now also exercises the
+  semantic side, which earlier ran the keyword path twice under wrong mode
+  names. `pnpm profile:pdf-search --without-mfs` finds a newly prepared paper
+  and an ordinary note by keyword while the daemon cannot start.
+  On the 50-paper project (Windows, Ryzen 5 5600H) every query returned the same
+  files, lines, pages and ranges as MFS; medians fell from 0.37–4.2 s to
+  76–161 ms, and a saved or externally written note was found in 0.14–0.19 s
+  (MFS: 4.2 s, or never). With 10,000 extra notes, full scans take 1.9 s where
+  MFS timed out after 35 s; the event loop's longest search pause is 26–33 ms,
+  as before, and its p99 is about 6 ms higher. The host holds about 160 MB more
+  after many searches; over 80 scans it rises and falls (about 290–390 MB), so it
+  is reclaimed, not leaked. On 10,000 synthetic notes four parallel scans take
+  2.9 s each (one: 2.1 s) while `/api/health` answers within 39 ms, and a scan
+  started after five cancelled ones takes 2.05 s, so cancelled scans stop. The
+  kept 10,000-file budget stops that large project before `papers/`, so its
+  results are marked incomplete; without the budget a full scan took 1.95 s and
+  every known answer passed.
 
 - **First sync with an empty index (2026-12-05):** The MFS daemon gives each
   worker a light slot so idle workers do not repeatedly rescan pending text

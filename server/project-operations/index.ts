@@ -66,15 +66,15 @@ export interface ProjectOperations {
     /** Transport attribution, never model-controlled tool arguments. */
     agentSessionId?: string;
     windowId?: string;
-  }): Promise<{ mode: RetrievalMode; folder: string; hits: SearchHit[]; truncated?: boolean }>;
-  /** MFS exact search over one explicit or attributed Folder. */
+  }, signal?: AbortSignal): Promise<{ mode: RetrievalMode; folder: string; hits: SearchHit[]; truncated?: boolean }>;
+  /** Keyword search over one explicit or attributed Folder. */
   keywordSearch(input: {
     query: string;
     caseStrict?: boolean;
     wholeWord?: boolean;
     folder?: string;
     pathPrefix?: string;
-  }): Promise<{ files: ProjectKeywordFile[]; totalMatches: number; truncated: boolean }>;
+  }, signal?: AbortSignal): Promise<{ files: ProjectKeywordFile[]; totalMatches: number; truncated: boolean }>;
   reindex(input?: { folder?: string }, signal?: AbortSignal): Promise<unknown>;
   /** Explicitly create and register a project without changing any conversation. */
   createProject(input: { name: unknown; location?: unknown }): Promise<unknown>;
@@ -175,7 +175,7 @@ export function createProjectOperations(
       wholeWord,
       agentSessionId,
       windowId,
-    }) {
+    }, signal) {
       const trimmedQuery = query.trim();
       if (!trimmedQuery) throw routeError('query required', 400);
       if (folder != null && typeof folder !== 'string') throw routeError('folder must be a string', 400);
@@ -205,6 +205,7 @@ export function createProjectOperations(
         types,
         caseStrict,
         wholeWord,
+        ...(signal ? { signal } : {}),
       });
       if (result.availability.state === 'unavailable') {
         throw routeError(
@@ -224,7 +225,7 @@ export function createProjectOperations(
       };
     },
 
-    async keywordSearch({ query, caseStrict, wholeWord, folder, pathPrefix }) {
+    async keywordSearch({ query, caseStrict, wholeWord, folder, pathPrefix }, signal) {
       const trimmedQuery = query.trim();
       if (!trimmedQuery) throw routeError('query required', 400);
       const scope = await deps.normalizeSearchScope(folder, pathPrefix);
@@ -235,6 +236,7 @@ export function createProjectOperations(
         pathPrefix: scope.pathPrefix,
         caseStrict: caseStrict === true,
         wholeWord: wholeWord === true,
+        ...(signal ? { signal } : {}),
       });
       const evidence = currentProjectDiagnosticScope().runtime
         ? result.evidence.filter(hit => !isSensitiveAgentReadPath(hit.sourcePath)) : result.evidence;

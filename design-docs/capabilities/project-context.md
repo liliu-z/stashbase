@@ -72,7 +72,7 @@ or missing preparation it suggests Reprocess or reading the original.
 
 | Caller or mode | Required behavior |
 |---|---|
-| By keyword | Works without account or embedding setup. |
+| By keyword | Works without account, embedding setup, or a search index. It reads current files at search time: a saved edit is found at once, and a prepared file is found as soon as its preparation completes. |
 | By meaning | Opt-in with a Settings embedding key; preparation can finish while vectors are still indexing. |
 | Agent context | Always bound to the conversation's project. |
 | External MCP | Select one authorized registered project explicitly. |

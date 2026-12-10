@@ -761,10 +761,10 @@ async function run() {
 
 // ---------- without MFS ----------
 
-/** The MFS removal plan's PR 1 check: with the MFS daemon unable to start, a
- * PDF added after the project opens is still discovered, prepared and
- * readable through read_file. Expected to fail before PR 1. Search is not
- * checked here. */
+/** The MFS removal plan's PR 1 and PR 2 checks: with the MFS daemon unable
+ * to start, a PDF added after the project opens is still discovered, prepared
+ * and readable through read_file (fails before PR 1), and keyword search
+ * finds both the prepared paper and an ordinary note (fails before PR 2). */
 async function runWithoutMfs() {
   const paper = findPaper('2112.07367v1.pdf');
   assert.ok(paper, 'Without-MFS paper is missing from pdf-papers.json.');
@@ -787,7 +787,10 @@ async function runWithoutMfs() {
   fs.writeFileSync(path.join(project, 'draft.md'), '# Draft\n\nA writing project before any papers are added.\n');
   touchTree(project);
 
-  const outcome = { openError: null, syncError: null, discovered: false, readable: false, readableMs: null, lastReadError: null };
+  const outcome = {
+    openError: null, syncError: null, discovered: false, readable: false, readableMs: null, lastReadError: null,
+    searchable: false, searchError: null,
+  };
   const host = await startHost(profile, logFile, { withoutMfs: true });
   try {
     await call(host.origin, 'POST', '/api/projects/open', { path: project })
@@ -811,13 +814,28 @@ async function runWithoutMfs() {
       }
       await delay(500);
     }
+    if (outcome.readable) {
+      try {
+        const paperHit = await search(host.origin, project, { query: 'Pillai' });
+        const noteHit = await search(host.origin, project, { query: 'writing project' });
+        outcome.searchable = paperHit.files.some((file) => file.path === added)
+          && noteHit.files.some((file) => file.path === 'draft.md');
+        if (!outcome.searchable) outcome.searchError = 'keyword search did not return the paper and the note';
+      } catch (error) {
+        outcome.searchError = httpError(error);
+      }
+    }
   } finally {
     await host.stop();
     if (!options.keep) fs.rmSync(work, { recursive: true, force: true });
   }
   record({ case: 'without-mfs', environment: environmentSummary(), startupMs: Math.round(host.startupMs), file: added, ...outcome });
-  if (outcome.readable) {
-    console.log(`Without MFS: ${added} was prepared and readable after ${outcome.readableMs} ms.`);
+  if (outcome.readable && outcome.searchable) {
+    console.log(`Without MFS: ${added} was prepared and readable after ${outcome.readableMs} ms, and keyword search found it.`);
+  } else if (outcome.readable) {
+    console.error(`Without MFS: ${added} was readable, but keyword search failed: ${outcome.searchError}. `
+      + 'Keyword search must not depend on MFS: this is a regression.');
+    process.exitCode = 1;
   } else {
     console.error(`Without MFS: ${added} was not prepared and readable within ${timeoutMs / 1000} s. `
       + 'Discovery and preparation must not depend on MFS: this is a regression.');
