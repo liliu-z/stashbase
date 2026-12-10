@@ -163,7 +163,6 @@ test('project search validates and forwards file-type filters', async (t) => {
   let normalizedFolder: unknown;
   let searchInput: Record<string, unknown> | undefined;
   const operations = createProjectOperations({
-    hasEmbeddingKey: () => false,
     normalizeSearchScope: async (folder, pathPrefix) => {
       normalizedFolder = folder;
       return { folderRoot: folder as string | undefined ?? '/project', pathPrefix: typeof pathPrefix === 'string' ? pathPrefix : undefined };
@@ -219,7 +218,6 @@ test('project search validates and forwards file-type filters', async (t) => {
     const { signal, ...forwarded } = searchInput as unknown as Record<string, unknown>;
     assert.ok(signal instanceof AbortSignal);
     assert.deepEqual(forwarded, {
-      mode: 'grep',
       query: 'ExactMatch',
       topK: 3,
       folderRoot: '/project',
@@ -236,7 +234,7 @@ test('project search validates and forwards file-type filters', async (t) => {
         'content-type': 'application/json',
         'x-stashbase-agent-session-id': 'panel-session',
       },
-      body: JSON.stringify({ query: 'prepared evidence', mode: 'semantic' }),
+      body: JSON.stringify({ query: 'prepared evidence' }),
     });
     assert.equal(policySearch.status, 200);
     assert.equal(normalizedFolder, '/project');
@@ -247,8 +245,7 @@ test('project search validates and forwards file-type filters', async (t) => {
     });
     assert.equal(explicitFolderSearch.status, 200);
     assert.equal(normalizedFolder, '/project');
-    assert.equal((searchInput as Record<string, unknown> | undefined)?.mode, 'grep');
-    assert.equal((await policySearch.json() as { mode: string }).mode, 'semantic');
+    assert.equal((await policySearch.json() as { mode: string }).mode, 'keyword');
 
     for (const id of ['', '   ', 'retired']) {
       const invalidIdentity = await fetch(url, {
@@ -286,7 +283,7 @@ test('project search validates and forwards file-type filters', async (t) => {
     });
     assert.equal(invalidMode.status, 400);
     assert.deepEqual(await invalidMode.json(), {
-      error: 'unknown search mode; mode must be one of: semantic, keyword',
+      error: 'unknown search mode; mode must be one of: keyword',
       code: 'INVALID_SEARCH_MODE',
     });
   } finally {
@@ -431,16 +428,13 @@ test('nested project registration does not invalidate paths inside the bound par
 });
 
 
-test('HTTP search keeps wire modes while defaults follow current key configuration', async (t) => {
+test('HTTP search is keyword only and answers retired semantic mode with a clear error', async (t) => {
   const { createRetrieval } = await import('../retrieval/index.ts');
-  let configured = false;
+  let grepCalls = 0;
   const operations = createProjectOperations({
-    hasEmbeddingKey: () => configured,
     normalizeSearchScope: async (folder) => ({ folderRoot: folder as string }),
     retrieval: createRetrieval({
-      hasEmbeddingKey: () => configured,
-      hybridSearch: async () => [],
-      grep: async () => ({ files: [], truncated: false }),
+      grep: async () => { grepCalls += 1; return { files: [], truncated: false }; },
     }),
   });
   const app = express();
@@ -455,17 +449,21 @@ test('HTTP search keeps wire modes while defaults follow current key configurati
     method: 'POST', headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ query: 'draft', folder: '/project', ...(mode ? { mode } : {}) }),
   });
-  for (const hasKey of [false, true, false]) {
-    configured = hasKey;
-    const response = await request();
+  for (const mode of [undefined, 'keyword']) {
+    const response = await request(mode);
     assert.equal(response.status, 200);
-    assert.equal((await response.json() as { mode: string }).mode, hasKey ? 'semantic' : 'keyword');
-    assert.equal((await (await request('keyword')).json() as { mode: string }).mode, 'keyword');
+    assert.equal((await response.json() as { mode: string }).mode, 'keyword');
   }
-  const explicit = await request('semantic');
-  assert.equal(explicit.status, 412);
-  assert.equal((await explicit.json() as { code: string }).code, 'EMBEDDER_KEY_REQUIRED');
-  assert.equal((await request('invalid')).status, 400);
+  assert.equal(grepCalls, 2);
+  const retired = await request('semantic');
+  assert.equal(retired.status, 400);
+  const body = await retired.json() as { code: string; error: string };
+  assert.equal(body.code, 'SEMANTIC_SEARCH_RETIRED');
+  assert.match(body.error, /keyword/);
+  const invalid = await request('invalid');
+  assert.equal(invalid.status, 400);
+  assert.equal((await invalid.json() as { code: string }).code, 'INVALID_SEARCH_MODE');
+  assert.equal(grepCalls, 2);
 });
 
 test('create-project enforces active session validation and blocks cross-project nesting', async (t) => {
@@ -520,7 +518,6 @@ test('a keyword search stops when its client disconnects, without an error respo
   let stopped!: (reason: unknown) => void;
   const stoppedWith = new Promise<unknown>((resolve) => { stopped = resolve; });
   const operations = createProjectOperations({
-    hasEmbeddingKey: () => false,
     normalizeSearchScope: async (folder) => ({ folderRoot: (folder as string | undefined) ?? '/project', pathPrefix: undefined }),
     retrieval: { search: async (input) => {
       const signal = (input as { signal?: AbortSignal }).signal;

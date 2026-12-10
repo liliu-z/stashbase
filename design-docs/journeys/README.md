@@ -92,18 +92,17 @@ interrupted work can recover through its owner.
 
 ### Flow
 
-Search by keyword or by meaning → inspect results and limitations → open supporting source context.
+Search by keyword → inspect results and limitations → open supporting source context.
 
 ### Required Results
 
-Use one selected project and identify visible sources. Meaning-based retrieval must find
-relevant material beyond literal wording; transport success alone does not establish
-quality.
+Use one selected project and identify visible sources. Keyword search finds the literal
+text in current files and prepared text, including a saved edit at once.
 
 ### Failure and Recovery
 
 Distinguish empty, failed, and partial results. Withhold known-stale evidence and repair
-the affected provider/preparation/index without blocking local work.
+the affected preparation/index without blocking local work.
 
 **Capabilities:** [Project Context](../capabilities/project-context.md), [Project Files](../capabilities/project-files.md).
 

@@ -109,7 +109,7 @@ type ModelTool = { type?: string; function?: ModelFunction };
 const PROJECT_READ_ROUTES = [
   ['stashbase_read_file', 'to read a known project file', ['bash', 'read']],
   ['stashbase_list_directory', 'to list project documents', ['bash', 'read', 'list', 'glob']],
-  ['stashbase_search_project', 'to search indexed project content (use keyword mode for literal text)', ['bash', 'grep']],
+  ['stashbase_search_project', 'to search project files by keyword', ['bash', 'grep']],
 ] as const;
 
 const PROJECT_READ_FALLBACKS = new Map([

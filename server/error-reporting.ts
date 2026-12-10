@@ -13,7 +13,7 @@ import { writeDiagnostics } from './write-diagnostics.ts';
 import { shellOperation } from './default-agent-permissions.ts';
 
 /** One fixed feature name, never a dynamic route, query, body, or file path. */
-const FEATURES = new Set(['account', 'agents', 'agent', 'project', 'upload', 'asset', 'asset-derived', 'appearance', 'attach', 'embedder', 'files',
+const FEATURES = new Set(['account', 'agents', 'agent', 'project', 'upload', 'asset', 'asset-derived', 'appearance', 'attach', 'files',
   'folders', 'gallery', 'github', 'index-status', 'mcp', 'projects', 'search', 'sync', 'terminal',
   'keyword-search', 'local-components', 'turn-changes', 'updates', 'workspace-preferences', 'scheduled-tasks']);
 

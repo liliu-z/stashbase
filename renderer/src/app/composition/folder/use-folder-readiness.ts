@@ -20,14 +20,10 @@ export interface FolderReadiness {
 /** What the folder's preparation status means for the two places that read it:
  *  a per-row marker in the file tree, and the folder-wide projection the
  *  sidebar and the search panel share. Preparation owns both derivations; this
- *  hook decides when they are recomputed, and applies the one rule the window
- *  owns: search by meaning exists only while the reader's own key is on
- *  (`searchKeyConfigured` true), so on anything else the folder reads as not
- *  set up whatever the daemon is doing in the background. */
+ *  hook decides when they are recomputed. */
 export function useFolderReadiness(
   listing: WorkspaceListing | undefined,
   status: FolderIndexStatus | null,
-  searchKeyConfigured: boolean | null,
 ): FolderReadiness {
   const rowMarkers = useMemo(() => {
     const markers: Record<string, FileTreeRowMarker> = {};
@@ -39,12 +35,7 @@ export function useFolderReadiness(
     return markers;
   }, [listing, status]);
 
-  const search = useMemo(() => {
-    const readiness = folderSearchReadiness(status);
-    return searchKeyConfigured === true
-      ? readiness
-      : { ...readiness, semantic: { state: 'not-set-up' as const } };
-  }, [searchKeyConfigured, status]);
+  const search = useMemo(() => folderSearchReadiness(status), [status]);
 
   return { rowMarkers, search };
 }

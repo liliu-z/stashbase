@@ -20,7 +20,7 @@ Electron windows → shared Node server → Python daemon → one MFS store
 | User filesystem | Source files, Wiki Pages, and native instruction files |
 | Electron main | Window/capability identity, server-child lifetime, native save barriers, updates |
 | Node server | Registered projects, authorized file operations, preparation, Settings, MCP operations, agent adapters, voice model and recording ownership |
-| Python/MFS | Completed text projections, revisions, chunking, embeddings, status, and search by meaning through public APIs |
+| Python/MFS | Completed text projections, revisions, chunking, and index status through public APIs (being removed; vector indexing stays off) |
 | Native agent runtime | Sessions, conversation history, native capabilities and tool execution |
 | Renderer | Window-local presentation, live buffers, scoped commands, and caches; no durable data authority |
 
@@ -40,7 +40,7 @@ Journey-specific entry points and evidence stay in [Journey Coverage](journey-co
 | [Project entry and lifetime](../design-docs/capabilities/project-entry.md) | Renderer coordinates entry; Electron selects windows and hands off; Node validates directory identity and membership. See [project scope](#project-scope-and-paths) and [import publication](#import-publication). |
 | [Project files](../design-docs/capabilities/project-files.md) | Renderer owns live drafts; Node owns source/version transactions shared by HTTP, agent, and MCP; Electron gates window release. See [source transactions](#source-transactions) and [draft durability](#draft-durability). |
 | [Agent sessions](../design-docs/capabilities/agent-sessions.md) | Renderer owns draft/turn interaction; Node owns session routing and adapter lifetime; native runtimes own their sessions and execution. See [sessions and permissions](#agent-sessions-and-permissions). |
-| [Project context](../design-docs/capabilities/project-context.md) | Node schedules preparation, binds project scope, and runs keyword search; Python/MFS owns published index state and search by meaning. See [preparation and retrieval](#preparation-and-retrieval). |
+| [Project context](../design-docs/capabilities/project-context.md) | Node schedules preparation, binds project scope, and runs keyword search; Python/MFS owns published index state. See [preparation and retrieval](#preparation-and-retrieval). |
 | [Account and settings](../design-docs/capabilities/account-settings.md) | Node owns persistent settings, account state, and external credentials; renderer owns scoped interaction. See [credentials and access](#credentials-and-external-access) and [native lifecycle](#native-lifecycle-and-updates). |
 
 ## Project Scope and Paths
@@ -286,8 +286,8 @@ recovery remain separate responsibilities.
 
 Preparation status identifies failures by the current source path; the renderer
 does not reconstruct source names from retired hidden-note formats.
-`semanticIndexing.state` is the single wire description of semantic indexing
-availability and progress; duplicate configuration flags are not emitted.
+Search by meaning is retired: `/api/index-status` carries no semantic state,
+and its `pending` list is always empty.
 
 `server/state-db.ts` owns the startup preparation-storage check: load the native
 addon in the actual server runtime, round-trip a disposable WAL database in app
@@ -388,7 +388,7 @@ evaluate that path as shell code or share a mutable temporary constraint copy.
   next readable scan reconciles the retained subtree normally. Status polling clears durable preparation problems
   only after `ENOENT`/`ENOTDIR` confirms absence; permission and I/O errors retain
   failed and cancelled records. Folder-scoped index warnings name skipped paths and
-  reach Search even without an embedding key. Queuing invalidates stale final
+  reach Search. Queuing invalidates stale final
   output; confirmed source removal retires all owned artifacts.
 - The longest registered folder owns a source namespace. Nested binding replay
   retires ancestor projections in order with admission. Daemon readiness waits
@@ -405,17 +405,18 @@ evaluate that path as shell code or share a mutable temporary constraint copy.
   A file removed after the listing is absent. An unreadable file, or an
   unreadable folder the search would have read, marks the result incomplete.
 - Direct reconcile and prepared-text admission acknowledge accepted revisions
-  without awaiting semantic builds; completed parsing releases its lane and text.
+  without awaiting index builds; completed parsing releases its lane and text.
   The MFS daemon provides one light slot per worker for its UTF-8 processor and
   chunker. This avoids failed reservations and repeated walks of the pending
   queue while the daemon accepts a large project's first projections.
   Typed daemon retirement errors cross per-file handlers so the reconcile owner
-  can rebind and retry. Configuration changes supersede old
-  credentials/generations; store deletion failure must propagate.
-- UI **By keyword / By meaning** maps to internal grep/hybrid. Active HTTP/MCP
-  `keyword`/`semantic` values remain protocol vocabulary. Omitted mode is resolved
-  from key configuration on each lookup; explicit mode and provider failures never
-  silently fall back. Key presence is configuration, not health or completion.
+  can rebind and retry. Store deletion failure must propagate.
+- UI **By keyword** maps to internal grep; HTTP/MCP call it `keyword`, the
+  default when mode is omitted. The retired `semantic` mode is answered with
+  `SEMANTIC_SEARCH_RETIRED` (HTTP 400, MCP tool error) and never falls back to
+  another search. Every folder is bound to the daemon without a key, so no
+  embedding request is made; a key an earlier version saved in the settings file
+  stays on disk unread.
 - Retrieval and prepared reads share current-source eligibility and complete-output
   checks. Apply namespace/path/type narrowing before bounded results; report
   truncation and partial reads. Remap all evidence to visible sources. Agent
@@ -436,8 +437,7 @@ evaluate that path as shell code or share a mutable temporary constraint copy.
 - The daemon and its source-mode Python dependency probe both override the
   host's `OPENBLAS_NUM_THREADS` with `1`. OpenBLAS's per-thread buffer pool
   otherwise commits about 1.1 GB on the measured 8-thread Windows machine.
-  The daemon keeps the pool for the whole session, with or without an
-  embedding key. Either import can fail when commit is short.
+  The daemon keeps the pool for the whole session. Either import can fail when commit is short.
   Other native thread pools keep their defaults; the extractor pins its own.
 - Resource ceilings must stay finite and aligned across Node/Python. No-op reconcile
   spends no embeddings but still transfers text for MFS revision classification.
@@ -1287,11 +1287,10 @@ unwritable current state rather than saving fallback defaults; preserve unrelate
 current domains. Never repair filesystem ownership/ACLs automatically. Historical
 data migration is not required by [maintenance policy](../MAINTENANCE.md#previous-version-data-policy).
 
-- BYOK keys enter through Settings, never environment or projects. Renderer input
+- Credentials enter through Settings, never environment or projects. Renderer input
   is transient; Node owns account-token persistence and never exposes tokens to
   the renderer. Electron may handle them transiently only for the fixed Auth
-  transport described below. Account state does not configure
-  embeddings. Reconfigure only the dependent runtime; a runtime failure does not
+  transport described below. Reconfigure only the dependent runtime; a runtime failure does not
   undo a successfully persisted key. Later key mutations supersede pending
   validations; runtime changes serialize in the same owner.
 - Account OAuth uses Node-owned PKCE and window-bound opaque flows. The fixed
@@ -1690,7 +1689,7 @@ allowance snapshot to the gateway so their explanation reflects held capacity.
   telemetry; failure permits two bounded drains before the blocking native dialog.
 - Host log level is the reported severity. `log.error` means an operation failed
   for the user or data may be inconsistent; `log.warn` means it degraded and
-  continued; an expected state (no embedding key, a size limit the UI states,
+  continued; an expected state (a size limit the UI states,
   cancellation, intentional daemon retirement) is `log.info` and is not reported.
   Pass the caught error as its own argument rather than interpolating its message,
   so the original cause and the surrounding operation both survive. HTTP 4xx responses are

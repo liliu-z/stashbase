@@ -27,7 +27,6 @@ import { globalVectorStoreDir } from './local-data.ts';
 import { filesystemPath } from './filesystem-path.ts';
 import { isDevelopmentRuntime } from './development-runtime.ts';
 import { nativeComponentUnavailable } from './native-component-support.ts';
-import type { EmbedderProvider } from '../shared/embedding.ts';
 import { diagnosticText } from '../shared/protocols/diagnostics.ts';
 import { terminateExtractorTree, waitForExtractorTree } from './extractor-process.ts';
 
@@ -87,14 +86,6 @@ const CALL_TIMEOUT_MS = 10 * 60_000;
  *  call() — pending forever. */
 const READY_TIMEOUT_MS = 90_000;
 
-export interface BindFolderArgs {
-  provider: EmbedderProvider;
-  apiKey?: string;
-  model?: string;
-  dimension?: number;
-  baseUrl?: string;
-}
-
 export interface DaemonCommand {
   command: string;
   args: string[];
@@ -123,7 +114,7 @@ export class MfsDaemon extends EventEmitter {
 
   /** Every folder root the server has asked us to bind. Keyed by comparison
    *  identity while retaining the first source spelling for daemon replay. */
-  private bindings = new Map<string, { folder: string; cfg: BindFolderArgs }>();
+  private bindings = new Map<string, { folder: string }>();
 
   constructor(
     private readonly commandResolver: () => DaemonCommand | Promise<DaemonCommand> = resolveDaemonCommand,
@@ -156,8 +147,8 @@ export class MfsDaemon extends EventEmitter {
 
   private async spawnAndConfigure(): Promise<void> {
     await this.spawnAndWait();
-    for (const { folder, cfg } of this.bindings.values()) {
-      await this.callReadyProcess('bind_folder', bindFolderPayload(folder, cfg));
+    for (const { folder } of this.bindings.values()) {
+      await this.callReadyProcess('bind_folder', bindFolderPayload(folder));
     }
   }
 
@@ -170,20 +161,12 @@ export class MfsDaemon extends EventEmitter {
   /** Issue a `bind_folder` op, recording the binding for replay on a
    *  later respawn. Safe to call repeatedly with the same args (the
    *  daemon-side op is idempotent). */
-  async bindFolder(folder: string, cfg: BindFolderArgs): Promise<void> {
+  async bindFolder(folder: string): Promise<void> {
     const requested = filesystemPath.absolute(folder);
     const key = filesystemPath.identity(requested);
     const source = this.bindings.get(key)?.folder ?? requested;
-    this.bindings.set(key, { folder: source, cfg });
-    await this.call('bind_folder', {
-      folder: source,
-      folder_identity: key,
-      provider: cfg.provider,
-      ...(cfg.apiKey ? { api_key: cfg.apiKey } : {}),
-      ...(cfg.model ? { model: cfg.model } : {}),
-      ...(cfg.dimension ? { dimension: cfg.dimension } : {}),
-      ...(cfg.baseUrl ? { base_url: cfg.baseUrl } : {}),
-    });
+    this.bindings.set(key, { folder: source });
+    await this.call('bind_folder', bindFolderPayload(source));
   }
 
   /** Drop the renderer-side binding entry AND ask the daemon to stop
@@ -200,17 +183,9 @@ export class MfsDaemon extends EventEmitter {
     }
   }
 
-  /** Snapshot of every folder currently bound on the renderer side. */
-  knownBindings(): ReadonlyMap<string, BindFolderArgs> {
-    return new Map([...this.bindings.values()].map(({ folder, cfg }) => [folder, cfg]));
-  }
-
-  /** Forget every recorded binding. Used when the global embedder
-   *  credential changes: replaying bindings captured with the old key
-   *  would recreate the Python embedder with stale credentials before
-   *  the fresh bind lands. */
-  forgetBindings(): void {
-    this.bindings.clear();
+  /** Every folder currently bound on the renderer side. */
+  knownBindings(): readonly string[] {
+    return [...this.bindings.values()].map(({ folder }) => folder);
   }
 
   private async spawnAndWait(): Promise<void> {
@@ -506,16 +481,10 @@ async function resolveDaemonCommand(): Promise<DaemonCommand> {
   return { command: python, args: ['-u', script, ...storeArgs], cwd: PROJECT_ROOT };
 }
 
-function bindFolderPayload(folder: string, cfg: BindFolderArgs): Record<string, unknown> {
-  return {
-    folder,
-    folder_identity: filesystemPath.identity(folder),
-    provider: cfg.provider,
-    ...(cfg.apiKey ? { api_key: cfg.apiKey } : {}),
-    ...(cfg.model ? { model: cfg.model } : {}),
-    ...(cfg.dimension ? { dimension: cfg.dimension } : {}),
-    ...(cfg.baseUrl ? { base_url: cfg.baseUrl } : {}),
-  };
+/** The daemon opens each namespace without an embedder, so vector indexing
+ *  stays off; search by meaning is retired. */
+function bindFolderPayload(folder: string): Record<string, unknown> {
+  return { folder, folder_identity: filesystemPath.identity(folder) };
 }
 
 function resolveDaemonBinary(): string | null {

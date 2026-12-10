@@ -10,14 +10,12 @@ import type {
   ExactSearchMatch,
   ExactSearchResult,
 } from '@/features/retrieval/domain/exact-search';
-import type { SemanticReadiness } from '@/features/retrieval/domain/semantic-readiness';
 import { exactSearchApi } from '@/test/fakes/retrieval';
 
-import { backendReady, backendTabTitle, type SearchRows } from './backend';
+import type { SearchRows } from './backend';
 import { exactSearchBackend } from './exact-backend';
 
 const FOLDER = '/Library/Research';
-const READY: SemanticReadiness = { state: 'ready' };
 
 function match(overrides: Partial<ExactSearchMatch> = {}): ExactSearchMatch {
   return { line: 12, ranges: [{ end: 9, start: 4 }], text: 'the alpha ray', ...overrides };
@@ -44,7 +42,7 @@ function searchApi(answer: ExactSearchResult): ExactSearchPort {
 /** Runs the backend's own lane end to end and hands back the rows it built. */
 async function fetchRows(answer: ExactSearchResult, query = 'alpha') {
   const api = searchApi(answer);
-  const lane = exactSearchBackend(api).lane({ folderPath: FOLDER, query, readiness: READY });
+  const lane = exactSearchBackend(api).lane({ folderPath: FOLDER, query });
   const rows = await lane.fetch(AbortSignal.abort());
   return { api, key: lane.key, rows };
 }
@@ -67,15 +65,12 @@ function renderRows(rows: SearchRows, activeIndex = 0) {
 afterEach(cleanup);
 
 describe('exact search backend', () => {
-  it('answers whatever search by meaning is doing, because it never consults it', () => {
+  it('names itself and its empty answer', () => {
     const backend = exactSearchBackend(exactSearchApi());
 
     expect(backend.id).toBe('exact');
     expect(backend.label).toBe('By keyword');
-    expect(backend.indexGate).toBeUndefined();
-    expect(backendReady(backend, { state: 'not-set-up' })).toBe(true);
-    expect(backendReady(backend, { state: 'failed', warning: 'index broken' })).toBe(true);
-    expect(backendTabTitle(backend, READY)).toBe('Match the exact text you type');
+    expect(backend.tabTitle).toBe('Match the exact text you type');
     expect(backend.emptyMessage).toBe('No exact matches.');
   });
 

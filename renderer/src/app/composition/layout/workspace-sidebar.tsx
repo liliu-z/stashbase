@@ -255,7 +255,6 @@ export function WorkspaceSidebar({
               outline: documents,
               search: (
                 <ProjectSearch
-                  onConfigureSearch={() => settings.openSettings('search')}
                   active={sidebar.selected === 'search'}
                   activeFolderPath={activeFolder.path}
                   decisionApi={dependencies.retrieval.decisionApi}
@@ -264,9 +263,7 @@ export function WorkspaceSidebar({
                   indexWarning={folder.search.indexWarning}
                   onNavigate={sources.navigateToMatch}
                   preparation={folder.search.counts}
-                  readiness={folder.search.semantic}
                   readyCount={folder.search.readyCount}
-                  semanticApi={dependencies.retrieval.semanticSearchApi}
                 />
               ),
             })}

@@ -2,7 +2,7 @@
  * App-level config persistence — the single `~/.stashbase/config.json`.
  * Writes enforce owner-only POSIX permissions; Windows relies on the user's
  * profile ACL. This module owns the file primitives and the user-preference
- * accessors (API keys, terminal CLI, embedder provider); `folder.ts`
+ * accessors (API keys, terminal CLI); `folder.ts`
  * reuses the same primitives for project membership. Extracted from folder.ts:
  * credentials and preferences have nothing to do with the folder registry, and
  * routes that only need a key shouldn't import the whole window-context machinery.
@@ -23,7 +23,6 @@ import {
   normalizeOnboardingPreferences,
   type OnboardingPreferencesRequestWire,
 } from '../shared/protocols/http/onboarding.ts';
-import type { EmbedderProvider } from '../shared/embedding.ts';
 import type { HostedAccountOffer } from '../shared/account.ts';
 import { normalizeHostedDisplayName, parseGoogleAvatarUrl } from './hosted-account-profile.ts';
 
@@ -33,7 +32,6 @@ export type {
   UpdatePreferences,
   WorkspacePreferences,
 } from '../shared/preferences.ts';
-export type { EmbedderProvider } from '../shared/embedding.ts';
 import type { AgentAccessMode, AgentModelCatalog } from '../shared/agent-runtime.ts';
 
 const log = logger('app-config');
@@ -56,14 +54,6 @@ const DEFAULT_WORKSPACE_PREFERENCES: WorkspacePreferences = {
   showHiddenFiles: false,
 };
 
-export interface EmbedderConfig {
-  provider: EmbedderProvider;
-  apiKey?: string;
-  model: string;
-  dimension: number;
-  baseUrl?: string;
-}
-
 export interface HostedAccountSession {
   accessToken: string;
   sessionToken: string;
@@ -74,22 +64,6 @@ export interface HostedAccountSession {
    * authentication, authorization, quota ownership, or source selection. */
   displayName?: string;
   avatarUrl?: string;
-}
-
-const EMBEDDER_DEFAULTS: Record<EmbedderProvider, Omit<EmbedderConfig, 'provider' | 'apiKey'>> = {
-  openai: {
-    model: 'text-embedding-3-small',
-    dimension: 1536,
-  },
-  openrouter: {
-    model: 'openai/text-embedding-3-small',
-    dimension: 1536,
-    baseUrl: 'https://openrouter.ai/api/v1',
-  },
-};
-
-export function isEmbedderProvider(value: unknown): value is EmbedderProvider {
-  return value === 'openai' || value === 'openrouter';
 }
 
 export interface AppConfigFile {
@@ -111,13 +85,8 @@ export interface AppConfigFile {
   }>;
   telemetry?: import('./telemetry.ts').TelemetryState;
   recentFolders?: RecentFolder[];
-  /** Application-wide embedding provider configuration. */
-  embedder?: {
-    provider?: EmbedderProvider;
-    apiKey?: string;
-    model?: string;
-    baseUrl?: string;
-  };
+  // `embedder` held the retired search-by-meaning key. Nothing reads it; the
+  // whole-file read-modify-write keeps it on disk untouched (no migration).
   account?: {
     session?: HostedAccountSession;
     /** Account banners already taken up or declined. Kept outside the
@@ -355,62 +324,6 @@ export function resetAccountOffers(): void {
   if (Object.keys(cfg.account).length === 0) delete cfg.account;
   writeAppConfigStrict(cfg);
 }
-
-/** Key presence only; authentication, connectivity, and index readiness are separate. */
-export function isEmbeddingConfigured(): boolean {
-  return !!getEmbedderConfig().apiKey;
-}
-
-/** Request backfill on first key setup or a provider change; rotation preserves vectors. */
-export function shouldBackfillAfterKeyChange(
-  previous: EmbedderProvider,
-  next: EmbedderProvider,
-  previouslyConfigured: boolean,
-): boolean {
-  return previous !== next || !previouslyConfigured;
-}
-
-export function getEmbedderConfig(): EmbedderConfig {
-  const cfg = readAppConfig();
-  const provider = isEmbedderProvider(cfg.embedder?.provider) ? cfg.embedder.provider : 'openai';
-  const defaults = EMBEDDER_DEFAULTS[provider];
-  const rawKey = cfg.embedder?.apiKey;
-  const apiKey = typeof rawKey === 'string' && rawKey.trim() ? rawKey.trim() : undefined;
-  const model = defaults.model;
-  const baseUrl = defaults.baseUrl;
-  return {
-    provider,
-    apiKey,
-    model,
-    dimension: defaults.dimension,
-    ...(baseUrl ? { baseUrl } : {}),
-  };
-}
-
-/** Persist (or clear, when `key` is falsy) the active embedding key. */
-export function setApiKey(key: string | undefined, provider: EmbedderProvider = getEmbedderConfig().provider): void {
-  setEmbedderConfig({ provider, apiKey: key });
-}
-
-export function setEmbedderConfig(next: { provider: EmbedderProvider; apiKey?: string }): EmbedderConfig {
-  const cfg = readAppConfigStrict();
-  const defaults = EMBEDDER_DEFAULTS[next.provider];
-  cfg.embedder = {
-    provider: next.provider,
-    model: defaults.model,
-    ...(defaults.baseUrl ? { baseUrl: defaults.baseUrl } : {}),
-  };
-  if (next.apiKey && next.apiKey.trim()) cfg.embedder.apiKey = next.apiKey.trim();
-  else delete cfg.embedder.apiKey;
-  writeAppConfigStrict(cfg);
-  return getEmbedderConfig();
-}
-
-export function getEmbedderProvider(): EmbedderProvider {
-  return getEmbedderConfig().provider;
-}
-
-
 
 export { normalizeAppearancePreferences };
 

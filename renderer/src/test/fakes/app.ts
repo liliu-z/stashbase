@@ -7,14 +7,8 @@ import type { OnboardingPort } from '@/features/onboarding/public';
 import { agentCatalogPort, agentContextPort, agentSessionPort } from './agent';
 import { documentsApi } from './documents';
 import { preparationControlApi, preparationStatusApi } from './preparation';
-import { exactSearchApi, indexDecisionApi, semanticSearchApi } from './retrieval';
-import {
-  accountPort,
-  agentRuntimePort,
-  appearancePort,
-  embedderPort,
-  mcpAccessPort,
-} from './settings';
+import { exactSearchApi, indexDecisionApi } from './retrieval';
+import { accountPort, agentRuntimePort, appearancePort, mcpAccessPort } from './settings';
 import { folderPicker, workspaceAdapters } from './workspace';
 
 /** The shop's port. The index answers null by default, so a test that does not
@@ -87,7 +81,6 @@ export function appDependencies(overrides: Partial<AppDependencies> = {}): AppDe
     retrieval: {
       decisionApi: indexDecisionApi(),
       exactSearchApi: exactSearchApi(),
-      semanticSearchApi: semanticSearchApi(),
     },
     settings: {
       accountApi: accountPort(),
@@ -102,7 +95,6 @@ export function appDependencies(overrides: Partial<AppDependencies> = {}): AppDe
           ...change,
         }),
       },
-      embedderApi: embedderPort(),
       mcpAccessApi: mcpAccessPort(),
       localComponentApi: {
         load: async () => ({ status: 'not-installed', error: null }),

@@ -1,11 +1,11 @@
-import { cleanup, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { Sparkles } from 'lucide-react';
 import { afterEach, describe, expect, it, vi } from 'vite-plus/test';
 
 import { CommandItem } from '@/components/ui/command-menu';
 import type { SearchNavigationIntent } from '@/features/retrieval/domain/exact-search';
-import type { PreparationCounts } from '@/features/retrieval/domain/semantic-readiness';
+import type { PreparationCounts } from '@/features/retrieval/domain/search-notices';
 import { FeatureError } from '@/shared/domain/feature-error';
 import { indexDecisionApi } from '@/test/fakes/retrieval';
 import { createTestQueryClient, queryWrapper } from '@/test/query';
@@ -70,7 +70,6 @@ function renderSurface(backends: readonly [SearchBackend, ...SearchBackend[]]) {
           indexWarning={null}
           onNavigate={onNavigate}
           preparation={noPreparation}
-          readiness={{ state: 'ready' }}
           readyCount={0}
         />
       </QueryWrapper>,
@@ -129,19 +128,5 @@ describe('search surface registry', () => {
     await userEvent.setup().type(queryField(), 'answer');
 
     expect(await screen.findByText('No notes results.')).not.toBeNull();
-  });
-
-  it('sends nothing for a backend its readiness gate refuses', async () => {
-    const fetch = vi.fn(async () => rowsOf(['unreachable']));
-    const gated = fakeBackend('notes', {
-      indexGate: { ready: () => false, unavailableTitle: 'Match notes · needs setup' },
-      lane: () => ({ fetch, key: ['test', 'notes'] }),
-    });
-    renderSurface([gated]);
-
-    await userEvent.setup().type(queryField(), 'answer');
-
-    await waitFor(() => expect(screen.queryByText('Searching…')).toBeNull());
-    expect(fetch).not.toHaveBeenCalled();
   });
 });

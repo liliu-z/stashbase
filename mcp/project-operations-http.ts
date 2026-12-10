@@ -1,5 +1,4 @@
 /** HTTP adapter for the separately spawned stdio MCP host. */
-import { toSearchMode, toRetrievalMode, type SearchMode } from '../shared/search-types.ts';
 import type { ProjectOperations } from '../server/project-operations/index.ts';
 import { ProjectOperationError } from '../server/project-operations/errors.ts';
 import { AGENT_SESSION_ID_HEADER } from '../server/agent-session-registry.ts';
@@ -14,8 +13,8 @@ export function createHttpProjectOperations(
     ...(extra ?? {}),
     'x-stashbase-project-client': 'mcp',
     ...(windowId != null ? { 'x-stashbase-window-id': windowId } : {}),
-    // Per-session attribution for host-side policy and tools (search by
-    // meaning and create_project). Comes from the spawning session's
+    // Per-session attribution for host-side policy and tools (search and
+    // create_project). Comes from the spawning session's
     // environment, never from tool arguments.
     ...(agentSessionId != null ? { [AGENT_SESSION_ID_HEADER]: agentSessionId } : {}),
   });
@@ -42,8 +41,8 @@ export function createHttpProjectOperations(
   const pathQuery = (path: unknown) => `path=${encodeURIComponent(typeof path === 'string' ? path : '')}`;
   return {
     info: () => json(`${webBase}/api/project/info`, { headers: headers() }),
-    search: async ({ query, topK, folder, pathPrefix, types, mode, caseStrict, wholeWord }) => {
-      const result = await json<Omit<Awaited<ReturnType<ProjectOperations['search']>>, 'mode'> & { mode: SearchMode }>(`${webBase}/api/project/search`, {
+    search: ({ query, topK, folder, pathPrefix, types, caseStrict, wholeWord }) =>
+      json(`${webBase}/api/project/search`, {
         method: 'POST', headers: headers({ 'content-type': 'application/json' }),
         body: JSON.stringify({
           query,
@@ -51,13 +50,10 @@ export function createHttpProjectOperations(
           ...(folder ? { folder } : {}),
           ...(pathPrefix ? { path_prefix: pathPrefix } : {}),
           ...(types !== undefined ? { types } : {}),
-          ...(mode ? { mode: toSearchMode(mode) } : {}),
           ...(caseStrict ? { case_strict: true } : {}),
           ...(wholeWord ? { whole_word: true } : {}),
         }),
-      });
-      return { ...result, mode: toRetrievalMode(result.mode) };
-    },
+      }),
     keywordSearch: ({ query, caseStrict, wholeWord, folder, pathPrefix }) => json(`${webBase}/api/project/keyword-search`, {
       method: 'POST', headers: headers({ 'content-type': 'application/json' }),
       body: JSON.stringify({

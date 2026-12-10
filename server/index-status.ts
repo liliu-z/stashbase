@@ -1,29 +1,14 @@
 import fs from 'node:fs';
-import { isEmbeddingConfigured } from './app-config.ts';
 import { getConversionSchedulerSnapshot, getInFlightConversions } from './conversion.ts';
 import { clearRecord, listPreparationProblems, readProgress, type ConversionProgress } from './conversion-status.ts';
 import { filesystemPath } from './filesystem-path.ts';
 import { isProjectFolderRemovalInProgress } from './folder.ts';
-import { hasNoExtractableText, shouldIndexFilePath } from './indexable.ts';
-import { displayPathForHit } from './pdf.ts';
 import { getFsChangeCounter } from './watcher.ts';
 import { getIndexWarning, indexer } from './state.ts';
-import type { IndexStatus, PreparationFailure, SemanticIndexingState } from '../shared/index-status.ts';
+import type { IndexStatus, PreparationFailure } from '../shared/index-status.ts';
 import type { IndexerStatus } from './indexer.ts';
 
 type SchedulerSnapshot = ReturnType<typeof getConversionSchedulerSnapshot>;
-
-export function semanticIndexingState(input: {
-  enabled: boolean;
-  indexed: number;
-  pending: number;
-  failed: boolean;
-}): SemanticIndexingState {
-  if (!input.enabled) return 'disabled';
-  if (input.failed) return 'failed';
-  if (input.pending > 0) return input.indexed > 0 ? 'partial-indexing' : 'indexing';
-  return 'ready';
-}
 
 const RETIRING_FOLDER_INDEX_STATUS: IndexerStatus = {
   total: 0,
@@ -59,29 +44,22 @@ export async function buildIndexStatus(folderRoot: string): Promise<IndexStatus>
   const curRoot = filesystemPath.absolute(folderRoot);
   const status = await readIndexerStatusForFolder(curRoot);
   const treeVersion = getFsChangeCounter();
-  const keyConfigured = isEmbeddingConfigured();
-  const pending = keyConfigured ? pendingVisibleFiles(status.pending, curRoot, folderRoot) : [];
   const orphaned = status.orphaned
     .map((p) => filesystemPath.relative(curRoot, p))
     .filter((p): p is string => p != null);
   const schedulerSnapshot = getConversionSchedulerSnapshot();
   const indexWarning = getIndexWarning(curRoot);
-  const semanticState = semanticIndexingState({
-    enabled: keyConfigured,
-    indexed: status.indexed,
-    pending: pending.length,
-    failed: indexWarning != null,
-  });
 
   return {
     folder: curRoot,
     ...status,
-    pending,
-    pendingCount: pending.length,
+    // No visible source waits for embeddings since search by meaning was
+    // retired; keyword search reads files directly.
+    pending: [],
+    pendingCount: 0,
     orphaned,
     orphanedCount: orphaned.length,
-    visibleIndexingSettled: !keyConfigured || pending.length === 0,
-    semanticIndexing: { state: semanticState },
+    visibleIndexingSettled: true,
     pendingConversions: getInFlightConversions(curRoot),
     conversionProgress: conversionProgressForFolder(curRoot, schedulerSnapshot),
     conversionRevision: schedulerSnapshot.revision,
@@ -90,19 +68,6 @@ export async function buildIndexStatus(folderRoot: string): Promise<IndexStatus>
     treeVersion,
     indexWarning,
   };
-}
-
-function pendingVisibleFiles(sourcePaths: string[], folderRootAbs: string, folderRoot: string): string[] {
-  const pendingSet = new Set<string>();
-  for (const sourcePath of sourcePaths) {
-    const rel = filesystemPath.relative(folderRootAbs, sourcePath);
-    if (rel == null) continue;
-    if (!shouldIndexFilePath(rel)) continue;
-    if (hasNoExtractableText(filesystemPath.join(folderRoot, rel))) continue;
-    const visible = displayPathForHit(rel, folderRoot);
-    if (visible) pendingSet.add(visible);
-  }
-  return [...pendingSet].sort();
 }
 
 function preparationFailuresForFolder(folderRoot: string): PreparationFailure[] {

@@ -8,7 +8,6 @@ import {
   conversionProgressForFolder,
   conversionVersionsForFolder,
   readIndexerStatusForFolder,
-  semanticIndexingState,
 } from './index-status.ts';
 import { beginProjectFolderRemovalAsync } from './folder.ts';
 import { clearRecord, markCancelled, markFailed, readAll } from './conversion-status.ts';
@@ -93,14 +92,6 @@ test('index status conversion maps are scoped and folder-relative', () => {
   assert.deepEqual(conversionVersionsForFolder(root, snapshot as any), {
     'docs/paper.pdf': 11,
   });
-});
-
-test('semantic status distinguishes disabled, indexing, partial, ready, and failed', () => {
-  assert.equal(semanticIndexingState({ enabled: false, indexed: 0, pending: 3, failed: false }), 'disabled');
-  assert.equal(semanticIndexingState({ enabled: true, indexed: 0, pending: 3, failed: false }), 'indexing');
-  assert.equal(semanticIndexingState({ enabled: true, indexed: 2, pending: 3, failed: false }), 'partial-indexing');
-  assert.equal(semanticIndexingState({ enabled: true, indexed: 2, pending: 0, failed: false }), 'ready');
-  assert.equal(semanticIndexingState({ enabled: true, indexed: 2, pending: 0, failed: true }), 'failed');
 });
 
 test('index status treats a daemon interruption during folder removal as transitional', async () => {

@@ -6,7 +6,6 @@
  */
 import type { QueryClient } from '@tanstack/react-query';
 
-import type { EmbedderPort } from '@/features/settings/application/embedder-port';
 import {
   AgentRuntimeError,
   type AccountPort,
@@ -28,7 +27,6 @@ export const settingsQueryKeys = {
   billingPlans: ['settings', 'billing-plans'] as const,
   billingStatus: ['settings', 'billing-status'] as const,
   appearance: ['settings', 'appearance'] as const,
-  embedder: ['settings', 'embedder'] as const,
   mcpAccess: ['settings', 'mcp-access'] as const,
   systemFonts: ['settings', 'system-fonts'] as const,
   spellcheckLanguages: ['settings', 'spellcheck-languages'] as const,
@@ -58,14 +56,6 @@ export function accountQuery(port: AccountPort) {
   return {
     queryFn: ({ signal }: { signal: AbortSignal }) => port.load(signal),
     queryKey: settingsQueryKeys.account,
-    retry: false,
-  } as const;
-}
-
-export function embedderQuery(port: EmbedderPort) {
-  return {
-    queryFn: ({ signal }: { signal: AbortSignal }) => port.load(signal),
-    queryKey: settingsQueryKeys.embedder,
     retry: false,
   } as const;
 }

@@ -293,7 +293,7 @@ test('OAuth PKCE session persists locally and authenticates Agent allowance requ
     account.noteHostedOAuthAppReturn();
     const agentAllowance = await account.fetchHostedAgentAllowance();
     const state = await account.hostedAccountState();
-    process.stdout.write(JSON.stringify({ started, status: account.hostedOAuthStatus(started.flowId), calls, agentAllowance, state, session: config.getHostedAccountSession(), source: config.getEmbedderProvider() }));
+    process.stdout.write(JSON.stringify({ started, status: account.hostedOAuthStatus(started.flowId), calls, agentAllowance, state, session: config.getHostedAccountSession() }));
   `);
   assert.equal(result.status, 0, result.stderr);
   const output = JSON.parse(result.stdout);
@@ -315,7 +315,6 @@ test('OAuth PKCE session persists locally and authenticates Agent allowance requ
   assert.equal(output.agentAllowance.remainingPercent, 75);
   assert.equal(output.agentAllowance.reservedPercent, 10);
   assert.equal(output.session.sessionToken, 'refresh-1');
-  assert.equal(output.source, 'openai');
   assert.equal(output.state.email, 'person@example.com');
   assert.equal(output.state.displayName, 'Ada Lovelace');
   assert.equal(output.state.avatarUrl, '/api/account/avatar');

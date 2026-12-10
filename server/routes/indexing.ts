@@ -1,5 +1,5 @@
 /**
- * Indexing-related routes: hybrid search, manual full sync, and the
+ * Indexing-related routes: keyword search, manual full sync, and the
  * lightweight status poll the UI uses to grey out pending files.
  */
 import express from 'express';
@@ -31,8 +31,7 @@ import {
 } from '../../shared/search-types.ts';
 import { buildIndexStatus } from '../index-status.ts';
 import { requireMemberFolderRoot, routeError } from '../project-file-access.ts';
-import { createRetrieval, keywordFilesFromEvidence, searchHitsFromEvidence } from '../retrieval/index.ts';
-import { EMBEDDER_KEY_REQUIRED_CODE } from '../../shared/protocols/http/semantic-search.ts';
+import { createRetrieval, keywordFilesFromEvidence } from '../retrieval/index.ts';
 
 const log = logger('routes/indexing');
 const retrieval = createRetrieval();
@@ -184,41 +183,6 @@ export function mount(app: express.Express): void {
     }
   });
 
-  // Hybrid (vector + BM25) search, scoped to one Folder (explicit `folder`
-  // or the window's current one). MCP uses the same one-Folder contract.
-  // Optional narrowing: `path_prefix` (folder-relative subfolder, resolved
-  // escape-safe) and `types` (file-type categories mapped to source
-  // extensions, applied daemon-side before the final top-k cut).
-  app.post('/api/search', async (req, res) => {
-    try {
-      const query = typeof req.body?.query === 'string' ? req.body.query.trim() : '';
-      const topK = Number.isFinite(req.body?.top_k) ? Number(req.body.top_k) : 8;
-      if (!query) return res.status(400).json({ error: 'query required' });
-      const explicit = parseFolderParam(req.body?.folder);
-      const { folderRoot } = await requireRequestFolder(explicit);
-      const types = parseSearchTypes(req.body?.types);
-      if (types == null) return res.status(400).json({ error: SEARCH_TYPES_VALIDATION_ERROR });
-      const prefixAbs = await resolveScopePrefix(folderRoot, req.body?.path_prefix);
-      if (prefixAbs === false) return res.status(400).json({ error: 'path_prefix must be a folder-relative subfolder' });
-      const result = await retrieval.search({
-        mode: 'hybrid', query, topK, folderRoot, pathPrefix: prefixAbs, types,
-      });
-      if (result.availability.state === 'unavailable') {
-        return res.status(412).json({
-          error: 'To search by meaning, set it up in StashBase Settings.',
-          code: EMBEDDER_KEY_REQUIRED_CODE,
-        });
-      }
-      const out = (await Promise.all(searchHitsFromEvidence(result.evidence).map(async (hit) => {
-        const rel = await filesystemPath.relativeAsync(folderRoot, hit.fileName);
-        return rel == null ? null : { ...hit, fileName: rel };
-      }))).filter((hit): hit is NonNullable<typeof hit> => hit != null);
-      res.json({ hits: out });
-    } catch (err: unknown) {
-      sendError(res, err);
-    }
-  });
-
   // Exact literal search in Node (`retrieval/grep.ts`), scoped to one Folder.
   // It needs no index and finds specific tokens (function names, exact
   // phrases) that meaning-based retrieval blurs out. Defaults to smart-case,
@@ -245,10 +209,10 @@ export function mount(app: express.Express): void {
       const prefixAbs = await resolveScopePrefix(folderDir, rawPrefix);
       if (prefixAbs === false) return res.status(400).json({ error: 'path_prefix must be a folder-relative subfolder' });
       const result = await retrieval.search({
-        mode: 'grep', query, folderRoot: folderDir, pathPrefix: prefixAbs,
+        query, folderRoot: folderDir, pathPrefix: prefixAbs,
         caseStrict, wholeWord, types, signal: closed.signal,
       });
-      // Keep the same visible-source remap as semantic retrieval. Internal
+      // Keep the visible-source remap. Internal
       // MFS documents already use source identities, while this also drops
       // any legacy derived identity that survives a migration window.
       const files = keywordFilesFromEvidence(result.evidence, folderDir);

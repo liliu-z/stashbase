@@ -20,7 +20,6 @@ import {
 import { getProjectInfo, type ProjectInfo } from '../project-info.ts';
 import { createProjectFolder } from '../agent-projects.ts';
 import { createProjectInteractiveNote } from '../interactive-note.ts';
-import { isEmbeddingConfigured } from '../app-config.ts';
 import { errorMessage } from '../log.ts';
 import { filesystemPath } from '../filesystem-path.ts';
 import { indexer, syncFolderNow } from '../state.ts';
@@ -29,7 +28,6 @@ import {
   keywordFilesFromEvidence,
   searchHitsFromEvidence,
   type Retrieval,
-  type RetrievalMode,
 } from '../retrieval/index.ts';
 import { attributedRequestSession } from '../agent-session-registry.ts';
 import type { IndexerStatus, SearchHit } from '../indexer.ts';
@@ -37,7 +35,6 @@ import type { SyncResult } from '../sync.ts';
 import { ProjectOperationError } from './errors.ts';
 import type { SearchTypeCategory } from '../../shared/search-types.ts';
 import type { ProjectKeywordFile } from '../../shared/search-results.ts';
-import { EMBEDDER_KEY_REQUIRED_CODE } from '../../shared/protocols/http/semantic-search.ts';
 import { telemetry } from '../telemetry.ts';
 import { projectFileOperationOrigin, currentProjectDiagnosticScope, confirmProjectReindex } from '../project-request-scope.ts';
 import { isSensitiveAgentReadPath } from '../agent-file-permissions.ts';
@@ -58,15 +55,12 @@ export interface ProjectOperations {
     folder?: string;
     pathPrefix?: string;
     types?: readonly SearchTypeCategory[];
-    /** Omission selects grep without a key, hybrid with a key. Explicit modes
-     * are honored; hybrid failures never silently become grep. */
-    mode?: RetrievalMode;
     caseStrict?: boolean;
     wholeWord?: boolean;
     /** Transport attribution, never model-controlled tool arguments. */
     agentSessionId?: string;
     windowId?: string;
-  }, signal?: AbortSignal): Promise<{ mode: RetrievalMode; folder: string; hits: SearchHit[]; truncated?: boolean }>;
+  }, signal?: AbortSignal): Promise<{ folder: string; hits: SearchHit[]; truncated?: boolean }>;
   /** Keyword search over one explicit or attributed Folder. */
   keywordSearch(input: {
     query: string;
@@ -101,7 +95,6 @@ export interface ProjectOperationsDependencies {
   edit: typeof editProjectFile;
   move: typeof moveProjectFile;
   delete: typeof deleteProjectFile;
-  hasEmbeddingKey: () => boolean;
   scopedTelemetry: typeof telemetry.scoped;
   fileOperationOrigin: typeof projectFileOperationOrigin;
 }
@@ -120,7 +113,6 @@ const productionDependencies: ProjectOperationsDependencies = {
   edit: editProjectFile,
   move: moveProjectFile,
   delete: deleteProjectFile,
-  hasEmbeddingKey: isEmbeddingConfigured,
   scopedTelemetry: () => telemetry.scoped(),
   fileOperationOrigin: projectFileOperationOrigin,
 };
@@ -170,7 +162,6 @@ export function createProjectOperations(
       folder,
       pathPrefix,
       types,
-      mode,
       caseStrict,
       wholeWord,
       agentSessionId,
@@ -195,9 +186,7 @@ export function createProjectOperations(
       if (defaultFolder && !filesystemPath.equal(scope.folderRoot, defaultFolder)) {
         throw routeError('Search must stay in the conversation project.', 403, 'PROJECT_SCOPE_MISMATCH');
       }
-      const effectiveMode = mode ?? (deps.hasEmbeddingKey() ? 'hybrid' : 'grep');
       const result = await deps.retrieval.search({
-        mode: effectiveMode,
         query: trimmedQuery,
         topK,
         folderRoot: scope.folderRoot,
@@ -207,15 +196,7 @@ export function createProjectOperations(
         wholeWord,
         ...(signal ? { signal } : {}),
       });
-      if (result.availability.state === 'unavailable') {
-        throw routeError(
-          'To search by meaning, set it up in StashBase Settings.',
-          412,
-          EMBEDDER_KEY_REQUIRED_CODE,
-        );
-      }
       return {
-        mode: effectiveMode,
         folder: scope.folderRoot,
         hits: searchHitsFromEvidence(
           session ? result.evidence.filter(hit => !isSensitiveAgentReadPath(hit.sourcePath)) : result.evidence,
@@ -230,7 +211,6 @@ export function createProjectOperations(
       if (!trimmedQuery) throw routeError('query required', 400);
       const scope = await deps.normalizeSearchScope(folder, pathPrefix);
       const result = await deps.retrieval.search({
-        mode: 'grep',
         query: trimmedQuery,
         folderRoot: scope.folderRoot,
         pathPrefix: scope.pathPrefix,

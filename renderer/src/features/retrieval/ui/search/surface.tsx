@@ -1,14 +1,13 @@
 /**
  * The workspace search surface.
  *
- * It owns one query field, one tab per registered backend, the search-by-meaning and
- * preparation notices, and the selected backend's rows. Everything a backend
- * differs by — its request, its rows, its copy, its readiness gate — comes
- * from the registry entry, so this module has no per-backend branch.
+ * It owns one query field, one tab per registered backend, the folder warning
+ * and preparation notices, and the selected backend's rows. Everything a
+ * backend differs by — its request, its rows, its copy — comes from the
+ * registry entry, so this module has no per-backend branch.
  */
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 
-import { Button } from '@/components/ui/button';
 import { CommandList } from '@/components/ui/command-menu';
 import { InputField, InputGroup } from '@/components/ui/input-group';
 import { retrievalFailure } from '@/features/retrieval/application/failure-messages';
@@ -16,21 +15,19 @@ import type { IndexDecisionPort } from '@/features/retrieval/application/ports';
 import { retrievalQueryKeys } from '@/features/retrieval/application/queries';
 import type { SearchNavigationIntent } from '@/features/retrieval/domain/exact-search';
 import {
+  indexWarningNotice,
   preparationReadinessLine,
-  semanticIndexNotice,
   type PreparationCounts,
-  type SemanticReadiness,
-} from '@/features/retrieval/domain/semantic-readiness';
+} from '@/features/retrieval/domain/search-notices';
 import { useDebouncedQuery } from '@/features/retrieval/hooks/use-debounced-query';
 import { useIndexDecisions } from '@/features/retrieval/hooks/use-index-decisions';
 import {
+  IndexWarningNotice,
   PreparationReadinessNotice,
-  SemanticReadinessNotice,
 } from '@/features/retrieval/ui/readiness-notices';
 import { listNavigationTarget } from '@/shared/utils/list-cursor';
 
 import {
-  backendReady,
   selectedBackend,
   type SearchBackendRegistry,
   type SearchRequestContext,
@@ -49,10 +46,8 @@ export interface SearchSurfaceProps {
   focusRevision: number;
   folderPath: string;
   indexWarning: string | null;
-  onConfigureSearch?: (() => void) | undefined;
   onNavigate(intent: SearchNavigationIntent): Promise<boolean>;
   preparation: PreparationCounts;
-  readiness: SemanticReadiness;
   /** Visible sources already searchable, for the preparation line. */
   readyCount: number;
 }
@@ -65,9 +60,7 @@ export function SearchSurface({
   folderPath,
   indexWarning,
   onNavigate,
-  onConfigureSearch,
   preparation,
-  readiness,
   readyCount,
 }: SearchSurfaceProps) {
   const [backendId, setBackendId] = useState(backends[0].id);
@@ -80,12 +73,11 @@ export function SearchSurface({
   const decisions = useIndexDecisions(decisionApi, folderPath);
 
   const backend = selectedBackend(backends, backendId);
-  const ready = backendReady(backend, readiness);
   const lane = useMemo(() => {
-    if (!ready || !trimmedQuery) return null;
-    const context: SearchRequestContext = { folderPath, query: trimmedQuery, readiness };
+    if (!trimmedQuery) return null;
+    const context: SearchRequestContext = { folderPath, query: trimmedQuery };
     return backend.lane(context);
-  }, [backend, folderPath, ready, readiness, trimmedQuery]);
+  }, [backend, folderPath, trimmedQuery]);
   const run = useDebouncedQuery({
     cancelKey: retrievalQueryKeys.all,
     delayMs: backend.delayMs,
@@ -95,7 +87,7 @@ export function SearchSurface({
   const rows = lane === null ? null : (run.data ?? null);
   const count = rows?.count ?? 0;
   const searching = lane !== null && (run.isSettling || run.isFetching);
-  const notice = semanticIndexNotice(readiness, indexWarning);
+  const notice = indexWarningNotice(indexWarning);
   const preparationLine = preparationReadinessLine(preparation, readyCount);
 
   useEffect(() => setActiveIndex(0), [backendId, folderPath, query, run.data]);
@@ -177,27 +169,15 @@ export function SearchSurface({
             value={query}
           />
         </InputGroup>
-        {/* mt-1.5: the same step the tab strip keeps below the field, so
-         *  the button's hover fill sits apart from the field's border. */}
-        {readiness.state === 'not-set-up' && onConfigureSearch && (
-          <Button className="mt-1.5" variant="ghost" size="compact" onClick={onConfigureSearch}>
-            Set up search by meaning
-          </Button>
-        )}
         {backends.length > 1 && (
           <div className="flex items-center pt-1.5">
-            <SearchTabStrip
-              backends={backends}
-              onSelect={setBackendId}
-              readiness={readiness}
-              selectedId={backend.id}
-            />
+            <SearchTabStrip backends={backends} onSelect={setBackendId} selectedId={backend.id} />
           </div>
         )}
       </div>
 
-      {notice && (notice.persistent || backend.indexGate !== undefined) && (
-        <SemanticReadinessNotice
+      {notice && (
+        <IndexWarningNotice
           error={decisions.error}
           notice={notice}
           onDecision={decisions.run}

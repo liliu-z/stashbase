@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vite-plus/test';
 
-import { EmbedderError } from './embedder-port';
 import { failureMessage, settingsFailure } from './failure-messages';
 import { AgentRuntimeError, SettingsError } from './ports';
 
@@ -13,25 +12,12 @@ describe('settings failures', () => {
     );
     expect(failureMessage('invalid-response')).toBe('StashBase returned an unexpected response.');
     expect(failureMessage('invalid-request')).toBe('StashBase could not accept that change.');
-    expect(failureMessage('rejected')).toBe('StashBase could not accept that.');
   });
 
   it('separates what the reader can fix from what they cannot', () => {
     expect(settingsFailure(new SettingsError('invalid-request', 'raw')).tone).toBe('input');
-    expect(settingsFailure(new EmbedderError('rejected', 'raw')).tone).toBe('input');
     expect(settingsFailure(new AgentRuntimeError('unavailable', 'raw')).tone).toBe('capability');
     expect(settingsFailure(new AgentRuntimeError('unauthorized', 'raw')).tone).toBe('capability');
-  });
-
-  it('reads a rejected key differently from an unreachable server', () => {
-    expect(settingsFailure(new EmbedderError('rejected', 'Invalid API key.'))).toEqual({
-      message: failureMessage('rejected'),
-      tone: 'input',
-    });
-    expect(settingsFailure(new EmbedderError('unavailable', 'raw transport detail'))).toEqual({
-      message: failureMessage('unavailable'),
-      tone: 'capability',
-    });
   });
 
   it('never repeats the sentence a failure was thrown with', () => {
