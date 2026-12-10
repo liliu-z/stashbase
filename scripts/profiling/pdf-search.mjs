@@ -5,6 +5,7 @@
 //   pnpm profile:pdf-search --label before --download
 //   pnpm profile:pdf-search --diff before,after
 //   pnpm profile:pdf-search --label before --without-mfs
+//   pnpm profile:pdf-search --label before --variant large
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
 import crypto from 'node:crypto';
@@ -14,15 +15,22 @@ import os from 'node:os';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import zlib from 'node:zlib';
-import { parseArguments, profilingDirectory, repositoryRoot, sourceRevision } from './harness.mjs';
+import {
+  hostProbeArguments, parseArguments, processTreeMemory, profilingDirectory, readHostProbe, repositoryRoot, sourceRevision,
+} from './harness.mjs';
 import { isolatedEnvironment } from '../testing/environment.ts';
 import { pythonBin } from '../../server/python-host.ts';
 
 const options = parseArguments(process.argv.slice(2), {
-  label: '', runs: 2, repeats: 10, download: false, corpus: '', notes: 300, port: 8191, keep: false, reuse: false, diff: '',
-  'without-mfs': false,
+  label: '', runs: 2, repeats: 10, download: false, corpus: '', notes: 0, port: 8191, keep: false, reuse: false, diff: '',
+  'without-mfs': false, variant: 'ordinary',
 });
-const scenarioDirectory = profilingDirectory('pdf-search');
+/** Project sizes. `large` measures scan cost over many direct-text files. */
+const variantNotes = { ordinary: 300, large: 10_000 };
+options.notes ||= variantNotes[options.variant] ?? 0;
+// Each variant keeps its own results, snapshots and work folder, so
+// `profile:compare` never mixes the two sizes. Both share the corpus.
+const scenarioDirectory = profilingDirectory(options.variant === 'large' ? 'pdf-search-large' : 'pdf-search');
 const manifest = readJson(path.join(import.meta.dirname, 'pdf-papers.json'));
 const expected = readJson(path.join(import.meta.dirname, 'pdf-search-expected.json'));
 
@@ -77,7 +85,7 @@ async function downloadPaper(paper, target) {
 }
 
 async function ensureCorpus(papers = manifest.papers) {
-  const directory = options.corpus ? path.resolve(options.corpus) : path.join(scenarioDirectory, 'corpus');
+  const directory = options.corpus ? path.resolve(options.corpus) : path.join(profilingDirectory('pdf-search'), 'corpus');
   fs.mkdirSync(directory, { recursive: true });
   const missing = papers.filter((paper) => {
     const file = path.join(directory, paperFile(paper));
@@ -267,8 +275,8 @@ async function startHost(profile, logFile, { withoutMfs = false } = {}) {
   else delete env.STASHBASE_DAEMON_BIN;
   const output = fs.openSync(logFile, 'a');
   const started = performance.now();
-  const child = spawn(process.execPath, ['--import', 'tsx', 'server/index.ts', `--port=${options.port}`], {
-    cwd: repositoryRoot, env, stdio: ['ignore', output, output], windowsHide: true,
+  const child = spawn(process.execPath, ['--import', 'tsx', ...hostProbeArguments, 'server/index.ts', `--port=${options.port}`], {
+    cwd: repositoryRoot, env, stdio: ['ignore', output, output, 'ipc'], windowsHide: true,
     // A process group on POSIX, so a forced stop also ends the Python children.
     detached: process.platform !== 'win32',
   });
@@ -308,20 +316,46 @@ async function startHost(profile, logFile, { withoutMfs = false } = {}) {
     throw error;
   }
   const startupMs = performance.now() - started;
-  return { origin, startupMs, stop };
+  return {
+    origin, startupMs, stop,
+    /** Runs `work` and returns its value with the event-loop delay and
+     * utilisation while it ran. */
+    async measure(work) {
+      await readHostProbe(child);
+      const value = await work();
+      return { value, loop: (await readHostProbe(child)).loop };
+    },
+    /** Memory of the host and its child processes, with the host's peak. */
+    async memory() {
+      return { ...processTreeMemory(child.pid), hostPeakRssMb: (await readHostProbe(child)).memory.peakRssMb };
+    },
+  };
 }
 
+/** Only a guard against a hung host: reopening the large variant reconciles
+ * every note and takes minutes with MFS. */
+const callTimeoutMs = 10 * 60_000;
+
 async function call(origin, method, route, body) {
-  const response = await fetch(`${origin}${route}`, {
-    method,
-    headers: body ? { 'content-type': 'application/json' } : undefined,
-    body: body ? JSON.stringify(body) : undefined,
-    signal: AbortSignal.timeout(120_000),
-  });
+  let response;
+  try {
+    response = await fetch(`${origin}${route}`, {
+      method,
+      headers: body ? { 'content-type': 'application/json' } : undefined,
+      body: body ? JSON.stringify(body) : undefined,
+      signal: AbortSignal.timeout(callTimeoutMs),
+    });
+  } catch (error) {
+    if (error?.name !== 'TimeoutError') throw error;
+    throw new Error(`${method} ${route} did not answer within ${callTimeoutMs / 60_000} minutes`);
+  }
   const text = await response.text();
   if (!response.ok) throw new Error(`${method} ${route} returned HTTP ${response.status}: ${text.slice(0, 300)}`);
   return JSON.parse(text);
 }
+
+/** The status and body of a failed call, without the route and its local paths. */
+const httpError = (error) => error.message.replace(/^\S+ \S+ returned /u, '').slice(0, 300);
 
 /** The prepared-text read an agent's read_file performs. */
 async function readPrepared(origin, project, relative) {
@@ -395,7 +429,8 @@ async function search(origin, project, query) {
  * passes. Returns the time from `startedAt`, or null after the time-out. */
 async function waitUntilFound(origin, project, word, file, startedAt) {
   while (performance.now() - startedAt < 30_000) {
-    const result = await search(origin, project, { query: word });
+    // A failed search has not found it yet.
+    const result = await search(origin, project, { query: word }).catch(() => ({ files: [] }));
     if (result.files.some((found) => found.path === file)) return round(performance.now() - startedAt);
     await delay(100);
   }
@@ -432,19 +467,26 @@ async function measureFreshness(origin, project) {
   }
 }
 
-/** The query set once, while extraction is still running. */
+/** The query set once, while extraction is still running. A failed search
+ * is recorded with its error, so preparation still completes and is measured. */
 async function searchDuringPreparation(origin, project) {
   const preparedBefore = (await Promise.all(convertibles.map((relative) => readPrepared(origin, project, relative)
     .then((read) => read.derived === true, () => false)))).filter(Boolean).length;
   const queries = {};
+  let errors = 0;
   for (const query of expected.queries) {
     const started = performance.now();
-    const result = await search(origin, project, query);
-    const files = result.files.map((file) => (typeof file === 'string' ? file : file.path));
-    queries[query.name] = { ms: round(performance.now() - started), files: files.length };
+    try {
+      const result = await search(origin, project, query);
+      const files = result.files.map((file) => (typeof file === 'string' ? file : file.path));
+      queries[query.name] = { timeMs: round(performance.now() - started), files: files.length };
+    } catch (error) {
+      errors++;
+      queries[query.name] = { timeMs: round(performance.now() - started), error: httpError(error) };
+    }
   }
   const stillPreparing = !preparationIdle(await indexStatus(origin, project));
-  return { preparedBefore, stillPreparing, search: queries };
+  return { preparedBefore, stillPreparing, errors, search: queries };
 }
 
 const quantile = (values, q) => {
@@ -458,8 +500,12 @@ function checkKnownAnswers(results) {
   for (const query of expected.queries) {
     const result = results[query.name];
     const want = query.expect ?? {};
-    const files = result.files.map((file) => (typeof file === 'string' ? file : file.path));
     const fail = (message) => failures.push(`${query.name} (${JSON.stringify(query.query)}): ${message}`);
+    if (result.error) {
+      fail(result.error);
+      continue;
+    }
+    const files = result.files.map((file) => (typeof file === 'string' ? file : file.path));
     if (want.truncated !== undefined && result.truncated !== want.truncated) fail(`truncated is ${result.truncated}`);
     if (want.files && JSON.stringify(files) !== JSON.stringify(want.files)) fail(`files are ${JSON.stringify(files)}`);
     if (want.minFiles !== undefined && files.length < want.minFiles) fail(`only ${files.length} files`);
@@ -492,18 +538,52 @@ function checkKnownAnswers(results) {
 
 // ---------- scenario ----------
 
+/** What timings depend on. Compare timings only between runs whose
+ * environment matches; on battery or with other work running they vary. */
 function environmentSummary() {
+  const output = (command, args) => {
+    try {
+      return execFileSync(command, args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true }).trim();
+    } catch {
+      return '';
+    }
+  };
+  let onAcPower = null;
+  let defenderRealTime = null;
+  if (process.platform === 'win32') {
+    // BatteryStatus 2 means on AC power; a desktop has no battery.
+    const state = output('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', [
+      '$battery = @(Get-CimInstance Win32_Battery)',
+      '$ac = $battery.Count -eq 0 -or @($battery | Where-Object BatteryStatus -eq 2).Count -gt 0',
+      'try { $defender = (Get-MpComputerStatus -ErrorAction Stop).RealTimeProtectionEnabled } catch { $defender = $null }',
+      '@{ ac = $ac; defender = $defender } | ConvertTo-Json -Compress',
+    ].join('; ')]);
+    try {
+      ({ ac: onAcPower, defender: defenderRealTime } = JSON.parse(state));
+    } catch {
+      // Not available on this machine.
+    }
+  } else if (process.platform === 'darwin') {
+    const battery = output('pmset', ['-g', 'batt']);
+    if (battery) onAcPower = battery.includes("'AC Power'");
+  }
   return {
     platform: `${os.platform()} ${os.release()}`,
     cpu: os.cpus()[0]?.model.trim(),
     cpus: os.cpus().length,
     memoryGb: Math.round(os.totalmem() / 1e9),
     node: process.version,
+    python: output(pythonBin(), ['--version']).replace(/^Python /u, '') || null,
+    onAcPower,
+    defenderRealTime,
   };
 }
 
 function record(fields) {
-  const result = { scenario: 'pdf-search', label: options.label, revision: sourceRevision(), at: new Date().toISOString(), ...fields };
+  const result = {
+    scenario: 'pdf-search', label: options.label, variant: options.variant, revision: sourceRevision(),
+    at: new Date().toISOString(), ...fields,
+  };
   fs.appendFileSync(path.join(scenarioDirectory, 'results.jsonl'), `${JSON.stringify(result)}\n`);
   console.log(JSON.stringify(result));
 }
@@ -543,16 +623,21 @@ async function run() {
     if (!reuse) {
       host = await startHost(profile, logFile);
       try {
-        const openedAt = performance.now();
-        await call(host.origin, 'POST', '/api/projects/open', { path: project });
+        const startupMemory = await host.memory();
+        let openedAt;
         let firstPreparedMs = null;
         let duringPreparation = null;
-        const outcome = await waitForPreparation(host.origin, project, async () => {
-          firstPreparedMs = performance.now() - openedAt;
-          // Search must answer from the ready sources without waiting for the rest.
-          duringPreparation = await searchDuringPreparation(host.origin, project);
+        const { value: outcome, loop } = await host.measure(async () => {
+          openedAt = performance.now();
+          await call(host.origin, 'POST', '/api/projects/open', { path: project });
+          return waitForPreparation(host.origin, project, async () => {
+            firstPreparedMs = performance.now() - openedAt;
+            // Search must answer from the ready sources without waiting for the rest.
+            duringPreparation = await searchDuringPreparation(host.origin, project);
+          });
         });
         const allPreparedMs = performance.now() - openedAt;
+        const preparedMemory = await host.memory();
         if (outcome.failed.length === 0) {
           fs.writeFileSync(preparedMarker, `${JSON.stringify({ revision: sourceRevision(), sources: convertibles, notes: options.notes, ...outcome })}\n`);
         }
@@ -568,9 +653,13 @@ async function run() {
           startupMs: Math.round(host.startupMs), firstPreparedMs: firstPreparedMs === null ? null : Math.round(firstPreparedMs),
           allPreparedMs: Math.round(allPreparedMs), prepared: outcome.prepared, failed: outcome.failed.length,
           empty: empty.length, failedFiles: outcome.failed, emptyFiles: empty, duringPreparation,
+          loop: { preparation: loop }, memory: { startup: startupMemory, prepared: preparedMemory },
         });
         if (duringPreparation && !duringPreparation.stillPreparing) {
           console.log('Note: preparation had finished before the search during preparation ended.');
+        }
+        if (duringPreparation?.errors) {
+          console.log(`Note: ${duringPreparation.errors} searches during preparation failed; see duringPreparation.search.`);
         }
         if (outcome.failed.length) {
           console.error(`Preparation failed for: ${outcome.failed.join(', ')}`);
@@ -591,39 +680,51 @@ async function run() {
     for (let runNumber = 1; runNumber <= options.runs; runNumber++) {
       host = await startHost(profile, logFile);
       try {
-        const openedAt = performance.now();
-        await call(host.origin, 'POST', '/api/projects/open', { path: project });
-        await waitForPreparation(host.origin, project);
-        const openMs = performance.now() - openedAt;
+        const startupMemory = await host.memory();
+        const opened = await host.measure(async () => {
+          const openedAt = performance.now();
+          await call(host.origin, 'POST', '/api/projects/open', { path: project });
+          await waitForPreparation(host.origin, project);
+          return performance.now() - openedAt;
+        });
+        const idleMemory = await host.memory();
 
         const results = {};
         const searchMetrics = {};
-        // First search: each query once, straight after the restart.
-        for (const query of expected.queries) {
-          const started = performance.now();
-          results[query.name] = await search(host.origin, project, query);
-          searchMetrics[query.name] = { firstMs: round(performance.now() - started) };
-        }
-        // Repeat search: the steady state after that.
-        for (const query of expected.queries) {
-          const times = [];
-          for (let repeat = 0; repeat < options.repeats; repeat++) {
+        // First search: each query once, straight after the restart. A failed
+        // query keeps its error in the snapshot and fails the known answers.
+        const firstSearch = await host.measure(async () => {
+          for (const query of expected.queries) {
             const started = performance.now();
-            await search(host.origin, project, query);
-            times.push(performance.now() - started);
+            results[query.name] = await search(host.origin, project, query).catch((error) => ({ error: httpError(error) }));
+            searchMetrics[query.name] = { firstMs: round(performance.now() - started) };
           }
-          Object.assign(searchMetrics[query.name], { medianMs: round(quantile(times, 0.5)), p95Ms: round(quantile(times, 0.95)) });
-        }
+        });
+        // Repeat search: the steady state after that, for the queries that answered.
+        const repeatSearch = await host.measure(async () => {
+          for (const query of expected.queries.filter((entry) => !results[entry.name].error)) {
+            const times = [];
+            for (let repeat = 0; repeat < options.repeats; repeat++) {
+              const started = performance.now();
+              await search(host.origin, project, query);
+              times.push(performance.now() - started);
+            }
+            Object.assign(searchMetrics[query.name], { medianMs: round(quantile(times, 0.5)), p95Ms: round(quantile(times, 0.95)) });
+          }
+        });
         const reads = {};
         const readTimes = [];
-        for (const relative of readSources) {
-          const started = performance.now();
-          const read = await readPrepared(host.origin, project, relative);
-          readTimes.push(performance.now() - started);
-          reads[path.posix.basename(relative)] = read.derived ? sha256(read.content) : null;
-        }
+        const readPhase = await host.measure(async () => {
+          for (const relative of readSources) {
+            const started = performance.now();
+            const read = await readPrepared(host.origin, project, relative);
+            readTimes.push(performance.now() - started);
+            reads[path.posix.basename(relative)] = read.derived ? sha256(read.content) : null;
+          }
+        });
         // After the snapshot's searches, so the markers never touch them.
-        const freshness = await measureFreshness(host.origin, project);
+        const { value: freshness, loop: freshnessLoop } = await host.measure(() => measureFreshness(host.origin, project));
+        const searchedMemory = await host.memory();
 
         const snapshot = { queries: results, reads };
         if (!firstSnapshot) {
@@ -637,10 +738,15 @@ async function run() {
           failed = true;
         }
         record({
-          case: 'search', run: runNumber, environment, startupMs: Math.round(host.startupMs), openMs: Math.round(openMs),
+          case: 'search', run: runNumber, environment, startupMs: Math.round(host.startupMs), openMs: Math.round(opened.value),
           search: searchMetrics,
           read: { medianMs: round(quantile(readTimes, 0.5)), p95Ms: round(quantile(readTimes, 0.95)) },
           freshness,
+          loop: {
+            open: opened.loop, firstSearch: firstSearch.loop, repeatSearch: repeatSearch.loop, reads: readPhase.loop,
+            freshness: freshnessLoop,
+          },
+          memory: { startup: startupMemory, idle: idleMemory, searched: searchedMemory },
         });
       } finally {
         await host.stop();
@@ -654,9 +760,6 @@ async function run() {
 }
 
 // ---------- without MFS ----------
-
-/** The status and body of a failed call, without the route and its local paths. */
-const httpError = (error) => error.message.replace(/^\S+ \S+ returned /u, '').slice(0, 300);
 
 /** The MFS removal plan's PR 1 check: with the MFS daemon unable to start, a
  * PDF added after the project opens is still discovered, prepared and
@@ -731,6 +834,11 @@ function diffSnapshots(before, after) {
   for (const name of new Set([...Object.keys(a.queries), ...Object.keys(b.queries)])) {
     const [x, y] = [a.queries[name], b.queries[name]];
     if (!x || !y) { differences.push(`${name}: only in ${x ? before : after}`); continue; }
+    if (x.error || y.error) {
+      const outcome = (result) => (result.error ? `failed (${result.error})` : 'answered');
+      if (x.error !== y.error) differences.push(`${name}: ${outcome(x)} → ${outcome(y)}`);
+      continue;
+    }
     if (x.truncated !== y.truncated) differences.push(`${name}: truncated ${x.truncated} → ${y.truncated}`);
     if (x.totalMatches !== y.totalMatches) differences.push(`${name}: totalMatches ${x.totalMatches} → ${y.totalMatches}`);
     const files = (result) => new Map(result.files.map((file) => (typeof file === 'string' ? [file, file] : [file.path, file])));
@@ -763,10 +871,14 @@ function diffSnapshots(before, after) {
 // ---------- entry ----------
 
 try {
+  if (!Object.hasOwn(variantNotes, options.variant)) throw new UsageError('--variant is ordinary or large.');
   if (options.diff) {
     process.exitCode = diffSnapshots(...options.diff.split(','));
   } else {
     if (!options.label) throw new UsageError('Pass --label <name>.');
+    if (options['without-mfs'] && options.variant !== 'ordinary') {
+      throw new UsageError('--without-mfs uses its own small project; leave out --variant.');
+    }
     for (const [name, minimum] of [['runs', 1], ['repeats', 1], ['notes', 1]]) {
       if (!(Number.isSafeInteger(options[name]) && options[name] >= minimum)) throw new UsageError(`Invalid --${name}`);
     }
