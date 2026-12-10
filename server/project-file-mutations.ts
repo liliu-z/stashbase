@@ -217,13 +217,12 @@ async function moveProjectFileNow(
       }
       if (isRetrievalEligiblePath(newTarget.folderRel)) {
         try {
-          if (!queueConvertibleSource(newTarget.abs, newTarget.folderRel)) {
-            throw new Error(`no conversion owner for ${oldFormat} source`);
+          if (queueConvertibleSource(newTarget.abs, newTarget.folderRel)) {
+            indexWarning = 'Searchable text is being regenerated in the background.';
           }
         } catch (err: unknown) {
           log.warn(`project move: conversion kickoff failed for ${newTarget.abs}:`, err);
         }
-        indexWarning = 'Searchable text is being regenerated in the background.';
       }
     }
     return {

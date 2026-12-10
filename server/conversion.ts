@@ -46,7 +46,14 @@ import {
   isCloudPlaceholderName,
   isIndexExcludedDirName,
 } from './indexable.ts';
-import { derivedDir, registerDerivedSource } from './derived-store.ts';
+import {
+  DEFAULT_DERIVED_MAX_BYTES,
+  derivedDir,
+  enforceDerivedStoreBudget,
+  noteDerivedAccess,
+  registerDerivedSource,
+  type DerivedBudgetResult,
+} from './derived-store.ts';
 import { PREPARATION_DISK_FULL_ERROR } from '../shared/protocols/http/index-status.ts';
 import { recordExtractorVersion } from './state-db.ts';
 import {
@@ -154,9 +161,14 @@ const DISK_FULL = /\bENOSPC\b|no space left on device|not enough space on the di
 // ponytail: fixed headroom in app data before writing again; tune if one
 // large file needs more.
 const RESUME_FREE_BYTES = 1024 ** 3;
+const DERIVED_BUDGET_CHECK_BYTES = 4 * 1024 * 1024;
+const DERIVED_BUDGET_CHECK_INTERVAL_MS = 30_000;
 /** Set by a disk-full failure. Queued work then fails without running the
  *  extractor until the derived store's volume has room again. */
 let diskFull = false;
+let bytesSinceBudgetCheck = 0;
+let lastBudgetCheckAt = 0;
+let activeDerivedAtBudget = false;
 
 function roomOnDisk(): boolean {
   try {
@@ -528,6 +540,8 @@ async function executeConversion(
       return 'rediscover';
     }
     markDone(sourcePath);
+    noteDerivedAccess(absPath);
+    maybeEnforceDerivedBudget(sourcePath, noteAbs);
     return 'settled';
   } catch (err: unknown) {
     const error = err instanceof Error ? err : new Error(String(err));
@@ -701,6 +715,11 @@ export async function collectSourceCandidates(
   return candidates;
 }
 
+export interface DiscoveryBudget {
+  remaining: number;
+  capped?: boolean;
+}
+
 /** Apply one format's freshness and scheduler checks to paths collected by a
  * shared folder walk. Format dispatch uses this to avoid traversing the same
  * code-heavy tree once for every prepared format. */
@@ -708,13 +727,21 @@ export async function discoverCandidateSources(
   candidates: readonly string[],
   spec: ConversionSpec,
   queueConversion: (absPath: string, retryFromVersion?: string) => void = defaultDiscoveryQueue(spec),
+  budget?: DiscoveryBudget,
 ): Promise<void> {
   const extractorVersion = await spec.extractor?.version();
   const maybeYield = createEventLoopYielder();
   for (const abs of candidates) {
+    if (budget && budget.remaining <= 0) {
+      if (!budget.capped) {
+        budget.capped = true;
+        log.info('reconcile: reached eager background preparation cap; remaining files will prepare on demand');
+      }
+      return;
+    }
     const wait = maybeYield();
     if (wait) await wait;
-    if (spec.matches(path.basename(abs))) await discoverSource(abs, spec, queueConversion, extractorVersion);
+    if (spec.matches(path.basename(abs))) await discoverSource(abs, spec, queueConversion, extractorVersion, budget);
   }
 }
 
@@ -730,27 +757,63 @@ async function discoverSource(
   spec: ConversionSpec,
   queueConversion: (absPath: string, retryFromVersion?: string) => void,
   extractorVersion?: string,
+  budget?: DiscoveryBudget,
 ): Promise<void> {
   const sourcePath = sourcePathOf(abs);
   if (scheduler.has(sourcePath)) return;
   if (isPendingOrFailed(sourcePath)) {
     const previous = extractorVersion ? failedExtractorVersion(sourcePath, extractorVersion) : undefined;
-    if (previous !== undefined) queueConversion(abs, previous);
+    if (previous !== undefined) {
+      if (budget && budget.remaining <= 0) return;
+      if (budget) budget.remaining -= 1;
+      queueConversion(abs, previous);
+    }
     // Freed space needs no Reprocess per file; the next scan resumes them.
     else {
       const stopped = stoppedConversion(sourcePath);
       if (stopped?.status === 'failed' && stopped.lastError === PREPARATION_DISK_FULL_ERROR && roomOnDisk()) {
+        if (budget && budget.remaining <= 0) return;
+        if (budget) budget.remaining -= 1;
         queueConversion(abs);
       }
     }
     return;
   }
   if (await derivedIsFreshAsync(spec, abs)) return;
+  if (activeDerivedAtBudget && isSourceInActiveFolder(sourcePath)) return;
+  if (budget) {
+    if (budget.remaining <= 0) return;
+    budget.remaining -= 1;
+  }
   log.info(`reconcile: queueing untracked ${spec.kind} source ${sourcePath}`);
   queueConversion(abs);
 }
 
 /** Folder-relative paths of every queued or running conversion. */
+export function enforceDerivedBudgetNow(extraProtected: readonly string[] = []): DerivedBudgetResult {
+  const inFlight = scheduler.snapshot().tasks.map((task) => task.key);
+  const result = enforceDerivedStoreBudget({
+    protectedSources: [...inFlight, ...extraProtected],
+    isActiveSource: isSourceInActiveFolder,
+  });
+  bytesSinceBudgetCheck = 0;
+  lastBudgetCheckAt = Date.now();
+  activeDerivedAtBudget = result.activeBytesAfter >= DEFAULT_DERIVED_MAX_BYTES;
+  return result;
+}
+
+function maybeEnforceDerivedBudget(justWrittenAbs: string, noteAbs: string): void {
+  try {
+    bytesSinceBudgetCheck += fs.statSync(noteAbs).size;
+  } catch {
+    // Ignore stat errors; interval check still triggers eviction.
+  }
+  const now = Date.now();
+  if (bytesSinceBudgetCheck >= DERIVED_BUDGET_CHECK_BYTES || now - lastBudgetCheckAt >= DERIVED_BUDGET_CHECK_INTERVAL_MS) {
+    enforceDerivedBudgetNow([justWrittenAbs]);
+  }
+}
+
 export function getInFlightConversions(folderRoot?: string): string[] {
   const out: string[] = [];
   for (const { key: sourcePath } of scheduler.snapshot().tasks) {

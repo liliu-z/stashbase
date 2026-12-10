@@ -25,6 +25,23 @@ import { logger, errorMessage } from './log.ts';
 
 const log = logger('derived-store');
 
+/** Default total disk cap for `<appData>/derived.nosync/` (512 MiB).
+ *  Holds thousands of extracted text-only PDFs/DOCX files while preventing
+ *  large external drives from filling the system drive. */
+export const DEFAULT_DERIVED_MAX_BYTES = 512 * 1024 * 1024;
+const DEFAULT_DERIVED_TARGET_RATIO = 0.85;
+const DERIVED_ENTRY_RE = /^([0-9a-f]{32})(\.md|\.html|_files|\.md\.batches|\.batches)$/i;
+
+const lastUsedAt = new Map<string, number>();
+
+/** Record that a source's derived text was just created or read, updating its
+ *  in-memory LRU timestamp for cache eviction. */
+export function noteDerivedAccess(sourceAbs: string, atMs = Date.now()): void {
+  const key = derivedKey(filesystemPath.absolute(sourceAbs));
+  const previous = lastUsedAt.get(key) ?? 0;
+  if (atMs > previous) lastUsedAt.set(key, atMs);
+}
+
 /** The single global derived-notes directory: `<appData>/derived.nosync/`.
  *  `.nosync` keeps iCloud off it (same rationale as the vector store). */
 export function derivedDir(): string {
@@ -43,22 +60,53 @@ function manifestPath(): string {
   return path.join(derivedDir(), 'manifest.json');
 }
 
+let manifestCache: { path: string; mtimeMs: number; size: number; data: Record<string, string> } | null = null;
+
 function readManifest(): Record<string, string> {
+  const file = manifestPath();
   try {
-    const parsed = JSON.parse(fs.readFileSync(manifestPath(), 'utf8'));
+    const stat = fs.statSync(file);
+    if (manifestCache && manifestCache.path === file && manifestCache.mtimeMs === stat.mtimeMs && manifestCache.size === stat.size) {
+      return { ...manifestCache.data };
+    }
+    const parsed = JSON.parse(fs.readFileSync(file, 'utf8'));
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
     const out: Record<string, string> = {};
     for (const [key, value] of Object.entries(parsed)) {
       if (typeof value === 'string') out[key] = value;
     }
-    return out;
+    manifestCache = { path: file, mtimeMs: stat.mtimeMs, size: stat.size, data: out };
+    return { ...out };
   } catch {
+    manifestCache = null;
     return {};
   }
 }
 
 function writeManifest(manifest: Record<string, string>): void {
-  writeFileAtomic(manifestPath(), JSON.stringify(manifest, null, 2));
+  const file = manifestPath();
+  writeFileAtomic(file, JSON.stringify(manifest, null, 2));
+  try {
+    const stat = fs.statSync(file);
+    manifestCache = { path: file, mtimeMs: stat.mtimeMs, size: stat.size, data: { ...manifest } };
+  } catch {
+    manifestCache = null;
+  }
+}
+
+export function hasRegisteredDerivedSource(sourceAbs: string): boolean {
+  const key = derivedKey(filesystemPath.absolute(sourceAbs));
+  const file = manifestPath();
+  try {
+    const stat = fs.statSync(file);
+    if (!manifestCache || manifestCache.path !== file || manifestCache.mtimeMs !== stat.mtimeMs || manifestCache.size !== stat.size) {
+      readManifest();
+    }
+    return manifestCache != null && Object.hasOwn(manifestCache.data, key);
+  } catch {
+    manifestCache = null;
+    return false;
+  }
 }
 
 export function registerDerivedSource(sourceAbs: string): void {
@@ -74,6 +122,7 @@ export function registerDerivedSource(sourceAbs: string): void {
 function forgetDerivedSource(sourceAbs: string): void {
   const manifest = readManifest();
   const key = derivedKey(sourceAbs);
+  lastUsedAt.delete(key);
   if (!(key in manifest)) return;
   delete manifest[key];
   writeManifest(manifest);
@@ -84,6 +133,17 @@ export function knownDerivedSourcesUnderFolder(folderAbs: string): string[] {
   return Object.values(readManifest())
     .map((sourceAbs) => filesystemPath.absolute(sourceAbs))
     .filter((sourceAbs) => filesystemPath.contains(root, sourceAbs));
+}
+
+/** Snapshot the filenames currently present in `<appData>/derived.nosync/`.
+ *  Used by keyword search to skip un-OCR'd standalone images in O(1) without
+ *  issuing a per-image `stat` on photo-heavy folders or drives. */
+export async function existingDerivedFileNamesAsync(): Promise<Set<string>> {
+  try {
+    return new Set(await fs.promises.readdir(derivedDir()));
+  } catch {
+    return new Set();
+  }
 }
 
 /** Absolute path of the derived markdown note for a source file. */
@@ -134,6 +194,7 @@ export function deleteDerivedForSource(sourceAbs: string): DerivedCleanupStats {
     rmDerivedArtifact(derivedHtmlFor(sourceAbs)),
     rmDerivedArtifact(derivedBundleFor(sourceAbs)),
     rmDerivedArtifact(derivedBatchesFor(sourceAbs)),
+    rmDerivedArtifact(`${derivedNoteFor(sourceAbs)}.batches`),
   ];
   const artifacts = removals.reduce((sum, item) => sum + item.artifacts, 0);
   const failed = removals.flatMap((item) => item.failed);
@@ -197,4 +258,222 @@ export function deleteDerivedUnderFolder(folderAbs: string, excludedRoots: reado
     add(deleteDerivedForSource(sourceAbs));
   }
   return totals;
+}
+
+export interface DerivedBudgetOptions {
+  maxBytes?: number;
+  targetBytes?: number;
+  /** Source paths that must not be evicted (for example in-flight conversions
+   *  or the file that just finished preparing). */
+  protectedSources?: Iterable<string>;
+  /** Marks sources belonging to currently open folders so closed/inactive
+   *  projects are evicted before active ones. */
+  isActiveSource?: (sourceAbs: string) => boolean;
+}
+
+export interface DerivedBudgetResult {
+  totalBytesBefore: number;
+  totalBytesAfter: number;
+  activeBytesAfter: number;
+  evictedLegacyBundles: number;
+  evictedSources: number;
+  freedBytes: number;
+}
+
+interface DerivedArtifactEntry {
+  abs: string;
+  suffix: string;
+  bytes: number;
+  mtimeMs: number;
+}
+
+interface DerivedKeyGroup {
+  key: string;
+  sourceAbs?: string;
+  isActive: boolean;
+  protected: boolean;
+  lastUsedMs: number;
+  totalBytes: number;
+  entries: DerivedArtifactEntry[];
+}
+
+function measureEntrySize(absPath: string): { bytes: number; mtimeMs: number } {
+  try {
+    const stat = fs.lstatSync(absPath);
+    if (!stat.isDirectory()) return { bytes: stat.size, mtimeMs: stat.mtimeMs };
+    let bytes = 0;
+    let mtimeMs = stat.mtimeMs;
+    const stack = [absPath];
+    while (stack.length > 0) {
+      const current = stack.pop()!;
+      let children: fs.Dirent[];
+      try {
+        children = fs.readdirSync(current, { withFileTypes: true });
+      } catch {
+        continue;
+      }
+      for (const child of children) {
+        const childAbs = path.join(current, child.name);
+        try {
+          const childStat = fs.lstatSync(childAbs);
+          if (childStat.mtimeMs > mtimeMs) mtimeMs = childStat.mtimeMs;
+          if (childStat.isDirectory()) stack.push(childAbs);
+          else bytes += childStat.size;
+        } catch {
+          // Entry vanished while measuring.
+        }
+      }
+    }
+    return { bytes, mtimeMs };
+  } catch {
+    return { bytes: 0, mtimeMs: 0 };
+  }
+}
+
+/** Enforce a total byte budget on `<appData>/derived.nosync/`.
+ *
+ *  1. Legacy `*_files/` PDF figure bundles (unread since `write_images=False`)
+ *     are reclaimed first so disk space is freed without losing searchable text.
+ *  2. If still above `targetBytes`, evicts whole source groups in LRU order,
+ *     preferring closed/inactive projects before currently active folders and
+ *     never touching `protectedSources` (in-flight or just-completed work). */
+export function enforceDerivedStoreBudget(options: DerivedBudgetOptions = {}): DerivedBudgetResult {
+  const maxBytes = options.maxBytes ?? DEFAULT_DERIVED_MAX_BYTES;
+  const targetBytes = Math.min(maxBytes, options.targetBytes ?? Math.floor(maxBytes * DEFAULT_DERIVED_TARGET_RATIO));
+  const dir = derivedDir();
+  let dirents: fs.Dirent[];
+  try {
+    dirents = fs.readdirSync(dir, { withFileTypes: true });
+  } catch {
+    return { totalBytesBefore: 0, totalBytesAfter: 0, activeBytesAfter: 0, evictedLegacyBundles: 0, evictedSources: 0, freedBytes: 0 };
+  }
+
+  const protectedKeys = new Set<string>();
+  if (options.protectedSources) {
+    for (const sourceAbs of options.protectedSources) {
+      protectedKeys.add(derivedKey(filesystemPath.absolute(sourceAbs)));
+    }
+  }
+
+  const manifest = readManifest();
+  const groups = new Map<string, DerivedKeyGroup>();
+  let totalBytes = 0;
+
+  for (const dirent of dirents) {
+    const match = DERIVED_ENTRY_RE.exec(dirent.name);
+    if (!match) continue;
+    const key = match[1]!.toLowerCase();
+    const suffix = match[2]!.toLowerCase();
+    const abs = path.join(dir, dirent.name);
+    const { bytes, mtimeMs } = measureEntrySize(abs);
+    totalBytes += bytes;
+    let group = groups.get(key);
+    if (!group) {
+      const sourceAbs = manifest[key];
+      group = {
+        key,
+        sourceAbs,
+        isActive: sourceAbs ? (options.isActiveSource?.(sourceAbs) ?? false) : false,
+        protected: protectedKeys.has(key),
+        lastUsedMs: lastUsedAt.get(key) ?? 0,
+        totalBytes: 0,
+        entries: [],
+      };
+      groups.set(key, group);
+    }
+    group.entries.push({ abs, suffix, bytes, mtimeMs });
+    group.totalBytes += bytes;
+    if (mtimeMs > group.lastUsedMs) group.lastUsedMs = mtimeMs;
+  }
+
+  const totalBytesBefore = totalBytes;
+  let evictedLegacyBundles = 0;
+  let evictedSources = 0;
+  let manifestDirty = false;
+
+  if (totalBytes > maxBytes) {
+    // Pass 1: reclaim legacy `_files` figure directories first without losing text.
+    const legacyBundles: Array<{ group: DerivedKeyGroup; entry: DerivedArtifactEntry }> = [];
+    for (const group of groups.values()) {
+      if (group.protected) continue;
+      for (const entry of group.entries) {
+        if (entry.suffix === '_files') legacyBundles.push({ group, entry });
+      }
+    }
+    legacyBundles.sort((a, b) => a.entry.mtimeMs - b.entry.mtimeMs || a.group.key.localeCompare(b.group.key));
+    for (const { group, entry } of legacyBundles) {
+      if (totalBytes <= targetBytes) break;
+      const removal = rmDerivedArtifact(entry.abs);
+      if (removal.failed.length > 0) continue;
+      group.entries = group.entries.filter((item) => item !== entry);
+      group.totalBytes -= entry.bytes;
+      totalBytes -= entry.bytes;
+      evictedLegacyBundles += 1;
+    }
+
+    // Pass 2: LRU eviction of whole source groups (inactive folders first).
+    if (totalBytes > targetBytes) {
+      const candidates = [...groups.values()]
+        .filter((group) => !group.protected && group.entries.length > 0)
+        .sort((a, b) => (
+          Number(a.isActive) - Number(b.isActive)
+          || a.lastUsedMs - b.lastUsedMs
+          || a.key.localeCompare(b.key)
+        ));
+      for (const group of candidates) {
+        if (totalBytes <= targetBytes) break;
+        let failed = false;
+        let groupFreed = 0;
+        const remaining: DerivedArtifactEntry[] = [];
+        for (const entry of group.entries) {
+          const removal = rmDerivedArtifact(entry.abs);
+          if (removal.failed.length > 0) {
+            failed = true;
+            remaining.push(entry);
+          } else {
+            groupFreed += entry.bytes;
+          }
+        }
+        group.entries = remaining;
+        group.totalBytes -= groupFreed;
+        totalBytes -= groupFreed;
+        if (!failed) {
+          evictedSources += 1;
+          lastUsedAt.delete(group.key);
+          if (group.key in manifest) {
+            delete manifest[group.key];
+            manifestDirty = true;
+          }
+        }
+      }
+    }
+
+    if (manifestDirty) {
+      try {
+        writeManifest(manifest);
+      } catch (err: unknown) {
+        log.warn(`derived budget eviction failed to update manifest: ${errorMessage(err)}`);
+      }
+    }
+    if (evictedLegacyBundles > 0 || evictedSources > 0) {
+      log.info(
+        `derived budget eviction reclaimed ${Math.round((totalBytesBefore - totalBytes) / (1024 * 1024))} MiB ` +
+        `(${evictedLegacyBundles} legacy bundle(s), ${evictedSources} source(s); now ${Math.round(totalBytes / (1024 * 1024))} MiB)`,
+      );
+    }
+  }
+
+  let activeBytesAfter = 0;
+  for (const group of groups.values()) {
+    if (group.isActive) activeBytesAfter += group.totalBytes;
+  }
+
+  return {
+    totalBytesBefore,
+    totalBytesAfter: totalBytes,
+    activeBytesAfter,
+    evictedLegacyBundles,
+    evictedSources,
+    freedBytes: totalBytesBefore - totalBytes,
+  };
 }

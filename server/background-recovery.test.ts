@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { cancelConversionAndWait, getScheduledConversion } from './conversion.ts';
-import { queueConvertibleSource } from './conversion-dispatch.ts';
+import { queueConvertibleSource, reprocessConvertibleSource } from './conversion-dispatch.ts';
 import { closeStateDb } from './state-db.ts';
 
 async function until(check: () => boolean): Promise<void> {
@@ -27,7 +27,8 @@ test('OCR cancellation returns only after a stubborn descendant releases the pro
   const source = path.join(root, 'image.png'); fs.writeFileSync(source, 'fixture image');
   let pid = 0;
   try {
-    queueConvertibleSource(source);
+    assert.equal(queueConvertibleSource(source), false, 'standalone images must not auto-queue background OCR');
+    assert.equal(reprocessConvertibleSource(source).status, 'queued', 'explicit Reprocess still runs on-demand image OCR');
     await until(() => fs.existsSync(pidFile));
     pid = Number(fs.readFileSync(pidFile, 'utf8'));
     await cancelConversionAndWait(source, 'user-request');

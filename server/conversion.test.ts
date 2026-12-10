@@ -565,3 +565,66 @@ test('missing extractor environment trips per-kind breaker, suppresses repeat wa
   assert.deepEqual(ran, ['a.jpg', 'a.jpg']);
   assert.equal(stoppedConversion(first), undefined);
 });
+
+test('automatic folder discovery and queueing skip standalone image files', async (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'stashbase-image-skip-folder-'));
+  t.after(() => {
+    fs.rmSync(root, { recursive: true, force: true });
+  });
+
+  const images = ['photo.png', 'scan.jpg', 'shot.jpeg', 'banner.webp'].map((name) => {
+    const abs = path.join(root, name);
+    fs.writeFileSync(abs, 'fake image bytes');
+    return abs;
+  });
+
+  const { discoverConvertibleSources, queueConvertibleSource } = await import('./conversion-dispatch.ts');
+  const { getInFlightConversions } = await import('./conversion.ts');
+  const { readAll } = await import('./conversion-status.ts');
+
+  await discoverConvertibleSources(root);
+  for (const image of images) {
+    assert.equal(queueConvertibleSource(image), false);
+  }
+  assert.deepEqual(getInFlightConversions(root), []);
+  const status = readAll();
+  for (const image of images) {
+    assert.equal(status[image], undefined);
+  }
+});
+
+test('discoverCandidateSources caps eager background queueing while skipping already-fresh sources', async (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'stashbase-eager-cap-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+
+  const files = ['fresh.pdf', 'a.pdf', 'b.pdf', 'c.pdf', 'd.pdf'].map((name) => {
+    const abs = path.join(root, name);
+    fs.writeFileSync(abs, '%PDF-1.7\n');
+    return abs;
+  });
+  // Make fresh.pdf already have a newer derived note so it does not consume budget.
+  const freshNote = `${files[0]}.md`;
+  const future = new Date(Date.now() + 10_000);
+  fs.writeFileSync(freshNote, 'already extracted');
+  fs.utimesSync(freshNote, future, future);
+
+  const { discoverCandidateSources } = await import('./conversion.ts');
+  const queued: string[] = [];
+  const budget = { remaining: 2 };
+  await discoverCandidateSources(
+    files,
+    {
+      kind: 'eager_cap_test',
+      lane: 'heavy',
+      cost: 0,
+      matches: (name) => name.endsWith('.pdf'),
+      derivedNote: (abs) => `${abs}.md`,
+      convert: async () => undefined,
+    },
+    (abs) => { queued.push(path.basename(abs)); },
+    budget,
+  );
+
+  assert.deepEqual(queued, ['a.pdf', 'b.pdf']);
+  assert.equal(budget.remaining, 0);
+});

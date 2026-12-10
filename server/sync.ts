@@ -13,8 +13,8 @@
  * HTTP routes serving the window that opened it.
  */
 import fs from 'node:fs';
-import { discoverConvertibleSources } from './conversion-dispatch.ts';
-import { cancelConversion, collectSourceCandidates, type UnreadableSourceDirectory } from './conversion.ts';
+import { discoverConvertibleSources, isAutoConvertibleSource } from './conversion-dispatch.ts';
+import { cancelConversion, collectSourceCandidates, enforceDerivedBudgetNow, type UnreadableSourceDirectory } from './conversion.ts';
 import { logger } from './log.ts';
 import { createEventLoopYielder, isRetrievalEligiblePath } from './indexable.ts';
 import { detectFormat, isConvertibleSource } from './format.ts';
@@ -50,7 +50,7 @@ async function collectCurrentSources(root: string): Promise<{
   const unreadableDirectories: UnreadableSourceDirectory[] = [];
   const candidates = await collectSourceCandidates(
     root,
-    (name) => detectFormat(name) !== null || isConvertibleSource(name),
+    (name) => detectFormat(name) !== null || isAutoConvertibleSource(name),
     (directory) => unreadableDirectories.push(directory),
   );
   const sources: string[] = [];
@@ -129,7 +129,8 @@ export async function discoverFolderSources(
     return inventory(true);
   }
   const cleanupAt = performance.now();
-  await discoverConvertibleSources(root, sources.filter((sourcePath) => isConvertibleSource(sourcePath)));
+  enforceDerivedBudgetNow();
+  await discoverConvertibleSources(root, sources.filter((sourcePath) => isAutoConvertibleSource(sourcePath)));
   return inventory(false, cleanupAt);
 }
 

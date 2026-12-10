@@ -143,7 +143,7 @@ async function prepareConvertibleInFolder(relPath: string, folderName?: string):
   const { folderRoot } = await requireRequestFolder(folderName || undefined);
   const abs = await requireExistingFileInFolderAsync(folderRoot, rel);
   if (!prepareConvertibleSource(abs, rel)) {
-    throw routeError('only DOCX files require interactive preparation', 415);
+    throw routeError('only PDF and DOCX files require interactive preparation', 415);
   }
 }
 

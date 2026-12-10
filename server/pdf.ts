@@ -257,6 +257,7 @@ export const PDF_SPEC: ConversionSpec = {
   derivedNote: (abs) => derivedPathsForPdf(abs).notePath,
   completeMarker: { text: '<!-- stashbase-pdf-conversion: complete -->', tailBytes: 4096 },
   classifyCost: pdfConversionPriority,
+  interactive: true,
   convert: convertPdf,
   cleanupBeforeConvert: cleanupFinalPdfArtifacts,
   cleanupDerived: cleanupDerivedPdf,
