@@ -630,6 +630,48 @@ for (const access of ['auto', 'turbo'] as const) {
   });
 }
 
+test('StashBase Agent switches to Turbo immediately from an approval card while keeping protected dirs blocked', async (t) => {
+  const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'stashbase-switch-turbo-'));
+  const harness = modeHarness('auto', folder);
+  t.after(() => { harness.session.dispose(); fs.rmSync(folder, { recursive: true, force: true }); });
+  await settle();
+  harness.send({ t: 'prompt', text: 'Run commands' });
+  await settle();
+  const ask = (id: string, tool: string, metadata: Record<string, unknown>) => {
+    harness.feed.emit('event', { type: 'permission.asked', properties: {
+      id, sessionID: 'mode-session', permission: tool, patterns: ['*'], always: ['*'],
+      metadata, tool: { messageID: 'message', callID: id },
+    } });
+  };
+  ask('perm-1', 'bash', { command: 'node a.mjs' });
+  ask('perm-2', 'bash', { command: 'node b.mjs' });
+  for (let attempt = 0; attempt < 100 && harness.events().filter(e => e.t === 'permission').length < 2; attempt++) {
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  harness.send({ t: 'permission-reply', id: 'perm-1', allow: true, switchToTurbo: true });
+  for (let attempt = 0; attempt < 100 && harness.replies.length < 2; attempt++) {
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  assert.deepEqual(harness.replies.map(r => [r.path.permissionID, r.body.response]), [['perm-1', 'once'], ['perm-2', 'once']]);
+  assert.deepEqual(harness.events().filter(e => e.t === 'access-mode').at(-1), { t: 'access-mode', mode: 'turbo' });
+
+  // Follow-up command in the same turn passes without prompting, while .git stays blocked.
+  const cardsBefore = harness.events().filter(e => e.t === 'permission').length;
+  ask('perm-3', 'bash', { command: 'node c.mjs' });
+  ask('perm-git', 'write', { filePath: path.join(folder, '.git', 'hooks', 'pre-commit'), content: 'blocked' });
+  for (let attempt = 0; attempt < 100 && harness.replies.length < 4; attempt++) {
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  assert.equal(harness.events().filter(e => e.t === 'permission').length, cardsBefore);
+  assert.deepEqual(harness.replies.slice(2).map(r => [r.path.permissionID, r.body.response]), [['perm-3', 'once'], ['perm-git', 'reject']]);
+
+  harness.feed.emit('event', { type: 'session.idle', properties: { sessionID: 'mode-session' } });
+  await settle();
+  harness.send({ t: 'prompt', text: 'Next turn' });
+  await settle();
+  assert.equal(harness.prompts.at(-1)?.agent, 'stashbase-turbo');
+});
+
 test('StashBase Agent Auto allows native listings and searches inside the project directory', async (t) => {
   const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'stashbase-auto-search-'));
   const harness = modeHarness('auto', folder);

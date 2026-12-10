@@ -11,6 +11,7 @@ export interface AgentPermissionDecision {
   always?: boolean;
   scope?: AgentApprovalScope;
   answers?: Record<string, string>;
+  switchToTurbo?: boolean;
 }
 
 export type AgentSessionCommand =
@@ -36,6 +37,7 @@ export type AgentSessionCommand =
       always: boolean | null;
       scope?: AgentApprovalScope;
       answers: Record<string, string> | null;
+      switchToTurbo?: boolean;
     }
   /** Picks a catalog model, or returns to the runtime's own choice. */
   | { kind: 'select-model'; model: string | null }

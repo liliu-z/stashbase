@@ -65,22 +65,32 @@ export function createSessionControls({
         return false;
       }
       const answers = decision?.answers ?? null;
+      const switchToTurbo = Boolean(allow && decision?.switchToTurbo);
       return transport.send(
         {
           allow,
           always: decision?.always ?? null,
           ...(decision?.scope ? { scope: decision.scope } : {}),
+          ...(switchToTurbo ? { switchToTurbo: true } : {}),
           answers,
           id: permissionId,
           kind: 'reply-permission',
         },
         () => {
+          const current = state();
           transition({
             allow,
             toolUseId,
             kind: 'reply-permission',
             ...(answers ? { answers } : {}),
+            ...(switchToTurbo ? { switchToTurbo: true } : {}),
           });
+          if (switchToTurbo) {
+            if (current.accessMode !== 'turbo') {
+              transition({ mode: 'turbo', kind: 'set-access-mode' });
+            }
+            onAccessModeChange?.(current.scope, current.agent, 'turbo');
+          }
         },
       );
     },

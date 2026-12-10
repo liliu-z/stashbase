@@ -841,7 +841,40 @@ export class CodexSession implements AttributedAgentSession {
     }
   }
 
+  private approvePendingForTurbo(pending: PendingApproval): void {
+    if (
+      pending.method === 'item/commandExecution/requestApproval'
+      || pending.method === 'item/fileChange/requestApproval'
+    ) {
+      this.respond(pending.requestId, { decision: 'accept' });
+      return;
+    }
+    if (pending.method === 'item/permissions/requestApproval') {
+      this.respond(pending.requestId, {
+        permissions: requestedPermissions(pending.params),
+        scope: 'session',
+      });
+      return;
+    }
+    if (pending.method === 'mcpServer/elicitation/request') {
+      this.respond(pending.requestId, { action: 'accept', content: {}, _meta: null });
+      return;
+    }
+    this.rejectRequest(pending.requestId, 'Unsupported approval request.');
+  }
+
   private onPermissionReply(msg: { [k: string]: unknown }): void {
+    if (msg.allow === true && msg.switchToTurbo === true) {
+      if (this.accessMode !== 'turbo') {
+        this.accessMode = 'turbo';
+        this.approvalMemory.clear();
+      }
+      this.send({ t: 'access-mode', mode: 'turbo' });
+      const entries = [...this.pendingApprovals.values()];
+      this.pendingApprovals.clear();
+      for (const entry of entries) this.approvePendingForTurbo(entry);
+      return;
+    }
     const id = typeof msg.id === 'string' ? msg.id : '';
     const pending = this.pendingApprovals.get(id);
     if (!pending) return;

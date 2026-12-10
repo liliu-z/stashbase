@@ -689,8 +689,9 @@ export class AntigravitySession implements AttributedAgentSession {
         return { decision: 'deny', reason: 'This action does not belong to the StashBase chat that started Antigravity.' };
       }
       if (signal.aborted) return { decision: 'deny', reason: 'The approval request was withdrawn.' };
+      const upgradedToTurbo = mode === 'auto' && this.accessMode === 'turbo';
       if (this.closed || !this.busy || this.interruptRequested || this.turn !== turn
-          || this.cwd !== project || this.accessMode !== mode || this.conversationId !== rootConversation) {
+          || this.cwd !== project || (this.accessMode !== mode && !upgradedToTurbo) || this.conversationId !== rootConversation) {
         return { decision: 'deny', reason: 'The StashBase chat changed while checking this action.' };
       }
     }
@@ -699,22 +700,24 @@ export class AntigravitySession implements AttributedAgentSession {
     if (!name) return { decision: 'deny', reason: 'StashBase could not identify this action.' };
     const args = objectValue(call.args ?? call.arguments);
     const classified = classifyAntigravityTool({ name, args });
-    const assessment = antigravityToolDecision(mode, classified, project);
+    const checkedMode = this.accessMode;
+    const assessment = antigravityToolDecision(checkedMode, classified, project);
     const decision = typeof assessment === 'string' ? assessment : await assessment;
     if (signal.aborted) return { decision: 'deny', reason: 'The approval request was withdrawn.' };
+    const upgradedDuringCheck = checkedMode === 'auto' && this.accessMode === 'turbo';
     if (this.closed || !this.busy || this.interruptRequested || this.turn !== turn
-        || this.cwd !== project || this.accessMode !== mode) {
+        || this.cwd !== project || (this.accessMode !== checkedMode && !upgradedDuringCheck)) {
       return { decision: 'deny', reason: 'The StashBase chat changed while checking this action.' };
-    }
-    if (decision === 'allow') {
-      this.recordSubagentTool(name, args, '');
-      return { decision: 'allow' };
     }
     if (decision === 'deny') {
       return {
         decision: 'deny',
         reason: 'This workspace directory is protected in StashBase and cannot be modified.',
       };
+    }
+    if (decision === 'allow' || upgradedDuringCheck) {
+      this.recordSubagentTool(name, args, '');
+      return { decision: 'allow' };
     }
     const display = antigravityToolDisplay({ name, args });
     const command = classified.kind === 'command';
@@ -802,6 +805,18 @@ export class AntigravitySession implements AttributedAgentSession {
   }
 
   private onPermissionReply(msg: { [key: string]: unknown }): void {
+    if (msg.allow === true && msg.switchToTurbo === true) {
+      if (this.accessMode !== 'turbo') {
+        this.accessMode = 'turbo';
+        this.commandsAllowed = false;
+        this.approvalMemory.clear();
+      }
+      this.send({ t: 'access-mode', mode: 'turbo' });
+      for (const entry of [...this.pendingApprovals.values()]) {
+        entry.resolve({ decision: 'allow' });
+      }
+      return;
+    }
     const id = typeof msg.id === 'string' ? msg.id : '';
     const pending = this.pendingApprovals.get(id);
     if (!pending) return;

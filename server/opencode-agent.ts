@@ -676,6 +676,31 @@ export class OpenCodePanelSession {
           this.runtime.endTurn();
           break;
         case 'permission-reply': {
+          if (event.allow && event.switchToTurbo) {
+            if (this.access !== 'turbo') {
+              this.access = 'turbo';
+              this.approvalMemory.clear();
+              this.grantGeneration += 1;
+            }
+            send(this.ws, { t: 'access-mode', mode: 'turbo' });
+            const entries = [...this.pendingPermissions.entries()];
+            this.pendingPermissions.clear();
+            const owner = this.permissionReview;
+            for (const [pendingId, pending] of entries) {
+              observeAgentPermission(this.ws, {
+                decision: 'card_allow',
+                permission_mode: 'turbo',
+                tool_operation: pending.operation,
+              });
+              try {
+                await this.replyPermission(pendingId, true);
+              } catch (error) {
+                if (owner.signal.aborted || this.permissionReview !== owner) return;
+                throw error;
+              }
+            }
+            break;
+          }
           const pending = this.pendingPermissions.get(event.id);
           if (!pending) return;
           this.pendingPermissions.delete(event.id);
@@ -816,9 +841,18 @@ export class OpenCodePanelSession {
         return;
       }
     }
+    if (this.inTurbo()) {
+      observe('local_allow');
+      await this.replyPermission(item.id, true);
+      return;
+    }
     this.pendingPermissions.set(item.id, { sessionKey, operation });
     observe('card_shown');
     send(this.ws, sessionKey ? { ...item, approvalScopes: ['session'] } : item);
+  }
+
+  private inTurbo(): boolean {
+    return this.access === 'turbo';
   }
 
   private async replyPermission(id: string, allow: boolean): Promise<void> {

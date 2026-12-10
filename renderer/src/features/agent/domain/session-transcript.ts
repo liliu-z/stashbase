@@ -4,6 +4,7 @@
  *  asking for permission, settling what a turn left running. The session
  *  reducer only routes actions here, so transcript rules stay in one place. */
 import type { AgentContextItem } from '@/features/agent/domain/context';
+import { agentQuestions } from '@/features/agent/domain/question';
 
 type AgentToolStatus = 'running' | 'awaiting' | 'done' | 'error' | 'denied' | 'cancelled';
 
@@ -304,17 +305,27 @@ export function replyToolPermission(
   toolUseId: string,
   allow: boolean,
   answers?: Record<string, string>,
+  switchToTurbo?: boolean,
 ): AgentTranscriptBlock[] {
-  return transcript.map((block) =>
-    block.kind === 'tool' && block.id === toolUseId && block.status === 'awaiting'
-      ? {
-          ...block,
-          ...(answers ? { input: { ...block.input, answers } } : {}),
-          permissionId: undefined,
-          status: allow ? ('running' as const) : ('denied' as const),
-        }
-      : block,
-  );
+  return transcript.map((block) => {
+    if (block.kind !== 'tool' || block.status !== 'awaiting') return block;
+    if (block.id === toolUseId) {
+      return {
+        ...block,
+        ...(answers ? { input: { ...block.input, answers } } : {}),
+        permissionId: undefined,
+        status: allow ? ('running' as const) : ('denied' as const),
+      };
+    }
+    if (allow && switchToTurbo && !agentQuestions(block.name, block.input)) {
+      return {
+        ...block,
+        permissionId: undefined,
+        status: 'running' as const,
+      };
+    }
+    return block;
+  });
 }
 
 /** Whatever a turn left running becomes what the turn's ending made of it. */

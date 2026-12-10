@@ -1049,6 +1049,24 @@ export class AgentSession implements AttributedAgentSession {
       case 'permission-reply': {
         const id = typeof msg.id === 'string' ? msg.id : '';
         const p = this.pending.get(id);
+        if (msg.allow && msg.switchToTurbo && p?.name !== QUESTION_TOOL) {
+          const previousAccess = this.access;
+          if (this.access !== 'turbo') {
+            this.access = 'turbo';
+            this.approvalMemory.clear();
+          }
+          this.send({ t: 'access-mode', mode: 'turbo' });
+          for (const [pendingId, entry] of [...this.pending.entries()]) {
+            if (entry.name === QUESTION_TOOL) continue;
+            this.pending.delete(pendingId);
+            entry.cleanup?.();
+            entry.resolve({ behavior: 'allow', updatedInput: entry.input });
+          }
+          if (this.q && previousAccess !== 'turbo') {
+            this.modeChanges = this.modeChanges.then(() => this.applyMidTurnTurbo(previousAccess));
+          }
+          break;
+        }
         if (!p) return;
         this.pending.delete(id);
         p.cleanup?.();
@@ -1190,6 +1208,25 @@ export class AgentSession implements AttributedAgentSession {
       }
     }
     this.send({ t: 'access-mode', mode: this.access });
+  }
+
+  private async applyMidTurnTurbo(fallbackMode: AgentAccessMode): Promise<void> {
+    const query = this.q;
+    if (this.closed || !query || this.access !== 'turbo') return;
+    const revision = this.nativeModeRevision;
+    try {
+      await query.setPermissionMode('bypassPermissions');
+      if (this.closed || query !== this.q) return;
+      if (revision === this.nativeModeRevision) this.access = 'turbo';
+    } catch (err: unknown) {
+      if (this.closed || query !== this.q) return;
+      this.access = fallbackMode;
+      this.send({
+        t: 'notice',
+        message: `Claude could not switch to Turbo. Still using ${claudeModeLabel(fallbackMode)}. ${errorMessage(err)}`,
+      });
+      this.send({ t: 'access-mode', mode: this.access });
+    }
   }
 
   private send(obj: AgentServerEvent, cause?: unknown): void {

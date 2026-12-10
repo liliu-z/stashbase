@@ -18,11 +18,16 @@ export function createAgentProjectApproval(socket: AgentRuntimeSocket, turnInFli
   };
   const onMessage = (raw: unknown) => {
     const data = String(raw);
-    if (!pending.size && !/"(?:close|interrupt|set-mode)"/.test(data)) return;
+    if (!pending.size && !/"(?:close|interrupt|set-mode|switchToTurbo)"/.test(data)) return;
     try {
       const event = agentClientEventSchema.parse(JSON.parse(data));
       if (event.t === 'permission-reply') {
-        pending.get(event.id)?.({ allowed: event.allow, ...(event.scope ? { scope: event.scope } : {}) });
+        if (event.allow && event.switchToTurbo) {
+          rememberedSensitivePaths.clear();
+          for (const finish of [...pending.values()]) finish({ allowed: true });
+        } else {
+          pending.get(event.id)?.({ allowed: event.allow, ...(event.scope ? { scope: event.scope } : {}) });
+        }
       }
       if (event.t === 'close' || event.t === 'interrupt') retire();
       if (event.t === 'set-mode') {

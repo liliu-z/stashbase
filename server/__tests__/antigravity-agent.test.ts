@@ -369,6 +369,18 @@ test('per-chat session approval covers similar commands and tools without leakin
   assert.equal((await answer(command('python again.py'), before + 1, 'session')).decision, 'allow');
   assert.equal(h.ws.events('permission').length, before + 1, 'changing mode clears prior session grants');
 
+  // Switching to Turbo from an approval card approves pending cards immediately and stops prompts while keeping .git blocked.
+  const midA = command('node first.mjs');
+  const midB = command('node second.mjs');
+  await until(() => h.ws.events('permission').length === before + 3, 'two pending cards');
+  h.ws.client({ t: 'permission-reply', id: h.ws.events('permission').at(-2)!.id, allow: true, switchToTurbo: true });
+  assert.equal((await midA).decision, 'allow');
+  assert.equal((await midB).decision, 'allow');
+  assert.deepEqual(h.ws.events('access-mode').at(-1), { t: 'access-mode', mode: 'turbo' });
+  assert.equal((await command('node third.mjs')).decision, 'allow');
+  assert.equal(h.ws.events('permission').length, before + 3);
+  assert.equal((await review('write_to_file', { TargetFile: path.join(h.folder, '.git', 'HEAD') })).decision, 'deny');
+
   h.session.dispose();
   assert.equal((await command()).decision, 'deny');
   const reopened = harness(t, { access: 'auto', resume: 'conv-1' });

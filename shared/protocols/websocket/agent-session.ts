@@ -60,6 +60,9 @@ export const agentClientEventSchema = z.discriminatedUnion("t", [
       scope: z.enum(["session", "always", "session-commands"]).optional(),
       // Replies to an Agent's clarifying questions, keyed by question text.
       answers: z.record(boundedText(4_000), boundedText(16_384)).optional(),
+      // Approves this request (and any other pending non-question approvals)
+      // and switches the active session to Turbo mode immediately.
+      switchToTurbo: z.boolean().optional(),
     })
     .strict(),
   z.object({ t: z.literal("interrupt"), receipt: z.string().uuid().optional() }).strict(),
