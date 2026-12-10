@@ -36,7 +36,20 @@ import { filesystemPath } from './filesystem-path.ts';
 import { agentSessionExitEvent, agentTurnErrorEvent } from './agent-turn-failure.ts';
 import { isTransientAttachmentPath } from './routes/attach.ts';
 import { historyImageAttachment, restoreHistoryAttachments } from './agent-history-attachments.ts';
-import { isOrdinaryProjectRead, isPathWithinWorkspace, isStashbaseWorkspaceEdit } from './agent-file-permissions.ts';
+import {
+  isOrdinaryProjectRead,
+  isPathWithinWorkspace,
+  isProtectedProjectWriteTarget,
+  isSensitiveAgentReadPath,
+  isStashbaseWorkspaceEdit,
+} from './agent-file-permissions.ts';
+import {
+  commandSessionKey,
+  externalDirectoryScope,
+  SessionApprovalMemory,
+  webHostScope,
+  type SessionApprovalKey,
+} from './agent-approval-memory.ts';
 import type { AgentAccessMode } from '../shared/agent-runtime.ts';
 import {
   createOpenCodeSessionRuntime,
@@ -408,11 +421,11 @@ export class OpenCodePanelSession {
   private permissionReview = new AbortController();
   private userRequest = '';
   private readonly pendingPermissions = new Map<string, {
-    canGrantMoves: boolean;
+    sessionKey: SessionApprovalKey | null;
     operation: ReturnType<typeof agentToolOperation>;
   }>();
-  private allowMovesForChat = false;
-  private moveGrantGeneration = 0;
+  private readonly approvalMemory = new SessionApprovalMemory();
+  private grantGeneration = 0;
   private readonly seenPermissions = new Set<string>();
   private readonly waitingToolPermissions = new Map<string, Extract<AgentServerEvent, { t: 'permission' }>>();
   private readonly externalReadTargets = new Map<string, string>();
@@ -434,8 +447,7 @@ export class OpenCodePanelSession {
       currentFolder: getCurrentFolder(),
     }));
     this.cwd = binding.cwd;
-    this.access = options.access === 'auto' || options.access === 'acceptEdits' || options.access === 'plan'
-      ? options.access : 'default';
+    this.access = options.access === 'turbo' ? 'turbo' : 'auto';
     this.windowId = normalizeWindowId(options.windowId);
     this.runtime = runtime ?? createOpenCodeSessionRuntime({
       windowId: this.windowId,
@@ -445,7 +457,7 @@ export class OpenCodePanelSession {
     this.stopRuntimeExitListener = this.runtime.onExit((error) => {
       if (!this.disposed) this.fail(error, true);
     });
-    registerAttributedAgentSession(this.attributionId, this, this.ws, () => this.access === 'plan');
+    registerAttributedAgentSession(this.attributionId, this, this.ws, () => this.access === 'turbo');
     ws.on('message', this.onMessage);
     ws.on('close', this.onClose);
     void this.initialize();
@@ -535,7 +547,7 @@ export class OpenCodePanelSession {
             // OpenCode can ask for MCP permission before publishing the running
             // tool's arguments. Wait for that same call rather than granting a
             // tool-wide rule or showing an approval card without its file path.
-            if (!this.interrupted && this.access !== 'plan'
+            if (!this.interrupted
                 && item.name.startsWith('stashbase_') && Object.keys(item.input).length === 0) {
               this.waitingToolPermissions.set(item.id, item);
               continue;
@@ -591,10 +603,10 @@ export class OpenCodePanelSession {
     if (event.t === 'close') { this.dispose(); return; }
     if (event.t === 'set-model') return;
     if (event.t === 'set-mode') {
-      if (!this.turnInFlight() && (event.mode === 'default' || event.mode === 'acceptEdits' || event.mode === 'plan' || event.mode === 'auto')) {
+      if (!this.turnInFlight() && (event.mode === 'auto' || event.mode === 'turbo')) {
         if (event.mode !== this.access) {
-          this.allowMovesForChat = false;
-          this.moveGrantGeneration += 1;
+          this.approvalMemory.clear();
+          this.grantGeneration += 1;
         }
         this.access = event.mode;
       }
@@ -643,15 +655,14 @@ export class OpenCodePanelSession {
             path: { id: this.sessionId },
             body: {
               model: { providerID: 'stashbase', modelID },
-              agent: this.access === 'plan' ? 'stashbase-plan'
-                : this.access === 'acceptEdits' || this.access === 'auto' ? 'stashbase-edit' : 'stashbase-folder',
+              agent: this.access === 'turbo' ? 'stashbase-turbo' : 'stashbase-auto',
               parts: [{ type: 'text', text: event.text }, ...attachments],
             },
           });
           break;
         }
         case 'interrupt':
-          this.moveGrantGeneration += 1;
+          this.grantGeneration += 1;
           this.permissionReview.abort();
           this.preparingAttachments?.abort();
           this.interrupted = true;
@@ -673,7 +684,7 @@ export class OpenCodePanelSession {
             permission_mode: this.access, tool_operation: pending.operation,
           });
           const owner = this.permissionReview;
-          const generation = this.moveGrantGeneration;
+          const generation = this.grantGeneration;
           try {
             await this.replyPermission(event.id, event.allow);
           } catch (error) {
@@ -682,8 +693,8 @@ export class OpenCodePanelSession {
           }
           // The native response may settle after the turn has ended. A
           // mode change or Stop must still invalidate that pending grant.
-          if (!this.disposed && generation === this.moveGrantGeneration && event.allow && event.scope === 'session' && pending.canGrantMoves) {
-            this.allowMovesForChat = true;
+          if (!this.disposed && generation === this.grantGeneration && event.allow && event.scope === 'session' && pending.sessionKey) {
+            this.approvalMemory.grant(pending.sessionKey);
           }
           break;
         }
@@ -712,6 +723,25 @@ export class OpenCodePanelSession {
     const operation = agentToolOperation(item.name, item.input);
     const observe = (decision: Parameters<typeof observeAgentPermission>[1]['decision']) =>
       observeAgentPermission(this.ws, { decision, permission_mode: this.access, tool_operation: operation });
+    const writeTarget = item.name === 'Edit' || item.name === 'Write' || item.name === 'MultiEdit'
+      ? (item.input.filePath ?? item.input.filepath ?? item.input.file_path ?? item.input.path)
+      : undefined;
+    if (writeTarget !== undefined) {
+      const owner = this.permissionReview;
+      if (await isProtectedProjectWriteTarget(writeTarget, this.cwd)) {
+        if (!owner.signal.aborted && this.permissionReview === owner && this.turnInFlight()) {
+          observe('policy_deny');
+          await this.replyPermission(item.id, false);
+        }
+        return;
+      }
+      if (owner.signal.aborted || this.permissionReview !== owner || !this.turnInFlight()) return;
+    }
+    if (this.access === 'turbo') {
+      observe('local_allow');
+      await this.replyPermission(item.id, true);
+      return;
+    }
     // Pinned OpenCode's Read checks external_directory and then asks for Read
     // before accessing content. Leave the decision to that second gate when
     // the preflight belongs to the same Read call and exact target.
@@ -740,14 +770,6 @@ export class OpenCodePanelSession {
       }
       item = { ...item, input: metadata };
     }
-    if (this.access === 'plan' && ![
-      'Read', 'Glob', 'Grep', 'List', 'WebFetch', 'WebSearch', 'AskUserQuestion', 'external_directory',
-      'stashbase_read_file', 'stashbase_list_directory', 'stashbase_list_projects', 'stashbase_search_project',
-    ].includes(item.name)) {
-      observe('policy_deny');
-      await this.replyPermission(item.id, false);
-      return;
-    }
     const externalReadTarget = native?.permission === 'read' && item.name === 'Read'
       ? this.externalReadTargets.get(item.toolUseId) : undefined;
     if (externalReadTarget) {
@@ -755,10 +777,11 @@ export class OpenCodePanelSession {
       // OpenCode uses the path from its preflight. Rechecking a link's current
       // landing could authorize a different file from the one it will open.
       item = { ...item, input: { ...item.input, filePath: externalReadTarget } };
-    } else if (!isExternalPreflight && ['Read', 'List'].includes(item.name)) {
+    } else if (!isExternalPreflight && ['Read', 'List', 'Glob', 'Grep'].includes(item.name)) {
       const owner = this.permissionReview;
-      const path = item.input.filePath ?? item.input.filepath ?? item.input.file_path ?? item.input.path ?? item.input.directory;
-      if (await isOrdinaryProjectRead(path, this.cwd)) {
+      const explicitTarget = item.input.filePath ?? item.input.filepath ?? item.input.file_path ?? item.input.path ?? item.input.directory;
+      const target = explicitTarget ?? (item.name === 'Read' ? undefined : this.cwd);
+      if (await isOrdinaryProjectRead(target, this.cwd)) {
         if (!owner.signal.aborted && this.permissionReview === owner && this.turnInFlight()) {
           observe('local_allow');
           await this.replyPermission(item.id, true);
@@ -770,18 +793,13 @@ export class OpenCodePanelSession {
     const projectEdit = item.name.startsWith('stashbase_') && isStashbaseWorkspaceEdit({
       input: { server: 'stashbase', tool: item.name.slice('stashbase_'.length), arguments: item.input },
     }, this.cwd);
-    if ((this.access === 'acceptEdits' || this.access === 'auto') && projectEdit) {
+    if (projectEdit) {
       observe('local_allow');
       await this.replyPermission(item.id, true);
       return;
     }
-    // Only the typed move tool can carry a reusable grant. Its host still
-    // enforces the project, extension, protected paths and no-overwrite rules.
-    const canGrantMoves = item.name === 'stashbase_move_file' &&
-      [item.input.path, item.input.new_path].every((value) =>
-        typeof value === 'string' && isAbsolute(value) && isPathWithinWorkspace(value, this.cwd),
-      );
-    if (canGrantMoves && this.allowMovesForChat) {
+    const sessionKey = opencodeSessionApprovalKey(item, this.cwd);
+    if (this.approvalMemory.isAllowed(sessionKey)) {
       observe('local_allow');
       await this.replyPermission(item.id, true);
       return;
@@ -798,9 +816,9 @@ export class OpenCodePanelSession {
         return;
       }
     }
-    this.pendingPermissions.set(item.id, { canGrantMoves, operation });
+    this.pendingPermissions.set(item.id, { sessionKey, operation });
     observe('card_shown');
-    send(this.ws, canGrantMoves ? { ...item, approvalScopes: ['session'] } : item);
+    send(this.ws, sessionKey ? { ...item, approvalScopes: ['session'] } : item);
   }
 
   private async replyPermission(id: string, allow: boolean): Promise<void> {
@@ -814,7 +832,7 @@ export class OpenCodePanelSession {
 
   private fail(error: unknown, terminal: boolean): void {
     if (this.disposed) return;
-    this.moveGrantGeneration += 1;
+    this.grantGeneration += 1;
     this.permissionReview.abort();
     this.pendingPermissions.clear();
     this.seenPermissions.clear();
@@ -834,6 +852,47 @@ export class OpenCodePanelSession {
 }
 
 const sessions = liveSessionSet<OpenCodePanelSession>();
+
+function opencodeSessionApprovalKey(
+  item: Pick<Extract<AgentServerEvent, { t: 'permission' }>, 'name' | 'input'>,
+  cwd: string,
+): SessionApprovalKey | null {
+  if (item.name === 'stashbase_create_project' || item.name === 'stashbase_reindex' || item.name === 'AskUserQuestion') {
+    return null;
+  }
+  if (item.name === 'stashbase_move_file') {
+    return [item.input.path, item.input.new_path].every((value) =>
+      typeof value === 'string' && isAbsolute(value) && isPathWithinWorkspace(value, cwd),
+    ) ? { kind: 'project-moves' } : null;
+  }
+  if (item.name === 'stashbase_delete_file') {
+    return typeof item.input.path === 'string' && isAbsolute(item.input.path) && isPathWithinWorkspace(item.input.path, cwd)
+      ? { kind: 'project-deletes' } : null;
+  }
+  if (item.name === 'Bash') {
+    return commandSessionKey(item.input.command);
+  }
+  if (item.name === 'WebFetch') {
+    const host = webHostScope(item.input.url ?? item.input.URL);
+    return host ? { kind: 'web-host', host } : null;
+  }
+  if (['Read', 'List', 'Glob', 'Grep', 'external_directory'].includes(item.name)) {
+    const raw = item.input.filePath ?? item.input.filepath ?? item.input.file_path ?? item.input.path ?? item.input.directory ?? item.input.parentDir;
+    if (typeof raw !== 'string' || !raw.trim()) return null;
+    const abs = isAbsolute(raw) ? raw : resolve(cwd, raw);
+    if (isSensitiveAgentReadPath(abs)) return { kind: 'sensitive-read', path: abs };
+    const isDir = item.name === 'List' || item.name === 'Glob' || item.name === 'Grep' || item.name === 'external_directory' && item.input.parentDir === raw;
+    const dir = externalDirectoryScope(abs, cwd, isDir);
+    return dir ? { kind: 'external-read', dir } : null;
+  }
+  if (item.name === 'Edit' || item.name === 'Write') {
+    const raw = item.input.filePath ?? item.input.filepath ?? item.input.file_path ?? item.input.path;
+    if (typeof raw !== 'string' || !raw.trim()) return null;
+    const dir = externalDirectoryScope(raw, cwd, false);
+    return dir ? { kind: 'external-write', dir } : null;
+  }
+  return { kind: 'tool', name: item.name };
+}
 
 export function attachOpenCodeWebSocket(ws: AgentRuntimeSocket, options: AgentConnectionOptions): void {
   sessions.add(new OpenCodePanelSession(ws, options));

@@ -26,7 +26,7 @@ test('project Agent choices persist in isolation, reject unregistered scopes, an
       await new Promise(resolve => server.once('listening', resolve));
       const url = 'http://127.0.0.1:' + server.address().port + '/api/agent-preferences';
       const save = (scope, agent, effort) => fetch(url, { method:'PUT', headers:{'content-type':'application/json'}, body:JSON.stringify({scope,agent,...(effort === undefined ? {} : {effort})}) });
-      assert.deepEqual(await (await fetch(url)).json(), {defaultAgent:'stashbase',defaultModels:{},defaultEfforts:{},projects:[]});
+      assert.deepEqual(await (await fetch(url)).json(), {defaultAgent:'stashbase',defaultAccessMode:'auto',defaultModels:{},defaultEfforts:{},projects:[]});
       config.writeAppConfigStrict({...config.readAppConfigStrict(), agentPreferences:[{scope:filesystemPath.absolute(project),agent:'codex',models:{codex:'writer'}}]});
       assert.equal((await (await fetch(url)).json()).defaultAgent, 'codex');
       assert.deepEqual((await (await fetch(url)).json()).defaultModels, {codex:'writer'});
@@ -35,7 +35,7 @@ test('project Agent choices persist in isolation, reject unregistered scopes, an
       assert.equal((await save(nested, 'claude')).status, 200);
       assert.equal((await save('/unregistered', 'codex')).status, 404);
       assert.equal((await save(project, 'other')).status, 400);
-      assert.deepEqual(await (await fetch(url)).json(), {defaultAgent:'claude',defaultModels:{codex:'writer'},defaultEfforts:{},projects:[{scope:filesystemPath.absolute(project),agent:'codex',models:{codex:'writer'}}, {scope:filesystemPath.absolute(nested),agent:'claude'}]});
+      assert.deepEqual(await (await fetch(url)).json(), {defaultAgent:'claude',defaultAccessMode:'auto',defaultModels:{codex:'writer'},defaultEfforts:{},projects:[{scope:filesystemPath.absolute(project),agent:'codex',models:{codex:'writer'}}, {scope:filesystemPath.absolute(nested),agent:'claude'}]});
       assert.equal((await save(project, 'codex', 'high')).status, 200);
       assert.equal((await (await fetch(url)).json()).defaultAgent, 'claude');
       assert.equal((await save(project, 'claude')).status, 200);
@@ -97,6 +97,15 @@ test('project Agent choices persist in isolation, reject unregistered scopes, an
       assert.deepEqual(config.readAppConfigStrict().agentPreferences, [{scope:filesystemPath.absolute(nested),agent:'claude',models:{claude:'opus',codex:'writer'}}]);
       assert.equal((await (await fetch(url)).json()).defaultAgent, 'stashbase');
       assert.deepEqual((await (await fetch(url)).json()).defaultEfforts, { codex: 'high', claude: 'medium', antigravity: 'high' });
+      // Global default accessMode (Settings) and per-project accessMode persistence.
+      assert.equal((await fetch(url, { method:'PUT', headers:{'content-type':'application/json'}, body:JSON.stringify({defaultAccessMode:'turbo'}) })).status, 200);
+      assert.equal((await (await fetch(url)).json()).defaultAccessMode, 'turbo');
+      assert.equal((await fetch(url, { method:'PUT', headers:{'content-type':'application/json'}, body:JSON.stringify({scope:nested,agent:'claude',accessMode:'auto'}) })).status, 200);
+      assert.equal((await (await fetch(url)).json()).defaultAccessMode, 'auto');
+      assert.equal((await (await fetch(url)).json()).projects.find(entry => entry.scope === filesystemPath.absolute(nested)).accessMode, 'auto');
+      // Legacy/unknown stored modes fall back to Auto without breaking config reads.
+      config.writeAppConfigStrict({...config.readAppConfigStrict(), lastSelectedAccessMode: 'plan'});
+      assert.equal((await (await fetch(url)).json()).defaultAccessMode, 'auto');
       assert.ok(fs.existsSync(nested));
       const file = path.join(os.homedir(), '.stashbase/config.json');
       fs.writeFileSync(file, '{broken');

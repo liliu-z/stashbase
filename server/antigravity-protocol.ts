@@ -12,7 +12,12 @@
  * (`antigravity-approval.ts`). The policy that hook applies lives here.
  */
 import type { AgentAccessMode } from './agent-contract.ts';
-import { isOrdinaryProjectRead, isStashbaseWorkspaceEdit } from './agent-file-permissions.ts';
+import {
+  isOrdinaryProjectRead,
+  isProtectedProjectWriteTarget,
+  isStashbaseWorkspaceEdit,
+} from './agent-file-permissions.ts';
+import { isReadOnlyShellSyntax, isSafeProjectReadOnlyCommand } from './agent-shell-policy.ts';
 import { resolveWritableUnderAsync } from './file-paths.ts';
 import { filesystemPath, realLandingPathAsync } from './filesystem-path.ts';
 
@@ -20,8 +25,10 @@ export type JsonObject = Record<string, unknown>;
 
 /** The permission promises this adapter keeps. Auto is StashBase's own rule
  * set, applied in the approval hook: Antigravity's native Auto decides inside
- * the CLI, where it refuses StashBase's MCP tools and asks no one. */
-export const ANTIGRAVITY_ACCESS_MODES = ['default', 'acceptEdits', 'plan', 'auto'] as const satisfies readonly AgentAccessMode[];
+ * the CLI, where it refuses StashBase's MCP tools and asks no one. Turbo
+ * allows all tool calls in the hook while keeping protected project
+ * directories unwritable. */
+export const ANTIGRAVITY_ACCESS_MODES = ['auto', 'turbo'] as const satisfies readonly AgentAccessMode[];
 
 export interface AntigravityLaunch {
   mode?: AgentAccessMode;
@@ -31,17 +38,14 @@ export interface AntigravityLaunch {
 }
 
 export function antigravityArgs(launch: AntigravityLaunch): string[] {
-  const nativeMode = launch.mode === 'plan'
-    ? 'plan'
-    : launch.mode === 'acceptEdits' || launch.mode === 'auto' ? 'accept-edits' : undefined;
   return [
     '--input-format', 'stream-json',
     '--output-format', 'stream-json',
-    // Every call still passes the StashBase approval hook, which denies what
-    // the chat's mode does not allow; this only stops headless `agy` from
-    // silently refusing what the reader would approve.
+    // Every call still passes the StashBase approval hook, which enforces the
+    // chat's mode and protected-directory guard; this only stops headless
+    // `agy` from silently refusing what the reader or mode allows.
     '--dangerously-skip-permissions',
-    ...(nativeMode ? ['--mode', nativeMode] : []),
+    '--mode', 'accept-edits',
     ...(launch.model ? ['--model', launch.model] : []),
     ...(launch.effort ? ['--effort', launch.effort] : []),
     ...(launch.conversation ? ['--conversation', launch.conversation] : []),
@@ -174,6 +178,7 @@ const STASHBASE_WRITE_TOOLS = new Set(['write_file', 'edit_file', 'create_intera
  * turn. Names as `agy` 1.4.0 lists them in its `init` event. */
 const NATIVE_FILE_READ_TOOLS = new Set(['view_file', 'view_file_outline', 'view_code_item', 'view_content_chunk', 'list_dir']);
 const NATIVE_UNSCOPED_READ_TOOLS = new Set(['find_by_name', 'grep_search', 'codebase_search', 'code_search', 'read_resource', 'list_resources']);
+const NATIVE_SEARCH_DIR_ARGS = ['SearchPath', 'searchPath', 'search_path', 'SearchDirectory', 'searchDirectory', 'search_directory', 'TargetDirectory', 'targetDirectory', 'DirectoryPath', 'directoryPath', 'directory_path', 'path', 'cwd'];
 const NATIVE_FILE_ARGS = ['TargetFile', 'targetFile', 'target_file', 'AbsolutePath', 'absolutePath', 'file_path', 'filePath', 'path', 'File', 'file'];
 const NATIVE_READ_TOOLS = new Set([
   'command_status', 'read_terminal',
@@ -234,7 +239,10 @@ export function classifyAntigravityTool(call: AntigravityToolCall): ClassifiedTo
       .map(key => stringValue(call.args[key])).filter(Boolean);
     return { kind: 'file-read', ...(new Set(targets).size === 1 ? { path: targets[0] } : {}) };
   }
-  if (NATIVE_UNSCOPED_READ_TOOLS.has(name)) return { kind: 'unscoped-read' };
+  if (NATIVE_UNSCOPED_READ_TOOLS.has(name)) {
+    const target = NATIVE_SEARCH_DIR_ARGS.map(key => stringValue(call.args[key])).find(Boolean);
+    return { kind: 'unscoped-read', ...(target ? { path: target } : {}) };
+  }
   if (NATIVE_READ_TOOLS.has(name)) return { kind: 'read' };
   if (NATIVE_WRITE_TOOLS.has(name)) {
     const target = nativeTargetPath(call.args);
@@ -256,89 +264,61 @@ export function classifyAntigravityTool(call: AntigravityToolCall): ClassifiedTo
 
 export type AntigravityHookDecision = 'allow' | 'ask' | 'deny';
 
-/** What the chat's mode lets a tool call do without the reader. Reads always
- * pass; Edit passes ordinary writes inside the bound project; Auto also
- * passes read-only commands, web searches and plain page reads; Plan refuses
- * anything that could change the project; everything else asks. */
+/** What the chat's mode lets a tool call do without the reader.
+ * - Auto allows ordinary project reads/searches, ordinary project writes,
+ *   verified read-only commands, web searches, and query-free page reads;
+ *   everything else asks (with per-chat session memory).
+ * - Turbo allows every tool call except writes to protected project
+ *   directories (`.git`, `.stashbase`). */
 export function antigravityToolDecision(
   mode: AgentAccessMode,
   tool: ClassifiedTool,
   cwd: string | null,
 ): AntigravityHookDecision | Promise<AntigravityHookDecision> {
-  const edits = mode === 'acceptEdits' || mode === 'auto';
+  if (mode === 'turbo') {
+    if (tool.kind === 'file-write' && tool.path && cwd) {
+      return isProtectedProjectWriteTarget(tool.path, cwd).then(blocked => blocked ? 'deny' : 'allow');
+    }
+    return 'allow';
+  }
   switch (tool.kind) {
     case 'read':
     case 'stashbase-read':
-      return 'allow';
     case 'maintenance':
-      // The project operation owns the confirmation, across all runtimes.
-      return mode === 'plan' ? 'deny' : 'allow';
+      return 'allow';
     case 'file-read':
       return isOrdinaryProjectRead(tool.path, cwd).then(allowed => allowed ? 'allow' : 'ask');
     case 'unscoped-read':
-      return 'ask';
+      return tool.path
+        ? isOrdinaryProjectRead(tool.path, cwd).then(allowed => allowed ? 'allow' : 'ask')
+        : 'ask';
     case 'network':
-      return mode === 'auto' && isRoutineWebRead(tool.web) ? 'allow' : 'ask';
+      return isRoutineWebRead(tool.web) ? 'allow' : 'ask';
     case 'command':
-      if (mode === 'plan') return 'deny';
-      return mode === 'auto' && isReadOnlyCommand(tool.command ?? '') ? projectCommandDecision(tool, cwd) : 'ask';
+      return tool.command
+        ? isSafeProjectReadOnlyCommand(tool.command, cwd, tool.cwd).then(safe => safe ? 'allow' : 'ask')
+        : 'ask';
     case 'stashbase-write':
-      if (mode === 'plan') return 'deny';
-      return edits && isStashbaseWorkspaceEdit(
+      return isStashbaseWorkspaceEdit(
         { input: { server: 'stashbase', tool: tool.stashbase?.tool, arguments: tool.stashbase?.arguments } },
         cwd,
       ) ? 'allow' : 'ask';
     case 'file-write': {
-      if (mode === 'plan') return 'deny';
       if (!tool.path || !cwd) return 'ask';
-      return nativeFileDecision(tool.path, cwd, edits);
+      return nativeFileDecision(tool.path, cwd);
     }
     default:
-      return mode === 'plan' ? 'deny' : 'ask';
+      return 'ask';
   }
 }
 
-/** Only formats whose operands can be checked individually are eligible.
- * A recursive search or an unsupported option stays with the approval card. */
-async function projectCommandDecision(tool: ClassifiedTool, folder: string | null): Promise<AntigravityHookDecision> {
-  const command = tool.command?.trim() ?? '';
-  if (!folder) return 'ask';
-  if (tool.cwd?.split(/[\\/]/).includes('..')) return 'ask';
-  let cwd: string;
-  try { cwd = filesystemPath.absolute(tool.cwd || folder, folder); }
-  catch { return 'ask'; }
-  if (!await isOrdinaryProjectRead(cwd, folder)) return 'ask';
-  for (const [index, [program, ...args]] of (commandWords(command) ?? []).entries()) {
-    if (program === 'pwd' || program === 'echo' || program === 'date') continue;
-    const targets: string[] = [];
-    for (let i = 0; i < args.length; i++) {
-      const arg = args[i]!;
-      if ((program === 'head' || program === 'tail') && (arg === '-n' || arg === '-c') && /^\d+$/.test(args[i + 1] ?? '')) {
-        i++;
-      } else if (/^(?:head|tail)$/.test(program ?? '') && /^-\d+$/.test(arg)) {
-        continue;
-      } else if (program === 'ls' && /^-[alh1]+$/.test(arg)) {
-        continue;
-      } else if (arg.startsWith('-')) {
-        return 'ask';
-      } else {
-        targets.push(arg);
-      }
-    }
-    if (program === 'ls' && !targets.length) targets.push('.');
-    if (!['ls', 'cat', 'head', 'tail', 'wc', 'stat', 'nl'].includes(program ?? '') || (!targets.length && index === 0)) return 'ask';
-    if (!(await Promise.all(targets.map(target => isOrdinaryProjectRead(target, folder, cwd)))).every(Boolean)) return 'ask';
-  }
-  return 'allow';
-}
-
-async function nativeFileDecision(toolPath: string, cwd: string, edits: boolean): Promise<AntigravityHookDecision> {
+async function nativeFileDecision(toolPath: string, cwd: string): Promise<AntigravityHookDecision> {
   try {
     const target = filesystemPath.absolute(toolPath, cwd);
     const relative = await filesystemPath.relativeAsync(cwd, target);
     if (relative) {
       await resolveWritableUnderAsync(cwd, relative, 'Antigravity write target');
-      return edits ? 'allow' : 'ask';
+      return 'allow';
     }
     if (relative === null) {
       const [project, landing] = await Promise.all([realLandingPathAsync(cwd), realLandingPathAsync(target)]);
@@ -351,74 +331,9 @@ async function nativeFileDecision(toolPath: string, cwd: string, edits: boolean)
   }
 }
 
-/** Programs whose every use below only prints. Anything that can write,
- * install, run other programs, or reach the network is absent. */
-const READ_ONLY_PROGRAMS = new Set([
-  'ls', 'cat', 'head', 'tail', 'wc', 'grep', 'rg', 'find', 'pwd', 'echo', 'date',
-  'which', 'stat', 'du', 'df', 'sort', 'cut', 'nl', 'diff', 'cmp',
-  'basename', 'dirname', 'realpath', 'readlink',
-]);
-/** These programs have options that write or launch other programs. Unknown
- * options ask, including combined short flags and abbreviated long flags. */
-const READ_ONLY_OPTIONS: Readonly<Record<string, RegExp>> = {
-  find: /^-(?:[HLPXsdx]|depth|maxdepth|mindepth|name|iname|path|ipath|type|size|mtime|mmin|atime|amin|ctime|cmin|newer|empty|print0?|ls|true|false|a|and|o|or|not|prune|quit|regex|iregex|regextype|xdev|mount|\d+)$/,
-  sort: /^(?:-[bcdfghinMrsuV]+|-[ktS]\S*|--(?:ignore-leading-blanks|dictionary-order|ignore-case|general-numeric-sort|human-numeric-sort|ignore-nonprinting|month-sort|numeric-sort|reverse|stable|unique|version-sort|check|key|field-separator|buffer-size)(?:=.*)?)$/,
-  rg: /^(?:-[0-9A-CEFILNPSUabcdefhilmnopqrsuvwxy]+|--(?:after-context|before-context|context|count|count-matches|files|files-with-matches|files-without-match|fixed-strings|glob|hidden|ignore-case|line-number|multiline|no-heading|no-ignore|only-matching|regexp|smart-case|type|type-not|word-regexp)(?:=.*)?)$/,
-};
-
-/** A deliberately small shell subset. Quotes are decoded before checking
- * options, including concatenation such as -"o". Unquoted expansion could
- * supply new options from filenames, so it must go through approval. */
-function commandWords(line: string): string[][] | null {
-  if (/[;&<>`$(){}\u0000-\u0008\u000a-\u001f\\]/.test(line)) return null;
-  const pipeline: string[][] = [[]];
-  let word = '';
-  let started = false;
-  let quote = '';
-  const flush = () => {
-    if (started) pipeline[pipeline.length - 1]!.push(word);
-    word = '';
-    started = false;
-  };
-  for (const char of line) {
-    if (quote) {
-      if (char === quote) quote = '';
-      else word += char;
-    } else if (char === "'" || char === '"') {
-      quote = char;
-      started = true;
-    } else if (char === '|') {
-      flush();
-      pipeline.push([]);
-    } else if (/\s/.test(char)) {
-      flush();
-    } else {
-      if (/[*?\[\]~#!]/.test(char)) return null;
-      word += char;
-      started = true;
-    }
-  }
-  if (quote) return null;
-  flush();
-  return pipeline;
-}
-
-/** Auto runs a shell command unasked only when the line itself shows it reads:
- * known programs, optionally piped into each other, with no chaining,
- * substitution, redirection, escapes, or backgrounding. */
+/** Syntactic read-only shell check shared with StashBase Agent. */
 export function isReadOnlyCommand(command: string): boolean {
-  // This parser does not establish PowerShell/cmd semantics. Git also asks:
-  // even status/diff can invoke helpers configured by the repository.
-  if (process.platform === 'win32') return false;
-  const pipeline = commandWords(command.trim());
-  if (!pipeline) return false;
-  return pipeline.every(([program, ...args]) => {
-    if (!program || !READ_ONLY_PROGRAMS.has(program)) return false;
-    // POSIX date accepts a clock-setting operand; only reading formats pass.
-    if (program === 'date') return args.every((arg) => arg === '-u' || arg.startsWith('+'));
-    const options = READ_ONLY_OPTIONS[program];
-    return !options || args.every((arg) => !arg.startsWith('-') || options.test(arg));
-  });
+  return isReadOnlyShellSyntax(command);
 }
 
 /** A web search, or reading a public page whose address carries no query

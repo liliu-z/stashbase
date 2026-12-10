@@ -40,6 +40,15 @@ import {
 import { agentCliEnv, commandDir, resolveAgentCli } from './agent-cli.ts';
 import { agentCliLaunch } from './agent-cli-launch.ts';
 import { ensureAgentModelCatalog, recallAgentModels, rememberAgentDefaultModel } from './agent-model-catalog.ts';
+import { isPathWithinWorkspace, isSensitiveAgentReadPath } from './agent-file-permissions.ts';
+import {
+  commandSessionKey,
+  externalDirectoryScope,
+  SessionApprovalMemory,
+  webHostScope,
+  type SessionApprovalKey,
+} from './agent-approval-memory.ts';
+import { filesystemPath } from './filesystem-path.ts';
 import {
   ANTIGRAVITY_ACCESS_MODES,
   antigravityApprovalTitle,
@@ -56,6 +65,7 @@ import {
   type AntigravityLaunch,
   type AntigravityResult,
   type AntigravityStep,
+  type ClassifiedTool,
   type JsonObject,
 } from './antigravity-protocol.ts';
 import { antigravityHistory, type AntigravityHistoryBlock, type AntigravityHistoryStore } from './antigravity-history.ts';
@@ -109,6 +119,7 @@ export interface AntigravityHookDecision {
 interface PendingApproval {
   toolUseId: string;
   command: boolean;
+  sessionKey: SessionApprovalKey | null;
   resolve(decision: AntigravityHookDecision): void;
 }
 
@@ -188,8 +199,9 @@ export class AntigravitySession implements AttributedAgentSession {
   private approvalSequence = 0;
   private turnSequence = 0;
   private pendingApprovals = new Map<string, PendingApproval>();
-  /** Explicit command authority belongs to this live chat and mode only. */
+  /** Explicit per-chat approval grants belong to this live chat and mode only. */
   private commandsAllowed = false;
+  private readonly approvalMemory = new SessionApprovalMemory();
 
   constructor(
     private ws: AgentRuntimeSocket,
@@ -208,7 +220,7 @@ export class AntigravitySession implements AttributedAgentSession {
     this.accessMode = antigravityAccessMode(access);
     this.conversationId = typeof resume === 'string' && resume.trim() ? resume.trim() : null;
     this.resumed = this.conversationId !== null;
-    registerAttributedAgentSession(this.attributionId, this, this.ws, () => this.accessMode === 'plan');
+    registerAttributedAgentSession(this.attributionId, this, this.ws, () => this.accessMode === 'turbo');
     antigravitySessions.set(this.attributionId, this);
     ws.on('message', (raw) => this.onMessage(String(raw)));
     ws.on('close', () => this.dispose());
@@ -314,6 +326,7 @@ export class AntigravitySession implements AttributedAgentSession {
         const mode = antigravityAccessMode(msg.mode);
         if (mode !== this.accessMode) {
           this.commandsAllowed = false;
+          this.approvalMemory.clear();
           this.denyPendingApprovals('The permission mode changed.');
         }
         this.accessMode = mode;
@@ -700,14 +713,17 @@ export class AntigravitySession implements AttributedAgentSession {
     if (decision === 'deny') {
       return {
         decision: 'deny',
-        reason: this.accessMode === 'plan'
-          ? 'Plan mode is read-only in StashBase. Describe the change instead of making it.'
-          : 'This workspace directory is protected in StashBase and cannot be modified.',
+        reason: 'This workspace directory is protected in StashBase and cannot be modified.',
       };
     }
     const display = antigravityToolDisplay({ name, args });
     const command = classified.kind === 'command';
     if (command && this.commandsAllowed) return { decision: 'allow' };
+    const sessionKey = antigravitySessionApprovalKey(classified, display.name, project);
+    if (this.approvalMemory.isAllowed(sessionKey)) {
+      this.recordSubagentTool(name, args, '');
+      return { decision: 'allow' };
+    }
     const subagentConversation = conversation && rootConversation && conversation !== rootConversation
       ? conversation
       : undefined;
@@ -735,8 +751,12 @@ export class AntigravitySession implements AttributedAgentSession {
       this.pendingApprovals.set(approvalId, {
         toolUseId,
         command,
+        sessionKey,
         resolve: finish,
       });
+      const approvalScopes: Array<'session' | 'session-commands'> = sessionKey
+        ? ['session']
+        : command ? ['session-commands'] : [];
       this.send({
         t: 'permission',
         id: approvalId,
@@ -744,7 +764,7 @@ export class AntigravitySession implements AttributedAgentSession {
         name: display.name,
         title: antigravityApprovalTitle(classified, display),
         input: display.input,
-        approvalScopes: command ? ['session-commands'] : [],
+        approvalScopes,
       });
       if (signal.aborted) abandon();
     });
@@ -786,11 +806,22 @@ export class AntigravitySession implements AttributedAgentSession {
     const pending = this.pendingApprovals.get(id);
     if (!pending) return;
     if (msg.allow === true) {
-      if (msg.scope !== undefined && (msg.scope !== 'session-commands' || !pending.command)) {
+      if (msg.scope === 'session-commands') {
+        if (!pending.command) {
+          pending.resolve({ decision: 'deny', reason: 'This action does not support that approval scope.' });
+          return;
+        }
+        this.commandsAllowed = true;
+      } else if (msg.scope === 'session') {
+        if (!pending.sessionKey) {
+          pending.resolve({ decision: 'deny', reason: 'This action does not support that approval scope.' });
+          return;
+        }
+        this.approvalMemory.grant(pending.sessionKey);
+      } else if (msg.scope !== undefined) {
         pending.resolve({ decision: 'deny', reason: 'This action does not support that approval scope.' });
         return;
       }
-      if (msg.scope === 'session-commands') this.commandsAllowed = true;
       pending.resolve({ decision: 'allow' });
     } else {
       pending.resolve({ decision: 'deny', reason: 'The reader declined this action.' });
@@ -873,7 +904,58 @@ export class AntigravitySession implements AttributedAgentSession {
 }
 
 function antigravityAccessMode(value: unknown): AgentAccessMode {
-  return (ANTIGRAVITY_ACCESS_MODES as readonly unknown[]).includes(value) ? value as AgentAccessMode : 'default';
+  return (ANTIGRAVITY_ACCESS_MODES as readonly unknown[]).includes(value) ? value as AgentAccessMode : 'auto';
+}
+
+function antigravitySessionApprovalKey(
+  tool: ClassifiedTool,
+  displayName: string,
+  cwd: string | null,
+): SessionApprovalKey | null {
+  switch (tool.kind) {
+    case 'command':
+      return commandSessionKey(tool.command);
+    case 'network': {
+      if (tool.web?.kind === 'url') {
+        const host = webHostScope(tool.web.url);
+        return host ? { kind: 'web-host', host } : null;
+      }
+      return { kind: 'tool', name: displayName };
+    }
+    case 'file-read':
+    case 'unscoped-read': {
+      if (!tool.path) return { kind: 'tool', name: displayName };
+      try {
+        const abs = cwd ? filesystemPath.absolute(tool.path, cwd) : tool.path;
+        if (isSensitiveAgentReadPath(abs)) return { kind: 'sensitive-read', path: abs };
+        const dir = externalDirectoryScope(abs, cwd, tool.kind === 'unscoped-read');
+        return dir ? { kind: 'external-read', dir } : null;
+      } catch { return null; }
+    }
+    case 'file-write': {
+      if (!tool.path) return null;
+      const dir = externalDirectoryScope(tool.path, cwd, false);
+      return dir ? { kind: 'external-write', dir } : null;
+    }
+    case 'stashbase-other': {
+      const name = tool.stashbase?.tool;
+      const args = tool.stashbase?.arguments ?? {};
+      if (name === 'create_project') return null;
+      if (name === 'move_file') {
+        return [args.path, args.new_path].every((v) => typeof v === 'string' && isPathWithinWorkspace(v, cwd))
+          ? { kind: 'project-moves' } : null;
+      }
+      if (name === 'delete_file') {
+        return typeof args.path === 'string' && isPathWithinWorkspace(args.path, cwd)
+          ? { kind: 'project-deletes' } : null;
+      }
+      return { kind: 'tool', name: displayName };
+    }
+    case 'other':
+      return { kind: 'tool', name: displayName };
+    default:
+      return null;
+  }
 }
 
 function toolId(turn: TurnState, stepIndex: number, subagentConversation?: string): string {

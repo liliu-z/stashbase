@@ -102,7 +102,7 @@ const agentCapabilitiesSchema = z
     history: z.literal(true),
     attachments: z.boolean(),
     /** The permission promises the runtime can honor; empty hides the control. */
-    modes: z.array(z.enum(['default', 'acceptEdits', 'plan', 'auto'])).max(8),
+    modes: z.array(z.enum(['auto', 'turbo'])).max(8),
     effort: z.boolean(),
     models: z.boolean(),
     skills: z.boolean(),

@@ -115,7 +115,7 @@ test('Claude sessions install the guard for their bound project', async (t) => {
     close() {}
   }();
   const session = new AgentSession(
-    ws as unknown as WebSocket, 'native-write-guard-window', undefined, undefined, 'acceptEdits', undefined, undefined,
+    ws as unknown as WebSocket, 'native-write-guard-window', undefined, undefined, 'auto', undefined, undefined,
     ((request: { prompt: AsyncIterable<unknown>; options: { hooks?: typeof hooks; canUseTool: CanUseTool } }) => {
       hooks = request.options.hooks;
       canUseTool = request.options.canUseTool;
@@ -144,8 +144,12 @@ test('Claude sessions install the guard for their bound project', async (t) => {
   assert.equal(result.hookSpecificOutput?.permissionDecision, 'deny');
   assert.ok(readGuard, 'Claude must check native reads before its permission mode');
   assert.deepEqual(await decide(readGuard, preToolUse('Read', { file_path: 'note.md' }, project)), {});
+  // Ordinary project directory searches pass automatically in Auto mode.
+  assert.deepEqual(await decide(readGuard, preToolUse('Grep', { path: project }, project)), {});
   for (const [tool, file] of [
-    ['Read', path.join(project, '.env')], ['Read', path.join(outside, 'draft.txt')], ['Grep', project],
+    ['Read', path.join(project, '.env')],
+    ['Read', path.join(outside, 'draft.txt')],
+    ['Grep', outside],
   ] as const) {
     const checked = await decide(readGuard, preToolUse(tool, { path: file }, project)) as {
       hookSpecificOutput?: { permissionDecision?: string };
@@ -162,4 +166,14 @@ test('Claude sessions install the guard for their bound project', async (t) => {
   assert.equal(card?.input.cwd, outside, 'the callback honors the hook’s working directory');
   ws.emit('message', JSON.stringify({ t: 'permission-reply', id: card.id, allow: false }));
   assert.equal((await read).behavior, 'deny');
+
+  // Switching to Turbo bypasses the native read guard while keeping the write redirect.
+  ws.emit('message', JSON.stringify({ t: 'set-mode', mode: 'turbo' }));
+  for (let i = 0; i < 10; i++) await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(await decide(readGuard, preToolUse('Read', { file_path: path.join(project, '.env') }, project)), {});
+  assert.deepEqual(await decide(readGuard, preToolUse('Read', { file_path: path.join(outside, 'draft.txt') }, project)), {});
+  const turboWrite = await decide(guard, preToolUse('Write', write(path.join(project, 'note.md')), project)) as {
+    hookSpecificOutput?: { permissionDecision?: string };
+  };
+  assert.equal(turboWrite.hookSpecificOutput?.permissionDecision, 'deny');
 });

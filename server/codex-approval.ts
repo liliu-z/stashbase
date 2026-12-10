@@ -94,9 +94,11 @@ export function codexTurnAccessOptions(mode: string | undefined, cwd: string, pr
     approvalPolicy,
     approvalsReviewer,
     // Reviewer-only changes preserve the runtime's resolved sandbox and grants.
-    ...(sandbox === codexAccessOptions(previousMode).sandbox ? {} : { sandboxPolicy: sandbox === 'read-only'
-      ? { type: 'readOnly' }
-      : workspacePolicy ?? { type: 'workspaceWrite', writableRoots: [cwd], networkAccess: false } }),
+    ...(sandbox === codexAccessOptions(previousMode).sandbox ? {} : {
+      sandboxPolicy: sandbox === 'danger-full-access'
+        ? { type: 'dangerFullAccess' }
+        : workspacePolicy ?? { type: 'workspaceWrite', writableRoots: [cwd], networkAccess: false },
+    }),
   };
 }
 
@@ -114,17 +116,13 @@ export function codexAccessOptions(mode: string | undefined): {
   sandbox: string;
 } {
   switch (mode) {
-    case 'acceptEdits':
-      return { approvalPolicy: 'on-request', approvalsReviewer: 'user', sandbox: 'workspace-write' };
-    case 'plan':
-      return { approvalPolicy: 'on-request', approvalsReviewer: 'user', sandbox: 'read-only' };
+    case 'turbo':
+      return { approvalPolicy: 'never', approvalsReviewer: 'user', sandbox: 'danger-full-access' };
     case 'auto':
+    default:
       // `auto` is the panel's stable mode name. The Codex app-server wire
       // protocol calls the equivalent approval reviewer `auto_review`.
       return { approvalPolicy: 'on-request', approvalsReviewer: 'auto_review', sandbox: 'workspace-write' };
-    case 'default':
-    default:
-      return { approvalPolicy: 'on-request', approvalsReviewer: 'user', sandbox: 'workspace-write' };
   }
 }
 

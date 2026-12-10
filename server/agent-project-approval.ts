@@ -2,16 +2,18 @@ import { randomUUID } from 'node:crypto';
 import type { AgentRuntimeSocket } from './agent-socket-continuity.ts';
 import { agentClientEventSchema, type AgentServerEvent } from '../shared/protocols/websocket/agent-session.ts';
 
-export type ProjectApproval = Pick<Extract<AgentServerEvent, { t: 'permission' }>, 'name' | 'title' | 'input'>;
+export type ProjectApproval = Pick<Extract<AgentServerEvent, { t: 'permission' }>, 'name' | 'title' | 'input' | 'approvalScopes'>;
+export type ProjectApprovalDecision = { allowed: boolean; scope?: 'session' | 'always' | 'session-commands' };
 export const PROJECT_APPROVAL_TIMEOUT_MS = 60_000;
 
 /** Host operations resolve their own cards before reading any source data. */
 export function createAgentProjectApproval(socket: AgentRuntimeSocket, turnInFlight: () => boolean) {
-  const pending = new Map<string, (allowed: boolean) => void>();
+  const pending = new Map<string, (decision: ProjectApprovalDecision) => void>();
+  const rememberedSensitivePaths = new Set<string>();
   const send = socket.send.bind(socket);
   let turn = new AbortController();
   const retire = () => {
-    for (const finish of pending.values()) finish(false);
+    for (const finish of pending.values()) finish({ allowed: false });
     turn.abort();
   };
   const onMessage = (raw: unknown) => {
@@ -19,11 +21,16 @@ export function createAgentProjectApproval(socket: AgentRuntimeSocket, turnInFli
     if (!pending.size && !/"(?:close|interrupt|set-mode)"/.test(data)) return;
     try {
       const event = agentClientEventSchema.parse(JSON.parse(data));
-      if (event.t === 'permission-reply') pending.get(event.id)?.(event.allow);
+      if (event.t === 'permission-reply') {
+        pending.get(event.id)?.({ allowed: event.allow, ...(event.scope ? { scope: event.scope } : {}) });
+      }
       if (event.t === 'close' || event.t === 'interrupt') retire();
-      if (event.t === 'set-mode' && !turn.signal.aborted) {
-        retire();
-        turn = new AbortController();
+      if (event.t === 'set-mode') {
+        rememberedSensitivePaths.clear();
+        if (!turn.signal.aborted) {
+          retire();
+          turn = new AbortController();
+        }
       }
     } catch { /* The native adapter owns invalid input. */ }
   };
@@ -40,18 +47,21 @@ export function createAgentProjectApproval(socket: AgentRuntimeSocket, turnInFli
 
   return {
     captureTurn: () => turn.signal,
-    request(approval: ProjectApproval, signal?: AbortSignal): Promise<boolean> {
-      if (!turnInFlight() || signal?.aborted || socket.readyState !== socket.OPEN) return Promise.resolve(false);
+    hasSensitiveReadGrant: (key: string) => rememberedSensitivePaths.has(key),
+    grantSensitiveRead: (key: string) => { rememberedSensitivePaths.add(key); },
+    request(approval: ProjectApproval, signal?: AbortSignal): Promise<ProjectApprovalDecision> {
+      if (!turnInFlight() || signal?.aborted || socket.readyState !== socket.OPEN) return Promise.resolve({ allowed: false });
       const id = randomUUID();
-      return new Promise<boolean>((resolve) => {
-        const finish = (allowed: boolean) => {
+      return new Promise<ProjectApprovalDecision>((resolve) => {
+        const finish = (decision: ProjectApprovalDecision) => {
           if (!pending.delete(id)) return;
           clearTimeout(timer);
           signal?.removeEventListener('abort', abandon);
-          resolve(allowed && !signal?.aborted && turnInFlight());
+          const allowed = decision.allowed && !signal?.aborted && turnInFlight();
+          resolve(allowed ? decision : { allowed: false });
         };
         const abandon = () => {
-          finish(false);
+          finish({ allowed: false });
           if (socket.readyState === socket.OPEN && turnInFlight()) {
             try {
               send(JSON.stringify({ t: 'tool-result', id, content: 'Approval expired or was withdrawn.', isError: true }));
@@ -64,10 +74,11 @@ export function createAgentProjectApproval(socket: AgentRuntimeSocket, turnInFli
         signal?.addEventListener('abort', abandon, { once: true });
         try {
           send(JSON.stringify({ t: 'permission', id, toolUseId: id, ...approval }));
-        } catch { finish(false); }
+        } catch { finish({ allowed: false }); }
       });
     },
     dispose() {
+      rememberedSensitivePaths.clear();
       retire();
       socket.off('message', onMessage);
       socket.off('close', retire);

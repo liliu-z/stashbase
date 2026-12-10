@@ -1,6 +1,11 @@
 import { AGENT_SESSION_CLOSE } from '../shared/agent-protocol.ts';
 import { agentWriteDiagnosticContext, setAgentProcessSnapshot, updateAgentDiagnosticContext, markAgentDiagnosticClosing, agentDiagnosticStage, beginAgentDiagnosticTurn, reportAgentRuntimeError } from './error-reporting.ts';
-import { isStashbaseWorkspaceEdit, isWorkspaceFileChange } from './agent-file-permissions.ts';
+import { isPathWithinWorkspace, isStashbaseWorkspaceEdit, isWorkspaceFileChange } from './agent-file-permissions.ts';
+import {
+  commandSessionKey,
+  SessionApprovalMemory,
+  type SessionApprovalKey,
+} from './agent-approval-memory.ts';
 import { agentProcessClosed, retireAgentProcess } from './agent-process.ts';
 /**
  * Live Codex WebSocket session runtime.
@@ -86,6 +91,7 @@ interface PendingApproval {
   requestId: JsonRpcId;
   method: string;
   params?: JsonObject;
+  sessionKey?: SessionApprovalKey | null;
 }
 
 class CodexTurnCancelledError extends Error {
@@ -106,6 +112,7 @@ export class CodexSession implements AttributedAgentSession {
   private threadId: string | null = null;
   private threadAccessMode: AgentAccessMode | undefined;
   private workspaceSandboxPolicy: JsonObject | undefined;
+  private readonly approvalMemory = new SessionApprovalMemory();
   private resumeThreadId: string | null = null;
   private activeTurnId: string | null = null;
   // An app-server can report a terminal notification in the same stdout
@@ -175,7 +182,7 @@ export class CodexSession implements AttributedAgentSession {
     windowId: string,
     private effort?: string,
     resume?: string,
-    private accessMode?: AgentAccessMode,
+    private accessMode: AgentAccessMode = 'auto',
     private model?: string,
     /** Explicit, membership-validated session folder. Undefined with no
      *  follows the window folder before startup. */
@@ -186,7 +193,7 @@ export class CodexSession implements AttributedAgentSession {
   ) {
     this.windowId = normalizeWindowId(windowId);
     this.resumeThreadId = typeof resume === 'string' && resume.trim() ? resume.trim() : null;
-    registerAttributedAgentSession(this.attributionId, this, this.ws, () => this.accessMode === 'plan');
+    registerAttributedAgentSession(this.attributionId, this, this.ws, () => this.accessMode === 'turbo');
     ws.on('message', (raw) => this.onMessage(String(raw)));
     ws.on('close', () => this.dispose());
     ws.on('error', () => this.dispose());
@@ -308,7 +315,10 @@ export class CodexSession implements AttributedAgentSession {
         this.setModelForNextTurn(msg.model);
         break;
       case 'set-mode':
-        if (!this.busy && isAgentAccessMode(msg.mode)) this.accessMode = msg.mode;
+        if (!this.busy && isAgentAccessMode(msg.mode)) {
+          if (msg.mode !== this.accessMode) this.approvalMemory.clear();
+          this.accessMode = msg.mode;
+        }
         break;
     }
   }
@@ -710,9 +720,18 @@ export class CodexSession implements AttributedAgentSession {
     const params = (msg.params && typeof msg.params === 'object') ? msg.params as JsonObject : {};
     switch (method) {
       case 'item/commandExecution/requestApproval': {
+        if (this.accessMode === 'turbo') {
+          this.respond(id, { decision: 'accept' });
+          break;
+        }
+        const sessionKey = commandSessionKey(params.command);
+        if (this.approvalMemory.isAllowed(sessionKey)) {
+          this.respond(id, { decision: 'accept' });
+          break;
+        }
         const approvalId = `codex-${String(id)}`;
         const itemId = stringValue(params.itemId) || approvalId;
-        this.pendingApprovals.set(approvalId, { requestId: id, method, params });
+        this.pendingApprovals.set(approvalId, { requestId: id, method, params, sessionKey });
         this.send({
           t: 'permission',
           id: approvalId,
@@ -720,17 +739,12 @@ export class CodexSession implements AttributedAgentSession {
           name: 'Bash',
           title: approvalTitle(params.reason, params.command, 'Allow Codex to run this command?'),
           input: commandApprovalInput(params),
-          approvalScopes: commandCanRemember(params) ? ['session'] : [],
+          approvalScopes: commandCanRemember(params) || sessionKey ? ['session'] : [],
         });
         break;
       }
       case 'item/fileChange/requestApproval': {
-        // Edit is deliberately narrow: ordinary changes within the opened
-        // folder do not need a click per edit, but a broader filesystem grant
-        // must stay on the shared approval-card path. Keeping the app-server
-        // policy at on-request also leaves command, network, and sandbox
-        // escalation approvals visible instead of making Edit a bypass.
-        if (this.accessMode === 'acceptEdits' && isWorkspaceFileChange(params, this.activeCwd())) {
+        if (this.accessMode === 'turbo' || isWorkspaceFileChange(params, this.activeCwd())) {
           this.respond(id, { decision: 'accept' });
           break;
         }
@@ -749,6 +763,10 @@ export class CodexSession implements AttributedAgentSession {
         break;
       }
       case 'item/permissions/requestApproval': {
+        if (this.accessMode === 'turbo') {
+          this.respond(id, { permissions: requestedPermissions(params), scope: 'session' });
+          break;
+        }
         const approvalId = `codex-${String(id)}`;
         const itemId = stringValue(params.itemId) || approvalId;
         this.pendingApprovals.set(approvalId, { requestId: id, method, params });
@@ -770,12 +788,20 @@ export class CodexSession implements AttributedAgentSession {
       case 'mcpServer/elicitation/request': {
         const approval = mcpToolApprovalFromElicitation(params);
         if (approval) {
-          if (this.accessMode === 'acceptEdits' && isStashbaseWorkspaceEdit(approval, this.activeCwd())) {
+          if (this.accessMode === 'turbo' || isStashbaseWorkspaceEdit(approval, this.activeCwd())) {
             this.respond(id, { action: 'accept', content: {}, _meta: null });
             break;
           }
+          const sessionKey = codexMcpSessionKey(approval, this.activeCwd());
+          if (this.approvalMemory.isAllowed(sessionKey)) {
+            this.respond(id, { action: 'accept', content: {}, _meta: null });
+            break;
+          }
+          const approvalScopes: Array<'session' | 'always'> = approval.approvalScopes.length > 0
+            ? approval.approvalScopes
+            : sessionKey ? ['session'] : [];
           const approvalId = `codex-${String(id)}`;
-          this.pendingApprovals.set(approvalId, { requestId: id, method, params });
+          this.pendingApprovals.set(approvalId, { requestId: id, method, params, sessionKey });
           this.send({
             t: 'permission',
             id: approvalId,
@@ -783,7 +809,7 @@ export class CodexSession implements AttributedAgentSession {
             name: approval.name,
             title: approval.title,
             input: approval.input,
-            approvalScopes: approval.approvalScopes,
+            approvalScopes,
           });
           break;
         }
@@ -823,6 +849,7 @@ export class CodexSession implements AttributedAgentSession {
     const allow = msg.allow === true;
     const always = msg.scope === 'session' || msg.always === true;
     if (pending.method === 'item/commandExecution/requestApproval') {
+      if (allow && always && pending.sessionKey) this.approvalMemory.grant(pending.sessionKey);
       this.respond(pending.requestId, { decision: allow ? (always && commandCanRemember(pending.params ?? {}) ? 'acceptForSession' : 'accept') : 'decline' });
       return;
     }
@@ -839,11 +866,17 @@ export class CodexSession implements AttributedAgentSession {
     }
     if (pending.method === 'mcpServer/elicitation/request') {
       const scope = msg.scope ?? (msg.always === true ? 'session' : undefined);
-      const supported = scope === undefined || mcpApprovalScopes(pending.params ?? {}).some(value => value === scope);
+      const nativeScopes = mcpApprovalScopes(pending.params ?? {});
+      const nativeSupported = scope === undefined || nativeScopes.some(value => value === scope);
+      const localRemember = scope === 'session' && !nativeSupported && Boolean(pending.sessionKey);
+      if (allow && (scope === 'session' || scope === 'always') && pending.sessionKey) {
+        this.approvalMemory.grant(pending.sessionKey);
+      }
+      const supported = nativeSupported || localRemember;
       this.respond(pending.requestId, {
         action: allow && supported ? 'accept' : 'decline',
         content: null,
-        _meta: allow && supported && scope ? { persist: scope } : null,
+        _meta: allow && nativeSupported && scope ? { persist: scope } : null,
       });
       if (allow && !supported) this.send({ t: 'notice', message: 'Codex does not support that approval duration for this request. The action was not allowed.' });
       return;
@@ -1155,6 +1188,28 @@ function codexThreadModel(thread: JsonObject | undefined, response?: JsonObject)
 
 function codexEffortOption(effort: string | undefined): { effort?: string } {
   return effort ? { effort } : {};
+}
+
+function codexMcpSessionKey(
+  approval: { name: string; input: JsonObject },
+  cwd: string | null,
+): SessionApprovalKey | null {
+  const server = stringValue(approval.input.server).toLowerCase();
+  const tool = stringValue(approval.input.tool);
+  const args = approval.input.arguments && typeof approval.input.arguments === 'object'
+    ? approval.input.arguments as JsonObject : {};
+  if (server === 'stashbase') {
+    if (tool === 'create_project' || tool === 'reindex') return null;
+    if (tool === 'move_file') {
+      return [args.path, args.new_path].every((v) => typeof v === 'string' && isPathWithinWorkspace(v, cwd))
+        ? { kind: 'project-moves' } : null;
+    }
+    if (tool === 'delete_file') {
+      return typeof args.path === 'string' && isPathWithinWorkspace(args.path, cwd)
+        ? { kind: 'project-deletes' } : null;
+    }
+  }
+  return approval.name ? { kind: 'tool', name: approval.name } : null;
 }
 
 const sessions = liveSessionSet<CodexSession>();

@@ -300,26 +300,21 @@ export function buildOpenCodeConfig(
       },
     },
     agent: {
-      'stashbase-folder': {
-        description: 'The StashBase Agent for one authorized project folder.',
+      'stashbase-auto': {
+        description: 'Auto mode: allows ordinary project reads, searches, writes, and safe read commands; asks for other actions with per-chat memory.',
         mode: 'primary',
         prompt: runtimeInstructions,
       },
-      'stashbase-edit': {
-        description: 'Edit project documents; ask before commands and other actions.',
+      'stashbase-turbo': {
+        description: 'Turbo mode: runs without asking for approval while keeping protected directories intact.',
         mode: 'primary',
         prompt: runtimeInstructions,
-      },
-      'stashbase-plan': {
-        description: 'Explore the project without changing files or running commands.',
-        mode: 'primary',
-        prompt: `${runtimeInstructions}\n\nPlan mode: read, discuss, and show proposed text in chat. Do not write files or run commands.`,
         permission: {
-          '*': 'deny',
-          read: 'ask', glob: 'ask', grep: 'ask', list: 'ask',
-          webfetch: 'ask', websearch: 'allow', external_directory: 'ask', question: 'allow',
-          stashbase_list_projects: 'allow', stashbase_list_directory: 'allow',
-          stashbase_read_file: 'allow', stashbase_search_project: 'allow',
+          '*': 'allow',
+          // Keep native edits routed through handlePermission solely to block
+          // protected directories (.git, .stashbase) without ever prompting.
+          edit: 'ask',
+          task: 'deny',
         } as typeof permission,
       },
     },

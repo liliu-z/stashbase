@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { resolveWritableUnderAsync } from './file-paths.ts';
 import { filesystemPath, realLandingPathAsync } from './filesystem-path.ts';
 
 /** Files identifiable as credentials by name, including through a path alias. */
@@ -40,6 +41,33 @@ export function isStashbaseWorkspaceEdit(
   return String(approval.input.server ?? '').toLowerCase() === 'stashbase'
     && (tool === 'write_file' || tool === 'edit_file' || tool === 'create_interactive_note')
     && isPathWithinWorkspace(typeof args?.path === 'string' ? args.path : '', cwd);
+}
+
+/** Whether a native write target lands inside the project's protected
+ * directories (such as `.git` or `.stashbase`). External paths return false;
+ * ordinary writable project paths return false. */
+export async function isProtectedProjectWriteTarget(
+  targetPath: unknown,
+  project: string | null,
+  cwd = project,
+): Promise<boolean> {
+  if (!project || !cwd || typeof targetPath !== 'string' || !targetPath.trim()) return false;
+  try {
+    const target = filesystemPath.absolute(targetPath, cwd);
+    const relative = await filesystemPath.relativeAsync(project, target);
+    if (relative) {
+      await resolveWritableUnderAsync(project, relative, 'Agent write target');
+      return false;
+    }
+    if (relative === null) {
+      const [projectReal, landing] = await Promise.all([realLandingPathAsync(project), realLandingPathAsync(target)]);
+      const alias = projectReal && landing ? await filesystemPath.relativeAsync(projectReal, landing) : null;
+      if (alias) await resolveWritableUnderAsync(project, alias, 'Agent write target');
+    }
+    return false;
+  } catch {
+    return true;
+  }
 }
 
 /** Whether `candidate` resolves inside the opened folder, following links. */

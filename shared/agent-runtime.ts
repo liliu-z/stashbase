@@ -11,11 +11,11 @@
 
 export type AgentBootstrapPhase = 'idle' | 'installing' | 'authenticating' | 'configuring' | 'ready' | 'failed';
 
-/** The product's four permission promises, in the order the composer offers
- * them: Ask, Edit, Plan, Auto. A runtime declares which of them it can honor
- * in its `modes` capability; the wording of each promise is the product's,
- * and each adapter owns how its native policy fulfils it. */
-export const AGENT_ACCESS_MODES = ['default', 'acceptEdits', 'plan', 'auto'] as const;
+/** The product's two permission promises, in the order the composer offers
+ * them: Auto and Turbo. A runtime declares which of them it can honor in its
+ * `modes` capability; the wording of each promise is the product's, and each
+ * adapter owns how its native policy fulfils it. */
+export const AGENT_ACCESS_MODES = ['auto', 'turbo'] as const;
 export type AgentAccessMode = (typeof AGENT_ACCESS_MODES)[number];
 
 export type AgentBootstrapFailureStage = 'discovery' | 'installation' | 'authentication' | 'mcp';

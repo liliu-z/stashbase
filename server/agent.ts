@@ -34,7 +34,14 @@ import { agentWriteDiagnosticContext, agentDiagnosticStage, beginAgentDiagnostic
  *     { t: "error", message, failure? }                // failure = classified turn-failure kind
  *     { t: "exit", message? }                          // normal or fatal session end
  */
-import { isStashbaseWorkspaceEdit } from './agent-file-permissions.ts';
+import { isPathWithinWorkspace, isSensitiveAgentReadPath, isStashbaseWorkspaceEdit } from './agent-file-permissions.ts';
+import {
+  commandSessionKey,
+  externalDirectoryScope,
+  SessionApprovalMemory,
+  webHostScope,
+  type SessionApprovalKey,
+} from './agent-approval-memory.ts';
 import { isOrdinaryClaudeRead, projectNativeReadGuard, projectNativeWriteGuard } from './agent-native-write-guard.ts';
 import { agentBootstrapCoordinator } from './agent-runtime-installer.ts';
 import { randomUUID } from 'node:crypto';
@@ -47,6 +54,7 @@ import {
   type Query,
   type SDKMessage,
   type SDKUserMessage,
+  type PermissionMode,
   type PermissionResult,
   type PermissionUpdate,
   type EffortLevel,
@@ -106,15 +114,29 @@ function missingClaudeMessage(): string {
   return 'Claude CLI not found. Install Claude or set STASHBASE_CLAUDE_BIN to the claude executable.';
 }
 
-/** Map the Shared Agent Contract's Access value to the native Claude SDK
- * permission mode. Keep the validation at this adapter boundary so callers
- * cannot turn an arbitrary WebSocket query value into a native setting. */
+/** Map the Shared Agent Contract's Access value to the validated StashBase
+ * access mode. Keep validation at this adapter boundary so callers cannot turn
+ * an arbitrary WebSocket query value into an unsupported native setting. */
 export function claudePermissionMode(access?: string): AgentAccessMode {
-  return isAgentAccessMode(access) ? access : 'default';
+  return isAgentAccessMode(access) ? access : 'auto';
+}
+
+function claudeNativePermissionMode(mode: AgentAccessMode): PermissionMode {
+  return mode === 'turbo' ? 'bypassPermissions' : 'auto';
+}
+
+/** Map a native SDK permissionMode report back into StashBase's two modes.
+ * When Claude falls back from native `auto` to `default` or `acceptEdits`
+ * (for example on an account without Anthropic's classifier), StashBase stays
+ * in `auto` and applies its own local rules + per-chat memory in `canUseTool`. */
+function claudeAccessModeFromNative(nativeMode: string): AgentAccessMode | null {
+  if (nativeMode === 'bypassPermissions') return 'turbo';
+  if (nativeMode === 'auto' || nativeMode === 'acceptEdits' || nativeMode === 'default') return 'auto';
+  return null;
 }
 
 function claudeModeLabel(mode: AgentAccessMode): string {
-  return { default: 'Ask', acceptEdits: 'Edit', plan: 'Plan', auto: 'Auto' }[mode];
+  return { auto: 'Auto', turbo: 'Turbo' }[mode];
 }
 
 /** Validate and apply a requested model at the SDK boundary. The caller must
@@ -197,6 +219,47 @@ const LOW_RISK_TOOLS = new Set([
 
 function needsPrompt(name: string): boolean {
   return !LOW_RISK_TOOLS.has(name);
+}
+
+function claudeSessionApprovalKey(
+  name: string,
+  input: Record<string, unknown>,
+  cwd: string | null,
+): SessionApprovalKey | null {
+  if (name === QUESTION_TOOL || name === 'mcp__stashbase__create_project' || name === 'mcp__stashbase__reindex') {
+    return null;
+  }
+  if (name === 'mcp__stashbase__move_file') {
+    return [input.path, input.new_path].every((v) => typeof v === 'string' && isPathWithinWorkspace(v, cwd))
+      ? { kind: 'project-moves' } : null;
+  }
+  if (name === 'mcp__stashbase__delete_file') {
+    return typeof input.path === 'string' && isPathWithinWorkspace(input.path, cwd)
+      ? { kind: 'project-deletes' } : null;
+  }
+  if (name === 'Bash') return commandSessionKey(input.command);
+  if (name === 'WebFetch') {
+    const host = webHostScope(input.url);
+    return host ? { kind: 'web-host', host } : null;
+  }
+  if (['Read', 'Glob', 'Grep', 'LS'].includes(name)) {
+    const base = typeof input.cwd === 'string' && input.cwd ? input.cwd : cwd;
+    const raw = input.file_path ?? input.path;
+    if (typeof raw !== 'string' || !raw.trim()) return null;
+    try {
+      const abs = base ? filesystemPath.absolute(raw, base) : raw;
+      if (isSensitiveAgentReadPath(abs)) return { kind: 'sensitive-read', path: abs };
+      const dir = externalDirectoryScope(abs, base, name !== 'Read');
+      return dir ? { kind: 'external-read', dir } : null;
+    } catch { return null; }
+  }
+  if (['Write', 'Edit', 'MultiEdit', 'NotebookEdit'].includes(name)) {
+    const raw = input.file_path ?? input.notebook_path ?? input.path;
+    if (typeof raw !== 'string' || !raw.trim()) return null;
+    const dir = externalDirectoryScope(raw, cwd, false);
+    return dir ? { kind: 'external-write', dir } : null;
+  }
+  return { kind: 'tool', name };
 }
 
 /** The SDK's clarifying-question tool: its `canUseTool` round trip is how the
@@ -302,6 +365,7 @@ interface Pending {
   name: string;
   input: Record<string, unknown>;
   suggestions?: PermissionUpdate[];
+  sessionKey: SessionApprovalKey | null;
   cleanup?: () => void;
 }
 
@@ -332,6 +396,7 @@ export class AgentSession implements AttributedAgentSession {
   private earlySteers: Array<{ id: string; body: string }> = [];
   private nativeDerivedReadRedirected = new Set<string>();
   private readonly protectedReadCwds = new Map<string, string>();
+  private readonly approvalMemory = new SessionApprovalMemory();
   /** The SDK session_id, captured from the init message. Sent to the
    *  client so the history dropdown can mark this session active. */
   private sessionId: string | null = null;
@@ -350,7 +415,7 @@ export class AgentSession implements AttributedAgentSession {
     windowId: string,
     private effort?: EffortLevel,
     private resume?: string,
-    private access: AgentAccessMode = 'default',
+    private access: AgentAccessMode = 'auto',
     private model?: string,
     private onDispose?: (session: AgentSession, retirement: Promise<void>) => void,
     private queryFactory: typeof query = query,
@@ -361,7 +426,7 @@ export class AgentSession implements AttributedAgentSession {
     private folder?: string,
   ) {
     this.windowId = normalizeWindowId(windowId);
-    registerAttributedAgentSession(this.attributionId, this, this.ws, () => this.access === 'plan');
+    registerAttributedAgentSession(this.attributionId, this, this.ws, () => this.access === 'turbo');
     ws.on('message', (raw) => this.onMessage(String(raw)));
     ws.on('close', () => this.dispose());
     ws.on('error', () => this.dispose());
@@ -464,8 +529,10 @@ export class AgentSession implements AttributedAgentSession {
           cwd,
           includePartialMessages: true,
           // Apply the shared Access choice when the native session starts.
-          // Later changes still use the SDK's live setPermissionMode API.
-          permissionMode: this.access,
+          // Enable allowDangerouslySkipPermissions so Turbo works at launch
+          // and when switching live via setPermissionMode('bypassPermissions').
+          permissionMode: claudeNativePermissionMode(this.access),
+          allowDangerouslySkipPermissions: true,
           // Preserve Claude's native preset and append the shared app policy.
           systemPrompt: {
             type: 'preset',
@@ -508,7 +575,7 @@ export class AgentSession implements AttributedAgentSession {
           // a native write that bypasses StashBase's project file tools.
           hooks: { PreToolUse: [
             projectNativeWriteGuard(cwd),
-            projectNativeReadGuard(cwd, (id, actualCwd) => this.protectedReadCwds.set(id, actualCwd)),
+            projectNativeReadGuard(cwd, (id, actualCwd) => this.protectedReadCwds.set(id, actualCwd), () => this.access === 'turbo'),
           ] },
           canUseTool: (name, input, opts) => this.onPermission(name, input, opts),
           stderr: (d: string) => log.debug(d),
@@ -586,14 +653,16 @@ export class AgentSession implements AttributedAgentSession {
     }
     if (msg.type === 'system' && (msg.subtype === 'init' || msg.subtype === 'status') && msg.permissionMode) {
       this.nativeModeRevision += 1;
-      if (!isAgentAccessMode(msg.permissionMode)) {
+      const mapped = claudeAccessModeFromNative(msg.permissionMode);
+      if (!mapped) {
         this.finish(`Claude reported unsupported permission mode: ${msg.permissionMode}. Reconnect to choose a supported mode.`);
         return;
       }
-      if (msg.permissionMode !== this.access) {
-        this.send({ t: 'notice', message: `Claude changed permission mode to ${claudeModeLabel(msg.permissionMode)}.` });
+      if (mapped !== this.access) {
+        this.approvalMemory.clear();
+        this.send({ t: 'notice', message: `Claude changed permission mode to ${claudeModeLabel(mapped)}.` });
       }
-      this.access = msg.permissionMode;
+      this.access = mapped;
       this.send({ t: 'access-mode', mode: this.access });
     }
     if (msg.type === 'system' && msg.subtype === 'init' && msg.model) {
@@ -848,16 +917,51 @@ export class AgentSession implements AttributedAgentSession {
       if (redirect) return redirect;
     }
     if (opts.signal.aborted || this.closed) return { behavior: 'deny', message: 'Interrupted.' };
-    if (name === 'mcp__stashbase__reindex') {
-      return this.access === 'plan'
-        ? { behavior: 'deny', message: 'Plan mode cannot rebuild the search index.' }
-        : { behavior: 'allow', updatedInput: input }; // The project operation shows the approval card.
-    }
-    const projectEdit = name.startsWith('mcp__stashbase__') && isStashbaseWorkspaceEdit({
-      input: { server: 'stashbase', tool: name.slice('mcp__stashbase__'.length), arguments: input },
-    }, cwd ?? null);
-    if ((nativeRead ? ordinaryRead : !needsPrompt(name)) || (this.access === 'acceptEdits' && projectEdit)) {
+    if (name === QUESTION_TOOL) {
+      // Clarifying questions stay interactive even in Turbo mode.
+    } else if (this.access === 'turbo') {
       return { behavior: 'allow', updatedInput: input };
+    } else if (name === 'mcp__stashbase__reindex') {
+      return { behavior: 'allow', updatedInput: input }; // The project operation shows the approval card.
+    } else {
+      const projectEdit = name.startsWith('mcp__stashbase__') && isStashbaseWorkspaceEdit({
+        input: { server: 'stashbase', tool: name.slice('mcp__stashbase__'.length), arguments: input },
+      }, cwd ?? null);
+      if ((nativeRead ? ordinaryRead : !needsPrompt(name)) || projectEdit) {
+        return { behavior: 'allow', updatedInput: input };
+      }
+      const sessionKey = claudeSessionApprovalKey(name, protectedCwd ? { ...input, cwd: protectedCwd } : input, cwd ?? null);
+      if (this.approvalMemory.isAllowed(sessionKey)) {
+        return { behavior: 'allow', updatedInput: input };
+      }
+      const approvalScopes = (opts.suggestions?.length || sessionKey) ? (['session'] as const) : undefined;
+      return new Promise<PermissionResult>((resolve) => {
+        const id = randomUUID();
+        const onAbort = () => {
+          const p = this.pending.get(id);
+          if (!p) return;
+          p.cleanup?.();
+          if (this.pending.delete(id)) resolve({ behavior: 'deny', message: 'Interrupted.' });
+        };
+        opts.signal.addEventListener('abort', onAbort, { once: true });
+        this.pending.set(id, {
+          resolve,
+          name,
+          input,
+          suggestions: opts.suggestions,
+          sessionKey,
+          cleanup: () => opts.signal.removeEventListener('abort', onAbort),
+        });
+        this.send({
+          t: 'permission',
+          id,
+          toolUseId: opts.toolUseID,
+          name,
+          title: opts.title ?? null,
+          input: protectedCwd ? { ...input, cwd: protectedCwd } : input,
+          ...(approvalScopes ? { approvalScopes: [...approvalScopes] } : {}),
+        });
+      });
     }
     return new Promise<PermissionResult>((resolve) => {
       const id = randomUUID();
@@ -873,6 +977,7 @@ export class AgentSession implements AttributedAgentSession {
         name,
         input,
         suggestions: opts.suggestions,
+        sessionKey: null,
         cleanup: () => opts.signal.removeEventListener('abort', onAbort),
       });
       this.send({ t: 'permission', id, toolUseId: opts.toolUseID, name, title: opts.title ?? null,
@@ -950,10 +1055,12 @@ export class AgentSession implements AttributedAgentSession {
         this.pending.delete(id);
         p.cleanup?.();
         if (msg.allow) {
+          const remember = msg.always === true || msg.scope === 'session' || msg.scope === 'always';
+          if (remember && p.sessionKey) this.approvalMemory.grant(p.sessionKey);
           p.resolve({
             behavior: 'allow',
             updatedInput: answeredInput(p, msg.answers),
-            ...(msg.always && p.suggestions ? { updatedPermissions: p.suggestions } : {}),
+            ...(remember && p.suggestions ? { updatedPermissions: p.suggestions } : {}),
           });
         } else {
           p.resolve({ behavior: 'deny', message: 'User rejected this action.' });
@@ -1053,12 +1160,23 @@ export class AgentSession implements AttributedAgentSession {
     const query = this.q;
     if (this.closed || !query) return;
     const revision = this.nativeModeRevision;
+    const nativeTarget = claudeNativePermissionMode(mode);
     try {
-      await query.setPermissionMode(mode);
+      try {
+        await query.setPermissionMode(nativeTarget);
+      } catch (err: unknown) {
+        if (mode !== 'auto') throw err;
+        // Older CLIs or accounts without Anthropic's native `auto` classifier
+        // fall back to `acceptEdits` while StashBase enforces Auto rules locally.
+        await query.setPermissionMode('acceptEdits');
+      }
       if (this.closed || query !== this.q) return;
-      // A status event may report that Auto fell back while the request was
+      // A status event may report a native fallback while the request was
       // pending. That native report takes precedence over our requested mode.
-      if (revision === this.nativeModeRevision) this.access = mode;
+      if (revision === this.nativeModeRevision) {
+        if (mode !== this.access) this.approvalMemory.clear();
+        this.access = mode;
+      }
     } catch (err: unknown) {
       if (this.closed || query !== this.q) return;
       this.send({

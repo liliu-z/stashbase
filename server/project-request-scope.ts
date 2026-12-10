@@ -1,5 +1,14 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
-import { attributedAgentInPlan, attributedAgentSession, captureAgentProjectApprovalTurn, requestAgentProjectApproval, type AttributedAgentId, type AttributedAgentSession } from './agent-session-registry.ts';
+import {
+  attributedAgentInTurbo,
+  attributedAgentSession,
+  captureAgentProjectApprovalTurn,
+  grantSensitiveReadSession,
+  hasSensitiveReadSessionGrant,
+  requestAgentProjectApproval,
+  type AttributedAgentId,
+  type AttributedAgentSession,
+} from './agent-session-registry.ts';
 import { filesystemPath, realLandingPathAsync } from './filesystem-path.ts';
 import { isSensitiveAgentReadPath } from './agent-file-permissions.ts';
 import { ProjectOperationError } from './project-operations/errors.ts';
@@ -38,29 +47,32 @@ export function currentProjectDiagnosticScope(): { folder: string | null | undef
 export async function confirmSensitiveProjectRead(target: string): Promise<void> {
   const scope = requestScope.getStore();
   if (!scope || !scope.folder) return;
+  if (attributedAgentInTurbo(scope.session)) return;
   const landing = await realLandingPathAsync(target);
   if (!isSensitiveAgentReadPath(target) && !(landing && isSensitiveAgentReadPath(landing))) return;
-  const allowed = await requestAgentProjectApproval(scope.session, {
+  const grantKey = landing ?? target;
+  if (hasSensitiveReadSessionGrant(scope.session, grantKey)) return;
+  const decision = await requestAgentProjectApproval(scope.session, {
     name: 'Read', title: 'Allow the agent to read this sensitive path?',
     input: { path: target, ...(landing && !filesystemPath.equal(landing, target) ? { resolved_path: landing } : {}) },
+    approvalScopes: ['session'],
   }, scope.signal);
-  if (!allowed) throw new ProjectOperationError('Reading this sensitive path requires approval.', 403, 'READ_APPROVAL_REQUIRED');
+  if (!decision.allowed) throw new ProjectOperationError('Reading this sensitive path requires approval.', 403, 'READ_APPROVAL_REQUIRED');
   const current = await realLandingPathAsync(target);
   if (current !== landing || scope.signal?.aborted || !scope.session.turnInFlight()) {
     throw new ProjectOperationError('The approved read is no longer available. Request it again if needed.', 409, 'READ_APPROVAL_STALE');
   }
+  if (decision.scope === 'session') grantSensitiveReadSession(scope.session, grantKey);
 }
 
 export async function confirmProjectReindex(folder: string): Promise<void> {
   const scope = requestScope.getStore();
   if (!scope) return;
-  if (attributedAgentInPlan(scope.session)) {
-    throw new ProjectOperationError('Plan mode cannot rebuild the search index.', 403, 'REINDEX_APPROVAL_REQUIRED');
-  }
-  const allowed = await requestAgentProjectApproval(scope.session, {
+  if (attributedAgentInTurbo(scope.session)) return;
+  const decision = await requestAgentProjectApproval(scope.session, {
     name: 'Reindex', title: 'Allow the agent to rebuild this project’s search index?', input: { path: folder },
   }, scope.signal);
-  if (!allowed || scope.signal?.aborted || !scope.session.turnInFlight() || attributedAgentInPlan(scope.session)) {
+  if (!decision.allowed || scope.signal?.aborted || !scope.session.turnInFlight()) {
     throw new ProjectOperationError('Rebuilding the search index requires approval.', 403, 'REINDEX_APPROVAL_REQUIRED');
   }
 }

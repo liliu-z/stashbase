@@ -42,12 +42,12 @@ test('project reads and maintenance use exact, temporary approvals on the origin
     send(data: string) { this.emit('outbound', JSON.parse(data)); }
     close() { this.emit('close'); }
   }();
-  let plan = false;
+  let turbo = false;
   let reindexed = 0;
   const id = 'sensitive-read-test';
   registerAttributedAgentSession(id, {
     agentId: 'codex', windowId: 'approval-window', boundFolder: () => folder, turnInFlight: () => true,
-  }, socket, () => plan);
+  }, socket, () => turbo);
   t.after(() => unregisterAttributedAgentSession(id));
   const operations = createProjectOperations({
     reindexFolder: (async () => { reindexed++; return {}; }) as never,
@@ -65,7 +65,7 @@ test('project reads and maintenance use exact, temporary approvals on the origin
   const headers = { 'x-stashbase-agent-session-id': id };
   const read = (source: string) => fetch(`${base}/file?path=${encodeURIComponent(source)}`, { headers });
   const reindex = () => fetch(`${base}/reindex`, { method: 'POST', headers: { ...headers, 'content-type': 'application/json' }, body: JSON.stringify({ folder }) });
-  const reply = (card: Card, allow: boolean) => socket.emit('message', JSON.stringify({ t: 'permission-reply', id: card.id, allow }));
+  const reply = (card: Card, allow: boolean, scope?: 'session') => socket.emit('message', JSON.stringify({ t: 'permission-reply', id: card.id, allow, ...(scope ? { scope } : {}) }));
   const cardFor = () => once(socket, 'outbound').then(([card]) => card as Card);
 
   assert.match(await (await read(normal)).text(), /ordinary notes/);
@@ -99,9 +99,6 @@ test('project reads and maintenance use exact, temporary approvals on the origin
   socket.send(JSON.stringify({ t: 'turn-end', isError: false }));
   socket.send(JSON.stringify({ t: 'turn-start' }));
 
-  plan = true;
-  assert.equal((await reindex()).status, 403);
-  plan = false;
   const maintenanceCard = cardFor();
   const rebuilding = reindex();
   const operation = await maintenanceCard;
@@ -110,6 +107,20 @@ test('project reads and maintenance use exact, temporary approvals on the origin
   reply(operation, true);
   assert.equal((await rebuilding).status, 200);
   assert.equal(reindexed, 1);
+
+  // Session grant remembers the approved sensitive file for this chat, and Turbo skips both prompts.
+  const sessionCard = cardFor();
+  const sessionRead = read(secret);
+  reply(await sessionCard, true, 'session');
+  assert.match(await (await sessionRead).text(), /fixture credential/);
+  assert.match(await (await read(secret)).text(), /fixture credential/, 'same sensitive path is remembered for this chat');
+  socket.emit('message', JSON.stringify({ t: 'set-mode', mode: 'auto' }));
+
+  turbo = true;
+  assert.match(await (await read(secret)).text(), /fixture credential/, 'Turbo skips sensitive read prompts');
+  assert.equal((await reindex()).status, 200, 'Turbo skips reindex prompts');
+  assert.equal(reindexed, 2);
+  turbo = false;
 
   const [fromClient, fromServer] = InMemoryTransport.createLinkedPair();
   const mcpServer = createProjectMcpServer({ webBase: new URL(base).origin, agentSessionId: id });
@@ -127,7 +138,7 @@ test('project reads and maintenance use exact, temporary approvals on the origin
   const terminal = await Promise.race([withdrawal, wait(300).then(() => undefined)]);
   assert.equal(terminal?.t, 'tool-result', 'MCP cancellation withdraws the host card');
   reply(cancelledApproval, true);
-  assert.equal(reindexed, 1);
+  assert.equal(reindexed, 2);
 
   let release!: () => void;
   const beforePathCheck = new Promise<void>(resolve => { release = resolve; });
