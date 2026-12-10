@@ -19,11 +19,11 @@ import { logger } from './log.ts';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
-export const PROJECT_ROOT = process.env.STASHBASE_APP_ROOT
+const PROJECT_ROOT = process.env.STASHBASE_APP_ROOT
   ? path.resolve(process.env.STASHBASE_APP_ROOT)
   : path.resolve(__dirname, '..');
 
-export const RESOURCES_ROOT = process.env.STASHBASE_RESOURCES_PATH
+const RESOURCES_ROOT = process.env.STASHBASE_RESOURCES_PATH
   ? path.resolve(process.env.STASHBASE_RESOURCES_PATH)
   : PROJECT_ROOT;
 const DEVELOPMENT_RUNTIME = isDevelopmentRuntime();
@@ -91,7 +91,7 @@ export function pythonBin(): string {
 }
 
 /** A PyInstaller --onedir executable: `<root>/<name>/<name>[.exe]`. */
-export function sidecarExecutable(root: string, name: string): string {
+function sidecarExecutable(root: string, name: string): string {
   return path.join(root, name, process.platform === 'win32' ? `${name}.exe` : name);
 }
 
@@ -147,6 +147,6 @@ function isPackagedRuntime(): boolean {
   return !DEVELOPMENT_RUNTIME && RESOURCES_ROOT !== PROJECT_ROOT;
 }
 
-export function isFile(candidate: string): boolean {
+function isFile(candidate: string): boolean {
   try { return statSync(candidate).isFile(); } catch { return false; }
 }

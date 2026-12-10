@@ -115,7 +115,7 @@ export interface ConversionSpec {
   cleanupDerived?: (absPath: string) => void;
 }
 
-export type DerivedFreshnessSpec = Pick<
+type DerivedFreshnessSpec = Pick<
   ConversionSpec,
   'derivedNote' | 'completeMarker' | 'derivedReady'
 >;
