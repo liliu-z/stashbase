@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import os from 'node:os';
 import fs from 'node:fs';
-import { syncIndex } from './sync.ts';
+import { syncIndex, type FolderSourceInventory } from './sync.ts';
 import path from 'node:path';
 import test from 'node:test';
 import {
@@ -17,6 +17,24 @@ import type { Indexer } from './indexer.ts';
 import { filesystemPath } from './filesystem-path.ts';
 import { MfsDaemonRetiringError } from './mfs-daemon.ts';
 import { createProjectOperations } from './project-operations/index.ts';
+
+const noSources = async (): Promise<FolderSourceInventory> => ({
+  sources: [], unreadableDirectories: [], cancelled: false, inventoryMs: 0, cleanupMs: 0, discoveryMs: 0,
+});
+
+test('a Folder reconcile discovers sources before binding the index, so an unavailable index cannot stop preparation', async (t) => {
+  const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'stashbase-discover-without-index-'));
+  t.after(async () => { await deleteFolderRuntimeState(folder); fs.rmSync(folder, { recursive: true, force: true }); });
+  const events: string[] = [];
+  await assert.rejects(runFolderSyncOperation(folder, { reason: 'manual sync' }, {
+    indexer: {} as Indexer,
+    discover: async () => { events.push('discover'); return noSources(); },
+    bind: async () => { events.push('bind'); throw new Error('MFS daemon exited (code=9, signal=null)'); },
+    sync: async () => { events.push('sync'); return { added: [], modified: [], removed: [], failed: [] }; },
+  }), /MFS daemon exited/);
+  assert.deepEqual(events, ['discover', 'bind']);
+  assert.match(getIndexWarning(folder)?.message ?? '', /MFS daemon exited/);
+});
 
 test('Folder sync operations are serialized', async () => {
   const events: string[] = [];
@@ -169,6 +187,7 @@ test('removing Folder runtime state invalidates an in-flight reconcile', async (
   const deps = {
     indexer: {} as Indexer,
     bind: async () => undefined,
+    discover: noSources,
     sync: async (_indexer: Indexer, _root: string, options?: { shouldContinue?: () => boolean }) => {
       shouldContinue = options?.shouldContinue;
       markStarted();
@@ -220,6 +239,7 @@ test('a Folder reconcile rebinds once when runtime reset drops the binding', asy
   const result = await runFolderSyncOperation(folder, { reason: 'runtime reset' }, {
     indexer: {} as Indexer,
     bind: async () => { bindCalls += 1; },
+    discover: noSources,
     sync: async () => {
       syncCalls += 1;
       if (syncCalls === 1) return {
@@ -241,6 +261,7 @@ test('a partial Folder reconcile retains its directory warning until a successfu
   const deps = {
     indexer: {} as Indexer,
     bind: async () => undefined,
+    discover: noSources,
     sync: async () => ({ added: ['readable.md'], modified: [], removed: [], failed }),
   };
 

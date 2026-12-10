@@ -23,7 +23,9 @@ an empty project and a conversation without references are valid.
   produces no content, preparation can use the document's plain text.
   The [format matrix](project-files.md#format-capability-matrix)
   defines which sources participate.
-- Preview, preparation, and semantic-index readiness are separate. Background work
+- Preview, preparation, and semantic-index readiness are separate. A file is
+  discovered, prepared and readable without the search index: an unavailable,
+  slow or failing index never delays or fails preparation. Background work
   prioritizes interaction without blocking unrelated documents or conversation.
   Image OCR only adds search text, so the image viewer says nothing about its
   progress or result; PDF and DOCX viewers show their preparation state.

@@ -1,5 +1,8 @@
 /**
- * Folder reconcile for one explicit project folder.
+ * Folder reconcile for one explicit project folder, in two parts.
+ * `discoverFolderSources` is Node-owned and runs first: it never contacts MFS,
+ * so new files are prepared while the index is unavailable. `syncIndex` then
+ * projects the same inventory into MFS.
  *
  * StashBase enumerates admissible visible sources and prepares their complete
  * text projections. MFS owns projection hashing, unchanged detection,
@@ -241,40 +244,82 @@ async function indexDirectSource(
   }
 }
 
-/** Reconcile current StashBase projections into one Folder's Internal MFS
- * namespace. MFS decides added/updated/unchanged from projection content. */
-export async function syncIndex(
-  indexer: Indexer,
+/** The Node-owned half of a reconcile: one Folder's admitted sources. */
+export interface FolderSourceInventory {
+  sources: string[];
+  unreadableDirectories: UnreadableSourceDirectory[];
+  cancelled: boolean;
+  inventoryMs: number;
+  cleanupMs: number;
+  discoveryMs: number;
+}
+
+/** Enumerate admitted sources, retire prepared output of removed sources and
+ * queue preparation of new or changed ones. It never contacts MFS, so files
+ * are discovered and prepared while the index is unavailable. */
+export async function discoverFolderSources(
   root: string,
   opts: SyncOptions = {},
-): Promise<SyncResult> {
-  if (shouldStop(opts)) return emptyResult(true);
-
+): Promise<FolderSourceInventory> {
   const startedAt = performance.now();
   const { sources, unreadableDirectories } = await collectCurrentSources(root);
   const isUnobserved = (sourcePath: string) => unreadableDirectories.some(
     (directory) => filesystemPath.contains(directory.path, sourcePath),
   );
-  const current = await sourceIdentitiesAsync(sources);
   const inventoryAt = performance.now();
-  const indexedDocuments = await indexer.listDocuments(root);
-  const existing = await sourceIdentitiesAsync(indexedDocuments);
-  const listedAt = performance.now();
+  const inventory = (cancelled: boolean, cleanupAt = performance.now()): FolderSourceInventory => ({
+    sources,
+    unreadableDirectories,
+    cancelled,
+    inventoryMs: inventoryAt - startedAt,
+    cleanupMs: cleanupAt - inventoryAt,
+    discoveryMs: performance.now() - cleanupAt,
+  });
+  if (!await cleanupMissingConvertedSources(root, isUnobserved, opts) || shouldStop(opts)) {
+    return inventory(true);
+  }
+  const cleanupAt = performance.now();
+  await discoverConvertibleSources(root, sources.filter((sourcePath) => isConvertibleSource(sourcePath)));
+  return inventory(false, cleanupAt);
+}
+
+/** Reconcile current StashBase projections into one Folder's Internal MFS
+ * namespace. MFS decides added/updated/unchanged from projection content.
+ * Pass the inventory when discovery already ran before the index was bound. */
+export async function syncIndex(
+  indexer: Indexer,
+  root: string,
+  opts: SyncOptions = {},
+  discovered?: FolderSourceInventory,
+): Promise<SyncResult> {
+  if (shouldStop(opts)) return emptyResult(true);
+
+  const inventory = discovered ?? await discoverFolderSources(root, opts);
+  const startedAt = performance.now();
+  const { sources, unreadableDirectories } = inventory;
+  const isUnobserved = (sourcePath: string) => unreadableDirectories.some(
+    (directory) => filesystemPath.contains(directory.path, sourcePath),
+  );
   const failed: Array<{ name: string; error: string }> = unreadableDirectories.map((directory) => ({
     name: directory.path,
     error: `Directory could not be read (${directory.code}); skipped this folder and kept its existing index.`,
   }));
   for (const failure of failed) log.warn(`${failure.name}: ${failure.error}`);
-  const added: string[] = [];
-  const modified: string[] = [];
-  const removed: string[] = [];
-
-  if (!await cleanupMissingConvertedSources(root, isUnobserved, opts)) {
+  if (inventory.cancelled) {
     return {
       ...emptyResult(true),
       failed: await toFolderRelFailures(root, failed),
     };
   }
+  const current = await sourceIdentitiesAsync(sources);
+  const identifiedAt = performance.now();
+  const indexedDocuments = await indexer.listDocuments(root);
+  const existing = await sourceIdentitiesAsync(indexedDocuments);
+  const listedAt = performance.now();
+  const added: string[] = [];
+  const modified: string[] = [];
+  const removed: string[] = [];
+
   if (!await removeAbsentDocuments(indexer, current, indexedDocuments, isUnobserved, removed, failed, opts)) {
     return {
       ...emptyResult(true),
@@ -282,11 +327,7 @@ export async function syncIndex(
       failed: await toFolderRelFailures(root, failed),
     };
   }
-
-  const cleanupAt = performance.now();
-  const convertible = sources.filter((sourcePath) => isConvertibleSource(sourcePath));
-  await discoverConvertibleSources(root, convertible);
-  const discoveryAt = performance.now();
+  const removedAt = performance.now();
 
   const maybeYield = createEventLoopYielder(RECONCILE_BATCH_SIZE);
   for (const sourcePath of sources) {
@@ -322,15 +363,16 @@ export async function syncIndex(
   }
 
   const finishedAt = performance.now();
-  if (finishedAt - startedAt >= SLOW_RECONCILE_MS) {
+  const totalMs = inventory.inventoryMs + inventory.cleanupMs + inventory.discoveryMs + finishedAt - startedAt;
+  if (totalMs >= SLOW_RECONCILE_MS) {
     log.info('slow reconcile phases', {
       sources: sources.length,
-      total_ms: Math.round(finishedAt - startedAt),
-      inventory_ms: Math.round(inventoryAt - startedAt),
-      index_list_ms: Math.round(listedAt - inventoryAt),
-      cleanup_ms: Math.round(cleanupAt - listedAt),
-      preparation_discovery_ms: Math.round(discoveryAt - cleanupAt),
-      projection_ms: Math.round(finishedAt - discoveryAt),
+      total_ms: Math.round(totalMs),
+      inventory_ms: Math.round(inventory.inventoryMs + identifiedAt - startedAt),
+      index_list_ms: Math.round(listedAt - identifiedAt),
+      cleanup_ms: Math.round(inventory.cleanupMs + (removedAt - listedAt)),
+      preparation_discovery_ms: Math.round(inventory.discoveryMs),
+      projection_ms: Math.round(finishedAt - removedAt),
     });
   }
   log.info(

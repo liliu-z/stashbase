@@ -814,7 +814,7 @@ async function runWithoutMfs() {
     console.log(`Without MFS: ${added} was prepared and readable after ${outcome.readableMs} ms.`);
   } else {
     console.error(`Without MFS: ${added} was not prepared and readable within ${timeoutMs / 1000} s. `
-      + 'This is the expected result before the MFS removal plan\'s PR 1.');
+      + 'Discovery and preparation must not depend on MFS: this is a regression.');
     process.exitCode = 1;
   }
 }

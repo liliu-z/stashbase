@@ -390,9 +390,10 @@ the host with a daemon command that exits at once, opens a small project, adds
 one paper, asks for a sync as a window focus or an agent's reindex would, and
 waits up to 120 seconds for the paper's prepared text. It writes one
 `without-mfs` record and exits with an error when the paper is not readable.
-Before PR 1 this is the expected result: the sync fails because MFS exited, and
-the paper is never discovered. It takes about two minutes and uses its own
-`work-without-mfs/` folder.
+Since PR 1 the paper must become readable: discovery and preparation run before
+the index is bound, so only the sync's index step fails (`syncError` records
+it). Before PR 1 the paper was never discovered. It takes under a minute when it
+passes and uses its own `work-without-mfs/` folder.
 
 **Output**
 
