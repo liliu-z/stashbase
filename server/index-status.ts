@@ -2,71 +2,28 @@ import fs from 'node:fs';
 import { getConversionSchedulerSnapshot, getInFlightConversions } from './conversion.ts';
 import { clearRecord, listPreparationProblems, readProgress, type ConversionProgress } from './conversion-status.ts';
 import { filesystemPath } from './filesystem-path.ts';
-import { isProjectFolderRemovalInProgress } from './folder.ts';
 import { getFsChangeCounter } from './watcher.ts';
-import { getIndexWarning, indexer } from './state.ts';
+import { getFolderSourceCount, getIndexWarning } from './state.ts';
 import type { IndexStatus, PreparationFailure } from '../shared/index-status.ts';
-import type { IndexerStatus } from './indexer.ts';
 
 type SchedulerSnapshot = ReturnType<typeof getConversionSchedulerSnapshot>;
 
-const RETIRING_FOLDER_INDEX_STATUS: IndexerStatus = {
-  total: 0,
-  indexed: 0,
-  pendingCount: 0,
-  pending: [],
-  orphanedCount: 0,
-  orphaned: [],
-  upToDate: false,
-  indexReady: false,
-};
-
-/** Status polls can already be queued behind a long daemon scan when folder
- * removal closes that daemon to interrupt the scan. During that short
- * retirement window, return a neutral transitional snapshot instead of
- * turning the expected rejected daemon call into a renderer-visible 500. */
-export async function readIndexerStatusForFolder(
-  folderRoot: string,
-  readStatus: () => Promise<IndexerStatus> = () => indexer.status(folderRoot),
-): Promise<IndexerStatus> {
-  if (isProjectFolderRemovalInProgress(folderRoot)) {
-    return { ...RETIRING_FOLDER_INDEX_STATUS };
-  }
-  try {
-    return await readStatus();
-  } catch (err: unknown) {
-    if (!isProjectFolderRemovalInProgress(folderRoot)) throw err;
-    return { ...RETIRING_FOLDER_INDEX_STATUS };
-  }
-}
-
-export async function buildIndexStatus(folderRoot: string): Promise<IndexStatus> {
+/** The folder status the renderer polls, built entirely from Node-owned
+ *  state: the last reconcile's source count and folder-scan warning, and the
+ *  preparation scheduler and its durable failures. */
+export function buildIndexStatus(folderRoot: string): IndexStatus {
   const curRoot = filesystemPath.absolute(folderRoot);
-  const status = await readIndexerStatusForFolder(curRoot);
-  const treeVersion = getFsChangeCounter();
-  const orphaned = status.orphaned
-    .map((p) => filesystemPath.relative(curRoot, p))
-    .filter((p): p is string => p != null);
   const schedulerSnapshot = getConversionSchedulerSnapshot();
-  const indexWarning = getIndexWarning(curRoot);
-
   return {
     folder: curRoot,
-    ...status,
-    // No visible source waits for embeddings since search by meaning was
-    // retired; keyword search reads files directly.
-    pending: [],
-    pendingCount: 0,
-    orphaned,
-    orphanedCount: orphaned.length,
-    visibleIndexingSettled: true,
+    total: getFolderSourceCount(curRoot),
     pendingConversions: getInFlightConversions(curRoot),
     conversionProgress: conversionProgressForFolder(curRoot, schedulerSnapshot),
     conversionRevision: schedulerSnapshot.revision,
     conversionVersions: conversionVersionsForFolder(curRoot, schedulerSnapshot),
     preparationFailures: preparationFailuresForFolder(curRoot),
-    treeVersion,
-    indexWarning,
+    treeVersion: getFsChangeCounter(),
+    indexWarning: getIndexWarning(curRoot),
   };
 }
 

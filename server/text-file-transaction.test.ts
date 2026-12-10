@@ -6,7 +6,6 @@ import path from 'node:path';
 import test, { after } from 'node:test';
 import { runWithFolderRoot } from './folder.ts';
 import { saveFileContent } from './file-save.ts';
-import { indexer } from './state.ts';
 import { readTextSnapshotAsync, textVersion } from './text-file-transaction.ts';
 import { applyRenamePlanAsync, planRenameLinksAsync } from './links.ts';
 import { DIRECTORY_LINK } from './__tests__/filesystem-links.ts';
@@ -16,7 +15,6 @@ after(() => fs.rmSync(scratch, { recursive: true, force: true }));
 const folder = () => fs.mkdtempSync(path.join(scratch, 'project-'));
 
 test('concurrent versioned saves accept one edit and reject the other without mixing response versions', async (t) => {
-  t.mock.method(indexer, 'upsertFile', async () => ({ outcome: 'unchanged' }));
   const root = folder();
   fs.writeFileSync(path.join(root, 'note.md'), 'original');
   const results = await Promise.all(['first', 'second'].map((content) =>
@@ -33,7 +31,6 @@ test('concurrent versioned saves accept one edit and reject the other without mi
 });
 
 test('an external edit during save staging is preserved and the failed transaction releases its queue', async (t) => {
-  t.mock.method(indexer, 'upsertFile', async () => ({ outcome: 'unchanged' }));
   const root = folder();
   const target = path.join(root, 'note.md');
   fs.writeFileSync(target, 'original');
@@ -101,7 +98,6 @@ test('link rollback restores only unchanged rewrites and preserves later user ed
 });
 
 test('two folder aliases serialize writes to the same source directory entry', async (t) => {
-  t.mock.method(indexer, 'upsertFile', async () => ({ outcome: 'unchanged' }));
   const root = folder();
   const alias = path.join(scratch, 'alias');
   try { fs.symlinkSync(root, alias, DIRECTORY_LINK); }
@@ -115,54 +111,28 @@ test('two folder aliases serialize writes to the same source directory entry', a
   assert.equal(failure?.reason.code, 'FILE_CHANGED');
 });
 
-test('cleared sources cannot return stale evidence after a failed index removal; identical saves retry', async (t) => {
+test('a cleared source is not searchable and an identical save is a no-op', async () => {
   const { sourceAvailable } = await import('./retrieval/availability.ts');
   const root = folder();
   const source = path.join(root, 'note.md');
   fs.writeFileSync(source, 'oldneedle');
-  let removals = 0;
-  t.mock.method(indexer, 'deleteFile', async () => {
-    if (++removals === 1) throw new Error('transport unavailable');
-  });
   await runWithFolderRoot(root, async () => {
     const cleared = await saveFileContent('note.md', '');
     assert.equal(fs.readFileSync(source, 'utf8'), '');
-    assert.match(cleared.indexWarning ?? '', /transport unavailable/);
+    assert.equal(cleared.indexWarning, undefined);
     assert.equal(await sourceAvailable(source, root), false);
     const retried = await saveFileContent('note.md', '', { baseVersion: textVersion('oldneedle') });
     assert.equal(retried.version, cleared.version);
-    assert.equal(retried.indexWarning, undefined);
-    assert.equal(removals, 2);
+    assert.equal(retried.changed, false);
   });
-  // Eligibility is derived from disk, not an in-memory failure flag.
+  // Eligibility is derived from disk, not from saved state.
   fs.writeFileSync(source, '\uFEFF \n\t');
   assert.equal(await sourceAvailable(source, root), false);
   fs.writeFileSync(source, 'a new draft');
   assert.equal(await sourceAvailable(source, root), true);
 });
 
-test('save submits the current projection without waiting for embedding completion', async (t) => {
-  const root = folder();
-  const source = path.join(root, 'note.md');
-  fs.writeFileSync(source, 'original');
-  const accepted: string[] = [];
-  t.mock.method(indexer, 'upsertFile', async (target: string, content: string, options?: { waitForIndex?: boolean }) => {
-    assert.equal(target, source.replace(/\\/g, '/'));
-    assert.equal(fs.readFileSync(source, 'utf8'), content);
-    assert.equal(options?.waitForIndex, false);
-    accepted.push(content);
-    return { outcome: 'updated' };
-  });
-  await runWithFolderRoot(root, async () => {
-    const first = await saveFileContent('note.md', 'first');
-    const second = await saveFileContent('note.md', 'second', { baseVersion: first.version });
-    assert.equal(second.content, 'second');
-  });
-  assert.deepEqual(accepted, ['first', 'second']);
-});
-
 test('a deleted source refuses a versioned save and is recreated only by an explicit overwrite', async (t) => {
-  t.mock.method(indexer, 'upsertFile', async () => ({ outcome: 'unchanged' }));
   const root = folder();
   const note = path.join(root, 'note.md');
   fs.writeFileSync(note, 'original');
@@ -184,7 +154,6 @@ test('a deleted source refuses a versioned save and is recreated only by an expl
 });
 
 test('an absent-version save creates a sibling but never replaces a concurrently created file', async (t) => {
-  t.mock.method(indexer, 'upsertFile', async () => ({ outcome: 'unchanged' }));
   const root = folder();
   await runWithFolderRoot(root, async () => {
     await saveFileContent('form.json', '{"value":1}', { baseVersion: 'absent' });

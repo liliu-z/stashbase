@@ -8,7 +8,8 @@ implementation details, exact limits, and protocol variants belong to code/tests
 ## Runtime Ownership
 
 ```text
-Electron windows → shared Node server → Python daemon → one MFS store
+Electron windows → shared Node server
+                         ├─ preparation extractor processes
                          ├─ native Agent sessions
                          ├─ MCP project operations
                          ├─ account/model broker
@@ -20,12 +21,13 @@ Electron windows → shared Node server → Python daemon → one MFS store
 | User filesystem | Source files, Wiki Pages, and native instruction files |
 | Electron main | Window/capability identity, server-child lifetime, native save barriers, updates |
 | Node server | Registered projects, authorized file operations, preparation, Settings, MCP operations, agent adapters, voice model and recording ownership |
-| Python/MFS | Completed text projections, revisions, chunking, and index status through public APIs (being removed; vector indexing stays off) |
 | Native agent runtime | Sessions, conversation history, native capabilities and tool execution |
 | Renderer | Window-local presentation, live buffers, scoped commands, and caches; no durable data authority |
 
-Closing one window releases its work, not services used by peers. Only Node
-binds folders into the daemon. Generation replacement waits for old owners to
+Closing one window releases its work, not services used by peers. No index
+daemon runs; Node owns discovery, preparation status and keyword search.
+Startup still reaps index daemons an earlier version left running, and the
+packaged Python daemon is not launched. Generation replacement waits for old owners to
 retire; late callbacks cannot mutate replacement state. Cleanup attempts every
 owner independently, even when one fails.
 
@@ -40,13 +42,13 @@ Journey-specific entry points and evidence stay in [Journey Coverage](journey-co
 | [Project entry and lifetime](../design-docs/capabilities/project-entry.md) | Renderer coordinates entry; Electron selects windows and hands off; Node validates directory identity and membership. See [project scope](#project-scope-and-paths) and [import publication](#import-publication). |
 | [Project files](../design-docs/capabilities/project-files.md) | Renderer owns live drafts; Node owns source/version transactions shared by HTTP, agent, and MCP; Electron gates window release. See [source transactions](#source-transactions) and [draft durability](#draft-durability). |
 | [Agent sessions](../design-docs/capabilities/agent-sessions.md) | Renderer owns draft/turn interaction; Node owns session routing and adapter lifetime; native runtimes own their sessions and execution. See [sessions and permissions](#agent-sessions-and-permissions). |
-| [Project context](../design-docs/capabilities/project-context.md) | Node schedules preparation, binds project scope, and runs keyword search; Python/MFS owns published index state. See [preparation and retrieval](#preparation-and-retrieval). |
+| [Project context](../design-docs/capabilities/project-context.md) | Node discovers sources, schedules preparation, and runs keyword search within one project scope. See [preparation and retrieval](#preparation-and-retrieval). |
 | [Account and settings](../design-docs/capabilities/account-settings.md) | Node owns persistent settings, account state, and external credentials; renderer owns scoped interaction. See [credentials and access](#credentials-and-external-access) and [native lifecycle](#native-lifecycle-and-updates). |
 
 ## Project Scope and Paths
 
 - One registered folder is one search namespace. Shared storage is not a global
-  Library. Search/reindex never aggregate projects when scope is absent.
+  Library. Search never aggregates projects when scope is absent.
 - Keep filesystem spelling for I/O and display, including whitespace, case, and
   Unicode. Use comparison identity only for equality and subtree matching.
   Realpath-aware containment protects existing and creatable targets; lexical
@@ -286,8 +288,12 @@ recovery remain separate responsibilities.
 
 Preparation status identifies failures by the current source path; the renderer
 does not reconstruct source names from retired hidden-note formats.
-Search by meaning is retired: `/api/index-status` carries no semantic state,
-and its `pending` list is always empty.
+Search by meaning is retired and no index exists. `server/index-status.ts`
+builds `/api/index-status` from Node state only: `total` is the number of
+visible searchable sources found by the folder's last discovery, so a save or
+deletion is counted at the next reconcile. The status carries preparation
+progress, preparation failures, the tree version and the folder warning; it has
+no indexed, pending or orphaned counts.
 
 `server/state-db.ts` owns the startup preparation-storage check: load the native
 addon in the actual server runtime, round-trip a disposable WAL database in app
@@ -299,13 +305,11 @@ from server identity. Electron relays only a verified server's bounded warning,
 once on a foreground window; unavailable preparation does not block editing.
 Checks never replace damaged state or rebuild dependencies inside the running app.
 
-StashBase owns preparation so previews and readable text work independently of
-vector indexing. It sends complete text into MFS Internal namespaces; MFS alone
-owns revisions, unchanged classification, chunking, and index status. Do not add
-a second projection ledger or query MFS implementation tables.
-Node passes the folder identity and the canonical folder-relative search
-prefix. The daemon uses that identity to select one namespace.
+StashBase owns preparation so previews and readable text work without an index.
+Prepared text is read from its derived artifact when it is needed; nothing is
+copied into a second text store.
 
+The Python daemon and its MFS dependency are still packaged but never started.
 MFS dependency updates follow published upstream releases. Pin the versioned
 release archive in Python requirements and constraints; setup verifies both its
 source URL and installed package version. Python setup and sidecar builds pass
@@ -356,30 +360,28 @@ evaluate that path as shell code or share a mutable temporary constraint copy.
   until the derived store's volume has 1 GiB free. Reconciliation then queues
   those files again, so freed space needs no per-file Reprocess.
   Optional helpers must not block browsing or steal native focus.
-- Preparation never depends on the index. A conversion completes when its
-  current output is complete; publication into MFS runs after the task settles,
-  one publication at a time, and its failure is only logged. Prepared text above
-  the 8 MiB read ceiling fails preparation as unreadable, not as unindexable.
-- Reconcile is folder-explicit and rediscovers lost in-memory work. Boot binds
-  every registered folder and reconciles none; a folder reconciles when a window
-  opens it, offering sources in bounded batches that yield the shared event loop.
-  Each reconcile first runs Node-owned discovery (`discoverFolderSources`):
-  inventory, retirement of removed prepared output, and preparation queueing.
-  Only then does it bind MFS and project text, so an unavailable index cannot
-  stop discovery or preparation.
+- A conversion completes when its current output is complete; nothing is
+  published afterwards. Prepared text above the 8 MiB read ceiling fails
+  preparation as unreadable.
+- Reconcile is folder-explicit and rediscovers lost in-memory work. Boot
+  reconciles no folder; a folder reconciles when a window opens it or an Agent
+  turn needs fresh project state, walking sources in bounded batches that yield
+  the shared event loop. A reconcile is Node-owned discovery
+  (`discoverFolderSources`) only: inventory, retirement of removed prepared
+  output, and preparation queueing. Its result reports unreadable child
+  directories and cancellation, and it records the folder's source count.
+  A changed count or a failure advances the tree version.
   Concurrent ordinary requests share the latest queued or running reconcile for
   that folder identity and generation. Requests requiring a fresh scan can
   share the queue tail until it starts. Window-owned cancellation keeps its own
   entry. A request cannot join an older scan past either kind of entry.
-  Reconciles taking at least one second log elapsed, queue, and bind times.
-  Completed scan bodies taking at least one second also log source inventory,
-  index inventory, cleanup, discovery, and projection times.
+  Reconciles taking at least one second log elapsed and queue times with the
+  source count and the inventory, cleanup and discovery times.
   Apply common hidden/dependency exclusions to paths relative to the owning
-  registered folder before traversal and mutation-triggered scheduling. The
-  MFS adapter repeats that check against its longest bound folder; ancestors
-  outside the project must not affect eligibility.
+  registered folder before traversal and mutation-triggered scheduling;
+  ancestors outside the project must not affect eligibility.
   A child directory denied with `EACCES` or `EPERM` is recorded as a partial-scan
-  failure. Reconciliation preserves index rows, derived artifacts and preparation
+  failure. Reconciliation preserves derived artifacts and preparation
   state beneath that directory while processing readable peers, including their
   confirmed removals. A child directory that returns `ENOENT`/`ENOTDIR` while
   the root still exists was moved or deleted mid-scan and counts as absent.
@@ -387,61 +389,39 @@ evaluate that path as shell code or share a mutable temporary constraint copy.
   unexpected traversal errors still fail reconciliation before cleanup. The
   next readable scan reconciles the retained subtree normally. Status polling clears durable preparation problems
   only after `ENOENT`/`ENOTDIR` confirms absence; permission and I/O errors retain
-  failed and cancelled records. Folder-scoped index warnings name skipped paths and
-  reach Search. Queuing invalidates stale final
+  failed and cancelled records. The folder warning ("N folder(s) could not be
+  read") names skipped paths and reaches Search; the next clean reconcile clears
+  it. Queuing invalidates stale final
   output; confirmed source removal retires all owned artifacts.
-- The longest registered folder owns a source namespace. Nested binding replay
-  retires ancestor projections in order with admission. Daemon readiness waits
-  for current config/bindings; reset/removal races retry the authoritative operation
-  once from bind instead of recording expected retirement as source failure.
-- Keyword search never uses the index. `server/retrieval/grep.ts` reads the
-  same text MFS receives: direct text from disk (HTML flattened) and the
+- The longest registered folder owns a source. Discovery and search skip nested
+  registered projects.
+- Keyword search reads files directly. `server/retrieval/grep.ts` reads
+  direct text from disk (HTML flattened) and the
   current, complete prepared text, through `currentPreparedTextPathAsync`.
   It walks the owning folder with the shared source walk, skips nested
   registered projects, applies path and type filters before any budget, and
-  keeps MFS's match rules, path order and budgets so results do not change.
+  keeps the match rules, path order and budgets the earlier MFS search used.
   Reads are asynchronous and the event loop is yielded between files; the
   route's close signal stops the scan between files.
   A file removed after the listing is absent. An unreadable file, or an
   unreadable folder the search would have read, marks the result incomplete.
-- Direct reconcile and prepared-text admission acknowledge accepted revisions
-  without awaiting index builds; completed parsing releases its lane and text.
-  The MFS daemon provides one light slot per worker for its UTF-8 processor and
-  chunker. This avoids failed reservations and repeated walks of the pending
-  queue while the daemon accepts a large project's first projections.
-  Typed daemon retirement errors cross per-file handlers so the reconcile owner
-  can rebind and retry. Store deletion failure must propagate.
 - UI **By keyword** maps to internal grep; HTTP/MCP call it `keyword`, the
   default when mode is omitted. The retired `semantic` mode is answered with
   `SEMANTIC_SEARCH_RETIRED` (HTTP 400, MCP tool error) and never falls back to
-  another search. Every folder is bound to the daemon without a key, so no
-  embedding request is made; a key an earlier version saved in the settings file
-  stays on disk unread.
+  another search. No embedding request is made; a key an earlier version saved
+  in the settings file stays on disk unread.
+- There is no reindex operation: the MCP tool and the project reindex/status
+  routes are gone. A user save warns when its text exceeds the search size limit.
+  Index stores an earlier version wrote stay on disk unread.
 - Retrieval and prepared reads share current-source eligibility and complete-output
   checks. Apply namespace/path/type narrowing before bounded results; report
   truncation and partial reads. Remap all evidence to visible sources. Agent
   context and file reads expose only source identity; the host resolves prepared
   output after authorizing the source. AppData paths are not alternate read inputs.
-- Node/Python JSON-RPC is UTF-8 in both directions. The launcher pins the
-  process encoding; the daemon also configures its standard streams so direct
-  and frozen launches cannot inherit a Windows ANSI code page.
-- MFS startup has one shared readiness/retirement promise. Its ninety-second
-  deadline retains the timeout and last observed startup phase, then retires
-  the whole process tree. Timeout evidence separates command preparation,
-  synchronous process creation, readiness waiting and watchdog callback lateness;
-  a late callback does not establish slow Python initialization. Close waits for
-  pipe/group release, using Windows
-  taskkill or a dedicated POSIX process group. A 3.5-second close deadline
-  rejects without allowing replacement; actual late closure releases the fence.
-  A retired or timed-out generation cannot publish late readiness or replies.
-- The daemon and its source-mode Python dependency probe both override the
-  host's `OPENBLAS_NUM_THREADS` with `1`. OpenBLAS's per-thread buffer pool
-  otherwise commits about 1.1 GB on the measured 8-thread Windows machine.
-  The daemon keeps the pool for the whole session. Either import can fail when commit is short.
-  Other native thread pools keep their defaults; the extractor pins its own.
-- Resource ceilings must stay finite and aligned across Node/Python. No-op reconcile
-  spends no embeddings but still transfers text for MFS revision classification.
-  A rename is not a zero-reembedding guarantee. Ranking-quality evidence and
+- The extractor pins its own native thread pools, including
+  `OPENBLAS_NUM_THREADS`.
+- Resource ceilings must stay finite and aligned across Node/Python. A no-op
+  reconcile stats sources but reads no source text. Ranking-quality evidence and
   the deferred evaluation are tracked in [J05](journey-coverage.md#j05-search).
 
 ### Optional Local Components
@@ -1049,9 +1029,9 @@ The updater re-enables the window and can be retried after the draft is resolved
   metadata. Codex owns its remembered grants; StashBase does not cache blanket
   tool authorization for Codex. Native automatic-review denials remain visible and are not replayed.
   Ordinary project reads and orientation use the low-risk path. The scoped
-  project bridge confirms sensitive reads and reindex through the attributed
+  project bridge confirms sensitive reads through the attributed
   live session's socket. Each card settles one request, and Stop, a mode change,
-  turn retirement or request cancellation withdraws it. Plan denies reindex.
+  turn retirement or request cancellation withdraws it.
   Native runtime read controls and project scope stay in force. Document writes remain
   permissioned and Review never grants a write in advance. Edit policy grants only its
   bounded writes; move/delete/commands/network/broader access require their own
@@ -1620,8 +1600,7 @@ allowance snapshot to the gateway so their explanation reflects held capacity.
   contributes one diagnostic, retaining the original cause; both protocol events
   still reach the renderer. Closed sessions cannot publish late discovery failures.
   Allowance-query diagnostics retain the original network cause or upstream
-  status/request ID separately from the local HTTP result. Unexpected daemon
-  and agent startup exits retain bounded, credential-filtered stderr and the
+  status/request ID separately from the local HTTP result. Unexpected agent startup exits retain bounded, credential-filtered stderr and the
   available exit code/signal, without serializing process configuration.
   Managed agent retirement reports one typed result per attempt, linked to its
   process-start identity, purpose and first initiating reason. Timeout retains
@@ -1690,7 +1669,7 @@ allowance snapshot to the gateway so their explanation reflects held capacity.
 - Host log level is the reported severity. `log.error` means an operation failed
   for the user or data may be inconsistent; `log.warn` means it degraded and
   continued; an expected state (a size limit the UI states,
-  cancellation, intentional daemon retirement) is `log.info` and is not reported.
+  cancellation, intentional process retirement) is `log.info` and is not reported.
   Pass the caught error as its own argument rather than interpolating its message,
   so the original cause and the surrounding operation both survive. HTTP 4xx responses are
   warnings and 5xx are errors.
@@ -2259,7 +2238,7 @@ before committing. Release-specific evidence stays in the [Release Runbook](rele
 |---|---|---|
 | Window/process lifetime, trust, updates | `electron/main.cjs`, `electron/window/lifecycle.ts`, `electron/renderer/requests.cjs`, `electron/update-window-barrier.cjs` | `pnpm test:electron`, `pnpm test:electron:smoke`, `pnpm test:updates` |
 | Project paths, source transactions, import/recovery | `server/folder.ts`, `server/filesystem-path.ts`, `server/text-file-transaction.ts`, `server/project-file-mutations.ts` | `pnpm test:server` |
-| Preparation, daemon, retrieval | `server/conversion-scheduler.ts`, `server/sync.ts`, `server/mfs-daemon.ts`, `python/stashbase_daemon.py` | `pnpm test:server`, `pnpm test:python` |
+| Preparation, discovery, retrieval | `server/conversion-scheduler.ts`, `server/sync.ts`, `server/state.ts`, `server/retrieval/grep.ts` | `pnpm test:server`, `pnpm test:python` |
 | Agent processes and protocol | `server/agent-contract.ts`, `server/agent-runtime-installer.ts`, `server/agent-adapters.ts` | `pnpm test:server`, `pnpm test:agent:native`, `pnpm test:opencode:native`, `pnpm test:protocols` |
 | Settings/account/MCP | `server/app-config.ts`, `server/hosted-account.ts`, `server/mcp-http-settings.ts`, `server/project-operations/index.ts` | `pnpm test:server` |
 | Renderer ownership and mechanics | `renderer/src/app/dependencies.ts`, `renderer/renderer-architecture.json`, `scripts/renderer/check-web.mjs` | Focused `pnpm test:renderer <path>`; Story checks `pnpm test:renderer:a11y`; complete `pnpm check:web`; wire changes add `pnpm test:protocols` |

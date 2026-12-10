@@ -1,11 +1,10 @@
 import { normalizeFolderRelativePath } from './folder-relative-path.ts';
-import { getCurrentFolder, toSourcePath } from './folder.ts';
+import { getCurrentFolder } from './folder.ts';
 import { detectEditableTextFormat, detectFormat, isDelimitedTextFile, isDerivedNoteName, isKnownBinaryFile } from './format.ts';
 import { fileChanged, readTextSnapshotAsync, replaceTextSnapshotAsync, withTextFileTransaction } from './text-file-transaction.ts';
 import { contentSizeError, shouldIndexFilePath } from './indexable.ts';
 import { errorMessage, logger } from './log.ts';
 import { preserveTextSourceFormat } from './markdown-source-format.ts';
-import { indexer } from './state.ts';
 import { noteTreeChanged } from './watcher.ts';
 import { writeDiagnosticEvidence, writeDiagnosticStep } from './write-diagnostic-context.ts';
 import { writeDiagnosticTextMetrics } from './write-diagnostic-text.ts';
@@ -42,37 +41,15 @@ function validateTextFileWrite(name: string): void {
   }
 }
 
-export async function upsertSavedFile(name: string, content: string): Promise<string | undefined> {
-  // Explicit Agent text access does not make source code/configuration
-  // retrievable or require an index daemon to save it.
-  if (!detectFormat(name)) return undefined;
-  // Saves under hidden or excluded directories (reachable once hidden files
-  // are shown in the Workbench) stay outside the index. Delete any row from a
-  // formerly visible identity immediately; waiting for reconcile would leave
-  // hidden content available to Search or Chat after an edit.
-  try {
-    if (!shouldIndexFilePath(name)) {
-      await indexer.deleteFile(toSourcePath(name));
-      log.info(`save: removed/skipped index update for ${name} because the path is not indexable`);
-      return undefined;
-    }
-    if (!content.trim()) {
-      await indexer.deleteFile(toSourcePath(name));
-      return undefined;
-    }
-    const tooLarge = contentSizeError(content);
-    if (tooLarge) {
-      await indexer.deleteFile(toSourcePath(name));
-      log.info(`save: skipped index update for ${name}: ${tooLarge}`);
-      return `${tooLarge}. This file won't be searchable until you split or reduce it and run sync.`;
-    }
-    await indexer.upsertFile(toSourcePath(name), content, { waitForIndex: false });
-    return undefined;
-  } catch (err: unknown) {
-    const message = errorMessage(err);
-    log.warn(`save: index update failed for ${name}:`, err);
-    return `Saved, but the file couldn't be updated for search: ${message}`;
-  }
+/** Keyword search reads saved files directly, so a save needs no search
+ *  update. It only warns when a searchable file is now too large to search. */
+export function savedFileSearchWarning(name: string, content: string): string | undefined {
+  // Source code, configuration and hidden paths are not searched.
+  if (!detectFormat(name) || !shouldIndexFilePath(name) || !content.trim()) return undefined;
+  const tooLarge = contentSizeError(content);
+  if (!tooLarge) return undefined;
+  log.info(`save: ${name} is not searchable: ${tooLarge}`);
+  return `${tooLarge}. This file won't be searchable until you split or reduce it.`;
 }
 
 export async function saveFileContent(
@@ -115,7 +92,7 @@ export async function saveTextFileContent(
         request_version: opts.baseVersion ?? null, read_version: previous.version,
         version_check: 'not_required_identical_content', changed: false,
       });
-      return { ...previous, changed: false, indexWarning: await upsertSavedFile(name, savedContent) };
+      return { ...previous, changed: false, indexWarning: savedFileSearchWarning(name, savedContent) };
     }
     writeDiagnosticStep('version_check', 'check_requested_version', () => {
       if (opts.baseVersion !== undefined && (previous?.version ?? 'absent') !== opts.baseVersion) {
@@ -131,7 +108,7 @@ export async function saveTextFileContent(
     // Rewriting an existing file leaves the visible tree unchanged; bumping it
     // here made every autosave refetch and rebuild the whole project listing.
     if (!previous) noteTreeChanged();
-    const indexWarning = await upsertSavedFile(name, saved.content);
+    const indexWarning = savedFileSearchWarning(name, saved.content);
     return { ...saved, changed: true, indexWarning };
   });
 }

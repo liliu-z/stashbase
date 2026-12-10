@@ -1,41 +1,32 @@
 /**
- * Process-wide indexer state + folder-switch orchestration.
+ * Process-wide folder reconcile state + folder-switch orchestration.
  *
- * One `MfsIndexer` instance lives for the lifetime of the server
- * process. The daemon underneath owns the MFS store in app data and gives
- * each Folder one Internal namespace. Boot binds every known Folder so it is
- * ready when selected, but reconciles none of them: a Folder reconciles when a
- * window opens it, and interrupted conversion work resumes on that open.
+ * Boot reconciles no Folder: a Folder reconciles when a window opens it, and
+ * interrupted conversion work resumes on that open. Each reconcile records the
+ * Folder's visible searchable source count and any folder-scan warning for
+ * `/api/index-status`.
  *
- * Extracted from `server/index.ts` so route modules can import the
- * indexer without picking up the whole route registration kitchen sink.
+ * Extracted from `server/index.ts` so route modules can import this state
+ * without picking up the whole route registration kitchen sink.
  */
-import { MemoryIndexer } from './indexer.memory.ts';
-import { MfsIndexer } from './indexer.mfs.ts';
-import type { Indexer } from './indexer.ts';
 import {
   getCurrentFolder,
-  getRecentFolders,
   isProjectFolderRemovalInProgress,
   onClose,
   onSwitch,
   runWithWindowId,
 } from './folder.ts';
 import { filesystemPath } from './filesystem-path.ts';
-import { discoverFolderSources, SLOW_RECONCILE_MS, syncIndex, type SyncResult } from './sync.ts';
-import { isMfsDaemonRetiringError } from './mfs-daemon.ts';
+import {
+  discoverFolderSources,
+  SLOW_RECONCILE_MS,
+  unreadableDirectoryFailures,
+  type SyncResult,
+} from './sync.ts';
 import { noteTreeChanged } from './watcher.ts';
 import { logger, errorMessage } from './log.ts';
 
 const log = logger('state');
-
-/** Single indexer instance shared across every route. MFS Python daemon
- *  startup is disabled by default (keyword search and preparation now run in
- *  Node); set `STASHBASE_ENABLE_MFS_DAEMON=1` only if explicitly testing the
- *  legacy daemon before PR 4/5 removes it. */
-export const indexer: Indexer = process.env.STASHBASE_ENABLE_MFS_DAEMON === '1'
-  ? new MfsIndexer()
-  : new MemoryIndexer();
 
 export interface IndexSyncWarning {
   message: string;
@@ -52,10 +43,16 @@ function recordIndexWarning(folder: string, message: string): void {
   indexWarnings.set(filesystemPath.identity(folder), { message, at: new Date().toISOString() });
 }
 
-function hasLostIndexerBinding(result: SyncResult): boolean {
-  return result.failed.some(({ error }) => (
-    /no bound root matches path .*call bind_root first/i.test(error)
-  ));
+/** Visible searchable sources found by each Folder's last complete reconcile. */
+const folderSourceCounts = new Map<string, number>();
+/** Zero until the Folder's first reconcile completes. Saves and Agent writes
+ *  between reconciles are counted at the next one (focus, Agent turn end). */
+export function getFolderSourceCount(folder: string): number {
+  return folderSourceCounts.get(filesystemPath.identity(folder)) ?? 0;
+}
+
+function cancelledResult(): SyncResult {
+  return { failed: [], cancelled: true };
 }
 
 const folderSyncGeneration = new Map<string, number>();
@@ -75,61 +72,22 @@ function shouldContinueFolderSync(
 export async function deleteFolderRuntimeState(folderRoot: string): Promise<void> {
   const root = filesystemPath.identity(folderRoot);
   indexWarnings.delete(root);
+  folderSourceCounts.delete(root);
   // Never reset this to zero while an older reconcile can still observe it:
   // doing so makes a generation-0 task look current again. Retaining the
   // monotonic value is cheap and lets a later re-add start from fresh truth.
   folderSyncGeneration.set(root, currentFolderSyncGeneration(folderRoot) + 1);
 }
 
-/** Collect the registered project roots for daemon binding. Idempotent on the
- *  bind side; safe to call once at server startup. Folders are bound without
- *  an embedding key, so each Internal namespace keeps vector indexing off
- *  (search by meaning is retired) while projection maintenance continues. */
-function projectFolderRoots(): string[] {
-  // Registered project folders can live anywhere
-  // on disk. Bind every member's absolute root so its namespace can reconcile
-  // without requiring the user to open it first.
-  const members = new Map<string, string>();
-  for (const recent of getRecentFolders()) {
-    const source = filesystemPath.absolute(recent.path);
-    if (!members.has(filesystemPath.identity(source))) {
-      members.set(filesystemPath.identity(source), source);
-    }
-  }
-  return [...members.values()];
-}
-
-export async function bootBindAllFolders(): Promise<void> {
-  const roots = projectFolderRoots();
-  if (roots.length === 0) {
-    log.info('boot bind: no member folders');
-    return;
-  }
-  log.info(`boot bind: ${roots.length} folder(s)`);
-  for (const root of roots) {
-    try {
-      await indexer.bindFolder(root);
-    } catch (err: unknown) {
-      log.warn(`boot bind ${root} failed:`, err);
-    }
-  }
-}
-
-/** Bind the indexer to a folder. Called on every folder switch (idempotent).
- *  Doesn't trigger sync — caller's responsibility via `scheduleIndexerSync`. */
-export async function bindIndexerForFolder(folderAbs: string): Promise<void> {
-  await indexer.bindFolder(filesystemPath.absolute(folderAbs));
-}
-
-// Serialise indexer bind + sync so rapid folder switches don't race. The
+// Serialise folder-open syncs so rapid folder switches don't race. The
 // seq guard short-circuits a stale tail when the user has already moved
 // on; the queue chains each switch after the previous one finishes.
-const indexerSwitchSeq = new Map<string, number>();
-const indexerSwitchQueues = new Map<string, Promise<void>>();
+const folderSwitchSeq = new Map<string, number>();
+const folderSwitchQueues = new Map<string, Promise<void>>();
 
-/** Live bookkeeping behind the gate + watchdog: one record per scheduled
- *  bind+sync segment, self-removing when the segment settles. Lets the
- *  gate filter by folder and the watchdog name what's stuck. */
+/** Live bookkeeping behind the watchdog: one record per scheduled sync
+ *  segment, self-removing when the segment settles. Lets the watchdog name
+ *  what's stuck. */
 interface PendingSwitch {
   promise: Promise<void>;
   folderRoot: string;
@@ -141,8 +99,8 @@ interface PendingSwitch {
 const pendingSwitches = new Set<PendingSwitch>();
 
 // Watchdog for the Data Correctness bounded-progress rule: every queue entry
-// must settle in bounded time. A hard timeout can't work here — first-index
-// of a large folder legitimately runs bind+sync for tens of minutes — so
+// must settle in bounded time. A hard timeout can't work here — the first scan
+// of a large folder on a slow volume can legitimately run for many minutes — so
 // we supervise instead of intervene: any entry older than 15min gets one
 // loud warning with enough context to find the wedge. Lazily started,
 // unref'd so it never keeps the process alive.
@@ -157,7 +115,7 @@ function ensureSwitchWatchdog(): void {
       p.warned = true;
       log.warn(
         `folder-open queue entry unsettled after ${Math.round((now - p.scheduledAt) / 60_000)}min ` +
-          `(${p.reason}, folder=${p.folderRoot}, window=${p.windowId}) — bind/import/sync may be wedged ` +
+          `(${p.reason}, folder=${p.folderRoot}, window=${p.windowId}) — sync may be wedged ` +
           '(Data Correctness & Recovery: bounded progress)',
       );
     }
@@ -168,14 +126,7 @@ function ensureSwitchWatchdog(): void {
 function syncFailureMessage(result: SyncResult): string {
   const sample = result.failed.slice(0, 3).map((f) => `${f.name}: ${f.error}`).join('; ');
   const suffix = result.failed.length > 3 ? `; plus ${result.failed.length - 3} more` : '';
-  return `${result.failed.length} file(s) or folder(s) could not be indexed${sample ? ` (${sample}${suffix})` : ''}`;
-}
-
-function syncTouchedVisibleTree(result: SyncResult): boolean {
-  return result.added.length > 0
-    || result.modified.length > 0
-    || result.removed.length > 0
-    || result.failed.length > 0;
+  return `${result.failed.length} folder(s) could not be read${sample ? ` (${sample}${suffix})` : ''}`;
 }
 
 interface FolderSyncQueueEntry {
@@ -186,24 +137,13 @@ interface FolderSyncQueueEntry {
 
 const folderSyncQueues = new Map<string, FolderSyncQueueEntry>();
 
-/** Stop queued/running reconcile before removal begins index cleanup. An
- * in-flight MFS write cannot observe Node's cooperative generation flag.
- * Close the daemon to reject that request immediately; the next cleanup
- * operation respawns it and replays bindings from durable Node-owned state. */
-export async function cancelFolderSyncsAndWait(
-  folderRoot: string,
-  interruptIndexer: () => Promise<void> = () => indexer.close(),
-): Promise<void> {
+/** Stop queued/running reconcile before removal begins cleanup. Discovery
+ * checks the generation between batches, so a running scan stops at its next
+ * batch boundary. */
+export async function cancelFolderSyncsAndWait(folderRoot: string): Promise<void> {
   const key = filesystemPath.identity(folderRoot);
   folderSyncGeneration.set(key, currentFolderSyncGeneration(folderRoot) + 1);
-  const pending = folderSyncQueues.get(key);
-  if (!pending) return;
-  try {
-    await interruptIndexer();
-  } catch (err: unknown) {
-    log.warn(`folder remove: indexer interrupt failed for ${folderRoot}:`, err);
-  }
-  await pending.settled;
+  await folderSyncQueues.get(key)?.settled;
 }
 
 export function enqueueFolderSyncOperation<T>(queueKey: string, operation: () => Promise<T>): Promise<T> {
@@ -229,9 +169,7 @@ export async function syncFolderNow(
   } = {},
 ): Promise<SyncResult> {
   const syncFolderRoot = filesystemPath.absolute(folderRoot);
-  if (isProjectFolderRemovalInProgress(syncFolderRoot)) {
-    return { added: [], modified: [], removed: [], failed: [], cancelled: true };
-  }
+  if (isProjectFolderRemovalInProgress(syncFolderRoot)) return cancelledResult();
   const queueKey = filesystemPath.identity(syncFolderRoot);
   const scheduledGeneration = currentFolderSyncGeneration(syncFolderRoot);
   // Window-bound work has its own cancellation. Fresh requests can join a
@@ -253,82 +191,41 @@ export async function syncFolderNow(
 export async function runFolderSyncOperation(
   folderRoot: string,
   opts: { reason?: string; shouldContinue?: () => boolean },
-  deps: {
-    indexer: Indexer;
-    bind: (folderRoot: string) => Promise<void>;
-    sync: typeof syncIndex;
-    discover?: typeof discoverFolderSources;
-  } = { indexer, bind: bindIndexerForFolder, sync: syncIndex },
+  discover: typeof discoverFolderSources = discoverFolderSources,
   scheduledGeneration = currentFolderSyncGeneration(folderRoot),
   queuedAt = performance.now(),
 ): Promise<SyncResult> {
   const shouldContinue = () => shouldContinueFolderSync(folderRoot, scheduledGeneration, opts.shouldContinue);
-  let daemonRecoveryRetries = 0;
   const startedAt = performance.now();
-  let bindMs = 0;
+  let phases: { inventory_ms: number; cleanup_ms: number; preparation_discovery_ms: number; sources: number } | undefined;
   try {
-    while (true) {
-      try {
-        if (!shouldContinue()) {
-          return { added: [], modified: [], removed: [], failed: [], cancelled: true };
-        }
-        // Discovery and preparation are Node-owned and run before the index
-        // is bound, so an unavailable MFS cannot stop new files being prepared.
-        const inventory = await (deps.discover ?? discoverFolderSources)(folderRoot, { shouldContinue });
-        if (inventory.cancelled || !shouldContinue()) {
-          return { added: [], modified: [], removed: [], failed: [], cancelled: true };
-        }
-        const bindStartedAt = performance.now();
-        try {
-          await deps.bind(folderRoot);
-        } finally {
-          bindMs += performance.now() - bindStartedAt;
-        }
-        if (!shouldContinue()) {
-          return { added: [], modified: [], removed: [], failed: [], cancelled: true };
-        }
-        const result = await deps.sync(deps.indexer, folderRoot, {
-          shouldContinue,
-        }, inventory);
-        if (daemonRecoveryRetries === 0 && hasLostIndexerBinding(result)) {
-          daemonRecoveryRetries += 1;
-          log.info(`indexer binding changed during sync for ${folderRoot}; retrying from bind`);
-          continue;
-        }
-        if (result.cancelled) {
-          return result;
-        }
-        if (syncTouchedVisibleTree(result)) noteTreeChanged();
-        if (result.failed.length) {
-          recordIndexWarning(folderRoot, syncFailureMessage(result));
-        } else {
-          clearIndexWarning(folderRoot);
-        }
-        return result;
-      } catch (err: unknown) {
-        if (!shouldContinue()) {
-          return { added: [], modified: [], removed: [], failed: [], cancelled: true };
-        }
-        // Folder removal must close the process-wide daemon to interrupt a
-        // scan for that folder. A concurrent reconcile for another live
-        // member is rejected by the same close even though its generation is
-        // still valid. Re-run that authoritative diff once: bind waits for
-        // daemon retirement and replays current bindings before continuing.
-        if (daemonRecoveryRetries === 0 && isMfsDaemonRetiringError(err)) {
-          daemonRecoveryRetries += 1;
-          log.info(`daemon retired during sync for ${folderRoot}; retrying on the replacement generation`);
-          continue;
-        }
-        throw err;
-      }
+    if (!shouldContinue()) return cancelledResult();
+    const inventory = await discover(folderRoot, { shouldContinue });
+    phases = {
+      sources: inventory.sources.length,
+      inventory_ms: Math.round(inventory.inventoryMs),
+      cleanup_ms: Math.round(inventory.cleanupMs),
+      preparation_discovery_ms: Math.round(inventory.discoveryMs),
+    };
+    if (inventory.cancelled || !shouldContinue()) return cancelledResult();
+    const result: SyncResult = { failed: await unreadableDirectoryFailures(folderRoot, inventory.unreadableDirectories) };
+    if (!shouldContinue()) return cancelledResult();
+    const key = filesystemPath.identity(folderRoot);
+    const previousCount = folderSourceCounts.get(key);
+    folderSourceCounts.set(key, inventory.sources.length);
+    if ((previousCount !== undefined && previousCount !== inventory.sources.length) || result.failed.length) {
+      noteTreeChanged();
     }
+    if (result.failed.length) {
+      recordIndexWarning(folderRoot, syncFailureMessage(result));
+    } else {
+      clearIndexWarning(folderRoot);
+    }
+    return result;
   } catch (err: unknown) {
-    // Folder removal closes the daemon to interrupt an in-flight MFS call.
-    // The rejected request belongs to an invalidated generation,
-    // so surface normal cancellation instead of a stale warning/toast.
-    if (!shouldContinue()) {
-      return { added: [], modified: [], removed: [], failed: [], cancelled: true };
-    }
+    // Folder removal invalidates the generation; surface normal cancellation
+    // instead of a stale warning/toast.
+    if (!shouldContinue()) return cancelledResult();
     recordIndexWarning(folderRoot, errorMessage(err));
     throw err;
   } finally {
@@ -337,16 +234,16 @@ export async function runFolderSyncOperation(
       log.info('slow reconcile duration', {
         total_ms: Math.round(totalMs),
         queue_ms: Math.round(startedAt - queuedAt),
-        bind_ms: Math.round(bindMs),
+        ...phases,
       });
     }
   }
 }
 
-function scheduleIndexerSync(folderRoot: string, reason: string, windowId = 'default'): void {
-  const seq = (indexerSwitchSeq.get(windowId) ?? 0) + 1;
-  indexerSwitchSeq.set(windowId, seq);
-  const prev = indexerSwitchQueues.get(windowId) ?? Promise.resolve();
+function scheduleFolderSync(folderRoot: string, reason: string, windowId = 'default'): void {
+  const seq = (folderSwitchSeq.get(windowId) ?? 0) + 1;
+  folderSwitchSeq.set(windowId, seq);
+  const prev = folderSwitchQueues.get(windowId) ?? Promise.resolve();
   const next = prev
     .catch(() => undefined)
     .then(async () => {
@@ -354,26 +251,24 @@ function scheduleIndexerSync(folderRoot: string, reason: string, windowId = 'def
         const current = getCurrentFolder();
         if (!current || !filesystemPath.equal(current, folderRoot)) return;
         try {
-          // One authoritative reconcile tier: enumerate admitted sources and
-          // offer complete projections to MFS. MFS hashes each projection and
-          // skips embedding unchanged revisions, so reopening a current Folder
-          // costs no provider tokens while external direct-text edits are
-          // still observed here.
+          // One authoritative reconcile tier: enumerate admitted sources,
+          // retire prepared output of removed ones and queue preparation of
+          // new or changed ones.
           await syncFolderNow(folderRoot, {
             reason,
             shouldContinue: () => {
               const active = getCurrentFolder();
               return !!active
                 && filesystemPath.equal(active, folderRoot)
-                && seq === indexerSwitchSeq.get(windowId);
+                && seq === folderSwitchSeq.get(windowId);
             },
           });
         } catch (err: unknown) {
-          log.warn(`${reason}: index sync failed for ${folderRoot}:`, err);
+          log.warn(`${reason}: sync failed for ${folderRoot}:`, err);
         }
       });
     });
-  indexerSwitchQueues.set(windowId, next);
+  folderSwitchQueues.set(windowId, next);
   const entry: PendingSwitch = {
     promise: next, folderRoot, reason, windowId, scheduledAt: Date.now(), warned: false,
   };
@@ -382,13 +277,13 @@ function scheduleIndexerSync(folderRoot: string, reason: string, windowId = 'def
   void next.catch(() => undefined).finally(() => pendingSwitches.delete(entry));
 }
 
-// Fire a queued bind + sync on every folder switch. Registered at module
-// load time so any importer (index.ts, tests) gets the wiring for free.
+// Fire a queued sync on every folder switch. Registered at module load time
+// so any importer (index.ts, tests) gets the wiring for free.
 onSwitch((newRoot, windowId) => {
-  scheduleIndexerSync(newRoot, 'folder switch', windowId);
+  scheduleFolderSync(newRoot, 'folder switch', windowId);
 });
 
 onClose((_oldRoot, windowId) => {
-  indexerSwitchSeq.set(windowId, (indexerSwitchSeq.get(windowId) ?? 0) + 1);
-  indexerSwitchQueues.delete(windowId);
+  folderSwitchSeq.set(windowId, (folderSwitchSeq.get(windowId) ?? 0) + 1);
+  folderSwitchQueues.delete(windowId);
 });

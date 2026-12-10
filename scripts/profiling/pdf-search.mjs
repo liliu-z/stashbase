@@ -263,16 +263,14 @@ async function portIsFree(port) {
   });
 }
 
-async function startHost(profile, logFile, { withoutMfs = false } = {}) {
+async function startHost(profile, logFile) {
   if (!(await portIsFree(options.port))) {
     throw new UsageError(`Port ${options.port} is in use. Stop the other run or pass --port.`);
   }
   const token = crypto.randomBytes(16).toString('hex');
   const env = { ...isolatedEnvironment(profile), STASHBASE_SHUTDOWN_TOKEN: token, STASHBASE_DEV_RUNTIME: '1' };
   delete env.ELECTRON_RUN_AS_NODE;
-  // A daemon that exits at once: Node rejects the daemon's arguments.
-  if (withoutMfs) env.STASHBASE_DAEMON_BIN = process.execPath;
-  else delete env.STASHBASE_DAEMON_BIN;
+  delete env.STASHBASE_DAEMON_BIN;
   const output = fs.openSync(logFile, 'a');
   const started = performance.now();
   const child = spawn(process.execPath, ['--import', 'tsx', ...hostProbeArguments, 'server/index.ts', `--port=${options.port}`], {
@@ -286,7 +284,7 @@ async function startHost(profile, logFile, { withoutMfs = false } = {}) {
   const stop = async () => {
     if (childExited()) return;
     const exited = new Promise((resolve) => child.once('exit', resolve));
-    // The same graceful shutdown Electron uses, so the daemon closes its store.
+    // The same graceful shutdown Electron uses, so extractors stop cleanly.
     await fetch(`${origin}/api/internal/shutdown`, { method: 'POST', headers: { 'x-stashbase-shutdown-token': token } })
       .catch(() => undefined);
     if (await Promise.race([exited.then(() => true), delay(20_000).then(() => false)])) return;
@@ -332,8 +330,8 @@ async function startHost(profile, logFile, { withoutMfs = false } = {}) {
   };
 }
 
-/** Only a guard against a hung host: reopening the large variant reconciles
- * every note and takes minutes with MFS. */
+/** Only a guard against a hung host: before PR 4, reopening the large variant
+ * offered every note to MFS and took minutes. */
 const callTimeoutMs = 10 * 60_000;
 
 async function call(origin, method, route, body) {
@@ -761,10 +759,11 @@ async function run() {
 
 // ---------- without MFS ----------
 
-/** The MFS removal plan's PR 1 and PR 2 checks: with the MFS daemon unable
- * to start, a PDF added after the project opens is still discovered, prepared
- * and readable through read_file (fails before PR 1), and keyword search
- * finds both the prepared paper and an ordinary note (fails before PR 2). */
+/** The MFS removal plan's acceptance check: a PDF added after the project
+ * opens is discovered, prepared and readable through read_file, and keyword
+ * search finds both the prepared paper and an ordinary note, while an
+ * upgrading user's leftover MFS store sits on disk. Since PR 4 the host never
+ * starts MFS; earlier runs made the daemon exit at once instead. */
 async function runWithoutMfs() {
   const paper = findPaper('2112.07367v1.pdf');
   assert.ok(paper, 'Without-MFS paper is missing from pdf-papers.json.');
@@ -791,14 +790,14 @@ async function runWithoutMfs() {
     openError: null, syncError: null, discovered: false, readable: false, readableMs: null, lastReadError: null,
     searchable: false, searchError: null,
   };
-  const host = await startHost(profile, logFile, { withoutMfs: true });
+  const host = await startHost(profile, logFile);
   try {
     await call(host.origin, 'POST', '/api/projects/open', { path: project })
       .catch((error) => { outcome.openError = httpError(error); });
     fs.mkdirSync(path.join(project, 'papers'));
     fs.copyFileSync(path.join(corpus, path.posix.basename(added)), path.join(project, added));
     const addedAt = performance.now();
-    // What focusing the window or an agent's reindex asks for after an outside change.
+    // What focusing the window asks for after an outside change.
     await call(host.origin, 'POST', `/api/sync?${new URLSearchParams({ folder: project, fresh: 'true' })}`)
       .catch((error) => { outcome.syncError = httpError(error); });
     while (performance.now() - addedAt < timeoutMs) {

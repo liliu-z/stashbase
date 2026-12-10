@@ -32,8 +32,8 @@ test('conversion progress and durable failures use filesystem path identity', as
 
   status.markFailed(source, 'initial fixture failure');
   status.markInFlight(source);
-  status.setProgress(variant, { phase: 'indexing' });
-  assert.deepEqual(status.readProgress(source), { phase: 'indexing' });
+  status.setProgress(variant, { phase: 'extracting', currentPage: 2 });
+  assert.deepEqual(status.readProgress(source), { phase: 'extracting', currentPage: 2 });
   status.markFailed(variant, 'fixture failure');
   assert.equal(status.isPendingOrFailed(source), true);
   assert.equal(status.hasFailed(source), true);

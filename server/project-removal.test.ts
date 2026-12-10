@@ -11,11 +11,10 @@ import { markFailed, readAll } from './conversion-status.ts';
 import { derivedNoteFor, registerDerivedSource } from './derived-store.ts';
 import { beginProjectFolderRemovalAsync, registerProjectFolderAsync } from './folder.ts';
 import { filesystemPath } from './filesystem-path.ts';
-import { bindIndexerForFolder, indexer } from './state.ts';
 import { closeStateDb } from './state-db.ts';
 import { mount } from './routes/project.ts';
 
-test('removing a parent preserves nested project preparation, failures, namespace, and runtime scope', async (t) => {
+test('removing a parent preserves nested project preparation, failures, and runtime scope', async (t) => {
   const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'stashbase-remove-parent-'));
   const parent = filesystemPath.absolute(path.join(scratch, 'Parent'));
   const child = filesystemPath.absolute(path.join(parent, 'Child'));
@@ -34,7 +33,6 @@ test('removing a parent preserves nested project preparation, failures, namespac
   t.after(async () => {
     server.closeAllConnections();
     await new Promise<void>((resolve) => server.close(() => resolve()));
-    await indexer.close();
     closeStateDb();
     for (const adapter of BUILT_IN_AGENT_ADAPTERS) registerAgentAdapter(adapter);
     fs.rmSync(scratch, { recursive: true, force: true });
@@ -54,12 +52,6 @@ test('removing a parent preserves nested project preparation, failures, namespac
     prepared.set(folder, note);
   }
   fs.rmSync(absent, { recursive: true });
-  for (const folder of [parent, child]) {
-    await bindIndexerForFolder(folder);
-    const note = filesystemPath.join(folder, 'note.md');
-    fs.writeFileSync(note, 'searchable');
-    await indexer.upsertFile(note, 'searchable');
-  }
   const release = await beginProjectFolderRemovalAsync(parent);
   await assert.rejects(beginProjectFolderRemovalAsync(child), { code: 'FOLDER_REMOVING' });
   await assert.rejects(registerProjectFolderAsync(path.join(parent, 'New')), { code: 'FOLDER_REMOVING' });
@@ -79,5 +71,4 @@ test('removing a parent preserves nested project preparation, failures, namespac
   }
   assert.equal(readAll()[filesystemPath.join(parent, 'paper.pdf')], undefined);
   assert.equal(fs.existsSync(filesystemPath.join(parent, 'paper.pdf')), true);
-  assert.deepEqual(await indexer.listDocuments(child), [filesystemPath.join(child, 'note.md')]);
 });

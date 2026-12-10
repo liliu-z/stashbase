@@ -8,7 +8,6 @@ import { saveTextFileContent } from './file-save.ts';
 import {
   deleteFileAsync,
   pathExistsAsync,
-  readTextAsync,
   renameOnDiskAsync,
   planBundleRenameAsync,
 } from './active-file-operations.ts';
@@ -16,7 +15,7 @@ import { filesystemPath } from './filesystem-path.ts';
 import { isSameExistingPathAsync, resolveSafe, resolveSafeAsync } from './file-paths.ts';
 import { runWithFolderRoot } from './folder.ts';
 import { detectFormat, detectViewerFormat, isConvertibleSource } from './format.ts';
-import { contentSizeError, isRetrievalEligiblePath, shouldIndexFilePath } from './indexable.ts';
+import { isRetrievalEligiblePath } from './indexable.ts';
 import {
   normalizeProjectFilePath,
   routeError,
@@ -25,8 +24,7 @@ import {
 } from './project-file-access.ts';
 import { readProjectFile } from './project-file-reader.ts';
 import { applyRenamePlanAsync, planRenameLinksAsync, type RenameEntry } from './links.ts';
-import { errorCode, errorMessage, logger } from './log.ts';
-import { indexer } from './state.ts';
+import { errorCode, logger } from './log.ts';
 import { noteTreeChanged } from './watcher.ts';
 import { isWriteDiagnosticActive, writeDiagnosticEvidence, writeDiagnosticStep } from './write-diagnostic-context.ts';
 import { writeDiagnosticTextMetrics } from './write-diagnostic-text.ts';
@@ -204,73 +202,29 @@ async function moveProjectFileNow(
     }
     noteTreeChanged();
 
+    // Search reads files directly, so a move updates nothing for ordinary
+    // text. Prepared PDF/image/DOCX text is keyed by source path and must be
+    // prepared again under the new path.
     let indexWarning: string | undefined;
-    try {
-      const newPathIsRetrievalEligible = isRetrievalEligiblePath(newTarget.folderRel);
-      if (opaque) {
-        await indexer.deleteFile(oldTarget.abs).catch((err) => {
-          log.warn(`project move: failed to remove opaque source index row ${oldTarget.abs}:`, err);
-        });
-        await indexer.deleteFile(newTarget.abs).catch((err) => {
-          log.warn(`project move: failed to remove opaque target index row ${newTarget.abs}:`, err);
-        });
-      } else if (viewerOnly) {
-        clearRecord(oldTarget.abs);
-        clearRecord(newTarget.abs);
-        try { deleteDerivedForSource(oldTarget.abs); } catch (err: unknown) {
-          log.warn(`project move: old derived cleanup failed for ${oldTarget.abs}:`, err);
-        }
-        try { deleteDerivedForSource(newTarget.abs); } catch (err: unknown) {
-          log.warn(`project move: stale target derived cleanup failed for ${newTarget.abs}:`, err);
-        }
-        await indexer.deleteFile(oldTarget.abs).catch((err) => {
-          log.warn(`project move: failed to remove old source index row ${oldTarget.abs}:`, err);
-        });
-        if (newPathIsRetrievalEligible) {
-          try {
-            if (!queueConvertibleSource(newTarget.abs, newTarget.folderRel)) {
-              throw new Error(`no conversion owner for ${oldFormat} source`);
-            }
-          } catch (err: unknown) {
-            log.warn(`project move: conversion kickoff failed for ${newTarget.abs}:`, err);
+    if (viewerOnly) {
+      clearRecord(oldTarget.abs);
+      clearRecord(newTarget.abs);
+      try { deleteDerivedForSource(oldTarget.abs); } catch (err: unknown) {
+        log.warn(`project move: old derived cleanup failed for ${oldTarget.abs}:`, err);
+      }
+      try { deleteDerivedForSource(newTarget.abs); } catch (err: unknown) {
+        log.warn(`project move: stale target derived cleanup failed for ${newTarget.abs}:`, err);
+      }
+      if (isRetrievalEligiblePath(newTarget.folderRel)) {
+        try {
+          if (!queueConvertibleSource(newTarget.abs, newTarget.folderRel)) {
+            throw new Error(`no conversion owner for ${oldFormat} source`);
           }
-          indexWarning = 'Searchable text is being regenerated in the background.';
+        } catch (err: unknown) {
+          log.warn(`project move: conversion kickoff failed for ${newTarget.abs}:`, err);
         }
-      } else if (!newPathIsRetrievalEligible) {
-        await indexer.deleteFile(oldTarget.abs).catch((err) => {
-          log.warn(`project move: failed to remove hidden source index row ${oldTarget.abs}:`, err);
-        });
-        await indexer.deleteFile(newTarget.abs).catch((err) => {
-          log.warn(`project move: failed to remove hidden target index row ${newTarget.abs}:`, err);
-        });
-      } else {
-        const movedContent = (await readTextAsync(newTarget.folderRel)) ?? '';
-        const tooLarge = contentSizeError(movedContent);
-        if (tooLarge) {
-          await indexer.deleteFile(oldTarget.abs).catch((err) => {
-            log.warn(`project move: failed to remove old index row ${oldTarget.abs}:`, err);
-          });
-          indexWarning = `${tooLarge}. The file moved, but it won't be searchable until you split or reduce it and run sync.`;
-        } else {
-          await indexer.renameFile(oldTarget.abs, newTarget.abs, movedContent);
-        }
+        indexWarning = 'Searchable text is being regenerated in the background.';
       }
-      for (const updated of applied?.updated ?? []) {
-        if (updated.name === newTarget.folderRel) continue;
-        if (!shouldIndexFilePath(updated.name)) {
-          await indexer.deleteFile(filesystemPath.join(oldTarget.folderRoot, updated.name));
-          continue;
-        }
-        const body = await readTextAsync(updated.name);
-        if (body != null) await indexer.upsertFile(filesystemPath.join(oldTarget.folderRoot, updated.name), body);
-      }
-    } catch (err) {
-      // The disk move is already valid. Report search-projection lag instead of
-      // rolling it back after link rewrites have completed.
-      await indexer.deleteFile(oldTarget.abs).catch((cleanupErr) => {
-        log.warn(`project move: stale-source cleanup failed for ${oldTarget.abs}:`, cleanupErr);
-      });
-      indexWarning = `Moved, but the file couldn't be updated for search: ${errorMessage(err)}`;
     }
     return {
       oldPath: oldTarget.abs,
@@ -284,7 +238,7 @@ async function moveProjectFileNow(
 
 export async function deleteProjectFile(
   rawPath: unknown,
-): Promise<{ path: string; alreadyGone: boolean; indexWarning?: string }> {
+): Promise<{ path: string; alreadyGone: boolean }> {
   const target = await normalizeProjectFilePath(rawPath);
   validateProjectWritableFolderRel(target.folderRel);
   return runWithFolderRoot(target.folderRoot, async () => {
@@ -310,16 +264,9 @@ export async function deleteProjectFile(
     if (removed) {
       noteTreeChanged();
     }
-    let indexWarning: string | undefined;
-    try { await indexer.deleteFile(target.abs); }
-    catch (err: unknown) {
-      log.warn(`project delete: index cleanup failed for ${target.abs}:`, err);
-      indexWarning = 'Deleted, but search-data cleanup failed. Run sync to reconcile.';
-    }
     return {
       path: target.abs,
       alreadyGone: !removed,
-      ...(indexWarning ? { indexWarning } : {}),
     };
   });
 }

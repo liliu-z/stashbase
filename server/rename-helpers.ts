@@ -2,8 +2,8 @@
  * Shared rename machinery used by both the file and folder rename
  * routes:
  *   - `moveTargetAsync` — where a move into another folder lands.
- *   - `renameWithRollback` — disk-first, index-second, with rollback
- *     of the disk rename if the index step fails.
+ *   - `renameWithRollback` — disk first, then the follow-up step (the link
+ *     cascade), with rollback of the disk rename if that step fails.
  */
 import express from 'express';
 import { directoryExistsAsync } from './active-file-operations.ts';
@@ -35,9 +35,9 @@ export async function moveTargetAsync(oldPath: string, rawDir: string): Promise<
   return { path: dir ? `${dir}/${leaf}` : leaf };
 }
 
-/** Two-step rename with rollback: disk first, then index. If index
- *  fails we undo disk; if undo also fails we surface a 500 with an
- *  actionable reconciliation hint. */
+/** Two-step rename with rollback: disk first, then `afterDisk`. If that
+ *  step fails we undo disk; if undo also fails we surface a 500 that names
+ *  where the folder now is. */
 export async function renameWithRollback(opts: {
   kind: 'file' | 'folder';
   from: string;
@@ -45,13 +45,13 @@ export async function renameWithRollback(opts: {
   res: express.Response;
   doDisk: () => Promise<() => Promise<void>>;
   afterRollback?: () => void;
-  doIndex: () => Promise<void>;
-  /** Lazy so callers can include values computed inside `doIndex`
+  afterDisk: () => Promise<void>;
+  /** Lazy so callers can include values computed inside `afterDisk`
    *  (e.g. the file rename returns a `linksUpdated` count that the
    *  cascade step produces). */
   okResponse: () => Record<string, unknown>;
 }): Promise<void> {
-  const { kind, from, to, res, doDisk, afterRollback, doIndex, okResponse } = opts;
+  const { kind, from, to, res, doDisk, afterRollback, afterDisk, okResponse } = opts;
   let undoDisk: () => Promise<void>;
   try {
     undoDisk = await doDisk();
@@ -60,20 +60,19 @@ export async function renameWithRollback(opts: {
     return;
   }
   try {
-    await doIndex();
+    await afterDisk();
     res.json(okResponse());
   } catch (err: unknown) {
-    log.warn(`${kind} rename: index update failed for ${from} → ${to}:`, err);
+    log.warn(`${kind} rename: follow-up failed for ${from} → ${to}:`, err);
     try {
       await undoDisk();
       afterRollback?.();
     } catch (rb: unknown) {
       log.warn(
-        `${kind} rename: rollback failed; disk is at ${to} but index still references ${from}. ` +
-          `POST /api/sync to reconcile. (${errorMessage(rb)})`,
+        `${kind} rename: rollback failed; disk is at ${to} instead of ${from}. (${errorMessage(rb)})`,
       );
       res.status(500).json({
-        error: 'rename half-applied — call POST /api/sync to reconcile',
+        error: 'rename half-applied — refresh Files to check the original and new paths',
         [kind === 'file' ? 'name' : 'path']: to,
       });
       return;

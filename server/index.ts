@@ -38,13 +38,10 @@ import {
   type AgentConnectionOptions,
 } from './agent-contract.ts';
 import { onClose, ensureFolderHome, registeredFolderRoots } from './folder.ts';
-import { filesystemPath } from './filesystem-path.ts';
-import { bootBindAllFolders } from './state.ts';
 import { reapOrphanDaemons, reclaimStaleServerPort } from './stale-lock.ts';
 import { startParentWatchdog } from './parent-watchdog.ts';
 import { logger } from './log.ts';
-import { cancelAllConversions, setDerivedNoteIndexer } from './conversion.ts';
-import { indexer } from './state.ts';
+import { cancelAllConversions } from './conversion.ts';
 import { checkPreparationStorage, closeStateDb } from './state-db.ts';
 import { requireFolder, withWindowContext } from './http.ts';
 import { mount as mountWindowContextRoutes } from './routes/window-context.ts';
@@ -98,24 +95,6 @@ installHostErrorReporting();
 // stay in their bridge modules; new renderer code should use the contract.
 for (const adapter of BUILT_IN_AGENT_ADAPTERS) registerAgentAdapter(adapter);
 
-// Converters push their derived notes straight into the index on
-// completion — there is no fs-watcher intermediary anymore. Wired here
-// (not inside conversion.ts) to avoid a conversion ↔ state module cycle.
-setDerivedNoteIndexer(async (sourceAbs, derivedAbs) => {
-  // Derived text lives in app data; index it UNDER the source
-  // PDF/image/DOCX path so folder-scoped search finds it. MFS owns the
-  // accepted projection's content identity and unchanged decision.
-  const derivedContent = fs.readFileSync(derivedAbs, 'utf8');
-  const result = await indexer.upsertConvertedFile(
-    filesystemPath.absolute(sourceAbs),
-    derivedContent,
-    path.extname(derivedAbs),
-  );
-  // Derived notes live in AppData, never in the user's visible folder, so
-  // indexing a converted artifact does not change the visible directory tree.
-  return result;
-});
-
 const PORT = parsePortArg(process.argv.slice(2), 8090);
 const SERVER_PROTOCOL_VERSION = 1;
 const VITE_PORT = Number(process.env.VITE_PORT ?? 5173);
@@ -136,11 +115,6 @@ const PDFJS_DIST_DIR = path.resolve(APP_ROOT, 'node_modules', 'pdfjs-dist');
 // Establish the default folder home without adding projects or source files.
 // Unavailable folders retain their durable project registration.
 ensureFolderHome();
-// NB: the daemon is NOT spawned here — `bootBindAllFolders` runs from the
-// `listen` success callback below, i.e. only AFTER we win the `:8090`
-// arbiter. That way the loser of a startup race never spawns a daemon
-// (no race orphan), and the winner reaps pre-existing orphans before
-// spawning its own MFS owner.
 
 const app = express();
 const mcpHttpService = createMcpHttpService({ webPort: PORT });
@@ -371,21 +345,15 @@ const server = app.listen(PORT, '127.0.0.1', () => {
     }
   }).catch((error) => log.warn(`Agent startup check failed:`, error));
   if (DEV_VITE) log.info(`dev-proxy → vite at http://localhost:${VITE_PORT}`);
-  // We own :8090 now → we're THE server. Reap any orphan daemon left by a
-  // previous server that died hard (kill -9 / crash / lost the startup
-  // race) BEFORE spawning ours, so it can acquire the MFS store cleanly.
+  // We own :8090 now → we're THE server. This version never starts the old
+  // index daemon, but one left by an earlier version that died hard
+  // (kill -9 / crash) would otherwise keep running, so reap it once.
   try { reapOrphanDaemons(); } catch (err: unknown) {
     log.warn(`reap orphan daemons failed:`, err);
   }
-  // Configure the daemon and bind registered folders in the background so
-  // each namespace is ready when a window selects it. Boot reconciles nothing:
-  // a folder reconciles when a window opens it, so a long recent-folder list
-  // never queues every registered folder ahead of the one the user is in.
-  Promise.resolve()
-    .then(() => bootBindAllFolders())
-    .catch((err) =>
-      log.warn(`boot project bind failed:`, err),
-    );
+  // Boot reconciles nothing: a folder reconciles when a window opens it, so a
+  // long recent-folder list never queues every registered folder ahead of the
+  // one the user is in.
   log.info('waiting for the user to pick a folder');
 });
 
@@ -577,11 +545,10 @@ server.on('upgrade', createWebSocketUpgradeHandler({
 
 // ----- graceful shutdown --------------------------------------------------
 //
-// Without this, SIGTERM (Electron `will-quit`) leaves the Python daemon
-// orphaned still holding the MFS store lease — the next launch then
-// fails to open the same store. Active extractors are cancelled before state.db
-// closes so transient conversion exits can clear in-flight state. Run the close
-// ladder once, with a hard ceiling so a stuck close can't keep us pinned.
+// Without this, SIGTERM (Electron `will-quit`) leaves extractor processes
+// running. Active extractors are cancelled before state.db closes so transient
+// conversion exits can clear in-flight state. Run the close ladder once, with a
+// hard ceiling so a stuck close can't keep us pinned.
 
 let shuttingDown = false;
 async function shutdown(reason: string): Promise<void> {
@@ -596,8 +563,7 @@ async function shutdown(reason: string): Promise<void> {
   try { stopAgentRuntime('antigravity'); } catch { /* swallow */ }
   try { stopAgentRuntime('stashbase'); } catch { /* swallow */ }
   // Hard ceiling: conversion cancellation may spend up to 2.5 s waiting for
-  // extractor process groups to exit, and the daemon close ladder can spend
-  // another ~3.5 s. Exit anyway if either side wedges.
+  // extractor process groups to exit. Exit anyway if a step wedges.
   const exitTimer = setTimeout(() => process.exit(0), 6500);
   try {
     await runShutdownCleanup({
@@ -612,7 +578,6 @@ async function shutdown(reason: string): Promise<void> {
         return cancelled;
       },
       closeStateDb,
-      closeIndexer: () => indexer.close(),
       onCancelled: (cancelled) => {
         if (cancelled.length) log.info(`shutdown: cancelled ${cancelled.length} conversion(s)`);
       },
@@ -637,8 +602,7 @@ process.on('SIGHUP', () => { void shutdown('SIGHUP'); });
 
 // An Electron-owned server must not outlive its owner. The `will-quit` kill
 // ladder lives in the parent, so it protects nothing when Electron itself
-// dies uncleanly — the orphan then keeps the daemon, the MFS store lease, and
-// the port. The shutdown token env is the "Electron owns me" marker; a
+// dies uncleanly — the orphan then keeps its child processes and the port. The shutdown token env is the "Electron owns me" marker; a
 // standalone `node server` run stays exempt.
 if (process.env.STASHBASE_SHUTDOWN_TOKEN) {
   startParentWatchdog({

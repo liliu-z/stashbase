@@ -36,12 +36,10 @@ function mapIndexStatus(wire: IndexStatusResponseWire): FolderIndexStatus {
     conversionRevision: wire.conversionRevision,
     conversionVersions: wire.conversionVersions,
     folderPath: wire.folder,
-    indexSettled: wire.visibleIndexingSettled,
     indexWarning: wire.indexWarning && {
       at: wire.indexWarning.at,
       sentence: wire.indexWarning.message,
     },
-    indexed: wire.indexed,
     pendingConversions: wire.pendingConversions,
     preparationFailures: wire.preparationFailures.map((failure) =>
       failure.lastError === PREPARATION_DISK_FULL_ERROR ? { ...failure, diskFull: true } : failure,

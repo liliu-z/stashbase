@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import test, { after, before } from 'node:test';
+import test from 'node:test';
 import {
   AUDIO_SOURCE_EXTENSIONS,
   DOCX_EXTENSIONS,
@@ -13,8 +13,6 @@ import { saveFileContent, validateEditableFileWrite } from './file-save.ts';
 import { DIRECTORY_LINK, fileSymlink } from './__tests__/filesystem-links.ts';
 import { detectViewerFormat, isConvertibleSource } from './format.ts';
 import { runWithFolderRoot } from './folder.ts';
-import { getDaemon } from './mfs-daemon.ts';
-import { indexer } from './state.ts';
 import { getFsChangeCounter } from './watcher.ts';
 import {
   createFolderAsync,
@@ -31,22 +29,7 @@ import { isSameExistingPathAsync, sanitizeFilename } from './file-paths.ts';
 import {
   listFilesAndFoldersAsync,
   listImmediateDirectoryAsync,
-  listIndexableTextFilesUnderAsync,
 } from './file-listing.ts';
-
-const originalUpsertFile = indexer.upsertFile.bind(indexer);
-const originalDeleteFile = indexer.deleteFile.bind(indexer);
-
-before(() => {
-  indexer.upsertFile = async () => ({ outcome: 'unchanged' });
-  indexer.deleteFile = async () => undefined;
-});
-
-after(async () => {
-  indexer.upsertFile = originalUpsertFile;
-  indexer.deleteFile = originalDeleteFile;
-  await getDaemon().close();
-});
 
 test('async request-path file operations preserve create, read, list, rename, and delete behavior', async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'stashbase-async-files-'));
@@ -428,27 +411,6 @@ test('audio same-stem dot Markdown stays user-owned while hidden from listing', 
     await runWithFolderRoot(root, async () => {
       assert.deepEqual((await listFilesAndFoldersAsync()).files.map((entry) => entry.name), ['meeting.mp3']);
       assert.doesNotThrow(() => validateEditableFileWrite('.meeting.mp3.md'));
-    });
-  } finally {
-    fs.rmSync(root, { recursive: true, force: true });
-  }
-});
-
-test('folder rename scan includes legacy derived notes for stale index cleanup', async () => {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'stashbase-derived-scan-'));
-  try {
-    fs.mkdirSync(path.join(root, 'Research'));
-    fs.writeFileSync(path.join(root, 'Research', 'paper.pdf'), 'pdf bytes');
-    fs.writeFileSync(path.join(root, 'Research', '.paper.md'), 'legacy stem text');
-    fs.writeFileSync(path.join(root, 'Research', '.paper.pdf.md'), 'legacy basename text');
-    fs.writeFileSync(path.join(root, 'Research', 'plain.TXT'), 'literal text');
-    fs.writeFileSync(path.join(root, 'Research', 'broken.txt'), Buffer.from([0x62, 0x61, 0x81, 0x64]));
-
-    await runWithFolderRoot(root, async () => {
-      assert.deepEqual(
-        (await listIndexableTextFilesUnderAsync('Research')).map((entry) => entry.name),
-        ['Research/.paper.md', 'Research/.paper.pdf.md', 'Research/plain.TXT'],
-      );
     });
   } finally {
     fs.rmSync(root, { recursive: true, force: true });

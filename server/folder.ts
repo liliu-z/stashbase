@@ -254,9 +254,9 @@ export function normalizeWindowId(windowId: string | null | undefined): string {
 
 /** Absolute path of the **default folder home** — the fixed directory where
  *  "new folder by name" is created. It is
- *  NOT a configurable root, an isolation boundary, or an index scope: each
- *  Folder has its own MFS namespace derived from its comparison identity, and
- *  folders are opened in place from anywhere on disk. There is no UI to change it.
+ *  NOT a configurable root, an isolation boundary, or a search scope: each
+ *  Folder is its own search scope, and folders are opened in place from
+ *  anywhere on disk. There is no UI to change it.
  *  `STASHBASE_FOLDER_HOME` overrides it for tests / power users. */
 export function getFolderHome(): string {
   const env = process.env.STASHBASE_FOLDER_HOME;
@@ -287,18 +287,18 @@ export function getCurrentFolderLabel(): string | null {
 }
 
 /** Convert a folder-relative path (`topic/note.md`) to the **absolute
- *  POSIX-spelled source path the indexer/daemon use, rooted at the
- *  currently-open folder (`getCurrentFolder()`), which may live anywhere on
- *  disk. Throws if no folder is open — every call site should already be
- *  inside a request that has folder context. (Name kept for call-site
- *  stability; the daemon speaks absolute paths, see `indexer.mfs.ts`.) */
+ *  POSIX-spelled source path** that conversion state, prepared text and
+ *  search results use, rooted at the currently-open folder
+ *  (`getCurrentFolder()`), which may live anywhere on disk. Throws if no
+ *  folder is open — every call site should already be inside a request that
+ *  has folder context. */
 export function toSourcePath(folderRel: string): string {
   const cs = getCurrentFolder();
   if (!cs) throw new Error('no folder open');
   return filesystemPath.join(cs, folderRel);
 }
 
-/** Convert an absolute path (a daemon reply) back to a path relative to
+/** Convert an absolute source path back to a path relative to
  *  the currently-open folder, or null if it doesn't fall under it. */
 export function fromSourcePath(sourcePath: string): string | null {
   const cs = getCurrentFolder();

@@ -346,19 +346,18 @@ Paths are relative to the repository root.
 - `python/pdf_extract.py`
 - `python/ocr_extract.py`
 
-## Index reconciliation and daemon lifecycle
+## Folder discovery and orphan daemon cleanup
 
 - `server/sync.ts`
 - `server/state.ts`
-- `server/indexer.mfs.ts`
-- `server/mfs-daemon.ts`
+- `server/index-status.ts`
+- `server/stale-lock.ts`
 - `server/indexable.ts`
 - `server/watcher.ts`
 - `server/index.ts`
 - `python/stashbase_daemon.py`
 - `python/stashbase_daemon_test.py`
-- `server/semantic-index-inputs.test.ts`
-- `server/semantic-indexing-state.test.ts`
+- `server/folder-sync.test.ts`
 
 ## External MCP connection, authorization, and project operations
 

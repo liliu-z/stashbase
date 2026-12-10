@@ -65,19 +65,7 @@ export async function confirmSensitiveProjectRead(target: string): Promise<void>
   if (decision.scope === 'session') grantSensitiveReadSession(scope.session, grantKey);
 }
 
-export async function confirmProjectReindex(folder: string): Promise<void> {
-  const scope = requestScope.getStore();
-  if (!scope) return;
-  if (attributedAgentInTurbo(scope.session)) return;
-  const decision = await requestAgentProjectApproval(scope.session, {
-    name: 'Reindex', title: 'Allow the agent to rebuild this project’s search index?', input: { path: folder },
-  }, scope.signal);
-  if (!decision.allowed || scope.signal?.aborted || !scope.session.turnInFlight()) {
-    throw new ProjectOperationError('Rebuilding the search index requires approval.', 403, 'REINDEX_APPROVAL_REQUIRED');
-  }
-}
-
-/** Search and index operations must select the conversation's exact namespace. */
+/** Search operations must select the conversation's exact namespace. */
 export function assertProjectScope(folder: string): void {
   assertScopeAllows(folder, filesystemPath.equal);
 }

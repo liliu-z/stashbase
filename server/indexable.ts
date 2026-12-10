@@ -42,13 +42,6 @@ const FILESYSTEM_SCAN_YIELD_EVERY = 2_048;
  * external drives yield the shared Node event loop well before 2,048 entries. */
 const FILESYSTEM_SCAN_YIELD_MS = 20;
 
-/** Reconcile offers sources to MFS in batches of this size and yields the
- * event loop between batches. Per-file admission already awaits real I/O,
- * but a run of cheap decisions (stale-projection deletes, skipped formats)
- * would otherwise settle as microtasks only and hold the shared Node event
- * loop for the whole Folder. */
-export const RECONCILE_BATCH_SIZE = 32;
-
 /** One macrotask turn: lets queued I/O callbacks and HTTP handlers run
  * before a long scan or reconcile continues. */
 function yieldToEventLoop(): Promise<void> {
@@ -71,7 +64,7 @@ export function createEventLoopYielder(
   };
 }
 
-/** Hard ceiling for a single source text that we will send to the daemon.
+/** Hard ceiling for a single source text that search will read.
  *  It must be large enough for book-length PDF/OCR derived markdown,
  *  while still catching accidental bundled app dumps or source trees. */
 export const MAX_INDEXABLE_BYTES = 8 * 1024 * 1024;
@@ -163,28 +156,12 @@ export function indexableFileSizeError(absPath: string): string | null {
   return null;
 }
 
-export async function indexableFileSizeErrorAsync(absPath: string): Promise<string | null> {
-  let st: fs.Stats;
-  try { st = await fs.promises.stat(absPath); } catch { return 'file is not readable'; }
-  if (!st.isFile()) return 'path is not a file';
-  if (st.size === 0) return 'empty file';
-  if (st.size > MAX_INDEXABLE_BYTES) {
-    return `file is too large to index (${formatBytes(st.size)} > ${formatBytes(MAX_INDEXABLE_BYTES)})`;
-  }
-  return null;
-}
-
 /** True when the file's *extractable* text is empty even though the
  *  file itself is not — a bundler-format HTML that is one giant
  *  `<script>` with no prose, or a whitespace-only note. Such files can
- *  never produce chunks, so nothing is ever stored in MFS for them
- *  and the daemon's name-only `status` reports them pending forever.
- *  Callers treat them like empty files: drop from the sidebar's pending
- *  pulse, skip the futile embed round-trip.
+ *  never match a search. Callers treat them like empty files.
  *
- *  Cached by (size, mtime): the status poll runs every 1.5s while the
- *  sidebar pulses, and re-analyzing a large HTML on each tick would be
- *  wasted work. */
+ *  Cached by (size, mtime) so repeated checks of a large HTML stay cheap. */
 const MAX_NO_TEXT_CACHE_ENTRIES = 2_000;
 const noTextCache = new Map<string, { size: number; mtimeMs: number; noText: boolean }>();
 

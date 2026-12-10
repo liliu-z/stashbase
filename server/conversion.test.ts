@@ -191,21 +191,17 @@ test('user cancellation publishes a durable fence before releasing queued work',
   assert.equal(maybeConvert(source, spec), null);
 });
 
-test('a draining conversion and a stale reindex both preserve a later user cancellation', async (t) => {
+test('a draining conversion preserves a later user cancellation', async (t) => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'stashbase-cancel-draining-'));
-  const { cancelConversionAndWait, indexFreshDerived, maybeConvert, setDerivedNoteIndexer } = await import('./conversion.ts');
+  const { cancelConversionAndWait, maybeConvert } = await import('./conversion.ts');
   const { clearRecord } = await import('./conversion-status.ts');
   const { getConversionStatus } = await import('./state-db.ts');
   const source = path.join(root, 'report.pdf');
   const derived = path.join(root, 'report.md');
   const started = deferred();
   const finishConversion = deferred();
-  const indexing = deferred();
-  const finishIndexing = deferred();
   t.after(() => {
     finishConversion.resolve();
-    finishIndexing.resolve();
-    setDerivedNoteIndexer(async () => null);
     clearRecord(source);
     fs.rmSync(root, { recursive: true, force: true });
   });
@@ -222,18 +218,6 @@ test('a draining conversion and a stale reindex both preserve a later user cance
   const cancelled = cancelConversionAndWait(source);
   finishConversion.resolve();
   assert.deepEqual(await Promise.all([interruption, cancelled]), [true, true]);
-  assert.equal(getConversionStatus(source)?.status, 'cancelled');
-
-  clearRecord(source);
-  fs.writeFileSync(derived, 'previous prepared text');
-  setDerivedNoteIndexer(async () => { indexing.resolve(); await finishIndexing.promise; return null; });
-  const reindex = indexFreshDerived(source, spec);
-  await indexing.promise;
-  fs.unlinkSync(derived);
-  assert.ok(maybeConvert(source, spec));
-  assert.equal(await cancelConversionAndWait(source), true);
-  finishIndexing.resolve();
-  await reindex;
   assert.equal(getConversionStatus(source)?.status, 'cancelled');
   assert.equal(maybeConvert(source, spec), null);
 });
@@ -392,22 +376,15 @@ test('file operations cancel queued/running conversion work and await release', 
 });
 
 
-test('preparation completes without waiting for the index, then publishes the complete derived projection', async () => {
+test('preparation completes once its derived text is written and is immediately readable', async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'stashbase-derived-projection-'));
   const previousDataRoot = process.env.STASHBASE_LOCAL_DATA_ROOT;
   process.env.STASHBASE_LOCAL_DATA_ROOT = path.join(root, 'data');
   const source = path.join(root, 'meeting.wav');
   const derived = path.join(root, 'meeting.md');
   fs.writeFileSync(source, 'old source bytes');
-  const indexed = deferred<{ source: string; derived: string; textAvailable: boolean }>();
-  const releaseIndex = deferred();
   try {
-    const { isConversionTextUnavailable, maybeConvert, setDerivedNoteIndexer } = await import('./conversion.ts');
-    setDerivedNoteIndexer(async (sourceAbs, derivedAbs) => {
-      indexed.resolve({ source: sourceAbs, derived: derivedAbs, textAvailable: !isConversionTextUnavailable(sourceAbs) });
-      await releaseIndex.promise;
-      throw new Error('MFS daemon exited (code=9, signal=null)');
-    });
+    const { isConversionTextUnavailable, maybeConvert } = await import('./conversion.ts');
     const completion = maybeConvert(source, {
       kind: 'bound_hash_test',
       lane: 'heavy',
@@ -419,20 +396,12 @@ test('preparation completes without waiting for the index, then publishes the co
       cleanupDerived: () => fs.rmSync(derived, { force: true }),
     });
     assert.ok(completion);
-    // Completion does not wait for the index, and the prepared text is
-    // already servable when publication starts.
     await completion;
-    assert.deepEqual(await indexed.promise, { source, derived, textAvailable: true });
-    releaseIndex.resolve();
     const { getConversionStatus } = await import('./state-db.ts');
-    // The failed publication leaves preparation complete, not failed.
-    await new Promise((resolve) => setImmediate(resolve));
     assert.equal(getConversionStatus(source), undefined);
     assert.equal(isConversionTextUnavailable(source), false);
+    assert.equal(fs.readFileSync(derived, 'utf8'), 'timestamped transcript');
   } finally {
-    releaseIndex.resolve();
-    const { setDerivedNoteIndexer } = await import('./conversion.ts');
-    setDerivedNoteIndexer(async () => null);
     closeStateDb();
     if (previousDataRoot == null) delete process.env.STASHBASE_LOCAL_DATA_ROOT;
     else process.env.STASHBASE_LOCAL_DATA_ROOT = previousDataRoot;

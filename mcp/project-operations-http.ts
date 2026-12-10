@@ -64,10 +64,6 @@ export function createHttpProjectOperations(
         ...(pathPrefix ? { path_prefix: pathPrefix } : {}),
       }),
     }),
-    reindex: ({ folder } = {}, signal) => json(`${webBase}/api/project/reindex`, {
-      method: 'POST', headers: headers({ 'content-type': 'application/json' }), body: JSON.stringify(folder ? { folder } : {}),
-      signal,
-    }),
     createProject: ({ name, location }) => json(`${webBase}/api/project/create-project`, {
       method: 'POST', headers: headers({ 'content-type': 'application/json' }),
       body: JSON.stringify({ name, ...(location != null ? { location } : {}) }),

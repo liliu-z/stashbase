@@ -2,15 +2,11 @@ import { withAgentProjectScope } from '../project-request-scope.ts';
 /**
  * Project routes. External agents talk in absolute source paths because
  * they may run in sandboxes that cannot read the user's local filesystem.
- * These routes are the host-side bridge for project search, index status,
+ * These routes are the host-side bridge for project search,
  * orientation, project rules, and file CRUD.
  */
 import express from 'express';
-import fs from 'node:fs';
-import { logger } from '../log.ts';
-import { indexer } from '../state.ts';
 import { sendError } from '../http.ts';
-import { requireProjectStatusFolder } from '../project-file-access.ts';
 import { agentContextFile, parseProjectFileLineBound } from '../project-file-reader.ts';
 import { AGENT_SESSION_ID_HEADER } from '../agent-session-registry.ts';
 import { createProjectOperations, type ProjectOperations } from '../project-operations/index.ts';
@@ -25,9 +21,6 @@ import {
   SEMANTIC_SEARCH_RETIRED_CODE,
   SEMANTIC_SEARCH_RETIRED_ERROR,
 } from '../../shared/search-types.ts';
-
-const log = logger('routes/project-files');
-
 
 export function mount(app: express.Express, operations: ProjectOperations = createProjectOperations()): void {
   app.use('/api/project', async (req, res, next) => {
@@ -137,51 +130,6 @@ export function mount(app: express.Express, operations: ProjectOperations = crea
       }, closed.signal));
     } catch (err: unknown) {
       if (closed.signal.aborted) return;
-      sendError(res, err);
-    }
-  });
-
-  // Index status for one required project.
-  app.get('/api/project/index-status', async (req, res) => {
-    try {
-      const folderRoot = await requireProjectStatusFolder(req.query.folder);
-      const status = await indexer.status(folderRoot);
-      // Recently-indexed slice: intersect the indexed file set with
-      // their on-disk mtime, return top N. Helps an agent answer "what
-      // did I just embed?" without a state.db timestamp column. Paths are
-      // absolute (members live anywhere).
-      let recentlyIndexed: Array<{ path: string; mtimeMs: number }> = [];
-      try {
-        const indexed = await indexer.listDocuments(folderRoot);
-        const enriched: Array<{ path: string; mtimeMs: number }> = [];
-        for (const abs of indexed) {
-          try {
-            const st = await fs.promises.stat(abs);
-            enriched.push({ path: abs, mtimeMs: st.mtimeMs });
-          } catch { /* file vanished — drop from list */ }
-        }
-        enriched.sort((a, b) => b.mtimeMs - a.mtimeMs);
-        recentlyIndexed = enriched.slice(0, 10);
-      } catch (err) {
-        log.warn(`recently_indexed enrichment failed:`, err);
-      }
-      res.json({
-        ...status,
-        recentlyIndexed,
-      });
-    } catch (err: unknown) {
-      sendError(res, err);
-    }
-  });
-
-  // Reconcile one required project. Powers MCP `reindex` while
-  // keeping membership resolution inside the app server instead of the stdio
-  // MCP host.
-  app.post('/api/project/reindex', async (req, res) => {
-    try {
-      const folder = req.body?.folder ?? req.query.folder;
-      res.json(await operations.reindex({ folder: typeof folder === 'string' ? folder : undefined }));
-    } catch (err: unknown) {
       sendError(res, err);
     }
   });

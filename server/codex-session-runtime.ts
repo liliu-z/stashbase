@@ -1199,7 +1199,7 @@ function codexMcpSessionKey(
   const args = approval.input.arguments && typeof approval.input.arguments === 'object'
     ? approval.input.arguments as JsonObject : {};
   if (server === 'stashbase') {
-    if (tool === 'create_project' || tool === 'reindex') return null;
+    if (tool === 'create_project') return null;
     if (tool === 'move_file') {
       return [args.path, args.new_path].every((v) => typeof v === 'string' && isPathWithinWorkspace(v, cwd))
         ? { kind: 'project-moves' } : null;

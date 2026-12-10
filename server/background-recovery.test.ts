@@ -4,10 +4,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { maybeConvert, cancelConversionAndWait, isConversionTextUnavailable, setDerivedNoteIndexer, getScheduledConversion } from './conversion.ts';
+import { cancelConversionAndWait, getScheduledConversion } from './conversion.ts';
 import { queueConvertibleSource } from './conversion-dispatch.ts';
-import { MfsIndexer } from './indexer.mfs.ts';
-import { getDaemon } from './mfs-daemon.ts';
 import { closeStateDb } from './state-db.ts';
 
 async function until(check: () => boolean): Promise<void> {
@@ -17,42 +15,6 @@ async function until(check: () => boolean): Promise<void> {
     await new Promise((resolve) => setTimeout(resolve, 10));
   }
 }
-
-test('completed extraction releases its lane and text before semantic work finishes', async (t) => {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'stashbase-prepared-acceptance-'));
-  const source = path.join(root, 'image.png');
-  const derived = path.join(root, 'image.md');
-  fs.writeFileSync(source, 'fixture image');
-  let release!: () => void;
-  const embedding = new Promise<void>((resolve) => { release = resolve; });
-  let accepted = false;
-  t.mock.method(getDaemon(), 'call', async (op: string, args: Record<string, unknown>) => {
-    assert.equal(op, 'upsert');
-    accepted = true;
-    if (args.wait_for_index !== false) await embedding;
-    return { outcome: 'added', total_ms: 1 };
-  });
-  const indexer = new MfsIndexer();
-  setDerivedNoteIndexer((source, text) => indexer.upsertConvertedFile(source, fs.readFileSync(text, 'utf8')));
-  let completed = false;
-  const completion = maybeConvert(source, {
-    kind: 'acceptance-fixture', lane: 'heavy', cost: 1, matches: () => true,
-    derivedNote: () => derived, derivedReady: () => true,
-    convert: async () => { fs.writeFileSync(derived, 'finished extracted text'); },
-    cleanupDerived: () => fs.rmSync(derived, { force: true }),
-  })!.then(() => { completed = true; });
-  try {
-    // Completion no longer waits for the index; publication follows it.
-    await until(() => completed && accepted);
-    assert.equal(getScheduledConversion(source), null);
-    assert.equal(isConversionTextUnavailable(source), false);
-    assert.equal(fs.readFileSync(derived, 'utf8'), 'finished extracted text');
-  } finally {
-    release(); await completion;
-    setDerivedNoteIndexer(async () => null);
-    closeStateDb(); fs.rmSync(root, { recursive: true, force: true });
-  }
-});
 
 test('OCR cancellation returns only after a stubborn descendant releases the process group', { skip: process.platform === 'win32' }, async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'stashbase-ocr-cancel-'));

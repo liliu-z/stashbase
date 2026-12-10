@@ -857,7 +857,7 @@ function opencodeSessionApprovalKey(
   item: Pick<Extract<AgentServerEvent, { t: 'permission' }>, 'name' | 'input'>,
   cwd: string,
 ): SessionApprovalKey | null {
-  if (item.name === 'stashbase_create_project' || item.name === 'stashbase_reindex' || item.name === 'AskUserQuestion') {
+  if (item.name === 'stashbase_create_project' || item.name === 'AskUserQuestion') {
     return null;
   }
   if (item.name === 'stashbase_move_file') {

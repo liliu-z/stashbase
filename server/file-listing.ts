@@ -17,8 +17,6 @@ import {
   isCloudPlaceholderName,
   isHiddenDirName,
   isIndexExcludedDirName,
-  MAX_INDEXABLE_BYTES,
-  shouldIndexFilePath,
 } from './indexable.ts';
 import { normalizeFolderRelativePath } from './folder-relative-path.ts';
 import { folderRoot, resolveSafeAsync } from './file-paths.ts';
@@ -26,7 +24,6 @@ import type {
   WorkspaceEntryAvailability,
   WorkspaceFileKind,
 } from '../shared/project-files.ts';
-import { decodeDirectTextBytes } from './text-decoding.ts';
 
 const LEGACY_DERIVED_SOURCE_RE = new RegExp(`^(.+)\\.(${LEGACY_DERIVED_SOURCE_EXTENSION_ALTERNATION})$`, 'i');
 const LEGACY_DERIVED_STEM_RE = new RegExp(`\\.(${LEGACY_DERIVED_SOURCE_EXTENSION_ALTERNATION})$`, 'i');
@@ -371,25 +368,6 @@ async function directoryTreeIsVisibleAsync(dir: string): Promise<boolean> {
   return false;
 }
 
-/** Text files that should be carried through a folder-level index rename.
- *  Includes legacy hidden derived notes if they still exist on disk. */
-export async function listIndexableTextFilesUnderAsync(
-  relPrefix: string,
-): Promise<Array<{ name: string; content: string }>> {
-  const safePrefix = normalizeFolderRelativePath(relPrefix, { allowQuotes: true });
-  const start = await resolveSafeAsync(safePrefix, 'existing', 'folder');
-  const out: Array<{ name: string; content: string }> = [];
-  await walkAsync(start, safePrefix, async (rel, full, entry) => {
-    if (!entry.isFile() || !detectFormat(entry.name) || !shouldIndexFilePath(rel)) return;
-    try {
-      if ((await fs.promises.stat(full)).size > MAX_INDEXABLE_BYTES) return;
-      out.push({ name: rel, content: decodeDirectTextBytes(rel, await fs.promises.readFile(full)) });
-    } catch { /* unreadable files are skipped; sync can surface them later */ }
-  }, { includeDerivedNotes: true });
-  out.sort((a, b) => (a.name < b.name ? -1 : 1));
-  return out;
-}
-
 /** Markdown sources a person can open from the tree under the absolute `root`.
  *  Dot-notes stay out the way the workspace listing keeps them out, so a
  *  hidden derived note is never reported as something the reader can review. */
@@ -433,7 +411,6 @@ async function walkAsync(
   dir: string,
   prefix: string,
   fn: (rel: string, full: string, ent: fs.Dirent) => Promise<void>,
-  opts: { includeDerivedNotes?: boolean } = {},
 ): Promise<void> {
   let entries: fs.Dirent[];
   try { entries = await fs.promises.readdir(dir, { withFileTypes: true }); }
@@ -455,8 +432,8 @@ async function walkAsync(
     if (entry.isDirectory() && isIndexExcludedDirName(entry.name)) continue;
     if (entry.isFile() && entry.name.startsWith('.')) {
       if (isDerivedScratchName(entry.name)) continue;
-      if (!opts.includeDerivedNotes && isDerivedNoteName(entry.name)) continue;
-      if (!opts.includeDerivedNotes && isLegacyDerivedNoteName(entry.name, legacyDerivedStems)) continue;
+      if (isDerivedNoteName(entry.name)) continue;
+      if (isLegacyDerivedNoteName(entry.name, legacyDerivedStems)) continue;
     }
     if (entry.isDirectory() && entry.name.endsWith('_files')) {
       const stem = entry.name.slice(0, -'_files'.length);
@@ -466,7 +443,7 @@ async function walkAsync(
     const rel = prefix ? `${prefix}/${entry.name}` : entry.name;
     const full = path.join(dir, entry.name);
     await fn(rel, full, entry);
-    if (entry.isDirectory()) await walkAsync(full, rel, fn, opts);
+    if (entry.isDirectory()) await walkAsync(full, rel, fn);
   }
 }
 

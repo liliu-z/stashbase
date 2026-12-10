@@ -7,7 +7,7 @@ import { errorDiagnostic } from '../error-diagnostics.ts';
  * These are the only data routes that work BEFORE a folder is open —
  * they live outside the `requireFolder` prefix gate. The `onSwitch`
  * listener wired in `server/state.ts` takes over once a folder is set
- * to bind the indexer and kick off the background sync.
+ * to kick off the background sync.
  */
 import express from 'express';
 import fs from 'node:fs';
@@ -33,11 +33,11 @@ import {
 import { filesystemPath } from '../filesystem-path.ts';
 import { forgetFolderTurnChanges } from '../turn-changes.ts';
 import { errorMessage, logger } from '../log.ts';
-import { cancelFolderSyncsAndWait, deleteFolderRuntimeState, indexer } from '../state.ts';
+import { cancelFolderSyncsAndWait, deleteFolderRuntimeState } from '../state.ts';
 import { clearRecordsUnder } from '../conversion-status.ts';
 import { cancelConversionsUnderAndWait } from '../conversion.ts';
 import { noteTreeChanged } from '../watcher.ts';
-import { deleteDerivedForSource, deleteDerivedUnderFolder, type DerivedCleanupStats } from '../derived-store.ts';
+import { deleteDerivedUnderFolder } from '../derived-store.ts';
 import { stopAgentRuntimesForFolder } from '../agent-contract.ts';
 import {
   projectCreateRequestSchema,
@@ -52,31 +52,19 @@ import { createStarterProject, StarterProjectError } from '../project-starter.ts
 
 const log = logger('routes/folder');
 
-function addDerivedCleanupStats(a: DerivedCleanupStats, b: DerivedCleanupStats): DerivedCleanupStats {
-  return { sources: a.sources + b.sources, artifacts: a.artifacts + b.artifacts };
-}
-
-async function cleanupDerivedForFolder(folderAbs: string, retainedRoots: readonly string[]): Promise<DerivedCleanupStats> {
-  let stats = deleteDerivedUnderFolder(folderAbs, retainedRoots);
-  try {
-    const indexed = await indexer.listDocuments(folderAbs);
-    for (const sourcePath of indexed) {
-      if (retainedRoots.some((root) => filesystemPath.contains(root, sourcePath))) continue;
-      stats = addDerivedCleanupStats(stats, deleteDerivedForSource(sourcePath));
-    }
-  } catch (err: unknown) {
-    log.warn(`derived cleanup: failed to list indexed files for ${folderAbs}:`, err);
-  }
+/** Prepared text for sources on disk and for every source recorded in the
+ *  derived manifest, so files already deleted from disk are cleaned too. */
+function cleanupDerivedForFolder(folderAbs: string, retainedRoots: readonly string[]): void {
+  const stats = deleteDerivedUnderFolder(folderAbs, retainedRoots);
   if (stats.artifacts > 0) {
     log.info(`derived cleanup: removed ${stats.artifacts} artifact(s) for ${stats.sources} source(s) under ${folderAbs}`);
   }
-  return stats;
 }
 
 async function cleanupRemovedProjectFolder(abs: string): Promise<void> {
   const retainedRoots = await configuredDescendantProjectRootsAsync(abs);
-  // Retire any in-flight MFS operation first so Remove cannot sit in a
-  // half-cleared window state until the daemon's global watchdog fires.
+  // Retire any queued or running reconcile first so it cannot prepare files
+  // for a folder that is being removed.
   await cancelFolderSyncsAndWait(abs);
   const cancelled = await cancelConversionsUnderAndWait(abs, retainedRoots);
   if (cancelled.length) {
@@ -84,12 +72,7 @@ async function cleanupRemovedProjectFolder(abs: string): Promise<void> {
   }
   try { clearRecordsUnder(abs, retainedRoots); }
   catch (err: unknown) { log.warn(`conversion-state cleanup failed for ${abs}:`, err); }
-  await cleanupDerivedForFolder(abs, retainedRoots);
-  // Clear its index rows + unbind from the daemon. deletePathPrefix is
-  // keyed by the absolute folder root.
-  await indexer.deletePathPrefix(abs);
-  try { await indexer.unbindFolder(abs); }
-  catch (err: unknown) { log.warn(`unbind on remove failed for ${abs}:`, err); }
+  cleanupDerivedForFolder(abs, retainedRoots);
   forgetFolderTurnChanges(abs, retainedRoots);
   // Best-effort secondary-cache cleanup (conversions / runtime warnings).
   try { await deleteFolderRuntimeState(abs); }
