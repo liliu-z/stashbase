@@ -22,7 +22,6 @@ import { createProjectFolder } from '../agent-projects.ts';
 import { createProjectInteractiveNote } from '../interactive-note.ts';
 import { errorMessage } from '../log.ts';
 import { filesystemPath } from '../filesystem-path.ts';
-import { indexer, syncFolderNow } from '../state.ts';
 import {
   createRetrieval,
   keywordFilesFromEvidence,
@@ -30,13 +29,12 @@ import {
   type Retrieval,
 } from '../retrieval/index.ts';
 import { attributedRequestSession } from '../agent-session-registry.ts';
-import type { IndexerStatus, SearchHit } from '../indexer.ts';
-import type { SyncResult } from '../sync.ts';
+import type { SearchHit } from '../../shared/search-results.ts';
 import { ProjectOperationError } from './errors.ts';
 import type { SearchTypeCategory } from '../../shared/search-types.ts';
 import type { ProjectKeywordFile } from '../../shared/search-results.ts';
 import { telemetry } from '../telemetry.ts';
-import { projectFileOperationOrigin, currentProjectDiagnosticScope, confirmProjectReindex } from '../project-request-scope.ts';
+import { projectFileOperationOrigin, currentProjectDiagnosticScope } from '../project-request-scope.ts';
 import { isSensitiveAgentReadPath } from '../agent-file-permissions.ts';
 import { diagnosticScope } from '../diagnostic-context.ts';
 import { writeDiagnosticStep, copyWriteDiagnosticErrorIds, writeDiagnosticErrorIds } from '../write-diagnostic-context.ts';
@@ -69,7 +67,6 @@ export interface ProjectOperations {
     folder?: string;
     pathPrefix?: string;
   }, signal?: AbortSignal): Promise<{ files: ProjectKeywordFile[]; totalMatches: number; truncated: boolean }>;
-  reindex(input?: { folder?: string }, signal?: AbortSignal): Promise<unknown>;
   /** Explicitly create and register a project without changing any conversation. */
   createProject(input: { name: unknown; location?: unknown }): Promise<unknown>;
   createInteractiveNote(input: { path: unknown; name?: unknown }): Promise<unknown>;
@@ -85,8 +82,6 @@ export interface ProjectOperationsDependencies {
   getProjectInfo: () => ProjectInfo;
   normalizeSearchScope: typeof normalizeProjectSearchScope;
   retrieval: Retrieval;
-  reindexFolder: (folder: string) => Promise<SyncResult>;
-  indexStatus: (folderRoot: string) => Promise<IndexerStatus>;
   createProject: typeof createProjectFolder;
   createInteractiveNote: typeof createProjectInteractiveNote;
   listDirectory: typeof listProjectDirectory;
@@ -103,8 +98,6 @@ const productionDependencies: ProjectOperationsDependencies = {
   getProjectInfo,
   normalizeSearchScope: normalizeProjectSearchScope,
   retrieval: createRetrieval(),
-  reindexFolder: (folder) => syncFolderNow(folder, { reason: 'mcp reindex', fresh: true }),
-  indexStatus: (folderRoot) => indexer.status(folderRoot),
   createProject: createProjectFolder,
   createInteractiveNote: createProjectInteractiveNote,
   listDirectory: listProjectDirectory,
@@ -227,14 +220,6 @@ export function createProjectOperations(
         totalMatches: files.reduce((total, file) => total + file.totalMatches, 0),
         truncated: result.truncated,
       };
-    },
-
-    async reindex({ folder } = {}) {
-      const { folderRoot } = await deps.normalizeSearchScope(folder, undefined);
-      await confirmProjectReindex(folderRoot);
-      const result = await deps.reindexFolder(folderRoot);
-      const status = await deps.indexStatus(folderRoot);
-      return { folders: [{ folder: folderRoot, ...result }], ...status };
     },
 
     createProject: (input) => asProjectOperation(() => deps.createProject(input)),

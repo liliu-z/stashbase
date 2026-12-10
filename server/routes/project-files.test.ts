@@ -15,9 +15,9 @@ import { fileSymlink } from '../__tests__/filesystem-links.ts';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { createProjectMcpServer } from '../../mcp/project-server.ts';
-import { withAgentProjectScope, confirmProjectReindex } from '../project-request-scope.ts';
+import { withAgentProjectScope, confirmSensitiveProjectRead } from '../project-request-scope.ts';
 
-test('project reads and maintenance use exact, temporary approvals on the originating chat', { timeout: 5_000 }, async (t) => {
+test('sensitive project reads use exact, temporary approvals on the originating chat', { timeout: 5_000 }, async (t) => {
   const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'stashbase-project-approval-'));
   const folder = path.join(scratch, 'project');
   const other = path.join(scratch, 'other');
@@ -28,10 +28,12 @@ test('project reads and maintenance use exact, temporary approvals on the origin
   await registerProjectFolderAsync(other);
   const normal = path.join(folder, 'notes.md');
   const secret = path.join(folder, '.env');
+  const localSecret = path.join(folder, '.env.local');
   const outside = path.join(other, 'notes.md');
   const alias = path.join(folder, 'config.txt');
   fs.writeFileSync(normal, 'ordinary notes\n');
   fs.writeFileSync(secret, 'fixture credential\n');
+  fs.writeFileSync(localSecret, 'second fixture credential\n');
   fs.writeFileSync(outside, 'other project\n');
   const hasAlias = fileSymlink(secret, alias, t);
 
@@ -43,16 +45,12 @@ test('project reads and maintenance use exact, temporary approvals on the origin
     close() { this.emit('close'); }
   }();
   let turbo = false;
-  let reindexed = 0;
   const id = 'sensitive-read-test';
   registerAttributedAgentSession(id, {
     agentId: 'codex', windowId: 'approval-window', boundFolder: () => folder, turnInFlight: () => true,
   }, socket, () => turbo);
   t.after(() => unregisterAttributedAgentSession(id));
-  const operations = createProjectOperations({
-    reindexFolder: (async () => { reindexed++; return {}; }) as never,
-    indexStatus: (async () => ({})) as never,
-  });
+  const operations = createProjectOperations();
   const app = express();
   app.use(express.json());
   mount(app, operations);
@@ -64,7 +62,6 @@ test('project reads and maintenance use exact, temporary approvals on the origin
   const base = `http://127.0.0.1:${address.port}/api/project`;
   const headers = { 'x-stashbase-agent-session-id': id };
   const read = (source: string) => fetch(`${base}/file?path=${encodeURIComponent(source)}`, { headers });
-  const reindex = () => fetch(`${base}/reindex`, { method: 'POST', headers: { ...headers, 'content-type': 'application/json' }, body: JSON.stringify({ folder }) });
   const reply = (card: Card, allow: boolean, scope?: 'session') => socket.emit('message', JSON.stringify({ t: 'permission-reply', id: card.id, allow, ...(scope ? { scope } : {}) }));
   const cardFor = () => once(socket, 'outbound').then(([card]) => card as Card);
 
@@ -99,16 +96,7 @@ test('project reads and maintenance use exact, temporary approvals on the origin
   socket.send(JSON.stringify({ t: 'turn-end', isError: false }));
   socket.send(JSON.stringify({ t: 'turn-start' }));
 
-  const maintenanceCard = cardFor();
-  const rebuilding = reindex();
-  const operation = await maintenanceCard;
-  assert.equal(operation.name, 'Reindex');
-  assert.equal(reindexed, 0);
-  reply(operation, true);
-  assert.equal((await rebuilding).status, 200);
-  assert.equal(reindexed, 1);
-
-  // Session grant remembers the approved sensitive file for this chat, and Turbo skips both prompts.
+  // Session grant remembers the approved sensitive file for this chat, and Turbo skips the prompt.
   const sessionCard = cardFor();
   const sessionRead = read(secret);
   reply(await sessionCard, true, 'session');
@@ -118,8 +106,6 @@ test('project reads and maintenance use exact, temporary approvals on the origin
 
   turbo = true;
   assert.match(await (await read(secret)).text(), /fixture credential/, 'Turbo skips sensitive read prompts');
-  assert.equal((await reindex()).status, 200, 'Turbo skips reindex prompts');
-  assert.equal(reindexed, 2);
   turbo = false;
 
   const [fromClient, fromServer] = InMemoryTransport.createLinkedPair();
@@ -130,21 +116,21 @@ test('project reads and maintenance use exact, temporary approvals on the origin
   await client.connect(fromClient);
   const abort = new AbortController();
   const callCard = cardFor();
-  const pendingTool = client.callTool({ name: 'reindex', arguments: { folder } }, undefined, { signal: abort.signal });
+  const pendingTool = client.callTool({ name: 'read_file', arguments: { path: localSecret } }, undefined, { signal: abort.signal });
   const cancelledApproval = await callCard;
   const withdrawal = cardFor();
   abort.abort();
   await assert.rejects(pendingTool);
   const terminal = await Promise.race([withdrawal, wait(300).then(() => undefined)]);
   assert.equal(terminal?.t, 'tool-result', 'MCP cancellation withdraws the host card');
+  assert.equal(cancelledApproval.name, 'Read');
   reply(cancelledApproval, true);
-  assert.equal(reindexed, 2);
 
   let release!: () => void;
   const beforePathCheck = new Promise<void>(resolve => { release = resolve; });
   const oldTurn = withAgentProjectScope(id, async () => {
     await beforePathCheck;
-    await confirmProjectReindex(folder);
+    await confirmSensitiveProjectRead(localSecret);
   });
   socket.send(JSON.stringify({ t: 'turn-end', isError: false }));
   socket.send(JSON.stringify({ t: 'turn-start' }));
@@ -153,7 +139,7 @@ test('project reads and maintenance use exact, temporary approvals on the origin
     oldTurn.then(() => undefined, (reason: { code?: string }) => reason.code),
     wait(300).then(() => undefined),
   ]);
-  assert.equal(stale, 'REINDEX_APPROVAL_REQUIRED', 'an operation captured by the previous turn cannot open a card in the new one');
+  assert.equal(stale, 'READ_APPROVAL_REQUIRED', 'an operation captured by the previous turn cannot open a card in the new one');
 });
 
 test('project search validates and forwards file-type filters', async (t) => {

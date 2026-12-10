@@ -265,7 +265,6 @@ export function buildOpenCodeConfig(
     stashbase_delete_file: 'ask',
     stashbase_create_project: 'ask',
     stashbase_create_interactive_note: 'ask',
-    stashbase_reindex: 'allow', // The scoped host operation owns its approval.
     // Keep Default on one native agent for the project.
     task: 'deny',
   } as NonNullable<Config['permission']> & Record<string, 'ask' | 'allow' | 'deny'>;

@@ -226,7 +226,7 @@ function claudeSessionApprovalKey(
   input: Record<string, unknown>,
   cwd: string | null,
 ): SessionApprovalKey | null {
-  if (name === QUESTION_TOOL || name === 'mcp__stashbase__create_project' || name === 'mcp__stashbase__reindex') {
+  if (name === QUESTION_TOOL || name === 'mcp__stashbase__create_project') {
     return null;
   }
   if (name === 'mcp__stashbase__move_file') {
@@ -921,8 +921,6 @@ export class AgentSession implements AttributedAgentSession {
       // Clarifying questions stay interactive even in Turbo mode.
     } else if (this.access === 'turbo') {
       return { behavior: 'allow', updatedInput: input };
-    } else if (name === 'mcp__stashbase__reindex') {
-      return { behavior: 'allow', updatedInput: input }; // The project operation shows the approval card.
     } else {
       const projectEdit = name.startsWith('mcp__stashbase__') && isStashbaseWorkspaceEdit({
         input: { server: 'stashbase', tool: name.slice('mcp__stashbase__'.length), arguments: input },

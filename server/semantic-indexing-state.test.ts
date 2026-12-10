@@ -16,7 +16,6 @@ import {
 import type { Indexer } from './indexer.ts';
 import { filesystemPath } from './filesystem-path.ts';
 import { MfsDaemonRetiringError } from './mfs-daemon.ts';
-import { createProjectOperations } from './project-operations/index.ts';
 
 const noSources = async (): Promise<FolderSourceInventory> => ({
   sources: [], unreadableDirectories: [], cancelled: false, inventoryMs: 0, cleanupMs: 0, discoveryMs: 0,
@@ -94,14 +93,6 @@ test('a known write queues a fresh scan that later requests can share', async (t
   const held = new Promise<void>((resolve) => { releaseScan = resolve; });
   const started = new Promise<void>((resolve) => { markStarted = resolve; });
   let scans = 0;
-  const status = {
-    total: 1, indexed: 1, pendingCount: 0, pending: [], orphanedCount: 0, orphaned: [],
-    upToDate: true, indexReady: true,
-  };
-  const operations = createProjectOperations({
-    normalizeSearchScope: async () => ({ folderRoot: folder }),
-    indexStatus: async () => status,
-  });
   t.mock.method(indexer, 'bindFolder', async () => undefined);
   t.mock.method(indexer, 'listDocuments', async () => {
     if (++scans === 1) {
@@ -115,16 +106,12 @@ test('a known write queues a fresh scan that later requests can share', async (t
   const older = syncFolderNow(folder);
   await started;
   fs.writeFileSync(path.join(folder, 'new.md'), 'written during the older scan');
-  const reindex = operations.reindex({ folder });
-  // Let MCP resolve its folder and enqueue before sending the other requests.
-  await new Promise<void>((resolve) => setImmediate(resolve));
   const afterWrite = syncFolderNow(folder, { fresh: true });
   const later = syncFolderNow(folder);
   releaseScan();
-  const [original, mcp, fresh, joined] = await Promise.all([older, reindex, afterWrite, later]);
+  const [original, fresh, joined] = await Promise.all([older, afterWrite, later]);
   assert.deepEqual(original.added, []);
   assert.deepEqual(fresh.added, ['new.md']);
-  assert.deepEqual(mcp, { folders: [{ folder, ...fresh }], ...status });
   assert.deepEqual(joined, fresh);
   assert.equal(scans, 2);
 });

@@ -226,7 +226,6 @@ const CODEX_AUTO_APPROVED_STASHBASE_TOOLS = [
   'list_projects',
   'list_directory',
   'read_file',
-  'reindex',
   'search_project',
 ];
 

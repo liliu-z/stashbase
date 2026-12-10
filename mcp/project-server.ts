@@ -182,13 +182,6 @@ export function createProjectMcpServer(opts: ProjectMcpServerOptions): Server {
       };
     }
 
-    if (req.params.name === 'reindex') {
-      const result = await operations.reindex({ folder }, signal);
-      return {
-        content: [{ type: 'text', text: JSON.stringify(result, null, 2) }],
-      };
-    }
-
     if (req.params.name === 'create_project') {
       const result = await operations.createProject({
         name: args.name,
@@ -481,31 +474,6 @@ const BUILTIN_TOOLS = [
           },
         },
         required: ['name'],
-      },
-    },
-    {
-      name: 'reindex',
-      description:
-        'Rebuild this project’s search index as a maintenance action. In an Agent chat, this requires approval. ' +
-        'Reconcile search data with the files currently on disk, then report ' +
-        'index health. StashBase file tools update the index themselves when possible; ' +
-        'call this after bulk external changes or when a file tool returns an index warning. ' +
-        'You do NOT need to say what changed: the sweep offers every admitted text ' +
-        'projection to MFS, which identifies unchanged content, and removes identities ' +
-        'missing from disk. A rename is reported as an old removal plus a new add or update. ' +
-        'Requires `folder`, the absolute root of one registered project. Only that folder is traversed. ' +
-        'Returns `{folders: [{folder, added, modified, removed, failed}], ' +
-        'total, indexed, pendingCount, pending, upToDate}` — the totals come from a ' +
-        'same-project index-status check run after the sweep.',
-      inputSchema: {
-        type: 'object',
-        properties: {
-          folder: {
-            type: 'string',
-            description: 'Absolute folder root from list_projects to reconcile. Required; only this project is reconciled.',
-          },
-        },
-        required: ['folder'],
       },
     },
   ];

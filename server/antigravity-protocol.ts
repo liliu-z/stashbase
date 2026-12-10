@@ -169,7 +169,7 @@ export function antigravityErrorFromStderr(stderr: string): string {
 /** StashBase's own MCP tools, which the routing policy names. */
 const STASHBASE_TOOLS = new Set([
   'list_projects', 'list_directory', 'read_file', 'write_file', 'edit_file',
-  'move_file', 'delete_file', 'search_project', 'create_project', 'create_interactive_note', 'reindex',
+  'move_file', 'delete_file', 'search_project', 'create_project', 'create_interactive_note',
 ]);
 const STASHBASE_READ_TOOLS = new Set(['list_projects', 'list_directory', 'read_file', 'search_project']);
 const STASHBASE_WRITE_TOOLS = new Set(['write_file', 'edit_file', 'create_interactive_note']);
@@ -200,7 +200,6 @@ type AntigravityToolKind =
   | 'stashbase-read'
   | 'stashbase-write'
   | 'stashbase-other'
-  | 'maintenance'
   | 'file-write'
   | 'command'
   | 'network'
@@ -227,7 +226,6 @@ export interface ClassifiedTool {
 export function classifyAntigravityTool(call: AntigravityToolCall): ClassifiedTool {
   const stashbase = stashbaseToolCall(call);
   if (stashbase) {
-    if (stashbase.tool === 'reindex') return { kind: 'maintenance', stashbase };
     const kind = STASHBASE_READ_TOOLS.has(stashbase.tool)
       ? 'stashbase-read'
       : STASHBASE_WRITE_TOOLS.has(stashbase.tool) ? 'stashbase-write' : 'stashbase-other';
@@ -284,7 +282,6 @@ export function antigravityToolDecision(
   switch (tool.kind) {
     case 'read':
     case 'stashbase-read':
-    case 'maintenance':
       return 'allow';
     case 'file-read':
       return isOrdinaryProjectRead(tool.path, cwd).then(allowed => allowed ? 'allow' : 'ask');
