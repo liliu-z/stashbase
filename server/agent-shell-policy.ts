@@ -165,6 +165,7 @@ function isSafeReadOnlySegment(segment: string[], windows: boolean): boolean {
   const allowed = windows ? WINDOWS_READ_ONLY_PROGRAMS : POSIX_READ_ONLY_PROGRAMS;
   if (!allowed.has(program)) return false;
   if (program === 'git') return isSafeGitSegment(args);
+  if (windows && args.some((arg) => arg.startsWith('-') && arg.includes(':'))) return false;
   if (program === 'date') return args.every((arg) => arg === '-u' || arg.startsWith('+'));
   if (windows && (program === 'cat' || program === 'type' || program === 'get-content' || program === 'gc')) {
     if (args.some((arg) => /^-w/i.test(arg))) return false;
@@ -257,6 +258,15 @@ export function isReadOnlyShellSyntax(command: string, platform: NodeJS.Platform
   return segments.every((segment) => isSafeReadOnlySegment(segment, windows));
 }
 
+/** Reject Windows PowerShell PSDrives (`env:`, `hkcu:`, etc.), drive-relative
+ * paths (`C:foo`), NTFS alternate data streams (`file:stream`), and UNC paths. */
+function isUnsafeWindowsOperand(operand: string): boolean {
+  if (operand.startsWith('\\\\') || operand.startsWith('//')) return true;
+  if (!operand.includes(':')) return false;
+  if (!/^[A-Za-z]:[\\/]/.test(operand)) return true;
+  return operand.slice(2).includes(':');
+}
+
 /** Full Auto-mode read-only command check: safe read-only syntax AND every
  * working directory and file operand verified inside the bound project with
  * no sensitive paths or parent traversal. */
@@ -275,6 +285,7 @@ export async function isSafeProjectReadOnlyCommand(
   }
   if (!projectFolder) return false;
   if (commandCwd?.split(/[\\/]/).includes('..')) return false;
+  if (windows && commandCwd && isUnsafeWindowsOperand(commandCwd)) return false;
   let cwd: string;
   try {
     cwd = filesystemPath.absolute(commandCwd || projectFolder, projectFolder);
@@ -286,6 +297,7 @@ export async function isSafeProjectReadOnlyCommand(
     const operands = segmentPathOperands(segment, windows);
     if (operands === null) return false;
     for (const operand of operands) {
+      if (windows && isUnsafeWindowsOperand(operand)) return false;
       if (!await isOrdinaryProjectRead(operand, projectFolder, cwd)) return false;
     }
   }
