@@ -259,12 +259,18 @@ export function isReadOnlyShellSyntax(command: string, platform: NodeJS.Platform
 }
 
 /** Reject Windows PowerShell PSDrives (`env:`, `hkcu:`, etc.), drive-relative
- * paths (`C:foo`), NTFS alternate data streams (`file:stream`), and UNC paths. */
+ * paths (`C:foo`), NTFS alternate data streams (`file:stream`), UNC paths, and
+ * backslash escapes that hide parent traversal or sensitive names under Git Bash. */
 function isUnsafeWindowsOperand(operand: string): boolean {
   if (operand.startsWith('\\\\') || operand.startsWith('//')) return true;
-  if (!operand.includes(':')) return false;
-  if (!/^[A-Za-z]:[\\/]/.test(operand)) return true;
-  return operand.slice(2).includes(':');
+  if (operand.includes(':')) {
+    if (!/^[A-Za-z]:[\\/]/.test(operand) || operand.slice(2).includes(':')) return true;
+  }
+  if (operand.includes('\\')) {
+    const unescaped = operand.replace(/\\(.)/g, '$1');
+    if (unescaped.split(/[\\/]/).includes('..') || isSensitiveAgentReadPath(unescaped)) return true;
+  }
+  return false;
 }
 
 /** Full Auto-mode read-only command check: safe read-only syntax AND every

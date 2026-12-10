@@ -102,15 +102,14 @@ test('Auto allows verified read-only project commands and asks for writes, escap
   ];
   for (const command of manual) {
     assert.equal(await decide(command), 'card_shown', command);
+    assert.equal(await isSafeProjectReadOnlyCommand(command, project, undefined, 'win32'), false, `win32: ${command}`);
   }
   assert.equal(await decide('cat notes.md', { command: 'cat notes.md', directories: ['/outside'] }), 'card_shown');
   for (const winUnsafe of [
-    'Get-ChildItem env:',
     'Get-ChildItem -Path:env:',
     'Get-Content -LiteralPath:C:\\secret.txt',
     'type C:secret.txt',
     'cat notes.md:stream',
-    'type \\\\server\\share\\a.txt',
   ]) {
     assert.equal(await isSafeProjectReadOnlyCommand(winUnsafe, project, undefined, 'win32'), false, winUnsafe);
   }
