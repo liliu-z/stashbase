@@ -797,11 +797,15 @@ The updater re-enables the window and can be retried after the draft is resolved
   deltas cannot cross session, message, or turn boundaries.
 - Project agent preferences are explicit choices in Node-owned app config, keyed
   by registered project scope. Readiness and history restore never write them.
-  Model and thinking effort are stored separately per agent in that project.
+  Model and thinking effort are stored separately per agent in that project;
+  permission mode (`auto` | `turbo`) is stored per project alongside the
+  user-wide `lastSelectedAccessMode` (also editable in Settings → Agents).
   Explicit changes atomically update the project and user-wide `lastSelectedModels`
-  / `lastSelectedEfforts` maps. The preferences response supplies `defaultModels`
-  and `defaultEfforts`, using existing remembered project choices where an agent
-  has no user-wide value. Renderer seeding overlays project choices on those maps;
+  / `lastSelectedEfforts` / `lastSelectedAccessMode` fields. The preferences
+  response supplies `defaultModels`, `defaultEfforts`, and `defaultAccessMode`,
+  using existing remembered project choices where no user-wide value exists
+  and falling back to `auto` for absent or retired mode values. Renderer seeding
+  overlays project choices on those defaults;
   explicit null resets override inherited values. Switching agents and restoring
   history do not replace another agent's defaults. Removing
   a project retains the user-wide choices. Composer choices

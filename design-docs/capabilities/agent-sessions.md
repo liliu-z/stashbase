@@ -99,11 +99,12 @@ for unsent text.
 - Requested output may also live outside the project. The agent creates or
   modifies those files through native tools under the selected runtime's
   permissions, without requiring import or moving the conversation. Native
-  writes remain available; StashBase Agent asks for them in Ask, Edit, and Auto, while
-  Plan refuses changes. Project text content changes use project file tools; Claude
-  refuses a native text write whose target resolves inside the project, in every
-  mode, and directs the agent to those tools. External
-  files do not become project search results or participate in project turn review.
+  writes remain available; Auto asks for external writes (with per-chat folder
+  memory) while Turbo runs them without prompting. Project text content changes
+  use project file tools; Claude refuses a native text write whose target
+  resolves inside the project, in every mode, and directs the agent to those
+  tools. External files do not become project search results or participate in
+  project turn review.
 - An authorized project file deletion prefers the project deletion tool. If
   that tool is unavailable or explicitly cannot handle the file type, the agent
   can delete the same exact path with native tools under runtime permissions.
@@ -189,22 +190,17 @@ for unsent text.
   were and remain the file's one copy. Reopened passages locate only
   an unambiguous exact match; unavailable or ambiguous text reports that the
   passage could not be located instead of guessing.
-- Antigravity offers Auto, Ask, Edit, and Plan. Running for StashBase, it
-  cannot ask the reader itself, so StashBase reviews each tool call before it
-  runs. Verified ordinary project reads pass. A native read of a sensitive or
-  external path asks the reader. Edit passes ordinary changes inside the project. Auto is
-  StashBase's own rule set rather than Antigravity's, whose Auto refuses
-  StashBase's tools and asks no one: it also passes recognized read commands
-  with verified project operands in a restricted POSIX syntax, plus web searches and page reads whose
-  address carries no query. Plan refuses changes. Anything else shows the same
-  approval card the other runtimes use, and an unanswered card never becomes a
-  grant. A command approval also offers to allow all commands for this open
-  chat, including terminal input, file changes and network access through commands.
-  That explicit grant lasts across turns, applies only to command tools, and
-  resets when the permission mode changes or the chat reconnects. Other tools
-  keep their existing rules, and Plan still refuses commands.
-  Unknown command syntax/options, Git commands that may invoke configured
-  helpers, and Windows shell commands ask unless that session grant applies.
+- Antigravity offers **Auto** and **Turbo**. Running for StashBase, it cannot
+  ask the reader itself, so StashBase reviews each tool call before it runs.
+  In Auto, ordinary project reads and searches, ordinary project writes,
+  verified read-only project commands (including safe Git inspection), web
+  searches, and query-free page reads pass automatically. Anything else shows
+  the shared approval card with a per-chat remember option (scoped by command
+  family, external directory, web host, project moves/deletes, or tool name),
+  and an unanswered card never becomes a grant. Per-chat grants last across
+  turns and reset when the permission mode changes or the chat reconnects.
+  In Turbo, all tool calls pass without prompting while protected workspace
+  directories (`.git`, `.stashbase`) remain unwritable.
   Antigravity's messages carry text only, so attachments reach it as
   file paths it reads with its own tools, as they do for Claude and Codex.
 - A runtime that advertises attachments accepts ordinary local files through the
@@ -325,71 +321,54 @@ for unsent text.
   in both Chat and Documents assistance. It requires an observed successful
   completion; missing native-history outcomes never imply success. Disclosure
   choices belong to the open conversation, without changing native history.
-- Allow applies to its pending action only. Codex also offers Allow for this chat
-  and Always allow when the native request supports those durations. The choice
-  remembers that permission with Codex; it does not approve unrelated actions.
-  StashBase Agent offers **Allow moves for this chat** on a project
-  `move_file` approval. It applies to later moves in that project until the
-  mode changes or the chat is reopened. The native shell uses single-action
-  approvals.
-  Antigravity's separate Allow all commands this session choice grants the
-  command scope described above; it never grants all tools or persists to disk.
-  Computer Use app access and Auto's review of a particular action remain separate,
-  and a denied review retains its explanation. Stop cancels unanswered approvals,
-  retires model/tool work, and preserves transcripts and completed file edits.
-  Cancellation is confirmed before reporting Stopped; it does not roll back edits.
+- Every runtime offers two permission modes: **Auto** and **Turbo**.
+  - **Auto** is designed for sensible defaults with minimal repeated prompts:
+    ordinary project reads, directory searches, and project document writes pass
+    automatically across all runtimes. StashBase Agent and Antigravity also pass
+    verified read-only project commands (including safe Git inspection) and
+    query-free public web reads; StashBase Agent reviews query-bearing web
+    fetches against the current request within a five-second decision deadline
+    (uncertain, failed, or overdue reviews ask the reader; already-dispatched
+    reviews finish within their bounded budget so usage settles, and late answers
+    never grant access). Claude runs with its native Auto mode (falling back
+    gracefully to local Auto rules when native Auto is unavailable) while
+    guarding sensitive and external native reads. Codex runs in its workspace
+    sandbox with its native `auto_review` reviewer and automatically accepts
+    workspace file changes and StashBase MCP edits.
+  - When an action still asks in Auto (destructive moves or deletions, write or
+    execution shell commands, external reads/writes, sensitive files, or
+    unfamiliar tools), the approval card offers both **Allow** (once) and a
+    per-chat remember option (**Allow for this chat**, or **Allow moves/deletes
+    for this chat**; Codex also offers **Always allow** when the native request
+    supports it). Remembered grants cover similar actions (matching command
+    families, external directories, web hosts, project moves/deletes, exact
+    sensitive paths, or native permission suggestions) across turns until the
+    permission mode changes or the chat closes/reconnects. Stop cancels
+    unanswered approvals, retires model/tool work, and preserves transcripts
+    and completed file edits; cancellation never rolls back edits.
+  - **Turbo** runs all tool calls without asking for approval (including host
+    sensitive-read and search-index rebuild checks). StashBase Agent uses its
+    unprompted agent profile; Claude uses native `bypassPermissions` while
+    skipping the read guard; Codex uses `approvalPolicy: 'never'` with
+    `danger-full-access`; Antigravity approves tool calls in its hook.
+    Protected workspace directories (`.git`, `.stashbase`) stay unwritable,
+    Claude's in-project native-write redirect to versioned MCP tools stays
+    active without prompting, and clarifying questions (`AskUserQuestion`)
+    remain interactive.
+  - Permission mode is remembered per project and as a user-wide default
+    configurable in **Settings → Agents** (defaulting to **Auto** when unset).
+    New projects and scheduled runs inherit the saved default (including
+    **Turbo** when chosen). Switching agents in an unsent chat keeps the
+    current mode. A mode change applies between turns, including when a
+    conversation resumes; a rejected native mode change restores the actual
+    mode and explains the failure without running a waiting prompt under the
+    old permissions.
 - Project file reads and listings pass when the target is an ordinary path in
   the bound project. Sensitive names such as environment files, private keys
-  and credential stores require confirmation, including when a link points to
-  one. Project search omits sensitive results from Chat. External paths require
-  native file access and its approval. Read approval applies to one request.
-  Rebuild the search index is a separate maintenance approval in an Agent chat.
-  Plan refuses a rebuild. The reader can still start maintenance in the Workbench.
-- StashBase Agent offers Auto, Ask, Edit, and Plan. Ask confirms changes and commands; Edit
-  approves only ordinary project document writes and asks for other actions.
-  Auto also approves those writes and uses the default model to review routine
-  web fetches against the current user request. Standalone shell location
-  queries run without a review. Other commands and native external or sensitive
-  reads ask the reader directly. For ordinary project access, StashBase Agent
-  prioritizes the project tools for reading files, listing directories, and
-  searching content. It also routes supported implicit whole-file text reads
-  to the project file tool after verifying the target. Explicit shell requests,
-  native directory listings and on-disk searches retain their own permission
-  checks so the operation follows the requested visibility and matching rules.
-  A native read of an external path asks once for that call when the runtime's
-  two checks refer to the same target. A later read asks again.
-  Uncertain, failed, or five-second overdue reviews ask the reader instead.
-  That decision deadline prevents new review dispatch, but an already dispatched
-  review finishes within its own bounded output and time budget so its actual
-  usage can settle. A late answer never authorizes an action, including after
-  manual approval, Stop, or a new turn. Application shutdown cancels remaining work.
-  Deletion, project creation, and unfamiliar tools retain explicit approval.
-  Project moves require the reader to approve the pending move or grant moves
-  for the current chat.
-  Reviews have no tools and share the current turn's usage allowance. Plan reads
-  and explores without writes or commands. A mode change applies between turns,
-  including when a conversation resumes.
-- The permission menu shares mode names but describes each agent's actual
-  rules. Auto does not mean allowing every tool or eliminating every approval.
-  Claude uses native rules and its own Auto reviewer. Its Chat hook asks for
-  protected native file reads and for content searches whose file cannot be
-  verified. Its Ask mode can reuse
-  native grants, Edit can allow file commands as well as file tools, and Plan
-  requests outside native plan rules may still ask. Native fallback updates
-  the selected mode with a visible notice. A rejected mode change restores the
-  actual mode and explains the failure; a prompt waiting on that change does
-  not run under the old permissions.
-- Codex allows actions inside its native sandbox in both Ask and Edit. Approval
-  requests outside that authority go to the reader in Ask/Edit and to Codex's
-  reviewer in Auto when eligible. Some requests still ask; a review denial
-  remains visible. Plan uses a read-only sandbox and can request additional
-  access. Codex applies a changed mode on the next turn of the current conversation.
-  Switching from Auto to Ask routes subsequent approval requests to the reader;
-  it does not retry an action that was already denied.
-- A new chat starts each agent in Auto, or in Edit where Auto is not offered;
-  Ask is only a choice, never the starting point while either exists. The mode belongs to its agent: switching agents in an
-  unsent chat restores the mode that agent was last left in there, so one
-  agent's choice never carries to another.
+  and credential stores require confirmation in Auto (with per-chat memory for
+  that path) and pass automatically in Turbo. Project search omits sensitive
+  results from Chat. Rebuild the search index asks in Auto and runs without
+  prompting in Turbo; the reader can still start maintenance in the Workbench.
 - A reply may cite a passage in a project file with a link carrying a short
   quoted phrase. Opening it shows the file in Documents and locates that
   phrase; when the file no longer holds it, the file stays open and says so.

@@ -25,11 +25,14 @@ shows each installed runtime's version, any newer release, and an **Update**
 that runs the runtime's own updater in place. Release checks follow
 **Check for updates automatically**.
 
-Antigravity asks before changing files or running commands the same way the
-others do, and offers Auto, Ask, Edit, and Plan. Its Auto is StashBase's: it
-also runs commands that only read, searches the web, and reads pages, and still
-asks before other commands. Its chat list lives in StashBase: removing a chat
-there leaves the conversation in Antigravity.
+Every agent offers **Auto** and **Turbo** permission modes (with a user-wide
+default in **Settings → Agents** for new projects). **Auto** runs ordinary
+project reads, searches, writes, safe read-only commands, and routine public
+web reads automatically, and lets approval cards remember similar actions for
+the rest of the chat. **Turbo** runs without asking for approval while keeping
+protected directories (`.git`, `.stashbase`) intact. Antigravity's chat list
+lives in StashBase: removing a chat there leaves the conversation in
+Antigravity.
 
 If you can't use any of them, the built-in **StashBase Agent** provides a fallback
 with free credits. Sign in to StashBase from the bottom of the sidebar or

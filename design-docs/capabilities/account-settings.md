@@ -110,8 +110,10 @@ platform capabilities stay named and disabled in navigation.
   application shutdown clear the corresponding marks. System permissions may
   suppress OS badges, and Linux desktops without a tray/launcher host may omit
   these surfaces without interrupting work.
-- **Agents:** runtime installation, connection, and updates for StashBase Agent, Codex,
-  Claude, and Antigravity. An Open account shortcut leads to account settings. An installed runtime shows its
+- **Agents:** default permission mode (**Auto** or **Turbo**, inherited by new
+  projects and persisted across restarts), plus runtime installation,
+  connection, and updates for StashBase Agent, Codex, Claude, and Antigravity.
+  An Open account shortcut leads to account settings. An installed runtime shows its
   version and offers Update when StashBase can select the resulting installation.
   Install uses the provider's official native installer. Update uses that
   installer or the native installation's own updater. Updating an npm installation selects the
