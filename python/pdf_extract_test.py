@@ -26,15 +26,21 @@ def _interrupted_batch(interruption, out_queue, args, fallback_reason):
         os._exit(86)
 
 
-def _ocr_picture_only_page(pdf: str, wrapped: bool) -> str:
+def _ocr_picture_only_page(pdf: str, wrapped: bool) -> tuple[str, str]:
     # Runs in a fresh process: other tests replace the pymupdf modules here.
     import pymupdf4llm
+    from pymupdf4llm.helpers.document_layout import select_ocr_function
+    from pymupdf4llm.ocr.detect_rapidocr import detect_rapidocr_backend
+    selected = select_ocr_function()
+    engine = f"{getattr(selected, '__module__', None)} ({detect_rapidocr_backend()})"
+    if not callable(selected):
+        return engine, "no OCR engine"
     options = {"ocr_function": pdf_extract._ocr_function_allowing_empty_pages()} if wrapped else {}
     try:
         chunks = pymupdf4llm.to_markdown(pdf, pages=[0], page_chunks=True, force_ocr=True, **options)
     except TypeError as err:
-        return f"TypeError: {err}"
-    return f"converted {len(chunks)} page"
+        return engine, f"TypeError: {err}"
+    return engine, f"converted {len(chunks)} page"
 
 
 def full_ocr(img):
@@ -458,12 +464,18 @@ class PdfExtractTests(unittest.TestCase):
                 page.insert_image(page.rect, pixmap=pymupdf.Pixmap(pymupdf.csRGB, width, height, samples, False))
                 document.save(pdf)
             with ProcessPoolExecutor(1, mp_context=multiprocessing.get_context("spawn")) as pool:
-                unwrapped = pool.submit(_ocr_picture_only_page, str(pdf), False).result(timeout=120)
-                wrapped = pool.submit(_ocr_picture_only_page, str(pdf), True).result(timeout=120)
-            # If this fails, pymupdf4llm handles empty OCR results itself and
-            # pdf_extract._ocr_function_allowing_empty_pages can be removed.
-            self.assertIn("'NoneType' object is not iterable", unwrapped)
-            self.assertEqual(wrapped, "converted 1 page")
+                engine, unwrapped = pool.submit(_ocr_picture_only_page, str(pdf), False).result(timeout=120)
+                _engine, wrapped = pool.submit(_ocr_picture_only_page, str(pdf), True).result(timeout=120)
+        if wrapped == "no OCR engine":
+            self.skipTest("no OCR engine is installed (pnpm setup:python-extract)")
+        self.assertEqual(wrapped, "converted 1 page")
+        # The crash is in pymupdf4llm's RapidOCR onnxruntime backend, which the
+        # app installs; other engines (or none, as in source CI) never raise it.
+        if engine != "pymupdf4llm.ocr.rapidocr_api (rapidocr_onnxruntime)":
+            self.skipTest(f"the crash needs RapidOCR's onnxruntime backend; this environment uses {engine}")
+        # If this fails, pymupdf4llm handles empty OCR results itself and
+        # pdf_extract._ocr_function_allowing_empty_pages can be removed.
+        self.assertIn("'NoneType' object is not iterable", unwrapped)
 
     def test_empty_ocr_wrapper_keeps_rich_output_and_raises_other_ocr_errors(self) -> None:
         def install(engine) -> None:
