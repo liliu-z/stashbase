@@ -76,7 +76,7 @@ in provider history; absence is not evidence of source use.
 | `agent_setup_result` | Agent setup settles or connection fails | `runtime`, `stage`, `outcome`, optional failure stage and diagnostic |
 | `agent_setup_stage` | Discovery, installation, authentication or MCP stage starts or succeeds | `runtime`, `attempt_id`, `stage`, `outcome` |
 | `application_error` | Host, renderer, agent or native failure | `source`, `operation`, optional `runtime`, detailed `diagnostic`, `occurrences` |
-| `application_warning` | Operation degraded but continued, such as a saved file that could not be indexed, a refused (4xx) request, or an agent that is not ready | Same as `application_error` |
+| `application_warning` | Operation degraded but continued, such as a project folder that could not be read, a refused (4xx) request, or an agent that is not ready | Same as `application_error` |
 
 `app_active` and each document activity/format category are limited to once per UTC
 minute across windows. They are not heartbeats. Idle background processes,
@@ -172,7 +172,7 @@ The waiting-ready stage cannot by itself distinguish module loading, OS scanning
 or another child-process stall.
 
 Allowance-query failures keep the local response status separate from the
-upstream status/request ID or original network cause. Daemon and agent startup
+upstream status/request ID or original network cause. Agent startup
 exit diagnostics retain a bounded stderr tail and available exit code/signal.
 OpenCode startup stages are `prepare`, `spawn`, `waiting_ready`, `ready`, and
 `cleanup` (retirement failed). Elapsed time covers preparation through settlement,
@@ -181,10 +181,7 @@ observed. Optional `timings` separates monotonic, rounded-millisecond
 `prepare_ms` (including private configuration/directories), `spawn_ms`,
 `ready_wait_ms` and `cleanup_ms`. Only entered phases are reported; old builds
 omit these measurements. The ready timeout begins after process creation, so
-total startup latency alone cannot identify a slow child. MFS timeout messages
-likewise retain preparation, spawn and readiness duration, plus `timer_lag_ms`
-for watchdog delivery after its deadline. Callback lateness identifies a delayed
-observation, not its OS-level cause.
+total startup latency alone cannot identify a slow child.
 Successful starts are retained as the latency denominator. A listening
 announcement confirms the expected local address, not usable models or completed
 work. Each physical retry has a new attempt ID and points to its failed attempt;

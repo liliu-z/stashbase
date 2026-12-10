@@ -1663,7 +1663,7 @@ move and receipts. Desktop files go to `FileImport`'s `drop`, which uploads with
 the `dir` field. `server/routes/file-mutations.test.ts` covers file and folder
 moves into a folder and back, links into and out of the moved entry, a taken
 name, a missing or non-folder destination, a folder into itself, and traversal;
-the folder case stubs the index owner rather than binding a daemon. Coverage for
+the folder case needs no index. Coverage for
 folder mutations also refuses protected directory aliases before changing source
 files, derived projections, preparation failures, or index state,
 and distinguishes a successful ordinary folder deletion from an already-missing
@@ -1861,9 +1861,8 @@ Host/services: `server/file-save.ts`, `server/text-file-transaction.ts`,
   edits, failed empty-source removal with same-content retry, and consecutive
   projection acceptance while a local embedder blocks. They do not establish
   provider completion or search latency during a pending revision.
-  HTTP source-format contracts isolate index admission; they do not start or
-  verify the Python daemon. Real daemon lifecycle belongs to Electron smoke
-  and the built-service pass below.
+  HTTP source-format contracts cover the save size warning; no index daemon
+  exists since 2026-12-10.
   `revision-engine.test.ts` proves the inline review against the real Milkdown
   build with DOM clicks: what a proposal renders, which commands dirty the
   buffer, and that a per-change Reject resolves a deletion, including one of
@@ -2048,6 +2047,27 @@ Preparation readiness uses current source-path failure records directly.
 `preparation/domain/readiness.test.ts` covers failure precedence over pending
 work and summary deduplication; `server/app-config.test.ts` verifies the status
 carries no semantic state and an old saved key is never sent.
+
+**Index daemon removed (2026-12-10):** step 4 of the MFS removal plan. The host
+never starts the Python daemon: the indexer, its MFS and in-memory variants and
+the daemon launcher are deleted, and saves, moves, deletes,
+uploads, imports and completed conversions no longer send text anywhere.
+`runFolderSyncOperation` in `state.ts` runs `discoverFolderSources` only, records
+the folder's visible source count, and reports unreadable child directories as
+`{ failed, cancelled? }`. `buildIndexStatus` builds `/api/index-status` from Node
+state: `total` is that count, so a save is counted at the next reconcile, and the
+`indexing` phase, `indexed`, `pending`, `orphaned` and `upToDate` fields are gone.
+Preparation readiness is busy only while conversions are pending.
+`folder-sync.test.ts` covers shared and fresh requests, generation retirement,
+removal waits, the folder warning and its clearing, the source count and tree
+refresh, and discovery of removed and unreadable paths. `app-config.test.ts`
+starts with an old saved key and shows a sync and status make no request.
+`pnpm profile:project-sync` with 1,200 mixed sources on Windows (Ryzen 5 5600H)
+took 741 ms for the first scan, a four-request burst ran one reconcile, and
+keyword search found all 1,200 sources. Startup still reaps a daemon an earlier
+version left running; the packaged daemon binary is still built and is not
+launched. Gaps: the packaged app was not checked, and index stores an earlier
+version wrote stay on disk.
 
 **Preparation without MFS (2026-12-10):** first step of the MFS removal plan.
 Reconcile asked MFS for its document list and bound the daemon before it
@@ -2373,6 +2393,16 @@ showed the unavailable state for invalid MP4 bytes, and admitted only the Markdo
 fixture to real MFS. This does not establish packaged codec coverage.
 
 ## J05: Search
+
+**No index (2026-12-10):** step 4 of the MFS removal plan. Search reads files
+through `server/retrieval/grep.ts` only; there is no index to bind, rebuild or
+wait for, and the MCP `reindex` tool with `/api/project/reindex` and
+`/api/project/index-status` is removed. A save whose text exceeds the search size
+limit still returns a warning. `text-file-transaction.test.ts` shows a cleared
+source is not searchable and an identical save is a no-op. Older entries below
+that mention binding, the daemon, `MfsIndexer`, `semantic-index-inputs.test.ts`
+or `semantic-indexing-state.test.ts` describe code that is now removed;
+`folder-sync.test.ts` owns the reconcile cases that remain.
 
 **Search by meaning retired (2026-12-10):** step 3 of the MFS removal plan.
 Search is keyword only. Every folder is bound to the daemon without a key, so
@@ -3464,10 +3494,10 @@ PATH advice line can briefly show as the install step, and a runtime-level
 model read refused by a broken copy is not repeated for five minutes after
 native installation.
 
-**Read and maintenance approvals:** the project bridge confirms sensitive paths
-and reindex on the calling chat's socket. The HTTP fixture covers ordinary,
-external and aliased sensitive reads, denied, accepted and retired cards, and
-Plan's reindex refusal. It also exercises per-call cancellation through the
+**Read approvals:** the project bridge confirms sensitive paths on the calling
+chat's socket. The HTTP fixture covers ordinary, external and aliased sensitive
+reads and denied, accepted and retired cards. The reindex tool and its approval
+were removed with the index (2026-12-10). It also exercises per-call cancellation through the
 stdio MCP bridge and rejects a request captured by an earlier turn. Claude's
 read guard retains the actual tool working directory through the SDK callback.
 The Antigravity hook fixture covers native project and
@@ -4903,6 +4933,12 @@ and opt-out. Native CLI/shell filesystem access outside this owner, move/delete,
 and interactive-note creation are outside this event's coverage. MCP requests
 without a reliable live-session or supplied turn ID remain uncorrelated rather than guessed.
 
+**Reindex tool removed (2026-12-10):** `reindex` is no longer listed or served;
+there is no index to rebuild. External clients still use `search_project`,
+`read_file` and the write tools. `project-operations/index.test.ts` and
+`routes/project-files.test.ts` no longer exercise it; read approval cancellation
+is covered with a sensitive `.env.local` read instead.
+
 **Interactive notes (2026-10-28):** The shared MCP tool factory and stdio HTTP
 adapter expose `create_interactive_note` through Project Operations. The host test
 calls the actual HTTP MCP tool, checks its generated starter against manual
@@ -4922,7 +4958,7 @@ agent turn and is not promised for standalone external MCP clients.
 
 - **Contract Test:** `pnpm test:server` covers transport/operation parity, authorization, scoped
   direct/prepared reads, bounded windows, format/encoding restrictions, mutations,
-  and reconcile. Current/stale/cancelled/orphaned prepared evidence is covered.
+  and search. Current/stale/cancelled/orphaned prepared evidence is covered.
   Prepared reads take the original source path; internal AppData paths are not
   a second MCP identity. Source-only reader/schema tests cover this contract;
   a new third-party-client pass for this change remains unproven.
