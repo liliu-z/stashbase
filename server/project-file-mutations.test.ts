@@ -21,7 +21,6 @@ test('MCP project mutations work outside an active folder and enforce versions',
   const originalEnv = new Map(isolatedEnvNames.map((name) => [name, process.env[name]]));
   let clearCurrentFolder: (() => void) | undefined;
   let closeStateDb: (() => void) | undefined;
-  let closeIndexer: (() => Promise<void>) | undefined;
   let server: HttpServer | undefined;
 
   t.after(async () => {
@@ -29,7 +28,6 @@ test('MCP project mutations work outside an active folder and enforce versions',
       await new Promise<void>((resolve) => server?.close(() => resolve()));
     }
     clearCurrentFolder?.();
-    await closeIndexer?.();
     closeStateDb?.();
     for (const [name, value] of originalEnv) {
       if (value === undefined) delete process.env[name];
@@ -63,7 +61,6 @@ test('MCP project mutations work outside an active folder and enforce versions',
   ]);
   clearCurrentFolder = folder.clearCurrentFolder;
   closeStateDb = stateDb.closeStateDb;
-  closeIndexer = () => state.indexer.close();
   const { telemetry } = await import('./telemetry.ts');
   const fileEvents: TelemetryEvent[] = [];
   t.mock.method(telemetry, 'scoped', () => (event: TelemetryEvent) => { fileEvents.push(event); });
@@ -73,7 +70,6 @@ test('MCP project mutations work outside an active folder and enforce versions',
   const target = path.join(root, 'Archive', 'Note.md');
   fs.mkdirSync(root, { recursive: true });
   await folder.openProjectFolder(root);
-  await state.bindIndexerForFolder(root);
   folder.clearCurrentFolder();
   assert.equal(folder.getCurrentFolder(), null);
 
@@ -441,8 +437,7 @@ $$`;
 
   const legacyText = path.join(root, 'Legacy', 'newsletter.txt');
   fs.writeFileSync(legacyText, Buffer.from('\ufeffSoirée', 'utf16le'));
-  const { syncIndex } = await import('./sync.ts');
-  const sync = await syncIndex(state.indexer, root);
+  const sync = await state.syncFolderNow(root);
   assert.deepEqual(sync.failed, []);
   for (const [query, file] of [['café', legacyHtml], ['Soirée', legacyText]] as const) {
     const search = await callTool<{ hits: { content?: string; fileName?: string }[] }>(

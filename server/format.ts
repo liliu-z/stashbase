@@ -2,23 +2,21 @@
  * Leaf module for file-format detection — and the home of the
  * structured-vs-unstructured model the whole ingestion pipeline rests on.
  *
- * The index unit is always markdown. Formats split two ways:
+ * Formats split two ways:
  *   - **Direct text** (`FileFormat`: md, html, json, txt): the source file is itself
- *     the single source of truth and is indexed directly — markdown
- *     as-is; HTML via a cheap in-memory "→ heading markdown" optimization
- *     at MFS-feed time (`analyzeHtml`), NOT materialized to disk.
+ *     the single source of truth and is searched directly — markdown
+ *     as-is; HTML through its in-memory markdown-shaped text
+ *     (`analyzeHtml`), NOT materialized to disk.
  *   - **Convertible** (`UNSTRUCTURED_SOURCE_EXTS`: pdf, images, docx): a
  *     converter extracts text into an AppData-derived representation. That
  *     text layer feeds search; PDFs/DOCX also use it for Agent text
  *     reading, while images remain the read/view source.
- * MFS receives raw Markdown/JSON/TXT and markdown-shaped HTML plaintext; all format knowledge lives here / in
- * the converters, never in MFS.
+ * All format knowledge lives here and in the converters.
  *
- * Keep this module free of `watcher.ts` / `state.ts` imports (`state.ts`
- * instantiates `MfsIndexer` at module top level). The MCP bundle entry only needs `detectFormat`, so
- * isolating it here keeps `mcp/server.ts` → `indexer.mfs.ts` from
- * pulling watcher/state into the bundle and creating an init-order
- * cycle that the packaged bundle can't resolve correctly.
+ * Keep this module free of `watcher.ts` / `state.ts` imports. The MCP bundle
+ * entry only needs `detectFormat`, so isolating it here keeps the bundle from
+ * pulling in watcher/state and creating an init-order cycle that the packaged
+ * bundle can't resolve correctly.
  */
 
 import {
@@ -82,8 +80,7 @@ const DERIVED_NOTE_RE = new RegExp(`^(.*/)?\\.(.+\\.(?:${SRC_EXT_ALT}))\\.(?:${N
 /** `<dir>/<stem>.<noteExt>` — a visible note, captured for bundle naming. */
 const NOTE_STEM_RE = new RegExp(`^(.*/)?([^/]+)\\.(${NOTE_EXT_ALT})$`, 'i');
 
-/** True when `name` ends in a note extension (= the indexer would pick it
- *  up). Same set as `detectFormat(name) !== null`; use this for boolean
+/** True when `name` ends in a note extension (= search would read it). Same set as `detectFormat(name) !== null`; use this for boolean
  *  "is it a note?" checks so the extension set isn't re-spelled. */
 export function isNoteName(name: string): boolean {
   return NOTE_EXT_RE.test(name);

@@ -160,8 +160,8 @@ export function mount(app: express.Express): void {
   });
 
   // Trigger a folder sync manually — useful after external edits / file
-  // moves. Returns the diff (added / removed / failed). Defaults to the
-  // active folder; accepts `?folder=<name>` to sync any known folder.
+  // moves. Returns unreadable folders and whether it was cancelled. Defaults
+  // to the active folder; accepts `?folder=<name>` to sync any known folder.
   // `fresh=true` requires a scan that starts after the request.
   app.post('/api/sync', async (req, res) => {
     try {
@@ -171,11 +171,10 @@ export function mount(app: express.Express): void {
         reason: 'manual sync',
         ...(req.query.fresh === 'true' ? { fresh: true as const } : {}),
       });
-      // `/api/sync` is also the explicit "something outside the app may
-      // have changed" reconcile hook. Bump even when the semantic diff is
-      // empty: no-key mode, non-indexable assets, empty dirs, and fast
-      // no-op syncs still need the renderer to refresh its visible tree
-      // and active read-only tab from disk.
+      // `/api/sync` is the explicit "something outside the app may have
+      // changed" reconcile hook. Always bump: edited text, non-searchable
+      // assets and empty dirs still need the renderer to refresh its visible
+      // tree and active read-only tab from disk.
       if (!result.cancelled) noteTreeChanged();
       res.json(result);
     } catch (err: unknown) {
@@ -212,9 +211,8 @@ export function mount(app: express.Express): void {
         query, folderRoot: folderDir, pathPrefix: prefixAbs,
         caseStrict, wholeWord, types, signal: closed.signal,
       });
-      // Keep the visible-source remap. Internal
-      // MFS documents already use source identities, while this also drops
-      // any legacy derived identity that survives a migration window.
+      // Map evidence back to visible source paths and drop any legacy
+      // derived identity.
       const files = keywordFilesFromEvidence(result.evidence, folderDir);
       const totalMatches = files.reduce((sum, file) => sum + file.totalMatches, 0);
       res.json({ query, folder: folderDir, files, totalMatches, truncated: result.truncated });
@@ -225,16 +223,14 @@ export function mount(app: express.Express): void {
     }
   });
 
-  // Lightweight status — full `pending` list (not a sample) so the
-  // sidebar can grey out the right rows. Scoped to the current folder.
-  // `treeVersion` signals app writes and completed reconciles. External
-  // filesystem changes are reconciled on window focus; the renderer also
-  // refreshes its listing immediately. Also surfaces in-flight PDF conversions
-  // for the conversion indicator.
+  // Lightweight folder status: searchable source count, folder-scan warning,
+  // and preparation progress and failures. `treeVersion` signals app writes
+  // and completed reconciles. External filesystem changes are reconciled on
+  // window focus; the renderer also refreshes its listing immediately.
   app.get('/api/index-status', async (req, res) => {
     try {
       const { folderRoot } = await requireRequestFolder(parseFolderParam(req.query.folder));
-      res.json(await buildIndexStatus(folderRoot));
+      res.json(buildIndexStatus(folderRoot));
     } catch (err: unknown) {
       sendError(res, err);
     }

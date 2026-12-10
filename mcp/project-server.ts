@@ -376,7 +376,7 @@ const BUILTIN_TOOLS = [
         'Delete an ordinary project file by exact absolute path, regardless of extension or contents, ' +
         'including code, configuration, and binary files. Requires deletion authorization; ' +
         'directories and protected paths are refused. Also removes note bundles or ' +
-        'PDF/image derived artifacts owned by that file, and removes its MFS search projection.',
+        'PDF/image derived artifacts owned by that file.',
       inputSchema: {
         type: 'object',
         properties: {

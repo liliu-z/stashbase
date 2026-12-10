@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import test, { after, before } from 'node:test';
+import test from 'node:test';
 import {
   AUDIO_SOURCE_EXTENSIONS,
   DOCX_EXTENSIONS,
@@ -13,8 +13,6 @@ import { saveFileContent, validateEditableFileWrite } from './file-save.ts';
 import { DIRECTORY_LINK, fileSymlink } from './__tests__/filesystem-links.ts';
 import { detectViewerFormat, isConvertibleSource } from './format.ts';
 import { runWithFolderRoot } from './folder.ts';
-import { getDaemon } from './mfs-daemon.ts';
-import { indexer } from './state.ts';
 import { getFsChangeCounter } from './watcher.ts';
 import {
   createFolderAsync,
@@ -32,20 +30,6 @@ import {
   listFilesAndFoldersAsync,
   listImmediateDirectoryAsync,
 } from './file-listing.ts';
-
-const originalUpsertFile = indexer.upsertFile.bind(indexer);
-const originalDeleteFile = indexer.deleteFile.bind(indexer);
-
-before(() => {
-  indexer.upsertFile = async () => ({ outcome: 'unchanged' });
-  indexer.deleteFile = async () => undefined;
-});
-
-after(async () => {
-  indexer.upsertFile = originalUpsertFile;
-  indexer.deleteFile = originalDeleteFile;
-  await getDaemon().close();
-});
 
 test('async request-path file operations preserve create, read, list, rename, and delete behavior', async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'stashbase-async-files-'));

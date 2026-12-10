@@ -1,4 +1,4 @@
-/** Current preparation failures/cancellations; MFS owns indexing state. */
+/** Current preparation failures/cancellations. */
 import { createRequire } from 'node:module';
 import type BetterSqlite3 from 'better-sqlite3';
 import fs from 'node:fs';

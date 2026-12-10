@@ -15,12 +15,11 @@
  * Context-free by design: every sourcePath is the source file's absolute path,
  * never derived from ambient window context, so discovery
  * and conversion behave identically from the GUI, a headless server, or
- * a `reindex` on a folder no window has open.
+ * a folder no window has open.
  *
- * On success the derived text is pushed into the index DIRECTLY (via the
- * hook `setDerivedNoteIndexer` wires at boot) — there is no fs-watcher
- * intermediary. Failures persist for reprocess affordances; in-flight
- * state is process memory (see `conversion-status.ts`).
+ * Preparation ends when the derived text is written: keyword search reads it
+ * from app data directly. Failures persist for reprocess affordances;
+ * in-flight state is process memory (see `conversion-status.ts`).
  */
 import fs, { existsSync } from 'node:fs';
 import path from 'node:path';
@@ -39,7 +38,6 @@ import {
 } from './conversion-status.ts';
 import { fromSourcePath, getActiveFolders, registeredRootForAbs, onClose, onSwitch } from './folder.ts';
 import { filesystemPath } from './filesystem-path.ts';
-import type { IndexUpsertResult } from './indexer.ts';
 import { logger } from './log.ts';
 import {
   createEventLoopYielder,
@@ -175,18 +173,6 @@ function isDiskFullError(error: unknown, depth = 0): boolean {
   if (candidate.code === 'ENOSPC') return true;
   if (typeof candidate.message === 'string' && DISK_FULL.test(candidate.message)) return true;
   return isDiskFullError(candidate.cause, depth + 1);
-}
-
-/** Wired at boot (`server/index.ts`): index a freshly written derived text
- *  UNDER its source path (the derived representation lives in app data; the
- *  source PDF/image/DOCX is the indexed entity). Injected to avoid a module
- *  cycle with `state.ts` — conversion is below the indexer in the import
- *  graph. */
-let indexDerivedNote: ((sourceAbs: string, derivedAbs: string) => Promise<IndexUpsertResult | null>) | null = null;
-export function setDerivedNoteIndexer(
-  fn: (sourceAbs: string, derivedAbs: string) => Promise<IndexUpsertResult | null>,
-): void {
-  indexDerivedNote = fn;
 }
 
 /** True when a source's derived text exists AND is at least as new as the
@@ -384,7 +370,7 @@ export function promoteConversion(sourcePath: string, urgency: ConversionUrgency
   return scheduler.promote(filesystemPath.absolute(sourcePath), urgency);
 }
 
-/** Absolute POSIX source spelling used by conversion status and the daemon.
+/** Absolute POSIX source spelling used by conversion status.
  *  Comparison-only keys are derived by `filesystemPath.identity()`. */
 function sourcePathOf(absPath: string): string {
   return filesystemPath.absolute(absPath);
@@ -406,7 +392,7 @@ function sameSourceSignature(a: SourceSignature | null, b: SourceSignature | nul
     && a.ctimeMs === b.ctimeMs && a.ino === b.ino && a.dev === b.dev;
 }
 
-type ConversionOutcome = 'settled' | 'rediscover' | 'prepared';
+type ConversionOutcome = 'settled' | 'rediscover';
 
 /** Prepared text above the read ceiling cannot be read or searched, so it
  * fails preparation; `indexableFileSizeError` also rejects empty output. */
@@ -416,20 +402,6 @@ function preparedTextSizeError(noteAbs: string): string | null {
   return error.startsWith('file is too large')
     ? `extracted text is too large to read or search ${error.slice(error.indexOf('('))}`
     : `extracted text could not be read: ${error}`;
-}
-
-// One publication at a time keeps index writes bounded however many
-// preparations finish together. Each re-checks that its output is current.
-let publications: Promise<void> = Promise.resolve();
-
-function publishPrepared(absPath: string, spec: ConversionSpec): void {
-  publications = publications.then(async () => {
-    try {
-      await indexFreshDerived(absPath, spec);
-    } catch (err: unknown) {
-      log.warn(`${spec.kind}: prepared text could not be published to the search index for ${absPath}:`, err);
-    }
-  });
 }
 
 /** Execute one task after the scheduler grants its lane a slot. */
@@ -533,9 +505,8 @@ async function executeConversion(
       clearRecord(sourcePath);
       return 'rediscover';
     }
-    // Preparation succeeds when its text is complete and usable. Publication
-    // into the search index happens after the task settles (`publishPrepared`),
-    // so an unavailable or slow index never delays or fails preparation.
+    // Preparation succeeds when its text is complete and usable; search reads
+    // that text directly.
     const noteAbs = spec.derivedNote(absPath);
     const textSizeError = preparedTextSizeError(noteAbs);
     if (textSizeError) {
@@ -557,7 +528,7 @@ async function executeConversion(
       return 'rediscover';
     }
     markDone(sourcePath);
-    return 'prepared';
+    return 'settled';
   } catch (err: unknown) {
     const error = err instanceof Error ? err : new Error(String(err));
     // Deleted, cancelled, changed and transient runs are expected outcomes;
@@ -624,7 +595,6 @@ function runConversion(
 ): Promise<void> {
   registerDerivedSource(absPath);
   let rediscoverAfterFinish = false;
-  let publishAfterFinish = false;
   const scheduled = scheduler.schedule({
     key: sourcePath,
     lane: spec.lane,
@@ -636,10 +606,8 @@ function runConversion(
     run: async (context) => {
       const outcome = await executeConversion(absPath, sourcePath, spec, context, retryFromVersion);
       rediscoverAfterFinish = outcome === 'rediscover';
-      publishAfterFinish = outcome === 'prepared';
     },
     onSettled: () => {
-      if (publishAfterFinish) publishPrepared(absPath, spec);
       if (!rediscoverAfterFinish) return;
       // Folder removal and source replacement both retire the old task first.
       // Re-check membership and disk state before safely enqueueing the current
@@ -696,22 +664,6 @@ export function maybeConvert(
     options.urgency ?? 'background',
     options.cost ?? spec.cost,
   );
-}
-
-/** Reindex an already-fresh derived note under its source path. Used when a
- *  PDF/image/DOCX source was converted while semantic indexing was unavailable, then a
- *  later reconcile runs after an API key has been configured. */
-export async function indexFreshDerived(
-  absPath: string,
-  spec: DerivedFreshnessSpec,
-): Promise<IndexUpsertResult | null> {
-  const sourcePath = sourcePathOf(absPath);
-  if (isPendingOrFailed(sourcePath) || scheduler.has(sourcePath)) return null;
-  if (!await derivedIsFreshAsync(spec, absPath)) return null;
-  const derivedAbs = spec.derivedNote(absPath);
-  // Reindexing owns no conversion state. A new run or cancellation can
-  // publish status while the indexer is working.
-  return await indexDerivedNote?.(absPath, derivedAbs) ?? null;
 }
 
 /** Reconcile hook: walk `folderAbs` for convertible sources and queue any

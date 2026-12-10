@@ -347,25 +347,14 @@ test('an old search-by-meaning key stays on disk and is never sent anywhere', ()
       const fs = await import('node:fs');
       const requests = [];
       globalThis.fetch = async (url) => { requests.push(String(url)); throw new Error('no network expected'); };
-      const { getDaemon } = await import('./server/mfs-daemon.ts');
-      const daemonCalls = [];
-      getDaemon().call = async (op, args) => { daemonCalls.push({ op, args }); return {}; };
-      const { bootBindAllFolders, bindIndexerForFolder, indexer } = await import('./server/state.ts');
-      await bootBindAllFolders();
-      await bindIndexerForFolder(${JSON.stringify(folder)});
-      assert.equal(daemonCalls.length, 0);
-      assert.doesNotMatch(JSON.stringify(daemonCalls), /sk-old-user-key|openrouter/);
-
-      indexer.status = async () => ({
-        total: 1, indexed: 0, pendingCount: 1, pending: [${JSON.stringify(path.join(folder, 'a.md'))}],
-        orphanedCount: 0, orphaned: [], upToDate: false, indexReady: true,
-      });
+      fs.writeFileSync(${JSON.stringify(path.join(folder, 'a.md'))}, 'draft');
+      const { syncFolderNow } = await import('./server/state.ts');
+      assert.deepEqual(await syncFolderNow(${JSON.stringify(folder)}), { failed: [] });
       const { buildIndexStatus } = await import('./server/index-status.ts');
       const { indexStatusResponseSchema } = await import('./shared/protocols/http/index-status.ts');
-      const status = indexStatusResponseSchema.parse(await buildIndexStatus(${JSON.stringify(folder)}));
+      const status = indexStatusResponseSchema.parse(buildIndexStatus(${JSON.stringify(folder)}));
       assert.equal('semanticIndexing' in status, false);
-      assert.deepEqual(status.pending, []);
-      assert.equal(status.visibleIndexingSettled, true);
+      assert.equal(status.total, 1);
       assert.deepEqual(requests, []);
 
       // Reading never rewrites the file; a later save keeps the old block.

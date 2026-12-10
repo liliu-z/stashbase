@@ -393,10 +393,9 @@ export async function createFolderAsync(relPath: string): Promise<boolean> {
   return true;
 }
 
-/** Rename a folder in place. The PATCH route handles the index
- *  update separately (see Indexer.renamePathPrefix); this function
- *  only moves the directory on disk. Refuses to overwrite an existing
- *  target. */
+/** Rename a folder in place. The PATCH route handles the link cascade
+ *  separately; this function only moves the directory on disk. Refuses to
+ *  overwrite an existing target. */
 export async function renameFolderAsync(oldRel: string, newRel: string): Promise<() => Promise<void>> {
   const oldAbs = await resolveSafeAsync(oldRel, 'existing', 'source folder', { writable: true });
   const newAbs = await resolveSafeAsync(newRel, 'creatable', 'target folder', { writable: true });

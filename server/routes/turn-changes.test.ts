@@ -20,7 +20,6 @@ test('a recorded turn answers its own project with the text from before it, as o
   const originalEnv = new Map(isolatedEnvNames.map((name) => [name, process.env[name]]));
   let clearCurrentFolder: (() => void) | undefined;
   let closeStateDb: (() => void) | undefined;
-  let closeIndexer: (() => Promise<void>) | undefined;
   let server: HttpServer | undefined;
 
   t.after(async () => {
@@ -28,7 +27,6 @@ test('a recorded turn answers its own project with the text from before it, as o
       await new Promise<void>((resolve) => server?.close(() => resolve()));
     }
     clearCurrentFolder?.();
-    await closeIndexer?.();
     closeStateDb?.();
     for (const [name, value] of originalEnv) {
       if (value === undefined) delete process.env[name];
@@ -43,7 +41,7 @@ test('a recorded turn answers its own project with the text from before it, as o
   process.env.XDG_DATA_HOME = path.join(testHome, 'xdg-data');
   process.env.STASHBASE_LOCAL_DATA_ROOT = path.join(testHome, 'stashbase-data');
 
-  const [{ default: express }, folder, routes, turnChanges, transaction, stateDb, state] = await Promise.all([
+  const [{ default: express }, folder, routes, turnChanges, transaction, stateDb] = await Promise.all([
     import('express'),
     import('../folder.ts'),
     import('./turn-changes.ts'),
@@ -54,7 +52,6 @@ test('a recorded turn answers its own project with the text from before it, as o
   ]);
   clearCurrentFolder = folder.clearCurrentFolder;
   closeStateDb = stateDb.closeStateDb;
-  closeIndexer = () => state.indexer.close();
 
   const root = path.join(testHome, 'Library Folder').replace(/\\/g, '/');
   const other = path.join(testHome, 'Other Folder').replace(/\\/g, '/');

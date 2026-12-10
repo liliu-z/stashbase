@@ -65,10 +65,6 @@ test('folder-explicit workspace listings apply the saved hidden-file preference'
 });
 
 test("versioned document route accepts JSON through the shared source authority", async (t) => {
-  // This route contract owns source bytes, not the Python daemon lifecycle.
-  // A real upsert leaves a child alive in a clean CI environment.
-  const { indexer } = await import('../state.ts');
-  t.mock.method(indexer, 'upsertFile', async () => ({ outcome: 'updated' }));
   const writes: unknown[] = [];
   t.mock.method(telemetry, 'scoped', () => (event: unknown) => { writes.push(event); });
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "stashbase-json-route-"));
@@ -130,9 +126,7 @@ test("versioned document route accepts JSON through the shared source authority"
   }
 });
 
-test('a project CSV opens as table pages and saves as text without entering the index', async (t) => {
-  const { indexer } = await import('../state.ts');
-  const upserts = t.mock.method(indexer, 'upsertFile', async () => ({ outcome: 'updated' }));
+test('a project CSV opens as table pages and saves as text', async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'stashbase-csv-route-'));
   fs.writeFileSync(path.join(root, 'sales.csv'), 'item,note\r\nA,"two\nlines"\r\nB,x\r\n');
   fs.writeFileSync(path.join(root, 'legacy.csv'), Buffer.from('caf\xe9,1\n', 'latin1'));
@@ -184,7 +178,6 @@ test('a project CSV opens as table pages and saves as text without entering the 
     assert.equal(saved.status, 200);
     assert.equal(((await saved.json()) as { format: string }).format, 'csv');
     assert.equal(fs.readFileSync(path.join(root, 'sales.csv'), 'utf8'), 'item,note\r\nA,"two\nlines"\r\nB,changed\r\n');
-    assert.equal(upserts.mock.callCount(), 0, 'a table is not indexed');
     const legacy = (await (await fetch(`${base}/api/files/legacy.csv?${folder}`)).json()) as { error?: { code: string } };
     assert.equal(legacy.error?.code, 'UNSUPPORTED_ENCODING');
   } finally {
@@ -342,18 +335,12 @@ test("folder-scoped DOCX fallback remains reachable without an active folder", a
   }
 });
 
-test('folder-explicit listing, reads, saves, and index status preserve a trailing space', { skip: process.platform === 'win32' }, async (t) => {
+test('folder-explicit listing, reads, saves, and index status preserve a trailing space', { skip: process.platform === 'win32' }, async () => {
   const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'stashbase-spaced-scope-'));
   const root = path.join(scratch, 'Project ');
   fs.mkdirSync(root);
   fs.writeFileSync(path.join(root, 'note.md'), 'draft');
   await openProjectFolder(root);
-  const { indexer } = await import('../state.ts');
-  t.mock.method(indexer, 'upsertFile', async () => ({ outcome: 'updated' }));
-  t.mock.method(indexer, 'status', async (folder?: string) => {
-    assert.equal(folder, root);
-    return { total: 0, indexed: 0, pendingCount: 0, pending: [], orphanedCount: 0, orphaned: [], upToDate: true, indexReady: true };
-  });
   const { mount: mountIndexing } = await import('./indexing.ts');
   const app = express();
   app.use(express.json());

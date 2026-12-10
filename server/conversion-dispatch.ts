@@ -10,7 +10,6 @@ import {
   collectSourceCandidates,
   currentDerivedTextPath,
   discoverCandidateSources,
-  indexFreshDerived,
   isConversionTextUnavailable,
   maybeConvert,
   promoteConversion,
@@ -21,7 +20,6 @@ import { DOCX_SPEC } from './docx.ts';
 import { filesystemPath } from './filesystem-path.ts';
 import { IMAGE_SPEC } from './image.ts';
 import { PDF_SPEC } from './pdf.ts';
-import type { IndexUpsertResult } from './indexer.ts';
 
 export interface ConvertibleOptions {
   urgency?: 'interactive';
@@ -74,14 +72,6 @@ export async function discoverConvertibleSources(
   const candidates = knownCandidates
     ?? await collectSourceCandidates(folderAbs, (candidate) => findSpec(candidate) != null);
   for (const spec of SPECS) await discoverCandidateSources(candidates, spec);
-}
-
-export function indexFreshConvertibleSource(
-  sourceAbs: string,
-  displayName = sourceAbs,
-): Promise<IndexUpsertResult | null> {
-  const spec = findSpec(displayName);
-  return spec ? indexFreshDerived(sourceAbs, spec) : Promise.resolve(null);
 }
 
 export async function currentPreparedTextPathAsync(

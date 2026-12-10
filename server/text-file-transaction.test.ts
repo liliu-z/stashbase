@@ -6,7 +6,6 @@ import path from 'node:path';
 import test, { after } from 'node:test';
 import { runWithFolderRoot } from './folder.ts';
 import { saveFileContent } from './file-save.ts';
-import { indexer } from './state.ts';
 import { readTextSnapshotAsync, textVersion } from './text-file-transaction.ts';
 import { applyRenamePlanAsync, planRenameLinksAsync } from './links.ts';
 import { DIRECTORY_LINK } from './__tests__/filesystem-links.ts';
@@ -16,7 +15,6 @@ after(() => fs.rmSync(scratch, { recursive: true, force: true }));
 const folder = () => fs.mkdtempSync(path.join(scratch, 'project-'));
 
 test('concurrent versioned saves accept one edit and reject the other without mixing response versions', async (t) => {
-  t.mock.method(indexer, 'upsertFile', async () => ({ outcome: 'unchanged' }));
   const root = folder();
   fs.writeFileSync(path.join(root, 'note.md'), 'original');
   const results = await Promise.all(['first', 'second'].map((content) =>
@@ -33,7 +31,6 @@ test('concurrent versioned saves accept one edit and reject the other without mi
 });
 
 test('an external edit during save staging is preserved and the failed transaction releases its queue', async (t) => {
-  t.mock.method(indexer, 'upsertFile', async () => ({ outcome: 'unchanged' }));
   const root = folder();
   const target = path.join(root, 'note.md');
   fs.writeFileSync(target, 'original');
@@ -101,7 +98,6 @@ test('link rollback restores only unchanged rewrites and preserves later user ed
 });
 
 test('two folder aliases serialize writes to the same source directory entry', async (t) => {
-  t.mock.method(indexer, 'upsertFile', async () => ({ outcome: 'unchanged' }));
   const root = folder();
   const alias = path.join(scratch, 'alias');
   try { fs.symlinkSync(root, alias, DIRECTORY_LINK); }
@@ -137,7 +133,6 @@ test('a cleared source is not searchable and an identical save is a no-op', asyn
 });
 
 test('a deleted source refuses a versioned save and is recreated only by an explicit overwrite', async (t) => {
-  t.mock.method(indexer, 'upsertFile', async () => ({ outcome: 'unchanged' }));
   const root = folder();
   const note = path.join(root, 'note.md');
   fs.writeFileSync(note, 'original');
@@ -159,7 +154,6 @@ test('a deleted source refuses a versioned save and is recreated only by an expl
 });
 
 test('an absent-version save creates a sibling but never replaces a concurrently created file', async (t) => {
-  t.mock.method(indexer, 'upsertFile', async () => ({ outcome: 'unchanged' }));
   const root = folder();
   await runWithFolderRoot(root, async () => {
     await saveFileContent('form.json', '{"value":1}', { baseVersion: 'absent' });
