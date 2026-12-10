@@ -18,9 +18,9 @@ import pdf_extract
 _real_batch_child = pdf_extract._batch_child_main
 
 
-def _interrupted_batch(interruption, out_queue, args, fallback_reason):
+def _interrupted_batch(interruption, out_queue, args, fallback_reason, mode=pdf_extract.DEFAULT_EXTRACT_MODE):
     if fallback_reason is not None:
-        _real_batch_child(out_queue, args, fallback_reason)
+        _real_batch_child(out_queue, args, fallback_reason, mode)
     elif interruption == "timeout":
         time.sleep(10)
     else:
@@ -95,6 +95,59 @@ class PdfExtractTests(unittest.TestCase):
         if any(importlib.util.find_spec(name) is None for name in needed):
             self.skipTest("PDF extraction dependencies are not installed (pnpm setup:python-extract)")
 
+    def test_fast_mode_extracts_native_text_and_runs_ocr_only_on_empty_pages(self) -> None:
+        plain = types.ModuleType("pymupdf")
+        plain.open = lambda path: _FakeDoc([
+            _FakePage("native page one text with plenty of words"),
+            _FakePage(""),
+            _FakePage("native page three text"),
+        ])
+        sys.modules["pymupdf"] = plain
+        real_import = __import__
+
+        def forbid_pymupdf4llm(name, globals=None, locals=None, fromlist=(), level=0):
+            if name == "pymupdf4llm":
+                raise AssertionError("fast mode must not import pymupdf4llm")
+            return real_import(name, globals, locals, fromlist, level)
+
+        with (
+            TemporaryDirectory() as tmp,
+            mock.patch("builtins.__import__", side_effect=forbid_pymupdf4llm),
+            mock.patch("ocr_extract.extract_text", return_value="ocr page two text") as ocr,
+        ):
+            root = Path(tmp)
+            source = root / "Mixed.pdf"
+            source.write_bytes(b"%PDF-1.7\n")
+            out = root / "out.md"
+            bundle = root / "out_files"
+            bundle.mkdir()
+            (bundle / "old.png").write_bytes(b"stale")
+
+            pdf_extract.convert_with_pymupdf(source, out, bundle, batch_timeout_s=0)
+
+            ocr.assert_called_once_with(b"rendered page")
+            self.assertFalse(bundle.exists())
+            text = out.read_text(encoding="utf-8")
+            self.assertIn("native page one text", text)
+            self.assertIn("ocr page two text", text)
+            self.assertIn("native page three text", text)
+            self.assertIn("<!-- stashbase-pdf-page: 2 -->", text)
+            self.assertIn(pdf_extract.PDF_COMPLETE_MARKER, text)
+
+    def test_fast_mode_uses_large_batches_for_text_pdfs_and_small_batches_for_scans(self) -> None:
+        plain = types.ModuleType("pymupdf")
+        with TemporaryDirectory() as tmp:
+            pdf = Path(tmp) / "Doc.pdf"
+            pdf.write_bytes(b"%PDF-1.7\n")
+            plain.open = lambda path: _FakeDoc([_FakePage("This page clearly has enough native text for probing.")])
+            sys.modules["pymupdf"] = plain
+            self.assertEqual(pdf_extract._effective_batch_size(pdf, None, "fast"), pdf_extract.FAST_TEXT_BATCH_SIZE)
+            self.assertEqual(pdf_extract._effective_batch_size(pdf, None, "rich"), pdf_extract.DEFAULT_BATCH_SIZE)
+            self.assertEqual(pdf_extract._effective_batch_size(pdf, 7, "fast"), 7)
+
+            plain.open = lambda path: _FakeDoc([_FakePage("")])
+            self.assertEqual(pdf_extract._effective_batch_size(pdf, None, "fast"), pdf_extract.DEFAULT_BATCH_SIZE)
+
     def test_empty_rich_pages_recover_native_text_and_scans_without_changing_source(self) -> None:
         rich = types.ModuleType("pymupdf4llm")
         rich.to_markdown = lambda *args, **kwargs: [
@@ -113,7 +166,7 @@ class PdfExtractTests(unittest.TestCase):
             source = root / "Mixed.pdf"
             source.write_bytes(b"unchanged source")
             out = root / "out.md"
-            pdf_extract.convert_with_pymupdf(source, out, root / "bundle", batch_timeout_s=0)
+            pdf_extract.convert_with_pymupdf(source, out, root / "bundle", batch_timeout_s=0, mode="rich")
             text = out.read_text(encoding="utf-8")
             for value in ["kept rich text", "rescued native text", "rescued scan text", pdf_extract.PDF_COMPLETE_MARKER]:
                 self.assertIn(value, text)
@@ -134,7 +187,7 @@ class PdfExtractTests(unittest.TestCase):
                 source = root / "Scan.pdf"
                 source.write_bytes(b"source")
                 out = root / "out.md"
-                pdf_extract.convert_with_pymupdf(source, out, root / "bundle", batch_timeout_s=0)
+                pdf_extract.convert_with_pymupdf(source, out, root / "bundle", batch_timeout_s=0, mode="rich")
                 ocr.assert_called_once()
                 text = out.read_text(encoding="utf-8")
                 self.assertIn(pdf_extract.PDF_COMPLETE_MARKER, text)
@@ -156,7 +209,7 @@ class PdfExtractTests(unittest.TestCase):
             source.write_bytes(b"source")
             out = root / "out.md"
             with self.assertRaisesRegex(RuntimeError, "OCR unavailable"):
-                pdf_extract.convert_with_pymupdf(source, out, root / "bundle", batch_timeout_s=0)
+                pdf_extract.convert_with_pymupdf(source, out, root / "bundle", batch_timeout_s=0, mode="rich")
             self.assertFalse(out.exists())
             self.assertFalse((root / "bundle").exists())
             self.assertEqual(list(pdf_extract._resume_dir_for(out).glob("batch-*.json")), [])
@@ -216,7 +269,7 @@ class PdfExtractTests(unittest.TestCase):
 
             # Keep this in-process: Windows spawn workers do not inherit
             # sys.modules fakes, and this test is about fallback behavior.
-            pdf_extract.convert_with_pymupdf(pdf, out, bundle, batch_timeout_s=0)
+            pdf_extract.convert_with_pymupdf(pdf, out, bundle, batch_timeout_s=0, mode="rich")
 
             text = out.read_text(encoding="utf-8")
             self.assertIn("# Broken Layout", text)
@@ -259,10 +312,10 @@ class PdfExtractTests(unittest.TestCase):
                 with mock.patch.object(pdf_extract.os, "replace", side_effect=replace), \
                         mock.patch.object(pdf_extract.time, "sleep") as sleep:
                     if completes:
-                        pdf_extract.convert_with_pymupdf(pdf, out, bundle, batch_timeout_s=0)
+                        pdf_extract.convert_with_pymupdf(pdf, out, bundle, batch_timeout_s=0, mode="rich")
                     else:
                         with self.assertRaises(PermissionError):
-                            pdf_extract.convert_with_pymupdf(pdf, out, bundle, batch_timeout_s=0)
+                            pdf_extract.convert_with_pymupdf(pdf, out, bundle, batch_timeout_s=0, mode="rich")
 
                 self.assertEqual(len(refused), refusals)
                 self.assertEqual(sleep.call_count, min(refusals, len(pdf_extract.RENAME_RETRY_DELAYS_S)))
@@ -294,7 +347,7 @@ class PdfExtractTests(unittest.TestCase):
             out = root / ".Import Broken Layout.pdf.md"
             bundle = root / ".Import Broken Layout.pdf_files"
 
-            pdf_extract.convert_with_pymupdf(pdf, out, bundle, batch_timeout_s=0)
+            pdf_extract.convert_with_pymupdf(pdf, out, bundle, batch_timeout_s=0, mode="rich")
 
             text = out.read_text(encoding="utf-8")
             self.assertIn("# Import Broken Layout", text)
@@ -373,7 +426,7 @@ class PdfExtractTests(unittest.TestCase):
             out = root / ".Batched.pdf.md"
             bundle = root / ".Batched.pdf_files"
 
-            pdf_extract.convert_with_pymupdf(pdf, out, bundle, batch_size=1, batch_timeout_s=0)
+            pdf_extract.convert_with_pymupdf(pdf, out, bundle, batch_size=1, batch_timeout_s=0, mode="rich")
 
             self.assertEqual(seen_batches, [[0], [1], [2]])
             text = out.read_text(encoding="utf-8")
@@ -408,7 +461,7 @@ class PdfExtractTests(unittest.TestCase):
             out = root / ".Marked.pdf.md"
             bundle = root / ".Marked.pdf_files"
 
-            pdf_extract.convert_with_pymupdf(pdf, out, bundle, batch_size=2, batch_timeout_s=0)
+            pdf_extract.convert_with_pymupdf(pdf, out, bundle, batch_size=2, batch_timeout_s=0, mode="rich")
 
             text = out.read_text(encoding="utf-8")
             self.assertIn("<!-- stashbase-pdf-page: 1 -->", text)
@@ -496,7 +549,7 @@ class PdfExtractTests(unittest.TestCase):
             # A fresh process loads the real pymupdf4llm; other tests replace
             # pymupdf modules in this one.
             with mock.patch.object(pdf_extract, "_multiprocessing_context", return_value=multiprocessing.get_context("spawn")):
-                pdf_extract.convert_with_pymupdf(pdf, out, bundle, batch_timeout_s=60)
+                pdf_extract.convert_with_pymupdf(pdf, out, bundle, batch_timeout_s=60, mode="rich")
 
             self.assertFalse(bundle.exists())
             self.assertEqual(list(root.rglob("*.png")), [])
@@ -531,7 +584,7 @@ class PdfExtractTests(unittest.TestCase):
             out = derived / f"{digest}.md"
             bundle = derived / f"{digest}_files"
             with mock.patch.object(pdf_extract, "_multiprocessing_context", return_value=multiprocessing.get_context("spawn")):
-                pdf_extract.convert_with_pymupdf(pdf, out, bundle, batch_timeout_s=60)
+                pdf_extract.convert_with_pymupdf(pdf, out, bundle, batch_timeout_s=60, mode="rich")
 
             self.assertFalse(bundle.exists())
             self.assertEqual(list(derived.rglob("*.png")), [])
@@ -597,7 +650,7 @@ class PdfExtractTests(unittest.TestCase):
                 real_replace(source, target)
 
             with mock.patch.object(pdf_extract.os, "replace", side_effect=checked_replace):
-                pdf_extract.convert_with_pymupdf(pdf, out, bundle, batch_timeout_s=0)
+                pdf_extract.convert_with_pymupdf(pdf, out, bundle, batch_timeout_s=0, mode="rich")
 
             self.assertEqual(len(seen_batch_bundles), 1)
             self.assertLess(len(win_path(msix_derived, seen_batch_bundles[0])), 260)
@@ -671,7 +724,7 @@ class PdfExtractTests(unittest.TestCase):
                     source = root / "Paper.pdf"
                     source.write_bytes(b"source")
                     out = root / "out.md"
-                    pdf_extract.convert_with_pymupdf(source, out, root / "bundle", batch_timeout_s=0)
+                    pdf_extract.convert_with_pymupdf(source, out, root / "bundle", batch_timeout_s=0, mode="rich")
                     self.assertIn(expected, out.read_text(encoding="utf-8"))
         finally:
             sys.modules.pop("pymupdf4llm.helpers", None)
