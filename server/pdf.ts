@@ -42,7 +42,7 @@ interface ConvertResult {
 
 /** Derive the AppData paths for a given PDF. Returns both the markdown note
  *  and the extracted asset bundle dir so callers don't repeat the naming. */
-export function derivedPathsForPdf(pdfAbsPath: string): { notePath: string; bundleDir: string } {
+function derivedPathsForPdf(pdfAbsPath: string): { notePath: string; bundleDir: string } {
   // Derived artifacts live in per-machine app data, NEVER in the user's
   // opened folder (see `derived-store.ts`). The PDF resume-batch scratch
   // follows `notePath` automatically (`pdf_extract.py:_resume_dir_for`).

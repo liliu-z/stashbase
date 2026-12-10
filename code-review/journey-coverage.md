@@ -2423,14 +2423,13 @@ By meaning: `server/indexer.mfs.ts`, `python/stashbase_daemon.py`.
   Nested ownership was repeated on 2026-09-14 against MFS `357fe252`, and setup
   provenance matched the pin after replacement and a no-op rerun. These use the
   development Python runtime, not packaged sidecars or real embedding providers.
-- **AI Eval:** deferred (2026-10-23). The implementation from
-  [PR #187](https://github.com/liliu-z/stashbase/pull/187) remains available as
-  `pnpm eval:semantic-retrieval`, but its [dataset](../evals/semantic-retrieval/README.md),
-  judgments, and thresholds have not been validated as a reliable measure of
-  retrieval quality. There are no retained provider baselines.
-  [Issue #176](https://github.com/liliu-z/stashbase/issues/176) is closed as not
-  planned for now; future quality evaluation must reassess the approach before
-  treating its results as evidence or a gate.
+- **AI Eval:** retired with search by meaning (2026-12-10). The semantic
+  retrieval evaluation from
+  [PR #187](https://github.com/liliu-z/stashbase/pull/187) and its dataset were
+  removed; their judgments and thresholds had never been validated, and there
+  were no retained provider baselines
+  ([Issue #176](https://github.com/liliu-z/stashbase/issues/176), closed as not
+  planned).
 - **Release Check:** semantic-quality evaluation and baseline collection are
   deferred, with no required provider reports or quality threshold gate.
   Deterministic retrieval checks and packaged integration checks still apply.
