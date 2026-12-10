@@ -5,7 +5,8 @@ import { AGENT_ACCESS_MODES, type AgentAccessMode } from '@/features/agent/domai
 import { agentQuestions } from '@/features/agent/domain/question';
 import { AgentPermissionMode } from '@/features/agent/ui/composer/permission-mode';
 
-import { AgentActivityGroup, AgentPermissionCard } from './activity';
+import { AgentActivityGroup } from './activity';
+import { AgentPermissionCard } from './permission-card';
 import { AgentQuestionCard } from './question-card';
 import type { AgentToolBlock } from './tool-presentation';
 
@@ -145,6 +146,7 @@ function FileChangeHarness() {
   return (
     <div className="w-[34rem] space-y-5">
       <AgentPermissionCard
+        canSwitchToTurbo
         onReply={(_toolUseId, _permissionId, allow) => {
           setDecision((tool) => ({
             ...tool,
@@ -276,23 +278,20 @@ function AgentActivityHarness({
     <div className={compact ? 'w-[20rem] space-y-4' : 'w-[34rem] space-y-5'}>
       <AgentActivityGroup steps={tools} />
       <AgentPermissionCard
-        onReply={(_toolUseId, _permissionId, allow) => {
+        canSwitchToTurbo={mode !== 'turbo'}
+        onReply={(_toolUseId, _permissionId, allow, reply) => {
           setDecision((tool) => ({
             ...tool,
             permissionId: undefined,
             status: allow ? 'running' : 'denied',
           }));
+          if (allow && reply?.switchToTurbo) setMode('turbo');
           return true;
         }}
         tool={decision}
       />
       <div className="flex justify-end">
-        <AgentPermissionMode
-          agent={sessionCommands ? 'antigravity' : 'codex'}
-          mode={mode}
-          modes={AGENT_ACCESS_MODES}
-          onChange={setMode}
-        />
+        <AgentPermissionMode mode={mode} modes={AGENT_ACCESS_MODES} onChange={setMode} />
       </div>
     </div>
   );

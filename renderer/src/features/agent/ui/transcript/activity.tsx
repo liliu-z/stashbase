@@ -3,10 +3,7 @@
  *  the decision on it, and a file write shows the diff it produced. Only the
  *  presentation lives here; what a tool means is decided in the domain. */
 import {
-  Ban,
-  Check,
   ChevronRight,
-  CircleAlert,
   FileText,
   FolderOpen,
   MessageCircleQuestionMark,
@@ -16,7 +13,6 @@ import {
 } from 'lucide-react';
 import { useEffect, useId, useRef, useState, type ComponentType } from 'react';
 
-import { Button } from '@/components/ui/button';
 import { Disclosure } from '@/components/ui/disclosure';
 import {
   ThinkingSteps,
@@ -30,7 +26,6 @@ import {
 } from '@/features/agent/domain/file-change';
 import { agentQuestionAnswers, agentQuestions } from '@/features/agent/domain/question';
 import type { AgentTranscriptBlock } from '@/features/agent/domain/session';
-import type { AgentPermissionDecision } from '@/features/agent/domain/session-command';
 import { agentToolKind } from '@/features/agent/domain/tool-kind';
 import { focusRing } from '@/lib/focus-ring';
 import { useShape } from '@/lib/shape-context';
@@ -38,13 +33,10 @@ import { cn } from '@/lib/utils';
 import type { SourceReference } from '@/shared/domain/source-reference';
 import { holdsTextSelection } from '@/shared/utils/click-intent';
 
-import { AgentDecisionCard, AgentDecisionStatus } from './decision-card';
 import { AgentChangedFiles, AgentFileChangeView } from './file-change';
 import { AgentQuestionSummary } from './question-card';
 import {
   agentActivitySummary,
-  agentPermissionTitle,
-  agentSessionApprovalCopy,
   agentToolPayload,
   agentToolResult,
   agentToolRow,
@@ -81,7 +73,7 @@ function iconFor(tool: AgentToolBlock): ToolIcon {
 /** The payload a tool surface renders once, shared by the row and the
  *  permission card so the ladder cannot drift: the diff when the call is a
  *  file change with evidence, the bounded inert text otherwise. */
-function AgentToolPayload({
+export function AgentToolPayload({
   indent = true,
   projectPathFor,
   tool,
@@ -96,11 +88,12 @@ function AgentToolPayload({
   const questions = agentQuestions(tool.name, tool.input);
   const payload = changes.length > 0 || questions ? null : agentToolPayload(tool.input);
   const result = tool.result ? agentToolResult(tool.result) : null;
+  if (changes.length === 0 && !questions && payload === null && result === null) return null;
   return (
     <div
       className={cn(
-        'space-y-2 pr-2 pb-2 text-ui-12 text-muted-foreground',
-        indent ? 'pl-7' : 'pt-2',
+        'space-y-2 text-ui-12 text-muted-foreground',
+        indent ? 'pr-2 pb-2 pl-7' : changes.length > 0 ? 'mt-3' : 'mt-1.5 pl-6',
       )}
     >
       {changes.map((change) => (
@@ -116,7 +109,7 @@ function AgentToolPayload({
       {payload !== null && (
         <pre
           aria-label={`${tool.name} arguments`}
-          className="max-h-72 overflow-auto font-mono break-words whitespace-pre-wrap"
+          className="max-h-72 overflow-auto font-mono leading-5 break-words whitespace-pre-wrap"
         >
           {payload}
         </pre>
@@ -308,81 +301,5 @@ export function AgentActivityGroup({
         sourceFor={sourceFor}
       />
     </div>
-  );
-}
-
-export function AgentPermissionCard({
-  tool,
-  onReply,
-  projectPathFor,
-}: {
-  tool: AgentToolBlock;
-  projectPathFor?: ((path: string) => string | null) | undefined;
-  onReply(
-    toolUseId: string,
-    permissionId: string,
-    allow: boolean,
-    decision?: AgentPermissionDecision,
-  ): boolean;
-}) {
-  const headingRef = useRef<HTMLHeadingElement>(null);
-  const permissionId = tool.permissionId;
-  const sessionCopy = agentSessionApprovalCopy(tool.name);
-  const reply = (allow: boolean, decision?: AgentPermissionDecision) => {
-    if (!permissionId) return;
-    const accepted = decision
-      ? onReply(tool.id, permissionId, allow, decision)
-      : onReply(tool.id, permissionId, allow);
-    if (!accepted) return;
-    requestAnimationFrame(() => headingRef.current?.focus());
-  };
-  return (
-    <AgentDecisionCard
-      heading={agentPermissionTitle(tool)}
-      headingRef={headingRef}
-      icon={CircleAlert}
-    >
-      <AgentToolPayload indent={false} projectPathFor={projectPathFor} tool={tool} />
-      {permissionId && tool.approvalScopes?.includes('session-commands') && (
-        <p className="text-sm text-muted-foreground">
-          Session approval allows all commands, including file changes and network access. It resets
-          when you change permission mode or reopen this chat.
-        </p>
-      )}
-      {permissionId && tool.approvalScopes?.includes('always') && (
-        <p className="text-sm text-muted-foreground">
-          Applies to this permission. Individual actions can still require approval.
-        </p>
-      )}
-      {permissionId ? (
-        <div className="mt-1 flex flex-wrap justify-end gap-2">
-          <Button leadingIcon={Ban} onClick={() => reply(false)} size="compact" variant="tertiary">
-            Reject
-          </Button>
-          {tool.approvalScopes?.map((scope) => (
-            <Button
-              key={scope}
-              onClick={() => reply(true, { scope })}
-              size="compact"
-              title={scope === 'session' ? sessionCopy.title : undefined}
-              variant="secondary"
-            >
-              {
-                {
-                  session: sessionCopy.label,
-                  always: 'Always allow',
-                  'session-commands': 'Allow all commands this session',
-                }[scope]
-              }
-            </Button>
-          ))}
-          <Button leadingIcon={Check} onClick={() => reply(true)} size="compact">
-            Allow
-          </Button>
-        </div>
-      ) : (
-        <AgentDecisionStatus status={tool.status} />
-      )}
-    </AgentDecisionCard>
   );
 }

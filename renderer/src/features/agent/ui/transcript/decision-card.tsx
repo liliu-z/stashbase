@@ -34,13 +34,13 @@ export function AgentDecisionCard({
     // Paper like every card set in the transcript: a hairline and no fill.
     <div
       className={cn(
-        'relative flex min-h-[60px] min-w-0 flex-col overflow-hidden border border-border/50 pb-4',
+        'relative flex min-w-0 flex-col overflow-hidden border border-border/75',
         shape.panel,
       )}
     >
-      <div className="p-3">
-        <div className="flex items-start gap-2">
-          <Icon aria-hidden className="mt-0.5 size-4 shrink-0 text-decision" strokeWidth={1.5} />
+      <div className="p-4">
+        <div className="flex items-center gap-2">
+          <Icon aria-hidden className="size-4 shrink-0 text-decision" strokeWidth={1.5} />
           <h3
             className="text-ui-13 font-medium text-foreground outline-none"
             id={headingId}

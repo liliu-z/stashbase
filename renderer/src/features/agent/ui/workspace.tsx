@@ -208,6 +208,10 @@ function ChatWorkspace({
               activeTurn={activeTurn}
               blocks={state.transcript}
               canFoldProcess={isFollowing}
+              canSwitchToTurbo={
+                state.accessMode !== 'turbo' &&
+                (!readyAgent || readyAgent.abilities.modes.includes('turbo'))
+              }
               disclosureScope={active}
               onProcessToggle={pauseFollowing}
               focusBlockId={focusBlockId}

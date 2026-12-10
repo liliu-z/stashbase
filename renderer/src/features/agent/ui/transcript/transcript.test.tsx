@@ -194,7 +194,7 @@ it('lets a decision card speak for itself instead of the indicator', () => {
     true,
   );
 
-  expect(screen.getByRole('heading', { name: 'Run this command?' })).not.toBeNull();
+  expect(screen.getByRole('heading', { name: 'Delete files?' })).not.toBeNull();
   expect(screen.queryByRole('status')).toBeNull();
 });
 

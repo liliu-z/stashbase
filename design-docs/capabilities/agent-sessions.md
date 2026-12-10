@@ -337,15 +337,24 @@ for unsent text.
     workspace file changes and StashBase MCP edits.
   - When an action still asks in Auto (destructive moves or deletions, write or
     execution shell commands, external reads/writes, sensitive files, or
-    unfamiliar tools), the approval card offers both **Allow** (once) and a
-    per-chat remember option (**Allow for this chat**, or **Allow moves/deletes
-    for this chat**; Codex also offers **Always allow** when the native request
-    supports it). Remembered grants cover similar actions (matching command
-    families, external directories, web hosts, project moves/deletes, exact
-    sensitive paths, or native permission suggestions) across turns until the
-    permission mode changes or the chat closes/reconnects. Stop cancels
-    unanswered approvals, retires model/tool work, and preserves transcripts
-    and completed file edits; cancellation never rolls back edits.
+    unfamiliar tools), command cards summarize the action and scope in plain
+    language on a collapsible line that expands to show the raw command.
+    The approval card highlights the per-chat remember option (**Allow in chat**,
+    **Allow moves**, **Allow deletes**, or **Allow commands**) alongside
+    **Allow once** when chat memory is available (Codex also offers **Always
+    allow** when the native request supports it), and falls back to **Allow**
+    when no per-chat scope applies. Remembered grants cover similar actions
+    (matching command families, external directories, web hosts, project
+    moves/deletes, exact sensitive paths, or native permission suggestions)
+    across turns until the permission mode changes or the chat closes/reconnects.
+    Each approval card in Auto also offers a **Never ask (Turbo)** action that
+    immediately approves the pending non-question approval cards in the current
+    turn, switches the live session to **Turbo**, and saves the mode through the
+    same project/default preference path as the composer picker (Codex stops
+    prompting immediately and lifts its workspace sandbox on the next turn;
+    protected directories and clarifying questions still apply). Stop cancels
+    unanswered approvals, retires model/tool work, and preserves transcripts and
+    completed file edits; cancellation never rolls back edits.
   - **Turbo** runs all tool calls without asking for approval (including host
     sensitive-read and search-index rebuild checks). StashBase Agent uses its
     unprompted agent profile; Claude uses native `bypassPermissions` while
