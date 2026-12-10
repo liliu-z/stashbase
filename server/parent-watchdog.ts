@@ -8,7 +8,7 @@
  * orphan (its ppid changes to init/launchd or a subreaper), so a ppid change
  * is a reliable "my owner is gone" signal that needs no foreign-pid polling.
  *
- * POSIX-only, matching the orphan reapers in `stale-lock.ts`; on Windows the
+ * POSIX-only, matching the orphan reclaim in `stale-lock.ts`; on Windows the
  * watchdog never starts and the returned stopper is a no-op.
  */
 

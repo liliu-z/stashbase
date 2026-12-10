@@ -15,7 +15,7 @@ export function stageWindowsStore(root) {
   const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
   const version = storeVersion(pkg.version);
   const source = path.join(root, 'release.nosync', 'win-unpacked');
-  for (const relative of ['StashBase.exe', 'resources/app.asar', 'resources/python/sidecar/stashbase-daemon/stashbase-daemon.exe']) {
+  for (const relative of ['StashBase.exe', 'resources/app.asar']) {
     if (!fs.statSync(path.join(source, relative)).isFile()) throw new Error(`Missing Windows payload: ${relative}`);
   }
   const staging = fs.mkdtempSync(path.join(root, 'release.nosync', 'msix-stage-'));

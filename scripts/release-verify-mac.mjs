@@ -88,7 +88,6 @@ async function verifyMountedDmg(dmg) {
     for (const relative of [
       `Contents/MacOS/${productName}`,
       'Contents/Resources/opencode/opencode.exe',
-      'Contents/Resources/python/sidecar/stashbase-daemon/stashbase-daemon',
     ]) {
       assertMacosArchitecture(path.join(appPath, relative));
     }

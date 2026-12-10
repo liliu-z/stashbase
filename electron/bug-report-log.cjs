@@ -4,7 +4,7 @@ const fs = require('node:fs');
 const { prepareBugReportText } = require('./bug-report-redaction.cjs');
 
 const MAX_LOG_TAIL_BYTES = 32 * 1024;
-const INTERNAL_PATH_LOG_PREFIX = /^(?:server entry|server cwd|resources|daemon|extractor|python):\s*/;
+const INTERNAL_PATH_LOG_PREFIX = /^(?:server entry|server cwd|resources|extractor|python):\s*/;
 
 /**
  * Startup diagnostics include application-installation paths. They are useful

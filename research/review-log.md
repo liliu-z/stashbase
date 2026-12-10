@@ -346,7 +346,7 @@ Paths are relative to the repository root.
 - `python/pdf_extract.py`
 - `python/ocr_extract.py`
 
-## Folder discovery and orphan daemon cleanup
+## Folder discovery and stale server reclaim
 
 - `server/sync.ts`
 - `server/state.ts`
@@ -355,8 +355,6 @@ Paths are relative to the repository root.
 - `server/indexable.ts`
 - `server/watcher.ts`
 - `server/index.ts`
-- `python/stashbase_daemon.py`
-- `python/stashbase_daemon_test.py`
 - `server/folder-sync.test.ts`
 
 ## External MCP connection, authorization, and project operations

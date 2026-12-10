@@ -376,27 +376,13 @@ them, papers whose pages need OCR fail to prepare and the run fails.
    the 10 ms sampling interval, so an idle loop reads about 10 ms, or about
    15.6 ms on Windows, whose timers tick every 15.6 ms; a 200 ms stall reads
    about 215 ms. Memory of the host and its child processes, with Python
-   processes (extractors, plus the MFS daemon in runs before 2026-12-10) counted separately, is taken
+   processes (extractors; the MFS daemon too in runs before 2026-12-10)
+   counted separately, is taken
    after startup, after preparation, with the prepared project open and idle,
    and after the searches, together with the host's peak.
 
 The command exits with an error when a source fails to prepare, a known answer
 is wrong, or runs disagree.
-
-**Without MFS**
-
-`pnpm profile:pdf-search --label before --without-mfs` checks that a newly added
-PDF can be discovered, prepared and read through `read_file`, and that keyword
-search finds it and an ordinary note, when an upgrading user still has an old MFS
-store. It starts the host with a pre-seeded leftover `vector-store.nosync/`
-directory, opens a small project, adds one paper, asks for a sync as a window
-focus or an Agent turn would, and waits up to 120 seconds for the paper's
-prepared text. Then it searches by keyword for a word in the paper and one in the
-note. It writes one `without-mfs` record and exits with an error when the paper
-is not readable or either search misses. The host never starts an index daemon
-(2026-12-10), so `syncError` should stay empty. Before
-the MFS removal plan's PR 1 the paper was never discovered. It takes under a
-minute when it passes and uses its own `work-without-mfs/` folder.
 
 **Output**
 
@@ -446,7 +432,6 @@ snapshots match the earlier `b889ef7f` baseline.)
 | Event-loop utilization | under 0.1; 0.34–0.39 during reads | under 0.1; 0.32–0.43 during reads |
 | Memory before the project opens | one host process, no Python | one host process, no Python |
 | Memory after open, idle (host + Python) | 438–444 MB (224–227 + 206–210) | 450–456 MB (175–182 + 264–268) |
-| `--without-mfs` | fails: the sync returns HTTP 500 "MFS daemon exited" and the new paper is never discovered | not run |
 
 Event-loop delays include the timer interval: an idle loop reads about 15.6 ms
 on Windows. In the large project, every search except `the`, `network` and the

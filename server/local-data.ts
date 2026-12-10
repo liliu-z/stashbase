@@ -20,9 +20,3 @@ export function appStateDbPath(): string {
   return path.join(appDataRoot(), 'state', 'state.db');
 }
 
-/** The old global MFS store root. This version never opens it; it stays on
- *  disk untouched, and `reapOrphanDaemons` uses it to find a daemon left
- *  by an earlier version. */
-export function globalVectorStoreDir(): string {
-  return path.join(appDataRoot(), 'vector-store.nosync');
-}

@@ -733,24 +733,8 @@ function spawnServer(instanceId) {
     packaged: app.isPackaged,
     vite: process.env.STASHBASE_DEV_VITE === '1',
   });
-  // Packaged builds ship the PyInstaller --onedir index daemon under
-  // `process.resourcesPath` (electron-builder `extraResources`) as
-  // `sidecar/stashbase-daemon/stashbase-daemon` (outer name = dir, inner
-  // name = executable), and no Python interpreter. Stat it as a *file*:
-  // spawning the outer directory by mistake yields EACCES with no useful
-  // hint. In dev the server runs the daemon script with the local venv.
-  const daemonExe = process.platform === 'win32' ? 'stashbase-daemon.exe' : 'stashbase-daemon';
-  const packagedDaemon = path.join(RESOURCES_ROOT, 'python', 'sidecar', 'stashbase-daemon', daemonExe);
-  if (app.isPackaged) {
-    if (!statIsFile(SERVER_ENTRY)) {
-      throw new Error(`Packaged server entry is missing: ${SERVER_ENTRY}`);
-    }
-    if (!statIsFile(packagedDaemon)) {
-      throw new Error(
-        'Packaged Python daemon is missing. Rebuild with `pnpm build:python-sidecar` and package again.\n' +
-        `Looked for: ${packagedDaemon}`,
-      );
-    }
+  if (app.isPackaged && !statIsFile(SERVER_ENTRY)) {
+    throw new Error(`Packaged server entry is missing: ${SERVER_ENTRY}`);
   }
   const packagedEnv = app.isPackaged
     ? {
@@ -758,7 +742,6 @@ function spawnServer(instanceId) {
       STASHBASE_APP_ROOT: PROJECT_ROOT,
       STASHBASE_PACKAGED: '1',
       STASHBASE_RESOURCES_PATH: RESOURCES_ROOT,
-      STASHBASE_DAEMON_BIN: packagedDaemon,
     }
     : { STASHBASE_APP_ROOT: PROJECT_ROOT, STASHBASE_PACKAGED: '0' };
   // In packaged+asar mode PROJECT_ROOT is `.../Resources/app.asar` —
@@ -785,7 +768,6 @@ function spawnServer(instanceId) {
       fs.writeSync(logFd, `server cwd: ${serverCwd}\n`);
       if (app.isPackaged) {
         fs.writeSync(logFd, `resources: ${RESOURCES_ROOT}\n`);
-        fs.writeSync(logFd, `daemon: ${packagedDaemon}\n`);
         fs.writeSync(logFd, 'PDF/OCR component: installed on demand by the server\n');
       }
     } catch (err) {
@@ -1413,8 +1395,8 @@ if (!hasSingleInstanceLock) {
 // we hook `will-quit` rather than `window-all-closed` here.
 //
 // We need to **wait** for the server to actually exit before quitting
-// Electron — otherwise the Python daemon orphans, still holding the MFS store
-// lease, and the next launch fails to open the store.
+// Electron — otherwise the server's child processes (Agent runtimes,
+// extractors) can outlive it.
 // Hard 8 s ceiling so the server's 6.5 s cleanup ladder can finish without a
 // stuck child pinning Electron forever.
 // An async save cancels Electron's initial quit. Keep that intent until the

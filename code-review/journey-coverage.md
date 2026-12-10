@@ -2048,6 +2048,23 @@ Preparation readiness uses current source-path failure records directly.
 work and summary deduplication; `server/app-config.test.ts` verifies the status
 carries no semantic state and an old saved key is never sent.
 
+**MFS removed from packaging (2026-12-10):** step 5, the last step of the MFS
+removal plan. The Python daemon, its tests and RPC smoke, the MFS pin and its
+dependencies (`blake3`, `openai`, `numpy` and the build backend) are gone, and
+`python/constraints.txt` was regenerated with only removals. Installers ship no
+Python: `package.json` no longer bundles a daemon, Electron no longer requires
+one or passes `STASHBASE_DAEMON_BIN`, and release jobs skip the native component
+action and only download the published PDF/OCR component
+(`STASHBASE_SKIP_COMPONENT_DOWNLOAD`). `build:python-sidecar` builds only the
+extractor. Startup no longer looks for daemons an earlier version left running;
+old stores stay on disk unread. The packaged smoke now fails if an installer
+still contains `stashbase-daemon`. `pnpm test:package-inputs` (19),
+`pnpm test:python`, `pnpm test:electron` and the Windows Store staging test pass,
+and a clean Python 3.13 `pip install --dry-run` resolves the new constraints.
+On Windows 11, `pnpm build:python-sidecar` built the extractor in 84 s, and the
+frozen binary converted a scanned five-page paper through OCR. Gaps: packaged installers and the next component publication are
+proven only by the next release run.
+
 **Index daemon removed (2026-12-10):** step 4 of the MFS removal plan. The host
 never starts the Python daemon: the indexer, its MFS and in-memory variants and
 the daemon launcher are deleted, and saves, moves, deletes,

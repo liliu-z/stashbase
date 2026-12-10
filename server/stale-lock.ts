@@ -1,6 +1,5 @@
 import { spawnSync } from 'node:child_process';
 import { logger } from './log.ts';
-import { globalVectorStoreDir } from './local-data.ts';
 
 const log = logger('stale-lock');
 
@@ -44,9 +43,7 @@ function readProcessViaPs(pid: number): PortHolderProcess | null {
  *  an Electron owner that died without completing its kill ladder (crash,
  *  force quit, OS shutdown). Such an orphan can also be wedged in a native
  *  call, in which case it ignores SIGTERM and never answers `/api/health`,
- *  so the only reliable reclaim is SIGKILL; both of its stores (SQLite,
- *  Milvus) are crash-safe, and its own orphaned daemon is reaped by
- *  `reapOrphanDaemons` once we win the port.
+ *  so the only reliable reclaim is SIGKILL; its SQLite store is crash-safe.
  *
  *  A holder is reclaimed only when BOTH hold: its command line contains this
  *  process's own entry file (same install's server, dev or packaged), and its
@@ -91,43 +88,4 @@ export function reclaimStaleServerPort(
     }
   }
   return reclaimed;
-}
-
-/** Kill orphaned stashbase daemons bound to the global MFS store — leftovers
- *  from a previous server that died without reaping its child (kill -9,
- *  crash, Electron force-quit, or losing the `:8090` startup race). Match by
- *  command line and store root so the whole daemon and its MFS-supervised
- *  children retire together.
- *
- *  MUST be called only AFTER winning the `:8090` arbiter and BEFORE
- *  spawning this server's own daemon: that ordering guarantees any other
- *  daemon on the global store is an orphan, never a live peer, so there's
- *  nothing to spare. Server-only — the MCP host must never run it.
- *
- *  macOS + Linux only (uses `ps`); Windows falls through silently. */
-export function reapOrphanDaemons(): void {
-  if (process.platform === 'win32') return;
-  const storeRoot = globalVectorStoreDir();
-  // `-axww` = every process, full (untruncated) command line — the daemon
-  // path + `--store-root <abs>` can be long.
-  const ps = spawnSync('ps', ['-axww', '-o', 'pid=,command='], { encoding: 'utf8' });
-  if (ps.status !== 0 || !ps.stdout) return;
-  for (const line of ps.stdout.split('\n')) {
-    const m = line.trim().match(/^(\d+)\s+(.+)$/);
-    if (!m) continue;
-    const pid = Number(m[1]);
-    const cmd = m[2];
-    if (!Number.isFinite(pid) || pid <= 0 || pid === process.pid) continue;
-    // Frozen binary (`…/stashbase-daemon`) or dev mode (`python …
-    // stashbase_daemon.py`), scoped to OUR store via its `--store-root` arg
-    // so an unrelated StashBase install's daemon is left untouched.
-    const isDaemon = cmd.includes('stashbase-daemon') || cmd.includes('stashbase_daemon');
-    if (!isDaemon || !cmd.includes(`--store-root ${storeRoot}`)) continue;
-    log.warn(`reaping orphan daemon pid=${pid} (store=${storeRoot})`);
-    try {
-      process.kill(pid, 'SIGKILL');
-    } catch {
-      // Already gone — fine.
-    }
-  }
 }

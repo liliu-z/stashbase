@@ -44,7 +44,7 @@ function match(pattern) {
 
 test('native reuse invalidates on source/build changes but survives an app version bump', () => {
   for (const [id, files] of [
-    ['python-cache', ['python/stashbase_daemon.py', 'python/extract_main.py', 'python/constraints.txt', 'scripts/build-python-sidecar.mjs', 'scripts/setup-python.mjs']],
+    ['python-cache', ['python/pdf_extract.py', 'python/extract_main.py', 'python/constraints.txt', 'scripts/build-python-sidecar.mjs', 'scripts/setup-python.mjs']],
   ]) {
     const original = fingerprint(id);
     for (const file of [...files, actionPath]) {
@@ -69,7 +69,6 @@ test('shared caches are populated on main before signing and reused by every rel
   for (const step of steps.filter((step) => step.uses?.startsWith('actions/cache/save@'))) {
     assert.match(step.if, /github.ref == 'refs\/heads\/main'/);
     assert.match(step.if, /cache-hit != 'true'/);
-    assert.match(step.if, /inputs.extractor == 'true'/, 'daemon-only misses cannot populate a complete-component cache');
   }
   assert.ok(steps.every((step) => !/sign-extractor|build:extractor-component|package-desktop/.test(step.run ?? '')));
   for (const [platform, job] of [['macos', 'macos-dmg'], ['linux', 'linux-packages'], ['windows', 'windows-installer']]) {
@@ -78,9 +77,10 @@ test('shared caches are populated on main before signing and reused by every rel
     for (const runner of runners) assert.ok(warm.jobs.prepare.strategy.matrix.os.includes(runner));
     const prepareIndex = release.steps.findIndex((step) => step.uses === './.github/actions/prepare-native-components');
     const componentIndex = release.steps.findIndex((step) => step.run === 'node scripts/prepare-extractor-release.mjs download');
-    const packageIndex = release.steps.findIndex((step) => step.env?.STASHBASE_SKIP_SIDECAR_BUILD === '1');
-    assert.ok(prepareIndex >= 0 && componentIndex > prepareIndex && packageIndex > componentIndex);
-    assert.equal(release.steps[prepareIndex].with.extractor, 'false');
+    const packageIndex = release.steps.findIndex((step) => step.env?.STASHBASE_SKIP_COMPONENT_DOWNLOAD === '1');
+    // The app ships no Python: packaging only downloads the published component.
+    assert.equal(prepareIndex, -1);
+    assert.ok(componentIndex >= 0 && packageIndex > componentIndex);
     assert.equal(release.steps.some((step) => step.uses?.startsWith('msys2/')), false);
   }
 });
@@ -89,12 +89,12 @@ test('a stale Python dependency resolution fails before installation or cache re
   const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'stashbase-lock-test-'));
   t.after(() => fs.rmSync(scratch, { recursive: true, force: true }));
   fs.mkdirSync(path.join(scratch, 'python'));
-  for (const file of ['requirements.txt', 'requirements-extract.txt', 'build-requirements.txt', 'constraints.txt']) {
+  for (const file of ['requirements-extract.txt', 'build-requirements.txt', 'constraints.txt']) {
     fs.copyFileSync(path.join(root, 'python', file), path.join(scratch, 'python', file));
   }
   const check = () => spawnSync(process.execPath, [path.join(root, 'scripts/lock-python.mjs'), '--check'], { cwd: scratch, encoding: 'utf8' });
   assert.equal(check().status, 0);
-  fs.appendFileSync(path.join(scratch, 'python/requirements.txt'), '\nunreviewed-dependency>=1\n');
+  fs.appendFileSync(path.join(scratch, 'python/requirements-extract.txt'), '\nunreviewed-dependency>=1\n');
   const result = check();
   assert.notEqual(result.status, 0);
   assert.match(result.stderr, /Run pnpm lock:python/);

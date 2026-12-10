@@ -37,8 +37,7 @@ test('the release component manifest drives the runtime through verified install
 
 test('base package excludes the extractor and development payload, retaining the pinned manifest', async () => {
   const pkg = JSON.parse(await fs.readFile(new URL('package.json', root), 'utf8'));
-  const sidecar = pkg.build.extraResources.find((entry) => entry.to === 'python/sidecar');
-  assert.deepEqual(sidecar.filter, ['stashbase-daemon/**/*']);
+  assert.equal(pkg.build.extraResources.some((entry) => entry.to.startsWith('python/sidecar')), false);
   assert.ok(pkg.build.extraResources.some((entry) => entry.to === 'python/extractor-runtime.json'));
   for (const excluded of ['!**/*.map', '!node_modules/better-sqlite3/deps/**', '!node_modules/better-sqlite3/src/**']) {
     assert.ok(pkg.build.files.includes(excluded));

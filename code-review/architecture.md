@@ -25,9 +25,8 @@ Electron windows → shared Node server
 | Renderer | Window-local presentation, live buffers, scoped commands, and caches; no durable data authority |
 
 Closing one window releases its work, not services used by peers. No index
-daemon runs; Node owns discovery, preparation status and keyword search.
-Startup still reaps index daemons an earlier version left running, and the
-packaged Python daemon is not launched. Generation replacement waits for old owners to
+exists; Node owns discovery, preparation status and keyword search, and the
+only Python processes are on-demand extractors. Generation replacement waits for old owners to
 retire; late callbacks cannot mutate replacement state. Cleanup attempts every
 owner independently, even when one fails.
 
@@ -309,10 +308,7 @@ StashBase owns preparation so previews and readable text work without an index.
 Prepared text is read from its derived artifact when it is needed; nothing is
 copied into a second text store.
 
-The Python daemon and its MFS dependency are still packaged but never started.
-MFS dependency updates follow published upstream releases. Pin the versioned
-release archive in Python requirements and constraints; setup verifies both its
-source URL and installed package version. Python setup and sidecar builds pass
+Installers ship no Python. Python setup and the extractor build pass
 the checked-in constraint as an encoded local file URL in `PIP_CONSTRAINT`, so
 pip receives one path even when checkout names contain whitespace. They never
 evaluate that path as shell code or share a mutable temporary constraint copy.
@@ -400,7 +396,7 @@ evaluate that path as shell code or share a mutable temporary constraint copy.
   current, complete prepared text, through `currentPreparedTextPathAsync`.
   It walks the owning folder with the shared source walk, skips nested
   registered projects, applies path and type filters before any budget, and
-  keeps the match rules, path order and budgets the earlier MFS search used.
+  keeps the match rules, path order and budgets of the retired MFS search.
   Reads are asynchronous and the event loop is yielded between files; the
   route's close signal stops the scan between files.
   A file removed after the listing is absent. An unreadable file, or an

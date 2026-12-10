@@ -25,9 +25,8 @@ test('MSIX staging preserves a complete Windows payload and rejects incomplete o
   fs.cpSync(new URL('../../build/windows-store/', import.meta.url), path.join(root, 'build/windows-store'), { recursive: true });
   const source = 'release.nosync/win-unpacked';
   put(`${source}/StashBase.exe`, 'electron');
-  put(`${source}/resources/app.asar`, 'application');
   assert.throws(() => stageWindowsStore(root), /ENOENT/);
-  put(`${source}/resources/python/sidecar/stashbase-daemon/stashbase-daemon.exe`, 'daemon');
+  put(`${source}/resources/app.asar`, 'application');
   put(`${source}/resources/opencode/opencode.exe`, 'agent');
   put(`${source}/resources/nested/native.dll`, Buffer.from([0, 255, 12]));
   const stage = stageWindowsStore(root);

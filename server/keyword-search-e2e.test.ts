@@ -2,9 +2,8 @@
  * End-to-end keyword-search, preparation-availability, project-isolation,
  * mutation-consistency, and MCP verification against a real isolated host.
  *
- * Intentionally avoids importing MFS internals (`indexer.mfs.ts`, `mfs-daemon.ts`)
- * or mocking `retrieval`: every assertion goes through public HTTP and MCP
- * surfaces so the exact same suite guards behavior before and after MFS removal.
+ * Intentionally avoids mocking `retrieval`: every assertion goes through public
+ * HTTP and MCP surfaces, so the suite guards behavior whatever implements search.
  */
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';

@@ -180,9 +180,8 @@ those diagnostics before enabling compilation or adopting that additional policy
 - The independently downloaded PDF/OCR extractor keeps its console-enabled stderr channel for
   progress and failure reporting, while its Windows bootloader hides consoles
   owned by both the entry process and frozen multiprocessing workers.
-- Base installers contain only the Python index daemon and an embedded
-  extractor manifest. `scripts/build-extractor-component.mjs` publishes an
-  independent tar.gz and matching JSON manifest per component version/platform;
+- Base installers contain no Python, only an embedded extractor manifest.
+  `scripts/build-extractor-component.mjs` publishes an independent tar.gz and matching JSON manifest per component version/platform;
   packaging verifies their hash, size, and target before embedding the manifest.
   macOS signs every native component binary/framework with Developer ID and
   requires accepted notarization before hashing the archive. Its temporary
@@ -190,14 +189,15 @@ those diagnostics before enabling compilation or adopting that additional policy
   the original list is restored on success and failure. Windows/Linux
   use the exact archive digest carried by the installed app. Component runtime
   installation is owned by [Data Lifecycle](architecture.md#optional-local-components).
-- Python packaging rejects inference/OCR modules in the index daemon. App
-  packaging excludes source maps and SQLite development sources while retaining
+- App packaging excludes source maps and SQLite development sources while retaining
   its native binary and runtime loaders. Duplicate PDF.js JS builds and bundled
   OpenCode SDK/TOML parser copies are excluded; PDF CMaps/fonts/WASM and DOCX
   worker dependencies remain available. The packaged smoke fetches each kind of
-  PDF runtime resource and performs DOCX conversion. PyArrow/OpenCV and the independent
-  Python environments are preserved.
-- Packaging validates Python daemon and extractor inputs before assembling the app.
+  PDF runtime resource and performs DOCX conversion. OpenCV and the extractor's
+  Python environment are preserved.
+- Packaging validates the extractor component before assembling the app; it
+  downloads the published component unless `STASHBASE_SKIP_COMPONENT_DOWNLOAD=1`
+  says a release job already did.
 - Local voice typing ships the pinned `transcribe-cpp` binding, target native
   package, and Koffi outside asar, plus the built speech worker and model license
   notices. Model weights are excluded: first launch prepares them silently in
@@ -306,11 +306,10 @@ using the same installed component across app updates that pin the same manifest
 `native-components.yml` prepares unsigned Python bundles on
 each push to `main`, independently of source CI. It produces no installer and
 uses no signing credentials. The shared `prepare-native-components` action is
-also used by all three release Adapters. GitHub release tags can restore the
-default branch's caches; a cache written only under one tag is not shared with
-the next tag. Only complete daemon-plus-extractor builds on `main` save these
-component caches. App packaging restores the same complete cache when available,
-but a miss builds only the daemon and never saves an incomplete cache.
+also used by the component publication workflow; app release jobs ship no
+Python and do not run it. GitHub release tags can restore the default branch's
+caches; a cache written only under one tag is not shared with the next tag.
+Only extractor builds on `main` save these component caches.
 
 Keys include OS, architecture, hosted image version, component inputs, and the
 shared build recipe; Python also includes the interpreter patch version and
@@ -318,11 +317,6 @@ the full dependency constraints. They exclude the application version and use
 no fallback keys. Changed inputs, image rotation, eviction, or an unfinished
 warm-up result in an ordinary cold build. UI-only releases can reuse unchanged
 components. Cache hit status is recorded in the Actions job summary.
-
-Source Python validation and packaged smoke share the daemon RPC probe in
-`scripts/packaging/smoke-daemon.mjs`: bind an empty folder, list its documents,
-close the store, and require clean process exit. The source probe catches
-protocol drift early; only the release probe establishes frozen execution.
 
 Python runtime and isolated build dependencies use `python/constraints.txt`,
 generated with `pnpm lock:python` (requires `uv`). The input digest check rejects
@@ -365,8 +359,7 @@ publication remain unmeasured for this change.
 ## macOS Developer ID Distribution
 
 The macOS Adapter builds arm64 on `macos-15` and x64 on `macos-15-intel`.
-Each runner verifies its native daemon, signed application, and independent
-extractor. Artifacts are staged separately, then `scripts/merge-macos-artifacts.mjs`
+Each runner verifies its signed application and independent extractor. Artifacts are staged separately, then `scripts/merge-macos-artifacts.mjs`
 checks both application versions, architectures, and payload hashes
 before creating one latest-mac.yml containing both ZIP/DMG pairs. Only the
 combined set is uploaded to the draft; parallel jobs must never upload competing
@@ -628,7 +621,7 @@ Partner Center product `9N1Z6TB2H2P5` receives the extracted `.msix` through its
 Packages page. Package acceptance is separate from certification. Complete the
 listing, screenshots, privacy policy, age ratings, pricing and capability
 justification before submitting. `runFullTrust` is needed for local project
-files, the Python index daemon and native Agent subprocesses.
+files, extractor processes and native Agent subprocesses.
 
 Local staging/updater tests and unpackaged payload smoke do not establish MSIX
 installation or package-identity behavior. Verify installation and launch on
@@ -759,17 +752,6 @@ actual entitlements, including `com.apple.security.cs.disable-library-validation
 Narrowing this exception requires packaged native compatibility evidence.
 Current OpenCode executable-memory exceptions are described above; do not
 apply older general entitlement advice over the per-file signing contract.
-
-### Python index dependency readiness
-
-`python/requirements.txt` owns the exact MFS revision. Before release, verify
-that revision's upstream status and frozen process shutdown on each platform;
-source-runtime checks do not establish packaged readiness.
-
-No retained real-provider baseline establishes retrieval parity. Verify ranking
-across the dependency's flush boundary with J05's quality dataset, and measure
-fresh-install daemon cold starts on each platform. Cached source startup and
-historical bundle measurements do not establish a released startup budget.
 
 Local macOS package and cask preview only; it never uploads or publishes:
 

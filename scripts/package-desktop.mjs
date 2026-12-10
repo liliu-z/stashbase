@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { stageWindowsSpeechRuntime } from './packaging/speech-runtime.mjs';
 import { fileURLToPath } from 'node:url';
-import { assertMacosArchitecture, assertMacosReleaseCredentials } from './macos-release-contract.mjs';
+import { assertMacosReleaseCredentials } from './macos-release-contract.mjs';
 import { resolveWindowsSigningConfiguration } from './windows-release-contract.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -15,7 +15,7 @@ const componentVersion = await extractorVersion(root);
 const claudeAgentSdkDir = path.join(root, 'node_modules', '@anthropic-ai', 'claude-agent-sdk');
 const args = process.argv.slice(2);
 const platform = args.includes('--linux') ? 'linux' : args.includes('--win') ? 'win' : 'mac';
-const skipSidecarBuild = args.includes('--skip-sidecar-build') || process.env.STASHBASE_SKIP_SIDECAR_BUILD === '1';
+const skipComponentDownload = args.includes('--skip-component-download') || process.env.STASHBASE_SKIP_COMPONENT_DOWNLOAD === '1';
 const target = args.includes('--dir')
   ? ['dir']
   : platform === 'win'
@@ -56,9 +56,6 @@ function clearQuarantine(extraCandidates = []) {
     'electron',
     'dist',
     'web',
-    'python/stashbase_daemon.py',
-    'python/requirements.txt',
-    'python/requirements-extract.txt',
     'python/sidecar.nosync',
     'package.json',
     'package-lock.json',
@@ -156,25 +153,17 @@ exec "${realPnpm}" "$@"
   };
 }
 
-function sidecarCandidates(name) {
-  const exe = platform === 'win' ? `${name}.exe` : name;
-  return [
-    path.join(root, 'python', 'sidecar.nosync', name, exe),
-    path.join(root, 'python', 'sidecar.nosync', exe),
-  ];
-}
-
 function targetRuntime() {
   if (platform === 'win') {
-    return { nodePlatform: 'win32', arch: 'x64', binaryFormat: 'pe', label: 'Windows' };
+    return { nodePlatform: 'win32', arch: 'x64', label: 'Windows' };
   }
   if (platform === 'linux') {
-    return { nodePlatform: 'linux', arch: 'x64', binaryFormat: 'elf', label: 'Linux' };
+    return { nodePlatform: 'linux', arch: 'x64', label: 'Linux' };
   }
   if (process.platform !== 'darwin' || !['arm64', 'x64'].includes(process.arch)) {
     throw new Error('macOS packaging requires a native arm64 or x64 macOS build host.');
   }
-  return { nodePlatform: 'darwin', arch: process.arch, binaryFormat: 'macho', label: 'macOS' };
+  return { nodePlatform: 'darwin', arch: process.arch, label: 'macOS' };
 }
 
 function hostMatchesTarget() {
@@ -207,34 +196,7 @@ function binaryFormat(file) {
   return 'unknown';
 }
 
-function formatLabel(format) {
-  if (format === 'elf') return 'Linux ELF';
-  if (format === 'pe') return 'Windows PE';
-  if (format === 'macho') return 'macOS Mach-O';
-  return 'unknown binary format';
-}
-
-function sidecarIssue(file, label) {
-  const expected = targetRuntime().binaryFormat;
-  const actual = binaryFormat(file);
-  if (actual === expected) {
-    if (expected === 'macho') {
-      try {
-        assertMacosArchitecture(file);
-      } catch {
-        return `${path.relative(root, file)} (${label}) does not contain the target ${process.arch} architecture`;
-      }
-    }
-    return null;
-  }
-  return `${path.relative(root, file)} (${label}) is ${formatLabel(actual)}, expected ${formatLabel(expected)}`;
-}
-
-async function assertSidecarsForPlatform() {
-  const daemon = sidecarCandidates('stashbase-daemon').find((candidate) => fs.existsSync(candidate));
-  if (!daemon || sidecarIssue(daemon, 'daemon')) {
-    throw new Error('A valid target-platform Python index daemon is required; run pnpm build:python-sidecar.');
-  }
+async function assertExtractorComponentForPlatform() {
   const manifestPath = path.join(root, 'python', 'sidecar.nosync', 'extractor-runtime.json');
   const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
   const runtime = targetRuntime();
@@ -283,16 +245,15 @@ function prepareWindowsRipgrep() {
 }
 
 if (!hostMatchesTarget()) {
-  await assertSidecarsForPlatform();
+  await assertExtractorComponentForPlatform();
   assertClaudeAgentSdkForPlatform();
   runScript('build');
 } else {
   runScript('build');
-  if (!skipSidecarBuild) {
-    runScript('build:python-sidecar');
+  if (!skipComponentDownload) {
     run(process.execPath, [path.join(root, 'scripts/prepare-extractor-release.mjs'), 'download']);
   }
-  await assertSidecarsForPlatform();
+  await assertExtractorComponentForPlatform();
   assertClaudeAgentSdkForPlatform();
 }
 clearQuarantine();

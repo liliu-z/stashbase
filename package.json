@@ -47,10 +47,8 @@
     "build:server": "node scripts/build-server.mjs",
     "build:mcp": "node scripts/build-mcp.mjs",
     "build:python-sidecar": "node scripts/build-python-sidecar.mjs",
-    "build:python-extract-sidecar": "node scripts/build-python-sidecar.mjs --with-extract",
     "clean:python-build": "node scripts/clean-python-build.mjs",
     "build": "pnpm build:web && pnpm build:electron-boundary && pnpm build:services",
-    "build:desktop": "pnpm build && pnpm build:python-sidecar",
     "lock:python": "node scripts/lock-python.mjs",
     "setup:python": "node scripts/setup-python.mjs",
     "setup:python-extract": "node scripts/setup-python.mjs --with-extract",
@@ -182,21 +180,6 @@
       {
         "from": "assets/speech",
         "to": "assets/speech"
-      },
-      {
-        "from": "python",
-        "to": "python",
-        "filter": [
-          "stashbase_daemon.py",
-          "requirements.txt"
-        ]
-      },
-      {
-        "from": "python/sidecar.nosync",
-        "to": "python/sidecar",
-        "filter": [
-          "stashbase-daemon/**/*"
-        ]
       },
       {
         "from": "node_modules/opencode-ai/bin/opencode.exe",

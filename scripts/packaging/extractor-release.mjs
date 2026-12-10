@@ -13,7 +13,7 @@ export const extractorTargets = [
 // does not require republishing; changing this recipe deliberately does.
 export const extractorInputs = [
   'python/extract_main.py', 'python/pdf_extract.py', 'python/ocr_extract.py',
-  'python/requirements.txt', 'python/requirements-extract.txt',
+  'python/requirements-extract.txt',
   'python/build-requirements.txt', 'python/constraints.txt',
   'scripts/build-python-sidecar.mjs', 'scripts/setup-python.mjs', 'scripts/lock-python.mjs',
   'scripts/build-extractor-component.mjs', 'scripts/packaging/extractor-component.mjs',
