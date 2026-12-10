@@ -452,9 +452,10 @@ type filter fails, so those known answers fail too: this is the current
 behavior the baseline records, not a scenario error.
 
 The image-only fixtures are queued before the papers, so the first paper waits
-for their OCR. On this machine, most page batches log "pymupdf4llm rich
-extraction unavailable" and use the text and OCR fallback, so preparation time
-reflects that path.
+for their OCR. These ranges were measured before rich extraction worked in
+folders whose path contains a space, as this machine's does: most page batches
+logged "pymupdf4llm rich extraction unavailable" and used the text and OCR
+fallback, so preparation time and results reflect that path.
 
 **Options**
 
