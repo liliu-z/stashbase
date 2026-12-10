@@ -2064,6 +2064,27 @@ previous code. `pnpm profile:pdf-search --without-mfs` (daemon that exits at
 once) now prepares and reads the added paper in about 5 s on Windows; it was
 never discovered before. Keyword search still requires MFS until the next step.
 
+**macOS arm64 OCR `SIGSEGV` in `cv2.resize` (2026-12-10):** macOS arm64
+extractors built with `opencv-python==5.0.0.93` crashed with `SIGSEGV` (`-11`)
+inside `rapidocr_onnxruntime/ch_ppocr_v3_det/utils.py:181` (`resize_image_type0`
+→ `cv2.resize`) on images and scanned PDFs whose dimensions rounded down just
+below a `1.0` scale factor; scanned PDFs then fell back to text-only extraction
+and failed with `no extractable text layer`. OpenCV 4.14.0.94 and 5.0.0.93
+bundle KleidiCV 26.03, whose arm64 `CV_8UC3` `INTER_LINEAR` resize kernel reads
+past the final source row (`opencv/opencv#29794`); the installed arm64
+`stashbase-extract` binary reproduces the exact stack trace on a `1900×2500`
+scanned PDF and crashes on a guard-page `cv2.resize` check.
+`python/requirements-extract.txt` and `python/constraints.txt` now pin
+non-Intel-macOS targets to `opencv-python==4.13.0.92` (KleidiCV 0.7.0, retaining
+`macosx_13_0_arm64` wheels and `numpy>=2` compatibility; `5.1.0.95` fixes
+KleidiCV but raises macOS wheels to 15.0), and Intel macOS keeps `4.11.0.86`.
+`python/ocr_extract_test.py` runs a subprocess guard-page `cv2.resize` check
+plus end-to-end `ocr_extract.extract_text` on a `1900×2500` PNG; it fails with
+`SIGBUS` (`-10`) against the shipped `5.0.0.93` wheel and passes on `4.13.0.92`.
+Rebuilding and notarizing the published extractor component archive on CI
+remains unverified in this pass; the original user's scanned PDFs and image
+(`fireplace.png`) were unavailable locally.
+
 **Rich PDF extraction in paths with spaces (2026-12-10):** pymupdf4llm rewrites
 a figure path outside its working directory, replacing spaces, brackets and dash
 variants (`md_path` in `pymupdf4llm.helpers.utils`), then saves the image to the rewritten

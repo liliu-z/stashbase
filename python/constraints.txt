@@ -31,7 +31,7 @@ onnxruntime==1.23.2 ; platform_machine == 'x86_64' and sys_platform == 'darwin'
 onnxruntime==1.30.0 ; platform_machine != 'x86_64' or sys_platform != 'darwin'
 openai==3.13.0
 opencv-python==4.11.0.86 ; platform_machine == 'x86_64' and sys_platform == 'darwin'
-opencv-python==5.0.0.93 ; platform_machine != 'x86_64' or sys_platform != 'darwin'
+opencv-python==4.13.0.92 ; platform_machine != 'x86_64' or sys_platform != 'darwin'
 orjson==3.12.0
 packaging==26.3
 pandas==3.0.5
@@ -73,4 +73,4 @@ typing-inspection==0.4.4
 tzdata==2026.4 ; sys_platform == 'emscripten' or sys_platform == 'win32'
 urllib3==2.7.0
 
-# requirements-sha256: 650a80b739242405a6954e0cf8d1ff5042b1faefa71b132c19a93585b3e5df74
+# requirements-sha256: 305e60707ad0feacbac45c621623b6202967f85456e341f1309a3974349ad554
