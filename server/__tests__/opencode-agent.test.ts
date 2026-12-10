@@ -612,12 +612,12 @@ for (const access of ['auto', 'turbo'] as const) {
           ? harness.replies.some(reply => reply.path.permissionID === `permission-${id}`)
           : harness.events().some(event => event.t === 'permission' && event.id === `permission-${id}`);
         if (done) break;
-        await settle();
+        await new Promise((resolve) => setTimeout(resolve, 10));
       }
       assert.equal(harness.events().filter(event => event.t === 'permission' && event.id === `permission-${id}`).length, automatic ? 0 : 1, `${access}:${id}`);
       if (!automatic) harness.send({ t: 'permission-reply', id: `permission-${id}`, allow: true });
       for (let attempt = 0; attempt < 100 && !harness.replies.some(reply => reply.path.permissionID === `permission-${id}`); attempt++) {
-        await settle();
+        await new Promise((resolve) => setTimeout(resolve, 10));
       }
       assert.deepEqual(
         harness.replies.filter(reply => reply.path.permissionID === `permission-${id}`).map(reply => reply.body.response),
