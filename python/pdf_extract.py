@@ -40,7 +40,7 @@ import sys
 import tempfile
 import traceback
 from pathlib import Path
-from typing import Any, Iterator
+from typing import Any, Callable, Iterator
 
 DEFAULT_BATCH_SIZE = 4
 DEFAULT_OCR_DPI = 300
@@ -465,6 +465,7 @@ def _convert_batch_worker(args: tuple[str, list[int], int, int, str, str, float]
                 image_path="",
                 image_format="png",
                 ocr_dpi=ocr_dpi,
+                ocr_function=_ocr_function_allowing_empty_pages(),
                 pages=page_batch,
                 page_chunks=True,
             )
@@ -509,6 +510,47 @@ def _convert_batch_plain_text_worker(
         shutil.rmtree(batch_bundle, ignore_errors=True)
         raise
     return _store_batch(args, batch_bundle, batch_text.strip(), has_text)
+
+
+def _ocr_function_allowing_empty_pages() -> Callable[..., None] | None:
+    """Return pymupdf4llm's own OCR engine, treating "no text found" as empty.
+
+    In pymupdf4llm 1.28.2 the RapidOCR backend (`rapidocr_onnx_backend.full_ocr`)
+    loops over RapidOCR's result without checking it, and RapidOCR returns None
+    when a page image has no text, such as a page that is only a figure. The
+    TypeError sent the whole page batch to the plain-text fallback and lost its
+    headings, tables and figures. pymupdf4llm already ends OCR without changing
+    the page when an engine returns no results, so the wrapper ends it the same
+    way. Remove it once `full_ocr` returns an empty list for no results.
+    """
+    try:
+        from pymupdf4llm.helpers.document_layout import select_ocr_function  # type: ignore[import-not-found]
+    except ImportError:
+        return None  # pymupdf4llm then selects its engine itself
+
+    engine = select_ocr_function()
+    if not callable(engine):
+        return None
+
+    def ocr(page: Any, **options: Any) -> None:
+        try:
+            engine(page, **options)
+        except TypeError as err:
+            if not _is_empty_rapidocr_result(err):
+                raise
+
+    return ocr
+
+
+def _is_empty_rapidocr_result(err: TypeError) -> bool:
+    frame = err.__traceback__
+    while frame is not None and frame.tb_next is not None:
+        frame = frame.tb_next
+    return (
+        frame is not None
+        and frame.tb_frame.f_code.co_name == "full_ocr"
+        and "'NoneType' object is not iterable" in str(err)
+    )
 
 
 @contextlib.contextmanager
