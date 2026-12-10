@@ -578,7 +578,7 @@ with dual-architecture update metadata and Homebrew selection owned by the
 [Release Runbook](release-pipeline.md#macos-developer-id-distribution).
 `server/native-component-support.ts` limits native search/extraction on older
 Intel systems without raising the application's macOS 12 minimum.
-`indexer-mfs-path.test.ts` proves no daemon is spawned on an unsupported system;
+The former MFS daemon path test proved no daemon was spawned on an unsupported system (the daemon itself was later removed);
 `extractor-runtime.test.ts` covers no download/demand/retry there and supported
 Intel offline reuse. Hosted Intel macOS 15 packaged daemon, component, and OpenCode execution passed
 the [native release checks](release-pipeline.md#macos-developer-id-distribution).
@@ -2076,8 +2076,8 @@ never prepared; a completed conversion also waited for its index write before
 its text could be read. `runFolderSyncOperation` now calls
 `discoverFolderSources` before binding, and `executeConversion` marks the
 source done before `publishPrepared` hands its text to MFS after the task
-settles. `semantic-indexing-state.test.ts` proves discovery runs when binding
-fails; `conversion.test.ts` proves preparation completes and its text is
+settles. The former reconcile state test proved discovery ran when binding
+failed (binding was removed in step 4; `folder-sync.test.ts` owns reconcile); `conversion.test.ts` proves preparation completes and its text is
 servable while publication is still waiting and then fails. Both fail on the
 previous code. `pnpm profile:pdf-search --without-mfs` (daemon that exits at
 once) now prepares and reads the added paper in about 5 s on Windows; it was
@@ -2219,8 +2219,8 @@ crash inputs and release-package verification remain gaps.
 
 **MFS startup retirement (2026-10-25):** a real child/descendant fixture failed
 because the readiness watchdog killed only its leader, leaving the helper
-alive. `mfs-daemon.ts` now retains `MFS_START_TIMEOUT`, shares retirement across
-startup waiters, and retires the whole tree before replacement. A separate
+alive. The former MFS daemon wrapper retained `MFS_START_TIMEOUT`, shared retirement across
+startup waiters, and retired the whole tree before replacement. A separate
 late-close fixture verifies that a close deadline rejects and fences respawn
 until actual closure. Existing binding replay and explicit retirement checks
 remain. These establish cleanup/recovery, not the original Windows device's
@@ -2236,10 +2236,10 @@ the v2.18.12 frozen daemon committed about 1.2 GB from its first bind (400
 Markdown notes, keyword only) and held it until quit; a real 13-project profile
 held 1.35 GB at launch and 2.19 GB with search by meaning. With commit nearly
 exhausted it failed startup twice with `OpenBLAS error: Memory allocation still
-failed after 10 retries`. `mfs-daemon.ts` pins `OPENBLAS_NUM_THREADS=1` for both
-the daemon and the source-mode Python dependency probe. The default startup
-test in `indexer-mfs-path.test.ts` shows both fixture children receive one when
-the host asks for eight. Isolated source-host passes using that frozen
+failed after 10 retries`. The former MFS daemon wrapper pinned `OPENBLAS_NUM_THREADS=1` for both
+the daemon and the source-mode Python dependency probe. Its startup
+test showed both fixture children received one when
+the host asked for eight. Isolated source-host passes using that frozen
 daemon (`STASHBASE_DAEMON_BIN`) measured 1,231 → 107 MB committed by the daemon
 (StashBase total 1,807 → 645 MB), 400 notes indexed in 18.1 / 18.5 s, and five
 MFS keyword searches returning the same hits before and after (5, 0, 5, 0, 0)
@@ -2400,8 +2400,8 @@ wait for, and the MCP `reindex` tool with `/api/project/reindex` and
 `/api/project/index-status` is removed. A save whose text exceeds the search size
 limit still returns a warning. `text-file-transaction.test.ts` shows a cleared
 source is not searchable and an identical save is a no-op. Older entries below
-that mention binding, the daemon, `MfsIndexer`, `semantic-index-inputs.test.ts`
-or `semantic-indexing-state.test.ts` describe code that is now removed;
+that mention binding, the daemon, `MfsIndexer`, or the removed MFS indexer and
+reconcile tests describe code that is now removed;
 `folder-sync.test.ts` owns the reconcile cases that remain.
 
 **Search by meaning retired (2026-12-10):** step 3 of the MFS removal plan.
@@ -2466,8 +2466,8 @@ Host/services: `server/retrieval/index.ts`; By keyword: `server/retrieval/grep.t
   precomputed prepared text and no embedding provider. See the
   [cold benchmark](../scripts/profiling/README.md#large-mixed-project-sync).
 - **Concurrent reconcile (2026-12-05):** `state.ts` shares a reconcile across
-  overlapping ordinary requests for one folder. `semantic-indexing-state.test.ts`
-  covers shared results and failures, fresh MCP reindex after writes, and folder
+  overlapping ordinary requests for one folder. `folder-sync.test.ts`
+  covers shared results and failures, fresh scans, and folder
   generation retirement. Renderer tests cover Search retry and independent Agent
   and focus requests. With 1,200 synthetic sources and the local MFS daemon, two
   four-request bursts through `/api/sync` previously ran four scans each;
@@ -2477,11 +2477,12 @@ Host/services: `server/retrieval/index.ts`; By keyword: `server/retrieval/grep.t
   Those runs used a local frozen daemon, prepared fixtures, and keyword
   indexing without a provider.
   See [large mixed-project sync](../scripts/profiling/README.md#large-mixed-project-sync).
-- **Cloud parent path fix (2026-10-14):** `MfsIndexer` now checks direct-text
+- **Cloud parent path fix (2026-10-14):** `MfsIndexer` checked direct-text
   eligibility against the owning bound folder instead of the absolute source
-  path. `semantic-index-inputs.test.ts` covers a project beneath Google Drive's
+  path. The former MFS input test covered a project beneath Google Drive's
   `.shortcut-targets-by-id` pattern, project-internal hidden exclusions, and
-  a separately bound nested project. An isolated real-daemon reconcile admitted
+  a separately bound nested project (now covered for Node search by `grep.test.ts`
+  and `keyword-search-e2e.test.ts`). An isolated real-daemon reconcile admitted
   the visible Markdown, reported an index total of one, and found its `ReplaySSM`
   keyword. An isolated built-service HTTP pass opened the project, synced it,
   reported a total of one, and returned one keyword match. The affected user's
@@ -2512,13 +2513,12 @@ Host/services: `server/retrieval/index.ts`; By keyword: `server/retrieval/grep.t
 - **Release Check:** deterministic keyword search checks and packaged
   integration checks apply; there is no retrieval-quality gate.
 - **Unreadable subdirectories (2026-10-30):** `conversion.ts` reports child
-  `EACCES`/`EPERM` paths to `sync.ts`, which protects both indexed documents and
-  derived preparation state while reconciling readable peers. Root denial and
-  unexpected scan errors still abort before cleanup. `semantic-index-inputs.test.ts`
-  covers retained nested rows, prepared artifacts and cancellation state,
-  similarly named sibling cleanup, and recovery when access returns.
-  `semantic-indexing-state.test.ts` covers folder-scoped warning persistence and
-  clearing after success. `index-status.test.ts` verifies status polling retains
+  `EACCES`/`EPERM` paths to `sync.ts`, which protects derived preparation state
+  while reconciling readable peers. Root denial and
+  unexpected scan errors still abort before cleanup. `folder-sync.test.ts`
+  covers retained prepared artifacts, similarly named sibling cleanup, recovery
+  when access returns, and folder-scoped warning persistence and clearing after
+  success. `index-status.test.ts` verifies status polling retains
   failed/cancelled preparation through permission or I/O errors and clears only
   confirmed missing sources. Preparation and Search expose that warning, including
   its directory path, without requiring an embedding key; the renderer test
@@ -2536,9 +2536,9 @@ Host/services: `server/retrieval/index.ts`; By keyword: `server/retrieval/grep.t
   large library on an external drive failing with `ENOENT scandir` whenever the
   reader moved a folder while the scan ran. `walkSources` in `conversion.ts`
   now treats a child `ENOENT`/`ENOTDIR` as absence while the scan root still
-  exists. `semantic-index-inputs.test.ts` removes a child between listing and
-  reading (its row is removed and the sync succeeds), and removes the root with
-  the child (the scan fails before any index mutation). **Gap:** a real drive
+  exists. `folder-sync.test.ts` removes a child between listing and
+  reading (the scan succeeds without false failure), and removes the root with
+  the child (the scan fails cleanly). **Gap:** a real drive
   unmount during a scan is not exercised.
 - **Extractor recovery:** the PDF worker fixture forces both a deadline and a
   process exit, then recovers a real PDF's text layer in a fresh process.
