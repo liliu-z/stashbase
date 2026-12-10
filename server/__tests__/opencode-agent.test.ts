@@ -643,7 +643,9 @@ test('StashBase Agent Auto allows native listings and searches inside the projec
       properties: { id, sessionID: 'mode-session', permission, metadata: { path: folder } },
     });
   }
-  for (let attempt = 0; attempt < 100 && harness.replies.length < 3; attempt++) await settle();
+  for (let attempt = 0; attempt < 100 && harness.replies.length < 3; attempt++) {
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
   assert.deepEqual(harness.replies.map(reply => reply.body.response), ['once', 'once', 'once']);
   assert.equal(harness.events().filter(event => event.t === 'permission').length, 0);
 });
