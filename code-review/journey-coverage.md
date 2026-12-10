@@ -2063,6 +2063,27 @@ previous code. `pnpm profile:pdf-search --without-mfs` (daemon that exits at
 once) now prepares and reads the added paper in about 5 s on Windows; it was
 never discovered before. Keyword search still requires MFS until the next step.
 
+**macOS arm64 OCR `SIGSEGV` in `cv2.resize` (2026-12-10):** macOS arm64
+extractors built with `opencv-python==5.0.0.93` crashed with `SIGSEGV` (`-11`)
+inside `rapidocr_onnxruntime/ch_ppocr_v3_det/utils.py:181` (`resize_image_type0`
+→ `cv2.resize`) on images and scanned PDFs whose dimensions rounded down just
+below a `1.0` scale factor; scanned PDFs then fell back to text-only extraction
+and failed with `no extractable text layer`. OpenCV 4.14.0.94 and 5.0.0.93
+bundle KleidiCV 26.03, whose arm64 `CV_8UC3` `INTER_LINEAR` resize kernel reads
+past the final source row (`opencv/opencv#29794`); the installed arm64
+`stashbase-extract` binary reproduces the exact stack trace on a `1900×2500`
+scanned PDF and crashes on a guard-page `cv2.resize` check.
+`python/requirements-extract.txt` and `python/constraints.txt` now pin
+non-Intel-macOS targets to `opencv-python==4.13.0.92` (KleidiCV 0.7.0, retaining
+`macosx_13_0_arm64` wheels and `numpy>=2` compatibility; `5.1.0.95` fixes
+KleidiCV but raises macOS wheels to 15.0), and Intel macOS keeps `4.11.0.86`.
+`python/ocr_extract_test.py` runs a subprocess guard-page `cv2.resize` check
+plus end-to-end `ocr_extract.extract_text` on a `1900×2500` PNG; it fails with
+`SIGBUS` (`-10`) against the shipped `5.0.0.93` wheel and passes on `4.13.0.92`.
+Rebuilding and notarizing the published extractor component archive on CI
+remains unverified in this pass; the original user's scanned PDFs and image
+(`fireplace.png`) were unavailable locally.
+
 **Rich PDF extraction in paths with spaces (2026-12-10):** pymupdf4llm rewrites
 a figure path outside its working directory, replacing spaces, brackets and dash
 variants (`md_path` in `pymupdf4llm.helpers.utils`), then saves the image to the rewritten
@@ -2113,6 +2134,23 @@ marker then name disk space as the remedy (`readiness.test.ts`,
 `status-api.test.ts`). A temporary Story showed the line wrapping beside
 Reprocess like the existing failed line. Real disk exhaustion was not
 reproduced.
+
+**Long PDF figure paths on Windows (2026-12-10):** a long-named PDF failed on
+Windows with `[WinError 3]` when `_rewrite_batch_assets` in
+`python/pdf_extract.py` renamed an extracted figure to a 264-character path past
+Windows `MAX_PATH` (260). Three details compounded: `_new_batch_bundle` and
+`_store_batch` repeated the 38-character hashed bundle name inside the already
+source-scoped batch work folder, `pymupdf4llm` embedded the full source PDF
+filename in every extracted figure name, and `_rewrite_batch_assets` prepended
+`batch0001-` onto that name. `python/pdf_extract.py` now uses short scratch
+names (`w/b0001-...`), opens the PDF with an empty document name plus
+`filename="fig"` for rich extraction so `pymupdf4llm` emits short figure files,
+and rewrites per-batch figures to short collision-free names (`b0001-0001.png`).
+`python/pdf_extract_test.py` extracts a real 150-character-name chart PDF in a
+spawned worker and checks scratch/rename endpoints against simulated Windows
+`MAX_PATH` limits for both standard and MSIX Store AppData roots; both
+regressions fail on the previous code. Native Windows execution remains
+unverified in this pass.
 
 **Refused rename on Windows (2026-12-10):** Windows denies a rename while
 another process has a file in the folder open, and scanners, indexers and
