@@ -23,9 +23,8 @@
     "electron",
     "mcp",
     "editor",
-    "embeddings",
     "rag",
-    "semantic-search"
+    "keyword-search"
   ],
   "type": "module",
   "main": "electron/main.cjs",

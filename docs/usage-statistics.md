@@ -545,7 +545,7 @@ turning automated work into human active time.
 ### Backend activity supplement
 
 The agreed operator reporting extension counts all hosted AI request attempts,
-including Agent calls, indexing and semantic search, as activity. Automatic
+including Agent calls, as activity. Automatic
 background requests count under this definition; it does not establish foreground
 engagement. This supplement is not yet connected to the saved PostHog views.
 

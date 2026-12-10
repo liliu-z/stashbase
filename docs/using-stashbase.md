@@ -171,20 +171,10 @@ files are shown. A template can ship one, and an agent can write it with its fil
 `StashBase Agent`. Leave it out to use the project's agent. Fields the
 list does not know are kept when you edit a task there.
 
-## Turn On Search by Meaning
+## Search Your Project
 
-Keyword search needs no account or API key and is on from the start. Search
-by meaning, which finds files even when the wording differs, is off until you
-add an OpenAI or OpenRouter key under **Settings → Advanced → Search by meaning**. The
-key is billed to you and is used only for search by meaning; signing in to
-StashBase does not turn it on.
-
-Once the key is saved, StashBase prepares registered projects and keeps their
-search index synchronized, and the search panel gains a **By meaning** mode
-beside **By keyword**. Removing the key turns it off again. This background
-work is separate from an agent writing visible Wiki Pages. An OpenAI
-restricted key needs embedding access for `text-embedding-3-small`;
-model-list access is not required.
+Search finds the exact words you type in your project. It needs no account or
+API key and works from the start, including on a saved edit straight away.
 
 Search covers direct text in supported Markdown, UTF-8 plain text, HTML, and
 JSON files, plus prepared text from PDFs, DOCX files, and images.
@@ -192,12 +182,10 @@ Results point back to the visible source file. Some material needs preparation
 before it can appear; Search reports readiness, and failed preparation can be
 retried.
 
-Agents search the same way: text matching always, including prepared
-document text, plus meaning-based evidence once a key is on.
+Agents search the same way, including prepared document text.
 
-StashBase Agent credits don't cover search by meaning. Check the account
-menu at the bottom of the sidebar or **Settings → Account** for the remaining
-percentage and refill date.
+Search by meaning was removed. If you saved an OpenAI or OpenRouter key for it
+in an earlier version, StashBase no longer uses or sends that key.
 
 ## Preview Recordings
 

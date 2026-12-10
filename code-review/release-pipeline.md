@@ -678,12 +678,9 @@ applicable platforms. That checklist covers native, packaged, credentialed,
 clipboard, real-media, and N→N+1 updater seams; it does not repeat automated
 journeys.
 
-Semantic retrieval quality evaluation is deferred as recorded in
-[J05](journey-coverage.md#j05-search). The existing experimental command is not
-a release requirement: neither provider baseline reports nor its `ACTIVE` or
-`CALIBRATION` state gate publication. Required deterministic retrieval checks
-and packaged integration checks remain in place; they do not establish ranking
-quality. Reassess the evaluation's reliability before adopting a future gate.
+Search by meaning and its retrieval quality evaluation were retired
+(2026-12-10). Deterministic keyword search checks and packaged integration
+checks remain in place.
 
 ## Implementation Map
 

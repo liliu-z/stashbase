@@ -79,7 +79,7 @@ local frozen build is present.
 The default fixture has 1,200 files with equal numbers of Markdown, TXT, HTML,
 PDF, DOCX, and PNG sources. PDF, DOCX, and PNG have precomputed AppData text,
 so the timings cover reconcile rather than conversion. Keyword indexing runs
-locally without an embedding key.
+locally.
 
 With `--runs 0`, keyword search verifies every fixture source under its original
 path. The `cold-keyword-verification` record includes the number of searchable

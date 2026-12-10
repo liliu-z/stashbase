@@ -110,11 +110,11 @@ Never use production PostHog as the test event sink.
   loaded history must not appear later when backgrounding or re-enabling. Check
   a result from an inactive chat and an earlier transcript page.
 - [ ] **J05 / J07 / J10** — In a disposable project with one non-sensitive source and
-  one Markdown Canvas, confirm searching by meaning returns the source, ask the
+  one Markdown Canvas, confirm keyword search returns the source, ask the
   real agent to use that evidence and write an accepted result into the Canvas,
   approve the write, review and edit the file, then close and reopen it. Confirm
   keyword search can find the new durable content. This is a packaged integration
-  check; it does not establish representative semantic retrieval quality.
+  check.
 - **J11 is retired:** chat starts in an open project; no conversation migration.
 - [ ] **J06** — Paste one non-sensitive clipboard image into the agent composer. Confirm
   the attachment preview appears and accompanying text remains.
