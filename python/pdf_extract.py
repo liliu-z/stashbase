@@ -1,22 +1,23 @@
 #!/usr/bin/env python
-"""PDF → markdown + image bundle.
+"""PDF → markdown text extraction.
 
 Invoked by `server/pdf.ts` when a PDF needs Agent-readable text.
-Writes a derived note and extracted asset bundle to AppData paths supplied
-by Node. The user-facing PDF remains untouched in its original folder.
+Writes a derived note to an AppData path supplied by Node. The user-facing
+PDF remains untouched in its original folder.
 
-Uses `pymupdf4llm.to_markdown(write_images=True)` for structured markdown
-and image extraction. Missing text or a failed layout pass falls back to
-plain PyMuPDF text, then bounded page rendering and local RapidOCR.
-Completed OCR without readable text publishes only a completion marker.
+Uses `pymupdf4llm.to_markdown(write_images=False)` for structured markdown
+text extraction without dumping unread figure PNGs to AppData. Missing text
+or a failed layout pass falls back to plain PyMuPDF text, then bounded page
+rendering and local RapidOCR. Completed OCR without readable text publishes
+only a completion marker.
 
-Output shape is always:
+Output shape:
 
     <out_note>          (AppData markdown)
-    <bundle_dir>/       (AppData image bundle)
-        ...png
 
-Args: ``<pdf> <out_note> <bundle_dir>``.
+Args: ``<pdf> <out_note> <bundle_dir>``. ``<bundle_dir>`` is kept for CLI
+compatibility; any stale bundle directory from an earlier extraction is
+removed when no assets are produced.
 
 With ``--probe-text-layer <pdf>``, samples a few pages without OCR and
 exits 0 when a text layer is detected, 10 when the PDF looks scanned.
@@ -211,7 +212,7 @@ def _resume_meta(
     ocr_max_mpix: float,
 ) -> dict[str, Any]:
     return {
-        "version": 2,
+        "version": 3,
         "source": str(pdf_path),
         "source_signature": _source_signature(pdf_path),
         "page_batches": page_batches,
@@ -491,19 +492,15 @@ def _convert_batch_worker(args: tuple[str, list[int], int, int, str, str, float]
         # If rich layout initialization fails, fall back to plain PyMuPDF + OCR.
         import pymupdf4llm  # type: ignore[import-not-found]
 
-        # pymupdf4llm replaces spaces, brackets and dashes in an image path
-        # that is not under the working directory, then saves to the altered
-        # path, which does not exist. An empty image_path saves bare file
-        # names into the working directory, so run from inside the bundle.
-        # Clearing the opened document's name keeps figure filenames short and
-        # independent of the source PDF name (Windows MAX_PATH).
+        # Run inside an isolated scratch directory with the document name
+        # cleared so pymupdf4llm cannot write into the caller's cwd or trip
+        # over long/special-character source paths. Keep write_images=False:
+        # StashBase only searches and reads the extracted text, and dumping
+        # per-figure PNGs can fill the system drive on large PDF folders.
         with _working_directory(batch_bundle), _open_for_rich_markdown(pdf_path) as doc:
             md = pymupdf4llm.to_markdown(
                 doc,
-                filename="fig",
-                write_images=True,
-                image_path="",
-                image_format="png",
+                write_images=False,
                 ocr_dpi=ocr_dpi,
                 ocr_function=_ocr_function_allowing_empty_pages(),
                 pages=page_batch,
@@ -772,11 +769,10 @@ def convert_with_pymupdf(
     ocr_max_mpix: float = DEFAULT_OCR_MAX_MPIX,
     batch_timeout_s: float = DEFAULT_BATCH_TIMEOUT_S,
 ) -> None:
-    """`pymupdf4llm.to_markdown` writes a markdown document and dumps
-    each figure / chart region as a PNG. Each batch runs it inside its
-    own scratch bundle, and the bare image names it emits are rewritten
-    into refs relative to the dot-prefixed bundle dir so the resulting
-    markdown stays portable when the folder moves."""
+    """Extract structured Markdown text with `pymupdf4llm.to_markdown` in
+    resumable page batches, falling back to plain PyMuPDF text and local OCR
+    when layout extraction is unavailable. Any stale figure bundle from older
+    extractions is removed when no assets are produced."""
     out_path.parent.mkdir(parents=True, exist_ok=True)
     bundle_dir.parent.mkdir(parents=True, exist_ok=True)
     tmp_fd, tmp_note_name = tempfile.mkstemp(
@@ -854,8 +850,12 @@ def convert_with_pymupdf(
                 out.write(f"\n\n{PDF_COMPLETE_MARKER}\n")
         finally:
             shutil.rmtree(batch_parent, ignore_errors=True)
-        if tmp_bundle.exists():
+        has_bundle_assets = tmp_bundle.exists() and any(tmp_bundle.iterdir())
+        if has_bundle_assets:
             _replace(tmp_bundle, bundle_dir, clear_target=True)
+        else:
+            shutil.rmtree(tmp_bundle, ignore_errors=True)
+            shutil.rmtree(bundle_dir, ignore_errors=True)
         _replace(tmp_note, out_path)
         shutil.rmtree(resume_dir, ignore_errors=True)
     except Exception:

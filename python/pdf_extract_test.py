@@ -190,9 +190,8 @@ class PdfExtractTests(unittest.TestCase):
         rich = types.ModuleType("pymupdf4llm")
 
         def to_markdown(*args, **kwargs):
-            image_path = Path(kwargs["image_path"])
-            image_path.mkdir(parents=True, exist_ok=True)
-            (image_path / "partial.png").write_bytes(b"partial")
+            self.assertFalse(kwargs.get("write_images"))
+            (Path.cwd() / "partial.png").write_bytes(b"partial")
             raise TypeError("'NoneType' object is not iterable")
 
         rich.to_markdown = to_markdown
@@ -218,17 +217,14 @@ class PdfExtractTests(unittest.TestCase):
             self.assertIn("## Page 1", text)
             self.assertIn("first page text", text)
             self.assertIn("second page text", text)
-            self.assertTrue(bundle.is_dir())
-            self.assertFalse((bundle / "partial.png").exists())
+            self.assertFalse(bundle.exists())
             self.assertEqual(list(root.glob(".*.tmp-*")), [])
 
-    def test_a_briefly_refused_figure_folder_rename_does_not_fail_the_pdf(self) -> None:
+    def test_a_briefly_refused_output_rename_does_not_fail_the_pdf(self) -> None:
         rich = types.ModuleType("pymupdf4llm")
 
         def to_markdown(*args, **kwargs):
-            image_path = Path(kwargs["image_path"])
-            image_path.mkdir(parents=True, exist_ok=True)
-            (image_path / "chart.png").write_bytes(b"png")
+            self.assertFalse(kwargs.get("write_images"))
             return [{"metadata": {"page_number": 1}, "text": "rich page text"}]
 
         rich.to_markdown = to_markdown
@@ -237,8 +233,8 @@ class PdfExtractTests(unittest.TestCase):
         plain.open = lambda path: _FakeDoc([_FakePage("native text")])
         sys.modules["pymupdf"] = plain
         real_replace = os.replace
-        # Windows refuses to rename a folder while a scanner or editor has a
-        # file in it open; the refusal passes, or it does not.
+        # Windows refuses to rename a file while a scanner or editor has it
+        # open; the refusal passes, or it does not.
         for refusals, completes in [(2, True), (len(pdf_extract.RENAME_RETRY_DELAYS_S) + 1, False)]:
             with self.subTest(refusals=refusals), TemporaryDirectory() as tmp:
                 root = Path(tmp)
@@ -249,7 +245,7 @@ class PdfExtractTests(unittest.TestCase):
                 refused = []
 
                 def replace(source, target):
-                    if Path(target) == bundle and len(refused) < refusals:
+                    if Path(target) == out and len(refused) < refusals:
                         refused.append(target)
                         raise PermissionError(13, "Access is denied", str(source))
                     real_replace(source, target)
@@ -266,7 +262,7 @@ class PdfExtractTests(unittest.TestCase):
                 self.assertEqual(sleep.call_count, min(refusals, len(pdf_extract.RENAME_RETRY_DELAYS_S)))
                 if completes:
                     self.assertIn("rich page text", out.read_text(encoding="utf-8"))
-                    self.assertEqual([path.name for path in bundle.iterdir()], ["b0001-0001.png"])
+                    self.assertFalse(bundle.exists())
                 else:
                     self.assertFalse(out.exists())
                     self.assertFalse(bundle.exists())
@@ -464,7 +460,7 @@ class PdfExtractTests(unittest.TestCase):
             self.assertIn(pdf_extract.PDF_COMPLETE_MARKER, text)
             self.assertEqual(pdf.read_bytes(), original)
 
-    def test_rich_extraction_saves_figures_when_the_path_has_spaces_and_brackets(self) -> None:
+    def test_rich_extraction_writes_no_figures_and_cleans_stale_bundle_with_spaces_and_brackets(self) -> None:
         import pymupdf
         with TemporaryDirectory() as tmp:
             # The macOS data folder is under "Application Support"; Windows
@@ -476,7 +472,7 @@ class PdfExtractTests(unittest.TestCase):
                 page = document.new_page()
                 for line in range(12):
                     page.insert_text((72, 72 + 14 * line), f"Body line {line} keeps native text on this page.")
-                # Rectangles only, so pymupdf4llm saves a figure without running OCR.
+                # Rectangles only, so pymupdf4llm sees a figure region without running OCR.
                 for i in range(8):
                     page.draw_rect(
                         pymupdf.Rect(80 + 40 * i, 520 - 30 * i, 110 + 40 * i, 560),
@@ -485,18 +481,22 @@ class PdfExtractTests(unittest.TestCase):
                 document.save(pdf)
             out = root / ".Figure.pdf.md"
             bundle = root / ".Figure.pdf_files"
+            # Pre-populate a stale figure bundle from an older extraction.
+            bundle.mkdir()
+            (bundle / "stale.png").write_bytes(b"old png")
             # A fresh process loads the real pymupdf4llm; other tests replace
-            # pymupdf modules in this one. The text fallback saves no figures.
+            # pymupdf modules in this one.
             with mock.patch.object(pdf_extract, "_multiprocessing_context", return_value=multiprocessing.get_context("spawn")):
                 pdf_extract.convert_with_pymupdf(pdf, out, bundle, batch_timeout_s=60)
 
-            figures = [path.name for path in bundle.glob("*.png")]
-            self.assertEqual(len(figures), 1)
+            self.assertFalse(bundle.exists())
+            self.assertEqual(list(root.rglob("*.png")), [])
             text = out.read_text(encoding="utf-8")
-            self.assertIn(f"]({bundle.name}/{figures[0]})", text)
             self.assertIn("Body line 11", text)
+            self.assertNotIn("## Page 1", text)
+            self.assertNotIn(".png", text)
 
-    def test_rich_extraction_keeps_long_pdf_figure_paths_under_windows_max_path(self) -> None:
+    def test_rich_extraction_keeps_long_pdf_paths_under_windows_max_path(self) -> None:
         import pymupdf
         msix_derived = (
             r"C:\Users\very_long_windows_user_name\AppData\Local\Packages"
@@ -523,38 +523,34 @@ class PdfExtractTests(unittest.TestCase):
             with mock.patch.object(pdf_extract, "_multiprocessing_context", return_value=multiprocessing.get_context("spawn")):
                 pdf_extract.convert_with_pymupdf(pdf, out, bundle, batch_timeout_s=60)
 
-            figures = [path.name for path in bundle.glob("*.png")]
-            self.assertEqual(figures, ["b0001-0001.png"])
+            self.assertFalse(bundle.exists())
+            self.assertEqual(list(derived.rglob("*.png")), [])
             text = out.read_text(encoding="utf-8")
-            self.assertIn(f"]({bundle.name}/{figures[0]})", text)
             self.assertIn("Body line 11", text)
-            # Even the deepest temporary/resume path for a figure stays under
-            # Windows MAX_PATH (260) under a long MSIX Store AppData root.
-            deepest_resume_asset = f"{msix_derived}\\{digest}.md.batches\\batch-0001_files.tmp\\{figures[0]}"
-            deepest_work_asset = f"{msix_derived}\\{digest}.md.batches\\{pdf_extract.BATCH_WORK_DIR}\\b0001-12345678\\fig-0001-01.png"
-            self.assertLess(len(deepest_resume_asset), 260)
-            self.assertLess(len(deepest_work_asset), 260)
+            self.assertNotIn("## Page 1", text)
+            self.assertNotIn(".png", text)
+            # Even the deepest temporary/resume path stays under Windows
+            # MAX_PATH (260) under a long MSIX Store AppData root.
+            deepest_resume_note = f"{msix_derived}\\{digest}.md.batches\\batch-0001.md.tmp"
+            deepest_work_note = f"{msix_derived}\\{digest}.md.batches\\{pdf_extract.BATCH_WORK_DIR}\\b0001-12345678.md"
+            self.assertLess(len(deepest_resume_note), 260)
+            self.assertLess(len(deepest_work_note), 260)
 
-    def test_batch_scratch_and_asset_rewrite_stay_under_windows_max_path(self) -> None:
+    def test_batch_scratch_paths_stay_under_windows_max_path_and_disable_image_writes(self) -> None:
         nsis_derived = r"C:\Users\alice\AppData\Roaming\StashBase\derived.nosync"
         msix_derived = (
             r"C:\Users\very_long_windows_user_name\AppData\Local\Packages"
             r"\StashBase.StashBase_gd0f32yc0g854\LocalCache\Roaming\StashBase\derived.nosync"
         )
-        long_asset = "A_Very_Long_Source_PDF_Filename_" + "x" * 60 + "-0001-01.png"
-        colliding_asset = "b0001-0001.png"
         rich = types.ModuleType("pymupdf4llm")
         seen_batch_bundles: list[Path] = []
 
         def to_markdown(*args, **kwargs):
-            self.assertEqual(kwargs.get("filename"), "fig")
-            cwd = Path.cwd()
-            seen_batch_bundles.append(cwd)
-            (cwd / long_asset).write_bytes(b"fig1")
-            (cwd / colliding_asset).write_bytes(b"fig2")
+            self.assertFalse(kwargs.get("write_images"))
+            seen_batch_bundles.append(Path.cwd())
             return [{
                 "metadata": {"page_number": 1},
-                "text": f"Intro\n\n![]({long_asset})\n\n![]({colliding_asset})",
+                "text": "Intro\n\nStructured rich paragraph.",
             }]
 
         rich.to_markdown = to_markdown
@@ -581,9 +577,6 @@ class PdfExtractTests(unittest.TestCase):
 
             def checked_replace(source, target):
                 nonlocal max_msix_target
-                # Simulate Windows WinError 3 when either endpoint exceeds MAX_PATH
-                # on a standard AppData root, or when a rewritten target exceeds it
-                # on a deep MSIX Store root.
                 for endpoint in (source, target):
                     if len(win_path(nsis_derived, endpoint)) >= 260:
                         raise FileNotFoundError(2, "The system cannot find the path specified", str(endpoint))
@@ -597,16 +590,11 @@ class PdfExtractTests(unittest.TestCase):
                 pdf_extract.convert_with_pymupdf(pdf, out, bundle, batch_timeout_s=0)
 
             self.assertEqual(len(seen_batch_bundles), 1)
-            self.assertLess(len(win_path(msix_derived, seen_batch_bundles[0] / "fig-0001-01.png")), 260)
+            self.assertLess(len(win_path(msix_derived, seen_batch_bundles[0])), 260)
             self.assertLess(max_msix_target, 260)
-            files = sorted(path.name for path in bundle.iterdir())
-            self.assertEqual(files, ["b0001-0002.png", "b0001-0003.png"])
-            self.assertEqual((bundle / "b0001-0002.png").read_bytes(), b"fig1")
-            self.assertEqual((bundle / "b0001-0003.png").read_bytes(), b"fig2")
+            self.assertFalse(bundle.exists())
             text = out.read_text(encoding="utf-8")
-            self.assertIn(f"]({bundle.name}/b0001-0002.png)", text)
-            self.assertIn(f"]({bundle.name}/b0001-0003.png)", text)
-            self.assertNotIn(long_asset, text)
+            self.assertIn("Structured rich paragraph.", text)
 
     def test_ocr_of_a_page_without_text_does_not_crash_rich_extraction(self) -> None:
         import pymupdf

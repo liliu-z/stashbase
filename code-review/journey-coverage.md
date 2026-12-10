@@ -2184,6 +2184,24 @@ conversions there all completed with all 39 figures; one needed a single retry,
 of the figure folder. `pdf_extract_test.py` refuses the figure-folder rename
 twice and then permanently; it fails on the previous code.
 
+**Disable PDF figure PNG dumps (2026-12-10):** auditing `derived.nosync` after
+preparing the 54-source `pdf-search` corpus (118 MB PDFs) showed 68 MB written
+to AppData, of which 63 MB (92%, 3,289 PNG files) were unread `*_files/*.png`
+figure bundles and only 5.4 MB (8%) were Markdown text. On Windows machines
+opening large PDF folders on an external drive, dumping figure PNGs into
+AppData risks filling `C:`. `python/pdf_extract.py` now calls
+`pymupdf4llm.to_markdown` with `write_images=False` while keeping RapidOCR and
+the empty-page OCR guard intact, bumps `_resume_meta` to version 3, skips
+creating empty `*_files/` directories, and removes any stale `*_files/` bundle
+on re-extraction (retaining the `<bundle_dir>` CLI argument for compatibility).
+`python/pdf_extract_test.py` (`pnpm test:python`, 43 tests) verifies
+`write_images=False`, zero PNG writes, stale bundle cleanup, rich layout
+extraction under space/bracket and long-filename paths, and output rename
+retries; real CLI runs on `2501.04292v3.pdf` (33,147 chars) and
+`scanned-2409.17096v2.pdf` (10,424 OCR chars) produced zero PNGs with no
+fallback. Native Windows execution and rebuilding the published extractor
+component remain unverified in this pass.
+
 **DOCX stray field end (2026-12-07):** 2.19.4 telemetry showed 35 failures
 across 23 edited Word drafts with `Cannot read properties of undefined (reading
 'type')`. Mammoth 1.12.0 threw on a complex field end with no matching begin,
