@@ -24,7 +24,6 @@ const baseline = {
   preparationFailures: [
     { attempts: 2, lastError: 'ocr failed', path: 'scans/blurry.jpg', status: 'failed' },
   ],
-  semanticIndexing: { state: 'disabled' },
   total: 14,
   treeVersion: 88,
   upToDate: true,
@@ -38,18 +37,11 @@ test('index status accepts preparation progress phases and durable failures', ()
   assert.equal(parsed.preparationFailures[0]?.status, 'failed');
 });
 
-test('index status rejects an unknown progress phase and an unknown semantic state', () => {
+test('index status rejects an unknown progress phase', () => {
   assert.equal(
     indexStatusResponseSchema.safeParse({
       ...baseline,
       conversionProgress: { 'a.pdf': { phase: 'thinking' } },
-    }).success,
-    false,
-  );
-  assert.equal(
-    indexStatusResponseSchema.safeParse({
-      ...baseline,
-      semanticIndexing: { state: 'unknown' },
     }).success,
     false,
   );

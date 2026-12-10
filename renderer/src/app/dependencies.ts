@@ -36,10 +36,8 @@ import {
 import {
   createExactSearchAdapter,
   createIndexDecisionAdapter,
-  createSemanticSearchAdapter,
   type ExactSearchPort,
   type IndexDecisionPort,
-  type SemanticSearchPort,
 } from '@/features/retrieval/public';
 import { createTelemetryAdapter, type TelemetryPort } from '@/features/settings/public';
 import {
@@ -47,7 +45,6 @@ import {
   createAgentRuntimeAdapter,
   createAppearanceAdapter,
   createSystemTextAdapter,
-  createEmbedderAdapter,
   createMcpAccessAdapter,
   createLocalComponentAdapter,
   createVoiceModelAdapter,
@@ -57,7 +54,6 @@ import {
   type AgentRuntimePort,
   type AppearancePort,
   type SystemTextPort,
-  type EmbedderPort,
   type McpAccessPort,
 } from '@/features/settings/public';
 import { createUpdatesAdapter, type UpdatesPort } from '@/features/updates/public';
@@ -128,7 +124,6 @@ export interface AppDependencies {
   retrieval: {
     decisionApi: IndexDecisionPort;
     exactSearchApi: ExactSearchPort;
-    semanticSearchApi: SemanticSearchPort;
   };
   settings: {
     voiceModelApi?: VoiceModelPort;
@@ -140,7 +135,6 @@ export interface AppDependencies {
     setAppearance: WindowLifecycleBridge['setAppearance'];
     systemTextApi: SystemTextPort;
     telemetryApi: TelemetryPort;
-    embedderApi: EmbedderPort;
     mcpAccessApi: McpAccessPort;
     localComponentApi: LocalComponentPort;
   };
@@ -213,7 +207,6 @@ export function createDependencies(): AppDependencies {
     retrieval: {
       decisionApi: createIndexDecisionAdapter(http),
       exactSearchApi: createExactSearchAdapter(http),
-      semanticSearchApi: createSemanticSearchAdapter(http),
     },
     settings: {
       voiceModelApi: createVoiceModelAdapter(http),
@@ -223,7 +216,6 @@ export function createDependencies(): AppDependencies {
       setAppearance: (appearance) => bridge.windowLifecycle.setAppearance(appearance),
       systemTextApi: createSystemTextAdapter(bridge.textServices),
       telemetryApi: createTelemetryAdapter(http),
-      embedderApi: createEmbedderAdapter(http),
       mcpAccessApi: createMcpAccessAdapter(http),
       localComponentApi: createLocalComponentAdapter(http),
     },

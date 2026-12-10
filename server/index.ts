@@ -53,7 +53,6 @@ import { externalFileRegistrationToken } from './external-files.ts';
 import { mountInternalShutdownRoute } from './routes/internal-shutdown.ts';
 import { mount as mountProjectRoutes } from './routes/project.ts';
 import { mount as mountGalleryRoutes } from './routes/gallery.ts';
-import { mount as mountEmbedderRoutes } from './routes/embedder.ts';
 import { mount as mountTelemetryRoutes } from './routes/telemetry.ts';
 import { telemetry } from './telemetry.ts';
 import { httpErrorReporting, installHostErrorReporting, unhandledHttpError } from './error-reporting.ts';
@@ -291,16 +290,13 @@ mountGalleryRoutes(app);
 
 // Route-prefix gate: every API path under these roots needs an open
 // folder. Centralises the NO_FOLDER 412 response so individual handlers
-// don't have to call `requireCurrentFolder()` and the search route
-// (which bypasses the files layer) can't silently run against a
-// previously-bound folder.
+// don't have to call `requireCurrentFolder()`.
 app.use([
   '/api/files',
   '/api/file-operations',
   '/api/file-preview',
   '/api/folders',
   '/api/interactive-notes',
-  '/api/search',
   '/api/rename-preview',
   '/api/reveal',
   '/asset',
@@ -316,7 +312,6 @@ mountUpdateRoutes(app);
 mountAccountRoutes(app, {
   appReturnToken: process.env.STASHBASE_OAUTH_RETURN_TOKEN ?? '',
 });
-mountEmbedderRoutes(app);
 mountLocalComponentRoutes(app);
 // Register exact `/api/files/prepare` and `/api/files/reprocess` endpoints
 // before the generic file-content wildcard routes.

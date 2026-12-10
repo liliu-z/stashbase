@@ -10,12 +10,11 @@ no account.
 |---|---|
 | StashBase Agent | StashBase account with free or subscribed agent credits |
 | Codex / Claude / Antigravity | The native runtime's installation and authentication |
-| Search by meaning | User-supplied embedding key in Settings, billed independently |
 | External HTTP MCP | Current Settings token; separate opt-in for Docker access |
 
-Selecting an agent is not login or installation consent. Account sign-in does not
-enable search. Credentials remain outside projects, renderer persistence, and
-agent history; supplied environment variables do not configure BYOK access.
+Selecting an agent is not login or installation consent. Search needs no
+account. Credentials remain outside projects, renderer persistence, and agent
+history.
 
 When credits or billing reports lost authentication, account surfaces refresh
 the host-owned account state. Confirmed expiry restores Sign in and refreshes
@@ -181,8 +180,7 @@ platform capabilities stay named and disabled in navigation.
   weights. Once prepared, dictation works offline. A microphone action never
   sends audio to a service. See [Voice typing](agent-sessions.md#voice-typing)
   for recording and draft behavior.
-- **Advanced:** search by meaning and external apps (MCP). Search links directly
-  to its configuration without discarding the current query. MCP reveals HTTP
+- **Advanced:** external apps (MCP). MCP reveals HTTP
   credentials only for that connection method; Docker details follow explicit
   configuration. Port changes require Docker access to be off. Development builds
   may also expose the document revision review disclosure here; production builds do not.
@@ -434,7 +432,7 @@ reader is where the banner first found them. The sidebar account row
 opens account access, and the banner starts the same sign-in.
 
 Plus and Pro add hosted StashBase Agent capacity; local files, writing tools,
-Claude, Codex, and Antigravity access, and BYOK search remain independent. Settings → Account shows
+Claude, Codex, and Antigravity access, and search remain independent. Settings → Account shows
 the signed-in account's plan, beside its credits; Plans and billing in the
 sidebar account menu opens it there. A Free account sees each tier with its price and
 Subscribe; a subscribed account sees its plan, paid-through or end date, and

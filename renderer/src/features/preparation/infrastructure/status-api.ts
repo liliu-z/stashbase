@@ -10,11 +10,7 @@ import {
   PREPARATION_DISK_FULL_ERROR,
   type IndexStatusResponseWire,
 } from '@/protocols/http/index-status';
-import type {
-  FolderIndexStatus,
-  PreparationProgress,
-  SemanticIndexStatus,
-} from '@/shared/domain/folder-index-status';
+import type { FolderIndexStatus, PreparationProgress } from '@/shared/domain/folder-index-status';
 
 /** Drops absent extraction counters instead of carrying explicit `undefined`
  *  keys across the wire-to-domain boundary. */
@@ -34,29 +30,6 @@ function mapConversionProgress(
   return mapped;
 }
 
-/** Folds the daemon's index states into the variants the renderer models,
- *  so a flag can never be read beside the state it belongs to. The partial
- *  spellings differ from their whole counterparts only in whether the index
- *  already answers, which is what `partial` carries. */
-function mapSemanticStatus(wire: IndexStatusResponseWire): SemanticIndexStatus {
-  const indexing = wire.semanticIndexing;
-  switch (indexing.state) {
-    case 'disabled':
-      return { state: 'not-set-up' };
-    case 'indexing':
-    case 'partial-indexing':
-      return {
-        partial: indexing.state === 'partial-indexing',
-        remaining: wire.pending.length,
-        state: 'indexing',
-      };
-    case 'failed':
-      return { state: 'failed' };
-    case 'ready':
-      return { state: 'ready' };
-  }
-}
-
 function mapIndexStatus(wire: IndexStatusResponseWire): FolderIndexStatus {
   return {
     conversionProgress: mapConversionProgress(wire.conversionProgress),
@@ -73,7 +46,6 @@ function mapIndexStatus(wire: IndexStatusResponseWire): FolderIndexStatus {
     preparationFailures: wire.preparationFailures.map((failure) =>
       failure.lastError === PREPARATION_DISK_FULL_ERROR ? { ...failure, diskFull: true } : failure,
     ),
-    semantic: mapSemanticStatus(wire),
     total: wire.total,
     treeVersion: wire.treeVersion,
   };

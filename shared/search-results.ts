@@ -2,11 +2,9 @@
  * Search result shapes returned to the renderer. The filter vocabulary a
  * request carries lives in `search-types.ts`; this file is what comes back.
  *
- * Search by meaning returns ranked chunks with a hybrid fusion score and
- * optional source locators. Keyword search returns character ranges within
- * specific lines, which
- * is what lets the renderer highlight in place. Nothing useful is gained by
- * forcing them into one type.
+ * `SearchHit` is the flat project/MCP hit with optional source locators.
+ * Keyword search for the renderer returns character ranges within specific
+ * lines, which is what lets the renderer highlight in place.
  */
 import type { z } from 'zod';
 import type { exactSearchResponseSchema } from './protocols/http/search.ts';
@@ -17,7 +15,7 @@ export interface SearchHit {
    *  renderer never sees the absolute spelling. */
   fileName: string;
   /** Owning member folder root (absolute) and folder-relative visible path.
-   *  Present on project semantic responses so a renderer opens a hit in
+   *  Present on project search responses so a caller opens a hit in
    *  its own folder identity without splitting `fileName` against roots. */
   folder?: string;
   path?: string;
@@ -33,8 +31,7 @@ export interface SearchHit {
    *  best-known 1-based PDF page. Present when the derived note carries
    *  page markers. */
   pdfPage?: number;
-  /** Hybrid (RRF) score, higher = better. Scale is opaque; compare within a
-   *  single response only. */
+  /** Kept for response compatibility; keyword hits carry 0. */
   score: number;
 }
 

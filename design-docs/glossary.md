@@ -94,24 +94,22 @@ that Documents locates on open. A plain file link is not a citation.
 ## OpenQuill
 
 The included agent runtime, named **StashBase Agent** in the app. It uses StashBase
-account access and **free agent credits**, separate from embedding-provider billing.
+account access and **free agent credits**. **Free credits** belong only to
+OpenQuill; `allowance` is an internal protocol/type term, not search copy.
 OpenQuill remains the external/runtime name; `stashbase` is its implementation
 identifier. [Agent Sessions](capabilities/agent-sessions.md) owns selection behavior.
 
-## Search by meaning
+## Keyword search
 
-Optional project retrieval combining text matching and vector similarity,
-returning visible source evidence. It uses the embedding key configured in
-Settings. [Project Context](capabilities/project-context.md#retrieval-and-access-differences) owns the opt-in
-and default-query behavior.
+Project retrieval that matches the literal text of current files and their
+prepared text, returning visible source evidence. The UI label is **By
+keyword**; the engineering name is **grep**; HTTP/MCP use the mode name
+**keyword**. [Project Context](capabilities/project-context.md#retrieval-and-access-differences)
+owns its behavior.
 
-UI labels are **By keyword / By meaning**; full names are **keyword search /
-search by meaning**. Engineering names are **grep / hybrid**. HTTP/MCP may
-retain **keyword / semantic** at adapter boundaries. Hybrid is not vector-only
-similarity, and its ranking score is not a similarity percentage.
-
-The embedding provider bills search to the key owner. **Free credits** belong
-only to OpenQuill; `allowance` is an internal protocol/type term, not search copy.
+Search by meaning (vector retrieval with a user-supplied embedding key) was
+retired on 2026-12-10. HTTP and MCP answer the old **semantic** mode with an
+error that names keyword search.
 
 ## Wiki
 
@@ -216,12 +214,12 @@ unavailable; see [J11](journeys/README.md#j11-turn-a-conversation-into-a-project
 ## Local RAG layer
 
 Preparation and retrieval that supply project evidence to agents. Local refers
-to source/data ownership; configured embedding requests may use a hosted provider.
+to source/data ownership; search sends nothing to a hosted provider.
 
 ## Preparation
 
 Extraction or OCR that makes a source usable for retrieval or
-agent reading. It is separate from vector-index readiness.
+agent reading.
 
 ## Product scenario
 

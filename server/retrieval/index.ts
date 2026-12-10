@@ -1,30 +1,23 @@
 /**
  * Source-oriented retrieval.
  *
- * Grep (Node, `grep.ts`) and hybrid (MFS) implementations stay private
- * adapters. Callers receive one flat evidence model keyed by the visible,
- * absolute source path; prepared representations never cross this seam.
+ * Keyword search (Node, `grep.ts`) stays a private adapter. Callers receive
+ * one flat evidence model keyed by the visible, absolute source path;
+ * prepared representations never cross this seam.
  */
-import { isEmbeddingConfigured } from '../app-config.ts';
 import { searchExtensionsForTypes } from '../format.ts';
-import type { SearchHit } from '../indexer.ts';
-import { indexer } from '../state.ts';
-import type { RetrievalMode, SearchTypeCategory } from '../../shared/search-types.ts';
+import type { SearchTypeCategory } from '../../shared/search-types.ts';
 import { grepFolder, type ExactSearchOptions } from './grep.ts';
-import { hybridEvidence } from './hybrid.ts';
 import { visibleKeywordEvidence } from './keyword.ts';
 import { availableEvidence, sourceAvailable } from './availability.ts';
 
 export { keywordFilesFromEvidence, searchHitsFromEvidence } from './evidence.ts';
 
-export type { RetrievalMode } from '../../shared/search-types.ts';
 type RetrievalAvailability =
   | { state: 'ready' }
-  | { state: 'partial'; reason: 'truncated' }
-  | { state: 'unavailable'; reason: 'embedding-key-required' };
+  | { state: 'partial'; reason: 'truncated' };
 
 interface RetrievalQuery {
-  mode: RetrievalMode;
   query: string;
   folderRoot: string;
   pathPrefix?: string;
@@ -44,16 +37,11 @@ interface RetrievalResult {
 
 export interface RetrievalDependencies {
   sourceAvailable: typeof sourceAvailable;
-  hasEmbeddingKey: () => boolean;
-  hybridSearch: (query: string, topK: number, folderRoot: string, pathPrefix?: string, extensions?: string[]) => Promise<SearchHit[]>;
   grep: (query: string, folderRoot: string, opts: ExactSearchOptions) => Promise<{ files: import('../search-display.ts').KeywordHitFile[]; truncated: boolean }>;
 }
 
 const productionDependencies: RetrievalDependencies = {
   sourceAvailable,
-  hasEmbeddingKey: isEmbeddingConfigured,
-  hybridSearch: (query, topK, folderRoot, pathPrefix, extensions) =>
-    indexer.search(query, topK, folderRoot, pathPrefix, extensions),
   grep: grepFolder,
 };
 
@@ -68,25 +56,6 @@ export function createRetrieval(overrides: Partial<RetrievalDependencies> = {}):
     async search(query) {
       const text = query.query.trim();
       if (!text) throw new Error('query required');
-      if (query.mode === 'hybrid') {
-        if (!deps.hasEmbeddingKey()) {
-          return {
-            evidence: [],
-            availability: { state: 'unavailable', reason: 'embedding-key-required' },
-            truncated: false,
-          };
-        }
-        const hits = await deps.hybridSearch(
-          text,
-          query.topK ?? 8,
-          query.folderRoot,
-          query.pathPrefix,
-          searchExtensionsForTypes(query.types ?? []) ?? undefined,
-        );
-        const evidence = await availableEvidence(hybridEvidence(hits, query.folderRoot), query.folderRoot, deps.sourceAvailable);
-        return { evidence, availability: { state: 'ready' }, truncated: false };
-      }
-
       const result = await deps.grep(text, query.folderRoot, {
         caseStrict: query.caseStrict === true,
         wholeWord: query.wholeWord === true,

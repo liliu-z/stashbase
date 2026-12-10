@@ -1,6 +1,5 @@
 import { displayPathForHit } from './pdf.ts';
 import { derivedNoteFor } from './derived-store.ts';
-import type { SearchHit } from './indexer.ts';
 import fs from 'node:fs';
 import { filesystemPath } from './filesystem-path.ts';
 import type { KeywordHitFile } from '../shared/search-results.ts';
@@ -63,37 +62,6 @@ export function remapKeywordFilesForDisplay(
     files: out,
     totalMatches: out.reduce((sum, file) => sum + file.totalMatches, 0),
   };
-}
-
-export function remapSearchHitsForDisplay(hits: SearchHit[], baseAbs: string): SearchHit[] {
-  const out: SearchHit[] = [];
-  const seen = new Set<string>();
-  for (const hit of hits) {
-    const display = displayPathForHit(hit.fileName, baseAbs);
-    if (display == null) continue;
-    const pageMap = pdfSourceLineMap(display, baseAbs)
-      ?? (display !== hit.fileName ? pdfLineMapForPath(filesystemPath.absolute(hit.fileName, baseAbs), baseAbs) : null);
-    const next = {
-      ...hit,
-      fileName: display,
-      ...(pageMap
-        ? {
-            pdfPage: hit.startLine ? pdfPageForLine(pageMap, hit.startLine) : undefined,
-          }
-        : {}),
-    };
-    const key = [
-      next.fileName,
-      next.content,
-      next.heading,
-      next.startLine ?? '',
-      next.endLine ?? '',
-    ].join('\0');
-    if (seen.has(key)) continue;
-    seen.add(key);
-    out.push(next);
-  }
-  return out;
 }
 
 interface PdfDerivedLineMap {

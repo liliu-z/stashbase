@@ -16,7 +16,8 @@ are implemented, including inline prose revision. Existing file diffs and
 save-conflict comparisons are separate. Defects and missing evidence are not
 additional planned features.
 
-Search UI says **By keyword / By meaning**; grep/hybrid are implementation strategies.
+Search UI says **By keyword**; grep is the implementation strategy. Search by
+meaning was retired.
 
 ## Documentation Map
 

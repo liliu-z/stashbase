@@ -23,7 +23,6 @@ export default function ManagedSettings({
   notifications,
   agentRuntimeApi,
   appearanceApi,
-  embedderApi,
   mcpAccessApi,
   onClose,
   onOpenExternal,
@@ -110,8 +109,7 @@ export default function ManagedSettings({
         <AdvancedPanel
           key={section}
           revisionPreview={revisionPreview}
-          initialPage={section === 'search' || section === 'mcp' ? section : null}
-          embedderApi={embedderApi}
+          initialPage={section === 'mcp' ? section : null}
           mcpAccessApi={mcpAccessApi}
         />
       ),
@@ -122,7 +120,7 @@ export default function ManagedSettings({
       onClose={onClose}
       onSectionChange={onSectionChange}
       open={open}
-      section={section === 'search' || section === 'mcp' ? 'advanced' : section}
+      section={section === 'mcp' ? 'advanced' : section}
       sections={sections}
     />
   );

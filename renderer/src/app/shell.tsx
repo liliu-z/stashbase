@@ -22,11 +22,7 @@ import {
   type DocumentSelection,
 } from '@/features/documents/public';
 import { useFolderStatus } from '@/features/preparation/public';
-import {
-  AccountProvider,
-  TitlebarAccountControls,
-  useSearchKeyConfigured,
-} from '@/features/settings/public';
+import { AccountProvider, TitlebarAccountControls } from '@/features/settings/public';
 import { UpdatePreview, useUpdateNotice, useUpdatePreview } from '@/features/updates/public';
 import {
   ProjectWelcome,
@@ -116,11 +112,7 @@ function WorkspaceWindow() {
   const selectedPath = activeFolder?.path ?? null;
   const folderPath = workspace?.scope.folder.path ?? null;
   const status = useFolderStatus(dependencies.preparation.statusApi, folderPath).data ?? null;
-  // Search by meaning exists only once the reader's own key is on. The
-  // window reads that once, and every folder's readiness is projected through
-  // it, so no folder shows the mode before the key is there.
-  const searchKey = useSearchKeyConfigured(dependencies.settings.embedderApi);
-  const folder = useFolderReadiness(listing, status, searchKey);
+  const folder = useFolderReadiness(listing, status);
   // The visibility the listing on screen was built with, so the menu and the
   // rows beside it can never disagree.
   const hiddenFiles = useHiddenFiles(

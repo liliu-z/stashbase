@@ -5,8 +5,7 @@
  * failed sign-in answer without a sentence; the feature's own vocabulary
  * (`domain/account.ts`) models absence as `null` and gives every failure a
  * sentence. The mappers below are that translation, so nothing above this
- * adapter imports a protocol module. Account identity is independent from
- * search by meaning.
+ * adapter imports a protocol module.
  */
 import { AccountAccessError, type AccountPort } from '@/features/settings/application/ports';
 import type {
@@ -19,7 +18,7 @@ import { settingsRequest } from '@/features/settings/infrastructure/settings-req
 import { request } from '@/platform/http/classify';
 import type { HttpClient } from '@/platform/http/client';
 import {
-  embedderFailureSchema,
+  accountFailureSchema,
   emailSendSchema,
   emailVerifySchema,
   emailFlowSchema,
@@ -35,13 +34,13 @@ import {
   type HostedAccountStateWire,
   type HostedOAuthStartResponseWire,
   type HostedOAuthStatusWire,
-} from '@/protocols/http/embedder';
+} from '@/protocols/http/account';
 
 import { createReferralAdapter } from './referral-api';
 
 function accessRequest(path: string, signal: AbortSignal) {
   return {
-    ...settingsRequest({ path, signal, failureSchema: embedderFailureSchema }),
+    ...settingsRequest({ path, signal, failureSchema: accountFailureSchema }),
     error: AccountAccessError,
   };
 }

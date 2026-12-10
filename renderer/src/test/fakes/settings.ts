@@ -8,7 +8,6 @@
 
 import { vi } from 'vite-plus/test';
 
-import type { EmbedderPort } from '@/features/settings/application/embedder-port';
 import type {
   AccountPort,
   AgentRuntimePort,
@@ -19,7 +18,6 @@ import type { HostedAccount } from '@/features/settings/domain/account';
 import type { AgentAllowance, AgentRuntime } from '@/features/settings/domain/agent-catalog';
 import type { AppearancePreferences } from '@/features/settings/domain/appearance';
 import type { BillingPlan, BillingStatus } from '@/features/settings/domain/billing';
-import type { EmbedderState } from '@/features/settings/domain/embedder';
 import type { McpAccess, McpHttpAccess } from '@/features/settings/domain/mcp-access';
 import { DEFAULT_APPEARANCE_PREFERENCES } from '@/protocols/http/appearance';
 import type { AppearanceSurface } from '@/shared/domain/appearance';
@@ -97,32 +95,6 @@ export function accountPort(
       flowId: 'flow-1',
       url: 'https://accounts.example/sign-in',
     })),
-    ...overrides,
-  };
-}
-
-export function embedderState(overrides: Partial<EmbedderState> = {}): EmbedderState {
-  return {
-    hasKey: false,
-    model: 'text-embedding-3-small',
-    provider: 'openai',
-    ...overrides,
-  };
-}
-
-/** The reader's own key stored and answering embeddings. */
-export function keyedEmbedderState(overrides: Partial<EmbedderState> = {}): EmbedderState {
-  return embedderState({ hasKey: true, ...overrides });
-}
-
-export function embedderPort(
-  state: EmbedderState = embedderState(),
-  overrides: Partial<EmbedderPort> = {},
-): EmbedderPort {
-  return {
-    load: vi.fn(async () => state),
-    removeKey: vi.fn(async () => embedderState()),
-    saveKey: vi.fn(async () => ({ warning: null })),
     ...overrides,
   };
 }

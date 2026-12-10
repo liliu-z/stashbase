@@ -84,7 +84,6 @@ test('generated Codex MCP config retains each chat project through the stdio and
     next();
   });
   mountProjectFiles(app, createProjectOperations({
-    hasEmbeddingKey: () => false,
     retrieval: { search: async ({ folderRoot }) => {
       searched.push(folderRoot);
       return { evidence: [], availability: { state: 'ready' as const }, truncated: false };

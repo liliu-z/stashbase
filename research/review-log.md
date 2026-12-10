@@ -384,13 +384,10 @@ Paths are relative to the repository root.
 - `server/agent-model-catalog.ts`
 - `server/state-db.ts`
 - `server/local-data.ts`
-- `server/routes/embedder.ts`
 - `server/http.ts`
 - `renderer/src/features/settings/ui/managed-settings.tsx`
-- `renderer/src/features/settings/ui/ai-index/ai-index-panel.tsx`
 - `renderer/src/features/settings/hooks/use-settings-command.ts`
 - `renderer/src/features/settings/hooks/use-appearance.ts`
-- `renderer/src/features/settings/hooks/use-embedder.ts`
 
 ## File import and transient Chat attachments
 
@@ -476,11 +473,10 @@ Paths are relative to the repository root.
 - `renderer/src/features/settings/ui/agents/allowance-row.tsx`
 - `renderer/src/features/settings/ui/agents/debug-block.tsx`
 - `renderer/src/features/settings/ui/account/sidebar-account-row.tsx`
-- `renderer/src/features/settings/ui/ai-index/ai-index-panel.tsx`
 - `renderer/src/features/settings/ui/mcp/mcp-access-panel.tsx`
 - `renderer/src/features/agent/hooks/use-agent-access.ts`
 - `renderer/src/features/preparation/ui/status-line.tsx`
-- `renderer/src/features/retrieval/domain/semantic-readiness.ts`
+- `renderer/src/features/retrieval/domain/search-notices.ts`
 - `renderer/src/features/settings/hooks/use-local-component.ts`
 - `electron/multi-window.cjs`
 - `renderer/src/features/settings/ui/advanced-panel.tsx`

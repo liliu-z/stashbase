@@ -9,7 +9,6 @@ import {
   createUpdatePreferencesStore,
   normalizeUpdatePreferences,
   normalizeWorkspacePreferences,
-  shouldBackfillAfterKeyChange,
   type AppConfigFile,
 } from './app-config.ts';
 
@@ -153,7 +152,7 @@ test('retired folder metadata does not escape project APIs or survive a membersh
         path: ${JSON.stringify(member)},
         openedAt: ${JSON.stringify(openedAt)},
       }]);
-      assert.deepEqual(Object.keys(project.getProjectInfo().folders[0]).sort(), ['name', 'path', 'provider']);
+      assert.deepEqual(Object.keys(project.getProjectInfo().folders[0]).sort(), ['name', 'path']);
       assert.equal(folder.setRecentFavorite(${JSON.stringify(member)}, true), true);
       assert.deepEqual(JSON.parse(fs.readFileSync(${JSON.stringify(configPath)}, 'utf8')).recentFolders, [{
         path: ${JSON.stringify(member)},
@@ -170,7 +169,6 @@ test('retired folder metadata does not escape project APIs or survive a membersh
 test('credential and preference mutations never overwrite malformed config through a fallback read', () => {
   const statements = [
     `config.setHostedAccountSession({ accessToken: 'access', sessionToken: 'refresh', expiresAt: 4102444800, userId: 'user', email: 'person@example.com' });`,
-    `config.setEmbedderConfig({ provider: 'openai', apiKey: 'sk-test' });`,
     `config.setWorkspacePreferences({ showHiddenFiles: true });`,
   ];
   for (const statement of statements) {
@@ -187,47 +185,6 @@ test('credential and preference mutations never overwrite malformed config throu
     } finally {
       fs.rmSync(home, { recursive: true, force: true });
     }
-  }
-});
-
-test('embedding source follows the key provider and has no separate selection endpoint', () => {
-  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'stashbase-embedding-key-route-'));
-  try {
-    const result = runConfigMutation(home, `
-      const assert = (await import('node:assert/strict')).default;
-      const express = (await import('express')).default;
-      const { mount } = await import('./server/routes/embedder.ts');
-      config.setEmbedderConfig({ provider: 'openrouter', apiKey: 'test-key' });
-      const app = express();
-      app.use(express.json());
-      mount(app);
-      const server = app.listen(0, '127.0.0.1');
-      await new Promise(resolve => server.once('listening', resolve));
-      const origin = 'http://127.0.0.1:' + server.address().port;
-      try {
-        const response = await fetch(origin + '/api/embedder');
-        const state = await response.json();
-        assert.equal(state.provider, 'openrouter');
-        assert.equal(state.hasKey, true);
-        assert.equal('apiKey' in state, false);
-        const removed = await fetch(origin + '/api/embedder/source', {
-          method: 'PUT', headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({ source: 'openai' }),
-        });
-        assert.equal(removed.status, 404);
-        assert.equal(config.getEmbedderProvider(), 'openrouter');
-        assert.equal(config.isEmbeddingConfigured(), true);
-        const deleted = await fetch(origin + '/api/embedder/key', { method: 'DELETE' });
-        assert.equal(deleted.status, 200);
-        assert.equal((await deleted.json()).hasKey, false);
-        assert.equal(config.isEmbeddingConfigured(), false);
-      } finally {
-        await new Promise((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
-      }
-    `);
-    assert.equal(result.status, 0, result.stderr);
-  } finally {
-    fs.rmSync(home, { recursive: true, force: true });
   }
 });
 
@@ -371,42 +328,56 @@ test('macOS config writes replace raw EPERM temp-file errors with an actionable 
   }
 });
 
-test('changing or adding a BYOK key reconciles pending files', () => {
-  assert.equal(
-    shouldBackfillAfterKeyChange('openrouter', 'openai', true),
-    true,
-  );
-  assert.equal(
-    shouldBackfillAfterKeyChange('openai', 'openai', false),
-    true,
-  );
-  assert.equal(
-    shouldBackfillAfterKeyChange('openai', 'openai', true),
-    false,
-  );
-});
-
-test('index-status follows key configuration without probing the provider', () => {
-  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'stashbase-key-status-'));
+test('an old search-by-meaning key stays on disk and is never sent anywhere', () => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'stashbase-retired-key-'));
   const folder = path.join(home, 'project');
+  const configDir = path.join(home, '.stashbase');
+  const configPath = path.join(configDir, 'config.json');
   fs.mkdirSync(folder);
+  fs.mkdirSync(configDir);
+  const embedder = { provider: 'openrouter', apiKey: 'sk-old-user-key', model: 'text-embedding-3-small' };
+  const original = JSON.stringify({
+    recentFolders: [{ path: folder, openedAt: '2026-01-01T00:00:00.000Z' }],
+    embedder,
+  }, null, 2);
+  fs.writeFileSync(configPath, original);
   try {
     const result = runConfigMutation(home, `
       const assert = (await import('node:assert/strict')).default;
-      const { indexer, resolveEmbedderRuntime } = await import('./server/state.ts');
+      const fs = await import('node:fs');
+      const requests = [];
+      globalThis.fetch = async (url) => { requests.push(String(url)); throw new Error('no network expected'); };
+      const { getDaemon } = await import('./server/mfs-daemon.ts');
+      const daemonCalls = [];
+      getDaemon().call = async (op, args) => { daemonCalls.push({ op, args }); return {}; };
+      const { bootBindAllFolders, bindIndexerForFolder, indexer } = await import('./server/state.ts');
+      await bootBindAllFolders();
+      await bindIndexerForFolder(${JSON.stringify(folder)});
+      const binds = daemonCalls.filter((call) => call.op === 'bind_folder');
+      assert.equal(binds.length, 2);
+      for (const { args } of binds) {
+        assert.deepEqual(Object.keys(args).sort(), ['folder', 'folder_identity']);
+      }
+      assert.doesNotMatch(JSON.stringify(daemonCalls), /sk-old-user-key|openrouter/);
+
+      indexer.status = async () => ({
+        total: 1, indexed: 0, pendingCount: 1, pending: [${JSON.stringify(path.join(folder, 'a.md'))}],
+        orphanedCount: 0, orphaned: [], upToDate: false, indexReady: true,
+      });
       const { buildIndexStatus } = await import('./server/index-status.ts');
       const { indexStatusResponseSchema } = await import('./shared/protocols/http/index-status.ts');
-      globalThis.fetch = async () => { throw new Error('configuration must not probe the provider'); };
-      indexer.status = async () => ({
-        total: 0, indexed: 0, pendingCount: 0, pending: [], orphanedCount: 0,
-        orphaned: [], upToDate: true, indexReady: true,
-      });
-      for (const apiKey of [undefined, 'unvalidated-test-key', undefined]) {
-        config.setEmbedderConfig({ provider: 'openai', apiKey });
-        const status = indexStatusResponseSchema.parse(await buildIndexStatus(${JSON.stringify(folder)}));
-        assert.equal(status.semanticIndexing.state, apiKey ? 'ready' : 'disabled');
-        assert.equal(resolveEmbedderRuntime()?.apiKey, apiKey);
-      }
+      const status = indexStatusResponseSchema.parse(await buildIndexStatus(${JSON.stringify(folder)}));
+      assert.equal('semanticIndexing' in status, false);
+      assert.deepEqual(status.pending, []);
+      assert.equal(status.visibleIndexingSettled, true);
+      assert.deepEqual(requests, []);
+
+      // Reading never rewrites the file; a later save keeps the old block.
+      assert.equal(fs.readFileSync(${JSON.stringify(configPath)}, 'utf8'), ${JSON.stringify(original)});
+      config.setWorkspacePreferences({ showHiddenFiles: true });
+      const saved = JSON.parse(fs.readFileSync(${JSON.stringify(configPath)}, 'utf8'));
+      assert.deepEqual(saved.embedder, ${JSON.stringify(embedder)});
+      assert.equal(saved.workspace.showHiddenFiles, true);
     `);
     assert.equal(result.status, 0, result.stderr);
   } finally {

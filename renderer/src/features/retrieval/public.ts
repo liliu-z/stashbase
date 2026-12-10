@@ -1,8 +1,4 @@
-export {
-  type ExactSearchPort,
-  type IndexDecisionPort,
-  type SemanticSearchPort,
-} from './application/ports';
+export { type ExactSearchPort, type IndexDecisionPort } from './application/ports';
 export { type SearchNavigationIntent } from './domain/exact-search';
 export {
   retrievalAccessFor,
@@ -11,6 +7,5 @@ export {
 } from './domain/quick-open';
 export { createExactSearchAdapter } from './infrastructure/exact-search-api';
 export { createIndexDecisionAdapter } from './infrastructure/index-decision-api';
-export { createSemanticSearchAdapter } from './infrastructure/semantic-search-api';
 export { ProjectSearch } from './ui/project-search';
 export { QuickOpen } from './ui/quick-open';

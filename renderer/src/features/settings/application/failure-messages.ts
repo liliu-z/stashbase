@@ -1,4 +1,3 @@
-import type { EmbedderFailureKind } from '@/features/settings/application/embedder-port';
 import type {
   AgentRuntimeFailureKind,
   SettingsFailureKind,
@@ -10,7 +9,7 @@ import type { LocalComponentStatus } from '@/features/settings/domain/local-comp
  *
  * Every panel used to invent its own fallback sentence per call site — "Setup
  * failed.", "Sign-in failed.", "Reset failed." — which meant the same
- * unreachable server read three different ways. The three Settings ladders are
+ * unreachable server read three different ways. The Settings ladders are
  * consumed here instead: one sentence per kind, and one decision about whether
  * the reader is being told to fix something or told that a capability is gone.
  */
@@ -18,22 +17,18 @@ import { ReferralRequestError } from '@/features/settings/domain/referrals';
 import { readFailure, type FailureView } from '@/shared/domain/feature-error';
 
 /** Every failure kind any Settings capability can report. */
-export type SettingsAreaFailureKind =
-  | AgentRuntimeFailureKind
-  | EmbedderFailureKind
-  | SettingsFailureKind;
+export type SettingsAreaFailureKind = AgentRuntimeFailureKind | SettingsFailureKind;
 
 const MESSAGES: Readonly<Record<SettingsAreaFailureKind, string>> = {
   'invalid-request': 'StashBase could not accept that change.',
   'invalid-response': 'StashBase returned an unexpected response.',
-  rejected: 'StashBase could not accept that.',
   'scope-lost': 'That setting is no longer available in this window.',
   unauthorized: 'This window can no longer change that setting.',
   unavailable: 'StashBase is unavailable.',
 };
 
-/** The two kinds that are the reader's own request coming back. */
-const INPUT_KINDS: readonly SettingsAreaFailureKind[] = ['invalid-request', 'rejected'];
+/** The kind that is the reader's own request coming back. */
+const INPUT_KINDS: readonly SettingsAreaFailureKind[] = ['invalid-request'];
 
 /** The sentence a kind reads as when the thrown error carries none of its own. */
 export function failureMessage(kind: SettingsAreaFailureKind): string {
@@ -87,7 +82,7 @@ export function settingsFailure(error: unknown): FailureView {
       tone: error.status < 500 ? 'input' : 'capability',
     };
   }
-  return readFailure<'invalid-request' | 'rejected'>(error, MESSAGES, {
+  return readFailure<'invalid-request'>(error, MESSAGES, {
     inputKinds: INPUT_KINDS,
     serverSentenceFor:
       error instanceof AgentRuntimeError || error instanceof AccountAccessError ? [error.kind] : [],

@@ -72,20 +72,18 @@ or missing preparation it suggests Reprocess or reading the original.
 
 | Caller or mode | Required behavior |
 |---|---|
-| By keyword | Works without account, embedding setup, or a search index. It reads current files at search time: a saved edit is found at once, and a prepared file is found as soon as its preparation completes. |
-| By meaning | Opt-in with a Settings embedding key; preparation can finish while vectors are still indexing. |
+| By keyword | The only search mode. Works without an account, setup, or a search index. It reads current files at search time: a saved edit is found at once, and a prepared file is found as soon as its preparation completes. |
 | Agent context | Always bound to the conversation's project. |
 | External MCP | Select one authorized registered project explicitly. |
-| Tool search without an explicit mode | Use keyword without an embedding key, hybrid with one, according to current configuration. |
+| Tool search without an explicit mode | Keyword search. A request for the retired `semantic` mode gets a clear error naming keyword search; it is never silently changed. |
 
 A project-bound Chat may omit the search tool's project parameter. The runtime
 carries the Chat's identity to the tool host, which supplies its bound project;
 the agent does not need to repeat the folder in each call.
 
-Search offers a direct setup entry when search by meaning is not configured.
-An explicit search mode is honored. Missing configuration or provider failure
-cannot silently change strategies. Removing the embedding key retains keyword
-search and prepared-file access; StashBase Agent credits never configure search.
+Search by meaning was retired (2026-12-10). A search-by-meaning key saved by an
+earlier version stays in the settings file untouched but is never read or sent
+to a provider. StashBase Agent credits never configure search.
 
 ## Failure and Recovery
 
@@ -95,10 +93,7 @@ invalid identity, and failures never broaden project scope.
 
 Keep empty results distinct from failed or partial work. Withhold known-stale
 evidence, show remaining usable results, and recover the affected preparation,
-index, or provider state. Bounded reads identify their extent. Transport
-correctness does not establish search-by-meaning relevance. Representative
-quality evaluation is deferred; [J05](../../code-review/journey-coverage.md#j05-search)
-records the evidence gap.
+index state. Bounded reads identify their extent.
 
 Concurrent sync requests for one project share a scan and its result. An Agent
 write, a file Reprocess, a change to indexing settings, or an explicit MCP

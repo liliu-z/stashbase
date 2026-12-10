@@ -634,9 +634,8 @@ these local checks did not deploy production or send real email.
 
 **Settings persistence (2026-09-16):** model catalog caching uses strict
 read-modify-write and remains best-effort without replacing malformed settings.
-Embedding key changes retire older validations and serialize runtime changes.
-The catalog and embedder route tests exercise malformed storage and a delayed
-PUT overtaken by DELETE with isolated configuration and controlled validation.
+The catalog tests exercise malformed storage with isolated configuration. The
+embedding key routes were removed with search by meaning (2026-12-10).
 
 **Desktop analytics:** `server/telemetry.ts` owns admission, identity, sessions,
 opt-out and durable delivery; `server/telemetry-state.ts` validates envelopes and
@@ -2047,8 +2046,8 @@ Host/services: `server/file-save.ts`, `server/text-file-transaction.ts`,
 
 Preparation readiness uses current source-path failure records directly.
 `preparation/domain/readiness.test.ts` covers failure precedence over pending
-work and summary deduplication; `server/app-config.test.ts` verifies the single
-semantic indexing state without contacting the embedding provider.
+work and summary deduplication; `server/app-config.test.ts` verifies the status
+carries no semantic state and an old saved key is never sent.
 
 **Preparation without MFS (2026-12-10):** first step of the MFS removal plan.
 Reconcile asked MFS for its document list and bound the daemon before it
@@ -2375,15 +2374,29 @@ fixture to real MFS. This does not establish packaged codec coverage.
 
 ## J05: Search
 
-**Search setup (2026-09-16):** unconfigured search exposes a direct Settings
-Advanced entry. `project-search.test.tsx` checks that invoking setup preserves
-the keyword query and does not submit semantic search.
+**Search by meaning retired (2026-12-10):** step 3 of the MFS removal plan.
+Search is keyword only. Every folder is bound to the daemon without a key, so
+no embedding request is made. `/api/embedder`, `/api/search`, the Settings
+page and the **By meaning** tab are gone, and `/api/index-status` no longer
+carries `semanticIndexing`. HTTP `/api/project/search` and MCP `search_project`
+treat an omitted mode as keyword and answer `mode: "semantic"` with
+`SEMANTIC_SEARCH_RETIRED` (HTTP 400, MCP tool error) without searching; the MCP
+schema lists only `keyword`. `routes/project-files.test.ts` and
+`mcp-http-transport.test.ts` cover both transports. `app-config.test.ts` starts
+from a config that holds an old OpenRouter key: both binds carry only the
+folder, no network request is made, the file is unchanged after startup, and a
+later settings save keeps the `embedder` block. `project-search.test.tsx` and
+`managed-settings.test.tsx` show no mode tab and no Settings row. The running
+app built from source on Windows 11 was checked by hand: one search box with no
+mode tabs or setup button, keyword results with line locations, and Settings →
+Advanced showing only External apps (MCP), whose Configure and Back to Advanced
+work. Gaps: the packaged app was not checked, and neither was an Agent search
+through MCP.
 
 **Intent:** [J05](../design-docs/journeys/README.md#j05-search-and-open-source-evidence).
 
 **Implementation:** Renderer: `renderer/src/features/retrieval/ui/project-search.tsx`, `renderer/src/features/retrieval/ui/search/backends.ts`.
-Host/services: `server/retrieval/index.ts`; By keyword: `server/retrieval/grep.ts`;
-By meaning: `server/indexer.mfs.ts`, `python/stashbase_daemon.py`.
+Host/services: `server/retrieval/index.ts`; By keyword: `server/retrieval/grep.ts`.
 
 **Status:** Partial.
 
@@ -2397,9 +2410,7 @@ By meaning: `server/indexer.mfs.ts`, `python/stashbase_daemon.py`.
   files. `grep.test.ts` covers the matching rules, line and UTF-16 ranges, HTML
   flattening, filters before budgets, freshness and abort.
   `retrieval/index.test.ts` runs the real Node grep against deleted, cancelled,
-  failed, stale and incomplete prepared sources; it now also exercises the
-  semantic side, which earlier ran the keyword path twice under wrong mode
-  names. `pnpm profile:pdf-search --without-mfs` finds a newly prepared paper
+  failed, stale and incomplete prepared sources. `pnpm profile:pdf-search --without-mfs` finds a newly prepared paper
   and an ordinary note by keyword while the daemon cannot start.
   On the 50-paper project (Windows, Ryzen 5 5600H) every query returned the same
   files, lines, pages and ranges as MFS; medians fell from 0.37–4.2 s to
@@ -2446,7 +2457,7 @@ By meaning: `server/indexer.mfs.ts`, `python/stashbase_daemon.py`.
   reported a total of one, and returned one keyword match. The affected user's
   90-file project and packaged UI remain unverified.
 - **Contract Test:** `pnpm test:server`, `pnpm test:python`, and the scoped
-  project/config/renderer suites cover exact filtering, hybrid mechanics,
+  project/config/renderer suites cover exact filtering,
   current-source mapping, namespace isolation including nested projects,
   missing/blank/stale identity refusal, provider-independent keyword search,
   and current/failed/cancelled preparation. A real-daemon deletion-failure
@@ -2455,23 +2466,21 @@ By meaning: `server/indexer.mfs.ts`, `python/stashbase_daemon.py`.
   Release-based setup was verified on 2026-09-15: MFS `v0.1.0` replaced the
   Git-sourced installation, matched its archive URL and package version, and
   remained installed on a second setup run without reinstallation.
-- **Driven Runtime Pass:** no-key built-app passes prove keyword-only UI and
-  Settings entry, exact retrieval over the then-bundled guide, separate project results, omitted
+- **Driven Runtime Pass:** no-key built-app passes prove keyword-only UI,
+  exact retrieval over the then-bundled guide, separate project results, omitted
   scope refusal, nested namespace retirement/update, and deleted-source filtering.
   Nested ownership was repeated on 2026-09-14 against MFS `357fe252`, and setup
   provenance matched the pin after replacement and a no-op rerun. These use the
   development Python runtime, not packaged sidecars or real embedding providers.
-- **AI Eval:** deferred (2026-10-23). The implementation from
-  [PR #187](https://github.com/liliu-z/stashbase/pull/187) remains available as
-  `pnpm eval:semantic-retrieval`, but its [dataset](../evals/semantic-retrieval/README.md),
-  judgments, and thresholds have not been validated as a reliable measure of
-  retrieval quality. There are no retained provider baselines.
-  [Issue #176](https://github.com/liliu-z/stashbase/issues/176) is closed as not
-  planned for now; future quality evaluation must reassess the approach before
-  treating its results as evidence or a gate.
-- **Release Check:** semantic-quality evaluation and baseline collection are
-  deferred, with no required provider reports or quality threshold gate.
-  Deterministic retrieval checks and packaged integration checks still apply.
+- **AI Eval:** retired with search by meaning (2026-12-10). The semantic
+  retrieval evaluation from
+  [PR #187](https://github.com/liliu-z/stashbase/pull/187) and its dataset were
+  removed; their judgments and thresholds had never been validated, and there
+  were no retained provider baselines
+  ([Issue #176](https://github.com/liliu-z/stashbase/issues/176), closed as not
+  planned).
+- **Release Check:** deterministic keyword search checks and packaged
+  integration checks apply; there is no retrieval-quality gate.
 - **Unreadable subdirectories (2026-10-30):** `conversion.ts` reports child
   `EACCES`/`EPERM` paths to `sync.ts`, which protects both indexed documents and
   derived preparation state while reconciling readable peers. Root denial and

@@ -97,11 +97,6 @@ Claude, Codex, and Antigravity use your provider accounts; the StashBase Agent c
 through StashBase's hosted model gateway, which calls Anthropic directly for
 Claude models (default: Claude Haiku 5.5) and uses OpenRouter for other hosted models.
 
-**Search by meaning** requires your own OpenAI or OpenRouter key in
-`Settings → Advanced → Search by meaning`. It sends source text and search
-queries to your chosen embedding provider. StashBase Agent credits don't cover
-this service.
-
 Packaged builds and source runs share usage statistics and error diagnostics by default, excluding document
 and conversation content. You can turn this off in
 `Settings → General → Privacy`. See [Usage statistics](docs/usage-statistics.md) for details.
