@@ -79,7 +79,7 @@ export interface AgentSessionRuntime {
   /** Hands the draft to the turn already running, on a runtime that can take
    *  it; it waits in the queue instead when the turn cannot. */
   steer(text: string): void;
-  setAccessMode(mode: AgentAccessMode): void;
+  setAccessMode(mode: AgentAccessMode, options?: { persist?: boolean }): void;
   setEffort(effort: string | null): void;
   setModel(model: string | null): void;
   /** Arms a catalog skill for the next turn, or disarms with null. */
@@ -111,6 +111,9 @@ export interface AgentSessionRuntimeOptions {
    *  arrives, so the shell can refresh what the change touched. */
   onFilesChanged?: ((change: AgentFilesChanged) => void) | undefined;
   /** Explicit composer choices only; native replay and catalog defaults do not save preferences. */
+  onAccessModeChange?:
+    | ((scope: AgentScope, agent: AgentId, mode: AgentAccessMode) => void)
+    | undefined;
   onEffortChange?: ((scope: AgentScope, agent: AgentId, effort: string | null) => void) | undefined;
   onModelChange?: ((scope: AgentScope, agent: AgentId, model: string | null) => void) | undefined;
   port: AgentSessionPort;

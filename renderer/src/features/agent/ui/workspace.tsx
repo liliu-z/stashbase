@@ -129,7 +129,7 @@ function ChatWorkspace({
   useEffect(() => {
     if (!honoredModes || honoredModes.length === 0) return;
     const settled = honoredAccessMode(honoredModes, state.accessMode);
-    if (settled !== state.accessMode) active.setAccessMode(settled);
+    if (settled !== state.accessMode) active.setAccessMode(settled, { persist: false });
   }, [active, honoredModes, state.accessMode]);
   const rememberedModels = readyAgent?.models;
   const unstarted = state.connection.kind === 'draft';
@@ -382,6 +382,15 @@ function ChatWorkspace({
 export default function ManagedAgentWorkspace(props: AgentWorkspaceProps) {
   const catalog = useAgentCatalog(props.catalog, props);
   const active = useStore(props.runtime.store, (state) => props.runtime.session(state.activeId));
+  const settingsWereOpen = useRef(false);
+  useEffect(() => {
+    if (props.settingsOpen) {
+      settingsWereOpen.current = true;
+    } else if (settingsWereOpen.current) {
+      settingsWereOpen.current = false;
+      void props.runtime.loadPreferences();
+    }
+  }, [props.runtime, props.settingsOpen]);
   useEffect(() => {
     props.runtime.start(catalog.readyAgents.map((agent) => agent.id));
   }, [catalog.readyAgents, props.runtime]);

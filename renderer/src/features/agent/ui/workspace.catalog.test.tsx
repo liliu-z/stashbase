@@ -74,7 +74,7 @@ it('restores model, thinking and permissions after startup without losing the dr
   const session = runtime.activeSession();
   act(() => {
     session.setDraft('Keep this unfinished introduction.');
-    session.setAccessMode('plan');
+    session.setAccessMode('turbo');
     session.seedModels(readyClaude.models);
     session.setModel('opus');
     session.setEffort('low');
@@ -90,14 +90,14 @@ it('restores model, thinking and permissions after startup without losing the dr
 
   expect(listAgents.mock.calls.length).toBeGreaterThan(reads);
   expect(screen.getByRole('button', { name: 'Model and thinking: Opus, Low' })).not.toBeNull();
-  expect(screen.getByRole('button', { name: /^Permission mode: Plan/u })).not.toBeNull();
+  expect(screen.getByRole('button', { name: /^Permission mode: Turbo/u })).not.toBeNull();
   expect(runtime.activeSession()).toBe(session);
   expect(session.store.getState()).toMatchObject({
     agent: 'claude',
     draft: 'Keep this unfinished introduction.',
     model: 'opus',
     effort: 'low',
-    accessMode: 'plan',
+    accessMode: 'turbo',
   });
   expect(port.connect).not.toHaveBeenCalled();
   expect(prepareAgent).not.toHaveBeenCalled();

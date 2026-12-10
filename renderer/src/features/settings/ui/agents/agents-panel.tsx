@@ -5,6 +5,8 @@ import type { AgentRuntime } from '@/features/settings/domain/agent-catalog';
 import type { AgentRuntimeAction } from '@/features/settings/domain/agent-runtime-status';
 import { useAccountView } from '@/features/settings/hooks/account-context';
 import { useAgentRuntimes } from '@/features/settings/hooks/use-agent-runtimes';
+import { useDefaultAccessMode } from '@/features/settings/hooks/use-default-access-mode';
+import { PresetChoice } from '@/features/settings/ui/appearance/preset-choice';
 import {
   SettingsGroup,
   SettingsList,
@@ -12,8 +14,15 @@ import {
   SettingsPane,
   SettingsRow,
 } from '@/features/settings/ui/rows';
+import { isAgentAccessMode } from '@/shared/domain/agent-access';
+import { FailureNotice } from '@/shared/ui/failure-notice';
 
 import { RuntimeRow } from './runtime-row';
+
+const ACCESS_MODE_CHOICES = [
+  { label: 'Auto', value: 'auto' },
+  { label: 'Turbo', value: 'turbo' },
+] as const;
 
 export function AgentRuntimesPanel({
   agentRuntimeApi,
@@ -24,6 +33,7 @@ export function AgentRuntimesPanel({
 }) {
   const account = useAccountView();
   const runtimes = useAgentRuntimes(agentRuntimeApi);
+  const defaultAccessMode = useDefaultAccessMode(agentRuntimeApi);
 
   const onAction = (action: AgentRuntimeAction, runtime: AgentRuntime, enterprise?: true) => {
     if (enterprise || action.kind === 'login') runtimes.login(runtime.id, enterprise);
@@ -41,6 +51,34 @@ export function AgentRuntimesPanel({
 
   return (
     <SettingsPane title="Agents">
+      {defaultAccessMode.available && (
+        <SettingsGroup
+          hint={
+            defaultAccessMode.failure ? (
+              <FailureNotice failure={defaultAccessMode.failure} />
+            ) : undefined
+          }
+          title="Permissions"
+        >
+          <SettingsList>
+            <SettingsRow
+              detail="Starting mode for new projects. Auto allows project work and remembers approved actions per chat; Turbo runs without asking for approval."
+              title="Default permission mode"
+              trail={
+                <PresetChoice
+                  choices={ACCESS_MODE_CHOICES}
+                  disabled={defaultAccessMode.loading || defaultAccessMode.saving}
+                  label="Default permission mode"
+                  onChoose={(value) => {
+                    if (isAgentAccessMode(value)) defaultAccessMode.change(value);
+                  }}
+                  value={defaultAccessMode.mode}
+                />
+              }
+            />
+          </SettingsList>
+        </SettingsGroup>
+      )}
       <SettingsGroup title="StashBase Agent">
         <SettingsList as="ul">
           {catalog.runtimes

@@ -14,7 +14,7 @@ const capabilities = {
   history: true,
   interrupt: true,
   models: true,
-  modes: ['default', 'acceptEdits', 'plan', 'auto'],
+  modes: ['auto', 'turbo'],
   prompts: true,
   skills: true,
   steering: true,
@@ -253,6 +253,6 @@ describe('agent catalog adapter', () => {
 
     const { agents } = await adapter.listAgents(signal);
     expect(agents[0]?.models).toEqual([]);
-    expect(agents[0]?.abilities.modes).toEqual(['default', 'plan', 'acceptEdits', 'auto']);
+    expect(agents[0]?.abilities.modes).toEqual(['auto', 'turbo']);
   });
 });

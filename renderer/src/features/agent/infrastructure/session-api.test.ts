@@ -304,7 +304,7 @@ describe('Agent session API', () => {
         'http://127.0.0.1:1',
         () => socket,
       ).connect(
-        { access: 'default', agent, scope: { kind: 'folder', path: '/project/Research' } },
+        { access: 'auto', agent, scope: { kind: 'folder', path: '/project/Research' } },
         { onClose: vi.fn(), onEvent: (event) => events.push(event), onInvalidResponse: vi.fn() },
       );
 
@@ -386,8 +386,8 @@ describe('Agent session API', () => {
           path: 'notes.md',
         },
       ]);
-      onMessage?.({ data: JSON.stringify({ t: 'access-mode', mode: 'default' }) });
-      expect(events.at(-1)).toEqual({ kind: 'access-mode', mode: 'default' });
+      onMessage?.({ data: JSON.stringify({ t: 'access-mode', mode: 'turbo' }) });
+      expect(events.at(-1)).toEqual({ kind: 'access-mode', mode: 'turbo' });
       expect(sent).toEqual([
         JSON.stringify({ t: 'permission-reply', id: 'permission-1', allow: true, scope }),
         JSON.stringify({

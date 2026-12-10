@@ -326,7 +326,8 @@ export function AgentPermissionCard({
 }) {
   const headingRef = useRef<HTMLHeadingElement>(null);
   const permissionId = tool.permissionId;
-  const projectMove = tool.name === 'stashbase_move_file';
+  const sessionLabel = sessionApprovalLabel(tool.name);
+  const sessionTitle = sessionApprovalTitle(tool.name);
   const reply = (allow: boolean, decision?: AgentPermissionDecision) => {
     if (!permissionId) return;
     const accepted = decision
@@ -363,18 +364,12 @@ export function AgentPermissionCard({
               key={scope}
               onClick={() => reply(true, { scope })}
               size="compact"
-              title={
-                scope === 'session'
-                  ? projectMove
-                    ? 'Allows file moves within this project until the permission mode changes or this chat closes.'
-                    : 'Allows this kind of action without asking again in this chat.'
-                  : undefined
-              }
+              title={scope === 'session' ? sessionTitle : undefined}
               variant="secondary"
             >
               {
                 {
-                  session: projectMove ? 'Allow moves for this chat' : 'Allow for this chat',
+                  session: sessionLabel,
                   always: 'Always allow',
                   'session-commands': 'Allow all commands this session',
                 }[scope]
@@ -390,4 +385,40 @@ export function AgentPermissionCard({
       )}
     </AgentDecisionCard>
   );
+}
+
+function sessionApprovalLabel(toolName: string): string {
+  if (
+    toolName === 'stashbase_move_file' ||
+    toolName === 'mcp__stashbase__move_file' ||
+    toolName === 'stashbase:move_file'
+  ) {
+    return 'Allow moves for this chat';
+  }
+  if (
+    toolName === 'stashbase_delete_file' ||
+    toolName === 'mcp__stashbase__delete_file' ||
+    toolName === 'stashbase:delete_file'
+  ) {
+    return 'Allow deletes for this chat';
+  }
+  return 'Allow for this chat';
+}
+
+function sessionApprovalTitle(toolName: string): string {
+  if (
+    toolName === 'stashbase_move_file' ||
+    toolName === 'mcp__stashbase__move_file' ||
+    toolName === 'stashbase:move_file'
+  ) {
+    return 'Allows file moves within this project until the permission mode changes or this chat closes.';
+  }
+  if (
+    toolName === 'stashbase_delete_file' ||
+    toolName === 'mcp__stashbase__delete_file' ||
+    toolName === 'stashbase:delete_file'
+  ) {
+    return 'Allows file deletions within this project until the permission mode changes or this chat closes.';
+  }
+  return 'Allows this kind of action without asking again in this chat.';
 }

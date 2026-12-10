@@ -28,6 +28,10 @@ import {
 } from '@/platform/http/classify';
 import type { HttpClient } from '@/platform/http/client';
 import {
+  agentPreferencesSchema,
+  globalAgentPreferenceUpdateSchema,
+} from '@/protocols/http/agent-preferences';
+import {
   agentRuntimeDebugPatchRequestSchema,
   agentRuntimeFailureSchema,
   agentsResponseSchema,
@@ -301,6 +305,23 @@ export function createAgentRuntimeAdapter(client: HttpClient): AgentRuntimePort 
         schema: hostedBillingRedirectSchema,
       });
       return answer.url;
+    },
+    async getDefaultAccessMode(signal) {
+      const answer = await request(client, {
+        ...runtime('/api/agent-preferences', signal, { method: 'GET' }),
+        schema: agentPreferencesSchema,
+      });
+      return answer.defaultAccessMode ?? 'auto';
+    },
+    async setDefaultAccessMode(mode, signal) {
+      const answer = await request(client, {
+        ...runtime('/api/agent-preferences', signal, {
+          body: globalAgentPreferenceUpdateSchema.parse({ defaultAccessMode: mode }),
+          method: 'PUT',
+        }),
+        schema: agentPreferencesSchema,
+      });
+      return answer.defaultAccessMode ?? mode;
     },
   };
 }

@@ -170,7 +170,7 @@ export async function startScheduledRun(
   const opening = session.store.getState();
   if (agent.abilities.modes.length > 0) {
     const mode = honoredAccessMode(agent.abilities.modes, opening.accessMode);
-    if (mode !== opening.accessMode) session.setAccessMode(mode);
+    if (mode !== opening.accessMode) session.setAccessMode(mode, { persist: false });
   }
   if (agent.models.length > 0) session.seedModels(agent.models);
   for (const path of request.files) {

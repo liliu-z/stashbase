@@ -317,10 +317,10 @@ describe('Agent workspace', () => {
     await userEvent.click(screen.getByRole('button', { name: /Permission mode: Auto/u }));
     await userEvent.click(
       await screen.findByRole('menuitemradio', {
-        name: 'Ask. Runs within the sandbox; asks when Codex requires additional approval',
+        name: 'Turbo. Runs without asking for approval or sandbox prompts. Protected directories stay blocked',
       }),
     );
-    expect(sent.at(-1)).toEqual({ kind: 'set-access-mode', mode: 'default' });
+    expect(sent.at(-1)).toEqual({ kind: 'set-access-mode', mode: 'turbo' });
   });
 
   it('names the remembered default model and level before any session exists', async () => {
@@ -352,23 +352,20 @@ describe('Agent workspace', () => {
   });
 
   it('offers only the modes the runtime honors and settles a session off one it cannot', async () => {
-    const readOnlyRuntime = agentDefinition({
-      abilities: { ...BUILT_IN_AGENT.abilities, modes: ['default', 'plan'] },
+    const turboOnlyRuntime = agentDefinition({
+      abilities: { ...BUILT_IN_AGENT.abilities, modes: ['turbo'] },
     });
-    const { runtime } = renderWorkspace(idleAgentSessionPort(), [readOnlyRuntime]);
+    const { runtime } = renderWorkspace(idleAgentSessionPort(), [turboOnlyRuntime]);
     await agentGateLifted();
 
-    // New sessions start in Auto; this runtime cannot keep that promise, so
-    // the session moves to Ask before any turn binds it.
-    await waitFor(() =>
-      expect(runtime.activeSession().store.getState().accessMode).toBe('default'),
-    );
-    await userEvent.click(screen.getByRole('button', { name: /^Permission mode: Ask\./u }));
+    // New sessions start in Auto; this runtime only honors Turbo, so the
+    // session settles onto Turbo before any turn binds it.
+    await waitFor(() => expect(runtime.activeSession().store.getState().accessMode).toBe('turbo'));
+    await userEvent.click(screen.getByRole('button', { name: /^Permission mode: Turbo\./u }));
     expect(
       (await screen.findAllByRole('menuitemradio')).map((row) => row.getAttribute('aria-label')),
     ).toEqual([
-      'Ask. Asks before changes, commands, web fetches and outside access',
-      'Plan. Reads and searches the project. Sensitive and outside reads ask',
+      'Turbo. Runs without asking for approval. Protected directories (.git, .stashbase) stay blocked',
     ]);
   });
 

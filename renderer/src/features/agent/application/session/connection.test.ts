@@ -216,7 +216,7 @@ describe('agent transport', () => {
     const test = harness();
     test.transport.open();
 
-    expect(test.transport.applyAccessMode('plan')).toBe(true);
+    expect(test.transport.applyAccessMode('turbo')).toBe(true);
     test.transport.syncAccessMode();
 
     // The mode the socket already carries is not resent on ready.

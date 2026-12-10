@@ -19,16 +19,16 @@ describe('AgentSessionRuntime turns', () => {
       scope: { kind: 'folder', path: '/project/Research' },
     });
     test.listeners[0]?.onEvent({ kind: 'ready' });
-    runtime.setAccessMode('plan');
+    runtime.setAccessMode('turbo');
     test.listeners[0]?.onEvent({
       kind: 'notice',
-      message: 'Claude could not switch to Plan. Still using Ask.',
+      message: 'Claude could not switch to Turbo. Still using Auto.',
     });
-    test.listeners[0]?.onEvent({ kind: 'access-mode', mode: 'default' });
-    expect(runtime.store.getState().accessMode).toBe('default');
+    test.listeners[0]?.onEvent({ kind: 'access-mode', mode: 'auto' });
+    expect(runtime.store.getState().accessMode).toBe('auto');
     expect(runtime.store.getState().transcript.at(-1)).toMatchObject({
       kind: 'notice',
-      text: expect.stringContaining('Still using Ask'),
+      text: expect.stringContaining('Still using Auto'),
     });
     const count = test.sent.length;
     test.listeners[0]?.onEvent({ kind: 'ready' });
@@ -243,9 +243,9 @@ describe('AgentSessionRuntime turns', () => {
       scheduler: test.scheduler,
       scope: { kind: 'folder', path: '/project/Research' },
     });
-    runtime.setAccessMode('default');
+    runtime.setAccessMode('turbo');
     test.listeners[0]?.onEvent({ kind: 'ready' });
-    expect(test.sent).toEqual([{ kind: 'set-access-mode', mode: 'default' }]);
+    expect(test.sent).toEqual([{ kind: 'set-access-mode', mode: 'turbo' }]);
 
     runtime.setDraft('Keep one prompt');
     await expect(runtime.sendPrompt()).resolves.toEqual({ ok: true });

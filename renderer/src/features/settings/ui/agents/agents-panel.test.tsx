@@ -189,4 +189,23 @@ describe('AgentRuntimesPanel', () => {
     expect(await screen.findByRole('button', { name: 'Update' })).not.toBeNull();
     expect(screen.queryByText('Could not download the official Claude installer.')).toBeNull();
   });
+
+  it('lets the user configure the default permission mode for new projects', async () => {
+    let current: 'auto' | 'turbo' = 'auto';
+    const setDefaultAccessMode = vi.fn(async (mode: 'auto' | 'turbo') => {
+      current = mode;
+      return mode;
+    });
+    const port = agentRuntimePort({
+      listAgents: vi.fn(async () => catalog([codex])),
+      getDefaultAccessMode: vi.fn(async () => current),
+      setDefaultAccessMode,
+    });
+    renderPanel(port);
+    const turbo = await screen.findByRole('radio', { name: 'Turbo' });
+    expect((screen.getByRole('radio', { name: 'Auto' }) as HTMLInputElement).checked).toBe(true);
+    await userEvent.setup().click(turbo);
+    expect(setDefaultAccessMode).toHaveBeenCalledWith('turbo', expect.anything());
+    expect((screen.getByRole('radio', { name: 'Turbo' }) as HTMLInputElement).checked).toBe(true);
+  });
 });

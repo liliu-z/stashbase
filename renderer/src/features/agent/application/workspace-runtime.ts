@@ -121,6 +121,7 @@ export function createAgentWorkspaceRuntime({
       },
       id,
       onFilesChanged,
+      onAccessModeChange: projectAgents.rememberAccessMode,
       onEffortChange: projectAgents.rememberEffort,
       onModelChange: projectAgents.rememberModel,
       port,

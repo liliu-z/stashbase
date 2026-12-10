@@ -99,24 +99,22 @@ describe('Agent session domain', () => {
     });
   });
 
-  it('keeps each Agent in its own permission mode across a switch', () => {
+  it('keeps the chosen permission mode across an Agent switch', () => {
     const claude = createAgentSessionState({
       agent: 'claude',
       id: 'chat-1',
       scope: { kind: 'folder', path: '/project' },
     });
-    const asking = transitionAgentSession(claude, { kind: 'set-access-mode', mode: 'default' });
-    const switched = transitionAgentSession(asking, { agent: 'stashbase', kind: 'select-agent' });
-    expect(switched.accessMode).toBe('auto');
-    const editing = transitionAgentSession(switched, {
+    const turbo = transitionAgentSession(claude, { kind: 'set-access-mode', mode: 'turbo' });
+    const switched = transitionAgentSession(turbo, { agent: 'stashbase', kind: 'select-agent' });
+    expect(switched.accessMode).toBe('turbo');
+    const backToAuto = transitionAgentSession(switched, {
       kind: 'set-access-mode',
-      mode: 'acceptEdits',
+      mode: 'auto',
     });
-    const back = transitionAgentSession(editing, { agent: 'claude', kind: 'select-agent' });
-    expect(back.accessMode).toBe('default');
     expect(
-      transitionAgentSession(back, { agent: 'stashbase', kind: 'select-agent' }).accessMode,
-    ).toBe('acceptEdits');
+      transitionAgentSession(backToAuto, { agent: 'claude', kind: 'select-agent' }).accessMode,
+    ).toBe('auto');
   });
 
   it('requires and labels project scopes', () => {

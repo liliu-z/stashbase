@@ -24,6 +24,7 @@ export const settingsQueryKeys = {
   referrals: ['settings', 'referrals'] as const,
   agentAllowance: ['settings', 'agent-allowance'] as const,
   agentCatalog: ['settings', 'agent-catalog'] as const,
+  agentDefaultAccessMode: ['settings', 'agent-default-access-mode'] as const,
   billingPlans: ['settings', 'billing-plans'] as const,
   billingStatus: ['settings', 'billing-status'] as const,
   appearance: ['settings', 'appearance'] as const,
@@ -73,6 +74,17 @@ export function agentCatalogQuery(port: AgentRuntimePort) {
   return {
     queryFn: ({ signal }: { signal: AbortSignal }) => port.listAgents(signal),
     queryKey: settingsQueryKeys.agentCatalog,
+    retry: false,
+  } as const;
+}
+
+export function agentDefaultAccessModeQuery(port: AgentRuntimePort) {
+  return {
+    queryFn: ({ signal }: { signal: AbortSignal }) =>
+      port.getDefaultAccessMode
+        ? port.getDefaultAccessMode(signal)
+        : Promise.resolve('auto' as const),
+    queryKey: settingsQueryKeys.agentDefaultAccessMode,
     retry: false,
   } as const;
 }

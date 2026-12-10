@@ -123,6 +123,7 @@ export interface AgentContextPort {
 export interface ProjectAgentPreference {
   scope: string;
   agent: AgentId;
+  accessMode?: AgentAccessMode | undefined;
   models?: Partial<Record<AgentId, string | null | undefined>> | undefined;
   efforts?: Partial<Record<AgentId, string | null | undefined>> | undefined;
 }
@@ -130,6 +131,7 @@ export interface ProjectAgentPreference {
 export interface AgentPreferencesPort {
   load(signal: AbortSignal): Promise<{
     defaultAgent: AgentId;
+    defaultAccessMode?: AgentAccessMode | undefined;
     defaultModels?: ProjectAgentPreference['models'];
     defaultEfforts?: ProjectAgentPreference['efforts'];
     projects: ProjectAgentPreference[];
@@ -138,7 +140,7 @@ export interface AgentPreferencesPort {
     scope: AgentScope,
     agent: AgentId,
     signal: AbortSignal,
-    change?: { model?: string | null; effort?: string | null },
+    change?: { model?: string | null; effort?: string | null; accessMode?: AgentAccessMode },
   ): Promise<void>;
 }
 

@@ -25,6 +25,7 @@ export function createSessionControls({
   resetStart,
   isStarted,
   onInterrupt,
+  onAccessModeChange,
   onEffortChange,
   onModelChange,
   ledger,
@@ -39,6 +40,7 @@ export function createSessionControls({
   resetStart(): void;
   isStarted(): boolean;
   onInterrupt(): void;
+  onAccessModeChange?: AgentSessionRuntimeOptions['onAccessModeChange'];
   onEffortChange?: AgentSessionRuntimeOptions['onEffortChange'];
   onModelChange?: AgentSessionRuntimeOptions['onModelChange'];
   ledger: AgentPromptLedger;
@@ -82,10 +84,15 @@ export function createSessionControls({
         },
       );
     },
-    setAccessMode(mode: Parameters<AgentSessionRuntime['setAccessMode']>[0]) {
-      if (disposed() || agentSessionIsBusy(state()) || state().accessMode === mode) return;
+    setAccessMode(
+      mode: Parameters<AgentSessionRuntime['setAccessMode']>[0],
+      options?: { persist?: boolean },
+    ) {
+      const current = state();
+      if (disposed() || agentSessionIsBusy(current) || current.accessMode === mode) return;
       transition({ mode, kind: 'set-access-mode' });
       transport.applyAccessMode(mode);
+      if (options?.persist !== false) onAccessModeChange?.(current.scope, current.agent, mode);
     },
     setEffort(effort: Parameters<AgentSessionRuntime['setEffort']>[0]) {
       const current = state();

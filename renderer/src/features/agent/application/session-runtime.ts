@@ -57,6 +57,7 @@ export function createAgentSessionRuntime({
   environment = () => null,
   id,
   onFilesChanged,
+  onAccessModeChange,
   onEffortChange,
   onModelChange,
   recordUsage,
@@ -217,6 +218,7 @@ export function createAgentSessionRuntime({
       started = false;
     },
     onInterrupt: () => usage.interrupt(),
+    onAccessModeChange,
     onEffortChange,
     onModelChange,
     ledger,
