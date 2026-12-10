@@ -2080,6 +2080,25 @@ Preparing all sources took about 60% longer (1,606 s against 1,003–1,008 s)
 because the layout path now runs. The remaining 5 fallbacks come from a separate
 pymupdf4llm defect when OCR finds no text on a page. macOS was not run.
 
+**Rich PDF extraction when OCR finds no text (2026-12-10):** this defect existed
+before the path fix above, hidden among the path failures. In pymupdf4llm
+1.28.2 the RapidOCR backend (`full_ocr` in `pymupdf4llm.ocr.rapidocr_onnx_backend`)
+loops over RapidOCR's result, which is `None` when a page image has no text,
+such as a page that is only a figure. The `TypeError` sent the whole batch to
+the plain-text fallback without layout or figures. `python/pdf_extract.py` now
+passes pymupdf4llm's own OCR engine wrapped so that this one error ends OCR for
+the page, as pymupdf4llm already does when an engine returns no results; any
+other OCR error still falls back. `pdf_extract_test.py` converts a picture-only
+page with the real library in a spawned worker and checks that the library
+still fails without the wrapper, so the wrapper can be removed once pymupdf4llm
+handles empty results itself. In `pnpm profile:pdf-search` on Windows (50
+papers) rich-layout fallbacks fell from 5 to 0, every known answer passed, and
+preparing all sources took 1,529 s (1,606 s before). One paper failed when
+Windows denied the final rename of its figure folder (`[WinError 5]`); the
+scenario keeps its data inside the checkout, which the editor watches. The
+unchanged `main` extractor fails the same way in 1 of 10 runs there and in none
+of 10 outside it, so this is a separate rename race, not part of this fix.
+
 **Full disk during preparation (2026-12-08):** 2.19.4 telemetry from one Windows
 user showed four PDFs failing with `[WinError 112] There is not enough space on
 the disk`. Each ran for minutes before failing, and each was stored as a permanent

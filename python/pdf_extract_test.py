@@ -26,6 +26,29 @@ def _interrupted_batch(interruption, out_queue, args, fallback_reason):
         os._exit(86)
 
 
+def _ocr_picture_only_page(pdf: str, wrapped: bool) -> tuple[str, str]:
+    # Runs in a fresh process: other tests replace the pymupdf modules here.
+    import pymupdf4llm
+    from pymupdf4llm.helpers.document_layout import select_ocr_function
+    from pymupdf4llm.ocr.detect_rapidocr import detect_rapidocr_backend
+    selected = select_ocr_function()
+    engine = f"{getattr(selected, '__module__', None)} ({detect_rapidocr_backend()})"
+    if not callable(selected):
+        return engine, "no OCR engine"
+    options = {"ocr_function": pdf_extract._ocr_function_allowing_empty_pages()} if wrapped else {}
+    try:
+        chunks = pymupdf4llm.to_markdown(pdf, pages=[0], page_chunks=True, force_ocr=True, **options)
+    except TypeError as err:
+        return engine, f"TypeError: {err}"
+    return engine, f"converted {len(chunks)} page"
+
+
+def full_ocr(img):
+    # Named like pymupdf4llm's RapidOCR backend function, and fails the same way.
+    results = None
+    return [(box, text, float(score)) for box, text, score in results]
+
+
 class _FakePage:
     def __init__(self, text: str) -> None:
         self.text = text
@@ -472,6 +495,76 @@ class PdfExtractTests(unittest.TestCase):
             text = out.read_text(encoding="utf-8")
             self.assertIn(f"]({bundle.name}/{figures[0]})", text)
             self.assertIn("Body line 11", text)
+
+    def test_ocr_of_a_page_without_text_does_not_crash_rich_extraction(self) -> None:
+        import pymupdf
+        from concurrent.futures import ProcessPoolExecutor
+        with TemporaryDirectory() as tmp:
+            pdf = Path(tmp) / "Picture.pdf"
+            width, height = 120, 160
+            # A smooth gradient: a picture in which OCR finds no text.
+            samples = bytes(
+                value
+                for y in range(height)
+                for x in range(width)
+                for value in ((x * 255) // width, (y * 255) // height, 128)
+            )
+            with pymupdf.open() as document:
+                page = document.new_page()
+                page.insert_image(page.rect, pixmap=pymupdf.Pixmap(pymupdf.csRGB, width, height, samples, False))
+                document.save(pdf)
+            with ProcessPoolExecutor(1, mp_context=multiprocessing.get_context("spawn")) as pool:
+                engine, unwrapped = pool.submit(_ocr_picture_only_page, str(pdf), False).result(timeout=120)
+                _engine, wrapped = pool.submit(_ocr_picture_only_page, str(pdf), True).result(timeout=120)
+        if wrapped == "no OCR engine":
+            self.skipTest("no OCR engine is installed (pnpm setup:python-extract)")
+        self.assertEqual(wrapped, "converted 1 page")
+        # The crash is in pymupdf4llm's RapidOCR onnxruntime backend, which the
+        # app installs; other engines (or none, as in source CI) never raise it.
+        if engine != "pymupdf4llm.ocr.rapidocr_api (rapidocr_onnxruntime)":
+            self.skipTest(f"the crash needs RapidOCR's onnxruntime backend; this environment uses {engine}")
+        # If this fails, pymupdf4llm handles empty OCR results itself and
+        # pdf_extract._ocr_function_allowing_empty_pages can be removed.
+        self.assertIn("'NoneType' object is not iterable", unwrapped)
+
+    def test_empty_ocr_wrapper_keeps_rich_output_and_raises_other_ocr_errors(self) -> None:
+        def install(engine) -> None:
+            rich = types.ModuleType("pymupdf4llm")
+
+            def to_markdown(*args, ocr_function=None, **kwargs):
+                ocr_function(object(), dpi=300, language="eng", keep_ocr_text=False)
+                return [{"metadata": {"page_number": 1}, "text": "# Rich heading"}]
+
+            rich.to_markdown = to_markdown
+            helpers = types.ModuleType("pymupdf4llm.helpers")
+            layout = types.ModuleType("pymupdf4llm.helpers.document_layout")
+            layout.select_ocr_function = lambda: engine
+            sys.modules.update({
+                "pymupdf4llm": rich,
+                "pymupdf4llm.helpers": helpers,
+                "pymupdf4llm.helpers.document_layout": layout,
+            })
+
+        def other_type_error(page, **options):
+            raise TypeError("'NoneType' object is not iterable")  # not from full_ocr
+
+        plain = types.ModuleType("pymupdf")
+        plain.open = lambda path: _FakeDoc([_FakePage("plain fallback text")])
+        sys.modules["pymupdf"] = plain
+        cases = [(lambda page, **options: full_ocr(None), "# Rich heading"), (other_type_error, "plain fallback text")]
+        try:
+            for engine, expected in cases:
+                with self.subTest(expected=expected), TemporaryDirectory() as tmp:
+                    install(engine)
+                    root = Path(tmp)
+                    source = root / "Paper.pdf"
+                    source.write_bytes(b"source")
+                    out = root / "out.md"
+                    pdf_extract.convert_with_pymupdf(source, out, root / "bundle", batch_timeout_s=0)
+                    self.assertIn(expected, out.read_text(encoding="utf-8"))
+        finally:
+            sys.modules.pop("pymupdf4llm.helpers", None)
+            sys.modules.pop("pymupdf4llm.helpers.document_layout", None)
 
     def test_pymupdf_converter_resumes_completed_batches(self) -> None:
         rich = types.ModuleType("pymupdf4llm")
