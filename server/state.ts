@@ -10,6 +10,7 @@
  * Extracted from `server/index.ts` so route modules can import the
  * indexer without picking up the whole route registration kitchen sink.
  */
+import { MemoryIndexer } from './indexer.memory.ts';
 import { MfsIndexer } from './indexer.mfs.ts';
 import type { Indexer } from './indexer.ts';
 import {
@@ -28,8 +29,13 @@ import { logger, errorMessage } from './log.ts';
 
 const log = logger('state');
 
-/** Single indexer instance shared across every route. */
-export const indexer: Indexer = new MfsIndexer();
+/** Single indexer instance shared across every route. MFS Python daemon
+ *  startup is disabled by default (keyword search and preparation now run in
+ *  Node); set `STASHBASE_ENABLE_MFS_DAEMON=1` only if explicitly testing the
+ *  legacy daemon before PR 4/5 removes it. */
+export const indexer: Indexer = process.env.STASHBASE_ENABLE_MFS_DAEMON === '1'
+  ? new MfsIndexer()
+  : new MemoryIndexer();
 
 export interface IndexSyncWarning {
   message: string;

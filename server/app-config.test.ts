@@ -353,11 +353,7 @@ test('an old search-by-meaning key stays on disk and is never sent anywhere', ()
       const { bootBindAllFolders, bindIndexerForFolder, indexer } = await import('./server/state.ts');
       await bootBindAllFolders();
       await bindIndexerForFolder(${JSON.stringify(folder)});
-      const binds = daemonCalls.filter((call) => call.op === 'bind_folder');
-      assert.equal(binds.length, 2);
-      for (const { args } of binds) {
-        assert.deepEqual(Object.keys(args).sort(), ['folder', 'folder_identity']);
-      }
+      assert.equal(daemonCalls.length, 0);
       assert.doesNotMatch(JSON.stringify(daemonCalls), /sk-old-user-key|openrouter/);
 
       indexer.status = async () => ({
