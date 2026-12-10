@@ -6,14 +6,31 @@ import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { antigravityAuthState, antigravityIsAuthenticated, antigravitySignInLaunch, loginToAntigravity } from '../antigravity-setup.ts';
-import { AgentAccountRefusedError } from '../agent-setup-diagnostic.ts';
-import { AgentBootstrapCoordinator, verifyAgentExecutable } from '../agent-runtime-installer.ts';
+import { antigravityAuthState, antigravityIsAuthenticated, loginToAntigravity } from '../antigravity-setup.ts';
+import { AgentAccountRefusedError, AgentBrowserSignInUnsupportedError } from '../agent-setup-diagnostic.ts';
+import { AgentBootstrapCoordinator, updateAntigravity, verifyAgentExecutable } from '../agent-runtime-installer.ts';
 import { antigravityCurrentModel, antigravityModelsFromListing, withCurrentModel } from '../antigravity-model-catalog.ts';
 import { antigravityErrorFromStderr, isReadOnlyCommand, parseAntigravityLine } from '../antigravity-protocol.ts';
 import { antigravityHookCommand, antigravityHookLauncher, ensureAgentMcp } from '../agent-mcp.ts';
 
 const geminiConfigurationFailure = 'modelProvider is set to "gemini" in settings.json, but the GEMINI_API_KEY environment variable is not set. Set GEMINI_API_KEY to your Gemini API key, or remove "modelProvider" from settings.json to use the default backend.';
+
+test('a CLI with a usage subcommand checks the sign-out without starting headless login', async (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'stashbase-agy-usage-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const script = path.join(root, 'usage.cjs');
+  fs.writeFileSync(script, `
+const args = process.argv.slice(2);
+if (args[0] === '--help') console.log('Available subcommands:\\n  usage    Show account quota usage');
+else if (args[0] === 'usage') { console.error('Error: Please sign in to view account usage.'); process.exitCode = 1; }
+else { console.error('Unexpected headless login request: ' + args.join(' ')); process.exitCode = 42; }
+`);
+  const executable = path.join(root, process.platform === 'win32' ? 'agy.cmd' : 'agy');
+  fs.writeFileSync(executable, process.platform === 'win32'
+    ? `@node "%~dp0usage.cjs" %*\r\n`
+    : `#!/bin/sh\nexec '${process.execPath}' '${script}' "$@"\n`, { mode: 0o755 });
+  assert.equal(await antigravityIsAuthenticated(executable), false);
+});
 
 test('an explicit Antigravity backend configuration failure rechecks without opening sign-in', async (t) => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'stashbase-agy configuration '));
@@ -29,7 +46,6 @@ else { console.error(${JSON.stringify(geminiConfigurationFailure)}); process.exi
   fs.writeFileSync(executable, process.platform === 'win32'
     ? `@"${process.execPath}" "${script}" %*\r\n`
     : `#!/bin/sh\nexec '${process.execPath}' '${script}' "$@"\n`, { mode: 0o755 });
-  let terminals = 0;
   let browsers = 0;
   let configured = 0;
   const coordinator = new AgentBootstrapCoordinator({
@@ -38,9 +54,7 @@ else { console.error(${JSON.stringify(geminiConfigurationFailure)}); process.exi
     installRuntime: async () => { throw new Error('Configuration recovery must not reinstall a working CLI.'); },
     verifyExecutable: (_id, selected, signal) => verifyAgentExecutable(selected, 'Antigravity', process.env, 1000, signal),
     isAuthenticated: (_id, selected, signal) => antigravityIsAuthenticated(selected, signal),
-    login: (_id, selected, signal) => loginToAntigravity(selected, signal, {
-      spawnSignIn: () => { terminals++; throw new Error('Configuration repair cannot start sign-in.'); },
-    }, { onBrowserSignIn: () => { browsers++; } }),
+    login: (_id, selected, signal) => loginToAntigravity(selected, signal, { onSignInStarted: () => { browsers++; } }),
     configureMcp: () => { configured++; },
     consumeFailure: () => false,
   });
@@ -56,7 +70,6 @@ else { console.error(${JSON.stringify(geminiConfigurationFailure)}); process.exi
   const login = await coordinator.wait('antigravity');
   assert.equal(login.failure?.code, 'authentication-check-failed');
   assert.equal(login.failure?.retryAction, 'bootstrap');
-  assert.equal(terminals, 0);
   assert.equal(browsers, 0);
   assert.equal(configured, 0);
   fs.writeFileSync(repaired, '');
@@ -71,6 +84,7 @@ test('the sign-in check tells signed out, refused, and unknown apart', () => {
     { status: 0, stdout: JSON.stringify({ status: 'ERROR', error: geminiConfigurationFailure }), stderr: '' },
   ]) assert.equal(antigravityAuthState(result).state, 'configuration-error');
   assert.deepEqual(antigravityAuthState({ status: 0, stdout: '{"status":"SUCCESS","command":{"name":"usage"}}', stderr: '' }), { state: 'signed-in' });
+  assert.deepEqual(antigravityAuthState({ status: 0, stdout: '{"status":"SUCCESS"}', stderr: 'Not signed in' }), { state: 'signed-in' });
   assert.deepEqual(antigravityAuthState({ status: 1, stdout: '', stderr: 'error: authentication required' }), { state: 'signed-out' });
   assert.deepEqual(antigravityAuthState({ status: 0, stdout: '{"status":"ERROR","error":"Not signed in"}', stderr: '' }), { state: 'signed-out' });
   assert.deepEqual(antigravityAuthState({ status: 3, stdout: '', stderr: 'AGY_ERROR: {"short_error":"deadline exceeded"}' }), { state: 'unknown' });
@@ -103,162 +117,168 @@ test('a refused account fails setup as refused, not as a failed sign-in check', 
   assert.match(status.failure?.message ?? '', /Google refused this account: not available in your location\./);
 });
 
-test('sign-in reuses the selected CLI account without starting an interactive login', async () => {
-  const signal = new AbortController().signal;
-  await loginToAntigravity('/native/agy', signal, {
-    isAuthenticated: async (executable, receivedSignal) => {
-      assert.equal(executable, '/native/agy');
-      assert.equal(receivedSignal, signal);
-      return true;
-    },
-    spawnSignIn: () => { throw new Error('An existing sign-in must not open another login.'); },
-  }, {
-    onBrowserSignIn: () => { throw new Error('An existing sign-in must not ask for the browser.'); },
-  });
+test('sign-in reuses a signed-in account without requesting browser authorization', async () => {
+  const result = await loginToAntigravity('/native/agy', new AbortController().signal, {
+    onSignInStarted: () => { throw new Error('An existing sign-in must not ask for the browser.'); },
+  }, { isAuthenticated: async () => true });
+  assert.equal(result, 'verified');
 });
 
-test('a refused account does not start an interactive login', async () => {
-  const error = new AgentAccountRefusedError('refused');
-  await assert.rejects(loginToAntigravity('/native/agy', new AbortController().signal, {
-    isAuthenticated: async () => { throw error; },
-    spawnSignIn: () => { throw new Error('A refused account must not start login.'); },
-  }), (received) => received === error);
-});
-
-test('Windows sign-in starts an agy .cmd shim through cmd.exe instead of failing with EINVAL', (t) => {
-  const shim = 'C:\\Users\\Jane Doe\\AppData\\Roaming\\npm\\agy.cmd';
-  const windows = antigravitySignInLaunch(shim, 'win32');
-  assert.equal(windows.windowsVerbatimArguments, true);
-  assert.deepEqual(windows.args.slice(0, 3), ['/d', '/s', '/c']);
-  assert.match(windows.args[3], /Jane\^ Doe/);
-  const native = 'C:\\Users\\Jane\\AppData\\Local\\agy\\bin\\agy.exe';
-  assert.deepEqual(antigravitySignInLaunch(native, 'win32'), { command: native, args: [] });
-  assert.deepEqual(antigravitySignInLaunch('/opt/agy', 'darwin'), { command: 'script', args: ['-q', '/dev/null', '/opt/agy'] });
-  assert.deepEqual(antigravitySignInLaunch('/opt/agy', 'linux'), { command: 'script', args: ['-q', '-e', '-c', "'/opt/agy'", '/dev/null'] });
-
-  if (process.platform !== 'win32') return;
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'stashbase agy shim '));
-  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
-  const marker = path.join(dir, 'started.txt');
-  const real = path.join(dir, 'agy.cmd');
-  fs.writeFileSync(real, `@echo started>"${marker}"\r\n`);
-  // The direct spawn this replaces: Node refuses batch files without a shell.
-  assert.throws(() => {
-    const direct = spawnSync(real, [], { windowsHide: true, stdio: 'ignore' });
-    if (direct.error) throw direct.error;
-  }, /EINVAL/);
-  const launch = antigravitySignInLaunch(real);
-  const result = spawnSync(launch.command, launch.args, {
-    windowsVerbatimArguments: launch.windowsVerbatimArguments, windowsHide: true, stdio: 'ignore',
-  });
-  assert.equal(result.status, 0);
-  assert.equal(fs.readFileSync(marker, 'utf8').trim(), 'started');
-});
-
-// A signed-out answer in words the check does not read must still leave a way
-// to sign in: Settings offers sign-in as the retry, and the sign-in opens.
-test('a check that cannot answer offers sign-in, and the production terminal opens and finishes it', { skip: process.platform === 'win32' }, async (t) => {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'stashbase-agy 新用户 '));
+function browserSignInFixture(t: { after(cleanup: () => void): void }, authenticate: string, {
+  help = '  acp   Start the ACP server',
+  methodId = 'oauth-personal',
+  offeredMethods = ['oauth-personal', 'oauth-business'],
+} = {}) {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'stashbase-agy browser '));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
-  const executable = path.join(root, 'agy');
-  const marker = path.join(root, 'signed-in');
-  fs.writeFileSync(executable, `#!/bin/sh
-test -t 0 && test -t 1 || exit 42
-echo $$ > '${marker}'
-while :; do sleep 1; done
-`, { mode: 0o755 });
-  let checks = 0;
-  const check = async () => {
-    checks += 1;
-    if (fs.existsSync(marker)) return true;
-    throw new Error('Could not check Antigravity sign-in using /native/agy (exit 1: Login required).');
-  };
+  const script = path.join(root, 'fixture.cjs');
+  fs.writeFileSync(script, `
+const assert = require('node:assert/strict');
+const args = process.argv.slice(2);
+if (args[0] === '--help') { console.log(${JSON.stringify(help)}); process.exit(0); }
+assert.deepEqual(args, ['acp']);
+assert.ok(!process.stdin.isTTY);
+assert.ok(!process.stdout.isTTY);
+const reply = (id, body) => console.log(JSON.stringify({jsonrpc:'2.0', id, ...body}));
+require('node:readline').createInterface({input: process.stdin}).on('line', line => {
+  const request = JSON.parse(line);
+  assert.equal(request.jsonrpc, '2.0');
+  if (request.method === 'initialize') {
+    reply(request.id, {result:{protocolVersion:1, authMethods:${JSON.stringify(offeredMethods.map((id) => ({ id })))}}});
+    return;
+  }
+  assert.equal(request.method, 'authenticate');
+  assert.deepEqual(request.params, {methodId:${JSON.stringify(methodId)}});
+  ${authenticate}
+});
+`);
+  const executable = path.join(root, process.platform === 'win32' ? 'agy.cmd' : 'agy');
+  fs.writeFileSync(executable, process.platform === 'win32'
+    ? `@node "%~dp0fixture.cjs" %*\r\n`
+    : `#!/bin/sh\nexec '${process.execPath}' '${script}' "$@"\n`, { mode: 0o755 });
+  return executable;
+}
+
+const googleSignInPage = 'https://accounts.google.com/o/oauth2/v2/auth?response_type=code&state=private-attempt&redirect_uri=http%3A%2F%2Flocalhost%3A45790%2Fauth%2Fcallback';
+const signInPrefix = 'Open the following link to authenticate the ACP server: ';
+
+test('Antigravity requests provider-owned browser sign-in through ACP and checks readiness before configuring MCP', async (t) => {
+  const executable = browserSignInFixture(t, `
+    console.error(${JSON.stringify(signInPrefix + 'https://untrusted.example/sign-in')});
+    console.error(${JSON.stringify(signInPrefix + googleSignInPage)});
+    reply(request.id, {result:{}});
+  `);
+  const pages: string[] = [];
+  let readinessChecks = 0;
   const coordinator = new AgentBootstrapCoordinator({
     resolveExecutable: () => executable,
     resolveNativeExecutable: () => executable,
-    installRuntime: async () => { throw new Error('A copy that runs must not be reinstalled.'); },
+    installRuntime: async () => assert.fail('Login must not reinstall the CLI'),
     verifyExecutable: async () => {},
-    isAuthenticated: check,
-    login: (_id, executable, signal, options) => loginToAntigravity(executable, signal, {
-      pollMs: 20,
-      timeoutMs: 5000,
-      isAuthenticated: check,
-    }, { onBrowserSignIn: options.onBrowserSignIn }),
-    configureMcp: () => {},
+    isAuthenticated: () => {
+      readinessChecks++;
+      assert.match(coordinator.status('antigravity').message ?? '', /Browser sign-in complete/);
+      throw new AgentAccountRefusedError('Google refused this account.');
+    },
+    login: (_id, selected, signal, options) => loginToAntigravity(selected, signal, {
+      ...options,
+      onSignInUrl: (page) => {
+        options.onSignInUrl?.(page);
+        pages.push(page);
+      },
+    }, { isAuthenticated: async () => false }),
+    configureMcp: () => assert.fail('A refused account must not reach MCP setup'),
     consumeFailure: () => false,
   });
-  coordinator.connectIfInstalled('antigravity');
-  const failed = await coordinator.wait('antigravity');
-  assert.equal(failed.failure?.code, 'authentication-check-failed');
-  assert.equal(failed.failure?.retryAction, 'login');
   coordinator.login('antigravity');
-  assert.equal((await coordinator.wait('antigravity')).phase, 'ready');
-  const pid = Number(fs.readFileSync(marker, 'utf8').trim());
-  assert.ok(pid > 0, 'the sign-in ran with a terminal for input and output');
-  // The PTY leader can close just before the OS reaps its sign-in child.
-  // Observe real retirement with a bound instead of racing that final reap.
-  const retiredBy = Date.now() + 2000;
-  while (Date.now() < retiredBy) {
-    try { process.kill(pid, 0); }
-    catch (error) {
-      if ((error as NodeJS.ErrnoException).code === 'ESRCH') break;
-      throw error;
-    }
-    await new Promise((resolve) => setTimeout(resolve, 10));
-  }
-  assert.throws(() => process.kill(pid, 0), { code: 'ESRCH' }, 'the login process was retired');
-  assert.ok(checks >= 3);
+  const status = await coordinator.wait('antigravity');
+  assert.equal(status.failure?.code, 'account-refused');
+  assert.equal(readinessChecks, 1);
+  assert.deepEqual(pages, [googleSignInPage]);
 });
 
-test('cancelling the initial check neither starts login nor reports successful sign-in', async () => {
-  for (const signedIn of [false, true]) {
-    const cancel = new AbortController();
-    const reason = new Error('cancelled during the initial check');
-    await assert.rejects(loginToAntigravity('/native/agy', cancel.signal, {
-      isAuthenticated: async () => { cancel.abort(reason); return signedIn; },
-      spawnSignIn: () => { throw new Error('A cancelled sign-in must not start login.'); },
-    }), (received) => received === reason);
-  }
-});
-
-test('sign-in keeps the interactive run until the check passes, then retires it', { skip: process.platform === 'win32' }, async () => {
-  let child: ReturnType<typeof spawn> | undefined;
-  let checks = 0;
-  let browserAt: number | undefined;
-  await loginToAntigravity('/unused/agy', new AbortController().signal, {
-    pollMs: 5,
-    spawnSignIn: () => (child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { detached: true, stdio: ['pipe', 'pipe', 'pipe'] })),
-    isAuthenticated: async () => ++checks >= 3,
-  }, { onBrowserSignIn: () => { browserAt = checks; } });
-  assert.equal(checks, 3);
-  assert.equal(browserAt, 1, 'the browser is asked for once the first check finds no sign-in');
-  assert.ok(child!.exitCode !== null || child!.signalCode !== null, 'the interactive run is retired once signed in');
-
-  let refusalChecks = 0;
-  await assert.rejects(loginToAntigravity('/unused/agy', new AbortController().signal, {
-    pollMs: 5,
-    timeoutMs: 60_000,
-    spawnSignIn: () => spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { detached: true, stdio: ['pipe', 'pipe', 'pipe'] }),
-    isAuthenticated: async () => {
-      if (++refusalChecks === 1) return false;
-      throw new AgentAccountRefusedError('refused');
-    },
-  }), AgentAccountRefusedError, 'a refused account ends sign-in at once');
-
-  await assert.rejects(loginToAntigravity('/unused/agy', new AbortController().signal, {
-    pollMs: 20,
-    spawnSignIn: () => spawn(process.execPath, ['-e', 'console.log("Sign-in window closed"); process.exit(1)'], { detached: true, stdio: ['pipe', 'pipe', 'pipe'] }),
-    isAuthenticated: async () => false,
-  }), /closed before sign-in finished\. Sign-in window closed/);
-
-  const cancel = new AbortController();
-  const cancelled = loginToAntigravity('/unused/agy', cancel.signal, {
-    pollMs: 5,
-    spawnSignIn: () => spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { detached: true, stdio: ['pipe', 'pipe', 'pipe'] }),
-    isAuthenticated: async () => false,
+test('Antigravity stops an in-progress browser wait and keeps OAuth parameters out of failed diagnostics', async (t) => {
+  const failed = browserSignInFixture(t, `
+    console.error(${JSON.stringify(signInPrefix + googleSignInPage)});
+    reply(request.id, {error:{code:-32603, message:'Provider refused browser sign-in.'}});
+  `);
+  await assert.rejects(loginToAntigravity(failed, new AbortController().signal, { reauthenticate: true }), (error: Error) => {
+    assert.match(error.message, /Provider refused browser sign-in/);
+    assert.doesNotMatch(error.message, /private-attempt/);
+    return true;
   });
-  setTimeout(() => cancel.abort(), 30);
-  await assert.rejects(cancelled, /cancelled/);
+  const waiting = browserSignInFixture(t, `console.error(${JSON.stringify(signInPrefix + googleSignInPage)});`);
+  const cancel = new AbortController();
+  const reason = new Error('stopped waiting');
+  await assert.rejects(loginToAntigravity(waiting, cancel.signal, {
+    reauthenticate: true, onSignInUrl: () => cancel.abort(reason),
+  }), (error) => error === reason);
+});
+
+test('Antigravity can start Gemini Enterprise browser sign-in on a fresh profile', async (t) => {
+  const executable = browserSignInFixture(t, 'reply(request.id, {result:{}});', {
+    methodId: 'oauth-business',
+  });
+  let started = false;
+  await loginToAntigravity(executable, new AbortController().signal, {
+    enterprise: true,
+    onSignInStarted: () => { started = true; },
+  }, { isAuthenticated: async () => true });
+  assert.ok(started);
+});
+
+test('Antigravity reports an unavailable account method without retrying the same updater', async (t) => {
+  const executable = browserSignInFixture(t, '', { offeredMethods: ['oauth-personal'] });
+  await assert.rejects(
+    loginToAntigravity(executable, new AbortController().signal, {
+      enterprise: true,
+      onSignInStarted: () => assert.fail('The browser flow was not advertised'),
+    }, { isAuthenticated: async () => false }),
+    (error: Error) => !(error instanceof AgentBrowserSignInUnsupportedError) &&
+      error.message.includes('does not offer Gemini Enterprise browser sign-in'),
+  );
+});
+
+test('an older Antigravity asks for an update instead of starting an interactive terminal', async (t) => {
+  const executable = browserSignInFixture(t, '', { help: 'Available subcommands:' });
+  await assert.rejects(loginToAntigravity(executable, new AbortController().signal, {
+    reauthenticate: true,
+    onSignInStarted: () => { throw new Error('An older runtime cannot start browser sign-in.'); },
+  }), AgentBrowserSignInUnsupportedError);
+});
+
+test('Antigravity update uses the managed CLI and checks it supports browser sign-in afterward', async (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'stashbase-agy update '));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const upgradeAvailable = path.join(root, 'upgrade-available');
+  const updated = path.join(root, 'updated');
+  const script = path.join(root, 'fixture.cjs');
+  fs.writeFileSync(script, `
+const fs = require('node:fs');
+const upgraded = fs.existsSync(${JSON.stringify(updated)});
+switch (process.argv[2]) {
+  case 'update':
+    if (fs.existsSync(${JSON.stringify(upgradeAvailable)})) fs.writeFileSync(${JSON.stringify(updated)}, '');
+    break;
+  case '--version':
+    console.log(upgraded ? '1.5.25' : '1.4.0');
+    break;
+  case '--help':
+    if (upgraded) console.log('  acp  Start the ACP server');
+    break;
+  default:
+    process.exitCode = 1;
+}
+`);
+  const executable = path.join(root, process.platform === 'win32' ? 'agy.cmd' : 'agy');
+  fs.writeFileSync(executable, process.platform === 'win32'
+    ? `@node "%~dp0fixture.cjs" %*\r\n`
+    : `#!/bin/sh\nexec '${process.execPath}' '${script}' "$@"\n`, { mode: 0o755 });
+  const signal = new AbortController().signal;
+  await assert.rejects(updateAntigravity(executable, signal), /does not support browser sign-in/);
+  fs.writeFileSync(upgradeAvailable, '');
+  await updateAntigravity(executable, signal);
+  assert.ok(fs.existsSync(updated));
 });
 
 test('model variants that differ only by effort become one model with those efforts', () => {
@@ -285,12 +305,15 @@ test('model variants that differ only by effort become one model with those effo
 });
 
 test('Auto runs a command unasked only when the line itself shows it only reads', () => {
-  for (const command of ['ls -la', 'grep -rn TODO .', 'cat notes.md | head -20', 'find . -name "*.md"',
-    'sort -rn notes.txt', 'rg --files', 'date -u +%Y', 'cat "notes with spaces.md"', 'echo "a|b"']) {
-    assert.equal(isReadOnlyCommand(command), process.platform !== 'win32', command);
+  const allowedCommands = process.platform === 'win32'
+    ? ['ls -la', 'Get-Location', 'Get-ChildItem minutes', 'type notes.md', 'cat "notes with spaces.md"', 'ls && pwd', 'git log --oneline -5']
+    : ['ls -la', 'grep -rn TODO .', 'cat notes.md | head -20', 'find . -name "*.md"',
+      'sort -rn notes.txt', 'rg --files', 'date -u +%Y', 'cat "notes with spaces.md"', 'echo "a|b"', 'ls && pwd', 'git log --oneline -5'];
+  for (const command of allowedCommands) {
+    assert.equal(isReadOnlyCommand(command), true, command);
   }
-  for (const command of ['rm -rf drafts', 'ls; rm x', 'ls && pwd', 'ls > out.txt', 'echo $(whoami)', 'find . -delete',
-    'git push', 'git -C . status', 'git log --oneline -5', 'sort -o x y', 'rg --pre=sh x', 'npm install', 'python script.py', '',
+  for (const command of ['rm -rf drafts', 'ls; rm x', 'ls && rm x', 'ls > out.txt', 'echo $(whoami)', 'find . -delete',
+    'git push', 'git -C . status', 'git -c core.pager=sh log', 'sort -o x y', 'rg --pre=sh x', 'npm install', 'python script.py', '',
     'sort "-o" output.txt input.txt', "sort '-o' output.txt input.txt", 'sort -"o" output.txt input.txt',
     'sort -fo output.txt input.txt', 'sort --compress-program=sh input.txt', 'sort --out=output.txt input.txt',
     "find . '-delete'", 'find . -"exec" touch out +', 'find . "-fprint" out',

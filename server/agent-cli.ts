@@ -218,17 +218,23 @@ export function parseAgentCliVersion(output: string): string | null {
   return /\b(\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?)\b/.exec(output)?.[1] ?? null;
 }
 
-const versionCache = new Map<string, { mtimeMs: number; version: Promise<string | null> }>();
+interface AgentVersionProbe {
+  mtimeMs: number;
+  completion: Promise<string | null>;
+  version?: string | null;
+}
+
+const versionCache = new Map<string, AgentVersionProbe>();
 
 /** What the installed executable says its version is, read once per file
  * change: the listing is polled while a runtime prepares, and the binary a
  * provider's updater replaces in place gets a new modification time, so the
  * cache never outlives the install it describes. Any failure to run or read
  * the executable reads as an unknown version, never as a missing runtime. */
-export async function agentCliVersion(
+function agentVersionProbe(
   executable: string,
   read: (executable: string) => string | null | Promise<string | null> = readAgentCliVersion,
-): Promise<string | null> {
+): AgentVersionProbe | null {
   let mtimeMs: number;
   try {
     mtimeMs = fs.statSync(executable).mtimeMs;
@@ -236,10 +242,29 @@ export async function agentCliVersion(
     return null;
   }
   const cached = versionCache.get(executable);
-  if (cached && cached.mtimeMs === mtimeMs) return cached.version;
-  const version = Promise.resolve().then(() => read(executable));
-  versionCache.set(executable, { mtimeMs, version });
-  return version;
+  if (cached && cached.mtimeMs === mtimeMs) return cached;
+  const probe: AgentVersionProbe = {
+    mtimeMs,
+    completion: Promise.resolve().then(() => read(executable)).catch(() => null).then((version) => {
+      probe.version = version;
+      return version;
+    }),
+  };
+  versionCache.set(executable, probe);
+  return probe;
+}
+
+export async function agentCliVersion(
+  executable: string,
+  read?: (executable: string) => string | null | Promise<string | null>,
+): Promise<string | null> {
+  return agentVersionProbe(executable, read)?.completion ?? null;
+}
+
+/** Start or share the version probe and return immediately with what it knows. */
+export function agentCliVersionStatus(executable: string): { version: string | null; pending: boolean } {
+  const probe = agentVersionProbe(executable);
+  return { version: probe?.version ?? null, pending: probe !== null && probe.version === undefined };
 }
 
 async function readAgentCliVersion(executable: string): Promise<string | null> {

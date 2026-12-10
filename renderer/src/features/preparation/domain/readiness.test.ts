@@ -55,6 +55,20 @@ describe('source readiness', () => {
     expect(treeMarker({ attempts: 1, detail: '', kind: 'failed' })?.kind).toBe('failed');
   });
 
+  it('names disk space as the remedy when a full disk stopped preparation', () => {
+    const snapshot = status({
+      preparationFailures: [
+        { attempts: 1, diskFull: true, lastError: 'disk', path: 'a.pdf', status: 'failed' },
+      ],
+    });
+    const readiness = sourceReadiness(snapshot, 'a.pdf');
+    expect(readiness).toMatchObject({ diskFull: true, kind: 'failed' });
+    expect(readinessStatusLine(readiness, 'docx')).toBe(
+      'There is not enough disk space to prepare this file. Free up space, then Reprocess it.',
+    );
+    expect(treeMarker(readiness)?.title).toBe('Not enough disk space to prepare this file.');
+  });
+
   it('phrases progress by format', () => {
     expect(
       readinessStatusLine(

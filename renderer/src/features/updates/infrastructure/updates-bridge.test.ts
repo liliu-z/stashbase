@@ -45,12 +45,14 @@ describe('updates adapter', () => {
       { ...BUILD, availableVersion: NEXT, phase: 'available' },
       { ...BUILD, availableVersion: NEXT, percent: 42, phase: 'downloading' },
       { ...BUILD, availableVersion: NEXT, phase: 'downloading' },
+      { ...BUILD, availableVersion: NEXT, phase: 'store-available' },
       { ...BUILD, phase: 'current' },
     );
     expect(onState.mock.calls.flat()).toEqual([
       state({ phase: 'available', version: NEXT }),
       state({ percent: 42, phase: 'downloading', version: NEXT }),
       state({ percent: null, phase: 'downloading', version: NEXT }),
+      state({ phase: 'store-available', version: NEXT }),
       state({ phase: 'current' }),
     ]);
   });

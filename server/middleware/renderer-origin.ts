@@ -1,7 +1,7 @@
 import type express from 'express';
 
 const ALLOWED_METHODS = 'DELETE, GET, HEAD, OPTIONS, PATCH, POST, PUT';
-const ALLOWED_HEADERS = 'content-type, x-stashbase-request-id';
+const ALLOWED_HEADERS = 'content-type, x-stashbase-request-id, x-stashbase-agent-turn-id';
 const RESOURCE_EXPOSED_HEADERS = 'x-stashbase-file-version, x-stashbase-file-encoding, x-request-id';
 const RENDERER_EXPOSED_HEADERS = RESOURCE_EXPOSED_HEADERS + ', x-stashbase-operation-id, x-stashbase-diagnostic-id';
 

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import fs from 'node:fs';
 import YAML from 'yaml';
-import { checkUpdateMetadata, checkCdnManifest, checkCask, checkWebsiteLinks, combinedState, WEBSITE_PLATFORMS } from './release-channels.mjs';
+import { checkUpdateMetadata, checkCdnManifest, checkStoreCdnManifest, checkCask, checkWebsiteLinks, combinedState, WEBSITE_PLATFORMS } from './release-channels.mjs';
 import { macCaskContent } from './macos-cask.mjs';
 
 function fixture() {
@@ -26,6 +26,9 @@ function fixture() {
 test('complete channels agree on one immutable version; a pending Store prevents global success', () => {
   const f = fixture();
   checkUpdateMetadata(f.release, f.documents); checkCdnManifest(f.release, f.manifest);
+  checkStoreCdnManifest(f.release, { productId: '9N1Z6TB2H2P5', version: '2.19.2' });
+  assert.throws(() => checkStoreCdnManifest(f.release, { productId: '9N1Z6TB2H2P5', version: '2.19.1' }), /Store CDN manifest/);
+  assert.throws(() => checkStoreCdnManifest(f.release, { productId: 'OTHER', version: '2.19.2' }), /Store CDN manifest/);
   checkCask(f.release, f.cask); checkWebsiteLinks(f.release, f.links);
   assert.equal(combinedState({ github: { state: 'success' }, store: { state: 'pending' } }), 'pending');
   assert.equal(combinedState({ github: { state: 'success' }, store: { state: 'failure' } }), 'failure');
@@ -70,7 +73,7 @@ test('publication and scheduled monitoring keep Store mutations serialized and a
   assert.equal(monitor.on.workflow_dispatch.inputs['check-only'].default, true);
   assert.equal(monitor.on.workflow_call.inputs['check-only'].default, false);
   const storeStep = monitor.jobs.store.steps.find(step => step.env?.CHECK_ONLY);
-  assert.match(storeStep.run, /if \[\[ "\$CHECK_ONLY" == "true" \]\]; then\s+node scripts\/store-release\.mjs --tag "\$INPUT_TAG" --read-only\s+else/);
+  assert.match(storeStep.run, /if \[\[ "\$CHECK_ONLY" == "true" \]\]; then\s+node scripts\/store-release\.mjs --tag "\$INPUT_TAG" --read-only\s+else\s+node scripts\/store-release\.mjs --tag "\$INPUT_TAG" --source-run "\$SOURCE_RUN" --publish-cdn/);
   assert.match(monitor.jobs.audit.if, /always\(\)/);
   assert.equal(monitor.jobs.audit.permissions.deployments, undefined);
   assert.equal(followup.permissions.deployments, 'write');

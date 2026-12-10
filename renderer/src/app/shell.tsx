@@ -22,12 +22,16 @@ import {
   type DocumentSelection,
 } from '@/features/documents/public';
 import { useFolderStatus } from '@/features/preparation/public';
-import { AccountProvider, useSearchKeyConfigured } from '@/features/settings/public';
+import {
+  AccountProvider,
+  TitlebarAccountControls,
+  useSearchKeyConfigured,
+} from '@/features/settings/public';
 import { UpdatePreview, useUpdateNotice, useUpdatePreview } from '@/features/updates/public';
 import {
-  ProjectWelcome,
   useProjectEntry,
   useProjectEntryReceiver,
+  FolderScopeDialog,
   ImportGitHubDialog,
   useFiles,
   useHiddenFiles,
@@ -47,7 +51,7 @@ import { useFolderRefresh } from './composition/folder/use-folder-refresh';
 import { useTreeFollowsDocument } from './composition/folder/use-tree-follows-document';
 import { useTurnReview } from './composition/folder/use-turn-review';
 import { useGalleryShop } from './composition/gallery/use-gallery-shop';
-import { useOnboardingExperience } from './composition/onboarding/use-onboarding-experience';
+import { folderScopeUsage } from './composition/layout/folder-scope-usage';
 import { useTabMenuActions } from './composition/layout/use-tab-menu-actions';
 import { WorkspaceDialogs } from './composition/layout/workspace-dialogs';
 import { WorkspaceLayout } from './composition/layout/workspace-layout';
@@ -55,6 +59,7 @@ import { workspaceNoticeSlots } from './composition/layout/workspace-notice-slot
 import { WorkspacePanes } from './composition/layout/workspace-panes';
 import { WorkspaceSidebar } from './composition/layout/workspace-sidebar';
 import { WorkspaceTitlebar } from './composition/layout/workspace-titlebar';
+import { useOnboardingExperience } from './composition/onboarding/use-onboarding-experience';
 import { useAgentNotifications } from './composition/use-agent-notifications';
 import { useAgentUsage } from './composition/use-agent-usage';
 import { useAppearanceSurface } from './composition/use-appearance-surface';
@@ -198,10 +203,13 @@ function WorkspaceWindow() {
     newTab,
   });
 
+  const scopeUsage = folderScopeUsage(dependencies.recordUsage, () => entry.open());
   const entry = useProjectEntry(
     dependencies.project.folderPicker,
     workspaceDeps.adapters.lifecycle,
     workspaceDeps.adapters.githubImport,
+    workspaceDeps.adapters.project,
+    scopeUsage.recordDialogDecision,
   );
   useProjectEntryReceiver(
     workspaceDeps.adapters.project,
@@ -224,7 +232,8 @@ function WorkspaceWindow() {
     activeFolder?.path ?? null,
   );
   const onboarding = useOnboardingExperience({
-    dependencies,
+    entry,
+    galleryBand: gallery.band,
     isRestoringSession: session.status.kind === 'restoring',
     onCloseSettings: chrome.settings.close,
     project,
@@ -232,32 +241,22 @@ function WorkspaceWindow() {
   const updateNotice = useUpdateNotice(dependencies.updates);
   const updatePreview = useUpdatePreview(import.meta.env.DEV);
   const notices = workspaceNoticeSlots({
+    hasActiveFolder: activeFolder !== null,
     notices: chrome.notices,
     preview: updatePreview.notice !== null,
     update: updatePreview.notice ?? updateNotice,
   });
   const revisionPreview = useRevisionPreview(import.meta.env.DEV, documents);
-  // A new draft is the tree's to make, beside its selection, and its name is
-  // typed in the tree, so the request brings the Files panel on screen
-  // before the tree takes it up. It starts from the New tab's page; the
-  // draft opening in front is what closes that tab.
-  const newDraft = () => {
+  const openFilesPanel = (after: () => void) => {
     session.runtime.setSidebarOpen(true);
     chrome.navigator.select('files');
-    workspace?.requestCreate('draft');
+    after();
   };
-  // A folder named in the document's breadcrumb is shown where folders live:
-  // the Files panel comes on screen with the folder opened to and selected.
-  const revealFolder = (treeFolder: string) => {
-    session.runtime.setSidebarOpen(true);
-    chrome.navigator.select('files');
-    workspace?.revealPath(treeFolder);
-  };
-  const newInteractiveNote = () => {
-    session.runtime.setSidebarOpen(true);
-    chrome.navigator.select('files');
-    workspace?.requestCreate('interactive-note');
-  };
+  const newDraft = () => openFilesPanel(() => workspace?.requestCreate('draft'));
+  const revealFolder = (treeFolder: string) =>
+    openFilesPanel(() => workspace?.revealPath(treeFolder));
+  const newInteractiveNote = () =>
+    openFilesPanel(() => workspace?.requestCreate('interactive-note'));
 
   return (
     // One account for the window: the sidebar's footer row, the composer's
@@ -282,6 +281,10 @@ function WorkspaceWindow() {
               onClose={entry.importDialog.close}
               open={entry.importDialog.open}
             />
+            <FolderScopeDialog
+              dialog={entry.folderWarningDialog}
+              homeDirectory={project?.homeDirectory ?? ''}
+            />
             <WorkspaceDialogs
               documents={documents}
               onboardingSection={onboarding.settingsSection}
@@ -302,7 +305,7 @@ function WorkspaceWindow() {
                     onShow={(previewStatus) => {
                       updatePreview.show(previewStatus);
                       closeDeveloper();
-                      session.runtime.setSidebarOpen(true);
+                      if (activeFolder !== null) session.runtime.setSidebarOpen(true);
                       chrome.settings.close();
                     }}
                     onStop={updatePreview.stop}
@@ -357,7 +360,9 @@ function WorkspaceWindow() {
             navigator={chrome.navigator}
             notices={notices.corner}
             onBrowseGallery={gallery.browse}
+            onChooseAnotherFolder={scopeUsage.chooseAnotherFolder}
             onReprocess={refresh.reprocess}
+            onSlowLoadingNotice={scopeUsage.recordSlowLoadingNotice}
             projectEntry={entry}
             settings={chrome.settings}
             sources={sources}
@@ -376,22 +381,18 @@ function WorkspaceWindow() {
             documents={documents}
             hasActiveFolder={activeFolder !== null}
             mode={chrome.navigator.mode}
+            welcomeActions={
+              session.status.kind === 'restoring' ? undefined : (
+                <TitlebarAccountControls
+                  agentRuntimeApi={dependencies.settings.agentRuntimeApi}
+                  onOpenAccount={() => chrome.settings.openSettings('account')}
+                  onOpenSettings={() => chrome.settings.openSettings()}
+                />
+              )
+            }
           />
         }
-        welcome={
-          onboarding.showInWelcome ? (
-            onboarding.welcomeSurface
-          ) : (
-            <ProjectWelcome
-              {...dependencies.project}
-              gallery={gallery.band}
-              entry={entry}
-              isRestoringSession={
-                session.status.kind === 'restoring' || onboarding.checkingFirstRun
-              }
-            />
-          )
-        }
+        welcome={onboarding.welcomeSurface}
       />
     </AccountProvider>
   );

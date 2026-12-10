@@ -99,24 +99,22 @@ describe('Agent session domain', () => {
     });
   });
 
-  it('keeps each Agent in its own permission mode across a switch', () => {
+  it('keeps the chosen permission mode across an Agent switch', () => {
     const claude = createAgentSessionState({
       agent: 'claude',
       id: 'chat-1',
       scope: { kind: 'folder', path: '/project' },
     });
-    const asking = transitionAgentSession(claude, { kind: 'set-access-mode', mode: 'default' });
-    const switched = transitionAgentSession(asking, { agent: 'stashbase', kind: 'select-agent' });
-    expect(switched.accessMode).toBe('auto');
-    const editing = transitionAgentSession(switched, {
+    const turbo = transitionAgentSession(claude, { kind: 'set-access-mode', mode: 'turbo' });
+    const switched = transitionAgentSession(turbo, { agent: 'stashbase', kind: 'select-agent' });
+    expect(switched.accessMode).toBe('turbo');
+    const backToAuto = transitionAgentSession(switched, {
       kind: 'set-access-mode',
-      mode: 'acceptEdits',
+      mode: 'auto',
     });
-    const back = transitionAgentSession(editing, { agent: 'claude', kind: 'select-agent' });
-    expect(back.accessMode).toBe('default');
     expect(
-      transitionAgentSession(back, { agent: 'stashbase', kind: 'select-agent' }).accessMode,
-    ).toBe('acceptEdits');
+      transitionAgentSession(backToAuto, { agent: 'claude', kind: 'select-agent' }).accessMode,
+    ).toBe('auto');
   });
 
   it('requires and labels project scopes', () => {
@@ -345,14 +343,32 @@ describe('Agent session domain', () => {
       null,
     );
 
-    const sent = transitionAgentSession(refused, {
+    const cleared = transitionAgentSession(refused, {
+      draft: { context, skill: null, text: 'Summarize @papers/report.pdf' },
+      kind: 'clear-draft-for-send',
+      prompt: {
+        context,
+        id: 'pending-1',
+        skill: null,
+        text: 'Summarize @papers/report.pdf',
+      },
+    });
+    expect(cleared).toMatchObject({ context: [], contextIssue: null, draft: '' });
+
+    const sent = transitionAgentSession(cleared, {
       at: 7,
       context,
       id: 'user-1',
       text: 'Summarize @papers/report.pdf',
       kind: 'submit-prompt',
     });
-    expect(sent).toMatchObject({ context: [], contextIssue: null, draft: '' });
+    expect(sent).toMatchObject({
+      context: [],
+      contextIssue: null,
+      draft: '',
+      preparingDraft: null,
+      preparingPrompt: null,
+    });
     expect(sent.transcript).toEqual([
       { at: 7, context, id: 'user-1', kind: 'user', text: 'Summarize @papers/report.pdf' },
     ]);
@@ -390,7 +406,19 @@ describe('Agent session domain', () => {
     expect(armed.skill).toBe('review');
     expect(agentSessionIsBlank(armed)).toBe(false);
 
-    const sent = transitionAgentSession(armed, {
+    const cleared = transitionAgentSession(armed, {
+      draft: { context: [], skill: 'review', text: 'Check the intro' },
+      kind: 'clear-draft-for-send',
+      prompt: {
+        context: [],
+        id: 'pending-1',
+        skill: 'review',
+        text: '/review Check the intro',
+      },
+    });
+    expect(cleared.skill).toBe(null);
+
+    const sent = transitionAgentSession(cleared, {
       at: 9,
       context: [],
       id: 'user-1',
@@ -398,6 +426,7 @@ describe('Agent session domain', () => {
       kind: 'submit-prompt',
     });
     expect(sent.skill).toBe(null);
+    expect(sent.preparingDraft).toBe(null);
     expect(sent.transcript).toEqual([
       { at: 9, id: 'user-1', kind: 'user', text: '/review Check the intro' },
     ]);

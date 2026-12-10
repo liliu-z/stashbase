@@ -656,7 +656,7 @@ test('the printed sign-in page reaches the status while the browser step runs', 
   await new Promise<void>((resolve) => setImmediate(resolve));
   assert.deepEqual(coordinator.status('codex'), {
     phase: 'authenticating',
-    message: 'Finish signing in to Codex in your browser.',
+    message: 'Finish signing in to Codex in your browser. Switch to the browser if it stays in the background.',
     signInUrl: 'https://auth.example.com/oauth/authorize?state=1',
   });
   finish();
@@ -670,7 +670,7 @@ test('sign-in asks for the browser only once the runtime opens it', async () => 
     resolveExecutable: () => '/managed/codex',
     login: async (_id, _executable, _signal, options) => {
       await new Promise<void>((resolve) => { open = resolve; });
-      options.onBrowserSignIn?.();
+      options.onSignInStarted?.();
       await new Promise<void>((resolve) => { finish = resolve; });
     },
   }).dependencies);
@@ -683,10 +683,84 @@ test('sign-in asks for the browser only once the runtime opens it', async () => 
   await new Promise<void>((resolve) => setImmediate(resolve));
   assert.deepEqual(coordinator.status('codex'), {
     phase: 'authenticating',
-    message: 'Finish signing in to Codex in your browser.',
+    message: 'Finish signing in to Codex in your browser. Switch to the browser if it stays in the background.',
   });
   finish();
   assert.equal((await coordinator.wait('codex')).phase, 'ready');
+});
+
+test('Antigravity sign-in tells the reader what to do while the runtime waits', async () => {
+  let finish!: () => void;
+  const coordinator = new AgentBootstrapCoordinator(fakeDependencies({
+    resolveExecutable: () => '/managed/agy',
+    login: async (_id, _executable, _signal, options) => {
+      options.onSignInStarted?.();
+      await new Promise<void>((resolve) => { finish = resolve; });
+    },
+  }).dependencies);
+  coordinator.login('antigravity');
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  try {
+    const status = coordinator.status('antigravity');
+    assert.equal(status.phase, 'authenticating');
+    assert.equal(status.message, 'Finish signing in to Antigravity in your browser. Switch to the browser if it stays in the background.');
+    assert.equal(status.signInUrl, undefined);
+  } finally {
+    finish();
+    await coordinator.wait('antigravity');
+  }
+});
+
+test('a verified Antigravity sign-in cannot clear a newer refusal with the same message', async () => {
+  let verify!: () => void;
+  const fixture = fakeDependencies({
+    resolveExecutable: () => '/managed/agy',
+    login: async () => {
+      await new Promise<void>((resolve) => { verify = resolve; });
+      return 'verified';
+    },
+  });
+  const coordinator = new AgentBootstrapCoordinator(fixture.dependencies);
+  const refused = 'Antigravity session was refused.';
+  coordinator.requireSignIn('antigravity', refused);
+  coordinator.login('antigravity');
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  coordinator.requireSignIn('antigravity', refused);
+  verify();
+  const status = await coordinator.wait('antigravity');
+  assert.equal(status.failure?.code, 'authentication-required');
+  assert.match(status.failure?.message ?? '', /Antigravity session was refused/);
+  assert.equal(fixture.configured(), 0);
+});
+
+test('stopping an old Antigravity sign-in leaves a later enterprise attempt running', async () => {
+  let finishPersonal!: () => void;
+  const personal = new Promise<void>((resolve) => { finishPersonal = resolve; });
+  const coordinator = new AgentBootstrapCoordinator(fakeDependencies({
+    resolveExecutable: () => '/managed/agy',
+    login: async (_id, _executable, signal, options) => {
+      options.onSignInStarted?.(options.enterprise);
+      if (!options.enterprise) return personal;
+      await new Promise<void>((_resolve, reject) => {
+        signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+      });
+    },
+  }).dependencies);
+  const oldAttempt = coordinator.login('antigravity').signInAttempt;
+  assert.ok(oldAttempt);
+  finishPersonal();
+  assert.equal((await coordinator.wait('antigravity')).phase, 'ready');
+  const enterprise = coordinator.login('antigravity', true).signInAttempt;
+  assert.ok(enterprise?.enterprise);
+  assert.notEqual(enterprise.id, oldAttempt.id);
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  try {
+    const stillRunning = await coordinator.stop('antigravity', oldAttempt.id);
+    assert.deepEqual(stillRunning.signInAttempt, enterprise);
+    assert.equal(stillRunning.phase, 'authenticating');
+  } finally {
+    assert.equal((await coordinator.stop('antigravity', enterprise.id)).failure?.code, 'authentication-required');
+  }
 });
 
 test('stopping a browser sign-in retires the login and leaves the runtime signed out', async () => {
@@ -697,7 +771,7 @@ test('stopping a browser sign-in retires the login and leaves the runtime signed
     isAuthenticated: () => false,
     login: async (_id, _executable, signal, options) => {
       if (++logins > 1) return;
-      options.onBrowserSignIn?.();
+      options.onSignInStarted?.();
       await new Promise<void>((resolve) => signal.addEventListener('abort', () => resolve(), { once: true }));
       retired = true;
       throw new Error('Codex sign-in was cancelled.');

@@ -121,6 +121,7 @@ export function createAgentWorkspaceRuntime({
       },
       id,
       onFilesChanged,
+      onAccessModeChange: projectAgents.rememberAccessMode,
       onEffortChange: projectAgents.rememberEffort,
       onModelChange: projectAgents.rememberModel,
       port,
@@ -258,6 +259,14 @@ export function createAgentWorkspaceRuntime({
       projectAgents.seed(mounted.runtime);
       store.setState((state) => activateAgentTab(state, id), true);
       return mounted.runtime;
+    },
+    continueInNewChat(errorBlockId) {
+      if (disposed) return false;
+      const source = runtime.activeSession();
+      const draft = source.continuationDraft(errorBlockId);
+      if (!draft) return false;
+      const { agent, scope } = source.store.getState();
+      return runtime.newChat(agent, scope).seedContinuation(draft);
     },
     startBackgroundChat({ agent, scope, title }) {
       const id = createId();

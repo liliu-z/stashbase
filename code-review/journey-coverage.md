@@ -49,6 +49,49 @@ The map is navigation, not proof that every caller has been reviewed.
 
 ## J01: Onboarding
 
+**Antigravity sign-in (2026-12-07):** Chat first-send and Settings use the
+shared runtime sign-in coordinator. Antigravity now starts provider-owned
+browser OAuth through `agy acp` without a terminal. It exposes the printed
+Google URL as a fallback when it has a local callback. After ACP confirms
+authorization, the coordinator checks that the account can use Antigravity
+before configuring MCP. An explicit reauthentication does not accept cached
+sign-in, and a newer refusal cannot be cleared by an earlier attempt.
+Use Gemini Enterprise selects the business OAuth method in both entry points.
+Older runtimes can reuse a saved sign-in and must update to start browser
+authorization. Existing managed installations use `agy update`; a CLI
+that still lacks ACP after the update fails the installation stage.
+Standalone `usage` is preferred when advertised because a signed-out `agy`
+1.5.25 reports its state directly; the legacy slash-command check could enter
+its own OAuth wait. Focused checks cover selection of the read-only command,
+ACP completion followed by account refusal, enterprise method selection,
+joining an enterprise flow across windows, attempt-scoped cancellation,
+accurate diagnostics, fallback link validation, and successful and
+ineffective updates. Controlled onboarding tests cover native sign-in
+and a completed first reply for Codex and Claude. In the rebuilt macOS app, clicking Sign in in
+the isolated profile reached the browser wait, and the official `agy` 1.5.25
+recorded opening the browser for `oauth-personal` with a loopback callback.
+Stop waiting restored the sign-in action. The canceled attempt's old browser
+tab had no listener. A fresh attempt received Google authorization; `agy`
+reported a macOS Keychain write timeout and used its fallback. StashBase
+reached Ready and completed a real reply, then reused the sign-in and
+completed another reply after reopening the private profile. The official
+1.5.25 CLI opened an enterprise browser authorization from a fresh profile
+and ran its signed-out updater with the latest version already installed.
+Enterprise authorization and first reply, an actual upgrade from a legacy
+version, fresh Codex and Claude OAuth, and Windows authorization and browser
+foreground behavior remain unverified.
+
+**Antigravity return from browser (2026-12-08):** A slow model query could
+hold the first-send dialog after setup reached Ready, since it polled the full
+catalog. Chat, Settings and update recovery can now act on readiness while model
+and version metadata are pending (`agent-contract.test.ts`). The controlled
+onboarding flow sends a second Antigravity message before the Chat catalog refresh
+returns. Workspace recovery also checks that finishing sign-in in Settings clears
+the Chat sign-in action while models are still loading. The earlier macOS OAuth log
+also shows a keychain write timing out before ACP confirmed sign-in. The app now
+names the account access check after ACP confirms authorization. The reported
+wait in the packaged app still needs fresh OAuth timing on the affected machine.
+
 **Microsoft Store distribution (2026-11-25):** The Windows release Adapter
 produces an unsigned MSIX submission artifact through MakeAppx; the manual
 `build-msix.yml` path reuses the same Adapter after the exact-commit CI gate.
@@ -62,6 +105,16 @@ MakeAppx build and Partner Center acceptance passed, and submission
 1152921505702500089 entered certification. Signed Store installation, first
 replies across all four Agents, OAuth/billing return, native notifications and
 Store updates remain unverified until the corresponding runtime passes complete.
+In-app Store update notices (2026-12-09) read `/microsoft-store.json` published
+by `scripts/store-release.mjs --publish-cdn` from verified Partner Center
+`Published` submissions, announce `store-available` through the shared
+`UpdateNotice` (sidebar footer / Welcome strip) and General settings with **Open
+Microsoft Store**, keep check failures quiet, and stay isolated from
+`electron-updater`. Focused tests cover CDN manifest sync/non-downgrade,
+channel audit, main Store polling/validation, IPC projection, and renderer offer
+and dismissal behavior; live R2 publication and installed MSIX runtime checks
+remain unverified until the next hosted `release-channels.yml` run and Windows
+Store runtime pass.
 
 **Release channel automation (2026-11-25):** The release coordinator invokes
 `release-channels.yml` after publication. Store submission/tracking belongs to
@@ -781,7 +834,7 @@ it does not establish the next signed installer or third-party agent login UI.
 
 **Intent:** [J01](../design-docs/journeys/README.md#j01-complete-onboarding-and-reach-first-value).
 
-**Implementation:** Renderer: `renderer/src/app/bootstrap/startup.tsx`, `renderer/src/features/workspace/ui/welcome.tsx`.
+**Implementation:** Renderer: `renderer/src/app/bootstrap/startup.tsx`, `renderer/src/app/composition/layout/workspace-titlebar.tsx`, `renderer/src/features/settings/ui/account/titlebar-account-controls.tsx`, `renderer/src/features/workspace/ui/welcome.tsx`.
 Host/services: `electron/main.cjs`, `server/folder.ts`.
 
 **Status:** Release-dependent.
@@ -979,10 +1032,68 @@ Electron source pass visually confirmed the HTML preview, closure through a
 focus refresh, kept-tab restoration, and no default for a nested-only project.
 Packaged and Windows/Linux behavior remains unverified.
 
-**Implementation:** Renderer: `renderer/src/features/workspace/hooks/use-project-entry.ts`, `renderer/src/features/workspace/hooks/use-project-entry-receiver.ts`, `renderer/src/features/workspace/ui/sidebar.tsx`, `renderer/src/features/workspace/application/open-folder.ts`, `renderer/src/features/workspace/application/remove-folder.ts`.
-Host/services: `server/folder.ts`, `server/github-import.ts`, `server/project-file-mutations.ts`, `electron/window-restore.cjs`.
+**Implementation:** Renderer: `renderer/src/features/workspace/hooks/use-project-entry.ts`, `renderer/src/features/workspace/hooks/use-project-entry-receiver.ts`, `renderer/src/features/workspace/hooks/use-folder-drop.ts`, `renderer/src/features/workspace/ui/welcome.tsx`, `renderer/src/features/workspace/ui/framed-column.tsx`, `renderer/src/features/workspace/ui/recent-projects.tsx`, `renderer/src/features/workspace/ui/folder-drop-overlay.tsx`, `renderer/src/features/workspace/ui/folder-scope-dialog.tsx`, `renderer/src/features/workspace/ui/sidebar.tsx`, `renderer/src/features/workspace/application/open-folder.ts`, `renderer/src/features/workspace/application/remove-folder.ts`.
+Host/services: `electron/project/dialog.ts`, `electron/project/preload.ts`, `server/folder.ts`, `server/project-folder-guard.ts`, `server/github-import.ts`, `server/project-file-mutations.ts`, `electron/window-restore.cjs`.
 
 **Status:** Partial and release-dependent.
+
+- **Broad, large, and slow-folder advisory confirmation + listing resilience (2026-12-09):** Before
+  entering an unregistered directory chosen via the folder picker or Welcome
+  drop, `useProjectEntry` calls `POST /api/projects/inspect`
+  (`server/project-folder-guard.ts`). Already-registered projects skip
+  inspection; broad system, volume, home, and top-level personal roots
+  (including Windows `AppData`, `OneDrive` / `OneDrive - *`, and redirected
+  OneDrive personal buckets) return `broad-root` without scanning disk, while
+  other directories run a bounded-concurrency BFS probe (3,000 visible entries
+  or 600 ms budget, skipping hidden, excluded cache, and OS system directories).
+  Exhausting the budget with unread subdirectories warns as `large-folder` (at
+  or above 500 seen entries) or `slow-folder` (below 500). When a warning
+  returns, `FolderScopeDialog` mounted in `renderer/src/app/shell.tsx` pauses
+  entry and offers **Choose another folder** or **Open anyway**; missing or
+  unreadable paths fail open. Host inspect outcomes and renderer dialog/loading
+  decisions emit bounded `project_folder_scope` telemetry without paths.
+  `GET /api/files` (`server/file-listing.ts`, `server/routes/files.ts`)
+  traverses directories concurrently without per-file `lstat` on known dirent
+  types, aborts on response close, and `FileTreeLoading` surfaces a **Choose
+  another folder** escape hatch if initial listing stays pending past 4 s.
+  `server/project-folder-guard.test.ts`, `server/__tests__/file-listing.test.ts`,
+  `server/telemetry.test.ts`, `api.test.ts`, `use-project-entry.test.ts`,
+  `folder-scope-dialog.test.tsx`, and `file-tree.test.tsx` cover these rules.
+  Visual verification on a real broad, slow, or multi-thousand-file local folder
+  across light and dark themes remains to be checked in the running app.
+
+- **Welcome folder drop (2026-12-08):** Welcome accepts one local folder dropped
+  onto the pane, resolving its path in preload via `webUtils.getPathForFile`,
+  verifying `isDirectory()` behind `authorizeSender` in `electron/project/dialog.ts`,
+  and routing through `useProjectEntry.openDropped`. `project.test.ts`,
+  `dialog.test.cjs`, `preload.test.cjs`, `folder-picker.test.ts`,
+  `use-folder-drop.test.tsx`, `use-project-entry.test.ts`, and `welcome.test.tsx`
+  cover schema validation, sender/path/directory checks, neutral `DROP_TARGET`
+  overlay state, modal/disabled gating, and multi-item/file refusals; `smoke.cjs`
+  verifies that a scripted `File` returns `invalid-request` in the live Electron
+  preload. Real Finder/Explorer OS drags and painted overlay inspection remain
+  unproven.
+
+- **Welcome chrome, two-column entry & starter projects (2026-12-08; updated 2026-12-09):**
+  With no folder open, `workspace-layout.tsx` omits the sidebar and disables its
+  toggle shortcut, while `workspace-titlebar.tsx` surfaces an icon-only Settings
+  control (with Tooltip) alongside the Account control (`titlebar-account-controls.tsx`)
+  sharing `account-menu-content.tsx` with the sidebar footer. Welcome pairs
+  **Get started** (`Create a project`, opening the shared name/location
+  confirmation dialog in `import-github-dialog.tsx` backed by
+  `POST /api/projects/create` and `server/project-starter.ts`, scaffolding the
+  starter HTML guide, `AGENTS.md`, `CLAUDE.md`, setup workflow, profile,
+  work-notes folder, and past-work folder only into a brand-new directory
+  without touching existing folders, beside an inset dashed `Open folder` /
+  drop zone) with **Recent projects** (`recent-projects.tsx`, with single-line
+  rows, shared right-click/`"…"` row actions, and a seamless `CommandInput`
+  header filter toggle past five rows). `workspace-layout.test.tsx`,
+  `titlebar-account-controls.test.tsx`, `recent-projects.test.tsx`,
+  `welcome.test.tsx`, `use-project-entry.test.ts`, `github-import-api.test.ts`,
+  `server/project-starter.test.ts`, `app.test.tsx`, and `smoke.cjs` cover these
+  contracts; visual inspection of the live Welcome screen and newly created
+  starter `index.html` preview across window sizes and light/dark themes remains
+  to be checked in the running app.
 
 - **Launch reopens the last projects (2026-10-18):** main records the projects
   its windows show and reopens them, one window each, through the project-entry
@@ -1006,8 +1117,10 @@ Host/services: `server/folder.ts`, `server/github-import.ts`, `server/project-fi
   kept Markdown tab, quit cleanly, and restored both project and tab on relaunch.
   Telemetry reported unavailable, and both exits released the test port.
 
-- **Sidebar project switcher (2026-10-14):** the folder header's name opens a
-  menu of recent projects plus Open, Create, and Import from GitHub, driving the
+- **Sidebar project switcher (2026-10-14; updated 2026-12-09):** the folder
+  header's name opens a menu of recent projects plus Open and Create (the
+  standalone Import from GitHub entry was removed from Welcome and the switcher,
+  leaving Gallery Copy as the copy flow), driving the
   window's shared `useProjectEntry`; the leading folder glyph owns the fold.
   `sidebar.test.tsx` covers the routing to entry, the current project as a
   no-op, same-name disambiguation, the failure line, and Show in Finder
@@ -1020,7 +1133,7 @@ Host/services: `server/folder.ts`, `server/github-import.ts`, `server/project-fi
   macOS and Linux reveals remain undriven. An isolated macOS
   built-app pass opened a seeded project, chose another recent project from the
   switcher, and got a second window on it while the first kept its project and
-  closed the menu. Open, Create, and Import through the switcher reuse the
+  closed the menu. Open and Create through the switcher reuse the
   entry flow's existing evidence and were not driven again.
 - **Linux project entry (2026-10-13):** Main windows now keep the native menu
   visible on Linux, exposing File → New Window from an occupied project. The
@@ -1385,6 +1498,17 @@ another read. **Gaps:** that test does not prove the scan stops early, and a
 sheet whose file the workbook's relationships do not locate, with cells only
 after row 1,000, still reads as empty in the grid.
 
+**XLSX/ODS preview and attachments (2026-12-08):** `server/spreadsheet-preview.ts`
+now supports ODS workbooks alongside XLSX (pre-scanning `content.xml`/`styles.xml`
+for hidden table styles, `manifest:encryption-data`, and repeated-cell/row expansion
+before SheetJS runs), and `server/agent-attachments.ts` extracts XLSX and ODS chat
+attachments into bounded Markdown tables via the same worker without project import
+or indexing. `spreadsheet-preview.test.ts` covers ODS preview, `read_file`, hidden
+sheets, repeat-bomb refusal, encryption, non-spreadsheet ODF refusal, and late-starting
+rows; `routes/attach.test.ts` covers XLSX and ODS chat attachments, invalid workbooks,
+legacy `.xls`/`.doc` guidance, and cancellation; `agent.test.ts` covers Claude's
+one-time native `Read` redirect for both XLSX and ODS.
+
 **XLSX preview (2026-10-23):** project and granted external XLSX files use
 `server/spreadsheet-preview.ts` through the existing generic-preview adapters;
 `features/documents/ui/spreadsheet/document.tsx` displays visible worksheets,
@@ -1588,6 +1712,26 @@ and verifies the reported paths and unchanged archive bytes. Use
 [`make_repro_library.py`](../scripts/fixtures/make_repro_library.py) to generate
 the synthetic Lantern Bay project used in the Windows evidence.
 
+The bounded link planner reads eight candidates at a time and preserves plan
+order, exact source versions and rollback. The project-move scenario planned
+all 60 rewrites across 2,400 mixed Markdown and HTML files. Three source runs
+took 3.26–4.96 seconds before and 1.13–1.87 seconds after. This measures planning
+on a synthetic macOS archive, apart from publication, indexing and UI latency.
+
+**Missing, folder, and overlapping moves (2026-12-07):** telemetry showed
+parallel Agent `move_file` calls refused as "source is not a regular file" when
+the source was missing, and raw `ENOENT` realpath 500s when a source vanished
+mid-move. `moveProjectFile` now runs moves one at a time per host, reports a
+missing source as not found (404) and names folders in its refusal.
+`renameOnDiskAsync` reports a source that vanished after validation as 404.
+`project-file-mutations.test.ts` covers a missing source, a folder, and two
+parallel MCP moves of one file: one succeeds with the file at its reported
+path, and the other is not found. Before the queue, both parallel moves
+reported success in 3 of 7 local Windows runs, with the file at the second
+path. `active-file-operations.test.ts` covers the 404 for an already-moved
+source. **Gap:** the macOS race is inferred from telemetry and POSIX rename
+semantics; no packaged-app pass.
+
 **Local image preview (2026-10-12):** `electron/app-protocol.cjs` permits the
 configured server's `/asset/` image route in production CSP. Previously a valid
 PNG returned HTTP 200 and decoded as a blob, while the same URL failed as an
@@ -1611,7 +1755,7 @@ and closing the enlarged preview. This used a controlled SVG; packaged delivery
 and Windows/Linux remain unverified.
 
 **PDF controls during reading (2026-11-13):** `ui/pdf/document.tsx` opts into
-`ui/viewer-toolbar.tsx`'s idle disclosure. The toolbar owns its timer and pointer
+`components/ui/viewer-toolbar.tsx`'s idle disclosure. The toolbar owns its timer and pointer
 listeners; hidden controls pass pointer input through to the page, while keyboard
 focus and value editing reveal them. Image controls remain continuously visible.
 An isolated macOS Electron source preview with a two-page PDF verified idle
@@ -1906,6 +2050,130 @@ Preparation readiness uses current source-path failure records directly.
 work and summary deduplication; `server/app-config.test.ts` verifies the single
 semantic indexing state without contacting the embedding provider.
 
+**Preparation without MFS (2026-12-10):** first step of the MFS removal plan.
+Reconcile asked MFS for its document list and bound the daemon before it
+discovered new PDF/DOCX/image sources, so with MFS unavailable new files were
+never prepared; a completed conversion also waited for its index write before
+its text could be read. `runFolderSyncOperation` now calls
+`discoverFolderSources` before binding, and `executeConversion` marks the
+source done before `publishPrepared` hands its text to MFS after the task
+settles. `semantic-indexing-state.test.ts` proves discovery runs when binding
+fails; `conversion.test.ts` proves preparation completes and its text is
+servable while publication is still waiting and then fails. Both fail on the
+previous code. `pnpm profile:pdf-search --without-mfs` (daemon that exits at
+once) now prepares and reads the added paper in about 5 s on Windows; it was
+never discovered before. Keyword search still requires MFS until the next step.
+
+**macOS arm64 OCR `SIGSEGV` in `cv2.resize` (2026-12-10):** macOS arm64
+extractors built with `opencv-python==5.0.0.93` crashed with `SIGSEGV` (`-11`)
+inside `rapidocr_onnxruntime/ch_ppocr_v3_det/utils.py:181` (`resize_image_type0`
+→ `cv2.resize`) on images and scanned PDFs whose dimensions rounded down just
+below a `1.0` scale factor; scanned PDFs then fell back to text-only extraction
+and failed with `no extractable text layer`. OpenCV 4.14.0.94 and 5.0.0.93
+bundle KleidiCV 26.03, whose arm64 `CV_8UC3` `INTER_LINEAR` resize kernel reads
+past the final source row (`opencv/opencv#29794`); the installed arm64
+`stashbase-extract` binary reproduces the exact stack trace on a `1900×2500`
+scanned PDF and crashes on a guard-page `cv2.resize` check.
+`python/requirements-extract.txt` and `python/constraints.txt` now pin
+non-Intel-macOS targets to `opencv-python==4.13.0.92` (KleidiCV 0.7.0, retaining
+`macosx_13_0_arm64` wheels and `numpy>=2` compatibility; `5.1.0.95` fixes
+KleidiCV but raises macOS wheels to 15.0), and Intel macOS keeps `4.11.0.86`.
+`python/ocr_extract_test.py` runs a subprocess guard-page `cv2.resize` check
+plus end-to-end `ocr_extract.extract_text` on a `1900×2500` PNG; it fails with
+`SIGBUS` (`-10`) against the shipped `5.0.0.93` wheel and passes on `4.13.0.92`.
+Rebuilding and notarizing the published extractor component archive on CI
+remains unverified in this pass; the original user's scanned PDFs and image
+(`fireplace.png`) were unavailable locally.
+
+**Rich PDF extraction in paths with spaces (2026-12-10):** pymupdf4llm rewrites
+a figure path outside its working directory, replacing spaces, brackets and dash
+variants (`md_path` in `pymupdf4llm.helpers.utils`), then saves the image to the rewritten
+path, which does not exist. Every batch in such a folder, for example macOS
+`Application Support` or a Windows checkout under `C:\MY Coding`, fell back to
+plain text and OCR without layout or figures. `python/pdf_extract.py` now runs
+`to_markdown` with the batch bundle as its working directory.
+`pdf_extract_test.py` extracts a real chart PDF from a folder named
+`Application Support (test)` in a spawned worker; it fails on the previous code.
+In `pnpm profile:pdf-search` on Windows (50 papers), rich-layout fallbacks fell
+from 273 to 5, 51 of 53 prepared notes now have figures, and every known answer
+passed.
+Preparing all sources took about 60% longer (1,606 s against 1,003–1,008 s)
+because the layout path now runs. The remaining 5 fallbacks come from a separate
+pymupdf4llm defect when OCR finds no text on a page. macOS was not run.
+
+**Rich PDF extraction when OCR finds no text (2026-12-10):** this defect existed
+before the path fix above, hidden among the path failures. In pymupdf4llm
+1.28.2 the RapidOCR backend (`full_ocr` in `pymupdf4llm.ocr.rapidocr_onnx_backend`)
+loops over RapidOCR's result, which is `None` when a page image has no text,
+such as a page that is only a figure. The `TypeError` sent the whole batch to
+the plain-text fallback without layout or figures. `python/pdf_extract.py` now
+passes pymupdf4llm's own OCR engine wrapped so that this one error ends OCR for
+the page, as pymupdf4llm already does when an engine returns no results; any
+other OCR error still falls back. `pdf_extract_test.py` converts a picture-only
+page with the real library in a spawned worker and checks that the library
+still fails without the wrapper, so the wrapper can be removed once pymupdf4llm
+handles empty results itself. In `pnpm profile:pdf-search` on Windows (50
+papers) rich-layout fallbacks fell from 5 to 0, every known answer passed, and
+preparing all sources took 1,529 s (1,606 s before). One paper failed when
+Windows denied the final rename of its figure folder (`[WinError 5]`); the
+scenario keeps its data inside the checkout, which the editor watches. The
+unchanged `main` extractor fails the same way in 1 of 10 runs there and in none
+of 10 outside it, so this is a separate rename race, not part of this fix.
+
+**Full disk during preparation (2026-12-08):** 2.19.4 telemetry from one Windows
+user showed four PDFs failing with `[WinError 112] There is not enough space on
+the disk`. Each ran for minutes before failing, and each was stored as a permanent
+failure with raw stderr as its reason. `server/conversion.ts` now records such
+failures as `not enough disk space…; free up space, then Reprocess`. While
+`fs.statfs` on the derived store shows less than 1 GiB free, later queued files
+fail the same way without preparing or running the extractor. Once there is room,
+reconciliation queues them again. The test in `server/conversion.test.ts`
+replaces `statfs` to simulate a full and then freed disk; it fails on the
+previous code. The host records the shared `PREPARATION_DISK_FULL_ERROR`
+sentence. The renderer status adapter marks it, and the viewer line and tree
+marker then name disk space as the remedy (`readiness.test.ts`,
+`status-api.test.ts`). A temporary Story showed the line wrapping beside
+Reprocess like the existing failed line. Real disk exhaustion was not
+reproduced.
+
+**Long PDF figure paths on Windows (2026-12-10):** a long-named PDF failed on
+Windows with `[WinError 3]` when `_rewrite_batch_assets` in
+`python/pdf_extract.py` renamed an extracted figure to a 264-character path past
+Windows `MAX_PATH` (260). Three details compounded: `_new_batch_bundle` and
+`_store_batch` repeated the 38-character hashed bundle name inside the already
+source-scoped batch work folder, `pymupdf4llm` embedded the full source PDF
+filename in every extracted figure name, and `_rewrite_batch_assets` prepended
+`batch0001-` onto that name. `python/pdf_extract.py` now uses short scratch
+names (`w/b0001-...`), opens the PDF with an empty document name plus
+`filename="fig"` for rich extraction so `pymupdf4llm` emits short figure files,
+and rewrites per-batch figures to short collision-free names (`b0001-0001.png`).
+`python/pdf_extract_test.py` extracts a real 150-character-name chart PDF in a
+spawned worker and checks scratch/rename endpoints against simulated Windows
+`MAX_PATH` limits for both standard and MSIX Store AppData roots; both
+regressions fail on the previous code. Native Windows execution remains
+unverified in this pass.
+
+**Refused rename on Windows (2026-12-10):** Windows denies a rename while
+another process has a file in the folder open, and scanners, indexers and
+editors briefly open new figure images. A `pnpm profile:pdf-search` run on
+Windows failed one paper with `[WinError 5] Access is denied` when its figure
+folder was moved into place, and the PDF stayed failed until Reprocess.
+Converting it directly inside the editor-watched checkout failed 1 of 10 times.
+`python/pdf_extract.py` now retries every rename on `PermissionError` for about
+3.5 s before failing as before. With the rich-extraction path fix applied, 30
+conversions there all completed with all 39 figures; one needed a single retry,
+of the figure folder. `pdf_extract_test.py` refuses the figure-folder rename
+twice and then permanently; it fails on the previous code.
+
+**DOCX stray field end (2026-12-07):** 2.19.4 telemetry showed 35 failures
+across 23 edited Word drafts with `Cannot read properties of undefined (reading
+'type')`. Mammoth 1.12.0 threw on a complex field end with no matching begin,
+which broke both host preparation and the renderer preview. Mammoth is now
+1.13.1 for both. `server/docx.test.ts` converts such a document through the
+host worker; the same bytes fail on 1.12.0. The original drafts are unavailable.
+A hyperlink whose relationship id is missing still fails in 1.13.1; no
+telemetry shows it yet.
+
 **Replaced app working directory (2026-11-02):** 98 different PDFs on one macOS
 2.18.3 installation failed before batch execution with `ENOENT`. The live host's
 Resources cwd inode differs from the replacement bundle's directory. The installed
@@ -2114,9 +2382,38 @@ the keyword query and does not submit semantic search.
 **Intent:** [J05](../design-docs/journeys/README.md#j05-search-and-open-source-evidence).
 
 **Implementation:** Renderer: `renderer/src/features/retrieval/ui/project-search.tsx`, `renderer/src/features/retrieval/ui/search/backends.ts`.
-Host/services: `server/retrieval/index.ts`, `server/indexer.mfs.ts`, `python/stashbase_daemon.py`.
+Host/services: `server/retrieval/index.ts`; By keyword: `server/retrieval/grep.ts`;
+By meaning: `server/indexer.mfs.ts`, `python/stashbase_daemon.py`.
 
 **Status:** Partial.
+
+- **Keyword search in Node (2026-12-10):** By keyword no longer calls MFS.
+  `server/retrieval/grep.ts` lists the project's eligible sources, applies the
+  path and type filters, then reads direct text from disk (HTML as body text)
+  and the current, complete prepared text of PDF, image and DOCX sources. It
+  keeps the MFS rules and budgets: literal matching, smart case, whole word
+  checked after matching, sources in path byte order, 10,000 files, 64 MiB,
+  5 MiB per file and 500 matches. A closed request stops the scan between
+  files. `grep.test.ts` covers the matching rules, line and UTF-16 ranges, HTML
+  flattening, filters before budgets, freshness and abort.
+  `retrieval/index.test.ts` runs the real Node grep against deleted, cancelled,
+  failed, stale and incomplete prepared sources; it now also exercises the
+  semantic side, which earlier ran the keyword path twice under wrong mode
+  names. `pnpm profile:pdf-search --without-mfs` finds a newly prepared paper
+  and an ordinary note by keyword while the daemon cannot start.
+  On the 50-paper project (Windows, Ryzen 5 5600H) every query returned the same
+  files, lines, pages and ranges as MFS; medians fell from 0.37–4.2 s to
+  76–161 ms, and a saved or externally written note was found in 0.14–0.19 s
+  (MFS: 4.2 s, or never). With 10,000 extra notes, full scans take 1.9 s where
+  MFS timed out after 35 s; the event loop's longest search pause is 26–33 ms,
+  as before, and its p99 is about 6 ms higher. The host holds about 160 MB more
+  after many searches; over 80 scans it rises and falls (about 290–390 MB), so it
+  is reclaimed, not leaked. On 10,000 synthetic notes four parallel scans take
+  2.9 s each (one: 2.1 s) while `/api/health` answers within 39 ms, and a scan
+  started after five cancelled ones takes 2.05 s, so cancelled scans stop. The
+  kept 10,000-file budget stops that large project before `papers/`, so its
+  results are marked incomplete; without the budget a full scan took 1.95 s and
+  every known answer passed.
 
 - **First sync with an empty index (2026-12-05):** The MFS daemon gives each
   worker a light slot so idle workers do not repeatedly rescan pending text
@@ -2196,6 +2493,19 @@ Host/services: `server/retrieval/index.ts`, `server/indexer.mfs.ts`, `python/sta
   Retry/Dismiss controls and usable keyword result without a meaning-search key.
   The reporter's macOS
   permissions/ACL/TCC cause and packaged-device behavior remain unverified.
+- **Folders moved during a scan (2026-12-07):** telemetry showed every sync of a
+  large library on an external drive failing with `ENOENT scandir` whenever the
+  reader moved a folder while the scan ran. `walkSources` in `conversion.ts`
+  now treats a child `ENOENT`/`ENOTDIR` as absence while the scan root still
+  exists. `semantic-index-inputs.test.ts` removes a child between listing and
+  reading (its row is removed and the sync succeeds), and removes the root with
+  the child (the scan fails before any index mutation). **Gap:** a real drive
+  unmount during a scan is not exercised.
+- **Extractor recovery:** the PDF worker fixture forces both a deadline and a
+  process exit, then recovers a real PDF's text layer in a fresh process.
+  A page without a readable layer still fails after text-only fallback. The
+  DOCX worker can recover escaped plain text when rich output is unavailable.
+  OCR reports source access, recognition and output-write failures separately.
 - **Background fixes (2026-09-16):** Real sync
   orchestration tests inject daemon retirement during upsert and deletion,
   verifying rebind, retry, and a successful result without false file failures.
@@ -2207,6 +2517,12 @@ Host/services: `server/retrieval/index.ts`, `server/indexer.mfs.ts`, `python/sta
 
 ## J06: Agent
 
+**Attachment image preview (2026-12-07):** the composer and sent messages reuse
+the image lightbox. Renderer checks exercise keyboard opening after a file
+drop, wheel zoom and pan reset, focus return on Escape, and opening the same
+image after sending. They also cover scoped source preview, isolated portal
+drops and pastes, and replayed image availability and fallback.
+
 **Live turn reattachment (2026-12-05):** `agent-socket-continuity.ts` retains the
 native socket for 30 seconds after a ready connection drops. Controlled OpenCode
 tests cover missed reply and completion events, wrong-window rejection, and one
@@ -2216,7 +2532,11 @@ turn or partial transcript. A loopback WebSocket test covers takeover of a
 stale socket, repeated replay of a native exit, and scoped retirement. Native
 lifecycle tests cover correlated suspend and
 resume events. Packaged sleep/wake with an authenticated provider remains
-unverified.
+unverified. An invalid cursor leaves a still-connected WebSocket in place.
+The loopback test rejects it before taking over with a valid cursor. Expired
+grace and missing replay are identified on terminal connection diagnostics.
+Successful host reattachment reports both connection IDs and the replay size
+so a recovered drop can be distinguished from a lost turn.
 
 **Buffered-stream integration (2026-11-17):** the native worker now uses the
 Parakeet buffered-streaming API, with finite input retention and finalized
@@ -2630,6 +2950,13 @@ additional upload-ceiling regression; its installer-capability assertion also
 failed in the previous untouched-HEAD reproduction. The upload-ceiling test
 verifies a visible terminal error instead of a socket close. No deployment,
 packaged Windows pass or real-provider validation was performed.
+
+When automatic recovery cannot continue, the OpenCode adapter publishes a
+typed size-limit failure. The workspace can seed an editable same-project
+draft with the failed message, live attachments and bounded conversation
+excerpts. The original draft and paused queue stay with the original chat.
+The native smoke exercises the failure type and the workspace recovery fixture
+exercises opening the new draft without dispatching another prompt.
 
 **Cleanup timeout recovery (2026-10-20):** `agent-process.ts` owns one bounded
 retirement attempt and a separate final-closure barrier. A deadline rejects its
@@ -3128,24 +3455,56 @@ PATH advice line can briefly show as the install step, and a runtime-level
 model read refused by a broken copy is not repeated for five minutes after
 native installation.
 
+**Read and maintenance approvals:** the project bridge confirms sensitive paths
+and reindex on the calling chat's socket. The HTTP fixture covers ordinary,
+external and aliased sensitive reads, denied, accepted and retired cards, and
+Plan's reindex refusal. It also exercises per-call cancellation through the
+stdio MCP bridge and rejects a request captured by an earlier turn. Claude's
+read guard retains the actual tool working directory through the SDK callback.
+The Antigravity hook fixture covers native project and
+external paths and a protected shell operand. The pinned OpenCode fixture
+checks a direct project read and a denied sensitive read before model output.
+Codex keeps its native sandbox. This evidence covers the StashBase bridge and
+controlled native tools, with packaged Windows and live-provider use unverified.
+
 **Fewer Auto approval cards (2026-12-04):** `default-agent-permissions.ts`
 allows standalone location queries and asks directly for recognized shell writes
 and installs. Command text alone cannot establish operand or directory authority,
-so path-bearing and compound requests go through review.
+so path-bearing and compound requests now go directly to the reader.
 `opencode-agent.ts` offers Allow moves for this chat for the structured
 project move tool. The grant expires on mode change or chat reopen. Native shell
 approval applies only to the pending action. `default-agent-permissions.test.ts`
-covers allowed commands and rejected variants (`find -delete`, `tail -f`,
+covers direct cards for `find -delete`, shell output redirects and
+`sort -o` as well as other manual cases (`tail -f`,
 `Get-Content -Wait`, `sort -o`, redirects, `&&`, substitution, outside paths,
 `.env`); `opencode-agent.test.ts` covers the move grant, an out-of-project
 destination, single and compound shell requests, the reset on mode change, and
 a native acknowledgement that arrives after that reset.
 The pinned native smoke runs `pwd` in Auto through the real panel and OpenCode
-with no review and no card, still reviews `echo $PWD`, and drives two fixture
+with no review and no card, reviews a controlled web fetch, and drives two fixture
 moves with one approval. A built Windows app previously verified the
 read-only PowerShell check. **Gap:** the
-drop in cards and review calls across real sessions is unmeasured; read-only
-commands outside the allowlist (`git status`) are still reviewed.
+drop in cards and review calls across real sessions is unmeasured.
+
+**Project tool choice and read approvals (2026-12-08):** The bundled Agent's
+model request points Bash and the corresponding native file tools to the project
+read, list and search tools when they are available. The hosted broker fixture
+checks tool availability and preserves the request's other tools and choice. A
+stream fixture checks a fragmented read in a parallel batch alongside shell
+writes, a sensitive filename, an external link and native search and listing.
+Forced, explicit, and incomplete calls stay native, including streams with
+choice-level errors. A pinned-runtime turn verifies zero cards for repeated
+ordinary file reads. Native Glob, Grep and directory listing preserve their
+results and approvals, including matches in an unindexed source file and a
+filtered search with no matching lines.
+The pinned OpenCode fixture exercises all three project calls without an
+approval card, alongside the protected read and shell approval paths. An
+external native read now asks once for the same call and target. The fixture
+proves that a later denial cannot reuse the first read's approval or expose new
+content. The adapter exercises a mismatched preflight and a changed read target
+after a matched preflight. The native fixture uses both a direct path and a
+directory alias. Windows packaged behavior, live model tool choices, and the
+change in production approval frequency remain unverified.
 
 **Default Auto and connection latency (2026-10-13):** Default now exposes all
 four access modes. `default-agent-permissions.ts` owns the bounded hosted review
@@ -3836,8 +4195,8 @@ prevented, and historical metadata does not restore attachment bytes.
 **Default local attachments (2026-10-12):** the composer sends explicit attachment
 references on first send, queue advancement, and Retry. Uploads are bound to the
 registered project and checked against their original digest before model use.
-`server/agent-attachments.ts` prepares bounded UTF-8 text, native images/PDFs, and
-DOCX extracted text; `server/opencode-agent.ts` submits native file parts and
+`server/agent-attachments.ts` prepares bounded UTF-8 text, native images/PDFs,
+DOCX extracted text, and XLSX/ODS worksheet tables; `server/opencode-agent.ts` submits native file parts and
 omits synthetic extraction text from history replay. The local broker adapts
 inline PDF parts to Gemini's compatible input format. No R2 or billing changes.
 Focused tests cover scope refusal, changed/missing files, size/format rejection,
@@ -4147,6 +4506,16 @@ empty-DONE text deltas, history preservation, no automatic replay, process reuse
 state reset, child replies and the genuine-failure boundaries. These are
 controlled stream events; the reported live conversation has not been replayed
 through the changed adapter.
+On 2026-12-08, a report showed the approval hook rejecting `image-generator`
+subagent tool calls (`This action does not belong to the StashBase chat that
+started Antigravity`) because subagents run under their own `conversationId`.
+`server/antigravity-session-runtime.ts` now admits subagent conversations
+verified through `PreToolUse` lineage, `agy`'s own stream and subagent tools,
+or the sibling parent transcript's subagent records, keeps subagent tool ids
+separate from main-conversation step indices, and still enforces the chat's
+mode, protected-path rules, turn lifetime, and unrelated-conversation refusal
+(`antigravity-agent.test.ts`). Live `agy` subagent/image generation in a
+signed-in StashBase chat remains unverified by automated tests.
 Not proven by a driven real-provider pass: the hook's payload and its running
 in a StashBase-launched stream-json process, stdio MCP startup there,
 and pseudo-terminal sign-in. Windows sign-in, the Windows
@@ -4814,6 +5183,18 @@ Host/services: `server/routes/gallery.ts`, `server/github-import.ts`, `server/gi
 
 ## J14: Scheduled tasks
 
+**Unanswered checks and native operation names (2026-12-07):** 2.19.x telemetry
+from two users showed the clock reporting one error for every check that
+the busy or sleeping host did not answer: 68 of one user's 85 errors in a day.
+They arrived as `operation: other`, because the send-time allowlist in
+`server/error-diagnostics.ts` did not know `scheduled-task`. The `window-`,
+`power-` and `host-lifecycle` names were missing for the same reason. Only the
+first check of a failing run is now reported. Recovery adds one warning with the
+count. The allowlist names all four. `scheduler.test.cjs` covers a run of
+failures, its recovery and a single failure. `native-diagnostics.test.ts` sends
+native records through the drain and expects their names. Why these hosts did
+not answer is still unknown.
+
 **Project-list isolation and diagnosis (2026-11-03):** a held unrelated directory
 stat reproduced a healthy registered-project lookup waiting on all projects.
 Exact membership now checks the selected root's availability; schedule scans
@@ -4955,10 +5336,14 @@ not the truth of a test's claims or intent metadata.
   banner. The file-tree menu, opened without a trigger, is named through
   `DropdownContent`'s `aria-label`. Document open and link failures float in
   `documents/ui/workspace/workspace.tsx` and the HTML, DOCX and Markdown viewers;
-  `features/updates/ui/update-notice.tsx` is a corner card, and
+  `features/updates/ui/update-notice.tsx` is a corner card while a folder's
+  sidebar is mounted (and falls back to the top `NoticeStrip` on Welcome via
+  `app/composition/layout/workspace-notice-slots.tsx` so no empty sidebar is
+  revived), and
   `app/composition/layout/workspace-titlebar.tsx` marks the collapsed sidebar's
-  control while the corner holds a notice. `use-workspace-notices.test.ts`
-  covers the sorting and `workspace-titlebar.test.tsx` the collapsed mark.
+  control while the corner holds a notice. `use-workspace-notices.test.ts`,
+  `update-notice.test.tsx`, and `app.test.tsx` cover sorting, the Welcome
+  strip fallback, and `workspace-titlebar.test.tsx` the collapsed mark.
   A driven pass of the built app refused a Markdown link with the external
   open stubbed to fail. The card floated on one line below the pane's reading
   bar, left its controls uncovered, and Dismiss cleared it, in light and dark.

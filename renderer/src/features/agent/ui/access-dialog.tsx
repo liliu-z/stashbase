@@ -75,7 +75,7 @@ function gateCopy(
     };
   return {
     action: `Connect ${label}`,
-    description: `${label} is not connected yet. StashBase sets it up and opens its sign-in if it needs one.`,
+    description: `StashBase sets up ${label} and opens its sign-in in your browser if needed.`,
     title: `Connect ${label}`,
     waiting: `Connecting ${label}…`,
   };
@@ -139,6 +139,7 @@ export function AgentAccessDialog({
   startedAt = null,
   preparation = null,
   failure,
+  enterprise = false,
   onConfirm,
   onCancel,
   onOpenSignIn,
@@ -155,7 +156,8 @@ export function AgentAccessDialog({
   /** The step the service reports for a native runtime. */
   preparation?: AgentPreparation | null;
   failure: string | null;
-  onConfirm(): void;
+  enterprise?: boolean;
+  onConfirm(enterprise?: boolean): void;
   onCancel(): void;
   /** Opens the provider's sign-in page in the reader's browser. */
   onOpenSignIn(url: string): void;
@@ -193,13 +195,27 @@ export function AgentAccessDialog({
             {failure}
           </FailureLine>
         )}
+        {agent === 'antigravity' && !working && (
+          <Button
+            className="self-start"
+            size="compact"
+            variant="ghost"
+            onClick={() => onConfirm(!enterprise)}
+          >
+            {enterprise ? 'Use default sign-in' : 'Use Gemini Enterprise'}
+          </Button>
+        )}
         <DialogFooter>
           <Button onClick={onCancel} variant="tertiary">
             Not now
           </Button>
           {/* After a failure the answer is a recovery: outlined, and named
               Retry like every other. */}
-          <Button loading={working} onClick={onConfirm} variant={failure ? 'tertiary' : 'primary'}>
+          <Button
+            loading={working}
+            onClick={() => onConfirm()}
+            variant={failure ? 'tertiary' : 'primary'}
+          >
             {failure ? 'Retry' : copy.action}
           </Button>
         </DialogFooter>

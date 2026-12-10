@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
-import { EventEmitter } from 'node:events';
+import { EventEmitter, once } from 'node:events';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test, { type TestContext } from 'node:test';
-import type { HookCallbackMatcher, HookInput, Query } from '@anthropic-ai/claude-agent-sdk';
+import type { CanUseTool, HookCallbackMatcher, HookInput, Query } from '@anthropic-ai/claude-agent-sdk';
 import type { WebSocket } from 'ws';
 import { AgentSession } from './agent.ts';
 import { nativeWriteTargetsProject, projectNativeWriteGuard } from './agent-native-write-guard.ts';
@@ -103,15 +103,24 @@ test('the PreToolUse guard denies in-project native writes and leaves external o
 });
 
 test('Claude sessions install the guard for their bound project', async (t) => {
-  const { project } = fixture(t);
+  const { project, outside } = fixture(t);
   let hooks: { PreToolUse?: HookCallbackMatcher[] } | undefined;
-  const ws = Object.assign(new EventEmitter(), { readyState: 1, send() {}, close() {} });
+  let canUseTool: CanUseTool | undefined;
+  const ws = new class extends EventEmitter {
+    readyState = 1;
+    send(raw: string) {
+      const event = JSON.parse(raw);
+      if (event.t === 'permission') this.emit('approval', event);
+    }
+    close() {}
+  }();
   const session = new AgentSession(
-    ws as unknown as WebSocket, 'native-write-guard-window', undefined, undefined, 'acceptEdits', undefined, undefined,
-    ((request: { options: { hooks?: typeof hooks } }) => {
+    ws as unknown as WebSocket, 'native-write-guard-window', undefined, undefined, 'auto', undefined, undefined,
+    ((request: { prompt: AsyncIterable<unknown>; options: { hooks?: typeof hooks; canUseTool: CanUseTool } }) => {
       hooks = request.options.hooks;
+      canUseTool = request.options.canUseTool;
       return {
-        async *[Symbol.asyncIterator]() {},
+        async *[Symbol.asyncIterator]() { for await (const _ of request.prompt) { /* Stay live until disposal. */ } },
         supportedModels: async () => [],
         supportedCommands: async () => [],
         setModel: async () => {},
@@ -127,10 +136,44 @@ test('Claude sessions install the guard for their bound project', async (t) => {
   session.begin();
   for (let i = 0; i < 20 && !hooks; i++) await new Promise((resolve) => setImmediate(resolve));
 
-  const [guard] = hooks?.PreToolUse ?? [];
+  const [guard, readGuard] = hooks?.PreToolUse ?? [];
   assert.ok(guard, 'Claude must receive the PreToolUse guard');
   const result = await decide(guard, preToolUse('Write', write(path.join(project, 'note.md')), project)) as {
     hookSpecificOutput?: { permissionDecision?: string };
   };
   assert.equal(result.hookSpecificOutput?.permissionDecision, 'deny');
+  assert.ok(readGuard, 'Claude must check native reads before its permission mode');
+  assert.deepEqual(await decide(readGuard, preToolUse('Read', { file_path: 'note.md' }, project)), {});
+  // Ordinary project directory searches pass automatically in Auto mode.
+  assert.deepEqual(await decide(readGuard, preToolUse('Grep', { path: project }, project)), {});
+  for (const [tool, file] of [
+    ['Read', path.join(project, '.env')],
+    ['Read', path.join(outside, 'draft.txt')],
+    ['Grep', outside],
+  ] as const) {
+    const checked = await decide(readGuard, preToolUse(tool, { path: file }, project)) as {
+      hookSpecificOutput?: { permissionDecision?: string };
+    };
+    assert.equal(checked.hookSpecificOutput?.permissionDecision, 'ask');
+  }
+
+  assert.ok(canUseTool);
+  const input = { file_path: 'note.md' };
+  await decide(readGuard, preToolUse('Read', input, outside));
+  const approval = once(ws, 'approval').then(([card]) => card);
+  const read = canUseTool('Read', input, { toolUseID: 'tool-1', signal: new AbortController().signal });
+  const card = await Promise.race([approval, read.then(() => undefined)]);
+  assert.equal(card?.input.cwd, outside, 'the callback honors the hook’s working directory');
+  ws.emit('message', JSON.stringify({ t: 'permission-reply', id: card.id, allow: false }));
+  assert.equal((await read).behavior, 'deny');
+
+  // Switching to Turbo bypasses the native read guard while keeping the write redirect.
+  ws.emit('message', JSON.stringify({ t: 'set-mode', mode: 'turbo' }));
+  for (let i = 0; i < 10; i++) await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(await decide(readGuard, preToolUse('Read', { file_path: path.join(project, '.env') }, project)), {});
+  assert.deepEqual(await decide(readGuard, preToolUse('Read', { file_path: path.join(outside, 'draft.txt') }, project)), {});
+  const turboWrite = await decide(guard, preToolUse('Write', write(path.join(project, 'note.md')), project)) as {
+    hookSpecificOutput?: { permissionDecision?: string };
+  };
+  assert.equal(turboWrite.hookSpecificOutput?.permissionDecision, 'deny');
 });

@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import * as XLSX from 'xlsx';
-import { spreadsheetFixture, worksheetFixture, worksheetRows } from './__tests__/spreadsheet-fixtures.ts';
+import { odsContentFixture, odsSpreadsheetFixture, spreadsheetFixture, worksheetFixture, worksheetRows } from './__tests__/spreadsheet-fixtures.ts';
 import { clearCurrentFolder, openProjectFolder } from './folder.ts';
 import { readGenericFilePreview } from './generic-file-preview.ts';
 import { spreadsheetFilePreview } from './spreadsheet-preview.ts';
@@ -196,4 +196,91 @@ test('the agent text states what a large sheet leaves out', async () => {
   assert.match(text, /\| Row \| A \| B \|\n/);
   assert.match(text, /\| 1 \| First \| a\\\|b \|\n\| 2 \| multi<br>line \|  \|\n$/);
   assert.doesNotMatch(text, /Beyond the preview/);
+});
+
+test('ODS workbooks preview and read as derived Markdown with hidden sheets excluded and source preserved', async (t) => {
+  const { registerProjectFolderAsync } = await import('./folder.ts');
+  const { readProjectFile } = await import('./project-file-reader.ts');
+  const { editProjectFile, writeProjectFile } = await import('./project-file-mutations.ts');
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'stashbase-ods-'));
+  t.after(() => {
+    clearCurrentFolder();
+    fs.rmSync(root, { recursive: true, force: true });
+  });
+  const bytes = odsSpreadsheetFixture();
+  const source = path.join(root, 'Spareparts_Rotterdam.ods');
+  fs.writeFileSync(source, bytes);
+  await openProjectFolder(root);
+  await registerProjectFolderAsync(root);
+
+  const preview = await readGenericFilePreview('Spareparts_Rotterdam.ods');
+  assert.equal(preview.kind, 'spreadsheet');
+  if (preview.kind !== 'spreadsheet') return;
+  assert.deepEqual(preview.workbook.sheets.map((sheet) => sheet.name), ['Parts', 'Notes', 'Empty']);
+  assert.deepEqual(preview.workbook.sheets[0].rows[1], ['Valve A', '€12.50', '2026-01-23', '25']);
+  assert.equal(preview.workbook.hasFormulas, true);
+  assert.equal(preview.workbook.sheets[1].firstRow, 3);
+  assert.equal(preview.workbook.sheets[1].firstColumn, 2);
+  assert.deepEqual(preview.workbook.sheets[2].rows, []);
+  assert.equal(shouldIndexFilePath('Spareparts_Rotterdam.ods'), false);
+  await assert.rejects(saveFileContent('Spareparts_Rotterdam.ods', 'replacement'), { code: 'UNSUPPORTED_FORMAT' });
+
+  const read = await readProjectFile(source);
+  assert.equal(read.format, 'ods-derived-md');
+  assert.equal(read.sourceFormat, 'ods');
+  assert.equal(read.derived, true);
+  assert.match(read.content, /Worksheet values as saved in this ODS file\. 3 visible worksheets; hidden worksheets are not included\./);
+  assert.match(read.content, /\| 2 \| Valve A \| €12\.50 \| 2026-01-23 \| 25 \|/);
+  assert.match(read.content, /Formula cells \(saved results, not recalculated\): D2 `=B2\*2`\./);
+  assert.doesNotMatch(read.content, /Secret/);
+
+  await assert.rejects(editProjectFile(source, 'Valve A', 'Changed'), { status: 415, code: 'UNSUPPORTED_FORMAT' });
+  await assert.rejects(writeProjectFile(source, 'replacement'), { status: 415 });
+  assert.deepEqual(fs.readFileSync(source), bytes);
+});
+
+test('ODS bounds reject repeat bombs, encryption, and non-spreadsheet ODF while allowing late-starting rows', async () => {
+  const late = await spreadsheetFilePreview(odsContentFixture([
+    '<?xml version="1.0" encoding="UTF-8"?>',
+    '<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0">',
+    '  <office:body><office:spreadsheet>',
+    '    <table:table table:name="Late">',
+    '      <table:table-row table:number-rows-repeated="1499"><table:table-cell table:number-columns-repeated="5"/></table:table-row>',
+    '      <table:table-row><table:table-cell office:value-type="string"><text:p>Row1500</text:p></table:table-cell></table:table-row>',
+    '    </table:table>',
+    '  </office:spreadsheet></office:body>',
+    '</office:document-content>',
+  ].join('\n')), 'late.ods');
+  assert.equal(late.kind, 'spreadsheet');
+  if (late.kind === 'spreadsheet') {
+    assert.equal(late.workbook.sheets[0].firstRow, 1499);
+    assert.deepEqual(late.workbook.sheets[0].rows, [['Row1500']]);
+  }
+
+  // Repeated valued rows materialize in full inside SheetJS once the row starts
+  // before sheetRows, so the pre-scan refuses them before SheetJS runs.
+  const bomb = await spreadsheetFilePreview(odsContentFixture([
+    '<?xml version="1.0" encoding="UTF-8"?>',
+    '<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0">',
+    '  <office:body><office:spreadsheet>',
+    '    <table:table table:name="Bomb">',
+    '      <table:table-row table:number-rows-repeated="50000">',
+    '        <table:table-cell office:value-type="float" office:value="1" table:number-columns-repeated="20"><text:p>1</text:p></table:table-cell>',
+    '      </table:table-row>',
+    '    </table:table>',
+    '  </office:spreadsheet></office:body>',
+    '</office:document-content>',
+  ].join('\n')), 'bomb.ods');
+  assert.equal(bomb.kind === 'invalid-spreadsheet' && bomb.message, 'This workbook is too large to preview. Open it in a spreadsheet app.');
+
+  const encrypted = await spreadsheetFilePreview(odsContentFixture(
+    'encrypted ciphertext',
+    '<?xml version="1.0"?><manifest:manifest xmlns:manifest="urn:oasis:names:tc:opendocument:xmlns:manifest:1.0"><manifest:file-entry manifest:full-path="content.xml"><manifest:encryption-data/></manifest:file-entry></manifest:manifest>',
+  ), 'locked.ods');
+  assert.equal(encrypted.kind === 'invalid-spreadsheet' && encrypted.message, 'This workbook is password-protected. Open it in a spreadsheet app.');
+
+  const odt = await spreadsheetFilePreview(odsContentFixture(
+    '<?xml version="1.0"?><office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0"><office:body><office:text><text:p xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0">Not a sheet</text:p></office:text></office:body></office:document-content>',
+  ), 'letter.ods');
+  assert.equal(odt.kind, 'invalid-spreadsheet');
 });

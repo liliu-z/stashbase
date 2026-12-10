@@ -1,5 +1,13 @@
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
-import { ChevronDown, ChevronRight, FileQuestion, FileText, FileType2, Folder } from 'lucide-react';
+import {
+  ChevronDown,
+  ChevronRight,
+  FileQuestion,
+  FileSpreadsheet,
+  FileText,
+  FileType2,
+  Folder,
+} from 'lucide-react';
 import { afterEach, describe, expect, it, vi } from 'vite-plus/test';
 
 import {
@@ -131,6 +139,19 @@ describe('file tree row model', () => {
     expect(rowIcon(rowFor('docs/plan.md'), false)).toBe(FileText);
     expect(rowIcon(rowFor('deep/nested/paper.pdf'), false)).toBe(FileType2);
     expect(rowIcon(rowFor('archive.zip'), false)).toBe(FileQuestion);
+    const workbooks = visibleTree(
+      buildTree(
+        listing([
+          listingFile({ format: 'generic', path: 'sales.xlsx' }),
+          listingFile({ format: 'generic', path: 'parts.ods' }),
+        ]),
+      ),
+      {},
+    );
+    expect(workbooks).toHaveLength(2);
+    for (const row of workbooks) {
+      expect(rowIcon(row, false)).toBe(FileSpreadsheet);
+    }
   });
 });
 

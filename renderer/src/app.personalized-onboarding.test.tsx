@@ -144,8 +144,12 @@ describe('Personalized onboarding in App', () => {
 
     await user.click(screen.getByRole('button', { name: 'Preview Software Architect' }));
     const previewDialog = await screen.findByRole('dialog');
-    expect(within(previewDialog).getByRole('heading', { name: 'Software Architect' })).not.toBeNull();
-    await user.click(within(previewDialog).getByRole('button', { name: 'Back to recommendations' }));
+    expect(
+      within(previewDialog).getByRole('heading', { name: 'Software Architect' }),
+    ).not.toBeNull();
+    await user.click(
+      within(previewDialog).getByRole('button', { name: 'Back to recommendations' }),
+    );
 
     await user.click(screen.getByRole('button', { name: 'Continue (1 selected)' }));
     await user.click(screen.getByRole('button', { name: 'Create My Workspace' }));
@@ -176,7 +180,6 @@ describe('Personalized onboarding in App', () => {
     });
     harness.mount();
 
-    await user.click(await screen.findByRole('button', { name: 'Show files sidebar' }));
     await user.click(await screen.findByRole('button', { name: 'Settings' }));
     const settingsDialog = await screen.findByRole(
       'dialog',

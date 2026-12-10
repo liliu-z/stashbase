@@ -1,5 +1,8 @@
 /**
- * Folder reconcile for one explicit project folder.
+ * Folder reconcile for one explicit project folder, in two parts.
+ * `discoverFolderSources` is Node-owned and runs first: it never contacts MFS,
+ * so new files are prepared while the index is unavailable. `syncIndex` then
+ * projects the same inventory into MFS.
  *
  * StashBase enumerates admissible visible sources and prepares their complete
  * text projections. MFS owns projection hashing, unchanged detection,
@@ -23,11 +26,11 @@ import { cancelConversion, collectSourceCandidates, type UnreadableSourceDirecto
 import type { Indexer, IndexUpsertResult } from './indexer.ts';
 import { logger, errorMessage } from './log.ts';
 import {
+  createEventLoopYielder,
   indexableFileSizeErrorAsync,
   isRetrievalEligiblePath,
   RECONCILE_BATCH_SIZE,
   shouldIndexFilePath,
-  yieldToEventLoop,
 } from './indexable.ts';
 import { detectFormat, isConvertibleSource } from './format.ts';
 import { clearRecord } from './conversion-status.ts';
@@ -41,14 +44,14 @@ export type { SyncResult } from '../shared/sync.ts';
 const log = logger('sync');
 export const SLOW_RECONCILE_MS = 1_000;
 
-function folderRelOf(root: string, abs: string): string | null {
-  const rel = filesystemPath.relative(root, abs);
+async function folderRelOfAsync(root: string, abs: string): Promise<string | null> {
+  const rel = await filesystemPath.relativeAsync(root, abs);
   return rel === '' ? null : rel;
 }
 
 async function readTextAt(root: string, abs: string): Promise<string | null> {
-  const rel = filesystemPath.relative(root, abs);
-  if (rel == null || rel === '') return null;
+  const rel = await folderRelOfAsync(root, abs);
+  if (rel == null) return null;
   try { return decodeDirectTextBytes(rel, await fs.promises.readFile(abs)); } catch { return null; }
 }
 
@@ -71,18 +74,32 @@ function shouldStop(opts: SyncOptions | undefined): boolean {
   return opts?.shouldContinue ? !opts.shouldContinue() : false;
 }
 
-function toFolderRelList(root: string, paths: string[]): string[] {
-  return paths.map((candidate) => folderRelOf(root, candidate) ?? candidate);
+async function toFolderRelList(root: string, paths: string[]): Promise<string[]> {
+  const out: string[] = [];
+  const maybeYield = createEventLoopYielder();
+  for (const candidate of paths) {
+    const wait = maybeYield();
+    if (wait) await wait;
+    out.push((await folderRelOfAsync(root, candidate)) ?? candidate);
+  }
+  return out;
 }
 
-function toFolderRelFailures(
+async function toFolderRelFailures(
   root: string,
   failed: Array<{ name: string; error: string }>,
-): Array<{ name: string; error: string }> {
-  return failed.map((failure) => ({
-    ...failure,
-    name: folderRelOf(root, failure.name) ?? failure.name,
-  }));
+): Promise<Array<{ name: string; error: string }>> {
+  const out: Array<{ name: string; error: string }> = [];
+  const maybeYield = createEventLoopYielder();
+  for (const failure of failed) {
+    const wait = maybeYield();
+    if (wait) await wait;
+    out.push({
+      ...failure,
+      name: (await folderRelOfAsync(root, failure.name)) ?? failure.name,
+    });
+  }
+  return out;
 }
 
 /** Product-owned admission walk. MFS receives only the resulting complete
@@ -97,12 +114,15 @@ async function collectCurrentSources(root: string): Promise<{
     (name) => detectFormat(name) !== null || isConvertibleSource(name),
     (directory) => unreadableDirectories.push(directory),
   );
-  const sources = candidates
-    .filter((sourcePath) => {
-      const rel = folderRelOf(root, sourcePath);
-      return rel != null && isRetrievalEligiblePath(rel);
-    })
-    .sort((left, right) => left.localeCompare(right));
+  const sources: string[] = [];
+  const maybeYield = createEventLoopYielder();
+  for (const sourcePath of candidates) {
+    const wait = maybeYield();
+    if (wait) await wait;
+    const rel = await folderRelOfAsync(root, sourcePath);
+    if (rel != null && isRetrievalEligiblePath(rel)) sources.push(sourcePath);
+  }
+  sources.sort((left, right) => left.localeCompare(right));
   return { sources, unreadableDirectories };
 }
 
@@ -115,17 +135,36 @@ function cleanupRemovedSource(sourcePath: string): void {
   }
 }
 
-function cleanupMissingConvertedSources(root: string, isUnobserved: (sourcePath: string) => boolean): void {
+async function cleanupMissingConvertedSources(
+  root: string,
+  isUnobserved: (sourcePath: string) => boolean,
+  opts: SyncOptions,
+): Promise<boolean> {
+  const maybeYield = createEventLoopYielder();
   for (const sourcePath of knownDerivedSourcesUnderFolder(root)) {
+    const wait = maybeYield();
+    if (wait) await wait;
+    if (shouldStop(opts)) return false;
     if (isUnobserved(sourcePath)) continue;
-    const folderRel = folderRelOf(root, sourcePath);
-    if (folderRel != null && isRetrievalEligiblePath(folderRel) && fs.existsSync(sourcePath)) continue;
+    const folderRel = await folderRelOfAsync(root, sourcePath);
+    if (folderRel != null && isRetrievalEligiblePath(folderRel)) {
+      const exists = await fs.promises.access(sourcePath).then(() => true, () => false);
+      if (exists) continue;
+    }
     cleanupRemovedSource(sourcePath);
   }
+  return true;
 }
 
-function sourceIdentities(paths: readonly string[]): Set<string> {
-  return new Set(paths.map((sourcePath) => filesystemPath.identity(sourcePath)));
+async function sourceIdentitiesAsync(paths: readonly string[]): Promise<Set<string>> {
+  const identities = new Set<string>();
+  const maybeYield = createEventLoopYielder();
+  for (const sourcePath of paths) {
+    const wait = maybeYield();
+    if (wait) await wait;
+    identities.add(await filesystemPath.identityAsync(sourcePath));
+  }
+  return identities;
 }
 
 async function removeAbsentDocuments(
@@ -137,14 +176,11 @@ async function removeAbsentDocuments(
   failed: Array<{ name: string; error: string }>,
   opts: SyncOptions,
 ): Promise<boolean> {
-  let removedSinceYield = 0;
+  const maybeYield = createEventLoopYielder(RECONCILE_BATCH_SIZE);
   for (const sourcePath of indexedDocuments) {
-    if (currentSources.has(filesystemPath.identity(sourcePath)) || isUnobserved(sourcePath)) continue;
-    if (removedSinceYield >= RECONCILE_BATCH_SIZE) {
-      removedSinceYield = 0;
-      await yieldToEventLoop();
-    }
-    removedSinceYield += 1;
+    if (currentSources.has(await filesystemPath.identityAsync(sourcePath)) || isUnobserved(sourcePath)) continue;
+    const wait = maybeYield();
+    if (wait) await wait;
     if (shouldStop(opts)) return false;
     try {
       cleanupRemovedSource(sourcePath);
@@ -160,6 +196,7 @@ async function removeAbsentDocuments(
 
 function recordMutation(
   sourcePath: string,
+  sourceIdentity: string,
   result: IndexUpsertResult,
   existing: ReadonlySet<string>,
   added: string[],
@@ -168,7 +205,7 @@ function recordMutation(
 ): void {
   if (result.outcome === 'added') added.push(sourcePath);
   else if (result.outcome === 'updated') modified.push(sourcePath);
-  else if (result.outcome === 'removed' && existing.has(filesystemPath.identity(sourcePath))) {
+  else if (result.outcome === 'removed' && existing.has(sourceIdentity)) {
     removed.push(sourcePath);
   }
 }
@@ -179,7 +216,7 @@ async function indexDirectSource(
   sourcePath: string,
   failed: Array<{ name: string; error: string }>,
 ): Promise<IndexUpsertResult> {
-  const folderRel = folderRelOf(root, sourcePath);
+  const folderRel = await folderRelOfAsync(root, sourcePath);
   if (folderRel == null || !shouldIndexFilePath(folderRel)) {
     await indexer.deleteFile(sourcePath);
     return { outcome: 'removed' };
@@ -207,70 +244,111 @@ async function indexDirectSource(
   }
 }
 
-/** Reconcile current StashBase projections into one Folder's Internal MFS
- * namespace. MFS decides added/updated/unchanged from projection content. */
-export async function syncIndex(
-  indexer: Indexer,
+/** The Node-owned half of a reconcile: one Folder's admitted sources. */
+export interface FolderSourceInventory {
+  sources: string[];
+  unreadableDirectories: UnreadableSourceDirectory[];
+  cancelled: boolean;
+  inventoryMs: number;
+  cleanupMs: number;
+  discoveryMs: number;
+}
+
+/** Enumerate admitted sources, retire prepared output of removed sources and
+ * queue preparation of new or changed ones. It never contacts MFS, so files
+ * are discovered and prepared while the index is unavailable. */
+export async function discoverFolderSources(
   root: string,
   opts: SyncOptions = {},
-): Promise<SyncResult> {
-  if (shouldStop(opts)) return emptyResult(true);
-
+): Promise<FolderSourceInventory> {
   const startedAt = performance.now();
   const { sources, unreadableDirectories } = await collectCurrentSources(root);
   const isUnobserved = (sourcePath: string) => unreadableDirectories.some(
     (directory) => filesystemPath.contains(directory.path, sourcePath),
   );
-  const current = sourceIdentities(sources);
   const inventoryAt = performance.now();
-  const indexedDocuments = await indexer.listDocuments(root);
-  const existing = sourceIdentities(indexedDocuments);
-  const listedAt = performance.now();
+  const inventory = (cancelled: boolean, cleanupAt = performance.now()): FolderSourceInventory => ({
+    sources,
+    unreadableDirectories,
+    cancelled,
+    inventoryMs: inventoryAt - startedAt,
+    cleanupMs: cleanupAt - inventoryAt,
+    discoveryMs: performance.now() - cleanupAt,
+  });
+  if (!await cleanupMissingConvertedSources(root, isUnobserved, opts) || shouldStop(opts)) {
+    return inventory(true);
+  }
+  const cleanupAt = performance.now();
+  await discoverConvertibleSources(root, sources.filter((sourcePath) => isConvertibleSource(sourcePath)));
+  return inventory(false, cleanupAt);
+}
+
+/** Reconcile current StashBase projections into one Folder's Internal MFS
+ * namespace. MFS decides added/updated/unchanged from projection content.
+ * Pass the inventory when discovery already ran before the index was bound. */
+export async function syncIndex(
+  indexer: Indexer,
+  root: string,
+  opts: SyncOptions = {},
+  discovered?: FolderSourceInventory,
+): Promise<SyncResult> {
+  if (shouldStop(opts)) return emptyResult(true);
+
+  const inventory = discovered ?? await discoverFolderSources(root, opts);
+  const startedAt = performance.now();
+  const { sources, unreadableDirectories } = inventory;
+  const isUnobserved = (sourcePath: string) => unreadableDirectories.some(
+    (directory) => filesystemPath.contains(directory.path, sourcePath),
+  );
   const failed: Array<{ name: string; error: string }> = unreadableDirectories.map((directory) => ({
     name: directory.path,
     error: `Directory could not be read (${directory.code}); skipped this folder and kept its existing index.`,
   }));
   for (const failure of failed) log.warn(`${failure.name}: ${failure.error}`);
+  if (inventory.cancelled) {
+    return {
+      ...emptyResult(true),
+      failed: await toFolderRelFailures(root, failed),
+    };
+  }
+  const current = await sourceIdentitiesAsync(sources);
+  const identifiedAt = performance.now();
+  const indexedDocuments = await indexer.listDocuments(root);
+  const existing = await sourceIdentitiesAsync(indexedDocuments);
+  const listedAt = performance.now();
   const added: string[] = [];
   const modified: string[] = [];
   const removed: string[] = [];
 
-  cleanupMissingConvertedSources(root, isUnobserved);
   if (!await removeAbsentDocuments(indexer, current, indexedDocuments, isUnobserved, removed, failed, opts)) {
     return {
       ...emptyResult(true),
-      removed: toFolderRelList(root, removed),
-      failed: toFolderRelFailures(root, failed),
+      removed: await toFolderRelList(root, removed),
+      failed: await toFolderRelFailures(root, failed),
     };
   }
+  const removedAt = performance.now();
 
-  const cleanupAt = performance.now();
-  const convertible = sources.filter((sourcePath) => isConvertibleSource(sourcePath));
-  await discoverConvertibleSources(root, convertible);
-  const discoveryAt = performance.now();
-
-  let offeredSinceYield = 0;
+  const maybeYield = createEventLoopYielder(RECONCILE_BATCH_SIZE);
   for (const sourcePath of sources) {
-    if (offeredSinceYield >= RECONCILE_BATCH_SIZE) {
-      offeredSinceYield = 0;
-      await yieldToEventLoop();
-    }
-    offeredSinceYield += 1;
+    const wait = maybeYield();
+    if (wait) await wait;
     if (shouldStop(opts)) {
       return {
-        added: toFolderRelList(root, added),
-        modified: toFolderRelList(root, modified),
-        removed: toFolderRelList(root, removed),
-        failed: toFolderRelFailures(root, failed),
+        added: await toFolderRelList(root, added),
+        modified: await toFolderRelList(root, modified),
+        removed: await toFolderRelList(root, removed),
+        failed: await toFolderRelFailures(root, failed),
         cancelled: true,
       };
     }
+    const sourceIdentity = await filesystemPath.identityAsync(sourcePath);
     if (isConvertibleSource(sourcePath)) {
       try {
         const result = await indexFreshConvertibleSource(sourcePath);
         if (result) {
-          recordMutation(sourcePath, result, existing, added, modified, removed);
-        } else if (existing.has(filesystemPath.identity(sourcePath))) {
+          recordMutation(sourcePath, sourceIdentity, result, existing, added, modified, removed);
+        } else if (existing.has(sourceIdentity)) {
           await indexer.deleteFile(sourcePath);
           removed.push(sourcePath);
         }
@@ -281,19 +359,20 @@ export async function syncIndex(
       continue;
     }
     const result = await indexDirectSource(indexer, root, sourcePath, failed);
-    recordMutation(sourcePath, result, existing, added, modified, removed);
+    recordMutation(sourcePath, sourceIdentity, result, existing, added, modified, removed);
   }
 
   const finishedAt = performance.now();
-  if (finishedAt - startedAt >= SLOW_RECONCILE_MS) {
+  const totalMs = inventory.inventoryMs + inventory.cleanupMs + inventory.discoveryMs + finishedAt - startedAt;
+  if (totalMs >= SLOW_RECONCILE_MS) {
     log.info('slow reconcile phases', {
       sources: sources.length,
-      total_ms: Math.round(finishedAt - startedAt),
-      inventory_ms: Math.round(inventoryAt - startedAt),
-      index_list_ms: Math.round(listedAt - inventoryAt),
-      cleanup_ms: Math.round(cleanupAt - listedAt),
-      preparation_discovery_ms: Math.round(discoveryAt - cleanupAt),
-      projection_ms: Math.round(finishedAt - discoveryAt),
+      total_ms: Math.round(totalMs),
+      inventory_ms: Math.round(inventory.inventoryMs + identifiedAt - startedAt),
+      index_list_ms: Math.round(listedAt - identifiedAt),
+      cleanup_ms: Math.round(inventory.cleanupMs + (removedAt - listedAt)),
+      preparation_discovery_ms: Math.round(inventory.discoveryMs),
+      projection_ms: Math.round(finishedAt - removedAt),
     });
   }
   log.info(
@@ -302,9 +381,9 @@ export async function syncIndex(
       + `removed=${removed.length} failed=${failed.length}`,
   );
   return {
-    added: toFolderRelList(root, added),
-    modified: toFolderRelList(root, modified),
-    removed: toFolderRelList(root, removed),
-    failed: toFolderRelFailures(root, failed),
+    added: await toFolderRelList(root, added),
+    modified: await toFolderRelList(root, modified),
+    removed: await toFolderRelList(root, removed),
+    failed: await toFolderRelFailures(root, failed),
   };
 }

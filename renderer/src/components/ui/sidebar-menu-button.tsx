@@ -69,7 +69,17 @@ interface SidebarMenuButtonProps
  */
 const SidebarMenuButton = forwardRef<HTMLButtonElement, SidebarMenuButtonProps>(
   (
-    { isActive = false, variant, icon: Icon, label, render, className, children, ...props },
+    {
+      isActive = false,
+      variant,
+      icon: Icon,
+      label,
+      render,
+      className,
+      children,
+      tabIndex,
+      ...props
+    },
     ref,
   ) => {
     const scope = useContext(MenuScopeContext);
@@ -114,7 +124,7 @@ const SidebarMenuButton = forwardRef<HTMLButtonElement, SidebarMenuButtonProps>(
         'data-sidebar': 'menu-button',
         'data-active': isActive ? 'true' : undefined,
         'aria-current': isActive ? 'page' : undefined,
-        tabIndex: tabIdx,
+        tabIndex: tabIndex ?? tabIdx,
         className: cn(sidebarMenuButtonVariants({ variant }), heightClass, itemShape, className),
         ...props,
         style: { ...gutterVars, ...props.style },

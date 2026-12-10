@@ -17,7 +17,7 @@ import { mkdirSync, rmSync } from 'node:fs';
 import { isImageFile } from './format.ts';
 import { derivedNoteFor, derivedDir } from './derived-store.ts';
 import { managedConversionExtractor } from './python-host.ts';
-import { TransientConversionError, type ConversionSpec } from './conversion.ts';
+import { EnvironmentUnavailableConversionError, TransientConversionError, type ConversionSpec } from './conversion.ts';
 import { runExtractor } from './extractor-process.ts';
 
 /** Run the OCR extractor on a single image. Resolves with the AppData note
@@ -40,7 +40,7 @@ async function convertImage(
   if (cancelled) throw new TransientConversionError('ocr_extract cancelled');
   if (code === 0) return { notePath };
   if (isMissingRapidOcrError(stderrTail)) {
-    throw Object.assign(new Error(
+    throw Object.assign(new EnvironmentUnavailableConversionError(
       'OCR engine is not installed. Run `pnpm setup:python-extract` and restart StashBase; the image still opens, but its text cannot be searched until OCR is available.',
     ), { exit_code: code, signal: exitSignal, stderr: stderr ?? stderrTail });
   }

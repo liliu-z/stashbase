@@ -31,8 +31,11 @@ const log = logger('routes/project-files');
 export function mount(app: express.Express, operations: ProjectOperations = createProjectOperations()): void {
   app.use('/api/project', async (req, res, next) => {
     try {
-      withAgentProjectScope(req.header(AGENT_SESSION_ID_HEADER), next,
-        req.header('x-stashbase-project-client') === 'mcp' ? 'mcp' : 'http');
+      const sessionId = req.header(AGENT_SESSION_ID_HEADER);
+      const cancellation = sessionId ? new AbortController() : undefined;
+      if (cancellation) res.once('close', () => cancellation.abort());
+      withAgentProjectScope(sessionId, next,
+        req.header('x-stashbase-project-client') === 'mcp' ? 'mcp' : 'http', cancellation?.signal);
     } catch (error) {
       const write = req.method === 'PUT' && req.path === '/file';
       const edit = req.method === 'POST' && req.path === '/file/edit';
@@ -73,6 +76,8 @@ export function mount(app: express.Express, operations: ProjectOperations = crea
   // Hidden derived text is searched but always
   // remapped to its visible source identity.
   app.post('/api/project/search', async (req, res) => {
+    const closed = new AbortController();
+    res.once('close', () => closed.abort());
     try {
       const query = typeof req.body?.query === 'string' ? req.body.query : '';
       const topK = Number.isFinite(req.body?.top_k) ? Number(req.body.top_k) : 8;
@@ -103,17 +108,19 @@ export function mount(app: express.Express, operations: ProjectOperations = crea
         // may retain only the window id; the operation owns safe attribution.
         agentSessionId: req.header(AGENT_SESSION_ID_HEADER),
         windowId: req.header('x-stashbase-window-id'),
-      });
+      }, closed.signal);
       res.json({ ...result, mode: toSearchMode(result.mode) });
     } catch (err: unknown) {
+      if (closed.signal.aborted) return;
       sendError(res, err);
     }
   });
 
-  // MFS exact search over one `folder`, optionally narrowed to a
-  // folder-relative `path_prefix`. Powers the in-app search popup's exact
-  // mode. MFS stores prepared text under the visible source DocumentId.
+  // Keyword search over one `folder`, optionally narrowed to a
+  // folder-relative `path_prefix`. Results use visible source paths.
   app.post('/api/project/keyword-search', async (req, res) => {
+    const closed = new AbortController();
+    res.once('close', () => closed.abort());
     try {
       const query = typeof req.body?.query === 'string' ? req.body.query : '';
       res.json(await operations.keywordSearch({
@@ -122,8 +129,9 @@ export function mount(app: express.Express, operations: ProjectOperations = crea
         wholeWord: req.body?.whole_word === true,
         folder: typeof req.body?.folder === 'string' ? req.body.folder : undefined,
         pathPrefix: typeof req.body?.path_prefix === 'string' ? req.body.path_prefix : undefined,
-      }));
+      }, closed.signal));
     } catch (err: unknown) {
+      if (closed.signal.aborted) return;
       sendError(res, err);
     }
   });

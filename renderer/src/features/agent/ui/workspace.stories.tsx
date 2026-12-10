@@ -18,7 +18,7 @@ const abilities: Agent['abilities'] = {
   attachments: true,
   effort: true,
   models: true,
-  modes: ['default', 'plan', 'acceptEdits', 'auto'],
+  modes: ['auto', 'turbo'],
   skills: true,
   steering: true,
 };
@@ -225,7 +225,7 @@ function WorkspacePreview({
       path: '/Library/Research',
     });
     next.activeSession().store.setState({
-      accessMode: 'plan',
+      accessMode: 'auto',
       activeModel: 'gpt-5.3-codex',
       effort: 'high',
       model: 'gpt-5.3-codex',

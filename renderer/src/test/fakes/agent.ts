@@ -19,7 +19,7 @@ const nativeAbilities: AgentAbilities = {
   attachments: true,
   effort: true,
   models: true,
-  modes: ['default', 'plan', 'acceptEdits', 'auto'],
+  modes: ['auto', 'turbo'],
   skills: true,
   steering: true,
 };
@@ -29,7 +29,7 @@ const plainAbilities: AgentAbilities = {
   attachments: true,
   effort: false,
   models: false,
-  modes: ['default', 'plan', 'acceptEdits', 'auto'],
+  modes: ['auto', 'turbo'],
   skills: false,
   steering: false,
 };

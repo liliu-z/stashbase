@@ -101,6 +101,7 @@ export function DocumentDropZone({
   // otherwise insert the dropped file into the document in front. The
   // message box keeps its own drop.
   const over = (event: DragEvent<HTMLDivElement>) => {
+    if (!event.currentTarget.contains(event.target as Node)) return;
     if (!onDropFiles || !carriesFiles(event.dataTransfer) || attaches(event.target)) return;
     event.preventDefault();
     event.stopPropagation();
@@ -109,6 +110,7 @@ export function DocumentDropZone({
     event.dataTransfer.dropEffect = 'copy';
   };
   const drop = (event: DragEvent<HTMLDivElement>) => {
+    if (!event.currentTarget.contains(event.target as Node)) return;
     if (!onDropFiles || !carriesFiles(event.dataTransfer) || attaches(event.target)) return;
     event.preventDefault();
     event.stopPropagation();

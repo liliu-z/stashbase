@@ -39,7 +39,10 @@ export function useSoftwareUpdate(port: UpdatesPort | null): SoftwareUpdateRow {
     checkAgain: state.status.phase === 'ready' ? checkAgain : null,
     actionLabel: action?.label ?? 'Check for updates',
     failure,
-    setAutoCheck: state.status.phase === 'store' ? null : setAutoCheck,
+    setAutoCheck:
+      state.status.phase === 'store' || state.status.phase === 'store-available'
+        ? null
+        : setAutoCheck,
     status: offer.sentence,
     version: state.currentVersion,
   };

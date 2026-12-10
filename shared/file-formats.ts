@@ -2,8 +2,8 @@
  * Cross-process file-extension vocabulary.
  *
  * Keep extension membership here so the Node server and renderer cannot drift
- * when a viewable/convertible format is added. Format-specific behavior and
- * MIME types still belong to their owning modules.
+ * when a viewable/convertible format is added. Format-specific behavior
+ * belongs to its owning module.
  */
 export const MARKDOWN_NOTE_EXTENSIONS = ['md', 'markdown'] as const;
 export const HTML_NOTE_EXTENSIONS = ['html', 'htm'] as const;
@@ -13,7 +13,7 @@ export const PLAIN_TEXT_EXTENSIONS = ['txt'] as const;
 /** Delimited tables. The source is editable text, but rows of data are not
  *  prose: they open as a table and stay out of search and automatic context. */
 export const DELIMITED_TEXT_EXTENSIONS = ['csv', 'tsv'] as const;
-export const SPREADSHEET_EXTENSIONS = ['xlsx'] as const;
+export const SPREADSHEET_EXTENSIONS = ['xlsx', 'ods'] as const;
 export const DIRECT_TEXT_EXTENSIONS = [
   ...NOTE_EXTENSIONS,
   ...STRUCTURED_DATA_EXTENSIONS,
@@ -21,6 +21,22 @@ export const DIRECT_TEXT_EXTENSIONS = [
 ] as const;
 export const PDF_EXTENSIONS = ['pdf'] as const;
 export const IMAGE_SOURCE_EXTENSIONS = ['png', 'jpg', 'jpeg', 'webp'] as const;
+
+/** Formats the chat attachment preview route can serve as an image. */
+export function attachmentImageContentType(path: string): string | null {
+  const name = path.split(/[\\/]/u).at(-1) ?? '';
+  const dot = name.lastIndexOf('.');
+  if (dot <= 0) return null;
+  switch (name.slice(dot + 1).toLowerCase()) {
+    case 'avif': return 'image/avif';
+    case 'gif': return 'image/gif';
+    case 'jpeg':
+    case 'jpg': return 'image/jpeg';
+    case 'png': return 'image/png';
+    case 'webp': return 'image/webp';
+    default: return null;
+  }
+}
 export const DOCX_EXTENSIONS = ['docx'] as const;
 export const AUDIO_ONLY_SOURCE_EXTENSIONS = [
   'mp3', 'wav', 'm4a', 'flac', 'ogg', 'opus', 'aac', 'aiff', 'aif',
@@ -100,7 +116,7 @@ export type KnownViewerFormat = Exclude<ViewerFormat, 'generic'>;
  * The complete workspace-tree format vocabulary. `generic` is deliberately
  * not a known/indexable format: it means only that the source exists and can
  * be selected in the workbench. Opening it performs bounded content
- * inspection and may produce read-only text, an XLSX worksheet preview, or
+ * inspection and may produce read-only text, a spreadsheet worksheet preview, or
  * a binary/unavailable placeholder. Preview support does not grant retrieval.
  */
 export const VIEWER_FORMATS = [
@@ -150,7 +166,7 @@ export function isRetrievableViewerFormat(
  * itself qualifies: no prepared output and no neighbouring files. DOCX falls
  * back to prepared output and HTML loads relative resources, so both must be
  * copied into the project; audio and video qualify but are not needed.
- * `generic` opens for UTF-8 text and self-contained XLSX previews.
+ * `generic` opens for UTF-8 text and self-contained XLSX/ODS previews.
  */
 export const EXTERNAL_FILE_VIEWER_FORMATS = ['md', 'json', 'txt', 'csv', 'pdf', 'image', 'generic'] as const;
 

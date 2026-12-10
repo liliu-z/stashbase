@@ -6,7 +6,7 @@ export interface ActiveProjectFolder {
   path: string;
 }
 
-interface RegisteredProject {
+export interface RegisteredProject {
   favorite: boolean;
   openedAt: string;
   path: string;

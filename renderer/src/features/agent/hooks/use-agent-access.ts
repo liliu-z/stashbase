@@ -30,12 +30,14 @@ export function useAgentAccess({
   catalog,
   onSignIn,
   onRefresh,
+  onReady,
 }: {
   runtime: AgentWorkspaceRuntime;
   agents: readonly Agent[];
   catalog: AgentCatalogPort;
   onSignIn(signal?: AbortSignal): void | Promise<boolean>;
   onRefresh(): void;
+  onReady(agent: Agent, signal: AbortSignal): Promise<void>;
 }) {
   // `access` spans a held send; `attempt` spans one answer to it, so stopping
   // an answer ends that lane and nothing more: the send stays held.
@@ -44,6 +46,7 @@ export function useAgentAccess({
   const [open, setOpen] = useState(false);
   const [working, setWorking] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
+  const [enterprise, setEnterprise] = useState(false);
   /** When the answer started, and the step the service reports it is on. */
   const [startedAt, setStartedAt] = useState<number | null>(null);
   const [preparation, setPreparation] = useState<AgentPreparation | null>(null);
@@ -113,18 +116,20 @@ export function useAgentAccess({
     };
     setAgent(snapshot.agent);
     setFailure(null);
+    setEnterprise(false);
     setOpen(true);
   };
 
   /** Answer the prompt for the Agent it asked about: the account for the
    *  bundled runtime, installation and provider sign-in for a native one. */
-  const confirm = async () => {
+  const confirm = async (selection = enterprise) => {
     const request = pending.current;
     if (!request || request.busy) return;
     request.busy = true;
     const chosen = request.snapshot.agent;
     const attempt = requestSignal('attempt');
     setWorking(true);
+    setEnterprise(selection);
     setFailure(null);
     setStartedAt(Date.now());
     setPreparation(null);
@@ -136,7 +141,7 @@ export function useAgentAccess({
       if (!selected || runtime.activeSession() !== request.session)
         throw new Error('Your agent choice could not be applied.');
       request.snapshot = request.session.store.getState();
-      let ready = agents.find((entry) => entry.id === chosen)?.ready === true;
+      let ready = !selection && agents.find((entry) => entry.id === chosen)?.ready === true;
       if (!ready && chosen === DEFAULT_AGENT_ID) {
         // The account's dialog asks how to sign in; this one steps aside
         // rather than staying open underneath it.
@@ -144,16 +149,19 @@ export function useAgentAccess({
         if (!(await onSignIn(signal))) throw new Error('Sign-in was not completed.');
       } else if (!ready) {
         const entry = agents.find((candidate) => candidate.id === chosen);
-        await connectAgent(catalog, chosen, entry, signal, {
+        const connected = await connectAgent(catalog, chosen, entry, signal, {
+          ...(selection ? { enterprise: true } : {}),
           onStep: (step) => {
             if (pending.current === request && !signal.aborted) setPreparation(step);
           },
         });
+        signal.throwIfAborted();
+        await onReady(connected, signal);
         ready = true;
       }
       signal.throwIfAborted();
       if (!ready) {
-        const refreshed = await catalog.listAgents(signal);
+        const refreshed = await catalog.listAgents(signal, 'setup');
         ready = refreshed.agents.some((candidate) => candidate.id === chosen && candidate.ready);
       }
       signal.throwIfAborted();
@@ -198,7 +206,11 @@ export function useAgentAccess({
       setWorking(false);
       onRefresh();
     };
-    void catalog.prepareAgent(request.snapshot.agent, 'stop', request.signal).then(settle, settle);
+    const signInAttemptId = preparation?.signInAttempt?.id;
+    const stopping = signInAttemptId
+      ? catalog.prepareAgent(request.snapshot.agent, 'stop', request.signal, { signInAttemptId })
+      : catalog.prepareAgent(request.snapshot.agent, 'stop', request.signal);
+    void stopping.then(settle, settle);
   };
 
   /** Whether the only thing missing is a sign-in, as for an expired runtime,
@@ -211,6 +223,7 @@ export function useAgentAccess({
     startedAt,
     preparation,
     failure,
+    enterprise,
     needsSignIn,
     send,
     confirm,

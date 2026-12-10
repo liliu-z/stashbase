@@ -110,11 +110,13 @@ platform capabilities stay named and disabled in navigation.
   application shutdown clear the corresponding marks. System permissions may
   suppress OS badges, and Linux desktops without a tray/launcher host may omit
   these surfaces without interrupting work.
-- **Agents:** runtime installation, connection, and updates for StashBase Agent, Codex,
-  Claude, and Antigravity. An Open account shortcut leads to account settings. An installed runtime shows its
+- **Agents:** default permission mode (**Auto** or **Turbo**, inherited by new
+  projects and persisted across restarts), plus runtime installation,
+  connection, and updates for StashBase Agent, Codex, Claude, and Antigravity.
+  An Open account shortcut leads to account settings. An installed runtime shows its
   version and offers Update when StashBase can select the resulting installation.
-  Install and Update both use the provider's official native installer, without
-  an installation-method choice. Updating an npm installation selects the
+  Install uses the provider's official native installer. Update uses that
+  installer or the native installation's own updater. Updating an npm installation selects the
   verified native copy for subsequent sessions and leaves the npm copy intact.
   Explicit executable overrides remain authoritative; an override outside the
   native installation must be removed before updating through StashBase.
@@ -125,21 +127,28 @@ platform capabilities stay named and disabled in navigation.
   Each native agent checks its own sign-in status before readiness and offers
   its provider's browser sign-in when needed. An agent already signed in opens
   no browser, and sign-in completes as soon as the agent reports a signed-in
-  account, even if its login command keeps waiting. The reader is asked for the
-  browser only once the agent opens it; until then the row says StashBase is
-  checking the agent's sign-in. While the browser step runs, its row offers Stop
-  waiting, which ends the agent's login and leaves it signed out, offering Sign
-  in again. It also offers the sign-in page the agent printed when that page
+  account, even if its login command keeps waiting. During the initial check the
+  row says StashBase is checking the agent's sign-in. While sign-in runs, the row
+  offers Stop waiting, which ends setup and offers Sign in again. A later check
+  can reuse authorization already completed in the browser. The row also offers
+  the sign-in page the agent printed when that page
   finishes sign-in by itself, as Codex's does. Claude's printed page asks for a
-  code to paste into its terminal, so Claude offers none. Antigravity has no separate
-  sign-in command: its sign-in opens the browser from a terminal session
-  StashBase starts, a pseudo-terminal on macOS and Linux and a console window on
-  Windows, and closes it once Antigravity reports a signed-in account. It prints
-  no sign-in page, so its wait offers none.
+  code to paste into its terminal, so Claude offers none. For Antigravity,
+  Sign in starts the CLI's browser authorization through ACP. The reader
+  completes authorization in the browser. Sign in uses the Google personal
+  flow by default and honors a Gemini Enterprise selection in Antigravity's
+  native settings. Use Gemini Enterprise opens the organization's sign-in
+  directly. Once Antigravity confirms browser sign-in, Settings shows that
+  authorization completed and that the Google account access check is still
+  running. Ready follows that check and MCP setup. An older CLI without browser
+  integration prompts the reader to update. Update runs `agy update` for the managed installation
+  and verifies that the updated CLI advertises ACP. Sign in checks that the
+  CLI offers the requested browser method.
   A signed-in account the provider refuses, for example outside its available
   regions, reads as Account not accepted with the provider's own sentence. It
-  offers a recheck, not another sign-in. So does a sign-in check the agent
-  could not answer, which can come from an installed copy that does not run.
+  offers a recheck. Antigravity can also start Gemini Enterprise sign-in
+  for readers with a separate organization account. A sign-in check the agent
+  could not answer also offers a recovery according to whether the installed copy runs.
   Antigravity's check asks Google, so for a working Antigravity installation
   that Retry signs in, opening the browser when the check still cannot answer.
   An explicit native backend configuration error instead explains the correction
@@ -152,7 +161,8 @@ platform capabilities stay named and disabled in navigation.
   An expired or invalid sign-in reported by a status check or a running
   conversation restores the sign-in action without clearing credentials.
   A later cached signed-in status cannot dismiss that refusal; recovery requires
-  a successful explicit sign-in.
+  a successful explicit sign-in. Antigravity requests a new browser
+  authorization and waits for the provider's confirmation in this case.
   Setup and update failures show the failed operation, stage, and available
   diagnostic in place, including service refusals and download errors.
   A runtime that reports a model its
@@ -294,7 +304,7 @@ buffered input and minimum output cannot fit, report insufficient credits for th
 without claiming the balance is zero. A shorter conversation can reduce input
 cost; otherwise the user can wait for refill or manage their plan.
 
-The sidebar and Settings read the same available-credit snapshot. Refresh it when
+The sidebar, Welcome titlebar, and Settings read the same available-credit snapshot. Refresh it when
 opening the account menu, returning to the window, and finishing a StashBase Agent
 turn (including failures and cancellations); poll while the signed-in surface is
 mounted so other-device usage and settlement become visible. A stalled credit
@@ -310,15 +320,23 @@ credits are temporarily held and directs the reader to their available balance.
 ## Other Settings Decisions
 
 - Microsoft Store installations receive application updates through the Store.
-  General settings explains that ownership and offers Open Microsoft Store.
+  General settings explains that ownership and offers **Open Microsoft Store**.
   It does not offer the application's automatic update switch or an EXE download.
-  Native Agent runtime updates retain their existing owner and preferences.
+  While the application stays open, Store installations periodically check the
+  published Store version feed (with the same startup delay, 15-minute cadence,
+  and five-minute foreground/wake throttle as direct builds) without downloading
+  or installing outside the Store. When a newer Store version is published, the
+  sidebar footer (or Welcome notice strip) announces it and offers **Open
+  Microsoft Store**, and General settings reflects the same available version;
+  dismissing hides that version until a newer Store release appears, and check
+  failures stay quiet. Native Agent runtime updates retain their existing owner
+  and preferences.
 - Automatic update checks run throughout an open application, every 15 minutes
   and on foreground return or system wake, with a shared five-minute activity
   throttle. Disabling automatic checks still permits a manual check at any time.
   A check that finds a release, automatic or manual, downloads it in the
-  background without a notice. The sidebar speaks up only when the download is
-  ready, offering Restart to update. Ready downloads remain eligible for
+  background without a notice. When the download is ready, the sidebar speaks up
+  (or the top notice strip on Welcome, where no sidebar is mounted), offering Restart to update. Ready downloads remain eligible for
   automatic checks, and Settings offers Check again alongside Restart to update.
   A matching release reuses the existing download; a newly selected release
   replaces it, with installation unavailable until that download finishes.

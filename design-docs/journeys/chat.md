@@ -89,7 +89,7 @@ Keep the diagnostic visible as wrapping plain text, followed once by "Your
 message was kept." and the prompt's Retry; users do not need to visit Settings
 to explain the failure.
 Claude, Codex, and Antigravity continue from installation into their provider's
-browser sign-in when needed, and resume the retained submission only after
+sign-in when needed, and resume the retained submission only after
 readiness. While preparation runs, the prompt names the step the service is on
 in its own words and how long the wait has lasted, so a slow download or a
 pending browser sign-in never reads as a failure. During sign-in it offers Stop
@@ -100,6 +100,11 @@ rather than opening another. For a browser that did not open, it also offers the
 provider page the runtime printed when that page finishes sign-in by itself, as
 Codex's does. Claude's printed page ends with a code to paste into its terminal,
 so Claude's wait offers none.
+Antigravity uses the [same sign-in instructions as Settings](../capabilities/account-settings.md#settings-organization),
+including the browser authorization, the page link when Antigravity provides it,
+and a Gemini Enterprise option that carries through setup to browser sign-in.
+Once the runtime is ready, the retained send proceeds without waiting for the
+model picker to refresh.
 
 ## Failure and Return
 

@@ -42,14 +42,14 @@ import { filesystemPath } from './filesystem-path.ts';
 import type { IndexUpsertResult } from './indexer.ts';
 import { logger } from './log.ts';
 import {
-  FILESYSTEM_SCAN_YIELD_EVERY,
+  createEventLoopYielder,
   hasNoExtractableText,
   indexableFileSizeError,
   isCloudPlaceholderName,
   isIndexExcludedDirName,
-  yieldToEventLoop,
 } from './indexable.ts';
-import { registerDerivedSource } from './derived-store.ts';
+import { derivedDir, registerDerivedSource } from './derived-store.ts';
+import { PREPARATION_DISK_FULL_ERROR } from '../shared/protocols/http/index-status.ts';
 import { recordExtractorVersion } from './state-db.ts';
 import {
   ConversionScheduler,
@@ -129,8 +129,52 @@ export class TransientConversionError extends Error {
   }
 }
 
+/** Raised when a format's local runtime dependency is missing (for example
+ *  RapidOCR in a source checkout). Trips a per-kind breaker so queued files
+ *  record the same remedy without respawning the missing extractor or flooding
+ *  diagnostics for every file in the folder. */
+export class EnvironmentUnavailableConversionError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'EnvironmentUnavailableConversionError';
+  }
+}
+
 function isTransientConversionError(err: unknown): boolean {
   return err instanceof TransientConversionError;
+}
+
+function isEnvironmentUnavailableError(err: unknown): err is EnvironmentUnavailableConversionError {
+  return err instanceof EnvironmentUnavailableConversionError;
+}
+
+const unavailableKinds = new Map<string, string>();
+
+// A disk-full failure records PREPARATION_DISK_FULL_ERROR in place of the
+// extractor's raw stderr. Reconciliation retries it once there is room.
+const DISK_FULL = /\bENOSPC\b|no space left on device|not enough space on the disk|\[WinError 112\]|\[Errno 28\]/i;
+// ponytail: fixed headroom in app data before writing again; tune if one
+// large file needs more.
+const RESUME_FREE_BYTES = 1024 ** 3;
+/** Set by a disk-full failure. Queued work then fails without running the
+ *  extractor until the derived store's volume has room again. */
+let diskFull = false;
+
+function roomOnDisk(): boolean {
+  try {
+    const { bavail, bsize } = fs.statfsSync(derivedDir());
+    return bavail * bsize >= RESUME_FREE_BYTES;
+  } catch {
+    return true; // Unknown free space must not stop preparation.
+  }
+}
+
+function isDiskFullError(error: unknown, depth = 0): boolean {
+  if (!error || depth > 3) return false;
+  const candidate = error as NodeJS.ErrnoException & { cause?: unknown };
+  if (candidate.code === 'ENOSPC') return true;
+  if (typeof candidate.message === 'string' && DISK_FULL.test(candidate.message)) return true;
+  return isDiskFullError(candidate.cause, depth + 1);
 }
 
 /** Wired at boot (`server/index.ts`): index a freshly written derived text
@@ -160,6 +204,25 @@ function derivedIsFresh(
     const derivedMtime = known?.derivedMtimeMs ?? fs.statSync(derivedAbs).mtimeMs;
     const sourceMtime = known?.sourceMtimeMs ?? fs.statSync(absPath).mtimeMs;
     return derivedMtime >= sourceMtime && derivedIsComplete(spec, absPath, derivedAbs);
+  } catch {
+    return false; // derived missing (or source gone) → not fresh
+  }
+}
+
+/** Async counterpart for reconcile/discovery loops so slow external volumes do
+ *  not stall the shared Node event loop while checking thousands of candidates. */
+async function derivedIsFreshAsync(
+  spec: DerivedFreshnessSpec,
+  absPath: string,
+  known?: { sourceMtimeMs: number; derivedMtimeMs: number },
+): Promise<boolean> {
+  try {
+    const derivedAbs = spec.derivedNote(absPath);
+    const derivedMtime = known?.derivedMtimeMs ?? (await fs.promises.stat(derivedAbs)).mtimeMs;
+    const sourceMtime = known?.sourceMtimeMs ?? (await fs.promises.stat(absPath)).mtimeMs;
+    if (derivedMtime < sourceMtime) return false;
+    if (spec.completeMarker && !await derivedTailContains(derivedAbs, spec.completeMarker)) return false;
+    return spec.derivedReady?.(absPath, derivedAbs) ?? true;
   } catch {
     return false; // derived missing (or source gone) → not fresh
   }
@@ -343,7 +406,31 @@ function sameSourceSignature(a: SourceSignature | null, b: SourceSignature | nul
     && a.ctimeMs === b.ctimeMs && a.ino === b.ino && a.dev === b.dev;
 }
 
-type ConversionOutcome = 'settled' | 'rediscover';
+type ConversionOutcome = 'settled' | 'rediscover' | 'prepared';
+
+/** Prepared text above the read ceiling cannot be read or searched, so it
+ * fails preparation; `indexableFileSizeError` also rejects empty output. */
+function preparedTextSizeError(noteAbs: string): string | null {
+  const error = indexableFileSizeError(noteAbs);
+  if (!error) return null;
+  return error.startsWith('file is too large')
+    ? `extracted text is too large to read or search ${error.slice(error.indexOf('('))}`
+    : `extracted text could not be read: ${error}`;
+}
+
+// One publication at a time keeps index writes bounded however many
+// preparations finish together. Each re-checks that its output is current.
+let publications: Promise<void> = Promise.resolve();
+
+function publishPrepared(absPath: string, spec: ConversionSpec): void {
+  publications = publications.then(async () => {
+    try {
+      await indexFreshDerived(absPath, spec);
+    } catch (err: unknown) {
+      log.warn(`${spec.kind}: prepared text could not be published to the search index for ${absPath}:`, err);
+    }
+  });
+}
 
 /** Execute one task after the scheduler grants its lane a slot. */
 async function executeConversion(
@@ -376,6 +463,20 @@ async function executeConversion(
   };
   try {
     signal.throwIfAborted();
+    // On a full disk every queued file would download or extract onto the same
+    // volume and fail the same way, so hold the queue before preparing extractors.
+    if (diskFull) diskFull = !roomOnDisk();
+    if (diskFull) {
+      if (!existsSync(absPath)) clearRecord(sourcePath);
+      else markFailed(sourcePath, PREPARATION_DISK_FULL_ERROR);
+      return 'settled';
+    }
+    const unavailableMessage = retryFromVersion === undefined ? unavailableKinds.get(spec.kind) : undefined;
+    if (unavailableMessage !== undefined) {
+      if (!existsSync(absPath)) clearRecord(sourcePath);
+      else markFailed(sourcePath, unavailableMessage);
+      return 'settled';
+    }
     if (spec.extractor) extractorVersion = await spec.extractor.prepare(signal, context.yieldLane);
     signal.throwIfAborted();
     const current = sourceSignature(absPath);
@@ -386,6 +487,16 @@ async function executeConversion(
     if (!sameSourceSignature(startedWith, current)) {
       clearRecord(sourcePath);
       return 'rediscover';
+    }
+    if (diskFull) diskFull = !roomOnDisk();
+    if (diskFull) {
+      markFailed(sourcePath, PREPARATION_DISK_FULL_ERROR, extractorVersion);
+      return 'settled';
+    }
+    const unavailableAfterPrepare = retryFromVersion === undefined ? unavailableKinds.get(spec.kind) : undefined;
+    if (unavailableAfterPrepare !== undefined) {
+      markFailed(sourcePath, unavailableAfterPrepare, extractorVersion);
+      return 'settled';
     }
     if (retryFromVersion !== undefined) {
       // Download or installation can wait outside the lane, then fail,
@@ -422,54 +533,31 @@ async function executeConversion(
       clearRecord(sourcePath);
       return 'rediscover';
     }
-    // Try to index the derived text before flipping the status. Conversion
-    // success is still defined by the derived text existing: semantic indexing
-    // can be unavailable or fail transiently while extracted text remains useful.
-    try {
-      const noteAbs = spec.derivedNote(absPath);
-      const indexSizeError = indexableFileSizeError(noteAbs);
-      if (indexSizeError) {
-        cleanupFailedOutput();
-        markFailed(sourcePath, `extracted text could not be indexed: ${indexSizeError}`, extractorVersion);
-        return 'settled';
-      }
-      if (hasNoExtractableText(noteAbs)) {
-        cleanupFailedOutput();
-        markFailed(sourcePath, 'extracted text is empty, so this file is not searchable', extractorVersion);
-        return 'settled';
-      }
-      setProgress(sourcePath, { phase: 'indexing' });
-      await indexDerivedNote?.(absPath, noteAbs);
-    } catch (err: unknown) {
-      log.warn(`${spec.kind}: derived-text index failed for ${absPath}:`, err);
-    }
-    if (signal.aborted) throw new TransientConversionError(`${spec.kind} cancelled`);
-    if (!existsSync(absPath)) {
-      try { spec.cleanupDerived?.(absPath); } catch (cleanupErr: unknown) {
-        log.warn(`${spec.kind}: derived cleanup failed for deleted source ${absPath}:`, cleanupErr);
-      }
-      clearRecord(sourcePath);
+    // Preparation succeeds when its text is complete and usable. Publication
+    // into the search index happens after the task settles (`publishPrepared`),
+    // so an unavailable or slow index never delays or fails preparation.
+    const noteAbs = spec.derivedNote(absPath);
+    const textSizeError = preparedTextSizeError(noteAbs);
+    if (textSizeError) {
+      cleanupFailedOutput();
+      markFailed(sourcePath, textSizeError, extractorVersion);
       return 'settled';
     }
-    if (!sameSourceSignature(startedWith, sourceSignature(absPath))) {
-      log.info(`${spec.kind}: source changed during indexing, retiring stale output for ${absPath}`);
-      try { spec.cleanupDerived?.(absPath); } catch (cleanupErr: unknown) {
-        log.warn(`${spec.kind}: stale derived cleanup failed for changed source ${absPath}:`, cleanupErr);
-      }
-      clearRecord(sourcePath);
-      return 'rediscover';
+    if (hasNoExtractableText(noteAbs)) {
+      cleanupFailedOutput();
+      markFailed(sourcePath, 'extracted text is empty, so this file is not searchable', extractorVersion);
+      return 'settled';
     }
-    const completedDerived = spec.derivedNote(absPath);
-    if (!derivedIsComplete(spec, absPath, completedDerived)) {
-      log.info(`${spec.kind}: derived output became stale during indexing, rediscovering ${absPath}`);
+    if (!derivedIsComplete(spec, absPath, noteAbs)) {
+      log.info(`${spec.kind}: derived output became stale before completion, rediscovering ${absPath}`);
       try { spec.cleanupDerived?.(absPath); } catch (cleanupErr: unknown) {
-        log.warn(`${spec.kind}: stale derived cleanup failed after indexing ${absPath}:`, cleanupErr);
+        log.warn(`${spec.kind}: stale derived cleanup failed for ${absPath}:`, cleanupErr);
       }
       clearRecord(sourcePath);
       return 'rediscover';
     }
     markDone(sourcePath);
-    return 'settled';
+    return 'prepared';
   } catch (err: unknown) {
     const error = err instanceof Error ? err : new Error(String(err));
     // Deleted, cancelled, changed and transient runs are expected outcomes;
@@ -510,8 +598,15 @@ async function executeConversion(
     try { spec.cleanupDerived?.(absPath); } catch (cleanupErr: unknown) {
       log.warn(`${spec.kind}: failed-conversion cleanup failed for ${absPath}:`, cleanupErr);
     }
-    log.warn(`${spec.kind}: failed for ${absPath}:`, error);
-    markFailed(sourcePath, error.message, extractorVersion);
+    const unavailable = isEnvironmentUnavailableError(error);
+    if (!unavailable || !unavailableKinds.has(spec.kind)) {
+      if (unavailable) unavailableKinds.set(spec.kind, error.message);
+      log.warn(`${spec.kind}: failed for ${absPath}:`, error);
+    }
+    // The raw stderr above stays in diagnostics; the user and Agent get the remedy.
+    const full = isDiskFullError(error);
+    if (full) diskFull = true;
+    markFailed(sourcePath, full ? PREPARATION_DISK_FULL_ERROR : error.message, extractorVersion);
     return 'settled';
   } finally {
     clearConversionProgress(sourcePath);
@@ -529,6 +624,7 @@ function runConversion(
 ): Promise<void> {
   registerDerivedSource(absPath);
   let rediscoverAfterFinish = false;
+  let publishAfterFinish = false;
   const scheduled = scheduler.schedule({
     key: sourcePath,
     lane: spec.lane,
@@ -540,8 +636,10 @@ function runConversion(
     run: async (context) => {
       const outcome = await executeConversion(absPath, sourcePath, spec, context, retryFromVersion);
       rediscoverAfterFinish = outcome === 'rediscover';
+      publishAfterFinish = outcome === 'prepared';
     },
     onSettled: () => {
+      if (publishAfterFinish) publishPrepared(absPath, spec);
       if (!rediscoverAfterFinish) return;
       // Folder removal and source replacement both retire the old task first.
       // Re-check membership and disk state before safely enqueueing the current
@@ -570,6 +668,7 @@ export function maybeConvert(
   spec: ConversionSpec,
   options: { urgency?: ConversionUrgency; cost?: number } = {},
 ): Promise<void> | null {
+  if (options.urgency === 'interactive') unavailableKinds.delete(spec.kind);
   const sourcePath = sourcePathOf(absPath);
   if (scheduler.has(sourcePath)) {
     return runConversion(
@@ -608,7 +707,7 @@ export async function indexFreshDerived(
 ): Promise<IndexUpsertResult | null> {
   const sourcePath = sourcePathOf(absPath);
   if (isPendingOrFailed(sourcePath) || scheduler.has(sourcePath)) return null;
-  if (!derivedIsFresh(spec, absPath)) return null;
+  if (!await derivedIsFreshAsync(spec, absPath)) return null;
   const derivedAbs = spec.derivedNote(absPath);
   // Reindexing owns no conversion state. A new run or cancellation can
   // publish status while the indexer is working.
@@ -643,8 +742,8 @@ export async function collectSourceCandidates(
   onUnreadableDirectory?: (directory: UnreadableSourceDirectory) => void,
 ): Promise<string[]> {
   const candidates: string[] = [];
-  await walkSources(folderAbs, '', matches, (_rel, abs) => candidates.push(abs), {
-    entriesSinceYield: 0,
+  await walkSources(folderAbs, '', matches, (_rel, abs) => { candidates.push(abs); }, {
+    maybeYield: createEventLoopYielder(),
     onUnreadableDirectory,
   });
   return candidates;
@@ -659,14 +758,11 @@ export async function discoverCandidateSources(
   queueConversion: (absPath: string, retryFromVersion?: string) => void = defaultDiscoveryQueue(spec),
 ): Promise<void> {
   const extractorVersion = await spec.extractor?.version();
-  let candidatesSinceYield = 0;
+  const maybeYield = createEventLoopYielder();
   for (const abs of candidates) {
-    candidatesSinceYield += 1;
-    if (candidatesSinceYield >= FILESYSTEM_SCAN_YIELD_EVERY) {
-      candidatesSinceYield = 0;
-      await yieldToEventLoop();
-    }
-    if (spec.matches(path.basename(abs))) discoverSource(abs, spec, queueConversion, extractorVersion);
+    const wait = maybeYield();
+    if (wait) await wait;
+    if (spec.matches(path.basename(abs))) await discoverSource(abs, spec, queueConversion, extractorVersion);
   }
 }
 
@@ -677,20 +773,27 @@ function defaultDiscoveryQueue(spec: ConversionSpec): (absPath: string, retryFro
   };
 }
 
-function discoverSource(
+async function discoverSource(
   abs: string,
   spec: ConversionSpec,
   queueConversion: (absPath: string, retryFromVersion?: string) => void,
   extractorVersion?: string,
-): void {
+): Promise<void> {
   const sourcePath = sourcePathOf(abs);
   if (scheduler.has(sourcePath)) return;
   if (isPendingOrFailed(sourcePath)) {
     const previous = extractorVersion ? failedExtractorVersion(sourcePath, extractorVersion) : undefined;
     if (previous !== undefined) queueConversion(abs, previous);
+    // Freed space needs no Reprocess per file; the next scan resumes them.
+    else {
+      const stopped = stoppedConversion(sourcePath);
+      if (stopped?.status === 'failed' && stopped.lastError === PREPARATION_DISK_FULL_ERROR && roomOnDisk()) {
+        queueConversion(abs);
+      }
+    }
     return;
   }
-  if (derivedIsFresh(spec, abs)) return;
+  if (await derivedIsFreshAsync(spec, abs)) return;
   log.info(`reconcile: queueing untracked ${spec.kind} source ${sourcePath}`);
   queueConversion(abs);
 }
@@ -707,22 +810,28 @@ export function getInFlightConversions(folderRoot?: string): string[] {
 }
 
 interface DiscoveryWalkState {
-  entriesSinceYield: number;
+  maybeYield: () => Promise<void> | undefined;
   onUnreadableDirectory?: (directory: UnreadableSourceDirectory) => void;
+  root?: string;
 }
 
 async function walkSources(
   dir: string,
   prefix: string,
   matches: (name: string) => boolean,
-  fn: (rel: string, full: string) => void,
-  state: DiscoveryWalkState = { entriesSinceYield: 0 },
+  fn: (rel: string, full: string) => void | Promise<void>,
+  state: DiscoveryWalkState = { maybeYield: createEventLoopYielder() },
 ): Promise<void> {
+  if (!prefix) state.root = dir;
   let entries: fs.Dirent[];
   try {
     entries = await fs.promises.readdir(dir, { withFileTypes: true });
   } catch (err: unknown) {
     const code = (err as NodeJS.ErrnoException)?.code;
+    // A child folder moved or deleted mid-scan holds no sources now. The root
+    // must still exist, so an unmounted drive cannot pass for an empty folder.
+    if (prefix && (code === 'ENOENT' || code === 'ENOTDIR') && state.root
+      && await fs.promises.stat(state.root).then((root) => root.isDirectory(), () => false)) return;
     // Root and unexpected failures remain fatal. A partial child inventory
     // is safe only when the caller explicitly protects the unobserved subtree.
     if (!prefix || !state.onUnreadableDirectory || (code !== 'EACCES' && code !== 'EPERM')) throw err;
@@ -730,11 +839,8 @@ async function walkSources(
     return;
   }
   for (const e of entries) {
-    state.entriesSinceYield += 1;
-    if (state.entriesSinceYield >= FILESYSTEM_SCAN_YIELD_EVERY) {
-      state.entriesSinceYield = 0;
-      await yieldToEventLoop();
-    }
+    const wait = state.maybeYield();
+    if (wait) await wait;
     if (isCloudPlaceholderName(e.name)) continue;
     // Match the index/sidebar project-directory policy so opening a code
     // checkout never walks dependency caches once per prepared format.
@@ -744,6 +850,9 @@ async function walkSources(
     const full = path.join(dir, e.name);
     const rel = prefix ? `${prefix}/${e.name}` : e.name;
     if (e.isDirectory()) await walkSources(full, rel, matches, fn, state);
-    else if (e.isFile() && matches(e.name)) fn(rel, full);
+    else if (e.isFile() && matches(e.name)) {
+      const pending = fn(rel, full);
+      if (pending) await pending;
+    }
   }
 }

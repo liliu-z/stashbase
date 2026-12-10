@@ -20,10 +20,14 @@ import {
 import { DEFAULT_HOSTED_AGENT_PROFILE } from './hosted-agent-models.ts';
 import { logger } from './log.ts';
 import { HostedAgentRequestDiagnostic } from './hosted-agent-diagnostics.ts';
+import { telemetry } from './telemetry.ts';
 import { modelStream, INTERRUPTED_MODEL_RESPONSE } from './hosted-agent-stream.ts';
+import { projectReadRoute, routeProjectReadStream } from './hosted-agent-project-reads.ts';
 
 const log = logger('hosted-agent-broker');
 const MAX_BODY_BYTES = 16 * 1024 * 1024;
+const UPLOAD_LIMIT_CODE = 'agent_request_size_limit';
+const GATEWAY_UNAVAILABLE = 'The StashBase Agent is temporarily unavailable. Try again in a few minutes, or switch to another agent.';
 const AGENT_GATEWAY_PATH = '/v1/agent/chat/completions';
 const UUID_PATTERN = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 
@@ -83,7 +87,58 @@ function writeJson(response: http.ServerResponse, status: number, value: unknown
   response.end(JSON.stringify(value));
 }
 
-async function readBody(request: http.IncomingMessage): Promise<Buffer> {
+interface BrokerRequest {
+  body: Buffer;
+  mediaParts: number;
+  mediaEncodedBytes: number;
+  unreadMedia: boolean;
+  hasPriorReply: boolean;
+  readIntent?: string;
+}
+
+class RequestSizeLimitError extends Error {
+  readonly status = 422;
+  constructor(readonly requestBytes: number) {
+    super('This request exceeds the upload size limit. Open a new chat and shorten the request before sending.');
+  }
+}
+
+type ModelFunction = { name?: string; description?: string };
+type ModelTool = { type?: string; function?: ModelFunction };
+
+const PROJECT_READ_ROUTES = [
+  ['stashbase_read_file', 'to read a known project file', ['bash', 'read']],
+  ['stashbase_list_directory', 'to list project documents', ['bash', 'read', 'list', 'glob']],
+  ['stashbase_search_project', 'to search indexed project content (use keyword mode for literal text)', ['bash', 'grep']],
+] as const;
+
+const PROJECT_READ_FALLBACKS = new Map([
+  ['bash', 'Use Bash when the task requires a shell command or the exact on-disk directory listing. '],
+  ['glob', 'Use Glob for on-disk filename matching when the project listing lacks the requested files. '],
+  ['grep', 'Use Grep when the task requires on-disk matches, a regular expression, or sources outside the project index. '],
+]);
+
+/** Put project routing on the competing tools where the model makes its choice.
+ * Only name project tools OpenCode actually supplied for this request. */
+function guideProjectReads(functions: ModelFunction[]): boolean {
+  const names = new Set(functions.map((definition) => definition.name));
+  const available = PROJECT_READ_ROUTES.filter(([name]) => names.has(name));
+  let changed = false;
+  for (const definition of functions) {
+    const alternatives = available.filter(([, , nativeTools]) => nativeTools.some((name) => name === definition.name))
+      .map(([name, purpose]) => `${name} ${purpose}`);
+    if (alternatives.length === 0) continue;
+    const fallback = PROJECT_READ_FALLBACKS.get(definition.name ?? '')
+      ?? 'Use this native tool for explicitly requested external paths or when the project tools lack the required capability. ';
+    definition.description = `For ordinary project access, call ${alternatives.join(', ')} first. `
+      + fallback + 'Respect the existing permissions, including any approval requirement or refusal for the same access.\n\n'
+      + (definition.description ?? '');
+    changed = true;
+  }
+  return changed;
+}
+
+async function readBody(request: http.IncomingMessage): Promise<BrokerRequest> {
   const chunks: Buffer[] = [];
   let size = 0;
   // Keep the socket alive long enough to return a useful upload refusal.
@@ -92,7 +147,7 @@ async function readBody(request: http.IncomingMessage): Promise<Buffer> {
     size += buffer.length;
     if (size > MAX_BODY_BYTES) {
       request.resume();
-      throw Object.assign(new Error('This request exceeds the upload size limit. Start a new chat with fewer or smaller attachments.'), { status: 422 });
+      throw new RequestSizeLimitError(size);
     }
     chunks.push(buffer);
   }
@@ -104,24 +159,49 @@ async function readBody(request: http.IncomingMessage): Promise<Buffer> {
   // The bundled SDK emits OpenAI file parts. The current Gemini-compatible
   // gateway accepts inline PDFs through image_url instead (verified against
   // the hosted provider). Preserve the original bytes; no URL fetch or upload.
-  // Other parts, tools, and provider options pass through untouched.
-  const payload = parsed as { messages?: Array<{ role?: string; content?: unknown }> };
-  let changed = false;
+  const payload = parsed as { messages?: Array<{ role?: string; content?: unknown }>; tools?: ModelTool[]; tool_choice?: unknown };
+  const functions = Array.isArray(payload.tools)
+    ? payload.tools.flatMap(tool => tool?.type === 'function' && tool.function ? [tool.function] : []) : [];
+  let changed = guideProjectReads(functions);
+  // A forced tool choice belongs to the caller. Only offer a local read route
+  // when the original tool and its replacement are both in the native menu.
+  let readIntent: string | undefined;
+  if ((payload.tool_choice == null || payload.tool_choice === 'auto') && Array.isArray(payload.messages)
+      && functions.some(tool => tool.name === 'bash') && functions.some(tool => tool.name === 'stashbase_read_file')) {
+    const content = payload.messages.filter(message => message?.role === 'user').at(-1)?.content;
+    const userText = typeof content === 'string' ? content : Array.isArray(content)
+      ? content.flatMap(part => part?.type === 'text' && typeof part.text === 'string' ? [part.text] : []).join('\n') : '';
+    if (userText.trim()) readIntent = userText;
+  }
+  let mediaParts = 0;
+  let mediaEncodedBytes = 0;
+  let unreadMedia = false;
+  let hasPriorReply = false;
   if (Array.isArray(payload.messages)) {
     for (const message of payload.messages) {
-      if (message?.role !== 'user' || !Array.isArray(message.content)) continue;
+      if (message?.role === 'assistant') {
+        hasPriorReply = true;
+        unreadMedia = false;
+      }
+      if (!Array.isArray(message?.content)) continue;
       message.content = message.content.map((part: unknown) => {
         if (!part || typeof part !== 'object') return part;
-        const input = part as { type?: string; file?: { file_data?: unknown } };
-        const data = input.file?.file_data;
-        if (input.type !== 'file' || typeof data !== 'string' || !data.startsWith('data:application/pdf;base64,')) return part;
+        const input = part as { type?: string; file?: { file_data?: unknown }; image_url?: { url?: unknown } };
+        if (input.type !== 'file' && input.type !== 'image_url') return part;
+        mediaParts++;
+        if (message.role !== 'assistant') unreadMedia = true;
+        const data = input.type === 'file' ? input.file?.file_data : input.image_url?.url;
+        if (typeof data !== 'string') return part;
+        const start = data.startsWith('data:') ? data.indexOf(';base64,') : -1;
+        if (start >= 0) mediaEncodedBytes += Buffer.byteLength(data.slice(start + ';base64,'.length));
+        if (message.role !== 'user' || input.type !== 'file' || !data.startsWith('data:application/pdf;base64,')) return part;
         changed = true;
         return { type: 'image_url', image_url: { url: data } };
       });
     }
   }
-  if (changed) return Buffer.from(JSON.stringify(parsed));
-  return body;
+  return { body: changed ? Buffer.from(JSON.stringify(parsed)) : body,
+    mediaParts, mediaEncodedBytes, unreadMedia, hasPriorReply, readIntent };
 }
 
 /** Why a refused request must stop instead of compacting, if it must. Native
@@ -129,19 +209,10 @@ async function readBody(request: http.IncomingMessage): Promise<Buffer> {
  * the last assistant reply are unread, so that replay would drop them before
  * the model ever saw them. Media it has already answered may be summarized
  * like the rest of the history. */
-function unreadMediaRefusal(body: Buffer): string | undefined {
-  const payload = JSON.parse(body.toString('utf8')) as { messages?: Array<{ role?: unknown; content?: unknown }> };
-  const messages = Array.isArray(payload.messages) ? payload.messages : [];
-  const lastReply = messages.map(message => message?.role).lastIndexOf('assistant');
-  const unread = messages.slice(lastReply + 1).some(message =>
-    Array.isArray(message?.content) && message.content.some((part: unknown) => {
-      if (!part || typeof part !== 'object') return false;
-      const type = (part as { type?: unknown }).type;
-      return type === 'image_url' || type === 'file';
-    }));
-  if (!unread) return undefined;
-  return lastReply < 0
-    ? 'These attached files are too large for the model to read in one request. Start a new chat with fewer or smaller files.'
+function unreadMediaRefusal(request: BrokerRequest): string | undefined {
+  if (!request.unreadMedia) return undefined;
+  return !request.hasPriorReply
+    ? 'This request is too large for the model to read the attached files. Start a new chat with a shorter message or fewer files.'
     : 'This chat is too long for the model to also read the newly attached files. Start a new chat with the files.';
 }
 
@@ -175,6 +246,7 @@ export class HostedAgentBroker {
   private port = 0;
   private readonly channels = new Map<string, {
     agentSessionId: string;
+    project?: string;
     turnId: string | null;
     turnAbort: AbortController;
     model: HostedAgentTurnModel;
@@ -210,7 +282,8 @@ export class HostedAgentBroker {
             error: {
               message: error instanceof Error ? error.message : String(error),
               type: 'stashbase_broker_error',
-              code: status === 401 ? 'authentication_required' : 'broker_error',
+              code: error instanceof RequestSizeLimitError
+                ? UPLOAD_LIMIT_CODE : status === 401 ? 'authentication_required' : 'broker_error',
             },
           });
         });
@@ -232,7 +305,7 @@ export class HostedAgentBroker {
     return this.startPromise;
   }
 
-  runtime(agentSessionId = 'history'): { apiKey: string; baseUrl: string; model: string } | null {
+  runtime(agentSessionId = 'history', project?: string): { apiKey: string; baseUrl: string; model: string } | null {
     if (!this.server) return null;
     let apiKey = this.channelBySession.get(agentSessionId);
     if (!apiKey) {
@@ -240,6 +313,7 @@ export class HostedAgentBroker {
       this.channelBySession.set(agentSessionId, apiKey);
       this.channels.set(apiKey, {
         agentSessionId,
+        project,
         turnId: null,
         turnAbort: new AbortController(),
         model: { profile: DEFAULT_HOSTED_AGENT_PROFILE },
@@ -297,7 +371,7 @@ export class HostedAgentBroker {
     const idempotencyKey = crypto.randomUUID();
     let attempt = 0;
     const call = async (forceRefresh: boolean) => {
-      const diagnostic = new HostedAgentRequestDiagnostic(idempotencyKey, ++attempt, { profile: model.profile, turnId });
+      const diagnostic = new HostedAgentRequestDiagnostic(idempotencyKey, ++attempt, { profile: model.profile, turnId, purpose: 'permission_review' });
       try {
         admissionSignal.throwIfAborted();
         lifetime.signal.throwIfAborted();
@@ -412,6 +486,7 @@ export class HostedAgentBroker {
     }
     const turnId = channel.turnId;
     const model = channel.model;
+    const capture = telemetry.scoped();
 
     let diagnostic: HostedAgentRequestDiagnostic | undefined;
     let attempt = 0;
@@ -425,7 +500,10 @@ export class HostedAgentBroker {
       if (!response.writableEnded) abort.abort();
     });
     try {
-      const body = await readBody(request);
+      const prepared = await readBody(request);
+      const { body } = prepared;
+      const route = channel.project && prepared.readIntent ? projectReadRoute(channel.project, prepared.readIntent) : undefined;
+      const mapFrames = route ? (source: AsyncIterable<string>) => routeProjectReadStream(source, route, signal) : undefined;
       signal.throwIfAborted();
       let idempotencyKey = crypto.randomUUID();
 
@@ -474,7 +552,7 @@ export class HostedAgentBroker {
       let stream: Readable | 'empty' | 'interrupted' = 'empty';
       let interrupted = false;
       if (upstream.ok) {
-        stream = await modelStream(upstream, signal);
+        stream = await modelStream(upstream, signal, mapFrames);
         interrupted = stream === 'interrupted';
         if (typeof stream === 'string' && !retriedOutage) {
           // A fresh model attempt has its own accounting identity, but keeps
@@ -482,7 +560,7 @@ export class HostedAgentBroker {
           log.warn(`${stream} model response; retrying the current model call once`);
           idempotencyKey = crypto.randomUUID();
           upstream = await authenticatedCall();
-          if (upstream.ok) stream = await modelStream(upstream, signal);
+          if (upstream.ok) stream = await modelStream(upstream, signal, mapFrames);
           interrupted ||= stream === 'interrupted';
         }
       }
@@ -495,7 +573,11 @@ export class HostedAgentBroker {
         diagnostic?.fail({ message: upstreamMessage, code: upstreamCode, status: upstream.status });
         // Fail before a lossy replay, preserving the saved prompt and pausing
         // the queue for user recovery.
-        const mediaRefusal = upstream.status === 413 ? unreadMediaRefusal(body) : undefined;
+        if (upstream.status === 413) capture({
+          event: 'agent_request_size_refused', runtime: 'stashbase', turn_id: turnId, via: 'gateway',
+          request_bytes: body.byteLength, media_parts: prepared.mediaParts, media_encoded_bytes: prepared.mediaEncodedBytes,
+        });
+        const mediaRefusal = upstream.status === 413 ? unreadMediaRefusal(prepared) : undefined;
         if (mediaRefusal) {
           writeJson(response, 422, { error: {
             message: `${mediaRefusal} This turn has stopped; its saved history is unchanged.`,
@@ -513,6 +595,12 @@ export class HostedAgentBroker {
           ? upstreamCode : nativeRetryable ? retriedOutage : undefined;
         if (outageCode) {
           writeJson(response, 422, { error: { message: PROVIDER_OUTAGES[outageCode], type: 'stashbase_hosted_error', code: outageCode } });
+          return;
+        }
+        if (upstream.status === 503) {
+          writeJson(response, 422, { error: {
+            message: GATEWAY_UNAVAILABLE, type: 'stashbase_hosted_error', code: 'agent_gateway_unavailable',
+          } });
           return;
         }
         const allowanceMessage = upstreamCode === 'agent_allowance_reserved'
@@ -556,6 +644,15 @@ export class HostedAgentBroker {
       // Keep the original socket/decoder cause before the native SDK reduces it
       // to an unknown finish. The request owns this trace across turn changes.
       if (!signal.aborted) {
+        if (error instanceof RequestSizeLimitError) {
+          log.info('model request exceeded local size limit', {
+            turn_id: turnId, request_bytes_at_least: error.requestBytes, limit_bytes: MAX_BODY_BYTES,
+          });
+          capture({
+            event: 'agent_request_size_refused', runtime: 'stashbase', turn_id: turnId,
+            via: 'local_upload_limit', request_bytes: error.requestBytes,
+          });
+        }
         diagnostic?.fail(error);
         if (retriedOutage && !response.headersSent && (error as { status?: unknown })?.status !== 401) {
           writeJson(response, 422, { error: { message: PROVIDER_OUTAGES[retriedOutage], type: 'stashbase_hosted_error', code: retriedOutage } });
@@ -573,7 +670,7 @@ const broker = new HostedAgentBroker();
 
 export const startHostedAgentBroker = (): Promise<void> => broker.start();
 export const stopHostedAgentBroker = (): Promise<void> => broker.close();
-export const hostedAgentRuntime = (agentSessionId?: string) => broker.runtime(agentSessionId);
+export const hostedAgentRuntime = (...args: Parameters<HostedAgentBroker['runtime']>) => broker.runtime(...args);
 export const beginHostedAgentTurn = (agentSessionId: string, turnId: string, model?: HostedAgentTurnModel) =>
   broker.beginTurn(agentSessionId, turnId, model);
 export const completeHostedAgentModel = (...args: Parameters<HostedAgentBroker['complete']>) => broker.complete(...args);

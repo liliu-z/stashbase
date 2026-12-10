@@ -4,16 +4,7 @@
  * navigation, focus, drop targeting, and clipboard actions.
  */
 import { AnimatePresence, useReducedMotionConfig } from 'framer-motion';
-import {
-  Fragment,
-  useCallback,
-  useEffect,
-  useLayoutEffect,
-  useMemo,
-  useRef,
-  useState,
-  type ReactNode,
-} from 'react';
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 
 import { Button } from '@/components/ui/button';
 import { FilesError, type FilesPort } from '@/features/workspace/application/ports';
@@ -31,14 +22,18 @@ import { useShape } from '@/lib/shape-context';
 import { useProximityHover } from '@/lib/use-proximity-hover';
 import { useTouchPrimary } from '@/lib/use-touch-primary';
 import type { SourceReference } from '@/shared/domain/source-reference';
-import { FailureLine, FailureNotice } from '@/shared/ui/failure-notice';
 
 import { DeleteEntryDialog } from './delete-entry-dialog';
 import type { FileImportAction } from './file-import';
-import { ClipboardFailure, useTreeClipboard } from './file-tree-clipboard';
+import { useTreeClipboard } from './file-tree-clipboard';
 import { useTreeDraft } from './file-tree-draft';
 import { dropRegion, useTreeDrop } from './file-tree-drop';
-import { tabStopPath, useTreeRowFocus } from './file-tree-focus';
+import {
+  tabStopPath,
+  useProximityRowRegistration,
+  useSettledRowFocus,
+  useTreeRowFocus,
+} from './file-tree-focus';
 import { treeGestures } from './file-tree-gestures';
 import { TreeGroup, TreeHighlights } from './file-tree-group';
 import { FileTreeMenu, fileTreeMenuTarget, useFileTreeMenu } from './file-tree-menu';
@@ -56,7 +51,7 @@ import { DraftNameRow, RenameNameRow } from './file-tree-naming';
 import { useTreePage } from './file-tree-page';
 import { FileTreeRow, type FileTreeRowMarker } from './file-tree-rows';
 import { useTreeSpaceContextMenu } from './file-tree-space-menu';
-import { FileTreeLoading, FileTreeSkippedLinks, FileTreeUnavailable } from './file-tree-status';
+import { FileTreeLoading, FileTreeStatusFooter, FileTreeUnavailable } from './file-tree-status';
 
 const EMPTY_LISTING: WorkspaceListing = {
   files: [],
@@ -73,10 +68,13 @@ export interface FileTreeProps {
   /** Opens a source. A click browses, which opens a preview; a double click,
    *  and a file the tree just created, ask for a tab that stays. */
   onOpenSource?: ((source: SourceReference, options?: TreeOpenOptions) => void) | undefined;
-  /** Offered from the row context menu for failed or cancelled sources. */
   /** The Workbench-wide hidden-entry visibility, offered on the tree's own
    *  space. Absent when the window has no folder to list. */
   hiddenFiles?: { readonly disabled: boolean; readonly shown: boolean; toggle(): void } | undefined;
+  /** Offered when initial listing takes unusually long, so the reader can pick
+   *  a smaller project folder instead of waiting on a slow scan. */
+  onChooseAnotherFolder?: (() => void) | undefined;
+  onSlowLoadingNotice?: (() => void) | undefined;
   onReprocess?: ((source: SourceReference) => void) | undefined;
   onScopeLost?: ((scope: WorkspaceScope) => void) | undefined;
   /** Settles the open documents under an entry before it is renamed or
@@ -95,9 +93,11 @@ export function FileTree({
   api,
   hiddenFiles,
   importFiles,
+  onChooseAnotherFolder,
   onOpenSource,
   onReprocess,
   onScopeLost,
+  onSlowLoadingNotice,
   mutateSources,
   revealLabel,
   rowMarkers,
@@ -147,15 +147,7 @@ export function FileTree({
   const [layoutRevision, setLayoutRevision] = useState(0);
   const bumpLayout = useCallback(() => setLayoutRevision((revision) => revision + 1), []);
   const tabStop = tabStopPath(renderedRows, rowFocus.rovingPath, tree.selectedPath);
-
-  useLayoutEffect(() => {
-    const rows = Array.from(
-      treeElement.current?.querySelectorAll<HTMLElement>('[data-proximity-index]') ?? [],
-    ).filter((row) => row.closest('[data-tree-exiting]') === null);
-    const indexOf = (row: HTMLElement) => Number(row.dataset.proximityIndex);
-    rows.forEach((row) => registerItem(indexOf(row), row));
-    return () => rows.forEach((row) => registerItem(indexOf(row), null));
-  }, [layoutRevision, naming, registerItem, renderedPathKey]);
+  useProximityRowRegistration(treeElement, registerItem, layoutRevision, naming, renderedPathKey);
 
   useTreeSpaceContextMenu(sectionElement, files.status);
   const menu = useFileTreeMenu();
@@ -176,14 +168,13 @@ export function FileTree({
     focus(returnTo);
   };
 
-  // A settled mutation hands focus to the row it produced, once the
-  // refreshed listing shows it.
-  const { consumeSettledPath, settledPath } = operations;
-  useEffect(() => {
-    if (!settledPath || !renderedRows.some((row) => row.node.path === settledPath)) return;
-    focus(settledPath);
-    consumeSettledPath();
-  }, [consumeSettledPath, focus, renderedPathKey, renderedRows, settledPath]);
+  useSettledRowFocus(
+    operations.settledPath,
+    operations.consumeSettledPath,
+    renderedRows,
+    renderedPathKey,
+    focus,
+  );
 
   useTreeDraft({
     listing: files.data,
@@ -213,7 +204,14 @@ export function FileTree({
   const menuTarget = (row: TreeRow | undefined) =>
     fileTreeMenuTarget(row, row && markerOf(row), Boolean(onReprocess));
 
-  if (files.isPending) return <FileTreeLoading />;
+  if (files.isPending) {
+    return (
+      <FileTreeLoading
+        onChooseAnotherFolder={onChooseAnotherFolder}
+        onSlowNoticeShown={onSlowLoadingNotice}
+      />
+    );
+  }
   if (files.isError && !files.data) {
     return <FileTreeUnavailable error={files.error} onRetry={() => void files.refetch()} />;
   }
@@ -372,17 +370,13 @@ export function FileTree({
         </Button>
       )}
 
-      {refusal && !naming && !operations.deleting && (
-        <FailureNotice className="px-2 pt-2" failure={refusal} />
-      )}
-      <FileTreeSkippedLinks paths={operations.linksSkipped} />
-      {reveal.error && (
-        <FailureLine className="px-2 pt-2" tone="input">
-          {reveal.error}
-        </FailureLine>
-      )}
-      {clipboard.refused && <ClipboardFailure />}
-      {importFiles?.refusals}
+      <FileTreeStatusFooter
+        clipboardRefused={clipboard.refused}
+        importRefusals={importFiles?.refusals}
+        linksSkipped={operations.linksSkipped}
+        refusal={!naming && !operations.deleting ? refusal : null}
+        revealError={reveal.error}
+      />
 
       <DeleteEntryDialog
         entry={operations.deleting}

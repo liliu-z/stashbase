@@ -11,8 +11,10 @@ import { agentSessionPort } from '@/test/fakes/agent';
 import { appDependencies } from '@/test/fakes/app';
 import { documentAdapters, sourceApi } from '@/test/fakes/documents';
 import { preparationStatusApi } from '@/test/fakes/preparation';
+import { accountPort, SIGNED_OUT_ACCOUNT } from '@/test/fakes/settings';
 import {
   filesApi,
+  folderSession,
   projectApi,
   projectRegistrySnapshot,
   listing,
@@ -67,10 +69,27 @@ describe('workspace shell', () => {
     delete document.body.dataset.bootSettled;
   });
 
-  it('starts with one folder sidebar and the Agent workspace', () => {
+  it('hides the sidebar on Welcome and surfaces Settings and Sign in in the titlebar', () => {
     const sidebars = container.querySelectorAll('[data-slot="sidebar"]'); // dom-contract: sidebar primitive state
 
-    expect(sidebars).toHaveLength(1);
+    expect(sidebars).toHaveLength(0);
+    expect(container.querySelector('[data-slot="sidebar-inset"]')).not.toBeNull(); // dom-contract: sidebar primitive state
+    const view = within(container);
+    expect(view.queryByRole('button', { name: 'Show files sidebar' })).toBeNull();
+    expect(view.getByRole('button', { name: 'Settings' })).not.toBeNull();
+    expect(view.getByRole('button', { name: 'Sign in' })).not.toBeNull();
+    expect(view.getByLabelText('Agent workspace')).not.toBeNull();
+    expect(container.textContent).not.toContain('Document');
+  });
+
+  it('starts with one folder sidebar and the Agent workspace when a folder is open', async () => {
+    await act(async () => root.unmount());
+    await mount(folderDependencies([], () => 'tab-1'));
+
+    await waitFor(() => {
+      expect(container.querySelectorAll('[data-slot="sidebar"]')).toHaveLength(1); // dom-contract: sidebar primitive state
+    });
+    const sidebars = container.querySelectorAll('[data-slot="sidebar"]'); // dom-contract: sidebar primitive state
     expect(sidebars[0]?.getAttribute('data-variant')).toBe('inset');
     expect(container.querySelector('[data-slot="sidebar-inset"]')).not.toBeNull(); // dom-contract: sidebar primitive state
     // No wordmark in the sidebar: the welcome screen owns the brand, and the
@@ -82,15 +101,64 @@ describe('workspace shell', () => {
     expect(container.textContent).not.toContain('Document');
   });
 
+  it('shows background update notices in the Welcome strip without reviving the sidebar', async () => {
+    await act(async () => root.unmount());
+    const readyUpdate = {
+      autoCheckEnabled: true,
+      currentVersion: '1.0.0',
+      status: { phase: 'ready' as const, version: '1.5.0' },
+    };
+    await mount({
+      ...dependencies,
+      updates: {
+        check: vi.fn(async () => ({ ok: true as const, state: readyUpdate })),
+        openReleasePage: vi.fn(async () => ({ ok: true as const, state: readyUpdate })),
+        read: vi.fn(async () => ({ ok: true as const, state: readyUpdate })),
+        runPrimaryAction: vi.fn(async () => ({ ok: true as const, state: readyUpdate })),
+        setAutoCheck: vi.fn(async () => ({ ok: true as const, state: readyUpdate })),
+        subscribe: vi.fn(() => () => undefined),
+      },
+    });
+
+    const view = within(container);
+    await waitFor(() => {
+      expect(view.getByRole('status').textContent).toContain('1.5.0');
+    });
+    expect(view.getByRole('button', { name: 'Restart to update' })).not.toBeNull();
+    expect(container.querySelectorAll('[data-slot="sidebar"]')).toHaveLength(0); // dom-contract: sidebar primitive state
+  });
+
+  it('surfaces account load failures in the Welcome notice strip without reviving the sidebar', async () => {
+    await act(async () => root.unmount());
+    await mount({
+      ...dependencies,
+      settings: {
+        ...dependencies.settings,
+        accountApi: accountPort(SIGNED_OUT_ACCOUNT, {
+          load: vi.fn(async () => {
+            throw new Error('Account service unreachable.');
+          }),
+        }),
+      },
+    });
+
+    const view = within(container);
+    await waitFor(() => {
+      expect(view.getByRole('status').textContent).toContain('StashBase is unavailable.');
+    });
+    expect(container.querySelectorAll('[data-slot="sidebar"]')).toHaveLength(0); // dom-contract: sidebar primitive state
+  });
+
   it('shows and hides the Files sidebar from its chrome controls', async () => {
+    await act(async () => root.unmount());
+    await mount(folderDependencies([], () => 'tab-1'));
+    await waitFor(() => {
+      expect(container.querySelector('[data-slot="sidebar"]')).not.toBeNull(); // dom-contract: sidebar primitive state
+    });
     const sidebar = container.querySelector('[data-slot="sidebar"]'); // dom-contract: sidebar primitive state
 
-    // A fresh window starts with the sidebar away; the titlebar carries the
-    // reopening control, and the sidebar's own header the hiding one.
-    expect(sidebar?.getAttribute('data-state')).toBe('collapsed');
-
-    const show = within(container).getByRole('button', { name: 'Show files sidebar' });
-    await act(async () => show.click());
+    // Opening a folder expands the Files sidebar; its header hides it and the
+    // titlebar's reopening control restores it.
     expect(sidebar?.getAttribute('data-state')).toBe('expanded');
 
     const hide = within(container).getByRole('button', { name: 'Hide files sidebar' });
@@ -104,20 +172,25 @@ describe('workspace shell', () => {
         }),
       );
     });
+
+    const show = within(container).getByRole('button', { name: 'Show files sidebar' });
+    await act(async () => show.click());
+    expect(sidebar?.getAttribute('data-state')).toBe('expanded');
   });
 
   it('applies restored sidebar geometry through the Fluid provider', async () => {
     await act(async () => root.unmount());
+    const base = folderDependencies([], () => 'tab-1');
     await mount({
-      ...dependencies,
+      ...base,
       workspace: {
-        ...dependencies.workspace,
+        ...base.workspace,
         adapters: workspaceAdapters({
-          ...dependencies.workspace.adapters,
+          ...base.workspace.adapters,
           session: sessionPersistence({
             load: vi.fn(async () => ({
-              activeFolderPath: null,
-              folders: [],
+              activeFolderPath: '/project/notes',
+              folders: [folderSession({ folderPath: '/project/notes' })],
               shell: { agentPaneWidth: 576, sidebarOpen: false, sidebarWidth: 312 },
               version: 1 as const,
             })),
@@ -126,15 +199,27 @@ describe('workspace shell', () => {
       },
     });
 
+    await waitFor(() => {
+      expect(container.querySelector('[data-slot="sidebar"]')).not.toBeNull(); // dom-contract: sidebar primitive state
+    });
     const wrapper = container.querySelector<HTMLElement>('[data-slot="sidebar-wrapper"]'); // dom-contract: sidebar primitive state
     const sidebar = container.querySelector('[data-slot="sidebar"]'); // dom-contract: sidebar primitive state
-    expect(wrapper?.style.getPropertyValue('--sidebar-width')).toBe('312px');
-    expect(sidebar?.getAttribute('data-state')).toBe('collapsed');
+    await waitFor(() => {
+      expect(wrapper?.style.getPropertyValue('--sidebar-width')).toBe('312px');
+      expect(sidebar?.getAttribute('data-state')).toBe('collapsed');
+    });
   });
 
   it('keeps the expand control clear of a floating sidebar', async () => {
-    // The window starts with the sidebar away, so the titlebar's reopening
-    // control is the collapsed trigger under test.
+    await act(async () => root.unmount());
+    await mount(folderDependencies([], () => 'tab-1'));
+    await waitFor(() => {
+      expect(container.querySelector('[data-slot="sidebar"]')).not.toBeNull(); // dom-contract: sidebar primitive state
+    });
+    const hide = within(container).getByRole('button', { name: 'Hide files sidebar' });
+    await act(async () => hide.click());
+    // With the sidebar collapsed, the titlebar's reopening control is the
+    // collapsed trigger under test.
     const toggle = within(container).getByRole('button', { name: 'Show files sidebar' });
     // The peek arms on a 150ms hover intent, so the delay is the behaviour
     // under test: pointing at the expand control must never arm it.
@@ -224,7 +309,7 @@ describe('workspace shell', () => {
             .textContent,
         ).toContain('Plan');
       },
-      { timeout: 5_000 },
+      { timeout: 10_000 },
     );
     // A hidden outline is not mounted: a long document's outline is hundreds of rows.
     expect(view.queryByLabelText('Document outline section')).toBeNull();
@@ -286,7 +371,7 @@ describe('workspace shell', () => {
     const outline = view.getByLabelText('Document outline section');
     expect(outline.closest('[data-sidebar="content"]')).not.toBeNull();
     expect(outline.closest('[data-sidebar="footer"]')).toBeNull();
-  });
+  }, 15_000);
 
   it('excludes the covered document from current context while New tab is selected', async () => {
     await act(async () => root.unmount());

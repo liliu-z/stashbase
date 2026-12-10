@@ -4,6 +4,8 @@ import { request, type TransportFailure } from '@/platform/http/classify';
 import type { HttpClient } from '@/platform/http/client';
 import {
   projectFailureSchema,
+  projectInspectFolderRequestSchema,
+  projectInspectFolderResponseSchema,
   projectOpenFolderRequestSchema,
   projectRemoveFolderRequestSchema,
   projectRegistrySnapshotSchema,
@@ -54,6 +56,18 @@ export function createProjectRegistryAdapter(client: HttpClient): ProjectRegistr
     );
 
   return {
+    async inspectFolder(path, signal) {
+      return request(client, {
+        body: projectInspectFolderRequestSchema.parse({ path }),
+        error: ProjectError,
+        failure: projectFailure,
+        failureSchema: projectFailureSchema,
+        method: 'POST',
+        path: '/api/projects/inspect',
+        schema: projectInspectFolderResponseSchema,
+        signal,
+      });
+    },
     load: (signal) => snapshot('/api/projects', signal),
     openFolder: (path, signal) =>
       snapshot('/api/projects/open', signal, projectOpenFolderRequestSchema.parse({ path })),

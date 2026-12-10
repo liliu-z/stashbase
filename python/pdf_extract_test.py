@@ -1,10 +1,12 @@
 import json
 import multiprocessing
+import os
 import sys
 import time
 import types
 import unittest
 from pathlib import Path
+from functools import partial
 from tempfile import TemporaryDirectory
 from unittest import mock
 
@@ -12,8 +14,39 @@ sys.path.insert(0, str(Path(__file__).parent))
 import pdf_extract
 
 
-def _hung_batch(out_queue, args):
-    time.sleep(10)
+_real_batch_child = pdf_extract._batch_child_main
+
+
+def _interrupted_batch(interruption, out_queue, args, fallback_reason):
+    if fallback_reason is not None:
+        _real_batch_child(out_queue, args, fallback_reason)
+    elif interruption == "timeout":
+        time.sleep(10)
+    else:
+        os._exit(86)
+
+
+def _ocr_picture_only_page(pdf: str, wrapped: bool) -> tuple[str, str]:
+    # Runs in a fresh process: other tests replace the pymupdf modules here.
+    import pymupdf4llm
+    from pymupdf4llm.helpers.document_layout import select_ocr_function
+    from pymupdf4llm.ocr.detect_rapidocr import detect_rapidocr_backend
+    selected = select_ocr_function()
+    engine = f"{getattr(selected, '__module__', None)} ({detect_rapidocr_backend()})"
+    if not callable(selected):
+        return engine, "no OCR engine"
+    options = {"ocr_function": pdf_extract._ocr_function_allowing_empty_pages()} if wrapped else {}
+    try:
+        chunks = pymupdf4llm.to_markdown(pdf, pages=[0], page_chunks=True, force_ocr=True, **options)
+    except TypeError as err:
+        return engine, f"TypeError: {err}"
+    return engine, f"converted {len(chunks)} page"
+
+
+def full_ocr(img):
+    # Named like pymupdf4llm's RapidOCR backend function, and fails the same way.
+    results = None
+    return [(box, text, float(score)) for box, text, score in results]
 
 
 class _FakePage:
@@ -133,6 +166,26 @@ class PdfExtractTests(unittest.TestCase):
             ocr.assert_not_called()
             self.assertEqual(list(Path(tmp).iterdir()), [])
 
+    def test_timeout_plain_text_fallback_skips_isolated_empty_pages_in_mixed_pdf(self) -> None:
+        plain = types.ModuleType("pymupdf")
+        plain.open = lambda path: _FakeDoc([_FakePage("lecture notes"), _FakePage("   "), _FakePage("summary")])
+        sys.modules["pymupdf"] = plain
+        with TemporaryDirectory() as tmp, mock.patch("ocr_extract.extract_text") as ocr:
+            args = (str(Path(tmp) / "mixed.pdf"), [0, 1, 2], 1, 1, "bundle", tmp, 12.0)
+            batch_index, note_path, bundle_path, has_text = pdf_extract._convert_batch_plain_text_worker(
+                args, "batch timed out", ocr=False
+            )
+            ocr.assert_not_called()
+            self.assertEqual(batch_index, 1)
+            self.assertTrue(has_text)
+            text = Path(note_path).read_text(encoding="utf-8")
+            self.assertIn("## Page 1", text)
+            self.assertIn("lecture notes", text)
+            self.assertNotIn("## Page 2", text)
+            self.assertIn("## Page 3", text)
+            self.assertIn("summary", text)
+            self.assertTrue(Path(bundle_path).is_dir())
+
     def test_pymupdf_converter_falls_back_to_plain_text_when_rich_extraction_fails(self) -> None:
         rich = types.ModuleType("pymupdf4llm")
 
@@ -168,6 +221,83 @@ class PdfExtractTests(unittest.TestCase):
             self.assertTrue(bundle.is_dir())
             self.assertFalse((bundle / "partial.png").exists())
             self.assertEqual(list(root.glob(".*.tmp-*")), [])
+
+    def test_a_briefly_refused_figure_folder_rename_does_not_fail_the_pdf(self) -> None:
+        rich = types.ModuleType("pymupdf4llm")
+
+        def to_markdown(*args, **kwargs):
+            image_path = Path(kwargs["image_path"])
+            image_path.mkdir(parents=True, exist_ok=True)
+            (image_path / "chart.png").write_bytes(b"png")
+            return [{"metadata": {"page_number": 1}, "text": "rich page text"}]
+
+        rich.to_markdown = to_markdown
+        sys.modules["pymupdf4llm"] = rich
+        plain = types.ModuleType("pymupdf")
+        plain.open = lambda path: _FakeDoc([_FakePage("native text")])
+        sys.modules["pymupdf"] = plain
+        real_replace = os.replace
+        # Windows refuses to rename a folder while a scanner or editor has a
+        # file in it open; the refusal passes, or it does not.
+        for refusals, completes in [(2, True), (len(pdf_extract.RENAME_RETRY_DELAYS_S) + 1, False)]:
+            with self.subTest(refusals=refusals), TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                pdf = root / "Paper.pdf"
+                pdf.write_bytes(b"%PDF-1.7\n")
+                out = root / ".Paper.pdf.md"
+                bundle = root / ".Paper.pdf_files"
+                refused = []
+
+                def replace(source, target):
+                    if Path(target) == bundle and len(refused) < refusals:
+                        refused.append(target)
+                        raise PermissionError(13, "Access is denied", str(source))
+                    real_replace(source, target)
+
+                with mock.patch.object(pdf_extract.os, "replace", side_effect=replace), \
+                        mock.patch.object(pdf_extract.time, "sleep") as sleep:
+                    if completes:
+                        pdf_extract.convert_with_pymupdf(pdf, out, bundle, batch_timeout_s=0)
+                    else:
+                        with self.assertRaises(PermissionError):
+                            pdf_extract.convert_with_pymupdf(pdf, out, bundle, batch_timeout_s=0)
+
+                self.assertEqual(len(refused), refusals)
+                self.assertEqual(sleep.call_count, min(refusals, len(pdf_extract.RENAME_RETRY_DELAYS_S)))
+                if completes:
+                    self.assertIn("rich page text", out.read_text(encoding="utf-8"))
+                    self.assertEqual([path.name for path in bundle.iterdir()], ["b0001-0001.png"])
+                else:
+                    self.assertFalse(out.exists())
+                    self.assertFalse(bundle.exists())
+                self.assertEqual(list(root.glob(".*.tmp-*")), [])
+
+    def test_pymupdf_converter_falls_back_to_plain_text_when_pymupdf4llm_import_fails(self) -> None:
+        plain = types.ModuleType("pymupdf")
+        plain.open = lambda path: _FakeDoc()
+        sys.modules["pymupdf"] = plain
+        sys.modules.pop("pymupdf4llm", None)
+
+        real_import = __import__
+
+        def failing_import(name, globals=None, locals=None, fromlist=(), level=0):
+            if name == "pymupdf4llm":
+                raise FileNotFoundError(2, "No such file or directory", r"C:\bundle\_internal\pymupdf\layout\resources\onnx\layout_rf2.4.1+imf1.yaml")
+            return real_import(name, globals, locals, fromlist, level)
+
+        with TemporaryDirectory() as tmp, mock.patch("builtins.__import__", side_effect=failing_import):
+            root = Path(tmp)
+            pdf = root / "Import Broken Layout.pdf"
+            pdf.write_bytes(b"%PDF-1.7\n")
+            out = root / ".Import Broken Layout.pdf.md"
+            bundle = root / ".Import Broken Layout.pdf_files"
+
+            pdf_extract.convert_with_pymupdf(pdf, out, bundle, batch_timeout_s=0)
+
+            text = out.read_text(encoding="utf-8")
+            self.assertIn("# Import Broken Layout", text)
+            self.assertIn("first page text", text)
+            self.assertIn("second page text", text)
 
     def test_plain_text_fallback_fails_when_pdf_has_no_text_layer(self) -> None:
         plain = types.ModuleType("pymupdf")
@@ -296,24 +426,22 @@ class PdfExtractTests(unittest.TestCase):
 
             self.assertLess(pdf_extract._ocr_dpi_for_pages(pdf, [0], max_mpix=12), 300)
 
-    def test_pymupdf_converter_falls_back_when_batch_times_out(self) -> None:
-        plain = types.ModuleType("pymupdf")
-        plain.open = lambda path: _FakeDoc([_FakePage("rescued text")])
-        sys.modules["pymupdf"] = plain
+    def test_pymupdf_converter_recovers_after_a_worker_timeout_or_crash(self) -> None:
+        import pymupdf
+        for interruption in ("timeout", "crash"):
+            with self.subTest(interruption=interruption), TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                pdf = root / "Source.pdf"
+                with pymupdf.open() as document:
+                    document.new_page().insert_text((72, 72), "rescued text")
+                    document.save(pdf)
+                out = root / "note.md"
+                with mock.patch.object(pdf_extract, "_batch_child_main", partial(_interrupted_batch, interruption)):
+                    pdf_extract.convert_with_pymupdf(pdf, out, root / "assets", batch_timeout_s=2)
 
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            pdf = root / "Hung Batch.pdf"
-            pdf.write_bytes(b"%PDF-1.7\n")
-            out = root / ".Hung Batch.pdf.md"
-            bundle = root / ".Hung Batch.pdf_files"
-
-            with mock.patch.object(pdf_extract, "_batch_child_main", _hung_batch):
-                pdf_extract.convert_with_pymupdf(pdf, out, bundle, batch_timeout_s=0.05)
-
-            text = out.read_text(encoding="utf-8")
-            self.assertIn("# Hung Batch", text)
-            self.assertIn("rescued text", text)
+                text = out.read_text(encoding="utf-8")
+                self.assertIn("rescued text", text)
+                self.assertIn(pdf_extract.PDF_COMPLETE_MARKER, text)
 
     def test_spawned_batches_extract_real_pdf_without_inheriting_native_parent_state(self) -> None:
         import pymupdf
@@ -335,6 +463,220 @@ class PdfExtractTests(unittest.TestCase):
             self.assertIn("Second isolated page", text)
             self.assertIn(pdf_extract.PDF_COMPLETE_MARKER, text)
             self.assertEqual(pdf.read_bytes(), original)
+
+    def test_rich_extraction_saves_figures_when_the_path_has_spaces_and_brackets(self) -> None:
+        import pymupdf
+        with TemporaryDirectory() as tmp:
+            # The macOS data folder is under "Application Support"; Windows
+            # profiles and project folders can contain spaces and brackets too.
+            root = Path(tmp) / "Application Support (test)"
+            root.mkdir()
+            pdf = root / "Figure.pdf"
+            with pymupdf.open() as document:
+                page = document.new_page()
+                for line in range(12):
+                    page.insert_text((72, 72 + 14 * line), f"Body line {line} keeps native text on this page.")
+                # Rectangles only, so pymupdf4llm saves a figure without running OCR.
+                for i in range(8):
+                    page.draw_rect(
+                        pymupdf.Rect(80 + 40 * i, 520 - 30 * i, 110 + 40 * i, 560),
+                        color=(0, 0, 0), fill=(i / 8, 0.4, 1 - i / 8),
+                    )
+                document.save(pdf)
+            out = root / ".Figure.pdf.md"
+            bundle = root / ".Figure.pdf_files"
+            # A fresh process loads the real pymupdf4llm; other tests replace
+            # pymupdf modules in this one. The text fallback saves no figures.
+            with mock.patch.object(pdf_extract, "_multiprocessing_context", return_value=multiprocessing.get_context("spawn")):
+                pdf_extract.convert_with_pymupdf(pdf, out, bundle, batch_timeout_s=60)
+
+            figures = [path.name for path in bundle.glob("*.png")]
+            self.assertEqual(len(figures), 1)
+            text = out.read_text(encoding="utf-8")
+            self.assertIn(f"]({bundle.name}/{figures[0]})", text)
+            self.assertIn("Body line 11", text)
+
+    def test_rich_extraction_keeps_long_pdf_figure_paths_under_windows_max_path(self) -> None:
+        import pymupdf
+        msix_derived = (
+            r"C:\Users\very_long_windows_user_name\AppData\Local\Packages"
+            r"\StashBase.StashBase_gd0f32yc0g854\LocalCache\Roaming\StashBase\derived.nosync"
+        )
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            derived = root / "derived.nosync"
+            derived.mkdir()
+            pdf = root / ("Long_Research_Paper_" + "x" * 130 + ".pdf")
+            with pymupdf.open() as document:
+                page = document.new_page()
+                for line in range(12):
+                    page.insert_text((72, 72 + 14 * line), f"Body line {line} keeps native text on this page.")
+                for i in range(8):
+                    page.draw_rect(
+                        pymupdf.Rect(80 + 40 * i, 520 - 30 * i, 110 + 40 * i, 560),
+                        color=(0, 0, 0), fill=(i / 8, 0.4, 1 - i / 8),
+                    )
+                document.save(pdf)
+            digest = "a" * 32
+            out = derived / f"{digest}.md"
+            bundle = derived / f"{digest}_files"
+            with mock.patch.object(pdf_extract, "_multiprocessing_context", return_value=multiprocessing.get_context("spawn")):
+                pdf_extract.convert_with_pymupdf(pdf, out, bundle, batch_timeout_s=60)
+
+            figures = [path.name for path in bundle.glob("*.png")]
+            self.assertEqual(figures, ["b0001-0001.png"])
+            text = out.read_text(encoding="utf-8")
+            self.assertIn(f"]({bundle.name}/{figures[0]})", text)
+            self.assertIn("Body line 11", text)
+            # Even the deepest temporary/resume path for a figure stays under
+            # Windows MAX_PATH (260) under a long MSIX Store AppData root.
+            deepest_resume_asset = f"{msix_derived}\\{digest}.md.batches\\batch-0001_files.tmp\\{figures[0]}"
+            deepest_work_asset = f"{msix_derived}\\{digest}.md.batches\\{pdf_extract.BATCH_WORK_DIR}\\b0001-12345678\\fig-0001-01.png"
+            self.assertLess(len(deepest_resume_asset), 260)
+            self.assertLess(len(deepest_work_asset), 260)
+
+    def test_batch_scratch_and_asset_rewrite_stay_under_windows_max_path(self) -> None:
+        nsis_derived = r"C:\Users\alice\AppData\Roaming\StashBase\derived.nosync"
+        msix_derived = (
+            r"C:\Users\very_long_windows_user_name\AppData\Local\Packages"
+            r"\StashBase.StashBase_gd0f32yc0g854\LocalCache\Roaming\StashBase\derived.nosync"
+        )
+        long_asset = "A_Very_Long_Source_PDF_Filename_" + "x" * 60 + "-0001-01.png"
+        colliding_asset = "b0001-0001.png"
+        rich = types.ModuleType("pymupdf4llm")
+        seen_batch_bundles: list[Path] = []
+
+        def to_markdown(*args, **kwargs):
+            self.assertEqual(kwargs.get("filename"), "fig")
+            cwd = Path.cwd()
+            seen_batch_bundles.append(cwd)
+            (cwd / long_asset).write_bytes(b"fig1")
+            (cwd / colliding_asset).write_bytes(b"fig2")
+            return [{
+                "metadata": {"page_number": 1},
+                "text": f"Intro\n\n![]({long_asset})\n\n![]({colliding_asset})",
+            }]
+
+        rich.to_markdown = to_markdown
+        sys.modules["pymupdf4llm"] = rich
+        plain = types.ModuleType("pymupdf")
+        plain.open = lambda path: _FakeDoc([_FakePage("native text")])
+        sys.modules["pymupdf"] = plain
+        real_replace = os.replace
+
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            derived = root / "derived.nosync"
+            derived.mkdir()
+            pdf = root / ("Long_" + "x" * 80 + ".pdf")
+            pdf.write_bytes(b"%PDF-1.7\n")
+            digest = "b" * 32
+            out = derived / f"{digest}.md"
+            bundle = derived / f"{digest}_files"
+            max_msix_target = 0
+
+            def win_path(base: str, path: str | Path) -> str:
+                rel = Path(path).resolve().relative_to(derived.resolve())
+                return f"{base}\\{str(rel).replace('/', chr(92))}"
+
+            def checked_replace(source, target):
+                nonlocal max_msix_target
+                # Simulate Windows WinError 3 when either endpoint exceeds MAX_PATH
+                # on a standard AppData root, or when a rewritten target exceeds it
+                # on a deep MSIX Store root.
+                for endpoint in (source, target):
+                    if len(win_path(nsis_derived, endpoint)) >= 260:
+                        raise FileNotFoundError(2, "The system cannot find the path specified", str(endpoint))
+                msix_target = win_path(msix_derived, target)
+                max_msix_target = max(max_msix_target, len(msix_target))
+                if len(msix_target) >= 260:
+                    raise FileNotFoundError(2, "The system cannot find the path specified", msix_target)
+                real_replace(source, target)
+
+            with mock.patch.object(pdf_extract.os, "replace", side_effect=checked_replace):
+                pdf_extract.convert_with_pymupdf(pdf, out, bundle, batch_timeout_s=0)
+
+            self.assertEqual(len(seen_batch_bundles), 1)
+            self.assertLess(len(win_path(msix_derived, seen_batch_bundles[0] / "fig-0001-01.png")), 260)
+            self.assertLess(max_msix_target, 260)
+            files = sorted(path.name for path in bundle.iterdir())
+            self.assertEqual(files, ["b0001-0002.png", "b0001-0003.png"])
+            self.assertEqual((bundle / "b0001-0002.png").read_bytes(), b"fig1")
+            self.assertEqual((bundle / "b0001-0003.png").read_bytes(), b"fig2")
+            text = out.read_text(encoding="utf-8")
+            self.assertIn(f"]({bundle.name}/b0001-0002.png)", text)
+            self.assertIn(f"]({bundle.name}/b0001-0003.png)", text)
+            self.assertNotIn(long_asset, text)
+
+    def test_ocr_of_a_page_without_text_does_not_crash_rich_extraction(self) -> None:
+        import pymupdf
+        from concurrent.futures import ProcessPoolExecutor
+        with TemporaryDirectory() as tmp:
+            pdf = Path(tmp) / "Picture.pdf"
+            width, height = 120, 160
+            # A smooth gradient: a picture in which OCR finds no text.
+            samples = bytes(
+                value
+                for y in range(height)
+                for x in range(width)
+                for value in ((x * 255) // width, (y * 255) // height, 128)
+            )
+            with pymupdf.open() as document:
+                page = document.new_page()
+                page.insert_image(page.rect, pixmap=pymupdf.Pixmap(pymupdf.csRGB, width, height, samples, False))
+                document.save(pdf)
+            with ProcessPoolExecutor(1, mp_context=multiprocessing.get_context("spawn")) as pool:
+                engine, unwrapped = pool.submit(_ocr_picture_only_page, str(pdf), False).result(timeout=120)
+                _engine, wrapped = pool.submit(_ocr_picture_only_page, str(pdf), True).result(timeout=120)
+        if wrapped == "no OCR engine":
+            self.skipTest("no OCR engine is installed (pnpm setup:python-extract)")
+        self.assertEqual(wrapped, "converted 1 page")
+        # The crash is in pymupdf4llm's RapidOCR onnxruntime backend, which the
+        # app installs; other engines (or none, as in source CI) never raise it.
+        if engine != "pymupdf4llm.ocr.rapidocr_api (rapidocr_onnxruntime)":
+            self.skipTest(f"the crash needs RapidOCR's onnxruntime backend; this environment uses {engine}")
+        # If this fails, pymupdf4llm handles empty OCR results itself and
+        # pdf_extract._ocr_function_allowing_empty_pages can be removed.
+        self.assertIn("'NoneType' object is not iterable", unwrapped)
+
+    def test_empty_ocr_wrapper_keeps_rich_output_and_raises_other_ocr_errors(self) -> None:
+        def install(engine) -> None:
+            rich = types.ModuleType("pymupdf4llm")
+
+            def to_markdown(*args, ocr_function=None, **kwargs):
+                ocr_function(object(), dpi=300, language="eng", keep_ocr_text=False)
+                return [{"metadata": {"page_number": 1}, "text": "# Rich heading"}]
+
+            rich.to_markdown = to_markdown
+            helpers = types.ModuleType("pymupdf4llm.helpers")
+            layout = types.ModuleType("pymupdf4llm.helpers.document_layout")
+            layout.select_ocr_function = lambda: engine
+            sys.modules.update({
+                "pymupdf4llm": rich,
+                "pymupdf4llm.helpers": helpers,
+                "pymupdf4llm.helpers.document_layout": layout,
+            })
+
+        def other_type_error(page, **options):
+            raise TypeError("'NoneType' object is not iterable")  # not from full_ocr
+
+        plain = types.ModuleType("pymupdf")
+        plain.open = lambda path: _FakeDoc([_FakePage("plain fallback text")])
+        sys.modules["pymupdf"] = plain
+        cases = [(lambda page, **options: full_ocr(None), "# Rich heading"), (other_type_error, "plain fallback text")]
+        try:
+            for engine, expected in cases:
+                with self.subTest(expected=expected), TemporaryDirectory() as tmp:
+                    install(engine)
+                    root = Path(tmp)
+                    source = root / "Paper.pdf"
+                    source.write_bytes(b"source")
+                    out = root / "out.md"
+                    pdf_extract.convert_with_pymupdf(source, out, root / "bundle", batch_timeout_s=0)
+                    self.assertIn(expected, out.read_text(encoding="utf-8"))
+        finally:
+            sys.modules.pop("pymupdf4llm.helpers", None)
+            sys.modules.pop("pymupdf4llm.helpers.document_layout", None)
 
     def test_pymupdf_converter_resumes_completed_batches(self) -> None:
         rich = types.ModuleType("pymupdf4llm")

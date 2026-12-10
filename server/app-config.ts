@@ -34,7 +34,7 @@ export type {
   WorkspacePreferences,
 } from '../shared/preferences.ts';
 export type { EmbedderProvider } from '../shared/embedding.ts';
-import type { AgentModelCatalog } from '../shared/agent-runtime.ts';
+import type { AgentAccessMode, AgentModelCatalog } from '../shared/agent-runtime.ts';
 
 const log = logger('app-config');
 
@@ -97,6 +97,8 @@ export interface AppConfigFile {
   voiceTypingDownloadPaused?: boolean;
   /** The last explicit Agent choice, inherited by projects without their own. */
   lastSelectedAgent?: 'stashbase' | 'codex' | 'claude' | 'antigravity';
+  /** The user's default permission mode, inherited by projects without their own. */
+  lastSelectedAccessMode?: AgentAccessMode;
   /** Per-Agent defaults for projects without an explicit model or effort choice. */
   lastSelectedModels?: Partial<Record<'stashbase' | 'codex' | 'claude' | 'antigravity', string | null>>;
   lastSelectedEfforts?: Partial<Record<'stashbase' | 'codex' | 'claude' | 'antigravity', string | null>>;
@@ -105,6 +107,7 @@ export interface AppConfigFile {
     agent: 'stashbase' | 'codex' | 'claude' | 'antigravity';
     models?: Partial<Record<'stashbase' | 'codex' | 'claude' | 'antigravity', string | null>>;
     efforts?: Partial<Record<'stashbase' | 'codex' | 'claude' | 'antigravity', string | null>>;
+    accessMode?: AgentAccessMode;
   }>;
   telemetry?: import('./telemetry.ts').TelemetryState;
   recentFolders?: RecentFolder[];

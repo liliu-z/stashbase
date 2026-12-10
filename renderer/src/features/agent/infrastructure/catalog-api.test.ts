@@ -14,7 +14,7 @@ const capabilities = {
   history: true,
   interrupt: true,
   models: true,
-  modes: ['default', 'acceptEdits', 'plan', 'auto'],
+  modes: ['auto', 'turbo'],
   prompts: true,
   skills: true,
   steering: true,
@@ -130,14 +130,20 @@ describe('agent catalog adapter', () => {
       const connection = createAgentCatalogAdapter({
         request: async (request) => {
           paths.push(request.path);
-          return { status: 200, body: { clis: [runtime({ id })] } };
+          const bootstrap = request.method === 'POST' ? { phase: 'authenticating' } : undefined;
+          return {
+            status: 200,
+            body: { clis: [runtime(bootstrap ? { id, bootstrap } : { id })] },
+          };
         },
       });
-      await connectAgent(connection, id, agents[index], signal);
+      await connectAgent(connection, id, agents[index], signal, { wait: async () => undefined });
     }
     expect(paths).toEqual([
       '/api/terminal/clis/antigravity/login',
+      '/api/terminal/clis?view=setup',
       '/api/terminal/clis/claude/login',
+      '/api/terminal/clis?view=setup',
     ]);
   });
 
@@ -247,6 +253,6 @@ describe('agent catalog adapter', () => {
 
     const { agents } = await adapter.listAgents(signal);
     expect(agents[0]?.models).toEqual([]);
-    expect(agents[0]?.abilities.modes).toEqual(['default', 'plan', 'acceptEdits', 'auto']);
+    expect(agents[0]?.abilities.modes).toEqual(['auto', 'turbo']);
   });
 });

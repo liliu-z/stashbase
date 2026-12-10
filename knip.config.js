@@ -16,7 +16,10 @@ export default {
         pkg.build.afterSign,
         pkg.build.mac.sign,
         'scripts/pnpm-list-for-electron-builder.mjs',
+        'scripts/profiling/project-move.mjs',
         'scripts/profiling/speech-desktop.cjs',
+        // Loaded into a profiled host with --import by profiling/harness.mjs.
+        'scripts/profiling/host-probe.mjs',
         'electron/**/*smoke*.cjs',
         'electron/**/*.test.cjs',
         'server/**/*.test.ts',

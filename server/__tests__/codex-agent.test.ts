@@ -876,19 +876,16 @@ test('Codex Delete Chat uses the native irreversible thread/delete operation', a
   assert.deepEqual(requests, [{ method: 'thread/delete', params: { threadId: 'thread-123' } }]);
 });
 
-test('Codex Edit keeps native approval requests enabled for sensitive actions', () => {
-  assert.deepEqual(codexAccessOptions('acceptEdits'), {
-    approvalPolicy: 'on-request',
-    approvalsReviewer: 'user',
-    sandbox: 'workspace-write',
-  });
-});
-
-test('Codex Auto uses the app-server auto-reviewer wire value', () => {
+test('Codex Auto uses the app-server auto-reviewer wire value and Turbo bypasses approvals', () => {
   assert.deepEqual(codexAccessOptions('auto'), {
     approvalPolicy: 'on-request',
     approvalsReviewer: 'auto_review',
     sandbox: 'workspace-write',
+  });
+  assert.deepEqual(codexAccessOptions('turbo'), {
+    approvalPolicy: 'never',
+    approvalsReviewer: 'user',
+    sandbox: 'danger-full-access',
   });
 });
 
@@ -896,7 +893,7 @@ test('Codex applies permission mode changes to later turns on the same thread', 
   const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'stashbase-codex-mode-'));
   await runWithWindowId('mode-window', () => openProjectFolder(folder));
   const workspacePolicy = { type: 'workspaceWrite', writableRoots: [folder], networkAccess: true, excludeSlashTmp: true };
-  const native = catalogProcess([], { turnIds: ['auto-turn', 'ask-turn', 'plan-turn', 'edit-turn'], threadSandbox: workspacePolicy });
+  const native = catalogProcess([], { turnIds: ['auto-turn', 'turbo-turn', 'auto-again-turn'], threadSandbox: workspacePolicy });
   const ws = new FakeWebSocket();
   const session = new CodexSession(ws as unknown as WebSocket, 'mode-window', undefined, undefined, 'auto', undefined, undefined, undefined, () => native.proc as unknown as ChildProcessWithoutNullStreams);
   t.after(() => {
@@ -906,34 +903,31 @@ test('Codex applies permission mode changes to later turns on the same thread', 
   });
   session.begin();
   await settle();
-  for (const [mode, turnId, reviewer, sandbox] of [
-    ['auto', 'auto-turn', 'auto_review', 'workspaceWrite'],
-    ['default', 'ask-turn', 'user', 'workspaceWrite'],
-    ['plan', 'plan-turn', 'user', 'readOnly'],
-    ['acceptEdits', 'edit-turn', 'user', 'workspaceWrite'],
-  ]) {
+  for (const [mode, turnId, policy, reviewer, expectedSandbox] of [
+    ['auto', 'auto-turn', 'on-request', 'auto_review', undefined],
+    ['turbo', 'turbo-turn', 'never', 'user', { type: 'dangerFullAccess' }],
+    ['auto', 'auto-again-turn', 'on-request', 'auto_review', workspacePolicy],
+  ] as const) {
     ws.emit('message', JSON.stringify({ t: 'set-mode', mode }));
     ws.emit('message', JSON.stringify({ t: 'prompt', text: 'Continue the task' }));
     await settle();
     const turn = native.requests.filter(request => request.method === 'turn/start').at(-1)!;
     assert.equal(turn.params.threadId, 'thread-1');
     assert.equal(turn.params.approvalsReviewer, reviewer);
-    assert.equal(turn.params.approvalPolicy, 'on-request');
-    if (mode === 'auto' || mode === 'default') assert.equal(turn.params.sandboxPolicy, undefined);
-    else if (sandbox === 'workspaceWrite') assert.deepEqual(turn.params.sandboxPolicy, workspacePolicy);
-    else assert.deepEqual(turn.params.sandboxPolicy, { type: 'readOnly' });
-    emitCodexTurnCompleted(native.proc, turnId!, 'completed');
+    assert.equal(turn.params.approvalPolicy, policy);
+    assert.deepEqual(turn.params.sandboxPolicy, expectedSandbox);
+    emitCodexTurnCompleted(native.proc, turnId, 'completed');
     await settle();
   }
   assert.equal(native.requests.filter(request => request.method === 'thread/start').length, 1);
 });
 
-test('Codex carries native session grants and MCP approval choices through the permission reply', async (t) => {
+test('Codex carries native session grants, MCP approval choices, and Turbo auto-acceptance', async (t) => {
   const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'stashbase-codex-approval-'));
   await runWithWindowId('approval-window', () => openProjectFolder(folder));
   const native = catalogProcess();
   const ws = new FakeWebSocket();
-  const session = new CodexSession(ws as unknown as WebSocket, 'approval-window', undefined, undefined, 'default', undefined, undefined, undefined, () => native.proc as unknown as ChildProcessWithoutNullStreams);
+  const session = new CodexSession(ws as unknown as WebSocket, 'approval-window', undefined, undefined, 'auto', undefined, undefined, undefined, () => native.proc as unknown as ChildProcessWithoutNullStreams);
   t.after(() => {
     session.dispose();
     runWithWindowId('approval-window', () => clearCurrentFolder());
@@ -971,20 +965,37 @@ test('Codex carries native session grants and MCP approval choices through the p
     _meta: { codex_approval_kind: 'mcp_tool_call', persist: ['session', 'always'], tool_name: 'computer_use', tool_params: { app: 'com.google.Chrome' } },
     requestedSchema: { type: 'object', properties: {} },
   };
+  // Use distinct tool names so local session memory does not short-circuit the protocol matrix checks.
+  const elicitation = (tool: string, persist: unknown) => ({
+    ...params,
+    _meta: { ...params._meta, tool_name: tool, persist },
+  });
   for (const scope of ['session', 'always']) {
-    const accepted = await ask('mcpServer/elicitation/request', params, { allow: true, scope });
+    const accepted = await ask('mcpServer/elicitation/request', elicitation(`tool_${scope}`, ['session', 'always']), { allow: true, scope });
     assert.deepEqual(accepted.permission.approvalScopes, ['session', 'always']);
     assert.deepEqual(accepted.result, { action: 'accept', content: null, _meta: { persist: scope } });
   }
-  assert.deepEqual((await ask('mcpServer/elicitation/request', params, { allow: true })).result, { action: 'accept', content: null, _meta: null });
-  assert.deepEqual((await ask('mcpServer/elicitation/request', params, { allow: false, scope: 'always' })).result, { action: 'decline', content: null, _meta: null });
-  const sessionOnly = { ...params, _meta: { ...params._meta, persist: 'session' } };
-  const unavailable = await ask('mcpServer/elicitation/request', sessionOnly, { allow: true, scope: 'always' });
+  assert.deepEqual((await ask('mcpServer/elicitation/request', elicitation('tool_once', ['session', 'always']), { allow: true })).result, { action: 'accept', content: null, _meta: null });
+  assert.deepEqual((await ask('mcpServer/elicitation/request', elicitation('tool_deny', ['session', 'always']), { allow: false, scope: 'always' })).result, { action: 'decline', content: null, _meta: null });
+  const unavailable = await ask('mcpServer/elicitation/request', elicitation('tool_session_only', 'session'), { allow: true, scope: 'always' });
   assert.deepEqual(unavailable.permission.approvalScopes, ['session']);
   assert.deepEqual(unavailable.result, { action: 'decline', content: null, _meta: null });
-  const onceOnly = await ask('mcpServer/elicitation/request', { ...params, _meta: { ...params._meta, persist: undefined } }, { allow: true });
-  assert.deepEqual(onceOnly.permission.approvalScopes, []);
-  assert.deepEqual(onceOnly.result, { action: 'accept', content: null, _meta: null });
+  const fallbackSession = await ask('mcpServer/elicitation/request', elicitation('tool_local_mem', undefined), { allow: true, scope: 'session' });
+  assert.deepEqual(fallbackSession.permission.approvalScopes, ['session']);
+  assert.deepEqual(fallbackSession.result, { action: 'accept', content: null, _meta: null });
+
+  // In Turbo mode, Codex approvals are accepted without emitting permission cards.
+  emitCodexTurnCompleted(native.proc, 'turn-1', 'completed');
+  await settle();
+  ws.emit('message', JSON.stringify({ t: 'set-mode', mode: 'turbo' }));
+  ws.emit('message', JSON.stringify({ t: 'prompt', text: 'Run without prompts' }));
+  await settle();
+  const cardsBeforeTurbo = ws.sent.map(value => JSON.parse(value)).filter(event => event.t === 'permission').length;
+  const turboId = ++sequence;
+  native.proc.stdout.write(`${JSON.stringify({ id: turboId, method: 'item/commandExecution/requestApproval', params: { threadId: 'thread-1', turnId: 'turn-1', itemId: 'item-turbo', command: 'rm -rf tmp' } })}\n`);
+  await settle();
+  assert.deepEqual(native.responses.find(response => response.id === turboId)?.result, { decision: 'accept' });
+  assert.equal(ws.sent.map(value => JSON.parse(value)).filter(event => event.t === 'permission').length, cardsBeforeTurbo);
 });
 
 test('Codex Edit auto-accepts only physical file-change grants inside the open folder', () => {

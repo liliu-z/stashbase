@@ -18,7 +18,7 @@ import path from 'node:path';
 import { isDerivedNoteName, matchDerivedNote, NOTE_EXTS } from './format.ts';
 import { derivedNoteFor, derivedBundleFor, derivedBatchesFor, derivedDir } from './derived-store.ts';
 import { extractorComponent, extractorSpawn, managedConversionExtractor } from './python-host.ts';
-import { TransientConversionError, type ConversionSpec } from './conversion.ts';
+import { EnvironmentUnavailableConversionError, TransientConversionError, type ConversionSpec } from './conversion.ts';
 import { lowerExtractorPriority, runExtractor, spawnOptionsForPdfOcr, terminateExtractorTree } from './extractor-process.ts';
 import type { ConversionProgress } from './conversion-status.ts';
 import { logger } from './log.ts';
@@ -231,9 +231,20 @@ async function convertPdf(
   });
   if (cancelled) throw new TransientConversionError('pdf_extract cancelled');
   if (code === 0) return { notePath, bundleDir };
+  const diagnosticStderr = stderr ?? stderrTail;
+  if (isUnavailablePdfExtractorError(diagnosticStderr)) {
+    throw Object.assign(new EnvironmentUnavailableConversionError(
+      'PDF extraction runtime is unavailable or incomplete. Retry the PDF/OCR component in Settings or restart StashBase; the PDF still opens, but its text cannot be searched until extraction is available.',
+    ), { exit_code: code, signal: exitSignal, stderr: diagnosticStderr });
+  }
   const message = `pdf_extract ${exitSignal ? `signal ${exitSignal}` : `exit ${code}`}: ${stderrTail || '(no stderr)'}`;
   throw Object.assign(code === null ? new TransientConversionError(message) : new Error(message),
-    { exit_code: code, signal: exitSignal, stderr: stderr ?? stderrTail });
+    { exit_code: code, signal: exitSignal, stderr: diagnosticStderr });
+}
+
+function isUnavailablePdfExtractorError(stderrText: string): boolean {
+  return /No module named ['"][^'"]*pymupdf/i.test(stderrText)
+    || (/(?:FileNotFoundError|OSError)/i.test(stderrText) && /_internal[\\/]/.test(stderrText));
 }
 
 /** Conversion spec wiring PDFs into the shared `conversion.ts` plumbing. */

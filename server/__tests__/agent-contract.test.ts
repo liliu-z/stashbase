@@ -1,6 +1,12 @@
 import assert from 'node:assert/strict';
+import { once } from 'node:events';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import test from 'node:test';
+import express from 'express';
 import { BUILT_IN_AGENT_ADAPTERS } from '../agent-adapters.ts';
+import { agentCliVersion } from '../agent-cli.ts';
 import { liveSessionSet } from '../agent-session-registry.ts';
 import {
   attachAgentRuntime,
@@ -13,7 +19,7 @@ import {
   runtimeDescriptorFor,
 } from '../agent-contract.ts';
 import { smokeNativeAgentCli } from '../agent-native-smoke.ts';
-import { primesModelCatalog } from '../routes/terminal.ts';
+import { mount as mountTerminalRoutes, primesModelCatalog } from '../routes/terminal.ts';
 
 const REQUIRED_SHARED_CAPABILITIES = [
   'connection', 'prompts', 'interrupt', 'transcript', 'approvals', 'history',
@@ -46,10 +52,10 @@ test('runtime-only capabilities stay adapter-specific', () => {
   assert.equal(capabilities.claude!.titleHint, false);
   assert.equal(capabilities.codex!.steering, true);
   assert.equal(capabilities.codex!.titleHint, true);
-  assert.deepEqual(capabilities.stashbase!.modes, ['default', 'acceptEdits', 'plan', 'auto']);
-  assert.deepEqual(capabilities.claude!.modes, ['default', 'acceptEdits', 'plan', 'auto']);
-  assert.deepEqual(capabilities.codex!.modes, ['default', 'acceptEdits', 'plan', 'auto']);
-  assert.deepEqual(capabilities.antigravity!.modes, ['default', 'acceptEdits', 'plan', 'auto']);
+  assert.deepEqual(capabilities.stashbase!.modes, ['auto', 'turbo']);
+  assert.deepEqual(capabilities.claude!.modes, ['auto', 'turbo']);
+  assert.deepEqual(capabilities.codex!.modes, ['auto', 'turbo']);
+  assert.deepEqual(capabilities.antigravity!.modes, ['auto', 'turbo']);
   assert.equal(capabilities.stashbase!.models, false);
   assert.equal(capabilities.stashbase!.effort, false);
   assert.equal(capabilities.stashbase!.skills, false);
@@ -116,6 +122,82 @@ test('capability discovery publishes the registered adapter catalog', async () =
     assert.equal(runtime.endpoint, '/ws/agent');
     assert.deepEqual(runtime.capabilities, adapter.capabilities);
   }
+});
+
+test('setup and chat see a ready Antigravity while version and model metadata are pending', async (t) => {
+  const adapter = BUILT_IN_AGENT_ADAPTERS.find((entry) => entry.id === 'antigravity');
+  assert.ok(adapter);
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'stashbase-agy-catalog-'));
+  const release = path.join(root, 'release-models');
+  const releaseVersion = path.join(root, 'release-version');
+  const script = path.join(root, 'agy.cjs');
+  const cli = path.join(root, process.platform === 'win32' ? 'agy.cmd' : 'agy');
+  fs.writeFileSync(cli, process.platform === 'win32'
+    ? `@"${process.execPath}" "${script}" %*\r\n`
+    : `#!/bin/sh\nexec '${process.execPath}' '${script}' "$@"\n`, { mode: 0o755 });
+  fs.writeFileSync(script, `
+    const fs = require('node:fs');
+    const args = process.argv.slice(2);
+    const version = args.includes('--version');
+    const gate = version ? ${JSON.stringify(releaseVersion)} : ${JSON.stringify(release)};
+    const wait = setInterval(() => {
+      if (!fs.existsSync(gate)) return;
+      clearInterval(wait);
+      console.log(version ? '1.5.25' : args.includes('models')
+        ? JSON.stringify([{ id: 'fixture-model', displayName: 'Fixture Model' }])
+        : JSON.stringify({ command: { data: { id: 'fixture-model' } } }));
+    }, 20);
+    setTimeout(() => process.exit(1), 5000).unref();
+  `);
+  const previous = process.env.STASHBASE_AGY_BIN;
+  process.env.STASHBASE_AGY_BIN = cli;
+  registerAgentAdapter({ ...adapter, runtime: () => ({
+    ...runtimeDescriptorFor(adapter, cli),
+    bootstrap: { phase: 'ready', progress: 1, message: 'Antigravity is ready.' },
+  }) });
+  const app = express();
+  mountTerminalRoutes(app);
+  const server = app.listen(0, '127.0.0.1');
+  t.after(async () => {
+    fs.writeFileSync(release, '');
+    fs.writeFileSync(releaseVersion, '');
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+    registerAgentAdapter(adapter);
+    if (previous === undefined) delete process.env.STASHBASE_AGY_BIN;
+    else process.env.STASHBASE_AGY_BIN = previous;
+    fs.rmSync(root, { recursive: true, force: true });
+  });
+  await once(server, 'listening');
+  const address = server.address();
+  assert.ok(address && typeof address === 'object');
+  const url = `http://127.0.0.1:${address.port}/api/terminal/clis`;
+  const antigravity = async (suffix = '') => {
+    const response = await fetch(url + suffix, { signal: AbortSignal.timeout(4000) });
+    assert.equal(response.status, 200);
+    return (await response.json() as { clis: Awaited<ReturnType<typeof discoverAgentRuntimes>> }).clis
+      .find((entry) => entry.id === 'antigravity');
+  };
+
+  const setup = await antigravity('?view=setup');
+  assert.equal(setup?.bootstrap.phase, 'ready');
+  assert.equal(setup.version, null);
+  assert.equal(setup.metadataPending, true);
+
+  const chat = await antigravity('?view=chat');
+  assert.equal(chat?.bootstrap.phase, 'ready');
+  assert.equal(chat.catalog, undefined);
+  fs.writeFileSync(releaseVersion, '');
+  assert.equal(await agentCliVersion(cli), '1.5.25');
+  assert.equal((await antigravity('?view=setup'))?.metadataPending, undefined);
+  assert.equal((await antigravity('?view=chat'))?.metadataPending, true);
+
+  fs.writeFileSync(release, '');
+  const full = await antigravity();
+  assert.equal(full?.version, '1.5.25');
+  assert.equal(full.catalog?.defaultModel, 'fixture-model');
+  const settled = await antigravity('?view=chat');
+  assert.equal(settled?.catalog?.defaultModel, 'fixture-model');
+  assert.equal(settled.metadataPending, undefined);
 });
 
 test('an explicit session folder is accepted only when it is a registered project folder', () => {

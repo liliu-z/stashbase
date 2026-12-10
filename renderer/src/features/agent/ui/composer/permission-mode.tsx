@@ -1,51 +1,44 @@
 /** Shared mode labels with descriptions of the selected runtime's policy. */
-import { Bolt, Compass, FilePenLine, MessageCircleQuestion } from 'lucide-react';
+import { Bolt, Zap } from 'lucide-react';
 
 import { DropdownContent, DropdownMenu } from '@/components/ui/dropdown';
 import { MenuItem } from '@/components/ui/menu-item';
 import { AGENT_ACCESS_MODES, type AgentAccessMode } from '@/features/agent/domain/access';
 import type { AgentId } from '@/features/agent/domain/session';
+import { cn } from '@/lib/utils';
 
 import { ComposerMenuTrigger } from './menu-trigger';
 import { NARROW_LABEL, NARROW_TRIGGER } from './narrow';
 
-const MODE_LABELS = { default: 'Ask', plan: 'Plan', acceptEdits: 'Edit', auto: 'Auto' } as const;
+const MODE_LABELS = { auto: 'Auto', turbo: 'Turbo' } as const;
 
 const MODE_DESCRIPTIONS = {
   stashbase: {
-    default: 'Asks before changes, commands, web fetches and outside access',
-    plan: 'Reads and explores; refuses changes and commands',
-    acceptEdits: 'Allows ordinary project document writes; asks for other actions',
-    auto: 'Allows project document writes; AI reviews commands, web fetches and outside reads. Uncertain reviews ask you',
+    auto: 'Allows project reads, searches, writes, safe read commands, and routine web fetches. Other actions ask and can be remembered for this chat',
+    turbo:
+      'Runs without asking for approval. Protected directories (.git, .stashbase) stay blocked',
   },
   claude: {
-    default: 'Claude asks when its permission rules require approval',
-    plan: 'Claude plans and explores; requests outside its plan rules may still ask',
-    acceptEdits: 'Claude allows edits and some file commands; its permission rules still apply',
-    auto: 'Claude reviews actions using its own rules and AI reviewer; some requests still ask and others may be denied',
+    auto: 'Allows project reads, searches, and writes alongside Claude Auto rules. Other actions ask and can be remembered for this chat',
+    turbo:
+      'Runs without asking for approval. Protected directories and clarifying questions still apply',
   },
   codex: {
-    default: 'Runs within the sandbox; asks when Codex requires additional approval',
-    plan: 'Uses a read-only sandbox; additional access may still ask',
-    acceptEdits:
-      'Runs within the sandbox and allows project document writes; additional access asks',
-    auto: 'Runs within the sandbox; Codex reviews additional access. Some requests still ask and denied actions stay blocked',
+    auto: 'Runs in the workspace sandbox with Codex Auto review and allows project writes. Other actions ask and can be remembered for this chat',
+    turbo:
+      'Runs without asking for approval or sandbox prompts. Protected directories stay blocked',
   },
   antigravity: {
-    default: 'Allows reads; asks before changes, commands and web access',
-    plan: 'Allows reads; refuses changes and commands. Web access asks',
-    acceptEdits: 'Allows ordinary project writes; commands, web access and other changes ask',
-    auto: 'Allows project writes, recognized read commands, searches and query-free page reads; other actions ask',
+    auto: 'Allows project reads, searches, writes, safe read commands, and routine web reads. Other actions ask and can be remembered for this chat',
+    turbo:
+      'Runs without asking for approval. Protected directories (.git, .stashbase) stay blocked',
   },
 } satisfies Record<AgentId, Record<AgentAccessMode, string>>;
 
-// Plan explores, so it wears the compass.
 const MODE_ICONS = {
-  default: MessageCircleQuestion,
-  plan: Compass,
-  acceptEdits: FilePenLine,
   auto: Bolt,
-} satisfies Record<AgentAccessMode, typeof MessageCircleQuestion>;
+  turbo: Zap,
+} satisfies Record<AgentAccessMode, typeof Bolt>;
 
 export function AgentPermissionMode({
   agent,
@@ -66,7 +59,7 @@ export function AgentPermissionMode({
   return (
     <DropdownMenu>
       <ComposerMenuTrigger
-        className={NARROW_TRIGGER}
+        className={cn(NARROW_TRIGGER, mode === 'turbo' && 'text-decision')}
         description={descriptions[mode]}
         disabled={disabled ?? false}
         icon={MODE_ICONS[mode]}

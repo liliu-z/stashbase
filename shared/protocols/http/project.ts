@@ -27,6 +27,29 @@ export const projectOpenFolderRequestSchema = z
   })
   .strict();
 
+export const projectInspectFolderRequestSchema = z
+  .object({
+    path: folderPathSchema,
+  })
+  .strict();
+
+const projectInspectFolderWarningSchema = z.discriminatedUnion('kind', [
+  z.object({ kind: z.literal('broad-root') }).strict(),
+  z
+    .object({
+      entryThreshold: z.number().int().positive().optional(),
+      kind: z.literal('large-folder'),
+    })
+    .strict(),
+  z.object({ kind: z.literal('slow-folder') }).strict(),
+]);
+
+export const projectInspectFolderResponseSchema = z
+  .object({
+    warning: projectInspectFolderWarningSchema.nullable(),
+  })
+  .strict();
+
 export const projectRemoveFolderRequestSchema = z
   .object({
     path: folderPathSchema,
@@ -41,9 +64,39 @@ export const projectRevealFolderRequestSchema = z
 
 export const projectRevealFolderResponseSchema = z.object({}).strict();
 
+const projectCreateErrorCodeSchema = z.enum([
+  'DESTINATION_EXISTS',
+  'INVALID_FOLDER_NAME',
+  'INVALID_LOCATION',
+  'CREATE_FAILED',
+]);
+
+export const projectCreateRequestSchema = z
+  .object({
+    location: folderPathSchema.optional(),
+    name: z.string().trim().min(1).max(64),
+  })
+  .strict();
+
+export const projectCreateResponseSchema = z
+  .object({
+    path: folderPathSchema,
+  })
+  .strip();
+
+export const projectCreateFailureSchema = z
+  .object({
+    code: projectCreateErrorCodeSchema.optional(),
+    destination: z.object({ directory: z.boolean(), path: z.string().min(1) }).optional(),
+    error: z.string().trim().min(1).max(500),
+  })
+  .strip();
+
 export const projectFailureSchema = z.object({
   code: z.string().trim().min(1).max(64).optional(),
   error: z.string().trim().min(1).max(500),
 });
 
+export type ProjectCreateErrorCode = z.infer<typeof projectCreateErrorCodeSchema>;
+export type ProjectFolderScopeWarning = z.infer<typeof projectInspectFolderWarningSchema>;
 export type ProjectRegistrySnapshotWire = z.infer<typeof projectRegistrySnapshotSchema>;

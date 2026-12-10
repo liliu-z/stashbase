@@ -44,6 +44,7 @@ import { AgentQuestionSummary } from './question-card';
 import {
   agentActivitySummary,
   agentPermissionTitle,
+  agentSessionApprovalCopy,
   agentToolPayload,
   agentToolResult,
   agentToolRow,
@@ -326,7 +327,7 @@ export function AgentPermissionCard({
 }) {
   const headingRef = useRef<HTMLHeadingElement>(null);
   const permissionId = tool.permissionId;
-  const projectMove = tool.name === 'stashbase_move_file';
+  const sessionCopy = agentSessionApprovalCopy(tool.name);
   const reply = (allow: boolean, decision?: AgentPermissionDecision) => {
     if (!permissionId) return;
     const accepted = decision
@@ -363,18 +364,12 @@ export function AgentPermissionCard({
               key={scope}
               onClick={() => reply(true, { scope })}
               size="compact"
-              title={
-                scope === 'session'
-                  ? projectMove
-                    ? 'Allows file moves within this project until the permission mode changes or this chat closes.'
-                    : 'Allows this kind of action without asking again in this chat.'
-                  : undefined
-              }
+              title={scope === 'session' ? sessionCopy.title : undefined}
               variant="secondary"
             >
               {
                 {
-                  session: projectMove ? 'Allow moves for this chat' : 'Allow for this chat',
+                  session: sessionCopy.label,
                   always: 'Always allow',
                   'session-commands': 'Allow all commands this session',
                 }[scope]

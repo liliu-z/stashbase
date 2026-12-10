@@ -14,7 +14,13 @@ export type SourceReadiness =
   /** `detail` is the daemon's own sentence about this file. It names the step
    *  that stopped, which no fixed line here could, so it is carried as a
    *  sentence rather than read off a thrown error. */
-  | { readonly kind: 'failed'; readonly attempts: number; readonly detail: string }
+  | {
+      readonly kind: 'failed';
+      readonly attempts: number;
+      readonly detail: string;
+      /** A full disk stopped it, so the remedy is space, not the file. */
+      readonly diskFull?: true;
+    }
   | { readonly kind: 'cancelled' };
 
 export type SourceReadinessKind = SourceReadiness['kind'];
@@ -48,7 +54,12 @@ export function sourceReadiness(
   if (failure) {
     return failure.status === 'cancelled'
       ? CANCELLED
-      : { attempts: failure.attempts, detail: failure.lastError, kind: 'failed' };
+      : {
+          attempts: failure.attempts,
+          detail: failure.lastError,
+          kind: 'failed',
+          ...(failure.diskFull ? { diskFull: true } : {}),
+        };
   }
   const progress = status.conversionProgress[sourcePath];
   if (progress) return { kind: 'pending', progress };
@@ -117,6 +128,9 @@ function progressCopy(progress: PreparationProgress | null, format: PreparedForm
   }
 }
 
+const DISK_FULL_LINE =
+  'There is not enough disk space to prepare this file. Free up space, then Reprocess it.';
+
 /** One line for a viewer status row; null when nothing needs saying. */
 export function readinessStatusLine(
   readiness: SourceReadiness,
@@ -130,6 +144,7 @@ export function readinessStatusLine(
     case 'cancelled':
       return 'Preparation was cancelled. Reprocess it when you want searchable text.';
     case 'failed':
+      if (readiness.diskFull) return DISK_FULL_LINE;
       switch (format) {
         case 'pdf':
           return 'This PDF is not searchable. Reprocess it to try again.';
@@ -153,7 +168,12 @@ export interface TreeMarker {
 export function treeMarker(readiness: SourceReadiness): TreeMarker | null {
   switch (readiness.kind) {
     case 'failed':
-      return { kind: 'failed', title: 'File preparation failed; this file may not be searchable.' };
+      return {
+        kind: 'failed',
+        title: readiness.diskFull
+          ? 'Not enough disk space to prepare this file.'
+          : 'File preparation failed; this file may not be searchable.',
+      };
     case 'cancelled':
       return {
         kind: 'cancelled',

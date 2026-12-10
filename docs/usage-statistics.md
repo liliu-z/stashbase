@@ -51,12 +51,17 @@ in provider history; absence is not evidence of source use.
 | `app_active` | Trusted pointer, keyboard or wheel input in a visible, focused app window | `mode`: welcome / documents / chat |
 | `document_engaged` | Interaction inside the active document surface, or an actual editor change | `activity`: read / edit; allowlisted `format` |
 | `project_entry_result` | Host project-open operation settles | `outcome` |
+| `project_folder_scope` | Pre-entry folder scope inspection settles on the host, or the renderer presents/resolves a folder-scope warning or slow-loading switch prompt | `stage`: inspect / dialog / loading; bounded `outcome`; optional `warning_kind` (`broad_root` / `large_folder` / `slow_folder`) and host `elapsed_ms`; no folder paths |
 | `agent_turn_started` | Submission preparation, or first host acceptance when the submission report is missing | `runtime`, random `turn_id`, `source`: renderer / host |
 | `agent_turn_stage` | Host observes a significant execution boundary | `runtime`, `turn_id`, `stage`, per-turn `sequence`, bounded correlation context |
 | `agent_turn_finished` | Submission completes, fails, is blocked, cancelled or interrupted | `runtime`, `turn_id`, `outcome`, `source`, optional `reason`, last stage, sequence and observation times; duration only for an observed end; host-observed `tool_summary` when available |
+| `agent_permission_result` | StashBase Agent applies a local rule, completes an Auto review, or shows or receives an answer to an approval card | `turn_id`, `permission_mode`, fixed `decision` and optional `tool_operation` |
+| `agent_model_call` | One observed hosted response or permission-review attempt settles | `turn_id`, accounting `call_id`, `attempt`, `purpose`, elapsed time, available HTTP status and token counts |
+| `agent_request_size_refused` | The local upload ceiling or gateway refuses a hosted request by size | `turn_id`, boundary, request byte count, and media part count and encoded bytes where available |
 | `agent_runtime_start_result` | One StashBase Agent/OpenCode startup attempt settles, including history and prewarm | `purpose`, `outcome`, `stage`, `attempt_id`, optional `retry_of`, `elapsed_ms`/`first_output_ms`, phase `timings`, runtime version and optional diagnostic |
 | `agent_runtime_stop_result` | Managed OpenCode/Codex/Antigravity retirement succeeds, times out, or closes after timeout | `purpose`, initiating `reason`, stop `attempt_id`, original process-start ID, elapsed/deadline, exit/pipe observations and bounded termination evidence |
 | `agent_connection_closed` | Host observes a physical socket drop, replacement or deliberate close | `runtime`, shared `context.connection_id`, close code when available, initiator, reason and available process evidence |
+| `agent_connection_reattached` | Host accepts a replacement transport and its replay cursor | `runtime`, available `turn_id`, old and new connection IDs and replay frame count |
 | `http_request_lifecycle` | Host observes a slow local JSON request or a response closing before completion | `request_id`, `state`: pending / finished / closed, `elapsed_ms`, `headers_sent`, optional `http_status`, method, route template and available host instance ID |
 | `document_write_result` | Versioned editor save settles | `outcome`; success includes `changed` |
 | `project_file_operation` | Shared project file read, write or edit settles | `operation`, `origin`, `outcome`, optional runtime and turn/request correlation; writes/edits include `operation_id`, temporary target identity/relation, failure classification and `diagnostic_id` when captured; successes include `changed` |
@@ -230,14 +235,21 @@ per window; an isolated one produces a single event with `occurrences = 1`.
 Counts not yet sent at shutdown join the delivery queue. Older builds omit
 `occurrences` and reported warnings as `application_error`.
 
-Native update checks classify recognized offline, network-change, suspended-network
-and DNS failures as warnings, including known GitHub latest-release error wrappers.
+Native update checks classify recognized offline, network-change, suspended-network,
+timeout, connection-reset/closed and DNS failures as warnings, including known GitHub latest-release error wrappers.
 Release XML contents do not determine severity. Their identical diagnostics use a one-hour window,
 since periodic checks are fifteen minutes apart. The first warning is immediate;
 later reports carry the repeat count. Identity, source version and diagnostic
 remain separate aggregation keys. Download/install failures and unexpected check
 failures retain error severity. Queued native reports preserve occurrence order,
 and shutdown queues pending repeat counts; opt-out erases them.
+
+The scheduled-task clock asks the host for due tasks every minute. When the host
+stops answering, only the first failed check is reported as an error, with its
+request ID. The checks that fail after it are not reported. When the host answers
+again, one warning gives how many checks failed in a row. Native operation names
+such as `scheduled-task` and the `*-lifecycle` observations are reported as
+named; unrecognized names become `other`.
 
 Save, project-open and billing operations retain their initiating identity across
 an asynchronous account switch. Admitted turns persist their initiating identity,
@@ -264,12 +276,29 @@ Stage events remain rate/capacity limited, but the pending turn's last stage is
 saved even when a stage event cannot be queued. Streamed tokens do not write
 telemetry state. The last stage establishes observation, not causation.
 
+StashBase Agent host acceptance carries the initial permission mode. Each
+permission observation carries the current mode and distinguishes a reviewer
+verdict from a shown card and a reader decision. One request can emit all three
+observations. The shell classification uses fixed categories for location,
+known file changes, package changes and other commands. No command text,
+arguments, paths, prompts, attachment names, or bytes are added by these events.
+
+Hosted call observations include token counts only when the gateway provided
+them. The accounting call ID is the gateway idempotency key. Retries sharing
+that key are separate attempts and match one accounting record. Settled cost
+comes from the service's ledger. For a local size refusal, the count is a lower
+bound at the point the broker stopped reading. For a gateway refusal, the count
+is the size of the forwarded request. Media sizes represent inline base64 data
+without decoding the files. These events share the diagnostic rate limit.
+
 From schema 8, host acceptance initializes a zero `tool_summary`. Each distinct
 native tool result updates persisted `success`/`failed` counts and `by_category`
 counts for read, write, shell, search, agent or other. The terminal carries that
 summary, including on crash recovery; successful tools do not each create a queue
 event. Call IDs are retained locally for per-turn deduplication, while tool error
-diagnostics retain their existing call-ID correlation. The first 1,000 distinct
+diagnostics retain their existing call-ID correlation. An optional `by_operation`
+breakdown identifies StashBase project reads, native reads, project moves, and
+the shell categories using the same deduplicated results. The first 1,000 distinct
 results are counted; later or invalid-ID observations set `limited: true`, making
 the counts a lower bound. Missing summaries are unobserved coverage, not zero
 work. Results reflect what the runtime reports, and successful tools do not prove

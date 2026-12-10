@@ -99,6 +99,7 @@ export function filesApi(overrides: Partial<FilesPort> = {}): FilesPort {
 
 export function projectApi(overrides: Partial<ProjectRegistryPort> = {}): ProjectRegistryPort {
   return {
+    inspectFolder: vi.fn(async () => ({ warning: null })),
     load: vi.fn(async () => projectRegistrySnapshot()),
     openFolder: vi.fn(async () => projectRegistrySnapshot()),
     removeFolder: vi.fn(async () => projectRegistrySnapshot({ activeFolder: null, projects: [] })),
@@ -131,7 +132,14 @@ export function projectLifecycle(
 export function folderPicker(
   overrides: Partial<ProjectFolderPickerPort> = {},
 ): ProjectFolderPickerPort {
-  return { chooseFolder: vi.fn(async () => ({ status: 'cancelled' as const })), ...overrides };
+  return {
+    chooseFolder: vi.fn(async () => ({ status: 'cancelled' as const })),
+    resolveDroppedFolder: vi.fn(async () => ({
+      status: 'failed' as const,
+      failure: { kind: 'unavailable' as const, message: 'Unavailable' },
+    })),
+    ...overrides,
+  };
 }
 
 /** One folder's saved presentation state. Tests name it through this builder
@@ -193,6 +201,7 @@ export function githubImportApi(overrides: Partial<GitHubImportPort> = {}): GitH
             ok: false as const,
           };
     },
+    create: vi.fn(async (folderName: string, location: string) => `${location}/${folderName}`),
     run: vi.fn(async (_url: string, folderName: string) => `/home/me/${folderName}`),
     ...overrides,
   };

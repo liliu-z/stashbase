@@ -1,6 +1,11 @@
+/** Prompt submission, retry, edit, and continuation-draft ledger for one chat session. */
 import type { AgentContextItem } from '@/features/agent/domain/context';
 import type { AgentSkill } from '@/features/agent/domain/runtime-catalog';
-import type { AgentQueuedPrompt, AgentSessionState } from '@/features/agent/domain/session';
+import {
+  agentSessionIsBusy,
+  type AgentQueuedPrompt,
+  type AgentSessionState,
+} from '@/features/agent/domain/session';
 
 /** A prompt on its way out: what the user sees, and what goes on the wire. */
 export interface PendingPrompt {
@@ -10,7 +15,6 @@ export interface PendingPrompt {
   skill: AgentSkill | null;
   wire: string;
   queuedId?: string;
-  draft?: { text: string; context: AgentContextItem[]; skill: string | null };
 }
 
 /** What went out for one user turn: the wire text a retry resends exactly,
@@ -52,6 +56,55 @@ export function createPromptLedger(): AgentPromptLedger {
       return turnByBlock.get(blockId);
     },
   };
+}
+
+export interface AgentContinuationDraft {
+  text: string;
+  context: readonly AgentContextItem[];
+  uploads: ReadonlyMap<string, File>;
+  skill: string | null;
+}
+
+/** Reuse only the settled submission identified by the size-limit error. */
+export function createContinuationDraft(
+  current: AgentSessionState,
+  errorBlockId: string,
+  ledger: AgentPromptLedger,
+  transientFiles: ReadonlyMap<string, File>,
+): AgentContinuationDraft | null {
+  if (
+    current.connection.kind === 'retired' ||
+    agentSessionIsBusy(current) ||
+    current.delivery === 'unknown'
+  )
+    return null;
+  const errorIndex = current.transcript.findIndex((block) => block.id === errorBlockId);
+  const failure = current.transcript[errorIndex];
+  const turn = ledger.turnFor(errorBlockId);
+  if (failure?.kind !== 'error' || failure.failure !== 'context-too-large' || !turn) return null;
+
+  const history = current.transcript.slice(0, errorIndex);
+  const promptIndex = history.findLastIndex((block) => block.kind === 'user');
+  const recent = history
+    .slice(0, Math.max(0, promptIndex))
+    .filter((block) => block.kind === 'user' || block.kind === 'assistant')
+    .filter((block) => block.kind === 'user' || block.turnOutcome === 'completed')
+    .slice(-4)
+    .map(
+      (block) =>
+        `${block.kind === 'user' ? 'Earlier request' : 'Earlier reply'}\n${block.text.slice(0, 800)}`,
+    );
+  const text = recent.length
+    ? `Current request\n${turn.display}\n\nSelected excerpts from the previous chat\n${recent.join('\n\n')}`
+    : turn.display;
+  const context = turn.context ?? [];
+  const uploads = new Map<string, File>();
+  for (const item of context) {
+    if (item.kind !== 'transient') continue;
+    const file = transientFiles.get(item.path);
+    if (file) uploads.set(item.path, file);
+  }
+  return { text, context, uploads, skill: turn.skill };
 }
 
 /** One queue row as the composer reports it: context and skill are absent

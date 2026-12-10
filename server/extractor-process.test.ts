@@ -201,7 +201,10 @@ for (const failure of ['sync', 'async', 'persistent', 'denied', 'cancelled'] as 
       }
       return spawn(process.execPath, ['-e', 'process.stdout.write("x".repeat(2 * 1024 * 1024)); process.stderr.write("extracted\\n")'], spawnOptionsForPdfOcr());
     }) as unknown as typeof spawn;
-    const run = runExtractor({ mode: 'pdf', script: 'pdf_extract.py', args: [], signal: controller.signal }, { spawn: spawnProcess, platform: 'win32' });
+    const run = runExtractor(
+      { mode: 'pdf', script: 'pdf_extract.py', args: [], signal: controller.signal },
+      { spawn: spawnProcess, platform: 'win32', retryDelaysMs: [10, 10, 10, 10] },
+    );
     if (failure === 'sync' || failure === 'async') {
       assert.equal((await run).code, 0);
       assert.equal(calls, 2);
@@ -213,7 +216,7 @@ for (const failure of ['sync', 'async', 'persistent', 'denied', 'cancelled'] as 
         assert.equal(error.code, 'EXTRACTOR_SPAWN_FAILED');
         assert.equal(error.cause.code, failure === 'denied' ? 'EACCES' : 'UNKNOWN');
         assert.equal(error.cause.errno, -4094);
-        assert.equal(error.spawn_attempts, failure === 'persistent' ? 2 : 1);
+        assert.equal(error.spawn_attempts, failure === 'persistent' ? 5 : 1);
         return true;
       });
     }

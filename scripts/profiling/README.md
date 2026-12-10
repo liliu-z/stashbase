@@ -40,6 +40,16 @@ scenarios use React's development build, so their absolute times are inflated:
 compare ratios between labels. Only `budgets` measures the production build
 against fixed limits.
 
+`profile:compare` shows each metric's median across runs and its min–max
+range, per `case` when a scenario records several. It marks a metric
+`unstable` when the coefficient of variation across runs is above 10%. With
+two labels it adds a verdict for timings and memory (metrics ending in `Ms` or
+`Mb`): **regression** when the second label's median is more than 20% worse
+and the two ranges do not overlap, **improvement** the other way round, and
+otherwise **no measurable change**. An unstable metric, or one with fewer than
+two runs per label, gets no verdict: re-run it on a quiet machine rather than
+compare it. The last line lists the regressions.
+
 To profile an older commit, use a worktree. It needs `node_modules`,
 `renderer/node_modules` and `python/.venv.nosync`, so symlink them from the
 main checkout. Copy `scripts/profiling/` in if it is missing at that commit.
@@ -85,6 +95,14 @@ and each caller's number of changes. Phase timings sum bind, source inventory,
 index inventory, and projection calls across the scans. The first single
 request immediately follows the initial index build and can still pay for
 background index work, so compare bursts separately from that measurement.
+
+## Link planning for a project move
+
+Run `node --import tsx --import ./server/__tests__/isolated-home.ts scripts/profiling/project-move.mjs --label before`
+and repeat with `--label after`. The planner reads 2,400 Markdown and HTML files
+and verifies every affected link. Each run reports `planningMs` in
+`profiling.nosync/project-move/results.jsonl`. Use the same `--files` and
+`--runs` in both checkouts. Publication and indexing are outside this measurement.
 
 ## What the harness guarantees
 
@@ -287,6 +305,175 @@ project. These are controlled coupling/deadline measurements, not real disk
 benchmarks or proof of the reported Windows timeout's cause. The schedule
 regressions separately cover stored switches and synchronous path comparisons.
 
+## Scenario: PDF search
+
+`pnpm profile:pdf-search --label before --download` measures PDF preparation,
+keyword search, prepared reads, host responsiveness and memory over 50
+open-licence research papers. It is the baseline for the MFS removal series:
+run it before and after each change to preparation or keyword search and
+compare both the timings and the results.
+
+The scenario starts the real host headless (no Electron), so it also runs on
+Windows. Settings, app data and the project registry are isolated; no
+provider, account or embedding key is involved. It needs the PDF extractor's
+dependencies, including OCR: run `pnpm setup:python-extract` once. Without
+them, papers whose pages need OCR fail to prepare and the run fails.
+
+**Corpus**
+
+- `pdf-papers.json` lists 50 arXiv papers pinned to exact versions, all CC BY
+  or CC0: computer science, physics, mathematics, biology, economics and
+  statistics; 5 to 91 pages; mathematics, tables and accented author names.
+- The PDFs (about 118 MB) are not committed. `--download` fetches the missing
+  ones into `profiling.nosync/pdf-search/corpus/`, one request every 3.5
+  seconds as arXiv asks, retrying `429`/`503` responses. An interrupted
+  download resumes. `--corpus <path>` uses an existing copy instead. Every
+  file is checked against its pinned SHA-256.
+
+**What it does**
+
+1. Builds a project with one fixed modification time:
+   - the 50 papers under `papers/`;
+   - under `fixtures/`, three image-only PDFs (the first two pages of three
+     papers rendered as images with PyMuPDF, so preparation must use OCR); an
+     HTML file whose body text must match while its markup, style and script
+     must not; and a Word document whose body text must match;
+   - generated Markdown notes: 300 in the default `ordinary` variant, 10,000
+     with `--variant large`, which measures the cost of scanning many
+     direct-text files.
+2. **Preparation**, once per invocation: starts the host, opens the project and
+   waits until every PDF and the Word document is prepared or has failed,
+   through the real scheduler and extractor. As soon as the first paper is
+   prepared, it runs the query set once, **during preparation**, and records
+   each query's time and file count, or its error, and whether preparation was
+   still running when the queries ended. A failed search there is recorded and
+   reported, but does not stop the run.
+3. **Search and reads**, `--runs` times (default 2), each after a host restart:
+   - runs each query in `pdf-search-expected.json` once (first search), then
+     `--repeats` times (default 10) for the median and p95;
+   - reads the prepared text of 10 papers, the three image-only PDFs and the
+     Word document through `/api/project/file`, the route an agent's
+     `read_file` uses, and hashes it;
+   - measures **freshness**: the time from saving a note through the editor's
+     save route, and from writing a new note straight to disk (as another
+     editor or an agent's shell would), until keyword search returns it. No
+     sync is requested; 30 seconds without a result is recorded as `null`.
+     The project is restored afterwards.
+   Queries go through `/api/project/keyword-search`, the Search UI's "By
+   keyword" route. The type-filtered query uses `/api/project/search` in
+   keyword mode, the route of MCP `search_project`.
+4. Checks the known answers in `pdf-search-expected.json` and writes the exact
+   results to `snapshot-<label>.json`. Every run must return the same results
+   as run 1. A query the host answers with an error is kept in the snapshot
+   with that error and fails the known answers, but the run goes on and
+   records everything else; its repeat search is skipped.
+5. Records **responsiveness** and **memory**. A probe loaded into the host
+   (`host-probe.mjs`, no product code) measures the event-loop delay (p50, p99,
+   maximum) and utilisation of each phase: preparation, opening the prepared
+   project, first search, repeat search, reads and freshness. Delays include
+   the 10 ms sampling interval, so an idle loop reads about 10 ms, or about
+   15.6 ms on Windows, whose timers tick every 15.6 ms; a 200 ms stall reads
+   about 215 ms. Memory of the host and its child processes, with Python
+   processes (the MFS daemon and extractors) counted separately, is taken
+   after startup, after preparation, with the prepared project open and idle,
+   and after the searches, together with the host's peak.
+
+The command exits with an error when a source fails to prepare, a known answer
+is wrong, or runs disagree.
+
+**Without MFS**
+
+`pnpm profile:pdf-search --label before --without-mfs` checks the MFS removal
+plan's PR 1 and PR 2: with MFS unavailable, a newly added PDF can still be
+discovered, prepared and read through `read_file`, and keyword search finds it
+and an ordinary note. It starts the host with a daemon command that exits at
+once and a pre-seeded leftover `vector-store.nosync/` directory (simulating an
+upgrading user's old MFS store), opens a small project, adds one paper, asks for
+a sync as a window focus or an agent's reindex would, and waits up to 120 seconds
+for the paper's prepared text. Then it searches by keyword for a word in the
+paper and one in the note. It writes one `without-mfs` record and exits with an
+error when the paper is not readable or either search misses.
+Since PR 1 the paper must become readable: discovery and preparation run before
+the index is bound, so only the sync's index step fails (`syncError` records
+it). Since PR 2 keyword search runs in Node and finds both. Before PR 1 the
+paper was never discovered. It takes under a minute when it passes and uses its
+own `work-without-mfs/` folder.
+
+**Output**
+
+`profiling.nosync/pdf-search/results.jsonl` holds one `preparation` record
+(host startup, time to the first prepared paper and to all prepared sources,
+failed and empty counts, the search during preparation, its event-loop delay,
+memory) and one `search` record per run (first, median and p95 time per query;
+read median and p95; freshness; event-loop delay per phase; memory). Each
+record includes the environment timings depend on: CPU, memory, Node and
+Python versions, AC power, and on Windows whether Defender real-time
+protection is on. Compare timings only between runs on the same machine and
+environment. The `large` variant writes to `profiling.nosync/pdf-search-large/`
+instead, so the two sizes are never compared with each other; pass
+`--variant large` to `--diff` as well.
+
+- Timings: `pnpm profile:compare pdf-search --labels before,after`
+  (`pdf-search-large` for the large variant). Preparation runs once per
+  command, so a verdict on preparation metrics needs at least two commands
+  per label.
+- Results: `pnpm profile:pdf-search --diff before,after` lists every missing or
+  extra file, changed match (page, line, highlight ranges), changed count or
+  truncation, and changed prepared text.
+
+A snapshot difference is not automatically a regression, but the change that
+introduces it must explain it. A known-answer failure is always a defect.
+
+**Reference ranges** (Windows 11, Ryzen 5 5600H, 8 GB, on AC power, Defender
+on, `4260bee4` with MFS. Each variant ran twice: once with five search runs
+and once with one, so two preparations and six search runs per variant. Both
+commands of a variant produced identical snapshots, and the ordinary
+snapshots match the earlier `b889ef7f` baseline.)
+
+| Metric | Ordinary (300 notes) | Large (10,000 notes) |
+|---|---|---|
+| Host startup | 3.3–9.2 s | 3.3–19.5 s |
+| Preparation of 54 sources, first paper / all | 52–60 s / 1,003–1,008 s, 0 failed | 58–61 s / 1,130–1,233 s, 0 failed |
+| Search during preparation (first paper prepared), per query | 0.03–2.5 s, 0 errors | 11 of 14 queries fail with `WaitTimeout` after 35 s; `the`, `network` and the type filter answer in 6.1–7.6 s |
+| Project open (folder open until preparation is idle) | 9.8–10.6 s | 132–137 s |
+| Search that stops at the 500-match limit early (`the`, `network`), median | 220–371 ms | 244–431 ms |
+| Search that reaches the limit late (`Theorem`), median | 2.98–3.02 s | fails with `WaitTimeout` after 35 s |
+| Search that reads every file (rare word, phrase, no match, fixtures), median | 4.11–4.35 s | fails with `WaitTimeout` after 35 s |
+| Type-filtered search, median | 2.99–3.02 s | 3.16–3.19 s |
+| Prepared read, median | 5.0–5.6 ms | 5.3–7.6 ms |
+| Freshness, note saved through the editor | 4.2–4.5 s (about one full search) | not found |
+| Freshness, note written straight to disk | not found within 30 s | not found |
+| Event-loop delay, worst p99 / worst max in any phase | 22.2 ms / 68 ms | 23.3 ms / 72 ms, plus one 237 ms pause in one run's first search |
+| Event-loop utilization | under 0.1; 0.34–0.39 during reads | under 0.1; 0.32–0.43 during reads |
+| Memory before the project opens | one host process, no Python | one host process, no Python |
+| Memory after open, idle (host + Python) | 438–444 MB (224–227 + 206–210) | 450–456 MB (175–182 + 264–268) |
+| `--without-mfs` | fails: the sync returns HTTP 500 "MFS daemon exited" and the new paper is never discovered | not run |
+
+Event-loop delays include the timer interval: an idle loop reads about 15.6 ms
+on Windows. In the large project, every search except `the`, `network` and the
+type filter fails, so those known answers fail too: this is the current
+behavior the baseline records, not a scenario error.
+
+The image-only fixtures are queued before the papers, so the first paper waits
+for their OCR. These ranges were measured before rich extraction worked in
+folders whose path contains a space, as this machine's does: most page batches
+logged "pymupdf4llm rich extraction unavailable" and used the text and OCR
+fallback, so preparation time and results reflect that path.
+
+**Options**
+
+- `--keep` keeps the prepared project, profile and `host.log` under
+  `profiling.nosync/pdf-search/work/` (`pdf-search-large/work/` for the large
+  variant).
+- `--reuse` skips preparation and searches the project a `--keep` run
+  prepared. A run whose preparation did not finish, or that built a different
+  set of sources or note count, is not reused. Preparation takes most of a run (about 16
+  minutes on a 6-core Windows laptop), so use it when only search or reads
+  changed. It writes no `preparation` record.
+- `--variant ordinary|large` (default `ordinary`); `--notes` overrides the
+  variant's note count (at least 1: the freshness check edits the first note).
+- `--port` (default 8191).
+
 ## Scenario: local speech
 
 `pnpm test:speech:native --model /absolute/path/to/parakeet-unified-en-0.6b-Q8_0.gguf`
@@ -369,11 +556,14 @@ Write `<scenario>.mjs` beside `editing.mjs`:
    `reload`, `send` for raw CDP).
 4. Append one JSON line per run to `results.jsonl`, with `scenario`, `label`,
    `run` and `revision`. `compare.mjs` shows any numeric field, including
-   nested ones.
+   nested ones; name timings `…Ms` and memory `…Mb` so they get a verdict.
 5. Stop the app in a `finally` block.
 
 Then add a `profile:<scenario>` script to `package.json` and a section here
 covering what the scenario measures, when to use it, and reference ranges.
-Measurements of host or Python daemon work need tooling beyond renderer CDP,
-such as `--cpu-prof` on the host, event-loop delay, and process memory. Add
-those to the harness when the first scenario needs them.
+For host work, start the host with `hostProbeArguments` and an `'ipc'` stdio
+entry, then call `readHostProbe` from the harness: it returns the event-loop
+delay and utilisation since the previous call, and the host's memory.
+`processTreeMemory` adds the memory of the host's child processes, such as the
+Python daemon and extractors. `pdf-search.mjs` shows both. CPU profiles of the
+host need `--cpu-prof`, which the harness does not add yet.

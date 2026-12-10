@@ -1,0 +1,529 @@
+/**
+ * End-to-end keyword-search, preparation-availability, project-isolation,
+ * mutation-consistency, and MCP verification against a real isolated host.
+ *
+ * Intentionally avoids importing MFS internals (`indexer.mfs.ts`, `mfs-daemon.ts`)
+ * or mocking `retrieval`: every assertion goes through public HTTP and MCP
+ * surfaces so the exact same suite guards behavior before and after MFS removal.
+ */
+import assert from 'node:assert/strict';
+import { execFileSync, spawn } from 'node:child_process';
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import net from 'node:net';
+import os from 'node:os';
+import path from 'node:path';
+import test from 'node:test';
+import { setTimeout as delay } from 'node:timers/promises';
+import { blake3 } from '@noble/hashes/blake3.js';
+import { bytesToHex } from '@noble/hashes/utils.js';
+import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
+import { createProjectMcpServer } from '../mcp/project-server.ts';
+import { isolatedEnvironment } from '../scripts/testing/environment.ts';
+import { fileSymlink } from './__tests__/filesystem-links.ts';
+import { filesystemPath } from './filesystem-path.ts';
+
+const REPO_ROOT = path.resolve(import.meta.dirname, '..');
+
+interface KeywordMatch {
+  line: number;
+  text: string;
+  ranges: Array<[number, number]>;
+  pdfPage?: number;
+}
+
+interface KeywordFile {
+  path: string;
+  totalMatches: number;
+  matches: KeywordMatch[];
+}
+
+interface KeywordSearchResponse {
+  query: string;
+  folder: string;
+  files: KeywordFile[];
+  totalMatches: number;
+  truncated: boolean;
+}
+
+interface ProjectSearchHit {
+  fileName: string;
+  folder: string;
+  path: string;
+  content: string;
+  line?: number;
+  pdfPage?: number;
+}
+
+interface ProjectSearchResponse {
+  mode: string;
+  folder: string;
+  hits: ProjectSearchHit[];
+  truncated?: boolean;
+}
+
+async function freePort(): Promise<number> {
+  return new Promise((resolve, reject) => {
+    const srv = net.createServer();
+    srv.once('error', reject);
+    srv.listen(0, '127.0.0.1', () => {
+      const addr = srv.address();
+      if (!addr || typeof addr === 'string') {
+        srv.close(() => reject(new Error('Could not acquire ephemeral port')));
+        return;
+      }
+      const { port } = addr;
+      srv.close(() => resolve(port));
+    });
+  });
+}
+
+async function startIsolatedHost(profileDir: string): Promise<{
+  origin: string;
+  localDataRoot: string;
+  stop: () => Promise<void>;
+}> {
+  for (const dir of ['home', 'data', 'config']) {
+    fs.mkdirSync(path.join(profileDir, dir), { recursive: true });
+  }
+  const port = await freePort();
+  const token = crypto.randomBytes(16).toString('hex');
+  const env: NodeJS.ProcessEnv = { ...isolatedEnvironment(profileDir), STASHBASE_SHUTDOWN_TOKEN: token, STASHBASE_DEV_VITE: '1' };
+  delete env.ELECTRON_RUN_AS_NODE;
+  const localDataRoot = env.STASHBASE_LOCAL_DATA_ROOT!;
+
+  const logFile = path.join(profileDir, 'host.log');
+  const fd = fs.openSync(logFile, 'a');
+  const child = spawn(process.execPath, ['--import', 'tsx', 'server/index.ts', `--port=${port}`], {
+    cwd: REPO_ROOT,
+    env,
+    stdio: ['ignore', fd, fd],
+    windowsHide: true,
+    detached: process.platform !== 'win32',
+  });
+  fs.closeSync(fd);
+
+  const origin = `http://127.0.0.1:${port}`;
+  const childExited = () => child.exitCode !== null || child.signalCode !== null;
+  const stop = async () => {
+    if (childExited()) return;
+    const exited = new Promise<void>((resolve) => child.once('exit', () => resolve()));
+    await fetch(`${origin}/api/internal/shutdown`, {
+      method: 'POST',
+      headers: { 'x-stashbase-shutdown-token': token },
+    }).catch(() => undefined);
+    const closed = await Promise.race([exited.then(() => true), delay(15_000, undefined, { ref: false }).then(() => false)]);
+    if (closed) return;
+    try {
+      if (process.platform === 'win32') {
+        execFileSync('taskkill', ['/pid', String(child.pid), '/T', '/F'], { stdio: 'ignore' });
+      } else if (child.pid) {
+        process.kill(-child.pid, 'SIGKILL');
+      }
+    } catch {
+      // Already exited.
+    }
+    if (!childExited()) await exited;
+  };
+
+  const deadline = performance.now() + 60_000;
+  try {
+    for (;;) {
+      if (childExited()) {
+        const tail = fs.existsSync(logFile) ? fs.readFileSync(logFile, 'utf8').slice(-4000) : '';
+        throw new Error(`Host exited early (${child.signalCode ?? child.exitCode}).\n${tail}`);
+      }
+      if (performance.now() > deadline) {
+        const tail = fs.existsSync(logFile) ? fs.readFileSync(logFile, 'utf8').slice(-4000) : '';
+        throw new Error(`Host did not answer /api/health within 60s.\n${tail}`);
+      }
+      try {
+        const res = await fetch(`${origin}/api/health`, { signal: AbortSignal.timeout(1000) });
+        if (res.ok) break;
+      } catch {
+        // Not listening yet.
+      }
+      await delay(100);
+    }
+  } catch (err) {
+    await stop();
+    throw err;
+  }
+  return { origin, localDataRoot, stop };
+}
+
+async function api<T = unknown>(
+  origin: string,
+  method: string,
+  route: string,
+  body?: unknown,
+): Promise<{ status: number; json: T }> {
+  const res = await fetch(`${origin}${route}`, {
+    method,
+    headers: body !== undefined ? { 'content-type': 'application/json' } : undefined,
+    body: body !== undefined ? JSON.stringify(body) : undefined,
+    signal: AbortSignal.timeout(60_000),
+  });
+  const text = await res.text();
+  let json: unknown = text;
+  try { json = JSON.parse(text); } catch { /* non-JSON body */ }
+  return { status: res.status, json: json as T };
+}
+
+async function apiOk<T = unknown>(origin: string, method: string, route: string, body?: unknown): Promise<T> {
+  const { status, json } = await api<T>(origin, method, route, body);
+  assert.ok(
+    status >= 200 && status < 300,
+    `${method} ${route} expected 2xx, got ${status}: ${JSON.stringify(json).slice(0, 400)}`,
+  );
+  return json;
+}
+
+async function keywordSearch(
+  origin: string,
+  folder: string,
+  query: string,
+  extra: Record<string, unknown> = {},
+): Promise<KeywordSearchResponse> {
+  return apiOk<KeywordSearchResponse>(origin, 'POST', '/api/project/keyword-search', {
+    folder,
+    query,
+    ...extra,
+  });
+}
+
+function hitPaths(response: KeywordSearchResponse): string[] {
+  return response.files.map((file) => file.path.replaceAll('\\', '/')).sort();
+}
+
+/** Seed a fresh, complete derived note for a PDF source in the isolated host's
+ * app data dir so search & PDF page locator assertions run without needing
+ * optional PyMuPDF/OCR packages in CI. */
+function seedPreparedPdf(localDataRoot: string, pdfPath: string, derivedMarkdown: string): void {
+  fs.mkdirSync(path.dirname(pdfPath), { recursive: true });
+  fs.writeFileSync(pdfPath, '%PDF-1.4\n%%EOF\n');
+  const sourceTime = new Date('2026-01-01T00:00:00Z');
+  fs.utimesSync(pdfPath, sourceTime, sourceTime);
+
+  const canonical = filesystemPath.absolute(pdfPath);
+  const key = bytesToHex(blake3(new TextEncoder().encode(canonical))).slice(0, 32);
+  const derivedRoot = path.join(localDataRoot, 'derived.nosync');
+  fs.mkdirSync(derivedRoot, { recursive: true });
+  const manifestFile = path.join(derivedRoot, 'manifest.json');
+  const manifest: Record<string, string> = fs.existsSync(manifestFile)
+    ? JSON.parse(fs.readFileSync(manifestFile, 'utf8'))
+    : {};
+  manifest[key] = canonical;
+  fs.writeFileSync(manifestFile, JSON.stringify(manifest, null, 2));
+
+  const noteFile = path.join(derivedRoot, `${key}.md`);
+  fs.writeFileSync(noteFile, `${derivedMarkdown}\n<!-- stashbase-pdf-conversion: complete -->\n`, 'utf8');
+  const derivedTime = new Date('2026-01-02T00:00:00Z');
+  fs.utimesSync(noteFile, derivedTime, derivedTime);
+}
+
+test('real host keyword search preserves isolation, query semantics, mutations, resilience, and MCP', { timeout: 120_000 }, async (t) => {
+  const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'stashbase-kw-e2e-'));
+  const profileDir = path.join(scratch, 'profile');
+  const projectsRoot = path.join(scratch, 'projects');
+  fs.mkdirSync(projectsRoot, { recursive: true });
+
+  const host = await startIsolatedHost(profileDir);
+  t.after(async () => {
+    await host.stop();
+    fs.rmSync(scratch, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+  });
+
+  const openAndSync = async (folder: string) => {
+    await apiOk(host.origin, 'POST', '/api/projects/open', { path: folder });
+    await apiOk(host.origin, 'POST', `/api/sync?${new URLSearchParams({ folder, fresh: 'true' })}`);
+  };
+
+  // ---------- 1. Multi-project isolation, nested folders, hidden/symlink exclusion & removal ----------
+  const alpha = path.join(projectsRoot, 'Alpha');
+  const sub = path.join(alpha, 'SubProject');
+  const beta = path.join(projectsRoot, 'Beta');
+  const unicodeProject = path.join(projectsRoot, '项目 空间');
+  const outsideFile = path.join(scratch, 'outside-secret.md');
+  fs.mkdirSync(path.join(alpha, '.private'), { recursive: true });
+  fs.mkdirSync(sub, { recursive: true });
+  fs.mkdirSync(beta, { recursive: true });
+  fs.mkdirSync(unicodeProject, { recursive: true });
+
+  fs.writeFileSync(path.join(alpha, 'own.md'), '# Alpha\n\nISOLATION_BEACON_42 alpha_only_marker\n');
+  fs.writeFileSync(path.join(alpha, '.private', 'hidden.md'), 'ISOLATION_BEACON_42 hidden_dir_leak\n');
+  fs.writeFileSync(path.join(sub, 'child.md'), '# Sub\n\nISOLATION_BEACON_42 child_only_marker\n');
+  fs.writeFileSync(path.join(beta, 'other.md'), '# Beta\n\nISOLATION_BEACON_42 beta_only_marker\n');
+  fs.writeFileSync(path.join(unicodeProject, 'note.md'), '# Unicode Folder\n\nunicode_folder_beacon\n');
+  fs.writeFileSync(outsideFile, 'ISOLATION_BEACON_42 outside_symlink_leak\n');
+  const hasOutsideSymlink = fileSymlink(outsideFile, path.join(alpha, 'escape-link.md'), t);
+
+  // Open parent first, then nested child, sibling, and Unicode folder.
+  await openAndSync(alpha);
+  await openAndSync(sub);
+  await openAndSync(beta);
+  await openAndSync(unicodeProject);
+
+  // Re-sync Alpha after SubProject is registered so nested ownership is respected.
+  await apiOk(host.origin, 'POST', `/api/sync?${new URLSearchParams({ folder: alpha, fresh: 'true' })}`);
+
+  const alphaHits = await keywordSearch(host.origin, alpha, 'ISOLATION_BEACON_42');
+  assert.deepEqual(hitPaths(alphaHits), ['own.md'], 'Alpha search must exclude Beta, nested SubProject, hidden dirs, and outside symlinks');
+  assert.deepEqual(hitPaths(await keywordSearch(host.origin, alpha, 'beta_only_marker')), []);
+  assert.deepEqual(hitPaths(await keywordSearch(host.origin, alpha, 'hidden_dir_leak')), []);
+  if (hasOutsideSymlink) {
+    assert.deepEqual(hitPaths(await keywordSearch(host.origin, alpha, 'outside_symlink_leak')), []);
+  }
+  assert.deepEqual(hitPaths(await keywordSearch(host.origin, sub, 'ISOLATION_BEACON_42')), ['child.md']);
+  assert.deepEqual(hitPaths(await keywordSearch(host.origin, beta, 'ISOLATION_BEACON_42')), ['other.md']);
+  assert.deepEqual(hitPaths(await keywordSearch(host.origin, unicodeProject, 'unicode_folder_beacon')), ['note.md']);
+
+  // Trailing-space folder name (POSIX only; Windows strips trailing spaces from directory names).
+  if (process.platform !== 'win32') {
+    const trailing = path.join(projectsRoot, 'TrailingSpace ');
+    fs.mkdirSync(trailing, { recursive: true });
+    fs.writeFileSync(path.join(trailing, 'memo.md'), 'trailing_space_project_token\n');
+    await openAndSync(trailing);
+    assert.deepEqual(hitPaths(await keywordSearch(host.origin, trailing, 'trailing_space_project_token')), ['memo.md']);
+  }
+
+  // Removing parent project must reject future searches on parent while preserving nested child.
+  await apiOk(host.origin, 'POST', '/api/projects/remove', { path: alpha });
+  const removedSearch = await api(host.origin, 'POST', '/api/project/keyword-search', {
+    folder: alpha,
+    query: 'ISOLATION_BEACON_42',
+  });
+  assert.ok(removedSearch.status >= 400 && removedSearch.status < 500, `Expected 4xx for removed project, got ${removedSearch.status}`);
+  assert.deepEqual(hitPaths(await keywordSearch(host.origin, sub, 'ISOLATION_BEACON_42')), ['child.md']);
+
+  // ---------- 2. Query semantics, UTF-16 ranges, encodings, HTML stripping, PDF page locators, filters, resilience ----------
+  const lab = path.join(projectsRoot, 'SearchLab');
+  fs.mkdirSync(path.join(lab, 'notes'), { recursive: true });
+  fs.mkdirSync(path.join(lab, 'data'), { recursive: true });
+  fs.mkdirSync(path.join(lab, 'web'), { recursive: true });
+  fs.mkdirSync(path.join(lab, 'papers'), { recursive: true });
+
+  const regexLiteral = 'price[0].calc(a+b)?$9*';
+  fs.writeFileSync(
+    path.join(lab, 'notes', 'semantics.md'),
+    [
+      '# Query Semantics',
+      `Literal formula: ${regexLiteral} end`,
+      'Case samples: QuartzToken and QUARTZTOKEN',
+      'Word samples: flintlock vs (flint) here',
+      'Chinese line: 这里是中文检索锚点用于高亮校验',
+      'Accented line: Morning café review',
+      '',
+    ].join('\n'),
+    'utf8',
+  );
+  fs.writeFileSync(path.join(lab, 'data', 'records.json'), JSON.stringify({ key: 'json_payload_beacon' }, null, 2));
+  fs.writeFileSync(path.join(lab, 'data', 'table.csv'), 'col,val\nrow1,csv_cell_beacon\n');
+
+  // Windows-1252 HTML: 0xe9 is 'é' in CP1252 (not valid UTF-8). Body matches, style/script/tags do not.
+  const cp1252Html = Buffer.concat([
+    Buffer.from(
+      '<!doctype html><html><head><style>.trapstyle_xyz { color: red; }</style>'
+      + '<script>const trapscript_xyz = 1;</script></head>'
+      + '<body><div class="trapclass_xyz"><p>Legacy caf',
+      'ascii',
+    ),
+    Buffer.from([0xe9]),
+    Buffer.from(' win1252_html_beacon</p></div></body></html>', 'ascii'),
+  ]);
+  fs.writeFileSync(path.join(lab, 'web', 'legacy.html'), cp1252Html);
+
+  // UTF-16 LE with BOM plain text.
+  const utf16Text = Buffer.concat([
+    Buffer.from([0xff, 0xfe]),
+    Buffer.from('Legacy UTF-16 line with utf16_txt_beacon\r\n', 'utf16le'),
+  ]);
+  fs.writeFileSync(path.join(lab, 'notes', 'legacy-utf16.txt'), utf16Text);
+
+  // Poison / non-indexable files alongside healthy files.
+  fs.writeFileSync(path.join(lab, 'notes', 'empty.md'), '');
+  fs.writeFileSync(path.join(lab, 'notes', 'whitespace.txt'), '   \n\t  \n');
+  fs.writeFileSync(path.join(lab, 'notes', 'undecodable.txt'), Buffer.from([0x6e, 0x65, 0x81, 0x64, 0x6c, 0x65]));
+  fs.writeFileSync(path.join(lab, 'notes', 'clip.wav'), 'RIFF....WAVEfmt media_should_not_index');
+
+  // Pre-prepared multi-page PDF with page markers.
+  seedPreparedPdf(
+    host.localDataRoot,
+    path.join(lab, 'papers', 'brief.pdf'),
+    [
+      '<!-- stashbase-pdf-page: 1 -->',
+      '# Page 1',
+      'Abstract intro paragraph.',
+      '',
+      '<!-- stashbase-pdf-page: 2 -->',
+      '# Page 2',
+      'Findings mention pdf_page_two_beacon clearly.',
+    ].join('\n'),
+  );
+
+  // Unreadable subtree (POSIX non-root only).
+  const canChmodDeny = process.platform !== 'win32' && typeof process.getuid === 'function' && process.getuid() !== 0;
+  const lockedDir = path.join(lab, 'locked');
+  if (canChmodDeny) {
+    fs.mkdirSync(lockedDir, { recursive: true });
+    fs.writeFileSync(path.join(lockedDir, 'recovered.md'), 'locked_dir_recovery_beacon\n');
+    fs.chmodSync(lockedDir, 0o000);
+    t.after(() => {
+      try { fs.chmodSync(lockedDir, 0o755); } catch { /* already restored or removed */ }
+    });
+  }
+
+  await openAndSync(lab);
+
+  // Regex metacharacters match literally with exact UTF-16 range.
+  const regexRes = await keywordSearch(host.origin, lab, regexLiteral);
+  assert.deepEqual(hitPaths(regexRes), ['notes/semantics.md']);
+  const regexMatch = regexRes.files[0]!.matches[0]!;
+  assert.equal(regexMatch.text.slice(...regexMatch.ranges[0]!), regexLiteral);
+
+  // Smart case vs case_strict.
+  const smartRes = await keywordSearch(host.origin, lab, 'quartztoken', { case_strict: false });
+  assert.equal(smartRes.files[0]?.matches[0]?.ranges.length, 2, 'lowercase query should match both QuartzToken and QUARTZTOKEN');
+  const strictRes = await keywordSearch(host.origin, lab, 'QuartzToken', { case_strict: true });
+  assert.equal(strictRes.files[0]?.matches[0]?.ranges.length, 1, 'case_strict query should match only QuartzToken');
+  assert.equal(
+    strictRes.files[0]!.matches[0]!.text.slice(...strictRes.files[0]!.matches[0]!.ranges[0]!),
+    'QuartzToken',
+  );
+
+  // Whole word.
+  const wholeRes = await keywordSearch(host.origin, lab, 'flint', { whole_word: true });
+  assert.deepEqual(hitPaths(wholeRes), ['notes/semantics.md']);
+  assert.equal(wholeRes.files[0]!.matches[0]!.ranges.length, 1, 'whole_word must skip flintlock and match (flint)');
+  assert.equal(wholeRes.files[0]!.matches[0]!.text.slice(...wholeRes.files[0]!.matches[0]!.ranges[0]!), 'flint');
+
+  // CJK & accented Unicode highlight UTF-16 indices.
+  const cjkQuery = '中文检索锚点';
+  const cjkRes = await keywordSearch(host.origin, lab, cjkQuery);
+  assert.deepEqual(hitPaths(cjkRes), ['notes/semantics.md']);
+  const cjkMatch = cjkRes.files[0]!.matches[0]!;
+  assert.equal(cjkMatch.text.slice(...cjkMatch.ranges[0]!), cjkQuery);
+
+  // Legacy encodings + HTML stripping.
+  assert.deepEqual(hitPaths(await keywordSearch(host.origin, lab, 'win1252_html_beacon')), ['web/legacy.html']);
+  assert.deepEqual(hitPaths(await keywordSearch(host.origin, lab, 'café')), ['notes/semantics.md', 'web/legacy.html']);
+  assert.deepEqual(hitPaths(await keywordSearch(host.origin, lab, 'trapstyle_xyz')), []);
+  assert.deepEqual(hitPaths(await keywordSearch(host.origin, lab, 'trapscript_xyz')), []);
+  assert.deepEqual(hitPaths(await keywordSearch(host.origin, lab, 'trapclass_xyz')), []);
+  assert.deepEqual(hitPaths(await keywordSearch(host.origin, lab, 'utf16_txt_beacon')), ['notes/legacy-utf16.txt']);
+  assert.deepEqual(hitPaths(await keywordSearch(host.origin, lab, 'media_should_not_index')), []);
+
+  // Multi-format & PDF page locator (.csv is viewer-only, not in direct-text search admission).
+  assert.deepEqual(hitPaths(await keywordSearch(host.origin, lab, 'json_payload_beacon')), ['data/records.json']);
+  assert.deepEqual(hitPaths(await keywordSearch(host.origin, lab, 'csv_cell_beacon')), []);
+  const pdfRes = await keywordSearch(host.origin, lab, 'pdf_page_two_beacon');
+  assert.deepEqual(hitPaths(pdfRes), ['papers/brief.pdf']);
+  assert.equal(pdfRes.files[0]!.matches[0]!.pdfPage, 2, 'PDF keyword hit must report page 2');
+
+  // Permission recovery on POSIX.
+  if (canChmodDeny) {
+    assert.deepEqual(hitPaths(await keywordSearch(host.origin, lab, 'locked_dir_recovery_beacon')), []);
+    fs.chmodSync(lockedDir, 0o755);
+    await apiOk(host.origin, 'POST', `/api/sync?${new URLSearchParams({ folder: lab, fresh: 'true' })}`);
+    assert.deepEqual(hitPaths(await keywordSearch(host.origin, lab, 'locked_dir_recovery_beacon')), ['locked/recovered.md']);
+  }
+
+  // ---------- 3. File & folder mutations -> live search consistency ----------
+  const mutDir = path.join(lab, 'mutable');
+  fs.mkdirSync(mutDir, { recursive: true });
+  const editRel = 'mutable/draft.md';
+  fs.writeFileSync(path.join(lab, editRel), '# Draft\n\ninitial_edit_token\n');
+  await apiOk(host.origin, 'POST', `/api/sync?${new URLSearchParams({ folder: lab, fresh: 'true' })}`);
+  assert.deepEqual(hitPaths(await keywordSearch(host.origin, lab, 'initial_edit_token')), [editRel]);
+
+  // Edit via editor save route.
+  await apiOk(host.origin, 'PUT', `/api/files/${editRel}?${new URLSearchParams({ folder: lab })}`, {
+    content: '# Draft\n\nupdated_edit_token\n',
+    overwrite: true,
+  });
+  assert.deepEqual(hitPaths(await keywordSearch(host.origin, lab, 'updated_edit_token')), [editRel]);
+  assert.deepEqual(hitPaths(await keywordSearch(host.origin, lab, 'initial_edit_token')), []);
+
+  // Move / rename single file via project file move route.
+  const movedRel = 'mutable/renamed.md';
+  await apiOk(host.origin, 'PATCH', '/api/project/file/move', {
+    path: path.join(lab, editRel),
+    new_path: path.join(lab, movedRel),
+    cascade: false,
+  });
+  assert.deepEqual(hitPaths(await keywordSearch(host.origin, lab, 'updated_edit_token')), [movedRel]);
+
+  // Rename directory via folder PATCH route (active folder = lab).
+  await apiOk(host.origin, 'POST', '/api/projects/open', { path: lab });
+  await apiOk(host.origin, 'PATCH', `/api/folders/mutable?${new URLSearchParams({ folder: lab })}`, {
+    new_name: 'renamed-dir',
+    cascade: false,
+  });
+  assert.deepEqual(hitPaths(await keywordSearch(host.origin, lab, 'updated_edit_token')), ['renamed-dir/renamed.md']);
+
+  // Delete single file via project delete route.
+  await apiOk(
+    host.origin,
+    'DELETE',
+    `/api/project/file?${new URLSearchParams({ path: path.join(lab, 'renamed-dir', 'renamed.md') })}`,
+  );
+  assert.deepEqual(hitPaths(await keywordSearch(host.origin, lab, 'updated_edit_token')), []);
+
+  // Delete entire directory via folder DELETE route.
+  fs.writeFileSync(path.join(lab, 'renamed-dir', 'inside.md'), 'folder_delete_beacon\n');
+  await apiOk(host.origin, 'POST', `/api/sync?${new URLSearchParams({ folder: lab, fresh: 'true' })}`);
+  assert.deepEqual(hitPaths(await keywordSearch(host.origin, lab, 'folder_delete_beacon')), ['renamed-dir/inside.md']);
+  await apiOk(host.origin, 'DELETE', `/api/folders/renamed-dir?${new URLSearchParams({ folder: lab })}`);
+  assert.deepEqual(hitPaths(await keywordSearch(host.origin, lab, 'folder_delete_beacon')), []);
+
+  // External deletion must disappear from keyword search even BEFORE manual sync.
+  const extGone = path.join(lab, 'notes', 'external-gone.md');
+  fs.writeFileSync(extGone, 'external_delete_beacon\n');
+  await apiOk(host.origin, 'POST', `/api/sync?${new URLSearchParams({ folder: lab, fresh: 'true' })}`);
+  assert.deepEqual(hitPaths(await keywordSearch(host.origin, lab, 'external_delete_beacon')), ['notes/external-gone.md']);
+  fs.rmSync(extGone);
+  assert.deepEqual(hitPaths(await keywordSearch(host.origin, lab, 'external_delete_beacon')), []);
+
+  // ---------- 4. Real MCP search_project + read_file end-to-end (no mocked retrieval) ----------
+  const [fromClient, fromServer] = InMemoryTransport.createLinkedPair();
+  const mcpServer = createProjectMcpServer({ webBase: host.origin });
+  const mcpClient = new Client({ name: 'keyword-e2e-client', version: '1.0.0' });
+  t.after(async () => {
+    await mcpClient.close();
+    await mcpServer.close();
+  });
+  await mcpServer.connect(fromServer);
+  await mcpClient.connect(fromClient);
+
+  const parseMcpJson = <T>(toolResult: Awaited<ReturnType<Client['callTool']>>): T => {
+    assert.notEqual(toolResult.isError, true, `MCP tool failed: ${JSON.stringify(toolResult)}`);
+    const content = toolResult.content as Array<{ type: string; text?: string }>;
+    const text = content.find((entry) => entry.type === 'text')?.text ?? '';
+    return JSON.parse(text) as T;
+  };
+
+  // Type-filtered PDF search over real MCP -> returns pdfPage: 2.
+  const mcpPdf = parseMcpJson<ProjectSearchResponse>(await mcpClient.callTool({
+    name: 'search_project',
+    arguments: { query: 'pdf_page_two_beacon', folder: lab, mode: 'keyword', types: ['pdf'] },
+  }));
+  assert.equal(mcpPdf.hits.length, 1);
+  assert.equal(mcpPdf.hits[0]?.path.replaceAll('\\', '/'), 'papers/brief.pdf');
+  assert.equal(mcpPdf.hits[0]?.pdfPage, 2);
+
+  // Scoped path_prefix search over real MCP -> returns only files under data/.
+  const mcpScoped = parseMcpJson<ProjectSearchResponse>(await mcpClient.callTool({
+    name: 'search_project',
+    arguments: { query: 'json_payload_beacon', folder: lab, mode: 'keyword', path_prefix: path.join(lab, 'data'), types: ['data'] },
+  }));
+  assert.deepEqual(mcpScoped.hits.map((hit) => hit.path.replaceAll('\\', '/')), ['data/records.json']);
+
+  // Follow-up read_file on the prepared PDF hit returns derived content.
+  const mcpRead = parseMcpJson<{ content: string; derived?: boolean }>(await mcpClient.callTool({
+    name: 'read_file',
+    arguments: { path: path.join(lab, 'papers', 'brief.pdf') },
+  }));
+  assert.equal(mcpRead.derived, true);
+  assert.match(mcpRead.content, /pdf_page_two_beacon/);
+});

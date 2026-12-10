@@ -5,11 +5,12 @@ import type { ErrorRequestHandler, RequestHandler } from 'express';
 import { errorDiagnostic } from './error-diagnostics.ts';
 import { telemetry } from './telemetry.ts';
 import { setLogErrorReporter } from './log.ts';
-import { AGENT_TOOL_RESULT_LIMIT, type ErrorContext, type AgentTurnStage, type AgentToolResult } from '../shared/protocols/http/telemetry.ts';
+import { AGENT_TOOL_RESULT_LIMIT, type ErrorContext, type AgentTurnStage, type AgentToolResult, type TelemetryEvent } from '../shared/protocols/http/telemetry.ts';
 import { agentClientEventSchema, type AgentServerEvent } from '../shared/protocols/websocket/agent-session.ts';
 import { HTTP_REQUEST_ID_HEADER, httpDiagnosticRoute, validHttpRequestId } from '../shared/protocols/http/request-diagnostics.ts';
 import { writeDiagnosticErrorIds, attachWriteDiagnosticErrorIds } from './write-diagnostic-context.ts';
 import { writeDiagnostics } from './write-diagnostics.ts';
+import { shellOperation } from './default-agent-permissions.ts';
 
 /** One fixed feature name, never a dynamic route, query, body, or file path. */
 const FEATURES = new Set(['account', 'agents', 'agent', 'project', 'upload', 'asset', 'asset-derived', 'appearance', 'attach', 'embedder', 'files',
@@ -124,7 +125,8 @@ export const unhandledHttpError: ErrorRequestHandler = (error: unknown, _req, re
 /** Installation has its own terminal event. Runtime events carry only their
  * error sentence; tool inputs, outputs, prompts, and replies never enter here. */
 const validTurnId = (id: string) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id);
-const agentStates = new WeakMap<object, { runtime?: NonNullable<ErrorContext['runtime']>; interrupted: boolean; closing: boolean; finished?: boolean; lastError?: string; stage?: AgentTurnStage; tools?: Map<string, AgentToolResult['category']>; completedTools?: Set<string> }>();
+type ObservedTool = Pick<AgentToolResult, 'category' | 'operation'>;
+const agentStates = new WeakMap<object, { runtime?: NonNullable<ErrorContext['runtime']>; interrupted: boolean; closing: boolean; finished?: boolean; lastError?: string; stage?: AgentTurnStage; tools?: Map<string, ObservedTool>; completedTools?: Set<string> }>();
 const agentCaptures = new WeakMap<object, ReturnType<typeof telemetry.scoped>>();
 const agentProcessSnapshots = new WeakMap<object, () => NonNullable<ErrorContext['context']>>();
 const agentDiagnostics = new WeakMap<object, Omit<ErrorContext, 'source' | 'operation' | 'runtime'>>();
@@ -197,9 +199,17 @@ export function observeAgentSocketDrop(connection: AgentRuntimeSocket, code?: nu
     context: { ...details?.context, ...agentProcessSnapshots.get(connection)?.(), ...drop } });
 }
 
-export function agentSocketReattached(connection: AgentRuntimeSocket, connectionId?: string): void {
+export function agentSocketReattached(connection: AgentRuntimeSocket, connectionId: string | undefined, frames: number): void {
   detachedAgentSockets.delete(connection);
-  updateAgentDiagnosticContext(connection, { connection_id: connectionId && validTurnId(connectionId) ? connectionId : randomUUID() });
+  const details = agentDiagnostics.get(connection);
+  const previous = details?.context?.connection_id;
+  const runtime = agentStates.get(connection)?.runtime;
+  const next = connectionId && validTurnId(connectionId) ? connectionId : randomUUID();
+  updateAgentDiagnosticContext(connection, { connection_id: next });
+  if (previous && runtime) agentCaptures.get(connection)?.({
+    event: 'agent_connection_reattached', runtime, turn_id: details?.turn_id,
+    previous_connection_id: previous, connection_id: next, replayed_frames: frames,
+  });
 }
 
 /** Read pending method names at socket closure, before the runtime disposes RPCs. */
@@ -294,7 +304,7 @@ function toolWriteCorrelation(content: string) {
 }
 
 /** Native adapters expose both MCP names and display names. Classify only the
- * name; arguments, file paths and outputs never inform exported workload. */
+ * name for the original workload categories. */
 function toolCategory(raw: string): AgentToolResult['category'] {
   const name = raw.replace(/^mcp__.+?__|^stashbase_/i, '').replace(/^.*:/, '');
   return /^(read|read_file|view_file|view_file_outline)$/i.test(name) ? 'read'
@@ -302,6 +312,26 @@ function toolCategory(raw: string): AgentToolResult['category'] {
     : /^(bash|shell|run_command|command_status)$/i.test(name) ? 'shell'
     : /^(grep|glob|list|search|search_project|semantic_search|keyword_search|web[ _]?search|web[ _]?fetch|grep_search|find_by_name|list_dir|search_web|read_url_content)$/i.test(name) ? 'search'
     : /^(task|agent|spawn_agent)$/i.test(name) ? 'agent' : 'other';
+}
+
+export function agentToolOperation(raw: string, input: Record<string, unknown>): ObservedTool['operation'] {
+  const name = raw.replace(/^.*:/, '');
+  if (/(?:^|:)(?:mcp__stashbase__|stashbase[:_])read_file$/i.test(raw)) return 'project_read';
+  if (/(?:^|:)(?:mcp__stashbase__|stashbase[:_])move_file$/i.test(raw)) return 'move';
+  if (/^(?:read|read_file|view_file)$/i.test(name)) return 'native_read';
+  if (toolCategory(name) === 'shell') {
+    return shellOperation(typeof input.command === 'string' ? input.command : undefined);
+  }
+  return undefined;
+}
+
+type AgentPermissionObservation = Extract<TelemetryEvent, { event: 'agent_permission_result' }>;
+export function observeAgentPermission(connection: object, fields: Pick<AgentPermissionObservation,
+  'decision' | 'permission_mode' | 'tool_operation'>): void {
+  const turnId = agentDiagnostics.get(connection)?.turn_id;
+  if (turnId) agentCaptures.get(connection)?.({
+    event: 'agent_permission_result', runtime: 'stashbase', turn_id: turnId, ...fields,
+  });
 }
 
 export function reportAgentRuntimeError(runtime: NonNullable<ErrorContext['runtime']>, event: AgentServerEvent, connection?: object, cause?: unknown): void {
@@ -314,7 +344,7 @@ export function reportAgentRuntimeError(runtime: NonNullable<ErrorContext['runti
       if (state) {
         state.tools ??= new Map();
         if (!state.tools.has(event.id) && state.tools.size >= AGENT_TOOL_RESULT_LIMIT) state.tools.delete(state.tools.keys().next().value!);
-        state.tools.set(event.id, toolCategory(event.name));
+        state.tools.set(event.id, { category: toolCategory(event.name), operation: agentToolOperation(event.name, event.input) });
       }
     }
     if (event.t === 'permission') agentDiagnosticStage(connection, 'waiting_permission');
@@ -326,9 +356,10 @@ export function reportAgentRuntimeError(runtime: NonNullable<ErrorContext['runti
     else telemetry.captureError(error, details);
   };
   const duplicateToolResult = event.t === 'tool-result' && state?.completedTools?.has(event.id);
+  const tool = event.t === 'tool-result' ? state?.tools?.get(event.id) : undefined;
   if (event.t === 'tool-result' && !duplicateToolResult) {
     telemetry.observeTurn(context.turn_id, { tool_result: {
-      call_id: event.id, category: state?.tools?.get(event.id) ?? 'other', outcome: event.isError ? 'failed' : 'success',
+      call_id: event.id, category: tool?.category ?? 'other', operation: tool?.operation, outcome: event.isError ? 'failed' : 'success',
     } });
     if (state && event.id && event.id.length <= 512) {
       state.completedTools ??= new Set();
@@ -349,7 +380,7 @@ export function reportAgentRuntimeError(runtime: NonNullable<ErrorContext['runti
     const writeCorrelation = candidate && writeDiagnostics.linkTool(candidate, event.id, { turn_id: context.turn_id, runtime }) ? candidate : undefined;
     // Tool output can contain source text. Export only fixed categories, never the matched text.
     capture({ message: 'Agent tool call failed', code: 'AGENT_TOOL_FAILED' }, { ...context,
-      context: { ...context.context, tool_call_id: event.id, tool_category: state?.tools?.get(event.id) ?? 'other',
+      context: { ...context.context, tool_call_id: event.id, tool_category: tool?.category ?? 'other', tool_operation: tool?.operation,
         ...(writeCorrelation ?? {}), diagnostic_correlation: writeCorrelation ? 'linked' : 'unavailable',
         tool_failure_kind: toolFailureKind(event.content) },
       source: 'agent', operation: 'tool', runtime });

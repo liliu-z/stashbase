@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vite-plus/test';
 
@@ -6,6 +6,7 @@ import type { AgentContextItem, ContextValidation } from '@/features/agent/domai
 import { expectNoA11yViolations } from '@/test/axe';
 
 import { DraftSourceTiles, isVisualSource, SentContextTiles } from './context-tiles';
+import { SourceImageLoader } from './source-image-preview';
 
 afterEach(cleanup);
 
@@ -207,7 +208,7 @@ it('opens a table passage at its file, since only Markdown can locate a quote', 
   expect(onOpenSource).toHaveBeenCalledWith(item.source, null);
 });
 
-it('keeps an expired history preview as a named file card and retries only a new URL', () => {
+it('opens a history image and keeps its filename if the preview becomes unavailable', async () => {
   const item: AgentContextItem = {
     kind: 'transient',
     name: 'expired.png',
@@ -215,12 +216,95 @@ it('keeps an expired history preview as a named file card and retries only a new
     previewUrl: '/api/agent/attachment-preview?path=expired',
   };
   const view = render(<SentContextTiles items={[item]} />);
+  const user = userEvent.setup();
+  await user.click(screen.getByRole('button', { name: 'Preview expired.png' }));
+  const preview = await screen.findByRole('dialog', { name: /expired\.png/ });
+  const fullImage = within(preview).getByRole('img');
+  expect(fullImage.getAttribute('src')).toBe(item.previewUrl);
+  await waitFor(() => expect(preview).toBe(document.activeElement));
+  fireEvent.error(fullImage);
+  expect(within(preview).getByRole('status').textContent).toBe('Preview unavailable');
+  await user.keyboard('{Escape}');
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
   fireEvent.error(screen.getByRole('img', { name: item.name }));
   expect(screen.getByRole('img', { name: item.name }).tagName).toBe('DIV');
   expect(screen.getByText(item.name)).not.toBeNull();
   expect(screen.getByText('Preview unavailable')).not.toBeNull();
+  expect(screen.queryByRole('button', { name: 'Preview expired.png' })).toBeNull();
   view.rerender(<SentContextTiles items={[{ ...item }]} />);
   expect(screen.getByRole('img', { name: item.name }).tagName).toBe('DIV');
+  view.rerender(<SentContextTiles items={[{ ...item, previewUrl: undefined }]} />);
+  expect(screen.getByText('Preview unavailable')).not.toBeNull();
   view.rerender(<SentContextTiles items={[{ ...item, previewUrl: '/new-preview' }]} />);
   expect(screen.getByRole('img', { name: item.name }).getAttribute('src')).toBe('/new-preview');
+});
+
+it.each(['gif', 'avif'])('labels an expired %s attachment as unavailable', (extension) => {
+  const name = `animation.${extension}`;
+  render(<SentContextTiles items={[{ kind: 'transient', name, path: `/tmp/${name}` }]} />);
+  expect(screen.getByText(name)).not.toBeNull();
+  expect(screen.getByText('Preview unavailable')).not.toBeNull();
+  expect(screen.queryByRole('button', { name: `Preview ${name}` })).toBeNull();
+});
+
+it('opens scoped image references from the draft and sent attachment tiles', async () => {
+  const item = sourceItem('assets/cover.png', 'image');
+  const url = '/asset/project/assets/cover.png';
+  const load = vi.fn(async () => url);
+  const user = userEvent.setup();
+  const view = render(
+    <SourceImageLoader.Provider value={load}>
+      <DraftSourceTiles validations={[validation(item)]} onRemove={vi.fn()} size={64} />
+    </SourceImageLoader.Provider>,
+  );
+  expect(load).not.toHaveBeenCalled();
+  await user.click(screen.getByRole('button', { name: 'Preview cover.png' }));
+  expect(
+    (
+      await within(screen.getByRole('dialog')).findByRole('img', { name: 'cover.png' })
+    ).getAttribute('src'),
+  ).toBe(url);
+  expect(load).toHaveBeenCalledWith(item.source, expect.any(AbortSignal));
+  await user.click(screen.getByRole('button', { name: 'Close' }));
+
+  view.rerender(
+    <SourceImageLoader.Provider value={load}>
+      <SentContextTiles items={[item]} />
+    </SourceImageLoader.Provider>,
+  );
+  await user.click(screen.getByRole('button', { name: 'Preview cover.png' }));
+  expect(
+    (
+      await within(screen.getByRole('dialog')).findByRole('img', { name: 'cover.png' })
+    ).getAttribute('src'),
+  ).toBe(url);
+  expect(load).toHaveBeenCalledTimes(2);
+});
+
+it('leaves unavailable and unsupported source images as named attachments', () => {
+  const outside = {
+    ...sourceItem('cover.png', 'image'),
+    source: { folderPath: '/other', path: 'cover.png' },
+  };
+  const unsupported: SourceItem = { ...sourceItem('animated.avif', 'image'), format: 'generic' };
+  const load = vi.fn();
+  render(
+    <SourceImageLoader.Provider value={load}>
+      <DraftSourceTiles
+        onRemove={vi.fn()}
+        size={64}
+        validations={[
+          validation(outside, {
+            reason: 'This file belongs to a different project.',
+            status: 'stale',
+          }),
+          validation(unsupported),
+        ]}
+      />
+    </SourceImageLoader.Provider>,
+  );
+  expect(screen.getByText('cover.png')).not.toBeNull();
+  expect(screen.getByText('animated.avif')).not.toBeNull();
+  expect(screen.queryByRole('button', { name: /^Preview/ })).toBeNull();
+  expect(load).not.toHaveBeenCalled();
 });

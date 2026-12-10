@@ -30,10 +30,8 @@ function toSkill(wire: AgentSkillWire): AgentSkill {
  *  makes a wire enum that drifts a compile error rather than a runtime
  *  refusal at the socket. */
 const ACCESS_MODE_WIRE = {
-  acceptEdits: 'acceptEdits',
   auto: 'auto',
-  default: 'default',
-  plan: 'plan',
+  turbo: 'turbo',
 } as const satisfies Record<AgentAccessMode, AgentAccessModeWire>;
 
 /** One session command, encoded for the socket. A choice the feature spells

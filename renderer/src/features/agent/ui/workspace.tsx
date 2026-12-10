@@ -7,22 +7,16 @@ import { Button } from '@/components/ui/button';
 import type { AgentCatalogPort } from '@/features/agent/application/ports';
 import type { AgentSessionRuntime } from '@/features/agent/application/session-runtime';
 import { honoredAccessMode } from '@/features/agent/domain/access';
-import {
-  type Agent,
-  agentGate,
-  offersRuntimeUpdate,
-  undescribedAgent,
-} from '@/features/agent/domain/agent-catalog';
+import { agentGate, undescribedAgent } from '@/features/agent/domain/agent-catalog';
 import {
   agentSkills,
   agentTurnIsActive,
   agentSessionIsBusy,
-  agentCanChangeAgent,
   agentComposerAccepts,
 } from '@/features/agent/domain/session';
 import { EMPTY_CHAT_PROMPT } from '@/features/agent/domain/starters';
 import { useAgentAccess } from '@/features/agent/hooks/use-agent-access';
-import { useAgentCatalog } from '@/features/agent/hooks/use-agent-catalog';
+import { useAgentCatalog, type AgentCatalogView } from '@/features/agent/hooks/use-agent-catalog';
 import { useAgentModelRefresh } from '@/features/agent/hooks/use-agent-model-refresh';
 import { useAgentRuntimeUpdate } from '@/features/agent/hooks/use-agent-runtime-update';
 import { useAgentSignInRecovered } from '@/features/agent/hooks/use-agent-sign-in-recovery';
@@ -36,9 +30,8 @@ import { AgentAccessDialog } from './access-dialog';
 import { ChatHeader } from './chat-header';
 import { ChatHistoryPopover } from './chats/history-popover';
 import { AgentContextComposer } from './composer/context-composer';
-import { AgentPermissionMode } from './composer/permission-mode';
-import { AgentProviderControl } from './composer/provider';
-import { AgentThinkingControl } from './composer/thinking';
+import { AgentComposerControls } from './composer/controls';
+import { SourceImageLoader } from './composer/source-image-preview';
 import { connectionNotice } from './connection-notice';
 import { NewChatButton } from './new-chat-button';
 import { ScheduledTasksButton } from './scheduled/scheduled-tasks-button';
@@ -64,7 +57,7 @@ function ChatWorkspace({
   active,
 }: Omit<AgentWorkspaceProps, 'catalog'> & {
   active: AgentSessionRuntime;
-  catalog: { agents: Agent[]; error: boolean; loading: boolean; refresh(): void };
+  catalog: AgentCatalogView;
   catalogPort: AgentCatalogPort;
 }) {
   const activeId = active.id;
@@ -107,6 +100,7 @@ function ChatWorkspace({
     catalog: catalogPort,
     onSignIn,
     onRefresh: catalog.refresh,
+    onReady: catalog.publishReady,
   });
   const runtimeUpdate = useAgentRuntimeUpdate(
     active,
@@ -128,7 +122,7 @@ function ChatWorkspace({
   useEffect(() => {
     if (!honoredModes || honoredModes.length === 0) return;
     const settled = honoredAccessMode(honoredModes, state.accessMode);
-    if (settled !== state.accessMode) active.setAccessMode(settled);
+    if (settled !== state.accessMode) active.setAccessMode(settled, { persist: false });
   }, [active, honoredModes, state.accessMode]);
   const rememberedModels = readyAgent?.models;
   const unstarted = state.connection.kind === 'draft';
@@ -223,6 +217,11 @@ function ChatWorkspace({
               onOpenExternal={onOpenExternal}
               onOpenSource={onOpenSource}
               onPermission={active.replyPermission}
+              onContinueInNewChat={
+                composerShown && !busy && state.delivery !== 'unknown'
+                  ? runtime.continueInNewChat
+                  : undefined
+              }
               onRetry={active.retry}
               onSignIn={onOpenAgentSettings}
               onUpdateApp={onOpenAppSettings}
@@ -292,47 +291,18 @@ function ChatWorkspace({
                 text,
               }))}
               rightSlot={
-                <>
-                  <AgentProviderControl
-                    activeAgent={selectedAgent}
-                    startsNewChat={!agentCanChangeAgent(state)}
-                    agents={
-                      catalog.agents.some((agent) => agent.id === selectedAgent.id)
-                        ? catalog.agents
-                        : [selectedAgent, ...catalog.agents]
-                    }
-                    disabled={busy || reconnecting || runtimeUpdate.busy || preferencesUnavailable}
-                    onAgentChange={(agent) => void runtime.chooseAgent(agent)}
-                  />
-                  {readyAgent && readyAgent.abilities.modes.length > 0 && (
-                    <AgentPermissionMode
-                      agent={readyAgent.id}
-                      disabled={busy || reconnecting}
-                      mode={state.accessMode}
-                      modes={readyAgent.abilities.modes}
-                      onChange={active.setAccessMode}
-                    />
-                  )}
-                  {readyAgent && (
-                    <AgentThinkingControl
-                      activeAgent={readyAgent}
-                      onEffortChange={active.setEffort}
-                      onModelChange={active.setModel}
-                      // Opening the control rereads the runtime list for a newly found release.
-                      onRequestCatalog={() => {
-                        active.start();
-                        catalog.refresh();
-                      }}
-                      runtimeUpdate={
-                        offersRuntimeUpdate(readyAgent, runtimeUpdate) ? runtimeUpdate : undefined
-                      }
-                      state={{
-                        ...state,
-                        activeTurn: busy || reconnecting || preferencesUnavailable,
-                      }}
-                    />
-                  )}
-                </>
+                <AgentComposerControls
+                  active={active}
+                  busy={busy}
+                  catalog={catalog}
+                  preferencesUnavailable={preferencesUnavailable}
+                  readyAgent={readyAgent}
+                  reconnecting={reconnecting}
+                  runtime={runtime}
+                  runtimeUpdate={runtimeUpdate}
+                  selectedAgent={selectedAgent}
+                  state={state}
+                />
               }
               sendable={
                 !catalog.loading &&
@@ -357,7 +327,8 @@ function ChatWorkspace({
         startedAt={access.startedAt}
         preparation={access.preparation}
         failure={access.failure}
-        onConfirm={() => void access.confirm()}
+        enterprise={access.enterprise}
+        onConfirm={(enterprise) => void access.confirm(enterprise)}
         onCancel={access.cancel}
         onOpenSignIn={onOpenExternal}
         onStopWaiting={access.stopWaiting}
@@ -375,10 +346,23 @@ function ChatWorkspace({
 export default function ManagedAgentWorkspace(props: AgentWorkspaceProps) {
   const catalog = useAgentCatalog(props.catalog, props);
   const active = useStore(props.runtime.store, (state) => props.runtime.session(state.activeId));
+  const settingsWereOpen = useRef(false);
+  useEffect(() => {
+    if (props.settingsOpen) {
+      settingsWereOpen.current = true;
+    } else if (settingsWereOpen.current) {
+      settingsWereOpen.current = false;
+      void props.runtime.loadPreferences();
+    }
+  }, [props.runtime, props.settingsOpen]);
   useEffect(() => {
     props.runtime.start(catalog.readyAgents.map((agent) => agent.id));
   }, [catalog.readyAgents, props.runtime]);
 
   if (!active) return null;
-  return <ChatWorkspace active={active} {...props} catalogPort={props.catalog} catalog={catalog} />;
+  return (
+    <SourceImageLoader.Provider value={props.loadSourceImage}>
+      <ChatWorkspace active={active} {...props} catalogPort={props.catalog} catalog={catalog} />
+    </SourceImageLoader.Provider>
+  );
 }

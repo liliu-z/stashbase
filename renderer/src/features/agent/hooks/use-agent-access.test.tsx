@@ -31,6 +31,7 @@ it('cancelling access aborts sign-in and rejects its late completion without sen
       catalog: agentCatalogPort(),
       onSignIn,
       onRefresh: vi.fn(),
+      onReady: vi.fn(async () => undefined),
     }),
   );
   act(() => hook.result.current.send('Retained request'));
@@ -47,5 +48,32 @@ it('cancelling access aborts sign-in and rejects its late completion without sen
   });
   expect(send).not.toHaveBeenCalled();
   expect(hook.result.current.open).toBe(false);
+  runtime.dispose();
+});
+
+it('keeps the draft while the access gate holds the send', () => {
+  const runtime = createAgentWorkspaceRuntime({
+    autostart: false,
+    createId: () => 'fixture-chat',
+    folderPath: '/project',
+    port: idleAgentSessionPort(),
+  });
+  const session = runtime.activeSession();
+  session.setDraft('Kept for access');
+  const hook = renderHook(() =>
+    useAgentAccess({
+      runtime,
+      agents: [{ ...BUILT_IN_AGENT, ready: false }],
+      catalog: agentCatalogPort(),
+      onSignIn: vi.fn(),
+      onRefresh: vi.fn(),
+      onReady: vi.fn(async () => undefined),
+    }),
+  );
+
+  act(() => hook.result.current.send('Kept for access'));
+
+  expect(hook.result.current.open).toBe(true);
+  expect(session.store.getState().draft).toBe('Kept for access');
   runtime.dispose();
 });

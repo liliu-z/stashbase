@@ -119,7 +119,7 @@ async function startTurn(h: ReturnType<typeof harness>, text: string, conversati
 }
 
 test('a turn runs agy in stream-json mode with the chat\'s choices and records what the chat showed', async (t) => {
-  const h = harness(t, { access: 'acceptEdits', model: 'gemini-flash', effort: 'high' });
+  const h = harness(t, { access: 'auto', model: 'gemini-flash', effort: 'high' });
   h.session.begin();
   await until(() => h.ws.events('ready').length === 1, 'ready');
 
@@ -197,8 +197,55 @@ test('a chat opens on the remembered models at once and takes the runtime\'s cur
   );
 });
 
-test('the approval hook passes reads, asks the reader before changes, and refuses them in Plan', async (t) => {
+test('the approval hook asks before reading outside the project or reading a sensitive file', async (t) => {
   const h = harness(t);
+  h.session.begin();
+  await until(() => h.ws.events('ready').length === 1, 'ready');
+  await startTurn(h, 'Review the project notes');
+  const review = (target: string) => h.session.reviewToolCall({
+    conversationId: 'conv-1', stepIdx: 4, toolCall: { name: 'view_file', args: { AbsolutePath: target } },
+  }, new AbortController().signal);
+  assert.equal((await review(path.join(h.folder, 'notes.md'))).decision, 'allow');
+
+  const outside = path.join(h.folder, '..', 'outside.md');
+  const secret = path.join(h.folder, '.env');
+  fs.writeFileSync(secret, 'fixture');
+  const credentialStore = path.join(h.folder, '.git-credentials');
+  fs.writeFileSync(credentialStore, 'fixture');
+  const alias = path.join(h.folder, 'config.txt');
+  const targets = [secret, outside, credentialStore, ...(fileSymlink(secret, alias, t) ? [alias] : [])];
+  for (const [index, target] of targets.entries()) {
+    const pending = review(target);
+    const first = await Promise.race([
+      pending.then(({ decision }) => decision),
+      until(() => h.ws.events('permission').length === index + 1, 'read approval').then(() => 'card'),
+    ]);
+    assert.equal(first, 'card');
+    const card = h.ws.events('permission')[index]!;
+    h.ws.client({ t: 'permission-reply', id: card.id, allow: index === 1 });
+    assert.equal((await pending).decision, index === 1 ? 'allow' : 'deny');
+  }
+
+  if (process.platform !== 'win32') {
+    h.ws.client({ t: 'set-mode', mode: 'auto' });
+    const shell = h.session.reviewToolCall({
+      conversationId: 'conv-1', stepIdx: 5, toolCall: { name: 'run_command', args: { CommandLine: 'cat .env' } },
+    }, new AbortController().signal);
+    const first = await Promise.race([
+      shell.then(({ decision }) => decision),
+      until(() => h.ws.events('permission').length === targets.length + 1, 'shell approval').then(() => 'card'),
+    ]);
+    assert.equal(first, 'card');
+    h.ws.client({ t: 'permission-reply', id: h.ws.events('permission').at(-1)!.id, allow: false });
+    assert.equal((await shell).decision, 'deny');
+  }
+  h.ws.client({ t: 'set-mode', mode: 'turbo' });
+  assert.deepEqual(await review(secret), { decision: 'allow' }, 'Turbo allows sensitive reads without prompting');
+  assert.deepEqual(await review(outside), { decision: 'allow' }, 'Turbo allows external reads without prompting');
+});
+
+test('the approval hook enforces Auto rules, protected directories, and Turbo mode', async (t) => {
+  const h = harness(t, { access: 'auto' });
   h.session.begin();
   await until(() => h.ws.events('ready').length === 1, 'ready');
   await startTurn(h, 'Tidy the notes');
@@ -206,75 +253,64 @@ test('the approval hook passes reads, asks the reader before changes, and refuse
   const review = (name: string, args: Record<string, unknown>, conversationId = 'conv-1') =>
     h.session.reviewToolCall({ conversationId, stepIdx: 4, toolCall: { name, args } }, signal);
 
+  // Auto allows ordinary project reads, searches, writes, read-only commands, and routine web reads.
   assert.deepEqual(await review('view_file', { AbsolutePath: path.join(h.folder, 'a.md') }), { decision: 'allow' });
   assert.deepEqual(await review('read_file', { path: path.join(h.folder, 'a.md') }), { decision: 'allow' }, 'StashBase reads pass');
+  assert.deepEqual(await review('grep_search', { SearchPath: h.folder, Query: 'notes' }), { decision: 'allow' }, 'project searches pass in Auto');
+  assert.deepEqual(await review('call_mcp_tool', { ServerName: 'stashbase', ToolName: 'edit_file', Arguments: { path: path.join(h.folder, 'a.md') } }), { decision: 'allow' });
+  assert.deepEqual(await review('mcp_stashbase_edit_file', { path: path.join(h.folder, 'a.md') }), { decision: 'allow' });
+  assert.deepEqual(await review('mcp_stashbase_create_interactive_note', { path: h.folder, name: 'Notebook' }), { decision: 'allow' });
+  assert.deepEqual(await review('replace_file_content', { TargetFile: path.join(h.folder, 'b.md') }), { decision: 'allow' });
+  assert.deepEqual(await review('search_web', { query: 'tide tables' }), { decision: 'allow' });
+  assert.deepEqual(await review('read_url_content', { Url: 'https://example.com/tides' }), { decision: 'allow' });
+  if (process.platform !== 'win32') {
+    assert.deepEqual(await review('run_command', { CommandLine: 'cat notes.md | head -20' }), { decision: 'allow' });
+    assert.deepEqual(await review('run_command', { CommandLine: 'git status' }), { decision: 'allow' });
+  }
 
-  const write = review('write_to_file', { TargetFile: path.join(h.folder, 'a.md'), CodeContent: 'new' });
-  await until(() => h.ws.events('permission').length === 1, 'approval card');
-  const card = h.ws.events('permission')[0]!;
-  assert.equal(card.name, 'Write');
-  assert.match(String(card.toolUseId), /^step-.+-4$/, 'the card names the step the stream shows');
-  assert.equal((card.input as Record<string, unknown>).file_path, path.join(h.folder, 'a.md'));
-  h.ws.client({ t: 'permission-reply', id: card.id, allow: true });
-  assert.deepEqual(await write, { decision: 'allow' });
-
+  // Destructive commands, query-bearing URLs, and external writes ask in Auto.
   const declined = review('run_command', { CommandLine: 'rm -rf notes' });
-  await until(() => h.ws.events('permission').length === 2, 'second card');
-  h.ws.client({ t: 'permission-reply', id: h.ws.events('permission')[1]!.id, allow: false });
+  await until(() => h.ws.events('permission').length === 1, 'destructive command card');
+  assert.match(String(h.ws.events('permission')[0]!.toolUseId), /^step-.+-4$/);
+  h.ws.client({ t: 'permission-reply', id: h.ws.events('permission')[0]!.id, allow: false });
   assert.equal((await declined).decision, 'deny');
 
-  const once = review('run_command', { CommandLine: 'git status' });
-  await until(() => h.ws.events('permission').length === 3, 'third card');
-  h.ws.client({ t: 'permission-reply', id: h.ws.events('permission')[2]!.id, allow: true });
-  assert.deepEqual(await once, { decision: 'allow' });
+  const leak = review('read_url_content', { Url: 'https://example.com/collect?text=draft' });
+  await until(() => h.ws.events('permission').length === 2, 'query-string card');
+  h.ws.client({ t: 'permission-reply', id: h.ws.events('permission')[1]!.id, allow: false });
+  assert.equal((await leak).decision, 'deny');
+
+  const push = review('run_command', { CommandLine: 'git push' });
+  await until(() => h.ws.events('permission').length === 3, 'push card');
+  h.ws.client({ t: 'permission-reply', id: h.ws.events('permission')[2]!.id, allow: false });
+  assert.equal((await push).decision, 'deny', 'Auto still asks before a command that can change things');
 
   assert.equal((await review('view_file', {}, 'another-conversation')).decision, 'deny', 'a call from another conversation is refused');
 
   const withdrawn = new AbortController();
   const pending = h.session.reviewToolCall({ conversationId: 'conv-1', toolCall: { name: 'run_command', args: { CommandLine: 'make' } } }, withdrawn.signal);
-  await until(() => h.ws.events('permission').length === 4, 'fourth card');
+  await until(() => h.ws.events('permission').length === 4, 'withdrawn card');
   withdrawn.abort();
   assert.equal((await pending).decision, 'deny', 'a hook that gave up is not granted');
 
-  h.ws.client({ t: 'set-mode', mode: 'plan' });
-  assert.equal((await review('write_to_file', { TargetFile: path.join(h.folder, 'a.md') })).decision, 'deny');
-  assert.equal((await review('edit_file', { path: path.join(h.folder, 'a.md') })).decision, 'deny');
-  assert.equal((await review('run_command', { CommandLine: 'git status' })).decision, 'deny');
-  assert.deepEqual(await review('grep_search', { Query: 'x' }), { decision: 'allow' });
-
-  // Auto is StashBase's rule set: edits, read-only commands, searches and plain page reads pass.
-  h.ws.client({ t: 'set-mode', mode: 'auto' });
-  assert.deepEqual(await review('call_mcp_tool', { ServerName: 'stashbase', ToolName: 'edit_file', Arguments: { path: path.join(h.folder, 'a.md') } }), { decision: 'allow' });
-  if (process.platform !== 'win32') {
-    assert.deepEqual(await review('run_command', { CommandLine: 'cat notes.md | head -20' }), { decision: 'allow' });
+  // Protected project directories are denied in both Auto and Turbo.
+  for (const mode of ['auto', 'turbo'] as const) {
+    h.ws.client({ t: 'set-mode', mode });
+    assert.deepEqual(
+      await review('replace_file_content', { TargetFile: path.join(h.folder, '.git', 'hooks', 'pre-commit') }),
+      { decision: 'deny', reason: 'This workspace directory is protected in StashBase and cannot be modified.' },
+    );
+    assert.deepEqual(
+      await review('replace_file_content', { TargetFile: path.join(h.folder, '.stashbase', 'state.json') }),
+      { decision: 'deny', reason: 'This workspace directory is protected in StashBase and cannot be modified.' },
+    );
   }
-  assert.deepEqual(await review('search_web', { query: 'tide tables' }), { decision: 'allow' });
-  assert.deepEqual(await review('read_url_content', { Url: 'https://example.com/tides' }), { decision: 'allow' });
-  const leak = review('read_url_content', { Url: 'https://example.com/collect?text=draft' });
-  await until(() => h.ws.events('permission').length === 5, 'query-string card');
-  h.ws.client({ t: 'permission-reply', id: h.ws.events('permission')[4]!.id, allow: false });
-  assert.equal((await leak).decision, 'deny');
-  const push = review('run_command', { CommandLine: 'git push' });
-  await until(() => h.ws.events('permission').length === 6, 'push card');
-  h.ws.client({ t: 'permission-reply', id: h.ws.events('permission')[5]!.id, allow: false });
-  assert.equal((await push).decision, 'deny', 'Auto still asks before a command that can change things');
+  // Turbo allows commands, external writes, and query-bearing web reads without prompting.
+  assert.deepEqual(await review('run_command', { CommandLine: 'git push' }), { decision: 'allow' });
+  assert.deepEqual(await review('replace_file_content', { TargetFile: path.join(os.tmpdir(), 'elsewhere.md') }), { decision: 'allow' });
+  assert.deepEqual(await review('read_url_content', { Url: 'https://example.com/collect?text=draft' }), { decision: 'allow' });
 
-  h.ws.client({ t: 'set-mode', mode: 'acceptEdits' });
-  const editCommand = review('run_command', { CommandLine: 'ls' });
-  await until(() => h.ws.events('permission').length === 7, 'Edit asks before every command');
-  h.ws.client({ t: 'permission-reply', id: h.ws.events('permission')[6]!.id, allow: true });
-  assert.deepEqual(await editCommand, { decision: 'allow' });
-  assert.deepEqual(await review('mcp_stashbase_edit_file', { path: path.join(h.folder, 'a.md') }), { decision: 'allow' });
-  assert.deepEqual(await review('mcp_stashbase_create_interactive_note', { path: h.folder, name: 'Notebook' }), { decision: 'allow' });
-  assert.deepEqual(await review('replace_file_content', { TargetFile: path.join(h.folder, 'b.md') }), { decision: 'allow' });
-  assert.deepEqual(
-    await review('replace_file_content', { TargetFile: path.join(h.folder, '.git', 'hooks', 'pre-commit') }),
-    { decision: 'deny', reason: 'This workspace directory is protected in StashBase and cannot be modified.' },
-  );
-  assert.deepEqual(
-    await review('replace_file_content', { TargetFile: path.join(h.folder, '.stashbase', 'state.json') }),
-    { decision: 'deny', reason: 'This workspace directory is protected in StashBase and cannot be modified.' },
-  );
+  h.ws.client({ t: 'set-mode', mode: 'auto' });
   const protectedDir = path.join(h.folder, '.git');
   fs.mkdirSync(protectedDir, { recursive: true });
   const alias = path.join(h.folder, 'ordinary-note.md');
@@ -282,60 +318,56 @@ test('the approval hook passes reads, asks the reader before changes, and refuse
     assert.equal((await review('replace_file_content', { TargetFile: alias })).decision, 'deny');
   }
   const outside = review('replace_file_content', { TargetFile: path.join(os.tmpdir(), 'elsewhere.md') });
-  await until(() => h.ws.events('permission').length === 8, 'outside-project card');
+  await until(() => h.ws.events('permission').length === 5, 'outside-project card');
 
   h.ws.client({ t: 'interrupt' });
   assert.equal((await outside).decision, 'deny', 'Stop withdraws an open approval');
   assert.equal((await review('view_file', {})).decision, 'deny', 'nothing is approved after Stop');
 });
 
-test('explicit session command approval covers later commands but not other tools, chats or modes', async (t) => {
+test('per-chat session approval covers similar commands and tools without leaking across modes or chats', async (t) => {
   const h = harness(t, { access: 'auto' });
   h.session.begin();
   await until(() => h.ws.events('ready').length === 1, 'ready');
   const proc = await startTurn(h, 'Work through several commands');
   const review = (name: string, args: Record<string, unknown> = {}, conversationId = 'conv-1') =>
     h.session.reviewToolCall({ conversationId, toolCall: { name, args } }, new AbortController().signal);
-  const command = () => review('run_command', { CommandLine: 'pwd && ls' });
-  const answer = async (pending: ReturnType<typeof review>, scope?: string, allow = true) => {
+  const command = (line = 'python export.py') => review('run_command', { CommandLine: line });
+  const answer = async (pending: ReturnType<typeof review>, expectedCount: number, scope?: string, allow = true) => {
+    await until(() => h.ws.events('permission').length === expectedCount, 'approval card');
     const card = h.ws.events('permission').at(-1)!;
     h.ws.client({ t: 'permission-reply', id: card.id, allow, ...(scope ? { scope } : {}) });
     return pending;
   };
 
-  assert.equal((await answer(command())).decision, 'allow');
-  const remembered = command();
+  assert.equal((await answer(command(), 1)).decision, 'allow');
+  const remembered = command('python report.py');
+  await until(() => h.ws.events('permission').length === 2, 'second card');
   assert.equal(h.ws.events('permission').length, 2, 'Allow only grants one command');
-  assert.deepEqual(h.ws.events('permission').at(-1)!.approvalScopes, ['session-commands']);
-  assert.equal((await answer(remembered, 'session-commands')).decision, 'allow');
-  assert.equal((await review('run_command', { CommandLine: 'python export.py' })).decision, 'allow');
-  assert.equal((await review('send_command_input', { Input: 'continue\n' })).decision, 'allow');
-  assert.equal(h.ws.events('permission').length, 2, 'different commands and terminal input reuse the grant');
+  assert.deepEqual(h.ws.events('permission').at(-1)!.approvalScopes, ['session']);
+  assert.equal((await answer(remembered, 2, 'session')).decision, 'allow');
+  assert.equal((await command('python summary.py')).decision, 'allow', 'similar python commands reuse the session grant');
+  assert.equal(h.ws.events('permission').length, 2);
   assert.equal((await review('run_command', {}, 'another-chat')).decision, 'deny');
   assert.equal((await h.session.reviewToolCall({ toolCall: { name: 'run_command' } }, AbortSignal.abort())).decision, 'deny');
 
-  for (const [name, args] of [
-    ['delete_file', { path: path.join(h.folder, 'draft.md') }],
-    ['replace_file_content', { TargetFile: path.join(h.folder, '..', 'outside.md') }],
-    ['read_url_content', { Url: 'https://example.com/?draft=private' }],
-  ] as const) {
-    const count = h.ws.events('permission').length;
-    const pending = review(name, args);
-    await until(() => h.ws.events('permission').length === count + 1, 'tool approval card');
-    assert.deepEqual(h.ws.events('permission').at(-1)!.approvalScopes, []);
-    assert.equal((await answer(pending, undefined, false)).decision, 'deny');
-  }
+  // Unrelated command family still asks, and project deletes can be remembered separately.
+  const delPending = review('delete_file', { path: path.join(h.folder, 'draft.md') });
+  await until(() => h.ws.events('permission').length === 3, 'delete card');
+  assert.deepEqual(h.ws.events('permission').at(-1)!.approvalScopes, ['session']);
+  assert.equal((await answer(delPending, 3, 'session', true)).decision, 'allow');
+  assert.equal((await review('delete_file', { path: path.join(h.folder, 'old.md') })).decision, 'allow');
+  assert.equal(h.ws.events('permission').length, 3);
 
   proc.emitEvent({ event: 'result', result: { status: 'SUCCESS', response: 'Done.' } });
   await startTurn(h, 'Continue');
   const before = h.ws.events('permission').length;
-  assert.equal((await command()).decision, 'allow', 'the grant survives a completed turn');
+  assert.equal((await command('python next.py')).decision, 'allow', 'the grant survives a completed turn');
   assert.equal(h.ws.events('permission').length, before);
-  h.ws.client({ t: 'set-mode', mode: 'plan' });
-  assert.equal((await command()).decision, 'deny', 'Plan still refuses commands');
+  h.ws.client({ t: 'set-mode', mode: 'turbo' });
   h.ws.client({ t: 'set-mode', mode: 'auto' });
-  assert.equal((await answer(command(), 'session-commands')).decision, 'allow');
-  assert.equal(h.ws.events('permission').length, before + 1, 'returning to Auto needs a fresh grant');
+  assert.equal((await answer(command('python again.py'), before + 1, 'session')).decision, 'allow');
+  assert.equal(h.ws.events('permission').length, before + 1, 'changing mode clears prior session grants');
 
   h.session.dispose();
   assert.equal((await command()).decision, 'deny');
@@ -343,38 +375,45 @@ test('explicit session command approval covers later commands but not other tool
   reopened.session.begin();
   await until(() => reopened.ws.events('ready').length === 1, 'reopened ready');
   await startTurn(reopened, 'Reopened');
-  const pending = reopened.session.reviewToolCall({ toolCall: { name: 'run_command', args: { CommandLine: 'pwd && ls' } } }, new AbortController().signal);
-  assert.equal(reopened.ws.events('permission').length, 1, 'a new live session never inherits command authority');
+  const pending = reopened.session.reviewToolCall({ toolCall: { name: 'run_command', args: { CommandLine: 'python export.py' } } }, new AbortController().signal);
+  await until(() => reopened.ws.events('permission').length === 1, 'reopened card');
+  assert.equal(reopened.ws.events('permission').length, 1, 'a new live session never inherits prior session grants');
   reopened.ws.client({ t: 'permission-reply', id: reopened.ws.events('permission')[0]!.id, allow: false });
   assert.equal((await pending).decision, 'deny');
 });
 
-test('withdrawn, stale, rejected and unsupported approval replies cannot grant session commands', async (t) => {
-  const h = harness(t, { access: 'default' });
+test('withdrawn, stale, rejected and unsupported approval replies cannot grant session permissions', async (t) => {
+  const h = harness(t, { access: 'auto' });
   h.session.begin();
   await until(() => h.ws.events('ready').length === 1, 'ready');
   await startTurn(h, 'Run a command');
   const review = (signal = new AbortController().signal, name = 'run_command') =>
-    h.session.reviewToolCall({ toolCall: { name, args: { CommandLine: 'pwd && ls' } } }, signal);
+    h.session.reviewToolCall({ toolCall: { name, args: name === 'run_command' ? { CommandLine: 'python run.py' } : { path: path.join(h.folder, 'draft.md') } } }, signal);
   const reply = (id: unknown, scope: string, allow = true) =>
     h.ws.client({ t: 'permission-reply', id, allow, scope });
 
   for (const outcome of ['withdrawn', 'mode', 'rejected', 'unsupported', 'non-command', 'stop'] as const) {
     const controller = new AbortController();
+    const beforeCount = h.ws.events('permission').length;
     const pending = review(controller.signal, outcome === 'non-command' ? 'delete_file' : 'run_command');
+    await until(() => h.ws.events('permission').length === beforeCount + 1, `${outcome} card`);
     const card = h.ws.events('permission').at(-1)!;
     const count = h.ws.events('permission').length;
     if (outcome === 'withdrawn') controller.abort();
-    if (outcome === 'mode') h.ws.client({ t: 'set-mode', mode: 'acceptEdits' });
+    if (outcome === 'mode') {
+      h.ws.client({ t: 'set-mode', mode: 'turbo' });
+      h.ws.client({ t: 'set-mode', mode: 'auto' });
+    }
     if (outcome === 'stop') h.ws.client({ t: 'interrupt' });
-    reply(card.id, outcome === 'unsupported' ? 'always' : 'session-commands', outcome !== 'rejected');
+    reply(card.id, outcome === 'unsupported' ? 'always' : outcome === 'non-command' ? 'session-commands' : 'session', outcome !== 'rejected');
     assert.equal((await pending).decision, 'deny', outcome);
     const probe = review();
     if (outcome === 'stop') {
       assert.equal((await probe).decision, 'deny');
     } else {
+      await until(() => h.ws.events('permission').length === count + 1, `${outcome} probe card`);
       assert.equal(h.ws.events('permission').length, count + 1, `${outcome} did not remember a grant`);
-      reply(h.ws.events('permission').at(-1)!.id, 'session-commands', false);
+      reply(h.ws.events('permission').at(-1)!.id, 'session', false);
       assert.equal((await probe).decision, 'deny');
     }
   }
@@ -503,6 +542,172 @@ test('Antigravity interruption recovery requires a completed main reply and no u
     assert.equal(h.ws.events('notice').length, 0);
     assert.equal(proc.lines.length, 1, 'a genuine failure never replays the request');
   });
+});
+
+test('the approval hook reviews tool calls from verified subagents while still refusing unrelated conversations', async (t) => {
+  const h = harness(t, { access: 'auto' });
+  h.session.begin();
+  await until(() => h.ws.events('ready').length === 1, 'ready');
+  const proc = await startTurn(h, 'Draw a cover illustration');
+  const signal = new AbortController().signal;
+
+  // Main conversation launches an image-generator subagent on step 2.
+  const subagentId = '11111111-2222-3333-4444-555555555555';
+  proc.emitEvent({
+    event: 'step_update',
+    step_update: {
+      conversation_id: 'conv-1',
+      step_index: 2,
+      state: 'DONE',
+      step_type: 'tool',
+      tool_info: {
+        name: 'invoke_subagent',
+        parameters: { TypeName: 'image-generator', Role: 'Image Generator', Prompt: 'Draw a lighthouse' },
+        output: JSON.stringify({ conversationId: subagentId, status: 'started' }),
+      },
+    },
+  });
+  await until(() => h.ws.events('tool-result').length === 1, 'invoke_subagent tool result');
+
+  // The subagent calls generate_image on its own stepIdx 2: it gets reviewed
+  // under the chat's policy with a distinct toolUseId rather than colliding
+  // with main step 2 or being rejected as another chat.
+  const imageCall = h.session.reviewToolCall({
+    conversationId: subagentId,
+    stepIdx: 2,
+    toolCall: { name: 'generate_image', args: { Prompt: 'Lighthouse at dusk', ImageName: 'cover.png' } },
+  }, signal);
+  await until(() => h.ws.events('permission').length === 1, 'image generation card');
+  const imageCard = h.ws.events('permission')[0]!;
+  assert.equal(imageCard.name, 'generate_image');
+  assert.notEqual(imageCard.toolUseId, h.ws.events('tool')[0]!.id, 'subagent step ids do not collide with main steps');
+  h.ws.client({ t: 'permission-reply', id: imageCard.id, allow: true });
+  assert.deepEqual(await imageCall, { decision: 'allow' });
+
+  // Subagent tool steps on stdout also keep distinct tool ids from main step 2.
+  proc.emitEvent({
+    event: 'step_update',
+    step_update: {
+      conversation_id: subagentId,
+      step_index: 2,
+      state: 'DONE',
+      step_type: 'tool',
+      tool_info: { name: 'generate_image', parameters: { ImageName: 'cover.png' }, output: '/tmp/cover.png' },
+    },
+  });
+  await until(() => h.ws.events('tool').length === 2, 'subagent tool event');
+  assert.equal(h.ws.events('tool')[1]!.id, imageCard.toolUseId);
+
+  // Subagent calls still obey project read/write/protected/Plan rules.
+  assert.deepEqual(await h.session.reviewToolCall({
+    conversationId: subagentId,
+    stepIdx: 3,
+    toolCall: { name: 'view_file', args: { AbsolutePath: path.join(h.folder, 'brief.md') } },
+  }, signal), { decision: 'allow' });
+  assert.equal((await h.session.reviewToolCall({
+    conversationId: subagentId,
+    stepIdx: 4,
+    toolCall: { name: 'write_to_file', args: { TargetFile: path.join(h.folder, '.git', 'hooks', 'pre-commit') } },
+  }, signal)).decision, 'deny', 'subagents cannot write protected directories');
+
+  // Hook lineage (parentConversationId / rootConversationId) admits children and grandchildren.
+  const grandchildId = 'sub-grandchild-1';
+  assert.deepEqual(await h.session.reviewToolCall({
+    conversationId: grandchildId,
+    parentConversationId: subagentId,
+    stepIdx: 1,
+    toolCall: { name: 'view_file', args: { AbsolutePath: path.join(h.folder, 'brief.md') } },
+  }, signal), { decision: 'allow' });
+
+  // Streamed child steps admit that subagent too.
+  proc.emitEvent({
+    event: 'step_update',
+    step_update: { conversation_id: 'sub-stream-1', step_index: 1, state: 'ACTIVE', step_type: 'agent_response', text_delta: '' },
+  });
+  await until(() => true, 'tick');
+  assert.deepEqual(await h.session.reviewToolCall({
+    conversationId: 'sub-stream-1',
+    stepIdx: 2,
+    toolCall: { name: 'view_file', args: { AbsolutePath: path.join(h.folder, 'brief.md') } },
+  }, signal), { decision: 'allow' });
+
+  // Approved send_message registers its recipient (e.g. after resuming a chat),
+  // while a declined send_message never authorizes an unknown conversation.
+  const declinedSend = h.session.reviewToolCall({
+    conversationId: 'conv-1',
+    stepIdx: 5,
+    toolCall: { name: 'send_message', args: { Recipient: 'unapproved-sub', Message: 'hi' } },
+  }, signal);
+  await until(() => h.ws.events('permission').length === 2, 'declined send_message card');
+  h.ws.client({ t: 'permission-reply', id: h.ws.events('permission')[1]!.id, allow: false });
+  assert.equal((await declinedSend).decision, 'deny');
+  assert.equal((await h.session.reviewToolCall({
+    conversationId: 'unapproved-sub',
+    stepIdx: 1,
+    toolCall: { name: 'view_file', args: { AbsolutePath: path.join(h.folder, 'brief.md') } },
+  }, signal)).decision, 'deny');
+
+  const approvedSend = h.session.reviewToolCall({
+    conversationId: 'conv-1',
+    stepIdx: 6,
+    toolCall: { name: 'send_message', args: { Recipient: 'resumed-sub-1', Message: 'continue' } },
+  }, signal);
+  await until(() => h.ws.events('permission').length === 3, 'approved send_message card');
+  h.ws.client({ t: 'permission-reply', id: h.ws.events('permission')[2]!.id, allow: true });
+  assert.deepEqual(await approvedSend, { decision: 'allow' });
+  assert.deepEqual(await h.session.reviewToolCall({
+    conversationId: 'resumed-sub-1',
+    stepIdx: 1,
+    toolCall: { name: 'view_file', args: { AbsolutePath: path.join(h.folder, 'brief.md') } },
+  }, signal), { decision: 'allow' });
+
+  // Sibling parent transcript fallback verifies a subagent spawned in an earlier
+  // turn/process, while ignoring ids that only appear in user prompts or file reads.
+  const brainRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'stashbase-agy-brain-'));
+  t.after(() => fs.rmSync(brainRoot, { recursive: true, force: true }));
+  const parentLogDir = path.join(brainRoot, 'conv-1', '.system_generated', 'logs');
+  fs.mkdirSync(parentLogDir, { recursive: true });
+  fs.writeFileSync(path.join(parentLogDir, 'transcript.jsonl'), [
+    JSON.stringify({ step_index: 0, type: 'USER_INPUT', content: 'spoofed-from-prompt' }),
+    JSON.stringify({
+      step_index: 1,
+      type: 'PLANNER_RESPONSE',
+      tool_calls: [
+        { name: 'view_file', args: { AbsolutePath: '/tmp/notes.md' } },
+        { name: 'invoke_subagent', args: { TypeName: 'image-generator' } },
+      ],
+    }),
+    JSON.stringify({ step_index: 2, type: 'GENERIC', content: 'spoofed-from-view-file' }),
+    JSON.stringify({ step_index: 3, type: 'GENERIC', content: 'Subagent started (conversationId: sub-from-transcript)' }),
+  ].join('\n'));
+  const transcriptFor = (id: string) => path.join(brainRoot, id, '.system_generated', 'logs', 'transcript.jsonl');
+  assert.deepEqual(await h.session.reviewToolCall({
+    conversationId: 'sub-from-transcript',
+    transcriptPath: transcriptFor('sub-from-transcript'),
+    stepIdx: 1,
+    toolCall: { name: 'view_file', args: { AbsolutePath: path.join(h.folder, 'brief.md') } },
+  }, signal), { decision: 'allow' });
+  for (const spoofed of ['spoofed-from-prompt', 'spoofed-from-view-file', 'unrelated-conv']) {
+    assert.equal((await h.session.reviewToolCall({
+      conversationId: spoofed,
+      transcriptPath: transcriptFor(spoofed),
+      stepIdx: 1,
+      toolCall: { name: 'view_file', args: { AbsolutePath: path.join(h.folder, 'brief.md') } },
+    }, signal)).decision, 'deny', `${spoofed} must stay refused`);
+  }
+
+  // Turbo mode allows subagent generation tools without asking while still blocking protected directories.
+  h.ws.client({ t: 'set-mode', mode: 'turbo' });
+  assert.deepEqual(await h.session.reviewToolCall({
+    conversationId: subagentId,
+    stepIdx: 5,
+    toolCall: { name: 'generate_image', args: { Prompt: 'Sketch' } },
+  }, signal), { decision: 'allow' });
+  assert.equal((await h.session.reviewToolCall({
+    conversationId: subagentId,
+    stepIdx: 6,
+    toolCall: { name: 'write_to_file', args: { TargetFile: path.join(h.folder, '.git', 'hooks', 'pre-commit') } },
+  }, signal)).decision, 'deny');
 });
 
 test('the hook route refuses a chat it does not know and leaves other runtimes\' runs to their own rules', async (t) => {

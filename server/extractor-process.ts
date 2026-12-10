@@ -9,6 +9,7 @@ import type { processTerminationSchema } from '../shared/protocols/http/telemetr
 const KILL_GRACE_MS = 1500;
 const EXTRACTOR_NICE_PRIORITY = 15;
 const STDERR_TAIL_BYTES = 64 * 1024;
+const WINDOWS_SPAWN_RETRY_DELAYS_MS = [250, 750, 1500, 3000];
 
 interface ExtractorSpawnOptions {
   cwd: string;
@@ -87,8 +88,9 @@ export interface ExtractorOutcome {
  * process tree has exited. Rejects only when the spawn itself fails; exit
  * codes and cancellation are the caller's error policy. */
 export async function runExtractor(request: ExtractorRun, options: {
-  spawn?: typeof spawn; platform?: NodeJS.Platform;
+  spawn?: typeof spawn; platform?: NodeJS.Platform; retryDelaysMs?: readonly number[];
 } = {}): Promise<ExtractorOutcome> {
+  const retryDelays = options.retryDelaysMs ?? WINDOWS_SPAWN_RETRY_DELAYS_MS;
   for (let attempt = 1; ; attempt++) {
     request.signal?.throwIfAborted();
     try { return await runExtractorOnce(request, options.spawn ?? spawn); }
@@ -96,10 +98,12 @@ export async function runExtractor(request: ExtractorRun, options: {
       const failure = error as Error & { code?: string; cause?: NodeJS.ErrnoException; spawn_attempts?: number };
       if (failure.code !== 'EXTRACTOR_SPAWN_FAILED') throw error;
       failure.spawn_attempts = attempt;
-      // Retry only a failed Windows launch, never an extractor that started
-      // processing source files. Persistent failures keep the original cause.
-      if ((options.platform ?? process.platform) !== 'win32' || failure.cause?.code !== 'UNKNOWN' || attempt >= 2) throw error;
-      await delay(250, undefined, { signal: request.signal });
+      // Retry only a failed Windows launch (e.g. antivirus briefly locking a
+      // freshly unpacked binary), never an extractor that started processing
+      // source files. Persistent failures keep the original cause.
+      const backoffMs = retryDelays[attempt - 1];
+      if ((options.platform ?? process.platform) !== 'win32' || failure.cause?.code !== 'UNKNOWN' || backoffMs === undefined) throw error;
+      await delay(backoffMs, undefined, { signal: request.signal });
     }
   }
 }

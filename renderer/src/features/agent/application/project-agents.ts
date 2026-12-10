@@ -6,6 +6,7 @@ import type {
   AgentPreferencesPort,
   ProjectAgentPreference,
 } from '@/features/agent/application/ports';
+import type { AgentAccessMode } from '@/features/agent/domain/access';
 import { DEFAULT_AGENT_ID } from '@/features/agent/domain/agent-catalog';
 import {
   agentScopeKey,
@@ -21,6 +22,7 @@ export function createProjectAgents(port: AgentPreferencesPort | undefined, sign
   const store = createStore(() => ({ loading: Boolean(port), failure: null as string | null }));
   const choices = new Map<string, ProjectAgentPreference>();
   let defaultAgent: AgentId = DEFAULT_AGENT_ID;
+  let defaultAccessMode: AgentAccessMode = 'auto';
   let defaultModels: ProjectAgentPreference['models'];
   let defaultEfforts: ProjectAgentPreference['efforts'];
   const preferred = (scope: AgentScope) => choices.get(agentScopeKey(scope))?.agent ?? defaultAgent;
@@ -33,7 +35,8 @@ export function createProjectAgents(port: AgentPreferencesPort | undefined, sign
     // Null is an explicit reset to the native default, not an absent project choice.
     const model = { ...defaultModels, ...preference?.models }[state.agent] ?? null;
     const effort = { ...defaultEfforts, ...preference?.efforts }[state.agent] ?? null;
-    session.store.setState({ model, effort });
+    const accessMode = preference?.accessMode ?? defaultAccessMode;
+    session.store.setState({ model, effort, accessMode });
   };
   const save = (
     scope: AgentScope,
@@ -61,9 +64,16 @@ export function createProjectAgents(port: AgentPreferencesPort | undefined, sign
     loading = pendingSave
       .then(() => port.load(signal))
       .then(
-        ({ defaultAgent: inherited, defaultModels: models, defaultEfforts: efforts, projects }) => {
+        ({
+          defaultAgent: inherited,
+          defaultAccessMode: inheritedAccessMode,
+          defaultModels: models,
+          defaultEfforts: efforts,
+          projects,
+        }) => {
           signal.throwIfAborted();
           defaultAgent = inherited;
+          defaultAccessMode = inheritedAccessMode ?? 'auto';
           defaultModels = models;
           defaultEfforts = efforts;
           choices.clear();
@@ -85,7 +95,7 @@ export function createProjectAgents(port: AgentPreferencesPort | undefined, sign
   const remember = (
     scope: AgentScope,
     agent: AgentId,
-    change: { model?: string | null; effort?: string | null },
+    change: { model?: string | null; effort?: string | null; accessMode?: AgentAccessMode },
   ) => {
     if (signal.aborted || store.getState().loading || store.getState().failure) return;
     const key = agentScopeKey(scope);
@@ -100,16 +110,18 @@ export function createProjectAgents(port: AgentPreferencesPort | undefined, sign
       ...(change.effort === undefined
         ? {}
         : { efforts: { ...previous?.efforts, [agent]: change.effort } }),
+      ...(change.accessMode === undefined ? {} : { accessMode: change.accessMode }),
     });
     if (change.model !== undefined) defaultModels = { ...defaultModels, [agent]: change.model };
     if (change.effort !== undefined) defaultEfforts = { ...defaultEfforts, [agent]: change.effort };
+    if (change.accessMode !== undefined) defaultAccessMode = change.accessMode;
     void save(scope, agent, change);
   };
   return {
     store,
     load,
     seedRuntimeChoices,
-    /** What a new or reused Chat starts from: its project's model and effort. */
+    /** What a new or reused Chat starts from: its project's model, effort, and permission mode. */
     seed(session: AgentSessionRuntime) {
       seedRuntimeChoices(session);
     },
@@ -121,6 +133,9 @@ export function createProjectAgents(port: AgentPreferencesPort | undefined, sign
       seedRuntimeChoices(session);
     },
     get: preferred,
+    rememberAccessMode(scope: AgentScope, agent: AgentId, accessMode: AgentAccessMode) {
+      remember(scope, agent, { accessMode });
+    },
     rememberEffort(scope: AgentScope, agent: AgentId, effort: string | null) {
       remember(scope, agent, { effort });
     },

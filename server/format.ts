@@ -218,7 +218,7 @@ export function detectViewerFormat(name: string): KnownViewerFormat | null {
 const BINARY_EXTENSIONS = new Set([
   '7z', 'a', 'apk', 'app', 'avif', 'bin', 'bmp', 'bz2', 'class',
   'db', 'dll', 'dmg', 'dylib', 'eot', 'exe', 'gif', 'gz', 'heic',
-  'ico', 'jar', 'lib', 'o', 'otf', 'pdb', 'ppt', 'pptx', 'psd',
+  'ico', 'jar', 'lib', 'o', 'ods', 'otf', 'pdb', 'ppt', 'pptx', 'psd',
   'pyc', 'rar', 'sqlite', 'sqlite3', 'tar', 'tif', 'tiff', 'ttf',
   'wasm', 'woff', 'woff2', 'xls', 'xlsx', 'xz', 'zip',
 ]);

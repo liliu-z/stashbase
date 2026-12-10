@@ -11,11 +11,11 @@
 
 export type AgentBootstrapPhase = 'idle' | 'installing' | 'authenticating' | 'configuring' | 'ready' | 'failed';
 
-/** The product's four permission promises, in the order the composer offers
- * them: Ask, Edit, Plan, Auto. A runtime declares which of them it can honor
- * in its `modes` capability; the wording of each promise is the product's,
- * and each adapter owns how its native policy fulfils it. */
-export const AGENT_ACCESS_MODES = ['default', 'acceptEdits', 'plan', 'auto'] as const;
+/** The product's two permission promises, in the order the composer offers
+ * them: Auto and Turbo. A runtime declares which of them it can honor in its
+ * `modes` capability; the wording of each promise is the product's, and each
+ * adapter owns how its native policy fulfils it. */
+export const AGENT_ACCESS_MODES = ['auto', 'turbo'] as const;
 export type AgentAccessMode = (typeof AGENT_ACCESS_MODES)[number];
 
 export type AgentBootstrapFailureStage = 'discovery' | 'installation' | 'authentication' | 'mcp';
@@ -32,6 +32,11 @@ export type AgentBootstrapFailureCode =
 
 export type AgentBootstrapManualRecovery = 'install-command' | 'mcp-settings';
 export type AgentBootstrapAction = 'bootstrap' | 'login' | 'update';
+
+export interface AgentSignInAttempt {
+  id: string;
+  enterprise?: true;
+}
 
 export interface AgentBootstrapFailure {
   stage: AgentBootstrapFailureStage;
@@ -50,6 +55,7 @@ export interface AgentBootstrapStatus {
   /** While signing in: the provider page the runtime's own login printed,
    * for a browser that did not open by itself. */
   signInUrl?: string;
+  signInAttempt?: AgentSignInAttempt;
   failure?: AgentBootstrapFailure;
 }
 

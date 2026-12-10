@@ -39,7 +39,8 @@ import type { SearchTypeCategory } from '../../shared/search-types.ts';
 import type { ProjectKeywordFile } from '../../shared/search-results.ts';
 import { EMBEDDER_KEY_REQUIRED_CODE } from '../../shared/protocols/http/semantic-search.ts';
 import { telemetry } from '../telemetry.ts';
-import { projectFileOperationOrigin, currentProjectDiagnosticScope } from '../project-request-scope.ts';
+import { projectFileOperationOrigin, currentProjectDiagnosticScope, confirmProjectReindex } from '../project-request-scope.ts';
+import { isSensitiveAgentReadPath } from '../agent-file-permissions.ts';
 import { diagnosticScope } from '../diagnostic-context.ts';
 import { writeDiagnosticStep, copyWriteDiagnosticErrorIds, writeDiagnosticErrorIds } from '../write-diagnostic-context.ts';
 import { diagnoseFileWrite } from '../write-diagnostics.ts';
@@ -65,21 +66,21 @@ export interface ProjectOperations {
     /** Transport attribution, never model-controlled tool arguments. */
     agentSessionId?: string;
     windowId?: string;
-  }): Promise<{ mode: RetrievalMode; folder: string; hits: SearchHit[]; truncated?: boolean }>;
-  /** MFS exact search over one explicit or attributed Folder. */
+  }, signal?: AbortSignal): Promise<{ mode: RetrievalMode; folder: string; hits: SearchHit[]; truncated?: boolean }>;
+  /** Keyword search over one explicit or attributed Folder. */
   keywordSearch(input: {
     query: string;
     caseStrict?: boolean;
     wholeWord?: boolean;
     folder?: string;
     pathPrefix?: string;
-  }): Promise<{ files: ProjectKeywordFile[]; totalMatches: number; truncated: boolean }>;
-  reindex(input?: { folder?: string }): Promise<unknown>;
+  }, signal?: AbortSignal): Promise<{ files: ProjectKeywordFile[]; totalMatches: number; truncated: boolean }>;
+  reindex(input?: { folder?: string }, signal?: AbortSignal): Promise<unknown>;
   /** Explicitly create and register a project without changing any conversation. */
   createProject(input: { name: unknown; location?: unknown }): Promise<unknown>;
   createInteractiveNote(input: { path: unknown; name?: unknown }): Promise<unknown>;
-  listDirectory(path?: unknown): Promise<unknown>;
-  read(path: unknown, range?: ProjectFileLineRange): Promise<unknown>;
+  listDirectory(path?: unknown, signal?: AbortSignal): Promise<unknown>;
+  read(path: unknown, range?: ProjectFileLineRange, signal?: AbortSignal): Promise<unknown>;
   write(input: { path: unknown; content: unknown; baseVersion?: string }): Promise<unknown>;
   edit(input: { path: unknown; oldText: unknown; newText: unknown; replaceAll?: boolean; baseVersion?: string }): Promise<unknown>;
   move(input: { path: unknown; newPath: unknown; cascade?: boolean }): Promise<unknown>;
@@ -174,7 +175,7 @@ export function createProjectOperations(
       wholeWord,
       agentSessionId,
       windowId,
-    }) {
+    }, signal) {
       const trimmedQuery = query.trim();
       if (!trimmedQuery) throw routeError('query required', 400);
       if (folder != null && typeof folder !== 'string') throw routeError('folder must be a string', 400);
@@ -204,6 +205,7 @@ export function createProjectOperations(
         types,
         caseStrict,
         wholeWord,
+        ...(signal ? { signal } : {}),
       });
       if (result.availability.state === 'unavailable') {
         throw routeError(
@@ -215,12 +217,15 @@ export function createProjectOperations(
       return {
         mode: effectiveMode,
         folder: scope.folderRoot,
-        hits: searchHitsFromEvidence(result.evidence, [scope.folderRoot]),
+        hits: searchHitsFromEvidence(
+          session ? result.evidence.filter(hit => !isSensitiveAgentReadPath(hit.sourcePath)) : result.evidence,
+          [scope.folderRoot],
+        ),
         ...(result.truncated ? { truncated: true } : {}),
       };
     },
 
-    async keywordSearch({ query, caseStrict, wholeWord, folder, pathPrefix }) {
+    async keywordSearch({ query, caseStrict, wholeWord, folder, pathPrefix }, signal) {
       const trimmedQuery = query.trim();
       if (!trimmedQuery) throw routeError('query required', 400);
       const scope = await deps.normalizeSearchScope(folder, pathPrefix);
@@ -231,8 +236,11 @@ export function createProjectOperations(
         pathPrefix: scope.pathPrefix,
         caseStrict: caseStrict === true,
         wholeWord: wholeWord === true,
+        ...(signal ? { signal } : {}),
       });
-      const files = keywordFilesFromEvidence(result.evidence, scope.folderRoot)
+      const evidence = currentProjectDiagnosticScope().runtime
+        ? result.evidence.filter(hit => !isSensitiveAgentReadPath(hit.sourcePath)) : result.evidence;
+      const files = keywordFilesFromEvidence(evidence, scope.folderRoot)
         .map((file) => ({ ...file, folder: scope.folderRoot }));
       return {
         files,
@@ -243,6 +251,7 @@ export function createProjectOperations(
 
     async reindex({ folder } = {}) {
       const { folderRoot } = await deps.normalizeSearchScope(folder, undefined);
+      await confirmProjectReindex(folderRoot);
       const result = await deps.reindexFolder(folderRoot);
       const status = await deps.indexStatus(folderRoot);
       return { folders: [{ folder: folderRoot, ...result }], ...status };

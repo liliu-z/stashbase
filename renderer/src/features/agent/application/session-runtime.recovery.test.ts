@@ -255,17 +255,18 @@ describe('conversation recovery and pending work', () => {
     });
     sessions.push(session);
     fake.listeners[0]?.onEvent({ kind: 'ready' });
-    session.addContext({
-      kind: 'source',
+    const note = {
+      kind: 'source' as const,
       source: { folderPath: '/project', path: 'note.md' },
-      format: 'md',
+      format: 'md' as const,
       boundVersion: null,
-    });
+    };
+    session.addContext(note);
     session.setDraft('First');
     const sending = session.sendPrompt();
     expect(session.store.getState().preparingPrompt).toMatchObject({
       text: 'First',
-      context: session.store.getState().context,
+      context: [note],
     });
     session.setDraft('Newer idea');
     release?.();

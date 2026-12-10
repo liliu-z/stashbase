@@ -5,6 +5,7 @@
 import { useQueryClient } from '@tanstack/react-query';
 import { useCallback, useState, type ReactNode } from 'react';
 
+import { useDependencies } from '@/app/composition/dependency-context';
 import {
   Dialog,
   DialogContent,
@@ -12,7 +13,6 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
-import type { AppDependencies } from '@/app/dependencies';
 import { GalleryEntryPage, useGallery } from '@/features/gallery/public';
 import {
   OnboardingFlow,
@@ -21,31 +21,32 @@ import {
   type OnboardingPreviewContext,
 } from '@/features/onboarding/public';
 import {
+  ProjectWelcome,
   workspaceQueryKeys,
+  type ProjectEntry,
   type ProjectRegistrySnapshot,
 } from '@/features/workspace/public';
 
 export interface OnboardingExperience {
-  /** True while the first-run onboarding check is still settling before painting Welcome. */
-  checkingFirstRun: boolean;
-  /** True when the Welcome slot should render OnboardingFlow instead of ProjectWelcome. */
-  showInWelcome: boolean;
   welcomeSurface: ReactNode;
   settingsSection: ReactNode;
   modalSurface: ReactNode;
 }
 
 export function useOnboardingExperience({
-  dependencies,
+  entry,
+  galleryBand,
   project,
   isRestoringSession,
   onCloseSettings,
 }: {
-  dependencies: AppDependencies;
+  entry: ProjectEntry;
+  galleryBand: ReactNode;
   project: ProjectRegistrySnapshot | null;
   isRestoringSession: boolean;
   onCloseSettings(): void;
 }): OnboardingExperience {
+  const dependencies = useDependencies();
   const queryClient = useQueryClient();
   const onboardingPort = dependencies.onboarding;
   const prefsQuery = useOnboardingPreferences(onboardingPort);
@@ -143,7 +144,15 @@ export function useOnboardingExperience({
         port={onboardingPort}
         renderPreview={renderPreview}
       />
-    ) : null;
+    ) : (
+      <ProjectWelcome
+        {...dependencies.project}
+        entry={entry}
+        gallery={galleryBand}
+        isRestoringSession={isRestoringSession || checkingFirstRun}
+        revealLabel={dependencies.workspace.revealLabel}
+      />
+    );
 
   const settingsSection = onboardingPort ? (
     <OnboardingSettingsGroup
@@ -187,8 +196,6 @@ export function useOnboardingExperience({
     ) : null;
 
   return {
-    checkingFirstRun,
-    showInWelcome,
     welcomeSurface,
     settingsSection,
     modalSurface,

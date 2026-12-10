@@ -3,13 +3,67 @@ import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vite-plus/test';
 
 import type { AgentConnectionListener } from '@/features/agent/application/ports';
-import { agentGateLifted, agentSessionPort, CODEX_AGENT } from '@/test/fakes/agent';
+import {
+  agentContextPort,
+  agentGateLifted,
+  agentSessionPort,
+  CODEX_AGENT,
+} from '@/test/fakes/agent';
 
 import { registerWorkspaceCleanup, renderWorkspace } from './workspace.harness';
 
 registerWorkspaceCleanup();
 
 describe('Agent workspace recovery', () => {
+  it('continues a size-limited chat with an editable draft and the original attachment', async () => {
+    const { port, listeners, sent } = agentSessionPort();
+    const context = agentContextPort();
+    const { runtime } = renderWorkspace(port, undefined, context);
+    await agentGateLifted();
+    const original = runtime.activeSession();
+    const attached = new File(['image'], 'source.png', { type: 'image/png' });
+    await act(async () => {
+      original.start();
+      const host = listeners[0];
+      host?.onEvent({ kind: 'ready' });
+      await original.sendPrompt('Earlier assignment');
+      host?.onEvent({ kind: 'turn-started' });
+      host?.onEvent({ kind: 'text', delta: 'Earlier conclusion' });
+      host?.onEvent({ kind: 'turn-ended', isError: false });
+      await original.attachFiles([attached]);
+      await original.sendPrompt('Separate request');
+      host?.onEvent({ kind: 'turn-started' });
+      original.setQueue([{ id: 'later', text: 'Later request' }]);
+      original.setDraft('Keep my other draft');
+      host?.onEvent({
+        kind: 'failed',
+        failure: 'context-too-large',
+        message: 'Request too large.',
+      });
+      host?.onEvent({ kind: 'turn-ended', isError: true });
+    });
+    expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull();
+    await userEvent.click(screen.getByRole('button', { name: 'Continue in a new chat' }));
+
+    const next = runtime.activeSession();
+    expect(next.id).not.toBe(original.id);
+    expect(next.store.getState()).toMatchObject({
+      agent: 'stashbase',
+      scope: original.store.getState().scope,
+      context: [{ kind: 'transient', path: '/tmp/attach/source.png' }],
+    });
+    const draft = next.store.getState().draft;
+    expect(draft).toContain('Separate request');
+    expect(draft).toContain('Earlier assignment');
+    expect(draft).toContain('Earlier conclusion');
+    expect(next.fileForTransient('/tmp/attach/source.png')).toBe(attached);
+    expect(context.upload).toHaveBeenCalledOnce();
+    expect(original.store.getState().queuedPrompts).toMatchObject([{ text: 'Later request' }]);
+    expect(original.store.getState().queuePaused).toBe(true);
+    expect(original.store.getState().draft).toBe('Keep my other draft');
+    expect(sent.filter((command) => command.kind === 'prompt')).toHaveLength(2);
+  });
+
   it('shows recovery for the same turn and restores the composer controls on reattachment', async () => {
     const listeners: AgentConnectionListener[] = [];
     const { port } = agentSessionPort({
@@ -177,7 +231,13 @@ describe('Agent workspace recovery', () => {
   it('stops asking for sign-in once Settings has signed the refused agent in', async () => {
     const { port, listeners, sent } = agentSessionPort();
     let entry = { ...CODEX_AGENT };
-    const listAgents = vi.fn(async () => ({ agents: [entry] }));
+    let modelQueryPending = false;
+    const listAgents = vi.fn(async (_signal: AbortSignal, view?: 'setup' | 'chat') => {
+      if (modelQueryPending && view !== 'chat') await new Promise<void>(() => {});
+      return modelQueryPending
+        ? { agents: [entry], metadataPending: true as const }
+        : { agents: [entry] };
+    });
     const { runtime, setSettingsOpen } = renderWorkspace(
       port,
       [CODEX_AGENT],
@@ -213,6 +273,7 @@ describe('Agent workspace recovery', () => {
     expect(within(card).getByRole('button', { name: 'Sign in' })).not.toBeNull();
     setSettingsOpen(true);
     entry = { ...CODEX_AGENT };
+    modelQueryPending = true;
     setSettingsOpen(false);
     expect(await within(card).findByText(/^You are signed in again\./u)).not.toBeNull();
     expect(within(card).queryByRole('button', { name: 'Sign in' })).toBeNull();

@@ -75,6 +75,38 @@ describe('SettingsShell', () => {
     expect(await screen.findByRole('button', { name: 'Agents' })).not.toBeNull();
   });
 
+  it('keeps roving tabindex on the active section so opening on a later section does not highlight the first one', async () => {
+    const multiSections: SettingsSectionDef[] = [
+      {
+        available: true,
+        icon: Bot,
+        id: 'account',
+        label: 'Account',
+        render: () => <p>Account content</p>,
+      },
+      {
+        available: true,
+        icon: SettingsIcon,
+        id: 'general',
+        label: 'General',
+        render: () => <p>General content</p>,
+      },
+    ];
+    render(
+      <SettingsShell
+        onClose={vi.fn()}
+        onSectionChange={vi.fn()}
+        open
+        section="general"
+        sections={multiSections}
+      />,
+    );
+
+    expect(await screen.findByText('General content')).not.toBeNull();
+    expect(screen.getByRole('button', { name: 'Account' })).toHaveProperty('tabIndex', -1);
+    expect(screen.getByRole('button', { name: 'General' })).toHaveProperty('tabIndex', 0);
+  });
+
   it('closes on outside dismissal', async () => {
     const onClose = vi.fn();
     render(

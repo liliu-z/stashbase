@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import * as tar from 'tar';
-import { createExtractorRuntime, unpackExtractor } from './extractor-runtime.ts';
+import { createExtractorRuntime, extractorInstallDirName, unpackExtractor } from './extractor-runtime.ts';
 import { extractorAssetName } from '../shared/extractor-runtime.ts';
 
 async function fixture(t: test.TestContext) {
@@ -79,7 +79,7 @@ test('status and fresh startup are read-only; concurrent first demand installs o
   const offline = f.make({ fetch: async () => { assert.fail('installed component must stay offline'); } });
   await offline.resume();
   assert.equal(await offline.ensure(), paths[0]);
-  assert.deepEqual(await fs.readdir(f.options.root), [f.manifest.sha256]);
+  assert.deepEqual(await fs.readdir(f.options.root), [extractorInstallDirName(f.manifest.sha256)]);
 });
 
 test('failed demand stays pending without timer retries; explicit Retry resumes all waiting tasks', async (t) => {
@@ -164,7 +164,7 @@ test('last waiter cancellation aborts transfer, clears staging and prevents next
   const closing = runtime.close();
   await result; await closing;
   assert.equal((await runtime.status()).error, 'interrupted');
-  assert.deepEqual((await fs.readdir(f.options.root)).filter((name) => name.startsWith('.staging-')), []);
+  assert.deepEqual((await fs.readdir(f.options.root)).filter((name) => /^\.(?:s|staging)-/.test(name)), []);
   await runtime.close();
   const next = f.make({ fetch: async () => assert.fail('cancelled demand must not download on restart') });
   await next.resume();
@@ -192,12 +192,24 @@ test('archive symlinks preserve bundled framework links but cannot escape the co
   await tar.c({ file: f.archive, cwd: f.source, gzip: true }, ['stashbase-extract']);
   const safe = path.join(f.root, 'safe'); await fs.mkdir(safe);
   await unpackExtractor(f.archive, safe);
-  assert.equal(await fs.readFile(path.join(safe, 'stashbase-extract', 'link'), 'utf8'), 'library');
+  assert.equal(await fs.readFile(path.join(safe, 'link'), 'utf8'), 'library');
   await fs.symlink('../../outside', path.join(component, 'escape'));
   await tar.c({ file: f.archive, cwd: f.source, gzip: true }, ['stashbase-extract']);
   const unsafe = path.join(f.root, 'unsafe'); await fs.mkdir(unsafe);
   await assert.rejects(unpackExtractor(f.archive, unsafe), /link escapes component/);
-  assert.equal(await fs.lstat(path.join(unsafe, 'stashbase-extract', 'escape')).then(() => true, () => false), false);
+  assert.equal(await fs.lstat(path.join(unsafe, 'escape')).then(() => true, () => false), false);
+});
+
+test('installed extractor keeps nested bundle paths under Windows MAX_PATH for MSIX Store roots', async () => {
+  const msixAppData = String.raw`C:\Users\very_long_windows_user_name\AppData\Local\Packages\StashBase.StashBase_gd0f32yc0g854\LocalCache\Local\StashBase`;
+  const layoutResource = String.raw`_internal\pymupdf\layout\resources\onnx\layout_rf2.4.1+imf1.yaml`;
+  const longestBundleFile = String.raw`_internal\numpy-2.5.3.dist-info\licenses\numpy\_core\src\common\pythoncapi-compat\COPYING`;
+  const dir = extractorInstallDirName('5a59caaa102cd91b7cdb0038d7c826aed2a2f34e1a94f6e34f9d9b5959045b70');
+  const installedBase = `${msixAppData}\\ext\\${dir}`;
+  const stagingBase = `${msixAppData}\\ext\\.s-123456-AbCdEf\\e`;
+  assert.ok(`${installedBase}\\${layoutResource}`.length < 260);
+  assert.ok(`${installedBase}\\${longestBundleFile}`.length < 260);
+  assert.ok(`${stagingBase}\\${longestBundleFile}`.length < 260);
 });
 
 test('failed source demand is removed on cancellation but explicit and shutdown demand survive', async (t) => {

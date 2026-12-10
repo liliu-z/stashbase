@@ -12,8 +12,12 @@ pymupdf4llm>=0.0.17
 # uv's universal resolution alone does not prove pip can install the result.
 rapidocr-onnxruntime==1.2.3
 
-# Intel macOS wheels stop at these releases. Other platforms retain their pins.
+# Intel macOS wheels stop at these releases. Other platforms pin opencv-python
+# to 4.13.0.92: 4.14.0.94 and 5.0.0.93 bundle KleidiCV 26.03, whose arm64
+# CV_8UC3 INTER_LINEAR resize reads past the last source row (SIGSEGV / -11 in
+# RapidOCR's resize_image_type0; opencv/opencv#29794), and 5.1.0.95 raises the
+# macOS wheel deployment target to 15.0.
 onnxruntime==1.23.2 ; sys_platform == "darwin" and platform_machine == "x86_64"
 opencv-python==4.11.0.86 ; sys_platform == "darwin" and platform_machine == "x86_64"
 onnxruntime==1.30.0 ; sys_platform != "darwin" or platform_machine != "x86_64"
-opencv-python==5.0.0.93 ; sys_platform != "darwin" or platform_machine != "x86_64"
+opencv-python==4.13.0.92 ; sys_platform != "darwin" or platform_machine != "x86_64"

@@ -1,12 +1,17 @@
 const DEFAULT_RELEASE_URL = 'https://github.com/liliu-z/stashbase/releases/latest';
-const STORE_RELEASE_URL = 'https://apps.microsoft.com/detail/9N1Z6TB2H2P5';
+const STORE_PRODUCT_ID = '9N1Z6TB2H2P5';
+const STORE_RELEASE_URL = `https://apps.microsoft.com/detail/${STORE_PRODUCT_ID}`;
+const STORE_MANIFEST_URL = 'https://downloads.stashbase.ai/microsoft-store.json';
+const STORE_CHECK_TIMEOUT_MS = 15_000;
 const DEFAULT_STARTUP_DELAY_MS = 30_000;
 const DEFAULT_CHECK_INTERVAL_MS = 15 * 60 * 1000;
 const UPDATE_SIMULATIONS = new Set(['off', 'available', 'downloading', 'ready', 'installing', 'error']);
 const CHECK_NETWORK_ERRORS = new Set([
   'ERR_INTERNET_DISCONNECTED', 'ERR_NETWORK_CHANGED',
   'ERR_NETWORK_IO_SUSPENDED', 'ERR_NAME_NOT_RESOLVED',
+  'ETIMEDOUT', 'ERR_TIMED_OUT', 'ERR_CONNECTION_CLOSED', 'ERR_CONNECTION_RESET',
 ]);
+const WRAPPED_CHECK_NETWORK_ERROR = /Unable to find latest version on GitHub \([^\r\n]+\), please ensure a production release exists: Error: (?:net::(ERR_[A-Z_]+)(?:\s|$)|Update request received no data for \d+(?:\.\d+)? seconds\.)/;
 
 function checkNetworkError(error) {
   const code = error?.code ?? /^net::(ERR_[A-Z_]+)(?:\s|$)/.exec(errorMessage(error))?.[1];
@@ -16,8 +21,57 @@ function checkNetworkError(error) {
   // or arbitrary errors (in particular integrity/certificate failures).
   if (!['ERR_UPDATER_INVALID_RELEASE_FEED', 'ERR_UPDATER_LATEST_VERSION_NOT_FOUND'].includes(code)) return false;
   const explanation = errorMessage(error).split('\nXML:', 1)[0];
-  const nested = /Unable to find latest version on GitHub \([^\r\n]+\), please ensure a production release exists: Error: net::(ERR_[A-Z_]+)(?:\s|$)/.exec(explanation)?.[1];
-  return CHECK_NETWORK_ERRORS.has(nested);
+  const match = WRAPPED_CHECK_NETWORK_ERROR.exec(explanation);
+  if (!match) return false;
+  return match[1] ? CHECK_NETWORK_ERRORS.has(match[1]) : true;
+}
+
+function parseSemver(version, { strict = false } = {}) {
+  const match = (strict ? /^(\d+)\.(\d+)\.(\d+)$/ : /^(\d+)\.(\d+)\.(\d+)/).exec(String(version ?? '').trim());
+  return match ? [Number(match[1]), Number(match[2]), Number(match[3])] : null;
+}
+
+function isNewerVersion(candidate, current) {
+  const next = parseSemver(candidate, { strict: true });
+  const running = parseSemver(current);
+  if (!next || !running) return false;
+  for (let i = 0; i < 3; i += 1) {
+    if (next[i] !== running[i]) return next[i] > running[i];
+  }
+  return false;
+}
+
+function createStoreVersionChecker({
+  fetch,
+  url = STORE_MANIFEST_URL,
+  productId = STORE_PRODUCT_ID,
+  timeoutMs = STORE_CHECK_TIMEOUT_MS,
+  setTimer = setTimeout,
+  clearTimer = clearTimeout,
+}) {
+  return async function fetchStoreVersion() {
+    const controller = new AbortController();
+    const timer = setTimer(() => controller.abort(new Error('Store version check timed out')), timeoutMs);
+    timer?.unref?.();
+    try {
+      const response = await fetch(url, {
+        cache: 'no-store',
+        headers: { accept: 'application/json' },
+        signal: controller.signal,
+      });
+      if (!response?.ok) throw new Error(`Store version manifest returned HTTP ${response?.status ?? 'error'}`);
+      const manifest = await response.json();
+      if (!manifest || typeof manifest !== 'object' || manifest.productId !== productId) {
+        throw new Error('Store version manifest product mismatch');
+      }
+      if (typeof manifest.version !== 'string' || !parseSemver(manifest.version, { strict: true })) {
+        throw new Error('Store version manifest has an invalid version');
+      }
+      return manifest.version;
+    } finally {
+      clearTimer(timer);
+    }
+  };
 }
 
 function nextPatchVersion(version) {
@@ -41,6 +95,7 @@ function createUpdateManager(options) {
     currentVersion,
     isPackaged,
     isWindowsStore = false,
+    fetchStoreVersion = null,
     readAutoCheck,
     beforeInstall,
     installUpdate,
@@ -110,9 +165,16 @@ function createUpdateManager(options) {
     }
   }
 
+  const canCheckStore = () => isWindowsStore && isPackaged && typeof fetchStoreVersion === 'function';
+
   function scheduleCheck(delayMs = checkIntervalMs) {
     cancelScheduledCheck();
-    if (disposed || !isPackaged || isWindowsStore || !state.autoCheckEnabled) return;
+    if (disposed || !isPackaged) return;
+    if (isWindowsStore) {
+      if (!canCheckStore()) return;
+    } else if (!state.autoCheckEnabled) {
+      return;
+    }
     timer = setTimer(() => {
       timer = null;
       void check({ manual: false });
@@ -232,7 +294,7 @@ function createUpdateManager(options) {
       const autoCheckEnabled = await readPreference();
       if (disposed) return snapshot();
       publish({ autoCheckEnabled });
-      if (autoCheckEnabled) scheduleCheck(startupDelayMs);
+      if (isWindowsStore ? canCheckStore() : autoCheckEnabled) scheduleCheck(startupDelayMs);
       return snapshot();
     })();
     return startPromise;
@@ -243,6 +305,7 @@ function createUpdateManager(options) {
     const wasEnabled = state.autoCheckEnabled;
     const autoCheckEnabled = await readPreference();
     publish({ autoCheckEnabled });
+    if (isWindowsStore) return snapshot();
     if (!autoCheckEnabled) {
       cancelScheduledCheck();
     } else if (checkIfEnabled && !wasEnabled) {
@@ -253,10 +316,39 @@ function createUpdateManager(options) {
     return snapshot();
   }
 
+  async function checkStore() {
+    if (!canCheckStore()) return snapshot();
+    if (checking) return checking;
+    cancelScheduledCheck();
+    lastCheckAt = now();
+    const work = Promise.resolve().then(async () => {
+      try {
+        const latest = await fetchStoreVersion();
+        if (disposed || typeof latest !== 'string') return snapshot();
+        if (isNewerVersion(latest, currentVersion)) {
+          if (state.phase !== 'store-available' || state.availableVersion !== latest) {
+            publish({ phase: 'store-available', availableVersion: latest, message: undefined });
+          }
+        } else if (state.phase !== 'store' || state.availableVersion !== undefined) {
+          publish({ phase: 'store', availableVersion: undefined, message: undefined });
+        }
+      } catch {
+        // Store checks are advisory: keep the current Store state quietly on
+        // offline/timeout/manifest failures rather than interrupting the reader.
+      } finally {
+        if (checking === work) checking = null;
+        scheduleCheck(checkIntervalMs);
+      }
+      return snapshot();
+    });
+    checking = work;
+    return checking;
+  }
+
   async function check({ manual = true } = {}) {
     await start();
     if (disposed) return snapshot();
-    if (isWindowsStore) return snapshot();
+    if (isWindowsStore) return checkStore();
     if (checking) return checking;
     if (!isPackaged) {
       return publish({ phase: 'unsupported', message: 'Update checks are available in packaged builds.' });
@@ -392,4 +484,5 @@ function createUpdateManager(options) {
 
 module.exports = {
   createUpdateManager,
+  createStoreVersionChecker,
 };

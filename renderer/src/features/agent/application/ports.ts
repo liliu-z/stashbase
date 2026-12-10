@@ -23,17 +23,20 @@ import type {
   AgentTranscriptBlock,
 } from '@/features/agent/domain/session';
 import type { AgentSessionCommand } from '@/features/agent/domain/session-command';
+import type { AgentPreparationRequestOptions } from '@/shared/domain/agent-sign-in';
 import { featureErrorClass, type FeatureError } from '@/shared/domain/feature-error';
 import type { SourceReference } from '@/shared/domain/source-reference';
 
 export interface AgentCatalogPort {
-  listAgents(signal: AbortSignal): Promise<AgentCatalog>;
+  /** Setup and chat read readiness immediately. Chat also refreshes model information. */
+  listAgents(signal: AbortSignal, view?: 'setup' | 'chat'): Promise<AgentCatalog>;
   /** Starts a preparation step, or `stop`s waiting on one the reader started,
    *  such as a browser sign-in; the answer is the catalog that follows. */
   prepareAgent(
     id: AgentId,
     action: 'bootstrap' | 'login' | 'stop' | 'update',
     signal: AbortSignal,
+    options?: AgentPreparationRequestOptions,
   ): Promise<AgentCatalog>;
 }
 
@@ -120,6 +123,7 @@ export interface AgentContextPort {
 export interface ProjectAgentPreference {
   scope: string;
   agent: AgentId;
+  accessMode?: AgentAccessMode | undefined;
   models?: Partial<Record<AgentId, string | null | undefined>> | undefined;
   efforts?: Partial<Record<AgentId, string | null | undefined>> | undefined;
 }
@@ -127,6 +131,7 @@ export interface ProjectAgentPreference {
 export interface AgentPreferencesPort {
   load(signal: AbortSignal): Promise<{
     defaultAgent: AgentId;
+    defaultAccessMode?: AgentAccessMode | undefined;
     defaultModels?: ProjectAgentPreference['models'];
     defaultEfforts?: ProjectAgentPreference['efforts'];
     projects: ProjectAgentPreference[];
@@ -135,7 +140,7 @@ export interface AgentPreferencesPort {
     scope: AgentScope,
     agent: AgentId,
     signal: AbortSignal,
-    change?: { model?: string | null; effort?: string | null },
+    change?: { model?: string | null; effort?: string | null; accessMode?: AgentAccessMode },
   ): Promise<void>;
 }
 

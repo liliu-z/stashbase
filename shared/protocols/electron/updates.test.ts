@@ -14,7 +14,11 @@ const state = { autoCheckEnabled: true, currentVersion: '2.0.0' };
 test('every phase main can reach is a phase a window can be told', () => {
   for (const phase of UPDATE_PHASES) {
     const carriesVersion =
-      phase === 'available' || phase === 'downloading' || phase === 'ready' || phase === 'installing';
+      phase === 'available' ||
+      phase === 'downloading' ||
+      phase === 'ready' ||
+      phase === 'installing' ||
+      phase === 'store-available';
     const parsed = updatesSnapshotSchema.safeParse({
       ...state,
       ...(carriesVersion ? { availableVersion: '2.0.1' } : {}),
@@ -34,6 +38,11 @@ test('a phase without an update carries no version, and one with an update requi
     updatesSnapshotSchema.safeParse({ ...state, phase: 'available' }).success,
     false,
     'available without a version is not a description of anything',
+  );
+  assert.equal(
+    updatesSnapshotSchema.safeParse({ ...state, phase: 'store-available' }).success,
+    false,
+    'store-available without a version is not a description of anything',
   );
   assert.equal(
     updatesSnapshotSchema.safeParse({ ...state, availableVersion: '  ', phase: 'ready' }).success,

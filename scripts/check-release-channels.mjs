@@ -2,7 +2,8 @@ import { readFileSync } from 'node:fs';
 import { parseArgs } from 'node:util';
 import { parse } from 'yaml';
 import { github, REPO, resolveRelease, saveReport } from './packaging/release-channel-io.mjs';
-import { checkUpdateMetadata, checkCdnManifest, checkCask, checkWebsiteLinks, combinedState } from './packaging/release-channels.mjs';
+import { STORE_MANIFEST_URL } from './packaging/download-mirror.mjs';
+import { checkUpdateMetadata, checkCdnManifest, checkStoreCdnManifest, checkCask, checkWebsiteLinks, combinedState } from './packaging/release-channels.mjs';
 
 const { values } = parseArgs({ options: { tag: { type: 'string' }, 'store-report': { type: 'string' },
   'skip-website': { type: 'boolean' }, 'write-status': { type: 'boolean' } } });
@@ -76,6 +77,13 @@ try {
   report.channels['Microsoft Store'] = store.channels['Microsoft Store'];
   if (!report.channels['Microsoft Store']) throw new Error('Store report is incomplete');
 } catch (error) { report.channels['Microsoft Store'] = { state: 'failure', detail: error.code ? 'Store report missing; run the Store tracking job' : error.message }; }
+if (report.channels['Microsoft Store']?.state === 'success') {
+  await check('Microsoft Store CDN', async () => {
+    const manifest = await (await fetchChecked(STORE_MANIFEST_URL, { cache: 'no-store' })).json();
+    checkStoreCdnManifest(release, manifest);
+    return `${manifest.version}; Store CDN manifest matches published release`;
+  });
+}
 // A newer release may have published while a slow audit was running. Never write
 // success onto an old commit based on moving latest endpoints.
 if (github(`repos/${REPO}/releases/latest`).tag_name !== report.tag) {

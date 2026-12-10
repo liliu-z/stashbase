@@ -17,6 +17,7 @@ import { retireAgentProcess, ownAgentProcess, type AgentStopReason } from './age
  */
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
+import fs from 'node:fs/promises';
 import type { AgentRuntimeSocket } from './agent-socket-continuity.ts';
 import { composeAgentRuntimeInstructions } from './agent-runtime-instructions.ts';
 import {
@@ -39,6 +40,15 @@ import {
 import { agentCliEnv, commandDir, resolveAgentCli } from './agent-cli.ts';
 import { agentCliLaunch } from './agent-cli-launch.ts';
 import { ensureAgentModelCatalog, recallAgentModels, rememberAgentDefaultModel } from './agent-model-catalog.ts';
+import { isPathWithinWorkspace, isSensitiveAgentReadPath } from './agent-file-permissions.ts';
+import {
+  commandSessionKey,
+  externalDirectoryScope,
+  SessionApprovalMemory,
+  webHostScope,
+  type SessionApprovalKey,
+} from './agent-approval-memory.ts';
+import { filesystemPath } from './filesystem-path.ts';
 import {
   ANTIGRAVITY_ACCESS_MODES,
   antigravityApprovalTitle,
@@ -55,6 +65,7 @@ import {
   type AntigravityLaunch,
   type AntigravityResult,
   type AntigravityStep,
+  type ClassifiedTool,
   type JsonObject,
 } from './antigravity-protocol.ts';
 import { antigravityHistory, type AntigravityHistoryBlock, type AntigravityHistoryStore } from './antigravity-history.ts';
@@ -77,6 +88,28 @@ const INTERRUPT_GRACE_MS = 5_000;
  * (`ANTIGRAVITY_HOOK_TIMEOUT_SECONDS`), so `agy` sees a decision rather than a
  * hook failure. */
 const APPROVAL_DEADLINE_MS = 58 * 60_000;
+const SAFE_CONVERSATION_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,199}$/;
+const MAX_SUBAGENT_CONVERSATIONS = 256;
+const MAX_TRANSCRIPT_PARENTS = 20;
+const MAX_TRANSCRIPT_BYTES = 16 * 1024 * 1024;
+const SUBAGENT_TOOLS = new Set([
+  'invoke_subagent',
+  'start_subagent',
+  'manage_subagents',
+  'send_message',
+  'swarm',
+  'run_workflow',
+]);
+const SUBAGENT_ID_KEYS = new Set([
+  'conversationId',
+  'conversation_id',
+  'childConversationId',
+  'child_conversation_id',
+  'subagentConversationId',
+  'subagent_conversation_id',
+]);
+const UUID_PATTERN = /\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi;
+const LABELED_CONVERSATION_PATTERN = /(?:conversation:\/\/|conversation[_ ]?id\s*[:=]\s*["'`]?)([A-Za-z0-9][A-Za-z0-9._-]{0,199})/gi;
 
 export interface AntigravityHookDecision {
   decision: 'allow' | 'deny';
@@ -86,6 +119,7 @@ export interface AntigravityHookDecision {
 interface PendingApproval {
   toolUseId: string;
   command: boolean;
+  sessionKey: SessionApprovalKey | null;
   resolve(decision: AntigravityHookDecision): void;
 }
 
@@ -97,7 +131,7 @@ interface TurnState {
   streamedText: boolean;
   assistantText: string;
   blocks: AntigravityHistoryBlock[];
-  tools: Map<number, { id: string; name: string; input: JsonObject; done: boolean }>;
+  tools: Map<string, { id: string; name: string; input: JsonObject; done: boolean }>;
   /** Only this turn's main-conversation steps can confirm a completed reply. */
   completionSteps: Map<number, Pick<AntigravityStep, 'type' | 'state'> & { hasText: boolean }>;
   stepError: string;
@@ -142,6 +176,10 @@ export class AntigravitySession implements AttributedAgentSession {
   private cwd: string | null = null;
   private accessMode: AgentAccessMode;
   private conversationId: string | null;
+  /** Subagent conversations verified as belonging to this chat's conversation
+   * tree (from `agy`'s stdout stream, subagent tools, hook lineage, or sibling
+   * parent transcripts). */
+  private subagentConversations = new Set<string>();
   private readonly resumed: boolean;
   private models: AgentModel[] = [];
   private selectedModel: string | undefined;
@@ -161,8 +199,9 @@ export class AntigravitySession implements AttributedAgentSession {
   private approvalSequence = 0;
   private turnSequence = 0;
   private pendingApprovals = new Map<string, PendingApproval>();
-  /** Explicit command authority belongs to this live chat and mode only. */
+  /** Explicit per-chat approval grants belong to this live chat and mode only. */
   private commandsAllowed = false;
+  private readonly approvalMemory = new SessionApprovalMemory();
 
   constructor(
     private ws: AgentRuntimeSocket,
@@ -181,7 +220,7 @@ export class AntigravitySession implements AttributedAgentSession {
     this.accessMode = antigravityAccessMode(access);
     this.conversationId = typeof resume === 'string' && resume.trim() ? resume.trim() : null;
     this.resumed = this.conversationId !== null;
-    registerAttributedAgentSession(this.attributionId, this);
+    registerAttributedAgentSession(this.attributionId, this, this.ws, () => this.accessMode === 'turbo');
     antigravitySessions.set(this.attributionId, this);
     ws.on('message', (raw) => this.onMessage(String(raw)));
     ws.on('close', () => this.dispose());
@@ -287,6 +326,7 @@ export class AntigravitySession implements AttributedAgentSession {
         const mode = antigravityAccessMode(msg.mode);
         if (mode !== this.accessMode) {
           this.commandsAllowed = false;
+          this.approvalMemory.clear();
           this.denyPendingApprovals('The permission mode changed.');
         }
         this.accessMode = mode;
@@ -409,6 +449,8 @@ export class AntigravitySession implements AttributedAgentSession {
     // own conversation, so it only fills an id the process has not named.
     if (event.conversationId && (event.kind === 'init' || !this.conversationId)) {
       this.adoptConversation(event.conversationId);
+    } else if (event.kind === 'step' && event.conversationId && this.conversationId && event.conversationId !== this.conversationId) {
+      this.recordSubagentConversation(event.conversationId);
     }
     if (event.kind === 'init') this.onInit(event.model);
     else if (event.kind === 'step') this.onStep(event);
@@ -417,10 +459,39 @@ export class AntigravitySession implements AttributedAgentSession {
 
   private adoptConversation(id: string): void {
     if (this.conversationId === id) return;
+    if (this.conversationId) this.subagentConversations.clear();
     this.conversationId = id;
     this.send({ t: 'session-id', id });
     const title = nativeSessionTitle(this.turn?.titleHint || this.turn?.prompt || '');
     if (!this.resumed && title) this.send({ t: 'session-title', title });
+  }
+
+  private recordSubagentConversation(id: string): void {
+    const trimmed = id.trim();
+    if (!trimmed || trimmed === this.conversationId || !isSafeConversationId(trimmed)) return;
+    if (this.subagentConversations.size >= MAX_SUBAGENT_CONVERSATIONS && !this.subagentConversations.has(trimmed)) return;
+    this.subagentConversations.add(trimmed);
+  }
+
+  private recordSubagentTool(name: string, parameters: JsonObject, output: string): void {
+    const tool = name.toLowerCase();
+    if (!SUBAGENT_TOOLS.has(tool)) return;
+    if (tool === 'send_message') {
+      const recipient = stringValue(parameters.Recipient ?? parameters.recipient);
+      if (recipient) this.recordSubagentConversation(recipient);
+      return;
+    }
+    if (tool === 'manage_subagents') {
+      const rawIds = parameters.ConversationIds ?? parameters.conversationIds ?? parameters.conversation_ids;
+      if (Array.isArray(rawIds)) {
+        for (const entry of rawIds) {
+          if (typeof entry === 'string') this.recordSubagentConversation(entry);
+        }
+      }
+    }
+    for (const id of extractSubagentConversationIds(output)) {
+      this.recordSubagentConversation(id);
+    }
   }
 
   private onInit(model: string | undefined): void {
@@ -448,13 +519,19 @@ export class AntigravitySession implements AttributedAgentSession {
       return;
     }
     if (step.tool) {
-      const id = toolId(turn, step.index);
-      let tool = turn.tools.get(step.index);
+      if (step.state !== 'error' && !step.tool.error) {
+        this.recordSubagentTool(step.tool.name, step.state === 'done' ? step.tool.parameters : {}, step.tool.output);
+      }
+      const subagentConversation = step.conversationId && this.conversationId && step.conversationId !== this.conversationId
+        ? step.conversationId
+        : undefined;
+      const id = toolId(turn, step.index, subagentConversation);
+      let tool = turn.tools.get(id);
       if (!tool) {
         this.flushAssistantText();
         const display = antigravityToolDisplay({ name: step.tool.name, args: step.tool.parameters });
         tool = { id, name: display.name, input: display.input, done: false };
-        turn.tools.set(step.index, tool);
+        turn.tools.set(id, tool);
         this.send({ t: 'tool', id, name: tool.name, input: tool.input });
       }
       if ((step.state === 'done' || step.state === 'error') && !tool.done) {
@@ -603,16 +680,25 @@ export class AntigravitySession implements AttributedAgentSession {
     if (signal.aborted) return { decision: 'deny', reason: 'The approval request was withdrawn.' };
     const hook = objectValue(payload);
     const conversation = stringValue(hook.conversationId) || stringValue(hook.conversation_id);
-    if (conversation && this.conversationId && conversation !== this.conversationId) {
-      return { decision: 'deny', reason: 'This action does not belong to the StashBase chat that started Antigravity.' };
+    const [mode, project, turn, rootConversation] = [this.accessMode, this.cwd, this.turn, this.conversationId];
+    if (!this.busy || this.interruptRequested || !turn) {
+      return { decision: 'deny', reason: 'No turn is running in this StashBase chat.' };
     }
-    if (!this.busy || this.interruptRequested) return { decision: 'deny', reason: 'No turn is running in this StashBase chat.' };
+    if (conversation && rootConversation && !this.ownsConversationSync(conversation, hook)) {
+      if (!await this.ownsConversationFromTranscript(conversation, hook)) {
+        return { decision: 'deny', reason: 'This action does not belong to the StashBase chat that started Antigravity.' };
+      }
+      if (signal.aborted) return { decision: 'deny', reason: 'The approval request was withdrawn.' };
+      if (this.closed || !this.busy || this.interruptRequested || this.turn !== turn
+          || this.cwd !== project || this.accessMode !== mode || this.conversationId !== rootConversation) {
+        return { decision: 'deny', reason: 'The StashBase chat changed while checking this action.' };
+      }
+    }
     const call = objectValue(hook.toolCall ?? hook.tool_call);
     const name = stringValue(call.name);
     if (!name) return { decision: 'deny', reason: 'StashBase could not identify this action.' };
     const args = objectValue(call.args ?? call.arguments);
     const classified = classifyAntigravityTool({ name, args });
-    const [mode, project, turn] = [this.accessMode, this.cwd, this.turn];
     const assessment = antigravityToolDecision(mode, classified, project);
     const decision = typeof assessment === 'string' ? assessment : await assessment;
     if (signal.aborted) return { decision: 'deny', reason: 'The approval request was withdrawn.' };
@@ -620,21 +706,30 @@ export class AntigravitySession implements AttributedAgentSession {
         || this.cwd !== project || this.accessMode !== mode) {
       return { decision: 'deny', reason: 'The StashBase chat changed while checking this action.' };
     }
-    if (decision === 'allow') return { decision: 'allow' };
+    if (decision === 'allow') {
+      this.recordSubagentTool(name, args, '');
+      return { decision: 'allow' };
+    }
     if (decision === 'deny') {
       return {
         decision: 'deny',
-        reason: this.accessMode === 'plan'
-          ? 'Plan mode is read-only in StashBase. Describe the change instead of making it.'
-          : 'This workspace directory is protected in StashBase and cannot be modified.',
+        reason: 'This workspace directory is protected in StashBase and cannot be modified.',
       };
     }
     const display = antigravityToolDisplay({ name, args });
     const command = classified.kind === 'command';
     if (command && this.commandsAllowed) return { decision: 'allow' };
+    const sessionKey = antigravitySessionApprovalKey(classified, display.name, project);
+    if (this.approvalMemory.isAllowed(sessionKey)) {
+      this.recordSubagentTool(name, args, '');
+      return { decision: 'allow' };
+    }
+    const subagentConversation = conversation && rootConversation && conversation !== rootConversation
+      ? conversation
+      : undefined;
     const stepIndex = typeof hook.stepIdx === 'number' ? hook.stepIdx : typeof hook.step_idx === 'number' ? hook.step_idx : null;
     const approvalId = `antigravity-${++this.approvalSequence}`;
-    const toolUseId = stepIndex !== null && this.turn ? toolId(this.turn, stepIndex) : approvalId;
+    const toolUseId = stepIndex !== null && this.turn ? toolId(this.turn, stepIndex, subagentConversation) : approvalId;
     return new Promise<AntigravityHookDecision>((resolve) => {
       let settled = false;
       const finish = (result: AntigravityHookDecision) => {
@@ -643,6 +738,7 @@ export class AntigravitySession implements AttributedAgentSession {
         clearTimeout(deadline);
         signal.removeEventListener('abort', abandon);
         this.pendingApprovals.delete(approvalId);
+        if (result.decision === 'allow') this.recordSubagentTool(name, args, '');
         resolve(result);
       };
       const abandon = () => finish({ decision: 'deny', reason: 'The approval request was withdrawn.' });
@@ -655,8 +751,12 @@ export class AntigravitySession implements AttributedAgentSession {
       this.pendingApprovals.set(approvalId, {
         toolUseId,
         command,
+        sessionKey,
         resolve: finish,
       });
+      const approvalScopes: Array<'session' | 'session-commands'> = sessionKey
+        ? ['session']
+        : command ? ['session-commands'] : [];
       this.send({
         t: 'permission',
         id: approvalId,
@@ -664,10 +764,41 @@ export class AntigravitySession implements AttributedAgentSession {
         name: display.name,
         title: antigravityApprovalTitle(classified, display),
         input: display.input,
-        approvalScopes: command ? ['session-commands'] : [],
+        approvalScopes,
       });
       if (signal.aborted) abandon();
     });
+  }
+
+  private ownsConversationSync(conversation: string, hook: JsonObject): boolean {
+    const root = this.conversationId;
+    if (!root || conversation === root || this.subagentConversations.has(conversation)) return true;
+    const lineage = [
+      stringValue(hook.rootConversationId) || stringValue(hook.root_conversation_id),
+      stringValue(hook.parentConversationId) || stringValue(hook.parent_conversation_id),
+    ].filter(Boolean);
+    if (lineage.some((id) => id === root || this.subagentConversations.has(id))) {
+      this.recordSubagentConversation(conversation);
+      return true;
+    }
+    return false;
+  }
+
+  private async ownsConversationFromTranscript(conversation: string, hook: JsonObject): Promise<boolean> {
+    const root = this.conversationId;
+    const transcriptPath = stringValue(hook.transcriptPath) || stringValue(hook.transcript_path);
+    if (!root || !transcriptPath) return false;
+    const parents = [root, ...this.subagentConversations].slice(0, MAX_TRANSCRIPT_PARENTS);
+    for (const parent of parents) {
+      const sibling = siblingTranscriptPath(transcriptPath, conversation, parent);
+      if (!sibling) continue;
+      if (await transcriptReferencesSubagent(sibling, conversation)) {
+        this.recordSubagentConversation(conversation);
+        return true;
+      }
+      if (this.subagentConversations.has(conversation)) return true;
+    }
+    return false;
   }
 
   private onPermissionReply(msg: { [key: string]: unknown }): void {
@@ -675,11 +806,22 @@ export class AntigravitySession implements AttributedAgentSession {
     const pending = this.pendingApprovals.get(id);
     if (!pending) return;
     if (msg.allow === true) {
-      if (msg.scope !== undefined && (msg.scope !== 'session-commands' || !pending.command)) {
+      if (msg.scope === 'session-commands') {
+        if (!pending.command) {
+          pending.resolve({ decision: 'deny', reason: 'This action does not support that approval scope.' });
+          return;
+        }
+        this.commandsAllowed = true;
+      } else if (msg.scope === 'session') {
+        if (!pending.sessionKey) {
+          pending.resolve({ decision: 'deny', reason: 'This action does not support that approval scope.' });
+          return;
+        }
+        this.approvalMemory.grant(pending.sessionKey);
+      } else if (msg.scope !== undefined) {
         pending.resolve({ decision: 'deny', reason: 'This action does not support that approval scope.' });
         return;
       }
-      if (msg.scope === 'session-commands') this.commandsAllowed = true;
       pending.resolve({ decision: 'allow' });
     } else {
       pending.resolve({ decision: 'deny', reason: 'The reader declined this action.' });
@@ -748,6 +890,7 @@ export class AntigravitySession implements AttributedAgentSession {
     this.commandsAllowed = false;
     this.busy = false;
     this.turn = null;
+    this.subagentConversations.clear();
     if (this.interruptTimer) { clearTimeout(this.interruptTimer); this.interruptTimer = null; }
     unregisterAttributedAgentSession(this.attributionId);
     antigravitySessions.delete(this.attributionId);
@@ -761,11 +904,176 @@ export class AntigravitySession implements AttributedAgentSession {
 }
 
 function antigravityAccessMode(value: unknown): AgentAccessMode {
-  return (ANTIGRAVITY_ACCESS_MODES as readonly unknown[]).includes(value) ? value as AgentAccessMode : 'default';
+  return (ANTIGRAVITY_ACCESS_MODES as readonly unknown[]).includes(value) ? value as AgentAccessMode : 'auto';
 }
 
-function toolId(turn: TurnState, stepIndex: number): string {
-  return `step-${turn.key}-${stepIndex}`;
+function antigravitySessionApprovalKey(
+  tool: ClassifiedTool,
+  displayName: string,
+  cwd: string | null,
+): SessionApprovalKey | null {
+  switch (tool.kind) {
+    case 'command':
+      return commandSessionKey(tool.command);
+    case 'network': {
+      if (tool.web?.kind === 'url') {
+        const host = webHostScope(tool.web.url);
+        return host ? { kind: 'web-host', host } : null;
+      }
+      return { kind: 'tool', name: displayName };
+    }
+    case 'file-read':
+    case 'unscoped-read': {
+      if (!tool.path) return { kind: 'tool', name: displayName };
+      try {
+        const abs = cwd ? filesystemPath.absolute(tool.path, cwd) : tool.path;
+        if (isSensitiveAgentReadPath(abs)) return { kind: 'sensitive-read', path: abs };
+        const dir = externalDirectoryScope(abs, cwd, tool.kind === 'unscoped-read');
+        return dir ? { kind: 'external-read', dir } : null;
+      } catch { return null; }
+    }
+    case 'file-write': {
+      if (!tool.path) return null;
+      const dir = externalDirectoryScope(tool.path, cwd, false);
+      return dir ? { kind: 'external-write', dir } : null;
+    }
+    case 'stashbase-other': {
+      const name = tool.stashbase?.tool;
+      const args = tool.stashbase?.arguments ?? {};
+      if (name === 'create_project') return null;
+      if (name === 'move_file') {
+        return [args.path, args.new_path].every((v) => typeof v === 'string' && isPathWithinWorkspace(v, cwd))
+          ? { kind: 'project-moves' } : null;
+      }
+      if (name === 'delete_file') {
+        return typeof args.path === 'string' && isPathWithinWorkspace(args.path, cwd)
+          ? { kind: 'project-deletes' } : null;
+      }
+      return { kind: 'tool', name: displayName };
+    }
+    case 'other':
+      return { kind: 'tool', name: displayName };
+    default:
+      return null;
+  }
+}
+
+function toolId(turn: TurnState, stepIndex: number, subagentConversation?: string): string {
+  return subagentConversation
+    ? `step-${turn.key}-${subagentConversation}-${stepIndex}`
+    : `step-${turn.key}-${stepIndex}`;
+}
+
+function isSafeConversationId(id: string): boolean {
+  return SAFE_CONVERSATION_ID.test(id) && !id.includes('..');
+}
+
+function extractSubagentConversationIds(output: string): string[] {
+  if (!output) return [];
+  const found = new Set<string>();
+  const trimmed = output.trim();
+  if (trimmed.startsWith('{') || trimmed.startsWith('[')) {
+    try {
+      collectJsonConversationIds(JSON.parse(trimmed), found, 0);
+    } catch { /* fall through to text patterns */ }
+  }
+  for (const match of output.matchAll(LABELED_CONVERSATION_PATTERN)) {
+    if (match[1] && isSafeConversationId(match[1])) found.add(match[1]);
+  }
+  for (const match of output.matchAll(UUID_PATTERN)) {
+    found.add(match[0]);
+  }
+  return [...found];
+}
+
+function collectJsonConversationIds(value: unknown, found: Set<string>, depth: number): void {
+  if (depth > 6 || value == null || typeof value !== 'object') return;
+  if (Array.isArray(value)) {
+    for (const item of value) collectJsonConversationIds(item, found, depth + 1);
+    return;
+  }
+  for (const [key, entry] of Object.entries(value as JsonObject)) {
+    if (SUBAGENT_ID_KEYS.has(key) && typeof entry === 'string' && isSafeConversationId(entry)) {
+      found.add(entry);
+    } else if (entry && typeof entry === 'object') {
+      collectJsonConversationIds(entry, found, depth + 1);
+    }
+  }
+}
+
+function siblingTranscriptPath(transcriptPath: string, childId: string, parentId: string): string | null {
+  if (!transcriptPath || !isSafeConversationId(childId) || !isSafeConversationId(parentId)) return null;
+  const separator = transcriptPath.includes('\\') && !transcriptPath.includes('/') ? '\\' : '/';
+  const parts = transcriptPath.split(/[\\/]/);
+  const index = parts.lastIndexOf(childId);
+  if (index <= 0) return null;
+  const next = [...parts];
+  next[index] = parentId;
+  return next.join(separator);
+}
+
+async function transcriptReferencesSubagent(filePath: string, childId: string): Promise<boolean> {
+  let content: string;
+  try {
+    const stat = await fs.stat(filePath);
+    if (!stat.isFile() || stat.size > MAX_TRANSCRIPT_BYTES) return false;
+    content = await fs.readFile(filePath, 'utf8');
+  } catch {
+    return false;
+  }
+  return transcriptTextReferencesSubagent(content, childId);
+}
+
+function transcriptTextReferencesSubagent(content: string, childId: string): boolean {
+  if (!content.includes(childId)) return false;
+  const subagentResultSteps = new Set<number>();
+  let pendingNonIndexedResults = 0;
+  for (const line of content.split(/\r?\n/)) {
+    const trimmed = line.trim();
+    if (!trimmed.startsWith('{')) continue;
+    let parsed: unknown;
+    try { parsed = JSON.parse(trimmed); } catch { continue; }
+    const entry = objectValue(parsed);
+    const type = stringValue(entry.type).toLowerCase();
+    const stepIndex = typeof entry.step_index === 'number' ? entry.step_index : typeof entry.stepIndex === 'number' ? entry.stepIndex : null;
+    if (Array.isArray(entry.tool_calls)) {
+      pendingNonIndexedResults = 0;
+      for (const [callIndex, rawCall] of entry.tool_calls.entries()) {
+        const call = objectValue(rawCall);
+        const toolName = stringValue(call.name).toLowerCase();
+        if (!SUBAGENT_TOOLS.has(toolName)) continue;
+        const argsText = typeof call.args === 'string' ? call.args : JSON.stringify(call.args ?? {});
+        if (containsConversationToken(argsText, childId)) return true;
+        if (stepIndex !== null) subagentResultSteps.add(stepIndex + 1 + callIndex);
+        else pendingNonIndexedResults = entry.tool_calls.length;
+      }
+      continue;
+    }
+    if (type === 'user_input' || type === 'planner_response') continue;
+    const lineTool = (stringValue(entry.tool_name) || stringValue(entry.toolName) || stringValue(entry.name) || type).toLowerCase();
+    const isSubagentResult = (stepIndex !== null && subagentResultSteps.has(stepIndex))
+      || SUBAGENT_TOOLS.has(lineTool)
+      || pendingNonIndexedResults > 0;
+    if (pendingNonIndexedResults > 0) pendingNonIndexedResults--;
+    if (!isSubagentResult) continue;
+    const text = stringValue(entry.content) || stringValue(entry.output) || stringValue(entry.result)
+      || (entry.content && typeof entry.content === 'object' ? JSON.stringify(entry.content) : '');
+    if (containsConversationToken(text, childId)) return true;
+  }
+  return false;
+}
+
+function containsConversationToken(text: string, id: string): boolean {
+  if (!text || !id) return false;
+  let offset = 0;
+  while (true) {
+    const index = text.indexOf(id, offset);
+    if (index === -1) return false;
+    const before = index > 0 ? text[index - 1]! : '';
+    const after = index + id.length < text.length ? text[index + id.length]! : '';
+    if (!/[A-Za-z0-9._-]/.test(before) && !/[A-Za-z0-9._-]/.test(after)) return true;
+    offset = index + 1;
+  }
 }
 
 function isStreamInterruption(message: string): boolean {

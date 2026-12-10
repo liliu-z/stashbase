@@ -1,13 +1,6 @@
 import { useCallback, useEffect, useMemo, useState, type RefObject } from 'react';
 
-import { clamp } from '@/shared/utils/clamp';
-
-export const MIN_IMAGE_SCALE = 0.1;
-export const MAX_IMAGE_SCALE = 8;
-
-export function clampImageScale(scale: number): number {
-  return clamp(scale, MIN_IMAGE_SCALE, MAX_IMAGE_SCALE);
-}
+import { clampImageScale } from '@/shared/utils/image-scale';
 
 function fitScale(
   viewport: HTMLElement | null,

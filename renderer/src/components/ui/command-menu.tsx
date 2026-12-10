@@ -53,10 +53,11 @@ const CommandListContext = createContext<CommandListContextValue | null>(null);
 
 interface CommandInputProps extends InputHTMLAttributes<HTMLInputElement> {
   shortcut?: string;
+  trailing?: ReactNode;
 }
 
 const CommandInput = forwardRef<HTMLInputElement, CommandInputProps>(
-  ({ className, shortcut, ...props }, ref) => {
+  ({ className, shortcut, trailing, ...props }, ref) => {
     const SearchIcon = useIcon('search');
     const sizeClasses = useSize();
     return (
@@ -83,6 +84,7 @@ const CommandInput = forwardRef<HTMLInputElement, CommandInputProps>(
             {shortcut}
           </Kbd>
         )}
+        {trailing}
       </div>
     );
   },

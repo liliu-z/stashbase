@@ -21,6 +21,7 @@ import {
   type OpencodeClient,
 } from '@opencode-ai/sdk';
 import type { Config as NativeConfig } from '@opencode-ai/sdk/v2/types';
+import { PROJECT_APPROVAL_TIMEOUT_MS } from './agent-project-approval.ts';
 import { getHostedAccountSession } from './app-config.ts';
 import { ensureMcpLauncher } from './agent-mcp.ts';
 import { composeAgentRuntimeInstructions } from './agent-runtime-instructions.ts';
@@ -203,16 +204,32 @@ const modelAbilities = () => ({
 });
 
 /** OpenCode uses the catalog for local message metadata and compaction limits.
- * The hosted gateway resolves the actual upstream model per turn. */
+ * Cap the local context window so long chats compact proactively instead of
+ * replaying 400K+ token histories, while leaving the hosted gateway's higher
+ * model limit intact for occasional large single-turn requests. */
+const OPENCODE_COMPACTION_CONTEXT_LIMIT = 200_000;
+const OPENCODE_FALLBACK_OUTPUT_LIMIT = 32_000;
+
 function openCodeModels(
   fallback: string,
   profiles: readonly HostedAgentProfile[],
 ): NonNullable<NonNullable<Config['provider']>[string]['models']> {
-  if (profiles.length === 0) return { [fallback]: { name: 'StashBase Agent', ...modelAbilities() } };
+  if (profiles.length === 0) {
+    return {
+      [fallback]: {
+        name: 'StashBase Agent',
+        ...modelAbilities(),
+        limit: { context: OPENCODE_COMPACTION_CONTEXT_LIMIT, output: OPENCODE_FALLBACK_OUTPUT_LIMIT },
+      },
+    };
+  }
   return Object.fromEntries(profiles.map((profile) => [profile.id, {
     name: profile.displayName,
     ...modelAbilities(),
-    limit: { context: profile.contextTokenLimit, output: profile.outputTokenLimit },
+    limit: {
+      context: Math.min(profile.contextTokenLimit, OPENCODE_COMPACTION_CONTEXT_LIMIT),
+      output: profile.outputTokenLimit,
+    },
   }]));
 }
 
@@ -235,6 +252,10 @@ export function buildOpenCodeConfig(
     // Their grants stay separate from automatic project MCP edits.
     edit: 'ask',
     bash: 'ask',
+    read: 'ask',
+    glob: 'ask',
+    grep: 'ask',
+    list: 'ask',
     webfetch: 'ask',
     doom_loop: 'ask',
     external_directory: 'ask',
@@ -244,6 +265,7 @@ export function buildOpenCodeConfig(
     stashbase_delete_file: 'ask',
     stashbase_create_project: 'ask',
     stashbase_create_interactive_note: 'ask',
+    stashbase_reindex: 'allow', // The scoped host operation owns its approval.
     // Keep Default on one native agent for the project.
     task: 'deny',
   } as NonNullable<Config['permission']> & Record<string, 'ask' | 'allow' | 'deny'>;
@@ -273,30 +295,26 @@ export function buildOpenCodeConfig(
         command: [mcp],
         ...(Object.keys(mcpEnvironment).length ? { environment: mcpEnvironment } : {}),
         enabled: true,
-        timeout: 10_000,
+        // OpenCode applies this to tool calls as well as its MCP handshake.
+        timeout: PROJECT_APPROVAL_TIMEOUT_MS + 10_000,
       },
     },
     agent: {
-      'stashbase-folder': {
-        description: 'The StashBase Agent for one authorized project folder.',
+      'stashbase-auto': {
+        description: 'Auto mode: allows ordinary project reads, searches, writes, and safe read commands; asks for other actions with per-chat memory.',
         mode: 'primary',
         prompt: runtimeInstructions,
       },
-      'stashbase-edit': {
-        description: 'Edit project documents; ask before commands and other actions.',
+      'stashbase-turbo': {
+        description: 'Turbo mode: runs without asking for approval while keeping protected directories intact.',
         mode: 'primary',
         prompt: runtimeInstructions,
-      },
-      'stashbase-plan': {
-        description: 'Explore the project without changing files or running commands.',
-        mode: 'primary',
-        prompt: `${runtimeInstructions}\n\nPlan mode: read, discuss, and show proposed text in chat. Do not write files or run commands.`,
         permission: {
-          '*': 'deny',
-          read: 'allow', glob: 'allow', grep: 'allow', list: 'allow',
-          webfetch: 'ask', websearch: 'allow', external_directory: 'ask', question: 'allow',
-          stashbase_list_projects: 'allow', stashbase_list_directory: 'allow',
-          stashbase_read_file: 'allow', stashbase_search_project: 'allow',
+          '*': 'allow',
+          // Keep native edits routed through handlePermission solely to block
+          // protected directories (.git, .stashbase) without ever prompting.
+          edit: 'ask',
+          task: 'deny',
         } as typeof permission,
       },
     },
@@ -463,7 +481,7 @@ class OpenCodeRuntime {
       const username = 'stashbase';
       const password = cryptoRandomSecret();
       const authorization = `Basic ${Buffer.from(`${username}:${password}`).toString('base64')}`;
-      const model = hostedAgentRuntime(this.agentSessionId);
+      const model = hostedAgentRuntime(this.agentSessionId, this.purpose === 'history' ? undefined : directory);
       if (!model) throw new Error('The agent model broker is not running.');
       // Private-directory/config preparation can be slow independently of the
       // native spawn call. Neither belongs to the ready-announcement deadline.

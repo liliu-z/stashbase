@@ -195,14 +195,15 @@ export function createFilesystemPath(
 
       const candidate = path.posix.join(cursor, segment);
       try {
-        if (!fs.statSync(candidate).isDirectory()) {
+        const st = fs.statSync(candidate);
+        if (!st.isDirectory()) {
           for (const suffix of segments.slice(i + 1)) {
             identitySegments.push(macIdentitySegment(suffix, insensitive));
           }
           break;
         }
         cursor = candidate;
-        insensitive = isCaseInsensitiveVolume(cursor);
+        insensitive = isCaseInsensitiveVolume(cursor, st);
         if (caseRules.at(-1)?.case_insensitive !== insensitive) caseRules.push({ from_component: i + 1, case_insensitive: insensitive });
       } catch (error) {
         recordPathCheckError('path.identity_suffix', { path: candidate, fallback: 'retain_remaining_segments' }, error);
@@ -217,11 +218,11 @@ export function createFilesystemPath(
     return `/${identitySegments.join('/')}`;
   }
 
-  function isCaseInsensitiveVolume(existingDirectory: string): boolean {
+  function isCaseInsensitiveVolume(existingDirectory: string, knownStat?: fs.Stats): boolean {
     let directory = existingDirectory;
     let directoryStat: fs.Stats;
     try {
-      directoryStat = fs.statSync(directory);
+      directoryStat = knownStat ?? fs.statSync(directory);
       if (!directoryStat.isDirectory()) {
         directory = path.posix.dirname(directory);
         directoryStat = fs.statSync(directory);
@@ -335,14 +336,15 @@ export function createFilesystemPath(
 
       const candidate = path.posix.join(cursor, segment);
       try {
-        if (!(await fs.promises.stat(candidate)).isDirectory()) {
+        const st = await fs.promises.stat(candidate);
+        if (!st.isDirectory()) {
           for (const suffix of segments.slice(i + 1)) {
             identitySegments.push(macIdentitySegment(suffix, insensitive));
           }
           break;
         }
         cursor = candidate;
-        insensitive = await isCaseInsensitiveVolumeAsync(cursor);
+        insensitive = await isCaseInsensitiveVolumeAsync(cursor, st);
         if (caseRules.at(-1)?.case_insensitive !== insensitive) caseRules.push({ from_component: i + 1, case_insensitive: insensitive });
       } catch (error) {
         recordPathCheckError('path.identity_suffix', { path: candidate, fallback: 'retain_remaining_segments' }, error);
@@ -357,11 +359,11 @@ export function createFilesystemPath(
     return `/${identitySegments.join('/')}`;
   }
 
-  async function isCaseInsensitiveVolumeAsync(existingDirectory: string): Promise<boolean> {
+  async function isCaseInsensitiveVolumeAsync(existingDirectory: string, knownStat?: fs.Stats): Promise<boolean> {
     let directory = existingDirectory;
     let directoryStat: fs.Stats;
     try {
-      directoryStat = await fs.promises.stat(directory);
+      directoryStat = knownStat ?? await fs.promises.stat(directory);
       if (!directoryStat.isDirectory()) {
         directory = path.posix.dirname(directory);
         directoryStat = await fs.promises.stat(directory);

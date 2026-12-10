@@ -13,7 +13,7 @@ import {
   type ViewerFormat,
 } from './format.ts';
 import {
-  FILESYSTEM_SCAN_YIELD_EVERY,
+  createEventLoopYielder,
   isCloudPlaceholderName,
   isHiddenDirName,
   isIndexExcludedDirName,
@@ -57,19 +57,15 @@ export type ImmediateDirectoryEntry =
   | { name: string; path: string; type: 'directory' }
   | { name: string; path: string; type: 'file'; format: ViewerFormat; size: number };
 
-interface ScanResult {
-  isKept: boolean;
-  files: FileEntry[];
-  folders: FolderEntry[];
-}
-
 /** Listing behavior the server-owned folder Interface accepts. `showHidden`
  *  widens WORKBENCH visibility only: eligible user-owned dot-directories join
  *  the tree, while VCS databases, StashBase-derived artifacts, and excluded
  *  caches keep their protections, and index/Search/Agent visibility is
  *  untouched. */
 export interface FolderListingOptions {
+  concurrency?: number;
   showHidden?: boolean;
+  signal?: AbortSignal;
 }
 
 /** User-maintained project configuration belongs in the ordinary file tree. */
@@ -155,15 +151,50 @@ function unreadableFileEntry(entry: fs.Dirent, rel: string): FileEntry {
   };
 }
 
-/** A row comes from the entry's metadata alone. Listing never opens a
+const FILE_LISTING_CONCURRENCY = 16;
+
+function hasKnownDirentType(entry: fs.Dirent): boolean {
+  return entry.isFile()
+    || entry.isDirectory()
+    || entry.isSymbolicLink()
+    || entry.isBlockDevice()
+    || entry.isCharacterDevice()
+    || entry.isFIFO()
+    || entry.isSocket();
+}
+
+function abortError(): Error {
+  const err = new Error('Folder listing aborted');
+  err.name = 'AbortError';
+  return err;
+}
+
+/** A row comes from directory-entry metadata alone. Listing never opens a
  * source: a cloud-only file (iCloud's Optimize Mac Storage, a streamed
- * Google Drive) downloads on its first read, so reading ahead would make the
- * tree wait on the network for every such file in the project. */
+ * Google Drive or OneDrive) downloads on its first read, so reading ahead
+ * would make the tree wait on the network. On NTFS/APFS/ext4, `readdir`
+ * with `withFileTypes` already supplies the entry kind, avoiding per-file
+ * `lstat` syscalls across large trees. */
 async function scanWorkspaceFileAsync(entry: fs.Dirent, rel: string, full: string): Promise<FileEntry> {
+  if (hasKnownDirentType(entry)) {
+    const entryKind = workspaceEntryKind(entry);
+    return {
+      name: rel,
+      format: entryKind === 'regular' ? (detectViewerFormat(entry.name) ?? 'generic') : 'generic',
+      size: 0,
+      ...(entryKind === 'regular' ? {} : { entryKind }),
+    };
+  }
   let st: fs.Stats;
   try { st = await fs.promises.lstat(full); }
   catch { return unreadableFileEntry(entry, rel); }
-  const entryKind = workspaceEntryKind(entry);
+  const entryKind: WorkspaceFileKind = isCloudPlaceholderName(entry.name)
+    ? 'cloud-placeholder'
+    : st.isSymbolicLink()
+      ? 'symlink'
+      : st.isFile()
+        ? 'regular'
+        : 'special';
   return {
     name: rel,
     format: entryKind === 'regular' ? (detectViewerFormat(entry.name) ?? 'generic') : 'generic',
@@ -172,69 +203,107 @@ async function scanWorkspaceFileAsync(entry: fs.Dirent, rel: string, full: strin
   };
 }
 
-interface AsyncScanState {
-  entriesSinceYield: number;
-}
-
 /** Async counterpart for request handling. It preserves the workspace tree's exact
- * classification while keeping recursive directory I/O and large flat-folder
- * classification off uninterrupted turns of the shared Node event loop. */
-async function scanDirectoryAsync(
-  dir: string,
-  prefix: string,
-  state: AsyncScanState,
-  opts: FolderListingOptions,
-): Promise<ScanResult> {
-  let entries: fs.Dirent[];
-  try {
-    entries = await fs.promises.readdir(dir, { withFileTypes: true });
-  } catch {
-    return {
-      isKept: Boolean(prefix),
-      files: [],
-      folders: prefix ? [{ path: prefix, kind: 'unreadable' }] : [],
-    };
-  }
+ * classification while scanning directories with bounded concurrency, yielding
+ * the shared Node event loop, and stopping promptly when the request closes. */
+export async function listFilesAndFoldersAsync(opts: FolderListingOptions = {}): Promise<FolderListing> {
+  const signal = opts.signal;
+  if (signal?.aborted) throw abortError();
 
+  const maybeYield = createEventLoopYielder();
+  const concurrency = Math.max(1, opts.concurrency ?? FILE_LISTING_CONCURRENCY);
   const files: FileEntry[] = [];
   const folders: FolderEntry[] = [];
+  const queue: Array<{ dir: string; prefix: string }> = [{ dir: folderRoot(), prefix: '' }];
+  let cursor = 0;
 
-  for (const e of workspaceDirectoryEntries(entries, opts)) {
-    state.entriesSinceYield += 1;
-    if (state.entriesSinceYield >= FILESYSTEM_SCAN_YIELD_EVERY) {
-      state.entriesSinceYield = 0;
-      await new Promise<void>((resolve) => setImmediate(resolve));
-    }
-    const rel = prefix ? `${prefix}/${e.name}` : e.name;
-    const full = path.join(dir, e.name);
+  await new Promise<void>((resolve, reject) => {
+    let active = 0;
+    let settled = false;
 
-    if (e.isDirectory()) {
-      if (isIndexExcludedDirName(e.name)) {
-        folders.push({ path: rel, kind: 'excluded' });
-        continue;
+    const finish = (err?: Error) => {
+      if (settled) return;
+      settled = true;
+      signal?.removeEventListener('abort', onAbort);
+      if (err) reject(err);
+      else resolve();
+    };
+    const onAbort = () => finish(abortError());
+
+    if (signal) {
+      if (signal.aborted) {
+        onAbort();
+        return;
       }
-      const subResult = await scanDirectoryAsync(full, rel, state, opts);
-      if (subResult.isKept) {
-        files.push(...subResult.files);
-        folders.push(...subResult.folders);
-      }
-      continue;
+      signal.addEventListener('abort', onAbort, { once: true });
     }
-    files.push(await scanWorkspaceFileAsync(e, rel, full));
-  }
 
-  if (prefix) folders.push({ path: prefix });
-  return { isKept: true, files, folders };
-}
+    const scanDir = async (dir: string, prefix: string) => {
+      let entries: fs.Dirent[];
+      try {
+        entries = await fs.promises.readdir(dir, { withFileTypes: true });
+      } catch {
+        if (!settled && !signal?.aborted && prefix) {
+          folders.push({ path: prefix, kind: 'unreadable' });
+        }
+        return;
+      }
+      if (settled || signal?.aborted) return;
 
-export async function listFilesAndFoldersAsync(opts: FolderListingOptions = {}): Promise<FolderListing> {
-  const scanResult = await scanDirectoryAsync(folderRoot(), '', { entriesSinceYield: 0 }, opts);
-  scanResult.files.sort((a, b) => (a.name < b.name ? -1 : 1));
-  scanResult.folders.sort((a, b) => (a.path < b.path ? -1 : 1));
-  return {
-    files: scanResult.files,
-    folders: scanResult.folders,
-  };
+      for (const e of workspaceDirectoryEntries(entries, opts)) {
+        if (settled || signal?.aborted) return;
+        const wait = maybeYield();
+        if (wait) {
+          await wait;
+          if (settled || signal?.aborted) return;
+        }
+        const rel = prefix ? `${prefix}/${e.name}` : e.name;
+        const full = path.join(dir, e.name);
+
+        if (e.isDirectory()) {
+          if (isIndexExcludedDirName(e.name)) {
+            folders.push({ path: rel, kind: 'excluded' });
+            continue;
+          }
+          queue.push({ dir: full, prefix: rel });
+          continue;
+        }
+        const fileEntry = await scanWorkspaceFileAsync(e, rel, full);
+        if (settled || signal?.aborted) return;
+        files.push(fileEntry);
+      }
+
+      if (!settled && !signal?.aborted && prefix) {
+        folders.push({ path: prefix });
+      }
+    };
+
+    const pump = () => {
+      if (settled) return;
+      if (signal?.aborted) {
+        onAbort();
+        return;
+      }
+      while (active < concurrency && cursor < queue.length && !settled) {
+        const next = queue[cursor++]!;
+        active += 1;
+        void scanDir(next.dir, next.prefix).finally(() => {
+          active -= 1;
+          if (settled) return;
+          if (cursor < queue.length) pump();
+          else if (active === 0) finish();
+        });
+      }
+      if (active === 0 && cursor >= queue.length) finish();
+    };
+
+    pump();
+  });
+
+  if (signal?.aborted) throw abortError();
+  files.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+  folders.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+  return { files, folders };
 }
 
 export async function listFilesAsync(): Promise<FileEntry[]> {

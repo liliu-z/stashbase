@@ -101,6 +101,35 @@ export function agentPermissionTitle(tool: AgentToolBlock): string {
   }
 }
 
+export function agentSessionApprovalCopy(toolName: string): { label: string; title: string } {
+  if (
+    toolName === 'stashbase_move_file' ||
+    toolName === 'mcp__stashbase__move_file' ||
+    toolName === 'stashbase:move_file'
+  ) {
+    return {
+      label: 'Allow moves for this chat',
+      title:
+        'Allows file moves within this project until the permission mode changes or this chat closes.',
+    };
+  }
+  if (
+    toolName === 'stashbase_delete_file' ||
+    toolName === 'mcp__stashbase__delete_file' ||
+    toolName === 'stashbase:delete_file'
+  ) {
+    return {
+      label: 'Allow deletes for this chat',
+      title:
+        'Allows file deletions within this project until the permission mode changes or this chat closes.',
+    };
+  }
+  return {
+    label: 'Allow for this chat',
+    title: 'Allows this kind of action without asking again in this chat.',
+  };
+}
+
 export function agentToolPayload(input: Record<string, unknown>): string {
   const entries = Object.entries(argumentsOf(input)).flatMap(([key, value]) => {
     if (value === null || value === undefined || value === '') return [];

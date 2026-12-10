@@ -36,6 +36,8 @@ function toStatus(snapshot: UpdatesSnapshot): UpdateStatus {
       return { phase: snapshot.phase };
     case 'available':
       return { phase: 'available', version: snapshot.availableVersion };
+    case 'store-available':
+      return { phase: 'store-available', version: snapshot.availableVersion };
     case 'downloading':
       return {
         percent: snapshot.percent ?? null,

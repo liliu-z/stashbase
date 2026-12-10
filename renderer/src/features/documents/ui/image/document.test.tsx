@@ -50,7 +50,7 @@ describe('image document', () => {
     );
 
     await user.click(screen.getByRole('button', { name: 'Enlarge image' }));
-    expect(await screen.findByRole('dialog', { name: 'Image preview' })).not.toBeNull();
+    expect(await screen.findByRole('dialog', { name: /enlarged preview/ })).not.toBeNull();
     expect(screen.getByRole('toolbar', { name: 'Image zoom controls' })).not.toBeNull();
 
     await user.click(screen.getByRole('button', { name: 'Close' }));

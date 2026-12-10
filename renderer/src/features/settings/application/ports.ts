@@ -19,7 +19,9 @@ import type { BillingChange, BillingPlan, BillingStatus } from '@/features/setti
 import type { LocalComponentStatus } from '@/features/settings/domain/local-component';
 import type { McpAccess, McpHttpAccess } from '@/features/settings/domain/mcp-access';
 import type { ReferralCheckoutInput } from '@/features/settings/domain/referrals';
+import type { AgentAccessMode } from '@/shared/domain/agent-access';
 import type { AgentId } from '@/shared/domain/agent-id';
+import type { AgentPreparationRequestOptions } from '@/shared/domain/agent-sign-in';
 import {
   featureErrorClass,
   type FeatureError,
@@ -35,6 +37,7 @@ export interface AgentRuntimePort {
     id: AgentId,
     action: 'check' | 'bootstrap' | 'login' | 'stop' | 'update',
     signal: AbortSignal,
+    options?: AgentPreparationRequestOptions,
   ): Promise<AgentCatalog>;
   updateDebug(patch: AgentDebugPatch, signal: AbortSignal): Promise<AgentCatalog>;
   getAllowance(signal: AbortSignal, generation?: string): Promise<AgentAllowance>;
@@ -46,6 +49,9 @@ export interface AgentRuntimePort {
   startCheckout(input: ReferralCheckoutInput, signal: AbortSignal): Promise<string>;
   /** The Stripe Customer Portal for an existing subscription. */
   openBillingPortal(signal: AbortSignal, generation?: string): Promise<string>;
+  /** The user's global default permission mode inherited by new projects. */
+  getDefaultAccessMode?(signal: AbortSignal): Promise<AgentAccessMode>;
+  setDefaultAccessMode?(mode: AgentAccessMode, signal: AbortSignal): Promise<AgentAccessMode>;
 }
 
 export type AgentRuntimeFailureKind = TransportFailureKind;

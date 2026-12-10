@@ -268,6 +268,8 @@ test('renaming a note preserves both sides of a companion-folder conflict or a f
     assert.equal(fs.readFileSync(path.join(root, 'page_files', 'image.txt'), 'utf8'), 'source bundle');
     await renameOnDiskAsync('page.html', 'moved.html');
     assert.equal(fs.readFileSync(path.join(root, 'moved_files', 'image.txt'), 'utf8'), 'source bundle');
+    // A source another move already took is missing, not a server failure.
+    await assert.rejects(renameOnDiskAsync('page.html', 'again.html'), { status: 404, message: 'source file not found' });
     fs.writeFileSync(path.join(root, 'unbundled.md'), 'unbundled');
     await assert.rejects(renameOnDiskAsync('unbundled.md', 'destination.md'), { status: 409 });
     assert.equal(fs.readFileSync(path.join(root, 'destination_files', 'image.txt'), 'utf8'), 'unrelated bundle');

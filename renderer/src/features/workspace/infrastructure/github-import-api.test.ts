@@ -130,3 +130,30 @@ it('keeps an unknown receipt across retries instead of guessing from the folder 
   });
   expect(request.mock.calls.filter(([call]) => call.method === 'POST')).toHaveLength(1);
 });
+
+it('creates a starter project and maps existing-folder conflicts cleanly', async () => {
+  const request = vi
+    .fn()
+    .mockResolvedValueOnce({ status: 200, body: { path: '/home/me/Client Notes' } })
+    .mockResolvedValueOnce({
+      status: 409,
+      body: {
+        code: 'DESTINATION_EXISTS',
+        destination: { directory: true, path: '/home/me/Client Notes' },
+        error: 'already exists',
+      },
+    });
+  const port = adapter({ request });
+  await expect(port.create('Client Notes', '/home/me', signal())).resolves.toBe(
+    '/home/me/Client Notes',
+  );
+  expect(request.mock.calls[0]?.[0]).toMatchObject({
+    body: { location: '/home/me', name: 'Client Notes' },
+    method: 'POST',
+    path: '/api/projects/create',
+  });
+  await expect(port.create('Client Notes', '/home/me', signal())).rejects.toMatchObject({
+    destination: { directory: true, path: '/home/me/Client Notes' },
+    outcome: 'conflict',
+  });
+});

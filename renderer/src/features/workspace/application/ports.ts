@@ -24,7 +24,29 @@ type ProjectFolderPickerResult =
     }
   | { status: 'selected'; folderPath: string };
 
+export type ProjectDroppedFolderFailureKind =
+  | ProjectFailureKind
+  | 'invalid-request'
+  | 'not-directory';
+
+type ProjectDroppedFolderResult =
+  | {
+      status: 'failed';
+      failure: {
+        kind: ProjectDroppedFolderFailureKind;
+        message: string;
+      };
+    }
+  | { status: 'selected'; folderPath: string };
+
+export type FolderScopeWarning =
+  | { kind: 'broad-root' }
+  | { entryThreshold?: number | undefined; kind: 'large-folder' }
+  | { kind: 'slow-folder' };
+
 export interface ProjectRegistryPort {
+  /** Advisory pre-entry scope check for a newly chosen folder. */
+  inspectFolder(path: string, signal: AbortSignal): Promise<{ warning: FolderScopeWarning | null }>;
   load(signal: AbortSignal): Promise<ProjectRegistrySnapshot>;
   openFolder(path: string, signal: AbortSignal): Promise<ProjectRegistrySnapshot>;
   removeFolder(path: string, signal: AbortSignal): Promise<ProjectRegistrySnapshot>;
@@ -38,6 +60,7 @@ interface FolderPickerOptions {
 
 export interface ProjectFolderPickerPort {
   chooseFolder(options?: FolderPickerOptions): Promise<ProjectFolderPickerResult>;
+  resolveDroppedFolder(file: File): Promise<ProjectDroppedFolderResult>;
 }
 
 export interface WorkspaceQueryScope {
@@ -77,8 +100,8 @@ export interface WorkspacePreferencesPort {
  *  the caller turns into a sentence, so no transport prose reaches a reader,
  *  and a cancelled request leaves no partial member behind. */
 export interface GitHubImportPort {
-  /** Where the next copy starts: the last copy's location while it remains,
-   *  otherwise the folder home. */
+  /** Where the next copy or new project starts: the last location while it
+   *  remains, otherwise the folder home. */
   location(signal: AbortSignal): Promise<string>;
   /** Why the server would refuse this destination name, or null when usable.
    *  Carried here rather than re-derived in the feature so inline feedback is
@@ -87,6 +110,9 @@ export interface GitHubImportPort {
   /** The destination name the server would derive from this URL, or why it
    *  would refuse the URL. */
   readUrl(raw: string): { folderName: string; ok: true } | { message: string; ok: false };
+  /** Creates a brand-new starter project folder inside `location` and returns
+   *  its path. Refuses existing destinations without overwriting them. */
+  create(folderName: string, location: string, signal: AbortSignal): Promise<string>;
   /** Resolves the published folder path, created inside `location`. */
   run(
     url: string,

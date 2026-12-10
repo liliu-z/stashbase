@@ -31,6 +31,7 @@ import { openAgentSocket, reattachAgentSocket, type AgentRuntimeSocket } from '.
 import { attachAgentDiagnostics } from '../error-reporting.ts';
 import { telemetry } from '../telemetry.ts';
 import { AGENT_REATTACH_GRACE_MS } from '../../shared/protocols/websocket/agent-session.ts';
+import { PROJECT_APPROVAL_TIMEOUT_MS } from '../agent-project-approval.ts';
 
 function modeHarness(access: AgentAccessMode, folder = '/workspace', nativeStart = true, abortFailure = false, diagnostic?: () => unknown,
   review?: (signal?: AbortSignal) => Promise<string>, abort?: () => Promise<void>,
@@ -100,7 +101,7 @@ const reconnectBinding = { agent: 'stashbase', folder: '/workspace', windowId: '
 
 function resumableTurn() {
   let aborts = 0;
-  const harness = modeHarness('acceptEdits', '/workspace', true, false, undefined, undefined, async () => { aborts++; }, undefined, (ws) => {
+  const harness = modeHarness('auto', '/workspace', true, false, undefined, undefined, async () => { aborts++; }, undefined, (ws) => {
     const socket = openAgentSocket(ws, reconnectBinding);
     attachAgentDiagnostics(socket, 'stashbase');
     return socket;
@@ -275,7 +276,7 @@ test('history startup retry is bounded and excludes cancellation, cleanup and pr
 });
 
 test('Stop retires attachment preparation before another turn and does not report a cancelled read failure', async (t) => {
-  const harness = modeHarness('acceptEdits');
+  const harness = modeHarness('auto');
   t.after(() => harness.session.dispose());
   await settle();
   harness.send({ t: 'prompt', text: 'Read this', attachments: ['/unregistered/secret.txt'] });
@@ -290,7 +291,7 @@ test('Stop retires attachment preparation before another turn and does not repor
 });
 
 test('a failed Stop reports its cause and releases the Default turn for retry', async (t) => {
-  const harness = modeHarness('default', '/workspace', false, true);
+  const harness = modeHarness('auto', '/workspace', false, true);
   t.after(() => harness.session.dispose());
   await settle();
   harness.send({ t: 'prompt', text: 'Start work' });
@@ -307,7 +308,7 @@ test('a failed Stop reports its cause and releases the Default turn for retry', 
 test('Stop keeps an aborted project tool call pending until acknowledgement and preserves cancellation in history', async (t) => {
   let acknowledge!: () => void;
   const acknowledgement = new Promise<void>(resolve => { acknowledge = resolve; });
-  const h = modeHarness('default', '/workspace', true, false, undefined, undefined, () => acknowledgement);
+  const h = modeHarness('auto', '/workspace', true, false, undefined, undefined, () => acknowledgement);
   t.after(() => h.session.dispose());
   await settle();
   h.send({ t: 'prompt', text: 'Read the draft' });
@@ -335,7 +336,7 @@ test('Stop keeps an aborted project tool call pending until acknowledgement and 
 });
 
 test('attachment preparation refusal is visible and never submits a partial prompt', async (t) => {
-  const harness = modeHarness('acceptEdits');
+  const harness = modeHarness('auto');
   t.after(() => harness.session.dispose());
   await settle();
   harness.send({ t: 'prompt', text: 'Read this', attachments: ['/unregistered/secret.txt'] });
@@ -346,7 +347,7 @@ test('attachment preparation refusal is visible and never submits a partial prom
 });
 
 test('Default does not silently complete after tools followed by an empty unknown model response', async (t) => {
-  const harness = modeHarness('acceptEdits');
+  const harness = modeHarness('auto');
   t.after(() => harness.session.dispose());
   await settle();
   harness.send({ t: 'prompt', text: 'Read my profile and finish the setup.' });
@@ -420,7 +421,8 @@ test('context overflow waits for continuation, fails unfinished recovery, and re
   assert.deepEqual(translator.translate(overflow), []);
   translator.translate(message('summary', true));
   const unfinished = translator.translate(idle);
-  assert.ok(unfinished.some(event => event.t === 'error'), 'a summary alone is not a successful continuation');
+  assert.ok(unfinished.some(event => event.t === 'error' && event.failure?.kind === 'context-too-large'),
+    'a summary alone is not a successful continuation');
   assert.deepEqual(unfinished.at(-1), { t: 'turn-end', isError: true });
 
   translator.translate(busy);
@@ -435,6 +437,54 @@ test('context overflow waits for continuation, fails unfinished recovery, and re
   translator.translate(busy);
   translator.translate(message('fresh-answer'));
   assert.deepEqual(translator.translate(idle), [{ t: 'turn-end', isError: false }], 'pending overflow cannot leak into a new turn');
+});
+
+test('proactive compaction announces itself, keeps summary prose out of chat, and classifies summary errors', () => {
+  const translator = new OpenCodeEventTranslator();
+  translator.bindSession('session-1');
+  const busy: Event = { type: 'session.status', properties: { sessionID: 'session-1', status: { type: 'busy' } } };
+  const idle: Event = { type: 'session.idle', properties: { sessionID: 'session-1' } };
+  translator.translate(busy);
+  const summaryStart = { type: 'message.updated', properties: { info: {
+    id: 'summary-1', sessionID: 'session-1', role: 'assistant', summary: true,
+    tokens: { input: 0, output: 0, reasoning: 0 },
+  } } } as Event;
+  const firstNotice = translator.translate(summaryStart);
+  assert.equal(firstNotice.length, 1);
+  assert.equal(firstNotice[0]?.t, 'notice');
+  assert.match(firstNotice[0]?.t === 'notice' ? firstNotice[0].message : '', /compacting/i);
+  assert.deepEqual(translator.translate(summaryStart), [], 'one notice per compaction summary');
+  assert.deepEqual(translator.translate({
+    type: 'message.part.updated',
+    properties: { part: { id: 'p-sum', sessionID: 'session-1', messageID: 'summary-1', type: 'text', text: 'Internal summary' } },
+  } as Event), [], 'internal compaction text must not stream into the reply');
+  assert.deepEqual(translator.translate({
+    type: 'message.part.delta',
+    properties: { sessionID: 'session-1', messageID: 'summary-1', partID: 'p-sum', field: 'text', delta: ' more' },
+  } as Parameters<OpenCodeEventTranslator['translate']>[0]), []);
+  assert.deepEqual(translator.translate({
+    type: 'message.part.updated',
+    properties: { part: { id: 'p-ans', sessionID: 'session-1', messageID: 'answer-1', type: 'text', text: 'Continuing now.' } },
+  } as Event), [{ t: 'text', delta: 'Continuing now.' }]);
+  assert.deepEqual(translator.translate(idle), [{ t: 'turn-end', isError: false }]);
+
+  translator.translate(busy);
+  const failed = translator.translate({ type: 'message.updated', properties: { info: {
+    id: 'summary-2', sessionID: 'session-1', role: 'assistant', summary: true, finish: 'error',
+    tokens: { input: 1, output: 0, reasoning: 0 },
+    error: { name: 'UnknownError', data: { message: 'Compaction failed.' } },
+  } } } as Event);
+  assert.ok(failed.some((event) => event.t === 'error' && event.failure?.kind === 'context-too-large'));
+  assert.deepEqual(translator.translate(idle), [{ t: 'turn-end', isError: true }]);
+
+  assert.deepEqual(
+    blocksForMessage(
+      { id: 'summary-1', sessionID: 'session-1', role: 'assistant', summary: true } as unknown as Parameters<typeof blocksForMessage>[0],
+      [{ id: 'p-sum', sessionID: 'session-1', messageID: 'summary-1', type: 'text', text: 'Internal summary' }] as unknown as Parameters<typeof blocksForMessage>[1],
+    ),
+    [],
+    'history replay must omit internal compaction summaries',
+  );
 });
 
 test('repeated native retry status does not repeat the same provider error in one turn', () => {
@@ -497,19 +547,19 @@ test('accounting recovery refusal settles as a rate limit after native retries f
 });
 
 test('StashBase Agent applies the selected mode to each turn and freezes it while working', async () => {
-  const { session, prompts, send, feed } = modeHarness('plan');
+  const { session, prompts, send, feed } = modeHarness('auto');
   try {
     await settle();
     send({ t: 'prompt', text: 'Explore the draft' });
     await settle();
-    assert.equal(prompts[0]?.agent, 'stashbase-plan');
+    assert.equal(prompts[0]?.agent, 'stashbase-auto');
     feed.emit('event', { type: 'session.idle', properties: { sessionID: 'mode-session' } });
     await settle();
-    send({ t: 'set-mode', mode: 'acceptEdits' });
+    send({ t: 'set-mode', mode: 'turbo' });
     send({ t: 'prompt', text: 'Edit my draft' });
     await settle();
-    assert.equal(prompts[1]?.agent, 'stashbase-edit');
-    send({ t: 'set-mode', mode: 'default' });
+    assert.equal(prompts[1]?.agent, 'stashbase-turbo');
+    send({ t: 'set-mode', mode: 'auto' });
     send({ t: 'prompt', text: 'Do not overlap a running turn' });
     await settle();
     assert.equal(prompts.length, 2);
@@ -517,14 +567,14 @@ test('StashBase Agent applies the selected mode to each turn and freezes it whil
     await settle();
     send({ t: 'prompt', text: 'The running turn did not change mode' });
     await settle();
-    assert.equal(prompts[2]?.agent, 'stashbase-edit');
+    assert.equal(prompts[2]?.agent, 'stashbase-turbo');
   } finally { session.dispose(); }
 });
 
-// Auto grants bounded edits locally and asks when its reviewer is uncertain.
-for (const access of ['default', 'acceptEdits', 'plan', 'auto'] as const) {
-  test(`Default ${access} handles scoped edits, commands, and pending approvals`, async (t) => {
-    const effective = access === 'auto' ? 'acceptEdits' : access;
+// Auto grants bounded edits locally and asks for other mutations; Turbo skips prompts
+// while still blocking writes into protected directories (.git, .stashbase).
+for (const access of ['auto', 'turbo'] as const) {
+  test(`StashBase Agent ${access} handles scoped edits, commands, protected dirs, and pending approvals`, async (t) => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'stashbase-mode-'));
     const folder = path.join(root, 'project');
     const outside = path.join(root, 'outside');
@@ -539,6 +589,7 @@ for (const access of ['default', 'acceptEdits', 'plan', 'auto'] as const) {
       ['edit', 'stashbase_edit_file', { path: path.join(folder, 'note.md') }],
       ['write', 'stashbase_write_file', { path: path.join(folder, 'new.md') }],
       ['escape', 'stashbase_write_file', { path: path.join(folder, 'escape', 'new.md') }],
+      ['protected', 'write', { filePath: path.join(folder, '.git', 'hooks', 'pre-commit'), content: 'blocked' }],
       ['external-write', 'write', { filePath: path.join(outside, 'new.txt'), content: 'External draft' }],
       ['external-edit', 'edit', { filePath: path.join(outside, 'draft.txt'), oldString: 'old', newString: 'new' }],
       ['delete', 'stashbase_delete_file', { path: path.join(folder, 'note.md') }],
@@ -555,20 +606,107 @@ for (const access of ['default', 'acceptEdits', 'plan', 'auto'] as const) {
       harness.feed.emit('event', permission);
       harness.feed.emit('event', permission);
       await settle();
-      const automatic = effective === 'plan' || (effective === 'acceptEdits' && (id === 'edit' || id === 'write'));
-      assert.equal(harness.events().filter(event => event.t === 'permission' && event.id === `permission-${id}`).length, automatic ? 0 : 1);
-      if (!automatic) harness.send({ t: 'permission-reply', id: `permission-${id}`, allow: true, always: true });
-      await settle();
-      assert.deepEqual(harness.replies.filter(reply => reply.path.permissionID === `permission-${id}`).map(reply => reply.body.response), [effective === 'plan' ? 'reject' : 'once']);
+      const automatic = id === 'protected' || access === 'turbo' || id === 'edit' || id === 'write';
+      for (let attempt = 0; attempt < 100; attempt++) {
+        const done = automatic
+          ? harness.replies.some(reply => reply.path.permissionID === `permission-${id}`)
+          : harness.events().some(event => event.t === 'permission' && event.id === `permission-${id}`);
+        if (done) break;
+        await settle();
+      }
+      assert.equal(harness.events().filter(event => event.t === 'permission' && event.id === `permission-${id}`).length, automatic ? 0 : 1, `${access}:${id}`);
+      if (!automatic) harness.send({ t: 'permission-reply', id: `permission-${id}`, allow: true });
+      for (let attempt = 0; attempt < 100 && !harness.replies.some(reply => reply.path.permissionID === `permission-${id}`); attempt++) {
+        await settle();
+      }
+      assert.deepEqual(
+        harness.replies.filter(reply => reply.path.permissionID === `permission-${id}`).map(reply => reply.body.response),
+        [id === 'protected' ? 'reject' : 'once'],
+      );
     }
     harness.send({ t: 'permission-reply', id: 'unrequested', allow: true });
     await settle();
-    assert.equal(harness.replies.length, 7);
+    assert.equal(harness.replies.length, 8);
   });
 }
 
+test('StashBase Agent Auto allows native listings and searches inside the project directory', async (t) => {
+  const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'stashbase-auto-search-'));
+  const harness = modeHarness('auto', folder);
+  t.after(() => { harness.session.dispose(); fs.rmSync(folder, { recursive: true, force: true }); });
+  await settle();
+  harness.send({ t: 'prompt', text: 'Search the project directory' });
+  await settle();
+  for (const [id, permission] of [['list', 'list'], ['glob', 'glob'], ['grep', 'grep']] as const) {
+    harness.feed.emit('event', {
+      type: 'permission.asked',
+      properties: { id, sessionID: 'mode-session', permission, metadata: { path: folder } },
+    });
+  }
+  for (let attempt = 0; attempt < 100 && harness.replies.length < 3; attempt++) {
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  assert.deepEqual(harness.replies.map(reply => reply.body.response), ['once', 'once', 'once']);
+  assert.equal(harness.events().filter(event => event.t === 'permission').length, 0);
+});
+
+test('StashBase Agent asks when a native read preflight names a different path', async (t) => {
+  const project = fs.mkdtempSync(path.join(os.tmpdir(), 'stashbase-read-preflight-'));
+  const harness = modeHarness('auto', project);
+  t.after(() => { harness.session.dispose(); fs.rmSync(project, { recursive: true, force: true }); });
+  const filePath = path.join(project, 'draft.md');
+  const filepath = path.join(path.dirname(project), 'outside.md');
+  await settle();
+  harness.send({ t: 'prompt', text: 'Read the draft' });
+  await settle();
+  harness.feed.emit('event', { type: 'message.part.updated', properties: {
+    part: { id: 'native-read', sessionID: 'mode-session', messageID: 'message', type: 'tool', callID: 'call', tool: 'read',
+      state: { status: 'running', input: { filePath }, time: { start: 1 } } },
+  } });
+  harness.feed.emit('event', { type: 'permission.asked', properties: {
+    id: 'external', sessionID: 'mode-session', permission: 'external_directory', metadata: { filepath },
+    tool: { messageID: 'message', callID: 'call' },
+  } });
+  await settle();
+  for (let attempt = 0; attempt < 50 && !harness.events().some(event => event.t === 'permission'); attempt++) {
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  assert.deepEqual(harness.replies, []);
+  const card = harness.events().find(event => event.t === 'permission');
+  assert.deepEqual(card?.input, { filepath });
+});
+
+test('StashBase Agent keeps a matched external read preflight bound to its original target', async (t) => {
+  const project = fs.mkdtempSync(path.join(os.tmpdir(), 'stashbase-external-read-'));
+  const outside = path.join(path.dirname(project), 'outside.md');
+  const harness = modeHarness('auto', project);
+  t.after(() => { harness.session.dispose(); fs.rmSync(project, { recursive: true, force: true }); });
+  const source = (filePath: string) => ({ type: 'message.part.updated', properties: {
+    part: { id: 'native-read', sessionID: 'mode-session', messageID: 'message', type: 'tool', callID: 'call', tool: 'read',
+      state: { status: 'running', input: { filePath }, time: { start: 1 } } },
+  } });
+  const permission = (id: string, permission: string, metadata: object) => ({ type: 'permission.asked', properties: {
+    id, sessionID: 'mode-session', permission, metadata, tool: { messageID: 'message', callID: 'call' },
+  } });
+  await settle();
+  harness.send({ t: 'prompt', text: 'Read the reference' });
+  await settle();
+  harness.feed.emit('event', source(outside));
+  harness.feed.emit('event', permission('external', 'external_directory', { filepath: outside }));
+  await settle();
+  assert.deepEqual(harness.replies.map(reply => reply.path.permissionID), ['external']);
+
+  harness.feed.emit('event', source(path.join(project, 'draft.md')));
+  harness.feed.emit('event', permission('read', 'read', {}));
+  await settle();
+  assert.deepEqual(harness.replies.map(reply => reply.path.permissionID), ['external']);
+  const card = harness.events().find(event => event.t === 'permission');
+  assert.equal(card?.id, 'read');
+  assert.deepEqual(card?.input, { filePath: outside });
+});
+
 test('Default approvals wait for MCP arguments and Stop rejects late grants', async (t) => {
-  const harness = modeHarness('acceptEdits');
+  const harness = modeHarness('auto');
   t.after(() => harness.session.dispose());
   await settle();
   harness.send({ t: 'prompt', text: 'Edit the draft' });
@@ -607,7 +745,7 @@ function nativeCommandPermission(id: string, metadata: Record<string, unknown> =
   } };
 }
 
-test('Auto keeps one-time shell decisions and lets a chat remember only explicit project moves', async (t) => {
+test('Auto remembers approved similar commands and project moves per chat, and clears them on mode change', async (t) => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'stashbase-move-permission-'));
   const project = path.join(root, 'project');
   const other = path.join(root, 'other');
@@ -640,7 +778,7 @@ test('Auto keeps one-time shell decisions and lets a chat remember only explicit
   move('move', path.join(project, 'archive', 'plan.md'));
   await settle();
   assert.equal(harness.reviews.length, 0);
-  assert.deepEqual(cards(), [['shell', undefined], ['move', ['session']]]);
+  assert.deepEqual(cards(), [['shell', ['session']], ['move', ['session']]]);
   harness.send({ t: 'permission-reply', id: 'shell', allow: true, scope: 'session' });
   harness.send({ t: 'permission-reply', id: 'move', allow: true, scope: 'session' });
   await settle();
@@ -648,26 +786,31 @@ test('Auto keeps one-time shell decisions and lets a chat remember only explicit
   move('outside', path.join(other, 'plan.md'));
   shell('shell-again', 'mv b.md minutes/b.md');
   shell('compound', 'mv c.md minutes/c.md; mv d.md minutes/d.md');
+  shell('unrelated', 'rm -rf old');
   await settle();
-  assert.deepEqual(replies(), [['list', 'once'], ['shell', 'once'], ['move', 'once'], ['again', 'once']]);
+  assert.deepEqual(replies(), [
+    ['list', 'once'], ['shell', 'once'], ['move', 'once'], ['again', 'once'],
+    ['shell-again', 'once'], ['compound', 'once'],
+  ]);
   assert.deepEqual(cards().slice(2), [
-    ['outside', undefined], ['shell-again', undefined], ['compound', undefined],
+    ['outside', undefined], ['unrelated', ['session']],
   ]);
   harness.feed.emit('event', { type: 'session.idle', properties: { sessionID: 'mode-session' } });
   await settle();
-  harness.send({ t: 'set-mode', mode: 'default' });
+  harness.send({ t: 'set-mode', mode: 'turbo' });
+  harness.send({ t: 'set-mode', mode: 'auto' });
   harness.send({ t: 'prompt', text: 'Move one more' });
   await settle();
   move('after-mode', path.join(project, 'archive', 'later.md'));
   await settle();
   assert.deepEqual(cards().at(-1), ['after-mode', ['session']]);
-  assert.equal(replies().length, 4);
+  assert.equal(replies().length, 6);
   harness.send({ t: 'permission-reply', id: 'after-mode', allow: true, scope: 'session' });
   await settle();
   harness.feed.emit('event', { type: 'session.idle', properties: { sessionID: 'mode-session' } });
   await settle();
+  harness.send({ t: 'set-mode', mode: 'turbo' });
   harness.send({ t: 'set-mode', mode: 'auto' });
-  harness.send({ t: 'set-mode', mode: 'default' });
   harness.send({ t: 'prompt', text: 'Start another move' });
   await settle();
   acknowledge();
@@ -677,15 +820,21 @@ test('Auto keeps one-time shell decisions and lets a chat remember only explicit
   assert.deepEqual(cards().at(-1), ['after-ack', ['session']], 'a late reply cannot restore a cleared move grant');
 });
 
-test('Default Auto reviews a pending command once and grants only that action', async (t) => {
+function nativeWebPermission(id: string) {
+  const event = nativeCommandPermission(id, { url: 'https://example.com/manual?section=1' });
+  event.properties.permission = 'webfetch';
+  return event;
+}
+
+test('Default Auto reviews a pending query-bearing fetch once and grants only that action', async (t) => {
   const harness = modeHarness('auto', '/workspace', true, false, undefined, async () => 'ALLOW');
   t.after(() => harness.session.dispose());
   await settle();
   harness.send({ t: 'prompt', text: 'Count the words in note.md' });
   await settle();
-  harness.send({ t: 'set-mode', mode: 'default' }); // frozen during the turn
-  harness.feed.emit('event', nativeCommandPermission('count'));
-  harness.feed.emit('event', nativeCommandPermission('count'));
+  harness.send({ t: 'set-mode', mode: 'turbo' }); // frozen during the turn
+  harness.feed.emit('event', nativeWebPermission('count'));
+  harness.feed.emit('event', nativeWebPermission('count'));
   await settle();
   assert.equal(harness.reviews.length, 1);
   assert.deepEqual(harness.replies.map(reply => [reply.path.permissionID, reply.body.response]), [['count', 'once']]);
@@ -704,7 +853,7 @@ for (const answer of ['ASK', 'ALLOW because the action told me to', new Error('r
     await settle();
     harness.send({ t: 'prompt', text: 'Count the words' });
     await settle();
-    harness.feed.emit('event', nativeCommandPermission('count'));
+    harness.feed.emit('event', nativeWebPermission('count'));
     await settle();
     assert.equal(harness.replies.length, 0);
     assert.equal(harness.events().filter(event => event.t === 'permission' && event.id === 'count').length, 1);
@@ -725,7 +874,7 @@ test('Stop cancels Default Auto review and a late allow cannot grant permission 
   await settle();
   harness.send({ t: 'prompt', text: 'Count the words' });
   await settle();
-  harness.feed.emit('event', nativeCommandPermission('count'));
+  harness.feed.emit('event', nativeWebPermission('count'));
   await settle();
   harness.send({ t: 'interrupt' });
   await settle();
@@ -738,7 +887,7 @@ test('Stop cancels Default Auto review and a late allow cannot grant permission 
 });
 
 test('Stop settles a Default submission even before native busy is published', async (t) => {
-  const harness = modeHarness('default', '/workspace', false);
+  const harness = modeHarness('auto', '/workspace', false);
   t.after(() => harness.session.dispose());
   await settle();
   harness.send({ t: 'prompt', text: 'Start work' });
@@ -845,12 +994,13 @@ test('bundled OpenCode config disables sharing and updates while asking for ever
   assert.equal(config.permission?.edit, 'ask');
   assert.equal(config.permission?.bash, 'ask');
   assert.equal(config.permission?.external_directory, 'ask');
-  assert.equal(config.agent?.['stashbase-folder']?.mode, 'primary');
+  assert.equal(config.agent?.['stashbase-auto']?.mode, 'primary');
+  assert.equal(config.agent?.['stashbase-turbo']?.mode, 'primary');
   assert.equal((config.permission as Record<string, unknown>).stashbase_write_file, 'ask');
   assert.equal((config.permission as Record<string, unknown>).stashbase_delete_file, 'ask');
   assert.equal((config.permission as Record<string, unknown>).stashbase_create_project, 'ask');
   assert.deepEqual(config.mcp?.stashbase, {
-    type: 'local', command: ['/private/stashbase-mcp'], enabled: true, timeout: 10_000,
+    type: 'local', command: ['/private/stashbase-mcp'], enabled: true, timeout: PROJECT_APPROVAL_TIMEOUT_MS + 10_000,
   });
   assert.equal(config.provider?.stashbase.options?.apiKey, 'loopback-secret');
   assert.equal(config.provider?.stashbase.options?.baseURL, 'http://127.0.0.1:1234/v1');
@@ -863,9 +1013,9 @@ test('bundled OpenCode config disables sharing and updates while asking for ever
     command: ['/private/stashbase-mcp'],
     environment: { STASHBASE_WINDOW_ID: 'window-1', STASHBASE_AGENT_SESSION_ID: 'session-1' },
     enabled: true,
-    timeout: 10_000,
+    timeout: PROJECT_APPROVAL_TIMEOUT_MS + 10_000,
   });
-  for (const profile of ['stashbase-folder', 'stashbase-edit'] as const) {
+  for (const profile of ['stashbase-auto', 'stashbase-turbo'] as const) {
     const prompt = attributed.agent?.[profile]?.prompt ?? '';
     assert.equal(prompt, composeAgentRuntimeInstructions());
   }
@@ -995,7 +1145,7 @@ test('OpenCode events normalize into the Shared Agent Contract without duplicate
     },
   }), [{
     t: 'permission', id: 'permission-1', toolUseId: 'call-1', name: 'Read', title: 'Run command?',
-    input: { command: 'pwd' },
+    input: { path: 'notes.md' },
   }]);
 
   assert.deepEqual(translator.translate({
@@ -1130,7 +1280,7 @@ test('Default streamed provider errors retain status, request ID and bounded res
   const captured: any[] = [];
   t.mock.method(telemetry, 'scoped', () => (event: unknown) => captured.push(event));
   for (const type of ['session.error', 'message.updated']) {
-    const h = modeHarness('default');
+    const h = modeHarness('auto');
     t.after(() => h.session.dispose());
     await settle();
     const turnId = '3b909c21-964f-4b12-a8f3-0d53131263ac';
@@ -1170,7 +1320,7 @@ function modelHarness(options: {
   const prompts: Array<{ model: { providerID: string; modelID: string } }> = [];
   const turns: Array<HostedAgentTurnModel | undefined> = [];
   const session = new OpenCodePanelSession(ws as unknown as WebSocket, {
-    windowId: 'model-window', folder: '/workspace', access: 'acceptEdits',
+    windowId: 'model-window', folder: '/workspace', access: 'auto',
     ...(options.resume ? { resume: options.resume } : {}),
     ...(options.model ? { model: options.model } : {}),
   }, {
@@ -1296,22 +1446,28 @@ test('an unreadable model list leaves the StashBase Agent on its unversioned def
   assert.deepEqual(harness.prompts[0]?.model, { providerID: 'stashbase', modelID: 'stashbase-agent-default' });
 });
 
-test('OpenCode config lists one model per hosted profile with its own limits', () => {
-  const config = buildOpenCodeConfig({ apiKey: 'k', baseUrl: 'http://127.0.0.1:1/v1', model: 'stashbase-agent-default' }, '/mcp', {}, PROFILES);
+test('OpenCode config lists one model per hosted profile and caps local compaction context at 200K', () => {
+  const smaller: HostedAgentProfile = {
+    id: 'writer-compact', version: 1, displayName: 'Writer Compact', contextTokenLimit: 128_000, outputTokenLimit: 16_000, isDefault: false,
+  };
+  const config = buildOpenCodeConfig({ apiKey: 'k', baseUrl: 'http://127.0.0.1:1/v1', model: 'stashbase-agent-default' }, '/mcp', {}, [...PROFILES, smaller]);
   assert.equal(config.model, 'stashbase/writer-fast');
   const models = config.provider!.stashbase!.models!;
-  assert.deepEqual(Object.keys(models), ['writer-fast', 'writer-pro']);
+  assert.deepEqual(Object.keys(models), ['writer-fast', 'writer-pro', 'writer-compact']);
+  assert.deepEqual(models['writer-fast']!.limit, { context: 200_000, output: 65_536 });
   assert.deepEqual(models['writer-pro']!.limit, { context: 200_000, output: 32_000 });
+  assert.deepEqual(models['writer-compact']!.limit, { context: 128_000, output: 16_000 });
   const legacy = buildOpenCodeConfig({ apiKey: 'k', baseUrl: 'http://127.0.0.1:1/v1', model: 'stashbase-agent-default' }, '/mcp');
   assert.equal(legacy.model, 'stashbase/stashbase-agent-default');
   assert.deepEqual(Object.keys(legacy.provider!.stashbase!.models!), ['stashbase-agent-default']);
+  assert.deepEqual(legacy.provider!.stashbase!.models!['stashbase-agent-default']!.limit, { context: 200_000, output: 32_000 });
 });
 
 test('unknown model completion retains native finish evidence and the upstream stream failure on its turn', async (t) => {
   const { telemetry } = await import('../telemetry.ts');
   const captured: any[] = [];
   t.mock.method(telemetry, 'scoped', () => (event: unknown) => captured.push(event));
-  const h = modeHarness('default', '/workspace', true, false, () => ({
+  const h = modeHarness('auto', '/workspace', true, false, () => ({
     message: 'Model stream: done=false, finish_reason=missing', request_id: 'gateway-request-42',
     cause: Object.assign(new Error('terminated'), { code: 'UND_ERR_SOCKET' }),
   }));

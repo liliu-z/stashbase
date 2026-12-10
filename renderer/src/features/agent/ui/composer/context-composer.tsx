@@ -80,6 +80,7 @@ export interface AgentContextComposerProps {
 }
 
 function onDragOverCapture(event: DragEvent<HTMLDivElement>) {
+  if (!event.currentTarget.contains(event.target as Node)) return;
   if (!dragCarriesSource(event.dataTransfer)) return;
   event.preventDefault();
   event.dataTransfer.dropEffect = 'copy';
@@ -242,6 +243,7 @@ export function AgentContextComposer({
   };
 
   const onDropCapture = (event: DragEvent<HTMLDivElement>) => {
+    if (!event.currentTarget.contains(event.target as Node)) return;
     if (locked) {
       event.preventDefault();
       event.stopPropagation();
@@ -255,6 +257,7 @@ export function AgentContextComposer({
   };
 
   const onPasteCapture = (event: ClipboardEvent<HTMLDivElement>) => {
+    if (!event.currentTarget.contains(event.target as Node)) return;
     if (locked) return;
     if (!attachments) return;
     const files = Array.from(event.clipboardData?.files ?? []);
@@ -271,6 +274,7 @@ export function AgentContextComposer({
       onDropCapture={onDropCapture}
       onPasteCapture={onPasteCapture}
       onKeyDownCapture={(event) => {
+        if (!event.currentTarget.contains(event.target as Node)) return;
         if (locked && event.key === 'Escape') {
           event.preventDefault();
           event.stopPropagation();

@@ -31,7 +31,7 @@ export class HostedAgentRequestDiagnostic {
   private reportedFailure = false;
 
   constructor(private readonly callId: string, private readonly attempt: number,
-    private readonly context?: { profile: string; turnId: string }) {
+    private readonly context?: { profile: string; turnId: string; purpose?: 'response' | 'permission_review' }) {
     if (context) telemetry.observeTurn(context.turnId, { stage: 'model_request_started',
       context: { call_id: callId, call_attempt: attempt } });
   }
@@ -44,7 +44,6 @@ export class HostedAgentRequestDiagnostic {
     this.contentType = response.headers.get('content-type') ?? undefined;
     this.requestId = response.headers.get('x-request-id') ?? response.headers.get('request-id')
       ?? response.headers.get('x-amzn-requestid') ?? undefined;
-    if (!response.ok) this.reportFailure();
     if (!response.body) { this.ended = true; this.finish(); return response; }
     const sse = this.contentType?.includes('text/event-stream');
     const reader = response.body.getReader();
@@ -110,6 +109,11 @@ export class HostedAgentRequestDiagnostic {
   private finish(): void {
     if (this.finishedMs !== undefined) return;
     this.finishedMs = this.elapsed();
+    if (this.context) this.capture({
+      event: 'agent_model_call', runtime: 'stashbase', turn_id: this.context.turnId,
+      call_id: this.callId, attempt: this.attempt, purpose: this.context.purpose ?? 'response',
+      elapsed_ms: this.finishedMs, response_status: this.status, stream_ended: this.ended, ...this.usage,
+    });
     log.debug('model request', { call_id: this.callId, attempt: this.attempt,
       profile: this.context?.profile, turn_id: this.context?.turnId, ...this.timing() });
   }
@@ -163,7 +167,7 @@ export class HostedAgentRequestDiagnostic {
         cached_tokens: value.usage?.prompt_tokens_details?.cached_tokens,
         cache_write_tokens: value.usage?.prompt_tokens_details?.cache_write_tokens,
       })) {
-        if (typeof count === 'number' && Number.isFinite(count) && count >= 0) this.usage[name] = count;
+        if (typeof count === 'number' && Number.isSafeInteger(count) && count >= 0) this.usage[name] = count;
       }
       const streamError = value.error ?? (Array.isArray(value.choices)
         ? value.choices.find((choice: { error?: unknown } | null) => choice?.error)?.error : undefined);

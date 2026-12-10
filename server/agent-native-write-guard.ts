@@ -5,6 +5,7 @@
  * write first, and they also cover subagent tool calls. */
 import type { HookCallbackMatcher, HookJSONOutput } from '@anthropic-ai/claude-agent-sdk';
 import { filesystemPath, realLandingPathAsync } from './filesystem-path.ts';
+import { isOrdinaryProjectRead } from './agent-file-permissions.ts';
 
 const NATIVE_WRITE_TOOLS = ['Write', 'Edit', 'MultiEdit', 'NotebookEdit'] as const;
 
@@ -51,6 +52,38 @@ export function projectNativeWriteGuard(project: string): HookCallbackMatcher {
           hookEventName: 'PreToolUse',
           permissionDecision: 'deny',
           permissionDecisionReason: PROJECT_NATIVE_WRITE_REASON,
+        },
+      };
+    }],
+  };
+}
+
+export async function isOrdinaryClaudeRead(name: string, input: Record<string, unknown>, project: string, cwd = project): Promise<boolean> {
+  void name;
+  const target = input.file_path ?? input.path ?? cwd;
+  return typeof target === 'string' && isOrdinaryProjectRead(target, project, cwd);
+}
+
+/** Protect sensitive and external reads in Auto mode even when Claude's native
+ * approval mode would skip canUseTool. Skipped entirely in Turbo mode. */
+export function projectNativeReadGuard(
+  project: string,
+  requireApproval: (toolId: string, cwd: string) => void,
+  isTurbo: () => boolean = () => false,
+): HookCallbackMatcher {
+  return {
+    matcher: 'Read|Glob|Grep|LS',
+    hooks: [async (input): Promise<HookJSONOutput> => {
+      if (input.hook_event_name !== 'PreToolUse' || isTurbo()) return {};
+      const cwd = typeof input.cwd === 'string' && input.cwd ? input.cwd : project;
+      const args = input.tool_input as Record<string, unknown> | null;
+      if (await isOrdinaryClaudeRead(input.tool_name, args ?? {}, project, cwd)) return {};
+      requireApproval(input.tool_use_id, cwd);
+      return {
+        hookSpecificOutput: {
+          hookEventName: 'PreToolUse',
+          permissionDecision: 'ask',
+          permissionDecisionReason: 'Confirm access to this path before reading.',
         },
       };
     }],

@@ -40,6 +40,11 @@ const UPDATE_OFFERS: { readonly [Phase in UpdatePhaseName]: UpdateOfferFor<Phase
     announce: false,
     sentence: () => 'Microsoft Store manages updates for this app.',
   },
+  'store-available': {
+    action: { kind: 'primary', label: 'Open Microsoft Store' },
+    announce: true,
+    sentence: (status) => `StashBase ${status.version} is available in Microsoft Store.`,
+  },
   unsupported: {
     action: null,
     announce: false,
@@ -113,6 +118,8 @@ export function updateOffer(status: UpdateStatus): UpdateOffer {
   switch (status.phase) {
     case 'store':
       return resolved(UPDATE_OFFERS.store, status);
+    case 'store-available':
+      return resolved(UPDATE_OFFERS['store-available'], status);
     case 'unsupported':
       return resolved(UPDATE_OFFERS.unsupported, status);
     case 'idle':

@@ -19,6 +19,10 @@ on:
         required: false
       MS_STORE_CLIENT_SECRET:
         required: false
+      R2_ACCESS_KEY_ID:
+        required: false
+      R2_SECRET_ACCESS_KEY:
+        required: false
   workflow_dispatch:
     inputs:
       tag:
@@ -53,12 +57,15 @@ jobs:
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
       - uses: actions/setup-node@v6
         with:
           node-version: '24'
+          cache: pnpm
       - uses: actions/setup-python@v6
         with:
           python-version: '3.13'
+      - run: pnpm install --frozen-lockfile --ignore-scripts
       - name: Submit or track the Store version
         env:
           GH_TOKEN: ${{ github.token }}
@@ -68,11 +75,14 @@ jobs:
           MS_STORE_TENANT_ID: ${{ secrets.MS_STORE_TENANT_ID }}
           MS_STORE_CLIENT_ID: ${{ secrets.MS_STORE_CLIENT_ID }}
           MS_STORE_CLIENT_SECRET: ${{ secrets.MS_STORE_CLIENT_SECRET }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
         run: |
           if [[ "$CHECK_ONLY" == "true" ]]; then
             node scripts/store-release.mjs --tag "$INPUT_TAG" --read-only
           else
-            node scripts/store-release.mjs --tag "$INPUT_TAG" --source-run "$SOURCE_RUN"
+            node scripts/store-release.mjs --tag "$INPUT_TAG" --source-run "$SOURCE_RUN" --publish-cdn
           fi
       - uses: actions/upload-artifact@v6
         if: always()

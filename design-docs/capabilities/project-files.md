@@ -89,7 +89,10 @@ the overview.
   Deleting either file preserves the companion directory while the other remains.
   Agent/MCP moves accept the same ordinary files as Files, including generic
   files, with the same extension and protected-path rules. Agent/MCP moves and
-  writes require their own authorized capability.
+  writes require their own authorized capability. An Agent/MCP move takes one
+  file: a folder is refused with that reason, and a missing source is reported
+  as not found. Overlapping moves of the same file run in turn, so only one can
+  succeed.
   Any entry's context menu shows it in the system file manager: Finder on
   macOS, File Explorer on Windows, its containing folder elsewhere. It also
   copies the entry's path, from the disk root or from the project folder, in
@@ -214,7 +217,7 @@ and app data) do not open from a drop.
 
 ## Tables
 
-CSV, TSV, and XLSX open as tables: column letters stay on top and row numbers on
+CSV, TSV, XLSX, and ODS open as tables: column letters stay on top and row numbers on
 the left while the reader scrolls either way. Only the rows in view are drawn,
 so a long table scrolls as freely as a short one.
 
@@ -233,7 +236,7 @@ so a long table scrolls as freely as a short one.
   with UTF-16 named outright and GBK/GB18030, as Excel writes on Chinese
   Windows, offered as a likely encoding. CSV is never indexed or offered as
   automatic chat context.
-- **XLSX.** Visible worksheets, row and column coordinates, and formatted cell
+- **XLSX and ODS.** Visible worksheets, row and column coordinates, and formatted cell
   values, read-only. The reader switches sheets. Formulas show saved results
   when present, or their formula text when no result was saved; StashBase does
   not recalculate them. Preview limits are stated beside the table; a sheet's
@@ -241,7 +244,7 @@ so a long table scrolls as freely as a short one.
   damaged, encrypted, and oversized workbooks, including one with more than
   500,000 cells in its sheets' first 1,000 rows, have explicit states. Preview
   never changes the workbook or adds search eligibility.
-- **Agent reading.** `read_file` returns an XLSX from the same parse the
+- **Agent reading.** `read_file` returns an XLSX or ODS workbook from the same parse the
   preview uses: Markdown tables of its visible worksheets with each sheet's
   name, column letters, and row numbers, empty rows and columns left out,
   formula cells listed as saved results that were not recalculated, and every
@@ -300,8 +303,11 @@ remain explicit. This does not change permission, matching or version rules.
 
 An agent applies requested document changes directly through StashBase's file
 tools: `edit_file` for existing documents and `write_file` for new ones. Editing
-an existing empty file may match empty text only while the source is still empty;
-ordinary version checks protect concurrent changes. There is no pending-proposal
+an existing empty file may match empty text only while the source is still empty.
+If the provided source version is stale, the edit asks for a fresh read before
+trying to match an excerpt. A missing or ambiguous match explains how to select
+literal text from the current source. Ordinary version checks protect concurrent
+changes through publication. There is no pending-proposal
 tool or Accept/Reject workflow. A request to discuss or preview wording before
 applying it stays in Chat until the reader authorizes the write.
 

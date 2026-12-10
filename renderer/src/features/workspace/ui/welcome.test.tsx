@@ -12,6 +12,7 @@ import {
 } from '@/features/workspace/application/ports';
 import { workspaceQueryKeys } from '@/features/workspace/application/queries';
 import { useProjectEntry } from '@/features/workspace/hooks/use-project-entry';
+import { fireDrag } from '@/test/dom';
 import {
   folderPicker,
   githubImportApi,
@@ -75,6 +76,10 @@ function recentList() {
   return within(screen.getByRole('list', { name: 'Recent projects' }));
 }
 
+function transfer(types: string[], files: File[] = []): DataTransfer {
+  return { dropEffect: 'none', files, types } as unknown as DataTransfer;
+}
+
 afterEach(cleanup);
 
 describe('project welcome', () => {
@@ -86,24 +91,43 @@ describe('project welcome', () => {
 
   it('offers existing and new folder paths after membership settles', async () => {
     const chooseFolder = vi.fn(async () => ({ status: 'cancelled' as const }));
+    const create = vi.fn(async (name: string, location: string) => `${location}/${name}`);
+    const enterFolder = vi.fn(async () => undefined);
     renderWelcome({
       api: { load: vi.fn(async () => emptyProject) },
       folderPicker: folderPicker({ chooseFolder }),
+      githubImport: githubImportApi({ create }),
+      lifecycle: projectLifecycle({ enterFolder }),
     });
 
     const user = userEvent.setup();
     expect(await screen.findByRole('heading', { level: 1, name: 'StashBase' })).not.toBeNull();
-    expect(screen.getByText('Keep your context in one place for recurring work.')).not.toBeNull();
-    expect(screen.getByRole('heading', { level: 2, name: 'Recent' })).not.toBeNull();
+    expect(
+      screen.getByText(
+        'Stop re-explaining your work to AI. See your files update right beside chat.',
+      ),
+    ).not.toBeNull();
+    expect(screen.getByRole('heading', { level: 2, name: 'Get started' })).not.toBeNull();
+    expect(screen.getByRole('heading', { level: 2, name: 'Recent projects' })).not.toBeNull();
     expect(screen.getByText('Projects you open will appear here.')).not.toBeNull();
     expect(screen.queryByRole('list', { name: 'Recent projects' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Import from GitHub' })).toBeNull();
     await user.click(screen.getByRole('button', { name: 'Open a project' }));
-    expect(chooseFolder).toHaveBeenLastCalledWith(undefined);
+    expect(chooseFolder).toHaveBeenLastCalledWith();
 
     await user.click(screen.getByRole('button', { name: 'Create a project' }));
-    expect(chooseFolder).toHaveBeenLastCalledWith({
-      defaultPath: '/home/person',
-    });
+    const dialog = within(await screen.findByRole('dialog'));
+    await user.type(dialog.getByRole('textbox', { name: 'Project name' }), 'Client Notes');
+    const submit = dialog.getByRole('button', { name: 'Create project' }) as HTMLButtonElement;
+    await waitFor(() => expect(submit.disabled).toBe(false));
+    await user.click(submit);
+    const created = '/home/person/Documents/StashBase/Client Notes';
+    await waitFor(() => expect(enterFolder).toHaveBeenCalledWith(created, expect.any(AbortSignal)));
+    expect(create).toHaveBeenCalledWith(
+      'Client Notes',
+      '/home/person/Documents/StashBase',
+      expect.any(AbortSignal),
+    );
     expect(screen.queryByRole('alert')).toBeNull();
   });
 
@@ -162,9 +186,8 @@ describe('project welcome', () => {
       api: { load: vi.fn(async () => knownProject), openFolder },
     });
 
-    expect(await screen.findByRole('heading', { name: 'Recent' })).not.toBeNull();
+    expect(await screen.findByRole('heading', { name: 'Recent projects' })).not.toBeNull();
     expect(recentList().getAllByRole('listitem')).toHaveLength(2);
-    expect(screen.queryByText('Projects you open will appear here.')).toBeNull();
 
     const user = userEvent.setup();
     await user.click(screen.getByRole('button', { name: /^Writing/u }));
@@ -254,7 +277,8 @@ describe('project welcome', () => {
     });
 
     const user = userEvent.setup();
-    await user.click(await screen.findByRole('button', { name: 'Remove Notes' }));
+    await user.click(await screen.findByRole('button', { name: 'Actions for Notes' }));
+    await user.click(await screen.findByRole('menuitem', { name: 'Remove from recent' }));
 
     expect(await screen.findByRole('heading', { name: 'Remove this project?' })).not.toBeNull();
     await user.click(screen.getByRole('button', { name: 'Remove' }));
@@ -306,7 +330,7 @@ describe('project welcome', () => {
     expect(
       await screen.findByRole('heading', {
         level: 2,
-        name: 'Or start from a project in the Gallery',
+        name: 'Explore the Gallery',
       }),
     ).not.toBeNull();
     expect(screen.getByText('Widget Handbook')).not.toBeNull();
@@ -316,8 +340,158 @@ describe('project welcome', () => {
     expect(await screen.findByRole('heading', { level: 1, name: 'StashBase' })).not.toBeNull();
     expect(
       screen.queryByRole('heading', {
-        name: 'Or start from a project in the Gallery',
+        name: 'Explore the Gallery',
       }),
     ).toBeNull();
+  });
+
+  it('opens a dropped local folder, highlights neutrally, and rejects non-folder or multi-item drops', async () => {
+    const folderItem = new File([], 'Dropped');
+    const fileItem = new File(['text'], 'note.md');
+    const opened = projectRegistrySnapshot({
+      ...emptyProject,
+      activeFolder: { name: 'Dropped', path: '/home/person/Dropped' },
+      projects: [
+        {
+          favorite: false,
+          openedAt: '2026-12-07T00:00:00.000Z',
+          path: '/home/person/Dropped',
+        },
+      ],
+    });
+    const openFolder = vi.fn(async () => opened);
+    const resolveDroppedFolder = vi.fn(async (file: File) =>
+      file === folderItem
+        ? { status: 'selected' as const, folderPath: '/home/person/Dropped' }
+        : {
+            status: 'failed' as const,
+            failure: { kind: 'not-directory' as const, message: 'Drop a folder, not a file.' },
+          },
+    );
+
+    renderWelcome({
+      api: { load: vi.fn(async () => emptyProject), openFolder },
+      folderPicker: folderPicker({ resolveDroppedFolder }),
+    });
+
+    const heading = await screen.findByRole('heading', { level: 1, name: 'StashBase' });
+    const dropSurface = heading.closest('[class*="relative"]') as HTMLElement;
+
+    // Internal non-file drags do not activate the drop highlight.
+    fireDrag(dropSurface, 'dragenter', transfer(['text/plain']));
+    expect(screen.queryByTestId('welcome-drop-veil')).toBeNull();
+
+    // Desktop file drags show the drop veil and clear on leave.
+    fireDrag(dropSurface, 'dragenter', transfer(['Files'], [folderItem]));
+    const veil = screen.getByTestId('welcome-drop-veil');
+    expect(veil.textContent).toContain('Drop a folder to open it');
+    expect(veil.textContent).toContain(
+      'Release to open this local directory as a StashBase project.',
+    );
+    fireDrag(dropSurface, 'dragleave', transfer(['Files']));
+    expect(screen.queryByTestId('welcome-drop-veil')).toBeNull();
+
+    // Multi-item drops are rejected cleanly.
+    fireDrag(dropSurface, 'drop', transfer(['Files'], [folderItem, fileItem]));
+    expect((await screen.findByRole('alert')).textContent).toContain(
+      'Drop a single folder to open it.',
+    );
+    expect(openFolder).not.toHaveBeenCalled();
+
+    // Non-folder drops are rejected cleanly.
+    fireDrag(dropSurface, 'drop', transfer(['Files'], [fileItem]));
+    expect((await screen.findByRole('alert')).textContent).toContain('Drop a folder, not a file.');
+    expect(openFolder).not.toHaveBeenCalled();
+
+    // Dropping a single folder enters the project.
+    fireDrag(dropSurface, 'drop', transfer(['Files'], [folderItem]));
+    await waitFor(() =>
+      expect(openFolder).toHaveBeenCalledWith('/home/person/Dropped', expect.any(AbortSignal)),
+    );
+    expect(screen.queryByRole('heading', { name: 'StashBase' })).toBeNull();
+  });
+
+  it('ignores folder drops while the remove-project dialog is open', async () => {
+    const user = userEvent.setup();
+    const folderItem = new File([], 'Dropped');
+    const resolveDroppedFolder = vi.fn(async () => ({
+      status: 'selected' as const,
+      folderPath: '/home/person/Dropped',
+    }));
+    const withRecent = projectRegistrySnapshot({
+      ...emptyProject,
+      projects: [
+        {
+          favorite: false,
+          openedAt: '2026-12-07T00:00:00.000Z',
+          path: '/home/person/Existing',
+        },
+      ],
+    });
+    renderWelcome({
+      api: { load: vi.fn(async () => withRecent) },
+      folderPicker: folderPicker({ resolveDroppedFolder }),
+    });
+
+    const heading = await screen.findByRole('heading', { level: 1, name: 'StashBase' });
+    const dropSurface = heading.closest('[class*="relative"]') as HTMLElement;
+    await user.click(screen.getByRole('button', { name: 'Actions for Existing' }));
+    await user.click(await screen.findByRole('menuitem', { name: 'Remove from recent' }));
+    const dialog = await screen.findByRole('dialog');
+
+    fireDrag(dialog, 'dragenter', transfer(['Files'], [folderItem]));
+    fireDrag(dropSurface, 'dragenter', transfer(['Files'], [folderItem]));
+    expect(screen.queryByTestId('welcome-drop-veil')).toBeNull();
+
+    fireDrag(dialog, 'drop', transfer(['Files'], [folderItem]));
+    fireDrag(dropSurface, 'drop', transfer(['Files'], [folderItem]));
+    expect(resolveDroppedFolder).not.toHaveBeenCalled();
+  });
+
+  it('shows a retry recovery state when loading projects fails', async () => {
+    const load = vi
+      .fn<ProjectRegistryPort['load']>()
+      .mockRejectedValueOnce(new ProjectError('unavailable', 'Disk offline'))
+      .mockResolvedValueOnce(emptyProject);
+    renderWelcome({ api: { load } });
+
+    expect(await screen.findByText('Projects unavailable.')).not.toBeNull();
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: 'Retry' }));
+    await waitFor(() =>
+      expect(screen.getByText('Projects you open will appear here.')).not.toBeNull(),
+    );
+  });
+
+  it('reveals a recent folder from its row menu and reports when it cannot be shown', async () => {
+    const revealFolder = vi
+      .fn<ProjectRegistryPort['revealFolder']>()
+      .mockResolvedValueOnce(undefined)
+      .mockRejectedValueOnce(new ProjectError('unavailable', 'Folder missing'));
+    const withRecent = projectRegistrySnapshot({
+      activeFolder: null,
+      projects: [
+        { favorite: false, openedAt: '2026-12-07T00:00:00.000Z', path: '/home/person/Notes' },
+      ],
+    });
+    renderWelcome({
+      api: { load: vi.fn(async () => withRecent), revealFolder },
+      revealLabel: 'Show in Finder',
+    });
+
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('button', { name: 'Actions for Notes' }));
+    await user.click(await screen.findByRole('menuitem', { name: 'Show in Finder' }));
+    await waitFor(() =>
+      expect(revealFolder).toHaveBeenCalledWith('/home/person/Notes', expect.any(AbortSignal)),
+    );
+
+    await user.click(screen.getByRole('button', { name: 'Actions for Notes' }));
+    await user.click(await screen.findByRole('menuitem', { name: 'Show in Finder' }));
+    expect(
+      await screen.findByText(
+        'The project folder could not be shown. Check that it is still available.',
+      ),
+    ).not.toBeNull();
   });
 });

@@ -1,0 +1,40 @@
+{
+  "description": "Query set and known answers for the pdf-search profiling scenario. Each answer was checked against the paper or fixture itself. A run fails when any answer is wrong.",
+  "queries": [
+    { "name": "common", "query": "the", "expect": { "truncated": true } },
+    { "name": "term", "query": "network", "expect": { "minFiles": 20 } },
+    { "name": "smart-case", "query": "Theorem", "expect": { "truncated": true, "minFiles": 10, "highlight": "Theorem" } },
+    { "name": "whole-word", "query": "art", "wholeWord": true, "expect": { "minFiles": 5, "wholeWord": true } },
+    {
+      "name": "phrase",
+      "query": "state of the art",
+      "expect": { "files": ["papers/2402.01809v1.pdf", "papers/2405.04226v2.pdf"] }
+    },
+    {
+      "name": "rare",
+      "query": "delimiters",
+      "expect": { "files": ["papers/2502.19311v3.pdf"], "pdfPages": [5] }
+    },
+    {
+      "name": "unicode",
+      "query": "Weitzenböck",
+      "expect": { "files": ["papers/2301.06473v2.pdf"], "pdfPages": [36], "highlight": "Weitzenböck" }
+    },
+    {
+      "name": "type-filter",
+      "query": "network",
+      "types": ["pdf"],
+      "expect": { "minFiles": 24, "onlyExtension": ".pdf" }
+    },
+    { "name": "no-match", "query": "zzqxjv", "expect": { "files": [], "truncated": false } },
+    {
+      "name": "ocr",
+      "query": "MADUV",
+      "expect": { "files": ["fixtures/scanned-2501.04292v3.pdf", "papers/2501.04292v3.pdf"] }
+    },
+    { "name": "html-body", "query": "quillwort", "expect": { "files": ["fixtures/wetland-survey.html"] } },
+    { "name": "html-markup", "query": "marshwren", "expect": { "files": [] } },
+    { "name": "html-script", "query": "kestrelcount", "expect": { "files": [] } },
+    { "name": "docx-body", "query": "sandpiper", "expect": { "files": ["fixtures/tide-ledger.docx"] } }
+  ]
+}

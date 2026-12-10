@@ -35,6 +35,7 @@ export { ProjectWelcome } from './ui/welcome';
 
 export { useProjectEntry, type ProjectEntry } from './hooks/use-project-entry';
 export { useProjectEntryReceiver } from './hooks/use-project-entry-receiver';
+export { FolderScopeDialog } from './ui/folder-scope-dialog';
 export { ImportGitHubDialog } from './ui/import-github-dialog';
 
 export type { ProjectFolderPickerPort } from './application/ports';

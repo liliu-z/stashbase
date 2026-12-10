@@ -81,7 +81,7 @@ test("Claude appends the shared role and StashBase routing policy", async (t) =>
     'claude-instructions-window',
     undefined,
     undefined,
-    'default',
+    'auto',
     undefined,
     undefined,
     ((request: { options: { systemPrompt?: { append?: string }; disallowedTools?: string[] } }) => {
@@ -180,6 +180,7 @@ test('Claude confirms native permission modes, reports fallback and failures, an
   const changes: Array<{ mode: string; resolve(): void; reject(error: Error): void }> = [];
   const inputs: unknown[] = [];
   let canUseTool!: CanUseTool;
+  let capturedOptions: Record<string, unknown> = {};
   const native = Object.assign(messages, {
     supportedModels: async () => [], supportedCommands: async () => [], setModel: async () => {},
     interrupt: async () => {},
@@ -187,8 +188,9 @@ test('Claude confirms native permission modes, reports fallback and failures, an
   }) as unknown as Query;
   const ws = new FakeAgentWebSocket();
   const session = new AgentSession(ws as unknown as WebSocket, 'claude-mode-window', undefined, undefined, 'auto', undefined, undefined,
-    ((request: { prompt: AsyncIterable<unknown>; options: { canUseTool: CanUseTool } }) => {
+    ((request: { prompt: AsyncIterable<unknown>; options: { canUseTool: CanUseTool } & Record<string, unknown> }) => {
       canUseTool = request.options.canUseTool;
+      capturedOptions = request.options;
       void (async () => { for await (const input of request.prompt) inputs.push(input); })();
       return native;
     }) as never, () => '/fake/claude', undefined, folder);
@@ -198,71 +200,76 @@ test('Claude confirms native permission modes, reports fallback and failures, an
   const send = (event: object) => ws.emit('message', JSON.stringify(event));
   session.begin();
   await settle();
+  assert.equal(capturedOptions.permissionMode, 'auto');
+  assert.equal(capturedOptions.allowDangerouslySkipPermissions, true);
+
+  // Native fallback to `default` stays in StashBase Auto without crashing the chat.
   messages.write({ type: 'system', subtype: 'init', permissionMode: 'default', session_id: 'mode-session', model: 'native' });
   await settle();
-  assert.equal(actualMode(), 'default', 'native startup fallback replaces requested Auto');
-  assert.ok(events().some((event) => event.t === 'notice' && /changed permission mode to Ask/.test(event.message)));
+  assert.equal(actualMode(), 'auto', 'native default/acceptEdits stays in Auto');
 
-  send({ t: 'set-mode', mode: 'acceptEdits' });
+  // Switching to Turbo maps to bypassPermissions and takes effect only once confirmed.
+  send({ t: 'set-mode', mode: 'turbo' });
   await settle();
-  assert.equal(actualMode(), 'default', 'a pending switch is not confirmed');
+  assert.equal(actualMode(), 'auto', 'a pending switch is not confirmed');
+  assert.deepEqual(changes.map((change) => change.mode), ['bypassPermissions']);
   const controller = new AbortController();
-  const edit = canUseTool('mcp__stashbase__edit_file', { path: path.join(folder, 'draft.md') }, { signal: controller.signal, toolUseID: 'edit' });
+  const bash = canUseTool('Bash', { command: 'rm -rf tmp' }, { signal: controller.signal, toolUseID: 'bash-pending' });
   await settle();
-  assert.equal(events().at(-1)?.t, 'permission', 'a pending Edit request does not grant writes');
+  assert.equal(events().at(-1)?.t, 'permission', 'a pending Turbo switch does not bypass Auto yet');
   controller.abort();
-  assert.equal((await edit).behavior, 'deny');
+  assert.equal((await bash).behavior, 'deny');
   changes[0]!.resolve();
   await settle();
-  assert.equal(actualMode(), 'acceptEdits');
-  assert.equal((await canUseTool('mcp__stashbase__edit_file', { path: path.join(folder, 'draft.md') }, {
-    signal: new AbortController().signal, toolUseID: 'allowed-edit',
+  assert.equal(actualMode(), 'turbo');
+  assert.equal((await canUseTool('Bash', { command: 'rm -rf tmp' }, {
+    signal: new AbortController().signal, toolUseID: 'bash-turbo',
   })).behavior, 'allow');
 
-  send({ t: 'set-mode', mode: 'plan' });
+  // Native fallback from bypassPermissions back to auto/default reports Auto.
   send({ t: 'set-mode', mode: 'auto' });
+  send({ t: 'set-mode', mode: 'turbo' });
   await settle();
-  assert.deepEqual(changes.map((change) => change.mode), ['acceptEdits', 'plan'], 'native switches run in order');
+  assert.deepEqual(changes.map((change) => change.mode), ['bypassPermissions', 'auto'], 'native switches run in order');
   changes[1]!.resolve();
   await settle();
-  assert.equal(actualMode(), 'plan');
+  assert.equal(actualMode(), 'auto');
   messages.write({ type: 'system', subtype: 'status', status: null, permissionMode: 'default' });
   await settle();
   changes[2]!.resolve();
   await settle();
-  assert.equal(actualMode(), 'default', 'a reported fallback wins over a successful Auto request');
+  assert.equal(actualMode(), 'auto', 'a reported fallback wins over a pending Turbo switch');
 
-  // The stream has advertised steering support, as it would in a returning
-  // conversation. A follow-up must still wait behind a pending mode switch.
+  // The stream has advertised steering support; a prompt still waits behind a pending mode switch.
   messages.write(claudeSessionState('idle'));
   messages.write({ type: 'command_lifecycle', command_uuid: 'previous-input', state: 'completed' });
   await settle();
 
-  send({ t: 'set-mode', mode: 'plan' });
-  send({ t: 'prompt', text: 'Explore without changes' });
+  send({ t: 'set-mode', mode: 'turbo' });
+  send({ t: 'prompt', text: 'Run without prompts' });
   send({ t: 'steer', id: 'waiting-steer', text: 'Also inspect the outline' });
   await settle();
   assert.equal(inputs.length, 0, 'the prompt waits for native permissions');
   changes[3]!.reject(new Error('mode unavailable'));
   await settle();
-  assert.equal(actualMode(), 'default');
+  assert.equal(actualMode(), 'auto');
   assert.equal(inputs.length, 0, 'a failed switch cannot run the queued request under old permissions');
-  assert.ok(events().some((event) => event.t === 'notice' && /could not switch to Plan.*Still using Ask.*mode unavailable/.test(event.message)));
+  assert.ok(events().some((event) => event.t === 'notice' && /could not switch to Turbo.*Still using Auto.*mode unavailable/.test(event.message)));
   assert.ok(events().some((event) => event.t === 'error' && /request was not sent/.test(event.message)));
   assert.ok(events().some((event) => event.t === 'steer-result' && event.id === 'waiting-steer' && event.ok === false));
 
-  send({ t: 'set-mode', mode: 'acceptEdits' });
+  send({ t: 'set-mode', mode: 'turbo' });
   send({ t: 'prompt', text: 'Update the draft' });
   await settle();
   changes[4]!.resolve();
   await settle();
   assert.equal(inputs.length, 1);
-  assert.equal(actualMode(), 'acceptEdits');
+  assert.equal(actualMode(), 'turbo');
   messages.write(claudeSuccessResult());
   messages.write(claudeSessionState('idle'));
   await settle();
 
-  send({ t: 'set-mode', mode: 'plan' });
+  send({ t: 'set-mode', mode: 'auto' });
   send({ t: 'prompt', text: 'Cancelled request' });
   await settle();
   send({ t: 'interrupt' });
@@ -275,7 +282,7 @@ test('Claude confirms native permission modes, reports fallback and failures, an
   messages.write(claudeSuccessResult());
   messages.write(claudeSessionState('idle'));
   await settle();
-  send({ t: 'set-mode', mode: 'auto' });
+  send({ t: 'set-mode', mode: 'turbo' });
   await settle();
   session.dispose();
   const count = events().length;
@@ -284,13 +291,13 @@ test('Claude confirms native permission modes, reports fallback and failures, an
   assert.equal(events().length, count, 'a late switch cannot publish into a disposed session');
 });
 
-test('Claude permission callback asks for mutations and unknown tools, and settles replies or cancellation', async (t) => {
+test('Claude permission callback allows project writes in Auto, remembers per-chat approvals, and bypasses in Turbo', async (t) => {
   const project = fs.mkdtempSync(path.join(os.tmpdir(), 'stashbase-read-redirect-'));
   t.after(() => fs.rmSync(project, { recursive: true, force: true }));
   const ws = new FakeAgentWebSocket();
   let canUseTool: CanUseTool | undefined;
   const session = new AgentSession(
-    ws as unknown as WebSocket, 'permission-window', undefined, undefined, 'default', undefined, undefined,
+    ws as unknown as WebSocket, 'permission-window', undefined, undefined, 'auto', undefined, undefined,
     ((request: { prompt: AsyncIterable<unknown>; options: { canUseTool: CanUseTool } }) => {
       canUseTool = request.options.canUseTool;
       return streamingClaudeQuery(request.prompt);
@@ -302,7 +309,7 @@ test('Claude permission callback asks for mutations and unknown tools, and settl
   await settle();
   assert.ok(canUseTool);
   const permissionEvents = () => ws.sent.map((s) => JSON.parse(s)).filter((event) => event.t === 'permission');
-  for (const name of ['Read', 'Grep', 'mcp__stashbase__read_file', 'mcp__stashbase__search_project', 'mcp__stashbase__reindex']) {
+  for (const name of ['Read', 'Glob', 'Grep', 'mcp__stashbase__read_file', 'mcp__stashbase__search_project']) {
     const result = await canUseTool(name, {}, { signal: new AbortController().signal, toolUseID: name });
     assert.equal(result.behavior, 'allow');
   }
@@ -330,42 +337,48 @@ test('Claude permission callback asks for mutations and unknown tools, and settl
   fs.mkdirSync(path.dirname(externalPrepared), { recursive: true });
   fs.copyFileSync(prepared, externalPrepared);
   fs.utimesSync(externalPrepared, 400, 400);
-  assert.equal((await canUseTool!('Read', { file_path: externalPdf }, { signal: new AbortController().signal, toolUseID: 'external-pdf' })).behavior, 'allow', 'external reads must not be redirected to project-scoped MCP');
+  const outside = canUseTool!('Read', { file_path: externalPdf }, { signal: new AbortController().signal, toolUseID: 'external-pdf' });
+  for (let attempt = 0; attempt < 100 && !permissionEvents().some(event => event.toolUseId === 'external-pdf'); attempt++) await settle();
+  const outsideCard = permissionEvents().at(-1);
+  assert.equal(outsideCard?.toolUseId, 'external-pdf');
+  assert.deepEqual(outsideCard?.approvalScopes, ['session']);
+  ws.emit('message', JSON.stringify({ t: 'permission-reply', id: outsideCard.id, allow: true }));
+  assert.equal((await outside).behavior, 'allow', 'approved external originals retain their native read path');
   const redirect = await nativeRead();
   assert.equal(redirect.behavior, 'deny');
   if (redirect.behavior === 'deny') assert.match(redirect.message, /read_file/);
   assert.equal((await nativeRead()).behavior, 'allow', 'the source redirect is only a one-time hint');
-  // A workbook is parsed when read_file asks, so there is no preparation to wait for.
-  const workbook = path.join(project, 'sales.xlsx');
-  fs.writeFileSync(workbook, 'workbook bytes');
-  const workbookRead = () => canUseTool!('Read', { file_path: workbook }, { signal: new AbortController().signal, toolUseID: 'xlsx' });
-  const workbookRedirect = await workbookRead();
-  assert.equal(workbookRedirect.behavior, 'deny');
-  if (workbookRedirect.behavior === 'deny') assert.match(workbookRedirect.message, /worksheet tables ready for this XLSX/);
-  assert.equal((await workbookRead()).behavior, 'allow', 'the workbook redirect is only a one-time hint');
-  for (const name of ['mcp__stashbase__edit_file', 'mcp__stashbase__move_file', 'mcp__stashbase__write_file', 'mcp__stashbase__create_interactive_note', 'mcp__stashbase__delete_file', 'Bash', 'new_tool', 'mcp__other__read_file']) {
-    let settled = false;
-    const input = { path: '/project/note.md' };
-    const result = canUseTool(name, input, { signal: new AbortController().signal, toolUseID: name });
-    void result.then(() => { settled = true; });
-    await settle();
-    assert.equal(settled, false, name);
-    const event = permissionEvents().at(-1);
-    assert.equal(event.name, name);
-    assert.equal(event.toolUseId, name);
-    ws.emit('message', JSON.stringify({ t: 'permission-reply', id: event.id, allow: name.endsWith('edit_file') }));
-    assert.equal((await result).behavior, name.endsWith('edit_file') ? 'allow' : 'deny');
+  for (const [file, label] of [['sales.xlsx', 'XLSX'], ['parts.ods', 'ODS']] as const) {
+    const workbook = path.join(project, file);
+    fs.writeFileSync(workbook, 'workbook bytes');
+    const workbookRead = () => canUseTool!('Read', { file_path: workbook }, { signal: new AbortController().signal, toolUseID: file });
+    const workbookRedirect = await workbookRead();
+    assert.equal(workbookRedirect.behavior, 'deny');
+    if (workbookRedirect.behavior === 'deny') assert.match(workbookRedirect.message, new RegExp(`worksheet tables ready for this ${label}`));
+    assert.equal((await workbookRead()).behavior, 'allow', 'the workbook redirect is only a one-time hint');
   }
-  ws.emit('message', JSON.stringify({ t: 'set-mode', mode: 'acceptEdits' }));
-  await settle();
+  // Auto allows bounded project MCP writes without prompting.
   const beforeEdit = permissionEvents().length;
-  for (const name of ['edit_file', 'write_file']) {
+  for (const name of ['edit_file', 'write_file', 'create_interactive_note']) {
     const result = await canUseTool(`mcp__stashbase__${name}`, { path: path.join(project, 'draft.md') }, {
       signal: new AbortController().signal, toolUseID: name,
     });
-    assert.equal(result.behavior, 'allow', 'Edit mode applies bounded MCP writes without another prompt');
+    assert.equal(result.behavior, 'allow', 'Auto applies bounded MCP writes without another prompt');
   }
   assert.equal(permissionEvents().length, beforeEdit);
+
+  // Destructive actions, Bash, and external writes still ask in Auto, and offer per-chat memory.
+  const firstBash = canUseTool('Bash', { command: 'pytest tests/a.py' }, { signal: new AbortController().signal, toolUseID: 'bash-1' });
+  await settle();
+  const bashCard = permissionEvents().at(-1);
+  assert.deepEqual(bashCard.approvalScopes, ['session']);
+  ws.emit('message', JSON.stringify({ t: 'permission-reply', id: bashCard.id, allow: true, scope: 'session' }));
+  assert.equal((await firstBash).behavior, 'allow');
+  // A second similar command passes automatically without showing another card.
+  const cardsAfterGrant = permissionEvents().length;
+  assert.equal((await canUseTool('Bash', { command: 'pytest tests/b.py' }, { signal: new AbortController().signal, toolUseID: 'bash-2' })).behavior, 'allow');
+  assert.equal(permissionEvents().length, cardsAfterGrant);
+
   const outsideEdit = canUseTool('mcp__stashbase__edit_file', { path: externalPdf }, {
     signal: new AbortController().signal, toolUseID: 'outside-edit',
   });
@@ -390,19 +403,19 @@ test('Claude permission callback asks for mutations and unknown tools, and settl
   controller.abort();
   assert.equal((await pending).behavior, 'deny');
   const count = permissionEvents().length;
-  assert.equal((await canUseTool('Bash', {}, { signal: controller.signal, toolUseID: 'already-aborted' })).behavior, 'deny');
+  assert.equal((await canUseTool('Bash', { command: 'rm -rf tmp' }, { signal: controller.signal, toolUseID: 'already-aborted' })).behavior, 'deny');
   assert.equal(permissionEvents().length, count);
-  const closing = canUseTool('Bash', {}, { signal: new AbortController().signal, toolUseID: 'close' });
+  const closing = canUseTool('Bash', { command: 'rm -rf tmp' }, { signal: new AbortController().signal, toolUseID: 'close' });
   await settle();
   session.dispose();
   assert.equal((await closing).behavior, 'deny');
 });
 
-test('Claude clarifying questions return the reader\'s answers as the question tool\'s input, and no other tool takes them', async (t) => {
+test('Claude clarifying questions return the reader\'s answers even in Turbo mode, and no other tool takes them', async (t) => {
   const ws = new FakeAgentWebSocket();
   let canUseTool: CanUseTool | undefined;
   const session = new AgentSession(
-    ws as unknown as WebSocket, 'question-window', undefined, undefined, 'default', undefined, undefined,
+    ws as unknown as WebSocket, 'question-window', undefined, undefined, 'auto', undefined, undefined,
     ((request: { prompt: AsyncIterable<unknown>; options: { canUseTool: CanUseTool } }) => {
       canUseTool = request.options.canUseTool;
       return streamingClaudeQuery(request.prompt);
@@ -435,6 +448,16 @@ test('Claude clarifying questions return the reader\'s answers as the question t
   const allowed = await command;
   assert.equal(allowed.behavior, 'allow');
   if (allowed.behavior === 'allow') assert.deepEqual(allowed.updatedInput, { command: 'ls' });
+
+  // Clarifying questions stay interactive even in Turbo mode.
+  ws.emit('message', JSON.stringify({ t: 'set-mode', mode: 'turbo' }));
+  await settle();
+  const turboAsk = canUseTool('AskUserQuestion', { questions }, { signal: new AbortController().signal, toolUseID: 'ask-turbo' });
+  await settle();
+  const turboCard = permissionEvents().at(-1);
+  assert.equal(turboCard.toolUseId, 'ask-turbo');
+  ws.emit('message', JSON.stringify({ t: 'permission-reply', id: turboCard.id, allow: true, answers }));
+  assert.equal((await turboAsk).behavior, 'allow');
 });
 
 function claudeRetryMessage(): SDKMessage {
@@ -494,7 +517,7 @@ async function startScriptedClaudeTurn(
     windowId,
     undefined,
     undefined,
-    'default',
+    'auto',
     undefined,
     undefined,
     ((request: { prompt: AsyncIterable<(typeof inputs)[number]>; options: { env: NodeJS.ProcessEnv } }) => {
@@ -528,15 +551,14 @@ async function startScriptedClaudeTurn(
 }
 
 test('Claude adapter preserves supported Shared Agent Contract access modes', () => {
-  assert.equal(claudePermissionMode('default'), 'default');
-  assert.equal(claudePermissionMode('acceptEdits'), 'acceptEdits');
-  assert.equal(claudePermissionMode('plan'), 'plan');
   assert.equal(claudePermissionMode('auto'), 'auto');
+  assert.equal(claudePermissionMode('turbo'), 'turbo');
 });
 
-test('Claude adapter defaults invalid access modes to Ask', () => {
-  assert.equal(claudePermissionMode(), 'default');
-  assert.equal(claudePermissionMode('bypassPermissions'), 'default');
+test('Claude adapter defaults invalid access modes to Auto', () => {
+  assert.equal(claudePermissionMode(), 'auto');
+  assert.equal(claudePermissionMode('bypassPermissions'), 'auto');
+  assert.equal(claudePermissionMode('plan'), 'auto');
 });
 
 test('Claude replay recovers Max from the latest active transcript chain', () => {
@@ -612,7 +634,7 @@ test('Claude resume validates folder scope before acquiring native ownership', a
     'claude-resume-scope-window',
     'max',
     'native-other-folder',
-    'default',
+    'auto',
     undefined,
     undefined,
     (() => { queryStarted = true; return fakeClaudeQuery(); }) as never,
@@ -706,7 +728,7 @@ test('Claude retirement waits for the SDK stream to exit after interrupt acknowl
     'claude-retire-window',
     undefined,
     undefined,
-    'default',
+    'auto',
     undefined,
     (_session, pending) => { retirement = pending; },
     (() => native) as never,
@@ -771,7 +793,7 @@ test('Claude applies a fresh idle model choice before the first prompt', async (
     'claude-model-window',
     undefined,
     undefined,
-    'default',
+    'auto',
     undefined,
     undefined,
     (() => native) as never,
@@ -834,7 +856,7 @@ test('Claude holds a model picked while the runtime is still starting and applie
     'claude-early-model-window',
     undefined,
     undefined,
-    'default',
+    'auto',
     undefined,
     undefined,
     (() => native) as never,
@@ -897,7 +919,7 @@ test('Claude keeps the chosen model when a chat reopens and switches it between 
     'claude-resume-model-window',
     undefined,
     'native-session-1',
-    'default',
+    'auto',
     'sonnet-model',
     undefined,
     (() => native) as never,
@@ -1007,7 +1029,7 @@ test('Claude unexpected iterator EOF after ready emits one useful fatal exit', a
     'claude-eof-window',
     undefined,
     undefined,
-    'default',
+    'auto',
     undefined,
     undefined,
     (() => fakeClaudeQuery()) as never,
@@ -1037,7 +1059,7 @@ test('Claude iterator rejection after ready emits its cause once without a dupli
     'claude-failure-window',
     undefined,
     undefined,
-    'default',
+    'auto',
     undefined,
     undefined,
     (() => fakeClaudeQuery(new Error('Claude stream failed.'))) as never,
@@ -1066,7 +1088,7 @@ test('Claude startup failure puts its cause on the terminal exit', async (t) => 
     'claude-startup-window',
     undefined,
     undefined,
-    'default',
+    'auto',
     undefined,
     undefined,
     (() => fakeClaudeQuery()) as never,

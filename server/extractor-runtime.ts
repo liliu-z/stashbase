@@ -22,13 +22,23 @@ export interface ExtractorRuntimeOptions {
   onFailure?: (error: unknown) => void;
 }
 
-/** Hash-verified archives are still confined to staging, including symlinks. */
+/** Short on-disk directory name for one verified extractor revision. Full
+ *  SHA-256 identity is still verified against `installed.json`; keeping the
+ *  directory name short keeps nested bundle files under Windows MAX_PATH (260)
+ *  even inside MSIX's virtualized LocalCache path. */
+export function extractorInstallDirName(sha256: string): string {
+  return sha256.slice(0, 12);
+}
+
+/** Hash-verified archives are still confined to staging, including symlinks.
+ *  Strips the outer `stashbase-extract/` wrapper after validating every entry
+ *  against it so the unpacked tree stays shallow for Windows MAX_PATH. */
 export async function unpackExtractor(archive: string, destination: string): Promise<void> {
   let bytes = 0;
   let entries = 0;
   let invalid: Error | undefined;
   await tar.x({
-    file: archive, cwd: destination, strict: true, preservePaths: false,
+    file: archive, cwd: destination, strict: true, preservePaths: false, strip: 1,
     filter: (name, entry) => {
       if (invalid || !('type' in entry)) return false;
       try {
@@ -36,6 +46,7 @@ export async function unpackExtractor(archive: string, destination: string): Pro
         const parts = normalized.split('/');
         if (parts[0] !== 'stashbase-extract' || parts.some((part) => !part || part === '.' || part === '..')
           || /[\\:\x00]/.test(name)) throw new Error('Invalid extractor archive path');
+        if (parts.length === 2 && parts[1] === 'installed.json') throw new Error('Invalid extractor archive path');
         if (!['File', 'Directory', 'SymbolicLink'].includes(entry.type)) throw new Error('Invalid extractor archive entry');
         if (++entries > MAX_ENTRIES || (bytes += entry.size) > MAX_EXPANDED_BYTES) throw new Error('Extractor archive exceeds bounds');
         if (entry.type === 'SymbolicLink') {
@@ -97,8 +108,8 @@ export function createExtractorRuntime(options: ExtractorRuntimeOptions) {
   }
 
   async function installed(manifest: ExtractorManifest): Promise<string | undefined> {
-    const target = path.join(options.root, manifest.sha256);
-    const executable = path.join(target, 'stashbase-extract', platform === 'win32' ? 'stashbase-extract.exe' : 'stashbase-extract');
+    const target = path.join(options.root, extractorInstallDirName(manifest.sha256));
+    const executable = path.join(target, platform === 'win32' ? 'stashbase-extract.exe' : 'stashbase-extract');
     try {
       const marker = JSON.parse(await fs.readFile(path.join(target, 'installed.json'), 'utf8'));
       if (marker.sha256 === manifest.sha256 && (await fs.stat(executable)).isFile()) return executable;
@@ -144,7 +155,7 @@ export function createExtractorRuntime(options: ExtractorRuntimeOptions) {
         if (!ready) {
           failure = 'installation';
           for (const entry of await fs.readdir(options.root)) {
-            const pid = Number(entry.match(/^\.staging-(\d+)-/)?.[1]);
+            const pid = Number(entry.match(/^\.(?:s|staging)-(\d+)-/)?.[1]);
             if (!pid) continue;
             try { process.kill(pid, 0); }
             catch (error) {
@@ -152,25 +163,25 @@ export function createExtractorRuntime(options: ExtractorRuntimeOptions) {
             }
           }
           signal.throwIfAborted();
-          staging = await fs.mkdtemp(path.join(options.root, `.staging-${process.pid}-`));
-          const archive = path.join(staging, 'component.tar.gz');
+          staging = await fs.mkdtemp(path.join(options.root, `.s-${process.pid}-`));
+          const archive = path.join(staging, 'a.tgz');
           failure = 'network';
           await download(manifest, extractorDownloadUrl(manifest), archive, signal, request);
           signal.throwIfAborted();
           failure = 'installation';
-          const expanded = path.join(staging, 'expanded');
+          const expanded = path.join(staging, 'e');
           await fs.mkdir(expanded);
           await unpackExtractor(archive, expanded);
           signal.throwIfAborted();
           const exe = platform === 'win32' ? 'stashbase-extract.exe' : 'stashbase-extract';
-          const bin = path.join(expanded, 'stashbase-extract', exe);
+          const bin = path.join(expanded, exe);
           if (!(await fs.lstat(bin)).isFile()) throw new Error('Extractor executable is missing');
           if (platform !== 'win32') await fs.chmod(bin, 0o755);
           await fs.writeFile(path.join(expanded, 'installed.json'), JSON.stringify({ sha256: manifest.sha256 }));
-          const target = path.join(options.root, manifest.sha256);
+          const target = path.join(options.root, extractorInstallDirName(manifest.sha256));
           await fs.rm(target, { recursive: true, force: true });
           await fs.rename(expanded, target);
-          ready = path.join(target, 'stashbase-extract', exe);
+          ready = path.join(target, exe);
         }
         await fs.rm(requested, { force: true });
         status = { status: 'installed', error: null };

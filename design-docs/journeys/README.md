@@ -30,7 +30,7 @@ Entry and setup failures keep existing files and the unsent idea; recovery resum
 
 ### Flow
 
-Select or create a folder, or acquire a public GitHub copy → enter → work → optionally
+Select or create a folder, or copy a project from the Gallery → enter → work → optionally
 remove registration.
 
 ### Required Results

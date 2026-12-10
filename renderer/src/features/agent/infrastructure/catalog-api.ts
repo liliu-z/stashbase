@@ -76,6 +76,7 @@ function toPreparation(wire: AgentWire['bootstrap']): AgentPreparation | undefin
     step,
     ...(wire.message ? { note: wire.message } : {}),
     ...(step === 'sign-in' && wire.signInUrl ? { signInUrl: wire.signInUrl } : {}),
+    ...(wire.signInAttempt ? { signInAttempt: wire.signInAttempt } : {}),
   };
 }
 
@@ -118,7 +119,10 @@ function toAgent(wire: AgentWire): Agent {
 }
 
 function toCatalog(wire: AgentsResponseWire): AgentCatalog {
-  return { agents: wire.clis.map(toAgent) };
+  return {
+    agents: wire.clis.map(toAgent),
+    ...(wire.clis.some((runtime) => runtime.metadataPending) ? { metadataPending: true } : {}),
+  };
 }
 
 function catalogRequest(
@@ -140,10 +144,12 @@ async function catalog(
   path: string,
   signal: AbortSignal,
   method: 'GET' | 'POST',
+  body?: unknown,
 ): Promise<AgentCatalog> {
   return toCatalog(
     await request(client, {
       ...catalogRequest(path, signal, method),
+      ...(body ? { body } : {}),
       schema: agentsResponseSchema,
     }),
   );
@@ -151,11 +157,12 @@ async function catalog(
 
 export function createAgentCatalogAdapter(client: HttpClient): AgentCatalogPort {
   return {
-    listAgents(signal) {
-      return catalog(client, '/api/terminal/clis', signal, 'GET');
+    listAgents(signal, view) {
+      const path = view ? `/api/terminal/clis?view=${view}` : '/api/terminal/clis';
+      return catalog(client, path, signal, 'GET');
     },
-    prepareAgent(id, action, signal) {
-      return catalog(client, `/api/terminal/clis/${id}/${action}`, signal, 'POST');
+    prepareAgent(id, action, signal, options) {
+      return catalog(client, `/api/terminal/clis/${id}/${action}`, signal, 'POST', options);
     },
   };
 }

@@ -11,9 +11,9 @@ import {
 } from './indexable.ts';
 import { closeStateDb } from './state-db.ts';
 
-function deferred(): { promise: Promise<void>; resolve: () => void } {
-  let resolve!: () => void;
-  const promise = new Promise<void>((done) => { resolve = done; });
+function deferred<T = void>(): { promise: Promise<T>; resolve: (value: T) => void } {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((done) => { resolve = done; });
   return { promise, resolve };
 }
 
@@ -392,19 +392,21 @@ test('file operations cancel queued/running conversion work and await release', 
 });
 
 
-test('converted indexing hands the complete derived projection to MFS', async () => {
+test('preparation completes without waiting for the index, then publishes the complete derived projection', async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'stashbase-derived-projection-'));
   const previousDataRoot = process.env.STASHBASE_LOCAL_DATA_ROOT;
   process.env.STASHBASE_LOCAL_DATA_ROOT = path.join(root, 'data');
   const source = path.join(root, 'meeting.wav');
   const derived = path.join(root, 'meeting.md');
   fs.writeFileSync(source, 'old source bytes');
-  let indexed: { source: string; derived: string } | undefined;
+  const indexed = deferred<{ source: string; derived: string; textAvailable: boolean }>();
+  const releaseIndex = deferred();
   try {
-    const { maybeConvert, setDerivedNoteIndexer } = await import('./conversion.ts');
+    const { isConversionTextUnavailable, maybeConvert, setDerivedNoteIndexer } = await import('./conversion.ts');
     setDerivedNoteIndexer(async (sourceAbs, derivedAbs) => {
-      indexed = { source: sourceAbs, derived: derivedAbs };
-      return { outcome: 'added' };
+      indexed.resolve({ source: sourceAbs, derived: derivedAbs, textAvailable: !isConversionTextUnavailable(sourceAbs) });
+      await releaseIndex.promise;
+      throw new Error('MFS daemon exited (code=9, signal=null)');
     });
     const completion = maybeConvert(source, {
       kind: 'bound_hash_test',
@@ -417,9 +419,18 @@ test('converted indexing hands the complete derived projection to MFS', async ()
       cleanupDerived: () => fs.rmSync(derived, { force: true }),
     });
     assert.ok(completion);
+    // Completion does not wait for the index, and the prepared text is
+    // already servable when publication starts.
     await completion;
-    assert.deepEqual(indexed, { source, derived });
+    assert.deepEqual(await indexed.promise, { source, derived, textAvailable: true });
+    releaseIndex.resolve();
+    const { getConversionStatus } = await import('./state-db.ts');
+    // The failed publication leaves preparation complete, not failed.
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(getConversionStatus(source), undefined);
+    assert.equal(isConversionTextUnavailable(source), false);
   } finally {
+    releaseIndex.resolve();
     const { setDerivedNoteIndexer } = await import('./conversion.ts');
     setDerivedNoteIndexer(async () => null);
     closeStateDb();
@@ -427,4 +438,161 @@ test('converted indexing hands the complete derived projection to MFS', async ()
     else process.env.STASHBASE_LOCAL_DATA_ROOT = previousDataRoot;
     fs.rmSync(root, { recursive: true, force: true });
   }
+});
+
+test('a full disk records its remedy, holds queued work, and resumes once there is room', async (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'stashbase-disk-full-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const { discoverCandidateSources, isConversionPending, maybeConvert } = await import('./conversion.ts');
+  const { PREPARATION_DISK_FULL_ERROR } = await import('../shared/protocols/http/index-status.ts');
+  const { clearRecord, stoppedConversion } = await import('./conversion-status.ts');
+  let free = 0;
+  t.mock.method(fs, 'statfsSync', () => ({ bavail: free, bsize: 1 }));
+  const [first, queued] = ['first.pdf', 'queued.pdf'].map((name) => path.join(root, name));
+  for (const source of [first, queued]) fs.writeFileSync(source, 'source');
+  t.after(() => { clearRecord(first); clearRecord(queued); });
+  const ran: string[] = [];
+  let prepared = 0;
+  const spec = {
+    kind: 'disk_full_test',
+    lane: 'light' as const,
+    cost: 0,
+    matches: (name: string) => name.endsWith('.pdf'),
+    derivedNote: (source: string) => `${source}.md`,
+    extractor: {
+      version: async () => 'v1',
+      prepare: async () => { prepared += 1; return 'v1'; },
+    },
+    convert: async (source: string) => {
+      ran.push(path.basename(source));
+      if (free === 0) throw new Error('pdf_extract exit 1: [pdf_extract] pymupdf failed: [WinError 112] There is not enough space on the disk');
+      fs.writeFileSync(`${source}.md`, 'searchable text');
+    },
+    cleanupDerived: (source: string) => fs.rmSync(`${source}.md`, { force: true }),
+  };
+  await maybeConvert(first, spec);
+  await maybeConvert(queued, spec);
+  assert.deepEqual(ran, ['first.pdf'], 'later work waits without running the extractor');
+  assert.equal(prepared, 1, 'later work does not prepare or download an extractor onto a full disk');
+  for (const source of [first, queued]) assert.equal(stoppedConversion(source)?.lastError, PREPARATION_DISK_FULL_ERROR);
+
+  await discoverCandidateSources([first, queued], spec);
+  assert.deepEqual(ran, ['first.pdf'], 'a scan while the disk is still full retries nothing');
+
+  free = 2 * 1024 ** 3;
+  await discoverCandidateSources([first, queued], spec);
+  for (let count = 0; count < 50 && (isConversionPending(first) || isConversionPending(queued)); count++) await tick();
+  assert.deepEqual(ran.sort(), ['first.pdf', 'first.pdf', 'queued.pdf'], 'freed space needs no Reprocess per file');
+  assert.equal(stoppedConversion(first), undefined);
+  assert.equal(stoppedConversion(queued), undefined);
+});
+
+test('discoverCandidateSources checks freshness asynchronously and yields on time slices', async (t) => {
+  const { discoverCandidateSources } = await import('./conversion.ts');
+  const { createEventLoopYielder } = await import('./indexable.ts');
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'stashbase-conv-async-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const fresh = path.join(root, 'fresh.pdf');
+  const freshDerived = path.join(root, 'fresh.pdf.md');
+  const stale = path.join(root, 'stale.pdf');
+  fs.writeFileSync(fresh, 'pdf');
+  fs.writeFileSync(freshDerived, 'extracted <!-- done -->');
+  fs.writeFileSync(stale, 'pdf');
+
+  const syncStatPaths: string[] = [];
+  const origStatSync = fs.statSync;
+  t.mock.method(fs, 'statSync', (...args: Parameters<typeof fs.statSync>) => {
+    syncStatPaths.push(String(args[0]));
+    return origStatSync(...args);
+  });
+  const asyncStatPaths: string[] = [];
+  const origStatAsync = fs.promises.stat;
+  t.mock.method(fs.promises, 'stat', (...args: Parameters<typeof fs.promises.stat>) => {
+    asyncStatPaths.push(String(args[0]));
+    return origStatAsync(...args);
+  });
+
+  const queued: string[] = [];
+  await discoverCandidateSources(
+    [fresh, stale],
+    {
+      kind: 'pdf_extract',
+      lane: 'heavy',
+      cost: 100,
+      matches: (name: string) => name.endsWith('.pdf'),
+      derivedNote: (source: string) => `${source}.md`,
+      completeMarker: { text: '<!-- done -->', tailBytes: 64 },
+      convert: async () => undefined,
+    },
+    (abs) => queued.push(abs),
+  );
+  assert.ok(!syncStatPaths.includes(freshDerived), 'derived freshness must not use synchronous fs.statSync');
+  assert.ok(asyncStatPaths.includes(freshDerived) && asyncStatPaths.includes(fresh),
+    'derived freshness must use async fs.promises.stat');
+  assert.deepEqual(queued, [stale]);
+
+  // Time-slice yielder yields well before the entry-count bound when time advances.
+  let now = 100;
+  t.mock.method(performance, 'now', () => now);
+  const maybeYield = createEventLoopYielder(10_000, 20);
+  assert.equal(maybeYield(), undefined);
+  now = 125;
+  const yielded = maybeYield();
+  assert.ok(yielded instanceof Promise, 'elapsed slice yields before entry count bound');
+  await yielded;
+  assert.equal(maybeYield(), undefined, 'slice clock resets after yielding');
+});
+
+test('missing extractor environment trips per-kind breaker, suppresses repeat warnings, and retries on interactive reprocess', async (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'stashbase-env-unavailable-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const { EnvironmentUnavailableConversionError, maybeConvert } = await import('./conversion.ts');
+  const { clearRecord, stoppedConversion } = await import('./conversion-status.ts');
+  const { setLogErrorReporter } = await import('./log.ts');
+  const [first, second, third] = ['a.jpg', 'b.jpg', 'c.jpg'].map((name) => path.join(root, name));
+  for (const source of [first, second, third]) fs.writeFileSync(source, 'img');
+  t.after(() => {
+    setLogErrorReporter(() => {});
+    clearRecord(first);
+    clearRecord(second);
+    clearRecord(third);
+  });
+
+  const warnings: string[] = [];
+  setLogErrorReporter((scope, args, level) => {
+    if (scope === 'conversion' && level === 'warn') warnings.push(String(args[0] ?? ''));
+  });
+
+  let available = false;
+  const ran: string[] = [];
+  const remedy = 'OCR engine is not installed. Run `pnpm setup:python-extract` and restart StashBase.';
+  const spec = {
+    kind: 'ocr_breaker_test',
+    lane: 'light' as const,
+    cost: 0,
+    matches: (name: string) => name.endsWith('.jpg'),
+    derivedNote: (source: string) => `${source}.md`,
+    convert: async (source: string) => {
+      ran.push(path.basename(source));
+      if (!available) throw new EnvironmentUnavailableConversionError(remedy);
+      fs.writeFileSync(`${source}.md`, 'extracted text');
+    },
+    cleanupDerived: (source: string) => fs.rmSync(`${source}.md`, { force: true }),
+  };
+
+  await maybeConvert(first, spec);
+  await maybeConvert(second, spec);
+  await maybeConvert(third, spec);
+  assert.deepEqual(ran, ['a.jpg'], 'subsequent images fail fast without spawning the missing OCR extractor');
+  assert.equal(warnings.length, 1, 'only the first missing-environment failure emits a warning');
+  for (const source of [first, second, third]) {
+    assert.equal(stoppedConversion(source)?.lastError, remedy);
+  }
+
+  // An explicit interactive retry re-probes the environment.
+  available = true;
+  clearRecord(first);
+  await maybeConvert(first, spec, { urgency: 'interactive' });
+  assert.deepEqual(ran, ['a.jpg', 'a.jpg']);
+  assert.equal(stoppedConversion(first), undefined);
 });

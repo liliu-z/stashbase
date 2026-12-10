@@ -1,4 +1,5 @@
 import {
+  PROJECT_DROPPED_FOLDER_CHANNEL,
   PROJECT_ENTRY_REQUESTED_CHANNEL,
   PROJECT_ENTRY_CANCEL_CHANNEL,
   PROJECT_ENTRY_CANCELLED_CHANNEL,
@@ -17,12 +18,15 @@ import {
   PROJECT_OPEN_FOLDER_WINDOW_CHANNEL,
   PROJECT_PREPARE_FOLDER_REMOVAL_CHANNEL,
   PROJECT_SET_ACTIVE_FOLDER_CHANNEL,
+  type ProjectDroppedFolderFailure,
+  type ProjectDroppedFolderResponse,
   type ProjectFolderDialogFailure,
   type ProjectFolderDialogRequest,
   type ProjectFolderDialogResponse,
   type ProjectLifecycleResponse,
   type ProjectOpenFolderWindowResponse,
   type ProjectPrepareFolderRemovalResponse,
+  projectDroppedFolderResponseSchema,
   projectFolderPathRequestSchema,
   projectFolderDialogRequestSchema,
   projectFolderDialogResponseSchema,
@@ -43,6 +47,7 @@ export interface ProjectPreload {
   chooseFolder(
     request?: Partial<ProjectFolderDialogRequest>,
   ): Promise<ProjectFolderDialogResponse>;
+  resolveDroppedFolder(file: File): Promise<ProjectDroppedFolderResponse>;
   onEnterFolder(handler: (request: ProjectEntryRequest) => Promise<string | null>): () => void;
   notifyFolderRemoved(folderPath: string): Promise<ProjectLifecycleResponse>;
   cancelEntry(requestId: string): Promise<ProjectLifecycleResponse>;
@@ -88,7 +93,18 @@ const lifecycleUnavailable = (): ProjectFolderDialogFailure => ({
   },
 });
 
-export function createProjectPreload(ipcRenderer: IpcRenderer): ProjectPreload {
+const invalidDroppedFolder = (
+  kind: ProjectDroppedFolderFailure['failure']['kind'],
+  message: string,
+): ProjectDroppedFolderFailure => ({
+  ok: false,
+  failure: { kind, message },
+});
+
+export function createProjectPreload(
+  ipcRenderer: IpcRenderer,
+  pathForFile: (file: File) => string = () => '',
+): ProjectPreload {
   let entryHandler: ((request: ProjectEntryRequest) => Promise<string | null>) | null = null;
   const cancelledHandlers = new Set<(requestId: string) => void>();
   ipcRenderer.on(PROJECT_ENTRY_CANCELLED_CHANNEL, (_event, payload) => {
@@ -174,6 +190,28 @@ export function createProjectPreload(ipcRenderer: IpcRenderer): ProjectPreload {
       }
       const parsedResponse = projectFolderDialogResponseSchema.safeParse(response);
       return parsedResponse.success ? parsedResponse.data : invalidResponse();
+    },
+    async resolveDroppedFolder(file: File) {
+      let folderPath = '';
+      try {
+        folderPath = pathForFile(file);
+      } catch {
+        folderPath = '';
+      }
+      const parsedRequest = projectFolderPathRequestSchema.safeParse({ folderPath });
+      if (!parsedRequest.success) {
+        return invalidDroppedFolder('invalid-request', 'That item has no folder path on disk.');
+      }
+      let response: unknown;
+      try {
+        response = await ipcRenderer.invoke(PROJECT_DROPPED_FOLDER_CHANNEL, parsedRequest.data);
+      } catch {
+        return invalidDroppedFolder('unavailable', 'That folder could not be opened.');
+      }
+      const parsedResponse = projectDroppedFolderResponseSchema.safeParse(response);
+      return parsedResponse.success
+        ? parsedResponse.data
+        : invalidDroppedFolder('invalid-response', 'The folder response was invalid.');
     },
     notifyFolderRemoved(folderPath: string) {
       return invokeLifecycle(

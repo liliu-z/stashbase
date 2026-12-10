@@ -240,4 +240,40 @@ describe('project Agent preferences', () => {
       'login',
     ]);
   });
+
+  it('persists permission mode per project and inherits the global default for new projects', async () => {
+    let defaultAccessMode: 'auto' | 'turbo' = 'turbo';
+    const saved = new Map<string, ProjectAgentPreference>();
+    const preferences: AgentPreferencesPort = {
+      load: vi.fn<AgentPreferencesPort['load']>(async () => ({
+        defaultAgent: 'stashbase',
+        defaultAccessMode,
+        projects: [...saved.values()],
+      })),
+      save: vi.fn(async (target, agent, _signal, change) => {
+        const previous = saved.get(target.path);
+        saved.set(target.path, {
+          ...previous,
+          scope: target.path,
+          agent: previous?.agent ?? agent,
+          ...(change?.accessMode ? { accessMode: change.accessMode } : {}),
+        });
+        if (change?.accessMode) defaultAccessMode = change.accessMode;
+      }),
+    };
+    const runtime = workspace(preferences);
+    await runtime.loadPreferences();
+    // A new project with no project override inherits the global default (Turbo).
+    expect(runtime.activeSession().store.getState().accessMode).toBe('turbo');
+    runtime.activeSession().setAccessMode('auto');
+    await vi.waitFor(() =>
+      expect(preferences.save).toHaveBeenCalledWith(scope, 'stashbase', expect.any(AbortSignal), {
+        accessMode: 'auto',
+      }),
+    );
+    expect(runtime.newChat().store.getState().accessMode).toBe('auto');
+    runtime.setWindowFolder('/another-new-project');
+    expect(runtime.activeSession().store.getState().accessMode).toBe('auto');
+    runtime.dispose();
+  });
 });

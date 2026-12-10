@@ -57,7 +57,6 @@ const result = await runSemanticRetrievalEval({
       hasEmbeddingKey: () => true,
       hybridSearch: (query, topK, folderRoot, pathPrefix, extensions) =>
         indexer.search(query, topK, folderRoot, pathPrefix, extensions),
-      grep: (query, folderRoot, options) => indexer.grep(query, folderRoot, options),
     });
     return {
       bind: (projectRoot) => indexer.bindFolder(projectRoot, embedder),

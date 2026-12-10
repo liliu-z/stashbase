@@ -184,11 +184,37 @@ describe('shared project entry', () => {
     );
   });
 
+  it('creates a starter project through the shared name/location dialog and enters it', async () => {
+    const create = vi.fn(async (name: string, location: string) => `${location}/${name}`);
+    const enterFolder = vi.fn(async (_path: string) => {});
+    const hook = renderHook(
+      () =>
+        useProjectEntry(
+          folderPicker(),
+          projectLifecycle({ enterFolder }),
+          githubImportApi({ create }),
+        ),
+      { wrapper: queryWrapper(createTestQueryClient()) },
+    );
+    act(() => hook.result.current.create());
+    expect(hook.result.current.importDialog.open).toBe(true);
+    expect(hook.result.current.importDialog.request.mode).toBe('create');
+    await waitFor(() => expect(hook.result.current.importDialog.request.location).toBe(HOME));
+    expect(hook.result.current.importDialog.request.canSubmit).toBe(false);
+
+    act(() => hook.result.current.importDialog.request.setFolderName('Weekly Notes'));
+    expect(hook.result.current.importDialog.request.canSubmit).toBe(true);
+    act(() => hook.result.current.importDialog.request.submit());
+    await waitFor(() => expect(hook.result.current.importDialog.open).toBe(false));
+    expect(create).toHaveBeenCalledWith('Weekly Notes', HOME, expect.any(AbortSignal));
+    expect(enterFolder).toHaveBeenCalledWith(`${HOME}/Weekly Notes`, expect.any(AbortSignal));
+  });
+
   it('treats native cancellation as no entry and shares the entry command with Recent', async () => {
     const { result, enterFolder, chooseFolder } = setup();
-    act(() => result.current.create('/home/person'));
+    act(() => result.current.open());
     await waitFor(() => expect(result.current.isPending).toBe(false));
-    expect(chooseFolder).toHaveBeenCalledWith({ defaultPath: '/home/person' });
+    expect(chooseFolder).toHaveBeenCalledWith();
     expect(enterFolder).not.toHaveBeenCalled();
     expect(result.current.failure).toBeNull();
     act(() => result.current.select('/arbitrary/.existing folder'));
@@ -198,5 +224,120 @@ describe('shared project entry', () => {
         expect.any(AbortSignal),
       ),
     );
+  });
+
+  it('opens a single dropped folder and rejects multi-item or non-folder drops', async () => {
+    const enterFolder = vi.fn(async () => {});
+    const folderFile = new File([], 'Notes');
+    const noteFile = new File(['hello'], 'note.md');
+    const resolveDroppedFolder = vi.fn(async (file: File) =>
+      file === folderFile
+        ? { status: 'selected' as const, folderPath: '/home/person/Notes' }
+        : {
+            status: 'failed' as const,
+            failure: { kind: 'not-directory' as const, message: 'not dir' },
+          },
+    );
+    const { result } = renderHook(
+      () =>
+        useProjectEntry(
+          folderPicker({ resolveDroppedFolder }),
+          projectLifecycle({ enterFolder }),
+          githubImportApi(),
+        ),
+      { wrapper: queryWrapper(createTestQueryClient()) },
+    );
+
+    act(() => result.current.openDropped([folderFile, noteFile]));
+    expect(result.current.failure).toBe('Drop a single folder to open it.');
+    expect(resolveDroppedFolder).not.toHaveBeenCalled();
+
+    act(() => result.current.openDropped([noteFile]));
+    await waitFor(() => expect(result.current.failure).toBe('Drop a folder, not a file.'));
+    expect(enterFolder).not.toHaveBeenCalled();
+
+    act(() => result.current.openDropped([folderFile]));
+    await waitFor(() =>
+      expect(enterFolder).toHaveBeenCalledWith('/home/person/Notes', expect.any(AbortSignal)),
+    );
+    expect(result.current.failure).toBeNull();
+  });
+
+  it('pauses on broad or large folder warnings and supports choosing another folder, opening anyway, and failing open', async () => {
+    const enterFolder = vi.fn(async () => {});
+    const scopeEvents: Array<{ outcome: string; warningKind: string }> = [];
+    const chooseFolder = vi
+      .fn()
+      .mockResolvedValueOnce({ status: 'selected' as const, folderPath: '/home/person/Documents' })
+      .mockResolvedValueOnce({
+        status: 'selected' as const,
+        folderPath: '/home/person/Documents/Book',
+      })
+      .mockResolvedValueOnce({ status: 'selected' as const, folderPath: '/home/person/Huge' });
+    const inspectFolder = vi
+      .fn()
+      .mockResolvedValueOnce({ warning: { kind: 'broad-root' as const } })
+      .mockResolvedValueOnce({ warning: null })
+      .mockResolvedValueOnce({ warning: { entryThreshold: 3000, kind: 'large-folder' as const } })
+      .mockRejectedValueOnce(new Error('inspect failed'));
+
+    const { result } = renderHook(
+      () =>
+        useProjectEntry(
+          folderPicker({
+            chooseFolder,
+            resolveDroppedFolder: vi.fn(async () => ({
+              status: 'selected' as const,
+              folderPath: '/home/person/Unchecked',
+            })),
+          }),
+          projectLifecycle({ enterFolder }),
+          githubImportApi(),
+          { inspectFolder },
+          (event) => scopeEvents.push(event),
+        ),
+      { wrapper: queryWrapper(createTestQueryClient()) },
+    );
+
+    act(() => result.current.open());
+    await waitFor(() => expect(result.current.folderWarningDialog.open).toBe(true));
+    expect(result.current.folderWarningDialog.warning).toEqual({ kind: 'broad-root' });
+    expect(enterFolder).not.toHaveBeenCalled();
+
+    // Choosing another folder closes the warning, re-opens the picker, and enters cleanly.
+    act(() => result.current.folderWarningDialog.chooseAnother());
+    await waitFor(() => {
+      expect(enterFolder).toHaveBeenCalledWith(
+        '/home/person/Documents/Book',
+        expect.any(AbortSignal),
+      );
+      expect(result.current.folderWarningDialog.open).toBe(false);
+    });
+
+    // Opening a large folder pauses until Open anyway, which bypasses re-inspection.
+    act(() => result.current.open());
+    await waitFor(() => expect(result.current.folderWarningDialog.open).toBe(true));
+    expect(result.current.folderWarningDialog.warning).toEqual({
+      entryThreshold: 3000,
+      kind: 'large-folder',
+    });
+
+    act(() => result.current.folderWarningDialog.openAnyway());
+    await waitFor(() => {
+      expect(enterFolder).toHaveBeenCalledWith('/home/person/Huge', expect.any(AbortSignal));
+      expect(result.current.folderWarningDialog.open).toBe(false);
+    });
+
+    // Inspection errors fail open so advisory checks never block a legitimate folder open.
+    act(() => result.current.openDropped([new File([], 'Unchecked')]));
+    await waitFor(() =>
+      expect(enterFolder).toHaveBeenCalledWith('/home/person/Unchecked', expect.any(AbortSignal)),
+    );
+    expect(scopeEvents).toEqual([
+      { outcome: 'shown', warningKind: 'broad-root' },
+      { outcome: 'choose_another', warningKind: 'broad-root' },
+      { outcome: 'shown', warningKind: 'large-folder' },
+      { outcome: 'open_anyway', warningKind: 'large-folder' },
+    ]);
   });
 });

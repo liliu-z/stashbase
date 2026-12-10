@@ -36,6 +36,7 @@ from mfs import (
     PathPrefix,
     TextMatch,
     Utf8TextProcessor,
+    WaitTimeout,
     run_process_supervisor,
 )
 
@@ -670,20 +671,36 @@ class StashbaseMFS:
             *_scope_filters(args),
         ]
 
-        result = self._mfs.grep(
-            binding.namespace,
-            filters,
-            select="doc",
-            limit=None,
-            budget=GrepBudget(
-                max_documents=10_000,
-                max_bytes=64 * 1024 * 1024,
-                max_file_bytes=5 * 1024 * 1024,
-                max_matches=500,
-            ),
-            consistency="strong",
-            timeout=30,
+        budget = GrepBudget(
+            max_documents=10_000,
+            max_bytes=64 * 1024 * 1024,
+            max_file_bytes=5 * 1024 * 1024,
+            max_matches=500,
         )
+        # Prefer strong consistency so a just-saved file is immediately
+        # reflected in keyword search, but fall back to eventual consistency
+        # when a large background sync backlog exceeds the short wait instead
+        # of failing the search with WaitTimeout.
+        try:
+            result = self._mfs.grep(
+                binding.namespace,
+                filters,
+                select="doc",
+                limit=None,
+                budget=budget,
+                consistency="strong",
+                timeout=5,
+            )
+        except WaitTimeout:
+            result = self._mfs.grep(
+                binding.namespace,
+                filters,
+                select="doc",
+                limit=None,
+                budget=budget,
+                consistency="eventual",
+                timeout=30,
+            )
         files: list[dict[str, Any]] = []
         total_matches = 0
         for item in result.items:

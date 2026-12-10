@@ -219,13 +219,15 @@ export function mount(app: express.Express): void {
     }
   });
 
-  // Exact literal search via MFS grep, scoped to the active Folder namespace.
-  // It works while vector indexing is off and is useful
-  // for finding specific tokens (function names, exact phrases) that
-  // meaning-based retrieval blurs out. Defaults to smart-case, restricts to
-  // every admitted direct or prepared text projection and caps total work so
-  // a generic query cannot exhaust the renderer or daemon.
+  // Exact literal search in Node (`retrieval/grep.ts`), scoped to one Folder.
+  // It needs no index and finds specific tokens (function names, exact
+  // phrases) that meaning-based retrieval blurs out. Defaults to smart-case,
+  // reads direct text and current prepared text, and caps total work so a
+  // generic query cannot exhaust the renderer or host. A closed request stops
+  // the scan, so a superseded search popup query does not keep reading.
   app.get('/api/keyword-search', async (req, res) => {
+    const closed = new AbortController();
+    res.once('close', () => closed.abort());
     try {
       const query = typeof req.query.q === 'string' ? req.query.q.trim() : '';
       if (!query) return res.status(400).json({ error: 'q required' });
@@ -244,7 +246,7 @@ export function mount(app: express.Express): void {
       if (prefixAbs === false) return res.status(400).json({ error: 'path_prefix must be a folder-relative subfolder' });
       const result = await retrieval.search({
         mode: 'grep', query, folderRoot: folderDir, pathPrefix: prefixAbs,
-        caseStrict, wholeWord, types,
+        caseStrict, wholeWord, types, signal: closed.signal,
       });
       // Keep the same visible-source remap as semantic retrieval. Internal
       // MFS documents already use source identities, while this also drops
@@ -253,6 +255,8 @@ export function mount(app: express.Express): void {
       const totalMatches = files.reduce((sum, file) => sum + file.totalMatches, 0);
       res.json({ query, folder: folderDir, files, totalMatches, truncated: result.truncated });
     } catch (err: unknown) {
+      // The client left; nobody receives a response.
+      if (closed.signal.aborted) return;
       sendError(res, err);
     }
   });

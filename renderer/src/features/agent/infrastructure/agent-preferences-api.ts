@@ -25,6 +25,7 @@ export function createAgentPreferencesAdapter(client: HttpClient): AgentPreferen
           agent,
           ...(change.model === undefined ? {} : { model: change.model }),
           ...(change.effort === undefined ? {} : { effort: change.effort }),
+          ...(change.accessMode === undefined ? {} : { accessMode: change.accessMode }),
         },
         schema: projectAgentPreferenceSchema,
       });

@@ -20,7 +20,7 @@ Electron windows → shared Node server → Python daemon → one MFS store
 | User filesystem | Source files, Wiki Pages, and native instruction files |
 | Electron main | Window/capability identity, server-child lifetime, native save barriers, updates |
 | Node server | Registered projects, authorized file operations, preparation, Settings, MCP operations, agent adapters, voice model and recording ownership |
-| Python/MFS | Completed text projections, revisions, chunking, embeddings, status, and retrieval through public APIs |
+| Python/MFS | Completed text projections, revisions, chunking, embeddings, status, and search by meaning through public APIs |
 | Native agent runtime | Sessions, conversation history, native capabilities and tool execution |
 | Renderer | Window-local presentation, live buffers, scoped commands, and caches; no durable data authority |
 
@@ -40,7 +40,7 @@ Journey-specific entry points and evidence stay in [Journey Coverage](journey-co
 | [Project entry and lifetime](../design-docs/capabilities/project-entry.md) | Renderer coordinates entry; Electron selects windows and hands off; Node validates directory identity and membership. See [project scope](#project-scope-and-paths) and [import publication](#import-publication). |
 | [Project files](../design-docs/capabilities/project-files.md) | Renderer owns live drafts; Node owns source/version transactions shared by HTTP, agent, and MCP; Electron gates window release. See [source transactions](#source-transactions) and [draft durability](#draft-durability). |
 | [Agent sessions](../design-docs/capabilities/agent-sessions.md) | Renderer owns draft/turn interaction; Node owns session routing and adapter lifetime; native runtimes own their sessions and execution. See [sessions and permissions](#agent-sessions-and-permissions). |
-| [Project context](../design-docs/capabilities/project-context.md) | Node schedules preparation and binds project scope; Python/MFS owns published index state and retrieval. See [preparation and retrieval](#preparation-and-retrieval). |
+| [Project context](../design-docs/capabilities/project-context.md) | Node schedules preparation, binds project scope, and runs keyword search; Python/MFS owns published index state and search by meaning. See [preparation and retrieval](#preparation-and-retrieval). |
 | [Account and settings](../design-docs/capabilities/account-settings.md) | Node owns persistent settings, account state, and external credentials; renderer owns scoped interaction. See [credentials and access](#credentials-and-external-access) and [native lifecycle](#native-lifecycle-and-updates). |
 
 ## Project Scope and Paths
@@ -136,18 +136,21 @@ preview, content editing, and rename/delete are separate permissions.
   consulting preview/text format gates. Deletion needs no content read; only a
   missing source produces `alreadyGone`, never an access or containment failure.
   Runtime deletion approval remains separate from format support.
-- XLSX remains a generic file to the editor. `spreadsheet-preview.ts` parses a
+- XLSX and ODS remain generic files to the editor. `spreadsheet-preview.ts` parses a
   bounded source snapshot in a cancellable worker and returns display strings and
   formula cells to the generic preview route, including exact-file external grants,
-  and to `read_file` in `project-file-reader.ts`, which renders that same parse as
-  Markdown tables (`spreadsheetAgentText`) marked as derived. Archive expansion,
+  to `read_file` in `project-file-reader.ts`, and to StashBase Agent chat attachments
+  in `agent-attachments.ts`, rendering that same parse as Markdown tables
+  (`spreadsheetAgentText`) marked as derived. Archive expansion,
   parsing time, worker heap, worksheet count, cell range and output text are bounded.
   The end-of-directory record must end the file, since SheetJS reads the last one.
-  The worker counts each worksheet's cells from its XML before parsing, asks
-  SheetJS (dense) for only the first 1,000 rows, and refuses more than 500,000
-  cells there, because a worker out of heap can abort the host. Sheet extents
-  cover the declared range, the listed cells and the parsed cells.
-  A bounded content-hash cache reuses unchanged parses across both. The renderer
+  The worker counts each worksheet's cells from its XML before parsing (OOXML
+  worksheet XML for XLSX, and `content.xml`/`styles.xml` including `table:display`
+  hidden styles and `number-rows-repeated`/`number-columns-repeated` expansion for
+  ODS), asks SheetJS (dense) for only the first 1,000 rows, and refuses more than
+  500,000 materialized cells there, because a worker out of heap can abort the host.
+  Sheet extents cover the declared range, the listed cells and the parsed cells.
+  A bounded content-hash cache reuses unchanged parses across callers. The renderer
   displays text, never workbook HTML, hyperlinks or executable formulas. Neither
   path widens the binary-file write gate, preparation or retrieval; `edit_file`
   refuses the derived text, and Claude's native `Read` of a project workbook is
@@ -205,7 +208,11 @@ preview, content editing, and rename/delete are separate permissions.
   image, script and link resource URLs. Shared or occupied companion folders
   refuse relocation before changing disk. The host checks collisions again
   before publishing the note and checks the moved entries before rollback.
-  These checks leave a window between validation and the OS rename. Link paths are percent-decoded per segment
+  These checks leave a window between validation and the OS rename. File moves
+  run one at a time per host, so two moves of one file cannot both pass
+  validation: a Windows rename follows the opened file, and overlapping moves
+  both reported success. A source that vanishes after validation, such as one
+  moved by a shell command, is reported as not found (404). Link paths are percent-decoded per segment
   before matching, as the reader resolves them, and a rewritten path encodes only
   characters that would break or change the link (`links.test.ts`). Markdown
   `<destinations>` keep their form, titles may use any CommonMark quoting, and a
@@ -312,6 +319,10 @@ evaluate that path as shell code or share a mutable temporary constraint copy.
   page text falls back to native text and then direct local OCR inside the bounded
   batch worker. OCR failure or timeout cannot publish empty success. Checkpoints
   are not completion. Media playback never creates prepared text.
+  A lost or timed-out PDF worker gets one bounded text-only attempt in a fresh
+  process. It must recover text for every affected page to complete the batch.
+  DOCX plain-text recovery runs inside the same worker deadline as rich
+  extraction and escapes the text before publishing fallback HTML.
 - One process scheduler owns capacity and prioritizes explicit interaction, open
   projects, then background work. Cooperative yield preserves task identity while
   releasing capacity. Status storage errors fail closed and reject cancellation
@@ -320,8 +331,10 @@ evaluate that path as shell code or share a mutable temporary constraint copy.
   User Cancel is durable until Reprocess. An earlier interruption draining in the
   scheduler and a reconciliation indexing an existing artifact both preserve
   that decision. Shutdown/mutation interruption remains recoverable. Cancel the full native process tree and await
-  handle release. A Windows extractor launch returning `UNKNOWN` retries once
-  after a cancellable 250 ms delay; no successfully started extraction is replayed.
+  handle release. A Windows extractor launch returning `UNKNOWN` retries with
+  bounded cancellable backoff (250 ms, 750 ms, 1.5 s, 3 s) to absorb brief
+  antivirus locks on freshly unpacked binaries; no successfully started
+  extraction is replayed.
   Persistent launch failure retains its cause, errno/syscall and attempt count.
   Extractor stdout is drained even though artifacts are written to files.
   PDF/OCR launches use the OS temporary directory as their working directory,
@@ -338,10 +351,22 @@ evaluate that path as shell code or share a mutable temporary constraint copy.
   Known interruptions restore the previous failure identity. User Cancel
   records durable intent before retiring queued or running work.
   A record with no manifest identity establishes its baseline on first observation.
+  A failure caused by a full disk is recorded with its remedy, not the raw stderr.
+  It holds the queue: later tasks fail the same way without running the extractor
+  until the derived store's volume has 1 GiB free. Reconciliation then queues
+  those files again, so freed space needs no per-file Reprocess.
   Optional helpers must not block browsing or steal native focus.
+- Preparation never depends on the index. A conversion completes when its
+  current output is complete; publication into MFS runs after the task settles,
+  one publication at a time, and its failure is only logged. Prepared text above
+  the 8 MiB read ceiling fails preparation as unreadable, not as unindexable.
 - Reconcile is folder-explicit and rediscovers lost in-memory work. Boot binds
   every registered folder and reconciles none; a folder reconciles when a window
   opens it, offering sources in bounded batches that yield the shared event loop.
+  Each reconcile first runs Node-owned discovery (`discoverFolderSources`):
+  inventory, retirement of removed prepared output, and preparation queueing.
+  Only then does it bind MFS and project text, so an unavailable index cannot
+  stop discovery or preparation.
   Concurrent ordinary requests share the latest queued or running reconcile for
   that folder identity and generation. Requests requiring a fresh scan can
   share the queue tail until it starts. Window-owned cancellation keeps its own
@@ -356,9 +381,11 @@ evaluate that path as shell code or share a mutable temporary constraint copy.
   A child directory denied with `EACCES` or `EPERM` is recorded as a partial-scan
   failure. Reconciliation preserves index rows, derived artifacts and preparation
   state beneath that directory while processing readable peers, including their
-  confirmed removals. Root scan failures and unexpected traversal errors still
-  fail reconciliation before cleanup. The next readable scan reconciles the
-  retained subtree normally. Status polling clears durable preparation problems
+  confirmed removals. A child directory that returns `ENOENT`/`ENOTDIR` while
+  the root still exists was moved or deleted mid-scan and counts as absent.
+  Root scan failures, including a root that vanished with the child, and
+  unexpected traversal errors still fail reconciliation before cleanup. The
+  next readable scan reconciles the retained subtree normally. Status polling clears durable preparation problems
   only after `ENOENT`/`ENOTDIR` confirms absence; permission and I/O errors retain
   failed and cancelled records. Folder-scoped index warnings name skipped paths and
   reach Search even without an embedding key. Queuing invalidates stale final
@@ -367,8 +394,17 @@ evaluate that path as shell code or share a mutable temporary constraint copy.
   retires ancestor projections in order with admission. Daemon readiness waits
   for current config/bindings; reset/removal races retry the authoritative operation
   once from bind instead of recording expected retirement as source failure.
-- Existing namespaces remain usable for exact retrieval without an embedding key.
-  Direct reconcile and prepared-text admission acknowledge accepted revisions
+- Keyword search never uses the index. `server/retrieval/grep.ts` reads the
+  same text MFS receives: direct text from disk (HTML flattened) and the
+  current, complete prepared text, through `currentPreparedTextPathAsync`.
+  It walks the owning folder with the shared source walk, skips nested
+  registered projects, applies path and type filters before any budget, and
+  keeps MFS's match rules, path order and budgets so results do not change.
+  Reads are asynchronous and the event loop is yielded between files; the
+  route's close signal stops the scan between files.
+  A file removed after the listing is absent. An unreadable file, or an
+  unreadable folder the search would have read, marks the result incomplete.
+- Direct reconcile and prepared-text admission acknowledge accepted revisions
   without awaiting semantic builds; completed parsing releases its lane and text.
   The MFS daemon provides one light slot per worker for its UTF-8 processor and
   chunker. This avoids failed reservations and repeated walks of the pending
@@ -424,7 +460,10 @@ survive source cancellation. Shutdown retains unfinished demand.
 
 Only the app's embedded version/platform/asset/size/hash manifest authorizes
 bytes. Verify before confined, bounded extraction and atomic versioned publication;
-validate links and never execute partial staging. Component identity is independent
+validate links and never execute partial staging. Installed and staging paths
+stay compact (`ext/<12-char-sha256>` with the outer wrapper stripped, while full
+SHA-256 verification stays in the installation marker) so nested bundle resources remain
+under Windows `MAX_PATH` inside MSIX's virtualized `LocalCache` root. Component identity is independent
 of the desktop version: an application update pinning the same component reuses
 the verified installation offline. A changed component still requires its exact
 embedded manifest; remote release metadata never authorizes runtime bytes.
@@ -508,6 +547,17 @@ The updater re-enables the window and can be retried after the draft is resolved
   events into the shared permission flow alongside `permission.updated`. Claude’s prepared-text redirect applies only inside its
   bound project; external reads must not be routed to project-scoped MCP.
   This guidance does not broaden HTTP/MCP authorization or write permissions.
+  The bundled Agent's model broker puts project read, list, and search tools
+  first in Bash and the corresponding native file tools' model-facing guidance.
+  It names only tools included in that request. For a channel bound to a project,
+  `hosted-agent-project-reads.ts` can route a supported implicit whole-file read
+  to the project file tool before OpenCode executes it. It verifies the requested
+  and real paths and uses the project bridge for the actual access. The original
+  directory listing and search calls retain their matching and visibility rules.
+  Replacements require a successful tool finish and the stream's `[DONE]`
+  marker. Forced tool choices, explicit shell requests, compound commands,
+  unresolved targets, and failed or incomplete streams retain original
+  dispatch. Other calls in the same batch keep their arguments and approvals.
 
 - Boot performs bounded asynchronous discovery/auth/MCP preparation, never install
   or login. Explicit installation and updates run only the selected runtime's
@@ -538,16 +588,20 @@ The updater re-enables the window and can be retried after the draft is resolved
   credential. Bounded probe output remains available in diagnostics.
   The chat catalog maps the host's `retryAction: login` to its
   sign-in prerequisite, so first-send and Settings follow the same recovery.
-  Stop ends only a running sign-in; a stop that finds another
-  run in its place leaves that run alone and answers at once.
+  Stop ends only a running sign-in. Antigravity publishes the active sign-in
+  attempt so a stop from an older window cannot cancel its replacement.
   While a flight runs, its status carries the step sentence the service wrote
   and, during browser sign-in, the complete `https` page the login command
   printed when its OAuth redirect stays on loopback; the first-send prompt and
   Settings both present them. Claude prints a page that redirects to its
   provider for a pasted code, and login stdin is not relayed, so it carries none.
-  Only identical explicit actions share a flight; a conflicting action receives
+  Only identical explicit actions share a flight, including the chosen
+  Antigravity sign-in option. A conflicting action receives
   an HTTP 409 and never observes another operation as its own success. Startup
   discovery may observe an existing flight without changing its intent.
+  Chat follows an existing Antigravity sign-in without reopening the same
+  enterprise flow when it succeeds. A failed attempt it observed is shown
+  even if it ended before the next catalog read.
   Installation has an eight-minute host deadline, installer-script downloads a
   one-minute deadline, and browser sign-in a ten-minute deadline. Timeout awaits
   process-tree retirement before releasing the flight. Renderer polling allows
@@ -577,8 +631,13 @@ The updater re-enables the window and can be retried after the draft is resolved
   cannot clear it.
   A refusal survives concurrent and later local status checks, even when the
   CLI reports cached credentials as signed in. Only an explicit successful
-  sign-in clears it; that sign-in waits for the login command itself. Sign-in failures keep the login's last output with URL query strings
-  removed. A provider that refuses a signed-in account
+  sign-in clears it. Claude and Codex wait for their explicit login command;
+  Antigravity waits for ACP `authenticate` and then checks readiness with
+  `usage` before writing MCP settings. If the initial readiness check found an
+  existing usable sign-in, Antigravity reuses that result. A refusal from a
+  newer session cannot be cleared by an earlier check.
+  Sign-in failure diagnostics remove query strings and fragments from the
+  login's captured URLs. A provider that refuses a signed-in account
   (`AgentAccountRefusedError`, code `account-refused`) offers a recheck
   instead, because signing in again cannot change its answer. Setup errors retain bounded stdout/stderr and
   nested network causes, with agent/action/stage context. Settings and chat
@@ -591,6 +650,9 @@ The updater re-enables the window and can be retried after the draft is resolved
   executable overrides remain authoritative. Updates preserve old npm copies;
   success requires verification and subsequent discovery of the native launcher.
   Overrides outside the native layout do not offer in-app updates.
+  Antigravity updates an existing managed native launcher with `agy update`,
+  because its installer exits successfully when the launcher already exists.
+  The resulting launcher must run and advertise ACP before setup continues.
 - Installer completion means successful native exit plus verified discoverable
   output. Own temporary scripts and descendant cancellation; neither cleanup nor
   shell wrappers may mask failure. Do not redirect official installs into private
@@ -630,19 +692,28 @@ The updater re-enables the window and can be retried after the draft is resolved
 - `server/native-agents.ts` owns each bring-your-own CLI's names, executable
   overrides, npm package, official installer, and Windows bin directory.
   Discovery, installation, readiness, and the CLI listing read them there.
-  Antigravity readiness runs `agy --output-format json -p /usage`, which needs
-  the cached sign-in but starts no turn. Its sign-in entry runs that same check
-  before starting a terminal: a signed-in account returns immediately and a
+  Antigravity readiness prefers the standalone `agy usage --output-format json`
+  advertised by the CLI, which can report a missing sign-in without opening
+  OAuth. Older CLIs use the read-only `agy --output-format json -p /usage`;
+  explicit signed-out output from a timed-out legacy probe still proves sign-out.
+  The sign-in entry runs that same check
+  before starting browser authorization: a signed-in account returns immediately and a
   refused account or explicit backend configuration failure keeps its error
   without opening login. A check that cannot
-  answer starts the terminal, because an answer it does not recognize may be a
+  answer can start browser authorization, because an unrecognized answer may be a
   signed-out account, and the readiness failure it leaves names sign-in as its
   retry action. Cancellation
-  during that check cannot start a terminal or report success.
-  `agy` has no login command, so its
-  sign-in gives an interactive `agy` a pseudo-terminal (`script`) or, on Windows,
-  its own console, polls readiness, and retires that run after success,
-  cancellation, or the shared ten-minute deadline.
+  during that check cannot start authorization or report success.
+  Antigravity uses `agy acp` over pipes without a terminal. The host negotiates
+  the browser method via `initialize` and sends `authenticate`. The CLI owns
+  the browser launch, loopback callback and credential storage. A printed link
+  is offered only if it is a Google authorization page with a local callback.
+  The default method honors the CLI's existing OAuth choice. An explicit
+  Gemini Enterprise request selects `oauth-business` from a fresh profile
+  and requests browser authorization even if credentials are already cached.
+  User cancellation and the ten-minute deadline retire the owned process tree
+  before the flight resolves. An older CLI can continue with previously saved
+  credentials; starting a new sign-in requires a runtime with ACP browser auth.
 - Each OpenQuill chat owns an authenticated loopback OpenCode process; each Codex
   chat owns its app-server/thread. After a StashBase Agent turn, the host may prepare one
   unused OpenCode process and its MCP connection for the next chat. Claiming that
@@ -735,11 +806,15 @@ The updater re-enables the window and can be retried after the draft is resolved
   deltas cannot cross session, message, or turn boundaries.
 - Project agent preferences are explicit choices in Node-owned app config, keyed
   by registered project scope. Readiness and history restore never write them.
-  Model and thinking effort are stored separately per agent in that project.
+  Model and thinking effort are stored separately per agent in that project;
+  permission mode (`auto` | `turbo`) is stored per project alongside the
+  user-wide `lastSelectedAccessMode` (also editable in Settings → Agents).
   Explicit changes atomically update the project and user-wide `lastSelectedModels`
-  / `lastSelectedEfforts` maps. The preferences response supplies `defaultModels`
-  and `defaultEfforts`, using existing remembered project choices where an agent
-  has no user-wide value. Renderer seeding overlays project choices on those maps;
+  / `lastSelectedEfforts` / `lastSelectedAccessMode` fields. The preferences
+  response supplies `defaultModels`, `defaultEfforts`, and `defaultAccessMode`,
+  using existing remembered project choices where no user-wide value exists
+  and falling back to `auto` for absent or retired mode values. Renderer seeding
+  overlays project choices on those defaults;
   explicit null resets override inherited values. Switching agents and restoring
   history do not replace another agent's defaults. Removing
   a project retains the user-wide choices. Composer choices
@@ -770,8 +845,9 @@ The updater re-enables the window and can be retried after the draft is resolved
   snapshot before context resolution or transport startup. The transcript renders
   it through its pending-message presentation; it is neither native history nor a
   delivered turn. Transport acceptance replaces it with one committed transcript
-  block. Refusal, cancellation, retirement and disposal clear it, preserving the
-  existing draft-until-acceptance rule and any newer draft edits.
+  block. The composer clears when that snapshot is taken. Refusal, cancellation,
+  and retirement restore it only while the composer is still empty, so a newer
+  draft is never overwritten; disposal clears it.
 - Unstarted means no session/transcript/turn; blank also means no pending user work.
   Blank chats may follow the window and be reused; user work pins scope. Runtime
   adoption preserves drafts, source bindings, and transient upload bytes. Catalog
@@ -834,8 +910,9 @@ The updater re-enables the window and can be retried after the draft is resolved
   protocol. `server/routes/attach.ts` binds uploads to an explicit registered
   project and records their digest; `server/agent-attachments.ts` validates
   ownership and unchanged bytes, bounds preparation, and emits native file parts.
-  DOCX extraction reuses the cancellable worker without project import/indexing.
-  Stop and disposal retire preparation before another model request can be sent.
+  DOCX and XLSX/ODS extraction reuse their cancellable workers without project
+  import/indexing. Stop and disposal retire preparation before another model request
+  can be sent.
   The local hosted broker maps inline PDF file parts to Gemini-compatible
   `image_url` data parts; it does not fetch URLs, store cloud files, or change
   accounting. Native history retains content for follow-ups, while replay hides
@@ -862,6 +939,12 @@ The updater re-enables the window and can be retried after the draft is resolved
   offers a preview URL after checking the real path within transient storage;
   the preview route repeats that check. Remote context tiles fall back to a named
   card on load failure, covering deletion between restoration and image loading.
+  Uploaded images in the draft and transcript use the same shared image
+  lightbox as Documents. The thumbnail and its lightbox share the same
+  renderer-owned object URL or existing scoped history preview URL. Project
+  image references resolve through the document asset port on preview open.
+  Composer and workspace drop handlers check DOM containment so events under
+  the lightbox portal cannot attach or open files behind the dialog.
 - Context/attachments are visible and removable. The composer derives the current
   document from the visible Documents environment and captures it into session
   context before submission, access setup, a new queue entry, or steering. Merely
@@ -878,7 +961,8 @@ The updater re-enables the window and can be retried after the draft is resolved
   turn; failure and connection loss hold them until a later turn completes or an
   uncertain outcome is confirmed. Transport refusal retains the queued
   request; uncertain delivery retains the visible submission and forbids automatic
-  resend. Clear only the accepted draft snapshot, never newer input. Explicit
+  resend. Clear the composer when a send is dispatched; restore that snapshot on
+  refusal or Stop only while it is still empty, never over newer input. Explicit
   queue/message reuse refuses to overwrite another draft. A reused prompt starts a new turn rather
   than truncating history. Historical metadata cannot restore attachment bytes.
 - Explicit file-tree drags carry ordinary file identity independently of retrieval
@@ -964,7 +1048,11 @@ The updater re-enables the window and can be retried after the draft is resolved
   reads the request's `_meta.persist` and returns only an offered scope in response
   metadata. Codex owns its remembered grants; StashBase does not cache blanket
   tool authorization for Codex. Native automatic-review denials remain visible and are not replayed.
-  Read/orientation/reindex may use the low-risk path. Document writes remain
+  Ordinary project reads and orientation use the low-risk path. The scoped
+  project bridge confirms sensitive reads and reindex through the attributed
+  live session's socket. Each card settles one request, and Stop, a mode change,
+  turn retirement or request cancellation withdraws it. Plan denies reindex.
+  Native runtime read controls and project scope stay in force. Document writes remain
   permissioned and Review never grants a write in advance. Edit policy grants only its
   bounded writes; move/delete/commands/network/broader access require their own
   authority. `create_project` needs an explicit request or visible approval.
@@ -1001,14 +1089,19 @@ The updater re-enables the window and can be retried after the draft is resolved
   runs with `--dangerously-skip-permissions` and every tool call passes the
   approval hook. `server/routes/antigravity-hook.ts` reviews a call only for the
   live Antigravity session named by the private attribution id its process
-  inherited, from that session's conversation, during its running turn; an
+  inherited, from that session's conversation or a subagent conversation
+  verified as belonging to it (via hook parent/root lineage, `agy`'s stream and
+  subagent tool calls, or a sibling parent transcript's subagent records),
+  during its running turn; an
   unknown or retired id is denied, and another runtime's id is left to that
-  run's own rules. `server/antigravity-protocol.ts` owns the policy: reads pass,
-  Edit passes ordinary writes inside the bound project. Native file requests use
-  the shared writable-path policy, including real landing checks for symlinks and
+  run's own rules. Subagent steps and approval cards keep distinct tool ids so
+  their step numbers do not collide with main-conversation steps. `server/antigravity-protocol.ts` checks the requested and real
+  landing paths for ordinary native reads. A sensitive, external or unknown
+  native target asks. Edit passes ordinary writes inside the bound project.
+  Native writes use the shared writable-path policy, including real landing checks for symlinks and
   missing targets. Late decisions retire with the owning turn and mode. Auto adds read-only command lines
   (`isReadOnlyCommand`: a narrow POSIX subset with decoded quoted arguments,
-  known programs/options, pipes only, no unquoted glob expansion, chaining,
+  known programs/options and verified project operands, pipes only, no unquoted glob expansion, chaining,
   substitution or redirection). Options that can write or run programs require
   approval, including quoted and combined forms. Git requires approval because
   repository configuration can invoke helpers; Windows commands ask because the
@@ -1031,8 +1124,17 @@ The updater re-enables the window and can be retried after the draft is resolved
   ordinary StashBase document writes inside the bound project (including
   realpath checks). Plan denies unlisted tools in the native profile and rejects
   unexpected mutating permission requests. `default-agent-permissions.ts`
-  reviews Auto's routine commands, web fetches, and external reads with the
-  default hosted model, no tools, and the same turn's accounting. Only an exact
+  reviews Auto's routine web fetches with the default hosted model, no tools,
+  and the same turn's accounting. Shell commands other than standalone location
+  queries and native reads without an ordinary project file target ask directly.
+  For the pinned `Read` tool, the adapter acknowledges `external_directory`
+  before the native read prompt only when the resolved request spelling matches
+  that preflight's path for the same tool call. On Windows, alternate spellings
+  must resolve to the same existing filesystem entry and canonical path. The
+  following `read` check always asks for the target captured by that preflight,
+  even if the original spelling now resolves inside the project. Unknown or
+  mismatched preflights ask using their own metadata. No read grant is saved or
+  reused. Only an exact
   ALLOW answer grants the pending action; uncertain output, errors, or a
   five-second deadline return to manual approval. Destructive and unfamiliar
   tools bypass review and still ask. A native shell ask enters command
@@ -1048,9 +1150,9 @@ The updater re-enables the window and can be retried after the draft is resolved
   `stashbase_move_file` tool with both paths inside the chat project. The tool
   host enforces its normal file mutation rules on every call. A mode change
   clears the grant. A delayed acknowledgement cannot restore a cleared grant
-  or fail a later turn. Shell cards have no reusable authorization. Since a
-  shell ask lacks resolved file operands, only standalone location queries
-  qualify for the local read-only shortcut.
+  or fail a later turn. Shell cards have no reusable authorization. Standalone
+  location queries are the only commands the native permission reviewer allows
+  locally. A verified read routed through the project bridge never runs a shell.
   Options stay frozen while a turn runs.
   The bundled runtime filters inherited credentials and injection flags while
   using `agentCliPath` to restore CLI directories omitted by desktop launchers.
@@ -1105,11 +1207,14 @@ The updater re-enables the window and can be retried after the draft is resolved
   on window focus.
   `use-agent-catalog.ts` also follows host-reported preparation until it settles,
   so the first listing cannot strand a mounted composer before startup checks
-  finish. The host listing (`routes/terminal.ts`) completes a runtime's model
-  catalog memory before it answers only for a ready runtime: a signed-out
-  Antigravity's `-p /model` waits about a minute on a sign-in of its own, and
-  every listing that follows a sign-in in progress would wait with it. Only running preparation is polled; ready, missing, signed-out and
-  failed runtimes stop it. A read failure retains the last catalog and stops
+  finish. The Chat and setup views of the host listing (`routes/terminal.ts`)
+  return readiness and cached metadata while executable versions are probed.
+  The Chat view also starts model discovery for ready runtimes and reports when
+  metadata is still pending, so a model or version read cannot delay another
+  runtime's readiness. Settings and the Chat setup and update flows use the
+  setup view. Chat publishes a setup completion to its catalog before releasing
+  a retained send. Polling stops once preparation and background metadata reads
+  settle. Empty model results respect the model catalog retry interval. A read failure retains the last catalog and stops
   automatic reads until explicit Retry; unmount cancels outstanding reads.
   Readiness refreshes never launch a session, send a draft or change its agent.
   Each feed is the one the provider's installer reads (Claude's channel from
@@ -1304,7 +1409,10 @@ data migration is not required by [maintenance policy](../MAINTENANCE.md#previou
   insufficient turn budget and preserve their recovery classification through
   the native runtime message boundary. `server/hosted-agent-models.ts` reads
   the approved model profiles. Each OpenCode chat uses its startup catalog
-  for native prompt metadata and compaction limits. StashBase Agent omits
+  for native prompt metadata and compaction limits, with local OpenCode
+  compaction context capped at 200,000 tokens (while the hosted gateway still
+  enforces each model's full catalog limit) and internal compaction summaries
+  filtered from live transcript prose and history replay. StashBase Agent omits
   profile selection headers for its model calls and Auto permission reviews
   over v1. The gateway selects the current default for a new root turn, pins
   it for the turn, and checks context against the selected model. OpenCode
@@ -1693,7 +1801,8 @@ registered host boundaries; renderer shared types are a different layer.
   refreshes immediately on return, and retires its timer on project switch,
   closure, or unmount. Every window focus refreshes the listing before applying
   the throttle to folder-explicit reconciliation through preparation commands.
-  Focus and periodic listing reads share an in-flight request; mutation-driven
+  Focus, periodic, and tree-revision listing reads share an in-flight request so
+  slow directories are never starved by rapid revisions; explicit mutation-driven
   invalidations still cancel older reads. Reconciliation remains throttled and
   does not overlap; folder switches and closure retire its completions and
   failure notices through a scope lifetime signal. Listing polls never start
@@ -1942,8 +2051,15 @@ justified and bounded. Stories/axe do not prove painted contrast or composition.
 ## Native Lifecycle and Updates
 
 Microsoft Store installations are identified by Electron's `process.windowsStore`.
-The update manager exposes a Store-managed state without NSIS checks, downloads,
-listeners or installation. The host owns the fixed Store listing URL. MSIX owns
+The update manager exposes Store-managed phases (`store` and `store-available`)
+without NSIS checks, downloads, `electron-updater` listeners, or installation.
+The host owns the fixed Store listing URL and reads only the CDN's published
+Store version manifest (`/microsoft-store.json`) through Electron's `net.fetch`
+with a bounded timeout, staying quiet on check failures. Release automation
+(`scripts/store-release.mjs`) is the sole writer of `/microsoft-store.json`,
+updating it only from verified Partner Center `Published` x64 submissions and
+never moving it backwards; `download-mirror.yml` continues to own `/latest.json`
+separately. MSIX owns
 protocol registration and the Windows notification identity; startup must not
 replace them with the ordinary installer registrations. Packaged runtime and
 stdio MCP remain the same full-trust processes, with data outside the read-only

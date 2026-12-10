@@ -63,8 +63,11 @@ function writeManifest(manifest: Record<string, string>): void {
 
 export function registerDerivedSource(sourceAbs: string): void {
   if (!isConvertibleSource(sourceAbs)) return;
+  const normalized = filesystemPath.absolute(sourceAbs);
+  const key = derivedKey(normalized);
   const manifest = readManifest();
-  manifest[derivedKey(sourceAbs)] = filesystemPath.absolute(sourceAbs);
+  if (manifest[key] === normalized) return;
+  manifest[key] = normalized;
   writeManifest(manifest);
 }
 

@@ -39,7 +39,9 @@ const DELIVERY_TIMEOUT = 12_000;
  * they cannot consume the budget of user operation results such as saves. */
 const RATE_LIMIT = 120;
 const OBSERVATIONS = new Set<TelemetryEvent['event']>(['application_error', 'application_warning', 'agent_turn_stage',
-  'agent_runtime_start_result', 'agent_runtime_stop_result', 'agent_connection_closed', 'agent_setup_stage', 'native_lifecycle', 'http_request_lifecycle']);
+  'agent_runtime_start_result', 'agent_runtime_stop_result', 'agent_connection_closed',
+  'agent_permission_result', 'agent_model_call', 'agent_request_size_refused', 'agent_setup_stage',
+  'agent_connection_reattached', 'native_lifecycle', 'http_request_lifecycle']);
 const rateBudget = (event: TelemetryEvent): 'observation' | 'outcome' | null =>
   event.event === 'app_opened' || event.event === 'app_active' || event.event === 'document_engaged'
     || (event.event === 'agent_turn_started' && Boolean(event.turn_id)) ? null
@@ -313,7 +315,10 @@ export function createTelemetry(options: {
     if (!occurrences.size) { clearInterval(occurrenceTimer); occurrenceTimer = undefined; }
   };
   const withScope = (input: TelemetryEvent, scope: DiagnosticScope = diagnosticScope.getStore() ?? {}): TelemetryEvent => {
-    if (!['application_error', 'application_warning', 'account_login_result', 'billing_checkout_result', 'billing_portal_result', 'project_entry_result', 'document_write_result', 'project_file_operation', 'agent_setup_result', 'agent_setup_stage', 'agent_runtime_start_result'].includes(input.event)) return input;
+    const scopedHostEvent =
+      ['application_error', 'application_warning', 'account_login_result', 'billing_checkout_result', 'billing_portal_result', 'project_entry_result', 'document_write_result', 'project_file_operation', 'agent_setup_result', 'agent_setup_stage', 'agent_runtime_start_result'].includes(input.event)
+      || (input.event === 'project_folder_scope' && input.stage === 'inspect');
+    if (!scopedHostEvent) return input;
     return { ...scope, ...input, ...('context' in input || scope.context ? { context: { ...scope.context, ...('context' in input ? input.context : {}) } } : {}) } as TelemetryEvent;
   };
   const capture = (input: TelemetryEvent, captured?: UsageIdentity, capturedGeneration = generation, rollup = false,

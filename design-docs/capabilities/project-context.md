@@ -17,9 +17,15 @@ an empty project and a conversation without references are valid.
   or orphaned output cannot serve as evidence. Empty completed OCR, including a
   textless PDF, is a valid non-searchable result; an OCR execution failure is not.
   PDFs with missing extracted text try local OCR without changing the original.
+  If a PDF batch times out or its process exits before finishing, preparation
+  tries once in a fresh process using the existing text layer. A page with no
+  readable layer keeps preparation failed. When rich DOCX conversion fails or
+  produces no content, preparation can use the document's plain text.
   The [format matrix](project-files.md#format-capability-matrix)
   defines which sources participate.
-- Preview, preparation, and semantic-index readiness are separate. Background work
+- Preview, preparation, and semantic-index readiness are separate. A file is
+  discovered, prepared and readable without the search index: an unavailable,
+  slow or failing index never delays or fails preparation. Background work
   prioritizes interaction without blocking unrelated documents or conversation.
   Image OCR only adds search text, so the image viewer says nothing about its
   progress or result; PDF and DOCX viewers show their preparation state.
@@ -39,6 +45,9 @@ an empty project and a conversation without references are valid.
 - Explicit source cancellation remains stopped until Reprocess. Shutdown interruption
   is recoverable. Storage failure must not report durable cancellation or silently
   restart work whose state cannot be established.
+- A full disk is a problem with the machine, not the file. The failure names the
+  remedy, and preparation stops starting files until there is room again. The
+  affected files then resume on their own instead of each needing Reprocess.
 - Folder reconciliation retries a recorded PDF/OCR extraction failure once when
   the managed extractor changes. The native retry is claimed when the replacement
   extractor is ready. Failures without a recorded runtime identity use the
@@ -63,7 +72,7 @@ or missing preparation it suggests Reprocess or reading the original.
 
 | Caller or mode | Required behavior |
 |---|---|
-| By keyword | Works without account or embedding setup. |
+| By keyword | Works without account, embedding setup, or a search index. It reads current files at search time: a saved edit is found at once, and a prepared file is found as soon as its preparation completes. |
 | By meaning | Opt-in with a Settings embedding key; preparation can finish while vectors are still indexing. |
 | Agent context | Always bound to the conversation's project. |
 | External MCP | Select one authorized registered project explicitly. |
@@ -101,9 +110,11 @@ Skip that subtree, retain its existing index and prepared state, and identify th
 directory in the project's Search warning with a retry action, including when
 only keyword search is configured. Missing inventory is not proof of deletion.
 After access returns, Retry uses a fresh scan. It updates or removes retained
-entries normally and clears the warning after a successful run. An unreadable
-project root or unexpected scan failure still stops reconciliation without
-cleaning unseen files.
+entries normally and clears the warning after a successful run. A child
+directory that disappears during the scan, for example because the reader moved
+it, counts as removed while the project root is still present. An unreadable or
+missing project root or unexpected scan failure still stops reconciliation
+without cleaning unseen files.
 
 ## Related Journeys
 

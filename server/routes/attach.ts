@@ -14,6 +14,7 @@ import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import { Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
+import { attachmentImageContentType } from '../../shared/file-formats.ts';
 import { filesystemPath } from '../filesystem-path.ts';
 import { isProjectFolderRemovalInProgress, registeredFolderRoots } from '../folder.ts';
 import { ensurePrivateTempDir, sanitizeFilename } from '../file-paths.ts';
@@ -119,7 +120,7 @@ export async function readSubmittedAttachment(candidate: string, folder: string,
   const safe = transientAttachmentPreviewPath(candidate);
   if (!safe) throw new Error('Attachment unavailable. Reattach it before sending.');
   const stat = await fs.promises.stat(safe);
-  if (stat.size > 8 * 1024 * 1024) throw new Error('The StashBase Agent accepts up to 8 MiB of attachments per message.');
+  if (stat.size > 8 * 1024 * 1024) throw new Error('The StashBase Agent accepts up to 8 MiB of attachments per message. Put larger files in your project folder so the agent can read them in sections.');
   const bytes = await fs.promises.readFile(safe, { signal });
   if (createHash('sha256').update(bytes).digest('hex') !== record.digest) {
     throw new Error('Attachment changed. Reattach it before sending.');
@@ -254,7 +255,7 @@ export function mount(app: express.Express, { maxBatchBytes = MAX_ATTACH_BATCH_B
   });
   app.get('/api/agent/attachment-preview', (req, res) => {
     const filePath = typeof req.query.path === 'string' ? req.query.path : '';
-    const type = imageContentType(filePath);
+    const type = attachmentImageContentType(filePath);
     if (!type) {
       res.status(404).end();
       return;
@@ -349,18 +350,6 @@ async function publishAttachmentBatch(req: express.Request, res: express.Respons
         log.warn('attach: unpublished batch cleanup failed:', err);
       });
     }
-  }
-}
-
-function imageContentType(filePath: string): string | null {
-  switch (path.extname(filePath).toLowerCase()) {
-    case '.avif': return 'image/avif';
-    case '.gif': return 'image/gif';
-    case '.jpeg':
-    case '.jpg': return 'image/jpeg';
-    case '.png': return 'image/png';
-    case '.webp': return 'image/webp';
-    default: return null;
   }
 }
 
