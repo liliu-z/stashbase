@@ -18,11 +18,13 @@ export interface GeneralPanelProps {
   voiceModelApi?: VoiceModelPort | undefined;
   telemetryApi?: TelemetryPort | undefined;
   onOpenExternal?: ((href: string) => void) | undefined;
+  onboardingSection?: import('react').ReactNode;
   /** Null where the build has no updater, and then the group is not shown. */
   softwareUpdate: SoftwareUpdateRow | null;
 }
 
 export function GeneralPanel({
+  onboardingSection,
   softwareUpdate,
   telemetryApi,
   onOpenExternal,
@@ -88,6 +90,7 @@ export function GeneralPanel({
       {telemetryApi && onOpenExternal && (
         <TelemetryGroup port={telemetryApi} onOpenExternal={onOpenExternal} />
       )}
+      {onboardingSection}
     </SettingsPane>
   );
 }

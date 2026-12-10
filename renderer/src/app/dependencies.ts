@@ -27,6 +27,7 @@ import {
 } from '@/features/agent/public';
 import { createDocumentAdapters, type DocumentAdapters } from '@/features/documents/public';
 import { createGalleryIndexAdapter, type GalleryPort } from '@/features/gallery/public';
+import { createOnboardingAdapter, type OnboardingPort } from '@/features/onboarding/public';
 import {
   createPreparationControlAdapter,
   createPreparationStatusAdapter,
@@ -116,6 +117,8 @@ export interface AppDependencies {
   };
   /** The shop, and the whole take-this-copy action it does not own itself. */
   gallery: GalleryPort;
+  /** First-time onboarding preferences and multi-template workspace creation. */
+  onboarding?: OnboardingPort;
   project: ProjectChrome;
   preparation: {
     controlApi: PreparationControlPort;
@@ -195,6 +198,7 @@ export function createDependencies(): AppDependencies {
       openExternal: externalNavigation.open,
     },
     gallery: createGalleryIndexAdapter(http, bridge.runtime.serverOrigin),
+    onboarding: createOnboardingAdapter(http),
     project: {
       api: workspace.project,
       folderPicker: createFolderPicker(bridge.project, reportError),

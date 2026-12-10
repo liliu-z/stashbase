@@ -3,7 +3,7 @@ import { z } from 'zod';
 /** Why an import was refused, as one code per refusal a reader can act on.
  *  The renderer switches on the code to choose its sentence; it never parses
  *  the server's prose. */
-const githubImportErrorCodeSchema = z.enum([
+export const githubImportErrorCodeSchema = z.enum([
   'INVALID_GITHUB_URL',
   'INVALID_FOLDER_NAME',
   'INVALID_LOCATION',

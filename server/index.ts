@@ -50,6 +50,7 @@ import { externalFileRegistrationToken } from './external-files.ts';
 import { mountInternalShutdownRoute } from './routes/internal-shutdown.ts';
 import { mount as mountProjectRoutes } from './routes/project.ts';
 import { mount as mountGalleryRoutes } from './routes/gallery.ts';
+import { mount as mountOnboardingRoutes } from './routes/onboarding.ts';
 import { mount as mountTelemetryRoutes } from './routes/telemetry.ts';
 import { telemetry } from './telemetry.ts';
 import { httpErrorReporting, installHostErrorReporting, unhandledHttpError } from './error-reporting.ts';
@@ -83,6 +84,7 @@ import {
 import { createClientErrorHandler } from './client-error.ts';
 import { stopOpenCodeRuntime } from './opencode-runtime.ts';
 import { cancelAllGitHubImports } from './github-import.ts';
+import { cancelAllOnboardingWorkspaceCreates } from './workspace-onboarding.ts';
 import { mount as mountSpeechRoutes } from './routes/speech.ts';
 import { closeSpeech, speechService, startSpeechPreparation } from './speech/index.ts';
 import { parsePortArg } from '../shared/port-arg.ts';
@@ -261,6 +263,8 @@ mountProjectRoutes(app);
 mountExternalFileRoutes(app, { registrationToken: externalFileRegistrationToken() });
 // Gallery browsing works before any folder is open too.
 mountGalleryRoutes(app);
+// Onboarding preferences and workspace creation also run before any folder is open.
+mountOnboardingRoutes(app);
 
 // Route-prefix gate: every API path under these roots needs an open
 // folder. Centralises the NO_FOLDER 412 response so individual handlers
@@ -565,7 +569,8 @@ async function shutdown(reason: string): Promise<void> {
       closeMcp: () => mcpHttpService.close(),
       cancelAgentInstalls: cancelAgentRuntimeInstalls,
       closeBundledAgent: async () => { await Promise.all([stopOpenCodeRuntime(), closeAgentProcesses()]); },
-      cancelGitHubImports: cancelAllGitHubImports,
+      cancelGitHubImports: async () =>
+        (await cancelAllGitHubImports()) + (await cancelAllOnboardingWorkspaceCreates()),
       cancelConversions: async () => {
         const cancelled = await cancelAllConversions();
         await closeExtractorRuntime();

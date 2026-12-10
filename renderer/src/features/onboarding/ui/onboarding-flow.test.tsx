@@ -1,0 +1,221 @@
+import { cleanup, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { afterEach, describe, expect, it, vi } from 'vite-plus/test';
+
+import type { OnboardingPort } from '@/features/onboarding/application/ports';
+import { OnboardingWorkspaceError } from '@/features/onboarding/application/ports';
+import type { OnboardingPreferences } from '@/features/onboarding/domain/types';
+import { OnboardingFlow } from '@/features/onboarding/ui/onboarding-flow';
+import { TEST_GALLERY_TEMPLATES } from '@/test/fakes/onboarding';
+import { withQueryClient } from '@/test/query';
+import { folderPicker } from '@/test/fakes/workspace';
+
+afterEach(cleanup);
+
+function createMemoryPort(
+  initial: Partial<OnboardingPreferences> = {},
+  overrides: Partial<OnboardingPort> = {},
+): { port: OnboardingPort; getSaved: () => OnboardingPreferences } {
+  let state: OnboardingPreferences = {
+    completed: false,
+    skipped: false,
+    step: 'welcome',
+    interests: [],
+    otherInterest: '',
+    goals: [],
+    selectedTemplateIds: [],
+    workspaceName: 'My Workspace',
+    updatedAt: null,
+    ...initial,
+  };
+  const port: OnboardingPort = {
+    load: vi.fn(async () => state),
+    save: vi.fn(async (update) => {
+      state = {
+        ...state,
+        ...update,
+        updatedAt: '2026-12-09T00:00:00.000Z',
+      };
+      return state;
+    }),
+    location: vi.fn(async () => '/home/person/Documents/StashBase'),
+    folderNameIssue: (name) => (name.includes('/') ? 'name cannot contain slashes' : null),
+    createWorkspace: vi.fn<OnboardingPort['createWorkspace']>(async (input) => ({
+      path: `${input.location}/${input.workspaceName}`,
+      workspaceName: input.workspaceName,
+      copiedTemplates: input.templates.map((template) => ({
+        id: template.id,
+        name: template.name,
+        relativePath: input.templates.length > 1 ? template.name : '',
+      })),
+    })),
+    ...overrides,
+  };
+  return { port, getSaved: () => state };
+}
+
+describe('OnboardingFlow', () => {
+  it('guides a user from Welcome through interests, goals, template selection, workspace setup, and completion', async () => {
+    const user = userEvent.setup();
+    const { port, getSaved } = createMemoryPort();
+    const enterWorkspace = vi.fn(async () => undefined);
+
+    withQueryClient(
+      <OnboardingFlow
+        availableTemplates={TEST_GALLERY_TEMPLATES}
+        folderPicker={folderPicker()}
+        initialPreferences={null}
+        onEnterWorkspace={enterWorkspace}
+        port={port}
+      />,
+    );
+
+    expect(
+      await screen.findByRole('heading', { name: "Let's set up your workspace" }),
+    ).not.toBeNull();
+    await user.click(screen.getByRole('button', { name: 'Get started' }));
+
+    expect(screen.getByText('Step 1 of 4')).not.toBeNull();
+    expect(
+      screen.getByRole('heading', { name: "What best describes what you're working on?" }),
+    ).not.toBeNull();
+
+    await user.click(screen.getByRole('button', { name: /Building in Public/u }));
+    await user.click(screen.getByRole('button', { name: /Other/u }));
+    const otherInput = screen.getByRole('textbox', { name: /Describe your workflow/u });
+    await user.type(otherInput, 'building developer tools');
+    await user.click(screen.getByRole('button', { name: 'Continue' }));
+
+    expect(screen.getByText('Step 2 of 4')).not.toBeNull();
+    await user.click(screen.getByRole('button', { name: /Write LinkedIn posts/u }));
+    await user.click(screen.getByRole('button', { name: 'Continue' }));
+
+    expect(screen.getByText('Step 3 of 4')).not.toBeNull();
+    expect(
+      screen.getByRole('heading', { name: 'Here are some templates to get you started' }),
+    ).not.toBeNull();
+    expect(screen.getByText('LinkedIn Ghostwriter')).not.toBeNull();
+    expect(screen.getByText('Software Architect')).not.toBeNull();
+
+    await user.click(screen.getByRole('button', { name: 'Continue (2 selected)' }));
+
+    expect(screen.getByText('Step 4 of 4')).not.toBeNull();
+    expect(screen.getByRole('heading', { name: 'Your workspace is almost ready!' })).not.toBeNull();
+    const nameInput = screen.getByRole<HTMLInputElement>('textbox', { name: 'Workspace name' });
+    expect(nameInput.value).toBe('My Workspace');
+    await user.clear(nameInput);
+    await user.type(nameInput, 'Launch HQ');
+
+    await user.click(screen.getByRole('button', { name: 'Create My Workspace' }));
+
+    expect(await screen.findByRole('heading', { name: "You're all set!" })).not.toBeNull();
+    expect(screen.getByText('Launch HQ')).not.toBeNull();
+    expect(screen.getByText('LinkedIn Ghostwriter')).not.toBeNull();
+    expect(screen.getByText('Software Architect')).not.toBeNull();
+    expect(getSaved().completed).toBe(true);
+    expect(getSaved().skipped).toBe(false);
+
+    await user.click(screen.getByRole('button', { name: 'Open Workspace' }));
+    expect(enterWorkspace).toHaveBeenCalledWith(
+      '/home/person/Documents/StashBase/Launch HQ',
+      expect.any(AbortSignal),
+    );
+  });
+
+  it('supports deselecting all templates, browsing all templates, and going back to change interests', async () => {
+    const user = userEvent.setup();
+    const { port } = createMemoryPort();
+
+    withQueryClient(
+      <OnboardingFlow
+        availableTemplates={TEST_GALLERY_TEMPLATES}
+        folderPicker={folderPicker()}
+        initialPreferences={null}
+        onEnterWorkspace={vi.fn(async () => undefined)}
+        port={port}
+      />,
+    );
+
+    await user.click(screen.getByRole('button', { name: 'Get started' }));
+    await user.click(screen.getByRole('button', { name: /Building in Public/u }));
+    await user.click(screen.getByRole('button', { name: 'Continue' }));
+    await user.click(screen.getByRole('button', { name: 'Skip step' }));
+
+    await user.click(screen.getByRole('button', { name: /Browse all templates/u }));
+    expect(screen.getByText('Resume Builder')).not.toBeNull();
+
+    await user.click(screen.getByRole('button', { name: 'Deselect all' }));
+    expect(screen.getByRole('button', { name: 'Continue without templates' })).not.toBeNull();
+
+    await user.click(screen.getByRole('button', { name: 'Continue without templates' }));
+    expect(screen.getByText('None')).not.toBeNull();
+
+    await user.click(screen.getByRole('button', { name: 'Back' }));
+    await user.click(screen.getByRole('button', { name: 'Back' }));
+    await user.click(screen.getByRole('button', { name: 'Back' }));
+    await user.click(screen.getByRole('button', { name: /Personal Brand/u }));
+    await user.click(screen.getByRole('button', { name: 'Continue' }));
+    await user.click(screen.getByRole('button', { name: 'Continue' }));
+    expect(screen.getByText('Resume Builder')).not.toBeNull();
+  });
+
+  it('surfaces duplicate-name errors on workspace creation and lets the user rename and retry', async () => {
+    const user = userEvent.setup();
+    const createWorkspace = vi
+      .fn<OnboardingPort['createWorkspace']>()
+      .mockRejectedValueOnce(
+        new OnboardingWorkspaceError(
+          'A folder with that workspace name already exists in this location. Choose a different name or another location.',
+          'conflict',
+          { path: '/home/person/Documents/StashBase/My Workspace', directory: true },
+        ),
+      )
+      .mockResolvedValueOnce({
+        path: '/home/person/Documents/StashBase/My Workspace 2',
+        workspaceName: 'My Workspace 2',
+        copiedTemplates: [],
+      });
+
+    const { port } = createMemoryPort(
+      { step: 'workspace', workspaceName: 'My Workspace' },
+      { createWorkspace },
+    );
+
+    withQueryClient(
+      <OnboardingFlow
+        availableTemplates={TEST_GALLERY_TEMPLATES}
+        folderPicker={folderPicker()}
+        initialPreferences={{
+          completed: false,
+          skipped: false,
+          step: 'workspace',
+          interests: [],
+          otherInterest: '',
+          goals: [],
+          selectedTemplateIds: [],
+          workspaceName: 'My Workspace',
+          updatedAt: null,
+        }}
+        onEnterWorkspace={vi.fn(async () => undefined)}
+        port={port}
+      />,
+    );
+
+    await waitFor(() =>
+      expect(
+        screen.getByRole('button', { name: 'Create My Workspace' }).hasAttribute('disabled'),
+      ).toBe(false),
+    );
+    await user.click(screen.getByRole('button', { name: 'Create My Workspace' }));
+
+    expect((await screen.findByRole('alert')).textContent).toContain('already exists');
+
+    const nameInput = screen.getByRole<HTMLInputElement>('textbox', { name: 'Workspace name' });
+    await user.clear(nameInput);
+    await user.type(nameInput, 'My Workspace 2');
+    await user.click(screen.getByRole('button', { name: 'Create My Workspace' }));
+
+    expect(await screen.findByRole('heading', { name: "You're all set!" })).not.toBeNull();
+    expect(screen.getByText('My Workspace 2')).not.toBeNull();
+  });
+});

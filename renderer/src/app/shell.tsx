@@ -25,7 +25,6 @@ import { useFolderStatus } from '@/features/preparation/public';
 import { AccountProvider, TitlebarAccountControls } from '@/features/settings/public';
 import { UpdatePreview, useUpdateNotice, useUpdatePreview } from '@/features/updates/public';
 import {
-  ProjectWelcome,
   useProjectEntry,
   useProjectEntryReceiver,
   FolderScopeDialog,
@@ -56,6 +55,7 @@ import { workspaceNoticeSlots } from './composition/layout/workspace-notice-slot
 import { WorkspacePanes } from './composition/layout/workspace-panes';
 import { WorkspaceSidebar } from './composition/layout/workspace-sidebar';
 import { WorkspaceTitlebar } from './composition/layout/workspace-titlebar';
+import { useOnboardingExperience } from './composition/onboarding/use-onboarding-experience';
 import { useAgentNotifications } from './composition/use-agent-notifications';
 import { useAgentUsage } from './composition/use-agent-usage';
 import { useAppearanceSurface } from './composition/use-appearance-surface';
@@ -223,6 +223,13 @@ function WorkspaceWindow() {
     entry.isPending,
     activeFolder?.path ?? null,
   );
+  const onboarding = useOnboardingExperience({
+    entry,
+    galleryBand: gallery.band,
+    isRestoringSession: session.status.kind === 'restoring',
+    onCloseSettings: chrome.settings.close,
+    project,
+  });
   const updateNotice = useUpdateNotice(dependencies.updates);
   const updatePreview = useUpdatePreview(import.meta.env.DEV);
   const notices = workspaceNoticeSlots({
@@ -260,6 +267,7 @@ function WorkspaceWindow() {
         dialogs={
           <>
             {gallery.surfaces}
+            {onboarding.modalSurface}
             <ImportGitHubDialog
               import={entry.importDialog.request}
               onClose={entry.importDialog.close}
@@ -271,6 +279,7 @@ function WorkspaceWindow() {
             />
             <WorkspaceDialogs
               documents={documents}
+              onboardingSection={onboarding.settingsSection}
               quickOpen={chrome.quickOpen}
               revisionPreview={
                 import.meta.env.DEV ? (
@@ -375,15 +384,7 @@ function WorkspaceWindow() {
             }
           />
         }
-        welcome={
-          <ProjectWelcome
-            {...dependencies.project}
-            gallery={gallery.band}
-            entry={entry}
-            isRestoringSession={session.status.kind === 'restoring'}
-            revealLabel={dependencies.workspace.revealLabel}
-          />
-        }
+        welcome={onboarding.welcomeSurface}
       />
     </AccountProvider>
   );

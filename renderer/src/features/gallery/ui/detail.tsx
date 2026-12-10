@@ -107,11 +107,17 @@ function Section({
 /** Details show one cover and the project introduction. Local acquisition
  * and window allocation belong to the shared project-entry flow. */
 export function GalleryEntryPage({
+  actionLabel = 'Make a copy',
+  actionVariant = 'primary',
+  backLabel = 'Gallery home',
   copying,
   entry,
   onBack,
   onCopy,
 }: {
+  actionLabel?: string;
+  actionVariant?: 'primary' | 'secondary' | 'tertiary';
+  backLabel?: string;
   copying: boolean;
   entry: GalleryEntry;
   onBack(): void;
@@ -196,16 +202,16 @@ export function GalleryEntryPage({
             size="compact"
             variant="ghost"
           >
-            Gallery home
+            {backLabel}
           </Button>
         </div>
         <Button
           className="shrink-0"
           loading={copying}
           onClick={() => onCopy(entry)}
-          variant="primary"
+          variant={actionVariant}
         >
-          Make a copy
+          {actionLabel}
         </Button>
       </div>
     </div>
