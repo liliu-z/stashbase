@@ -7,7 +7,7 @@ import fs from "node:fs";
 import net from "node:net";
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 import electronPath from "electron";
 
@@ -46,6 +46,70 @@ export function sourceRevision() {
   const git = (...args) => execFileSync("git", args, { cwd: repositoryRoot, encoding: "utf8" }).trim();
   const dirty = git("status", "--porcelain", "--untracked-files=no") !== "";
   return `${git("rev-parse", "--short", "HEAD")}${dirty ? "+dirty" : ""}`;
+}
+
+/** Node arguments that load `host-probe.mjs` into a host. Spawn the host with
+ * an `'ipc'` stdio entry, then read it with `readHostProbe`. */
+export const hostProbeArguments = ["--import", pathToFileURL(path.join(import.meta.dirname, "host-probe.mjs")).href];
+
+let probeRequests = 0;
+/** The host's event-loop delay and utilisation since the previous read, and
+ * its memory. The first read starts the measurement. */
+export function readHostProbe(child) {
+  const id = ++probeRequests;
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    const finish = (error, value) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      child.off("message", answered);
+      child.off("exit", exited);
+      if (error) reject(error);
+      else resolve(value);
+    };
+    const answered = (message) => {
+      if (message?.type === "stashbase-host-probe" && message.id === id) finish(null, { loop: message.loop, memory: message.memory });
+    };
+    const exited = (code, signal) => {
+      finish(new Error(`The profiled host exited before answering the probe (${signal ? `signal ${signal}` : `code ${code}`}).`));
+    };
+    const timer = setTimeout(() => finish(new Error("The host probe did not answer within 10 s.")), 10_000);
+    timer.unref?.();
+    child.on("message", answered);
+    child.once("exit", exited);
+    child.send({ type: "stashbase-host-probe", id }, (error) => error && finish(error));
+  });
+}
+
+/** Resident memory of a process and all its descendants, in MB, with the
+ * Python processes counted separately (the MFS daemon and extractors). */
+export function processTreeMemory(rootPid) {
+  const rows = process.platform === "win32"
+    ? execFileSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command",
+      "Get-CimInstance Win32_Process | ForEach-Object { \"$($_.ProcessId) $($_.ParentProcessId) $($_.WorkingSetSize) $($_.Name)\" }"],
+    { encoding: "utf8", windowsHide: true })
+    : execFileSync("ps", ["-A", "-o", "pid=,ppid=,rss=,comm="], { encoding: "utf8" });
+  const processes = rows.split(/\r?\n/u).map((line) => line.trim().split(/\s+/u)).filter((fields) => fields.length >= 4)
+    .map(([pid, parent, size, ...name]) => ({
+      pid: Number(pid), parent: Number(parent), name: name.join(" "),
+      // Windows reports the working set in bytes, ps the resident set in KiB.
+      bytes: Number(size) * (process.platform === "win32" ? 1 : 1024),
+    }));
+  const tree = processes.filter((entry) => entry.pid === rootPid);
+  // A set, because Windows reuses process IDs and a stale parent ID can loop.
+  const seen = new Set([rootPid]);
+  for (let index = 0; index < tree.length; index++) {
+    for (const entry of processes) {
+      if (entry.parent === tree[index].pid && !seen.has(entry.pid)) {
+        seen.add(entry.pid);
+        tree.push(entry);
+      }
+    }
+  }
+  const mb = (entries) => Math.round(entries.reduce((sum, entry) => sum + entry.bytes, 0) / 1e6);
+  const python = tree.filter((entry) => /python/iu.test(path.basename(entry.name)));
+  return { totalMb: mb(tree), hostMb: mb(tree.slice(0, 1)), pythonMb: mb(python), pythonProcesses: python.length, processes: tree.length };
 }
 
 async function portIsFree(port) {
