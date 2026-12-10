@@ -1,3 +1,4 @@
+import importlib.util
 import json
 import multiprocessing
 import os
@@ -88,6 +89,11 @@ class PdfExtractTests(unittest.TestCase):
     def tearDown(self) -> None:
         sys.modules.pop("pymupdf4llm", None)
         sys.modules.pop("pymupdf", None)
+
+    def _require_pymupdf(self, *, rich: bool = False) -> None:
+        needed = ("pymupdf", "pymupdf4llm") if rich else ("pymupdf",)
+        if any(importlib.util.find_spec(name) is None for name in needed):
+            self.skipTest("PDF extraction dependencies are not installed (pnpm setup:python-extract)")
 
     def test_empty_rich_pages_recover_native_text_and_scans_without_changing_source(self) -> None:
         rich = types.ModuleType("pymupdf4llm")
@@ -423,6 +429,7 @@ class PdfExtractTests(unittest.TestCase):
             self.assertLess(pdf_extract._ocr_dpi_for_pages(pdf, [0], max_mpix=12), 300)
 
     def test_pymupdf_converter_recovers_after_a_worker_timeout_or_crash(self) -> None:
+        self._require_pymupdf()
         import pymupdf
         for interruption in ("timeout", "crash"):
             with self.subTest(interruption=interruption), TemporaryDirectory() as tmp:
@@ -440,6 +447,7 @@ class PdfExtractTests(unittest.TestCase):
                 self.assertIn(pdf_extract.PDF_COMPLETE_MARKER, text)
 
     def test_spawned_batches_extract_real_pdf_without_inheriting_native_parent_state(self) -> None:
+        self._require_pymupdf()
         import pymupdf
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -461,6 +469,7 @@ class PdfExtractTests(unittest.TestCase):
             self.assertEqual(pdf.read_bytes(), original)
 
     def test_rich_extraction_writes_no_figures_and_cleans_stale_bundle_with_spaces_and_brackets(self) -> None:
+        self._require_pymupdf(rich=True)
         import pymupdf
         with TemporaryDirectory() as tmp:
             # The macOS data folder is under "Application Support"; Windows
@@ -497,6 +506,7 @@ class PdfExtractTests(unittest.TestCase):
             self.assertNotIn(".png", text)
 
     def test_rich_extraction_keeps_long_pdf_paths_under_windows_max_path(self) -> None:
+        self._require_pymupdf(rich=True)
         import pymupdf
         msix_derived = (
             r"C:\Users\very_long_windows_user_name\AppData\Local\Packages"
@@ -597,6 +607,7 @@ class PdfExtractTests(unittest.TestCase):
             self.assertIn("Structured rich paragraph.", text)
 
     def test_ocr_of_a_page_without_text_does_not_crash_rich_extraction(self) -> None:
+        self._require_pymupdf(rich=True)
         import pymupdf
         from concurrent.futures import ProcessPoolExecutor
         with TemporaryDirectory() as tmp:
