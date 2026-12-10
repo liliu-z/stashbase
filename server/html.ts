@@ -13,6 +13,14 @@
 
 import { VIEWABLE_FILE_EXTENSION_ALTERNATION } from '../shared/file-formats.ts';
 
+/** Elements inside running text: the reader sees the text on both sides joined
+ *  (`<b>Acme</b>, Inc.`). These are HTML's text-level elements, edits and their
+ *  obsolete forms. Ruby annotations (`rt`, `rp`), images, controls, cells and
+ *  unknown elements are left out, so they still separate text. */
+const INLINE_ELEMENTS = 'a|abbr|acronym|b|bdi|bdo|big|cite|code|data|del|dfn|em|font|i|ins|kbd|mark|nobr|q|ruby|s|samp|small|span|strike|strong|sub|sup|time|tt|u|var|wbr';
+/** A tag of an inline element, or a comment. */
+const INLINE_MARKUP = new RegExp(`^<(?:/?(?:${INLINE_ELEMENTS})[\\s/>]|!--.*-->$)`, 'is');
+
 export interface HtmlAnalysis {
   /** The original HTML plus the viewer's chrome. This is what the iframe
    *  viewer renders. */
@@ -137,27 +145,39 @@ function addScrollBootstrap(html: string): string {
     matches = [];
     var re = buildRegex(query, wholeWord);
     if (!re || !document.body) return;
-    var walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT, {
-      acceptNode: function(n) {
-        var t = n.parentElement && n.parentElement.tagName;
-        if (t === 'SCRIPT' || t === 'STYLE' || t === 'NOSCRIPT') return NodeFilter.FILTER_REJECT;
-        if (!n.nodeValue) return NodeFilter.FILTER_REJECT;
-        return NodeFilter.FILTER_ACCEPT;
+    // Inline markup joins the text around it, as in keyword search: a search
+    // result opens here by its position among the matches.
+    var text = '';
+    var runs = [];
+    (function visit(parent) {
+      for (var n = parent.firstChild; n; n = n.nextSibling) {
+        if (n.nodeType === 3 && n.nodeValue) {
+          runs.push({ node: n, start: text.length });
+          text += n.nodeValue;
+        } else if (n.nodeType === 1 && !/^(?:script|style|noscript)$/i.test(n.tagName)) {
+          var gap = /^(?:${INLINE_ELEMENTS})$/i.test(n.tagName) ? '' : '\\n';
+          text += gap;
+          visit(n);
+          text += gap;
+        }
       }
-    });
-    for (var n = walker.nextNode(); n; n = walker.nextNode()) {
-      var text = n.nodeValue || '';
-      re.lastIndex = 0;
-      var m;
-      while ((m = re.exec(text))) {
-        var r = document.createRange();
-        try {
-          r.setStart(n, m.index);
-          r.setEnd(n, m.index + m[0].length);
-          matches.push(r);
-        } catch (_) {}
-        if (m.index === re.lastIndex) re.lastIndex++;
-      }
+    })(document.body);
+    var at = 0;
+    function runAt(offset) {
+      while (at + 1 < runs.length && runs[at + 1].start <= offset) at++;
+      return runs[at];
+    }
+    var m;
+    while ((m = re.exec(text))) {
+      var end = m.index + m[0].length;
+      var first = runAt(m.index);
+      var last = runAt(end - 1);
+      var r = document.createRange();
+      try {
+        r.setStart(first.node, m.index - first.start);
+        r.setEnd(last.node, end - last.start);
+        matches.push(r);
+      } catch (_) {}
     }
   }
   function paint() {
@@ -573,7 +593,7 @@ function htmlToText(html: string): string {
   const withBreaks = html
     .replace(/<\s*br\s*\/?>/gi, '\n')
     .replace(/<\/\s*(p|div|section|article|li|tr|h[1-6])\s*>/gi, '\n');
-  return decodeEntities(withBreaks.replace(/<[^>]+>/g, ' '));
+  return decodeEntities(withBreaks.replace(/<[^>]+>/g, (tag) => (INLINE_MARKUP.test(tag) ? '' : ' ')));
 }
 
 /** Decode the HTML entities we care about for preview / chunking —
