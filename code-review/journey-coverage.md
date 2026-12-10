@@ -2052,7 +2052,7 @@ semantic indexing state without contacting the embedding provider.
 
 **Rich PDF extraction in paths with spaces (2026-12-10):** pymupdf4llm rewrites
 a figure path outside its working directory, replacing spaces, brackets and dash
-variants (`md_path` in `helpers/utils.py`), then saves the image to the rewritten
+variants (`md_path` in `pymupdf4llm.helpers.utils`), then saves the image to the rewritten
 path, which does not exist. Every batch in such a folder, for example macOS
 `Application Support` or a Windows checkout under `C:\MY Coding`, fell back to
 plain text and OCR without layout or figures. `python/pdf_extract.py` now runs
