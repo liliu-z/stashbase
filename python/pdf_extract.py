@@ -47,6 +47,7 @@ DEFAULT_BATCH_SIZE = 4
 DEFAULT_OCR_DPI = 300
 DEFAULT_OCR_MAX_MPIX = 12.0
 DEFAULT_BATCH_TIMEOUT_S = 180.0
+BATCH_WORK_DIR = "w"
 PDF_COMPLETE_MARKER = "<!-- stashbase-pdf-conversion: complete -->"
 # Waits before retrying a refused rename, about 3.5 s in total.
 RENAME_RETRY_DELAYS_S = (0.05, 0.1, 0.2, 0.4, 0.8, 1.0, 1.0)
@@ -237,7 +238,7 @@ def _prepare_resume_dir(
             shutil.rmtree(resume_dir, ignore_errors=True)
     resume_dir.mkdir(parents=True, exist_ok=True)
     meta_path.write_text(json.dumps(expected, ensure_ascii=False, indent=2), encoding="utf-8")
-    shutil.rmtree(resume_dir / "work", ignore_errors=True)
+    shutil.rmtree(resume_dir / BATCH_WORK_DIR, ignore_errors=True)
 
 
 def _resume_batch_paths(resume_dir: Path, batch_index: int) -> tuple[Path, Path, Path]:
@@ -383,16 +384,27 @@ def _fallback_plain_text(pdf_path: Path, original_error: Exception, pages: list[
 
 
 def _rewrite_batch_assets(md: str, batch_bundle: Path, final_bundle_name: str, batch_index: int) -> str:
-    """Give per-batch image files stable unique names and point markdown at
-    the final bundle. Separate workers may otherwise emit the same image
-    basename."""
-    for asset in list(batch_bundle.iterdir()):
-        if not asset.is_file():
-            continue
+    """Give per-batch image files short, stable unique names and point markdown
+    at the final bundle. Separate workers may otherwise emit the same image
+    basename, and keeping the source PDF filename in every figure can push
+    AppData paths past Windows MAX_PATH (260)."""
+    assets = sorted((asset for asset in batch_bundle.iterdir() if asset.is_file()), key=lambda p: p.name)
+    taken = {asset.name for asset in assets}
+    rewrites: list[tuple[Path, str]] = []
+    next_index = 1
+    for asset in assets:
+        raw_suffix = asset.suffix.lower()
+        suffix = raw_suffix if re.fullmatch(r"\.[a-z0-9]{1,8}", raw_suffix) else ""
+        while True:
+            new_name = f"b{batch_index:04d}-{next_index:04d}{suffix}"
+            next_index += 1
+            if new_name not in taken:
+                taken.add(new_name)
+                break
+        _replace(asset, batch_bundle / new_name)
+        rewrites.append((asset, new_name))
+    for asset, new_name in sorted(rewrites, key=lambda item: len(item[0].name), reverse=True):
         old_abs = str(asset)
-        new_name = f"batch{batch_index:04d}-{asset.name}"
-        new_abs = batch_bundle / new_name
-        _replace(asset, new_abs)
         final_ref = f"{final_bundle_name}/{new_name}"
         md = md.replace(old_abs, final_ref)
         md = md.replace(old_abs.replace(os.sep, "/"), final_ref)
@@ -472,7 +484,7 @@ def _convert_batch_worker(args: tuple[str, list[int], int, int, str, str, float]
             f"batch {batch_index}/{batch_count} pages {_page_span(page_batch)} using ocr_dpi={ocr_dpi} "
             f"(cap {ocr_max_mpix:g}MP/page)"
         )
-    batch_bundle = _new_batch_bundle(bundle_name, batch_index, tmp_parent_raw)
+    batch_bundle = _new_batch_bundle(batch_index, tmp_parent_raw)
     try:
         # Import lazily inside the rich-extraction guard: pymupdf4llm activates
         # pymupdf.layout at import time, which loads ONNX/YAML package data.
@@ -483,9 +495,12 @@ def _convert_batch_worker(args: tuple[str, list[int], int, int, str, str, float]
         # that is not under the working directory, then saves to the altered
         # path, which does not exist. An empty image_path saves bare file
         # names into the working directory, so run from inside the bundle.
-        with _working_directory(batch_bundle):
+        # Clearing the opened document's name keeps figure filenames short and
+        # independent of the source PDF name (Windows MAX_PATH).
+        with _working_directory(batch_bundle), _open_for_rich_markdown(pdf_path) as doc:
             md = pymupdf4llm.to_markdown(
-                str(pdf_path.absolute()),
+                doc,
+                filename="fig",
                 write_images=True,
                 image_path="",
                 image_format="png",
@@ -517,8 +532,8 @@ def _convert_batch_plain_text_worker(
     *,
     ocr: bool = True,
 ) -> tuple[int, str, str, bool]:
-    pdf_path_raw, page_batch, batch_index, _batch_count, bundle_name, tmp_parent_raw, ocr_max_mpix = args
-    batch_bundle = _new_batch_bundle(bundle_name, batch_index, tmp_parent_raw)
+    pdf_path_raw, page_batch, batch_index, _batch_count, _bundle_name, tmp_parent_raw, ocr_max_mpix = args
+    batch_bundle = _new_batch_bundle(batch_index, tmp_parent_raw)
     _log(
         f"pymupdf4llm rich extraction unavailable for pages "
         f"{_page_span(page_batch)}; using {'text/OCR' if ocr else 'text-only'} fallback ({reason})"
@@ -588,8 +603,22 @@ def _working_directory(directory: Path) -> Iterator[None]:
         os.chdir(previous)
 
 
-def _new_batch_bundle(bundle_name: str, batch_index: int, tmp_parent_raw: str) -> Path:
-    return Path(tempfile.mkdtemp(prefix=f"{bundle_name}.batch-{batch_index:04d}-", dir=tmp_parent_raw))
+@contextlib.contextmanager
+def _open_for_rich_markdown(pdf_path: Path) -> Iterator[object]:
+    """Open the PDF with an empty document name so pymupdf4llm uses the short
+    `filename` argument for extracted figure files instead of the full source
+    filename."""
+    pymupdf = _pymupdf_module()
+    with pymupdf.open(str(pdf_path.absolute())) as doc:
+        try:
+            setattr(doc, "_name", "")
+        except AttributeError:
+            pass
+        yield doc
+
+
+def _new_batch_bundle(batch_index: int, tmp_parent_raw: str) -> Path:
+    return Path(tempfile.mkdtemp(prefix=f"b{batch_index:04d}-", dir=tmp_parent_raw))
 
 
 def _store_batch(
@@ -600,11 +629,11 @@ def _store_batch(
 ) -> tuple[int, str, str, bool]:
     """Write one batch's Markdown to a scratch note beside its bundle and log
     the `done` line that `server/pdf.ts` parses for progress."""
-    _pdf_path_raw, page_batch, batch_index, batch_count, bundle_name, tmp_parent_raw, _ocr_max_mpix = args
+    _pdf_path_raw, page_batch, batch_index, batch_count, _bundle_name, tmp_parent_raw, _ocr_max_mpix = args
     batch_note: Path | None = None
     try:
         tmp_fd, batch_note_name = tempfile.mkstemp(
-            prefix=f"{bundle_name}.batch-{batch_index:04d}-",
+            prefix=f"b{batch_index:04d}-",
             suffix=".md",
             dir=tmp_parent_raw,
             text=True,
@@ -769,7 +798,7 @@ def convert_with_pymupdf(
         page_batches = _batches(selected_pages, batch_size)
         resume_dir = _resume_dir_for(out_path)
         _prepare_resume_dir(resume_dir, pdf_path, page_batches, batch_size, ocr_max_mpix)
-        batch_parent = resume_dir / "work"
+        batch_parent = resume_dir / BATCH_WORK_DIR
         batch_parent.mkdir(parents=True, exist_ok=True)
         try:
             results = _run_batches(

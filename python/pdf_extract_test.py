@@ -266,7 +266,7 @@ class PdfExtractTests(unittest.TestCase):
                 self.assertEqual(sleep.call_count, min(refusals, len(pdf_extract.RENAME_RETRY_DELAYS_S)))
                 if completes:
                     self.assertIn("rich page text", out.read_text(encoding="utf-8"))
-                    self.assertEqual([path.name for path in bundle.iterdir()], ["batch0001-chart.png"])
+                    self.assertEqual([path.name for path in bundle.iterdir()], ["b0001-0001.png"])
                 else:
                     self.assertFalse(out.exists())
                     self.assertFalse(bundle.exists())
@@ -495,6 +495,118 @@ class PdfExtractTests(unittest.TestCase):
             text = out.read_text(encoding="utf-8")
             self.assertIn(f"]({bundle.name}/{figures[0]})", text)
             self.assertIn("Body line 11", text)
+
+    def test_rich_extraction_keeps_long_pdf_figure_paths_under_windows_max_path(self) -> None:
+        import pymupdf
+        msix_derived = (
+            r"C:\Users\very_long_windows_user_name\AppData\Local\Packages"
+            r"\StashBase.StashBase_gd0f32yc0g854\LocalCache\Roaming\StashBase\derived.nosync"
+        )
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            derived = root / "derived.nosync"
+            derived.mkdir()
+            pdf = root / ("Long_Research_Paper_" + "x" * 130 + ".pdf")
+            with pymupdf.open() as document:
+                page = document.new_page()
+                for line in range(12):
+                    page.insert_text((72, 72 + 14 * line), f"Body line {line} keeps native text on this page.")
+                for i in range(8):
+                    page.draw_rect(
+                        pymupdf.Rect(80 + 40 * i, 520 - 30 * i, 110 + 40 * i, 560),
+                        color=(0, 0, 0), fill=(i / 8, 0.4, 1 - i / 8),
+                    )
+                document.save(pdf)
+            digest = "a" * 32
+            out = derived / f"{digest}.md"
+            bundle = derived / f"{digest}_files"
+            with mock.patch.object(pdf_extract, "_multiprocessing_context", return_value=multiprocessing.get_context("spawn")):
+                pdf_extract.convert_with_pymupdf(pdf, out, bundle, batch_timeout_s=60)
+
+            figures = [path.name for path in bundle.glob("*.png")]
+            self.assertEqual(figures, ["b0001-0001.png"])
+            text = out.read_text(encoding="utf-8")
+            self.assertIn(f"]({bundle.name}/{figures[0]})", text)
+            self.assertIn("Body line 11", text)
+            # Even the deepest temporary/resume path for a figure stays under
+            # Windows MAX_PATH (260) under a long MSIX Store AppData root.
+            deepest_resume_asset = f"{msix_derived}\\{digest}.md.batches\\batch-0001_files.tmp\\{figures[0]}"
+            deepest_work_asset = f"{msix_derived}\\{digest}.md.batches\\{pdf_extract.BATCH_WORK_DIR}\\b0001-12345678\\fig-0001-01.png"
+            self.assertLess(len(deepest_resume_asset), 260)
+            self.assertLess(len(deepest_work_asset), 260)
+
+    def test_batch_scratch_and_asset_rewrite_stay_under_windows_max_path(self) -> None:
+        nsis_derived = r"C:\Users\alice\AppData\Roaming\StashBase\derived.nosync"
+        msix_derived = (
+            r"C:\Users\very_long_windows_user_name\AppData\Local\Packages"
+            r"\StashBase.StashBase_gd0f32yc0g854\LocalCache\Roaming\StashBase\derived.nosync"
+        )
+        long_asset = "A_Very_Long_Source_PDF_Filename_" + "x" * 60 + "-0001-01.png"
+        colliding_asset = "b0001-0001.png"
+        rich = types.ModuleType("pymupdf4llm")
+        seen_batch_bundles: list[Path] = []
+
+        def to_markdown(*args, **kwargs):
+            self.assertEqual(kwargs.get("filename"), "fig")
+            cwd = Path.cwd()
+            seen_batch_bundles.append(cwd)
+            (cwd / long_asset).write_bytes(b"fig1")
+            (cwd / colliding_asset).write_bytes(b"fig2")
+            return [{
+                "metadata": {"page_number": 1},
+                "text": f"Intro\n\n![]({long_asset})\n\n![]({colliding_asset})",
+            }]
+
+        rich.to_markdown = to_markdown
+        sys.modules["pymupdf4llm"] = rich
+        plain = types.ModuleType("pymupdf")
+        plain.open = lambda path: _FakeDoc([_FakePage("native text")])
+        sys.modules["pymupdf"] = plain
+        real_replace = os.replace
+
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            derived = root / "derived.nosync"
+            derived.mkdir()
+            pdf = root / ("Long_" + "x" * 80 + ".pdf")
+            pdf.write_bytes(b"%PDF-1.7\n")
+            digest = "b" * 32
+            out = derived / f"{digest}.md"
+            bundle = derived / f"{digest}_files"
+            max_msix_target = 0
+
+            def win_path(base: str, path: str | Path) -> str:
+                rel = Path(path).resolve().relative_to(derived.resolve())
+                return f"{base}\\{str(rel).replace('/', chr(92))}"
+
+            def checked_replace(source, target):
+                nonlocal max_msix_target
+                # Simulate Windows WinError 3 when either endpoint exceeds MAX_PATH
+                # on a standard AppData root, or when a rewritten target exceeds it
+                # on a deep MSIX Store root.
+                for endpoint in (source, target):
+                    if len(win_path(nsis_derived, endpoint)) >= 260:
+                        raise FileNotFoundError(2, "The system cannot find the path specified", str(endpoint))
+                msix_target = win_path(msix_derived, target)
+                max_msix_target = max(max_msix_target, len(msix_target))
+                if len(msix_target) >= 260:
+                    raise FileNotFoundError(2, "The system cannot find the path specified", msix_target)
+                real_replace(source, target)
+
+            with mock.patch.object(pdf_extract.os, "replace", side_effect=checked_replace):
+                pdf_extract.convert_with_pymupdf(pdf, out, bundle, batch_timeout_s=0)
+
+            self.assertEqual(len(seen_batch_bundles), 1)
+            self.assertLess(len(win_path(msix_derived, seen_batch_bundles[0] / "fig-0001-01.png")), 260)
+            self.assertLess(max_msix_target, 260)
+            files = sorted(path.name for path in bundle.iterdir())
+            self.assertEqual(files, ["b0001-0002.png", "b0001-0003.png"])
+            self.assertEqual((bundle / "b0001-0002.png").read_bytes(), b"fig1")
+            self.assertEqual((bundle / "b0001-0003.png").read_bytes(), b"fig2")
+            text = out.read_text(encoding="utf-8")
+            self.assertIn(f"]({bundle.name}/b0001-0002.png)", text)
+            self.assertIn(f"]({bundle.name}/b0001-0003.png)", text)
+            self.assertNotIn(long_asset, text)
 
     def test_ocr_of_a_page_without_text_does_not_crash_rich_extraction(self) -> None:
         import pymupdf

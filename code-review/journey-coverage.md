@@ -2115,6 +2115,23 @@ marker then name disk space as the remedy (`readiness.test.ts`,
 Reprocess like the existing failed line. Real disk exhaustion was not
 reproduced.
 
+**Long PDF figure paths on Windows (2026-12-10):** a long-named PDF failed on
+Windows with `[WinError 3]` when `_rewrite_batch_assets` in
+`python/pdf_extract.py` renamed an extracted figure to a 264-character path past
+Windows `MAX_PATH` (260). Three details compounded: `_new_batch_bundle` and
+`_store_batch` repeated the 38-character hashed bundle name inside the already
+source-scoped batch work folder, `pymupdf4llm` embedded the full source PDF
+filename in every extracted figure name, and `_rewrite_batch_assets` prepended
+`batch0001-` onto that name. `python/pdf_extract.py` now uses short scratch
+names (`w/b0001-...`), opens the PDF with an empty document name plus
+`filename="fig"` for rich extraction so `pymupdf4llm` emits short figure files,
+and rewrites per-batch figures to short collision-free names (`b0001-0001.png`).
+`python/pdf_extract_test.py` extracts a real 150-character-name chart PDF in a
+spawned worker and checks scratch/rename endpoints against simulated Windows
+`MAX_PATH` limits for both standard and MSIX Store AppData roots; both
+regressions fail on the previous code. Native Windows execution remains
+unverified in this pass.
+
 **Refused rename on Windows (2026-12-10):** Windows denies a rename while
 another process has a file in the folder open, and scanners, indexers and
 editors briefly open new figure images. A `pnpm profile:pdf-search` run on
