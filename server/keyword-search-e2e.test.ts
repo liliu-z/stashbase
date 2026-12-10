@@ -89,7 +89,7 @@ async function startIsolatedHost(profileDir: string): Promise<{
   }
   const port = await freePort();
   const token = crypto.randomBytes(16).toString('hex');
-  const env: NodeJS.ProcessEnv = { ...isolatedEnvironment(profileDir), STASHBASE_SHUTDOWN_TOKEN: token, STASHBASE_DEV_RUNTIME: '1' };
+  const env: NodeJS.ProcessEnv = { ...isolatedEnvironment(profileDir), STASHBASE_SHUTDOWN_TOKEN: token, STASHBASE_DEV_VITE: '1' };
   delete env.ELECTRON_RUN_AS_NODE;
   const localDataRoot = env.STASHBASE_LOCAL_DATA_ROOT!;
 
