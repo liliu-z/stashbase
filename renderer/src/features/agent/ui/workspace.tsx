@@ -7,16 +7,11 @@ import { Button } from '@/components/ui/button';
 import type { AgentCatalogPort } from '@/features/agent/application/ports';
 import type { AgentSessionRuntime } from '@/features/agent/application/session-runtime';
 import { honoredAccessMode } from '@/features/agent/domain/access';
-import {
-  agentGate,
-  offersRuntimeUpdate,
-  undescribedAgent,
-} from '@/features/agent/domain/agent-catalog';
+import { agentGate, undescribedAgent } from '@/features/agent/domain/agent-catalog';
 import {
   agentSkills,
   agentTurnIsActive,
   agentSessionIsBusy,
-  agentCanChangeAgent,
   agentComposerAccepts,
 } from '@/features/agent/domain/session';
 import { EMPTY_CHAT_PROMPT } from '@/features/agent/domain/starters';
@@ -35,10 +30,8 @@ import { AgentAccessDialog } from './access-dialog';
 import { ChatHeader } from './chat-header';
 import { ChatHistoryPopover } from './chats/history-popover';
 import { AgentContextComposer } from './composer/context-composer';
-import { AgentPermissionMode } from './composer/permission-mode';
-import { AgentProviderControl } from './composer/provider';
+import { AgentComposerControls } from './composer/controls';
 import { SourceImageLoader } from './composer/source-image-preview';
-import { AgentThinkingControl } from './composer/thinking';
 import { connectionNotice } from './connection-notice';
 import { NewChatButton } from './new-chat-button';
 import { ScheduledTasksButton } from './scheduled/scheduled-tasks-button';
@@ -298,47 +291,18 @@ function ChatWorkspace({
                 text,
               }))}
               rightSlot={
-                <>
-                  <AgentProviderControl
-                    activeAgent={selectedAgent}
-                    startsNewChat={!agentCanChangeAgent(state)}
-                    agents={
-                      catalog.agents.some((agent) => agent.id === selectedAgent.id)
-                        ? catalog.agents
-                        : [selectedAgent, ...catalog.agents]
-                    }
-                    disabled={busy || reconnecting || runtimeUpdate.busy || preferencesUnavailable}
-                    onAgentChange={(agent) => void runtime.chooseAgent(agent)}
-                  />
-                  {readyAgent && readyAgent.abilities.modes.length > 0 && (
-                    <AgentPermissionMode
-                      agent={readyAgent.id}
-                      disabled={busy || reconnecting}
-                      mode={state.accessMode}
-                      modes={readyAgent.abilities.modes}
-                      onChange={active.setAccessMode}
-                    />
-                  )}
-                  {readyAgent && (
-                    <AgentThinkingControl
-                      activeAgent={readyAgent}
-                      onEffortChange={active.setEffort}
-                      onModelChange={active.setModel}
-                      // Opening the control rereads the runtime list for a newly found release.
-                      onRequestCatalog={() => {
-                        active.start();
-                        catalog.refresh();
-                      }}
-                      runtimeUpdate={
-                        offersRuntimeUpdate(readyAgent, runtimeUpdate) ? runtimeUpdate : undefined
-                      }
-                      state={{
-                        ...state,
-                        activeTurn: busy || reconnecting || preferencesUnavailable,
-                      }}
-                    />
-                  )}
-                </>
+                <AgentComposerControls
+                  active={active}
+                  busy={busy}
+                  catalog={catalog}
+                  preferencesUnavailable={preferencesUnavailable}
+                  readyAgent={readyAgent}
+                  reconnecting={reconnecting}
+                  runtime={runtime}
+                  runtimeUpdate={runtimeUpdate}
+                  selectedAgent={selectedAgent}
+                  state={state}
+                />
               }
               sendable={
                 !catalog.loading &&
