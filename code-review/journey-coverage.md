@@ -2066,6 +2066,18 @@ marker then name disk space as the remedy (`readiness.test.ts`,
 Reprocess like the existing failed line. Real disk exhaustion was not
 reproduced.
 
+**Refused rename on Windows (2026-12-10):** Windows denies a rename while
+another process has a file in the folder open, and scanners, indexers and
+editors briefly open new figure images. A `pnpm profile:pdf-search` run on
+Windows failed one paper with `[WinError 5] Access is denied` when its figure
+folder was moved into place, and the PDF stayed failed until Reprocess.
+Converting it directly inside the editor-watched checkout failed 1 of 10 times.
+`python/pdf_extract.py` now retries every rename on `PermissionError` for about
+3.5 s before failing as before. With the rich-extraction path fix applied, 30
+conversions there all completed with all 39 figures; one needed a single retry,
+of the figure folder. `pdf_extract_test.py` refuses the figure-folder rename
+twice and then permanently; it fails on the previous code.
+
 **DOCX stray field end (2026-12-07):** 2.19.4 telemetry showed 35 failures
 across 23 edited Word drafts with `Cannot read properties of undefined (reading
 'type')`. Mammoth 1.12.0 threw on a complex field end with no matching begin,
