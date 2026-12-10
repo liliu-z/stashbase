@@ -1,8 +1,23 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { afterEach, describe, expect, it, vi } from 'vite-plus/test';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test';
 
 import { AgentMarkdown } from './markdown';
+
+const mermaidInitialize = vi.fn();
+const mermaidRender = vi.fn();
+
+vi.mock('mermaid', () => ({
+  default: {
+    initialize: mermaidInitialize,
+    render: mermaidRender,
+  },
+}));
+
+beforeEach(() => {
+  mermaidInitialize.mockReset();
+  mermaidRender.mockReset();
+});
 
 afterEach(() => {
   document.getSelection()?.removeAllRanges();
@@ -318,5 +333,55 @@ $$`;
     expect(screen.queryByRole('link')).toBeNull();
     expect(sourceFor).toHaveBeenCalledExactlyOnceWith('../secret.md');
     expect(onOpenExternal).not.toHaveBeenCalled();
+  });
+
+  it('renders language-mermaid blocks via MermaidDiagram and copies original source', async () => {
+    const diagram = 'flowchart TB\n  Client --> Server';
+    mermaidRender.mockResolvedValueOnce({ svg: '<svg data-testid="chat-mermaid-svg" />' });
+    const user = userEvent.setup();
+
+    render(
+      <AgentMarkdown markdown={`Architecture:\n\n\`\`\`mermaid\n${diagram}\n\`\`\`\n\nDone.`} />,
+    );
+
+    await waitFor(() => expect(screen.getByTestId('chat-mermaid-svg')).toBeTruthy());
+    expect(mermaidRender).toHaveBeenCalledWith(expect.any(String), diagram);
+
+    await user.click(screen.getByRole('button', { name: 'Copy block' }));
+    await waitFor(async () => expect(await navigator.clipboard.readText()).toBe(diagram));
+
+    await user.click(screen.getByRole('button', { name: 'View source' }));
+    expect(screen.queryByTestId('chat-mermaid-svg')).toBeNull();
+    expect(screen.getByText(/flowchart TB/)).toBeTruthy();
+  });
+
+  it('falls back to raw CodeBlock on invalid mermaid syntax and leaves other fences untouched', async () => {
+    mermaidRender.mockRejectedValueOnce(new Error('Syntax error'));
+
+    render(
+      <AgentMarkdown
+        markdown={['```mermaid\nflowchart TB\n  A -->\n```', '```ts\nconst answer = 42;\n```'].join(
+          '\n\n',
+        )}
+      />,
+    );
+
+    await waitFor(() => expect(mermaidRender).toHaveBeenCalledTimes(1));
+    expect(screen.getByText(/flowchart TB/)).toBeTruthy();
+    expect(screen.getByText('const answer = 42;')).toBeTruthy();
+  });
+
+  it('preserves full Markdown selection-copy when math and a mermaid block appear together', async () => {
+    mermaidRender.mockResolvedValueOnce({ svg: '<svg data-testid="math-mermaid-svg" />' });
+    const markdown = 'Value $x^2$.\n\n```mermaid\ngraph LR\n  A --> B\n```';
+    const { container } = render(<AgentMarkdown markdown={markdown} />);
+
+    await waitFor(() => expect(screen.getByTestId('math-mermaid-svg')).toBeTruthy());
+
+    const root = container.firstElementChild;
+    if (!(root instanceof HTMLElement)) throw new Error('Expected Markdown container.');
+    const range = document.createRange();
+    range.selectNodeContents(root);
+    expect(copySelection(container, range)).toBe(markdown);
   });
 });
