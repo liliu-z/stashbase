@@ -1,6 +1,5 @@
 import type { ReactNode } from 'react';
 
-import type { EmbedderPort } from '@/features/settings/application/embedder-port';
 import type {
   AgentRuntimePort,
   AppearancePort,
@@ -27,7 +26,7 @@ const SETTINGS_SECTION_IDS = [
 
 export type SettingsSectionId = (typeof SETTINGS_SECTION_IDS)[number];
 
-export type SettingsTarget = SettingsSectionId | 'search' | 'mcp';
+export type SettingsTarget = SettingsSectionId | 'mcp';
 
 export interface SettingsProps {
   voiceModelApi?: VoiceModelPort | undefined;
@@ -38,7 +37,6 @@ export interface SettingsProps {
   notifications?: NotificationPreferencesPort | undefined;
   appearanceApi?: AppearancePort;
   systemTextApi?: SystemTextPort;
-  embedderApi?: EmbedderPort;
   mcpAccessApi?: McpAccessPort;
   onClose: () => void;
   onOpenExternal?: (href: string) => void;

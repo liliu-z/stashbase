@@ -9,24 +9,7 @@
  * operate in Folder-relative terms translate at the route/files boundary;
  * the daemon converts them to MFS namespace-relative DocumentIds.
  */
-import type { SearchHit } from '../shared/search-results.ts';
-import type { EmbedderProvider } from '../shared/embedding.ts';
-
 export type { SearchHit } from '../shared/search-results.ts';
-
-export interface EmbedderRuntimeConfig {
-  /** Supported embedding endpoints. OpenRouter is used only as an
-   *  OpenAI-compatible embeddings endpoint for the fixed 1536d model. */
-  provider: EmbedderProvider;
-  /** Provider API key. */
-  apiKey?: string;
-  /** Optional model override. Defaults are provider-specific. */
-  model?: string;
-  /** Optional dimension override (default 1536). */
-  dimension?: number;
-  /** Optional OpenAI-compatible base URL. Used by OpenRouter. */
-  baseUrl?: string;
-}
 
 export interface IndexUpsertResult {
   /** MFS owns projection content identity and reports whether this accepted
@@ -35,10 +18,10 @@ export interface IndexUpsertResult {
 }
 
 export interface Indexer {
-  /** Register a Folder with the indexer and open its Internal namespace.
-   *  Idempotent — safe to call on every
+  /** Register a Folder with the indexer and open its Internal namespace
+   *  with vector indexing off. Idempotent — safe to call on every
    *  server start for every known folder, and after a daemon respawn. */
-  bindFolder(folder: string, cfg: EmbedderRuntimeConfig): Promise<void>;
+  bindFolder(folder: string): Promise<void>;
 
   /** Stop routing new files for the folder. Existing rows stay
    *  searchable until explicit delete. */
@@ -76,16 +59,6 @@ export interface Indexer {
     newPrefix: string,
     files: Array<{ path: string; content: string }>,
   ): Promise<void>;
-
-  /** Hybrid search. `folder` scopes to one absolute Folder root.
-   *  `pathPrefix?` further narrows
-   *  to chunks whose `source` starts with that prefix — useful when an
-   *  agent wants to ask "only inside cs183b/transcripts/".
-   *  `extensions?` restricts hits to sources with one of the given
-   *  lowercase dot-prefixed extensions; the daemon applies it before
-   *  final top-k selection. Returns at most `topK` hits ordered by
-   *  descending score, with `fileName` absolute. */
-  search(query: string, topK: number, folder: string, pathPrefix?: string, extensions?: string[]): Promise<SearchHit[]>;
 
   /** Lightweight progress check. With a Folder it reports that namespace;
    *  omission aggregates status for non-search maintenance surfaces. */

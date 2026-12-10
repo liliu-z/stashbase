@@ -8,40 +8,6 @@ import { filesystemPath } from '../filesystem-path.ts';
 import type { ExactSearchOptions } from './grep.ts';
 import { createRetrieval } from './index.ts';
 
-test('Retrieval reports unavailable semantic mode without invoking its adapter', async () => {
-  let called = false;
-  const retrieval = createRetrieval({
-    sourceAvailable: async () => true,
-    hasEmbeddingKey: () => false,
-    hybridSearch: async () => {
-      called = true;
-      return [];
-    },
-  });
-
-  assert.deepEqual(
-    await retrieval.search({ mode: 'hybrid', query: 'architecture', folderRoot: '/project' }),
-    { evidence: [], availability: { state: 'unavailable', reason: 'embedding-key-required' }, truncated: false },
-  );
-  assert.equal(called, false);
-});
-
-test('Retrieval reports missing BYOK configuration without invoking vector search', async () => {
-  let called = false;
-  const retrieval = createRetrieval({
-    sourceAvailable: async () => true,
-    hasEmbeddingKey: () => false,
-    hybridSearch: async () => {
-      called = true;
-      return [];
-    },
-  });
-
-  const result = await retrieval.search({ mode: 'hybrid', query: 'architecture', folderRoot: '/project' });
-  assert.deepEqual(result.availability, { state: 'unavailable', reason: 'embedding-key-required' });
-  assert.equal(called, false);
-});
-
 test('Retrieval normalizes keyword matches into flat visible-source evidence', async () => {
   const folderRoot = filesystemPath.absolute('/project');
   const retrieval = createRetrieval({
@@ -58,7 +24,7 @@ test('Retrieval normalizes keyword matches into flat visible-source evidence', a
     }),
   });
 
-  const result = await retrieval.search({ mode: 'grep', query: 'architecture', folderRoot });
+  const result = await retrieval.search({ query: 'architecture', folderRoot });
 
   assert.deepEqual(result, {
     evidence: [
@@ -86,7 +52,6 @@ test('Retrieval applies top_k to keyword evidence and reports truncation', async
   });
 
   const result = await retrieval.search({
-    mode: 'grep',
     query: 'match',
     folderRoot: '/project',
     topK: 1,
@@ -109,7 +74,6 @@ test('Retrieval passes exact scope and source filters to keyword search', async 
   });
 
   await retrieval.search({
-    mode: 'grep',
     query: 'Needle',
     folderRoot: '/project',
     pathPrefix: '/project/research',
@@ -126,72 +90,7 @@ test('Retrieval passes exact scope and source filters to keyword search', async 
   });
 });
 
-test('Retrieval preserves semantic source identity and source-safe locators', async () => {
-  const folderRoot = filesystemPath.absolute('/project');
-  const sourcePath = filesystemPath.join(folderRoot, 'paper.pdf');
-  const retrieval = createRetrieval({
-    sourceAvailable: async () => true,
-    hasEmbeddingKey: () => true,
-    hybridSearch: async () => [{
-      fileName: sourcePath, chunkIndex: 3, content: 'derived evidence', heading: 'Results',
-      startLine: 42, endLine: 45, pdfPage: 7, score: 0.9,
-    }],
-  });
-
-  const result = await retrieval.search({ mode: 'hybrid', query: 'evidence', folderRoot });
-
-  assert.deepEqual(result.evidence, [{
-    sourcePath, snippet: 'derived evidence', heading: 'Results',
-    locator: { line: 42, endLine: 45, page: 7 }, score: 0.9, chunkIndex: 3,
-  }]);
-});
-
-test('Retrieval maps source categories to semantic index extension filters', async () => {
-  let extensions: string[] | undefined;
-  const retrieval = createRetrieval({
-    sourceAvailable: async () => true,
-    hasEmbeddingKey: () => true,
-    hybridSearch: async (_query, _topK, _folderRoot, _pathPrefix, requestedExtensions) => {
-      extensions = requestedExtensions;
-      return [];
-    },
-  });
-
-  await retrieval.search({
-    mode: 'hybrid',
-    query: 'evidence',
-    folderRoot: '/project',
-    types: ['pdf', 'docx'],
-  });
-
-  assert.deepEqual(extensions, ['.pdf', '.docx']);
-});
-
-test('Retrieval remaps scoped semantic legacy-derived hits to their visible source', async () => {
-  const folderRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'stashbase-retrieval-'));
-  const sourcePath = path.join(folderRoot, 'paper.pdf');
-  try {
-    fs.writeFileSync(sourcePath, 'source');
-    const retrieval = createRetrieval({
-      sourceAvailable: async () => true,
-      hasEmbeddingKey: () => true,
-      hybridSearch: async () => [{
-        fileName: path.join(folderRoot, '.paper.pdf.md'), chunkIndex: 0,
-        content: 'derived evidence', heading: '', score: 1,
-      }],
-    });
-
-    const result = await retrieval.search({ mode: 'hybrid', query: 'evidence', folderRoot });
-
-    assert.deepEqual(result.evidence, [{
-      sourcePath: filesystemPath.absolute(sourcePath), snippet: 'derived evidence', heading: '', locator: {}, score: 1, chunkIndex: 0,
-    }]);
-  } finally {
-    fs.rmSync(folderRoot, { recursive: true, force: true });
-  }
-});
-
-test('both retrieval modes reject deleted, cancelled, failed, stale, and incomplete prepared sources', () => {
+test('keyword retrieval rejects deleted, cancelled, failed, stale, and incomplete prepared sources', () => {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'stashbase-retrieval-availability-'));
   try {
     const result = spawnSync(process.execPath, ['--import', 'tsx', '--eval', `(async () => {
@@ -211,19 +110,12 @@ test('both retrieval modes reject deleted, cancelled, failed, stale, and incompl
       const direct = path.join(root, 'note.md');
       fs.writeFileSync(direct, 'needle');
       let source = direct;
-      let legacy = false;
-      const retrieval = createRetrieval({
-        hasEmbeddingKey: () => true,
-        hybridSearch: async () => [{ fileName: legacy ? path.join(root, '.paper.pdf.md') : source,
-          chunkIndex: 0, content: 'needle', heading: '', score: 1 }],
-      });
+      const retrieval = createRetrieval();
       async function expectCount(count, label) {
-        // Keyword mode runs the real Node grep over these files.
-        for (const mode of ['grep', 'hybrid']) {
-          const result = await retrieval.search({ mode, query: 'needle', folderRoot: root });
-          assert.equal(result.evidence.length, count, mode + ': ' + label);
-          if (count) assert.equal(result.evidence[0].sourcePath, filesystemPath.absolute(source));
-        }
+        // Runs the real Node grep over these files.
+        const result = await retrieval.search({ query: 'needle', folderRoot: root });
+        assert.equal(result.evidence.length, count, label);
+        if (count) assert.equal(result.evidence[0].sourcePath, filesystemPath.absolute(source));
       }
       try {
         await expectCount(1, 'live direct source');
@@ -254,14 +146,6 @@ test('both retrieval modes reject deleted, cancelled, failed, stale, and incompl
           fs.writeFileSync(prepared, 'partial output');
           await expectCount(0, name + ' incomplete preparation');
           fs.writeFileSync(prepared, content);
-          if (name === 'paper.pdf') {
-            legacy = true;
-            await expectCount(1, 'legacy hit maps to current visible source');
-            markCancelled(source);
-            await expectCount(0, 'availability checked after legacy remap');
-            clearRecord(source);
-            legacy = false;
-          }
           fs.rmSync(prepared);
           await expectCount(0, name + ' missing preparation');
         }
@@ -297,7 +181,7 @@ test('availability checks each visible source once and filters before keyword to
       matches: [1, 2].map((line) => ({ line, text: 'needle', ranges: [[0, 6] as [number, number]] })),
     })), truncated: false }),
   });
-  const result = await retrieval.search({ mode: 'grep', query: 'needle', folderRoot: '/project', topK: 1 });
+  const result = await retrieval.search({ query: 'needle', folderRoot: '/project', topK: 1 });
   assert.equal(checked.length, 2);
   assert.equal(result.evidence[0]?.sourcePath, filesystemPath.absolute('/project/live.md'));
   assert.equal(result.truncated, true);

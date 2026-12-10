@@ -8,7 +8,6 @@ import {
   accountPort,
   agentRuntimePort,
   appearancePort,
-  embedderPort,
   mcpAccessPort,
 } from '@/test/fakes/settings';
 import { withQueryClient } from '@/test/query';
@@ -27,7 +26,6 @@ function Harness({ initial = 'general' }: { initial?: SettingsTarget }) {
       <ManagedSettings
         agentRuntimeApi={agentRuntimePort()}
         appearanceApi={appearance}
-        embedderApi={embedderPort()}
         mcpAccessApi={mcpAccessPort()}
         onClose={vi.fn()}
         onSectionChange={setSection}
@@ -76,9 +74,7 @@ it('separates preferences and routes account access without losing saved editor 
   await screen.findByRole('heading', { name: 'Account' });
   expect(screen.queryByText('Your agents')).toBeNull();
   await user.click(within(nav).getByRole('button', { name: 'Advanced' }));
-  await user.click(screen.getByRole('button', { name: 'Configure search by meaning' }));
-  await screen.findByPlaceholderText('Paste your API key');
-  await user.click(screen.getByRole('button', { name: 'Back to Advanced' }));
+  expect(screen.queryByText('Search by meaning')).toBeNull();
   await user.click(screen.getByRole('button', { name: 'Configure external apps' }));
   await screen.findByRole('button', { name: 'Copy configuration' });
   expect(screen.queryByRole('button', { name: 'Show token' })).toBeNull();
@@ -86,9 +82,9 @@ it('separates preferences and routes account access without losing saved editor 
   expect(screen.getByRole('button', { name: 'Show token' })).toBeDefined();
 });
 
-it('opens the search configuration directly and can return to the Advanced index', async () => {
-  withQueryClient(<Harness initial="search" />);
-  await screen.findByPlaceholderText('Paste your API key');
+it('opens the external apps configuration directly and can return to the Advanced index', async () => {
+  withQueryClient(<Harness initial="mcp" />);
+  await screen.findByRole('button', { name: 'Copy configuration' });
   await userEvent.setup().click(screen.getByRole('button', { name: 'Back to Advanced' }));
   expect(screen.getByRole('button', { name: 'Configure external apps' })).toBeDefined();
 });

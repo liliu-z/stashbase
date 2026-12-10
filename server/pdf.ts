@@ -186,8 +186,8 @@ function originalForLegacyDerivedNote(noteRel: string, baseAbs: string): string 
  *    • any normal file → unchanged.
  *
  *  `rel` is relative to `baseAbs` for GUI routes, and may already be absolute
- *  for project/MCP routes. Centralised here so `/api/search`,
- *  `/api/keyword-search`, and `/api/project/search` can't drift apart. */
+ *  for project/MCP routes. Centralised here so `/api/keyword-search`
+ *  and `/api/project/search` can't drift apart. */
 export function displayPathForHit(rel: string, baseAbs: string): string | null {
   const source = originalForDerivedNote(rel, baseAbs);
   if (source) return source;

@@ -2,7 +2,7 @@ import { withAgentProjectScope } from '../project-request-scope.ts';
 /**
  * Project routes. External agents talk in absolute source paths because
  * they may run in sandboxes that cannot read the user's local filesystem.
- * These routes are the host-side bridge for semantic retrieval, index status,
+ * These routes are the host-side bridge for project search, index status,
  * orientation, project rules, and file CRUD.
  */
 import express from 'express';
@@ -17,12 +17,13 @@ import { createProjectOperations, type ProjectOperations } from '../project-oper
 import { diagnoseFileWrite } from '../write-diagnostics.ts';
 import { writeDiagnosticStep } from '../write-diagnostic-context.ts';
 import {
+  isRetiredSearchMode,
   parseSearchMode,
-  toRetrievalMode,
-  toSearchMode,
   parseSearchTypes,
   SEARCH_MODE_VALIDATION_ERROR,
   SEARCH_TYPES_VALIDATION_ERROR,
+  SEMANTIC_SEARCH_RETIRED_CODE,
+  SEMANTIC_SEARCH_RETIRED_ERROR,
 } from '../../shared/search-types.ts';
 
 const log = logger('routes/project-files');
@@ -72,7 +73,7 @@ export function mount(app: express.Express, operations: ProjectOperations = crea
 
   // Unified source search over one explicit or attributed Folder (optional
   // `path_prefix` and source `types` filters). Powers MCP's
-  // `search_project`; omitted mode uses the current embedding configuration.
+  // `search_project`; keyword is the only mode, so `mode` may be omitted.
   // Hidden derived text is searched but always
   // remapped to its visible source identity.
   app.post('/api/project/search', async (req, res) => {
@@ -88,8 +89,13 @@ export function mount(app: express.Express, operations: ProjectOperations = crea
           code: 'INVALID_SEARCH_TYPES',
         });
       }
-      const mode = parseSearchMode(req.body?.mode);
-      if (mode === null) {
+      if (isRetiredSearchMode(req.body?.mode)) {
+        return res.status(400).json({
+          error: SEMANTIC_SEARCH_RETIRED_ERROR,
+          code: SEMANTIC_SEARCH_RETIRED_CODE,
+        });
+      }
+      if (parseSearchMode(req.body?.mode) === null) {
         return res.status(400).json({
           error: SEARCH_MODE_VALIDATION_ERROR,
           code: 'INVALID_SEARCH_MODE',
@@ -101,7 +107,6 @@ export function mount(app: express.Express, operations: ProjectOperations = crea
         folder: req.body?.folder,
         pathPrefix: req.body?.path_prefix,
         types,
-        mode: toRetrievalMode(mode),
         caseStrict: req.body?.case_strict === true,
         wholeWord: req.body?.whole_word === true,
         // Session identity constrains project scope. Older native MCP hosts
@@ -109,7 +114,7 @@ export function mount(app: express.Express, operations: ProjectOperations = crea
         agentSessionId: req.header(AGENT_SESSION_ID_HEADER),
         windowId: req.header('x-stashbase-window-id'),
       }, closed.signal);
-      res.json({ ...result, mode: toSearchMode(result.mode) });
+      res.json({ ...result, mode: 'keyword' });
     } catch (err: unknown) {
       if (closed.signal.aborted) return;
       sendError(res, err);

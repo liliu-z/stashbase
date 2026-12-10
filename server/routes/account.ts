@@ -1,6 +1,6 @@
 import { hostedBillingChangeRequestSchema } from '../../shared/protocols/http/agent-runtime.ts';
 import express from 'express';
-import { emailProofSchema, emailSendSchema, emailVerifySchema, emailFlowSchema, accountLinkActionSchema } from '../../shared/protocols/http/embedder.ts';
+import { emailProofSchema, emailSendSchema, emailVerifySchema, emailFlowSchema, accountLinkActionSchema } from '../../shared/protocols/http/account.ts';
 import { getHostedAccountSession, markAccountOfferSeen, resetAccountOffers } from '../app-config.ts';
 import {
   assertHostedGeneration,

@@ -21,14 +21,14 @@ import { writeDiagnosticErrorIds } from '../server/write-diagnostic-context.ts';
 import { parseProjectFileLineBound } from '../server/project-file-reader.ts';
 import { createHttpProjectOperations } from './project-operations-http.ts';
 import {
+  isRetiredSearchMode,
   parseSearchMode,
-  toRetrievalMode,
-  toSearchMode,
   parseSearchTypes,
   SEARCH_MODE_VALIDATION_ERROR,
   SEARCH_MODES,
   SEARCH_TYPE_CATEGORIES,
   SEARCH_TYPES_VALIDATION_ERROR,
+  SEMANTIC_SEARCH_RETIRED_ERROR,
 } from '../shared/search-types.ts';
 
 export interface ProjectMcpServerOptions {
@@ -92,8 +92,13 @@ export function createProjectMcpServer(opts: ProjectMcpServerOptions): Server {
         };
       }
       const types = args.types == null ? undefined : parsedTypes;
-      const mode = parseSearchMode(args.mode);
-      if (mode === null) {
+      if (isRetiredSearchMode(args.mode)) {
+        return {
+          content: [{ type: 'text', text: SEMANTIC_SEARCH_RETIRED_ERROR }],
+          isError: true,
+        };
+      }
+      if (parseSearchMode(args.mode) === null) {
         return {
           content: [{ type: 'text', text: SEARCH_MODE_VALIDATION_ERROR }],
           isError: true,
@@ -105,15 +110,14 @@ export function createProjectMcpServer(opts: ProjectMcpServerOptions): Server {
         1,
         Math.min(MAX_TOP_K, Math.floor(typeof args.top_k === 'number' ? args.top_k : DEFAULT_TOP_K)),
       );
-      const searchResult = await operations.search({ query, topK: k, folder, pathPrefix, types, mode: toRetrievalMode(mode), caseStrict, wholeWord });
+      const searchResult = await operations.search({ query, topK: k, folder, pathPrefix, types, caseStrict, wholeWord });
       const hits = annotateSearchHitsForMcp(searchResult.hits);
-      const effectiveMode = toSearchMode(searchResult.mode);
       return {
         content: [{
           type: 'text',
           text: JSON.stringify({
             query,
-            mode: effectiveMode,
+            mode: 'keyword',
             folder: searchResult.folder,
             path_prefix: pathPrefix ?? null,
             types: types ?? null,
@@ -250,7 +254,7 @@ const BUILTIN_TOOLS = [
         'Return StashBase project locations as `{folder_home, folders}`, where `folder_home` is the ' +
         'default new-folder location and `folders` lists "Your ' +
         'Folders", each with an ABSOLUTE `path` (the identity the file tools and ' +
-        'search_project use), a display `name`, and the embedder provider. Folders can ' +
+        'search_project use) and a display `name`. Folders can ' +
         'live anywhere on disk. Sandboxed runtime filesystem tools may not be able to ' +
         'see these host paths; the StashBase file tools operate on them.',
       inputSchema: { type: 'object', properties: {}, additionalProperties: false },
@@ -362,7 +366,7 @@ const BUILTIN_TOOLS = [
       description:
         'Rename or move a file within the same folder. Keeps note attachment bundles together, ' +
         'regenerates PDF/image searchable text when needed, optionally cascades Markdown/HTML links, ' +
-        'and replaces the old MFS document identity. The new identity may be embedded again.',
+        'and replaces the old search index identity.',
       inputSchema: {
         type: 'object',
         properties: {
@@ -392,31 +396,25 @@ const BUILTIN_TOOLS = [
       name: 'search_project',
       description:
         'Search one registered project, including current prepared text for PDFs, DOCX, and images. ' +
-        'Omit `mode` to use hybrid retrieval when an embedding key is configured, or grep otherwise. ' +
-        'Two explicit modes: `semantic` searches by meaning — hybrid ' +
-        '(vector + full-text) retrieval that needs an embedding provider set up in StashBase; `keyword` is ' +
-        'exact literal search over the project\'s current files and prepared text for identifiers, error codes, config keys, or quoted ' +
-        'phrases that meaning-based matching may blur, and it works without any setup. ' +
-        'Explicit `semantic` requires a key and reports configuration or provider errors without silently changing strategy. ' +
-        'The response `mode` reports the strategy used in the same wire vocabulary. ' +
+        'Search is exact literal (keyword) matching over the project\'s current files and prepared text, ' +
+        'so query with the words, names, identifiers, error codes, or phrases you expect in the text. ' +
+        'It needs no setup. `mode` may be omitted; the only mode is `keyword`. ' +
         'Every request searches one Folder. A Folder Chat may omit `folder` to use its bound Folder; ' +
         'External clients must pass an absolute root from `list_projects` as `folder`. ' +
         'A bound Chat cannot override its project. Only external clients can select another registered project per request. ' +
         'The response `folder` reports the effective root. For finer control, `path_prefix` restricts hits to sources ' +
         'starting with that prefix (e.g. "/Users/me/notes/transcripts/"). Each hit returns the absolute file path, ' +
-        'the matching content, optional heading and source line range, and (in `semantic` mode) a fused ' +
-        'relevance score. PDF hits include a `read_hint`; use `read_file` on the PDF path to get ' +
+        'the matching content, and optional heading and source line range. PDF hits include a `read_hint`; use `read_file` on the PDF path to get ' +
         'extracted Markdown. Read full text documents with `read_file`.',
       inputSchema: {
         type: 'object',
         properties: {
-          query: { type: 'string', description: 'Natural-language query for `semantic` mode (search by meaning) or literal text for `keyword` mode.' },
+          query: { type: 'string', description: 'Literal text to find in the project files.' },
           mode: {
             type: 'string',
             enum: [...SEARCH_MODES],
             description:
-              'Omit to select from current key configuration. "semantic" searches by meaning and needs an embedding provider set up in StashBase. ' +
-              '"keyword" is exact literal matching over source and prepared text and works without setup.',
+              'Optional. "keyword" (the default and only mode) is exact literal matching over source and prepared text.',
           },
           folder: {
             type: 'string',
@@ -495,8 +493,7 @@ const BUILTIN_TOOLS = [
         'You do NOT need to say what changed: the sweep offers every admitted text ' +
         'projection to MFS, which identifies unchanged content, and removes identities ' +
         'missing from disk. A rename is reported as an old removal plus a new add or update. ' +
-        'Requires `folder`, the absolute root of one registered project. Only that folder is traversed. Unchanged content spends no embedding tokens; renamed documents may ' +
-        'be embedded again under their new MFS identity. ' +
+        'Requires `folder`, the absolute root of one registered project. Only that folder is traversed. ' +
         'Returns `{folders: [{folder, added, modified, removed, failed}], ' +
         'total, indexed, pendingCount, pending, upToDate}` — the totals come from a ' +
         'same-project index-status check run after the sweep.',

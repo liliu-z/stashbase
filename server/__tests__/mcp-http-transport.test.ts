@@ -30,7 +30,6 @@ const callRequest = {
 
 test('HTTP transport enforces the live Settings token and preserves the shared tool surface', async () => {
   let token = 'a'.repeat(64);
-  let configured = false;
   let searchInput: Record<string, unknown> | undefined;
   let stdioSearchBody: Record<string, unknown> | undefined;
   let readInput: { path: unknown; range: unknown } | undefined;
@@ -77,7 +76,6 @@ test('HTTP transport enforces the live Settings token and preserves the shared t
     webBase: base,
     getToken: () => token,
     operations: createProjectOperations({
-      hasEmbeddingKey: () => configured,
       getProjectInfo: () => ({ folder_home: '/tmp', folders: [] }),
       normalizeSearchScope: async (_folder, pathPrefix) => ({
         folderRoot: '/tmp',
@@ -123,7 +121,8 @@ test('HTTP transport enforces the live Settings token and preserves the shared t
       searchTool.inputSchema.properties.types.items.enum,
       ['notes', 'data', 'pdf', 'image', 'docx'],
     );
-    assert.deepEqual(searchTool.inputSchema.properties.mode.enum, ['semantic', 'keyword']);
+    assert.deepEqual(searchTool.inputSchema.properties.mode.enum, ['keyword']);
+    assert.doesNotMatch(searchTool.description, /semantic|embedding/i);
     assert.equal(searchTool.inputSchema.properties.scope, undefined);
     assert.match(searchTool.description, /Every request searches one Folder/);
     for (const name of ['read_file', 'write_file', 'edit_file']) {
@@ -196,7 +195,6 @@ test('HTTP transport enforces the live Settings token and preserves the shared t
     }, token);
     assert.equal(searched.status, 200);
     assert.deepEqual(searchInput, {
-      mode: 'grep',
       query: 'ExactMatch',
       topK: 3,
       folderRoot: '/tmp',
@@ -210,16 +208,24 @@ test('HTTP transport enforces the live Settings token and preserves the shared t
     assert.equal(searchPayload.top_k, 3);
     assert.deepEqual(searchPayload.types, ['pdf', 'docx']);
 
-    for (const hasKey of [false, true, false]) {
-      configured = hasKey;
-      const automatic = await post(base, {
-        jsonrpc: '2.0', id: 40, method: 'tools/call',
-        params: { name: 'search_project', arguments: { query: 'draft', folder: '/tmp' } },
-      }, token);
-      assert.equal(automatic.status, 200);
-      assert.equal(searchInput?.mode, hasKey ? 'hybrid' : 'grep');
-      assert.equal(JSON.parse(automatic.body.result.content[0].text).mode, hasKey ? 'semantic' : 'keyword');
-    }
+    const automatic = await post(base, {
+      jsonrpc: '2.0', id: 40, method: 'tools/call',
+      params: { name: 'search_project', arguments: { query: 'draft', folder: '/tmp' } },
+    }, token);
+    assert.equal(automatic.status, 200);
+    assert.equal(searchInput?.query, 'draft');
+    assert.equal(JSON.parse(automatic.body.result.content[0].text).mode, 'keyword');
+
+    // Search by meaning was retired: an old client gets a clear error, not a search.
+    searchInput = undefined;
+    const retired = await post(base, {
+      jsonrpc: '2.0', id: 41, method: 'tools/call',
+      params: { name: 'search_project', arguments: { query: 'draft', folder: '/tmp', mode: 'semantic' } },
+    }, token);
+    assert.equal(retired.status, 200);
+    assert.equal(retired.body.result.isError, true);
+    assert.match(retired.body.result.content[0].text, /Search by meaning was removed.*keyword/);
+    assert.equal(searchInput, undefined);
 
     const invalidSearch = await post(base, {
       jsonrpc: '2.0',
@@ -270,7 +276,6 @@ test('HTTP transport enforces the live Settings token and preserves the shared t
       top_k: 4,
       folder: '/tmp',
       types: ['image'],
-      mode: 'keyword',
       case_strict: true,
       whole_word: true,
     });
@@ -278,9 +283,8 @@ test('HTTP transport enforces the live Settings token and preserves the shared t
     assert.equal(stdioPayload.mode, 'keyword');
     assert.equal(stdioPayload.top_k, 4);
     assert.deepEqual(stdioPayload.types, ['image']);
-    const automaticStdio = await runStdio(address.port, true);
+    // The stdio host searches by keyword and no longer forwards a mode.
     assert.equal('mode' in (stdioSearchBody ?? {}), false);
-    assert.equal(JSON.parse(automaticStdio.searched.result.content[0].text).mode, 'keyword');
     assert.deepEqual(stdioReadQuery, { path: '/tmp/notes.md', offset: '2', limit: '1' });
     const stdioReadPayload = JSON.parse(stdio.read.result.content[0].text);
     assert.deepEqual(stdioReadPayload, {
@@ -373,7 +377,7 @@ async function waitForJsonLines(read: () => string, count: number): Promise<any[
   throw new Error(`timed out waiting for ${count} JSON lines: ${read()}`);
 }
 
-async function runStdio(port: number, omitMode = false): Promise<{
+async function runStdio(port: number): Promise<{
   initialized: any;
   listed: any;
   called: any;
@@ -405,7 +409,7 @@ async function runStdio(port: number, omitMode = false): Promise<{
       name: 'search_project',
       arguments: {
         query: 'diagram',
-        ...(omitMode ? {} : { mode: 'keyword' }),
+        mode: 'keyword',
         folder: '/tmp',
         types: ['image'],
         case_strict: true,

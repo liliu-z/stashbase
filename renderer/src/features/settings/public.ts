@@ -6,14 +6,11 @@ export {
   type McpAccessPort,
   type SystemTextPort,
 } from './application/ports';
-export { type EmbedderPort } from './application/embedder-port';
 export { createAccountAdapter } from './infrastructure/account-api';
 export { createAgentRuntimeAdapter } from './infrastructure/agent-runtime-api';
 export { createMcpAccessAdapter } from './infrastructure/mcp-access-api';
-export { createEmbedderAdapter } from './infrastructure/embedder-api';
 export { createAppearanceAdapter } from './infrastructure/appearance-api';
 export { createSystemTextAdapter } from './infrastructure/system-text';
-export { useSearchKeyConfigured } from './hooks/use-embedder';
 export { useAccountView } from './hooks/account-context';
 export { AccountProvider } from './ui/account/account-provider';
 export { useAccountOffers } from './hooks/use-account-offers';

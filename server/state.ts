@@ -11,7 +11,7 @@
  * indexer without picking up the whole route registration kitchen sink.
  */
 import { MfsIndexer } from './indexer.mfs.ts';
-import type { Indexer, EmbedderRuntimeConfig } from './indexer.ts';
+import type { Indexer } from './indexer.ts';
 import {
   getCurrentFolder,
   getRecentFolders,
@@ -21,9 +21,8 @@ import {
   runWithWindowId,
 } from './folder.ts';
 import { filesystemPath } from './filesystem-path.ts';
-import { getEmbedderConfig } from './app-config.ts';
 import { discoverFolderSources, SLOW_RECONCILE_MS, syncIndex, type SyncResult } from './sync.ts';
-import { getDaemon, isMfsDaemonRetiringError } from './mfs-daemon.ts';
+import { isMfsDaemonRetiringError } from './mfs-daemon.ts';
 import { noteTreeChanged } from './watcher.ts';
 import { logger, errorMessage } from './log.ts';
 
@@ -76,24 +75,10 @@ export async function deleteFolderRuntimeState(folderRoot: string): Promise<void
   folderSyncGeneration.set(root, currentFolderSyncGeneration(folderRoot) + 1);
 }
 
-/** Resolve the active BYOK runtime config, or null when no key is configured.
- * @public Exercised inside isolated child processes in app-config.test.ts. */
-export function resolveEmbedderRuntime(): EmbedderRuntimeConfig | null {
-  const cfg = getEmbedderConfig();
-  if (!cfg.apiKey) return null;
-  return {
-    provider: cfg.provider,
-    apiKey: cfg.apiKey,
-    model: cfg.model,
-    dimension: cfg.dimension,
-    baseUrl: cfg.baseUrl,
-  };
-}
-
-/** Collect the registered project roots for daemon binding and reconciliation.
- *  Idempotent on the bind side; safe to call once at server startup. Without
- *  an embedding key each Internal namespace is created with vector indexing
- *  off, so exact retrieval and projection maintenance stay available. */
+/** Collect the registered project roots for daemon binding. Idempotent on the
+ *  bind side; safe to call once at server startup. Folders are bound without
+ *  an embedding key, so each Internal namespace keeps vector indexing off
+ *  (search by meaning is retired) while projection maintenance continues. */
 function projectFolderRoots(): string[] {
   // Registered project folders can live anywhere
   // on disk. Bind every member's absolute root so its namespace can reconcile
@@ -115,56 +100,19 @@ export async function bootBindAllFolders(): Promise<void> {
     return;
   }
   log.info(`boot bind: ${roots.length} folder(s)`);
-  const cfg = resolveEmbedderRuntime() ?? {
-    provider: getEmbedderConfig().provider,
-  };
   for (const root of roots) {
     try {
-      await indexer.bindFolder(root, cfg);
+      await indexer.bindFolder(root);
     } catch (err: unknown) {
       log.warn(`boot bind ${root} failed:`, err);
     }
   }
 }
 
-/** Reconcile every project member without changing the active window folder.
- *  Only the embedding-key backfill uses this: a newly saved key should embed
- *  every registered Folder, not just the open one. Boot deliberately does not
- *  call it; ordinary reconcile is folder-explicit and runs when a window opens
- *  a Folder. */
-export async function reconcileProjectFolders(reason: string): Promise<void> {
-  const roots = projectFolderRoots();
-  if (roots.length === 0) return;
-  log.info(`project reconcile: ${roots.length} folder(s) (${reason})`);
-  for (const root of roots) {
-    try {
-      await syncFolderNow(root, { reason, fresh: true });
-    } catch (err: unknown) {
-      log.warn(`project reconcile ${root} failed:`, err);
-    }
-  }
-}
-
-/** Tear down the Python daemon after global runtime config changes.
- *  `forgetBindings` is important for embedding key changes: bindings replay
- *  during daemon startup carry credentials, so stale entries could
- *  recreate the embedder with the old key before the fresh bind lands. */
-export async function resetIndexerRuntime(opts: { forgetBindings?: boolean } = {}): Promise<void> {
-  await indexer.close();
-  if (opts.forgetBindings) getDaemon().forgetBindings();
-}
-
-/** Bind the indexer to a folder using the configured embedder. Called on
- *  every folder switch (idempotent). Doesn't trigger sync — caller's
- *  responsibility via `scheduleIndexerSync`. Without a key the folder remains
- *  bound for grep; vector indexing is disabled. */
+/** Bind the indexer to a folder. Called on every folder switch (idempotent).
+ *  Doesn't trigger sync — caller's responsibility via `scheduleIndexerSync`. */
 export async function bindIndexerForFolder(folderAbs: string): Promise<void> {
-  const cfg = resolveEmbedderRuntime();
-  const runtime = cfg ?? { provider: getEmbedderConfig().provider };
-  if (!cfg) {
-    log.info(`embedder: no provider key configured — ${folderAbs} bound for keyword search; add an OpenAI or OpenRouter key for search by meaning`);
-  }
-  await indexer.bindFolder(filesystemPath.absolute(folderAbs), runtime);
+  await indexer.bindFolder(filesystemPath.absolute(folderAbs));
 }
 
 // Serialise indexer bind + sync so rapid folder switches don't race. The

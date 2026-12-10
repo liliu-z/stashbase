@@ -16,11 +16,10 @@ const wire = {
   indexed: 2,
   orphaned: [],
   orphanedCount: 0,
-  pending: ['notes.md'],
+  pending: [],
   pendingConversions: ['a.pdf'],
-  pendingCount: 1,
+  pendingCount: 0,
   preparationFailures: [],
-  semanticIndexing: { state: 'indexing' },
   total: 5,
   treeVersion: 9,
   upToDate: false,
@@ -28,7 +27,7 @@ const wire = {
 };
 
 describe('preparation status API', () => {
-  it('requests the explicit folder and maps the semantic block', async () => {
+  it('requests the explicit folder and maps the status', async () => {
     const request = vi.fn(async () => ({ body: wire, status: 200 }));
     const status = await createPreparationStatusAdapter({ request }).load(
       '/project/research',
@@ -38,7 +37,6 @@ describe('preparation status API', () => {
       expect.objectContaining({ path: '/api/index-status?folder=%2Fproject%2Fresearch' }),
     );
     expect(status.conversionProgress['a.pdf']?.phase).toBe('queued');
-    expect(status.semantic).toEqual({ partial: false, remaining: 1, state: 'indexing' });
     expect(status.indexSettled).toBe(true);
     expect(status.indexWarning).toEqual({
       at: '2026-09-09T00:00:00.000Z',
@@ -65,23 +63,6 @@ describe('preparation status API', () => {
       true,
       undefined,
     ]);
-  });
-
-  it('folds a partial daemon state into the variant that carries what it means', async () => {
-    const partial = {
-      ...wire,
-      semanticIndexing: { state: 'partial-indexing' },
-      visibleIndexingSettled: false,
-    };
-    const request = vi.fn(async () => ({ body: partial, status: 200 }));
-
-    const status = await createPreparationStatusAdapter({ request }).load(
-      '/project/research',
-      new AbortController().signal,
-    );
-
-    expect(status.semantic).toEqual({ partial: true, remaining: 1, state: 'indexing' });
-    expect(status.indexSettled).toBe(false);
   });
 
   it('classifies a lost folder scope and an invalid body', async () => {

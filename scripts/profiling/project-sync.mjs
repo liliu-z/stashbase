@@ -18,7 +18,7 @@ const [
   { derivedHtmlFor, derivedNoteFor, registerDerivedSource },
   { registerProjectFolderAsync },
   { mount },
-  { indexer, resolveEmbedderRuntime },
+  { indexer },
   { closeStateDb },
   { noteTreeChanged },
 ] = await Promise.all([
@@ -30,7 +30,6 @@ const [
   import('../../server/state-db.ts'),
   import('../../server/watcher.ts'),
 ]);
-assert.equal(resolveEmbedderRuntime(), null, 'No embedding provider should be configured.');
 const options = parseArguments(process.argv.slice(2), { label: 'after', runs: 2, files: 1200, requests: 4 });
 for (const [name, minimum] of [['runs', 0], ['files', 6], ['requests', 2]]) {
   assert.ok(Number.isSafeInteger(options[name]) && options[name] >= minimum, `Invalid --${name}`);

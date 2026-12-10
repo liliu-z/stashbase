@@ -134,10 +134,7 @@ test('reconcile admits sources beneath a hidden cloud parent while excluding hid
   t.after(() => fs.rmSync(scratch, { recursive: true, force: true }));
 
   const calls: Array<{ op: string; path: string }> = [];
-  t.mock.method(getDaemon(), 'knownBindings', () => new Map([
-    [root, { provider: 'openai' as const }],
-    [nested, { provider: 'openai' as const }],
-  ]));
+  t.mock.method(getDaemon(), 'knownBindings', () => [root, nested]);
   t.mock.method(getDaemon(), 'call', async (op: string, args: Record<string, unknown>) => {
     calls.push({ op, path: String(args.path) });
     return { outcome: 'added', total_ms: 1 };

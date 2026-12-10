@@ -31,20 +31,6 @@ export const preparationFailureSchema = z
   })
   .strict();
 
-export const semanticIndexingStateSchema = z.enum([
-  'disabled',
-  'indexing',
-  'partial-indexing',
-  'ready',
-  'failed',
-]);
-
-const semanticIndexingStatusSchema = z
-  .object({
-    state: semanticIndexingStateSchema,
-  })
-  .strict();
-
 const indexWarningSchema = z
   .object({ at: z.string().min(1).max(64), message: z.string().max(4096) })
   .strict();
@@ -72,9 +58,8 @@ export const indexStatusResponseSchema = z
     /** Index rows whose source is gone from disk. */
     orphaned: z.array(z.string()).max(100_000),
     orphanedCount: countSchema,
-    /** UI-visible sources waiting to be embedded, as display paths. Empty
-     *  whenever semantic indexing is unavailable — unlike the indexer's own
-     *  `pending`, which is absolute and unfiltered. */
+    /** UI-visible sources waiting to be embedded. Always empty since search
+     *  by meaning was retired; kept so the response shape stays stable. */
     pending: z.array(relativePathSchema).max(100_000),
     /** Sources that are queued or running. */
     pendingConversions: z.array(relativePathSchema).max(100_000),
@@ -82,7 +67,6 @@ export const indexStatusResponseSchema = z
     /** Persistent preparation failures; survive app restart (AppData
      *  `state.db`). Drive row markers, viewer banners, and Reprocess. */
     preparationFailures: z.array(preparationFailureSchema).max(100_000),
-    semanticIndexing: semanticIndexingStatusSchema,
     /** Files on disk that look indexable. */
     total: countSchema,
     /** Bumped on every external fs event (after self-write filtering); the

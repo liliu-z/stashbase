@@ -28,7 +28,7 @@ import {
 
 // Type re-exports so existing `from './folder.ts'` type imports keep
 // working; the values live in app-config.ts.
-export type { EmbedderProvider, RecentFolder } from './app-config.ts';
+export type { RecentFolder } from './app-config.ts';
 
 const log = logger('folder');
 
@@ -639,7 +639,3 @@ export function setRecentFavorite(absPath: string, favorite: boolean): boolean {
   writeConfigStrict(cfg);
   return true;
 }
-
-// ---------- API key (global) ----------
-
-/** Returns the user's stored embedding key, or undefined if none. */

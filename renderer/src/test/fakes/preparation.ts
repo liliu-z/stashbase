@@ -8,8 +8,7 @@ import type { FolderIndexStatus } from '@/shared/domain/folder-index-status';
 
 import { RESEARCH_FOLDER } from './workspace';
 
-/** A settled folder: nothing queued, nothing failed, search by meaning unavailable
- *  until a test turns it on. */
+/** A settled folder: nothing queued, nothing failed, no warning. */
 export function folderIndexStatus(overrides: Partial<FolderIndexStatus> = {}): FolderIndexStatus {
   return {
     conversionProgress: {},
@@ -21,7 +20,6 @@ export function folderIndexStatus(overrides: Partial<FolderIndexStatus> = {}): F
     indexed: 0,
     pendingConversions: [],
     preparationFailures: [],
-    semantic: { state: 'not-set-up' },
     total: 0,
     treeVersion: 1,
     ...overrides,

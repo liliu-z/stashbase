@@ -21,11 +21,9 @@ import { logger } from './log.ts';
 import { getDaemon } from './mfs-daemon.ts';
 import { filesystemPath } from './filesystem-path.ts';
 import type {
-  EmbedderRuntimeConfig,
   IndexUpsertResult,
   Indexer,
   IndexerStatus,
-  SearchHit,
 } from './indexer.ts';
 
 const log = logger('index');
@@ -67,24 +65,14 @@ export function prepareForIndex(filePath: string, content: string): string {
   return content;
 }
 
-interface DaemonHit {
-  path: string;
-  chunk_index: number;
-  chunk_text: string;
-  start_line?: number;
-  end_line?: number;
-  score: number;
-  metadata?: Record<string, unknown>;
-}
-
 export class MfsIndexer implements Indexer {
-  private loggedBindings = new Map<string, string>();
+  private loggedBindings = new Set<string>();
   /** Apply source exclusions inside the owning Folder, never to its absolute
    * path: cloud providers may place a project beneath a dot-directory. */
   private sourceRelativePath(sourcePath: string): string {
     let owner: string | null = null;
     let relative: string | null = null;
-    for (const folder of getDaemon().knownBindings().keys()) {
+    for (const folder of getDaemon().knownBindings()) {
       const candidate = filesystemPath.relative(folder, sourcePath);
       if (candidate === null) continue;
       if (owner === null || filesystemPath.identity(folder).length > filesystemPath.identity(owner).length) {
@@ -100,29 +88,21 @@ export class MfsIndexer implements Indexer {
    * a binding error. */
   private hasBindingFor(sourcePath: string): boolean {
     const source = normalizeDaemonPath(sourcePath);
-    for (const folder of getDaemon().knownBindings().keys()) {
+    for (const folder of getDaemon().knownBindings()) {
       if (filesystemPath.relative(folder, source) !== null) return true;
     }
     return false;
   }
 
-  async bindFolder(folder: string, cfg: EmbedderRuntimeConfig): Promise<void> {
-    const daemon = getDaemon();
+  async bindFolder(folder: string): Promise<void> {
     const source = normalizeDaemonPath(folder);
     const key = filesystemPath.identity(source);
-    await daemon.bindFolder(source, {
-      provider: cfg.provider,
-      apiKey: cfg.apiKey,
-      model: cfg.model,
-      dimension: cfg.dimension,
-      baseUrl: cfg.baseUrl,
-    });
-    const bindingKey = `${cfg.provider}:${cfg.model ?? ''}:${cfg.dimension ?? ''}:${cfg.baseUrl ?? ''}`;
-    if (this.loggedBindings.get(key) === bindingKey) {
-      log.debug(`bound ${source} → ${cfg.provider}`);
+    await getDaemon().bindFolder(source);
+    if (this.loggedBindings.has(key)) {
+      log.debug(`bound ${source}`);
     } else {
-      this.loggedBindings.set(key, bindingKey);
-      log.info(`bound ${source} → ${cfg.provider}`);
+      this.loggedBindings.add(key);
+      log.info(`bound ${source}`);
     }
   }
 
@@ -248,30 +228,6 @@ export class MfsIndexer implements Indexer {
       }
       await this.upsertFile(filesystemPath.join(newRoot, rel), file.content);
     }
-  }
-
-  async search(query: string, topK: number, folder: string, pathPrefix?: string, extensions?: string[]): Promise<SearchHit[]> {
-    const args: Record<string, unknown> = {
-      query,
-      top_k: topK,
-      ...await daemonFolderScope(folder, pathPrefix),
-    };
-    if (extensions && extensions.length > 0) args.extensions = extensions;
-    const res = await getDaemon().call<{ hits: DaemonHit[] }>('search', args);
-    return res.hits.map((h) => ({
-      fileName: normalizeDaemonPath(h.path),
-      chunkIndex: h.chunk_index,
-      content: h.chunk_text,
-      // MFS markdown chunker stuffs heading info into metadata; lift it
-      // to a top-level `heading` field so the external SearchHit contract
-      // stays format-agnostic.
-      heading: typeof h.metadata?.heading_text === 'string'
-        ? (h.metadata.heading_text as string)
-        : '',
-      startLine: h.start_line,
-      endLine: h.end_line,
-      score: h.score,
-    }));
   }
 
   async status(folder?: string): Promise<IndexerStatus> {

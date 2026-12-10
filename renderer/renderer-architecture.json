@@ -69,7 +69,7 @@
     "shared/protocols/http/appearance.ts",
     "shared/protocols/http/turn-changes.ts",
     "shared/protocols/http/telemetry.ts",
-    "shared/protocols/http/embedder.ts",
+    "shared/protocols/http/account.ts",
     "shared/protocols/http/external-files.ts",
     "shared/protocols/http/files.ts",
     "shared/protocols/http/gallery.ts",
@@ -84,7 +84,6 @@
     "shared/protocols/http/preparation.ts",
     "shared/protocols/http/search.ts",
     "shared/protocols/http/speech.ts",
-    "shared/protocols/http/semantic-search.ts",
     "shared/protocols/http/workspace-preferences.ts",
     "shared/protocols/websocket/agent-session.ts"
   ]

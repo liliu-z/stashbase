@@ -2,9 +2,9 @@
  * The signed-in StashBase account as the renderer reasons about it: who is
  * signed in, and how a browser sign-in ends.
  *
- * Signing in identifies the bundled Agent's free or subscribed credits. Search
- * by meaning runs on a key the reader brings, so no fact here says anything
- * about search, and no search surface reads the account.
+ * Signing in identifies the bundled Agent's free or subscribed credits. No
+ * fact here says anything about search, and no search surface reads the
+ * account.
  */
 
 /** A banner about the account: sign in while signed out. */

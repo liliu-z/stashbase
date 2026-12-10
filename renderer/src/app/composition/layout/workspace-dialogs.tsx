@@ -71,7 +71,6 @@ export function WorkspaceDialogs({
         appearanceApi={dependencies.settings.appearanceApi}
         systemTextApi={dependencies.settings.systemTextApi}
         telemetryApi={dependencies.settings.telemetryApi}
-        embedderApi={dependencies.settings.embedderApi}
         mcpAccessApi={dependencies.settings.mcpAccessApi}
         onClose={settings.close}
         onOpenExternal={(href) => void dependencies.documents.openExternal(href)}
