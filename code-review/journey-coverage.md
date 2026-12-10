@@ -2068,7 +2068,7 @@ pymupdf4llm defect when OCR finds no text on a page. macOS was not run.
 
 **Rich PDF extraction when OCR finds no text (2026-12-10):** this defect existed
 before the path fix above, hidden among the path failures. In pymupdf4llm
-1.28.2 the RapidOCR backend (`full_ocr` in `ocr/rapidocr_onnx_backend.py`)
+1.28.2 the RapidOCR backend (`full_ocr` in `pymupdf4llm.ocr.rapidocr_onnx_backend`)
 loops over RapidOCR's result, which is `None` when a page image has no text,
 such as a page that is only a figure. The `TypeError` sent the whole batch to
 the plain-text fallback without layout or figures. `python/pdf_extract.py` now
