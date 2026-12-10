@@ -23,7 +23,7 @@ import {
 import { filesystemPath } from '../filesystem-path.ts';
 import { guardExplicitFolder, sendError, revealInOsFileManager } from '../http.ts';
 import { noteTreeChanged } from '../watcher.ts';
-import { saveFileContent, upsertSavedFile } from '../file-save.ts';
+import { saveFileContent, savedFileSearchWarning } from '../file-save.ts';
 import { readTextSnapshotAsync } from '../text-file-transaction.ts';
 import { readGenericFilePreview } from '../generic-file-preview.ts';
 import { readDelimitedTable } from '../delimited-table.ts';
@@ -264,7 +264,7 @@ export function mount(
         if (!claimed) throw new Error(`could not find a free untitled-N (tried ${MAX_TRIES})`);
         name = claimed;
       }
-      const indexWarning = await upsertSavedFile(name, content);
+      const indexWarning = savedFileSearchWarning(name, content);
       noteTreeChanged();
       res.json({ name, content, indexWarning, version: (await fileVersionAsync(name)) ?? undefined });
     } catch (err: unknown) {

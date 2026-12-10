@@ -1,16 +1,14 @@
 /**
  * Atomic publication for one disk-staged import.
  *
- * The interface hides cross-device copying, cancellation cleanup, writable
- * path policy, and the much smaller text-indexing budget from HTTP routes.
+ * The interface hides cross-device copying, cancellation cleanup, and
+ * writable path policy from HTTP routes.
  */
 import fs from 'node:fs';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { pipeline } from 'node:stream/promises';
 import { resolveWritableUnderAsync } from './file-paths.ts';
-import { indexableFileSizeErrorAsync } from './indexable.ts';
-import { decodeDirectTextBytes } from './text-decoding.ts';
 
 const PUBLICATION_RECOVERY_SUFFIX = '.publication.json';
 
@@ -32,8 +30,6 @@ interface PublicationRecoveryRecord {
 
 export interface PublishedImport {
   path: string;
-  indexText?: string;
-  indexSkipReason?: string;
 }
 
 export async function publishStagedImport(input: {
@@ -41,7 +37,6 @@ export async function publishStagedImport(input: {
   relativePath: string;
   stagedPath: string;
   signal: AbortSignal;
-  captureIndexText?: boolean;
 }): Promise<PublishedImport> {
   const target = await resolveWritableUnderAsync(input.folderRoot, input.relativePath, 'upload path');
   await fs.promises.mkdir(path.dirname(target), { recursive: true });
@@ -68,21 +63,7 @@ export async function publishStagedImport(input: {
     try { await fs.promises.rm(tmp, { force: true }); } catch { /* best-effort partial cleanup */ }
     throw err;
   }
-
-  if (!input.captureIndexText) return { path: target };
-  const indexSkipReason = await indexableFileSizeErrorAsync(target);
-  if (indexSkipReason) return { path: target, indexSkipReason };
-  try {
-    return {
-      path: target,
-      indexText: decodeDirectTextBytes(input.relativePath, await fs.promises.readFile(target)),
-    };
-  } catch (err: unknown) {
-    // Publication already succeeded. An indexing-only read failure must not
-    // tell the user that the import failed and invite a duplicate retry.
-    const detail = err instanceof Error ? err.message : String(err);
-    return { path: target, indexSkipReason: `file was imported but could not be read for indexing: ${detail}` };
-  }
+  return { path: target };
 }
 
 const LINK_UNSUPPORTED_CODES = new Set([
