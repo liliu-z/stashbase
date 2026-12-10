@@ -45,7 +45,7 @@ This process-only override leaves the saved preference unchanged.
 
 For local PDF and image OCR extraction from this checkout, run
 `pnpm setup:python-extract`. To build the independent PDF/OCR component payload,
-run `pnpm build:python-extract-sidecar`.
+run `pnpm build:python-sidecar`.
 
 `pnpm count:lines` reports hand-written source lines per area, splitting the
 renderer from the host processes and keeping tests and Stories out of the
@@ -217,7 +217,7 @@ state database for diagnosis instead of deleting it as an automatic repair.
 - Renderer logs: **View -> Toggle Developer Tools**
 - Packaged-app server logs (`server.log`): `~/Library/Logs/StashBase/` on macOS,
   `%APPDATA%\StashBase\logs\` on Windows, `~/.config/StashBase/logs/` on Linux
-- Useful env vars: `STASHBASE_LOG=debug`, `STASHBASE_PYTHON=/path/to/python`, `STASHBASE_BUILD_EXTRACT=1`
+- Useful env vars: `STASHBASE_LOG=debug`, `STASHBASE_PYTHON=/path/to/python`
 
 With `STASHBASE_LOG=debug`, StashBase Agent logs model-catalog and native connection
 times, spare-runtime readiness, and each model request's headers, first bytes,
