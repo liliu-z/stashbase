@@ -58,6 +58,18 @@ test('Node grep reports lines, UTF-16 ranges and counts the way the MFS adapter 
   assert.equal(snippet.text.slice(snippet.ranges[0]![0], snippet.ranges[0]![1]), 'needle');
 });
 
+test('a phrase that crosses inline markup in an HTML file is found where the reader sees it', async (t) => {
+  const root = project(t, {
+    'page.html': '<h1>Terms</h1><p>between <strong>Acme</strong>, Inc. and others</p><p><b>계약서</b>를 <a href="x">검토</a>한다</p>'
+      + '<table><tr><td>Acme</td><td>Seoul</td></tr></table>',
+  });
+  const match = async (query: string) => (await grepFolder(query, root, plain)).files.flatMap((file) => file.matches);
+  assert.deepEqual(await match('Acme, Inc.'), [{ line: 3, text: 'between Acme, Inc. and others', ranges: [[8, 18]] }]);
+  assert.deepEqual(await match('계약서를 검토한다'), [{ line: 4, text: '계약서를 검토한다', ranges: [[0, 9]] }]);
+  assert.deepEqual(await match('Acme Seoul'), [{ line: 5, text: 'Acme Seoul', ranges: [[0, 10]] }]);
+  assert.deepEqual(await match('AcmeSeoul'), []);
+});
+
 test('scope and type filters apply before the match budget, and the budget stops in path order', async (t) => {
   const many = 'hit '.repeat(300);
   const root = project(t, {

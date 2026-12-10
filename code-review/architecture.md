@@ -402,6 +402,9 @@ evaluate that path as shell code or share a mutable temporary constraint copy.
 - Keyword search reads files directly. `server/retrieval/grep.ts` reads
   direct text from disk (HTML flattened) and the
   current, complete prepared text, through `currentPreparedTextPathAsync`.
+  Flattened HTML, including prepared DOCX, keeps the text around inline markup
+  joined, and the HTML preview's Find uses the same element list: a result opens
+  by its position among Find's matches.
   It walks the owning folder with the shared source walk, skips nested
   registered projects, applies path and type filters before any budget, and
   keeps the match rules, path order and budgets of the retired MFS search.

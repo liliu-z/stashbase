@@ -2483,6 +2483,12 @@ Advanced showing only External apps (MCP), whose Configure and Back to Advanced
 work. Gaps: the packaged app was not checked, and neither was an Agent search
 through MCP.
 
+**Phrases across inline markup (2026-12-10):** keyword search and the HTML
+preview's Find match text that crosses bold, links, subscripts and similar
+markup in HTML; search also does so in DOCX. `html.test.ts` covers the joined and
+separated elements and Find's ranges; `grep.test.ts` covers lines and ranges.
+Gap: inline elements that only CSS sets apart are read as one word.
+
 **Intent:** [J05](../design-docs/journeys/README.md#j05-search-and-open-source-evidence).
 
 **Implementation:** Renderer: `renderer/src/features/retrieval/ui/project-search.tsx`, `renderer/src/features/retrieval/ui/search/backends.ts`.
