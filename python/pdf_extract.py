@@ -37,6 +37,7 @@ import re
 import shutil
 import sys
 import tempfile
+import time
 import traceback
 from pathlib import Path
 from typing import Any
@@ -46,11 +47,36 @@ DEFAULT_OCR_DPI = 300
 DEFAULT_OCR_MAX_MPIX = 12.0
 DEFAULT_BATCH_TIMEOUT_S = 180.0
 PDF_COMPLETE_MARKER = "<!-- stashbase-pdf-conversion: complete -->"
+# Waits before retrying a refused rename, about 3.5 s in total.
+RENAME_RETRY_DELAYS_S = (0.05, 0.1, 0.2, 0.4, 0.8, 1.0, 1.0)
 
 
 def _log(message: str) -> None:
     """Emit one stderr line; `server/pdf.ts` parses the batch progress lines."""
     print(f"[pdf_extract] {message}", file=sys.stderr, flush=True)
+
+
+def _replace(source: str | Path, target: str | Path, *, clear_target: bool = False) -> None:
+    """`os.replace`, retried while Windows refuses it for a moment.
+
+    Windows denies a rename while another process has the file, or any file
+    in the folder, open. Antivirus scanners, search indexers and editors
+    watching a folder briefly open newly written images, so moving a fresh
+    figure folder into place sometimes fails with `[WinError 5]` and the
+    whole PDF failed. `clear_target` removes an old target folder first, again
+    on each attempt, because a lock can also leave part of it behind.
+    """
+    for delay in (*RENAME_RETRY_DELAYS_S, None):
+        if clear_target:
+            shutil.rmtree(target, ignore_errors=True)
+        try:
+            os.replace(source, target)
+            return
+        except PermissionError as err:
+            if delay is None:
+                raise
+            _log(f"rename refused, retrying in {delay:g} s: {err}")
+            time.sleep(delay)
 
 
 def _page_span(page_batch: list[int]) -> str:
@@ -263,16 +289,15 @@ def _persist_resume_batch(
     except OSError:
         pass
     shutil.rmtree(final_bundle_tmp, ignore_errors=True)
-    os.replace(batch_note_raw, final_note_tmp)
-    os.replace(batch_bundle_raw, final_bundle_tmp)
+    _replace(batch_note_raw, final_note_tmp)
+    _replace(batch_bundle_raw, final_bundle_tmp)
     final_meta_tmp.write_text(
         json.dumps({"pages": page_batch, "has_text": has_text}, ensure_ascii=False, indent=2),
         encoding="utf-8",
     )
-    shutil.rmtree(final_bundle, ignore_errors=True)
-    os.replace(final_bundle_tmp, final_bundle)
-    os.replace(final_note_tmp, final_note)
-    os.replace(final_meta_tmp, final_meta)
+    _replace(final_bundle_tmp, final_bundle, clear_target=True)
+    _replace(final_note_tmp, final_note)
+    _replace(final_meta_tmp, final_meta)
     return batch_index, str(final_note), str(final_bundle), has_text
 
 
@@ -366,7 +391,7 @@ def _rewrite_batch_assets(md: str, batch_bundle: Path, final_bundle_name: str, b
         old_abs = str(asset)
         new_name = f"batch{batch_index:04d}-{asset.name}"
         new_abs = batch_bundle / new_name
-        os.replace(asset, new_abs)
+        _replace(asset, new_abs)
         final_ref = f"{final_bundle_name}/{new_name}"
         md = md.replace(old_abs, final_ref)
         md = md.replace(old_abs.replace(os.sep, "/"), final_ref)
@@ -711,7 +736,7 @@ def convert_with_pymupdf(
                                 if is_resume_artifact:
                                     shutil.copy2(asset, target)
                                 else:
-                                    os.replace(asset, target)
+                                    _replace(asset, target)
                         wrote_any_text = wrote_any_text or has_text
                         batch_text = batch_note.read_text(encoding="utf-8").strip()
                         if batch_text:
@@ -743,9 +768,8 @@ def convert_with_pymupdf(
         finally:
             shutil.rmtree(batch_parent, ignore_errors=True)
         if tmp_bundle.exists():
-            shutil.rmtree(bundle_dir, ignore_errors=True)
-            os.replace(tmp_bundle, bundle_dir)
-        os.replace(tmp_note, out_path)
+            _replace(tmp_bundle, bundle_dir, clear_target=True)
+        _replace(tmp_note, out_path)
         shutil.rmtree(resume_dir, ignore_errors=True)
     except Exception:
         try:
