@@ -99,7 +99,7 @@ export function ProjectWelcome({
                 <h1 className="brand-wordmark text-display">StashBase</h1>
               </div>
               <p className="mt-3 text-body leading-relaxed text-muted-foreground">
-                Stop re-explaining your work to AI. See your files update right beside chat.
+                Set up your workspace once. Reuse it every time.
               </p>
             </div>
 

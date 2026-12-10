@@ -102,11 +102,7 @@ describe('project welcome', () => {
 
     const user = userEvent.setup();
     expect(await screen.findByRole('heading', { level: 1, name: 'StashBase' })).not.toBeNull();
-    expect(
-      screen.getByText(
-        'Stop re-explaining your work to AI. See your files update right beside chat.',
-      ),
-    ).not.toBeNull();
+    expect(screen.getByText('Set up your workspace once. Reuse it every time.')).not.toBeNull();
     expect(screen.getByRole('heading', { level: 2, name: 'Get started' })).not.toBeNull();
     expect(screen.getByRole('heading', { level: 2, name: 'Recent projects' })).not.toBeNull();
     expect(screen.getByText('Projects you open will appear here.')).not.toBeNull();
