@@ -268,7 +268,7 @@ async function startHost(profile, logFile, { withoutMfs = false } = {}) {
     throw new UsageError(`Port ${options.port} is in use. Stop the other run or pass --port.`);
   }
   const token = crypto.randomBytes(16).toString('hex');
-  const env = { ...isolatedEnvironment(profile), STASHBASE_SHUTDOWN_TOKEN: token };
+  const env = { ...isolatedEnvironment(profile), STASHBASE_SHUTDOWN_TOKEN: token, STASHBASE_DEV_RUNTIME: '1' };
   delete env.ELECTRON_RUN_AS_NODE;
   // A daemon that exits at once: Node rejects the daemon's arguments.
   if (withoutMfs) env.STASHBASE_DAEMON_BIN = process.execPath;
@@ -777,6 +777,12 @@ async function runWithoutMfs() {
   const timeoutMs = 120_000;
   fs.rmSync(work, { recursive: true, force: true });
   for (const directory of ['home', 'data', 'config']) fs.mkdirSync(path.join(profile, directory), { recursive: true });
+  // Simulate an upgrading user who still has leftover MFS store files on disk;
+  // startup and preparation must ignore them once MFS is gone.
+  const leftoverStore = path.join(profile, 'data', 'stashbase', 'vector-store.nosync');
+  fs.mkdirSync(leftoverStore, { recursive: true });
+  fs.writeFileSync(path.join(leftoverStore, 'LOCK'), 'stale-mfs-lock\n');
+  fs.writeFileSync(path.join(leftoverStore, 'legacy.db'), 'corrupt-mfs-residue');
   fs.mkdirSync(project, { recursive: true });
   fs.writeFileSync(path.join(project, 'draft.md'), '# Draft\n\nA writing project before any papers are added.\n');
   touchTree(project);

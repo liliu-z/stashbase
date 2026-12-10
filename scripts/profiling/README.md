@@ -386,9 +386,10 @@ is wrong, or runs disagree.
 `pnpm profile:pdf-search --label before --without-mfs` checks the first
 requirement of the MFS removal plan's PR 1: with MFS unavailable, a newly added
 PDF can still be discovered, prepared and read through `read_file`. It starts
-the host with a daemon command that exits at once, opens a small project, adds
-one paper, asks for a sync as a window focus or an agent's reindex would, and
-waits up to 120 seconds for the paper's prepared text. It writes one
+the host with a daemon command that exits at once and a pre-seeded leftover
+`vector-store.nosync/` directory (simulating an upgrading user's old MFS store),
+opens a small project, adds one paper, asks for a sync as a window focus or an
+agent's reindex would, and waits up to 120 seconds for the paper's prepared text. It writes one
 `without-mfs` record and exits with an error when the paper is not readable.
 Since PR 1 the paper must become readable: discovery and preparation run before
 the index is bound, so only the sync's index step fails (`syncError` records

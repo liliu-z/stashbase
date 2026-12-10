@@ -426,9 +426,26 @@ async function assertPackagedUserFlow(port, home) {
   const sync = await requestApi(port, 'POST', '/api/sync');
   if (!sync || !Array.isArray(sync.failed)) throw new Error(`sync returned unexpected payload: ${JSON.stringify(sync)}`);
 
+  const movedSearch = await requestApi(port, 'POST', '/api/project/keyword-search', {
+    folder: folderRoot,
+    query: 'keyword-four',
+  });
+  const movedPaths = (movedSearch?.files ?? []).map((file) => file.path.replaceAll('\\', '/'));
+  if (movedPaths.length !== 1 || movedPaths[0] !== '项目 A/moved windows.md') {
+    throw new Error(`keyword search after move returned unexpected paths: ${JSON.stringify(movedSearch)}`);
+  }
+
   await requestApi(port, 'DELETE', `/api/files/${encodePath('项目 A/moved windows.md')}`);
+  const deletedSearch = await requestApi(port, 'POST', '/api/project/keyword-search', {
+    folder: folderRoot,
+    query: 'keyword-four',
+  });
+  if ((deletedSearch?.totalMatches ?? 0) !== 0) {
+    throw new Error(`keyword search still returned deleted file: ${JSON.stringify(deletedSearch)}`);
+  }
   await requestApi(port, 'DELETE', `/api/folders/${encodePath('New Folder')}`);
   console.log('[smoke] packaged user file flow passed');
+  return folderRoot;
 }
 
 function writeDocxFixture(file) {
@@ -827,7 +844,7 @@ try {
   const telemetry = await requestApi(port, 'GET', '/api/telemetry');
   if (telemetry.available !== false) throw new Error('Packaged smoke must disable telemetry before exercising user flows');
   await assertPackagedRendererWorkers(port);
-  await assertPackagedUserFlow(port, home);
+  const smokeFolderRoot = await assertPackagedUserFlow(port, home);
   const mcpStatus = await requestApi(port, 'GET', '/api/mcp/status');
   const mcpConfig = mcpStatus.config?.mcpServers?.stashbase;
   assertFile(mcpConfig?.command, 'packaged stdio MCP launcher');
@@ -851,7 +868,16 @@ try {
     if (projects.isError || !JSON.stringify(projects.content).includes('StashBase Demo')) {
       throw new Error(`Packaged stdio MCP could not read the host project: ${JSON.stringify(projects)}`);
     }
-    console.log('[smoke] packaged stdio MCP launcher initialized and read the host project');
+    const mcpSearch = await mcp.callTool(
+      { name: 'search_project', arguments: { query: 'keyword-one', folder: smokeFolderRoot, mode: 'keyword' } },
+      undefined,
+      { timeout: 10_000 },
+    );
+    const mcpSearchText = JSON.stringify(mcpSearch.content);
+    if (mcpSearch.isError || !mcpSearchText.includes('README Windows.md') || !mcpSearchText.includes('page with space.html')) {
+      throw new Error(`Packaged stdio MCP search_project missed fixture hits: ${JSON.stringify(mcpSearch)}`);
+    }
+    console.log('[smoke] packaged stdio MCP launcher initialized, read, and searched the host project');
   } finally {
     await mcp.close();
     await transport.close();
