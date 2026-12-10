@@ -11,6 +11,7 @@ import { cn } from '@/lib/utils';
 import type { SourceReference } from '@/shared/domain/source-reference';
 import { remarkMathSyntax } from '@/shared/runtime/markdown-math';
 import { MARKDOWN_PROSE_CLASS } from '@/shared/ui/markdown-prose';
+import { MermaidDiagram } from '@/shared/ui/mermaid-diagram';
 
 import { CopyAction } from './copy-action';
 import { remarkFileCitations } from './markdown-citations';
@@ -27,7 +28,9 @@ function isHttpUrl(href: string): boolean {
 
 interface SyntaxNode {
   type: string;
+  tagName?: string;
   value?: string;
+  properties?: { className?: unknown };
   children?: SyntaxNode[];
 }
 
@@ -35,6 +38,12 @@ function textOf(node: SyntaxNode | undefined): string {
   if (!node) return '';
   if (node.type === 'text') return node.value ?? '';
   return (node.children ?? []).map(textOf).join('');
+}
+
+function isMermaidBlock(node: SyntaxNode | undefined): boolean {
+  const code = node?.children?.[0];
+  const classNames = code?.properties?.className;
+  return Array.isArray(classNames) && classNames.includes('language-mermaid');
 }
 
 /** A fenced block, such as a drafted post the reader will paste elsewhere,
@@ -46,7 +55,8 @@ function CodeBlock({
   ...props
 }: ComponentProps<'pre'> & { node?: SyntaxNode | undefined }) {
   const isTouch = useTouchPrimary();
-  return (
+  const source = textOf(node).replace(/\n$/u, '');
+  const rawPre = (
     <pre {...props} className={cn('group/code', className)}>
       {/* Floated ahead of the text, so wrapped lines run beside and below it,
        *  never behind it. Its glyph sits on the text's right edge. */}
@@ -60,12 +70,28 @@ function CodeBlock({
         <CopyAction
           label="Copy block"
           // The fence's closing line break belongs to the Markdown, not the text.
-          text={textOf(node).replace(/\n$/u, '')}
+          text={source}
         />
       </span>
       {children}
     </pre>
   );
+
+  if (isMermaidBlock(node)) {
+    const markdownDataProps = Object.fromEntries(
+      Object.entries(props).filter(([key]) => key.startsWith('data-markdown-')),
+    );
+    return (
+      <MermaidDiagram
+        actions={<CopyAction label="Copy block" text={source} />}
+        fallback={rawPre}
+        source={source}
+        {...markdownDataProps}
+      />
+    );
+  }
+
+  return rawPre;
 }
 
 interface MarkdownLinks {
