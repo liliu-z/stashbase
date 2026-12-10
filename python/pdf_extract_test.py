@@ -199,6 +199,56 @@ class PdfExtractTests(unittest.TestCase):
             self.assertFalse((bundle / "partial.png").exists())
             self.assertEqual(list(root.glob(".*.tmp-*")), [])
 
+    def test_a_briefly_refused_figure_folder_rename_does_not_fail_the_pdf(self) -> None:
+        rich = types.ModuleType("pymupdf4llm")
+
+        def to_markdown(*args, **kwargs):
+            image_path = Path(kwargs["image_path"])
+            image_path.mkdir(parents=True, exist_ok=True)
+            (image_path / "chart.png").write_bytes(b"png")
+            return [{"metadata": {"page_number": 1}, "text": "rich page text"}]
+
+        rich.to_markdown = to_markdown
+        sys.modules["pymupdf4llm"] = rich
+        plain = types.ModuleType("pymupdf")
+        plain.open = lambda path: _FakeDoc([_FakePage("native text")])
+        sys.modules["pymupdf"] = plain
+        real_replace = os.replace
+        # Windows refuses to rename a folder while a scanner or editor has a
+        # file in it open; the refusal passes, or it does not.
+        for refusals, completes in [(2, True), (len(pdf_extract.RENAME_RETRY_DELAYS_S) + 1, False)]:
+            with self.subTest(refusals=refusals), TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                pdf = root / "Paper.pdf"
+                pdf.write_bytes(b"%PDF-1.7\n")
+                out = root / ".Paper.pdf.md"
+                bundle = root / ".Paper.pdf_files"
+                refused = []
+
+                def replace(source, target):
+                    if Path(target) == bundle and len(refused) < refusals:
+                        refused.append(target)
+                        raise PermissionError(13, "Access is denied", str(source))
+                    real_replace(source, target)
+
+                with mock.patch.object(pdf_extract.os, "replace", side_effect=replace), \
+                        mock.patch.object(pdf_extract.time, "sleep") as sleep:
+                    if completes:
+                        pdf_extract.convert_with_pymupdf(pdf, out, bundle, batch_timeout_s=0)
+                    else:
+                        with self.assertRaises(PermissionError):
+                            pdf_extract.convert_with_pymupdf(pdf, out, bundle, batch_timeout_s=0)
+
+                self.assertEqual(len(refused), refusals)
+                self.assertEqual(sleep.call_count, min(refusals, len(pdf_extract.RENAME_RETRY_DELAYS_S)))
+                if completes:
+                    self.assertIn("rich page text", out.read_text(encoding="utf-8"))
+                    self.assertEqual([path.name for path in bundle.iterdir()], ["batch0001-chart.png"])
+                else:
+                    self.assertFalse(out.exists())
+                    self.assertFalse(bundle.exists())
+                self.assertEqual(list(root.glob(".*.tmp-*")), [])
+
     def test_pymupdf_converter_falls_back_to_plain_text_when_pymupdf4llm_import_fails(self) -> None:
         plain = types.ModuleType("pymupdf")
         plain.open = lambda path: _FakeDoc()
