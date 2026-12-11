@@ -171,6 +171,59 @@ describe('Library Search', () => {
     );
   });
 
+  it('passes page-local PDF coordinates when opening a multi-page PDF match', async () => {
+    const pdfResult: ExactSearchResult = {
+      files: [
+        {
+          id: '/project/research\u0000papers/guide.pdf',
+          matches: [
+            { line: 4, pdfPage: 1, ranges: [{ end: 13, start: 0 }], text: 'complete viva bank' },
+            { line: 18, pdfPage: 3, ranges: [{ end: 13, start: 0 }], text: 'complete viva toc' },
+            {
+              line: 84,
+              pdfPage: 22,
+              ranges: [{ end: 13, start: 0 }],
+              text: 'complete viva body 1',
+            },
+            {
+              line: 96,
+              pdfPage: 22,
+              ranges: [{ end: 13, start: 0 }],
+              text: 'complete viva body 2',
+            },
+          ],
+          source: { folderPath: '/project/research', path: 'papers/guide.pdf' },
+          totalMatches: 4,
+        },
+      ],
+      totalMatches: 4,
+      truncated: false,
+    };
+    const api = exactSearchApi({ search: vi.fn(async () => pdfResult) });
+    const rendered = renderSearch(api);
+    const user = userEvent.setup();
+
+    await user.type(
+      screen.getByRole('combobox', { name: 'Search current workspace' }),
+      'complete viva',
+    );
+    await screen.findAllByRole('option', { name: /guide\.pdf/u });
+    await user.keyboard('{ArrowDown}{ArrowDown}{ArrowDown}{Enter}');
+
+    await waitFor(() =>
+      expect(rendered.onNavigate).toHaveBeenCalledWith(
+        expect.objectContaining({
+          source: { folderPath: '/project/research', path: 'papers/guide.pdf' },
+          target: expect.objectContaining({
+            occurrenceIndex: 3,
+            pageOccurrenceIndex: 1,
+            pdfPage: 22,
+          }),
+        }),
+      ),
+    );
+  });
+
   it('focuses the query again whenever the search command revision changes', async () => {
     const api = exactSearchApi({ search: vi.fn(async () => result) });
     const rendered = renderSearch(api);

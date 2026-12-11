@@ -17,6 +17,8 @@ export type DocumentSearchPurpose = 'match' | 'passage';
 export interface DocumentSearchTarget extends FindOptions {
   line?: number;
   occurrenceIndex: number;
+  /** 0-based index of this occurrence within `pdfPage` when navigating a PDF hit. */
+  pageOccurrenceIndex?: number;
   pdfPage?: number;
   /** Absent means a search result's match. */
   purpose?: DocumentSearchPurpose;

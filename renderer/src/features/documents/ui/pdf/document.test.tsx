@@ -1,8 +1,11 @@
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vite-plus/test';
 
 import { createDocumentRuntime } from '@/features/documents/application/document-runtime';
-import { createDocumentNavigationRuntime } from '@/features/documents/application/navigation-runtime';
+import {
+  createDocumentNavigationRuntime,
+  SEARCH_NOTICES,
+} from '@/features/documents/application/navigation-runtime';
 import type { DocumentAsset } from '@/features/documents/application/ports';
 import { documentQueryScope } from '@/test/fakes/documents';
 
@@ -11,6 +14,8 @@ const loaderHarness = vi.hoisted(() => ({
   failure: null as string | null,
   loads: 0,
   numPages: 3,
+  pageTexts: {} as Record<number, Array<{ str: string; y: number }>>,
+  beforeText: null as ((pageNumber: number) => Promise<void> | undefined) | null,
 }));
 
 vi.mock('./loader', () => ({
@@ -18,7 +23,19 @@ vi.mock('./loader', () => ({
     loaderHarness.loads += 1;
     const document = {
       destroy: async () => undefined,
-      getPage: async () => ({ getViewport: () => ({ height: 792, width: 612 }) }),
+      getPage: async (pageNumber: number) => ({
+        cleanup: () => undefined,
+        getTextContent: async () => {
+          await loaderHarness.beforeText?.(pageNumber);
+          return {
+            items: (loaderHarness.pageTexts[pageNumber] ?? []).map((entry) => ({
+              str: entry.str,
+              transform: [1, 0, 0, 1, 0, entry.y],
+            })),
+          };
+        },
+        getViewport: () => ({ height: 792, width: 612 }),
+      }),
       numPages: loaderHarness.numPages,
     };
     return {
@@ -48,13 +65,18 @@ afterEach(() => {
   loaderHarness.failure = null;
   loaderHarness.loads = 0;
   loaderHarness.numPages = 3;
+  loaderHarness.pageTexts = {};
+  loaderHarness.beforeText = null;
   for (const runtime of runtimes.splice(0)) runtime.dispose();
   for (const navigation of navigations.splice(0)) navigation.dispose();
 });
 
 const resource: DocumentAsset = { kind: 'source', url: 'blob:paper', version: 'v1' };
 
-function renderPdf(pdfPage = 1) {
+function renderPdf(
+  pdfPage = 1,
+  beforeClaim?: (navigation: ReturnType<typeof createDocumentNavigationRuntime>) => void,
+) {
   const source = { folderPath: '/project/notes', path: 'paper.pdf' };
   const runtime = createDocumentRuntime({
     activeFolderPath: '/project/notes',
@@ -67,6 +89,7 @@ function renderPdf(pdfPage = 1) {
   runtime.setPdfPage(pdfPage);
   const navigation = createDocumentNavigationRuntime('tab-1');
   navigations.push(navigation);
+  beforeClaim?.(navigation);
   render(
     <PdfDocument name="paper.pdf" navigation={navigation} resource={resource} runtime={runtime} />,
   );
@@ -114,5 +137,169 @@ describe('PDF document viewer', () => {
     await screen.findByRole('region', { name: 'paper.pdf pages' });
 
     await waitFor(() => expect(navigation.store.getState().find.available).toBe(true));
+  });
+
+  it('opens the target page before its text is ready or the saved reading position is restored', async () => {
+    loaderHarness.numPages = 22;
+    loaderHarness.pageTexts = {
+      1: [],
+      3: [{ str: 'PART 2 - Complete Viva Preparation', y: 700 }],
+      22: [{ str: 'PART 2 - Complete Viva Preparation', y: 500 }],
+    };
+    let releaseText!: () => void;
+    const pendingText = new Promise<void>((resolve) => {
+      releaseText = resolve;
+    });
+    loaderHarness.beforeText = (pageNumber) => (pageNumber === 22 ? pendingText : undefined);
+
+    const { navigation, runtime } = renderPdf(5, (nav) => {
+      nav.requestSearch('tab-1', {
+        caseSensitive: false,
+        line: 250,
+        occurrenceIndex: 2,
+        pageOccurrenceIndex: 0,
+        pdfPage: 22,
+        query: 'complete viva',
+        wholeWord: false,
+      });
+    });
+
+    try {
+      await screen.findByRole('region', { name: 'paper.pdf pages' });
+      await waitFor(() => expect(runtime.store.getState().pdfPage).toBe(22));
+      expect(navigation.store.getState().searchNotice).toBe(SEARCH_NOTICES.match.locating);
+    } finally {
+      await act(async () => releaseText());
+    }
+    expect(navigation.store.getState().searchNotice).toBeNull();
+    expect(navigation.store.getState().find).toMatchObject({ current: 1, total: 1 });
+  });
+
+  it('stays on a scanned OCR page match without showing a missing-source notice', async () => {
+    loaderHarness.numPages = 4;
+    loaderHarness.pageTexts = {
+      1: [{ str: 'Intro text', y: 700 }],
+      2: [{ str: 'Contents', y: 700 }],
+      3: [],
+      4: [{ str: 'Appendix', y: 700 }],
+    };
+
+    const { navigation, runtime } = renderPdf(1, (nav) => {
+      nav.requestSearch('tab-1', {
+        caseSensitive: false,
+        line: 42,
+        occurrenceIndex: 0,
+        pageOccurrenceIndex: 0,
+        pdfPage: 3,
+        query: 'scanned receipt token',
+        wholeWord: false,
+      });
+    });
+
+    await screen.findByRole('region', { name: 'paper.pdf pages' });
+    await waitFor(() => expect(runtime.store.getState().pdfPage).toBe(3));
+    expect(navigation.store.getState().searchNotice).toBeNull();
+    expect(navigation.store.getState().find).toMatchObject({ current: 0, total: 0 });
+  });
+
+  it('reports missing when the requested pdfPage exceeds the loaded document page count', async () => {
+    loaderHarness.numPages = 3;
+    const { navigation, runtime } = renderPdf(2, (nav) => {
+      nav.requestSearch('tab-1', {
+        caseSensitive: false,
+        line: 400,
+        occurrenceIndex: 0,
+        pageOccurrenceIndex: 0,
+        pdfPage: 22,
+        query: 'complete viva',
+        wholeWord: false,
+      });
+    });
+
+    await screen.findByRole('region', { name: 'paper.pdf pages' });
+    await waitFor(() =>
+      expect(navigation.store.getState().searchNotice).toBe(SEARCH_NOTICES.match.missing),
+    );
+    expect(runtime.store.getState().pdfPage).toBe(2);
+  });
+
+  it('discards a queued page jump when a newer target is invalid', async () => {
+    loaderHarness.pageTexts = { 2: [{ str: 'variance', y: 500 }] };
+    const { navigation, runtime } = renderPdf();
+    await screen.findByRole('region', { name: 'paper.pdf pages' });
+    const target = {
+      caseSensitive: false,
+      occurrenceIndex: 0,
+      pageOccurrenceIndex: 0,
+      query: 'variance',
+      wholeWord: false,
+    };
+
+    vi.useFakeTimers({ toFake: ['requestAnimationFrame', 'cancelAnimationFrame'] });
+    try {
+      await act(async () => navigation.requestSearch('tab-1', { ...target, pdfPage: 2 }));
+      expect(navigation.store.getState().find.current).toBe(1);
+      expect(runtime.store.getState().pdfPage).toBe(1);
+
+      await act(async () => navigation.requestSearch('tab-1', { ...target, pdfPage: 99 }));
+      expect(navigation.store.getState().searchNotice).toBe(SEARCH_NOTICES.match.missing);
+      act(() => vi.advanceTimersToNextFrame());
+      expect(runtime.store.getState().pdfPage).toBe(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('navigates an already-open PDF tab to another hit and preserves the page on scroll', async () => {
+    loaderHarness.numPages = 4;
+    loaderHarness.pageTexts = {
+      1: [{ str: 'Summary', y: 700 }],
+      3: [
+        { str: 'First variance', y: 650 },
+        { str: 'Second variance near bottom', y: 80 },
+      ],
+    };
+
+    const { navigation, runtime } = renderPdf(1);
+    const region = await screen.findByRole('region', { name: 'paper.pdf pages' });
+    await waitFor(() => expect(navigation.store.getState().find.available).toBe(true));
+
+    // Give the page boxes non-zero geometry so scroll positioning and tracking execute realistically.
+    Object.defineProperty(region, 'clientHeight', { configurable: true, value: 800 });
+    Object.defineProperty(region, 'scrollHeight', { configurable: true, value: 4200 });
+    const pageEls = Array.from(region.querySelectorAll<HTMLElement>('[data-page]'));
+    pageEls.forEach((el, index) => {
+      Object.defineProperty(el, 'offsetTop', { configurable: true, value: index * 1020 });
+      Object.defineProperty(el, 'offsetHeight', { configurable: true, value: 1000 });
+    });
+
+    let lastScrollTop = 0;
+    vi.spyOn(region, 'scrollTo').mockImplementation((options?: ScrollToOptions | number) => {
+      if (options && typeof options === 'object' && typeof options.top === 'number') {
+        lastScrollTop = options.top;
+        region.scrollTop = options.top;
+      }
+    });
+
+    act(() => {
+      navigation.requestSearch('tab-1', {
+        caseSensitive: false,
+        line: 85,
+        occurrenceIndex: 2,
+        pageOccurrenceIndex: 1,
+        pdfPage: 3,
+        query: 'variance',
+        wholeWord: false,
+      });
+    });
+
+    await waitFor(() => expect(runtime.store.getState().pdfPage).toBe(3));
+    expect(navigation.store.getState().find).toMatchObject({ current: 2, total: 2 });
+    expect(lastScrollTop).toBeGreaterThan(2040);
+
+    // Firing the resulting browser scroll event at that scrollTop must keep page 3 intact.
+    fireEvent.scroll(region);
+    await waitFor(() => expect(runtime.store.getState().pdfPage).toBe(3));
+    expect(screen.getByRole('button', { name: 'Page number' }).textContent).toBe('3');
   });
 });
