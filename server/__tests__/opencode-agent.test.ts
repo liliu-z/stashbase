@@ -303,6 +303,95 @@ test('a failed Stop reports its cause and releases the Default turn for retry', 
   assert.equal(harness.prompts.length, 2);
 });
 
+test('a stray native busy after Stop is aborted and never opens or fails a turn', async (t) => {
+  let aborts = 0;
+  const harness = modeHarness('auto', '/workspace', true, false, undefined, undefined, async () => { aborts++; });
+  t.after(() => harness.session.dispose());
+  await settle();
+  harness.send({ t: 'prompt', text: 'Start work' });
+  await settle();
+  assert.equal(harness.prompts.length, 1);
+  harness.send({ t: 'interrupt' });
+  await settle();
+  assert.equal(harness.session.turnInFlight(), false);
+  const before = harness.events().length;
+  harness.feed.emit('event', { type: 'session.status', properties: { sessionID: 'mode-session', status: { type: 'busy' } } });
+  await settle();
+  assert.equal(harness.session.turnInFlight(), false, 'the stray busy must not open a turn');
+  assert.equal(harness.events().length, before, 'the stray busy must not reach the UI');
+  assert.equal(aborts, 2, 'Stop and the stray busy each abort the native run');
+  assert.equal(harness.prompts.length, 1, 'the stray busy never sends another prompt');
+  harness.feed.emit('event', { type: 'session.status', properties: { sessionID: 'mode-session', status: { type: 'busy' } } });
+  await settle();
+  assert.equal(aborts, 2, 'one stray run aborts once, not on every busy');
+  assert.equal(harness.events().length, before);
+  for (const error of [
+    { name: 'MessageAbortedError', data: { message: 'Aborted' } },
+    { name: 'UnknownError', data: { message: JSON.stringify({ code: 'agent_turn_required', message: 'The agent model call is not bound to an active turn.' }) } },
+  ]) {
+    harness.feed.emit('event', { type: 'session.error', properties: { sessionID: 'mode-session', error } });
+  }
+  await settle();
+  assert.equal(harness.events().some(event => event.t === 'error'), false, 'a late error from the stray run stays hidden');
+  assert.equal(harness.events().length, before);
+});
+
+test('a rejected stray abort does not throw and fails no turn', async (t) => {
+  let aborts = 0;
+  const harness = modeHarness('auto', '/workspace', true, false, undefined, undefined, async () => {
+    aborts++;
+    if (aborts > 1) throw new Error('Abort transport failed');
+  });
+  t.after(() => harness.session.dispose());
+  await settle();
+  harness.send({ t: 'prompt', text: 'Start work' });
+  await settle();
+  harness.send({ t: 'interrupt' });
+  await settle();
+  const before = harness.events().length;
+  harness.feed.emit('event', { type: 'session.status', properties: { sessionID: 'mode-session', status: { type: 'busy' } } });
+  await settle();
+  assert.equal(aborts, 2, 'the stray run still asks for an abort');
+  assert.equal(harness.session.turnInFlight(), false);
+  assert.equal(harness.events().length, before, 'a rejected abort sends no frame');
+});
+
+test('a normal prompt still opens its turn on busy and closes it on idle', async (t) => {
+  const harness = modeHarness('auto');
+  t.after(() => harness.session.dispose());
+  await settle();
+  harness.send({ t: 'prompt', text: 'Start work' });
+  await settle();
+  harness.feed.emit('event', { type: 'session.status', properties: { sessionID: 'mode-session', status: { type: 'busy' } } });
+  harness.feed.emit('event', { type: 'session.status', properties: { sessionID: 'mode-session', status: { type: 'idle' } } });
+  await settle();
+  assert.deepEqual(
+    harness.events().filter(event => event.t === 'turn-start' || event.t === 'turn-end'),
+    [{ t: 'turn-start' }, { t: 'turn-end', isError: false }],
+  );
+  assert.equal(harness.session.turnInFlight(), false);
+});
+
+test('a real error after a stray run and a new prompt still fails that turn', async (t) => {
+  const harness = modeHarness('auto', '/workspace');
+  t.after(() => harness.session.dispose());
+  await settle();
+  harness.send({ t: 'prompt', text: 'Start work' });
+  await settle();
+  harness.send({ t: 'interrupt' });
+  await settle();
+  harness.feed.emit('event', { type: 'session.status', properties: { sessionID: 'mode-session', status: { type: 'busy' } } });
+  await settle();
+  harness.send({ t: 'prompt', text: 'Try another task' });
+  await settle();
+  assert.equal(harness.prompts.length, 2);
+  harness.feed.emit('event', { type: 'session.error', properties: { sessionID: 'mode-session',
+    error: { name: 'APIError', data: { message: 'The model failed.', isRetryable: false } } } });
+  await settle();
+  assert.ok(harness.events().some(event => event.t === 'error' && event.message === 'The model failed.'),
+    'the new turn reports its own error');
+});
+
 test('Stop keeps an aborted project tool call pending until acknowledgement and preserves cancellation in history', async (t) => {
   let acknowledge!: () => void;
   const acknowledgement = new Promise<void>(resolve => { acknowledge = resolve; });
@@ -414,6 +503,7 @@ test('context overflow waits for continuation, fails unfinished recovery, and re
     id, sessionID: 'session-1', role: 'assistant', summary, finish: failed ? 'error' : 'stop',
     tokens: { input: 1, output: 1, reasoning: 0 }, ...(failed ? { error } : {}),
   } } }) as Event;
+  translator.beginTurn();
   translator.translate(busy);
   assert.equal(translator.translate(overflow)[0]?.t, 'notice');
   assert.deepEqual(translator.translate(overflow), []);
@@ -423,15 +513,18 @@ test('context overflow waits for continuation, fails unfinished recovery, and re
     'a summary alone is not a successful continuation');
   assert.deepEqual(unfinished.at(-1), { t: 'turn-end', isError: true });
 
+  translator.beginTurn();
   translator.translate(busy);
   translator.translate(overflow);
   translator.translate(message('failed-summary', true, true));
   translator.translate(message('unrelated-later-output'));
   assert.deepEqual(translator.translate(idle), [{ t: 'turn-end', isError: true }], 'a terminal message error remains a failure');
 
+  translator.beginTurn();
   translator.translate(busy);
   translator.translate(overflow);
   assert.deepEqual(translator.endTurnAfterInterrupt(), [{ t: 'turn-end', isError: false }]);
+  translator.beginTurn();
   translator.translate(busy);
   translator.translate(message('fresh-answer'));
   assert.deepEqual(translator.translate(idle), [{ t: 'turn-end', isError: false }], 'pending overflow cannot leak into a new turn');
@@ -442,6 +535,7 @@ test('proactive compaction announces itself, keeps summary prose out of chat, an
   translator.bindSession('session-1');
   const busy: Event = { type: 'session.status', properties: { sessionID: 'session-1', status: { type: 'busy' } } };
   const idle: Event = { type: 'session.idle', properties: { sessionID: 'session-1' } };
+  translator.beginTurn();
   translator.translate(busy);
   const summaryStart = { type: 'message.updated', properties: { info: {
     id: 'summary-1', sessionID: 'session-1', role: 'assistant', summary: true,
@@ -466,6 +560,7 @@ test('proactive compaction announces itself, keeps summary prose out of chat, an
   } as Event), [{ t: 'text', delta: 'Continuing now.' }]);
   assert.deepEqual(translator.translate(idle), [{ t: 'turn-end', isError: false }]);
 
+  translator.beginTurn();
   translator.translate(busy);
   const failed = translator.translate({ type: 'message.updated', properties: { info: {
     id: 'summary-2', sessionID: 'session-1', role: 'assistant', summary: true, finish: 'error',
@@ -502,6 +597,21 @@ test('repeated native retry status does not repeat the same provider error in on
   assert.deepEqual(translator.translate(retry(error)), [{ t: 'notice', message: error }]);
 });
 
+test('a retry status is dropped only while a stray run is flagged', () => {
+  const translator = new OpenCodeEventTranslator();
+  translator.bindSession('session-1');
+  const retry = (message: string) => ({ type: 'session.status', properties: {
+    sessionID: 'session-1', status: { type: 'retry', message, attempt: 1, next: 1000 },
+  } }) as Event;
+  assert.deepEqual(translator.translate(retry('No stray run here.')),
+    [{ t: 'notice', message: 'No stray run here.' }], 'without a stray run the notice still shows');
+  assert.equal(translator.noteStrayBusy(), true);
+  assert.deepEqual(translator.translate(retry('Late stray retry.')), []);
+  translator.beginTurn();
+  assert.deepEqual(translator.translate(retry('Late stray retry.')),
+    [{ t: 'notice', message: 'Late stray retry.' }], 'a new prompt clears the stray state');
+});
+
 test('native text and reasoning deltas remain visible on stream failure without repeating final snapshots', () => {
   const translator = new OpenCodeEventTranslator();
   translator.bindSession('session-1');
@@ -528,6 +638,7 @@ test('native text and reasoning deltas remain visible on stream failure without 
 test('accounting recovery refusal settles as a rate limit after native retries finish', () => {
   const translator = new OpenCodeEventTranslator();
   translator.bindSession('session-1');
+  translator.beginTurn();
   translator.translate({ type: 'session.status', properties: { sessionID: 'session-1', status: { type: 'busy' } } });
   const message = 'Agent calls have unresolved accounting or repeated recent fee waivers. Wait before retrying; contact support if this persists.';
   for (const notice of ['fetch failed', message]) {
