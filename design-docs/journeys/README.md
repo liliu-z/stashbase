@@ -178,20 +178,8 @@ Rotation retires superseded credentials.
 
 ## J09: Prepare and hand off a bug report
 
-### Flow
-
-Open reporting from native Help → describe and review artifacts → prepare an
-approved snapshot → copy to Downloads → optionally open GitHub.
-
-### Required Results
-
-Preview is not selection. Preparation uses exactly approved inputs; the user completes
-submission. Reporting remains available when the main workspace is impaired.
-
-### Failure and Recovery
-
-An unsafe artifact does not discard the rest of the draft. Closing discards temporary
-work; completed Downloads copies remain available.
+**Retired.** The built-in bug-report review window and artifact staging flow were
+removed. Native **Help -> Report an Issue** opens the GitHub issue tracker directly.
 
 **Capabilities:** [Account and Settings](../capabilities/account-settings.md).
 

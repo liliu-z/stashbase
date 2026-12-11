@@ -533,15 +533,7 @@ The updater re-enables the window and can be retried after the draft is resolved
   This guidance does not broaden HTTP/MCP authorization or write permissions.
   The bundled Agent's model broker puts project read, list, and search tools
   first in Bash and the corresponding native file tools' model-facing guidance.
-  It names only tools included in that request. For a channel bound to a project,
-  `hosted-agent-project-reads.ts` can route a supported implicit whole-file read
-  to the project file tool before OpenCode executes it. It verifies the requested
-  and real paths and uses the project bridge for the actual access. The original
-  directory listing and search calls retain their matching and visibility rules.
-  Replacements require a successful tool finish and the stream's `[DONE]`
-  marker. Forced tool choices, explicit shell requests, compound commands,
-  unresolved targets, and failed or incomplete streams retain original
-  dispatch. Other calls in the same batch keep their arguments and approvals.
+  It names only tools included in that request.
 
 - Boot performs bounded asynchronous discovery/auth/MCP preparation, never install
   or login. Explicit installation and updates run only the selected runtime's
@@ -1071,7 +1063,7 @@ The updater re-enables the window and can be retried after the draft is resolved
   applied mode, so reconnect/readiness cannot replay a rejected choice.
   Headless `agy` cannot ask the reader, so Antigravity
   runs with `--dangerously-skip-permissions` and every tool call passes the
-  approval hook. `server/routes/antigravity-hook.ts` reviews a call only for the
+  approval hook. `server/routes/agent-sessions.ts` (`mountAntigravityHook`) reviews a call only for the
   live Antigravity session named by the private attribution id its process
   inherited, from that session's conversation or a subagent conversation
   verified as belonging to it (via hook parent/root lineage, `agy`'s stream and
@@ -1471,7 +1463,7 @@ allowance snapshot to the gateway so their explanation reflects held capacity.
   malformed/unreadable state fails closed. Configuration writes remain synchronous
   and atomic; no network response may replace a captured stale config snapshot.
   Before the first host, main may publish a random initial anonymous identity in
-  `server/telemetry-bootstrap.ts`'s separate seed file. The host adopts that seed
+  `server/telemetry-state.ts`'s separate seed file. The host adopts that seed
   only while analytics configuration is absent; main never writes app-config.
   Opt-out removes the seed along with queued startup events. Later account and
   privacy transitions remain host-owned and cannot revive that seed.
@@ -1567,7 +1559,7 @@ allowance snapshot to the gateway so their explanation reflects held capacity.
   startup without changing saved preferences/identity. Electron passes it to Node;
   Settings cannot override it. Source and packaged launches follow the same
   default-on preference and opt-out. The host, Electron
-  and MCP native entry points share `server/telemetry-environment.ts`: Node test
+  and MCP native entry points share `server/telemetry-state.ts` (`telemetryAvailable`): Node test
   workers, `NODE_ENV=test`, Vitest and Jest markers suppress admission even with
   an inherited packaged flag. The isolated host-test fixture also sets the override
   for descendants. Manual source/development and packaged checks must still set it; collection tests
@@ -1681,36 +1673,6 @@ allowance snapshot to the gateway so their explanation reflects held capacity.
   return definitions, IP-retention setup and delivery limits. An absent event
   proves neither abandonment nor continued use after opt-out; subscription rights
   observed by a desktop are not a hosted payment ledger.
-
-### Restricted Write Diagnostics
-
-`write-diagnostic-context.ts` observes existing checks through async-local scope;
-`project-operations` starts Agent/MCP write/edit traces and `saveFileContent` starts
-Documents traces. The path, membership, scope, snapshot, match, version and atomic
-publication owners record operands and results when executed. No diagnostic-only
-filesystem probes run on the success path. Explicit refusal branches have codes;
-uncaught exceptions retain type and application frames, never arbitrary messages.
-The operation keeps raw/escaped paths, the actual comparison identities, checked
-registered roots and session root. Failed steps and unexecuted stages stay distinct;
-ordered steps expose staging before the commit version recheck and cleanup after failure.
-
-`write-diagnostics.ts` owns bounded asynchronous attachment persistence (owner-only
-files/directory, seven-day retention). Telemetry's admission closure fences queued
-work by consent and account, and opt-out clears memory/disk and aborts upload.
-Routine event schema 9 exports operation/diagnostic/target IDs and fixed result
-facts. HTTP response headers and the structured StashBase MCP error join transport
-and tool observations to the same operation. A session's live socket supplies its
-turn; missing third-party IDs and runtime versions remain unavailable. Tool output
-is never copied into a package. Only a validated structured error can retroactively
-supply its tool-call ID; timing proximity never establishes a join.
-
-The production build currently has no private attachment upload destination.
-Attachments remain local with delivery `unavailable`; the injected uploader is
-covered by controlled tests, not production delivery evidence. Never send complete
-path attachments through PostHog. The local reader/replay script and current limits
-are documented in [Usage statistics](../docs/usage-statistics.md#write-failure-diagnostics).
-Native CLI/shell writes, file import/move/delete, exclusive creation and failures
-before the host text-write entry are coverage gaps, not inferred successes.
 
 ## Renderer Boundaries
 
@@ -2016,17 +1978,15 @@ One token/geometry/motion system serves app and catalog through shared providers
 Server-rendered pages opened outside the renderer restate those token values
 locally and track the token layer when it moves. Bundled kit code never loads
 registry/CDN assets at runtime. Overrideable CSS belongs in its layer; scoped
-themes resolve their own tokens. Node's Settings own saved appearance through
-one wire schema that is also its normalizer. Theme palettes and their token
-mapping live in `shared/appearance-themes.ts`; a theme overrides tokens as
-`--light-*`/`--dark-*` root properties, and the stylesheet's literals are the
-StashBase theme. Electron main keeps only a disposable copy of the applied
-appearance for native chrome, the spellchecker, and the next window's first
-paint, refreshed by every window on each apply. Main lists installed fonts and
-spellcheck languages from the operating system under its own window
-capability; windows are never granted Chromium's font-access permission.
-Chrome type follows the interface size. Reduced motion (system or Settings) must
-settle both JS and CSS lifetimes, including transition-end waiters. Structural
+themes resolve their own tokens. Node's Settings own saved reading typography and editor preferences through
+one wire schema (`shared/protocols/http/appearance.ts`) that is also its
+normalizer; color scheme always follows the operating system via the
+stylesheet's built-in `light-dark()` tokens. Electron main keeps only a
+disposable copy of the applied preferences for the spellchecker and the next
+window's first paint, refreshed by every window on each apply. Main lists
+spellcheck languages from the operating system under its own window capability.
+Reduced motion follows the operating system and settles both JS and CSS
+lifetimes, including transition-end waiters. Structural
 shape, DOM-test, swallowed-error, and third-party token exceptions remain locally
 justified and bounded. Stories/axe do not prove painted contrast or composition.
 
@@ -2246,7 +2206,7 @@ before committing. Release-specific evidence stays in the [Release Runbook](rele
 | Agent processes and protocol | `server/agent-contract.ts`, `server/agent-runtime-installer.ts`, `server/agent-adapters.ts` | `pnpm test:server`, `pnpm test:agent:native`, `pnpm test:opencode:native`, `pnpm test:protocols` |
 | Settings/account/MCP | `server/app-config.ts`, `server/hosted-account.ts`, `server/mcp-http-settings.ts`, `server/project-operations/index.ts` | `pnpm test:server` |
 | Renderer ownership and mechanics | `renderer/src/app/dependencies.ts`, `renderer/renderer-architecture.json`, `scripts/renderer/check-web.mjs` | Focused `pnpm test:renderer <path>`; Story checks `pnpm test:renderer:a11y`; complete `pnpm check:web`; wire changes add `pnpm test:protocols` |
-| Bug report / Gallery | `electron/bug-report-service.cjs`, `electron/bug-report-handoff.cjs`, `server/routes/gallery.ts` | `pnpm test:electron`, `pnpm test:electron:smoke`, `pnpm test:server`, focused renderer tests |
+| Gallery | `server/routes/gallery.ts` | `pnpm test:electron`, `pnpm test:electron:smoke`, `pnpm test:server`, focused renderer tests |
 | Scheduled tasks | `server/scheduled-tasks.ts`, `electron/scheduled-tasks/scheduler.ts`, `electron/scheduled-tasks/ipc.ts`, `renderer/src/features/agent/application/scheduled-run.ts` | `pnpm test:server`, `pnpm test:electron`, focused `pnpm test:renderer src/features/agent` |
 
 Source tests, controlled native smokes, model quality, and packaged delivery
