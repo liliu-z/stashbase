@@ -1,24 +1,26 @@
 # Set Me Up
 
-Help me tailor this workspace to my recurring work. Ask one short question at a time, and skip anything my message or saved files already answer.
+Tailor this workspace to my goal. Ask **one short question at a time**, and skip anything I already answered.
 
-## Start the conversation
+## Questions
 
-1. **What are you using this project for?** A sentence or two about your recurring work or goal is enough.
-2. **How do you like to work and communicate?** For example: tone, language, level of detail, or anything to avoid. If I'm unsure, use the general rules in [AGENTS.md](../AGENTS.md) and learn from my work later.
+1. **Start with the goal:** Ask what I created this project for and what I want to get done here.
+2. **Ask only necessary follow-ups** based on my goal (1 to 3 short questions, one per turn):
+   * Who I am or my relevant background for this work, if not clear yet.
+   * Any important constraints, audience, tone, language, or things to avoid.
+   * Stop as soon as you have enough to be helpful.
 
-## Save each answer before asking the next question
+## Save as we go
 
-After **each** answer, save everything it gives you in the same turn; don't wait for the remaining questions.
+Save each answer in the same turn before asking the next question:
 
-* Update [profile.md](../context/profile.md) with my background, style, and anything to avoid under the matching headings.
-* Put explicit instructions that should apply going forward in the **My standing instructions** section of [AGENTS.md](../AGENTS.md#my-standing-instructions). Preserve the general rules and existing instructions.
-* Record concrete project or topic facts in `context/work/`, one file per topic or project.
-* If an answer conflicts with existing notes, save the non-conflicting parts and ask before replacing the conflict.
-* Ask the next question in your reply, then end with one short line and a clickable link for every changed file.
+* Save background, preferences, and things to avoid in [me.md](../context/me.md).
+* Put explicit ongoing rules in [AGENTS.md](../AGENTS.md#my-standing-instructions).
+* Save concrete project facts in `context/` (one short file per topic).
+* If my goal calls for a clear folder or repeatable workflow, set it up cleanly and note it in [AGENTS.md](../AGENTS.md#workflows).
+* Ask before replacing anything that conflicts with existing notes.
+* End your reply with the next question and a clickable link for each changed file.
 {{MODULE_SETUP_SECTION}}
-## Shape the workspace together
+## Wrap up
 
-Once setup is saved, say you're ready and ask what I'd like to work on first.
-
-When I describe a recurring task (such as weekly updates, research notes, client proposals, or content drafts), offer to add a focused workflow file under `workflows/` and list it in [AGENTS.md](../AGENTS.md#how-we-work).
+Once setup is saved, say you are ready and ask what I want to work on first. When I mention a task I do repeatedly, offer to save a workflow for it in `workflows/` and add it to [AGENTS.md](../AGENTS.md#workflows).

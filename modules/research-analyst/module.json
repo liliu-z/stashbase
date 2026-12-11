@@ -1,0 +1,14 @@
+{
+  "id": "research-analyst",
+  "name": "Research Analyst",
+  "category": "research",
+  "description": "Distill PDFs, spreadsheets, and docs into cited notes and comparison tables.",
+  "about": "Search, verify, and compare dense local files with exact citations and without editing your original documents.\n\n1. Add your files: drop PDFs, spreadsheets, Word docs, or photos anywhere in the project. Source files always stay read-only.\n\n2. Ask or compare: say \"Answer a question from these files with citations\" for a fast read-only lookup, or \"Compare these documents side by side\" for a structured comparison table.\n\n3. Save notes: say \"Summarize the key findings into research notes\" to save clean, cited Markdown briefs under research/notes/.",
+  "dir": "research",
+  "order": 4,
+  "quickPrompts": [
+    "Answer a question from these files with citations",
+    "Compare these documents side by side",
+    "Summarize the key findings into research notes"
+  ]
+}

@@ -12,6 +12,7 @@ import path from 'node:path';
 import { errorMessage } from './log.ts';
 import {
   ALLOWED_MODULE_COVER_EXTENSIONS,
+  compareModuleOrder,
   MODULE_ID_RE,
   moduleManifestSchema,
 } from '../shared/module-manifest.ts';
@@ -67,8 +68,8 @@ export function resolveLocalModuleCover(moduleId: string): string | null {
 }
 
 function loadLocalModulesIndex(localRoot: string): GalleryIndexWire {
-  const modules: GalleryModuleWire[] = [];
-  if (!fs.existsSync(localRoot)) return { modules };
+  const discovered: Array<{ order?: number | undefined; wire: GalleryModuleWire }> = [];
+  if (!fs.existsSync(localRoot)) return { modules: [] };
   const entries = fs.readdirSync(localRoot, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name));
   for (const entry of entries) {
     if (!entry.isDirectory() || entry.name.startsWith('.') || entry.name === '_base') continue;
@@ -85,19 +86,26 @@ function loadLocalModulesIndex(localRoot: string): GalleryIndexWire {
     if (!parsed.success || parsed.data.id !== entry.name) continue;
     if (!fs.existsSync(path.join(moduleDir, 'AGENTS.md'))) continue;
     const cover = findCoverFile(moduleDir);
-    modules.push({
-      id: parsed.data.id,
-      name: parsed.data.name,
-      category: parsed.data.category,
-      description: parsed.data.description,
-      about: parsed.data.about,
-      dir: parsed.data.dir,
-      ...(cover ? { screenshot: `/api/gallery/local-cover/${encodeURIComponent(parsed.data.id)}` } : {}),
-      ...(parsed.data.author ? { author: parsed.data.author } : {}),
-      sourceUrl: `${GALLERY_SOURCE_BASE}/${parsed.data.id}`,
+    discovered.push({
+      order: parsed.data.order,
+      wire: {
+        id: parsed.data.id,
+        name: parsed.data.name,
+        category: parsed.data.category,
+        description: parsed.data.description,
+        about: parsed.data.about,
+        dir: parsed.data.dir,
+        ...(cover ? { screenshot: `/api/gallery/local-cover/${encodeURIComponent(parsed.data.id)}` } : {}),
+        ...(parsed.data.author ? { author: parsed.data.author } : {}),
+        ...(parsed.data.authorUrl ? { authorUrl: parsed.data.authorUrl } : {}),
+        sourceUrl: `${GALLERY_SOURCE_BASE}/${parsed.data.id}`,
+      },
     });
   }
-  return { modules };
+  discovered.sort((a, b) =>
+    compareModuleOrder({ id: a.wire.id, order: a.order }, { id: b.wire.id, order: b.order }),
+  );
+  return { modules: discovered.map((item) => item.wire) };
 }
 
 export function allowedGalleryCdnUrl(raw: string): string | null {

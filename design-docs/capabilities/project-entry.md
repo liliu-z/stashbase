@@ -15,10 +15,10 @@ usable; agent setup and indexing are independent.
 - Repeated or superseded requests cannot create duplicate copies or windows.
   Existing work remains available until a replacement entry succeeds.
 - When no kept document tabs are restored, open a readable `index.html` directly
-  in the project root as the initial preview, falling back to a readable root
+  in the project root as a kept initial tab, falling back to a readable root
   `README.md`. Nested files do not qualify. Existing tabs and navigation begun
-  during entry take priority; later listing refreshes never reopen the preview
-  after it is closed.
+  during entry take priority; later listing refreshes never reopen the landing
+  tab after it is closed.
 - A [scheduled run](scheduled-tasks.md#quiet-by-design) is not an entry request and
   never takes focus. It uses the project's existing window; otherwise it opens one out
   of sight, never reusing Welcome, and shows it, still without focus, the next time the
@@ -44,7 +44,7 @@ usable; agent setup and indexing are independent.
 | Entry | Work before the shared entry decision |
 |---|---|
 | Open existing | Select an existing directory through the system picker (or drop one on Welcome). Existing folders are opened as-is without writing starter files. An empty project is valid. Before registering an unregistered directory, StashBase runs a bounded advisory check for broad system/home/personal roots (zero-I/O path match) or unusually large visible trees (stopped at 3,000 entries or the probe time budget) and asks the reader to choose a narrower project subfolder or open anyway; already-registered projects and failed probes proceed without interruption. |
-| Create new | Confirm a project name, location, and optional pluggable modules (0, 1, or many). StashBase fetches the shared starter shell (`modules/_base/` from `modules.json`, falling back seamlessly to the built-in starter when offline) with `README.md` Project Guide, `AGENTS.md`, `CLAUDE.md`, `workflows/setup.md`, `context/profile.md`, and `context/work/`. With one or more modules selected, StashBase also downloads each module archive into staging, lays each module directly at the project root (`<dir>/`) without packaging files (`module.json`, `base.json`, `cover.*`), links `@<dir>/AGENTS.md` in root `AGENTS.md`, chains module setup in `workflows/setup.md`, lists installed modules in the unified root `README.md` Project Guide, merges optional schedules (switched off) into `.schedules.json`, registers the project, and enters it. Existing destinations and colliding module folders are refused without overwriting files. |
+| Create new | Confirm a project name, location, and optional pluggable modules (0, 1, or many). StashBase fetches the shared starter shell (`modules/_base/` from `modules.json`, falling back seamlessly to the built-in starter when offline) with `README.md`, `AGENTS.md`, `CLAUDE.md`, `context/me.md`, and `workflows/setup.md`. With one or more modules selected, StashBase also downloads each module archive into staging, lays each module directly at the project root (`<dir>/`) without packaging files (`module.json`, `base.json`, `cover.*`), links `@<dir>/AGENTS.md` in root `AGENTS.md`, chains module setup in `workflows/setup.md`, lists installed modules in the unified root `README.md` Project Guide, merges optional schedules (switched off) into `.schedules.json`, registers the project, and enters it. Existing destinations and colliding module folders are refused without overwriting files. |
 | Welcome folder drop | Drop one local directory onto Welcome; preload resolves its path from the dropped `File` and main confirms it is a directory. Multi-item and non-directory drops are refused before entry; drops stay disabled while another entry or removal dialog is active. |
 | Recent | Shown beside Start; resolves a remembered directory and retains the record if unavailable. Each row opens on click, shares one right-click and `"…"` menu (reveal in file manager, and remove from recent without deleting files), and gains a compact header filter toggle once the list exceeds the visible rows. |
 | Gallery Module | Browse pluggable modules and choose **Use in new project**, which opens **Create new** with that module pre-selected (so it can be used alone or combined with additional modules). Nothing downloads before confirmation. |

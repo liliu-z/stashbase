@@ -25,7 +25,10 @@ test('checkModulesDirectory validates the repository modules and packModules emi
   const checked = checkModulesDirectory(path.resolve('modules'));
   assert.deepEqual(checked.errors, []);
   assert.ok(checked.base, '_base starter template should be validated');
-  assert.ok(checked.modules.some((mod) => mod.id === 'linkedin-posts'));
+  assert.deepEqual(
+    checked.modules.map((mod) => mod.id),
+    ['linkedin-posts', 'client-coordinator', 'report-drafter', 'research-analyst'],
+  );
 
   const outDir = await fs.mkdtemp(path.join(os.tmpdir(), 'stashbase-pack-modules-'));
   const stageDir = await fs.mkdtemp(path.join(os.tmpdir(), 'stashbase-stage-modules-'));
@@ -57,11 +60,12 @@ test('checkModulesDirectory validates the repository modules and packModules emi
     path.join(stageDir, '_base'),
     new AbortController().signal,
   );
-  assert.deepEqual(stagedBase.manifest.emptyDirs, ['context/work']);
+  assert.deepEqual(stagedBase.manifest.emptyDirs ?? [], []);
   const baseEntries = (await fs.readdir(stagedBase.stagedDir)).sort();
   assert.equal(baseEntries.includes('base.json'), false, 'base.json must be stripped after validation');
   assert.equal(baseEntries.includes('AGENTS.md'), true);
   assert.equal(baseEntries.includes('README.md'), true);
+  assert.deepEqual(await fs.readdir(path.join(stagedBase.stagedDir, 'context')), ['me.md']);
 
   const linkedin = packed.modules.find((mod) => mod.id === 'linkedin-posts');
   assert.ok(linkedin?.archive);

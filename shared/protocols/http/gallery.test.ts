@@ -56,10 +56,14 @@ test('refuses reserved root directory names and invalid source URLs', () => {
   for (const sourceUrl of ['plain text', 'http://github.com/liliu-z/stashbase', 'https://user:pass@github.com/x']) {
     assert.equal(galleryModuleSchema.safeParse({ ...MODULE, sourceUrl }).success, false);
   }
+  for (const authorUrl of ['plain text', 'http://example.com', 'https://user:pass@example.com/a']) {
+    assert.equal(galleryModuleSchema.safeParse({ ...MODULE, authorUrl }).success, false);
+  }
   assert.equal(
     galleryModuleSchema.safeParse({
       ...MODULE,
-      author: 'liliu-z',
+      author: 'Alex Chen',
+      authorUrl: 'https://github.com/alexchen',
       sourceUrl: 'https://github.com/liliu-z/stashbase/tree/main/modules/linkedin-posts',
     }).success,
     true,

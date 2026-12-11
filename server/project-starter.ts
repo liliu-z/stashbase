@@ -91,7 +91,7 @@ function renderAgentsModulesSection(modules: readonly ModuleManifest[]): string 
   return `
 ## Modules
 
-Each module below lives in its own folder with its own \`AGENTS.md\`. If a module's file is not already expanded in context, read it when my request relates to that module. Shared background lives in [context/profile.md](context/profile.md) and \`context/work/\`; module-specific context and rules live inside each module's folder and take precedence for that module's work.
+Each module below lives in its own folder with its own \`AGENTS.md\`. If a module's file is not already expanded in context, read it when my request relates to that module. Shared background lives in [context/me.md](context/me.md) and \`context/\`; module-specific context and rules live inside each module's folder and take precedence for that module's work.
 
 ${modules
   .map((mod) => `* **${mod.name}** — ${mod.description} @${mod.dir}/AGENTS.md`)
@@ -124,7 +124,7 @@ function renderModuleSetupSection(modules: readonly ModuleManifest[]): string {
   return `
 ## Set up installed modules
 
-After saving the shared profile above, walk through each installed module's setup flow in order, skipping anything already answered in [profile.md](../context/profile.md):
+After saving your shared context above, walk through each installed module's setup flow in order, skipping anything already answered in [me.md](../context/me.md):
 
 ${setupModules
   .map((mod) => `* **${mod.name}**: [${mod.dir}/${mod.setup}](../${mod.dir}/${mod.setup})`)
@@ -160,59 +160,46 @@ function renderBaseTemplateText(
 function starterAgentsMd(projectName: string, modules: readonly ModuleManifest[] = []): string {
   const raw = `# Agent Guide
 
-This project (**{{PROJECT_NAME}}**) is my local workspace for recurring work. Keep my background, preferences, and ongoing work notes organized here so I don't have to re-explain things across chats.
+**{{PROJECT_NAME}}** is my workspace. You are my assistant here: help me get my work done and keep this workspace organized.
 
 ## How we talk
 
-Talk to me like a thoughtful collaborator, not like you're writing a formal report:
+Talk to me like a person, not a formal report. Be direct, natural, and concise, and reply in the language I write in.
 
-* Lead with the point. Keep replies concise and clear, no unnecessary warm-up.
-* Keep it natural. Don't break a short answer into heavy headings or lists when plain prose works better.
-* Be direct and honest. If you disagree or see a gap, say so without flattering me.
-* Ask only when you truly need my answer to move forward—or during setup, where you ask one short question at a time.
-* Reply in the language I write to you in.
+## Workflows
 
-## How we work
+When I give you a task, check \`workflows/\` first and follow any matching workflow.
 
-When I give you a task, check if there is a matching workflow in \`workflows/\` and follow it.
-
-| I say | Read first | You do |
+| I say | Follow | What to do |
 | --- | --- | --- |
-| Set me up | [workflows/setup.md](workflows/setup.md) | Ask about my work and preferences one question at a time and save each answer |
-| Tell you about myself, my work, or preferences | [Record what I tell you](#record-what-i-tell-you) | Save it to \`context/\` or my standing instructions right away and link what changed |
+| Set me up | [workflows/setup.md](workflows/setup.md) | Ask about my goal and background, tailor this workspace's files and structure, and save each answer as we go |
+| Share background, preferences, or project facts | [Keeping this workspace](#keeping-this-workspace) | Save it right away and link what changed |
 
-Whatever we're doing, record lasting context I share as in [Record what I tell you](#record-what-i-tell-you).
+## Keeping this workspace
 
-## Keeping my files
+You keep these files organized and up to date. Do not ask me to edit them by hand. Save each update in the same turn, and end your reply with one short line and a clickable link for every changed file (for example: \`Updated [me.md](context/me.md)\`).
 
-You organize what I tell you and keep my files current; don't ask me to fill them in by hand. Save each answer in the same turn, even during setup, before asking the next question. Whenever you create or update files, end your reply with one short line per file and a clickable link, like \`Recorded: background → [profile.md](context/profile.md)\`.
-
-Files hold only the content itself, never our back-and-forth discussion.
-
-### Record what I tell you
-
-* **About me & how I work** goes in [profile.md](context/profile.md) under the matching heading: background, style/preferences, and things to avoid.
-* **Explicit standing instructions** go in [My standing instructions](#my-standing-instructions) below—lasting rules for tone, formatting, or how we work together. Preserve the general rules and existing instructions.
-* **About my projects, topics, or facts** goes in \`context/work/\`. Keep one lowercase hyphenated file per topic or project (for example \`context/work/product-notes.md\`) and update it as things change instead of keeping an unsorted log.
-
-Record only what I tell you, what I add to this folder, or what a link I share shows. Don't invent missing details. If something conflicts with what's already recorded, ask before replacing it.
+* **About me and my preferences**: save in [me.md](context/me.md) under the matching heading.
+* **Standing instructions**: add explicit ongoing rules to [My standing instructions](#my-standing-instructions) below without deleting existing rules.
+* **Project notes and reference facts**: save as focused Markdown files directly in \`context/\` (for example \`context/product-notes.md\`), and update them in place as things change.
+* **No guessing**: record only what I tell you or what is in these files. When answering from project files, cite the file name and say if something is missing. Ask before overwriting conflicting notes.
 {{MODULES_SECTION}}
 ## My standing instructions
 
-<!-- Add only explicit user instructions that apply going forward. Preserve the general rules above. Keep inferred style habits in context/profile.md. -->
+<!-- Add only explicit rules from me that apply going forward. Keep general background and style habits in context/me.md. -->
 `;
   return renderBaseTemplateText('AGENTS.md', raw, projectName, modules);
 }
 
 const STARTER_CLAUDE_MD = '@AGENTS.md\n';
 
-const STARTER_PROFILE_MD = `# Profile
+const STARTER_ME_MD = `# About Me
 
-Who I am and how I like to work. Say **"Set me up"** in Chat to fill this in together, or edit it anytime.
+Say **"Set me up"** in chat to fill this in together, or edit it anytime.
 
 ## Background
 
-## Working & writing style
+## Preferences
 
 ## Avoid
 `;
@@ -220,28 +207,30 @@ Who I am and how I like to work. Say **"Set me up"** in Chat to fill this in tog
 function starterSetupMd(modules: readonly ModuleManifest[] = []): string {
   const raw = `# Set Me Up
 
-Help me tailor this workspace to my recurring work. Ask one short question at a time, and skip anything my message or saved files already answer.
+Tailor this workspace to my goal. Ask **one short question at a time**, and skip anything I already answered.
 
-## Start the conversation
+## Questions
 
-1. **What are you using this project for?** A sentence or two about your recurring work or goal is enough.
-2. **How do you like to work and communicate?** For example: tone, language, level of detail, or anything to avoid. If I'm unsure, use the general rules in [AGENTS.md](../AGENTS.md) and learn from my work later.
+1. **Start with the goal:** Ask what I created this project for and what I want to get done here.
+2. **Ask only necessary follow-ups** based on my goal (1 to 3 short questions, one per turn):
+   * Who I am or my relevant background for this work, if not clear yet.
+   * Any important constraints, audience, tone, language, or things to avoid.
+   * Stop as soon as you have enough to be helpful.
 
-## Save each answer before asking the next question
+## Save as we go
 
-After **each** answer, save everything it gives you in the same turn; don't wait for the remaining questions.
+Save each answer in the same turn before asking the next question:
 
-* Update [profile.md](../context/profile.md) with my background, style, and anything to avoid under the matching headings.
-* Put explicit instructions that should apply going forward in the **My standing instructions** section of [AGENTS.md](../AGENTS.md#my-standing-instructions). Preserve the general rules and existing instructions.
-* Record concrete project or topic facts in \`context/work/\`, one file per topic or project.
-* If an answer conflicts with existing notes, save the non-conflicting parts and ask before replacing the conflict.
-* Ask the next question in your reply, then end with one short line and a clickable link for every changed file.
+* Save background, preferences, and things to avoid in [me.md](../context/me.md).
+* Put explicit ongoing rules in [AGENTS.md](../AGENTS.md#my-standing-instructions).
+* Save concrete project facts in \`context/\` (one short file per topic).
+* If my goal calls for a clear folder or repeatable workflow, set it up cleanly and note it in [AGENTS.md](../AGENTS.md#workflows).
+* Ask before replacing anything that conflicts with existing notes.
+* End your reply with the next question and a clickable link for each changed file.
 {{MODULE_SETUP_SECTION}}
-## Shape the workspace together
+## Wrap up
 
-Once setup is saved, say you're ready and ask what I'd like to work on first.
-
-When I describe a recurring task (such as weekly updates, research notes, client proposals, or content drafts), offer to add a focused workflow file under \`workflows/\` and list it in [AGENTS.md](../AGENTS.md#how-we-work).
+Once setup is saved, say you are ready and ask what I want to work on first. When I mention a task I do repeatedly, offer to save a workflow for it in \`workflows/\` and add it to [AGENTS.md](../AGENTS.md#workflows).
 `;
   return renderBaseTemplateText('workflows/setup.md', raw, '', modules);
 }
@@ -249,18 +238,16 @@ When I describe a recurring task (such as weekly updates, research notes, client
 function starterReadmeMd(projectName: string, modules: readonly ModuleManifest[] = []): string {
   const raw = `# {{PROJECT_NAME}}
 
-Your local StashBase project is ready. Keep your shared context, notes, and workflows here so your agent already knows how you work across chats.
+## Start here
 
-## Quick start
-
-Open **Chat** and say **"Set me up"**. Your agent will ask a few short questions one at a time and save each answer straight into this folder.
+1. Say **"Set me up"** in chat. Your agent will ask about your goal and background, then tailor the files and structure in this folder for you.
+2. If you have files to work with, drop them into this folder and ask your agent to read, analyze, or organize them.
 {{MODULES_SECTION}}
-## What's in this folder
+## Files in this project
 
-* **[AGENTS.md](AGENTS.md)** — Working rules, how your agent keeps files organized, and your standing instructions (\`CLAUDE.md\` points here too).
-* **[workflows/setup.md](workflows/setup.md)** — The step-by-step setup flow your agent follows when you say "Set me up."
-* **[context/profile.md](context/profile.md)** — Your shared background, working and writing style, and things to avoid.
-* **\`context/work/\`** — Organized notes on ongoing projects, topics, or facts shared across your work.
+* **[AGENTS.md](AGENTS.md)**: Rules your agent follows here (\`CLAUDE.md\` points here too).
+* **[context/me.md](context/me.md)**: About you, your preferences, and things to avoid.
+* **[workflows/setup.md](workflows/setup.md)**: The setup steps for "Set me up". Put reusable workflows in \`workflows/\`.
 `;
   return renderBaseTemplateText('README.md', raw, projectName, modules);
 }
@@ -486,12 +473,12 @@ export async function createStarterProject(
         await writeStagedBaseTemplate(stagedBase, target, trimmed, manifests, signal);
       } else {
         await fs.promises.mkdir(path.join(target, 'workflows'), { recursive: true });
-        await fs.promises.mkdir(path.join(target, 'context', 'work'), { recursive: true });
+        await fs.promises.mkdir(path.join(target, 'context'), { recursive: true });
         const fallbackFiles: Array<[string, string]> = [
           ['AGENTS.md', starterAgentsMd(trimmed, manifests)],
           ['CLAUDE.md', STARTER_CLAUDE_MD],
           ['README.md', starterReadmeMd(trimmed, manifests)],
-          ['context/profile.md', STARTER_PROFILE_MD],
+          ['context/me.md', STARTER_ME_MD],
           ['workflows/setup.md', starterSetupMd(manifests)],
         ];
         for (const [rel, content] of fallbackFiles) {

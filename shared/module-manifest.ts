@@ -2,7 +2,7 @@
  * Shared contract for pluggable StashBase project modules (`modules/<id>/module.json`).
  *
  * A module is a self-contained folder laid out directly at a project's root
- * alongside the shared starter context (`context/`, `past-work/`, `workflows/`).
+ * alongside the shared starter context (`context/`, `workflows/`).
  * Its manifest is consumed by CI validation/packaging and by the server's
  * project assembler; neither `module.json` nor `cover.*` is written into the
  * user's created project folder.
@@ -50,6 +50,15 @@ export const ALLOWED_MODULE_COVER_EXTENSIONS = new Set([
 export const MAX_MODULE_COVER_BYTES = 512 * 1024;
 export const MAX_MODULE_TOTAL_BYTES = 1024 * 1024;
 export const MAX_MODULE_FILES = 200;
+
+export function isPublicHttpsUrl(raw: string): boolean {
+  try {
+    const url = new URL(raw);
+    return url.protocol === 'https:' && !url.username && !url.password && !url.port;
+  } catch {
+    return false;
+  }
+}
 
 export function isSafeModuleRelativePath(value: string): boolean {
   const trimmed = value.trim();
@@ -111,12 +120,14 @@ export const moduleManifestSchema = z
         ctx.addIssue({ code: z.ZodIssueCode.custom, message: issue });
       }
     }),
-    /** Optional GitHub username for contributor attribution. */
-    author: z
-      .string()
-      .trim()
-      .regex(/^[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?$/, 'Author must be a valid GitHub handle.')
+    /** Optional display name for community contributor attribution (omit for official modules). */
+    author: line(80).optional(),
+    /** Optional public HTTPS link to the contributor's profile or website. */
+    authorUrl: line(2_048)
+      .refine(isPublicHttpsUrl, { message: 'Author URL must be a public HTTPS URL.' })
       .optional(),
+    /** Optional display order on the Templates shelf (lower numbers appear first). */
+    order: z.number().int().min(0).max(10_000).optional(),
     /** Optional HTML dashboard relative to the module folder (e.g. `index.html`). */
     dashboard: safeRelPath.optional(),
     /** Optional module setup workflow relative to the module folder (e.g. `workflows/setup.md`). */
@@ -132,12 +143,21 @@ export type ModuleManifest = z.infer<typeof moduleManifestSchema>;
 
 export const baseTemplateManifestSchema = z
   .object({
-    /** Empty directories created inside every new project (e.g. `context/work`). */
+    /** Optional empty directories created inside every new project. */
     emptyDirs: z.array(safeRelPath).max(20).optional(),
   })
   .strict();
 
 export type BaseTemplateManifest = z.infer<typeof baseTemplateManifestSchema>;
+
+export function compareModuleOrder(
+  a: { readonly id: string; readonly order?: number | undefined },
+  b: { readonly id: string; readonly order?: number | undefined },
+): number {
+  const rankA = a.order ?? Number.MAX_SAFE_INTEGER;
+  const rankB = b.order ?? Number.MAX_SAFE_INTEGER;
+  return rankA - rankB || a.id.localeCompare(b.id);
+}
 
 /** Files inside a module source folder that belong to packaging/Gallery only
  *  and must never be copied into the user's created project folder. */

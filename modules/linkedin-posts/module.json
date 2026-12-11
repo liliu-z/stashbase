@@ -1,11 +1,11 @@
 {
   "id": "linkedin-posts",
-  "name": "LinkedIn Posts",
+  "name": "LinkedIn Ghostwriter",
   "category": "writing",
-  "description": "Turn work notes and ideas into LinkedIn posts that sound like you.",
-  "about": "Post on LinkedIn consistently with a ghostwriter that draws on your shared project context and learns how you write on LinkedIn.\n\n1. Set up: say \"Set me up.\" to share your background once, then answer two quick questions about your LinkedIn audience and topics. Drop past LinkedIn posts into linkedin-posts/context/past-posts/ so it matches your voice.\n\n2. Capture ideas: say \"I have an idea: …\" to save a thought right away, or ask \"What should I post?\" to turn your recent notes in context/work/ and your inbox into post angles.\n\n3. Draft: say \"Write a LinkedIn post about …\" and it drafts in your voice with concrete details from your work, asking for anything missing instead of inventing it.\n\nEverything stays in ordinary Markdown files under linkedin-posts/ (ideas, drafts, and posted archive) so you can read, edit, or refine anytime.",
+  "description": "Turn work notes and rough ideas into LinkedIn posts in your own voice.",
+  "about": "Draft LinkedIn posts from your real work and past posts instead of starting from a blank page.\n\n1. Set up: say \"Set me up\" in chat to share your LinkedIn audience, topics, and style. Drop 2 or 3 past posts into linkedin-posts/context/past-posts/ so the agent matches your voice.\n\n2. Capture ideas: say \"I have an idea: …\" to save a rough thought right away, or ask \"What should I post?\" to pull concrete post angles from your notes.\n\n3. Draft and publish: say \"Write a LinkedIn post about …\" to draft from real details, revise in chat, and archive finished posts under linkedin-posts/posted/.",
   "dir": "linkedin-posts",
-  "author": "liliu-z",
+  "order": 1,
   "setup": "workflows/setup.md",
   "quickPrompts": [
     "I have an idea: …",

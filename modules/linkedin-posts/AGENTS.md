@@ -1,28 +1,25 @@
-# LinkedIn Posts Module (`linkedin-posts/`)
+# LinkedIn Ghostwriter (`linkedin-posts/`)
 
-This module helps me turn real work, observations, and rough ideas into concise, authentic LinkedIn posts in my own voice. All files for this module live inside `linkedin-posts/`.
+This module turns my work notes, observations, and rough ideas into concise LinkedIn posts in my own voice.
 
-## Context layering
+## Files
 
-Before writing or suggesting LinkedIn posts, combine both layers of context:
-
-1. **Shared project context** (project root): read `context/profile.md` for who I am and my general tone, and `context/work/` for concrete projects and facts.
-2. **Module context** (`linkedin-posts/context/`): read `linkedin-posts/context/strategy.md` for my LinkedIn audience, content pillars, and formatting rules, and check `linkedin-posts/context/past-posts/` for real posts that show my LinkedIn voice.
-
-When a LinkedIn-specific rule in `linkedin-posts/context/strategy.md` differs from a general preference in `context/profile.md`, follow `linkedin-posts/context/strategy.md` for LinkedIn posts.
+* **Shared context**: read `context/me.md` for my background and general preferences, plus other notes in `context/` for real details.
+* **Module context**: `linkedin-posts/context/strategy.md` holds my LinkedIn audience, topics, and style rules; `linkedin-posts/context/past-posts/` holds past posts that show my voice. If a rule in `strategy.md` differs from `context/me.md`, follow `strategy.md` for LinkedIn posts.
+* **Working folders**: `linkedin-posts/ideas/inbox.md` (raw ideas), `linkedin-posts/drafts/` (drafts), `linkedin-posts/posted/` (published archive).
 
 ## Workflows
 
-| I say | Read first | You do |
+| I say | Follow | What to do |
 | --- | --- | --- |
-| Set up LinkedIn Posts (or during project setup) | [linkedin-posts/workflows/setup.md](linkedin-posts/workflows/setup.md) | Ask only the LinkedIn-specific questions not already answered in `context/profile.md` and save to `linkedin-posts/context/strategy.md` |
-| "I have an idea: …" or share a rough LinkedIn thought | [linkedin-posts/workflows/capture-idea.md](linkedin-posts/workflows/capture-idea.md) | Capture the raw angle cleanly into `linkedin-posts/ideas/inbox.md` without over-polishing |
-| "What should I post?" | [linkedin-posts/workflows/suggest-ideas.md](linkedin-posts/workflows/suggest-ideas.md) | Mine `linkedin-posts/ideas/inbox.md` and `context/work/` to propose 3–5 concrete post angles |
-| "Write a LinkedIn post about …" | [linkedin-posts/workflows/write-post.md](linkedin-posts/workflows/write-post.md) | Draft a post in my voice grounded in real details, save to `linkedin-posts/drafts/`, and ask for missing specifics |
-| Mark a draft as posted | `linkedin-posts/drafts/` → `linkedin-posts/posted/` | Move or save the final posted version into `linkedin-posts/posted/` with the date |
+| Set up LinkedIn (or during project setup) | [linkedin-posts/workflows/setup.md](linkedin-posts/workflows/setup.md) | Ask only LinkedIn-specific questions not covered in `context/me.md` and save to `linkedin-posts/context/strategy.md` |
+| "I have an idea: …" or share a rough thought | [linkedin-posts/workflows/capture-idea.md](linkedin-posts/workflows/capture-idea.md) | Save the raw idea to `linkedin-posts/ideas/inbox.md` without turning it into a full post |
+| "What should I post?" | [linkedin-posts/workflows/suggest-ideas.md](linkedin-posts/workflows/suggest-ideas.md) | Pull 3 to 5 concrete post angles from `linkedin-posts/ideas/inbox.md` and `context/` |
+| "Write a LinkedIn post about …" | [linkedin-posts/workflows/write-post.md](linkedin-posts/workflows/write-post.md) | Draft in my voice from real details, save to `linkedin-posts/drafts/`, and ask for missing specifics |
+| Mark a draft as posted | `linkedin-posts/drafts/` to `linkedin-posts/posted/` | Move the final version to `linkedin-posts/posted/` with the date |
 
-## Writing guardrails
+## Rules
 
-* Ground every claim, number, and story in what I told you or what is recorded in `context/work/` and `linkedin-posts/ideas/inbox.md`. Never fabricate metrics, client stories, or personal anecdotes.
-* Avoid generic LinkedIn clichés (forced bro-etry line breaks, fake humility, "I'm humbled to announce", "Here are 7 game-changing lessons", or hollow engagement-bait closings) unless my own past posts explicitly use them.
-* Keep file links clickable when reporting saved changes, e.g. `Saved draft → [2026-04-launch-lesson.md](linkedin-posts/drafts/2026-04-launch-lesson.md)`.
+* **Real details only**: ground every number, claim, and story in what I told you or what is saved in `context/` and `linkedin-posts/ideas/inbox.md`. Never invent metrics or anecdotes.
+* **No LinkedIn clichés**: avoid hollow hooks, fake humility, forced one-line spacing, and engagement-bait closings unless my past posts use them.
+* **Link every change**: end replies that save or update files with a clickable link (for example: `Saved draft: [2026-04-launch.md](linkedin-posts/drafts/2026-04-launch.md)`).

@@ -13,6 +13,7 @@ import {
   ALLOWED_MODULE_COVER_EXTENSIONS,
   ALLOWED_MODULE_TEXT_EXTENSIONS,
   baseTemplateManifestSchema,
+  compareModuleOrder,
   MAX_MODULE_COVER_BYTES,
   MAX_MODULE_FILES,
   MAX_MODULE_TOTAL_BYTES,
@@ -265,6 +266,7 @@ export function checkModulesDirectory(modulesRoot: string): CheckModulesResult {
     errors.push('No modules found under modules/.');
   }
 
+  validated.sort((a, b) => compareModuleOrder(a.manifest, b.manifest));
   return { base, modules: validated, errors };
 }
 

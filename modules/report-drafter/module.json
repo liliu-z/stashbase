@@ -1,0 +1,14 @@
+{
+  "id": "report-drafter",
+  "name": "Report Drafter",
+  "category": "documents",
+  "description": "Draft and verify consistent reports from your templates and raw project files.",
+  "about": "Turn raw tables, notes, and project files into consistent, verified reports without guessing missing numbers or drifting off-format across a batch.\n\n1. Share a template: drop a sample report into reports/templates/ (or describe the sections you need), and keep your raw inputs anywhere in the project.\n\n2. Approve one pilot: say \"Draft one pilot report for …\" to build a single report first, mark missing data as [MISSING], and confirm the layout before running the rest.\n\n3. Run and verify: say \"Run the batch and check for gaps\" to generate the remaining reports under reports/output/ with a check-summary.md listing sources and items to review.",
+  "dir": "reports",
+  "order": 3,
+  "quickPrompts": [
+    "Draft one pilot report for …",
+    "Run the batch and check for gaps",
+    "Audit these draft reports against the source files"
+  ]
+}

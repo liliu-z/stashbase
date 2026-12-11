@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { MODULE_ID_RE, moduleDirIssue } from '../../module-manifest';
+import { isPublicHttpsUrl, MODULE_ID_RE, moduleDirIssue } from '../../module-manifest';
 
 /**
  * The Gallery index: pluggable modules a reader can browse and combine when
@@ -14,15 +14,6 @@ import { MODULE_ID_RE, moduleDirIssue } from '../../module-manifest';
  * the bundled snapshot instead of quietly dropping modules.
  */
 const line = (max: number) => z.string().trim().min(1).max(max);
-
-function isHttpsUrl(raw: string): boolean {
-  try {
-    const url = new URL(raw);
-    return url.protocol === 'https:' && !url.username && !url.password && !url.port;
-  } catch {
-    return false;
-  }
-}
 
 export const galleryModuleSchema = z
   .object({
@@ -41,11 +32,15 @@ export const galleryModuleSchema = z
     archive: line(2_048).optional(),
     /** One cover, loaded through the daemon image proxy (or relative local route). */
     screenshot: line(2_048).optional(),
-    /** Optional contributor GitHub handle. */
+    /** Optional display name for community contributor attribution (omitted for official modules). */
     author: line(80).optional(),
+    /** Optional public HTTPS link to the contributor's profile or website. */
+    authorUrl: line(2_048)
+      .refine(isPublicHttpsUrl, { message: 'Author URL must be a public HTTPS URL.' })
+      .optional(),
     /** Optional public HTTPS URL to the module's source folder for co-creation. */
     sourceUrl: line(2_048)
-      .refine(isHttpsUrl, { message: 'Source URL must be a public HTTPS URL.' })
+      .refine(isPublicHttpsUrl, { message: 'Source URL must be a public HTTPS URL.' })
       .optional(),
   })
   .strip();

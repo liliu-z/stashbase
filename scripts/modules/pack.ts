@@ -34,6 +34,7 @@ export interface PackedGalleryIndex {
     readonly archive: string;
     readonly screenshot?: string;
     readonly author?: string;
+    readonly authorUrl?: string;
     readonly sourceUrl?: string;
   }[];
 }
@@ -108,6 +109,7 @@ export async function packModules(options: PackModulesOptions): Promise<PackedGa
       archive: `${cdnBase}/modules/${archiveName}`,
       ...(screenshot ? { screenshot } : {}),
       ...(mod.manifest.author ? { author: mod.manifest.author } : {}),
+      ...(mod.manifest.authorUrl ? { authorUrl: mod.manifest.authorUrl } : {}),
       sourceUrl: `${sourceBase}/${mod.manifest.id}`,
     });
   }

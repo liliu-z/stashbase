@@ -85,15 +85,15 @@ test('createStarterProject scaffolds a minimal universal project with README.md 
     assert.doesNotMatch(setupMd, /past-work/);
     assert.doesNotMatch(setupMd, /Set up installed modules/);
 
-    const profileMd = await fs.readFile(path.join(expectedPath, 'context', 'profile.md'), 'utf8');
-    assert.match(profileMd, /## Background/);
-    assert.equal((await fs.stat(path.join(expectedPath, 'context', 'work'))).isDirectory(), true);
+    const meMd = await fs.readFile(path.join(expectedPath, 'context', 'me.md'), 'utf8');
+    assert.match(meMd, /## Background/);
+    assert.deepEqual(await fs.readdir(path.join(expectedPath, 'context')), ['me.md']);
 
     const readmeMd = await fs.readFile(path.join(expectedPath, 'README.md'), 'utf8');
     assert.match(readmeMd, /^# Client Research/m);
     assert.match(readmeMd, /\[AGENTS\.md\]\(AGENTS\.md\)/);
     assert.match(readmeMd, /\[workflows\/setup\.md\]\(workflows\/setup\.md\)/);
-    assert.match(readmeMd, /\[context\/profile\.md\]\(context\/profile\.md\)/);
+    assert.match(readmeMd, /\[context\/me\.md\]\(context\/me\.md\)/);
     assert.doesNotMatch(readmeMd, /Modules in this project/);
   });
 });
@@ -258,7 +258,7 @@ test('createStarterProject uses modules/_base when available and strips base.jso
       'workflows',
     ]);
     assert.equal(rootEntries.includes('base.json'), false);
-    assert.equal((await fs.stat(path.join(result.path, 'context', 'work'))).isDirectory(), true);
+    assert.deepEqual(await fs.readdir(path.join(result.path, 'context')), ['me.md']);
 
     const agents = await fs.readFile(path.join(result.path, 'AGENTS.md'), 'utf8');
     assert.match(agents, /\*\*Remote Base Project\*\*/);
