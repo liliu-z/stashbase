@@ -1,11 +1,29 @@
+import fs from 'node:fs';
+import { createRequire } from 'node:module';
+import path from 'node:path';
 import { fileURLToPath, URL } from 'node:url';
 
 import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
 import { defineConfig } from 'vite-plus';
 
+const rendererRequire = createRequire(import.meta.url);
+
+function copyPdfjsAssets() {
+  return {
+    name: 'copy-pdfjs-assets',
+    closeBundle() {
+      const pdfjsRoot = path.dirname(rendererRequire.resolve('pdfjs-dist/package.json'));
+      const outDir = fileURLToPath(new URL('../dist/renderer/pdfjs-assets', import.meta.url));
+      for (const dir of ['cmaps', 'standard_fonts', 'wasm']) {
+        fs.cpSync(path.join(pdfjsRoot, dir), path.join(outDir, dir), { recursive: true });
+      }
+    },
+  };
+}
+
 export default defineConfig({
-  plugins: [tailwindcss(), react()],
+  plugins: [tailwindcss(), react(), copyPdfjsAssets()],
   resolve: {
     alias: [
       {
@@ -39,10 +57,6 @@ export default defineConfig({
       {
         find: '@/contracts/account',
         replacement: fileURLToPath(new URL('../shared/account.ts', import.meta.url)),
-      },
-      {
-        find: '@/contracts/appearance-themes',
-        replacement: fileURLToPath(new URL('../shared/appearance-themes.ts', import.meta.url)),
       },
       {
         find: '@/contracts/scheduled-task-timing',
@@ -80,11 +94,8 @@ export default defineConfig({
     outDir: '../dist/renderer',
     emptyOutDir: true,
     manifest: true,
-    // Two windows, two pages: the workspace and the bug-report review, each
-    // its own HTML entry so main can load either by URL.
     rollupOptions: {
       input: {
-        bugReport: fileURLToPath(new URL('./bug-report.html', import.meta.url)),
         main: fileURLToPath(new URL('./index.html', import.meta.url)),
       },
     },

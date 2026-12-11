@@ -416,7 +416,10 @@ async function assertPackagedUserFlow(port, home) {
   const movedBody = await requestApi(port, 'GET', `/api/files/${encodePath('项目 A/moved windows.md')}`);
   if (!/keyword-four/.test(movedBody?.content ?? '')) throw new Error(`moved file read failed: ${JSON.stringify(movedBody)}`);
 
-  const keyword = await requestApi(port, 'GET', '/api/keyword-search?q=keyword-one');
+  const keyword = await requestApi(port, 'POST', '/api/project/keyword-search', {
+    folder: folderRoot,
+    query: 'keyword-one',
+  });
   if ((keyword?.totalMatches ?? 0) < 2) throw new Error(`keyword search missed fixture content: ${JSON.stringify(keyword)}`);
 
   const status = await requestApi(port, 'GET', '/api/index-status');

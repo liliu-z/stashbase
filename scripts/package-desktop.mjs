@@ -55,10 +55,8 @@ function clearQuarantine(extraCandidates = []) {
   const candidates = [
     'electron',
     'dist',
-    'web',
     'python/sidecar.nosync',
     'package.json',
-    'package-lock.json',
     'node_modules',
     ...extraCandidates,
   ]

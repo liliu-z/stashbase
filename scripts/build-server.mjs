@@ -13,6 +13,7 @@ fs.mkdirSync(outDir, { recursive: true });
 await esbuild.build({
   entryPoints: {
     index: path.join(root, 'server', 'index.ts'),
+    'docx-worker': path.join(root, 'server', 'docx-worker.ts'),
     'speech-worker': path.join(root, 'server', 'speech', 'worker.ts'),
   },
   outdir: outDir,
@@ -22,8 +23,6 @@ await esbuild.build({
   format: 'esm',
   target: 'node20',
   external: [
-    // Native module rebuilt by electron-builder and loaded from packaged node_modules.
-    'better-sqlite3',
     // The speech child resolves its verified prebuilt libraries beside this package.
     'transcribe-cpp',
     // Ships its own `cli.js` that it locates relative to its own package

@@ -24,14 +24,6 @@ const basename = (file) => file.relative.slice(file.relative.lastIndexOf('/') + 
 const inFeatureLayers = (file, layers) =>
   new RegExp(`^features/[^/]+/(?:${layers.join('|')})/`).test(file.relative);
 
-export // Files that still spell a radius instead of asking the shape system for one.
-// It is empty, and the check asserts that it stays so: every corner in the
-// renderer now comes from a `useShape()` role, from the size ladder, or from
-// `shapeTokens` where the class string is built outside a component. The
-// structural exceptions carry a `shape-literal:` note on their own line
-// instead. The list only shrinks; a new file may not be added.
-const radiusLiteralsPending = new Set([]);
-
 const checks = [
   {
     rule: 'Colors come from tokens in globals.css; the focus-ring fallback lives in lib/focus-ring.ts',
@@ -50,8 +42,7 @@ const checks = [
       isSource(file) &&
       !['lib/shape-context.ts', 'lib/size-context.tsx', 'test/story-canvas.tsx'].includes(
         file.relative,
-      ) &&
-      !radiusLiteralsPending.has(file.relative),
+      ),
     pattern: /\brounded-(?:none|sm|md|lg|xl|2xl|3xl|\[)/g,
     // A structural radius is the exception the note names: a corner inherited
     // from a host, a radius being removed rather than chosen, a variant prefix
