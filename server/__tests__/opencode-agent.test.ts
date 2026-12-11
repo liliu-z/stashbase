@@ -597,14 +597,13 @@ test('repeated native retry status does not repeat the same provider error in on
   assert.deepEqual(translator.translate(retry(error)), [{ t: 'notice', message: error }]);
 });
 
-test('a retry status is dropped only while a stray run is flagged', () => {
+test('a retry status is dropped whenever no turn is active', () => {
   const translator = new OpenCodeEventTranslator();
   translator.bindSession('session-1');
   const retry = (message: string) => ({ type: 'session.status', properties: {
     sessionID: 'session-1', status: { type: 'retry', message, attempt: 1, next: 1000 },
   } }) as Event;
-  assert.deepEqual(translator.translate(retry('No stray run here.')),
-    [{ t: 'notice', message: 'No stray run here.' }], 'without a stray run the notice still shows');
+  assert.deepEqual(translator.translate(retry('No turn is open.')), [], 'without a turn the notice is dropped');
   assert.equal(translator.noteStrayBusy(), true);
   assert.deepEqual(translator.translate(retry('Late stray retry.')), []);
   translator.beginTurn();

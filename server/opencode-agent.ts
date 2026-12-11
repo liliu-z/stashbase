@@ -221,7 +221,7 @@ export class OpenCodeEventTranslator {
           return [];
         }
         if (event.properties.status.type === 'retry') {
-          if (this.strayRun) return [];
+          if (!this.turnActive) return [];
           const message = event.properties.status.message;
           if (this.retryNotices.has(message)) return [];
           this.retryNotices.add(message);
