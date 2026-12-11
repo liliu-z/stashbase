@@ -141,6 +141,14 @@
   --badge-green: #22c55e;
   --badge-blue: #3b82f6;
 
+  /* ── Editorial illustration accents ──
+     Muted stationery pigments matching the Template covers: warm ochre,
+     terracotta, cobalt, and pine. */
+  --illus-ochre: light-dark(#b88c52, #cfa66e);
+  --illus-terracotta: light-dark(#bd8875, #d4a18f);
+  --illus-cobalt: light-dark(#6b84a3, #8ba3c2);
+  --illus-pine: light-dark(#698d79, #85ab96);
+
   /* ── Surface-relative interactive overlays (work on any elevation) ──
      --overlay is the *tint direction* triplet — black for light surfaces,
      white for dark. Components consume it as rgb(var(--overlay) / α), so it

@@ -255,8 +255,9 @@ const InputField = forwardRef<HTMLDivElement, InputFieldProps>(
           onMouseDown={(e) => {
             // The old wrapper was one big <label>, so a click anywhere (icon,
             // padding) focused the input. Keep that, without disturbing the
-            // input's own caret placement.
+            // input's own caret placement or a trailing action button's click.
             if (e.target === inputRef.current) return;
+            if (e.target instanceof Element && e.target.closest('button, a')) return;
             e.preventDefault();
             inputRef.current?.focus();
           }}
@@ -289,7 +290,7 @@ const InputField = forwardRef<HTMLDivElement, InputFieldProps>(
             onBlur={handleBlur}
             placeholder={placeholder}
             className={cn(
-              'w-full bg-transparent font-[inherit] text-foreground outline-none',
+              'min-w-0 flex-1 bg-transparent font-[inherit] text-foreground outline-none',
               // An outlined field's own box says it can be typed into, so the
               // placeholder is only a name and recedes a step further — the
               // grey the sidebar's group labels wear.

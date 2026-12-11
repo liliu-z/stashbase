@@ -68,11 +68,11 @@ function RecentRow({
   const parentPath = displayFolderPath(parentFolderPath(member.path), homeDirectory);
 
   return (
-    <li className="group relative col-span-2 grid grid-cols-subgrid">
+    <li className="group relative min-w-0">
       <button
         className={cn(
-          'col-span-2 grid h-11 cursor-pointer grid-cols-subgrid items-center pr-12 pl-4 text-left transition-colors duration-fast outline-none group-hover:bg-hover disabled:pointer-events-none disabled:opacity-50',
-          menu.open && 'bg-hover',
+          'flex h-10 w-full cursor-pointer items-center justify-between gap-4 px-3 text-left transition-[background-color,padding] duration-fast outline-none group-hover:bg-hover group-hover:pr-9 group-has-[:focus-visible]:pr-9 disabled:pointer-events-none disabled:opacity-50',
+          menu.open && 'bg-hover pr-9',
           sizeClasses.radius,
           focusRing(),
         )}
@@ -97,7 +97,9 @@ function RecentRow({
         type="button"
       >
         <span className="flex min-w-0 items-center gap-2">
-          <span className="min-w-0 truncate text-body font-medium select-text">{name}</span>
+          <span className="min-w-0 truncate text-body font-medium text-foreground select-text">
+            {name}
+          </span>
           {isOpening && (
             <LoaderCircle
               aria-label="Opening"
@@ -106,7 +108,10 @@ function RecentRow({
             />
           )}
         </span>
-        <PathTail className="text-caption text-muted-foreground select-text" path={parentPath} />
+        <PathTail
+          className="max-w-[54%] shrink-0 text-right text-caption text-muted-foreground/70 select-text"
+          path={parentPath}
+        />
       </button>
       <DropdownMenu
         disabled={disabled}
@@ -213,7 +218,7 @@ export function RecentProjects({
 
   const searchHeader = activeFilter ? (
     <div
-      className="[&>div]:h-11 [&>div>svg]:size-3.5"
+      className="[&>div]:h-10 [&>div>svg]:size-3.5"
       onBlur={(event) => {
         if (query) return;
         if (event.currentTarget.contains(event.relatedTarget)) return;
@@ -252,17 +257,17 @@ export function RecentProjects({
   return (
     <FramedColumn action={headerAction} header={searchHeader} title="Recent projects">
       {projects.length === 0 ? (
-        <p className="h-[14.25rem] shrink-0 px-4 py-3 text-body leading-relaxed text-muted-foreground">
+        <p className="flex h-[13.25rem] items-center justify-center px-6 text-center text-body leading-relaxed text-muted-foreground">
           Projects you open will appear here.
         </p>
       ) : visible.length === 0 ? (
-        <p className="h-[14.25rem] shrink-0 px-4 py-3 text-body leading-relaxed text-muted-foreground">
+        <p className="flex h-[13.25rem] items-center justify-center px-6 text-center text-body leading-relaxed text-muted-foreground">
           No matching projects.
         </p>
       ) : (
         <ul
           aria-label="Recent projects"
-          className="scroll-fade grid h-[14.25rem] shrink-0 grid-cols-[minmax(0,2fr)_minmax(0,3fr)] content-start gap-x-3 overflow-y-auto p-1 [--scroll-fade-size:1rem]"
+          className="scroll-fade flex h-[13.25rem] flex-col overflow-y-auto p-2 pt-1 [--scroll-fade-size:1rem]"
         >
           {visible.map((member) => (
             <RecentRow
