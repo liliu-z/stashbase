@@ -1,10 +1,7 @@
 import assert from 'node:assert/strict';
-import { createRequire } from 'node:module';
 import test from 'node:test';
-import { createClientErrorHandler, prepareClientErrorLog } from './client-error.ts';
+import { createClientErrorHandler, prepareClientErrorLog, redactClientErrorText } from './client-error.ts';
 import { telemetry } from './telemetry.ts';
-
-const require = createRequire(import.meta.url);
 
 test('renderer HTTP errors keep a validated correlation independently of the reporting request', (t) => {
   const captures: unknown[][] = [];
@@ -19,7 +16,7 @@ test('renderer HTTP errors keep a validated correlation independently of the rep
   assert.equal((captures[1][1] as { request_id?: string }).request_id, undefined);
 });
 
-test('renderer errors are redacted before entering a bug-reportable application log', () => {
+test('renderer errors are redacted before entering the application log', () => {
   const homeDir = process.platform === 'win32'
     ? 'C:\\Users\\Sensitive User'
     : '/Users/Sensitive User';
@@ -38,15 +35,11 @@ test('renderer errors are redacted before entering a bug-reportable application 
     url: `http://127.0.0.1:8090/?access_token=${secrets.query}`,
     at: '2026-08-11T12:00:00.000Z',
   }, {
-    prepareText: (text) => {
-      // Use a stable fixture home while exercising the production redactor.
-      const { prepareBugReportText } = require('../electron/bug-report-redaction.cjs');
-      return prepareBugReportText(text, { homeDir });
-    },
+    prepareText: (text) => redactClientErrorText(text, homeDir),
   });
 
   assert.match(output, /^client render error @ 2026-08-11T12:00:00\.000Z/);
-  assert.match(output, /\[REDACTED\]/);
+  assert.match(output, /\[credential\]/);
   assert.equal(output.includes(homeDir), false);
   for (const secret of Object.values(secrets)) assert.equal(output.includes(secret), false);
 });
@@ -70,7 +63,7 @@ test('renderer error logging fails closed and still acknowledges the sink reques
   assert.equal(warnings[0].includes('must-not-reach-the-log'), false);
 
   const rejected = prepareClientErrorLog({ message: 'raw-private-value' }, {
-    prepareText: () => ({ ok: false, redactionCount: 0, findingCount: 1 }),
+    prepareText: () => null,
   });
   assert.equal(rejected, 'client render error omitted: privacy scan failed');
   assert.equal(rejected.includes('raw-private-value'), false);
