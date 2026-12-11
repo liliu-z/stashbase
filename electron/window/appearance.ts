@@ -3,8 +3,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { IpcMain, IpcMainInvokeEvent } from 'electron';
 
-import { themeBackgrounds } from '../../shared/appearance-themes.ts';
 import {
+  appearancePreferencesSchema,
   normalizeAppearancePreferences,
 } from '../../shared/protocols/http/appearance.ts';
 import { RENDERER_APPEARANCE_ARGUMENT } from '../../shared/protocols/electron/runtime.ts';
@@ -18,10 +18,12 @@ import {
 import { authorizeSender, type SenderAuthorization } from '../project/dialog.ts';
 
 interface NativeTheme {
-  themeSource: WindowAppearance['theme'];
+  themeSource: 'system' | 'light' | 'dark';
   readonly shouldUseDarkColors: boolean;
   on(event: 'updated', listener: () => void): unknown;
 }
+
+const DEFAULT_BACKGROUNDS = { light: '#fafafa', dark: '#171717' } as const;
 
 interface Spellchecker {
   readonly availableSpellCheckerLanguages: readonly string[];
@@ -62,7 +64,7 @@ function readRemembered(
   fileSystem: AppearanceFileSystem,
 ): WindowAppearance | null {
   try {
-    const parsed = windowAppearanceSchema.safeParse(
+    const parsed = appearancePreferencesSchema.safeParse(
       JSON.parse(fileSystem.readFileSync(filePath, 'utf8')),
     );
     return parsed.success ? parsed.data : null;
@@ -81,12 +83,11 @@ export function registerAppearance(dependencies: AppearanceDependencies) {
   const { filePath, nativeTheme, spellchecker } = dependencies;
   const fileSystem = dependencies.fileSystem ?? fs;
   let current = readRemembered(filePath, fileSystem);
-  let backgrounds = themeBackgrounds('stashbase-light', 'stashbase-dark');
   // Chromium starts from the system locale; a null language restores it.
   const systemLanguages = spellchecker.getSpellCheckerLanguages();
 
   const backgroundColor = () =>
-    nativeTheme.shouldUseDarkColors ? backgrounds.dark : backgrounds.light;
+    nativeTheme.shouldUseDarkColors ? DEFAULT_BACKGROUNDS.dark : DEFAULT_BACKGROUNDS.light;
 
   const repaint = () => {
     const color = backgroundColor();
@@ -96,7 +97,6 @@ export function registerAppearance(dependencies: AppearanceDependencies) {
   };
 
   const apply = (appearance: WindowAppearance) => {
-    backgrounds = themeBackgrounds(appearance.lightTheme, appearance.darkTheme);
     spellchecker.setSpellCheckerEnabled(appearance.spellcheck);
     // macOS checks with the system's own language detection and has no
     // language list to choose from.
@@ -107,8 +107,8 @@ export function registerAppearance(dependencies: AppearanceDependencies) {
         spellchecker.setSpellCheckerLanguages([language]);
       }
     }
-    if (nativeTheme.themeSource === appearance.theme) repaint();
-    else nativeTheme.themeSource = appearance.theme;
+    if (nativeTheme.themeSource === 'system') repaint();
+    else nativeTheme.themeSource = 'system';
   };
 
   nativeTheme.on('updated', repaint);

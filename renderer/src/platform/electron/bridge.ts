@@ -26,7 +26,6 @@ interface DesktopBridge {
    *  which only the desktop shell can read. */
   externalFiles?: ExternalFilesBridge;
   notifications?: NotificationsBridge;
-  /** Optional: opening the bug-report review exists only in the desktop shell. */
   externalNavigation: ExternalNavigationBridge;
   project: DesktopProjectBridge;
   runtime: RendererRuntimeConfig;
@@ -44,7 +43,6 @@ declare global {
     stashbase?: {
       speech?: { authorize(active: boolean): Promise<boolean> };
       notifications?: NotificationsBridge;
-      bugReportReview?: unknown;
       externalFiles?: unknown;
       externalNavigation?: ExternalNavigationBridge;
       project?: DesktopProjectBridge;
@@ -97,11 +95,7 @@ export function readBridge(globalWindow: Window = window): DesktopBridge {
     throw new Error('The window lifecycle is unavailable.');
   }
   const textServices = globalWindow.stashbase?.textServices;
-  if (
-    !textServices ||
-    typeof textServices.listFonts !== 'function' ||
-    typeof textServices.spellcheckLanguages !== 'function'
-  ) {
+  if (!textServices || typeof textServices.spellcheckLanguages !== 'function') {
     throw new Error('Text services are unavailable.');
   }
   const updates = globalWindow.stashbase?.updates;

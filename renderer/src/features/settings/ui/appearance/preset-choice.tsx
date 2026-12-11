@@ -1,5 +1,12 @@
 import { useId } from 'react';
 
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  type SelectOption,
+} from '@/components/ui/select';
 import { FOCUS_RING_TINT } from '@/lib/focus-ring';
 import { useShape } from '@/lib/shape-context';
 import { useSize } from '@/lib/size-context';
@@ -98,5 +105,40 @@ export function PresetChoice({
         );
       })}
     </fieldset>
+  );
+}
+
+/** A Settings row's list choice: a compact trigger naming the current value
+ *  and a popup of the rest, for lists too long for a segmented control. */
+export function ChoiceSelect({
+  choices,
+  disabled = false,
+  label,
+  onChoose,
+  value,
+}: {
+  readonly choices: readonly SelectOption[];
+  readonly disabled?: boolean;
+  readonly label: string;
+  readonly value: string | null;
+  onChoose(value: string): void;
+}) {
+  return (
+    <Select
+      disabled={disabled}
+      items={choices}
+      onValueChange={onChoose}
+      size="compact"
+      value={value ?? ''}
+    >
+      <SelectTrigger aria-label={label} className="w-56" />
+      <SelectContent>
+        {choices.map((choice) => (
+          <SelectItem key={choice.value} value={choice.value}>
+            {choice.label}
+          </SelectItem>
+        ))}
+      </SelectContent>
+    </Select>
   );
 }

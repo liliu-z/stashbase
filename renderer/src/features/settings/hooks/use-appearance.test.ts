@@ -16,8 +16,6 @@ interface OpenWrite {
   reject(error: unknown): void;
 }
 
-/** A port whose writes stay open until the test settles them, so two saves can
- *  genuinely overlap. */
 function controlledPort(): { port: AppearancePort; writes: OpenWrite[] } {
   const writes: OpenWrite[] = [];
   const port: AppearancePort = {
@@ -38,8 +36,7 @@ const root = () => document.documentElement;
 
 afterEach(() => {
   cleanup();
-  root().classList.remove('light', 'dark');
-  delete root().dataset.uiScale;
+  delete root().dataset.readingFont;
   delete root().dataset.readingTextSize;
 });
 
@@ -55,17 +52,17 @@ describe('useAppearance', () => {
   it('applies the change at once and then the answer the server stood behind', async () => {
     const port: AppearancePort = {
       load: async () => DEFAULTS,
-      update: async (change) => ({ ...DEFAULTS, ...change, uiScale: 'large' }),
+      update: async (change) => ({ ...DEFAULTS, ...change, readingTextSize: 5 }),
     };
     const { result } = mount(port);
     await waitFor(() => expect(result.current.preferences).not.toBeNull());
 
-    act(() => result.current.change({ theme: 'dark' }));
-    expect(root().classList.contains('dark')).toBe(true);
+    act(() => result.current.change({ readingFont: 'sans' }));
+    expect(root().dataset.readingFont).toBe('sans');
 
-    await waitFor(() => expect(result.current.preferences?.uiScale).toBe('large'));
-    expect(result.current.preferences?.theme).toBe('dark');
-    expect(root().dataset.uiScale).toBe('large');
+    await waitFor(() => expect(result.current.preferences?.readingTextSize).toBe(5));
+    expect(result.current.preferences?.readingFont).toBe('sans');
+    expect(root().dataset.readingTextSize).toBe('5');
     expect(result.current.failure).toBeNull();
   });
 
@@ -74,7 +71,7 @@ describe('useAppearance', () => {
     const { result } = mount(port);
     await waitFor(() => expect(result.current.preferences).not.toBeNull());
 
-    act(() => result.current.change({ theme: 'dark' }));
+    act(() => result.current.change({ readingFont: 'sans' }));
     await waitFor(() => expect(writes).toHaveLength(1));
     await act(async () => {
       writes[0]?.reject(new SettingsError('invalid-request', 'refused'));
@@ -83,8 +80,8 @@ describe('useAppearance', () => {
     await waitFor(() =>
       expect(result.current.failure?.message).toBe(failureMessage('invalid-request')),
     );
-    expect(result.current.preferences?.theme).toBe('system');
-    expect(root().classList.contains('dark')).toBe(false);
+    expect(result.current.preferences?.readingFont).toBe('serif');
+    expect(root().dataset.readingFont).toBe('serif');
   });
 
   it('keeps the newer optimistic choice while an earlier queued write fails', async () => {
@@ -92,40 +89,39 @@ describe('useAppearance', () => {
     const { result } = mount(port);
     await waitFor(() => expect(result.current.preferences).not.toBeNull());
 
-    act(() => result.current.change({ theme: 'dark' }));
+    act(() => result.current.change({ readingTextSize: 5 }));
     await waitFor(() => expect(writes).toHaveLength(1));
-    act(() => result.current.change({ theme: 'light' }));
-    await waitFor(() => expect(result.current.preferences?.theme).toBe('light'));
+    act(() => result.current.change({ readingTextSize: 6 }));
+    await waitFor(() => expect(result.current.preferences?.readingTextSize).toBe(6));
     expect(writes).toHaveLength(1);
 
     await act(async () => {
       writes[0]?.reject(new SettingsError('unavailable', 'aborted'));
     });
 
-    expect(result.current.preferences?.theme).toBe('light');
-    expect(root().classList.contains('light')).toBe(true);
-    expect(root().classList.contains('dark')).toBe(false);
+    expect(result.current.preferences?.readingTextSize).toBe(6);
+    expect(root().dataset.readingTextSize).toBe('6');
     await waitFor(() => expect(writes).toHaveLength(2));
     await act(async () => writes[1]?.reject(new Error('Second write refused')));
-    await waitFor(() => expect(result.current.preferences?.theme).toBe('system'));
+    await waitFor(() => expect(result.current.preferences?.readingTextSize).toBe(3));
   });
 });
 
-it('preserves Editor changes while a previous Appearance pane save fails', async () => {
+it('preserves later editor changes while an earlier pane save fails', async () => {
   const { port, writes } = controlledPort();
   const wrapper = queryWrapper(createTestQueryClient());
-  const appearance = renderHook(() => useAppearance(port), { wrapper });
-  await waitFor(() => expect(appearance.result.current.preferences).not.toBeNull());
-  act(() => appearance.result.current.change({ theme: 'dark' }));
+  const first = renderHook(() => useAppearance(port), { wrapper });
+  await waitFor(() => expect(first.result.current.preferences).not.toBeNull());
+  act(() => first.result.current.change({ readingFont: 'sans' }));
   await waitFor(() => expect(writes).toHaveLength(1));
-  appearance.unmount();
-  const editor = renderHook(() => useAppearance(port), { wrapper });
-  await waitFor(() => expect(editor.result.current.preferences).not.toBeNull());
-  act(() => editor.result.current.change({ lineWidth: 'wide' }));
-  await act(async () => writes[0]?.reject(new Error('Theme save failed')));
+  first.unmount();
+  const second = renderHook(() => useAppearance(port), { wrapper });
+  await waitFor(() => expect(second.result.current.preferences).not.toBeNull());
+  act(() => second.result.current.change({ focusMode: true }));
+  await act(async () => writes[0]?.reject(new Error('Font save failed')));
   await waitFor(() => expect(writes).toHaveLength(2));
-  expect(editor.result.current.preferences?.lineWidth).toBe('wide');
-  await act(async () => writes[1]?.resolve({ ...DEFAULTS, lineWidth: 'wide' }));
-  await waitFor(() => expect(editor.result.current.preferences?.lineWidth).toBe('wide'));
-  expect(editor.result.current.preferences?.theme).toBe('system');
+  expect(second.result.current.preferences?.focusMode).toBe(true);
+  await act(async () => writes[1]?.resolve({ ...DEFAULTS, focusMode: true }));
+  await waitFor(() => expect(second.result.current.preferences?.focusMode).toBe(true));
+  expect(second.result.current.preferences?.readingFont).toBe('serif');
 });

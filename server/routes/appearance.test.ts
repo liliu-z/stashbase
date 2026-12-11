@@ -4,7 +4,7 @@ import { test } from 'node:test';
 
 import express from 'express';
 
-import { mount } from './appearance.ts';
+import { mount } from './preferences.ts';
 import { readAppConfigStrict, writeAppConfigStrict, normalizeAppearancePreferences } from '../app-config.ts';
 import { DEFAULT_APPEARANCE_PREFERENCES } from '../../shared/protocols/http/appearance.ts';
 
@@ -42,21 +42,20 @@ function get(): Promise<{ body: unknown; status: number }> {
 }
 
 test('partial appearance writes persist through the real route and preserve other configuration', async () => {
-  writeAppConfigStrict({ appearance: { uiScale: 'large' }, updates: { autoCheck: false } });
+  writeAppConfigStrict({ appearance: { readingTextSize: 5 }, updates: { autoCheck: false } });
   assert.equal(
-    await put({ theme: 'dark', darkTheme: 'catppuccin-mocha', writingFont: 'Iosevka Aile' }),
+    await put({ readingFont: 'sans', wordCount: true }),
     200,
   );
   assert.deepEqual((await get()).body, {
     ...DEFAULT_APPEARANCE_PREFERENCES,
-    darkTheme: 'catppuccin-mocha',
-    theme: 'dark',
-    uiScale: 'large',
-    writingFont: 'Iosevka Aile',
+    readingFont: 'sans',
+    readingTextSize: 5,
+    wordCount: true,
   });
   const saved = readAppConfigStrict();
   assert.deepEqual(saved.updates, { autoCheck: false });
-  for (const value of [[], { unknown: true }, { theme: 'light', unknown: true }]) {
+  for (const value of [[], { unknown: true }, { readingFont: 'serif', unknown: true }]) {
     assert.equal(await put(value), 400);
     assert.deepEqual(readAppConfigStrict(), saved);
   }
@@ -64,34 +63,25 @@ test('partial appearance writes persist through the real route and preserve othe
 
 test('values outside a preference are refused rather than written', async () => {
   const invalid = [
-    { theme: 'midnight' },
-    { uiScale: 'huge' },
-    { lightTheme: 'catppuccin-mocha' },
-    { darkTheme: 'dracula' },
-    { lineWidth: 'enormous' },
-    { pageTexture: 'lines' },
+    { readingFont: 'custom' },
+    { readingTextSize: 0 },
+    { readingTextSize: 9 },
+    { theme: 'dark' },
     { spellcheck: 'yes' },
     { spellcheckLanguage: 'english please' },
   ];
   for (const body of invalid) assert.equal(await put(body), 400, JSON.stringify(body));
 });
 
-test('a font name that could escape its CSS declaration is refused', async () => {
-  for (const writingFont of ['Inter"; color: red', 'a;b', 'x}', 'url(x)', '', 'a\u0000b']) {
-    assert.equal(await put({ writingFont }), 400, writingFont);
-  }
-  assert.equal(await put({ codeFont: 'JetBrains Mono NL' }), 200);
-  assert.equal(await put({ codeFont: null }), 200);
-});
-
-test('a stored value this build cannot read falls back alone', () => {
+test('a stored or retired value this build cannot read falls back alone', () => {
   assert.deepEqual(
     normalizeAppearancePreferences({
-      darkTheme: 'tokyo-night',
-      theme: 'neon',
-      uiScale: 'huge',
-      writingFont: 'Inter"}',
+      readingFont: 'custom',
+      readingTextSize: 5,
+      theme: 'dark',
+      lightTheme: 'paper-light',
+      pageTexture: 'grain',
     }),
-    { ...DEFAULT_APPEARANCE_PREFERENCES, darkTheme: 'tokyo-night' },
+    { ...DEFAULT_APPEARANCE_PREFERENCES, readingTextSize: 5 },
   );
 });

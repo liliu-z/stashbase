@@ -27,7 +27,7 @@ const codeSurfaceTheme = EditorView.theme({
   },
   '.cm-content': {
     caretColor: 'var(--editor-caret)',
-    fontFamily: 'var(--code-font, var(--font-mono))',
+    fontFamily: 'var(--font-mono)',
     lineHeight: '1.55',
     padding: '12px 0 64px',
   },

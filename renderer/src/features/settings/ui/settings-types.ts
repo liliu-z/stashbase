@@ -6,8 +6,7 @@ import type {
   McpAccessPort,
   SystemTextPort,
 } from '@/features/settings/application/ports';
-import type { TelemetryPort } from '@/features/settings/application/telemetry-port';
-import type { VoiceModelPort } from '@/features/settings/application/voice-model-port';
+import type { TelemetryPort, VoiceModelPort } from '@/features/settings/application/ports';
 import type { NotificationPreferencesPort } from '@/shared/domain/notifications';
 import type { SoftwareUpdateRow } from '@/shared/domain/software-update';
 
@@ -16,7 +15,6 @@ import type { SoftwareUpdateRow } from '@/shared/domain/software-update';
  *  typecheck instead of quietly rendering an empty pane. */
 const SETTINGS_SECTION_IDS = [
   'account',
-  'appearance',
   'editor',
   'agents',
   'notifications',

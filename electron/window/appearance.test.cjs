@@ -9,17 +9,8 @@ const test = require('node:test');
 const { registerAppearance } = require('../../dist/electron/window/appearance.cjs');
 
 const DEFAULTS = {
-  theme: 'system',
-  lightTheme: 'stashbase-light',
-  darkTheme: 'stashbase-dark',
-  uiScale: 'default',
-  readingTextSize: 3, readingFont: 'serif',
-  writingFont: null,
-  codeFont: null,
-  lineSpacing: 'default',
-  lineWidth: 'default',
-  pageTexture: 'none',
-  reduceMotion: 'system',
+  readingTextSize: 3,
+  readingFont: 'serif',
   spellcheck: true,
   spellcheckLanguage: null,
   focusMode: false,
@@ -27,7 +18,7 @@ const DEFAULTS = {
   wordCount: false,
 };
 
-function harness(context, { remembered, capability = 'window.lifecycle', platform = 'linux' } = {}) {
+function harness(context, { remembered, capability = 'window.lifecycle', platform = 'linux', dark = false } = {}) {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'appearance-'));
   context.after(() => fs.rmSync(directory, { force: true, recursive: true }));
   const filePath = path.join(directory, 'appearance.json');
@@ -46,7 +37,7 @@ function harness(context, { remembered, capability = 'window.lifecycle', platfor
       updated.forEach((listener) => listener());
     },
     get shouldUseDarkColors() {
-      return this.source === 'dark';
+      return dark;
     },
     on: (_event, listener) => updated.push(listener),
   };
@@ -85,24 +76,24 @@ function harness(context, { remembered, capability = 'window.lifecycle', platfor
 }
 
 test('a saved appearance reaches native chrome and the next window before its first paint', async (context) => {
-  const first = harness(context);
+  const first = harness(context, { dark: true });
   assert.deepEqual(first.appearance.windowArguments(), []);
-  const chosen = { ...DEFAULTS, theme: 'dark', darkTheme: 'catppuccin-mocha', spellcheck: false };
+  const chosen = { ...DEFAULTS, readingFont: 'sans', readingTextSize: 5, spellcheck: false };
   assert.deepEqual(await first.send(chosen), { ok: true });
-  assert.equal(first.nativeTheme.themeSource, 'dark');
-  assert.equal(first.appearance.backgroundColor(), '#1e1e2e');
-  assert.deepEqual(first.backgrounds.at(-1), '#1e1e2e');
+  assert.equal(first.nativeTheme.themeSource, 'system');
+  assert.equal(first.appearance.backgroundColor(), '#171717');
+  assert.deepEqual(first.backgrounds.at(-1), '#171717');
   assert.deepEqual(first.spelling.enabled, [false]);
 
-  const relaunch = harness(context, { remembered: fs.readFileSync(first.filePath, 'utf8') });
-  assert.equal(relaunch.nativeTheme.themeSource, 'dark');
-  assert.equal(relaunch.appearance.backgroundColor(), '#1e1e2e');
+  const relaunch = harness(context, { remembered: fs.readFileSync(first.filePath, 'utf8'), dark: false });
+  assert.equal(relaunch.nativeTheme.themeSource, 'system');
+  assert.equal(relaunch.appearance.backgroundColor(), '#fafafa');
   const [argument] = relaunch.appearance.windowArguments();
   assert.deepEqual(JSON.parse(argument.slice('--stashbase-appearance='.length)), chosen);
 });
 
 test('an unreadable or foreign copy leaves the window on the system default', (context) => {
-  for (const remembered of ['{', '{"theme":"sepia"}', '[]', JSON.stringify({ theme: 'dark' })]) {
+  for (const remembered of ['{', '{"readingFont":"sepia"}', '[]', JSON.stringify({ theme: 'dark' })]) {
     const window = harness(context, { remembered });
     assert.equal(window.nativeTheme.themeSource, 'system');
     assert.deepEqual(window.appearance.windowArguments(), []);
@@ -111,14 +102,12 @@ test('an unreadable or foreign copy leaves the window on the system default', (c
 
 test('a window without the capability or with a malformed record changes nothing', async (context) => {
   const refused = harness(context, { capability: 'other' });
-  await refused.send({ ...DEFAULTS, theme: 'dark' });
-  assert.equal(refused.nativeTheme.themeSource, 'system');
+  await refused.send({ ...DEFAULTS, readingFont: 'sans' });
   assert.equal(fs.existsSync(refused.filePath), false);
 
   const malformed = harness(context);
-  await malformed.send({ ...DEFAULTS, theme: 'dark', extra: true });
-  await malformed.send({ ...DEFAULTS, writingFont: 'Inter"}' });
-  assert.equal(malformed.nativeTheme.themeSource, 'system');
+  await malformed.send({ ...DEFAULTS, readingFont: 'sans', extra: true });
+  await malformed.send({ ...DEFAULTS, readingFont: 'custom' });
   assert.equal(fs.existsSync(malformed.filePath), false);
 });
 
