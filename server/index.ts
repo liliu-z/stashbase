@@ -1,6 +1,6 @@
 import { ensureMcpLauncher } from './agent-mcp.ts';
 import { closeAgentProcesses } from './agent-process.ts';
-import { mountFileOperationReceipts } from './routes/file-operations.ts';
+import { mountFileOperationReceipts } from './routes/file-mutations.ts';
 /**
  * Express server entry point.
  *
@@ -53,10 +53,7 @@ import { mount as mountGalleryRoutes } from './routes/gallery.ts';
 import { mount as mountTelemetryRoutes } from './routes/telemetry.ts';
 import { telemetry } from './telemetry.ts';
 import { httpErrorReporting, installHostErrorReporting, unhandledHttpError } from './error-reporting.ts';
-import { mount as mountAppearanceRoutes } from './routes/appearance.ts';
-import { mount as mountWorkspacePreferenceRoutes } from './routes/workspace-preferences.ts';
-import { mount as mountUpdateRoutes } from './routes/updates.ts';
-import { mount as mountLocalComponentRoutes } from './routes/local-components.ts';
+import { mount as mountPreferenceRoutes } from './routes/preferences.ts';
 import { resumeExtractorDownload, closeExtractorRuntime } from './python-host.ts';
 import { mount as mountFilesRoutes } from './routes/files.ts';
 import { mount as mountFoldersRoutes } from './routes/folders.ts';
@@ -64,13 +61,11 @@ import { mount as mountUploadRoutes } from './routes/upload.ts';
 import { mount as mountAttachRoutes } from './routes/attach.ts';
 import { mount as mountIndexingRoutes } from './routes/indexing.ts';
 import { mount as mountProjectFileRoutes } from './routes/project-files.ts';
-import { mount as mountTurnChangeRoutes } from './routes/turn-changes.ts';
 import { mount as mountTerminalRoutes } from './routes/terminal.ts';
 import { mount as mountMcpRoutes } from './routes/mcp.ts';
 import { createMcpHttpService } from './mcp-http-service.ts';
 import { runShutdownCleanup } from './shutdown-cleanup.ts';
 import { mount as mountAgentSessionsRoutes } from './routes/agent-sessions.ts';
-import { mount as mountAntigravityHookRoutes } from './routes/antigravity-hook.ts';
 import { mount as mountAgentPreferencesRoutes } from './routes/agent-preferences.ts';
 import { mount as mountScheduledTaskRoutes } from './routes/scheduled-tasks.ts';
 import { createRendererOriginPolicy } from './middleware/renderer-origin.ts';
@@ -110,7 +105,9 @@ const RESOURCES_ROOT = process.env.STASHBASE_RESOURCES_PATH
   ? path.resolve(process.env.STASHBASE_RESOURCES_PATH)
   : APP_ROOT;
 const WEB_BUILD_DIR = path.resolve(APP_ROOT, 'dist', 'renderer');
-const PDFJS_DIST_DIR = path.resolve(APP_ROOT, 'node_modules', 'pdfjs-dist');
+const PDFJS_ASSETS_DIR = fs.existsSync(path.join(WEB_BUILD_DIR, 'pdfjs-assets', 'cmaps'))
+  ? path.join(WEB_BUILD_DIR, 'pdfjs-assets')
+  : path.resolve(APP_ROOT, 'renderer', 'node_modules', 'pdfjs-dist');
 
 // Establish the default folder home without adding projects or source files.
 // Unavailable folders retain their durable project registration.
@@ -195,7 +192,7 @@ app.use(createRendererOriginPolicy(ALLOWED_ORIGINS, { allowedPort: PORT }));
 for (const dir of ['cmaps', 'standard_fonts', 'wasm']) {
   app.use(
     `/pdfjs-assets/${dir}`,
-    express.static(path.join(PDFJS_DIST_DIR, dir), { fallthrough: false, redirect: false }),
+    express.static(path.join(PDFJS_ASSETS_DIR, dir), { fallthrough: false, redirect: false }),
   );
 }
 
@@ -278,15 +275,12 @@ app.use([
 ], requireFolder);
 
 // ----- mount routes -------------------------------------------------------
-mountAppearanceRoutes(app);
+mountPreferenceRoutes(app);
 mountSpeechRoutes(app);
 mountTelemetryRoutes(app);
-mountWorkspacePreferenceRoutes(app);
-mountUpdateRoutes(app);
 mountAccountRoutes(app, {
   appReturnToken: process.env.STASHBASE_OAUTH_RETURN_TOKEN ?? '',
 });
-mountLocalComponentRoutes(app);
 // Register exact `/api/files/prepare` and `/api/files/reprocess` endpoints
 // before the generic file-content wildcard routes.
 mountIndexingRoutes(app);
@@ -296,12 +290,10 @@ mountFoldersRoutes(app);
 mountUploadRoutes(app);
 mountAttachRoutes(app);
 mountProjectFileRoutes(app);
-mountTurnChangeRoutes(app);
 mountTerminalRoutes(app);
 mountMcpRoutes(app, mcpHttpService);
 mcpHttpService.mountLoopback(app); // local POST /mcp; Docker listener is opt-in and MCP-only
-mountAgentSessionsRoutes(app); // shared contract history surface for the built-in panel
-mountAntigravityHookRoutes(app); // approval for each tool call a StashBase Antigravity chat makes
+mountAgentSessionsRoutes(app); // shared contract history, turn changes, and Antigravity approval hook
 mountAgentPreferencesRoutes(app); // global + explicit member-folder Chat guidance
 mountScheduledTaskRoutes(app); // project task files, their switches and last runs
 

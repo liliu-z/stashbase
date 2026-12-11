@@ -28,20 +28,8 @@ export const settingsQueryKeys = {
   billingStatus: ['settings', 'billing-status'] as const,
   appearance: ['settings', 'appearance'] as const,
   mcpAccess: ['settings', 'mcp-access'] as const,
-  systemFonts: ['settings', 'system-fonts'] as const,
   spellcheckLanguages: ['settings', 'spellcheck-languages'] as const,
 };
-
-/** The installed fonts change only when fonts are installed, so one read
- *  serves the whole session. */
-export function systemFontsQuery(port: SystemTextPort) {
-  return {
-    queryFn: () => port.listFonts(),
-    queryKey: settingsQueryKeys.systemFonts,
-    retry: false,
-    staleTime: Infinity,
-  } as const;
-}
 
 export function spellcheckLanguagesQuery(port: SystemTextPort) {
   return {

@@ -2,9 +2,11 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { readAppConfigStrict, type AppConfigFile } from './app-config.ts';
-import { telemetryAvailable } from './telemetry-environment.ts';
-import { initialUsageIdentity, readInitialUsageIdentity, clearServerStartTelemetry, serverStartTelemetryRoot } from './telemetry-bootstrap.ts';
-import { accountUsageId, usageState, usageIdentitySchema, queuedUsageSchema, usagePayload, QUEUE_TTL, type QueuedUsage } from './telemetry-state.ts';
+import {
+  accountUsageId, clearServerStartTelemetry, initialUsageIdentity, QUEUE_TTL,
+  queuedUsageSchema, readInitialUsageIdentity, serverStartTelemetryRoot,
+  telemetryAvailable, usageIdentitySchema, usagePayload, usageState, type QueuedUsage,
+} from './telemetry-state.ts';
 import { serverStartEventSchema, errorDiagnostic, boundedDiagnosticContext, type ServerStartEvent, type DiagnosticContext } from '../shared/protocols/http/telemetry.ts';
 import { usageBatchUrl } from '../shared/hosted-auth-network.ts';
 import destination from './telemetry-destination.json' with { type: 'json' };

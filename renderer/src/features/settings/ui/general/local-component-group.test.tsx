@@ -7,7 +7,7 @@ import { settingsQueryKeys } from '@/features/settings/application/queries';
 import type { LocalComponentStatus } from '@/features/settings/domain/local-component';
 import { withQueryClient } from '@/test/query';
 
-import { LocalComponentRecovery } from './local-component-recovery';
+import { LocalComponentRecovery } from './local-component-group';
 
 afterEach(cleanup);
 

@@ -8,7 +8,7 @@ import { EventEmitter } from 'node:events';
 import { createRequire } from 'node:module';
 import { test } from 'node:test';
 import { createServerStartTelemetry } from './server-start-telemetry.ts';
-import { initialUsageIdentity, clearServerStartTelemetry } from './telemetry-bootstrap.ts';
+import { initialUsageIdentity, clearServerStartTelemetry } from './telemetry-state.ts';
 import { createTelemetry } from './telemetry.ts';
 import { QUEUE_TTL, usageIdentity } from './telemetry-state.ts';
 import type { AppConfigFile } from './app-config.ts';

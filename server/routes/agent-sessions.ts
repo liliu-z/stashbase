@@ -1,4 +1,4 @@
-/** One project-scoped history surface for all built-in Agents. */
+/** One project-scoped history, turn-change, and approval-hook surface for built-in Agents. */
 import express from 'express';
 import {
   agentSessionEmptyResponseSchema,
@@ -7,9 +7,21 @@ import {
   agentSessionRenameRequestSchema,
   agentSessionReplaySchema,
 } from '../../shared/protocols/http/agent-sessions.ts';
+import {
+  turnChangeRequestSchema,
+  turnChangeResponseSchema,
+} from '../../shared/protocols/http/turn-changes.ts';
 import { agentAdapter, resolveAgentSessionScope } from '../agent-contract.ts';
+import { AGENT_SESSION_ID_HEADER, attributedAgentSession } from '../agent-session-registry.ts';
+import { antigravitySessionForHook } from '../antigravity-session-runtime.ts';
+import { filesystemPath } from '../filesystem-path.ts';
 import { registeredFolderRoots } from '../folder.ts';
 import { sendError } from '../http.ts';
+import { errorMessage, logger } from '../log.ts';
+import { requireProjectStatusFolder, routeError } from '../project-file-access.ts';
+import { turnChangeBefore } from '../turn-changes.ts';
+
+const hookLog = logger('antigravity-hook');
 
 function historyFor(id: string) {
   const adapter = agentAdapter(id);
@@ -79,6 +91,47 @@ export function mount(app: express.Express): void {
       res.json(agentSessionEmptyResponseSchema.parse({}));
     } catch (err) {
       sendError(res, err);
+    }
+  });
+  app.get('/api/turn-changes', async (req, res) => {
+    const request = turnChangeRequestSchema.safeParse(req.query ?? {});
+    if (!request.success) {
+      res.status(400).json({ error: 'folder, turn and path are required' });
+      return;
+    }
+    try {
+      const folder = await requireProjectStatusFolder(request.data.folder);
+      const { turn, path } = request.data;
+      if (!filesystemPath.isAbsolute(path) || !filesystemPath.contains(folder, path)) {
+        throw routeError('The file is not in this project.', 403, 'PROJECT_SCOPE_MISMATCH');
+      }
+      const recorded = turnChangeBefore(folder, turn, path);
+      if (!recorded) {
+        throw routeError('This turn is no longer available to review.', 404, 'TURN_CHANGE_EXPIRED');
+      }
+      res.json(turnChangeResponseSchema.parse({ folder, turnId: turn, path, ...recorded }));
+    } catch (err: unknown) {
+      sendError(res, err);
+    }
+  });
+  mountAntigravityHook(app);
+}
+
+/** Antigravity's PreToolUse hook asks here before each tool call a StashBase chat's `agy` process makes. */
+export function mountAntigravityHook(app: express.Express): void {
+  app.post('/api/agent/antigravity/hook', async (req, res) => {
+    const sessionId = req.header(AGENT_SESSION_ID_HEADER) ?? '';
+    const attributed = attributedAgentSession(sessionId);
+    if (attributed && attributed.agentId !== 'antigravity') return res.json({ decision: 'allow' });
+    const session = antigravitySessionForHook(sessionId);
+    if (!session) return res.json({ decision: 'deny', reason: 'This StashBase chat has ended.' });
+    const withdrawn = new AbortController();
+    res.on('close', () => { if (!res.writableEnded) withdrawn.abort(); });
+    try {
+      res.json(await session.reviewToolCall(req.body, withdrawn.signal));
+    } catch (error) {
+      hookLog.warn(`Antigravity approval failed: ${errorMessage(error)}`);
+      if (!res.headersSent) res.json({ decision: 'deny', reason: 'StashBase could not review this action, so it was not run.' });
     }
   });
 }

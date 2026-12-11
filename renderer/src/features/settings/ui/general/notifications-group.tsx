@@ -1,6 +1,7 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useState } from 'react';
 
+import { Button } from '@/components/ui/button';
 import { Switch } from '@/components/ui/switch';
 import {
   SettingsGroup,
@@ -8,9 +9,11 @@ import {
   SettingsMessage,
   SettingsRow,
 } from '@/features/settings/ui/rows';
-import type { NotificationKind, NotificationPreferencesPort } from '@/shared/domain/notifications';
-
-import { NotificationSystemSettings } from './notification-system-settings';
+import type {
+  NotificationKind,
+  NotificationPreferencesPort,
+  NotificationStatus,
+} from '@/shared/domain/notifications';
 
 const categories: { kind: NotificationKind; title: string; detail: string }[] = [
   {
@@ -144,5 +147,63 @@ export function NotificationsGroup({ port }: { port: NotificationPreferencesPort
         )}
       </SettingsList>
     </SettingsGroup>
+  );
+}
+
+function NotificationSystemSettings({
+  port,
+  settings,
+}: {
+  port: NotificationPreferencesPort;
+  settings: NotificationStatus['systemSettings'];
+}) {
+  const [opening, setOpening] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const open = async () => {
+    if (opening) return;
+    setOpening(true);
+    setFailed(false);
+    try {
+      await port.openSettings();
+    } catch {
+      setFailed(true);
+    } finally {
+      setOpening(false);
+    }
+  };
+  return (
+    <>
+      <SettingsRow
+        title="System permission"
+        detail={`Permission cannot be checked here. To allow notifications after declining: ${settings.instructions}`}
+        trail={
+          settings.canOpen && (
+            <Button
+              variant="tertiary"
+              size="compact"
+              disabled={opening}
+              loading={opening}
+              onClick={() => {
+                void open();
+              }}
+            >
+              Open system settings
+            </Button>
+          )
+        }
+      />
+      {failed && (
+        <SettingsMessage
+          message="System settings could not be opened. Follow the steps above to open them manually."
+          {...(settings.canOpen
+            ? {
+                onRetry: () => {
+                  void open();
+                },
+              }
+            : {})}
+        />
+      )}
+    </>
   );
 }

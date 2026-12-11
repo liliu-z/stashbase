@@ -1,7 +1,7 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { settingsFailure } from '@/features/settings/application/failure-messages';
-import type { TelemetryPort } from '@/features/settings/application/telemetry-port';
+import type { TelemetryPort } from '@/features/settings/application/ports';
 import { useSettingsCommand } from '@/features/settings/hooks/use-settings-command';
 
 const queryKey = ['settings', 'telemetry'] as const;

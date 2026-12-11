@@ -4,8 +4,8 @@ import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-quer
 import { useCallback, useState } from 'react';
 
 import { settingsFailure } from '@/features/settings/application/failure-messages';
+import type { ReferralPort } from '@/features/settings/application/ports';
 import { accountRequest, settingsQueryKeys } from '@/features/settings/application/queries';
-import type { ReferralPort } from '@/features/settings/application/referral-port';
 import type { BillingPlan } from '@/features/settings/domain/billing';
 import type {
   ReferralAccount,

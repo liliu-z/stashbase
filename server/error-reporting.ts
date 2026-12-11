@@ -8,8 +8,6 @@ import { setLogErrorReporter } from './log.ts';
 import { AGENT_TOOL_RESULT_LIMIT, type ErrorContext, type AgentTurnStage, type AgentToolResult, type TelemetryEvent } from '../shared/protocols/http/telemetry.ts';
 import { agentClientEventSchema, type AgentServerEvent } from '../shared/protocols/websocket/agent-session.ts';
 import { HTTP_REQUEST_ID_HEADER, httpDiagnosticRoute, validHttpRequestId } from '../shared/protocols/http/request-diagnostics.ts';
-import { writeDiagnosticErrorIds, attachWriteDiagnosticErrorIds } from './write-diagnostic-context.ts';
-import { writeDiagnostics } from './write-diagnostics.ts';
 import { shellOperation } from './default-agent-permissions.ts';
 
 /** One fixed feature name, never a dynamic route, query, body, or file path. */
@@ -20,14 +18,6 @@ const FEATURES = new Set(['account', 'agents', 'agent', 'project', 'upload', 'as
 /** A refused request (4xx) is an expected outcome such as a save conflict or a
  * missing file; only a server failure (5xx) is an application error. */
 function captureHttp(service: typeof telemetry, status: number, error: unknown, operation: string): void {
-  const ids = writeDiagnosticErrorIds(error);
-  if (ids) {
-    // The operation event owns the failure count. This transport observation
-    // contains only correlation, never the original path-bearing exception.
-    service.captureWarning({ message: 'File write failed', code: 'WRITE_OPERATION_FAILED' },
-      { source: 'server', operation, context: { ...ids, diagnostic_correlation: 'linked' } });
-    return;
-  }
   if (status >= 500) service.captureError(error, { source: 'server', operation });
   else service.captureWarning(error, { source: 'server', operation });
 }
@@ -97,8 +87,7 @@ export function httpErrorReporting(service = telemetry, options: { slowRequestMs
         res.locals.diagnosticReported = true;
         scope.context.route = route();
         const value = body && typeof body === 'object' ? body as Record<string, unknown> : {};
-        const original = res.locals?.diagnosticError;
-        captureHttp(service, res.statusCode, writeDiagnosticErrorIds(original) ? original : {
+        captureHttp(service, res.statusCode, {
           message: typeof value.error === 'string' ? value.error : 'HTTP request failed',
           code: value.code ?? res.locals?.diagnosticError?.code, status: res.statusCode,
           ...(res.locals?.diagnosticError instanceof Error ? {
@@ -289,20 +278,6 @@ function toolFailurePrefix(content: string): NonNullable<NonNullable<ErrorContex
   return 'unknown';
 }
 
-/** Our structured MCP error is the only reliable transport-to-tool join.
- * Other third-party output is classified without retaining any of its text. */
-function toolWriteCorrelation(content: string) {
-  const input = content.trim().replace(/^Error:\s*/i, '');
-  if (input.length > 16_384 || !input.startsWith('{')) return undefined;
-  try {
-    const value = JSON.parse(input);
-    if (value?.stashbase_write_error !== 1 || !value.error || typeof value.error !== 'object') return undefined;
-    const error = {};
-    attachWriteDiagnosticErrorIds(error, value.error);
-    return writeDiagnosticErrorIds(error);
-  } catch { return undefined; }
-}
-
 /** Native adapters expose both MCP names and display names. Classify only the
  * name for the original workload categories. */
 function toolCategory(raw: string): AgentToolResult['category'] {
@@ -376,12 +351,9 @@ export function reportAgentRuntimeError(runtime: NonNullable<ErrorContext['runti
       }, { ...context, source: 'agent', operation: event.t === 'exit' ? 'connection' : 'runtime', runtime });
     }
   } else if (event.t === 'tool-result' && event.isError && !duplicateToolResult) {
-    const candidate = toolWriteCorrelation(event.content);
-    const writeCorrelation = candidate && writeDiagnostics.linkTool(candidate, event.id, { turn_id: context.turn_id, runtime }) ? candidate : undefined;
     // Tool output can contain source text. Export only fixed categories, never the matched text.
     capture({ message: 'Agent tool call failed', code: 'AGENT_TOOL_FAILED' }, { ...context,
       context: { ...context.context, tool_call_id: event.id, tool_category: tool?.category ?? 'other', tool_operation: tool?.operation,
-        ...(writeCorrelation ?? {}), diagnostic_correlation: writeCorrelation ? 'linked' : 'unavailable',
         tool_failure_kind: toolFailureKind(event.content) },
       source: 'agent', operation: 'tool', runtime });
   } else if (event.t === 'skills' && event.state === 'failed') {

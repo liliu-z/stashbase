@@ -28,6 +28,12 @@ import {
 } from '@/platform/http/classify';
 import type { HttpClient } from '@/platform/http/client';
 import {
+  fetchAgentCatalogWire,
+  fetchAgentPreferencesWire,
+  postAgentActionWire,
+  putAgentPreferencesWire,
+} from '@/platform/http/endpoints';
+import {
   agentPreferencesSchema,
   globalAgentPreferenceUpdateSchema,
 } from '@/protocols/http/agent-preferences';
@@ -52,7 +58,7 @@ import {
 } from '@/protocols/http/agent-runtime';
 import { referralCheckoutInputSchema } from '@/protocols/http/referrals';
 
-import { referralRequest } from './referral-api';
+import { referralRequest } from './account-api';
 
 /** The service names a step after the mechanism that runs it; the track names
  *  it after what the reader is waiting for. */
@@ -233,16 +239,20 @@ function accountPath(path: string, generation?: string): string {
   return generation ? `${path}?${new URLSearchParams({ generation })}` : path;
 }
 
+const RUNTIME_OPTIONS = {
+  error: AgentRuntimeError,
+  failureSchema: agentRuntimeFailureSchema,
+} as const;
+
 export function createAgentRuntimeAdapter(client: HttpClient): AgentRuntimePort {
   return {
-    listAgents(signal) {
-      return catalog(client, '/api/terminal/clis?view=setup', signal, { method: 'GET' });
+    async listAgents(signal) {
+      return toAgentCatalog(await fetchAgentCatalogWire(client, RUNTIME_OPTIONS, signal, 'setup'));
     },
-    prepareAgent(id, action, signal, options) {
-      return catalog(client, `/api/terminal/clis/${id}/${action}`, signal, {
-        method: 'POST',
-        ...(options ? { body: options } : {}),
-      });
+    async prepareAgent(id, action, signal, options) {
+      return toAgentCatalog(
+        await postAgentActionWire(client, RUNTIME_OPTIONS, id, action, signal, options),
+      );
     },
     updateDebug(patch, signal) {
       return catalog(client, '/api/terminal/debug', signal, {
@@ -307,20 +317,17 @@ export function createAgentRuntimeAdapter(client: HttpClient): AgentRuntimePort 
       return answer.url;
     },
     async getDefaultAccessMode(signal) {
-      const answer = await request(client, {
-        ...runtime('/api/agent-preferences', signal, { method: 'GET' }),
-        schema: agentPreferencesSchema,
-      });
+      const answer = await fetchAgentPreferencesWire(client, RUNTIME_OPTIONS, signal);
       return answer.defaultAccessMode ?? 'auto';
     },
     async setDefaultAccessMode(mode, signal) {
-      const answer = await request(client, {
-        ...runtime('/api/agent-preferences', signal, {
-          body: globalAgentPreferenceUpdateSchema.parse({ defaultAccessMode: mode }),
-          method: 'PUT',
-        }),
-        schema: agentPreferencesSchema,
-      });
+      const answer = await putAgentPreferencesWire(
+        client,
+        RUNTIME_OPTIONS,
+        globalAgentPreferenceUpdateSchema.parse({ defaultAccessMode: mode }),
+        signal,
+        agentPreferencesSchema,
+      );
       return answer.defaultAccessMode ?? mode;
     },
   };

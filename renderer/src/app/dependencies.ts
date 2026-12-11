@@ -108,7 +108,6 @@ export interface AppDependencies {
     /** The runs main hands this window, in the desktop shell only. */
     scheduledRuns?: ScheduledRunsPort;
   };
-  /** Opens the bug-report review for this window; null outside Electron. */
   documents: {
     adapters: DocumentAdapters;
     createId: () => string;

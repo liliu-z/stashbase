@@ -1,4 +1,3 @@
-import type { ReferralPort } from '@/features/settings/application/referral-port';
 import type {
   AccountOffer,
   HostedAccount,
@@ -13,12 +12,17 @@ import type {
 import type {
   AppearanceChange,
   AppearancePreferences,
-  SystemFont,
 } from '@/features/settings/domain/appearance';
 import type { BillingChange, BillingPlan, BillingStatus } from '@/features/settings/domain/billing';
 import type { LocalComponentStatus } from '@/features/settings/domain/local-component';
 import type { McpAccess, McpHttpAccess } from '@/features/settings/domain/mcp-access';
-import type { ReferralCheckoutInput } from '@/features/settings/domain/referrals';
+import type {
+  ReferralAccount,
+  ReferralCheckoutInput,
+  ReferralGrants,
+  ReferralHistory,
+  ReferralPreview,
+} from '@/features/settings/domain/referrals';
 import type { AgentAccessMode } from '@/shared/domain/agent-access';
 import type { AgentId } from '@/shared/domain/agent-id';
 import type { AgentPreparationRequestOptions } from '@/shared/domain/agent-sign-in';
@@ -28,6 +32,7 @@ import {
   type FeatureFailureKind,
   type TransportFailureKind,
 } from '@/shared/domain/feature-error';
+import type { VoiceModelState } from '@/shared/domain/voice-typing';
 
 export interface AgentRuntimePort {
   listAgents(signal: AbortSignal): Promise<AgentCatalog>;
@@ -66,10 +71,8 @@ export interface AppearancePort {
   update(change: AppearanceChange, signal: AbortSignal): Promise<AppearancePreferences>;
 }
 
-/** What this computer offers the appearance settings: its installed fonts and
- *  the languages its spellchecker knows. Both stay on the device. */
+/** The spellchecker languages this computer offers. Empty on macOS. */
 export interface SystemTextPort {
-  listFonts(): Promise<readonly SystemFont[]>;
   /** Empty where the system picks the language itself (macOS). */
   spellcheckLanguages(): Promise<readonly string[]>;
 }
@@ -127,4 +130,36 @@ export const AccountAccessError = featureErrorClass<'invalid-request'>('AccountA
 export interface LocalComponentPort {
   load(signal: AbortSignal): Promise<LocalComponentStatus>;
   retry(signal: AbortSignal): Promise<LocalComponentStatus>;
+}
+
+export interface ReferralPort {
+  load(generation: string, signal: AbortSignal): Promise<ReferralAccount>;
+  preview(generation: string, code: string, signal: AbortSignal): Promise<ReferralPreview>;
+  accept(
+    input: {
+      generation: string;
+      campaignVersionId: string;
+      referralRevision: string;
+      code: string;
+    },
+    signal: AbortSignal,
+  ): Promise<void>;
+  skip(generation: string, signal: AbortSignal): Promise<void>;
+  history(generation: string, cursor: string | null, signal: AbortSignal): Promise<ReferralHistory>;
+  grants(generation: string, cursor: string | null, signal: AbortSignal): Promise<ReferralGrants>;
+}
+
+interface TelemetryPreferences {
+  enabled: boolean;
+  available: boolean;
+}
+
+export interface TelemetryPort {
+  load(signal: AbortSignal): Promise<TelemetryPreferences>;
+  update(change: { enabled: boolean }, signal: AbortSignal): Promise<TelemetryPreferences>;
+}
+
+export interface VoiceModelPort {
+  load(signal: AbortSignal): Promise<VoiceModelState>;
+  command(action: 'stop' | 'resume' | 'retry', signal: AbortSignal): Promise<VoiceModelState>;
 }

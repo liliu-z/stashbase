@@ -2,7 +2,7 @@ import '../__tests__/isolated-home.ts';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import express from 'express';
-import { mount } from './local-components.ts';
+import { mount } from './preferences.ts';
 import { localComponentStatusSchema } from '../../shared/protocols/http/local-components.ts';
 
 test('Settings reads do not retry, Retry is explicit and accepts no runtime options', async (t) => {

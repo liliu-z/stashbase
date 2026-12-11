@@ -1,6 +1,6 @@
 import { Button } from '@/components/ui/button';
 import { Switch } from '@/components/ui/switch';
-import type { TelemetryPort } from '@/features/settings/application/telemetry-port';
+import type { TelemetryPort } from '@/features/settings/application/ports';
 import { useTelemetry } from '@/features/settings/hooks/use-telemetry';
 import { SettingsGroup, SettingsList, SettingsRow } from '@/features/settings/ui/rows';
 import { FailureNotice } from '@/shared/ui/failure-notice';

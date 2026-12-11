@@ -1,7 +1,6 @@
 import { Button } from '@/components/ui/button';
 import { Switch } from '@/components/ui/switch';
-import type { TelemetryPort } from '@/features/settings/application/telemetry-port';
-import type { VoiceModelPort } from '@/features/settings/application/voice-model-port';
+import type { TelemetryPort, VoiceModelPort } from '@/features/settings/application/ports';
 import {
   SettingsGroup,
   SettingsList,
