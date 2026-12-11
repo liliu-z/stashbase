@@ -5,19 +5,17 @@ Invoked by `server/pdf.ts` when a PDF needs Agent-readable text.
 Writes a derived note to an AppData path supplied by Node. The user-facing
 PDF remains untouched in its original folder.
 
-Uses `pymupdf4llm.to_markdown(write_images=False)` for structured markdown
-text extraction without dumping unread figure PNGs to AppData. Missing text
-or a failed layout pass falls back to plain PyMuPDF text, then bounded page
-rendering and local RapidOCR. Completed OCR without readable text publishes
-only a completion marker.
+Reads native PDF text directly with PyMuPDF and runs bounded page rendering
+with local RapidOCR only on pages without an extractable text layer. Completed
+OCR without readable text publishes only a completion marker.
 
 Output shape:
 
     <out_note>          (AppData markdown)
 
-Args: ``<pdf> <out_note> <bundle_dir>``. ``<bundle_dir>`` is kept for CLI
-compatibility; any stale bundle directory from an earlier extraction is
-removed when no assets are produced.
+Args: ``<pdf> <out_note> [bundle_dir]``. ``<bundle_dir>`` is kept optional for
+CLI compatibility; any stale bundle directory from an earlier extraction is
+removed.
 
 With ``--probe-text-layer <pdf>``, samples a few pages without OCR and
 exits 0 when a text layer is detected, 10 when the PDF looks scanned.
@@ -28,29 +26,24 @@ on stderr.
 from __future__ import annotations
 
 import argparse
-import contextlib
 import faulthandler
 import gc
 import json
 import multiprocessing
 import os
 import queue
-import re
 import shutil
 import sys
 import tempfile
 import time
 import traceback
 from pathlib import Path
-from typing import Any, Callable, Iterator
 
 DEFAULT_BATCH_SIZE = 4
 FAST_TEXT_BATCH_SIZE = 32
 DEFAULT_OCR_DPI = 300
 DEFAULT_OCR_MAX_MPIX = 12.0
 DEFAULT_BATCH_TIMEOUT_S = 180.0
-DEFAULT_EXTRACT_MODE = "fast"
-VALID_EXTRACT_MODES = ("fast", "rich")
 BATCH_WORK_DIR = "w"
 PDF_COMPLETE_MARKER = "<!-- stashbase-pdf-conversion: complete -->"
 # Waits before retrying a refused rename, about 3.5 s in total.
@@ -213,11 +206,9 @@ def _resume_meta(
     page_batches: list[list[int]],
     batch_size: int,
     ocr_max_mpix: float,
-    mode: str = DEFAULT_EXTRACT_MODE,
-) -> dict[str, Any]:
+) -> dict[str, object]:
     return {
-        "version": 4,
-        "mode": mode,
+        "version": 5,
         "source": str(pdf_path),
         "source_signature": _source_signature(pdf_path),
         "page_batches": page_batches,
@@ -232,9 +223,8 @@ def _prepare_resume_dir(
     page_batches: list[list[int]],
     batch_size: int,
     ocr_max_mpix: float,
-    mode: str = DEFAULT_EXTRACT_MODE,
 ) -> None:
-    expected = _resume_meta(pdf_path, page_batches, batch_size, ocr_max_mpix, mode)
+    expected = _resume_meta(pdf_path, page_batches, batch_size, ocr_max_mpix)
     meta_path = resume_dir / "meta.json"
     if resume_dir.exists():
         try:
@@ -248,11 +238,10 @@ def _prepare_resume_dir(
     shutil.rmtree(resume_dir / BATCH_WORK_DIR, ignore_errors=True)
 
 
-def _resume_batch_paths(resume_dir: Path, batch_index: int) -> tuple[Path, Path, Path]:
+def _resume_batch_paths(resume_dir: Path, batch_index: int) -> tuple[Path, Path]:
     batch_note = resume_dir / f"batch-{batch_index:04d}.md"
-    batch_bundle = resume_dir / f"batch-{batch_index:04d}_files"
     batch_meta = resume_dir / f"batch-{batch_index:04d}.json"
-    return batch_note, batch_bundle, batch_meta
+    return batch_note, batch_meta
 
 
 def _is_relative_to(path: Path, parent: Path) -> bool:
@@ -268,9 +257,9 @@ def _read_resume_batch(
     page_batch: list[int],
     batch_index: int,
     batch_count: int,
-) -> tuple[int, str, str, bool] | None:
-    batch_note, batch_bundle, batch_meta = _resume_batch_paths(resume_dir, batch_index)
-    if not batch_note.is_file() or not batch_bundle.is_dir() or not batch_meta.is_file():
+) -> tuple[int, str, bool] | None:
+    batch_note, batch_meta = _resume_batch_paths(resume_dir, batch_index)
+    if not batch_note.is_file() or not batch_meta.is_file():
         return None
     try:
         meta = json.loads(batch_meta.read_text(encoding="utf-8"))
@@ -279,35 +268,31 @@ def _read_resume_batch(
     if meta.get("pages") != page_batch:
         return None
     _log(f"batch {batch_index}/{batch_count} pages {_page_span(page_batch)} resumed")
-    return batch_index, str(batch_note), str(batch_bundle), bool(meta.get("has_text"))
+    return batch_index, str(batch_note), bool(meta.get("has_text"))
 
 
 def _persist_resume_batch(
     resume_dir: Path,
     page_batch: list[int],
-    result: tuple[int, str, str, bool],
-) -> tuple[int, str, str, bool]:
-    batch_index, batch_note_raw, batch_bundle_raw, has_text = result
-    final_note, final_bundle, final_meta = _resume_batch_paths(resume_dir, batch_index)
+    result: tuple[int, str, bool],
+) -> tuple[int, str, bool]:
+    batch_index, batch_note_raw, has_text = result
+    final_note, final_meta = _resume_batch_paths(resume_dir, batch_index)
     final_note_tmp = final_note.with_suffix(f"{final_note.suffix}.tmp")
-    final_bundle_tmp = resume_dir / f"{final_bundle.name}.tmp"
     final_meta_tmp = final_meta.with_suffix(f"{final_meta.suffix}.tmp")
 
     try:
         final_note_tmp.unlink(missing_ok=True)
     except OSError:
         pass
-    shutil.rmtree(final_bundle_tmp, ignore_errors=True)
     _replace(batch_note_raw, final_note_tmp)
-    _replace(batch_bundle_raw, final_bundle_tmp)
     final_meta_tmp.write_text(
         json.dumps({"pages": page_batch, "has_text": has_text}, ensure_ascii=False, indent=2),
         encoding="utf-8",
     )
-    _replace(final_bundle_tmp, final_bundle, clear_target=True)
     _replace(final_note_tmp, final_note)
     _replace(final_meta_tmp, final_meta)
-    return batch_index, str(final_note), str(final_bundle), has_text
+    return batch_index, str(final_note), has_text
 
 
 def _ocr_dpi_for_pages(
@@ -368,58 +353,6 @@ def _plain_text_for_pages(
         raise
 
 
-def _fallback_plain_text(pdf_path: Path, original_error: Exception, pages: list[int] | None = None) -> str:
-    """Recover searchable text when pymupdf4llm's richer layout pass fails.
-
-    Some PDFs open normally but trip pymupdf4llm internals while walking
-    layout structures (for example ``'NoneType' object is not iterable``).
-    Plain PyMuPDF text extraction is less structured, but preserving a
-    searchable derived note is better than marking the whole PDF failed.
-    """
-    try:
-        md, _has_text = _plain_text_for_pages(
-            pdf_path,
-            _selected_pages(pdf_path, pages),
-            include_title=True,
-            allow_empty_pages=False,
-        )
-        return md
-    except Exception as fallback_error:
-        raise RuntimeError(
-            f"pymupdf4llm failed ({original_error}); plain PyMuPDF fallback failed ({fallback_error})"
-        ) from fallback_error
-
-
-def _rewrite_batch_assets(md: str, batch_bundle: Path, final_bundle_name: str, batch_index: int) -> str:
-    """Give per-batch image files short, stable unique names and point markdown
-    at the final bundle. Separate workers may otherwise emit the same image
-    basename, and keeping the source PDF filename in every figure can push
-    AppData paths past Windows MAX_PATH (260)."""
-    assets = sorted((asset for asset in batch_bundle.iterdir() if asset.is_file()), key=lambda p: p.name)
-    taken = {asset.name for asset in assets}
-    rewrites: list[tuple[Path, str]] = []
-    next_index = 1
-    for asset in assets:
-        raw_suffix = asset.suffix.lower()
-        suffix = raw_suffix if re.fullmatch(r"\.[a-z0-9]{1,8}", raw_suffix) else ""
-        while True:
-            new_name = f"b{batch_index:04d}-{next_index:04d}{suffix}"
-            next_index += 1
-            if new_name not in taken:
-                taken.add(new_name)
-                break
-        _replace(asset, batch_bundle / new_name)
-        rewrites.append((asset, new_name))
-    for asset, new_name in sorted(rewrites, key=lambda item: len(item[0].name), reverse=True):
-        old_abs = str(asset)
-        final_ref = f"{final_bundle_name}/{new_name}"
-        md = md.replace(old_abs, final_ref)
-        md = md.replace(old_abs.replace(os.sep, "/"), final_ref)
-        md = md.replace(f"]({asset.name})", f"]({final_ref})")
-    abs_prefix = str(batch_bundle) + os.sep
-    return md.replace(abs_prefix, final_bundle_name + "/").strip()
-
-
 def _page_marked_markdown(page_number: int, text: str) -> str:
     body = text.strip()
     if not body:
@@ -429,210 +362,35 @@ def _page_marked_markdown(page_number: int, text: str) -> str:
     return f"<!-- stashbase-pdf-page: {page_number} -->\n\n{body}"
 
 
-def _rich_fallback_reason(err: object) -> str:
-    raw = str(err).strip()
-    lower = raw.lower()
-    if "cannot open file" in lower and ".png" in lower:
-        return "layout image extraction failed"
-    if "nonetype" in lower and "not iterable" in lower:
-        return "rich layout parser returned no content"
-    return raw or err.__class__.__name__
-
-
-def _markdown_from_page_chunks(
-    value: object, pdf_path: Path, pages: list[int], ocr_dpi: int,
-) -> tuple[str, bool]:
-    """Recover missing pages without discarding useful rich output on peers.
-
-    Images and comments alone do not establish readable text. Direct page OCR
-    bypasses the layout parser and surfaces missing/broken OCR dependencies.
-    """
-    def readable(text: str) -> bool:
-        return bool(re.sub(r"!\[[^\]]*\]\([^)]*\)|<!--.*?-->", "", text, flags=re.S).strip())
-
-    if isinstance(value, str) and readable(value):
-        return value, True
-    if not isinstance(value, (str, list)):
-        raise TypeError(f"pymupdf4llm returned {type(value).__name__}, expected str or page chunk list")
-    chunks = value if isinstance(value, list) else []
-    by_page: dict[int, str] = {}
-    for index, chunk in enumerate(chunks):
-        page_number = pages[index] + 1 if index < len(pages) else index + 1
-        if isinstance(chunk, dict):
-            metadata = chunk.get("metadata")
-            if isinstance(metadata, dict) and isinstance(metadata.get("page_number"), int):
-                page_number = metadata["page_number"]
-            text = chunk.get("text", "")
-        else:
-            text = chunk
-        if isinstance(text, str) and readable(text):
-            by_page[page_number] = text
-    parts: list[str] = []
-    for page in pages:
-        text = by_page.get(page + 1)
-        if text is None:
-            text, _ = _plain_text_for_pages(
-                pdf_path, [page], include_title=False, allow_empty_pages=True, ocr_dpi=ocr_dpi,
-            )
-        marked = _page_marked_markdown(page + 1, text)
-        if marked:
-            parts.append(marked)
-    return "\n\n".join(parts), bool(parts)
-
-
-def _convert_batch_worker(args: tuple[str, list[int], int, int, str, str, float]) -> tuple[int, str, str, bool]:
-    pdf_path_raw, page_batch, batch_index, batch_count, bundle_name, tmp_parent_raw, ocr_max_mpix = args
-    pdf_path = Path(pdf_path_raw)
-    _log(f"batch {batch_index}/{batch_count} pages {_page_span(page_batch)} started")
-
-    ocr_dpi = _ocr_dpi_for_pages(pdf_path, page_batch, max_mpix=ocr_max_mpix)
-    if ocr_dpi < DEFAULT_OCR_DPI:
-        _log(
-            f"batch {batch_index}/{batch_count} pages {_page_span(page_batch)} using ocr_dpi={ocr_dpi} "
-            f"(cap {ocr_max_mpix:g}MP/page)"
-        )
-    batch_bundle = _new_batch_bundle(batch_index, tmp_parent_raw)
-    try:
-        # Import lazily inside the rich-extraction guard: pymupdf4llm activates
-        # pymupdf.layout at import time, which loads ONNX/YAML package data.
-        # If rich layout initialization fails, fall back to plain PyMuPDF + OCR.
-        import pymupdf4llm  # type: ignore[import-not-found]
-
-        # Run inside an isolated scratch directory with the document name
-        # cleared so pymupdf4llm cannot write into the caller's cwd or trip
-        # over long/special-character source paths. Keep write_images=False:
-        # StashBase only searches and reads the extracted text, and dumping
-        # per-figure PNGs can fill the system drive on large PDF folders.
-        with _working_directory(batch_bundle), _open_for_rich_markdown(pdf_path) as doc:
-            md = pymupdf4llm.to_markdown(
-                doc,
-                write_images=False,
-                ocr_dpi=ocr_dpi,
-                ocr_function=_ocr_function_allowing_empty_pages(),
-                pages=page_batch,
-                page_chunks=True,
-            )
-    except Exception as err:
-        shutil.rmtree(batch_bundle, ignore_errors=True)
-        return _convert_batch_plain_text_worker(args, _rich_fallback_reason(err))
-    try:
-        md_text, has_text = _markdown_from_page_chunks(md, pdf_path, page_batch, ocr_dpi)
-        del md
-        batch_text = _rewrite_batch_assets(md_text, batch_bundle, bundle_name, batch_index)
-        del md_text
-    except Exception:
-        shutil.rmtree(batch_bundle, ignore_errors=True)
-        raise
-    result = _store_batch(args, batch_bundle, batch_text, has_text)
-    del batch_text
-    gc.collect()
-    return result
-
-
 def _convert_batch_plain_text_worker(
-    args: tuple[str, list[int], int, int, str, str, float],
+    args: tuple[str, list[int], int, int, str, float],
     reason: str,
     *,
     ocr: bool = True,
-) -> tuple[int, str, str, bool]:
-    pdf_path_raw, page_batch, batch_index, _batch_count, _bundle_name, tmp_parent_raw, ocr_max_mpix = args
-    batch_bundle = _new_batch_bundle(batch_index, tmp_parent_raw)
+) -> tuple[int, str, bool]:
+    pdf_path_raw, page_batch, batch_index, _batch_count, _tmp_parent_raw, ocr_max_mpix = args
     _log(
-        f"pymupdf4llm rich extraction unavailable for pages "
-        f"{_page_span(page_batch)}; using {'text/OCR' if ocr else 'text-only'} fallback ({reason})"
+        f"PDF batch failed for pages {_page_span(page_batch)}; "
+        f"using {'text/OCR' if ocr else 'text-only'} fallback ({reason})"
     )
-    try:
-        batch_text, has_text = _plain_text_for_pages(
-            Path(pdf_path_raw),
-            page_batch,
-            include_title=False,
-            allow_empty_pages=ocr,
-            ocr_dpi=_ocr_dpi_for_pages(Path(pdf_path_raw), page_batch, max_mpix=ocr_max_mpix) if ocr else None,
-        )
-    except Exception:
-        shutil.rmtree(batch_bundle, ignore_errors=True)
-        raise
-    return _store_batch(args, batch_bundle, batch_text.strip(), has_text)
-
-
-def _ocr_function_allowing_empty_pages() -> Callable[..., None] | None:
-    """Return pymupdf4llm's own OCR engine, treating "no text found" as empty.
-
-    In pymupdf4llm 1.28.2 the RapidOCR backend (`rapidocr_onnx_backend.full_ocr`)
-    loops over RapidOCR's result without checking it, and RapidOCR returns None
-    when a page image has no text, such as a page that is only a figure. The
-    TypeError sent the whole page batch to the plain-text fallback and lost its
-    headings, tables and figures. pymupdf4llm already ends OCR without changing
-    the page when an engine returns no results, so the wrapper ends it the same
-    way. Remove it once `full_ocr` returns an empty list for no results.
-    """
-    try:
-        from pymupdf4llm.helpers.document_layout import select_ocr_function  # type: ignore[import-not-found]
-    except ImportError:
-        return None  # pymupdf4llm then selects its engine itself
-
-    engine = select_ocr_function()
-    if not callable(engine):
-        return None
-
-    def ocr(page: Any, **options: Any) -> None:
-        try:
-            engine(page, **options)
-        except TypeError as err:
-            if not _is_empty_rapidocr_result(err):
-                raise
-
-    return ocr
-
-
-def _is_empty_rapidocr_result(err: TypeError) -> bool:
-    frame = err.__traceback__
-    while frame is not None and frame.tb_next is not None:
-        frame = frame.tb_next
-    return (
-        frame is not None
-        and frame.tb_frame.f_code.co_name == "full_ocr"
-        and "'NoneType' object is not iterable" in str(err)
+    batch_text, has_text = _plain_text_for_pages(
+        Path(pdf_path_raw),
+        page_batch,
+        include_title=False,
+        allow_empty_pages=ocr,
+        ocr_dpi=_ocr_dpi_for_pages(Path(pdf_path_raw), page_batch, max_mpix=ocr_max_mpix) if ocr else None,
     )
-
-
-@contextlib.contextmanager
-def _working_directory(directory: Path) -> Iterator[None]:
-    previous = os.getcwd()
-    os.chdir(directory)
-    try:
-        yield
-    finally:
-        os.chdir(previous)
-
-
-@contextlib.contextmanager
-def _open_for_rich_markdown(pdf_path: Path) -> Iterator[object]:
-    """Open the PDF with an empty document name so pymupdf4llm uses the short
-    `filename` argument for extracted figure files instead of the full source
-    filename."""
-    pymupdf = _pymupdf_module()
-    with pymupdf.open(str(pdf_path.absolute())) as doc:
-        try:
-            setattr(doc, "_name", "")
-        except AttributeError:
-            pass
-        yield doc
-
-
-def _new_batch_bundle(batch_index: int, tmp_parent_raw: str) -> Path:
-    return Path(tempfile.mkdtemp(prefix=f"b{batch_index:04d}-", dir=tmp_parent_raw))
+    return _store_batch(args, batch_text.strip(), has_text)
 
 
 def _store_batch(
-    args: tuple[str, list[int], int, int, str, str, float],
-    batch_bundle: Path,
+    args: tuple[str, list[int], int, int, str, float],
     batch_text: str,
     has_text: bool,
-) -> tuple[int, str, str, bool]:
-    """Write one batch's Markdown to a scratch note beside its bundle and log
-    the `done` line that `server/pdf.ts` parses for progress."""
-    _pdf_path_raw, page_batch, batch_index, batch_count, _bundle_name, tmp_parent_raw, _ocr_max_mpix = args
+) -> tuple[int, str, bool]:
+    """Write one batch's Markdown to a scratch note and log the `done` line
+    that `server/pdf.ts` parses for progress."""
+    _pdf_path_raw, page_batch, batch_index, batch_count, tmp_parent_raw, _ocr_max_mpix = args
     batch_note: Path | None = None
     try:
         tmp_fd, batch_note_name = tempfile.mkstemp(
@@ -650,19 +408,17 @@ def _store_batch(
                 batch_note.unlink(missing_ok=True)
             except OSError:
                 pass
-        shutil.rmtree(batch_bundle, ignore_errors=True)
         raise
     _log(f"batch {batch_index}/{batch_count} pages {_page_span(page_batch)} done")
-    return batch_index, str(batch_note), str(batch_bundle), has_text
+    return batch_index, str(batch_note), has_text
 
 
 def _convert_batch_fast_worker(
-    args: tuple[str, list[int], int, int, str, str, float],
-) -> tuple[int, str, str, bool]:
-    """Fast plain-text-first extraction: read native PDF text directly via
-    PyMuPDF without loading pymupdf4llm's ONNX layout model, and invoke
-    RapidOCR only on pages that have no extractable text layer."""
-    pdf_path_raw, page_batch, batch_index, batch_count, _bundle_name, tmp_parent_raw, ocr_max_mpix = args
+    args: tuple[str, list[int], int, int, str, float],
+) -> tuple[int, str, bool]:
+    """Read native PDF text directly via PyMuPDF and invoke RapidOCR only on
+    pages that have no extractable text layer."""
+    pdf_path_raw, page_batch, batch_index, batch_count, _tmp_parent_raw, ocr_max_mpix = args
     pdf_path = Path(pdf_path_raw)
     _log(f"batch {batch_index}/{batch_count} pages {_page_span(page_batch)} started")
     ocr_dpi = _ocr_dpi_for_pages(pdf_path, page_batch, max_mpix=ocr_max_mpix)
@@ -671,38 +427,30 @@ def _convert_batch_fast_worker(
             f"batch {batch_index}/{batch_count} pages {_page_span(page_batch)} using ocr_dpi={ocr_dpi} "
             f"(cap {ocr_max_mpix:g}MP/page)"
         )
-    batch_bundle = _new_batch_bundle(batch_index, tmp_parent_raw)
-    try:
-        batch_text, has_text = _plain_text_for_pages(
-            pdf_path,
-            page_batch,
-            include_title=False,
-            allow_empty_pages=True,
-            ocr_dpi=ocr_dpi,
-        )
-    except Exception:
-        shutil.rmtree(batch_bundle, ignore_errors=True)
-        raise
-    result = _store_batch(args, batch_bundle, batch_text.strip(), has_text)
+    batch_text, has_text = _plain_text_for_pages(
+        pdf_path,
+        page_batch,
+        include_title=False,
+        allow_empty_pages=True,
+        ocr_dpi=ocr_dpi,
+    )
+    result = _store_batch(args, batch_text.strip(), has_text)
     del batch_text
     gc.collect()
     return result
 
 
 def _batch_child_main(
-    out_queue: "multiprocessing.Queue[tuple[str, tuple[int, str, str, bool] | str]]",
-    args: tuple[str, list[int], int, int, str, str, float],
+    out_queue: "multiprocessing.Queue[tuple[str, tuple[int, str, bool] | str]]",
+    args: tuple[str, list[int], int, int, str, float],
     fallback_reason: str | None = None,
-    mode: str = DEFAULT_EXTRACT_MODE,
 ) -> None:
     faulthandler.enable()
     try:
         if fallback_reason is not None:
             result = _convert_batch_plain_text_worker(args, fallback_reason, ocr=False)
-        elif mode == "fast":
-            result = _convert_batch_fast_worker(args)
         else:
-            result = _convert_batch_worker(args)
+            result = _convert_batch_fast_worker(args)
         out_queue.put(("ok", result))
     except BaseException:
         out_queue.put(("err", traceback.format_exc()))
@@ -725,14 +473,13 @@ class _BatchWorkerInterrupted(RuntimeError):
 
 
 def _run_batch_child(
-    args: tuple[str, list[int], int, int, str, str, float],
+    args: tuple[str, list[int], int, int, str, float],
     batch_timeout_s: float,
     fallback_reason: str | None = None,
-    mode: str = DEFAULT_EXTRACT_MODE,
-) -> tuple[int, str, str, bool]:
+) -> tuple[int, str, bool]:
     ctx = _multiprocessing_context()
     out_queue = ctx.Queue(maxsize=1)
-    proc = ctx.Process(target=_batch_child_main, args=(out_queue, args, fallback_reason, mode))
+    proc = ctx.Process(target=_batch_child_main, args=(out_queue, args, fallback_reason))
     try:
         proc.start()
         proc.join(batch_timeout_s)
@@ -762,19 +509,18 @@ def _run_batch_child(
 
 
 def _run_batch_with_timeout(
-    args: tuple[str, list[int], int, int, str, str, float],
+    args: tuple[str, list[int], int, int, str, float],
     batch_timeout_s: float,
-    mode: str = DEFAULT_EXTRACT_MODE,
-) -> tuple[int, str, str, bool]:
+) -> tuple[int, str, bool]:
     if batch_timeout_s == 0:
-        return _convert_batch_fast_worker(args) if mode == "fast" else _convert_batch_worker(args)
+        return _convert_batch_fast_worker(args)
     try:
-        return _run_batch_child(args, batch_timeout_s, None, mode)
+        return _run_batch_child(args, batch_timeout_s, None)
     except _BatchWorkerInterrupted as err:
         # The plain extractor still calls native code. Isolate it from the
         # parent too, and skip OCR because it may have caused the interruption.
         try:
-            return _run_batch_child(args, batch_timeout_s, str(err), mode)
+            return _run_batch_child(args, batch_timeout_s, str(err))
         except _BatchWorkerInterrupted as fallback_error:
             raise RuntimeError(f"{err}; text-only fallback: {fallback_error}") from fallback_error
 
@@ -782,33 +528,31 @@ def _run_batch_with_timeout(
 def _run_batches(
     pdf_path: Path,
     page_batches: list[list[int]],
-    bundle_name: str,
     tmp_parent: Path,
     ocr_max_mpix: float,
     batch_timeout_s: float,
     resume_dir: Path,
-    mode: str = DEFAULT_EXTRACT_MODE,
-) -> list[tuple[int, str, str, bool]]:
+) -> list[tuple[int, str, bool]]:
     args = [
-        (str(pdf_path), page_batch, index, len(page_batches), bundle_name, str(tmp_parent), ocr_max_mpix)
+        (str(pdf_path), page_batch, index, len(page_batches), str(tmp_parent), ocr_max_mpix)
         for index, page_batch in enumerate(page_batches, start=1)
     ]
-    results: list[tuple[int, str, str, bool]] = []
+    results: list[tuple[int, str, bool]] = []
     for arg in args:
-        _pdf_path_raw, page_batch, batch_index, batch_count, _bundle_name, _tmp_parent_raw, _ocr_max_mpix = arg
+        _pdf_path_raw, page_batch, batch_index, batch_count, _tmp_parent_raw, _ocr_max_mpix = arg
         resumed = _read_resume_batch(resume_dir, page_batch, batch_index, batch_count)
         if resumed is not None:
             results.append(resumed)
             continue
-        result = _run_batch_with_timeout(arg, batch_timeout_s, mode)
+        result = _run_batch_with_timeout(arg, batch_timeout_s)
         results.append(_persist_resume_batch(resume_dir, page_batch, result))
     return results
 
 
-def _effective_batch_size(pdf_path: Path, batch_size: int | None, mode: str) -> int:
+def _effective_batch_size(pdf_path: Path, batch_size: int | None) -> int:
     if batch_size is not None:
         return batch_size
-    if mode == "fast" and has_text_layer(pdf_path):
+    if has_text_layer(pdf_path):
         return FAST_TEXT_BATCH_SIZE
     return DEFAULT_BATCH_SIZE
 
@@ -816,24 +560,18 @@ def _effective_batch_size(pdf_path: Path, batch_size: int | None, mode: str) -> 
 def convert_with_pymupdf(
     pdf_path: Path,
     out_path: Path,
-    bundle_dir: Path,
+    bundle_dir: Path | None = None,
     pages: list[int] | None = None,
     batch_size: int | None = None,
     ocr_max_mpix: float = DEFAULT_OCR_MAX_MPIX,
     batch_timeout_s: float = DEFAULT_BATCH_TIMEOUT_S,
-    mode: str = DEFAULT_EXTRACT_MODE,
 ) -> None:
     """Extract Markdown text in resumable page batches.
 
-    In default ``fast`` mode, native PDF text is read directly with PyMuPDF and
-    local RapidOCR runs only on pages without an extractable text layer.
-    ``rich`` mode runs ``pymupdf4llm.to_markdown(write_images=False)`` with the
-    same text/OCR fallback. Any stale figure bundle from older extractions is
-    removed when no assets are produced."""
-    if mode not in VALID_EXTRACT_MODES:
-        raise ValueError(f"unsupported extract mode: {mode!r}")
+    Native PDF text is read directly with PyMuPDF and local RapidOCR runs only
+    on pages without an extractable text layer. Any stale figure bundle from
+    older extractions is removed."""
     out_path.parent.mkdir(parents=True, exist_ok=True)
-    bundle_dir.parent.mkdir(parents=True, exist_ok=True)
     tmp_fd, tmp_note_name = tempfile.mkstemp(
         prefix=f"{out_path.name}.tmp-",
         dir=str(out_path.parent),
@@ -841,46 +579,32 @@ def convert_with_pymupdf(
     )
     os.close(tmp_fd)
     tmp_note = Path(tmp_note_name)
-    tmp_bundle = Path(tempfile.mkdtemp(
-        prefix=f"{bundle_dir.name}.tmp-",
-        dir=str(bundle_dir.parent),
-    ))
     try:
         selected_pages = _selected_pages(pdf_path, pages)
-        effective_batch_size = _effective_batch_size(pdf_path, batch_size, mode)
+        effective_batch_size = _effective_batch_size(pdf_path, batch_size)
         wrote_any_text = False
         wrote_body = False
         title = pdf_path.stem.replace("_", " ").replace("-", " ").strip() or pdf_path.name
         page_batches = _batches(selected_pages, effective_batch_size)
         resume_dir = _resume_dir_for(out_path)
-        _prepare_resume_dir(resume_dir, pdf_path, page_batches, effective_batch_size, ocr_max_mpix, mode)
+        _prepare_resume_dir(resume_dir, pdf_path, page_batches, effective_batch_size, ocr_max_mpix)
         batch_parent = resume_dir / BATCH_WORK_DIR
         batch_parent.mkdir(parents=True, exist_ok=True)
         try:
             results = _run_batches(
                 pdf_path,
                 page_batches,
-                bundle_dir.name,
                 batch_parent,
                 ocr_max_mpix,
                 batch_timeout_s,
                 resume_dir,
-                mode,
             )
             with tmp_note.open("w", encoding="utf-8") as out:
                 out.write(f"# {title}\n\n")
-                for (_batch_index, batch_note_raw, batch_bundle_raw, has_text), page_batch in zip(results, page_batches):
+                for (_batch_index, batch_note_raw, has_text), page_batch in zip(results, page_batches):
                     batch_note = Path(batch_note_raw)
-                    batch_bundle = Path(batch_bundle_raw)
                     is_resume_artifact = _is_relative_to(batch_note, resume_dir)
                     try:
-                        for asset in batch_bundle.iterdir():
-                            if asset.is_file():
-                                target = tmp_bundle / asset.name
-                                if is_resume_artifact:
-                                    shutil.copy2(asset, target)
-                                else:
-                                    _replace(asset, target)
                         wrote_any_text = wrote_any_text or has_text
                         batch_text = batch_note.read_text(encoding="utf-8").strip()
                         if batch_text:
@@ -902,7 +626,6 @@ def convert_with_pymupdf(
                                 batch_note.unlink(missing_ok=True)
                             except OSError:
                                 pass
-                            shutil.rmtree(batch_bundle, ignore_errors=True)
                 if not wrote_any_text:
                     # Like image OCR, a completed textless PDF is not evidence.
                     # Publish only its marker, not a searchable synthetic title.
@@ -911,11 +634,7 @@ def convert_with_pymupdf(
                 out.write(f"\n\n{PDF_COMPLETE_MARKER}\n")
         finally:
             shutil.rmtree(batch_parent, ignore_errors=True)
-        has_bundle_assets = tmp_bundle.exists() and any(tmp_bundle.iterdir())
-        if has_bundle_assets:
-            _replace(tmp_bundle, bundle_dir, clear_target=True)
-        else:
-            shutil.rmtree(tmp_bundle, ignore_errors=True)
+        if bundle_dir is not None:
             shutil.rmtree(bundle_dir, ignore_errors=True)
         _replace(tmp_note, out_path)
         shutil.rmtree(resume_dir, ignore_errors=True)
@@ -924,13 +643,12 @@ def convert_with_pymupdf(
             tmp_note.unlink(missing_ok=True)
         except OSError:
             pass
-        shutil.rmtree(tmp_bundle, ignore_errors=True)
         raise
 
 
 def main() -> int:
     faulthandler.enable()
-    parser = argparse.ArgumentParser(description="PDF → markdown + bundle for StashBase.")
+    parser = argparse.ArgumentParser(description="PDF → markdown text extraction for StashBase.")
     parser.add_argument(
         "--probe-text-layer",
         action="store_true",
@@ -944,20 +662,14 @@ def main() -> int:
     )
     parser.add_argument("pdf")
     parser.add_argument("out_path", nargs="?", help="Target AppData markdown path.")
-    parser.add_argument("bundle_dir", nargs="?", help="Target AppData bundle dir to dump images into.")
+    parser.add_argument("bundle_dir", nargs="?", help="Optional legacy bundle dir to clean up.")
     parser.add_argument("--pages", type=parse_page_range, help="1-based inclusive page range, e.g. 3 or 3-10.")
     env_batch_size = os.environ.get("STASHBASE_PDF_BATCH_SIZE")
     parser.add_argument(
         "--batch-size",
         type=parse_batch_size,
         default=parse_batch_size(env_batch_size) if env_batch_size else None,
-        help=f"Pages per extraction batch. Default: {FAST_TEXT_BATCH_SIZE} for fast text PDFs, {DEFAULT_BATCH_SIZE} otherwise.",
-    )
-    parser.add_argument(
-        "--mode",
-        choices=VALID_EXTRACT_MODES,
-        default=os.environ.get("STASHBASE_PDF_EXTRACT_MODE", DEFAULT_EXTRACT_MODE),
-        help=f"Extraction mode: fast plain text + OCR on empty pages, or rich pymupdf4llm layout. Default: {DEFAULT_EXTRACT_MODE}.",
+        help=f"Pages per extraction batch. Default: {FAST_TEXT_BATCH_SIZE} for text PDFs, {DEFAULT_BATCH_SIZE} otherwise.",
     )
     parser.add_argument(
         "--ocr-max-mpix",
@@ -989,11 +701,11 @@ def main() -> int:
             _log(f"text-layer probe failed: {err}")
             return 2
 
-    if not args.out_path or not args.bundle_dir:
-        _log("out_path and bundle_dir are required")
+    if not args.out_path:
+        _log("out_path is required")
         return 2
     out_path = Path(args.out_path).resolve()
-    bundle_dir = Path(args.bundle_dir).resolve()
+    bundle_dir = Path(args.bundle_dir).resolve() if args.bundle_dir else None
 
     try:
         convert_with_pymupdf(
@@ -1004,7 +716,6 @@ def main() -> int:
             args.batch_size,
             args.ocr_max_mpix,
             args.batch_timeout_s,
-            args.mode,
         )
     except Exception as err:
         _log(f"pymupdf failed: {err}")

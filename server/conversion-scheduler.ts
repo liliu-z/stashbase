@@ -42,8 +42,6 @@ export interface ConversionJob {
   urgency: ConversionUrgency;
   /** Lower values run first after urgency. */
   cost: number;
-  /** Optional bounded preflight that refines cost while the task is queued. */
-  classifyCost?: (signal: AbortSignal) => Promise<number>;
   run: (context: ConversionRunContext) => Promise<void>;
   /** Runs synchronously after this task identity is retired. */
   onSettled?: () => void;
@@ -75,8 +73,6 @@ export interface ScheduleResult {
 
 interface SchedulerOptions {
   laneCapacity?: Partial<Record<ConversionLane, number>>;
-  /** Capacity for auxiliary cost classifiers. They never consume lane slots. */
-  classifierCapacity?: number;
   ageingMs?: number;
   now?: () => number;
   isActive?: (key: string) => boolean;
@@ -90,7 +86,6 @@ interface Task extends ConversionJob {
   queuedAt: number;
   startedAt?: number;
   aged: boolean;
-  classifierState: 'queued' | 'running' | 'done';
   controller: AbortController;
   runStarted: boolean;
   ownsLane: boolean;
@@ -102,18 +97,11 @@ interface Task extends ConversionJob {
   rejectCompletion: (error: unknown) => void;
 }
 
-interface ClassifierRun {
-  key: string;
-  controller: AbortController;
-  completion: Promise<void>;
-}
-
 const DEFAULT_LANE_CAPACITY: Record<ConversionLane, number> = {
   light: 2,
   heavy: 1,
 };
 const DEFAULT_AGEING_MS = 60_000;
-const DEFAULT_CLASSIFIER_CAPACITY = 4;
 
 const URGENCY_RANK: Record<ConversionUrgency, number> = {
   interactive: 0,
@@ -123,20 +111,16 @@ const URGENCY_RANK: Record<ConversionUrgency, number> = {
 
 export class ConversionScheduler {
   private readonly capacity: Record<ConversionLane, number>;
-  private readonly classifierCapacity: number;
   private readonly ageingMs: number;
   private readonly now: () => number;
   private readonly isActive: (key: string) => boolean;
   private readonly paths: FilesystemPathModule;
   private readonly tasks = new Map<string, Task>();
   private readonly versions = new Map<string, number>();
-  private readonly classifierRuns = new Set<ClassifierRun>();
   private readonly running: Record<ConversionLane, number> = { light: 0, heavy: 0 };
-  private classifiersRunning = 0;
   private seq = 0;
   private revision = 0;
   private drainScheduled = false;
-  private classifierDrainScheduled = false;
   private ageingTimer: ReturnType<typeof setTimeout> | null = null;
 
   constructor(options: SchedulerOptions = {}) {
@@ -144,10 +128,6 @@ export class ConversionScheduler {
       light: positiveInteger(options.laneCapacity?.light, DEFAULT_LANE_CAPACITY.light),
       heavy: positiveInteger(options.laneCapacity?.heavy, DEFAULT_LANE_CAPACITY.heavy),
     };
-    this.classifierCapacity = positiveInteger(
-      options.classifierCapacity,
-      DEFAULT_CLASSIFIER_CAPACITY,
-    );
     this.ageingMs = Math.max(0, options.ageingMs ?? DEFAULT_AGEING_MS);
     this.now = options.now ?? Date.now;
     this.isActive = options.isActive ?? (() => false);
@@ -194,7 +174,6 @@ export class ConversionScheduler {
       state: 'queued',
       queuedAt: this.now(),
       aged: false,
-      classifierState: job.classifyCost ? 'queued' : 'done',
       controller: new AbortController(),
       runStarted: false,
       ownsLane: false,
@@ -205,7 +184,6 @@ export class ConversionScheduler {
     };
     this.tasks.set(identity, task);
     this.noteLaneChange(task.lane);
-    this.scheduleClassifierDrain();
     this.scheduleDrain();
     this.scheduleAgeingCheck();
     return { created: true, completion };
@@ -243,71 +221,54 @@ export class ConversionScheduler {
   cancel(key: string, reason?: ConversionCancellationReason): Promise<void> | null {
     const identity = this.identity(key);
     const task = this.tasks.get(identity);
-    const classifierCompletions = this.abortClassifierRuns(key, reason);
-    if (!task && classifierCompletions.length === 0) return null;
-    if (task) {
-      if (!task.runStarted) {
-        this.tasks.delete(identity);
-        task.controller.abort(reason);
-        task.resolveCompletion();
-        this.noteLaneChange(task.lane, [task.key]);
-        this.scheduleDrain();
-      } else {
-        task.cancelling = true;
-        task.controller.abort(reason);
-        // A yielded task has no active child work to deliver the abort. Wake
-        // its suspended run so yieldLane() can reject and normal retirement
-        // can settle the shared completion promise.
-        task.resumeYield?.();
-        this.bump([task.key]);
-      }
+    if (!task) return null;
+    if (!task.runStarted) {
+      this.tasks.delete(identity);
+      task.controller.abort(reason);
+      task.resolveCompletion();
+      this.noteLaneChange(task.lane, [task.key]);
+      this.scheduleDrain();
+    } else {
+      task.cancelling = true;
+      task.controller.abort(reason);
+      // A yielded task has no active child work to deliver the abort. Wake
+      // its suspended run so yieldLane() can reject and normal retirement
+      // can settle the shared completion promise.
+      task.resumeYield?.();
+      this.bump([task.key]);
     }
-    this.scheduleClassifierDrain();
     this.scheduleAgeingCheck();
-    return settleAll([
-      ...(task ? [task.completion] : []),
-      ...classifierCompletions,
-    ]);
+    return task.completion.then(() => undefined, () => undefined);
   }
 
   cancelUnder(prefix: string, reason?: ConversionCancellationReason, excludedRoots: readonly string[] = []): Array<{ key: string; completion: Promise<void> }> {
     const matches = (scope: string) => this.paths.contains(prefix, scope)
       && !excludedRoots.some((root) => this.paths.contains(root, scope));
-    const keys = new Set<string>();
+    const keys: string[] = [];
     for (const task of this.tasks.values()) {
-      if (matches(task.key)) keys.add(task.key);
+      if (matches(task.key)) keys.push(task.key);
     }
-    for (const run of this.classifierRuns) {
-      if (matches(run.key)) keys.add(run.key);
-    }
-    return [...keys].map((key) => ({
+    return keys.map((key) => ({
       key,
       completion: this.cancel(key, reason) ?? Promise.resolve(),
     }));
   }
 
   cancelScope(scope: string, reason?: ConversionCancellationReason): Array<{ key: string; completion: Promise<void> }> {
-    const keys = new Set<string>();
+    const keys: string[] = [];
     for (const task of this.tasks.values()) {
-      if (this.paths.equal(scope, task.key)) keys.add(task.key);
+      if (this.paths.equal(scope, task.key)) keys.push(task.key);
     }
-    for (const run of this.classifierRuns) {
-      if (this.paths.equal(scope, run.key)) keys.add(run.key);
-    }
-    return [...keys].map((key) => ({
+    return keys.map((key) => ({
       key,
       completion: this.cancel(key, reason) ?? Promise.resolve(),
     }));
   }
 
   cancelAll(reason?: ConversionCancellationReason): Array<{ key: string; completion: Promise<void> }> {
-    const keys = new Set([
-      ...[...this.tasks.values()].map((task) => task.key),
-      ...[...this.classifierRuns].map((run) => run.key),
-    ]);
-    return [...keys].map((key) => ({
-      key,
-      completion: this.cancel(key, reason) ?? Promise.resolve(),
+    return [...this.tasks.values()].map((task) => ({
+      key: task.key,
+      completion: this.cancel(task.key, reason) ?? Promise.resolve(),
     }));
   }
 
@@ -413,7 +374,6 @@ export class ConversionScheduler {
       task.startedAt ??= this.now();
       this.running[lane] += 1;
       this.noteLaneChange(lane);
-      this.scheduleClassifierDrain();
       this.scheduleAgeingCheck();
       if (resuming) {
         const resume = task.resumeYield;
@@ -422,7 +382,6 @@ export class ConversionScheduler {
         continue;
       }
       task.runStarted = true;
-      this.abortClassifierRuns(task.key, 'conversion-started');
       void Promise.resolve()
         .then(() => task.run({
           signal: task.controller.signal,
@@ -448,7 +407,6 @@ export class ConversionScheduler {
     if (error == null) task.resolveCompletion();
     else task.rejectCompletion(error);
     try { task.onSettled?.(); } catch { /* task retirement must keep draining */ }
-    this.scheduleClassifierDrain();
     this.scheduleDrain();
     this.scheduleAgeingCheck();
   }
@@ -481,62 +439,6 @@ export class ConversionScheduler {
     await reacquired;
     if (task.controller.signal.aborted) throw cancelledYieldError(task);
     if (dependencyFailed) throw dependencyError;
-  }
-
-  private scheduleClassifierDrain(): void {
-    if (this.classifierDrainScheduled) return;
-    this.classifierDrainScheduled = true;
-    queueMicrotask(() => {
-      this.classifierDrainScheduled = false;
-      while (this.classifiersRunning < this.classifierCapacity) {
-        const task = [...this.tasks.values()]
-          .filter((candidate) => candidate.state === 'queued' && candidate.classifierState === 'queued')
-          .sort((a, b) => a.seq - b.seq)[0];
-        if (!task) return;
-        this.startClassifier(task);
-      }
-    });
-  }
-
-  private startClassifier(task: Task): void {
-    const classifyCost = task.classifyCost;
-    if (!classifyCost || task.state !== 'queued' || task.classifierState !== 'queued') return;
-    task.classifierState = 'running';
-    this.classifiersRunning += 1;
-    const controller = new AbortController();
-    let run!: ClassifierRun;
-    const completion = Promise.resolve()
-      .then(() => classifyCost(controller.signal))
-      .then((cost) => {
-        if (controller.signal.aborted || !Number.isFinite(cost)) return;
-        if (this.tasks.get(this.identity(task.key)) !== task || task.state !== 'queued') return;
-        if (task.cost === cost) return;
-        task.cost = cost;
-        this.noteLaneChange(task.lane);
-        this.scheduleDrain();
-      })
-      .catch(() => undefined)
-      .finally(() => {
-        this.classifierRuns.delete(run);
-        this.classifiersRunning = Math.max(0, this.classifiersRunning - 1);
-        if (task.classifierState === 'running') task.classifierState = 'done';
-        this.scheduleClassifierDrain();
-      });
-    run = { key: task.key, controller, completion };
-    this.classifierRuns.add(run);
-  }
-
-  private abortClassifierRuns(key: string, reason?: ConversionCancellationReason): Promise<void>[] {
-    const completions: Promise<void>[] = [];
-    const identity = this.identity(key);
-    for (const run of this.classifierRuns) {
-      if (this.identity(run.key) !== identity) continue;
-      run.controller.abort(reason);
-      completions.push(run.completion);
-    }
-    const task = this.tasks.get(identity);
-    if (task?.classifierState === 'queued') task.classifierState = 'done';
-    return completions;
   }
 
   private applyDueAgeing(): boolean {
@@ -595,10 +497,6 @@ function positiveInteger(value: number | undefined, fallback: number): number {
   return typeof value === 'number' && Number.isFinite(value) && value > 0
     ? Math.floor(value)
     : fallback;
-}
-
-function settleAll(completions: Promise<void>[]): Promise<void> {
-  return Promise.allSettled(completions).then(() => undefined);
 }
 
 function cancelledYieldError(task: Task): Error {

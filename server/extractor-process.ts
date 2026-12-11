@@ -52,7 +52,7 @@ export function spawnOptionsForPdfOcr(
   };
 }
 
-export function lowerExtractorPriority(proc: ChildProcess): void {
+function lowerExtractorPriority(proc: ChildProcess): void {
   if (!proc.pid) return;
   try {
     os.setPriority(proc.pid, EXTRACTOR_NICE_PRIORITY);

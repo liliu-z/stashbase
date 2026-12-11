@@ -112,7 +112,8 @@ test('two folder aliases serialize writes to the same source directory entry', a
 });
 
 test('a cleared source is not searchable and an identical save is a no-op', async () => {
-  const { sourceAvailable } = await import('./retrieval/availability.ts');
+  const { createRetrieval } = await import('./retrieval/index.ts');
+  const retrieval = createRetrieval();
   const root = folder();
   const source = path.join(root, 'note.md');
   fs.writeFileSync(source, 'oldneedle');
@@ -120,16 +121,16 @@ test('a cleared source is not searchable and an identical save is a no-op', asyn
     const cleared = await saveFileContent('note.md', '');
     assert.equal(fs.readFileSync(source, 'utf8'), '');
     assert.equal(cleared.indexWarning, undefined);
-    assert.equal(await sourceAvailable(source, root), false);
+    assert.equal((await retrieval.search({ query: 'oldneedle', folderRoot: root })).evidence.length, 0);
     const retried = await saveFileContent('note.md', '', { baseVersion: textVersion('oldneedle') });
     assert.equal(retried.version, cleared.version);
     assert.equal(retried.changed, false);
   });
   // Eligibility is derived from disk, not from saved state.
   fs.writeFileSync(source, '\uFEFF \n\t');
-  assert.equal(await sourceAvailable(source, root), false);
+  assert.equal((await retrieval.search({ query: 'draft', folderRoot: root })).evidence.length, 0);
   fs.writeFileSync(source, 'a new draft');
-  assert.equal(await sourceAvailable(source, root), true);
+  assert.equal((await retrieval.search({ query: 'draft', folderRoot: root })).evidence.length, 1);
 });
 
 test('a deleted source refuses a versioned save and is recreated only by an explicit overwrite', async (t) => {
