@@ -239,9 +239,10 @@ and active Pro subscription, and no generic Electron page opened.
 
 **Intent:** [J02](../design-docs/journeys/README.md#j02-add-and-open-a-folder).
 
-**Root landing page (2026-10-29):** App composition's
-`use-document-workspace.ts` opens root `index.html` as the initial preview when
-no tabs are restored and no document navigation has started. Its composition
+**Root landing page (2026-10-29, updated 2026-12-11):** App composition's
+`use-document-workspace.ts` opens root `index.html` (falling back to root
+`README.md`) as a kept tab when no tabs are restored and no document navigation
+has started, so opening another file does not replace the project guide. Its composition
 tests cover delayed listings, restored work, nested-only and empty projects,
 unreadable files, and no reopening after closure or refresh; `app.test.tsx`
 exercises the tab and Files selection in the mounted shell. An isolated macOS

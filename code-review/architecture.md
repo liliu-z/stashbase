@@ -1744,8 +1744,8 @@ registered host boundaries; renderer shared types are a different layer.
   Whole-turn folding toggles stable group shells without another measured
   animation; nested activity owns its motion, and message actions keep their
   overhang and focus rings outside group bounds.
-  App composition chooses the root `index.html` preview (falling back to root
-  `README.md`) once the first folder
+  App composition opens root `index.html` (falling back to root `README.md`) as
+  a kept tab once the first folder
   listing arrives, only if restoration and user navigation have left no document.
   App composition switches to Documents when a user opens a Chat file result or
   local file link, restoring the last Documents sidebar panel.

@@ -89,10 +89,7 @@ export function useDocumentWorkspace(
       listing.files.find((file) => file.path === 'index.html') ??
       listing.files.find((file) => file.path === 'README.md');
     if (landing && !fileIsRestricted(landing)) {
-      void runtime.open(
-        { folderPath: runtime.scope.folderPath, path: landing.path },
-        { preview: true },
-      );
+      void runtime.open({ folderPath: runtime.scope.folderPath, path: landing.path });
     }
   }, [listing, runtime]);
 

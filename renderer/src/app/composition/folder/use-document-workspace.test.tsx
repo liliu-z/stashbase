@@ -40,7 +40,7 @@ describe('document workspace composition', () => {
     { name: 'unreadable landing page', files: ['index.html'], expected: null, unreadable: true },
     { name: 'navigation before listing', files: ['index.html'], expected: null, navigate: true },
   ])(
-    'chooses the initial preview once: $name',
+    'opens the initial landing page as a kept tab once: $name',
     async ({ files, expected, unreadable, navigate }) => {
       const opens = expected !== null;
       const workspace = createWorkspaceRuntime(workspaceRuntimeOptions());
@@ -91,7 +91,7 @@ describe('document workspace composition', () => {
       expect(result.current?.activeSource()).toEqual(
         expected ? { folderPath: workspace.scope.folder.path, path: expected } : null,
       );
-      expect(result.current?.store.getState().tabs[0]?.preview).toBe(opens ? true : undefined);
+      expect(result.current?.store.getState().tabs[0]?.preview).toBe(opens ? false : undefined);
       await act(async () => {
         await result.current?.closeActive();
       });
