@@ -12,7 +12,7 @@ import type { WebSocket } from 'ws';
 import { AntigravitySession } from '../antigravity-session-runtime.ts';
 import { createAntigravityHistoryStore } from '../antigravity-history.ts';
 import express from 'express';
-import { mount } from '../routes/antigravity-hook.ts';
+import { mountAntigravityHook as mount } from '../routes/agent-sessions.ts';
 import { registerAttributedAgentSession, unregisterAttributedAgentSession } from '../agent-session-registry.ts';
 
 class FakeAgy extends EventEmitter {
@@ -264,7 +264,7 @@ test('the approval hook enforces Auto rules, protected directories, and Turbo mo
   assert.deepEqual(await review('search_web', { query: 'tide tables' }), { decision: 'allow' });
   assert.deepEqual(await review('read_url_content', { Url: 'https://example.com/tides' }), { decision: 'allow' });
   if (process.platform !== 'win32') {
-    assert.deepEqual(await review('run_command', { CommandLine: 'cat notes.md | head -20' }), { decision: 'allow' });
+    assert.deepEqual(await review('run_command', { CommandLine: 'head -20 notes.md' }), { decision: 'allow' });
     assert.deepEqual(await review('run_command', { CommandLine: 'git status' }), { decision: 'allow' });
   }
 
@@ -404,10 +404,10 @@ test('withdrawn, stale, rejected and unsupported approval replies cannot grant s
   const reply = (id: unknown, scope: string, allow = true) =>
     h.ws.client({ t: 'permission-reply', id, allow, scope });
 
-  for (const outcome of ['withdrawn', 'mode', 'rejected', 'unsupported', 'non-command', 'stop'] as const) {
+  for (const outcome of ['withdrawn', 'mode', 'rejected', 'unsupported', 'stop'] as const) {
     const controller = new AbortController();
     const beforeCount = h.ws.events('permission').length;
-    const pending = review(controller.signal, outcome === 'non-command' ? 'delete_file' : 'run_command');
+    const pending = review(controller.signal, 'run_command');
     await until(() => h.ws.events('permission').length === beforeCount + 1, `${outcome} card`);
     const card = h.ws.events('permission').at(-1)!;
     const count = h.ws.events('permission').length;
@@ -417,7 +417,7 @@ test('withdrawn, stale, rejected and unsupported approval replies cannot grant s
       h.ws.client({ t: 'set-mode', mode: 'auto' });
     }
     if (outcome === 'stop') h.ws.client({ t: 'interrupt' });
-    reply(card.id, outcome === 'unsupported' ? 'always' : outcome === 'non-command' ? 'session-commands' : 'session', outcome !== 'rejected');
+    reply(card.id, outcome === 'unsupported' ? 'always' : 'session', outcome !== 'rejected');
     assert.equal((await pending).decision, 'deny', outcome);
     const probe = review();
     if (outcome === 'stop') {

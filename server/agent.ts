@@ -1,5 +1,4 @@
-import { AGENT_SESSION_CLOSE } from '../shared/agent-protocol.ts';
-import { agentWriteDiagnosticContext, agentDiagnosticStage, beginAgentDiagnosticTurn, markAgentDiagnosticClosing, reportAgentRuntimeError } from './error-reporting.ts';
+import { agentDiagnosticStage } from './error-reporting.ts';
 /**
  * Structured-agent sidecar. Where `terminal.ts` bridges a raw PTY to an
  * xterm, this bridges the **Claude Agent SDK** to a WebSocket as a
@@ -34,16 +33,18 @@ import { agentWriteDiagnosticContext, agentDiagnosticStage, beginAgentDiagnostic
  *     { t: "error", message, failure? }                // failure = classified turn-failure kind
  *     { t: "exit", message? }                          // normal or fatal session end
  */
-import { isPathWithinWorkspace, isSensitiveAgentReadPath, isStashbaseWorkspaceEdit } from './agent-file-permissions.ts';
+import { isStashbaseWorkspaceEdit } from './agent-file-permissions.ts';
+import { AgentApprovalGate } from './agent-approval-gate.ts';
 import {
   commandSessionKey,
-  externalDirectoryScope,
-  SessionApprovalMemory,
+  fileReadSessionKey,
+  fileWriteSessionKey,
+  stashbaseToolSessionKey,
   webHostScope,
   type SessionApprovalKey,
 } from './agent-approval-memory.ts';
 import { isOrdinaryClaudeRead, projectNativeReadGuard, projectNativeWriteGuard } from './agent-native-write-guard.ts';
-import { agentBootstrapCoordinator } from './agent-runtime-installer.ts';
+import { AgentSessionBase } from './agent-session-base.ts';
 import { randomUUID } from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { filesystemPath } from './filesystem-path.ts';
@@ -62,27 +63,18 @@ import {
   type SpawnedProcess,
 } from '@anthropic-ai/claude-agent-sdk';
 import { logger, errorMessage } from './log.ts';
-import { getCurrentFolder, normalizeWindowId, registeredRootForAbs, runWithWindowId } from './folder.ts';
+import { getCurrentFolder, registeredRootForAbs, runWithWindowId } from './folder.ts';
 import { composeAgentRuntimeInstructions } from './agent-runtime-instructions.ts';
 import { agentCliEnv, commandDir, resolveAgentCli } from './agent-cli.ts';
+import { nativeAgentCliSpec } from './native-agents.ts';
 import { agentCliLaunch } from './agent-cli-launch.ts';
 import { ensureClaudeFolderTrust } from './agent-rules.ts';
-import { isAgentAccessMode, resolveSessionBinding, type AgentAccessMode, type AgentSessionTermination } from './agent-contract.ts';
+import { isAgentAccessMode, type AgentAccessMode, type AgentSessionTermination } from './agent-contract.ts';
 import { rememberAgentDefaultModel, rememberAgentModels } from './agent-model-catalog.ts';
 import { claudeCatalog, readClaudeUserSettings } from './claude-model-catalog.ts';
 import type { AgentClientEvent, AgentConnectionOptions, AgentModel, AgentServerEvent, AgentSkill } from './agent-contract.ts';
-import {
-  liveSessionSet,
-  registerAttributedAgentSession,
-  unregisterAttributedAgentSession,
-  type AttributedAgentSession,
-} from './agent-session-registry.ts';
-import {
-  consumeAgentTurnFailure,
-  simulatedTurnFailureScript,
-  type AgentTurnFailureSimulation,
-} from './agent-runtime-paths.ts';
-import { agentSessionExitEvent, agentTurnErrorEvent } from './agent-turn-failure.ts';
+import { liveSessionSet } from './agent-session-registry.ts';
+import { consumeAgentTurnFailure } from './agent-runtime-paths.ts';
 import { detectViewerFormat } from './format.ts';
 import { isSpreadsheetFile } from './spreadsheet-preview.ts';
 import { stringifyToolResult } from './claude-history.ts';
@@ -103,11 +95,7 @@ export function claudeSkillPrompt(body: string, skill?: string): string {
 const log = logger('agent');
 
 function resolveClaudeBinary(): string | null {
-  return resolveAgentCli({
-    name: 'claude',
-    envNames: ['STASHBASE_CLAUDE_BIN', 'CLAUDE_CODE_BIN'],
-    logLabel: 'Claude',
-  }, (message) => log.warn(message));
+  return resolveAgentCli(nativeAgentCliSpec('claude'), (message) => log.warn(message));
 }
 
 function missingClaudeMessage(): string {
@@ -226,16 +214,10 @@ function claudeSessionApprovalKey(
   input: Record<string, unknown>,
   cwd: string | null,
 ): SessionApprovalKey | null {
-  if (name === QUESTION_TOOL || name === 'mcp__stashbase__create_project') {
-    return null;
-  }
-  if (name === 'mcp__stashbase__move_file') {
-    return [input.path, input.new_path].every((v) => typeof v === 'string' && isPathWithinWorkspace(v, cwd))
-      ? { kind: 'project-moves' } : null;
-  }
-  if (name === 'mcp__stashbase__delete_file') {
-    return typeof input.path === 'string' && isPathWithinWorkspace(input.path, cwd)
-      ? { kind: 'project-deletes' } : null;
+  if (name === QUESTION_TOOL) return null;
+  if (name.startsWith('mcp__stashbase__')) {
+    const stashbaseKey = stashbaseToolSessionKey(name.slice('mcp__stashbase__'.length), input, cwd);
+    if (stashbaseKey !== undefined) return stashbaseKey;
   }
   if (name === 'Bash') return commandSessionKey(input.command);
   if (name === 'WebFetch') {
@@ -244,20 +226,10 @@ function claudeSessionApprovalKey(
   }
   if (['Read', 'Glob', 'Grep', 'LS'].includes(name)) {
     const base = typeof input.cwd === 'string' && input.cwd ? input.cwd : cwd;
-    const raw = input.file_path ?? input.path;
-    if (typeof raw !== 'string' || !raw.trim()) return null;
-    try {
-      const abs = base ? filesystemPath.absolute(raw, base) : raw;
-      if (isSensitiveAgentReadPath(abs)) return { kind: 'sensitive-read', path: abs };
-      const dir = externalDirectoryScope(abs, base, name !== 'Read');
-      return dir ? { kind: 'external-read', dir } : null;
-    } catch { return null; }
+    return fileReadSessionKey(input.file_path ?? input.path, base, name !== 'Read');
   }
   if (['Write', 'Edit', 'MultiEdit', 'NotebookEdit'].includes(name)) {
-    const raw = input.file_path ?? input.notebook_path ?? input.path;
-    if (typeof raw !== 'string' || !raw.trim()) return null;
-    const dir = externalDirectoryScope(raw, cwd, false);
-    return dir ? { kind: 'external-write', dir } : null;
+    return fileWriteSessionKey(input.file_path ?? input.notebook_path ?? input.path, cwd);
   }
   return { kind: 'tool', name };
 }
@@ -366,18 +338,16 @@ interface Pending {
   input: Record<string, unknown>;
   suggestions?: PermissionUpdate[];
   sessionKey: SessionApprovalKey | null;
-  cleanup?: () => void;
 }
 
 /** One live Agent-SDK session bridged to one WebSocket. */
-export class AgentSession implements AttributedAgentSession {
+export class AgentSession extends AgentSessionBase {
   private input = new Pushable<SDKUserMessage>();
   private q: Query | null = null;
   private modeChanges: Promise<void> = Promise.resolve();
   private nativeModeRevision = 0;
   private promptWaitingForMode = false;
-  private pending = new Map<string, Pending>();
-  private closed = false;
+  private readonly approvals = new AgentApprovalGate<Pending>();
   private turnActive = false;
   private turnGeneration = 0;
   private nativeSessionStateSeen = false;
@@ -396,12 +366,9 @@ export class AgentSession implements AttributedAgentSession {
   private earlySteers: Array<{ id: string; body: string }> = [];
   private nativeDerivedReadRedirected = new Set<string>();
   private readonly protectedReadCwds = new Map<string, string>();
-  private readonly approvalMemory = new SessionApprovalMemory();
   /** The SDK session_id, captured from the init message. Sent to the
    *  client so the history dropdown can mark this session active. */
   private sessionId: string | null = null;
-  /** The folder this session is bound to, captured at start. */
-  private cwd: string | null = null;
   private models: AgentModel[] = [];
   /** Whether publishModels has run, so a model picked earlier is held for it
    *  rather than refused against a catalog that is not read yet. */
@@ -411,7 +378,7 @@ export class AgentSession implements AttributedAgentSession {
   private retirementTask: Promise<void> | null = null;
 
   constructor(
-    private ws: AgentRuntimeSocket,
+    ws: AgentRuntimeSocket,
     windowId: string,
     private effort?: EffortLevel,
     private resume?: string,
@@ -425,29 +392,24 @@ export class AgentSession implements AttributedAgentSession {
      *  follows the window folder before startup. */
     private folder?: string,
   ) {
-    this.windowId = normalizeWindowId(windowId);
-    registerAttributedAgentSession(this.attributionId, this, this.ws, () => this.access === 'turbo');
+    super('claude', ws, windowId);
+    this.registerSession();
     ws.on('message', (raw) => this.onMessage(String(raw)));
     ws.on('close', () => this.dispose());
     ws.on('error', () => this.dispose());
   }
 
-  readonly windowId: string;
-  readonly agentId = 'claude' as const;
-  /** Private per-session attribution id. Rides the session env
-   *  (`STASHBASE_AGENT_SESSION_ID`) → stdio MCP host → request header, so
-   *  host-side MCP tools can find the live calling session. */
-  readonly attributionId = randomUUID();
-
   /** The project pinned at startup, or its explicit connection-time folder. */
-  boundFolder(): string | null {
+  override boundFolder(): string | null {
     return this.cwd ?? this.folder ?? null;
   }
 
-  diagnosticContext() { return agentWriteDiagnosticContext(this.ws); }
-
   turnInFlight(): boolean {
     return this.turnActive;
+  }
+
+  protected isTurbo(): boolean {
+    return this.access === 'turbo';
   }
 
   get isClosed(): boolean { return this.closed; }
@@ -462,7 +424,7 @@ export class AgentSession implements AttributedAgentSession {
   private async start(beforeNativeStart?: () => Promise<boolean>): Promise<void> {
     if (this.closed) return;
     let cwd: string;
-    try { cwd = resolveSessionBinding({ folder: this.folder, currentFolder: getCurrentFolder() }).cwd; }
+    try { cwd = this.resolveBoundFolder(this.folder); }
     catch (error) { this.finish(errorMessage(error), error); return; }
     this.cwd = cwd;
     if (this.closed) return;
@@ -659,7 +621,7 @@ export class AgentSession implements AttributedAgentSession {
         return;
       }
       if (mapped !== this.access) {
-        this.approvalMemory.clear();
+        this.approvals.clearMemory();
         this.send({ t: 'notice', message: `Claude changed permission mode to ${claudeModeLabel(mapped)}.` });
       }
       this.access = mapped;
@@ -929,57 +891,45 @@ export class AgentSession implements AttributedAgentSession {
         return { behavior: 'allow', updatedInput: input };
       }
       const sessionKey = claudeSessionApprovalKey(name, protectedCwd ? { ...input, cwd: protectedCwd } : input, cwd ?? null);
-      if (this.approvalMemory.isAllowed(sessionKey)) {
+      if (this.approvals.isAllowed(sessionKey)) {
         return { behavior: 'allow', updatedInput: input };
       }
       const approvalScopes = (opts.suggestions?.length || sessionKey) ? (['session'] as const) : undefined;
-      return new Promise<PermissionResult>((resolve) => {
-        const id = randomUUID();
-        const onAbort = () => {
-          const p = this.pending.get(id);
-          if (!p) return;
-          p.cleanup?.();
-          if (this.pending.delete(id)) resolve({ behavior: 'deny', message: 'Interrupted.' });
-        };
-        opts.signal.addEventListener('abort', onAbort, { once: true });
-        this.pending.set(id, {
-          resolve,
-          name,
-          input,
-          suggestions: opts.suggestions,
-          sessionKey,
-          cleanup: () => opts.signal.removeEventListener('abort', onAbort),
-        });
-        this.send({
-          t: 'permission',
-          id,
-          toolUseId: opts.toolUseID,
-          name,
-          title: opts.title ?? null,
-          input: protectedCwd ? { ...input, cwd: protectedCwd } : input,
-          ...(approvalScopes ? { approvalScopes: [...approvalScopes] } : {}),
-        });
-      });
+      return this.requestApproval(name, input, protectedCwd, opts, sessionKey, approvalScopes);
     }
+    return this.requestApproval(name, input, protectedCwd, opts, null);
+  }
+
+  private requestApproval(
+    name: string,
+    input: Record<string, unknown>,
+    protectedCwd: string | undefined,
+    opts: { signal: AbortSignal; suggestions?: PermissionUpdate[]; toolUseID: string; title?: string },
+    sessionKey: SessionApprovalKey | null,
+    approvalScopes?: readonly ('session')[],
+  ): Promise<PermissionResult> {
     return new Promise<PermissionResult>((resolve) => {
       const id = randomUUID();
-      const onAbort = () => {
-        const p = this.pending.get(id);
-        if (!p) return;
-        p.cleanup?.();
-        if (this.pending.delete(id)) resolve({ behavior: 'deny', message: 'Interrupted.' });
-      };
-      opts.signal.addEventListener('abort', onAbort, { once: true });
-      this.pending.set(id, {
+      this.approvals.add(id, {
         resolve,
         name,
         input,
         suggestions: opts.suggestions,
-        sessionKey: null,
-        cleanup: () => opts.signal.removeEventListener('abort', onAbort),
+        sessionKey,
+      }, {
+        signal: opts.signal,
+        onAbort: () => resolve({ behavior: 'deny', message: 'Interrupted.' }),
       });
-      this.send({ t: 'permission', id, toolUseId: opts.toolUseID, name, title: opts.title ?? null,
-        input: protectedCwd ? { ...input, cwd: protectedCwd } : input });
+      if (!this.approvals.has(id)) return;
+      this.send({
+        t: 'permission',
+        id,
+        toolUseId: opts.toolUseID,
+        name,
+        title: opts.title ?? null,
+        input: protectedCwd ? { ...input, cwd: protectedCwd } : input,
+        ...(approvalScopes ? { approvalScopes: [...approvalScopes] } : {}),
+      });
     });
   }
 
@@ -1006,10 +956,20 @@ export class AgentSession implements AttributedAgentSession {
         // terminal event. Refuse an out-of-contract concurrent prompt rather
         // than letting one SDK result settle the wrong turn.
         if (this.turnActive) return;
-        beginAgentDiagnosticTurn(this.ws, msg.telemetryTurnId, { ...(this.model ? { model: this.model } : {}), ...(this.sessionId ? { native_session_id: this.sessionId } : {}) });
+        this.beginDiagnosticTurn(msg.telemetryTurnId, { ...(this.model ? { model: this.model } : {}), ...(this.sessionId ? { native_session_id: this.sessionId } : {}) });
         {
           const simulated = consumeAgentTurnFailure();
-          if (simulated) { this.playSimulatedTurnFailure(simulated); break; }
+          if (simulated) {
+            this.playSimulatedTurnFailure(simulated, {
+              onTurnStart: () => {
+                this.turnActive = true;
+                this.turnGeneration += 1;
+                this.interruptRequested = false;
+              },
+              onBeforeError: () => { this.turnActive = false; },
+            });
+            break;
+          }
         }
         this.turnActive = true;
         this.pendingResult = null;
@@ -1048,31 +1008,24 @@ export class AgentSession implements AttributedAgentSession {
       }
       case 'permission-reply': {
         const id = typeof msg.id === 'string' ? msg.id : '';
-        const p = this.pending.get(id);
-        if (msg.allow && msg.switchToTurbo && p?.name !== QUESTION_TOOL) {
+        if (msg.allow && msg.switchToTurbo && this.approvals.peek(id)?.name !== QUESTION_TOOL) {
           const previousAccess = this.access;
-          if (this.access !== 'turbo') {
-            this.access = 'turbo';
-            this.approvalMemory.clear();
-          }
+          this.access = 'turbo';
           this.send({ t: 'access-mode', mode: 'turbo' });
-          for (const [pendingId, entry] of [...this.pending.entries()]) {
-            if (entry.name === QUESTION_TOOL) continue;
-            this.pending.delete(pendingId);
-            entry.cleanup?.();
-            entry.resolve({ behavior: 'allow', updatedInput: entry.input });
-          }
+          this.approvals.switchToTurbo(
+            (entry) => entry.resolve({ behavior: 'allow', updatedInput: entry.input }),
+            (entry) => entry.name !== QUESTION_TOOL,
+          );
           if (this.q && previousAccess !== 'turbo') {
             this.modeChanges = this.modeChanges.then(() => this.applyMidTurnTurbo(previousAccess));
           }
           break;
         }
+        const p = this.approvals.take(id);
         if (!p) return;
-        this.pending.delete(id);
-        p.cleanup?.();
         if (msg.allow) {
           const remember = msg.always === true || msg.scope === 'session' || msg.scope === 'always';
-          if (remember && p.sessionKey) this.approvalMemory.grant(p.sessionKey);
+          if (remember && p.sessionKey) this.approvals.grant(p.sessionKey);
           p.resolve({
             behavior: 'allow',
             updatedInput: answeredInput(p, msg.answers),
@@ -1190,7 +1143,7 @@ export class AgentSession implements AttributedAgentSession {
       // A status event may report a native fallback while the request was
       // pending. That native report takes precedence over our requested mode.
       if (revision === this.nativeModeRevision) {
-        if (mode !== this.access) this.approvalMemory.clear();
+        if (mode !== this.access) this.approvals.clearMemory();
         this.access = mode;
       }
     } catch (err: unknown) {
@@ -1229,54 +1182,8 @@ export class AgentSession implements AttributedAgentSession {
     }
   }
 
-  private send(obj: AgentServerEvent, cause?: unknown): void {
-    reportAgentRuntimeError('claude', obj, this.ws, cause);
-    if (this.ws.readyState !== 1 /* OPEN */) return;
-    try { this.ws.send(JSON.stringify(obj)); } catch { /* ws gone */ }
-  }
-
-  /** Turn-scoped runtime errors carry their classified failure kind so the
-   * renderer can offer the matching recovery without parsing the message. */
-  private sendTurnError(message: string, cause?: unknown): void {
-    const event = agentTurnErrorEvent(message);
-    agentBootstrapCoordinator.noteSessionFailure('claude', event);
-    this.send(event, cause);
-  }
-
-  /** Development-only: play the armed turn-failure script through the normal
-   * event path so the renderer exercises the real turn lifecycle. The prompt
-   * never reaches the native runtime. */
-  private playSimulatedTurnFailure(kind: Exclude<AgentTurnFailureSimulation, 'none'>): void {
-    const script = simulatedTurnFailureScript(kind);
-    if (script.fatal) {
-      this.finish(script.message);
-      return;
-    }
-    this.turnActive = true;
-    this.turnGeneration += 1;
-    this.interruptRequested = false;
-    this.send({ t: 'turn-start' });
-    this.turnActive = false;
-    this.sendTurnError(script.message);
-    this.send({ t: 'turn-end', isError: true });
-  }
-
-  private finish(message?: string, cause?: unknown): void {
-    if (this.closed) return;
-    const event = agentSessionExitEvent(message);
-    agentBootstrapCoordinator.noteSessionFailure('claude', event);
-    this.send(event, cause);
-    this.dispose();
-  }
-
   dispose(termination?: AgentSessionTermination): void {
-    if (this.closed) return;
-    markAgentDiagnosticClosing(this.ws, termination?.kind === 'scope-removed' ? 'scope_removed' : 'session_disposed');
-    if (termination?.kind === 'scope-removed') {
-      this.send({ t: 'exit', reason: 'scope-removed', folder: termination.folder });
-    }
-    this.closed = true;
-    unregisterAttributedAgentSession(this.attributionId);
+    if (!this.beginSessionDispose(termination)) return;
     // Closing input prevents another prompt from entering this query. The
     // retirement task then waits beyond interrupt acknowledgement until the
     // SDK iterator/query has actually finished its process cleanup.
@@ -1284,12 +1191,10 @@ export class AgentSession implements AttributedAgentSession {
     this.retirementTask = this.retireNativeQuery();
     this.onDispose?.(this, this.retirementTask);
     // Resolve any dangling permission prompts so the SDK loop unwinds.
-    for (const [, p] of this.pending) {
-      p.cleanup?.();
+    for (const p of this.approvals.drain()) {
       p.resolve({ behavior: 'deny', message: 'Session closed.' });
     }
-    this.pending.clear();
-    try { this.ws.close(AGENT_SESSION_CLOSE.code, AGENT_SESSION_CLOSE.reason); } catch { /* already closed */ }
+    this.closeSessionSocket();
   }
 
   private async retireNativeQuery(): Promise<void> {

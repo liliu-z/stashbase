@@ -211,7 +211,7 @@ function harness(): Harness {
       lifecycle: base.project.lifecycle,
     },
     preparation: {
-      controlApi: preparationControlApi({ reprocess: vi.fn(async () => 'index' as const) }),
+      controlApi: preparationControlApi({ reprocess: vi.fn(async () => 'conversion' as const) }),
       // The status route never settles here: this journey is about the Agent
       // write reaching the tree, not about preparation reporting on it.
       statusApi: preparationStatusApi({ load: vi.fn(() => new Promise<never>(() => undefined)) }),

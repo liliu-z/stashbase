@@ -18,14 +18,12 @@ import type {
 } from '@/features/agent/domain/agent-catalog';
 import type { AgentModel } from '@/features/agent/domain/runtime-catalog';
 import { toModel } from '@/features/agent/infrastructure/model-wire';
-import { request, type TransportRequest } from '@/platform/http/classify';
 import type { HttpClient } from '@/platform/http/client';
-import {
-  agentRuntimeFailureSchema,
-  agentsResponseSchema,
-  type AgentBootstrapStatusWire,
-  type AgentsResponseWire,
-  type AgentWire,
+import { fetchAgentCatalogWire, postAgentActionWire } from '@/platform/http/endpoints';
+import type {
+  AgentBootstrapStatusWire,
+  AgentsResponseWire,
+  AgentWire,
 } from '@/protocols/http/agent-runtime';
 
 /** A runtime that advertises nothing runs plain prompts. `modes` is the one
@@ -125,44 +123,17 @@ function toCatalog(wire: AgentsResponseWire): AgentCatalog {
   };
 }
 
-function catalogRequest(
-  path: string,
-  signal: AbortSignal,
-  method: 'GET' | 'POST',
-): TransportRequest {
-  return {
-    error: AgentSessionError,
-    failureSchema: agentRuntimeFailureSchema,
-    method,
-    path,
-    signal,
-  };
-}
-
-async function catalog(
-  client: HttpClient,
-  path: string,
-  signal: AbortSignal,
-  method: 'GET' | 'POST',
-  body?: unknown,
-): Promise<AgentCatalog> {
-  return toCatalog(
-    await request(client, {
-      ...catalogRequest(path, signal, method),
-      ...(body ? { body } : {}),
-      schema: agentsResponseSchema,
-    }),
-  );
-}
+const CATALOG_OPTIONS = { error: AgentSessionError } as const;
 
 export function createAgentCatalogAdapter(client: HttpClient): AgentCatalogPort {
   return {
-    listAgents(signal, view) {
-      const path = view ? `/api/terminal/clis?view=${view}` : '/api/terminal/clis';
-      return catalog(client, path, signal, 'GET');
+    async listAgents(signal, view) {
+      return toCatalog(await fetchAgentCatalogWire(client, CATALOG_OPTIONS, signal, view));
     },
-    prepareAgent(id, action, signal, options) {
-      return catalog(client, `/api/terminal/clis/${id}/${action}`, signal, 'POST', options);
+    async prepareAgent(id, action, signal, options) {
+      return toCatalog(
+        await postAgentActionWire(client, CATALOG_OPTIONS, id, action, signal, options),
+      );
     },
   };
 }

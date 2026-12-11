@@ -14,7 +14,7 @@ import {
   agentSessionIsBusy,
   agentComposerAccepts,
 } from '@/features/agent/domain/session';
-import { EMPTY_CHAT_PROMPT } from '@/features/agent/domain/starters';
+const EMPTY_CHAT_PROMPT = 'Brainstorm ideas from my notes';
 import { useAgentAccess } from '@/features/agent/hooks/use-agent-access';
 import { useAgentCatalog, type AgentCatalogView } from '@/features/agent/hooks/use-agent-catalog';
 import { useAgentModelRefresh } from '@/features/agent/hooks/use-agent-model-refresh';

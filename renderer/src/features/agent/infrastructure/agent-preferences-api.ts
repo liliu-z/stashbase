@@ -1,34 +1,28 @@
 import { AgentSessionError, type AgentPreferencesPort } from '@/features/agent/application/ports';
 import { agentScopeKey } from '@/features/agent/domain/session';
-import { request } from '@/platform/http/classify';
 import type { HttpClient } from '@/platform/http/client';
-import {
-  agentPreferencesSchema,
-  projectAgentPreferenceSchema,
-} from '@/protocols/http/agent-preferences';
+import { fetchAgentPreferencesWire, putAgentPreferencesWire } from '@/platform/http/endpoints';
+import { projectAgentPreferenceSchema } from '@/protocols/http/agent-preferences';
 
-const options = (signal: AbortSignal) => ({
-  error: AgentSessionError,
-  path: '/api/agent-preferences',
-  signal,
-});
+const PREFERENCES_OPTIONS = { error: AgentSessionError } as const;
 
 export function createAgentPreferencesAdapter(client: HttpClient): AgentPreferencesPort {
   return {
-    load: (signal) => request(client, { ...options(signal), schema: agentPreferencesSchema }),
+    load: (signal) => fetchAgentPreferencesWire(client, PREFERENCES_OPTIONS, signal),
     async save(scope, agent, signal, change = {}) {
-      await request(client, {
-        ...options(signal),
-        method: 'PUT',
-        body: {
+      await putAgentPreferencesWire(
+        client,
+        PREFERENCES_OPTIONS,
+        {
           scope: agentScopeKey(scope),
           agent,
           ...(change.model === undefined ? {} : { model: change.model }),
           ...(change.effort === undefined ? {} : { effort: change.effort }),
           ...(change.accessMode === undefined ? {} : { accessMode: change.accessMode }),
         },
-        schema: projectAgentPreferenceSchema,
-      });
+        signal,
+        projectAgentPreferenceSchema,
+      );
     },
   };
 }

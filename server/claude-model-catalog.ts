@@ -14,6 +14,7 @@ import path from 'node:path';
 import { query } from '@anthropic-ai/claude-agent-sdk';
 import type { AgentModel } from '../shared/agent-protocol.ts';
 import { agentCliEnv, commandDir, resolveAgentCli } from './agent-cli.ts';
+import { nativeAgentCliSpec } from './native-agents.ts';
 import { claudeConfigPath } from './agent-config-paths.ts';
 
 /** The persisted choices StashBase reads; everything else in the file is the
@@ -188,11 +189,7 @@ export function claudeCatalog(entries: ClaudeCatalogEntry[], settings: ClaudeUse
 }
 
 function resolveClaudeExecutable(): string | null {
-  return resolveAgentCli({
-    name: 'claude',
-    envNames: ['STASHBASE_CLAUDE_BIN', 'CLAUDE_CODE_BIN'],
-    logLabel: 'Claude',
-  });
+  return resolveAgentCli(nativeAgentCliSpec('claude'));
 }
 
 export async function readClaudeModelCatalog(options: {

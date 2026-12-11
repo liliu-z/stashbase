@@ -31,7 +31,7 @@ export function isWorkspaceFileChange(
 ): boolean {
   return isPathWithinWorkspace(typeof params?.grantRoot === 'string' ? params.grantRoot : '', cwd);
 }
-/** Edit mode accepts ordinary StashBase text edits and blank-note creation in the folder. */
+/** Auto mode accepts ordinary StashBase text edits and blank-note creation in the folder. */
 export function isStashbaseWorkspaceEdit(
   approval: { input: Record<string, unknown> },
   cwd: string | null,

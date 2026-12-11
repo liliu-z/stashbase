@@ -5,7 +5,7 @@ import path from 'node:path';
 import type { FilePartInput } from '@opencode-ai/sdk';
 import { readSubmittedAttachment } from './routes/attach.ts';
 import { extractDocxInWorker } from './docx.ts';
-import { analyzeHtml } from './html.ts';
+import { htmlToPlaintext } from './html.ts';
 import { rasterImageType } from './raster-image.ts';
 import { isSpreadsheetFile, spreadsheetAgentText, spreadsheetFilePreview } from './spreadsheet-preview.ts';
 
@@ -40,7 +40,7 @@ export async function prepareAgentAttachments(
       let text: string;
       if (/\.docx$/i.test(filename)) {
         const result = await extractDocxInWorker(bytes, signal);
-        text = `Extracted text from ${filename} (embedded images and page layout are not included):\n\n${analyzeHtml(result.html).plaintext}`;
+        text = `Extracted text from ${filename} (embedded images and page layout are not included):\n\n${htmlToPlaintext(result.html)}`;
       } else if (isSpreadsheetFile(filename)) {
         const preview = await spreadsheetFilePreview(bytes, filename, signal);
         signal.throwIfAborted();

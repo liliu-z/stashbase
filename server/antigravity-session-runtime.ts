@@ -1,5 +1,5 @@
-import { AGENT_SESSION_CLOSE } from '../shared/agent-protocol.ts';
-import { agentWriteDiagnosticContext, agentDiagnosticStage, beginAgentDiagnosticTurn, markAgentDiagnosticClosing, reportAgentRuntimeError } from './error-reporting.ts';
+import { agentDiagnosticStage } from './error-reporting.ts';
+import { AgentSessionBase } from './agent-session-base.ts';
 import { retireAgentProcess, ownAgentProcess, type AgentStopReason } from './agent-process.ts';
 /**
  * Live Antigravity WebSocket session runtime.
@@ -16,41 +16,31 @@ import { retireAgentProcess, ownAgentProcess, type AgentStopReason } from './age
  * ahead of the first message each process receives.
  */
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
-import { randomUUID } from 'node:crypto';
 import fs from 'node:fs/promises';
 import type { AgentRuntimeSocket } from './agent-socket-continuity.ts';
 import { composeAgentRuntimeInstructions } from './agent-runtime-instructions.ts';
-import {
-  consumeAgentTurnFailure,
-  simulatedTurnFailureScript,
-  type AgentTurnFailureSimulation,
-} from './agent-runtime-paths.ts';
-import { agentSessionExitEvent, agentTurnErrorEvent } from './agent-turn-failure.ts';
-import { agentBootstrapCoordinator } from './agent-runtime-installer.ts';
+import { consumeAgentTurnFailure } from './agent-runtime-paths.ts';
 import {
   nativeSessionTitle,
-  resolveSessionBinding,
   type AgentAccessMode,
   type AgentConnectionOptions,
   type AgentModel,
   type AgentClientEvent,
-  type AgentServerEvent,
   type AgentSessionTermination,
 } from './agent-contract.ts';
 import { agentCliEnv, commandDir, resolveAgentCli } from './agent-cli.ts';
 import { agentCliLaunch } from './agent-cli-launch.ts';
 import { ensureAgentModelCatalog, recallAgentModels, rememberAgentDefaultModel } from './agent-model-catalog.ts';
-import { isPathWithinWorkspace, isSensitiveAgentReadPath } from './agent-file-permissions.ts';
+import { AgentApprovalGate } from './agent-approval-gate.ts';
 import {
   commandSessionKey,
-  externalDirectoryScope,
-  SessionApprovalMemory,
+  fileReadSessionKey,
+  fileWriteSessionKey,
+  stashbaseToolSessionKey,
   webHostScope,
   type SessionApprovalKey,
 } from './agent-approval-memory.ts';
-import { filesystemPath } from './filesystem-path.ts';
 import {
-  ANTIGRAVITY_ACCESS_MODES,
   antigravityApprovalTitle,
   antigravityArgs,
   antigravityErrorFromStderr,
@@ -70,13 +60,8 @@ import {
 } from './antigravity-protocol.ts';
 import { antigravityHistory, type AntigravityHistoryBlock, type AntigravityHistoryStore } from './antigravity-history.ts';
 import { nativeAgentCliSpec } from './native-agents.ts';
-import {
-  liveSessionSet,
-  registerAttributedAgentSession,
-  unregisterAttributedAgentSession,
-  type AttributedAgentSession,
-} from './agent-session-registry.ts';
-import { getCurrentFolder, normalizeWindowId, runWithWindowId } from './folder.ts';
+import { liveSessionSet } from './agent-session-registry.ts';
+import { runWithWindowId } from './folder.ts';
 import { errorMessage, logger } from './log.ts';
 
 const log = logger('antigravity-agent');
@@ -118,7 +103,6 @@ export interface AntigravityHookDecision {
 
 interface PendingApproval {
   toolUseId: string;
-  command: boolean;
   sessionKey: SessionApprovalKey | null;
   resolve(decision: AntigravityHookDecision): void;
 }
@@ -164,16 +148,8 @@ function spawnAntigravityProcess(cwd: string, args: string[], env: NodeJS.Proces
   }), { runtime: 'antigravity', purpose: 'chat' });
 }
 
-export class AntigravitySession implements AttributedAgentSession {
-  readonly agentId = 'antigravity' as const;
-  readonly windowId: string;
-  /** Private per-session attribution id. Rides the `agy` environment to the
-   *  StashBase MCP host and the approval hook, which present it to the host. */
-  readonly attributionId = randomUUID();
-
-  private closed = false;
+export class AntigravitySession extends AgentSessionBase {
   private ready = false;
-  private cwd: string | null = null;
   private accessMode: AgentAccessMode;
   private conversationId: string | null;
   /** Subagent conversations verified as belonging to this chat's conversation
@@ -198,13 +174,10 @@ export class AntigravitySession implements AttributedAgentSession {
   private turn: TurnState | null = null;
   private approvalSequence = 0;
   private turnSequence = 0;
-  private pendingApprovals = new Map<string, PendingApproval>();
-  /** Explicit per-chat approval grants belong to this live chat and mode only. */
-  private commandsAllowed = false;
-  private readonly approvalMemory = new SessionApprovalMemory();
+  private readonly approvals = new AgentApprovalGate<PendingApproval>();
 
   constructor(
-    private ws: AgentRuntimeSocket,
+    ws: AgentRuntimeSocket,
     windowId: string,
     private effort: string | undefined,
     resume: string | undefined,
@@ -216,25 +189,27 @@ export class AntigravitySession implements AttributedAgentSession {
     private history: AntigravityHistoryStore = antigravityHistory,
     private catalog: AntigravityCatalogSource = rememberedThenFreshCatalog,
   ) {
-    this.windowId = normalizeWindowId(windowId);
+    super('antigravity', ws, windowId);
     this.accessMode = antigravityAccessMode(access);
     this.conversationId = typeof resume === 'string' && resume.trim() ? resume.trim() : null;
     this.resumed = this.conversationId !== null;
-    registerAttributedAgentSession(this.attributionId, this, this.ws, () => this.accessMode === 'turbo');
+    this.registerSession();
     antigravitySessions.set(this.attributionId, this);
     ws.on('message', (raw) => this.onMessage(String(raw)));
     ws.on('close', () => this.dispose());
     ws.on('error', () => this.dispose());
   }
 
-  boundFolder(): string | null {
+  override boundFolder(): string | null {
     return this.cwd ?? this.folder ?? null;
   }
 
-  diagnosticContext() { return agentWriteDiagnosticContext(this.ws); }
-
   turnInFlight(): boolean {
     return this.busy;
+  }
+
+  protected isTurbo(): boolean {
+    return this.accessMode === 'turbo';
   }
 
   begin(): void {
@@ -244,7 +219,7 @@ export class AntigravitySession implements AttributedAgentSession {
   private async start(): Promise<void> {
     if (this.closed) return;
     try {
-      this.cwd = resolveSessionBinding({ folder: this.folder, currentFolder: getCurrentFolder() }).cwd;
+      this.cwd = this.resolveBoundFolder(this.folder);
     } catch (error) {
       this.finish(errorMessage(error), error);
       return;
@@ -303,7 +278,7 @@ export class AntigravitySession implements AttributedAgentSession {
       case 'prompt': {
         const body = typeof msg.text === 'string' ? msg.text : '';
         if (!body.trim()) return;
-        if (!this.busy) beginAgentDiagnosticTurn(this.ws, msg.telemetryTurnId, {
+        if (!this.busy) this.beginDiagnosticTurn(msg.telemetryTurnId, {
           ...(this.activeModel ? { model: this.activeModel } : {}),
           ...(this.conversationId ? { native_session_id: this.conversationId } : {}),
         });
@@ -325,8 +300,7 @@ export class AntigravitySession implements AttributedAgentSession {
       case 'set-mode': {
         const mode = antigravityAccessMode(msg.mode);
         if (mode !== this.accessMode) {
-          this.commandsAllowed = false;
-          this.approvalMemory.clear();
+          this.approvals.clearMemory();
           this.denyPendingApprovals('The permission mode changed.');
         }
         this.accessMode = mode;
@@ -562,7 +536,7 @@ export class AntigravitySession implements AttributedAgentSession {
       return;
     }
     const recoveredInterruption = result.conversationId === this.conversationId
-      && this.pendingApprovals.size === 0 && isRecoveredStreamInterruption(turn, result);
+      && this.approvals.size === 0 && isRecoveredStreamInterruption(turn, result);
     if (result.status === 'SUCCESS' || recoveredInterruption) {
       if (recoveredInterruption) {
         this.send({ t: 'notice', message: 'Antigravity reported a stream interruption, but confirmed this reply finished.' });
@@ -720,10 +694,8 @@ export class AntigravitySession implements AttributedAgentSession {
       return { decision: 'allow' };
     }
     const display = antigravityToolDisplay({ name, args });
-    const command = classified.kind === 'command';
-    if (command && this.commandsAllowed) return { decision: 'allow' };
     const sessionKey = antigravitySessionApprovalKey(classified, display.name, project);
-    if (this.approvalMemory.isAllowed(sessionKey)) {
+    if (this.approvals.isAllowed(sessionKey)) {
       this.recordSubagentTool(name, args, '');
       return { decision: 'allow' };
     }
@@ -734,32 +706,22 @@ export class AntigravitySession implements AttributedAgentSession {
     const approvalId = `antigravity-${++this.approvalSequence}`;
     const toolUseId = stepIndex !== null && this.turn ? toolId(this.turn, stepIndex, subagentConversation) : approvalId;
     return new Promise<AntigravityHookDecision>((resolve) => {
-      let settled = false;
       const finish = (result: AntigravityHookDecision) => {
-        if (settled) return;
-        settled = true;
-        clearTimeout(deadline);
-        signal.removeEventListener('abort', abandon);
-        this.pendingApprovals.delete(approvalId);
         if (result.decision === 'allow') this.recordSubagentTool(name, args, '');
         resolve(result);
       };
-      const abandon = () => finish({ decision: 'deny', reason: 'The approval request was withdrawn.' });
-      const deadline = setTimeout(
-        () => finish({ decision: 'deny', reason: 'No one answered the approval request in time.' }),
-        APPROVAL_DEADLINE_MS,
-      );
-      deadline.unref?.();
-      signal.addEventListener('abort', abandon, { once: true });
-      this.pendingApprovals.set(approvalId, {
+      this.approvals.add(approvalId, {
         toolUseId,
-        command,
         sessionKey,
         resolve: finish,
+      }, {
+        signal,
+        timeoutMs: APPROVAL_DEADLINE_MS,
+        onAbort: () => finish({ decision: 'deny', reason: 'The approval request was withdrawn.' }),
+        onTimeout: () => finish({ decision: 'deny', reason: 'No one answered the approval request in time.' }),
       });
-      const approvalScopes: Array<'session' | 'session-commands'> = sessionKey
-        ? ['session']
-        : command ? ['session-commands'] : [];
+      if (!this.approvals.has(approvalId)) return;
+      const approvalScopes: Array<'session'> = sessionKey ? ['session'] : [];
       this.send({
         t: 'permission',
         id: approvalId,
@@ -769,7 +731,6 @@ export class AntigravitySession implements AttributedAgentSession {
         input: display.input,
         approvalScopes,
       });
-      if (signal.aborted) abandon();
     });
   }
 
@@ -806,33 +767,21 @@ export class AntigravitySession implements AttributedAgentSession {
 
   private onPermissionReply(msg: { [key: string]: unknown }): void {
     if (msg.allow === true && msg.switchToTurbo === true) {
-      if (this.accessMode !== 'turbo') {
-        this.accessMode = 'turbo';
-        this.commandsAllowed = false;
-        this.approvalMemory.clear();
-      }
+      this.accessMode = 'turbo';
       this.send({ t: 'access-mode', mode: 'turbo' });
-      for (const entry of [...this.pendingApprovals.values()]) {
-        entry.resolve({ decision: 'allow' });
-      }
+      this.approvals.switchToTurbo((entry) => entry.resolve({ decision: 'allow' }));
       return;
     }
     const id = typeof msg.id === 'string' ? msg.id : '';
-    const pending = this.pendingApprovals.get(id);
+    const pending = this.approvals.take(id);
     if (!pending) return;
     if (msg.allow === true) {
-      if (msg.scope === 'session-commands') {
-        if (!pending.command) {
-          pending.resolve({ decision: 'deny', reason: 'This action does not support that approval scope.' });
-          return;
-        }
-        this.commandsAllowed = true;
-      } else if (msg.scope === 'session') {
+      if (msg.scope === 'session') {
         if (!pending.sessionKey) {
           pending.resolve({ decision: 'deny', reason: 'This action does not support that approval scope.' });
           return;
         }
-        this.approvalMemory.grant(pending.sessionKey);
+        this.approvals.grant(pending.sessionKey);
       } else if (msg.scope !== undefined) {
         pending.resolve({ decision: 'deny', reason: 'This action does not support that approval scope.' });
         return;
@@ -844,13 +793,12 @@ export class AntigravitySession implements AttributedAgentSession {
   }
 
   private denyPendingApprovals(reason: string): void {
-    for (const pending of [...this.pendingApprovals.values()]) pending.resolve({ decision: 'deny', reason });
-    this.pendingApprovals.clear();
+    for (const pending of this.approvals.drain()) pending.resolve({ decision: 'deny', reason });
   }
 
   // --- Events -------------------------------------------------------------
 
-  private sendTurnError(message: string, cause?: unknown): void {
+  protected override sendTurnError(message: string, cause?: unknown): void {
     // A model the runtime refuses (an entitlement or catalog change since the
     // list was read) must not fail every later turn: the next one runs on the
     // runtime default, as the picker now says.
@@ -863,63 +811,28 @@ export class AntigravitySession implements AttributedAgentSession {
         fallback: 'That model could not be used; the next message uses the runtime default.',
       });
     }
-    const event = agentTurnErrorEvent(message);
-    agentBootstrapCoordinator.noteSessionFailure('antigravity', event);
-    this.send(event, cause);
-  }
-
-  private playSimulatedTurnFailure(kind: Exclude<AgentTurnFailureSimulation, 'none'>): void {
-    const script = simulatedTurnFailureScript(kind);
-    if (script.fatal) {
-      this.finish(script.message);
-      return;
-    }
-    this.send({ t: 'turn-start' });
-    this.sendTurnError(script.message);
-    this.send({ t: 'turn-end', isError: true });
-  }
-
-  private send(event: AgentServerEvent, cause?: unknown): void {
-    if (this.closed) return;
-    reportAgentRuntimeError('antigravity', event, this.ws, cause);
-    if (this.ws.readyState !== 1 /* OPEN */) return;
-    try { this.ws.send(JSON.stringify(event)); } catch { /* ws gone */ }
-  }
-
-  private finish(message?: string, cause?: unknown): void {
-    if (this.closed) return;
-    const event = agentSessionExitEvent(message);
-    agentBootstrapCoordinator.noteSessionFailure('antigravity', event);
-    this.send(event, cause);
-    this.dispose();
+    super.sendTurnError(message, cause);
   }
 
   dispose(termination?: AgentSessionTermination): void {
-    if (this.closed) return;
-    markAgentDiagnosticClosing(this.ws, termination?.kind === 'scope-removed' ? 'scope_removed' : 'session_disposed');
-    if (termination?.kind === 'scope-removed') {
-      this.send({ t: 'exit', reason: 'scope-removed', folder: termination.folder });
-    }
+    if (!this.beginSessionDispose(termination)) return;
     if (this.busy && this.turn) this.recordTurn(this.turn);
-    this.closed = true;
-    this.commandsAllowed = false;
     this.busy = false;
     this.turn = null;
     this.subagentConversations.clear();
     if (this.interruptTimer) { clearTimeout(this.interruptTimer); this.interruptTimer = null; }
-    unregisterAttributedAgentSession(this.attributionId);
     antigravitySessions.delete(this.attributionId);
     this.onDispose?.(this);
     this.denyPendingApprovals('This StashBase chat has ended.');
     const proc = this.proc;
     this.proc = null;
     if (proc) void retireAgentProcess(proc, termination?.kind === 'scope-removed' ? 'scope_removed' : 'session_closed').catch(() => {});
-    try { this.ws.close(AGENT_SESSION_CLOSE.code, AGENT_SESSION_CLOSE.reason); } catch { /* already closed */ }
+    this.closeSessionSocket();
   }
 }
 
 function antigravityAccessMode(value: unknown): AgentAccessMode {
-  return (ANTIGRAVITY_ACCESS_MODES as readonly unknown[]).includes(value) ? value as AgentAccessMode : 'auto';
+  return value === 'turbo' ? 'turbo' : 'auto';
 }
 
 function antigravitySessionApprovalKey(
@@ -938,33 +851,16 @@ function antigravitySessionApprovalKey(
       return { kind: 'tool', name: displayName };
     }
     case 'file-read':
-    case 'unscoped-read': {
-      if (!tool.path) return { kind: 'tool', name: displayName };
-      try {
-        const abs = cwd ? filesystemPath.absolute(tool.path, cwd) : tool.path;
-        if (isSensitiveAgentReadPath(abs)) return { kind: 'sensitive-read', path: abs };
-        const dir = externalDirectoryScope(abs, cwd, tool.kind === 'unscoped-read');
-        return dir ? { kind: 'external-read', dir } : null;
-      } catch { return null; }
-    }
-    case 'file-write': {
-      if (!tool.path) return null;
-      const dir = externalDirectoryScope(tool.path, cwd, false);
-      return dir ? { kind: 'external-write', dir } : null;
-    }
+    case 'unscoped-read':
+      return tool.path
+        ? fileReadSessionKey(tool.path, cwd, tool.kind === 'unscoped-read')
+        : { kind: 'tool', name: displayName };
+    case 'file-write':
+      return fileWriteSessionKey(tool.path, cwd);
     case 'stashbase-other': {
-      const name = tool.stashbase?.tool;
-      const args = tool.stashbase?.arguments ?? {};
-      if (name === 'create_project') return null;
-      if (name === 'move_file') {
-        return [args.path, args.new_path].every((v) => typeof v === 'string' && isPathWithinWorkspace(v, cwd))
-          ? { kind: 'project-moves' } : null;
-      }
-      if (name === 'delete_file') {
-        return typeof args.path === 'string' && isPathWithinWorkspace(args.path, cwd)
-          ? { kind: 'project-deletes' } : null;
-      }
-      return { kind: 'tool', name: displayName };
+      const name = tool.stashbase?.tool ?? '';
+      const key = stashbaseToolSessionKey(name, tool.stashbase?.arguments ?? {}, cwd);
+      return key !== undefined ? key : { kind: 'tool', name: displayName };
     }
     case 'other':
       return { kind: 'tool', name: displayName };

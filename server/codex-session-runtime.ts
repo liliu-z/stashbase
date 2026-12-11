@@ -1,9 +1,10 @@
-import { AGENT_SESSION_CLOSE } from '../shared/agent-protocol.ts';
-import { agentWriteDiagnosticContext, setAgentProcessSnapshot, updateAgentDiagnosticContext, markAgentDiagnosticClosing, agentDiagnosticStage, beginAgentDiagnosticTurn, reportAgentRuntimeError } from './error-reporting.ts';
-import { isPathWithinWorkspace, isStashbaseWorkspaceEdit, isWorkspaceFileChange } from './agent-file-permissions.ts';
+import { setAgentProcessSnapshot, updateAgentDiagnosticContext, agentDiagnosticStage } from './error-reporting.ts';
+import { AgentSessionBase } from './agent-session-base.ts';
+import { isStashbaseWorkspaceEdit, isWorkspaceFileChange } from './agent-file-permissions.ts';
+import { AgentApprovalGate } from './agent-approval-gate.ts';
 import {
   commandSessionKey,
-  SessionApprovalMemory,
+  stashbaseToolSessionKey,
   type SessionApprovalKey,
 } from './agent-approval-memory.ts';
 import { agentProcessClosed, retireAgentProcess } from './agent-process.ts';
@@ -17,23 +18,15 @@ import type { ChildProcessWithoutNullStreams } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import type { AgentRuntimeSocket } from './agent-socket-continuity.ts';
 import { composeAgentRuntimeInstructions } from './agent-runtime-instructions.ts';
-import {
-  consumeAgentTurnFailure,
-  simulatedTurnFailureScript,
-  type AgentTurnFailureSimulation,
-} from './agent-runtime-paths.ts';
-import { agentSessionExitEvent, agentTurnErrorEvent } from './agent-turn-failure.ts';
-import { agentBootstrapCoordinator } from './agent-runtime-installer.ts';
+import { consumeAgentTurnFailure } from './agent-runtime-paths.ts';
 import {
   isAgentAccessMode,
   nativeSessionTitle,
-  resolveSessionBinding,
   type AgentAccessMode,
   type AgentConnectionOptions,
   type AgentModel,
   type AgentSkill,
   type AgentClientEvent,
-  type AgentServerEvent,
   type AgentSessionTermination,
 } from './agent-contract.ts';
 import {
@@ -68,13 +61,8 @@ import {
   CODEX_RPC_REQUEST_TIMEOUT_MS,
   type CodexAppServerConnection,
 } from './codex-rpc-transport.ts';
-import {
-  liveSessionSet,
-  registerAttributedAgentSession,
-  unregisterAttributedAgentSession,
-  type AttributedAgentSession,
-} from './agent-session-registry.ts';
-import { getCurrentFolder, normalizeWindowId, runWithWindowId } from './folder.ts';
+import { liveSessionSet } from './agent-session-registry.ts';
+import { runWithWindowId } from './folder.ts';
 import { errorMessage, logger } from './log.ts';
 
 const log = logger('codex-agent');
@@ -100,19 +88,17 @@ class CodexTurnCancelledError extends Error {
   }
 }
 
-export class CodexSession implements AttributedAgentSession {
-  private closed = false;
+export class CodexSession extends AgentSessionBase {
   private ready = false;
   private appServerReady = false;
   private processGeneration = 0;
   private retirement: Promise<void> = Promise.resolve();
   private threadWriter: CodexThreadWriter | undefined;
   private proc: ChildProcessWithoutNullStreams | null = null;
-  private cwd: string | null = null;
   private threadId: string | null = null;
   private threadAccessMode: AgentAccessMode | undefined;
   private workspaceSandboxPolicy: JsonObject | undefined;
-  private readonly approvalMemory = new SessionApprovalMemory();
+  private readonly approvals = new AgentApprovalGate<PendingApproval>();
   private resumeThreadId: string | null = null;
   private activeTurnId: string | null = null;
   // An app-server can report a terminal notification in the same stdout
@@ -136,7 +122,6 @@ export class CodexSession implements AttributedAgentSession {
    *  not never names the follow-up it reads, so accepting it confirms it. */
   private recordsClientIds: boolean | undefined;
   private appServer: CodexAppServerConnection | null = null;
-  private pendingApprovals = new Map<string, PendingApproval>();
   /** The native catalog is resolved once. `selectedModel` may then change
    * only through an explicit idle `set-model` event; a catalog refresh or
    * runtime notification can never silently change the next turn. */
@@ -155,30 +140,26 @@ export class CodexSession implements AttributedAgentSession {
   private modelsWithoutMetadata = new Set<string>();
   private skills = new Map<string, { name: string; path: string }>();
   private skillSequence = 0;
-  readonly windowId: string;
-  readonly agentId = 'codex' as const;
-  /** Private per-session attribution id. Rides the app-server env
-   * (`STASHBASE_AGENT_SESSION_ID`) → stdio MCP host → request header, so
-   * host-side MCP tools can find the live calling session. */
-  readonly attributionId = randomUUID();
 
   private activeCwd(): string | null {
     return this.cwd;
   }
 
   /** The project pinned at startup, or its explicit connection-time folder. */
-  boundFolder(): string | null {
+  override boundFolder(): string | null {
     return this.cwd ?? this.folder ?? null;
   }
-
-  diagnosticContext() { return agentWriteDiagnosticContext(this.ws); }
 
   turnInFlight(): boolean {
     return this.busy;
   }
 
+  protected isTurbo(): boolean {
+    return this.accessMode === 'turbo';
+  }
+
   constructor(
-    private ws: AgentRuntimeSocket,
+    ws: AgentRuntimeSocket,
     windowId: string,
     private effort?: string,
     resume?: string,
@@ -191,9 +172,9 @@ export class CodexSession implements AttributedAgentSession {
     private spawnProcess: typeof spawnCodexAppServerProcess = spawnCodexAppServerProcess,
     private requestTimeoutMs: number = CODEX_RPC_REQUEST_TIMEOUT_MS,
   ) {
-    this.windowId = normalizeWindowId(windowId);
+    super('codex', ws, windowId);
     this.resumeThreadId = typeof resume === 'string' && resume.trim() ? resume.trim() : null;
-    registerAttributedAgentSession(this.attributionId, this, this.ws, () => this.accessMode === 'turbo');
+    this.registerSession();
     ws.on('message', (raw) => this.onMessage(String(raw)));
     ws.on('close', () => this.dispose());
     ws.on('error', () => this.dispose());
@@ -206,7 +187,7 @@ export class CodexSession implements AttributedAgentSession {
   private async start(): Promise<void> {
     if (this.closed) return;
     let cwd: string;
-    try { cwd = resolveSessionBinding({ folder: this.folder, currentFolder: getCurrentFolder() }).cwd; }
+    try { cwd = this.resolveBoundFolder(this.folder); }
     catch (error) { this.finish(errorMessage(error), error); return; }
     this.cwd = cwd;
     // Model choice belongs to the first turn, so publish the native catalog
@@ -290,7 +271,7 @@ export class CodexSession implements AttributedAgentSession {
         const titleHint = typeof msg.titleHint === 'string' ? msg.titleHint : '';
         const skill = typeof msg.skill === 'string' ? msg.skill : undefined;
         if (!body.trim() && !skill) return;
-        if (!this.busy) beginAgentDiagnosticTurn(this.ws, msg.telemetryTurnId, { ...(this.activeModel ? { model: this.activeModel } : {}), ...(this.threadId ? { native_session_id: this.threadId } : {}) });
+        if (!this.busy) this.beginDiagnosticTurn(msg.telemetryTurnId, { ...(this.activeModel ? { model: this.activeModel } : {}), ...(this.threadId ? { native_session_id: this.threadId } : {}) });
         void this.runTurn(body, titleHint, skill);
         break;
       }
@@ -316,7 +297,7 @@ export class CodexSession implements AttributedAgentSession {
         break;
       case 'set-mode':
         if (!this.busy && isAgentAccessMode(msg.mode)) {
-          if (msg.mode !== this.accessMode) this.approvalMemory.clear();
+          if (msg.mode !== this.accessMode) this.approvals.clearMemory();
           this.accessMode = msg.mode;
         }
         break;
@@ -389,7 +370,13 @@ export class CodexSession implements AttributedAgentSession {
     }
     {
       const simulated = consumeAgentTurnFailure();
-      if (simulated) { this.playSimulatedTurnFailure(simulated); return; }
+      if (simulated) {
+        this.playSimulatedTurnFailure(simulated, {
+          onTurnStart: () => { this.busy = true; },
+          onBeforeError: () => { this.busy = false; },
+        });
+        return;
+      }
     }
 
     this.busy = true;
@@ -452,34 +439,17 @@ export class CodexSession implements AttributedAgentSession {
 
   /** Turn-scoped runtime errors carry their classified failure kind so the
    * renderer can offer the matching recovery without parsing the message. */
-  private sendTurnError(message: string, cause?: unknown): void {
-    const event = agentTurnErrorEvent(message);
-    agentBootstrapCoordinator.noteSessionFailure('codex', event);
-    if (!event.failure && this.isModelCompatibilityFailure(message)) {
-      event.failure = { kind: 'runtime-outdated' };
-    }
-    this.send(event, cause);
+  protected override sendTurnError(message: string, cause?: unknown): void {
+    super.sendTurnError(message, cause, (event) => {
+      if (!event.failure && this.isModelCompatibilityFailure(message)) {
+        event.failure = { kind: 'runtime-outdated' };
+      }
+    });
   }
 
   private isModelCompatibilityFailure(message: string): boolean {
     const model = /The '([^'\r\n]+)' model is not supported when using Codex with a ChatGPT account\./i.exec(message)?.[1];
     return !!model && this.modelsWithoutMetadata.has(model);
-  }
-
-  /** Development-only: play the armed turn-failure script through the normal
-   * event path so the renderer exercises the real turn lifecycle. The prompt
-   * never reaches the app-server. */
-  private playSimulatedTurnFailure(kind: Exclude<AgentTurnFailureSimulation, 'none'>): void {
-    const script = simulatedTurnFailureScript(kind);
-    if (script.fatal) {
-      this.finish(script.message);
-      return;
-    }
-    this.busy = true;
-    this.send({ t: 'turn-start' });
-    this.busy = false;
-    this.sendTurnError(script.message);
-    this.send({ t: 'turn-end', isError: true });
   }
 
   /**
@@ -725,13 +695,13 @@ export class CodexSession implements AttributedAgentSession {
           break;
         }
         const sessionKey = commandSessionKey(params.command);
-        if (this.approvalMemory.isAllowed(sessionKey)) {
+        if (this.approvals.isAllowed(sessionKey)) {
           this.respond(id, { decision: 'accept' });
           break;
         }
         const approvalId = `codex-${String(id)}`;
         const itemId = stringValue(params.itemId) || approvalId;
-        this.pendingApprovals.set(approvalId, { requestId: id, method, params, sessionKey });
+        this.approvals.add(approvalId, { requestId: id, method, params, sessionKey });
         this.send({
           t: 'permission',
           id: approvalId,
@@ -750,7 +720,7 @@ export class CodexSession implements AttributedAgentSession {
         }
         const approvalId = `codex-${String(id)}`;
         const itemId = stringValue(params.itemId) || approvalId;
-        this.pendingApprovals.set(approvalId, { requestId: id, method, params });
+        this.approvals.add(approvalId, { requestId: id, method, params });
         this.send({
           t: 'permission',
           id: approvalId,
@@ -769,7 +739,7 @@ export class CodexSession implements AttributedAgentSession {
         }
         const approvalId = `codex-${String(id)}`;
         const itemId = stringValue(params.itemId) || approvalId;
-        this.pendingApprovals.set(approvalId, { requestId: id, method, params });
+        this.approvals.add(approvalId, { requestId: id, method, params });
         this.send({
           t: 'permission',
           id: approvalId,
@@ -793,7 +763,7 @@ export class CodexSession implements AttributedAgentSession {
             break;
           }
           const sessionKey = codexMcpSessionKey(approval, this.activeCwd());
-          if (this.approvalMemory.isAllowed(sessionKey)) {
+          if (this.approvals.isAllowed(sessionKey)) {
             this.respond(id, { action: 'accept', content: {}, _meta: null });
             break;
           }
@@ -801,7 +771,7 @@ export class CodexSession implements AttributedAgentSession {
             ? approval.approvalScopes
             : sessionKey ? ['session'] : [];
           const approvalId = `codex-${String(id)}`;
-          this.pendingApprovals.set(approvalId, { requestId: id, method, params, sessionKey });
+          this.approvals.add(approvalId, { requestId: id, method, params, sessionKey });
           this.send({
             t: 'permission',
             id: approvalId,
@@ -867,22 +837,18 @@ export class CodexSession implements AttributedAgentSession {
     if (msg.allow === true && msg.switchToTurbo === true) {
       if (this.accessMode !== 'turbo') {
         this.accessMode = 'turbo';
-        this.approvalMemory.clear();
       }
       this.send({ t: 'access-mode', mode: 'turbo' });
-      const entries = [...this.pendingApprovals.values()];
-      this.pendingApprovals.clear();
-      for (const entry of entries) this.approvePendingForTurbo(entry);
+      this.approvals.switchToTurbo((entry) => this.approvePendingForTurbo(entry));
       return;
     }
     const id = typeof msg.id === 'string' ? msg.id : '';
-    const pending = this.pendingApprovals.get(id);
+    const pending = this.approvals.take(id);
     if (!pending) return;
-    this.pendingApprovals.delete(id);
     const allow = msg.allow === true;
     const always = msg.scope === 'session' || msg.always === true;
     if (pending.method === 'item/commandExecution/requestApproval') {
-      if (allow && always && pending.sessionKey) this.approvalMemory.grant(pending.sessionKey);
+      if (allow && always && pending.sessionKey) this.approvals.grant(pending.sessionKey);
       this.respond(pending.requestId, { decision: allow ? (always && commandCanRemember(pending.params ?? {}) ? 'acceptForSession' : 'accept') : 'decline' });
       return;
     }
@@ -903,7 +869,7 @@ export class CodexSession implements AttributedAgentSession {
       const nativeSupported = scope === undefined || nativeScopes.some(value => value === scope);
       const localRemember = scope === 'session' && !nativeSupported && Boolean(pending.sessionKey);
       if (allow && (scope === 'session' || scope === 'always') && pending.sessionKey) {
-        this.approvalMemory.grant(pending.sessionKey);
+        this.approvals.grant(pending.sessionKey);
       }
       const supported = nativeSupported || localRemember;
       this.respond(pending.requestId, {
@@ -1095,36 +1061,14 @@ export class CodexSession implements AttributedAgentSession {
     if (typeof delta === 'string' && delta) this.send({ t: 'thinking', delta });
   }
 
-  private send(obj: AgentServerEvent, cause?: unknown): void {
-    if (this.closed) return;
-    reportAgentRuntimeError('codex', obj, this.ws, cause);
-    if (this.ws.readyState !== 1 /* OPEN */) return;
-    try { this.ws.send(JSON.stringify(obj)); } catch { /* ws gone */ }
-  }
-
-  private finish(message?: string, cause?: unknown): void {
-    if (this.closed) return;
-    const event = agentSessionExitEvent(message);
-    agentBootstrapCoordinator.noteSessionFailure('codex', event);
-    this.send(event, cause);
-    this.dispose();
-  }
-
   dispose(termination?: AgentSessionTermination): void {
-    if (this.closed) return;
-    if (termination?.kind === 'scope-removed') {
-      this.send({ t: 'exit', reason: 'scope-removed', folder: termination.folder });
-    }
-    markAgentDiagnosticClosing(this.ws, termination?.kind === 'scope-removed' ? 'scope_removed' : 'session_disposed');
-    this.closed = true;
-    unregisterAttributedAgentSession(this.attributionId);
+    if (!this.beginSessionDispose(termination)) return;
     this.onDispose?.(this);
-    for (const [, pending] of this.pendingApprovals) {
+    for (const pending of this.approvals.drain()) {
       this.respond(pending.requestId, { decision: 'cancel' });
     }
-    this.pendingApprovals.clear();
     this.disposeAppServer();
-    try { this.ws.close(AGENT_SESSION_CLOSE.code, AGENT_SESSION_CLOSE.reason); } catch { /* already closed */ }
+    this.closeSessionSocket();
   }
 
   private disposeAppServer(): void {
@@ -1232,15 +1176,8 @@ function codexMcpSessionKey(
   const args = approval.input.arguments && typeof approval.input.arguments === 'object'
     ? approval.input.arguments as JsonObject : {};
   if (server === 'stashbase') {
-    if (tool === 'create_project') return null;
-    if (tool === 'move_file') {
-      return [args.path, args.new_path].every((v) => typeof v === 'string' && isPathWithinWorkspace(v, cwd))
-        ? { kind: 'project-moves' } : null;
-    }
-    if (tool === 'delete_file') {
-      return typeof args.path === 'string' && isPathWithinWorkspace(args.path, cwd)
-        ? { kind: 'project-deletes' } : null;
-    }
+    const key = stashbaseToolSessionKey(tool, args, cwd);
+    if (key !== undefined) return key;
   }
   return approval.name ? { kind: 'tool', name: approval.name } : null;
 }

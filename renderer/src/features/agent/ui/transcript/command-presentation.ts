@@ -4,7 +4,7 @@
  *  redirections, substitutions, or unsafe flags are labeled read-only. */
 import { basePathName } from '@/shared/utils/file-path';
 
-export type AgentSummaryPart = { key: string; kind: 'text' | 'path'; value: string };
+type AgentSummaryPart = { key: string; kind: 'text' | 'path'; value: string };
 
 export interface AgentCommandSummary {
   title: string;

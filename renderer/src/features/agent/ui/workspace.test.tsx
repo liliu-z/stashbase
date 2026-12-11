@@ -41,17 +41,16 @@ describe('Agent workspace', () => {
         name: 'Bash',
         title: 'Allow Antigravity to run this command?',
         input: { command: 'pwd && ls' },
-        approvalScopes: ['session-commands'],
+        approvalScopes: ['session'],
       });
     });
-    expect(screen.getByText(/Session approval allows all commands/u)).not.toBeNull();
     expect(screen.queryByRole('button', { name: 'Always allow' })).toBeNull();
-    await userEvent.click(screen.getByRole('button', { name: 'Allow commands' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Allow in chat' }));
     expect(sent.at(-1)).toEqual({
       kind: 'reply-permission',
       id: 'command-approval',
       allow: true,
-      scope: 'session-commands',
+      scope: 'session',
       always: null,
       answers: null,
     });

@@ -2,11 +2,11 @@ import { AgentSessionError } from '@/features/agent/application/ports';
 import type { SpeechPort } from '@/features/agent/application/speech-port';
 import { request } from '@/platform/http/classify';
 import type { HttpClient } from '@/platform/http/client';
+import { callSpeechModelWire } from '@/platform/http/endpoints';
 import {
+  speechCancelledSchema,
   speechFailureSchema,
   speechJobSchema,
-  speechModelStatusSchema,
-  speechCancelledSchema,
 } from '@/protocols/http/speech';
 
 export function createSpeechAdapter(http: HttpClient): SpeechPort {
@@ -20,14 +20,7 @@ export function createSpeechAdapter(http: HttpClient): SpeechPort {
       ...(body === undefined ? {} : { method: 'POST' as const, body }),
     });
   return {
-    model: (signal) =>
-      request(http, {
-        error: AgentSessionError,
-        failureSchema: speechFailureSchema,
-        path: '/api/speech/model',
-        signal,
-        schema: speechModelStatusSchema,
-      }),
+    model: (signal) => callSpeechModelWire(http, { error: AgentSessionError }, signal),
     start: (id, conversation, folder, signal) =>
       call(`/jobs?${new URLSearchParams({ folder })}`, signal, { id, conversation }),
     audio(id, sequence, pcm, signal) {

@@ -57,7 +57,7 @@ export const agentClientEventSchema = z.discriminatedUnion("t", [
       receipt: z.string().uuid().optional(),
       allow: z.boolean(),
       always: z.boolean().optional(),
-      scope: z.enum(["session", "always", "session-commands"]).optional(),
+      scope: z.enum(["session", "always"]).optional(),
       // Replies to an Agent's clarifying questions, keyed by question text.
       answers: z.record(boundedText(4_000), boundedText(16_384)).optional(),
       // Approves this request (and any other pending non-question approvals)
@@ -149,7 +149,7 @@ export const agentServerEventSchema = z.union([
       name: boundedText(512),
       title: boundedText(2_000).nullable(),
       input: recordSchema,
-      approvalScopes: z.array(z.enum(["session", "always", "session-commands"])).max(3).optional(),
+      approvalScopes: z.array(z.enum(["session", "always"])).max(2).optional(),
     })
     .strict(),
   z

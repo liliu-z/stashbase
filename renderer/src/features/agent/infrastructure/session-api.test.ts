@@ -273,7 +273,7 @@ describe('Agent session API', () => {
 
   it.each([
     { agent: 'codex', scope: 'session' },
-    { agent: 'antigravity', scope: 'session-commands' },
+    { agent: 'antigravity', scope: 'session' },
   ] as const)(
     'normalizes $agent tool and permission events and validates permission replies',
     ({ agent, scope }) => {

@@ -103,7 +103,7 @@ export function AgentPermissionCard({
   const sessionCopy = agentSessionApprovalCopy(tool.name);
   const commandSummary = agentCommandApproval(tool, projectPathFor);
   const scopes = tool.approvalScopes ?? [];
-  const chatScope = scopes.find((scope) => scope === 'session' || scope === 'session-commands');
+  const chatScope = scopes.find((scope) => scope === 'session');
   const extraScopes = scopes.filter((scope) => scope !== chatScope);
   const reply = (allow: boolean, decision?: AgentPermissionDecision) => {
     if (!permissionId) return;
@@ -123,12 +123,6 @@ export function AgentPermissionCard({
         <AgentCommandDetails summary={commandSummary} />
       ) : (
         <AgentToolPayload indent={false} projectPathFor={projectPathFor} tool={tool} />
-      )}
-      {permissionId && tool.approvalScopes?.includes('session-commands') && (
-        <p className="mt-2 pl-6 text-ui-12 leading-5 text-muted-foreground">
-          Session approval allows all commands, including file changes and network access. It resets
-          when you change permission mode or reopen this chat.
-        </p>
       )}
       {permissionId && tool.approvalScopes?.includes('always') && (
         <p className="mt-2 pl-6 text-ui-12 leading-5 text-muted-foreground">
@@ -159,13 +153,9 @@ export function AgentPermissionCard({
                 <Button
                   onClick={() => reply(true, { scope: chatScope })}
                   size="compact"
-                  title={
-                    chatScope === 'session'
-                      ? sessionCopy.title
-                      : 'Allows all commands without asking again in this chat.'
-                  }
+                  title={sessionCopy.title}
                 >
-                  {chatScope === 'session' ? sessionCopy.label : 'Allow commands'}
+                  {sessionCopy.label}
                 </Button>
               </>
             ) : (

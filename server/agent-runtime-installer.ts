@@ -26,6 +26,7 @@ import {
   agentCliEnv,
   agentCliOverride,
   commandDir,
+  environmentValue,
   resolveAgentCli,
   resolveAgentCliWithLoginShell,
   resolveNativeAgentCli,
@@ -720,13 +721,127 @@ export function cancelAgentRuntimeInstalls(): Promise<NativeAgentId[]> {
   return agentBootstrapCoordinator.cancelAll();
 }
 
+/** The official installers own their standard install layout and the user's
+ * PATH. The Windows bootstrap only enforces failure propagation, strips
+ * environment that could redirect or derail the install (stale managed
+ * pinning from older StashBase versions, the Electron node marker), and pins
+ * non-interactive mode. Windows environment keys are case-insensitive and
+ * packaged desktop processes can inherit stale or duplicate variants.
+ * Executing one file also avoids a nested script invocation that can return
+ * success without running its target on some packaged Windows
+ * environments. */
+export const CODEX_PS1_BOOTSTRAP = [
+  '$ErrorActionPreference = "Stop"',
+  'Remove-Item Env:\\CODEX_INSTALL_DIR -ErrorAction SilentlyContinue',
+  'Remove-Item Env:\\CODEX_HOME -ErrorAction SilentlyContinue',
+  '$env:CODEX_NON_INTERACTIVE = "true"',
+  'Remove-Item Env:\\ELECTRON_RUN_AS_NODE -ErrorAction SilentlyContinue',
+] as const;
+
+export const CLAUDE_PS1_BOOTSTRAP = [
+  '$ErrorActionPreference = "Stop"',
+  'Remove-Item Env:\\ELECTRON_RUN_AS_NODE -ErrorAction SilentlyContinue',
+] as const;
+
+interface OfficialInstallProfile {
+  resolveShell: () => CodexInstallerShell;
+  bootstrap: readonly string[];
+  env?: () => NodeJS.ProcessEnv;
+  formatLine?: (line: string) => string | null;
+  mapError?: (error: unknown, shell: CodexInstallerShell) => Error;
+  afterVerify?: (executable: string, update: (next: ProgressUpdate) => void, signal: AbortSignal) => Promise<void> | void;
+}
+
+const OFFICIAL_INSTALL_PROFILES: Record<NativeAgentId, OfficialInstallProfile> = {
+  claude: {
+    resolveShell: resolveClaudeInstallerShell,
+    bootstrap: CLAUDE_PS1_BOOTSTRAP,
+    // Unlike Codex's Windows installer, `claude.exe install` leaves its bin
+    // dir off the user Path, so the CLI would be invisible to the user's own
+    // terminal (StashBase discovery scans the directory and is unaffected).
+    afterVerify: (_executable, update) => {
+      if (process.platform === 'win32') ensureWindowsClaudeOnUserPath(update);
+    },
+  },
+  antigravity: {
+    resolveShell: resolveClaudeInstallerShell,
+    bootstrap: CLAUDE_PS1_BOOTSTRAP,
+    afterVerify: (executable, _update, signal) => verifyAntigravityAcp(executable, signal),
+  },
+  codex: {
+    resolveShell: resolveCodexInstallerShell,
+    bootstrap: CODEX_PS1_BOOTSTRAP,
+    // The official installer owns its layout and the user's PATH profile:
+    // strip any inherited pinning so a stale desktop environment can never
+    // redirect it into a private, terminal-invisible location.
+    env: () => ({
+      CODEX_INSTALL_DIR: undefined,
+      CODEX_HOME: undefined,
+      CODEX_NON_INTERACTIVE: 'true',
+    }),
+    formatLine: (line) => {
+      const message = line.replace(/^==>\s*/, '').trim();
+      if (!message) return null;
+      return /^Downloading Codex CLI$/i.test(message)
+        ? 'Downloading Codex CLI… this may take several minutes.'
+        : message;
+    },
+    mapError: codexInstallerFailure,
+  },
+};
+
+async function installOfficialAgent(
+  id: NativeAgentId,
+  update: (next: ProgressUpdate) => void,
+  signal: AbortSignal,
+  dependencies: Partial<AgentInstallDependencies> = {},
+): Promise<void> {
+  const spec = NATIVE_AGENTS[id];
+  const profile = OFFICIAL_INSTALL_PROFILES[id];
+  const verifyExecutable = dependencies.verifyExecutable ?? verifyAgentExecutable;
+  const resolveInstallerShell = dependencies.resolveInstallerShell ?? profile.resolveShell;
+  const runScript = dependencies.runInstallerScript ?? ((shell, script, env, sig, onLine) =>
+    runInstallerScript(shell, script, env, sig, onLine, {
+      tempRoot: agentInstallerTempRoot(id),
+      bootstrap: profile.bootstrap,
+    }));
+  const resolveInstalled = dependencies.resolveInstalledExecutable
+    ?? (() => resolveNativeExecutable(id));
+  update({ message: `Downloading the official ${spec.label} installer…` });
+  const script = await fetchBoundedText(nativeAgentInstallerUrl(id), signal, 2_000_000);
+  const env: NodeJS.ProcessEnv = {
+    ...process.env,
+    ...profile.env?.(),
+    ELECTRON_RUN_AS_NODE: undefined,
+  };
+  const shell = resolveInstallerShell();
+  try {
+    await runScript(shell, script, env, signal, (line) => {
+      const message = profile.formatLine ? profile.formatLine(line) : line.trim();
+      if (message) update({ message });
+    });
+  } catch (error) {
+    throw profile.mapError ? profile.mapError(error, shell) : error;
+  }
+  const executable = resolveInstalled();
+  if (!executable) {
+    throw new Error(
+      `The official ${spec.label} installer exited successfully but no '${spec.bin}' executable `
+      + 'was found in its standard install locations (such as ~/.local/bin). '
+      + `Check whether security software quarantined ${spec.label}.`,
+    );
+  }
+  await verifyExecutable(executable, spec.label, agentCliEnv(), 20_000, signal);
+  await profile.afterVerify?.(executable, update, signal);
+  update({ progress: 1, message: `${spec.label} installed.` });
+}
+
 async function installNativeRuntime(
   id: NativeAgentId,
   update: (next: ProgressUpdate) => void,
   signal: AbortSignal,
   action: 'bootstrap' | 'update',
 ): Promise<void> {
-  if (id === 'claude') return installClaude(update, signal);
   if (id === 'antigravity') {
     const managed = action === 'update' ? resolveNativeExecutable(id) : null;
     if (managed) {
@@ -735,12 +850,9 @@ async function installNativeRuntime(
       update({ progress: 1, message: 'Antigravity is up to date.' });
       return;
     }
-    return installAntigravity(update, signal);
   }
-  return installCodex(update, signal);
+  return installOfficialAgent(id, update, signal);
 }
-
-const CLAUDE_INSTALLER = nativeAgentInstallerUrl('claude');
 
 /** Claude's official installer script is written for bash (it relies on
  * `[[ ]]` and regex matching); Windows shares the Codex PowerShell
@@ -754,41 +866,20 @@ export function resolveClaudeInstallerShell(
   return shell.kind === 'posix' ? { ...shell, command: '/bin/bash' } : shell;
 }
 
-export async function installClaude(
+export function installClaude(
   update: (next: ProgressUpdate) => void,
   signal: AbortSignal,
   dependencies: Partial<AgentInstallDependencies> = {},
 ): Promise<void> {
-  const verifyExecutable = dependencies.verifyExecutable ?? verifyAgentExecutable;
-  const resolveInstallerShell = dependencies.resolveInstallerShell ?? resolveClaudeInstallerShell;
-  const runScript = dependencies.runInstallerScript ?? claudeInstallerScriptRunner;
-  const resolveInstalled = dependencies.resolveInstalledExecutable
-    ?? (() => resolveNativeExecutable('claude'));
-  update({ message: 'Downloading the official Claude installer…' });
-  const script = await fetchBoundedText(CLAUDE_INSTALLER, signal, 2_000_000);
-  const env: NodeJS.ProcessEnv = {
-    ...process.env,
-    ELECTRON_RUN_AS_NODE: undefined,
-  };
-  const shell = resolveInstallerShell();
-  await runScript(shell, script, env, signal, (line) => {
-    const message = line.trim();
-    if (message) update({ message });
-  });
-  const executable = resolveInstalled();
-  if (!executable) {
-    throw new Error(
-      "The official Claude installer exited successfully but no 'claude' executable "
-      + 'was found in its standard install locations (such as ~/.local/bin). '
-      + 'Check whether security software quarantined Claude.',
-    );
-  }
-  await verifyExecutable(executable, 'Claude', agentCliEnv(), 20_000, signal);
-  // Unlike Codex's Windows installer, `claude.exe install` leaves its bin
-  // dir off the user Path, so the CLI would be invisible to the user's own
-  // terminal (StashBase discovery scans the directory and is unaffected).
-  if (process.platform === 'win32') ensureWindowsClaudeOnUserPath(update);
-  update({ progress: 1, message: 'Claude installed.' });
+  return installOfficialAgent('claude', update, signal, dependencies);
+}
+
+export function installCodex(
+  update: (next: ProgressUpdate) => void,
+  signal: AbortSignal,
+  dependencies: Partial<AgentInstallDependencies> = {},
+): Promise<void> {
+  return installOfficialAgent('codex', update, signal, dependencies);
 }
 
 const WINDOWS_LOCAL_BIN_RAW = '%USERPROFILE%\\.local\\bin';
@@ -839,21 +930,6 @@ function ensureWindowsClaudeOnUserPath(update: (next: ProgressUpdate) => void): 
   }
 }
 
-function claudeInstallerScriptRunner(
-  shell: CodexInstallerShell,
-  script: string,
-  env: NodeJS.ProcessEnv,
-  signal: AbortSignal,
-  onLine: (line: string) => void,
-): Promise<void> {
-  return runInstallerScript(shell, script, env, signal, onLine, {
-    tempRoot: agentInstallerTempRoot('claude'),
-    bootstrap: CLAUDE_PS1_BOOTSTRAP,
-  });
-}
-
-const ANTIGRAVITY_INSTALLER = nativeAgentInstallerUrl('antigravity');
-
 /** The install script exits early for an existing binary. Let the managed
  * executable update itself and check the replacement before reconnecting. */
 export async function updateAntigravity(executable: string, signal: AbortSignal): Promise<void> {
@@ -872,58 +948,6 @@ async function verifyAntigravityAcp(executable: string, signal: AbortSignal): Pr
     throw new Error('The Antigravity installation does not support browser sign-in. Install the latest Antigravity CLI, then retry.');
   }
 }
-
-/** Antigravity's official installer downloads a verified `agy` release into
- * `~/.local/bin` (`%LOCALAPPDATA%\agy\bin` on Windows) and owns the user's
- * PATH profile, like the other providers' installers. Its POSIX script is
- * written for bash. */
-async function installAntigravity(
-  update: (next: ProgressUpdate) => void,
-  signal: AbortSignal,
-  dependencies: Partial<AgentInstallDependencies> = {},
-): Promise<void> {
-  const verifyExecutable = dependencies.verifyExecutable ?? verifyAgentExecutable;
-  const resolveInstallerShell = dependencies.resolveInstallerShell ?? resolveClaudeInstallerShell;
-  const runScript = dependencies.runInstallerScript ?? antigravityInstallerScriptRunner;
-  const resolveInstalled = dependencies.resolveInstalledExecutable
-    ?? (() => resolveNativeExecutable('antigravity'));
-  update({ message: 'Downloading the official Antigravity installer…' });
-  const script = await fetchBoundedText(ANTIGRAVITY_INSTALLER, signal, 2_000_000);
-  const env: NodeJS.ProcessEnv = {
-    ...process.env,
-    ELECTRON_RUN_AS_NODE: undefined,
-  };
-  await runScript(resolveInstallerShell(), script, env, signal, (line) => {
-    const message = line.trim();
-    if (message) update({ message });
-  });
-  const executable = resolveInstalled();
-  if (!executable) {
-    throw new Error(
-      "The official Antigravity installer exited successfully but no 'agy' executable "
-      + 'was found in its standard install locations (such as ~/.local/bin). '
-      + 'Check whether security software quarantined Antigravity.',
-    );
-  }
-  await verifyExecutable(executable, 'Antigravity', agentCliEnv(), 20_000, signal);
-  await verifyAntigravityAcp(executable, signal);
-  update({ progress: 1, message: 'Antigravity installed.' });
-}
-
-function antigravityInstallerScriptRunner(
-  shell: CodexInstallerShell,
-  script: string,
-  env: NodeJS.ProcessEnv,
-  signal: AbortSignal,
-  onLine: (line: string) => void,
-): Promise<void> {
-  return runInstallerScript(shell, script, env, signal, onLine, {
-    tempRoot: agentInstallerTempRoot('antigravity'),
-    bootstrap: ANTIGRAVITY_PS1_BOOTSTRAP,
-  });
-}
-
-const CODEX_INSTALLER = nativeAgentInstallerUrl('codex');
 
 export interface CodexInstallerShell {
   command: string;
@@ -956,12 +980,6 @@ export interface AgentInstallDependencies {
    * Windows standalone bin). Injected by tests so a developer machine's own
    * CLIs can never satisfy an install check. */
   resolveInstalledExecutable: () => string | null;
-}
-
-function environmentValue(env: NodeJS.ProcessEnv, name: string): string {
-  const key = Object.keys(env).find((candidate) => candidate.toLowerCase() === name.toLowerCase());
-  const value = key ? env[key] : undefined;
-  return typeof value === 'string' ? value : '';
 }
 
 function regularFile(candidate: string): boolean {
@@ -1022,67 +1040,6 @@ function codexInstallerFailure(error: unknown, shell: CodexInstallerShell): Erro
     );
   }
   return failure;
-}
-
-export async function installCodex(
-  update: (next: ProgressUpdate) => void,
-  signal: AbortSignal,
-  dependencies: Partial<AgentInstallDependencies> = {},
-): Promise<void> {
-  const verifyExecutable = dependencies.verifyExecutable ?? verifyAgentExecutable;
-  const resolveInstallerShell = dependencies.resolveInstallerShell ?? resolveCodexInstallerShell;
-  const runScript = dependencies.runInstallerScript ?? codexInstallerScriptRunner;
-  const resolveInstalled = dependencies.resolveInstalledExecutable
-    ?? (() => resolveNativeExecutable('codex'));
-  update({ message: 'Downloading the official Codex installer…' });
-  const script = await fetchBoundedText(CODEX_INSTALLER, signal, 2_000_000);
-  // The official installer owns its layout and the user's PATH profile:
-  // strip any inherited pinning so a stale desktop environment can never
-  // redirect it into a private, terminal-invisible location.
-  const env: NodeJS.ProcessEnv = {
-    ...process.env,
-    CODEX_INSTALL_DIR: undefined,
-    CODEX_HOME: undefined,
-    CODEX_NON_INTERACTIVE: 'true',
-    ELECTRON_RUN_AS_NODE: undefined,
-  };
-  const shell = resolveInstallerShell();
-  try {
-    await runScript(shell, script, env, signal, (line) => {
-      const message = line.replace(/^==>\s*/, '').trim();
-      if (!message) return;
-      update({
-        message: /^Downloading Codex CLI$/i.test(message)
-          ? 'Downloading Codex CLI… this may take several minutes.'
-          : message,
-      });
-    });
-  } catch (error) {
-    throw codexInstallerFailure(error, shell);
-  }
-  const executable = resolveInstalled();
-  if (!executable) {
-    throw new Error(
-      "The official Codex installer exited successfully but no 'codex' executable "
-      + 'was found in its standard install locations (such as ~/.local/bin). '
-      + 'Check whether security software quarantined Codex.',
-    );
-  }
-  await verifyExecutable(executable, 'Codex', agentCliEnv(), 20_000, signal);
-  update({ progress: 1, message: 'Codex installed.' });
-}
-
-function codexInstallerScriptRunner(
-  shell: CodexInstallerShell,
-  script: string,
-  env: NodeJS.ProcessEnv,
-  signal: AbortSignal,
-  onLine: (line: string) => void,
-): Promise<void> {
-  return runInstallerScript(shell, script, env, signal, onLine, {
-    tempRoot: agentInstallerTempRoot('codex'),
-    bootstrap: CODEX_PS1_BOOTSTRAP,
-  });
 }
 
 export async function fetchBoundedText(url: string, signal: AbortSignal, maxBytes: number): Promise<string> {
@@ -1199,30 +1156,6 @@ async function runInstallerScript(
     }
   }
 }
-
-/** The official installers own their standard install layout and the user's
- * PATH. The Windows bootstrap only enforces failure propagation, strips
- * environment that could redirect or derail the install (stale managed
- * pinning from older StashBase versions, the Electron node marker), and pins
- * non-interactive mode. Windows environment keys are case-insensitive and
- * packaged desktop processes can inherit stale or duplicate variants.
- * Executing one file also avoids a nested script invocation that can return
- * success without running its target on some packaged Windows
- * environments. */
-export const CODEX_PS1_BOOTSTRAP = [
-  '$ErrorActionPreference = "Stop"',
-  'Remove-Item Env:\\CODEX_INSTALL_DIR -ErrorAction SilentlyContinue',
-  'Remove-Item Env:\\CODEX_HOME -ErrorAction SilentlyContinue',
-  '$env:CODEX_NON_INTERACTIVE = "true"',
-  'Remove-Item Env:\\ELECTRON_RUN_AS_NODE -ErrorAction SilentlyContinue',
-] as const;
-
-export const CLAUDE_PS1_BOOTSTRAP = [
-  '$ErrorActionPreference = "Stop"',
-  'Remove-Item Env:\\ELECTRON_RUN_AS_NODE -ErrorAction SilentlyContinue',
-] as const;
-
-const ANTIGRAVITY_PS1_BOOTSTRAP = CLAUDE_PS1_BOOTSTRAP;
 
 export function agentPowerShellInstallerScript(
   installerScript: string,

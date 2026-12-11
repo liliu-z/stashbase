@@ -4,6 +4,11 @@ import { logger } from './log.ts';
 
 const log = logger('agent-performance');
 
+export function extractSseData(frame: string): string {
+  return frame.split(/\r?\n/).filter(line => line.startsWith('data:'))
+    .map(line => line.slice(5).trimStart()).join('\n').trim();
+}
+
 /** Observe protocol metadata, never retain model text, tools, or request bodies.
  * A single bounded frame is transient parser state, discarded at each boundary. */
 export class HostedAgentRequestDiagnostic {
@@ -31,12 +36,12 @@ export class HostedAgentRequestDiagnostic {
   private reportedFailure = false;
 
   constructor(private readonly callId: string, private readonly attempt: number,
-    private readonly context?: { profile: string; turnId: string; purpose?: 'response' | 'permission_review' }) {
+    private readonly context?: { profile: string; turnId: string; purpose?: 'response' }) {
     if (context) telemetry.observeTurn(context.turnId, { stage: 'model_request_started',
       context: { call_id: callId, call_attempt: attempt } });
   }
 
-  response(response: Response): Response {
+  beginResponse(response: Response): boolean {
     this.headersMs = this.elapsed();
     if (this.context) telemetry.observeTurn(this.context.turnId, { stage: 'response_started',
       context: { call_id: this.callId, call_attempt: this.attempt } });
@@ -44,8 +49,75 @@ export class HostedAgentRequestDiagnostic {
     this.contentType = response.headers.get('content-type') ?? undefined;
     this.requestId = response.headers.get('x-request-id') ?? response.headers.get('request-id')
       ?? response.headers.get('x-amzn-requestid') ?? undefined;
-    if (!response.body) { this.ended = true; this.finish(); return response; }
-    const sse = this.contentType?.includes('text/event-stream');
+    return Boolean(this.contentType?.includes('text/event-stream'));
+  }
+
+  observeBytes(byteLength: number): void {
+    this.bytes += byteLength;
+    this.firstByteMs ??= this.elapsed();
+  }
+
+  observeOversizedFrame(): void {
+    this.oversizedFrames++;
+  }
+
+  observeParsedFrame(data: string, parsed: unknown | 'malformed'): void {
+    if (!data) return;
+    this.frames++;
+    if (data === '[DONE]') { this.done = true; return; }
+    if (parsed === 'malformed' || !parsed || typeof parsed !== 'object') {
+      this.malformedFrames++;
+      return;
+    }
+    const value = parsed as {
+      usage?: {
+        prompt_tokens?: unknown;
+        completion_tokens?: unknown;
+        prompt_tokens_details?: { cached_tokens?: unknown; cache_write_tokens?: unknown };
+      };
+      error?: unknown;
+      choices?: Array<{
+        error?: unknown;
+        delta?: { content?: unknown };
+        finish_reason?: unknown;
+      } | null>;
+    };
+    for (const [name, count] of Object.entries({
+      input_tokens: value.usage?.prompt_tokens,
+      output_tokens: value.usage?.completion_tokens,
+      cached_tokens: value.usage?.prompt_tokens_details?.cached_tokens,
+      cache_write_tokens: value.usage?.prompt_tokens_details?.cache_write_tokens,
+    })) {
+      if (typeof count === 'number' && Number.isSafeInteger(count) && count >= 0) this.usage[name] = count;
+    }
+    const streamError = value.error ?? (Array.isArray(value.choices)
+      ? value.choices.find((choice) => choice?.error)?.error : undefined);
+    if (streamError) {
+      const error = streamError as { message?: string; code?: string; type?: string; status?: number; status_code?: number } | string;
+      this.fail({ name: 'ModelStreamError',
+        message: typeof error === 'string' ? error : error.message ?? 'Model stream returned an error',
+        code: typeof error === 'string' ? undefined : error.code ?? error.type,
+        status: typeof error === 'string' ? undefined : error.status ?? error.status_code,
+      });
+    }
+    if (Array.isArray(value.choices)) {
+      for (const choice of value.choices) {
+        if (typeof choice?.delta?.content === 'string' && choice.delta.content.length > 0)
+          this.firstTextMs ??= this.elapsed();
+        if (typeof choice?.finish_reason === 'string' && this.finishes.size < 8)
+          this.finishes.add(diagnosticText(choice.finish_reason, 120));
+      }
+    }
+  }
+
+  finishStream(ended: boolean): void {
+    if (ended) this.ended = true;
+    this.finish();
+  }
+
+  response(response: Response): Response {
+    const sse = this.beginResponse(response);
+    if (!response.body) { this.finishStream(true); return response; }
     const reader = response.body.getReader();
     let released = false;
     let cancelled = false;
@@ -56,15 +128,13 @@ export class HostedAgentRequestDiagnostic {
           const chunk = await reader.read();
           if (cancelled) return;
           if (chunk.done) {
-            this.ended = true;
             if (sse) this.observe(this.decoder.decode() + '\n\n');
-            this.finish();
+            this.finishStream(true);
             release();
             controller.close();
             return;
           }
-          this.bytes += chunk.value.byteLength;
-          this.firstByteMs ??= this.elapsed();
+          this.observeBytes(chunk.value.byteLength);
           if (sse) this.observe(this.decoder.decode(chunk.value, { stream: true }));
           controller.enqueue(chunk.value);
         } catch (error) {
@@ -153,39 +223,13 @@ export class HostedAgentRequestDiagnostic {
   }
 
   private frame(frame: string): void {
-    const data = frame.split(/\r?\n/).filter(line => line.startsWith('data:'))
-      .map(line => line.slice(5).trimStart()).join('\n').trim();
+    const data = extractSseData(frame);
     if (!data) return;
-    this.frames++;
-    if (data === '[DONE]') { this.done = true; return; }
+    if (data === '[DONE]') { this.observeParsedFrame(data, undefined); return; }
     try {
-      const value = JSON.parse(data);
-      if (!value || typeof value !== 'object') { this.malformedFrames++; return; }
-      for (const [name, count] of Object.entries({
-        input_tokens: value.usage?.prompt_tokens,
-        output_tokens: value.usage?.completion_tokens,
-        cached_tokens: value.usage?.prompt_tokens_details?.cached_tokens,
-        cache_write_tokens: value.usage?.prompt_tokens_details?.cache_write_tokens,
-      })) {
-        if (typeof count === 'number' && Number.isSafeInteger(count) && count >= 0) this.usage[name] = count;
-      }
-      const streamError = value.error ?? (Array.isArray(value.choices)
-        ? value.choices.find((choice: { error?: unknown } | null) => choice?.error)?.error : undefined);
-      if (streamError) {
-        const error = streamError;
-        this.fail({ name: 'ModelStreamError',
-          message: typeof error === 'string' ? error : error.message ?? 'Model stream returned an error',
-          code: error.code ?? error.type, status: error.status ?? error.status_code,
-        });
-      }
-      if (Array.isArray(value.choices)) {
-        for (const choice of value.choices) {
-          if (typeof choice?.delta?.content === 'string' && choice.delta.content.length > 0)
-            this.firstTextMs ??= this.elapsed();
-          if (typeof choice?.finish_reason === 'string' && this.finishes.size < 8)
-            this.finishes.add(diagnosticText(choice.finish_reason, 120));
-        }
-      }
-    } catch { this.malformedFrames++; }
+      this.observeParsedFrame(data, JSON.parse(data));
+    } catch {
+      this.observeParsedFrame(data, 'malformed');
+    }
   }
 }

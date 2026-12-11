@@ -10,7 +10,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { codexThreadHasContent, codexThreadToBlocks, listCodexSessions } from './codex-history.ts';
 import { nativeTimesByUuid, transcriptToBlocks } from './claude-history.ts';
-import { codexHistoryActions } from './codex-history-adapter.ts';
+import { codexHistoryActions } from './codex-history.ts';
 import { sendError } from './http.ts';
 import { agentProcessClosed } from './agent-process.ts';
 

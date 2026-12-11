@@ -9,9 +9,8 @@ import { telemetry } from './telemetry.ts';
  */
 import type { WebSocket } from 'ws';
 import { openAgentSocket, type AgentRuntimeSocket } from './agent-socket-continuity.ts';
-import { CLIS } from './terminal.ts';
 import { agentCliVersion, agentCliVersionStatus, resolveAgentCli } from './agent-cli.ts';
-import { isNativeAgentId, nativeAgentCliSpec } from './native-agents.ts';
+import { isNativeAgentId, NATIVE_AGENTS, nativeAgentCliSpec, nativeAgentInstallHint } from './native-agents.ts';
 import { agentSupportsInAppUpdate, agentBootstrapStatus } from './agent-runtime-installer.ts';
 import { agentReleases } from './agent-runtime-releases.ts';
 import { ensureAgentMcp } from './agent-mcp.ts';
@@ -242,15 +241,15 @@ export function runtimeDescriptorFor(
     };
   }
   if (adapter.id === 'stashbase') throw new Error('Bundled agent adapter must describe its runtime.');
-  const cli = CLIS[adapter.id];
+  const spec = NATIVE_AGENTS[adapter.id];
   const installed = executable !== null;
   const state: AgentRuntimeState = installed ? 'available' : 'unavailable';
   return {
     id: adapter.id,
     label: adapter.label,
     vendor: adapter.vendor,
-    installHint: cli.installHint,
-    launchCommand: cli.bin,
+    installHint: nativeAgentInstallHint(adapter.id),
+    launchCommand: spec.bin,
     endpoint: '/ws/agent',
     installed,
     source: installed ? 'system' : null,

@@ -10,62 +10,40 @@ const queryWebRequest = {
   name: 'WebFetch',
   input: { url: 'https://example.com/manual?section=1' },
   project: '/project',
-  userRequest: 'Read the public manual.',
 };
 
-test('Auto returns to manual approval at its deadline even if credential acquisition is still pending', async (t) => {
-  const timeout = new AbortController();
-  t.mock.method(AbortSignal, 'timeout', () => timeout.signal);
-  let finish!: (value: string) => void;
-  let callSignal!: AbortSignal;
-  const review = reviewDefaultAgentPermission(queryWebRequest, async (_messages, signal) => {
-    callSignal = signal;
-    return new Promise<string>((resolve) => { finish = resolve; });
-  }, new AbortController().signal);
-  timeout.abort();
-  assert.equal(await review, 'review_timeout');
-  assert.equal(callSignal.aborted, true);
-  finish('ALLOW');
-});
-
-test('Auto allows query-free web fetches locally and retains explicit authority for destructive or oversized inputs', async () => {
-  let calls = 0;
+test('Auto allows query-free web fetches locally and shows approval cards for query-bearing, destructive, or unknown actions', async () => {
   assert.equal(
     await reviewDefaultAgentPermission(
       { ...queryWebRequest, input: { url: 'https://example.com/manual' } },
-      async () => { calls++; return 'ALLOW'; },
       new AbortController().signal,
     ),
     'local_allow',
   );
   for (const action of [
+    queryWebRequest,
     { ...queryWebRequest, name: 'stashbase_delete_file' },
     { ...queryWebRequest, name: 'stashbase_move_file' },
     { ...queryWebRequest, name: 'unknown_mcp_tool' },
     { ...queryWebRequest, input: {} },
-    { ...queryWebRequest, userRequest: '' },
-    { ...queryWebRequest, input: { url: `https://example.com/search?q=${'x'.repeat(24_000)}` } },
   ]) {
     assert.equal(
-      await reviewDefaultAgentPermission(action, async () => { calls++; return 'ALLOW'; }, new AbortController().signal),
+      await reviewDefaultAgentPermission(action, new AbortController().signal),
       'card_shown',
     );
   }
-  assert.equal(calls, 0);
 });
 
-test('Auto allows verified read-only project commands and asks for writes, escapes, and sensitive operands without a review call', async (t) => {
+test('Auto allows verified read-only project commands and asks for writes, escapes, and sensitive operands', async (t) => {
   const project = fs.mkdtempSync(path.join(os.tmpdir(), 'stashbase-auto-shell-'));
   t.after(() => fs.rmSync(project, { recursive: true, force: true }));
   fs.mkdirSync(path.join(project, 'minutes'), { recursive: true });
   fs.writeFileSync(path.join(project, 'minutes', 'spring meeting.md'), 'hello');
   fs.writeFileSync(path.join(project, 'notes.md'), 'notes');
 
-  let calls = 0;
   const decide = (command: string, input: Record<string, unknown> = { command }) =>
     reviewDefaultAgentPermission(
       { ...queryWebRequest, project, name: 'Bash', input },
-      async () => { calls++; return 'ALLOW'; },
       new AbortController().signal,
     );
 
@@ -75,14 +53,10 @@ test('Auto allows verified read-only project commands and asks for writes, escap
       'pwd',
       'ls -la',
       'head -n 20 "minutes/spring meeting.md"',
-      'ls | sort',
+      'wc -l notes.md',
       'git status',
       'git diff --stat',
       'git log -n 5',
-      'git status && git diff --stat',
-      'rg hello minutes',
-      'grep "a|b" notes.md',
-      'find minutes -type f',
     ];
   for (const command of safeCommands) {
     assert.equal(await decide(command), 'local_allow', command);
@@ -90,6 +64,7 @@ test('Auto allows verified read-only project commands and asks for writes, escap
 
   const manual = [
     'mv a.md b.md', 'cd minutes && cp a b', 'Move-Item a.md archive', 'mkdir drafts', 'npm install left-pad',
+    'ls | sort', 'git status && git diff --stat', 'find minutes -type f', 'rg hello minutes',
     'ls | tee out.txt', 'ls > list.txt', 'find . -delete', 'find . -exec rm {} ;', 'ls | sort -o out.txt',
     'tail -f log.txt', 'Get-Content -Wait log.txt', 'rg --pre ./x foo',
     'ls; whoami', 'ls || pwd', 'grep "a > b" notes.md',
@@ -113,5 +88,4 @@ test('Auto allows verified read-only project commands and asks for writes, escap
   ]) {
     assert.equal(await isSafeProjectReadOnlyCommand(winUnsafe, project, undefined, 'win32'), false, winUnsafe);
   }
-  assert.equal(calls, 0);
 });
