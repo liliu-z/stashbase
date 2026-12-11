@@ -458,6 +458,44 @@ fallback, so preparation time and results reflect that path.
   variant's note count (at least 1: the freshness check edits the first note).
 - `--port` (default 8191).
 
+## Scenario: office formats
+
+`pnpm profile:office --prepare` generates a deterministic European office-format
+project at `profiling.nosync/office-corpus/project/` (`office-fixtures.mjs` and
+`office-corpus.mjs`). Pass `--corpus <dir>` to copy additional private samples
+into `99-custom/` without committing them.
+
+The starter corpus covers six numbered folders:
+
+- `01-documents/`: rich `.docx` (EU diacritics, table, tracked changes, header
+  and footnote), LibreOffice `.odt`, `.rtf`, and legacy OLE2 `.doc`.
+- `02-spreadsheets-csv/`: `.xlsx` (formulas, currency, hidden sheet),
+  LibreOffice `.ods`, legacy BIFF8 `.xls`, UTF-8 semicolon `.csv`,
+  Windows-1252 semicolon `.csv`, UTF-16LE `.tsv`, and a 2,500-row `.csv`.
+- `03-presentations/`: `.pptx` (slides, table, speaker notes) and LibreOffice
+  `.odp`.
+- `04-pdf-and-ocr/`: multilingual born-digital `.pdf`, a two-page German/French
+  image-only scanned `.pdf`, and a German/French receipt `.png` (uses PyMuPDF
+  when `pnpm setup:python-extract` is installed, with a minimal fallback
+  otherwise).
+- `05-text-email-web/`: `.eml` archive, Windows-1252 and UTF-16LE `.txt`,
+  Windows-1252 `.html`, and `.json`.
+- `06-edge-and-broken/`: empty `.docx`, corrupted `.xlsx` and `.pdf`, encrypted
+  `.ods`, oversized 501k-cell `.xlsx`, and Office/LibreOffice lock files.
+
+**Workflow**
+
+- Generate the project locally: `pnpm profile:office --prepare`.
+- Inspect visually in an isolated Electron window (real projects and settings
+  stay untouched): `env -u ELECTRON_RUN_AS_NODE pnpm profile:office --open`
+  (or open `profiling.nosync/office-corpus/project/` directly in `pnpm dev`).
+- Run the headless baseline (listing, preparation, UI preview routes, Agent
+  `read_file`, keyword search, timings, and memory):
+  `pnpm profile:office --label before`.
+- Compare snapshots before and after format changes:
+  `pnpm profile:office --diff before,after` and
+  `pnpm profile:compare office-corpus --labels before,after`.
+
 ## Scenario: local speech
 
 `pnpm test:speech:native --model /absolute/path/to/parakeet-unified-en-0.6b-Q8_0.gguf`

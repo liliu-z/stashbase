@@ -78,6 +78,7 @@
     "profile:budgets": "node scripts/profiling/budgets.mjs",
     "profile:project-availability": "node --import tsx --import ./server/__tests__/isolated-home.ts scripts/profiling/project-availability.mjs",
     "profile:pdf-search": "node --import tsx scripts/profiling/pdf-search.mjs",
+    "profile:office": "node --import tsx scripts/profiling/office-corpus.mjs",
     "profile:project-sync": "node --import tsx --import ./server/__tests__/isolated-home.ts scripts/profiling/project-sync.mjs",
     "profile:compare": "node scripts/profiling/compare.mjs",
     "test:agent:native": "node --import tsx --test server/__tests__/agent-native-smoke.test.ts",
