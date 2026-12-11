@@ -85,3 +85,25 @@ test('app protocol attaches restrictive CSP to packaged asset responses', async 
   const denied = await handler({ method: 'POST', url: 'app://renderer/' });
   assert.equal(denied.status, 405);
 });
+
+test('app protocol resolves dynamic server origins after a fallback port is selected', async () => {
+  let handler;
+  let currentOrigin = 'http://127.0.0.1:8090';
+  installAppProtocol({
+    protocol: { handle(_scheme, nextHandler) { handler = nextHandler; } },
+    net: {
+      async fetch() {
+        return new Response('renderer', { status: 200, headers: { 'content-type': 'text/html' } });
+      },
+    },
+    rendererRoot: '/repo/dist/renderer',
+    serverOrigin: () => currentOrigin,
+  });
+
+  currentOrigin = 'http://127.0.0.1:52431';
+  const result = await handler({ method: 'GET', url: 'app://renderer/' });
+  assert.equal(
+    result.headers.get('content-security-policy'),
+    productionContentSecurityPolicy('http://127.0.0.1:52431'),
+  );
+});

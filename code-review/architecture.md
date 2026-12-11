@@ -2057,9 +2057,16 @@ termination can leave an initiation without a terminal fact.
 Single-instance and startup arbitration prevent duplicate initial windows.
 Packaged launches own their server; bounded POSIX orphan reclaim verifies sibling
 identity and a dead parent before killing. Foreign/live-parented listeners remain untouched.
-During a packaged relaunch, a compatible server owned by the previous instance
-gets a bounded shutdown window before the replacement starts its own server.
-If it stays live, startup reports the occupied port instead of racing a second bind.
+During a packaged relaunch, a StashBase server owned by the previous instance
+(including across updates whose install path changes) gets a bounded shutdown
+window before the replacement starts its own server. If a StashBase instance
+stays live, startup reports the occupied port instead of racing a second bind
+against the same local config and state store. When no explicit `--port` is
+passed (and outside Vite dev mode), a foreign local service on the default port
+or a non-StashBase bind failure (`EADDRINUSE`/`EACCES`, including Windows
+excluded port ranges) falls back to an OS-assigned IPv4 loopback port, keeping
+`app://` CSP, request authorization, scheduled tasks, renderer origin, and the
+MCP/hook launchers aligned on the chosen port.
 The Linux deb updater defers relaunch scheduling until the owned server has
 exited during main's quit sequence.
 

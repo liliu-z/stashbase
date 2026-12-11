@@ -80,7 +80,7 @@ import { stopOpenCodeRuntime } from './opencode-runtime.ts';
 import { cancelAllGitHubImports } from './github-import.ts';
 import { mount as mountSpeechRoutes } from './routes/speech.ts';
 import { closeSpeech, speechService, startSpeechPreparation } from './speech/index.ts';
-import { parsePortArg } from '../shared/port-arg.ts';
+import { parsePortArg, SERVER_PORT_BIND_EXIT_CODE } from '../shared/port-arg.ts';
 
 const log = logger('server');
 installHostErrorReporting();
@@ -376,12 +376,14 @@ server.on('error', (err: NodeJS.ErrnoException) => {
   }
   if (err.code === 'EADDRINUSE') {
     log.error(`port ${PORT} is already in use — is another StashBase running? Quit it (or pass --port=N to use a different port).`, err);
+    process.exit(SERVER_PORT_BIND_EXIT_CODE);
   } else if (err.code === 'EACCES') {
     log.error(`permission denied binding to port ${PORT} — pick a port above 1024.`, err);
+    process.exit(SERVER_PORT_BIND_EXIT_CODE);
   } else {
     log.error(`server error:`, err);
+    process.exit(1);
   }
-  process.exit(1);
 });
 
 // WebSocket bridges for the structured chat panel. `noServer: true`

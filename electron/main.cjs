@@ -18,7 +18,9 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const {
+  SERVER_PORT_BIND_EXIT_CODE,
   readServerLogTail,
+  reserveAvailablePort,
   createServerArguments,
   createServerSpawn,
   createServerChildEnvironment,
@@ -71,7 +73,9 @@ function parsePortArg(argv, fallback) {
   }
   return fallback;
 }
-const SERVER_PORT = parsePortArg(process.argv.slice(1), 8090);
+const DEFAULT_SERVER_PORT = 8090;
+const EXPLICIT_SERVER_PORT = parsePortArg(process.argv.slice(1), null);
+let SERVER_PORT = EXPLICIT_SERVER_PORT ?? DEFAULT_SERVER_PORT;
 
 function statIsFile(file) {
   try { return fs.statSync(file).isFile(); } catch { return false; }
@@ -125,9 +129,12 @@ function stopSpawnedServer(proc) {
 // systems — pointing the renderer at 127.0.0.1 sidesteps the silent
 // "can't connect" race.
 const SERVER_HOST = '127.0.0.1';
-const SERVER_URL = `http://${SERVER_HOST}:${SERVER_PORT}`;
 const USE_DEV_VITE = !app.isPackaged && process.env.STASHBASE_DEV_VITE === '1';
-const RENDERER_ORIGIN = USE_DEV_VITE ? SERVER_URL : APP_ORIGIN;
+const ALLOW_PORT_FALLBACK = EXPLICIT_SERVER_PORT === null && !USE_DEV_VITE;
+function serverUrl() {
+  return `http://${SERVER_HOST}:${SERVER_PORT}`;
+}
+const RENDERER_ORIGIN = USE_DEV_VITE ? serverUrl() : APP_ORIGIN;
 const SERVER_PROTOCOL_VERSION = 1;
 const SERVER_SHUTDOWN_TOKEN = crypto.randomBytes(32).toString('hex');
 const OAUTH_RETURN_TOKEN = crypto.randomBytes(32).toString('hex');
@@ -152,6 +159,7 @@ process.on('uncaughtExceptionMonitor', (error) => nativeDiagnostics.record(error
 attachChildProcessDiagnostics(app, { appSessionId, hostInstanceId: () => hostInstanceId,
   record: (...args) => nativeDiagnostics.record(...args) });
 let serverProc = null;
+let readyServerProc = null;
 let serverStartPromise = null;
 let preparationStorageWarning = null;
 let authNetworkBridge = null;
@@ -181,7 +189,7 @@ function installReplacementBoundary() {
     protocol,
     net,
     rendererRoot: path.join(PROJECT_ROOT, 'dist', 'renderer'),
-    serverOrigin: SERVER_URL,
+    serverOrigin: serverUrl,
   });
   const boundary = require(path.join(
     PROJECT_ROOT,
@@ -421,7 +429,7 @@ function installReplacementBoundary() {
     runNow: (win, folder, taskId) => scheduledTaskScheduler.runNow(folder, taskId, win),
   });
   scheduledTaskScheduler = createScheduledTaskScheduler({
-    server: createScheduleServer(SERVER_URL),
+    server: createScheduleServer(serverUrl),
     dispatch: dispatchScheduledRun,
     // An update install closes every window; nothing new starts meanwhile.
     paused: () => desktopUpdateWindows.isActive(),
@@ -524,7 +532,7 @@ async function openInitialWindows() {
 }
 
 async function readAutoUpdatePreference() {
-  const response = await fetch(`${SERVER_URL}/api/updates/preferences`);
+  const response = await fetch(`${serverUrl()}/api/updates/preferences`);
   if (!response.ok) throw new Error(`Update preferences returned HTTP ${response.status}`);
   const preferences = await response.json();
   return preferences?.autoCheck === true;
@@ -534,7 +542,7 @@ async function readAutoUpdatePreference() {
 // renderer on one transport and makes turning the preference on an atomic
 // write-then-refresh rather than two independent round trips.
 async function writeAutoUpdatePreference(enabled) {
-  const response = await fetch(`${SERVER_URL}/api/updates/preferences`, {
+  const response = await fetch(`${serverUrl()}/api/updates/preferences`, {
     method: 'PUT',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ autoCheck: enabled === true }),
@@ -585,7 +593,7 @@ function localBin(name) {
 }
 
 /** Construct the owned server child; readiness and port arbitration live in main-probe. */
-function spawnServer(instanceId) {
+function spawnServer(instanceId, port = SERVER_PORT) {
   hostInstanceId = instanceId;
   const serverBin = app.isPackaged
     ? process.execPath
@@ -595,7 +603,7 @@ function spawnServer(instanceId) {
   // Electron's embedded Node runtime. `--port=N` is appended only when
   // overriding the default so the server's argv parser sees the standard
   // CLI flag (matches the `npm start -- --port=...` workflow).
-  const portArgs = SERVER_PORT === 8090 ? [] : [`--port=${SERVER_PORT}`];
+  const portArgs = port === DEFAULT_SERVER_PORT ? [] : [`--port=${port}`];
   const serverArgs = createServerArguments({
     entry: SERVER_ENTRY,
     portArgs,
@@ -634,6 +642,7 @@ function spawnServer(instanceId) {
         `--- StashBase server launch ${new Date().toISOString()} (pid=${process.pid}, packaged=${app.isPackaged}) ---\n`,
       );
       fs.writeSync(logFd, `server entry: ${SERVER_ENTRY}\n`);
+      fs.writeSync(logFd, `server port: ${port}\n`);
       fs.writeSync(logFd, `server cwd: ${serverCwd}\n`);
       if (app.isPackaged) {
         fs.writeSync(logFd, `resources: ${RESOURCES_ROOT}\n`);
@@ -693,18 +702,35 @@ function spawnServer(instanceId) {
   });
   const child = serverProc;
   child.on('exit', (code, signal) => {
+    const expectedPortRetry = !readyServerProc && ALLOW_PORT_FALLBACK && code === SERVER_PORT_BIND_EXIT_CODE;
     if (serverProc === child) authNetworkBridge?.cancelPending();
-    const unexpected = !quitRequested;
-    nativeDiagnostics.record({ message: unexpected ? 'Host process exited unexpectedly' : 'Host process exited', exitCode: code, signal,
-      ...(unexpected ? { stderr: readServerLogTail(getServerLogPath()) } : {}) }, 'host-lifecycle',
-      { process: 'host', stage: 'exit', reason: unexpected ? 'unexpected_exit' : 'app_shutdown', host_instance_id: instanceId,
-        app_session_id: appSessionId, ...(child.pid ? { pid: child.pid } : {}) }, unexpected ? 'error' : 'info');
-    if (serverProc === child) serverStartPromise = null;
+    if (!expectedPortRetry) {
+      const unexpected = !quitRequested;
+      nativeDiagnostics.record({ message: unexpected ? 'Host process exited unexpectedly' : 'Host process exited', exitCode: code, signal,
+        ...(unexpected ? { stderr: readServerLogTail(getServerLogPath()) } : {}) }, 'host-lifecycle',
+        { process: 'host', stage: 'exit', reason: unexpected ? 'unexpected_exit' : 'app_shutdown', host_instance_id: instanceId,
+          app_session_id: appSessionId, ...(child.pid ? { pid: child.pid } : {}) }, unexpected ? 'error' : 'info');
+    }
+    if (readyServerProc === child) {
+      readyServerProc = null;
+      serverStartPromise = null;
+    }
     if (code != null && code !== 0) {
       console.warn(`[electron] server exited with code ${code}`);
     }
   });
   return serverProc;
+}
+
+function syncRequestAuthorization() {
+  installRequestAuthorization({
+    rendererOrigins: new Set([RENDERER_ORIGIN]),
+    serverOrigin: serverUrl(),
+    session: session.defaultSession,
+    windowRegistrationForWebContentsId: (webContentsId) => (
+      windowRegistry.registrationForWebContentsId(webContentsId)
+    ),
+  });
 }
 
 async function startOrReuseServer() {
@@ -721,18 +747,37 @@ async function startOrReuseServer() {
     }
     const child = await startServer({
       packaged: app.isPackaged,
-      port: SERVER_PORT,
+      port: EXPLICIT_SERVER_PORT ?? DEFAULT_SERVER_PORT,
+      reserveFallbackPort: ALLOW_PORT_FALLBACK ? reserveAvailablePort : undefined,
+      onPortSelected: (selectedPort, fallbackUsed) => {
+        const changed = SERVER_PORT !== selectedPort;
+        SERVER_PORT = selectedPort;
+        if (fallbackUsed) {
+          console.log(`[electron] port ${DEFAULT_SERVER_PORT} is unavailable; starting server on ${serverUrl()}`);
+        }
+        if (changed && app.isReady()) syncRequestAuthorization();
+      },
       onStage: (stage, context) => attempt.stage(stage, context),
-      probe: (instanceId, timeoutMs = 300) => probeServer(SERVER_PORT, timeoutMs, instanceId),
+      probe: (instanceId, timeoutMs = 300, targetPort = SERVER_PORT) => (
+        probeServer(targetPort, timeoutMs, instanceId)
+      ),
       onReady: (health) => {
         hostInstanceId = health.instanceId;
         attempt.stage('ready', health.instanceId ? { host_instance_id: health.instanceId } : {});
         preparationStorageWarning = health.preparationStorageWarning ?? null;
       },
-      spawn: (instanceId) => { spawnedChild = spawnServer(instanceId); return spawnedChild; },
+      spawn: (instanceId, targetPort = SERVER_PORT) => {
+        spawnedChild = spawnServer(instanceId, targetPort);
+        return spawnedChild;
+      },
     });
+    if (child && child.exitCode == null && child.signalCode == null) {
+      readyServerProc = child;
+    } else if (child) {
+      serverStartPromise = null;
+    }
     attempt.success(!child);
-    if (!child) console.log(`[electron] reusing existing server at ${SERVER_URL}`);
+    if (!child) console.log(`[electron] reusing existing server at ${serverUrl()}`);
   } catch (err) {
     attempt.failed(err, err?.startupContext);
     stopSpawnedServer(spawnedChild);
@@ -860,7 +905,7 @@ async function createWindow({ background = false, reopensProject = false } = {})
       ...applicationWindowWebPreferences({
         preloadPath: path.join(PROJECT_ROOT, 'dist', 'electron', 'renderer', 'preload.cjs'),
         additionalArguments: [
-          `--stashbase-server-origin=${SERVER_URL}`,
+          `--stashbase-server-origin=${serverUrl()}`,
           ...(replacementAppearance?.windowArguments() ?? []),
         ],
       }),
@@ -951,7 +996,7 @@ async function createWindow({ background = false, reopensProject = false } = {})
   // created for by claiming it over the project bridge, so dev and packaged
   // windows load the same document and there is one answer to "how does a
   // window learn its folder" rather than two.
-  win.loadURL(USE_DEV_VITE ? SERVER_URL : APP_URL);
+  win.loadURL(USE_DEV_VITE ? serverUrl() : APP_URL);
   // Claim the warning once across windows. Background scheduled work must
   // not steal focus; show it only when a reader opens or reveals a window.
   const showPreparationStorageWarning = () => {
@@ -1106,14 +1151,7 @@ if (!hasSingleInstanceLock) {
     attachPowerDiagnostics(powerMonitor, { appSessionId, hostInstanceId: () => hostInstanceId,
       record: (...args) => nativeDiagnostics.record(...args) });
     installReplacementBoundary();
-    installRequestAuthorization({
-      rendererOrigins: new Set([RENDERER_ORIGIN]),
-      serverOrigin: SERVER_URL,
-      session: session.defaultSession,
-      windowRegistrationForWebContentsId: (webContentsId) => (
-        windowRegistry.registrationForWebContentsId(webContentsId)
-      ),
-    });
+    syncRequestAuthorization();
     installApplicationMenu();
     await openInitialWindows();
     await desktopUpdates.start();

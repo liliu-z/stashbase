@@ -7,7 +7,9 @@ const os = require('node:os');
 const path = require('node:path');
 const test = require('node:test');
 const {
+  SERVER_PORT_BIND_EXIT_CODE,
   probeServerHealth,
+  reserveAvailablePort,
   createServerArguments,
   createServerSpawn,
   isCompatibleServerHealth,
@@ -490,4 +492,157 @@ test('owned readiness clamps a stalled probe to the remaining startup budget', a
   await assert.rejects(startServer(fixture.options), /did not come up/);
   assert.deepEqual(budgets, [500]);
   assert.equal(fixture.elapsed(), 500);
+});
+
+test('a foreign local service on the default port falls back to an available loopback port', async (t) => {
+  const http = require('node:http');
+  const foreign = http.createServer((_req, res) => {
+    res.writeHead(404, { 'content-type': 'text/plain' });
+    res.end('not stashbase');
+  });
+  await new Promise((resolve) => foreign.listen(0, '127.0.0.1', resolve));
+  t.after(() => { foreign.closeAllConnections(); foreign.close(); });
+  const preferredPort = foreign.address().port;
+
+  let ownedServer;
+  let ownedPort;
+  let ownedInstance;
+  const child = Object.assign(new EventEmitter(), { exitCode: null, signalCode: null });
+  const selected = [];
+  const stages = [];
+  t.after(() => { ownedServer?.closeAllConnections(); ownedServer?.close(); });
+
+  const result = await startServer({
+    packaged: true,
+    port: preferredPort,
+    timeoutMs: 2_000,
+    reserveFallbackPort: reserveAvailablePort,
+    onPortSelected: (port, fallbackUsed) => selected.push({ port, fallbackUsed }),
+    onStage: (stage, context) => stages.push({ stage, context }),
+    probe: (instanceId, timeoutMs = 300, targetPort = preferredPort) => (
+      probeServerHealth(targetPort, timeoutMs, { ...identity, instanceId })
+    ),
+    spawn: (instanceId, targetPort) => {
+      ownedInstance = instanceId;
+      ownedPort = targetPort;
+      ownedServer = http.createServer((_req, res) => {
+        res.end(JSON.stringify(health(ownedInstance)));
+      });
+      ownedServer.listen(targetPort, '127.0.0.1');
+      return child;
+    },
+  });
+
+  assert.equal(result, child);
+  assert.notEqual(ownedPort, preferredPort);
+  assert.deepEqual(selected, [{ port: ownedPort, fallbackUsed: true }]);
+  const spawnStage = stages.find((entry) => entry.stage === 'spawn');
+  assert.equal(spawnStage.context.reason, 'port_fallback');
+});
+
+test('a child bind failure (unresponsive foreign service or Windows excluded port) falls back to a free port', async () => {
+  let now = 0;
+  const portsTried = [];
+  const children = [];
+  const fallbackPorts = [49152, 49153];
+  const result = await startServer({
+    packaged: true,
+    port: 8090,
+    timeoutMs: 500,
+    now: () => now,
+    sleep: async (ms) => { now += ms; },
+    reserveFallbackPort: async () => fallbackPorts.shift(),
+    probe: async (instanceId, _timeoutMs, targetPort) => {
+      if (instanceId === undefined) return { compatible: false, occupied: false, stashbase: false };
+      if (targetPort === 8090) {
+        children[0].exitCode = SERVER_PORT_BIND_EXIT_CODE;
+        return { compatible: false, occupied: false };
+      }
+      return { compatible: true, occupied: true, stashbase: true, instanceId };
+    },
+    spawn: (_instanceId, targetPort) => {
+      portsTried.push(targetPort);
+      const proc = Object.assign(new EventEmitter(), { exitCode: null, signalCode: null });
+      children.push(proc);
+      return proc;
+    },
+  });
+
+  assert.equal(result, children[1]);
+  assert.deepEqual(portsTried, [8090, 49152]);
+  assert.equal(children[0].listenerCount('error'), 0);
+  assert.equal(children[1].listenerCount('error'), 0);
+});
+
+test('another StashBase build on the default port waits for handoff and never spawns a competing fallback instance', async () => {
+  const fixture = startupFixture({
+    existing: { compatible: false, occupied: true, transient: false, stashbase: true, probe_mismatch: 'appRoot' },
+  });
+  let fallbackCalled = false;
+  await assert.rejects(
+    startServer({
+      ...fixture.options,
+      handoffTimeoutMs: 300,
+      reserveFallbackPort: async () => { fallbackCalled = true; return 49999; },
+    }),
+    /previous StashBase instance/,
+  );
+  assert.equal(fallbackCalled, false);
+  assert.equal(fixture.spawnedId(), undefined);
+
+  // If the prior build finishes shutting down during handoff, packaged startup takes the default port.
+  let probes = 0;
+  const handoff = startupFixture();
+  handoff.options.probe = async (instanceId) => {
+    if (instanceId === undefined) {
+      probes += 1;
+      return probes < 3
+        ? { compatible: false, occupied: true, transient: false, stashbase: true, probe_mismatch: 'appRoot' }
+        : { compatible: false, occupied: false };
+    }
+    return { compatible: true, occupied: true, stashbase: true, instanceId };
+  };
+  assert.equal(
+    await startServer({
+      ...handoff.options,
+      handoffTimeoutMs: 600,
+      reserveFallbackPort: async () => { assert.fail('must take released default port'); },
+    }),
+    handoff.child,
+  );
+  assert.equal(probes, 3);
+});
+
+test('bind failure does not fall back if a live StashBase instance now holds the preferred port', async () => {
+  let now = 0;
+  let spawned = 0;
+  let fallbackCalled = false;
+  let child;
+  await assert.rejects(
+    startServer({
+      packaged: true,
+      port: 8090,
+      timeoutMs: 500,
+      now: () => now,
+      sleep: async (ms) => { now += ms; },
+      reserveFallbackPort: async () => { fallbackCalled = true; return 49152; },
+      probe: async (instanceId) => {
+        if (instanceId === undefined) {
+          return spawned === 0
+            ? { compatible: false, occupied: false }
+            : { compatible: true, occupied: true, stashbase: true };
+        }
+        child.exitCode = SERVER_PORT_BIND_EXIT_CODE;
+        return { compatible: false, occupied: false };
+      },
+      spawn: () => {
+        spawned += 1;
+        child = Object.assign(new EventEmitter(), { exitCode: null, signalCode: null });
+        return child;
+      },
+    }),
+    /previous StashBase instance/,
+  );
+  assert.equal(spawned, 1);
+  assert.equal(fallbackCalled, false);
 });

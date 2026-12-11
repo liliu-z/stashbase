@@ -13,8 +13,9 @@ import { createTelemetry } from './telemetry.ts';
 import { QUEUE_TTL, usageIdentity } from './telemetry-state.ts';
 import type { AppConfigFile } from './app-config.ts';
 import { rendererTelemetryEventSchema } from '../shared/protocols/http/telemetry.ts';
+import { SERVER_PORT_BIND_EXIT_CODE } from '../shared/port-arg.ts';
 
-const { startServer } = createRequire(import.meta.url)('../electron/main-probe.cjs');
+const { startServer, SERVER_PORT_BIND_EXIT_CODE: PROBE_BIND_EXIT_CODE } = createRequire(import.meta.url)('../electron/main-probe.cjs');
 function fixture(t: { after(fn: () => void): void }) {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'stashbase-server-start-'));
   let config: AppConfigFile = {};
@@ -176,6 +177,32 @@ test('a permanently refused singleton cannot prevent delivery of the next startu
   await reporter.settle();
   assert.equal(f.sent.at(-1).event, 'server_start_failed');
   assert.deepEqual(f.records(), []);
+});
+
+test('fallback port startup emits a valid server_start_success event and keeps bind exit codes aligned', async t => {
+  assert.equal(PROBE_BIND_EXIT_CODE, SERVER_PORT_BIND_EXIT_CODE);
+  const f = fixture(t);
+  const reporter = createServerStartTelemetry(f.options);
+  const attempt = reporter.begin(randomUUID());
+  const child = Object.assign(new EventEmitter(), { exitCode: null, signalCode: null });
+  const result = await startServer({
+    packaged: true,
+    port: 8090,
+    onStage: attempt.stage,
+    reserveFallbackPort: async () => 52431,
+    spawn: () => child,
+    probe: async (id?: string, _timeoutMs?: number, targetPort?: number) => (
+      id && targetPort === 52431
+        ? { compatible: true, occupied: true, stashbase: true, instanceId: id }
+        : { compatible: false, occupied: true, transient: false, stashbase: false }
+    ),
+  });
+  assert.equal(result, child);
+  attempt.success(false);
+  await reporter.settle();
+  const success = f.sent.find(event => event.event === 'server_start_success');
+  assert.ok(success);
+  assert.equal(success.properties.context.reason, 'port_fallback');
 });
 
 test('opt-out aborts an in-flight request, erases seed and events, and cannot send a terminal event', async t => {

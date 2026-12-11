@@ -63,8 +63,9 @@ async function responseMessage(response: Response): Promise<string> {
 
 /** Main's view of the server's task routes. Main sends no window identity:
  *  every request names its project, and only registered projects answer. */
-export function createScheduleServer(serverUrl: string, fetchImpl: typeof fetch = fetch): ScheduleServer {
-  const url = (path: string) => `${serverUrl}/api/scheduled-tasks${path}`;
+export function createScheduleServer(serverUrl: string | (() => string), fetchImpl: typeof fetch = fetch): ScheduleServer {
+  const resolveServerUrl = typeof serverUrl === 'function' ? serverUrl : () => serverUrl;
+  const url = (path: string) => `${resolveServerUrl()}/api/scheduled-tasks${path}`;
   const json = (body: unknown): RequestInit => ({
     body: JSON.stringify(body),
     headers: { 'content-type': 'application/json' },

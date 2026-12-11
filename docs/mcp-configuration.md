@@ -89,7 +89,9 @@ Requests send:
 Authorization: Bearer <token shown in Settings>
 ```
 
-Same-machine access uses `http://127.0.0.1:8090/mcp` and stays on loopback.
+Same-machine access uses `http://127.0.0.1:8090/mcp` (or the active loopback
+port shown in Settings when port 8090 is already in use by another local
+service) and stays on loopback.
 
 Docker access is disabled by default. Turning on Allow containers in Settings
 opens a separate, token-gated, MCP-only listener at
