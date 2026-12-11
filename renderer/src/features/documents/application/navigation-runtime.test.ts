@@ -155,3 +155,58 @@ it('routes passage navigation to editor anchors and reports changed source witho
   );
   runtime.dispose();
 });
+
+it('handles direct locateTarget outcomes for destination-only hits and missing destinations', async () => {
+  const runtime = createDocumentNavigationRuntime('pdf-tab');
+  const next = vi.fn(() => ({ current: 0, total: 0 }));
+  const controller = {
+    close: vi.fn(),
+    locateTarget: vi
+      .fn()
+      .mockResolvedValueOnce({ current: 0, located: true, total: 0 })
+      .mockResolvedValueOnce({ current: 2, located: true, total: 2 })
+      .mockResolvedValueOnce({ current: 0, located: false, total: 0 }),
+    next,
+    previous: vi.fn(() => ({ current: 0, total: 0 })),
+    setQuery: vi.fn(() => ({ current: 0, total: 0 })),
+  };
+  runtime.claimFind('pdf-tab', Symbol('pdf'), controller);
+
+  runtime.requestSearch('pdf-tab', {
+    caseSensitive: false,
+    occurrenceIndex: 0,
+    pageOccurrenceIndex: 0,
+    pdfPage: 1,
+    query: 'ocr match',
+    wholeWord: false,
+  });
+  await vi.waitFor(() => expect(runtime.store.getState().searchNotice).toBeNull());
+  expect(runtime.store.getState().find).toMatchObject({ current: 0, total: 0 });
+  expect(next).not.toHaveBeenCalled();
+
+  runtime.requestSearch('pdf-tab', {
+    caseSensitive: false,
+    occurrenceIndex: 4,
+    pageOccurrenceIndex: 1,
+    pdfPage: 22,
+    query: 'complete viva',
+    wholeWord: false,
+  });
+  await vi.waitFor(() => expect(runtime.store.getState().find.current).toBe(2));
+  expect(runtime.store.getState().find.total).toBe(2);
+  expect(runtime.store.getState().searchNotice).toBeNull();
+  expect(next).not.toHaveBeenCalled();
+
+  runtime.requestSearch('pdf-tab', {
+    caseSensitive: false,
+    occurrenceIndex: 0,
+    pageOccurrenceIndex: 0,
+    pdfPage: 99,
+    query: 'out of range',
+    wholeWord: false,
+  });
+  await vi.waitFor(() =>
+    expect(runtime.store.getState().searchNotice).toBe(SEARCH_NOTICES.match.missing),
+  );
+  runtime.dispose();
+});

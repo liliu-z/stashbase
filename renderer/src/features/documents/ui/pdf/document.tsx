@@ -47,6 +47,10 @@ function PdfViewer({
   const scrollerRef = useRef<HTMLDivElement>(null);
   const owner = useRef(Symbol('pdf-find'));
   const restoredUrl = useRef<string | null>(null);
+  const restoreFrame = useRef(0);
+  const jumpFrame = useRef(0);
+  const restoreSuppressed = useRef(false);
+  const programmaticScrollTop = useRef<number | null>(null);
   const frame = useRef(0);
   const [scale, setScale] = useState(1);
   const [fit, setFit] = useState(true);
@@ -65,6 +69,16 @@ function PdfViewer({
     const page = runtime.store.getState().pdfPage;
     setCurrentPage(page);
     restoredUrl.current = null;
+    restoreSuppressed.current = false;
+    programmaticScrollTop.current = null;
+    if (restoreFrame.current) {
+      cancelAnimationFrame(restoreFrame.current);
+      restoreFrame.current = 0;
+    }
+    if (jumpFrame.current) {
+      cancelAnimationFrame(jumpFrame.current);
+      jumpFrame.current = 0;
+    }
   }, [runtime, url]);
 
   useEffect(() => {
@@ -83,10 +97,16 @@ function PdfViewer({
       const scroller = scrollerRef.current;
       const page = scroller?.querySelector<HTMLElement>(`[data-page="${match.page}"]`);
       if (!scroller || !page) return;
-      const y = match.yRatio ?? 0;
+      const topOffset =
+        match.yRatio && match.yRatio > 0
+          ? page.offsetTop + page.offsetHeight * match.yRatio - scroller.clientHeight * 0.3
+          : page.offsetTop - 16;
+      const maxScroll = Math.max(0, scroller.scrollHeight - scroller.clientHeight);
+      const top = clamp(topOffset, 0, maxScroll);
+      programmaticScrollTop.current = top;
       scroller.scrollTo({
         behavior: 'auto',
-        top: Math.max(0, page.offsetTop + page.offsetHeight * y - scroller.clientHeight * 0.3),
+        top,
       });
       setCurrentPage(match.page);
       runtime.setPdfPage(match.page);
@@ -94,38 +114,80 @@ function PdfViewer({
     [runtime],
   );
 
+  const suppressRestore = useCallback(() => {
+    restoreSuppressed.current = true;
+    restoredUrl.current = url;
+    if (restoreFrame.current) {
+      cancelAnimationFrame(restoreFrame.current);
+      restoreFrame.current = 0;
+    }
+  }, [url]);
+
+  const scheduleScroll = useCallback(
+    (match: PdfFindMatch, isCurrent: () => boolean) => {
+      if (jumpFrame.current) cancelAnimationFrame(jumpFrame.current);
+      jumpFrame.current = requestAnimationFrame(() => {
+        jumpFrame.current = 0;
+        if (isCurrent()) scrollToPage(match);
+      });
+    },
+    [scrollToPage],
+  );
+
   useEffect(() => {
-    if (!pdf.document || restoredUrl.current === url) return;
+    if (!pdf.document || restoredUrl.current === url || restoreSuppressed.current) return;
     restoredUrl.current = url;
     const savedPage = runtime.store.getState().pdfPage;
-    const restore = () => scrollToPage({ page: Math.min(savedPage, pdf.document?.numPages ?? 1) });
-    const animation = requestAnimationFrame(restore);
-    return () => cancelAnimationFrame(animation);
+    const pageCount = pdf.document.numPages;
+    const restore = () => {
+      restoreFrame.current = 0;
+      if (restoreSuppressed.current) return;
+      scrollToPage({ page: clamp(savedPage, 1, pageCount) });
+    };
+    restoreFrame.current = requestAnimationFrame(restore);
+    return () => {
+      if (restoreFrame.current) cancelAnimationFrame(restoreFrame.current);
+      restoreFrame.current = 0;
+    };
   }, [pdf.document, runtime, scrollToPage, url]);
 
   useEffect(() => {
     const document = pdf.document;
     if (!document) return;
-    const controller = createPdfFindController(document, scrollToPage);
+    const controller = createPdfFindController(document, scheduleScroll, suppressRestore);
     const release = navigation.claimFind(runtime.scope.id, owner.current, controller);
     return () => {
+      if (jumpFrame.current) {
+        cancelAnimationFrame(jumpFrame.current);
+        jumpFrame.current = 0;
+      }
       release();
       controller.dispose();
     };
-  }, [navigation, pdf.document, runtime.scope.id, scrollToPage]);
+  }, [navigation, pdf.document, runtime.scope.id, scheduleScroll, suppressRestore]);
 
   useEffect(() => {
     const scroller = scrollerRef.current;
     if (!scroller || !pdf.document) return;
     const update = () => {
       frame.current = 0;
+      if (
+        programmaticScrollTop.current !== null &&
+        Math.abs(scroller.scrollTop - programmaticScrollTop.current) <= 2
+      ) {
+        programmaticScrollTop.current = null;
+        return;
+      }
+      programmaticScrollTop.current = null;
       const marker = scroller.scrollTop + Math.min(scroller.clientHeight * 0.35, 160);
       const pages = Array.from(scroller.querySelectorAll<HTMLElement>('[data-page]'));
       let closest = currentPage;
       let distance = Number.POSITIVE_INFINITY;
       for (const page of pages) {
         const pageNumber = Number(page.dataset.page);
-        const nextDistance = Math.abs(page.offsetTop - marker);
+        const top = page.offsetTop;
+        const bottom = top + page.offsetHeight;
+        const nextDistance = marker < top ? top - marker : marker > bottom ? marker - bottom : 0;
         if (Number.isSafeInteger(pageNumber) && nextDistance < distance) {
           closest = pageNumber;
           distance = nextDistance;
@@ -161,6 +223,11 @@ function PdfViewer({
 
   const jump = (value: number) => {
     const page = clamp(Math.round(value), 1, document.numPages);
+    suppressRestore();
+    if (jumpFrame.current) {
+      cancelAnimationFrame(jumpFrame.current);
+      jumpFrame.current = 0;
+    }
     scrollToPage({ page });
   };
   const zoomBy = (offset: number) => {

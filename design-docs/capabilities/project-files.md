@@ -42,6 +42,11 @@ larger pages sooner.
 On pointer devices, PDF controls fade away during reading and reappear near the
 top of the pane. Keyboard focus and value editing keep them visible; controls
 stay available on touch-capable devices, including those with a mouse.
+Opening a PDF keyword search hit goes to its valid page before locating the
+selected occurrence in the page's embedded text. The search destination takes
+precedence over a saved reading position, and a newer request supersedes an
+older jump. The page stays open when the selected occurrence cannot be located,
+including on scanned pages.
 
 Image previews initially fit the document pane. Zooming can extend beyond the
 pane's bounds, with scrolling to reach the whole image; fitting it again restores

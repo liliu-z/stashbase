@@ -772,6 +772,16 @@ Host/services: `server/retrieval/index.ts`; By keyword: `server/retrieval/grep.t
   results are marked incomplete; without the budget a full scan took 1.95 s and
   every known answer passed.
 
+- **PDF keyword-search page navigation:** `exact-search.test.ts`,
+  `exact-backend.test.tsx`, `navigation-runtime.test.ts`,
+  `ui/pdf/find-controller.test.ts`, and `ui/pdf/document.test.tsx` cover
+  page-local occurrence indexing (`pageOccurrenceIndex`), `pdfPage` validation
+  against `1..numPages`, opening the page before text extraction finishes, and
+  precedence over saved reading position. They also cover scroll-position
+  preservation, cancellation of a queued jump after a newer target is rejected,
+  and staying on the page when OCR or a missing occurrence prevents exact
+  positioning.
+
 - **First sync with an empty index (2026-12-05):** The MFS daemon gives each
   worker a light slot so idle workers do not repeatedly rescan pending text
   jobs when the default light budget is full. In two runs per configuration through

@@ -20,6 +20,7 @@ import type {
   DocumentNavigationState,
   DocumentOutlineState,
   FindMatchInfo,
+  LocateTargetResult,
   SearchNotices,
 } from './navigation-contract';
 import { createOutlineCollapse } from './outline-collapse';
@@ -29,6 +30,7 @@ export type {
   DocumentNavigationRuntime,
   FindMatchInfo,
   FindOptions,
+  LocateTargetResult,
 } from './navigation-contract';
 
 export const SEARCH_NOTICES: Readonly<Record<DocumentSearchPurpose, SearchNotices>> = {
@@ -142,16 +144,20 @@ export function createDocumentNavigationRuntime(
           ? controller.locateTarget(pending.target)
           : controller.setQuery(query, { caseSensitive, wholeWord });
     void Promise.resolve(pendingMatch)
-      .then(async (initial) => {
+      .then(async (initial: LocateTargetResult) => {
         if (disposed || sequence !== requestSequence || findController !== controller) return;
-        if (initial.total === 0 || (!directLocate && occurrenceIndex >= initial.total)) {
-          updateFind(initial);
+        const missed = directLocate
+          ? initial.located === false || (initial.located === undefined && initial.total === 0)
+          : initial.total === 0 || occurrenceIndex >= initial.total;
+        const matchInfo: FindMatchInfo = { current: initial.current, total: initial.total };
+        if (missed) {
+          updateFind(matchInfo);
           store.setState({ searchNotice: notices.missing });
           return;
         }
         store.setState({ searchNotice: null });
         if (directLocate) {
-          updateFind(initial);
+          updateFind(matchInfo);
           return;
         }
         let match = initial;
