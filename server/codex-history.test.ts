@@ -383,6 +383,7 @@ test('restores folder-relative document attachments, dropping available and unav
   const hints = [
     'for text context, use mcp__stashbase__read_file with path /Users/me/notes/report.pdf; it returns the derived text representation for this pdf',
     'derived text is not available yet; Current prepared text is unavailable; retry after preparation completes or reprocess the source.',
+    'StashBase text extraction is not ready; read this pdf directly with native tools',
   ];
   for (const hint of hints) {
     const blocks = codexThreadToBlocks({

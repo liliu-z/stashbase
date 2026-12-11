@@ -2,7 +2,7 @@
  * What the composer shows beside the draft's text: which bound items take a
  * tile, and which current document accompanies the next request.
  */
-import { isRetrievableViewerFormat, viewerFormatOfPath } from '@/contracts/file-formats';
+import { viewerFormatOfPath } from '@/contracts/file-formats';
 import type {
   AgentContextItem,
   AgentScopeEnvironment,
@@ -30,8 +30,9 @@ export function isDraftTile(
 }
 
 /** The current document to include with the next request: listed in the
- *  chat's folder, or an external file the reader dropped beside it; readable
- *  as text and not already bound. Null when there is nothing to include. */
+ *  chat's folder, or an external file the reader dropped beside it, and not
+ *  already bound. Only its path is attached, so any visible file can be handed
+ *  to the Agent for `read_file` or native-tool inspection. */
 export function currentContextSource(
   environment: AgentScopeEnvironment | null,
   context: readonly AgentContextItem[],
@@ -43,7 +44,7 @@ export function currentContextSource(
     : active.folderPath === environment.folderPath
       ? environment.listing.files.find((file) => file.path === active.path)?.format
       : undefined;
-  if (!format || !isRetrievableViewerFormat(format)) return null;
+  if (!format) return null;
   const bound = context.some((item) => item.kind === 'source' && item.source.path === active.path);
   return bound ? null : active;
 }

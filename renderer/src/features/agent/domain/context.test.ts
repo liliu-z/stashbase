@@ -84,10 +84,11 @@ describe('context items', () => {
 });
 
 describe('mention ranking', () => {
-  it('prioritizes exact filename and prefix matches and skips generic files', () => {
+  it('prioritizes exact filename and prefix matches and includes generic files for native fallback', () => {
     expect(rankMentionSuggestions(listing, 'agent').map((s) => s.path)).toEqual([
       'docs/agent.md',
       'notes/agent.md',
+      'agent.bin',
       'agent-notes.md',
       'docs/archive/agent-panel.md',
     ]);
@@ -122,7 +123,13 @@ describe('mention ranking', () => {
       'docs/archive',
     ]);
     expect(rankMentionSuggestions(listing, 'agent', ['notes/agent.md']).map((s) => s.path)).toEqual(
-      ['notes/agent.md', 'docs/agent.md', 'agent-notes.md', 'docs/archive/agent-panel.md'],
+      [
+        'notes/agent.md',
+        'docs/agent.md',
+        'agent.bin',
+        'agent-notes.md',
+        'docs/archive/agent-panel.md',
+      ],
     );
     // Being open never outranks a closer match.
     expect(
@@ -174,7 +181,7 @@ describe('context validation', () => {
       ['ready', null],
       ['stale', 'This file is no longer in the project.'],
       ['preparing', 'Searchable text is still being prepared.'],
-      ['failed', 'Preparation failed; the agent gets the source only.'],
+      ['failed', 'Searchable text unavailable; the agent will read the original file.'],
       ['blocked', 'Preparation is blocked.'],
       ['ready', null],
     ]);
@@ -273,7 +280,7 @@ describe('external files', () => {
     );
   });
 
-  it('is included while in front, but not as a generic file or once bound', () => {
+  it('is included while in front for any visible file format, until already bound', () => {
     const environment = (path: string) => ({
       activeSource: externalSource('grant-one-abcdefghijklmn', path),
       folderPath: '/Library/Research',
@@ -284,7 +291,12 @@ describe('external files', () => {
     expect(currentContextSource(environment('/Users/reader/report.pdf'), [])?.path).toBe(
       '/Users/reader/report.pdf',
     );
-    expect(currentContextSource(environment('/Users/reader/data.csv'), [])).toBeNull();
+    expect(currentContextSource(environment('/Users/reader/data.csv'), [])?.path).toBe(
+      '/Users/reader/data.csv',
+    );
+    expect(currentContextSource(environment('/Users/reader/deck.pptx'), [])?.path).toBe(
+      '/Users/reader/deck.pptx',
+    );
     expect(
       currentContextSource(environment('/Users/reader/Desktop/report.pdf'), [
         outside('grant-two-abcdefghijklmn'),
@@ -329,7 +341,7 @@ describe('prompt rendering', () => {
         'Attached files:',
         '- /Library/Research/notes.md',
         '- paper.pdf (for text context, use mcp__stashbase__read_file with path /Library/Research/paper.pdf; it returns the derived text representation for this pdf)',
-        '- scan.pdf (derived text is not available yet; Searchable text is pending or preparation failed.)',
+        '- /Library/Research/scan.pdf (StashBase text extraction is not ready; read this pdf directly with native tools)',
         '- /tmp/stashbase-attachments/batch/screen shot.png',
       ].join('\n'),
     );

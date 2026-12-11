@@ -1,4 +1,3 @@
-import { isRetrievableViewerFormat } from '../shared/file-formats.ts';
 import { SCHEDULE_FILE_NAME } from '../shared/protocols/http/scheduled-tasks.ts';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -325,10 +324,15 @@ export async function listImmediateDirectoryAsync(relPrefix = ''): Promise<Immed
       continue;
     }
     if (!entry.isFile() || entry.name.endsWith('.tmp')) continue;
-    const format = detectViewerFormat(entry.name);
-    if (!format || !isRetrievableViewerFormat(format)) continue;
+    const format = detectViewerFormat(entry.name) ?? 'generic';
     try {
-      out.push({ name: entry.name, path: rel, type: 'file', format, size: (await fs.promises.stat(full)).size });
+      out.push({
+        name: entry.name,
+        path: rel,
+        type: 'file',
+        format,
+        size: (await fs.promises.stat(full)).size,
+      });
     } catch { /* raced with an external filesystem mutation */ }
   }
   return out.sort((a, b) =>
@@ -346,8 +350,8 @@ function visibleDirectoryEntries(entries: fs.Dirent[]): fs.Dirent[] {
   return entries.filter((entry) => {
     if (isCloudPlaceholderName(entry.name)) return false;
     if (entry.isDirectory() && (isHiddenDirName(entry.name) || isIndexExcludedDirName(entry.name))) return false;
-    /* The Agent directory tool omits dotfiles and app-derived infrastructure. */
-    if (entry.isFile() && entry.name.startsWith('.')) return false;
+    /* The Agent directory tool omits dotfiles, Office lock files, and app-derived infrastructure. */
+    if (entry.isFile() && (entry.name.startsWith('.') || entry.name.startsWith('~$'))) return false;
     if (entry.isDirectory() && entry.name.endsWith('_files')) {
       const stem = entry.name.slice(0, -'_files'.length);
       if (noteStems.has(stem) || stem.startsWith('.')) return false;
@@ -362,7 +366,7 @@ async function directoryTreeIsVisibleAsync(dir: string): Promise<boolean> {
   catch { return false; }
   if (entries.length === 0) return true;
   for (const entry of entries) {
-    if (entry.isFile() && !entry.name.endsWith('.tmp') && detectViewerFormat(entry.name)) return true;
+    if (entry.isFile() && !entry.name.endsWith('.tmp')) return true;
     if (entry.isDirectory() && await directoryTreeIsVisibleAsync(path.join(dir, entry.name))) return true;
   }
   return false;

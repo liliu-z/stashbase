@@ -34,7 +34,7 @@ function contextLine({ item, resolved }: ResolvedContextLine): string {
     return `- ${resolved.sourcePath} (for text context, use mcp__stashbase__read_file with path ${resolved.path}; it returns the derived text representation for this ${resolved.sourceFormat})`;
   }
   if (resolved && !resolved.available && PREPARED_FORMATS.has(resolved.sourceFormat)) {
-    return `- ${resolved.sourcePath} (derived text is not available yet; ${resolved.reason})`;
+    return `- ${resolved.path} (StashBase text extraction is not ready; read this ${resolved.sourceFormat} directly with native tools)`;
   }
   return `- ${absolutePath(item)}`;
 }

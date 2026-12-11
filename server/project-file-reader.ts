@@ -66,7 +66,6 @@ export async function agentContextFile(rawPath: unknown): Promise<AgentContextFi
   const folderName = path.basename(target.folderRoot);
   return runWithFolderRoot(target.folderRoot, async () => {
     const sourceFormat = detectViewerFormat(target.folderRel) ?? 'generic';
-    if (sourceFormat === 'audio') throw routeError('unsupported format', 415, 'UNSUPPORTED_FORMAT');
     if (!(await pathExistsAsync(target.folderRel))) throw routeError('not found', 404, 'FILE_NOT_FOUND');
 
     if (sourceFormat !== 'pdf' && sourceFormat !== 'docx') {
@@ -78,9 +77,9 @@ export async function agentContextFile(rawPath: unknown): Promise<AgentContextFi
         sourceFormat,
         available: true,
         reason: sourceFormat === 'image'
-          ? 'Images are read as the source image; OCR text is used for search indexing.'
-          : sourceFormat === 'generic'
-            ? 'The runtime reads this source using its available tools.'
+          ? 'Images are read directly as the source image using native tools.'
+          : sourceFormat === 'generic' || sourceFormat === 'audio'
+            ? 'The runtime reads this source directly using its available native tools.'
             : 'Structured text files are the readable source.',
       };
     }
@@ -167,12 +166,14 @@ async function readWholeProjectFile(rawPath: unknown): Promise<ProjectFileRead> 
         return readSourceDerivedFile(target.abs, target.folderRel, 'docx');
       }
       if (viewerFormat === 'image') {
-        throw routeError('read_file cannot return image bytes; image OCR text is used for search evidence, while the image remains the source file', 415, 'UNSUPPORTED_FORMAT');
+        throw routeError(`read_file returns text only; read this image directly at ${target.abs} with native tools if supported.`, 415, 'UNSUPPORTED_FORMAT');
       }
       if (isSpreadsheetFile(target.folderRel)) return readSpreadsheetFile(target.abs, target.folderRel);
-      if (isKnownBinaryFile(target.folderRel)) throw routeError('unsupported format: binary files cannot be read as text', 415, 'UNSUPPORTED_FORMAT');
+      if (isKnownBinaryFile(target.folderRel)) {
+        throw routeError(`read_file returns text only; read this binary file directly at ${target.abs} with native tools if supported.`, 415, 'UNSUPPORTED_FORMAT');
+      }
       if (/\.doc$/iu.test(target.folderRel)) {
-        throw routeError("Old Word (.doc) files aren't supported. Save it as .docx to open it here.", 415, 'UNSUPPORTED_FORMAT');
+        throw routeError(`read_file does not extract legacy Word (.doc) files; read the original file directly at ${target.abs} with native tools if supported.`, 415, 'UNSUPPORTED_FORMAT');
       }
     }
     const snapshot = await readTextSnapshotAsync(target.folderRel, 'read_only_source');
@@ -194,7 +195,8 @@ async function readSpreadsheetFile(sourceAbs: string, folderRel: string): Promis
   if (!(await pathExistsAsync(folderRel))) throw routeError('not found', 404, 'FILE_NOT_FOUND');
   const preview = await spreadsheetFilePreview(await readFileBytesBoundedAsync(sourceAbs), folderRel);
   if (preview.kind !== 'spreadsheet') {
-    throw routeError(preview.kind === 'invalid-spreadsheet' && preview.message ? preview.message : 'This workbook could not be read.', 422, 'UNSUPPORTED_FORMAT');
+    const detail = preview.kind === 'invalid-spreadsheet' && preview.message ? preview.message : 'This workbook could not be read.';
+    throw routeError(`${detail} Read the original file directly at ${sourceAbs} with native tools if supported.`, 422, 'UNSUPPORTED_FORMAT');
   }
   const sourceFormat = /\.ods$/i.test(folderRel) ? 'ods' : 'xlsx';
   return {
@@ -212,16 +214,24 @@ function preparedTextUnavailable(sourceAbs: string, sourceFormat: 'pdf' | 'docx'
   const kind = sourceFormat.toUpperCase();
   const stopped = stoppedConversion(sourceAbs);
   if (stopped?.status !== 'cancelled' && isConversionPending(sourceAbs)) {
-    return routeError(`This ${kind}'s text is still being prepared. Try again in a moment.`, 409, 'CONVERSION_NOT_READY');
+    return routeError(
+      `Prepared text for this ${kind} is still being prepared; read the original file directly at ${sourceAbs} with native tools if supported.`,
+      409,
+      'CONVERSION_NOT_READY',
+    );
   }
   if (!stopped) {
-    return routeError(`Prepared text is unavailable for this ${kind}. Ask the user to choose Reprocess on the file in StashBase.`, 409, 'CONVERSION_NOT_READY');
+    return routeError(
+      `Prepared text for this ${kind} is not ready; read the original file directly at ${sourceAbs} with native tools if supported.`,
+      409,
+      'CONVERSION_NOT_READY',
+    );
   }
   const reason = stopped.status === 'cancelled'
     ? 'preparation was cancelled'
     : publicPreparationReason(sourceAbs, stopped.lastError);
   return routeError(
-    `Text couldn't be extracted from this ${kind} (${reason}). Ask the user to choose Reprocess on the file in StashBase.`,
+    `Prepared text could not be extracted from this ${kind} (${reason}); read the original file directly at ${sourceAbs} with native tools if supported.`,
     409,
     'CONVERSION_FAILED',
   );

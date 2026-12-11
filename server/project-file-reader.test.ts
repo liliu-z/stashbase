@@ -69,7 +69,7 @@ test('prepared reads expose only source identity and require current complete ou
       assert.equal(window.partial, true);
       assert.equal(window.version, undefined);
 
-      const unavailable = async (code = 'CONVERSION_NOT_READY', message = /unavailable.*choose Reprocess/) => {
+      const unavailable = async (code = 'CONVERSION_NOT_READY', message = /not ready; read the original file directly/) => {
         assert.equal((await agentContextFile(source)).available, false);
         await assert.rejects(readProjectFile(source), { status: 409, code, message });
       };
@@ -98,13 +98,13 @@ test('prepared reads expose only source identity and require current complete ou
       fs.writeFileSync(derived, 'partial output');
       await unavailable();
       fs.writeFileSync(derived, completed);
-      // A stopped conversion says why and that only Reprocess brings the text back.
+      // A stopped conversion explains why and points the agent to read the original file directly.
       for (const [fail, reason] of [
         [() => markCancelled(source), 'preparation was cancelled'],
         [() => markFailed(source, 'Traceback (most recent call last):\nRuntimeError: OCR engine is missing\n    at convert (x.mjs:1:1)'), 'RuntimeError: OCR engine is missing'],
       ] as const) {
         fail();
-        await unavailable('CONVERSION_FAILED', new RegExp(`\\(${reason}\\)\\. Ask the user to choose Reprocess`));
+        await unavailable('CONVERSION_FAILED', new RegExp(`\\(${reason}\\); read the original file directly`));
         clearRecord(source);
       }
       const escapedDerived = path.normalize(derived).replaceAll('\\', '\\\\');
@@ -179,14 +179,17 @@ test('media remains a project file but has no prepared content or Agent read pat
     fs.writeFileSync(source, bytes);
     assert.equal(queueConvertibleSource(source), false);
     assert.equal(await currentPreparedTextPathAsync(source), null);
-    await assert.rejects(agentContextFile(source), { status: 415, code: 'UNSUPPORTED_FORMAT' });
-    await assert.rejects(readProjectFile(source), { status: 415, code: 'UNSUPPORTED_FORMAT' });
+    const mediaContext = await agentContextFile(source);
+    assert.equal(mediaContext.kind, 'direct');
+    assert.equal(mediaContext.available, true);
+    assert.equal(mediaContext.sourceFormat, 'audio');
+    await assert.rejects(readProjectFile(source), { status: 415, code: 'UNSUPPORTED_FORMAT', message: /read this binary file directly/ });
     await assert.rejects(reprocessFileInFolder(name, root), { status: 415 });
     assert.deepEqual(fs.readFileSync(source), bytes);
   }
   await runWithFolderRoot(root, async () => {
     assert.deepEqual((await listFilesAsync()).map((file) => file.name).sort(), ['movie.mp4', 'recording.wav']);
-    assert.deepEqual(await listImmediateDirectoryAsync(), []);
+    assert.deepEqual((await listImmediateDirectoryAsync()).map((entry) => entry.name), ['movie.mp4', 'recording.wav']);
   });
 });
 
@@ -213,5 +216,5 @@ test('an older non-UTF-8 export reads decoded and read-only; an old .doc says wh
 
   const doc = path.join(root, 'inventory.doc');
   fs.writeFileSync(doc, Buffer.concat([Buffer.from('d0cf11e0a1b11ae1', 'hex'), Buffer.from('Boat inventory \x96 sculls', 'latin1')]));
-  await assert.rejects(readProjectFile(doc), { status: 415, code: 'UNSUPPORTED_FORMAT', message: /Old Word \(\.doc\) files aren't supported/ });
+  await assert.rejects(readProjectFile(doc), { status: 415, code: 'UNSUPPORTED_FORMAT', message: /legacy Word \(\.doc\).*read the original file directly/ });
 });
