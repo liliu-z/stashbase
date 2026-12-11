@@ -240,3 +240,33 @@ export function counted(count: number, noun: string): string {
 export function looksNumeric(value: string): boolean {
   return /^[-+(]?[$€£¥]?\s?\d[\d,.\s]*%?\)?$/u.test(value.trim()) && value.trim() !== '';
 }
+
+const WORD_CHAR = /^[\p{L}\p{N}_]$/u;
+const UPPERCASE_CHAR = /\p{Uppercase}/u;
+
+/** Literal cell match matching the server's smart-case and whole-word rules. */
+export function cellMatchesQuery(
+  value: string,
+  query: string,
+  options: { caseSensitive: boolean; wholeWord: boolean },
+): boolean {
+  const needle = query.trim();
+  if (!needle || !value) return false;
+  const sensitive = options.caseSensitive || UPPERCASE_CHAR.test(needle);
+  const haystack = sensitive ? value : value.toLowerCase();
+  const target = sensitive ? needle : needle.toLowerCase();
+  let offset = 0;
+  while (offset <= haystack.length - target.length) {
+    const index = haystack.indexOf(target, offset);
+    if (index === -1) return false;
+    if (!options.wholeWord) return true;
+    const before = index > 0 ? haystack[index - 1] : undefined;
+    const after =
+      index + target.length < haystack.length ? haystack[index + target.length] : undefined;
+    const beforeWord = before !== undefined && WORD_CHAR.test(before);
+    const afterWord = after !== undefined && WORD_CHAR.test(after);
+    if (!beforeWord && !afterWord) return true;
+    offset = index + 1;
+  }
+  return false;
+}

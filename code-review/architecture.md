@@ -151,14 +151,30 @@ preview, content editing, and rename/delete are separate permissions.
   ODS), asks SheetJS (dense) for only the first 1,000 rows, and refuses more than
   500,000 materialized cells there, because a worker out of heap can abort the host.
   Sheet extents cover the declared range, the listed cells and the parsed cells.
-  A bounded content-hash cache reuses unchanged parses across callers. The renderer
-  displays text, never workbook HTML, hyperlinks or executable formulas. Neither
-  path widens the binary-file write gate, preparation or retrieval; `edit_file`
-  refuses the derived text, and Claude's native `Read` of a project workbook is
-  redirected once to `read_file`, as for prepared PDF and DOCX.
-- CSV and TSV are editable text outside `detectFormat`, which stays the indexing
-  and retrieval test: `detectEditableTextFormat` admits them to the versioned text
-  read/save routes and external-file grants. `delimited-table.ts` owns the quoting
+  A bounded content-hash cache reuses unchanged parses across callers. Keyword
+  and Agent search (`server/retrieval/grep.ts`) scan visible cell rows via
+  `spreadsheetSearchRows` (without metadata boilerplate) under the `data` search
+  category, carrying `sheet` and 1-based row locators through HTTP/MCP search
+  responses to the spreadsheet viewer's Find controller. The renderer displays
+  text, never workbook HTML, hyperlinks or executable formulas. Neither path
+  widens the binary-file write gate or preparation; `edit_file` refuses the
+  derived text, `list_directory` exposes all ordinary visible project files
+  (excluding dotfiles, `.stashbase`, `_files` bundles, `.tmp`, cloud
+  placeholders, and Office lock files), and Claude's native `Read` of a project
+  workbook is redirected once to `read_file`, as for prepared PDF and DOCX.
+- **Graceful native fallback:** StashBase text extraction and `read_file` are
+  fast-path enhancements, never dead-end blockers. Whenever prepared text is
+  missing/pending/failed (`CONVERSION_NOT_READY`, `CONVERSION_FAILED`) or a
+  format is unsupported by `read_file` (`UNSUPPORTED_FORMAT`), prompt context
+  and `read_file` errors pass the original absolute file path and direct the
+  Agent runtime to fall back transparently to native local-file reading tools
+  (without relaying internal StashBase extraction errors to the user or
+  bypassing sensitive-file / project-scope permissions). Any visible project
+  file can be `@`-mentioned or attached by path as the active file beside Chat.
+- CSV and TSV are editable text outside `detectFormat`, which stays the direct
+  document-format test: `detectEditableTextFormat` admits them to the versioned text
+  read/save routes and external-file grants, while `grep.ts` searches them
+  directly under the `data` search category (bounded by `GREP_BUDGET.maxFileBytes`). `delimited-table.ts` owns the quoting
   rules in one resumable byte-level record reader shared by the full-file scan
   (strict UTF-8, a checkpoint every 256 records, the widest record) and page reads
   that seek to the nearest checkpoint. Scans yield between 1 MiB chunks, stop at

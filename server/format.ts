@@ -33,6 +33,7 @@ import {
   PDF_EXTENSIONS,
   PDF_EXTENSION_ALTERNATION,
   PLAIN_TEXT_EXTENSIONS,
+  SPREADSHEET_EXTENSIONS,
   STRUCTURED_DATA_EXTENSIONS,
   type DirectTextFormat,
   type KnownViewerFormat,
@@ -129,6 +130,10 @@ export function isDocxFile(name: string): boolean {
   return DOCX_PATTERN.test(base) && !base.startsWith('~$') && !base.startsWith('.~');
 }
 
+export function isDelimitedTextFile(name: string): boolean {
+  return DELIMITED_TEXT_PATTERN.test(pathBasename(name));
+}
+
 /** True for an unstructured **convertible source** — files
  *  whose searchable text comes from an app-data derived note and are
  *  indexed under their own path. They are NOT directly index-readable
@@ -143,7 +148,7 @@ export function isConvertibleSource(name: string): boolean {
 
 const SEARCH_TYPE_EXTENSIONS: Record<SearchTypeCategory, readonly string[]> = {
   notes: [...NOTE_EXTS, ...PLAIN_TEXT_EXTENSIONS],
-  data: STRUCTURED_DATA_EXTENSIONS,
+  data: [...STRUCTURED_DATA_EXTENSIONS, ...DELIMITED_TEXT_EXTENSIONS, ...SPREADSHEET_EXTENSIONS],
   pdf: PDF_EXTENSIONS,
   image: IMAGE_SOURCE_EXTENSIONS,
   docx: DOCX_EXTENSIONS,
@@ -181,10 +186,6 @@ export type EditableTextFormat = FileFormat | 'csv';
 
 export function detectEditableTextFormat(name: string): EditableTextFormat | null {
   return detectFormat(name) ?? (DELIMITED_TEXT_PATTERN.test(name) ? 'csv' : null);
-}
-
-export function isDelimitedTextFile(name: string): boolean {
-  return DELIMITED_TEXT_PATTERN.test(name);
 }
 
 /** Like `detectFormat` but also recognises viewer-only formats.

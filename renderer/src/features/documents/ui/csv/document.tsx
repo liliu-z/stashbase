@@ -5,7 +5,7 @@
  * the table saves the source first, so the table shows what was typed.
  */
 import { FileCode2, Sheet } from 'lucide-react';
-import type { ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useStore } from 'zustand';
 
 import { TabsSubtle, TabsSubtleItem } from '@/components/ui/tabs-subtle';
@@ -19,6 +19,7 @@ import type {
 import { isDocumentDirty } from '@/features/documents/domain/document';
 import type { DocumentSelection } from '@/features/documents/domain/selection';
 import {
+  cellMatchesQuery,
   counted,
   DELIMITER_NAMES,
   tableSelectionText,
@@ -35,6 +36,7 @@ import { DataGrid } from '@/features/documents/ui/table/data-grid';
 import { tableUnavailableCopy } from './presentation';
 
 const ORIGIN = { firstColumn: 0, firstRow: 0 };
+const TABLE_FIND_SCAN_LIMIT = 2_000;
 
 /** The source view loads text, so it reports text failures in their words. */
 const sourceStatus = documentStatusRenderer<'unsupported-encoding' | 'missing'>(
@@ -68,6 +70,99 @@ export function CsvDocument({
   const conflict = useStore(runtime.store, (state) => state.editor?.save.kind === 'conflict');
   const table = useDelimitedTable(tableApi, runtime, active && mode === 'table');
   const { head } = table;
+  const [focusCell, setFocusCell] = useState<{ column: number; nonce: number; row: number } | null>(
+    null,
+  );
+  const findOwnerRef = useRef(Symbol('csv-table-find'));
+  const matchesRef = useRef<Array<{ column: number; row: number }>>([]);
+  const indexRef = useRef(-1);
+  const nonceRef = useRef(0);
+
+  const tablePage = head.data?.kind === 'table' ? head.data : null;
+  const shown = tablePage ? (tablePage.editable ? mode : 'table') : mode;
+  const readRows = table.readRows;
+
+  useEffect(() => {
+    if (!active || !tablePage || shown !== 'table') return;
+    const owner = findOwnerRef.current;
+    const controller = new AbortController();
+
+    const focusMatch = (index: number) => {
+      const list = matchesRef.current;
+      if (list.length === 0) return { current: 0, total: 0 };
+      const wrapped = ((index % list.length) + list.length) % list.length;
+      indexRef.current = wrapped;
+      const target = list[wrapped];
+      if (!target) return { current: 0, total: 0 };
+      nonceRef.current += 1;
+      setFocusCell({ column: target.column, nonce: nonceRef.current, row: target.row });
+      return { current: wrapped + 1, total: list.length };
+    };
+
+    const scanRows = async (
+      query: string,
+      options: { caseSensitive: boolean; wholeWord: boolean },
+      startRow: number,
+      endRow: number,
+    ) => {
+      const rows = await readRows(startRow, endRow, controller.signal);
+      const found: Array<{ column: number; row: number }> = [];
+      for (let offset = 0; offset < rows.length; offset += 1) {
+        const cells = rows[offset];
+        if (!cells) continue;
+        for (let column = 0; column < cells.length; column += 1) {
+          if (cellMatchesQuery(cells[column] ?? '', query, options)) {
+            found.push({ column, row: startRow + offset });
+          }
+        }
+      }
+      return found;
+    };
+
+    const release = navigation.claimFind(runtime.scope.id, owner, {
+      close() {
+        matchesRef.current = [];
+        indexRef.current = -1;
+        setFocusCell(null);
+      },
+      async locateTarget(target) {
+        if (tablePage.rowCount === 0) return { current: 0, total: 0 };
+        const hintedRow =
+          target.line !== undefined
+            ? Math.max(0, Math.min(target.line - 1, tablePage.rowCount - 1))
+            : null;
+        if (hintedRow !== null) {
+          const onRow = await scanRows(target.query, target, hintedRow, hintedRow);
+          if (onRow.length > 0) {
+            matchesRef.current = onRow;
+            return focusMatch(0);
+          }
+        }
+        const scanEnd = Math.min(tablePage.rowCount - 1, TABLE_FIND_SCAN_LIMIT - 1);
+        const found = await scanRows(target.query, target, 0, scanEnd);
+        matchesRef.current = found;
+        if (found.length === 0) return { current: 0, total: 0 };
+        return focusMatch(Math.min(Math.max(0, target.occurrenceIndex), found.length - 1));
+      },
+      next() {
+        return focusMatch(indexRef.current + 1);
+      },
+      previous() {
+        return focusMatch(indexRef.current - 1);
+      },
+      async setQuery(query, options) {
+        if (tablePage.rowCount === 0) return { current: 0, total: 0 };
+        const scanEnd = Math.min(tablePage.rowCount - 1, TABLE_FIND_SCAN_LIMIT - 1);
+        matchesRef.current = await scanRows(query, options, 0, scanEnd);
+        indexRef.current = -1;
+        return matchesRef.current.length > 0 ? focusMatch(0) : { current: 0, total: 0 };
+      },
+    });
+    return () => {
+      controller.abort();
+      release();
+    };
+  }, [active, navigation, readRows, runtime.scope.id, shown, tablePage]);
 
   if (head.isPending) return <>{status({ name })}</>;
   if (!head.data) {
@@ -81,8 +176,6 @@ export function CsvDocument({
       </FilePlaceholder>
     );
   }
-  // A file past the text ceiling still opens as a table, but only as one.
-  const shown = page.editable ? mode : 'table';
 
   const choose = (next: 'source' | 'table') => {
     if (next === 'table') void runtime.save(sourceApi);
@@ -120,6 +213,7 @@ export function CsvDocument({
           describe={(range, rows) =>
             tableSelectionText({ header: table.row(0), origin: ORIGIN, range, rows })
           }
+          focusCell={focusCell}
           header
           label={name}
           onAskAgent={

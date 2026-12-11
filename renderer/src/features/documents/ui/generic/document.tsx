@@ -127,9 +127,12 @@ export function GenericFileDocument({
       <>
         {refreshFailure}
         <SpreadsheetDocument
+          active={active}
+          navigation={navigation}
           onAskAgent={
             onAskAgent && ((text) => onAskAgent({ markdown: text, source: runtime.scope.source }))
           }
+          tabId={runtime.scope.id}
           workbook={preview.data.workbook}
         />
       </>

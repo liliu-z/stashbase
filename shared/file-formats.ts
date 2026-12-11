@@ -146,11 +146,11 @@ export function viewerFormatOfPath(path: string): ViewerFormat {
   return claims(IMAGE_SOURCE_EXTENSIONS) ? 'image' : 'generic';
 }
 
-/** Search and automatic Agent context may consume only these formats. */
+/** Search reaches these viewer formats directly or through prepared text. */
 export function isRetrievableViewerFormat(
   format: ViewerFormat,
-): format is Exclude<KnownViewerFormat, 'audio' | 'csv'> {
-  return format !== 'generic' && format !== 'audio' && format !== 'csv';
+): format is Exclude<KnownViewerFormat, 'audio'> {
+  return format !== 'generic' && format !== 'audio';
 }
 
 /**

@@ -134,19 +134,26 @@ export function createDocumentNavigationRuntime(
       total: 0,
       wholeWord,
     });
+    const directLocate = pending.target.quoteFormat !== 'markdown' && !!controller.locateTarget;
     const pendingMatch =
       pending.target.quoteFormat === 'markdown' && controller.locatePassage
         ? controller.locatePassage(query)
-        : controller.setQuery(query, { caseSensitive, wholeWord });
+        : controller.locateTarget
+          ? controller.locateTarget(pending.target)
+          : controller.setQuery(query, { caseSensitive, wholeWord });
     void Promise.resolve(pendingMatch)
       .then(async (initial) => {
         if (disposed || sequence !== requestSequence || findController !== controller) return;
-        if (initial.total === 0 || occurrenceIndex >= initial.total) {
+        if (initial.total === 0 || (!directLocate && occurrenceIndex >= initial.total)) {
           updateFind(initial);
           store.setState({ searchNotice: notices.missing });
           return;
         }
         store.setState({ searchNotice: null });
+        if (directLocate) {
+          updateFind(initial);
+          return;
+        }
         let match = initial;
         const steps = Math.min(Math.max(0, occurrenceIndex), Math.max(0, initial.total - 1));
         for (let index = 0; index < steps; index += 1) {

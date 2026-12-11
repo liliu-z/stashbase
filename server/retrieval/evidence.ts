@@ -5,6 +5,7 @@ interface SourceLocator {
   line?: number;
   endLine?: number;
   page?: number;
+  sheet?: string;
 }
 
 /** A single source-safe match. `sourcePath` is always an absolute visible path. */
@@ -48,10 +49,11 @@ export function searchHitsFromEvidence(evidence: SourceEvidence[], memberRoots?:
     ...(owner ? { folder: owner.folder, path: owner.path } : {}),
     chunkIndex: entry.chunkIndex ?? index,
     content: entry.snippet,
-    heading: entry.heading ?? '',
+    heading: entry.heading ?? entry.locator.sheet ?? '',
     ...(entry.locator.line == null ? {} : { startLine: entry.locator.line }),
     ...(entry.locator.endLine == null ? {} : { endLine: entry.locator.endLine }),
     ...(entry.locator.page == null ? {} : { pdfPage: entry.locator.page }),
+    ...(entry.locator.sheet == null ? {} : { sheet: entry.locator.sheet }),
     score: entry.score ?? 0,
   }));
 }
@@ -67,6 +69,7 @@ export function keywordFilesFromEvidence(evidence: SourceEvidence[], folderRoot:
       text: entry.snippet,
       ranges: entry.ranges ?? [],
       ...(entry.locator.page == null ? {} : { pdfPage: entry.locator.page }),
+      ...(entry.locator.sheet == null ? {} : { sheet: entry.locator.sheet }),
     });
     bucket.totalMatches = Math.max(
       bucket.totalMatches,
@@ -75,6 +78,11 @@ export function keywordFilesFromEvidence(evidence: SourceEvidence[], folderRoot:
     files.set(path, bucket);
   }
   return [...files.values()]
-    .map((file) => ({ ...file, matches: file.matches.sort((a, b) => a.line - b.line) }))
+    .map((file) => ({
+      ...file,
+      matches: file.matches.some((match) => match.sheet !== undefined)
+        ? file.matches
+        : file.matches.sort((a, b) => a.line - b.line),
+    }))
     .sort((a, b) => a.path.localeCompare(b.path));
 }

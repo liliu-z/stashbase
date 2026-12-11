@@ -14,9 +14,10 @@ import { currentPreparedTextPathAsync, isAutoConvertibleSource } from '../conver
 import { derivedNoteFor, existingDerivedFileNamesAsync } from '../derived-store.ts';
 import { filesystemPath } from '../filesystem-path.ts';
 import { registeredFolderRootsAsync } from '../folder.ts';
-import { detectFormat, isConvertibleSource, isImageFile } from '../format.ts';
+import { detectFormat, isConvertibleSource, isDelimitedTextFile, isImageFile } from '../format.ts';
 import { htmlToPlaintext } from '../html.ts';
 import { createEventLoopYielder, isRetrievalEligiblePath, MAX_INDEXABLE_BYTES } from '../indexable.ts';
+import { isSpreadsheetFile, spreadsheetSearchRows } from '../spreadsheet-preview.ts';
 import type { KeywordHitFile } from '../../shared/search-results.ts';
 import { decodeDirectTextBytes } from '../text-decoding.ts';
 
@@ -51,7 +52,7 @@ const SNIPPET_MAX_CHARS = 240;
 interface Candidate {
   relative: string;
   absolute: string;
-  convertible: boolean;
+  kind: 'direct' | 'convertible' | 'delimited' | 'spreadsheet';
 }
 
 /** Python `str.isalnum()` or `_`, the word rule MFS applies around a match. */
@@ -236,7 +237,12 @@ async function candidates(
   const nested = (await registeredFolderRootsAsync()).filter((root) => !filesystemPath.equal(root, owner) && filesystemPath.contains(owner, root));
   const paths = await collectSourceCandidates(
     owner,
-    (name) => detectFormat(name) !== null || isAutoConvertibleSource(name) || isImageFile(name),
+    (name) =>
+      detectFormat(name) !== null
+      || isAutoConvertibleSource(name)
+      || isImageFile(name)
+      || isDelimitedTextFile(name)
+      || isSpreadsheetFile(name),
     (directory) => { unreadableDirectories.push(directory.path); },
   );
   // Only an unreadable folder this search would have read leaves it
@@ -264,7 +270,14 @@ async function candidates(
     if (scopePrefix && !relative.startsWith(scopePrefix)) continue;
     if (extensions && !extensions.some((extension) => relative.toLowerCase().endsWith(extension))) continue;
     if (nested.some((root) => filesystemPath.contains(root, absolute))) continue;
-    list.push({ relative, absolute, convertible: isConvertibleSource(absolute) });
+    const kind: Candidate['kind'] = isConvertibleSource(absolute)
+      ? 'convertible'
+      : isSpreadsheetFile(absolute)
+        ? 'spreadsheet'
+        : isDelimitedTextFile(absolute)
+          ? 'delimited'
+          : 'direct';
+    list.push({ relative, absolute, kind });
   }
   list.sort((left, right) => compareBytes(left.relative, right.relative));
   return { list, unreadable };
@@ -334,7 +347,7 @@ async function searchableText(
   scratch: ReadScratch,
 ): Promise<SearchableText | null> {
   const limit = Math.min(GREP_BUDGET.maxFileBytes, remaining);
-  if (candidate.convertible) {
+  if (candidate.kind === 'convertible') {
     const prepared = await currentPreparedTextPathAsync(candidate.absolute, candidate.absolute);
     if (!prepared) return null;
     if (/\.html?$/i.test(prepared)) {
@@ -348,6 +361,18 @@ async function searchableText(
     if (size === 0 || size > MAX_INDEXABLE_BYTES) return null;
     const text = (cut ? trimPartialCharacter(bytes) : bytes).toString('utf8');
     return HAS_TEXT.test(text) ? { text, cut, used: bytes.length } : null;
+  }
+  if (candidate.kind === 'delimited') {
+    const { bytes, cut, size } = await readBounded(candidate.absolute, limit, scratch);
+    if (size === 0) return null;
+    const slice = cut ? trimPartialCharacter(bytes) : bytes;
+    let text: string;
+    try {
+      text = decodeDirectTextBytes(candidate.relative, slice);
+    } catch {
+      return null;
+    }
+    return HAS_TEXT.test(text) ? { text, cut, used: slice.length } : null;
   }
   // Direct text: MFS limited the decoded text. Legacy UTF-16 and
   // Windows-1252 exports decode to between half and three times their size.
@@ -385,6 +410,55 @@ export async function grepFolder(query: string, folderRoot: string, options: Exa
       truncated = true;
       break;
     }
+    if (candidate.kind === 'spreadsheet') {
+      if (documentsSeen >= GREP_BUDGET.maxDocuments) {
+        truncated = true;
+        break;
+      }
+      const limit = Math.min(MAX_INDEXABLE_BYTES, GREP_BUDGET.maxBytes - bytesRead);
+      let fileBytes: Buffer;
+      let fileSize: number;
+      try {
+        const read = await readBounded(candidate.absolute, limit, scratch);
+        if (read.size === 0) continue;
+        if (read.cut) {
+          truncated = true;
+          continue;
+        }
+        fileBytes = Buffer.from(read.bytes);
+        fileSize = read.size;
+      } catch (error) {
+        const code = (error as NodeJS.ErrnoException).code;
+        if (code !== 'ENOENT' && code !== 'ENOTDIR') truncated = true;
+        continue;
+      }
+      documentsSeen += 1;
+      bytesRead += fileSize;
+      const projected = await spreadsheetSearchRows(fileBytes, candidate.relative, options.signal);
+      truncated ||= projected.truncated;
+      const fileMatches: KeywordHitFile['matches'] = [];
+      let fileCount = 0;
+      for (const entry of projected.rows) {
+        const allowed = GREP_BUDGET.maxMatches - matchesSeen;
+        if (allowed <= 0) {
+          truncated = true;
+          break;
+        }
+        const found = literalMatches(entry.text, text, options, allowed + 1);
+        if (found.length > allowed) truncated = true;
+        const kept = found.slice(0, allowed);
+        if (kept.length === 0) continue;
+        matchesSeen += kept.length;
+        fileCount += kept.length;
+        fileMatches.push({ ...snippet(entry.row, entry.text, mergeRanges(kept)), sheet: entry.sheet });
+      }
+      if (fileCount > 0) files.push({ path: candidate.relative, matches: fileMatches, totalMatches: fileCount });
+      if (matchesSeen >= GREP_BUDGET.maxMatches) {
+        truncated = true;
+        break;
+      }
+      continue;
+    }
     let source: Awaited<ReturnType<typeof searchableText>>;
     try {
       source = await searchableText(candidate, GREP_BUDGET.maxBytes - bytesRead, scratch);
@@ -409,7 +483,7 @@ export async function grepFolder(query: string, folderRoot: string, options: Exa
     const kept = found.slice(0, allowed);
     matchesSeen += kept.length;
     if (kept.length > 0) {
-      const { matches, count } = matchesByLine(source.text, mergeRanges(kept), candidate.convertible && /\.pdf$/i.test(candidate.relative));
+      const { matches, count } = matchesByLine(source.text, mergeRanges(kept), candidate.kind === 'convertible' && /\.pdf$/i.test(candidate.relative));
       if (count > 0) files.push({ path: candidate.relative, matches, totalMatches: count });
     }
     if (matchesSeen >= GREP_BUDGET.maxMatches) {

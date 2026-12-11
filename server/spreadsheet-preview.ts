@@ -418,10 +418,13 @@ export async function spreadsheetFilePreview(bytes: Buffer, name: string, signal
   const version = `sha256:${createHash('sha256').update(bytes).digest('hex')}`;
   try {
     let workbook = cache.get(version);
-    if (!workbook) {
+    if (workbook) {
+      cache.delete(version);
+      cache.set(version, workbook);
+    } else {
       workbook = await parseWorkbook(bytes, signal);
       signal?.throwIfAborted();
-      if (cache.size >= 4) cache.delete(cache.keys().next().value!);
+      if (cache.size >= 32) cache.delete(cache.keys().next().value!);
       cache.set(version, workbook);
     }
     return { kind: 'spreadsheet', name, size: bytes.length, version, workbook };
@@ -522,4 +525,50 @@ export function spreadsheetAgentText(name: string, workbook: Workbook): string {
     }
   });
   return `${lines.join('\n')}\n`;
+}
+
+export interface SpreadsheetSearchRow {
+  sheet: string;
+  /** 1-based Excel row number. */
+  row: number;
+  /** Visible non-empty cell values joined for search without metadata boilerplate. */
+  text: string;
+}
+
+/**
+ * Search-ready row projection of a workbook using the same bounded parse as
+ * preview and `read_file`. Keeps only visible cell values (never English
+ * boilerplate like "visible worksheet" or "recalculated") so keyword search
+ * produces zero false positives while preserving sheet name and 1-based row.
+ */
+export async function spreadsheetSearchRows(
+  bytes: Buffer,
+  name: string,
+  signal?: AbortSignal,
+): Promise<{ rows: SpreadsheetSearchRow[]; truncated: boolean }> {
+  const preview = await spreadsheetFilePreview(bytes, name, signal);
+  if (preview.kind !== 'spreadsheet') {
+    return { rows: [], truncated: true };
+  }
+  const { workbook } = preview;
+  let truncated = workbook.sheetCount > workbook.sheets.length;
+  const rows: SpreadsheetSearchRow[] = [];
+  for (const sheet of workbook.sheets) {
+    const columns = sheet.rows[0]?.length ?? 0;
+    if (sheet.rows.length < sheet.rowCount || columns < sheet.columnCount) {
+      truncated = true;
+    }
+    for (let offset = 0; offset < sheet.rows.length; offset += 1) {
+      const cells = sheet.rows[offset]
+        .map((cell) => cell.replace(/\r\n|\r|\n/g, ' ').trim())
+        .filter((cell) => cell.length > 0);
+      if (cells.length === 0) continue;
+      rows.push({
+        sheet: sheet.name,
+        row: sheet.firstRow + offset + 1,
+        text: cells.join(' | '),
+      });
+    }
+  }
+  return { rows, truncated };
 }

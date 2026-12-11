@@ -35,6 +35,8 @@ export interface DataGridProps {
   columnCount: number;
   /** The selection as the Agent should read it. */
   describe(range: TableRange, rows: TableRows): string;
+  /** Optional cell to select and scroll into view (e.g. from search navigation). */
+  focusCell?: { column: number; nonce: number; row: number } | null | undefined;
   formula?: ((row: number, column: number) => string | undefined) | undefined;
   /** The first row names the columns and stays in view. */
   header?: boolean | undefined;
@@ -114,9 +116,25 @@ export function DataGrid(props: DataGridProps) {
     const scroller = scrollerRef.current;
     if (!scroller) return;
     const next = scrollToCell({ ...geometry, column: target.column, row: target.row });
-    scroller.scrollTop = scale.toScroll(next.top);
+    const nextTop = scale.toScroll(next.top);
+    scroller.scrollTop = nextTop;
     scroller.scrollLeft = next.left;
+    setScroll({ left: next.left, top: nextTop });
   };
+  const revealRef = useRef(reveal);
+  revealRef.current = reveal;
+  const focusCell = props.focusCell;
+  const moveSelection = selection.move;
+
+  useEffect(() => {
+    if (!focusCell || rowCount === 0 || columnCount === 0) return;
+    const clamped = {
+      column: Math.max(0, Math.min(focusCell.column, columnCount - 1)),
+      row: Math.max(0, Math.min(focusCell.row, rowCount - 1)),
+    };
+    moveSelection(clamped, false);
+    revealRef.current(clamped);
+  }, [columnCount, focusCell, moveSelection, rowCount]);
 
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     const command = event.metaKey || event.ctrlKey;

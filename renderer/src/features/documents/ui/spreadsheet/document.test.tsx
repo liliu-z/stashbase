@@ -2,6 +2,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-libra
 import userEvent from '@testing-library/user-event';
 import { afterEach, expect, it, vi } from 'vite-plus/test';
 
+import { createDocumentNavigationRuntime } from '@/features/documents/application/navigation-runtime';
 import type { SpreadsheetPreview } from '@/features/documents/domain/generic-preview';
 import { pressKey } from '@/test/dom';
 
@@ -175,4 +176,36 @@ it('extends whole rows and whole columns by keyboard as rows and columns', async
   await user.click(screen.getByRole('columnheader', { name: 'B' }));
   pressKey(grid, 'ArrowRight', { shiftKey: true });
   expect(screen.getByText('B1:C3 · 3 rows × 2 columns')).not.toBeNull();
+});
+
+it('navigates directly to the matching worksheet and cell on search results and Cmd+F', async () => {
+  const navigation = createDocumentNavigationRuntime('tab-xlsx');
+  render(
+    <SpreadsheetDocument active navigation={navigation} tabId="tab-xlsx" workbook={workbook} />,
+  );
+  expect(screen.getByRole('grid', { name: '销售' })).not.toBeNull();
+
+  act(() => {
+    navigation.requestSearch('tab-xlsx', {
+      caseSensitive: false,
+      line: 4,
+      occurrenceIndex: 0,
+      query: 'Second sheet',
+      sheet: 'Notes',
+      wholeWord: false,
+    });
+  });
+
+  await waitFor(() => expect(screen.getByRole('grid', { name: 'Notes' })).not.toBeNull());
+  expect(screen.getByRole('gridcell', { name: 'Second sheet' }).getAttribute('aria-selected')).toBe(
+    'true',
+  );
+  expect(navigation.store.getState().searchNotice).toBeNull();
+
+  act(() => {
+    navigation.openFind();
+    navigation.setFindQuery('Plus');
+  });
+  await waitFor(() => expect(screen.getByRole('grid', { name: '销售' })).not.toBeNull());
+  expect(screen.getByRole('gridcell', { name: 'Plus' }).getAttribute('aria-selected')).toBe('true');
 });

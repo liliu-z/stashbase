@@ -234,16 +234,21 @@ so a long table scrolls as freely as a short one.
   a cell survives an edit elsewhere. A file that is not UTF-8 opens neither
   way: the reader is told so and how to save the file again as CSV UTF-8,
   with UTF-16 named outright and GBK/GB18030, as Excel writes on Chinese
-  Windows, offered as a likely encoding. CSV is never indexed or offered as
-  automatic chat context.
+  Windows, offered as a likely encoding. CSV and TSV participate in keyword and
+  Agent search under the `data` category and appear in Agent directory listings
+  and `@`-mentions (carrying only their path as chat context, never inlining
+  raw table bytes).
 - **XLSX and ODS.** Visible worksheets, row and column coordinates, and formatted cell
   values, read-only. The reader switches sheets. Formulas show saved results
   when present, or their formula text when no result was saved; StashBase does
   not recalculate them. Preview limits are stated beside the table; a sheet's
   size counts the cells the file holds, not the size it declares. Empty,
   damaged, encrypted, and oversized workbooks, including one with more than
-  500,000 cells in its sheets' first 1,000 rows, have explicit states. Preview
-  never changes the workbook or adds search eligibility.
+  500,000 cells in its sheets' first 1,000 rows, have explicit states. Keyword
+  and Agent search scan visible cell values from the same bounded parse under
+  the `data` category, reporting each hit's worksheet name and 1-based row
+  number (and jumping straight to that sheet and row on click) without modifying
+  the workbook or emitting false positives from metadata prose.
 - **Agent reading.** `read_file` returns an XLSX or ODS workbook from the same parse the
   preview uses: Markdown tables of its visible worksheets with each sheet's
   name, column letters, and row numbers, empty rows and columns left out,

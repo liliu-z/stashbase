@@ -63,6 +63,7 @@ function keywordEvidence(files: KeywordHitFile[], folderRoot: string): SourceEvi
         locator: {
           line: match.line,
           ...(match.pdfPage == null ? {} : { page: match.pdfPage }),
+          ...(match.sheet == null ? {} : { sheet: match.sheet }),
         },
       });
     }

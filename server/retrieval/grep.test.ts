@@ -192,3 +192,76 @@ test('an unreadable folder makes only the searches that would have read it incom
   const locked = await grepFolder('needle', root, { ...plain, pathPrefix: path.join(root, 'locked') });
   assert.equal(locked.truncated, true);
 });
+
+test('spreadsheets (XLSX/ODS) and delimited tables (CSV/TSV) are searchable with sheet and row locators', async (t) => {
+  const { odsSpreadsheetFixture, spreadsheetFixture } = await import('../__tests__/spreadsheet-fixtures.ts');
+  const { createRetrieval, searchHitsFromEvidence } = await import('./index.ts');
+  const { listImmediateDirectoryAsync } = await import('../file-listing.ts');
+  const { runWithFolderRoot } = await import('../folder.ts');
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'stashbase-grep-tables-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  fs.mkdirSync(path.join(root, 'tables'), { recursive: true });
+  fs.writeFileSync(path.join(root, 'tables', 'clients.csv'), 'Client,Status\nAcme GmbH,Active\nNordic AG,Review\n');
+  fs.writeFileSync(path.join(root, 'tables', 'rates.tsv'), 'Role\tRate\nPrincipal\t1850\n');
+  fs.writeFileSync(path.join(root, 'tables', 'model.xlsx'), spreadsheetFixture());
+  fs.writeFileSync(path.join(root, 'tables', '~$model.xlsx'), spreadsheetFixture());
+  fs.writeFileSync(path.join(root, 'tables', 'spareparts.ods'), odsSpreadsheetFixture());
+
+  // CSV and TSV search directly with 1-based row numbers.
+  const csvHit = await grepFolder('Acme GmbH', root, plain);
+  assert.deepEqual(csvHit.files.map((file) => file.path), ['tables/clients.csv']);
+  assert.equal(csvHit.files[0]?.matches[0]?.line, 2);
+  assert.equal(csvHit.files[0]?.matches[0]?.sheet, undefined);
+
+  const tsvHit = await grepFolder('1850', root, plain);
+  assert.deepEqual(tsvHit.files.map((file) => file.path), ['tables/rates.tsv']);
+  assert.equal(tsvHit.files[0]?.matches[0]?.line, 2);
+
+  // XLSX matches visible sheets, formula saved values, and offset rows while skipping hidden sheets and Office locks.
+  const xlsxFormula = await grepFolder('2469', root, plain);
+  assert.deepEqual(xlsxFormula.files.map((file) => file.path), ['tables/model.xlsx']);
+  assert.equal(xlsxFormula.files[0]?.matches[0]?.sheet, '销售');
+  assert.equal(xlsxFormula.files[0]?.matches[0]?.line, 2);
+
+  const xlsxNotes = await grepFolder('Second sheet', root, plain);
+  assert.deepEqual(xlsxNotes.files.map((file) => file.path), ['tables/model.xlsx']);
+  assert.equal(xlsxNotes.files[0]?.matches[0]?.sheet, 'Notes');
+  assert.equal(xlsxNotes.files[0]?.matches[0]?.line, 4);
+
+  // Hidden sheets and metadata boilerplate must never match.
+  assert.deepEqual((await grepFolder('Do not show', root, plain)).files, []);
+  assert.deepEqual((await grepFolder('visible worksheet', root, plain)).files, []);
+  assert.deepEqual((await grepFolder('recalculated', root, plain)).files, []);
+
+  // ODS matches visible cells (including offset rows) and skips hidden sheets.
+  const odsHit = await grepFolder('Rotterdam', root, plain);
+  assert.deepEqual(odsHit.files.map((file) => file.path), ['tables/spareparts.ods']);
+  assert.equal(odsHit.files[0]?.matches[0]?.sheet, 'Notes');
+  assert.equal(odsHit.files[0]?.matches[0]?.line, 4);
+  assert.deepEqual((await grepFolder('Secret', root, plain)).files, []);
+
+  // Retrieval `data` category covers tables + spreadsheets and emits `sheet` and `heading` for MCP/Agent hits.
+  const retrieval = createRetrieval();
+  const dataSearch = await retrieval.search({
+    folderRoot: root,
+    query: 'Second sheet',
+    types: ['data'],
+  });
+  const hits = searchHitsFromEvidence(dataSearch.evidence, [root]);
+  assert.equal(hits.length, 1);
+  assert.equal(hits[0]?.path, 'tables/model.xlsx');
+  assert.equal(hits[0]?.sheet, 'Notes');
+  assert.equal(hits[0]?.heading, 'Notes');
+  assert.equal(hits[0]?.startLine, 4);
+
+  // Agent directory listing exposes CSV, TSV, XLSX, and ODS while keeping lock files out.
+  await runWithFolderRoot(root, async () => {
+    const top = await listImmediateDirectoryAsync();
+    assert.deepEqual(top.map((entry) => entry.name), ['tables']);
+    const listed = await listImmediateDirectoryAsync('tables');
+    assert.deepEqual(
+      listed.map((entry) => entry.name),
+      ['clients.csv', 'model.xlsx', 'rates.tsv', 'spareparts.ods'],
+    );
+  });
+});

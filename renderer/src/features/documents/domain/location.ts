@@ -23,6 +23,8 @@ export interface DocumentSearchTarget extends FindOptions {
   query: string;
   /** Ask Agent snapshots contain Markdown, unlike a reply's text citation. */
   quoteFormat?: 'markdown';
+  /** Worksheet name when a search hit lives inside an XLSX/ODS workbook. */
+  sheet?: string;
 }
 
 /** A cited passage: its first occurrence, found as the reader would type it. */

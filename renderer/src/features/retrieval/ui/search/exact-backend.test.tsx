@@ -202,6 +202,36 @@ describe('exact search navigation intents', () => {
     });
   });
 
+  it('carries worksheet location and renders Sheet · Row for spreadsheet matches', async () => {
+    const { rows } = await fetchRows(
+      result({
+        files: [
+          file({
+            matches: [match({ line: 4, sheet: 'Notes', text: 'Second sheet' })],
+            source: { folderPath: FOLDER, path: 'data/model.xlsx' },
+          }),
+        ],
+      }),
+      'Second',
+    );
+
+    renderRows(rows);
+
+    expect(screen.getByText('Notes · Row 4')).not.toBeNull();
+    expect(rows.intent(0)).toEqual({
+      source: { folderPath: FOLDER, path: 'data/model.xlsx' },
+      target: {
+        caseSensitive: true,
+        line: 4,
+        occurrenceIndex: 0,
+        query: 'Second',
+        sheet: 'Notes',
+        wholeWord: false,
+      },
+      type: 'open-search-source',
+    });
+  });
+
   it('has nowhere to send a row that is not there', async () => {
     const { rows } = await fetchRows(result());
 

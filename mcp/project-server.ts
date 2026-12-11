@@ -220,11 +220,19 @@ function annotateSearchHitsForMcp(hits: unknown[]): unknown[] {
     if (!hit || typeof hit !== 'object' || Array.isArray(hit)) return hit;
     const obj = hit as Record<string, unknown>;
     const fileName = typeof obj.fileName === 'string' ? obj.fileName : '';
-    if (!/\.pdf$/i.test(fileName)) return hit;
-    return {
-      ...obj,
-      read_hint: 'Use read_file on this PDF path; StashBase returns extracted Markdown when conversion has completed.',
-    };
+    if (/\.pdf$/i.test(fileName)) {
+      return {
+        ...obj,
+        read_hint: 'Use read_file on this PDF path; StashBase returns extracted Markdown when conversion has completed.',
+      };
+    }
+    if (/\.(?:xlsx|ods)$/i.test(fileName)) {
+      return {
+        ...obj,
+        read_hint: 'Use read_file on this workbook path; StashBase returns Markdown tables of its visible worksheets.',
+      };
+    }
+    return hit;
   });
 }
 

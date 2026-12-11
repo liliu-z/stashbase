@@ -43,6 +43,7 @@ interface ExactGroup {
 }
 
 function matchLocation(match: ExactSearchMatch): string {
+  if (match.sheet) return `${match.sheet} · Row ${match.line}`;
   if (match.pdfPage) return `Page ${match.pdfPage}`;
   return `Line ${match.line}`;
 }
