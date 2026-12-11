@@ -23,6 +23,7 @@ export function GalleryOverlay({
   onClose,
   onCopy,
   onOpen,
+  onOpenExternal,
   open,
 }: {
   copying: boolean;
@@ -34,6 +35,7 @@ export function GalleryOverlay({
   onClose(): void;
   onCopy(entry: GalleryEntry): void;
   onOpen(entry: GalleryEntry): void;
+  onOpenExternal?: ((href: string) => void) | undefined;
   open: boolean;
 }) {
   return (
@@ -44,9 +46,7 @@ export function GalleryOverlay({
       >
         <DialogHeader className="shrink-0">
           <DialogTitle>Templates</DialogTitle>
-          <DialogDescription>
-            Modular templates you can use on their own or combine in a new project.
-          </DialogDescription>
+          <DialogDescription>Use one or more in a new project.</DialogDescription>
         </DialogHeader>
         <GalleryIndexRecovery recovery={recovery} />
         {unavailable && (
@@ -61,6 +61,7 @@ export function GalleryOverlay({
             entry={entry}
             onBack={onBack}
             onCopy={onCopy}
+            onOpenExternal={onOpenExternal}
           />
         ) : (
           <div className="min-h-0 flex-1 overflow-y-auto">

@@ -16,6 +16,7 @@ function published(overrides: Partial<GalleryEntry> = {}): GalleryEntry {
   return {
     about: null,
     author: null,
+    authorUrl: null,
     category: 'writing',
     description: 'Published introduction',
     dir: 'linkedin-posts',

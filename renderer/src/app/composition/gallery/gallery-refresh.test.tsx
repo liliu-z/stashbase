@@ -30,10 +30,11 @@ it('uses the refreshed module for an already-open detail and create action', asy
       <Shop port={{ loadIndex: () => response }} onUse={onUse} />
     </Providers>,
   );
-  fireEvent.click(screen.getByRole('button', { name: /LinkedIn Posts/ }));
+  fireEvent.click(screen.getByRole('button', { name: /LinkedIn Ghostwriter/ }));
   const updated: GalleryEntry = {
     about: null,
-    author: 'liliu-z',
+    author: null,
+    authorUrl: null,
     category: 'writing',
     description: 'Updated description',
     dir: 'linkedin-posts',
@@ -73,7 +74,7 @@ it('removes the action when publication withdraws the selected module', async ()
       <Shop port={{ loadIndex: () => response }} onUse={vi.fn()} />
     </Providers>,
   );
-  fireEvent.click(screen.getByRole('button', { name: /LinkedIn Posts/ }));
+  fireEvent.click(screen.getByRole('button', { name: /LinkedIn Ghostwriter/ }));
   await act(async () => publish([]));
   await screen.findByText(/This template is no longer available/);
   expect(screen.queryByRole('button', { name: 'Use in new project' })).toBeNull();

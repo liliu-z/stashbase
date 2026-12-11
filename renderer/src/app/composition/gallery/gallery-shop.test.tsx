@@ -23,7 +23,8 @@ afterEach(cleanup);
 
 const LINKEDIN: GalleryEntry = {
   about: 'Why I made this.\n\nWhat is in it, and who it is for.',
-  author: 'liliu-z',
+  author: null,
+  authorUrl: null,
   category: 'writing',
   description: 'Draft LinkedIn posts in your voice.',
   dir: 'linkedin-posts',
@@ -35,7 +36,8 @@ const LINKEDIN: GalleryEntry = {
 
 const RESEARCH: GalleryEntry = {
   about: 'Track papers and compare findings.',
-  author: null,
+  author: 'Alex Chen',
+  authorUrl: 'https://github.com/alexchen',
   category: 'research',
   description: 'Build a paper wiki in your project.',
   dir: 'paper-wiki',
@@ -73,12 +75,14 @@ function harness({
     },
   });
   dependencies.project.api = dependencies.workspace.adapters.project;
+  const openExternal = vi.fn(async () => true);
+  dependencies.documents.openExternal = openExternal;
   render(
     <Providers>
       <App dependencies={dependencies} />
     </Providers>,
   );
-  return { create };
+  return { create, openExternal };
 }
 
 describe('Gallery shop and composable Create project', () => {
@@ -107,7 +111,7 @@ describe('Gallery shop and composable Create project', () => {
     const page = await screen.findByRole('dialog', { name: 'Templates' });
     expect(within(page).getByRole('heading', { name: 'About' })).not.toBeNull();
     expect(within(page).getByText('Why I made this.')).not.toBeNull();
-    expect(within(page).getByText('by @liliu-z')).not.toBeNull();
+    expect(within(page).queryByText(/Contributed by/u)).toBeNull();
 
     await user.click(within(page).getByRole('button', { name: 'Use in new project' }));
     const dialog = await screen.findByRole('dialog', { name: 'Create a project' });
@@ -170,5 +174,19 @@ describe('Gallery shop and composable Create project', () => {
         expect.anything(),
       ),
     );
+  });
+
+  it('shows community attribution only inside the detail page and opens its profile link externally', async () => {
+    const { openExternal } = harness({ folderOpen: true });
+    const user = userEvent.setup();
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Templates' }));
+    const shelf = await screen.findByRole('dialog', { name: 'Templates' });
+    expect(within(shelf).queryByText(/Alex Chen/u)).toBeNull();
+
+    await user.click(within(shelf).getByRole('button', { name: /Paper Wiki/u }));
+    expect(within(shelf).getByText(/Contributed by/u)).not.toBeNull();
+    await user.click(within(shelf).getByRole('link', { name: 'Alex Chen' }));
+    expect(openExternal).toHaveBeenCalledWith('https://github.com/alexchen');
   });
 });

@@ -9,6 +9,7 @@ export interface GalleryEntry {
   /** Already pointed at the daemon proxy or server origin. */
   readonly screenshot: string | null;
   readonly author: string | null;
+  readonly authorUrl: string | null;
   readonly sourceUrl: string | null;
 }
 
@@ -23,6 +24,7 @@ export function enrichedFromSnapshot(
     ...entry,
     about: entry.about ?? bundled.about,
     author: entry.author ?? bundled.author,
+    authorUrl: entry.authorUrl ?? bundled.authorUrl,
     screenshot: entry.screenshot ?? bundled.screenshot,
     sourceUrl: entry.sourceUrl ?? bundled.sourceUrl,
   };

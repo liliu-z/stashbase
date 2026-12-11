@@ -6,6 +6,7 @@ import { enrichedFromSnapshot, type GalleryEntry } from './entry';
 const published: GalleryEntry = {
   about: null,
   author: null,
+  authorUrl: null,
   category: 'writing',
   description: 'Draft LinkedIn posts.',
   dir: 'linkedin-posts',
@@ -18,7 +19,8 @@ const published: GalleryEntry = {
 const bundled: GalleryEntry = {
   ...published,
   about: 'Why it was made.',
-  author: 'liliu-z',
+  author: 'Alex Chen',
+  authorUrl: 'https://github.com/alexchen',
   screenshot: '/api/gallery/image?src=bundled',
   sourceUrl: 'https://github.com/liliu-z/stashbase/tree/main/modules/linkedin-posts',
 };
@@ -27,7 +29,8 @@ describe('enrichedFromSnapshot', () => {
   it('fills only the slots the published module left empty', () => {
     expect(enrichedFromSnapshot(published, [bundled])).toMatchObject({
       about: 'Why it was made.',
-      author: 'liliu-z',
+      author: 'Alex Chen',
+      authorUrl: 'https://github.com/alexchen',
       screenshot: '/api/gallery/image?src=bundled',
       sourceUrl: 'https://github.com/liliu-z/stashbase/tree/main/modules/linkedin-posts',
     });

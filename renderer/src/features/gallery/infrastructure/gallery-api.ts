@@ -36,6 +36,7 @@ function toEntry(wire: GalleryModuleWire, serverOrigin: string): GalleryEntry {
   return {
     about: wire.about ?? null,
     author: wire.author ?? null,
+    authorUrl: wire.authorUrl ?? null,
     category: wire.category,
     description: wire.description,
     dir: wire.dir,

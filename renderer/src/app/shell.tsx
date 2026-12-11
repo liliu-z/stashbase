@@ -222,6 +222,7 @@ function WorkspaceWindow() {
     (mod) => entry.createWithModules([mod.id], mod.name),
     entry.isPending,
     activeFolder?.path ?? null,
+    (href) => void dependencies.documents.openExternal(href),
   );
   const updateNotice = useUpdateNotice(dependencies.updates);
   const updatePreview = useUpdatePreview(import.meta.env.DEV);

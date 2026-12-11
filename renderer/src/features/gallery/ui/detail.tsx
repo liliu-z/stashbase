@@ -2,7 +2,6 @@
  *  from. The reasoning behind the order of the page sits on the component. */
 import { ArrowLeft } from 'lucide-react';
 
-import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import type { GalleryEntry } from '@/features/gallery/domain/entry';
 import { useShape } from '@/lib/shape-context';
@@ -111,11 +110,13 @@ export function GalleryEntryPage({
   entry,
   onBack,
   onCopy,
+  onOpenExternal,
 }: {
   copying: boolean;
   entry: GalleryEntry;
   onBack(): void;
   onCopy(entry: GalleryEntry): void;
+  onOpenExternal?: ((href: string) => void) | undefined;
 }) {
   return (
     <div className="flex min-h-0 flex-1 flex-col">
@@ -123,20 +124,9 @@ export function GalleryEntryPage({
        * left and the introduction beside it, so one template reads the same
        * in both places. */}
       <div className="mb-6 min-w-0 shrink-0">
-        <div className="flex flex-wrap items-center gap-2">
-          <h3 className="m-0 text-title font-semibold tracking-tight text-foreground">
-            {entry.name}
-          </h3>
-          {/* The same badge the card carried, so the shelf and the page
-           * agree about what this is. */}
-          <Badge color="gray" size="compact">
-            {entry.category}
-          </Badge>
-          <span className="font-mono text-caption text-muted-foreground">{entry.dir}/</span>
-          {entry.author && (
-            <span className="text-caption text-muted-foreground">by @{entry.author}</span>
-          )}
-        </div>
+        <h3 className="m-0 text-title font-semibold tracking-tight text-foreground">
+          {entry.name}
+        </h3>
         <p className="m-0 mt-1.5 text-body leading-relaxed text-muted-foreground">
           {entry.description}
         </p>
@@ -188,6 +178,31 @@ export function GalleryEntryPage({
               </p>
             )}
           </Section>
+          {entry.author && (
+            <p className="m-0 pt-2 text-caption text-muted-foreground">
+              Contributed by{' '}
+              {entry.authorUrl ? (
+                <a
+                  className="text-foreground/80 underline decoration-border underline-offset-2 transition-colors hover:text-foreground hover:decoration-foreground"
+                  href={entry.authorUrl}
+                  onClick={
+                    onOpenExternal
+                      ? (event) => {
+                          event.preventDefault();
+                          if (entry.authorUrl) onOpenExternal(entry.authorUrl);
+                        }
+                      : undefined
+                  }
+                  rel="noreferrer"
+                  target="_blank"
+                >
+                  {entry.author}
+                </a>
+              ) : (
+                <span className="text-foreground/80">{entry.author}</span>
+              )}
+            </p>
+          )}
         </div>
       </div>
 

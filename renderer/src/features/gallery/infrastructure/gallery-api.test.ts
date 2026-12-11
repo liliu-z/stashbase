@@ -36,6 +36,7 @@ describe('gallery index adapter', () => {
       {
         about: 'Why I made this.',
         author: null,
+        authorUrl: null,
         category: 'writing',
         description: 'Draft LinkedIn posts.',
         dir: 'linkedin-posts',

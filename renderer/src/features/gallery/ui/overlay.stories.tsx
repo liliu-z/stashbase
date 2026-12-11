@@ -9,7 +9,8 @@ const ENTRIES: GalleryEntry[] = [
   {
     about:
       'Post on LinkedIn consistently with a ghostwriter that draws on your shared project context and learns how you write on LinkedIn.\n\n1. Set up: say "Set me up." to share your background once, then answer two quick questions about your LinkedIn audience and topics.\n\n2. Capture ideas: say "I have an idea: …" to save a thought right away, or ask "What should I post?".\n\n3. Draft: say "Write a LinkedIn post about …" and it drafts in your voice with concrete details from your work.',
-    author: 'liliu-z',
+    author: null,
+    authorUrl: null,
     category: 'writing',
     description: 'Turn work notes and ideas into LinkedIn posts that sound like you.',
     dir: 'linkedin-posts',
@@ -21,7 +22,8 @@ const ENTRIES: GalleryEntry[] = [
   },
   {
     about: null,
-    author: null,
+    author: 'Alex Chen',
+    authorUrl: 'https://github.com/alexchen',
     category: 'research',
     description: 'A working reference for typographic detail.',
     dir: 'type-reference',

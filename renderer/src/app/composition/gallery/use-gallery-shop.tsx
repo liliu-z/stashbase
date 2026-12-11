@@ -26,6 +26,7 @@ export function useGalleryShop(
   onUseModule: (entry: GalleryEntry) => void,
   pending: boolean,
   activePath: string | null,
+  onOpenExternal?: (href: string) => void,
 ): GalleryShopCommand {
   const [open, setOpen] = useState(false);
   const [entryId, setEntryId] = useState<string | null>(null);
@@ -76,6 +77,7 @@ export function useGalleryShop(
         }}
         onCopy={handleUseModule}
         onOpen={(next) => setEntryId(next.id)}
+        onOpenExternal={onOpenExternal}
         open={open}
       />
     ),
