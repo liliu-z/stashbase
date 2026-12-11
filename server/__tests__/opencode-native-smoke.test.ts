@@ -354,6 +354,7 @@ test('pinned bundled OpenCode completes one SDK session against a fake compatibl
   assert.ok(filesystemPath.equal(session.directory, temporaryRoot),
     `SDK session scope ${JSON.stringify(session.directory)} differs from fixture ${JSON.stringify(temporaryRoot)}`);
   translator.bindSession(session.id);
+  translator.beginTurn();
   const consumed = (async () => {
     for await (const event of subscription.stream) {
       events.push(event);
@@ -781,6 +782,9 @@ test('pinned bundled OpenCode completes one SDK session against a fake compatibl
   stage = 'fresh media refusal stops without lossy recovery';
   const mediaTranslator = new OpenCodeEventTranslator();
   mediaTranslator.bindSession(attachmentsSession.id);
+  // The panel opens a turn on every prompt; this reader sees the stream only,
+  // so it must open its own turn before the native busy arrives.
+  mediaTranslator.beginTurn();
   const mediaSubscription = await client.event.subscribe({ signal: subscriptions.signal, sseMaxRetryAttempts: 1 });
   const mediaEvents: ReturnType<OpenCodeEventTranslator['translate']> = [];
   const mediaConsumed = (async () => {
@@ -822,6 +826,7 @@ test('pinned bundled OpenCode completes one SDK session against a fake compatibl
   stage = 'read media context overflow recovery';
   const readMediaTranslator = new OpenCodeEventTranslator();
   readMediaTranslator.bindSession(attachmentsSession.id);
+  readMediaTranslator.beginTurn();
   const readMediaSubscription = await client.event.subscribe({ signal: subscriptions.signal, sseMaxRetryAttempts: 1 });
   const readMediaEvents: ReturnType<OpenCodeEventTranslator['translate']> = [];
   const readMediaConsumed = (async () => {
@@ -856,6 +861,7 @@ test('pinned bundled OpenCode completes one SDK session against a fake compatibl
   });
   const overflowTranslator = new OpenCodeEventTranslator();
   overflowTranslator.bindSession(textRecoverySession.id);
+  overflowTranslator.beginTurn();
   const overflowSubscription = await client.event.subscribe({ signal: subscriptions.signal, sseMaxRetryAttempts: 1 });
   const translatedOverflow: ReturnType<OpenCodeEventTranslator['translate']> = [];
   const overflowConsumed = (async () => {
@@ -905,6 +911,7 @@ test('pinned bundled OpenCode completes one SDK session against a fake compatibl
   const skillSubscription = await client.event.subscribe({ signal: subscriptions.signal, sseMaxRetryAttempts: 1 });
   const skillTranslator = new OpenCodeEventTranslator();
   skillTranslator.bindSession(skillSession.id);
+  skillTranslator.beginTurn();
   const skillConsumed = (async () => {
     for await (const event of skillSubscription.stream) {
       skillEvents.push(event.type);

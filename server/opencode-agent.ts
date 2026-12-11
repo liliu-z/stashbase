@@ -148,6 +148,10 @@ export class OpenCodeEventTranslator {
   private sessionId: string | null = null;
   private turnActive = false;
   private nativeTurnStarted = false;
+  /** A native busy reported with no open turn. Its late frames own no surface.
+   * Only a new prompt clears it: a stopped run's idle can still arrive before
+   * its own late error, so idle is not a safe end boundary. */
+  private strayRun = false;
   private stopping = false;
   private lastFinishReason: string | undefined;
   private completion: Record<string, string | number> = {};
@@ -172,6 +176,7 @@ export class OpenCodeEventTranslator {
   beginTurn(): AgentServerEvent[] {
     if (this.turnActive) return [];
     this.turnActive = true;
+    this.strayRun = false;
     this.stopping = false;
     this.turnNumber++;
     this.nativeTurnStarted = false;
@@ -183,6 +188,13 @@ export class OpenCodeEventTranslator {
     return [{ t: 'turn-start' }];
   }
   isTurnActive(): boolean { return this.turnActive; }
+  /** Mark a busy that arrived with no open turn. Returns true once per stray
+   * run, so the session loop aborts the native work only on the first event. */
+  noteStrayBusy(): boolean {
+    if (this.strayRun) return false;
+    this.strayRun = true;
+    return true;
+  }
   diagnostic(cause?: unknown): unknown {
     return { name: 'OpenCodeTurn', code: 'OPENCODE_TURN_FAILURE',
       message: `Native model completion: ${JSON.stringify(this.completion)}`, cause };
@@ -201,11 +213,15 @@ export class OpenCodeEventTranslator {
       case 'session.status': {
         if (!this.matches(event.properties.sessionID)) return [];
         if (event.properties.status.type === 'busy') {
-          const events = this.beginTurn();
+          // Only a prompt's own beginTurn() owns a turn. A stopped native run
+          // can report busy again with no turn open; leave it to the session
+          // loop, which aborts it, and keep it out of the UI.
+          if (!this.turnActive) return [];
           this.nativeTurnStarted = true;
-          return events;
+          return [];
         }
         if (event.properties.status.type === 'retry') {
+          if (!this.turnActive) return [];
           const message = event.properties.status.message;
           if (this.retryNotices.has(message)) return [];
           this.retryNotices.add(message);
@@ -217,6 +233,9 @@ export class OpenCodeEventTranslator {
         return this.matches(event.properties.sessionID) ? this.finishTurn(false) : [];
       case 'session.error': {
         if (event.properties.sessionID && !this.matches(event.properties.sessionID)) return [];
+        // A stray run's late failure owns no surface. A later prompt clears
+        // this flag, so that turn still reports its own errors.
+        if (this.strayRun) return [];
         if (this.stopping && event.properties.error?.name === 'MessageAbortedError') return [];
         const message = nativeErrorMessage(event.properties.error);
         // OpenCode emits this before attempting compaction. It is terminal
@@ -521,6 +540,15 @@ export class OpenCodePanelSession extends AgentSessionBase {
     try {
       for await (const event of stream) {
         if (this.closed) return;
+        // Stop clears the turn before the native runtime settles. If the
+        // stopped run then reports busy with no turn open, abort that stray
+        // run instead of binding a model call to it.
+        if (event.type === 'session.status' && event.properties.status.type === 'busy'
+            && event.properties.sessionID === this.sessionId && !this.translator.isTurnActive()
+            && this.translator.noteStrayBusy()) {
+          void this.client?.session.abort({ ...DATA_REQUEST, path: { id: event.properties.sessionID } })
+            .catch((error: unknown) => log.warn('Could not abort the stray native run.', error));
+        }
         const translated = this.translator.translate(event);
         for (const item of translated) {
           if (item.t === 'permission') {
