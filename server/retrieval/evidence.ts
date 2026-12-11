@@ -1,6 +1,5 @@
 import { filesystemPath } from '../filesystem-path.ts';
-import type { SearchHit } from '../../shared/search-results.ts';
-import type { KeywordHitFile } from '../search-display.ts';
+import type { KeywordHitFile, SearchHit } from '../../shared/search-results.ts';
 
 interface SourceLocator {
   line?: number;

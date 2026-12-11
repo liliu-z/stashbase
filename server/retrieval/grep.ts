@@ -1,11 +1,10 @@
 /**
  * Keyword search in Node, without an index.
  *
- * Searches the same text MFS used to receive: direct text sources from disk
- * (HTML flattened by `analyzeHtml`) and the current, complete prepared text of
- * PDF/image/DOCX sources. Matching keeps MFS's rules so results do not change:
- * literal, smart case, whole word decided after matching, documents in
- * folder-relative path order, and the same budgets. Files are read
+ * Searches direct text sources from disk (HTML flattened by
+ * `htmlToPlaintext`) and the current, complete prepared text of PDF/image/DOCX
+ * sources. Matching is literal, smart case, whole word decided after matching,
+ * documents in folder-relative path order, with bounded work. Files are read
  * asynchronously and the event loop is yielded between files.
  */
 import fs from 'node:fs';
@@ -16,9 +15,9 @@ import { derivedNoteFor, existingDerivedFileNamesAsync } from '../derived-store.
 import { filesystemPath } from '../filesystem-path.ts';
 import { registeredFolderRootsAsync } from '../folder.ts';
 import { detectFormat, isConvertibleSource, isImageFile } from '../format.ts';
-import { analyzeHtml } from '../html.ts';
+import { htmlToPlaintext } from '../html.ts';
 import { createEventLoopYielder, isRetrievalEligiblePath, MAX_INDEXABLE_BYTES } from '../indexable.ts';
-import type { KeywordHitFile } from '../search-display.ts';
+import type { KeywordHitFile } from '../../shared/search-results.ts';
 import { decodeDirectTextBytes } from '../text-decoding.ts';
 
 export interface ExactSearchOptions {
@@ -116,10 +115,36 @@ function mergeRanges(ranges: Array<[number, number]>): Array<[number, number]> {
 
 const LINE_BREAK = /\r\n|\r|\n/g;
 
+function pdfPageMarkers(text: string): Array<{ line: number; page: number }> {
+  const markers: Array<{ line: number; page: number }> = [];
+  const lines = text.split(/\r?\n/);
+  for (let i = 0; i < lines.length; i += 1) {
+    const line = lines[i]!;
+    const marker = line.match(/stashbase-pdf-pages?:\s*(\d+)(?:\s*-\s*(\d+))?/i);
+    const pageHeading = line.match(/^#{1,6}\s+Page\s+(\d+)\b/i);
+    const page = marker ? Number(marker[1]) : pageHeading ? Number(pageHeading[1]) : NaN;
+    if (Number.isFinite(page) && page > 0) markers.push({ line: i + 1, page });
+  }
+  return markers;
+}
+
+function pdfPageForLine(markers: readonly { line: number; page: number }[], line: number): number | undefined {
+  let page: number | undefined;
+  for (const marker of markers) {
+    if (marker.line > line) break;
+    page = marker.page;
+  }
+  return page;
+}
+
 /** Split matches into 1-based lines with line-relative UTF-16 ranges. Lines
  * end at `\n`, `\r\n` or `\r`, like Python `bytes.splitlines`. The count is
- * taken before snippets drop ranges outside their window, as in MFS. */
-function matchesByLine(text: string, ranges: Array<[number, number]>): { matches: KeywordHitFile['matches']; count: number } {
+ * taken before snippets drop ranges outside their window. */
+function matchesByLine(
+  text: string,
+  ranges: Array<[number, number]>,
+  includePdfPages: boolean,
+): { matches: KeywordHitFile['matches']; count: number } {
   const lines: Array<{ start: number; end: number }> = [];
   let offset = 0;
   for (const lineBreak of text.matchAll(LINE_BREAK)) {
@@ -140,12 +165,16 @@ function matchesByLine(text: string, ranges: Array<[number, number]>): { matches
       byLine.set(line, list);
     }
   }
+  const pageMarkers = includePdfPages ? pdfPageMarkers(text) : null;
   let count = 0;
   const matches = [...byLine.entries()]
     .sort((a, b) => a[0] - b[0])
     .map(([line, lineRanges]) => {
       count += lineRanges.length;
-      return snippet(line + 1, text.slice(lines[line]!.start, lines[line]!.end), lineRanges);
+      const item = snippet(line + 1, text.slice(lines[line]!.start, lines[line]!.end), lineRanges);
+      if (!pageMarkers) return item;
+      const pdfPage = pdfPageForLine(pageMarkers, item.line);
+      return pdfPage == null ? item : { ...item, pdfPage };
     });
   return { matches, count };
 }
@@ -312,7 +341,7 @@ async function searchableText(
       // DOCX: the projection is the body text of the prepared HTML.
       const { bytes, size } = await readBounded(prepared, MAX_INDEXABLE_BYTES, scratch);
       if (size === 0 || size > MAX_INDEXABLE_BYTES) return null;
-      return withinBudget(analyzeHtml(bytes.toString('utf8')).plaintext, limit);
+      return withinBudget(htmlToPlaintext(bytes.toString('utf8')), limit);
     }
     // Prepared Markdown is the projection; read only what the budget allows.
     const { bytes, cut, size } = await readBounded(prepared, limit, scratch);
@@ -331,7 +360,7 @@ async function searchableText(
     return null;
   }
   if (Buffer.byteLength(text, 'utf8') > MAX_INDEXABLE_BYTES) return null;
-  if (detectFormat(candidate.relative) === 'html') text = analyzeHtml(text).plaintext;
+  if (detectFormat(candidate.relative) === 'html') text = htmlToPlaintext(text);
   return withinBudget(text, limit);
 }
 
@@ -380,7 +409,7 @@ export async function grepFolder(query: string, folderRoot: string, options: Exa
     const kept = found.slice(0, allowed);
     matchesSeen += kept.length;
     if (kept.length > 0) {
-      const { matches, count } = matchesByLine(source.text, mergeRanges(kept));
+      const { matches, count } = matchesByLine(source.text, mergeRanges(kept), candidate.convertible && /\.pdf$/i.test(candidate.relative));
       if (count > 0) files.push({ path: candidate.relative, matches, totalMatches: count });
     }
     if (matchesSeen >= GREP_BUDGET.maxMatches) {

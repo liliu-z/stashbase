@@ -1,6 +1,7 @@
 import { IndexDecisionError, type IndexDecisionPort } from '@/features/retrieval/application/ports';
 import { request, send, type TransportRequest } from '@/platform/http/classify';
 import type { HttpClient } from '@/platform/http/client';
+import { folderSyncPath } from '@/platform/http/endpoints';
 import {
   indexStatusAcknowledgementSchema,
   indexStatusFailureSchema,
@@ -28,8 +29,7 @@ export function createIndexDecisionAdapter(client: HttpClient): IndexDecisionPor
       });
     },
     async resync(folderPath, signal) {
-      const query = new URLSearchParams({ folder: folderPath, fresh: 'true' });
-      await send(client, decision(`/api/sync?${query}`, undefined, signal));
+      await send(client, decision(folderSyncPath(folderPath, { fresh: true }), undefined, signal));
     },
   };
 }

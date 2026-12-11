@@ -13,7 +13,7 @@ export interface PreparationStatusPort {
 export interface PreparationControlPort {
   /** Queue or promote DOCX preparation on open. Never destructive. */
   prepare(source: SourceReference, signal: AbortSignal): Promise<void>;
-  reprocess(source: SourceReference, signal: AbortSignal): Promise<'conversion' | 'index'>;
+  reprocess(source: SourceReference, signal: AbortSignal): Promise<'conversion'>;
   cancel(source: SourceReference, signal: AbortSignal): Promise<boolean>;
   /** Reconcile one folder with its disk. A known write requests a fresh scan.
    *  Resolves false when the sync was cut short. */

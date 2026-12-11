@@ -11,7 +11,6 @@ import { createRetrieval } from './index.ts';
 test('Retrieval normalizes keyword matches into flat visible-source evidence', async () => {
   const folderRoot = filesystemPath.absolute('/project');
   const retrieval = createRetrieval({
-    sourceAvailable: async () => true,
     grep: async () => ({
       files: [{
         path: 'notes/brief.md', totalMatches: 2,
@@ -38,7 +37,6 @@ test('Retrieval normalizes keyword matches into flat visible-source evidence', a
 
 test('Retrieval applies top_k to keyword evidence and reports truncation', async () => {
   const retrieval = createRetrieval({
-    sourceAvailable: async () => true,
     grep: async () => ({
       files: [{
         path: 'notes/brief.md', totalMatches: 2,
@@ -66,7 +64,6 @@ test('Retrieval applies top_k to keyword evidence and reports truncation', async
 test('Retrieval passes exact scope and source filters to keyword search', async () => {
   let options: ExactSearchOptions | undefined;
   const retrieval = createRetrieval({
-    sourceAvailable: async () => true,
     grep: async (_query, _folder, requested) => {
       options = requested;
       return { files: [], truncated: false };
@@ -170,19 +167,4 @@ test('keyword retrieval rejects deleted, cancelled, failed, stale, and incomplet
   } finally {
     fs.rmSync(home, { recursive: true, force: true });
   }
-});
-
-test('availability checks each visible source once and filters before keyword top_k', async () => {
-  const checked: string[] = [];
-  const retrieval = createRetrieval({
-    sourceAvailable: async (source) => { checked.push(source); return source.endsWith('/live.md'); },
-    grep: async () => ({ files: ['gone.md', 'live.md'].map((name) => ({
-      path: name, totalMatches: 2,
-      matches: [1, 2].map((line) => ({ line, text: 'needle', ranges: [[0, 6] as [number, number]] })),
-    })), truncated: false }),
-  });
-  const result = await retrieval.search({ query: 'needle', folderRoot: '/project', topK: 1 });
-  assert.equal(checked.length, 2);
-  assert.equal(result.evidence[0]?.sourcePath, filesystemPath.absolute('/project/live.md'));
-  assert.equal(result.truncated, true);
 });

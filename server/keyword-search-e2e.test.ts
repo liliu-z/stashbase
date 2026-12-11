@@ -14,8 +14,6 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
-import { blake3 } from '@noble/hashes/blake3.js';
-import { bytesToHex } from '@noble/hashes/utils.js';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { createProjectMcpServer } from '../mcp/project-server.ts';
@@ -206,7 +204,7 @@ function seedPreparedPdf(localDataRoot: string, pdfPath: string, derivedMarkdown
   fs.utimesSync(pdfPath, sourceTime, sourceTime);
 
   const canonical = filesystemPath.absolute(pdfPath);
-  const key = bytesToHex(blake3(new TextEncoder().encode(canonical))).slice(0, 32);
+  const key = crypto.createHash('sha256').update(canonical).digest('hex').slice(0, 32);
   const derivedRoot = path.join(localDataRoot, 'derived.nosync');
   fs.mkdirSync(derivedRoot, { recursive: true });
   const manifestFile = path.join(derivedRoot, 'manifest.json');

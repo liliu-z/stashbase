@@ -9,6 +9,7 @@ import {
   type TransportRequest,
 } from '@/platform/http/classify';
 import type { HttpClient } from '@/platform/http/client';
+import { folderSyncPath } from '@/platform/http/endpoints';
 import { folderSyncResponseSchema } from '@/protocols/http/index-status';
 import {
   preparationAcknowledgementSchema,
@@ -80,10 +81,8 @@ export function createPreparationControlAdapter(client: HttpClient): Preparation
       return parsed.cancelled;
     },
     async sync(folderPath, signal, options) {
-      const query = new URLSearchParams({ folder: folderPath });
-      if (options?.fresh) query.set('fresh', 'true');
       const parsed = await request(client, {
-        ...control(`/api/sync?${query}`, undefined, signal),
+        ...control(folderSyncPath(folderPath, options), undefined, signal),
         schema: folderSyncResponseSchema,
       });
       return parsed.cancelled !== true;

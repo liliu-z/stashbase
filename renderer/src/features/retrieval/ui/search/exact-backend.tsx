@@ -1,11 +1,7 @@
 /**
- * The exact-text search backend.
- *
- * It owns the request it sends, the occurrence rows it renders, and the
- * evidence highlighting that makes a match readable. The surface knows only
- * the `SearchBackend` record this module returns.
+ * Keyword search request and occurrence row rendering.
  */
-import { TextSearch } from 'lucide-react';
+import type { ReactNode } from 'react';
 
 import { CommandItem } from '@/components/ui/command-menu';
 import type { ExactSearchPort } from '@/features/retrieval/application/ports';
@@ -18,12 +14,26 @@ import {
   type ExactSearchOccurrence,
   type ExactSearchRequest,
   type ExactSearchResult,
+  type SearchNavigationIntent,
 } from '@/features/retrieval/domain/exact-search';
+import type { DebouncedLane } from '@/features/retrieval/hooks/use-debounced-query';
 
-import type { SearchBackend, SearchRows } from './backend';
 import { rowLabel, SourceName } from './row';
 
-const EXACT_DELAY_MS = 160;
+export const EXACT_DELAY_MS = 160;
+
+export interface SearchRowsView {
+  readonly activeIndex: number;
+  readonly onOpen: (index: number) => void;
+  readonly rowId: (index: number) => string;
+}
+
+export interface SearchRows {
+  readonly count: number;
+  readonly intent: (index: number) => SearchNavigationIntent | null;
+  readonly note: string | null;
+  readonly render: (view: SearchRowsView) => ReactNode;
+}
 
 interface ExactGroup {
   readonly occurrences: readonly ExactSearchOccurrence[];
@@ -53,8 +63,7 @@ function Evidence({ occurrence }: { occurrence: ExactSearchOccurrence }) {
   );
 }
 
-/** Occurrences outside the searched folder never reach the reader, whatever
- *  the daemon answered. */
+/** Occurrences outside the searched folder never reach the reader. */
 function groupOccurrences(result: ExactSearchResult, folderPath: string): ExactGroup[] {
   const groups: ExactGroup[] = [];
   let start = 0;
@@ -134,30 +143,21 @@ function exactRows(
   };
 }
 
-/** Keyword search: always available, because it never consults the AI
- *  Index. A capital letter in the query makes the match case-sensitive. */
-export function exactSearchBackend(api: ExactSearchPort): SearchBackend {
+/** Build the debounced search lane for one trimmed query. A capital letter
+ *  makes the match case-sensitive. */
+export function exactSearchLane(
+  api: ExactSearchPort,
+  folderPath: string,
+  query: string,
+): DebouncedLane<SearchRows> {
+  const request: ExactSearchRequest = {
+    caseSensitive: /[A-Z]/u.test(query),
+    folderPath,
+    query,
+    wholeWord: false,
+  };
   return {
-    delayMs: EXACT_DELAY_MS,
-    emptyMessage: 'No exact matches.',
-    icon: TextSearch,
-    id: 'exact',
-    label: 'By keyword',
-    lane: ({ folderPath, query }) => {
-      const request: ExactSearchRequest = {
-        caseSensitive: /[A-Z]/u.test(query),
-        folderPath,
-        query,
-        wholeWord: false,
-      };
-      return {
-        fetch: async (signal) => exactRows(await api.search(request, signal), request, folderPath),
-        key: retrievalQueryKeys.exact(request),
-      };
-    },
-    placeholder: 'Search',
-    resultsLabel: 'Keyword search results',
-    surfaceLabel: 'Exact workspace search',
-    tabTitle: 'Match the exact text you type',
+    fetch: async (signal) => exactRows(await api.search(request, signal), request, folderPath),
+    key: retrievalQueryKeys.exact(request),
   };
 }

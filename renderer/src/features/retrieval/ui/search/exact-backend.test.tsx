@@ -12,8 +12,7 @@ import type {
 } from '@/features/retrieval/domain/exact-search';
 import { exactSearchApi } from '@/test/fakes/retrieval';
 
-import type { SearchRows } from './backend';
-import { exactSearchBackend } from './exact-backend';
+import { exactSearchLane, type SearchRows } from './exact-backend';
 
 const FOLDER = '/Library/Research';
 
@@ -39,10 +38,10 @@ function searchApi(answer: ExactSearchResult): ExactSearchPort {
   return exactSearchApi({ search: vi.fn(async () => answer) });
 }
 
-/** Runs the backend's own lane end to end and hands back the rows it built. */
+/** Runs the exact search lane end to end and hands back the rows it built. */
 async function fetchRows(answer: ExactSearchResult, query = 'alpha') {
   const api = searchApi(answer);
-  const lane = exactSearchBackend(api).lane({ folderPath: FOLDER, query });
+  const lane = exactSearchLane(api, FOLDER, query);
   const rows = await lane.fetch(AbortSignal.abort());
   return { api, key: lane.key, rows };
 }
@@ -64,16 +63,7 @@ function renderRows(rows: SearchRows, activeIndex = 0) {
 
 afterEach(cleanup);
 
-describe('exact search backend', () => {
-  it('names itself and its empty answer', () => {
-    const backend = exactSearchBackend(exactSearchApi());
-
-    expect(backend.id).toBe('exact');
-    expect(backend.label).toBe('By keyword');
-    expect(backend.tabTitle).toBe('Match the exact text you type');
-    expect(backend.emptyMessage).toBe('No exact matches.');
-  });
-
+describe('exact search lane', () => {
   it('makes a query with a capital letter case-sensitive and keys the request by it', async () => {
     const lower = await fetchRows(result(), 'alpha');
     const upper = await fetchRows(result(), 'Alpha');

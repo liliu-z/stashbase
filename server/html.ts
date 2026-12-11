@@ -22,7 +22,7 @@ export interface HtmlAnalysis {
   plaintext: string;
 }
 
-export function analyzeHtml(html: string): HtmlAnalysis {
+export function htmlToPlaintext(html: string): string {
   // Single combined regex walks heading elements and skips non-indexable
   // blocks (script/style/noscript/template) in one pass, so each heading
   // starts a section of the plaintext.
@@ -50,9 +50,13 @@ export function analyzeHtml(html: string): HtmlAnalysis {
   const tailText = collapseWhitespace(htmlToText(indexableSegments.join('')));
   if (tailText) plaintextParts.push(tailText);
 
+  return plaintextParts.join('\n').trim();
+}
+
+export function analyzeHtml(html: string): HtmlAnalysis {
   return {
     preparedHtml: addScrollBootstrap(addViewerScrollbar(html)),
-    plaintext: plaintextParts.join('\n').trim(),
+    plaintext: htmlToPlaintext(html),
   };
 }
 

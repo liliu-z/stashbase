@@ -1,15 +1,17 @@
 /**
  * Source-oriented retrieval.
  *
- * Keyword search (Node, `grep.ts`) stays a private adapter. Callers receive
- * one flat evidence model keyed by the visible, absolute source path;
- * prepared representations never cross this seam.
+ * Keyword search (Node, `grep.ts`) reads visible sources and current prepared
+ * text directly without an index. Callers receive one flat evidence model keyed
+ * by the visible, absolute source path; prepared representations never cross
+ * this seam.
  */
+import { filesystemPath } from '../filesystem-path.ts';
 import { searchExtensionsForTypes } from '../format.ts';
+import type { KeywordHitFile } from '../../shared/search-results.ts';
 import type { SearchTypeCategory } from '../../shared/search-types.ts';
+import type { SourceEvidence } from './evidence.ts';
 import { grepFolder, type ExactSearchOptions } from './grep.ts';
-import { visibleKeywordEvidence } from './keyword.ts';
-import { availableEvidence, sourceAvailable } from './availability.ts';
 
 export { keywordFilesFromEvidence, searchHitsFromEvidence } from './evidence.ts';
 
@@ -30,24 +32,42 @@ interface RetrievalQuery {
 }
 
 interface RetrievalResult {
-  evidence: import('./evidence.ts').SourceEvidence[];
+  evidence: SourceEvidence[];
   availability: RetrievalAvailability;
   truncated: boolean;
 }
 
 export interface RetrievalDependencies {
-  sourceAvailable: typeof sourceAvailable;
-  grep: (query: string, folderRoot: string, opts: ExactSearchOptions) => Promise<{ files: import('../search-display.ts').KeywordHitFile[]; truncated: boolean }>;
+  grep: (query: string, folderRoot: string, opts: ExactSearchOptions) => Promise<{ files: KeywordHitFile[]; truncated: boolean }>;
 }
 
 const productionDependencies: RetrievalDependencies = {
-  sourceAvailable,
   grep: grepFolder,
 };
 
 /** The retrieval module interface shared by UI routes and project/MCP operations. */
 export interface Retrieval {
   search(query: RetrievalQuery): Promise<RetrievalResult>;
+}
+
+function keywordEvidence(files: KeywordHitFile[], folderRoot: string): SourceEvidence[] {
+  const evidence: SourceEvidence[] = [];
+  for (const file of files) {
+    const sourcePath = filesystemPath.absolute(file.path, folderRoot);
+    for (const match of file.matches) {
+      evidence.push({
+        sourcePath,
+        snippet: match.text,
+        ranges: match.ranges,
+        sourceMatchCount: file.totalMatches,
+        locator: {
+          line: match.line,
+          ...(match.pdfPage == null ? {} : { page: match.pdfPage }),
+        },
+      });
+    }
+  }
+  return evidence;
 }
 
 export function createRetrieval(overrides: Partial<RetrievalDependencies> = {}): Retrieval {
@@ -63,7 +83,7 @@ export function createRetrieval(overrides: Partial<RetrievalDependencies> = {}):
         extensions: searchExtensionsForTypes(query.types ?? []) ?? undefined,
         ...(query.signal ? { signal: query.signal } : {}),
       });
-      const allEvidence = await availableEvidence(visibleKeywordEvidence(result.files, query.folderRoot), query.folderRoot, deps.sourceAvailable);
+      const allEvidence = keywordEvidence(result.files, query.folderRoot);
       const limit = query.topK == null ? undefined : Math.max(1, Math.floor(query.topK));
       const evidence = limit == null ? allEvidence : allEvidence.slice(0, limit);
       const truncated = result.truncated || evidence.length < allEvidence.length;

@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import { detectFormat } from './format.ts';
 import { SCHEDULE_FILE_NAME } from '../shared/protocols/http/scheduled-tasks.ts';
-import { analyzeHtml } from './html.ts';
+import { htmlToPlaintext } from './html.ts';
 import { decodeDirectTextBytes } from './text-decoding.ts';
 
 /** Directories that are usually generated, dependency caches, VCS state,
@@ -180,7 +180,7 @@ export function hasNoExtractableText(absPath: string): boolean {
   try {
     const content = decodeDirectTextBytes(absPath, fs.readFileSync(absPath));
     noText = format === 'html'
-      ? analyzeHtml(content).plaintext.length === 0
+      ? htmlToPlaintext(content).length === 0
       : content.trim().length === 0;
   } catch { /* unreadable — let the indexing path surface the error */ }
   noTextCache.delete(absPath);
