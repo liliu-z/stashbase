@@ -270,3 +270,37 @@ export function cellMatchesQuery(
   }
   return false;
 }
+
+/** Wraps a find-match cursor around a table match list and reports its 1-based status. */
+export function selectTableMatch<T>(
+  matches: readonly T[],
+  index: number,
+  onSelect: (match: T) => void,
+): { current: number; nextIndex: number; total: number } {
+  if (matches.length === 0) return { current: 0, nextIndex: -1, total: 0 };
+  const wrapped = ((index % matches.length) + matches.length) % matches.length;
+  const target = matches[wrapped];
+  if (!target) return { current: 0, nextIndex: -1, total: 0 };
+  onSelect(target);
+  return { current: wrapped + 1, nextIndex: wrapped, total: matches.length };
+}
+
+/** Shared step-navigation and query handlers for tabular Find views. */
+export function tableFindStepHandlers(
+  indexRef: { current: number },
+  focusMatch: (index: number) => { current: number; total: number },
+  onClear: () => void,
+) {
+  return {
+    close() {
+      indexRef.current = -1;
+      onClear();
+    },
+    next() {
+      return focusMatch(indexRef.current + 1);
+    },
+    previous() {
+      return focusMatch(indexRef.current - 1);
+    },
+  };
+}

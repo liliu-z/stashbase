@@ -1,3 +1,5 @@
+/** Settings feature ports: account, agent runtimes, appearance, billing, MCP,
+ *  referrals, speech, telemetry, and updates. */
 import type {
   AccountOffer,
   HostedAccount,

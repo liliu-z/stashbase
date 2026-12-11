@@ -275,14 +275,16 @@ describe('Agent context composer', () => {
     expect(screen.getByRole('button', { name: 'Remove notes.md' })).not.toBeNull();
   });
 
-  it('includes no current document without a listed, readable source from this folder', () => {
+  it('includes listed generic files for native fallback, but never unlisted or foreign-folder files', () => {
     const { showDocument } = renderComposer({ activeSource: null });
     showDocument({ folderPath: SCOPE.path, path: 'data.bin' });
-    showDocument({ folderPath: SCOPE.path, path: 'unlisted.md' });
-    showDocument({ folderPath: '/project/Plans', path: 'notes.md' });
+    expect(screen.getByRole('button', { name: 'Remove data.bin' })).not.toBeNull();
 
-    for (const name of ['data.bin', 'unlisted.md', 'notes.md'])
-      expect(screen.queryByRole('button', { name: `Remove ${name}` })).toBeNull();
+    showDocument({ folderPath: SCOPE.path, path: 'unlisted.md' });
+    expect(screen.queryByRole('button', { name: 'Remove unlisted.md' })).toBeNull();
+
+    showDocument({ folderPath: '/project/Plans', path: 'notes.md' });
+    expect(screen.queryByRole('button', { name: 'Remove notes.md' })).toBeNull();
   });
 
   it('captures the visible document before a first-send access gate can hold the request', async () => {

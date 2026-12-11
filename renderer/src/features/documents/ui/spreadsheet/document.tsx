@@ -11,6 +11,8 @@ import type {
 } from '@/features/documents/domain/generic-preview';
 import {
   cellMatchesQuery,
+  selectTableMatch,
+  tableFindStepHandlers,
   counted,
   formulaKey,
   tableSelectionText,
@@ -58,21 +60,18 @@ export function SpreadsheetDocument({
     const owner = findOwnerRef.current;
 
     const focusMatch = (index: number) => {
-      const list = matchesRef.current;
-      if (list.length === 0) return { current: 0, total: 0 };
-      const wrapped = ((index % list.length) + list.length) % list.length;
-      indexRef.current = wrapped;
-      const target = list[wrapped];
-      if (!target) return { current: 0, total: 0 };
-      nonceRef.current += 1;
-      setSelected(target.sheet);
-      setFocused({
-        column: target.column,
-        nonce: nonceRef.current,
-        row: target.row,
-        sheet: target.sheet,
+      const result = selectTableMatch(matchesRef.current, index, (target) => {
+        nonceRef.current += 1;
+        setSelected(target.sheet);
+        setFocused({
+          column: target.column,
+          nonce: nonceRef.current,
+          row: target.row,
+          sheet: target.sheet,
+        });
       });
-      return { current: wrapped + 1, total: list.length };
+      indexRef.current = result.nextIndex;
+      return { current: result.current, total: result.total };
     };
 
     const collectMatches = (
@@ -95,11 +94,10 @@ export function SpreadsheetDocument({
     };
 
     return navigation.claimFind(tabId, owner, {
-      close() {
+      ...tableFindStepHandlers(indexRef, focusMatch, () => {
         matchesRef.current = [];
-        indexRef.current = -1;
         setFocused(null);
-      },
+      }),
       locateTarget(target) {
         const found = collectMatches(target.query, target);
         matchesRef.current = found;
@@ -125,16 +123,10 @@ export function SpreadsheetDocument({
         if (onSheet >= 0) return focusMatch(onSheet);
         return focusMatch(Math.min(Math.max(0, target.occurrenceIndex), found.length - 1));
       },
-      next() {
-        return focusMatch(indexRef.current + 1);
-      },
-      previous() {
-        return focusMatch(indexRef.current - 1);
-      },
       setQuery(query, options) {
         matchesRef.current = collectMatches(query, options);
         indexRef.current = -1;
-        return matchesRef.current.length > 0 ? focusMatch(0) : { current: 0, total: 0 };
+        return focusMatch(0);
       },
     });
   }, [active, navigation, tabId, workbook]);

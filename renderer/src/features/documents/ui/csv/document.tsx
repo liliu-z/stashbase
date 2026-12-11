@@ -20,6 +20,8 @@ import { isDocumentDirty } from '@/features/documents/domain/document';
 import type { DocumentSelection } from '@/features/documents/domain/selection';
 import {
   cellMatchesQuery,
+  selectTableMatch,
+  tableFindStepHandlers,
   counted,
   DELIMITER_NAMES,
   tableSelectionText,
@@ -88,15 +90,12 @@ export function CsvDocument({
     const controller = new AbortController();
 
     const focusMatch = (index: number) => {
-      const list = matchesRef.current;
-      if (list.length === 0) return { current: 0, total: 0 };
-      const wrapped = ((index % list.length) + list.length) % list.length;
-      indexRef.current = wrapped;
-      const target = list[wrapped];
-      if (!target) return { current: 0, total: 0 };
-      nonceRef.current += 1;
-      setFocusCell({ column: target.column, nonce: nonceRef.current, row: target.row });
-      return { current: wrapped + 1, total: list.length };
+      const result = selectTableMatch(matchesRef.current, index, (target) => {
+        nonceRef.current += 1;
+        setFocusCell({ column: target.column, nonce: nonceRef.current, row: target.row });
+      });
+      indexRef.current = result.nextIndex;
+      return { current: result.current, total: result.total };
     };
 
     const scanRows = async (
@@ -120,11 +119,10 @@ export function CsvDocument({
     };
 
     const release = navigation.claimFind(runtime.scope.id, owner, {
-      close() {
+      ...tableFindStepHandlers(indexRef, focusMatch, () => {
         matchesRef.current = [];
-        indexRef.current = -1;
         setFocusCell(null);
-      },
+      }),
       async locateTarget(target) {
         if (tablePage.rowCount === 0) return { current: 0, total: 0 };
         const hintedRow =
@@ -144,18 +142,12 @@ export function CsvDocument({
         if (found.length === 0) return { current: 0, total: 0 };
         return focusMatch(Math.min(Math.max(0, target.occurrenceIndex), found.length - 1));
       },
-      next() {
-        return focusMatch(indexRef.current + 1);
-      },
-      previous() {
-        return focusMatch(indexRef.current - 1);
-      },
       async setQuery(query, options) {
         if (tablePage.rowCount === 0) return { current: 0, total: 0 };
         const scanEnd = Math.min(tablePage.rowCount - 1, TABLE_FIND_SCAN_LIMIT - 1);
         matchesRef.current = await scanRows(query, options, 0, scanEnd);
         indexRef.current = -1;
-        return matchesRef.current.length > 0 ? focusMatch(0) : { current: 0, total: 0 };
+        return focusMatch(0);
       },
     });
     return () => {

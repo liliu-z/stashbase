@@ -118,10 +118,14 @@ describe('mention suggestion rows', () => {
     expect(view().rows.map((row) => row.key)).toContain('folder:docs');
   });
 
-  it('never suggests a file the project will not index', () => {
+  it('includes listed generic files for native fallback and excludes unlisted queries', () => {
     const { open, view } = setup();
     open(mention('archive'));
 
+    expect(view().rows.map((row) => row.key)).toEqual(['file:archive.zip']);
+    expect(view().open).toBe(true);
+
+    open(mention('unlisted'));
     expect(view().rows).toEqual([]);
     expect(view().open).toBe(false);
   });
