@@ -15,16 +15,14 @@ const bundledId = GALLERY_SNAPSHOT[0]?.id ?? '';
 function published(overrides: Partial<GalleryEntry> = {}): GalleryEntry {
   return {
     about: null,
-    category: 'course',
-
+    author: null,
+    category: 'writing',
     description: 'Published introduction',
-
+    dir: 'linkedin-posts',
     id: bundledId,
-
-    name: 'How to Start a Startup',
-    repo: 'https://github.com/owner/repo',
+    name: 'LinkedIn Posts',
     screenshot: null,
-
+    sourceUrl: null,
     ...overrides,
   };
 }
@@ -37,16 +35,14 @@ function mount(loadIndex: () => Promise<GalleryIndex | null>) {
 
 describe('useGallery', () => {
   it('paints the bundled shelf on the first frame rather than an empty state', () => {
-    const { result } = mount(async () => ({ wikis: [published()] }));
+    const { result } = mount(async () => ({ modules: [published()] }));
     expect(result.current.bundled).toBe(true);
     expect(result.current.entries).toEqual(GALLERY_SNAPSHOT);
   });
 
   it('replaces the shelf with the published index and fills its gaps', async () => {
-    const { result } = mount(async () => ({ wikis: [published()] }));
+    const { result } = mount(async () => ({ modules: [published()] }));
     await waitFor(() => expect(result.current.bundled).toBe(false));
-    // Published values win; the build's own knowledge fills what the index has
-    // not said yet.
     expect(result.current.entries[0]?.description).toBe('Published introduction');
     expect(result.current.entries[0]?.about).toEqual(GALLERY_SNAPSHOT[0]?.about);
   });
@@ -63,7 +59,7 @@ describe('useGallery', () => {
     const loadIndex = vi
       .fn()
       .mockResolvedValueOnce(null)
-      .mockResolvedValue({ wikis: [published()] });
+      .mockResolvedValue({ modules: [published()] });
     const { result, unmount } = mount(loadIndex);
     try {
       await waitFor(() => expect(loadIndex).toHaveBeenCalledTimes(1));

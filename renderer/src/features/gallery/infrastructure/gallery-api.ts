@@ -1,7 +1,7 @@
 /**
  * The Gallery index transport.
  *
- * Both the published index and screenshots cross the daemon's proxy. The
+ * Both the published module index and covers cross the daemon's proxy. The
  * packaged app origin serves bundled files, so proxy URLs use the server origin.
  * The proxy bounds which external hosts the shop can reach.
  *
@@ -14,29 +14,35 @@
 import type { GalleryPort } from '@/features/gallery/application/ports';
 import type { GalleryEntry } from '@/features/gallery/domain/entry';
 import type { HttpClient } from '@/platform/http/client';
-import { galleryIndexSchema, type GalleryEntryWire } from '@/protocols/http/gallery';
+import { galleryIndexSchema, type GalleryModuleWire } from '@/protocols/http/gallery';
 
 const GALLERY_INDEX_PATH = '/api/gallery/index';
 const GALLERY_IMAGE_PATH = '/api/gallery/image';
 
-/** Published screenshot URLs are absolute CDN links the renderer may not load.
- *  Anything already relative passes through: a future local asset is not a
- *  proxy's business. */
+/** Published cover URLs are absolute CDN links the renderer may not load.
+ *  Local daemon cover routes resolve against the server origin; other relative
+ *  assets pass through unchanged. */
 function proxied(url: string, serverOrigin: string): string {
-  return /^https?:\/\//iu.test(url)
-    ? new URL(`${GALLERY_IMAGE_PATH}?src=${encodeURIComponent(url)}`, serverOrigin).href
-    : url;
+  if (/^https?:\/\//iu.test(url)) {
+    return new URL(`${GALLERY_IMAGE_PATH}?src=${encodeURIComponent(url)}`, serverOrigin).href;
+  }
+  if (url.startsWith('/api/gallery/')) {
+    return new URL(url, serverOrigin).href;
+  }
+  return url;
 }
 
-function toEntry(wire: GalleryEntryWire, serverOrigin: string): GalleryEntry {
+function toEntry(wire: GalleryModuleWire, serverOrigin: string): GalleryEntry {
   return {
     about: wire.about ?? null,
+    author: wire.author ?? null,
     category: wire.category,
     description: wire.description,
+    dir: wire.dir,
     id: wire.id,
     name: wire.name,
-    repo: wire.repo,
     screenshot: wire.screenshot ? proxied(wire.screenshot, serverOrigin) : null,
+    sourceUrl: wire.sourceUrl ?? null,
   };
 }
 
@@ -52,7 +58,7 @@ export function createGalleryIndexAdapter(
         const index = galleryIndexSchema.safeParse(response.body);
         if (!index.success) return null;
         return {
-          wikis: index.data.wikis.map((entry) => toEntry(entry, serverOrigin)),
+          modules: index.data.modules.map((entry) => toEntry(entry, serverOrigin)),
         };
       } catch {
         return null;

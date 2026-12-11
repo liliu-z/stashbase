@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import express from 'express';
 import fs from 'node:fs';
 import type { Server as HttpServer } from 'node:http';
+import path from 'node:path';
 import test from 'node:test';
 import { mount, resetGalleryProxyCacheForTests } from './gallery.ts';
 
@@ -22,7 +23,7 @@ function close(server: HttpServer): Promise<void> {
 
 test('gallery index proxies the configured upstream and serves the cached copy after', async (t) => {
   resetGalleryProxyCacheForTests();
-  const payload = { wikis: [] };
+  const payload = { modules: [] };
   let upstreamHits = 0;
   const upstreamApp = express();
   upstreamApp.get('/gallery.json', (_req, res) => {
@@ -50,9 +51,32 @@ test('gallery index proxies the configured upstream and serves the cached copy a
   assert.equal(upstreamHits, 1, 'second request must come from the proxy cache');
 });
 
-test('gallery index answers an error envelope when every upstream fails', async (t) => {
+test('gallery index serves local modules and local covers when STASHBASE_LOCAL_MODULES_DIR is set', async (t) => {
   resetGalleryProxyCacheForTests();
-  // A just-closed listener: connection refused, no 6s timeout wait.
+  process.env.STASHBASE_LOCAL_MODULES_DIR = path.resolve('modules');
+  const proxyApp = express();
+  mount(proxyApp);
+  const proxy = await listen(proxyApp);
+  t.after(async () => {
+    delete process.env.STASHBASE_LOCAL_MODULES_DIR;
+    resetGalleryProxyCacheForTests();
+    await close(proxy.server);
+  });
+
+  const response = await fetch(`http://127.0.0.1:${proxy.port}/api/gallery/index`);
+  assert.equal(response.status, 200);
+  const body = await response.json() as { modules: Array<{ id: string; screenshot?: string }> };
+  const linkedin = body.modules.find((mod) => mod.id === 'linkedin-posts');
+  assert.ok(linkedin);
+  assert.equal(linkedin.screenshot, '/api/gallery/local-cover/linkedin-posts');
+
+  const coverRes = await fetch(`http://127.0.0.1:${proxy.port}${linkedin.screenshot}`);
+  assert.equal(coverRes.status, 200);
+  assert.match(coverRes.headers.get('content-type') ?? '', /^image\/(png|jpeg|webp)/);
+});
+
+test('gallery index answers an error envelope when upstream fails', async (t) => {
+  resetGalleryProxyCacheForTests();
   const dead = await listen(express());
   await close(dead.server);
   const proxyApp = express();
@@ -65,9 +89,6 @@ test('gallery index answers an error envelope when every upstream fails', async 
     await close(proxy.server);
   });
 
-  // 200 on purpose: a non-OK response would stamp a console error into
-  // every offline session; the error envelope is what tells the
-  // renderer to fall back whole to its bundled snapshot.
   const response = await fetch(`http://127.0.0.1:${proxy.port}/api/gallery/index`);
   assert.equal(response.status, 200);
   const body = await response.json() as { error: string };
@@ -82,9 +103,6 @@ test('gallery image proxy refuses sources outside the gallery CDN prefixes', asy
   const realFetch = globalThis.fetch;
   const outbound = t.mock.method(globalThis, 'fetch', async () => { throw new Error('must not fetch'); });
 
-  // The guard is what keeps this from becoming a general-purpose proxy:
-  // wrong host, prefix-lookalike host, scheme smuggling, and a missing
-  // src must all die at 400 without any upstream fetch.
   const refused = [
     'https://example.com/shot.png',
     'https://assets.stashbase.ai.evil.example/shot.png',
@@ -124,8 +142,10 @@ test('gallery image proxy serves allowed assets but refuses upstream redirects',
     const pathname = new URL(String(input)).pathname.endsWith('/redirect') ? '/redirect' : '/image';
     return realFetch(`http://127.0.0.1:${upstream.port}${pathname}`, options);
   });
-  for (const source of ['https://assets.stashbase.ai/screenshots/a.png',
-    'https://cdn.jsdelivr.net/gh/0-bingwu-0/stashbase-gallery@main/screenshots/a.png']) {
+  for (const source of [
+    'https://assets.stashbase.ai/covers/a.png',
+    'https://cdn.jsdelivr.net/gh/liliu-z/stashbase@main/modules/linkedin-posts/cover.png',
+  ]) {
     const response = await realFetch(`http://127.0.0.1:${proxy.port}/api/gallery/image?src=${encodeURIComponent(source)}`);
     assert.equal(response.status, 200);
     assert.match(response.headers.get('content-type') ?? '', /^image\/png/);
@@ -154,7 +174,7 @@ test('invalid gallery publications are not cached and recover on the next reques
     resetGalleryProxyCacheForTests();
     await close(proxy.server); await close(upstream.server);
   });
-  for (const invalid of [{ wikis: null }, { wikis: [{}] }]) {
+  for (const invalid of [{ modules: null }, { modules: [{}] }]) {
     resetGalleryProxyCacheForTests();
     hits = 0;
     body = invalid;
@@ -162,29 +182,11 @@ test('invalid gallery publications are not cached and recover on the next reques
     const failed = await fetch(url);
     assert.equal(failed.status, 200);
     assert.match((await failed.json() as { error: string }).error, /invalid/);
-    body = { wikis: [], futureField: 'strip me' };
-    assert.deepEqual(await fetch(url).then((res) => res.json()), { wikis: [] });
-    assert.deepEqual(await fetch(url).then((res) => res.json()), { wikis: [] });
+    body = { modules: [], futureField: 'strip me' };
+    assert.deepEqual(await fetch(url).then((res) => res.json()), { modules: [] });
+    assert.deepEqual(await fetch(url).then((res) => res.json()), { modules: [] });
     assert.equal(hits, 2);
   }
-});
-
-test('invalid primary index falls through to the published secondary mirror', async (t) => {
-  resetGalleryProxyCacheForTests();
-  const app = express(); mount(app);
-  const proxy = await listen(app);
-  t.after(async () => { resetGalleryProxyCacheForTests(); await close(proxy.server); });
-  const realFetch = globalThis.fetch;
-  const calls: string[] = [];
-  t.mock.method(globalThis, 'fetch', async (input: string | URL | Request) => {
-    calls.push(String(input));
-    return Response.json({ wikis: calls.length === 1 ? null : [] });
-  });
-  const response = await realFetch(`http://127.0.0.1:${proxy.port}/api/gallery/index`);
-  assert.deepEqual(await response.json(), { wikis: [] });
-  assert.equal(calls.length, 2);
-  assert.ok(calls[0].startsWith('https://assets.stashbase.ai/'));
-  assert.ok(calls[1].startsWith('https://cdn.jsdelivr.net/gh/0-bingwu-0/stashbase-gallery@'));
 });
 
 test('gallery image proxy rejects unsupported image bodies and bounds streamed responses', async (t) => {

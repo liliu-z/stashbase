@@ -11,10 +11,12 @@ function serveGalleryFixture(request, response) {
   if (url.pathname === '/api/gallery/index') {
     response.setHeader('content-type', 'application/json');
     response.end(JSON.stringify({
-      wikis: [{
+      modules: [{
         id: 'image-smoke', name: 'Gallery image smoke', category: 'research',
         description: 'Published screenshot fixture.',
-        repo: 'https://github.com/owner/repo', screenshot,
+        dir: 'image-smoke',
+        archive: 'https://assets.stashbase.ai/modules/image-smoke.tar.gz',
+        screenshot,
       }],
     }));
     return true;

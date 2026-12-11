@@ -8,23 +8,27 @@ import { GalleryOverlay } from './overlay';
 const ENTRIES: GalleryEntry[] = [
   {
     about:
-      'A founder playbook built from twenty lecture transcripts. Read the course as a whole and connect the ideas across lectures.\n\n1. Set up: say "Set me up." and tell it which lectures you care about.\n\n2. Read: open the index and follow a theme across lectures.\n\n3. Ask: ask a question and get an answer from the lectures, with sources.\n\nA dashboard shows which lectures you have read and the themes they share.',
-    category: 'course',
-    description: "Sam Altman's Stanford CS183B course with YC.",
-    id: 'cs183b',
-    name: 'How to Start a Startup',
-    repo: 'https://github.com/owner/cs183b',
+      'Post on LinkedIn consistently with a ghostwriter that draws on your shared project context and learns how you write on LinkedIn.\n\n1. Set up: say "Set me up." to share your background once, then answer two quick questions about your LinkedIn audience and topics.\n\n2. Capture ideas: say "I have an idea: …" to save a thought right away, or ask "What should I post?".\n\n3. Draft: say "Write a LinkedIn post about …" and it drafts in your voice with concrete details from your work.',
+    author: 'liliu-z',
+    category: 'writing',
+    description: 'Turn work notes and ideas into LinkedIn posts that sound like you.',
+    dir: 'linkedin-posts',
+    id: 'linkedin-posts',
+    name: 'LinkedIn Posts',
     screenshot:
       'data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" width="640" height="400"><rect width="640" height="400" fill="%236B97FF"/></svg>',
+    sourceUrl: 'https://github.com/liliu-z/stashbase/tree/main/modules/linkedin-posts',
   },
   {
     about: null,
-    category: 'reference',
+    author: null,
+    category: 'research',
     description: 'A working reference for typographic detail.',
+    dir: 'type-reference',
     id: 'type-reference',
     name: 'Type Reference',
-    repo: 'https://github.com/owner/type-reference',
     screenshot: null,
+    sourceUrl: null,
   },
 ];
 
@@ -62,15 +66,11 @@ const meta = {
 export default meta;
 type Story = StoryObj<typeof meta>;
 
-/** The shelf: every card one target, opening one entry. */
+/** The shelf: every card one target, opening one module. */
 export const Shelf: Story = {};
 
-/** One entry's page, read top to bottom: the screenshot leads, then what it
- *  is, the introduction, then the one action, with the prompt
- *  folded beneath the introduction. */
+/** One module's page: cover, description, introduction, and Use in new project. */
 export const EntryPage: Story = { args: { opened: true } };
 
-/** The same page for an entry that has published no introduction,
- *  a cover. Every slot states itself; none reshapes the page. This is
- *  also what the shop looks like offline. */
+/** The same page for a module with no published introduction or cover. */
 export const UnpublishedEntry: Story = { args: { opened: true, unpublished: true } };

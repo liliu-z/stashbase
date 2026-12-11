@@ -8,8 +8,8 @@ import { useGalleryShop } from './use-gallery-shop';
 
 afterEach(cleanup);
 
-function Shop({ port, copy }: { port: GalleryPort; copy: (entry: GalleryEntry) => void }) {
-  const shop = useGalleryShop(port, copy, false, null);
+function Shop({ port, onUse }: { port: GalleryPort; onUse: (entry: GalleryEntry) => void }) {
+  const shop = useGalleryShop(port, onUse, false, null);
   return (
     <>
       {shop.band}
@@ -19,62 +19,62 @@ function Shop({ port, copy }: { port: GalleryPort; copy: (entry: GalleryEntry) =
   );
 }
 
-it('uses the refreshed entry for an already-open detail and copy action', async () => {
+it('uses the refreshed module for an already-open detail and create action', async () => {
   let publish!: (entries: readonly GalleryEntry[]) => void;
   const response = new Promise<GalleryIndex>((resolve) => {
-    publish = (wikis) => resolve({ wikis });
+    publish = (modules) => resolve({ modules });
   });
-  const copy = vi.fn();
+  const onUse = vi.fn();
   render(
     <Providers>
-      <Shop port={{ loadIndex: () => response }} copy={copy} />
+      <Shop port={{ loadIndex: () => response }} onUse={onUse} />
     </Providers>,
   );
-  fireEvent.click(screen.getByRole('button', { name: /Resume Builder/ }));
+  fireEvent.click(screen.getByRole('button', { name: /LinkedIn Posts/ }));
   const updated: GalleryEntry = {
-    id: 'resume-builder',
-    name: 'Updated project',
-    repo: 'https://github.com/owner/new',
-    category: 'career',
-    description: 'Updated description',
-
     about: null,
-
+    author: 'liliu-z',
+    category: 'writing',
+    description: 'Updated description',
+    dir: 'linkedin-posts',
+    id: 'linkedin-posts',
+    name: 'Updated LinkedIn Module',
     screenshot: null,
+    sourceUrl: null,
   };
   await act(async () => publish([updated]));
-  const detail = screen.getByRole('dialog', { name: 'Gallery' });
+  const detail = screen.getByRole('dialog', { name: 'Templates' });
   await waitFor(() =>
-    expect(within(detail).getByRole('heading', { name: 'Updated project' })).toBeTruthy(),
+    expect(within(detail).getByRole('heading', { name: 'Updated LinkedIn Module' })).toBeTruthy(),
   );
-  fireEvent.click(within(detail).getByRole('button', { name: 'Make a copy' }));
-  expect(copy).toHaveBeenCalledWith(expect.objectContaining({ repo: updated.repo }));
+  fireEvent.click(within(detail).getByRole('button', { name: 'Use in new project' }));
+  expect(onUse).toHaveBeenCalledWith(expect.objectContaining({ id: updated.id, dir: updated.dir }));
 });
 
 it('retries an unavailable catalog when the shop is reopened', async () => {
-  const loadIndex = vi.fn().mockResolvedValueOnce(null).mockResolvedValue({ wikis: [] });
+  const loadIndex = vi.fn().mockResolvedValueOnce(null).mockResolvedValue({ modules: [] });
   render(
     <Providers>
-      <Shop port={{ loadIndex }} copy={vi.fn()} />
+      <Shop port={{ loadIndex }} onUse={vi.fn()} />
     </Providers>,
   );
-  await screen.findByText(/The latest Gallery is unavailable/);
+  await screen.findByText(/The latest templates are unavailable/);
   fireEvent.click(screen.getByRole('button', { name: 'Browse Gallery' }));
   await waitFor(() => expect(loadIndex).toHaveBeenCalledTimes(2));
 });
 
-it('removes the copy action when publication withdraws the selected project', async () => {
+it('removes the action when publication withdraws the selected module', async () => {
   let publish!: (entries: readonly GalleryEntry[]) => void;
   const response = new Promise<GalleryIndex>((resolve) => {
-    publish = (wikis) => resolve({ wikis });
+    publish = (modules) => resolve({ modules });
   });
   render(
     <Providers>
-      <Shop port={{ loadIndex: () => response }} copy={vi.fn()} />
+      <Shop port={{ loadIndex: () => response }} onUse={vi.fn()} />
     </Providers>,
   );
-  fireEvent.click(screen.getByRole('button', { name: /Resume Builder/ }));
+  fireEvent.click(screen.getByRole('button', { name: /LinkedIn Posts/ }));
   await act(async () => publish([]));
-  await screen.findByText(/This project is no longer in the Gallery/);
-  expect(screen.queryByRole('button', { name: 'Make a copy' })).toBeNull();
+  await screen.findByText(/This template is no longer available/);
+  expect(screen.queryByRole('button', { name: 'Use in new project' })).toBeNull();
 });

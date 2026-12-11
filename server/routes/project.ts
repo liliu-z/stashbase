@@ -115,12 +115,23 @@ export function mount(app: express.Express): void {
   app.post('/api/projects/create', async (req, res) => {
     const request = projectCreateRequestSchema.safeParse(req.body);
     if (!request.success) {
-      res.status(400).json({ code: 'INVALID_FOLDER_NAME', error: 'Invalid project name.' });
+      res.status(400).json({ code: 'INVALID_FOLDER_NAME', error: 'Invalid project creation request.' });
       return;
     }
+    const controller = new AbortController();
+    const abort = () => { if (!res.writableEnded) controller.abort(); };
+    res.once('close', abort);
+    const record = telemetry.scoped();
     try {
-      res.json(await createStarterProject(request.data));
+      const created = await createStarterProject({ ...request.data, signal: controller.signal });
+      for (const moduleId of created.modules) {
+        record({ event: 'gallery_download_completed', template_id: moduleId, operation_id: randomUUID() });
+      }
+      if (!res.destroyed) {
+        res.json({ path: created.path });
+      }
     } catch (err: unknown) {
+      if (res.destroyed) return;
       if (err instanceof StarterProjectError) {
         res.status(err.status).json({
           code: err.code,
@@ -130,6 +141,8 @@ export function mount(app: express.Express): void {
         return;
       }
       sendFolderOperationError(res, err);
+    } finally {
+      res.removeListener('close', abort);
     }
   });
 

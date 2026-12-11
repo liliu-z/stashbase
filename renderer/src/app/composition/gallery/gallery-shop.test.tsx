@@ -1,7 +1,7 @@
 /**
- * J13 at the renderer composition boundary: both ways into the shop, the entry
- * page a card opens, and the copy that registers a project through the ordinary
- * import and a window of its own.
+ * J13 at the renderer composition boundary: browsing pluggable modules from
+ * Welcome and the sidebar, pre-selecting a module via "Use in new project",
+ * and toggling 0, 1, or multiple modules inside Create a project.
  */
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -12,38 +12,55 @@ import { App } from '@/app/shell';
 import type { GalleryEntry } from '@/features/gallery/public';
 import { appDependencies, galleryPort } from '@/test/fakes/app';
 import {
+  githubImportApi,
   projectApi,
+  projectLifecycle,
   projectRegistrySnapshot,
   workspaceAdapters,
-  githubImportApi,
-  projectLifecycle,
 } from '@/test/fakes/workspace';
 
 afterEach(cleanup);
 
-const PUBLISHED: GalleryEntry = {
+const LINKEDIN: GalleryEntry = {
   about: 'Why I made this.\n\nWhat is in it, and who it is for.',
-  category: 'reference',
-
-  description: 'Everything about widgets.',
-
-  id: 'widgets',
-
-  name: 'Widget Handbook',
-  repo: 'https://github.com/owner/widgets',
+  author: 'liliu-z',
+  category: 'writing',
+  description: 'Draft LinkedIn posts in your voice.',
+  dir: 'linkedin-posts',
+  id: 'linkedin-posts',
+  name: 'LinkedIn Posts',
   screenshot: null,
+  sourceUrl: 'https://github.com/liliu-z/stashbase/tree/main/modules/linkedin-posts',
 };
 
-function harness({ folderOpen }: { folderOpen: boolean }) {
-  const copy = vi.fn(async () => '/project/Widget Handbook');
+const RESEARCH: GalleryEntry = {
+  about: 'Track papers and compare findings.',
+  author: null,
+  category: 'research',
+  description: 'Build a paper wiki in your project.',
+  dir: 'paper-wiki',
+  id: 'paper-wiki',
+  name: 'Paper Wiki',
+  screenshot: null,
+  sourceUrl: null,
+};
+
+function harness({
+  folderOpen,
+  modules = [LINKEDIN, RESEARCH],
+}: {
+  folderOpen: boolean;
+  modules?: readonly GalleryEntry[];
+}) {
+  const create = vi.fn(async (folderName: string, location: string) => `${location}/${folderName}`);
   const snapshot = projectRegistrySnapshot();
   const dependencies = appDependencies({
     gallery: galleryPort({
-      loadIndex: vi.fn(async () => ({ wikis: [PUBLISHED] })),
+      loadIndex: vi.fn(async () => ({ modules })),
     }),
     workspace: {
       adapters: workspaceAdapters({
-        githubImport: githubImportApi({ run: copy }),
+        githubImport: githubImportApi({ create }),
         lifecycle: projectLifecycle(),
         project: projectApi({
           load: vi.fn(async () => ({
@@ -61,80 +78,97 @@ function harness({ folderOpen }: { folderOpen: boolean }) {
       <App dependencies={dependencies} />
     </Providers>,
   );
-  return { copy };
+  return { create };
 }
 
-describe('Gallery shop', () => {
-  it('bands the shelf onto the welcome screen and opens the entry a card names', async () => {
+describe('Gallery shop and composable Create project', () => {
+  it('bands modules onto the welcome screen and opens the detail page on click', async () => {
     harness({ folderOpen: false });
 
-    // Browsing needs no folder, no account, and no Agent runtime. The band is
-    // derived rather than offered, so the entry is on the screen before any
-    // click. The click is retried against a fresh node: the welcome screen
-    // re-renders as its project query settles, and a node found before that is
-    // already detached.
-    await screen.findByRole('button', { name: /Widget Handbook/u });
-    expect(screen.queryByRole('dialog', { name: 'Gallery' })).toBeNull();
+    await screen.findByRole('button', { name: /LinkedIn Posts/u });
+    expect(screen.queryByRole('dialog', { name: 'Templates' })).toBeNull();
     await waitFor(() => {
-      fireEvent.click(screen.getByRole('button', { name: /Widget Handbook/u }));
+      fireEvent.click(screen.getByRole('button', { name: /LinkedIn Posts/u }));
       expect(
-        within(screen.getByRole('dialog', { name: 'Gallery' })).getByRole('heading', {
-          name: 'Widget Handbook',
+        within(screen.getByRole('dialog', { name: 'Templates' })).getByRole('heading', {
+          name: 'LinkedIn Posts',
         }),
       ).not.toBeNull();
     });
   });
 
-  it('opens over a folder window from the sidebar and copies an entry', async () => {
-    const { copy } = harness({ folderOpen: true });
+  it('pre-selects a Gallery module in Create a project and allows combining another module', async () => {
+    const { create } = harness({ folderOpen: true });
     const user = userEvent.setup();
 
-    fireEvent.click(await screen.findByRole('button', { name: 'Gallery' }));
-    await user.click(await screen.findByRole('button', { name: /Widget Handbook/u }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Templates' }));
+    await user.click(await screen.findByRole('button', { name: /LinkedIn Posts/u }));
 
-    // The entry page states what is inside and the instructions the wiki
-    // was built with before asking for the copy.
-    const page = await screen.findByRole('dialog', { name: 'Gallery' });
-    // About is the publisher's own introduction, paragraph by paragraph; the
-    // inventory line and the file listing are not on the page.
+    const page = await screen.findByRole('dialog', { name: 'Templates' });
     expect(within(page).getByRole('heading', { name: 'About' })).not.toBeNull();
     expect(within(page).getByText('Why I made this.')).not.toBeNull();
-    expect(within(page).getByText('What is in it, and who it is for.')).not.toBeNull();
-    expect(within(page).queryByText('Two pages')).toBeNull();
-    expect(within(page).queryByText('README.md')).toBeNull();
-    // The instructions are folded beneath the introduction: most readers
-    // never need them, and they are one press away for the ones who do. Copy
-    // is all the Gallery ever does with them: it never places composer text.
-    expect(within(page).queryByRole('button', { name: 'Prompt' })).toBeNull();
-    expect(within(page).queryByRole('button', { name: 'Copy prompt' })).toBeNull();
+    expect(within(page).getByText('by @liliu-z')).not.toBeNull();
 
-    // Make a copy asks first: the folder name and where it goes, never the
-    // repository behind the entry, and nothing downloads until confirmed.
-    await user.click(within(page).getByRole('button', { name: 'Make a copy' }));
-    const confirm = await screen.findByRole('dialog', { name: 'Make a copy' });
-    expect(within(confirm).queryByRole('textbox', { name: 'Repository URL' })).toBeNull();
+    await user.click(within(page).getByRole('button', { name: 'Use in new project' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Create a project' });
     expect(
-      within(confirm).getByRole<HTMLInputElement>('textbox', { name: 'Folder name' }).value,
-    ).toBe('Widget Handbook');
+      within(dialog).getByRole<HTMLInputElement>('textbox', { name: 'Project name' }).value,
+    ).toBe('LinkedIn Posts');
     await waitFor(() =>
       expect(
-        within(confirm).getByRole<HTMLInputElement>('textbox', { name: 'Location' }).value,
+        within(dialog).getByRole<HTMLInputElement>('textbox', { name: 'Location' }).value,
       ).toBe('/home/person/Documents/StashBase'),
     );
-    expect(copy).not.toHaveBeenCalled();
-    await user.click(within(confirm).getByRole('button', { name: 'Make a copy' }));
+
+    const linkedinBox = within(dialog).getByRole<HTMLInputElement>('checkbox', {
+      name: /LinkedIn Posts/u,
+    });
+    const researchBox = within(dialog).getByRole<HTMLInputElement>('checkbox', {
+      name: /Paper Wiki/u,
+    });
+    expect(linkedinBox.checked).toBe(true);
+    expect(researchBox.checked).toBe(false);
+
+    // Combine a second module right inside Create a project.
+    await user.click(researchBox);
+    expect(researchBox.checked).toBe(true);
+
+    expect(create).not.toHaveBeenCalled();
+    await user.click(within(dialog).getByRole('button', { name: 'Create project' }));
     await waitFor(() =>
-      expect(copy).toHaveBeenCalledWith(
-        'https://github.com/owner/widgets',
-        'Widget Handbook',
+      expect(create).toHaveBeenCalledWith(
+        'LinkedIn Posts',
         '/home/person/Documents/StashBase',
         expect.anything(),
-        'widgets',
+        ['linkedin-posts', 'paper-wiki'],
       ),
     );
-    // The shop stays put for the next entry: a copy opens a window of its own.
-    expect(screen.queryByRole('dialog', { name: 'Gallery' })).not.toBeNull();
-    await user.click(within(page).getByRole('button', { name: 'Gallery home' }));
-    expect(await screen.findByRole('button', { name: /Widget Handbook/u })).not.toBeNull();
+  });
+
+  it('creates a clean starter project when no modules are checked from Create project', async () => {
+    const { create } = harness({ folderOpen: false });
+    const user = userEvent.setup();
+
+    await user.click(await screen.findByRole('button', { name: 'Create a project' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Create a project' });
+    await user.type(within(dialog).getByRole('textbox', { name: 'Project name' }), 'Plain Notes');
+    await waitFor(() =>
+      expect(
+        within(dialog).getByRole<HTMLInputElement>('textbox', { name: 'Location' }).value,
+      ).toBe('/home/person/Documents/StashBase'),
+    );
+    const linkedinBox = within(dialog).getByRole<HTMLInputElement>('checkbox', {
+      name: /LinkedIn Posts/u,
+    });
+    expect(linkedinBox.checked).toBe(false);
+
+    await user.click(within(dialog).getByRole('button', { name: 'Create project' }));
+    await waitFor(() =>
+      expect(create).toHaveBeenCalledWith(
+        'Plain Notes',
+        '/home/person/Documents/StashBase',
+        expect.anything(),
+      ),
+    );
   });
 });

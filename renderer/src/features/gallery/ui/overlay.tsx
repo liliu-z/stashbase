@@ -43,13 +43,15 @@ export function GalleryOverlay({
         width="wide"
       >
         <DialogHeader className="shrink-0">
-          <DialogTitle>Gallery</DialogTitle>
-          <DialogDescription>Find ideas for your own workflow.</DialogDescription>
+          <DialogTitle>Templates</DialogTitle>
+          <DialogDescription>
+            Modular templates you can use on their own or combine in a new project.
+          </DialogDescription>
         </DialogHeader>
         <GalleryIndexRecovery recovery={recovery} />
         {unavailable && (
           <FailureLine tone="capability">
-            This project is no longer in the Gallery. Choose another project below.
+            This template is no longer available. Choose another template below.
           </FailureLine>
         )}
         {entry ? (

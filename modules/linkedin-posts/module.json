@@ -1,0 +1,15 @@
+{
+  "id": "linkedin-posts",
+  "name": "LinkedIn Posts",
+  "category": "writing",
+  "description": "Turn work notes and ideas into LinkedIn posts that sound like you.",
+  "about": "Post on LinkedIn consistently with a ghostwriter that draws on your shared project context and learns how you write on LinkedIn.\n\n1. Set up: say \"Set me up.\" to share your background once, then answer two quick questions about your LinkedIn audience and topics. Drop past LinkedIn posts into linkedin-posts/context/past-posts/ so it matches your voice.\n\n2. Capture ideas: say \"I have an idea: …\" to save a thought right away, or ask \"What should I post?\" to turn your recent notes in context/work/ and your inbox into post angles.\n\n3. Draft: say \"Write a LinkedIn post about …\" and it drafts in your voice with concrete details from your work, asking for anything missing instead of inventing it.\n\nEverything stays in ordinary Markdown files under linkedin-posts/ (ideas, drafts, and posted archive) so you can read, edit, or refine anytime.",
+  "dir": "linkedin-posts",
+  "author": "liliu-z",
+  "setup": "workflows/setup.md",
+  "quickPrompts": [
+    "I have an idea: …",
+    "What should I post?",
+    "Write a LinkedIn post about …"
+  ]
+}

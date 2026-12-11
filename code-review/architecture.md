@@ -1744,7 +1744,8 @@ registered host boundaries; renderer shared types are a different layer.
   Whole-turn folding toggles stable group shells without another measured
   animation; nested activity owns its motion, and message actions keep their
   overhang and focus rings outside group bounds.
-  App composition chooses the root `index.html` preview once the first folder
+  App composition chooses the root `index.html` preview (falling back to root
+  `README.md`) once the first folder
   listing arrives, only if restoration and user navigation have left no document.
   App composition switches to Documents when a user opens a Chat file result or
   local file link, restoring the last Documents sidebar panel.
@@ -2175,22 +2176,7 @@ templates continue. Generic outages still defer the destination. Hosted storage 
 GET returns only current catalog IDs and aggregate counts. UI display is not
 implemented in this change. Catalog and cover addresses remain unchanged.
 
-Node proxies a validated whole index and restricted screenshots; the renderer
-never contacts arbitrary catalog hosts. Screenshot URLs resolve against the
-native-provided server origin, not the bundled `app://renderer` origin. The
-production image CSP permits that server’s `/api/gallery/image` proxy in
-addition to project `/asset/` previews and bundled/data/blob images; native main-frame request authorization
-still applies. Normalize URLs before exact host/path
-checks, refuse redirects, validate before caching, and fall back to the bundled
-snapshot on malformed/unreachable publications. The index has no version gate;
-project entries carry one `screenshot` URL and a plain-text introduction. Index reads carry no project
-or composer content. Both entrances share one copy latch. Acquisition uses the
-ordinary import transaction; later window failure preserves the registered copy.
-Only successful catalog loads remain fresh for the window session. Failed loads
-retain any successful catalog (or the bundled fallback) and remain retryable.
-The selected entry is an ID resolved against that catalog, not an independent
-copy of its metadata. Image retries retain the restricted proxy origin. Gallery metadata never installs
-ongoing agent instructions. Gallery browses and copies projects only.
+Node proxies a validated whole module index (`modules[]`) and restricted covers (`server/gallery-catalog.ts`, `server/routes/gallery.ts`); the renderer never contacts arbitrary catalog hosts. Cover URLs resolve against the native-provided server origin, not the bundled `app://renderer` origin. The production image CSP permits that server’s `/api/gallery/image` proxy (and local dev `/api/gallery/local-cover/:id`) in addition to project `/asset/` previews and bundled/data/blob images; native main-frame request authorization still applies. Normalize URLs before exact host/path checks, refuse redirects, validate before caching, and fall back to the bundled snapshot on malformed/unreachable publications. In local development (`STASHBASE_LOCAL_MODULES_DIR` or `STASHBASE_DEV_VITE=1`), the catalog reads `modules/<id>/` and `modules/_base/` directly from disk. Module and base starter archives download through `server/module-archive.ts` with bounded gzip/tar streaming, symlink/hidden/traversal refusal, manifest validation (`shared/module-manifest.ts`), and packaging-file stripping (`module.json`, `base.json`, `cover.*`) before `server/project-starter.ts` assembles the project atomically (falling back to the built-in starter offline) with shared context, `@`-linked module agent guides, chained setup, unified root Project Guide Markdown, and disabled-by-default merged scheduled tasks. Gallery metadata never installs ongoing agent instructions by browsing alone.
 
 ## Validation
 

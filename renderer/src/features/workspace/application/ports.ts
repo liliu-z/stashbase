@@ -110,9 +110,15 @@ export interface GitHubImportPort {
   /** The destination name the server would derive from this URL, or why it
    *  would refuse the URL. */
   readUrl(raw: string): { folderName: string; ok: true } | { message: string; ok: false };
-  /** Creates a brand-new starter project folder inside `location` and returns
-   *  its path. Refuses existing destinations without overwriting them. */
-  create(folderName: string, location: string, signal: AbortSignal): Promise<string>;
+  /** Creates a brand-new starter project folder inside `location` (optionally
+   *  assembled with pluggable modules) and returns its path. Refuses existing
+   *  destinations without overwriting them. */
+  create(
+    folderName: string,
+    location: string,
+    signal: AbortSignal,
+    modules?: readonly string[],
+  ): Promise<string>;
   /** Resolves the published folder path, created inside `location`. */
   run(
     url: string,

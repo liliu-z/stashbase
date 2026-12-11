@@ -1,0 +1,149 @@
+/**
+ * Shared contract for pluggable StashBase project modules (`modules/<id>/module.json`).
+ *
+ * A module is a self-contained folder laid out directly at a project's root
+ * alongside the shared starter context (`context/`, `past-work/`, `workflows/`).
+ * Its manifest is consumed by CI validation/packaging and by the server's
+ * project assembler; neither `module.json` nor `cover.*` is written into the
+ * user's created project folder.
+ */
+import { z } from 'zod';
+import { validateFolderName } from './folder-name';
+
+/** Root-level names owned by the shared starter shell or StashBase runtime.
+ *  Checked case-insensitively so modules stay portable across macOS/Windows. */
+const RESERVED_ROOT_ENTRIES = new Set([
+  'agents.md',
+  'claude.md',
+  'context',
+  'context.md',
+  'index.html',
+  'readme.md',
+  'workflows',
+]);
+
+export const MODULE_ID_RE = /^[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?$/;
+const MODULE_TIME_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
+
+/** Allowed extensions inside `modules/<id>/` (plus `cover.*` raster covers). */
+export const ALLOWED_MODULE_TEXT_EXTENSIONS = new Set([
+  '.md',
+  '.txt',
+  '.html',
+  '.css',
+  '.js',
+  '.json',
+  '.svg',
+  '.csv',
+  '.tsv',
+  '.yaml',
+  '.yml',
+]);
+
+export const ALLOWED_MODULE_COVER_EXTENSIONS = new Set([
+  '.png',
+  '.jpg',
+  '.jpeg',
+  '.webp',
+]);
+
+export const MAX_MODULE_COVER_BYTES = 512 * 1024;
+export const MAX_MODULE_TOTAL_BYTES = 1024 * 1024;
+export const MAX_MODULE_FILES = 200;
+
+export function isSafeModuleRelativePath(value: string): boolean {
+  const trimmed = value.trim();
+  if (!trimmed || trimmed.startsWith('/') || trimmed.startsWith('\\')) return false;
+  if (trimmed.includes('\\') || trimmed.includes('\0')) return false;
+  const segments = trimmed.split('/');
+  if (segments.some((seg) => !seg || seg === '.' || seg === '..' || seg.startsWith('.'))) {
+    return false;
+  }
+  return true;
+}
+
+export function moduleDirIssue(dir: string): string | null {
+  const trimmed = dir.trim();
+  if (!MODULE_ID_RE.test(trimmed)) {
+    return 'Module folder name must use lowercase letters, numbers, and hyphens.';
+  }
+  const folderIssue = validateFolderName(trimmed);
+  if (folderIssue) return folderIssue;
+  if (RESERVED_ROOT_ENTRIES.has(trimmed.toLowerCase())) {
+    return `"${trimmed}" is reserved for the shared project structure.`;
+  }
+  return null;
+}
+
+const line = (max: number) => z.string().trim().min(1).max(max);
+
+const safeRelPath = z
+  .string()
+  .trim()
+  .min(1)
+  .max(240)
+  .refine(isSafeModuleRelativePath, {
+    message: 'Must be a relative path inside the module without hidden segments or traversal.',
+  });
+
+const moduleScheduleSchema = z
+  .object({
+    id: z.string().trim().regex(MODULE_ID_RE, 'Schedule id must be lowercase alphanumeric with hyphens.'),
+    name: line(120),
+    time: z.string().trim().regex(MODULE_TIME_RE, 'Schedule time must use 24-hour HH:MM format.'),
+    prompt: line(2_000),
+    files: z.array(safeRelPath).max(20).optional(),
+  })
+  .strict();
+
+export const moduleManifestSchema = z
+  .object({
+    id: z.string().trim().regex(MODULE_ID_RE, 'Module id must be lowercase alphanumeric with hyphens.'),
+    name: line(120),
+    category: line(60),
+    description: line(400),
+    /** Plain text; blank lines separate paragraphs and numbered steps. */
+    about: line(8_000),
+    /** Folder name created directly at the project root. */
+    dir: z.string().trim().superRefine((value, ctx) => {
+      const issue = moduleDirIssue(value);
+      if (issue) {
+        ctx.addIssue({ code: z.ZodIssueCode.custom, message: issue });
+      }
+    }),
+    /** Optional GitHub username for contributor attribution. */
+    author: z
+      .string()
+      .trim()
+      .regex(/^[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?$/, 'Author must be a valid GitHub handle.')
+      .optional(),
+    /** Optional HTML dashboard relative to the module folder (e.g. `index.html`). */
+    dashboard: safeRelPath.optional(),
+    /** Optional module setup workflow relative to the module folder (e.g. `workflows/setup.md`). */
+    setup: safeRelPath.optional(),
+    /** Short example prompts shown on the Project Guide card. */
+    quickPrompts: z.array(line(160)).max(4).optional(),
+    /** Optional scheduled tasks merged into root `.schedules.json` (always switched off). */
+    schedules: z.array(moduleScheduleSchema).max(10).optional(),
+  })
+  .strict();
+
+export type ModuleManifest = z.infer<typeof moduleManifestSchema>;
+
+export const baseTemplateManifestSchema = z
+  .object({
+    /** Empty directories created inside every new project (e.g. `context/work`). */
+    emptyDirs: z.array(safeRelPath).max(20).optional(),
+  })
+  .strict();
+
+export type BaseTemplateManifest = z.infer<typeof baseTemplateManifestSchema>;
+
+/** Files inside a module source folder that belong to packaging/Gallery only
+ *  and must never be copied into the user's created project folder. */
+export function isPackagingOnlyModuleFile(relativePath: string): boolean {
+  const normalized = relativePath.replace(/\\/g, '/').replace(/^\/+/, '');
+  if (normalized === 'module.json' || normalized === 'base.json') return true;
+  if (/^cover\.(png|jpe?g|webp)$/i.test(normalized)) return true;
+  return false;
+}

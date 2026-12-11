@@ -48,6 +48,7 @@ function projectEntry(overrides: Partial<ProjectEntry> = {}): ProjectEntry {
       warning: null,
     },
     create: vi.fn(),
+    createWithModules: vi.fn(),
     open: vi.fn(),
     openDropped: vi.fn(),
     select: vi.fn(),

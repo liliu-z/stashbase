@@ -1,0 +1,98 @@
+# StashBase Modules
+
+Modules are pluggable, self-contained writing and research capabilities that users can combine when creating a new StashBase project—select none for a clean starter project, one for a focused workspace, or several to assemble a tailored project.
+
+Contributing a module is the easiest way to become a StashBase contributor: modules are ordinary Markdown workflows, context templates, and optional local HTML dashboards—no Electron or TypeScript changes required.
+
+## How Modules Fit Into a Project
+
+When a user creates a project with one or more modules, StashBase builds a shared project shell at the root and places each module in its own top-level folder:
+
+```text
+my-project/
+├── AGENTS.md           # Shared rules + `@<dir>/AGENTS.md` links for each module
+├── CLAUDE.md           # `@AGENTS.md`
+├── README.md           # Unified Project Guide (lists installed modules)
+├── context/            # Shared across all modules (profile.md, work/)
+├── workflows/
+│   └── setup.md        # Shared setup, then chains each module's setup
+└── linkedin-posts/     # Example module laid out directly at root
+    ├── AGENTS.md
+    ├── context/        # Module-specific context
+    ├── workflows/      # Module-specific workflows
+    └── ...
+```
+
+- **Two-tier context:** Shared background and general style belong in the project's top-level `context/profile.md` and `context/work/`. Module-specific rules, audience, and material live inside `<dir>/context/` and take precedence for that module's work.
+- **Pure user files:** `module.json` and `cover.png` are used for Gallery display and assembly only—they are not copied into the user's project.
+
+## Shared Starter Shell (`modules/_base/`)
+
+The default files for every newly created project (`AGENTS.md`, `CLAUDE.md`, `README.md`, `context/profile.md`, `workflows/setup.md`, and empty directories listed in `base.json`) live in `modules/_base/` and are published alongside modules in `modules.json`. Merging updates to `modules/_base/` updates new projects automatically without an app release, while offline project creation falls back to the built-in copy.
+
+Supported placeholders inside `modules/_base/` text files:
+
+- `{{PROJECT_NAME}}` — the new project's folder name
+- `{{MODULES_SECTION}}` — `@<dir>/AGENTS.md` links in `AGENTS.md`, or the installed modules list in `README.md`
+- `{{MODULE_SETUP_SECTION}}` — chained module setup links in `workflows/setup.md`
+
+## Module Structure
+
+Each module lives at `modules/<id>/`:
+
+| File | Required | Purpose |
+|---|---|---|
+| `module.json` | Yes | Manifest describing the module for Gallery and project assembly |
+| `AGENTS.md` | Yes | Agent rules and workflow routing for this module |
+| `cover.png` (or `.webp`/`.jpg`) | Recommended | 16:9 Gallery cover image (≤ 512 KB, not copied to user projects) |
+| `workflows/setup.md` | Optional | Module-specific setup questions (skip general identity already in `context/profile.md`) |
+| `index.html` | Optional | Local module dashboard (include a link back to `../index.html`) |
+| `context/`, `workflows/`, etc. | Optional | Ordinary Markdown folders for this module's work |
+
+### Path Convention Inside `<dir>/AGENTS.md`
+
+Because root `AGENTS.md` links each module with `@<dir>/AGENTS.md`, runtimes like Claude inline `<dir>/AGENTS.md` directly into root `AGENTS.md` while other runtimes read `<dir>/AGENTS.md` on demand. To keep every path unambiguous across all runtimes:
+
+- Write module paths with the module folder prefix: `<dir>/workflows/setup.md`, `<dir>/context/strategy.md`.
+- Reference shared project context at the project root: `context/profile.md`, `context/work/`.
+
+### `module.json` Schema
+
+```json
+{
+  "id": "linkedin-posts",
+  "name": "LinkedIn Posts",
+  "category": "writing",
+  "description": "Turn work notes and ideas into LinkedIn posts that sound like you.",
+  "about": "Plain text introduction. Blank lines separate paragraphs and numbered steps.",
+  "dir": "linkedin-posts",
+  "author": "your-github-handle",
+  "setup": "workflows/setup.md",
+  "quickPrompts": [
+    "I have an idea: …",
+    "What should I post?",
+    "Write a LinkedIn post about …"
+  ],
+  "schedules": []
+}
+```
+
+## Guidelines for Pull Requests
+
+1. **Stay atomic and composable:** Focus on one reusable capability (e.g., drafting posts, tracking papers, reviewing proposals) rather than a monolithic profession bundle. Open an issue first if you want to check scope before writing.
+2. **Respect the two-tier context model:** Never re-ask the user's general identity if `context/profile.md` already has it; store module-specific rules inside `<dir>/context/`.
+3. **Keep files lightweight and text-only:**
+   - Allowed files: `.md`, `.txt`, `.html`, `.css`, `.js`, `.json`, `.svg`, `.csv`, `.tsv`, `.yaml`, `.yml`, plus one cover image (`cover.png` / `cover.webp` / `cover.jpg` ≤ 512 KB).
+   - No hidden files (no `.gitkeep`), no symlinks, no binaries/PDFs/videos, and total module size ≤ 1 MB.
+   - `dir` must not collide with reserved root names (`context`, `workflows`, `AGENTS.md`, `CLAUDE.md`, `README.md`, `index.html`).
+4. **Scheduled tasks start off:** Any optional `schedules` declared in `module.json` are merged into the project's `.schedules.json` switched off by default.
+
+## Validate and Test Locally
+
+```bash
+# Validate all modules against the schema and guardrails
+pnpm check:modules
+
+# Run StashBase locally pointing Gallery & Create Project at your local modules/
+STASHBASE_LOCAL_MODULES_DIR="$PWD/modules" pnpm dev
+```

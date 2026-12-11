@@ -123,7 +123,7 @@ export function GalleryEntryPage({
        * left and the introduction beside it, so one template reads the same
        * in both places. */}
       <div className="mb-6 min-w-0 shrink-0">
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <h3 className="m-0 text-title font-semibold tracking-tight text-foreground">
             {entry.name}
           </h3>
@@ -132,6 +132,10 @@ export function GalleryEntryPage({
           <Badge color="gray" size="compact">
             {entry.category}
           </Badge>
+          <span className="font-mono text-caption text-muted-foreground">{entry.dir}/</span>
+          {entry.author && (
+            <span className="text-caption text-muted-foreground">by @{entry.author}</span>
+          )}
         </div>
         <p className="m-0 mt-1.5 text-body leading-relaxed text-muted-foreground">
           {entry.description}
@@ -180,7 +184,7 @@ export function GalleryEntryPage({
               </div>
             ) : (
               <p className="m-0 text-body leading-relaxed text-muted-foreground">
-                The introduction for this project isn’t published yet.
+                The introduction for this template isn’t published yet.
               </p>
             )}
           </Section>
@@ -196,7 +200,7 @@ export function GalleryEntryPage({
             size="compact"
             variant="ghost"
           >
-            Gallery home
+            All templates
           </Button>
         </div>
         <Button
@@ -205,7 +209,7 @@ export function GalleryEntryPage({
           onClick={() => onCopy(entry)}
           variant="primary"
         >
-          Make a copy
+          Use in new project
         </Button>
       </div>
     </div>

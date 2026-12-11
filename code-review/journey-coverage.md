@@ -1489,12 +1489,30 @@ structure); they come from the request or the user's
 
 ## J13: Gallery download
 
-**Intent:** [J13](../design-docs/journeys/README.md#j13-download-a-ready-made-wiki-from-the-gallery).
+**Intent:** [J13](../design-docs/journeys/README.md#j13-use-a-module-from-the-gallery).
 
-**Implementation:** Renderer: `renderer/src/app/composition/gallery/use-gallery-shop.tsx`, `renderer/src/features/workspace/hooks/use-project-entry.ts`, `renderer/src/features/workspace/ui/import-github-dialog.tsx` (the Make a copy confirmation).
-Host/services: `server/routes/gallery.ts`, `server/github-import.ts`, `server/github-snapshot.ts`, `electron/multi-window.cjs`.
+**Implementation:** Renderer: `renderer/src/app/composition/gallery/use-gallery-shop.tsx`, `renderer/src/features/workspace/hooks/use-project-entry.ts`, `renderer/src/features/workspace/ui/import-github-dialog.tsx` (Create a project with 0/1/N module checkboxes).
+Host/services: `server/gallery-catalog.ts`, `server/routes/gallery.ts`, `server/module-archive.ts`, `server/project-starter.ts`, `server/routes/project.ts`, `shared/module-manifest.ts`, `scripts/modules/`, `electron/multi-window.cjs`.
 
 **Status:** Partial.
+
+- **Composable modules and Gallery renovation (2026-12-11):** Gallery now publishes
+  pluggable modules (`modules[]` in the published Gallery index, authored under
+  `modules/<id>/`, starting with `modules/linkedin-posts/` while hiding the legacy 7
+  standalone templates). **Use in new project** opens **Create a project** with the
+  module pre-selected, and **Create a project** supports selecting 0, 1, or multiple
+  modules. `server/project-starter.ts` and `server/module-archive.ts` assemble modules
+  directly at the project root alongside shared top-level `context/`, link each
+  module's `AGENTS.md` from root `AGENTS.md` via `@` reference, chain module setup
+  workflows, list installed modules in the unified root Project Guide Markdown,
+  merge optional schedules into the project schedules file, and strip `module.json`
+  and `cover.*` so no hidden metadata files land in the project. Covered by
+  `shared/protocols/http/gallery.test.ts`, `server/routes/gallery.test.ts`,
+  `server/project-starter.test.ts`, `scripts/modules/modules.test.ts`,
+  `gallery-api.test.ts`, `use-gallery.test.tsx`, `gallery-refresh.test.tsx`, and
+  `gallery-shop.test.tsx`. Live Cloudflare R2 publication via
+  `.github/workflows/modules-publish.yml` and packaged-app download verification
+  remain to be run after publishing the new Gallery index.
 
 - **Contract Test:** `pnpm test:protocols`, `pnpm test:renderer`, and
   `pnpm test:server` cover bounded whole-index

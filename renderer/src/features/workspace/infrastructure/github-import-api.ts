@@ -47,12 +47,19 @@ const REFUSALS: Readonly<Record<GitHubImportErrorCode, string>> = {
 };
 
 const CREATE_REFUSALS: Readonly<Record<ProjectCreateErrorCode, string>> = {
+  CREATE_CANCELLED: 'Project creation was cancelled. You can try again.',
   CREATE_FAILED:
     'The project folder could not be created. Check destination permissions and disk space, then try again.',
   DESTINATION_EXISTS:
     'That folder already exists. Choose a different name, or open the existing folder.',
   INVALID_FOLDER_NAME: 'That folder name cannot be used. Choose a different one.',
   INVALID_LOCATION: 'That location is no longer available. Choose another one.',
+  MODULE_CONFLICT:
+    'Two selected modules use the same folder name. Deselect one of them and try again.',
+  MODULE_DOWNLOAD_FAILED:
+    'A selected module could not be downloaded. Check your connection or create the project without modules.',
+  UNKNOWN_MODULE:
+    'One of the selected modules is no longer in the Gallery. Refresh and choose another module.',
 };
 
 export function createGitHubImportAdapter(client: HttpClient): GitHubImportPort {
@@ -78,8 +85,12 @@ export function createGitHubImportAdapter(client: HttpClient): GitHubImportPort 
         ? { folderName: parsed.parsed.defaultFolderName, ok: true as const }
         : { message: parsed.message, ok: false as const };
     },
-    async create(folderName, location, signal) {
-      const input = projectCreateRequestSchema.parse({ location, name: folderName });
+    async create(folderName, location, signal, modules) {
+      const input = projectCreateRequestSchema.parse({
+        location,
+        ...(modules?.length ? { modules: [...modules] } : {}),
+        name: folderName,
+      });
       let response;
       try {
         response = await client.request({

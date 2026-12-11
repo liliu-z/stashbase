@@ -13,19 +13,24 @@ export interface GalleryShopCommand {
   band: ReactNode;
   /** Opens the shop while preserving the current workspace. */
   browse(): void;
+  /** Current module entries, shared with the Create project dialog. */
+  modules: readonly GalleryEntry[];
+  /** Whether the module list is still showing the offline bundled fallback. */
+  bundled: boolean;
   surfaces: ReactNode;
 }
 
-/** One catalog and copy operation shared by Welcome and the project sidebar. */
+/** One catalog shared by Welcome, the project sidebar, and Create project. */
 export function useGalleryShop(
   port: GalleryPort,
-  copy: (entry: GalleryEntry) => void,
+  onUseModule: (entry: GalleryEntry) => void,
   pending: boolean,
   activePath: string | null,
 ): GalleryShopCommand {
   const [open, setOpen] = useState(false);
   const [entryId, setEntryId] = useState<string | null>(null);
   const gallery = useGallery(port);
+  const { refresh } = gallery;
   const entry = gallery.entries.find((candidate) => candidate.id === entryId) ?? null;
   useEffect(() => {
     if (activePath) {
@@ -33,6 +38,12 @@ export function useGalleryShop(
       setEntryId(null);
     }
   }, [activePath]);
+  const handleUseModule = useCallback(
+    (selected: GalleryEntry) => {
+      onUseModule(selected);
+    },
+    [onUseModule],
+  );
   return {
     band: (
       <GalleryShop
@@ -41,14 +52,16 @@ export function useGalleryShop(
         onOpen={(next) => {
           setEntryId(next.id);
           setOpen(true);
-          gallery.recovery?.retry();
+          gallery.refresh();
         }}
       />
     ),
     browse: useCallback(() => {
       setOpen(true);
-      gallery.recovery?.retry();
-    }, [gallery.recovery]),
+      refresh();
+    }, [refresh]),
+    bundled: gallery.bundled,
+    modules: gallery.entries,
     surfaces: (
       <GalleryOverlay
         copying={pending}
@@ -61,7 +74,7 @@ export function useGalleryShop(
           setOpen(false);
           setEntryId(null);
         }}
-        onCopy={copy}
+        onCopy={handleUseModule}
         onOpen={(next) => setEntryId(next.id)}
         open={open}
       />

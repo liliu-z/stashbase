@@ -1,0 +1,36 @@
+name: Modules Check
+
+on:
+  pull_request:
+    paths:
+      - 'modules/**'
+      - 'scripts/modules/**'
+      - 'shared/module-manifest.ts'
+      - 'shared/protocols/http/gallery.ts'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: modules-check-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  validate-modules:
+    name: Validate modules
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+        with:
+          version: 11.5.1
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile --ignore-scripts
+      - name: Check module manifests, files, and size guardrails
+        run: pnpm check:modules
+      - name: Verify module packaging and staging roundtrip
+        run: node --import tsx --test scripts/modules/modules.test.ts
