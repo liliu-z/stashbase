@@ -411,9 +411,9 @@ test('real host keyword search preserves isolation, query semantics, mutations, 
   assert.deepEqual(hitPaths(await keywordSearch(host.origin, lab, 'utf16_txt_beacon')), ['notes/legacy-utf16.txt']);
   assert.deepEqual(hitPaths(await keywordSearch(host.origin, lab, 'media_should_not_index')), []);
 
-  // Multi-format & PDF page locator (.csv is viewer-only, not in direct-text search admission).
+  // Multi-format & PDF page locator (JSON and delimited CSV tables are searchable).
   assert.deepEqual(hitPaths(await keywordSearch(host.origin, lab, 'json_payload_beacon')), ['data/records.json']);
-  assert.deepEqual(hitPaths(await keywordSearch(host.origin, lab, 'csv_cell_beacon')), []);
+  assert.deepEqual(hitPaths(await keywordSearch(host.origin, lab, 'csv_cell_beacon')), ['data/table.csv']);
   const pdfRes = await keywordSearch(host.origin, lab, 'pdf_page_two_beacon');
   assert.deepEqual(hitPaths(pdfRes), ['papers/brief.pdf']);
   assert.equal(pdfRes.files[0]!.matches[0]!.pdfPage, 2, 'PDF keyword hit must report page 2');

@@ -179,7 +179,7 @@ function applyWrite(records: StoredMap, { pathKey, status, opts }: StatusWrite):
   const prev = records[identity];
   const now = new Date().toISOString();
   records[identity] = {
-    path: sourcePath,
+    path: prev?.path ?? sourcePath,
     status,
     attempts: opts.incrementAttempts ? (prev?.attempts ?? 0) + 1 : (prev?.attempts ?? 1),
     lastAttemptAt: now,
