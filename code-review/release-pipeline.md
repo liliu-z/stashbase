@@ -254,6 +254,9 @@ those diagnostics before enabling compilation or adopting that additional policy
   All four platform/architecture extractor archives and manifests must exist on
   their separate immutable component prerelease before application packaging starts.
   Component prereleases never become the latest desktop release.
+  Publishing a component set can be rerun: GitHub can apply the publish edit
+  and still answer with an error (HTTP 500 on 2026-12-10, release 2.21.0), so
+  a rerun that finds the set published verifies its bytes again and edits nothing.
 - Versioned release assets are immutable. Platform Adapters upload only to a
   draft and never overwrite an existing name. If a coordinated run leaves an
   incomplete draft, delete that draft and rerun from the same tag rather than

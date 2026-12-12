@@ -123,4 +123,13 @@ test('the release CLI reuses public components and never embeds or publishes cor
   const publishedResult = await run('publish', { release: { ...release, draft: true } });
   assert.equal(publishedResult.status, 0, publishedResult.stderr);
   assert.ok(publishedResult.calls.some((args) => args[1] === 'edit' && args.includes('--latest=false')));
+  // A rerun after GitHub applied the publish edit but answered with an error
+  // verifies the published set again and edits nothing.
+  const rerun = await run('publish', { release });
+  assert.equal(rerun.status, 0, rerun.stderr);
+  assert.ok(rerun.calls.some((args) => args[1] === 'download'));
+  assert.ok(rerun.calls.every((args) => args[1] !== 'edit'));
+  const corruptRerun = await run('publish', { release, corrupt: true });
+  assert.notEqual(corruptRerun.status, 0);
+  assert.ok(corruptRerun.calls.every((args) => args[1] !== 'edit'));
 });
