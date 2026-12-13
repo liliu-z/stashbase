@@ -1,3 +1,7 @@
+/**
+ * Manages the active project's scheduled task list and edits while open,
+ * pausing periodic refreshes when the folder scope becomes unavailable.
+ */
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useMemo, useState } from 'react';
 
@@ -8,6 +12,7 @@ import {
 } from '@/features/agent/application/ports';
 import type { ProjectSchedule, ScheduledTaskDraft } from '@/features/agent/domain/scheduled-tasks';
 import {
+  isScopeLostError,
   readFailure,
   type FailureView,
   type FeatureFailureKind,
@@ -48,7 +53,8 @@ export function useScheduledTasks(port: ScheduledTasksPort, folderPath: string, 
     enabled: open,
     queryFn: ({ signal }) => port.read(folderPath, signal),
     queryKey: key,
-    refetchInterval: open ? REFRESH_MS : false,
+    refetchInterval: (current) =>
+      open && !isScopeLostError(current.state.error) ? REFRESH_MS : false,
     retry: false,
   });
   const signalFor = useRequestSignals();

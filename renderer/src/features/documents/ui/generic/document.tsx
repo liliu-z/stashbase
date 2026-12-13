@@ -26,6 +26,7 @@ import { CodeEditorDocument } from '@/features/documents/ui/code-editor/document
 import { FilePlaceholder } from '@/features/documents/ui/file-placeholder';
 import type { DocumentViewerStatus } from '@/features/documents/ui/source/viewer';
 import { SpreadsheetDocument } from '@/features/documents/ui/spreadsheet/document';
+import { isScopeLostError } from '@/shared/domain/feature-error';
 import type { SourceReference } from '@/shared/domain/source-reference';
 import { useRequestSignals } from '@/shared/runtime/use-request-signals';
 import { FailureLine } from '@/shared/ui/failure-notice';
@@ -57,7 +58,7 @@ export function GenericFileDocument({
   const previewQuery = genericFilePreviewQuery(api, runtime.scope);
   const prepared = usePreparedRead(previewQuery.queryKey);
   const preview = useQuery({ ...previewQuery, refetchOnMount: !prepared });
-  useDocumentRefresh(active, preview.refetch, prepared);
+  useDocumentRefresh(active && !isScopeLostError(preview.error), preview.refetch, prepared);
   const signalFor = useRequestSignals<'reveal'>();
   const [revealState, setRevealState] = useState<'error' | 'idle' | 'pending'>('idle');
   const name = runtime.scope.source.path.split('/').at(-1) ?? runtime.scope.source.path;

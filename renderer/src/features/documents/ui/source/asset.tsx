@@ -11,6 +11,7 @@ import { documentAssetQuery } from '@/features/documents/application/queries';
 import { useDocumentRefresh } from '@/features/documents/hooks/use-document-refresh';
 import { usePreparedRead } from '@/features/documents/hooks/use-prepared-read';
 import { RefreshFailedBanner } from '@/features/documents/ui/banner';
+import { isScopeLostError } from '@/shared/domain/feature-error';
 import type { SourceReference } from '@/shared/domain/source-reference';
 
 import type { DocumentViewerStatus, PreparationSlotFormat, PreparedOnOpenFormat } from './viewer';
@@ -58,7 +59,7 @@ export function AssetSurface({
   const assetQuery = documentAssetQuery(api, runtime.scope);
   const prepared = usePreparedRead(assetQuery.queryKey);
   const asset = useQuery({ ...assetQuery, enabled: active, refetchOnMount: !prepared });
-  useDocumentRefresh(active, asset.refetch, prepared);
+  useDocumentRefresh(active && !isScopeLostError(asset.error), asset.refetch, prepared);
   const source = runtime.scope.source;
 
   // Fire once per mounted document, independent of the asset load.
