@@ -3,6 +3,7 @@ import { agentDiagnosticStage, agentToolOperation, observeAgentPermission } from
 import { AgentSessionBase } from './agent-session-base.ts';
 /** OpenCode implementation of StashBase's Shared Agent Contract. */
 import { prepareAgentAttachments } from './agent-attachments.ts';
+import { boundSessionTitle } from '../shared/protocols/http/agent-sessions.ts';
 import { agentClientEventSchema } from '../shared/protocols/websocket/agent-session.ts';
 import { randomUUID } from 'node:crypto';
 import type { ContextOverflowError, EventMessagePartDelta, EventPermissionAsked } from '@opencode-ai/sdk/v2/types';
@@ -239,7 +240,7 @@ export class OpenCodeEventTranslator {
       }
       case 'session.updated':
         return this.matches(event.properties.info.id)
-          ? [{ t: 'session-title', title: event.properties.info.title }]
+          ? [{ t: 'session-title', title: boundSessionTitle(event.properties.info.title) }]
           : [];
       case 'session.diff':
         if (!this.matches(event.properties.sessionID)) return [];
@@ -504,7 +505,7 @@ export class OpenCodePanelSession extends AgentSessionBase {
       this.sessionId = native.id;
       this.translator.bindSession(native.id);
       this.send({ t: 'session-id', id: native.id });
-      if (native.title) this.send({ t: 'session-title', title: native.title });
+      if (native.title) this.send({ t: 'session-title', title: boundSessionTitle(native.title) });
       // The main agent always runs on the service's default profile.
       this.send(main
         ? { t: 'models', models: hostedAgentCatalogModels([main]), activeModel: main.id }

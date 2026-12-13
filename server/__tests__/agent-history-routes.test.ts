@@ -192,3 +192,43 @@ test('history rejects aggregate scope before calling a runtime', async () => {
   assert.equal(status, 400);
   assert.match((body as { error: string }).error, /scope/);
 });
+
+test('sessions listing bounds oversized runtime titles instead of failing validation', async () => {
+  const longTitle = `${'a'.repeat(1_998)}😀${'b'.repeat(500)}`;
+  const shortTitle = 'Normal title';
+  registerAgentAdapter({
+    id: 'codex',
+    label: 'Codex',
+    vendor: 'OpenAI',
+    capabilities: {
+      connection: true, prompts: true, interrupt: true, transcript: true,
+      approvals: true, history: true, attachments: true, modes: ['auto', 'turbo'], effort: true, models: true,
+      skills: true, steering: true, titleHint: true,
+    },
+    attach: (_ws: WebSocket) => {},
+    stop: () => {},
+    stopFolder: () => {},
+    history: {
+      list: async () => [
+        { id: 'long', title: longTitle, lastModified: 200, hasContent: true },
+        { id: 'short', title: shortTitle, lastModified: 100, hasContent: true },
+      ],
+      messages: async () => [],
+      rename: async () => ({ id: 'long', title: longTitle, lastModified: 200, hasContent: true }),
+      remove: async () => {},
+    },
+  });
+  const app = express();
+  sharedRoutes.mount(app);
+
+  const response = await invoke(app, '/api/agents/:agent/sessions', { agent: 'codex' });
+  assert.equal(response.status, 200);
+  const rows = response.body as Array<{ id: string; title: string }>;
+  assert.equal(rows.length, 2);
+  assert.equal(rows[0].title.length <= 2_000, true);
+  assert.equal(rows[0].title.endsWith('…'), true);
+  // Must not leave a lone UTF-16 high surrogate before the ellipsis.
+  const beforeEllipsis = rows[0].title.charCodeAt(rows[0].title.length - 2);
+  assert.equal(beforeEllipsis >= 0xd800 && beforeEllipsis <= 0xdbff, false);
+  assert.equal(rows[1].title, shortTitle);
+});

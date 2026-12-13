@@ -6,6 +6,7 @@ import {
   agentSessionListResponseSchema,
   agentSessionRenameRequestSchema,
   agentSessionReplaySchema,
+  boundSessionTitle,
 } from '../../shared/protocols/http/agent-sessions.ts';
 import {
   turnChangeRequestSchema,
@@ -44,11 +45,25 @@ function historyFolderOf(req: express.Request): string {
   return resolved.scope.path;
 }
 
+function boundSessionRow(row: unknown): unknown {
+  if (!row || typeof row !== 'object' || Array.isArray(row)) return row;
+  const record = row as Record<string, unknown>;
+  const title = typeof record.title === 'string' ? boundSessionTitle(record.title) : record.title;
+  const gitBranch = typeof record.gitBranch === 'string' ? boundSessionTitle(record.gitBranch) : record.gitBranch;
+  if (title === record.title && gitBranch === record.gitBranch) return row;
+  return {
+    ...record,
+    title,
+    ...(gitBranch !== undefined ? { gitBranch } : {}),
+  };
+}
+
 export function mount(app: express.Express): void {
   app.get('/api/agents/:agent/sessions', async (req, res) => {
     try {
       const rows = await historyFor(req.params.agent).list(historyFolderOf(req));
-      res.json(agentSessionListResponseSchema.parse(rows));
+      const normalized = Array.isArray(rows) ? rows.map(boundSessionRow) : rows;
+      res.json(agentSessionListResponseSchema.parse(normalized));
     } catch (err) {
       sendError(res, err);
     }
@@ -80,7 +95,7 @@ export function mount(app: express.Express): void {
         title,
         historyFolderOf(req),
       );
-      res.json(agentSessionInfoSchema.parse(row));
+      res.json(agentSessionInfoSchema.parse(boundSessionRow(row)));
     } catch (err) {
       sendError(res, err);
     }
