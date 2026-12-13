@@ -121,6 +121,26 @@ test('project routes return authoritative membership and open the selected folde
   fs.rmSync(elsewhere, { recursive: true });
   assert.equal(await copyLocation(), homePath);
 
+  // An unwritable or blocked default folder home must never reject unhandled
+  // out of Express 4: `/api/folder-home` still answers, and `/api/copy-location`
+  // falls back to the user's home directory.
+  const blocker = path.join(testHome, 'not-a-directory');
+  fs.writeFileSync(blocker, 'blocked');
+  const blockedHome = path.join(blocker, 'StashBase');
+  const savedFolderHome = process.env.STASHBASE_FOLDER_HOME;
+  process.env.STASHBASE_FOLDER_HOME = blockedHome;
+  try {
+    const blockedFolderHome = await fetch(`${baseUrl}/api/folder-home`, { headers });
+    assert.equal(blockedFolderHome.status, 200);
+    assert.equal(
+      ((await blockedFolderHome.json()) as { path: string }).path,
+      filesystemPath.absolute(blockedHome),
+    );
+    assert.equal(await copyLocation(), filesystemPath.absolute(testHome));
+  } finally {
+    process.env.STASHBASE_FOLDER_HOME = savedFolderHome;
+  }
+
   // Reveal names a registered project only; anywhere else is not shown.
   const revealUnregistered = await fetch(`${baseUrl}/api/projects/reveal`, {
     body: JSON.stringify({ path: testHome }), headers, method: 'POST',
