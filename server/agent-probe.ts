@@ -7,7 +7,7 @@ export async function probeAgentCommand(
   command: string,
   args: string[],
   options: { env: NodeJS.ProcessEnv; timeoutMs: number; signal?: AbortSignal },
-): Promise<{ status: number | null; stdout: string; stderr: string }> {
+): Promise<{ status: number | null; signal: NodeJS.Signals | null; stdout: string; stderr: string }> {
   options.signal?.throwIfAborted();
   const launch = agentCliLaunch(command, args);
   return new Promise((resolve, reject) => {
@@ -39,7 +39,7 @@ export async function probeAgentCommand(
       if (options.signal?.aborted) reject(new Error('Agent probe was cancelled.'));
       else if (timedOut) reject(Object.assign(new Error(`Agent probe timed out after ${options.timeoutMs}ms.`),
         { exit_code: status, signal: child.signalCode, stdout, stderr }));
-      else resolve({ status, stdout, stderr });
+      else resolve({ status, signal: child.signalCode, stdout, stderr });
     }, (error) => { cleanup(); reject(error); });
   });
 }

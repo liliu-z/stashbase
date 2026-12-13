@@ -499,7 +499,7 @@ export async function agentIsAuthenticated(
 ): Promise<boolean> {
   if (id === 'antigravity') return antigravityIsAuthenticated(executable, signal);
   const result = await probeAgentCommand(executable, id === 'claude' ? ['auth', 'status'] : ['login', 'status'], {
-    timeoutMs: 10_000,
+    timeoutMs: 20_000,
     signal,
     env: agentCliEnv({}, [commandDir(executable)]),
   });
@@ -507,7 +507,12 @@ export async function agentIsAuthenticated(
   if (result.status === 0) return true;
   const signedOutMarker = id === 'claude' ? /"loggedIn"\s*:\s*false/g : /not logged in/gi;
   const signedOut = result.status === 1 && signedOutMarker.test(output);
-  const detail = `using ${executable} (exit ${result.status ?? 'unknown'}${output ? `: ${output.slice(-800)}` : ''}).`;
+  const termination = result.status !== null
+    ? `exit ${result.status}`
+    : result.signal
+      ? `signal ${result.signal}`
+      : 'exit unknown';
+  const detail = `using ${executable} (${termination}${output ? `: ${output.slice(-800)}` : ''}).`;
   // Read only completed probe output, never a launch/timeout error or the
   // executable path. The ordinary signed-out marker is not a refusal, but
   // cannot hide an explicit rejected credential elsewhere in the output.
