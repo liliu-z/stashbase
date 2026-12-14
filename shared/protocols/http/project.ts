@@ -14,6 +14,7 @@ const registeredProjectSchema = z.object({
 const activeProjectFolderSchema = z.object({
   name: folderNameSchema,
   path: folderPathSchema,
+  unavailable: z.literal(true).optional(),
 });
 
 export const projectRegistrySnapshotSchema = z.object({

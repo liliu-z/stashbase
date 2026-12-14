@@ -152,17 +152,38 @@ test('window retirement while opening prevents both binding and registration', a
   });
 });
 
-test('losing the old directory during a pending open does not cancel the new open', async (t) => {
+test('losing the old directory during a pending open preserves binding as unavailable and does not cancel the new open', async (t) => {
   const old = directory('Old'), next = directory('Next');
   await folder.openProjectFolder(old);
   const gate = holdStat(t, next);
   const pending = folder.openProjectFolder(next);
   await gate.started;
   fs.rmdirSync(old);
-  assert.equal((await folder.getProjectRegistrySnapshot()).current, null);
+  assert.deepEqual((await folder.getProjectRegistrySnapshot()).current, { path: old, name: 'Old', unavailable: true });
+  assert.equal(folder.getCurrentFolder(), old);
   gate.resume();
   assert.equal((await pending).snapshot.current?.path, next);
   assert.equal(folder.getCurrentFolder(), next);
+});
+
+test('temporarily unavailable project keeps its window binding and recovers when storage returns', async () => {
+  const proj = directory('TransientMount');
+  await folder.openProjectFolder(proj);
+  let closed = false;
+  folder.onClose((oldRoot) => {
+    if (oldRoot === proj) closed = true;
+  });
+
+  fs.rmdirSync(proj);
+  const unavailableSnapshot = await folder.getProjectRegistrySnapshot();
+  assert.deepEqual(unavailableSnapshot.current, { path: proj, name: 'TransientMount', unavailable: true });
+  assert.equal(folder.getCurrentFolder(), proj);
+  assert.equal(closed, false, 'reading project status must never silently unbind a window');
+
+  fs.mkdirSync(proj);
+  const recoveredSnapshot = await folder.getProjectRegistrySnapshot();
+  assert.deepEqual(recoveredSnapshot.current, { path: proj, name: 'TransientMount' });
+  assert.equal(folder.getCurrentFolder(), proj);
 });
 
 test('closing while an open is pending preserves Welcome', async (t) => {

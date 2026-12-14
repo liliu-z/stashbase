@@ -4,6 +4,7 @@ import { basePathName } from '@/shared/utils/file-path';
 export interface ActiveProjectFolder {
   name: string;
   path: string;
+  unavailable?: true;
 }
 
 export interface RegisteredProject {

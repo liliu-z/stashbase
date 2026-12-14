@@ -16,7 +16,13 @@ import type { ProjectRegistrySnapshotWire } from '@/protocols/http/project';
 
 function mapSnapshot(snapshot: ProjectRegistrySnapshotWire): ProjectRegistrySnapshot {
   return {
-    activeFolder: snapshot.current,
+    activeFolder: snapshot.current
+      ? {
+          name: snapshot.current.name,
+          path: snapshot.current.path,
+          ...(snapshot.current.unavailable ? { unavailable: true as const } : {}),
+        }
+      : null,
     homeDirectory: snapshot.homeDir,
     projects: snapshot.recent.map((member) => ({
       favorite: member.favorite === true,

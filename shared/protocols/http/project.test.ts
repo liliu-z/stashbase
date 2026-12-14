@@ -89,5 +89,19 @@ test('project transport retains exact path spelling for open, remove, and snapsh
   assert.deepEqual(projectRemoveFolderRequestSchema.parse({ path }), { path });
   const snapshot = { current: { path, name: 'notes ' }, homeDir: '/home/user ', recent: [] };
   assert.deepEqual(projectRegistrySnapshotSchema.parse(snapshot), snapshot);
+  const unavailableSnapshot = {
+    current: { path, name: 'notes ', unavailable: true as const },
+    homeDir: '/home/user ',
+    recent: [],
+  };
+  assert.deepEqual(projectRegistrySnapshotSchema.parse(unavailableSnapshot), unavailableSnapshot);
+  assert.equal(
+    projectRegistrySnapshotSchema.safeParse({
+      current: { path, name: 'notes ', unavailable: false },
+      homeDir: '/home/user ',
+      recent: [],
+    }).success,
+    false,
+  );
   assert.equal(projectOpenFolderRequestSchema.safeParse({ path: '  ' }).success, false);
 });

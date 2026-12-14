@@ -36,6 +36,7 @@ export const WINDOW_ID_HEADER = 'x-stashbase-window-id';
 const DEFAULT_WINDOW_ID = 'default';
 const MAX_RETIRED_WINDOW_IDS = 2048;
 const requestWindow = new AsyncLocalStorage<string>();
+const requestFolderRoot = new AsyncLocalStorage<string>();
 const currentFolders = new Map<string, string>();
 // Binding revisions protect reads; open intents separately order pending writes.
 const windowFolderVersions = new Map<string, object>();
@@ -63,39 +64,16 @@ export function notifyFolderSwitch(newRoot: string, windowId = currentWindowId()
   notifySwitchListeners(newRoot, normalizeWindowId(windowId));
 }
 
-/** Run a backend operation against an arbitrary **absolute** folder root
+/** Run a backend operation against an explicit **absolute** folder root
  *  (a member of "Your Folders", which can live anywhere on disk), without
- *  changing any user window. The MCP file layer uses this so its host-side
- *  file ops resolve against the right member folder — the filesystem layer
- *  (`active-file-operations.ts`) is already rooted at `getCurrentFolder()`, so setting the
- *  window's current folder to `absRoot` is all that's needed. */
-/** In-flight request count per synthetic `__folder:` binding. The binding's
- *  value is fully determined by its id, so concurrent requests share one
- *  entry — an early finisher must not delete it out from under a sibling
- *  (an iframe's parallel asset fetches hit exactly that). */
-const syntheticFolderRefs = new Map<string, number>();
-
+ *  touching any real window binding. Stored in its own `AsyncLocalStorage` so
+ *  long shared path prefixes never collide with bounded window ids. */
 export async function runWithFolderRoot<T>(
   absRoot: string,
   fn: () => T | Promise<T>,
 ): Promise<T> {
   const root = await resolveFolderRootAsync(absRoot);
-  return runWithWindowId(`__folder:${root}`, async () => {
-    const windowId = currentWindowId();
-    syntheticFolderRefs.set(windowId, (syntheticFolderRefs.get(windowId) ?? 0) + 1);
-    currentFolders.set(windowId, root);
-    try {
-      return await fn();
-    } finally {
-      const remaining = (syntheticFolderRefs.get(windowId) ?? 1) - 1;
-      if (remaining <= 0) {
-        syntheticFolderRefs.delete(windowId);
-        currentFolders.delete(windowId);
-      } else {
-        syntheticFolderRefs.set(windowId, remaining);
-      }
-    }
-  });
+  return requestFolderRoot.run(root, fn);
 }
 
 export function currentWindowId(): string {
@@ -297,6 +275,8 @@ export function ensureFolderHome(): void {
 
 /** Absolute path of the currently open folder, or null if none. */
 export function getCurrentFolder(): string | null {
+  const scoped = requestFolderRoot.getStore();
+  if (scoped !== undefined) return scoped;
   return currentFolders.get(currentWindowId()) ?? null;
 }
 
@@ -334,13 +314,24 @@ function folderChangedError(): Error {
   return Object.assign(new Error('window folder changed; try again'), { code: 'FOLDER_CHANGED', status: 409 });
 }
 
-async function activeProjectFolder(root: string) {
-  const relative = await filesystemPath.relativeAsync(getFolderHome(), root);
-  return { path: root, name: relative || path.basename(root) || root };
+async function activeProjectFolder(root: string, available = true) {
+  let relative: string | null = null;
+  if (available) {
+    relative = await filesystemPath.relativeAsync(getFolderHome(), root);
+  } else {
+    try { relative = filesystemPath.relative(getFolderHome(), root); } catch { /* lexical fallback */ }
+  }
+  return {
+    path: root,
+    name: relative || path.basename(root) || root,
+    ...(available ? {} : { unavailable: true as const }),
+  };
 }
 
 /** Read a coherent window snapshot. An old disk result never retires a newer
- * binding, including close-and-reopen of the same path. */
+ * binding, including close-and-reopen of the same path. A temporarily
+ * unavailable project stays bound (`unavailable: true`) so unsaved drafts are
+ * never discarded without an explicit save barrier. */
 export async function getProjectRegistrySnapshot(): Promise<ProjectRegistrySnapshotWire> {
   const windowId = currentWindowId();
   for (let attempt = 0; attempt < 8; attempt += 1) {
@@ -349,15 +340,14 @@ export async function getProjectRegistrySnapshot(): Promise<ProjectRegistrySnaps
     let available = false;
     if (current) {
       try { available = (await fs.promises.stat(current)).isDirectory(); }
-      catch { /* The snapshot exposes unavailable folders as unselected. */ }
+      catch { /* Keep the window bound and mark the project unavailable. */ }
     }
     const snapshot = projectRegistrySnapshotSchema.parse({
-      current: current && available ? await activeProjectFolder(current) : null,
+      current: current ? await activeProjectFolder(current, available) : null,
       homeDir: os.homedir(),
       recent: readConfigStrict().recentFolders ?? [],
     });
     if (windowFolderVersions.get(windowId) !== version) continue;
-    if (current && !available) clearFolderBinding(windowId);
     return snapshot;
   }
   throw folderChangedError();
