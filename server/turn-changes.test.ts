@@ -205,3 +205,87 @@ test('a prompt the runtime refused does not credit the edits after it to the nex
   await new Promise((resolve) => setTimeout(resolve, 100));
   assert.equal(ws.sent.length, 2, 'the refused prompt\'s baseline was replaced, so nothing changed during the turn');
 });
+
+test('a slow baseline scan times out, delivers the prompt promptly, and leaves the turn untracked', async (t) => {
+  const folder = tempFolder(t);
+  write(folder, 'Draft.md', 'text\n');
+  let releaseReaddir!: () => void;
+  const blocked = new Promise<void>((resolve) => { releaseReaddir = resolve; });
+  const originalReaddir = fs.promises.readdir;
+  t.mock.method(fs.promises, 'readdir', async (...args: Parameters<typeof fs.promises.readdir>) => {
+    await blocked;
+    return (originalReaddir as (...a: unknown[]) => Promise<unknown>).apply(fs.promises, args);
+  });
+
+  const ws = fakeSocket();
+  trackAgentTurns(ws as never, folder, { baselineTimeoutMs: 40 });
+  const delivered: string[] = [];
+  ws.on('message', (raw: Buffer) => delivered.push(String(raw)));
+
+  ws.emit('message', Buffer.from(JSON.stringify({ t: 'prompt', text: 'hello' })));
+  await until(() => (delivered.length === 1 ? true : undefined));
+  assert.equal(JSON.parse(delivered[0]!).t, 'prompt');
+
+  releaseReaddir();
+  ws.send(JSON.stringify({ t: 'turn-start' }));
+  ws.send(JSON.stringify({ t: 'turn-end', isError: false }));
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  // Timed-out baseline leaves turn untracked (no turn-changes event).
+  assert.equal(ws.sent.filter((raw) => JSON.parse(raw).t === 'turn-changes').length, 0);
+});
+
+test('interrupt during a pending baseline cancels the queued prompt before it reaches the runtime', async (t) => {
+  const folder = tempFolder(t);
+  write(folder, 'Draft.md', 'text\n');
+  let releaseReaddir!: () => void;
+  const blocked = new Promise<void>((resolve) => { releaseReaddir = resolve; });
+  const originalReaddir = fs.promises.readdir;
+  t.mock.method(fs.promises, 'readdir', async (...args: Parameters<typeof fs.promises.readdir>) => {
+    await blocked;
+    return (originalReaddir as (...a: unknown[]) => Promise<unknown>).apply(fs.promises, args);
+  });
+
+  const ws = fakeSocket();
+  trackAgentTurns(ws as never, folder, { baselineTimeoutMs: 5_000 });
+  const delivered: string[] = [];
+  ws.on('message', (raw: Buffer) => delivered.push(String(raw)));
+
+  ws.emit('message', Buffer.from(JSON.stringify({ t: 'prompt', text: 'do not run' })));
+  ws.emit('message', Buffer.from(JSON.stringify({ t: 'set-model', model: 'sonnet' })));
+  ws.emit('message', Buffer.from(JSON.stringify({ t: 'interrupt' })));
+
+  // Non-prompt control messages pass through, cancelled prompt is dropped, and turn settles immediately.
+  assert.deepEqual(delivered.map((raw) => JSON.parse(raw).t), ['set-model']);
+  assert.deepEqual(ws.sent.map((raw) => JSON.parse(raw)), [{ t: 'turn-end', isError: false }]);
+
+  // Even after the slow scan eventually resolves, the cancelled prompt must never reach the runtime.
+  releaseReaddir();
+  await new Promise((resolve) => setTimeout(resolve, 40));
+  assert.deepEqual(delivered.map((raw) => JSON.parse(raw).t), ['set-model']);
+});
+
+test('a directory read error during finishTurn marks the scan incomplete instead of falsely reporting files deleted', async (t) => {
+  const folder = tempFolder(t);
+  const edited = write(folder, 'Root.md', 'before\n');
+  const inSub = write(folder, 'Sub/Keep.md', 'still on disk\n');
+  const baseline = await beginTurnBaseline(folder);
+
+  fs.writeFileSync(edited, 'after\n');
+  const originalReaddir = fs.promises.readdir;
+  t.mock.method(fs.promises, 'readdir', async (target: fs.PathLike, options?: unknown) => {
+    if (String(target).replace(/\\/g, '/').endsWith('/Sub')) {
+      throw Object.assign(new Error('I/O error'), { code: 'EIO' });
+    }
+    return (originalReaddir as (...a: unknown[]) => Promise<unknown>).call(fs.promises, target, options);
+  });
+
+  const turn = await finishTurn(baseline);
+  assert.ok(turn);
+  assert.equal(turn.incomplete, true);
+  assert.deepEqual(
+    turn.files.map((entry) => ({ path: entry.path, change: entry.change })),
+    [{ path: edited, change: 'edited' }],
+    'Sub/Keep.md must not be reported as deleted when Sub failed to read',
+  );
+  assert.equal(turn.files.some((entry) => entry.path === inSub), false);
+});

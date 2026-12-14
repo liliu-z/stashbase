@@ -28,11 +28,14 @@ import { MAX_TURN_CHANGED_FILES } from '../shared/protocols/websocket/agent-sess
 import { readFileBytesBoundedAsync } from './active-file-operations.ts';
 import { walkMarkdownSourcesAsync } from './file-listing.ts';
 import { filesystemPath } from './filesystem-path.ts';
-import { errorMessage, logger } from './log.ts';
+import { errorCode, errorMessage, logger } from './log.ts';
 import { decodeDirectTextBytes } from './text-decoding.ts';
 import { textVersion } from './text-file-transaction.ts';
 
 const log = logger('turn-changes');
+
+/** Baseline capture must never stall sending a prompt on slow or cloud-backed mounts. */
+const DEFAULT_BASELINE_TIMEOUT_MS = 400;
 
 /** Larger documents are not tracked for per-change prose review. */
 const MAX_TRACKED_FILE_BYTES = 1024 * 1024;
@@ -68,9 +71,14 @@ interface ScannedFile {
 interface FolderScan {
   /** Absolute POSIX path to the file as read. */
   files: ReadonlyMap<string, ScannedFile>;
-  /** Files that exist but were past a bound. Their absence from `files` says
-   *  nothing about whether the turn created or deleted them. */
+  /** Files that exist but were past a bound or hit a transient read error. Their
+   *  absence from `files` says nothing about whether the turn created or deleted them. */
   untracked: ReadonlySet<string>;
+  /** Directory prefixes ('' for root, or folder-relative) whose readdir failed
+   *  with a non-ENOENT error. Files beneath these prefixes are never reported as deleted. */
+  unreadableDirs: ReadonlySet<string>;
+  /** True when any directory or file could not be read cleanly during the scan. */
+  incomplete: boolean;
 }
 
 export interface TurnBaseline {
@@ -81,6 +89,7 @@ export interface TurnBaseline {
 export interface TurnChanges {
   turnId: string;
   files: AgentTurnChangedFile[];
+  incomplete?: true;
 }
 
 /** A file the reader can open and review. `before` is the whole document
@@ -110,17 +119,38 @@ const scanCache = new Map<string, ReadonlyMap<string, ScannedFile>>();
 /** Insertion order is end order, which the per-folder retention relies on. */
 const recordedTurns = new Map<string, RecordedTurn>();
 
-async function scanFolder(folder: string): Promise<FolderScan> {
+function isUnderUnreadableDir(folder: string, absPath: string, unreadableDirs: ReadonlySet<string>): boolean {
+  if (unreadableDirs.size === 0) return false;
+  if (unreadableDirs.has('')) return true;
+  const rel = filesystemPath.relative(folder, absPath);
+  if (rel == null) return false;
+  for (const prefix of unreadableDirs) {
+    if (rel === prefix || rel.startsWith(`${prefix}/`)) return true;
+  }
+  return false;
+}
+
+async function scanFolder(folder: string, signal?: AbortSignal): Promise<FolderScan> {
   const previous = scanCache.get(folder);
   const files = new Map<string, ScannedFile>();
   const untracked = new Set<string>();
+  const unreadableDirs = new Set<string>();
+  let hadReadError = false;
   let bytes = 0;
   await walkMarkdownSourcesAsync(folder, async (rel, full) => {
+    signal?.throwIfAborted();
     const abs = filesystemPath.join(folder, rel);
     let stat: fs.Stats;
     try { stat = await fs.promises.stat(full); }
-    // Gone between the directory read and the stat: absent, like any deletion.
-    catch { return; }
+    catch (err: unknown) {
+      const code = errorCode(err);
+      // Gone between the directory read and the stat: absent, like any deletion.
+      if (code === 'ENOENT' || code === 'ENOTDIR') return;
+      // Transient I/O or permission error: never misclassify as deleted.
+      untracked.add(abs);
+      hadReadError = true;
+      return;
+    }
     if (stat.size > MAX_TRACKED_FILE_BYTES || files.size >= MAX_TRACKED_FILES || bytes + stat.size > MAX_TRACKED_BYTES) {
       untracked.add(abs);
       return;
@@ -148,20 +178,28 @@ async function scanFolder(folder: string): Promise<FolderScan> {
         };
       } catch {
         untracked.add(abs);
+        hadReadError = true;
         return;
       }
     }
     files.set(abs, file);
     bytes += file.size;
+  }, {
+    signal,
+    onUnreadableDir: (rel) => {
+      unreadableDirs.add(rel);
+      hadReadError = true;
+    },
   });
-  scanCache.set(folder, files);
-  return { files, untracked };
+  const incomplete = hadReadError || unreadableDirs.size > 0;
+  if (!incomplete) scanCache.set(folder, files);
+  return { files, untracked, unreadableDirs, incomplete };
 }
 
 /** Capture the folder's Markdown as it stands before a prompt reaches the
  *  runtime. */
-export async function beginTurnBaseline(folder: string): Promise<TurnBaseline> {
-  return { folder, scan: await scanFolder(folder) };
+export async function beginTurnBaseline(folder: string, signal?: AbortSignal): Promise<TurnBaseline> {
+  return { folder, scan: await scanFolder(folder, signal) };
 }
 
 /** Rescan, record what the turn changed, and say so; null when nothing did. */
@@ -172,13 +210,17 @@ export async function finishTurn(baseline: TurnBaseline, now: () => number = Dat
   const reported: AgentTurnChangedFile[] = [];
   for (const [path, file] of after.files) {
     const previous = before.files.get(path);
-    if (previous ? previous.version === file.version : before.untracked.has(path)) continue;
+    if (previous ? previous.version === file.version : before.untracked.has(path) || isUnderUnreadableDir(baseline.folder, path, before.unreadableDirs)) {
+      continue;
+    }
     const change = previous ? 'edited' : 'created';
     files.set(path, { change, before: previous?.text ?? '', afterVersion: file.version });
     reported.push({ path, change, ...countLineChanges(previous?.text ?? '', file.text) });
   }
   for (const [path, file] of before.files) {
-    if (after.files.has(path) || after.untracked.has(path)) continue;
+    if (after.files.has(path) || after.untracked.has(path) || isUnderUnreadableDir(baseline.folder, path, after.unreadableDirs)) {
+      continue;
+    }
     files.set(path, { change: 'deleted', before: file.text });
     reported.push({ path, change: 'deleted', ...countLineChanges(file.text, '') });
   }
@@ -188,7 +230,12 @@ export async function finishTurn(baseline: TurnBaseline, now: () => number = Dat
   recordedTurns.set(turnId, { turnId, folder: baseline.folder, endedAt: now(), files });
   retainNewest(baseline.folder);
   reported.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
-  return { turnId, files: reported.slice(0, MAX_TURN_CHANGED_FILES) };
+  const incomplete = before.incomplete || after.incomplete;
+  return {
+    turnId,
+    files: reported.slice(0, MAX_TURN_CHANGED_FILES),
+    ...(incomplete ? { incomplete: true as const } : {}),
+  };
 }
 
 /** The pre-turn text of one file a recorded turn changed. Reading does not
@@ -263,9 +310,13 @@ function lines(text: string): string[] {
   return split;
 }
 
-function isClientPrompt(raw: unknown): boolean {
-  try { return (JSON.parse(String(raw)) as { t?: unknown } | null)?.t === 'prompt'; }
-  catch { return false; }
+function clientEventType(raw: unknown): string | null {
+  try {
+    const t = (JSON.parse(String(raw)) as { t?: unknown } | null)?.t;
+    return typeof t === 'string' ? t : null;
+  } catch {
+    return null;
+  }
 }
 
 /** The turn boundary an outbound event marks, if any. */
@@ -279,53 +330,115 @@ function turnBoundary(data: unknown): 'turn-start' | 'turn-end' | null {
   } catch { return null; }
 }
 
+export interface TrackAgentTurnsOptions {
+  baselineTimeoutMs?: number;
+}
+
 /**
  * Bracket every Agent turn on this socket with a baseline and a report.
  *
  * This wraps the socket rather than any runtime because it is the one seam all
- * of them pass through. The baseline must exist before the runtime can act on
- * the prompt, so a prompt and everything that arrives after it are held until
- * the capture settles, then delivered in arrival order. A terminal close
- * revokes deferred messages before a late capture can start another turn.
- * A second prompt after the runtime started a turn is one it refuses as
- * concurrent, so the earlier baseline still describes the running turn. A
- * prompt the runtime refused without starting a turn (an empty one, an unknown
- * skill) leaves no turn to report, so the next prompt replaces its baseline
- * rather than crediting the edits in between to the next turn.
+ * of them pass through. Baseline capture is bounded by a short timeout so slow
+ * or cloud-backed mounts never stall sending; an `interrupt` arriving before
+ * the prompt has been delivered cancels the queued prompt locally and ends the
+ * turn immediately without ever starting the cancelled run on the runtime.
  */
-export function trackAgentTurns(ws: AgentRuntimeSocket, folder: string): void {
+export function trackAgentTurns(
+  ws: AgentRuntimeSocket,
+  folder: string,
+  options: TrackAgentTurnsOptions = {},
+): void {
+  const baselineTimeoutMs = options.baselineTimeoutMs ?? DEFAULT_BASELINE_TIMEOUT_MS;
   const emit = ws.emit.bind(ws);
   const send = ws.send.bind(ws);
   let baseline: Promise<TurnBaseline | null> | null = null;
+  let captureAbort: AbortController | null = null;
+  let captureTimer: ReturnType<typeof setTimeout> | null = null;
   let started = false;
   let held: Array<[string | symbol, unknown[]]> | null = null;
 
+  const clearPendingCapture = (): void => {
+    if (captureTimer) { clearTimeout(captureTimer); captureTimer = null; }
+    if (captureAbort) { captureAbort.abort(); captureAbort = null; }
+  };
+
+  const flushHeld = (items: Array<[string | symbol, unknown[]]>): void => {
+    for (const [queuedEvent, queuedArgs] of items) emit(queuedEvent, ...queuedArgs);
+  };
+
   ws.emit = ((event: string | symbol, ...args: unknown[]): boolean => {
     if (event === 'close') {
+      clearPendingCapture();
       held = baseline = null;
       return emit(event, ...args);
     }
     if (held) {
-      if (event === 'message' && String(args[0]) === '{"t":"close"}') {
+      const type = event === 'message' ? clientEventType(args[0]) : null;
+      if (type === 'close') {
+        clearPendingCapture();
         held = baseline = null;
         return emit(event, ...args);
+      }
+      if (type === 'interrupt') {
+        // The prompt has not reached the runtime yet: cancel it locally so a
+        // slow baseline never fires a cancelled prompt into an idle runtime.
+        clearPendingCapture();
+        const queued = held;
+        held = baseline = null;
+        const retained = queued.filter(([queuedEvent, queuedArgs]) => {
+          if (queuedEvent !== 'message') return true;
+          const queuedType = clientEventType(queuedArgs[0]);
+          return queuedType !== 'prompt' && queuedType !== 'steer';
+        });
+        flushHeld(retained);
+        if (ws.readyState === ws.OPEN) {
+          try { send(JSON.stringify({ t: 'turn-end', isError: false })); } catch { /* socket gone */ }
+        }
+        return true;
       }
       held.push([event, args]);
       return true;
     }
-    if (event !== 'message' || (baseline && started) || !isClientPrompt(args[0])) return emit(event, ...args);
+    if (event !== 'message' || (baseline && started) || clientEventType(args[0]) !== 'prompt') return emit(event, ...args);
     held = [[event, args]];
     started = false;
-    const capture = beginTurnBaseline(folder).catch((error: unknown) => {
-      log.debug(`baseline for ${folder} failed; the turn is untracked: ${errorMessage(error)}`);
-      return null;
-    });
+    clearPendingCapture();
+    const abort = new AbortController();
+    captureAbort = abort;
+
+    let settled = false;
+    let resolveCapture!: (value: TurnBaseline | null) => void;
+    const capture = new Promise<TurnBaseline | null>((resolve) => { resolveCapture = resolve; });
+    const settleCapture = (value: TurnBaseline | null): void => {
+      if (settled) return;
+      settled = true;
+      if (captureTimer) { clearTimeout(captureTimer); captureTimer = null; }
+      if (captureAbort === abort) captureAbort = null;
+      resolveCapture(value);
+    };
+
+    captureTimer = setTimeout(() => {
+      log.debug(`baseline for ${folder} exceeded ${baselineTimeoutMs}ms; sending prompt without turn tracking`);
+      abort.abort();
+      settleCapture(null);
+    }, baselineTimeoutMs);
+    captureTimer.unref?.();
+
+    void beginTurnBaseline(folder, abort.signal)
+      .then((result) => settleCapture(result))
+      .catch((error: unknown) => {
+        if (!abort.signal.aborted) {
+          log.debug(`baseline for ${folder} failed; the turn is untracked: ${errorMessage(error)}`);
+        }
+        settleCapture(null);
+      });
+
     baseline = capture;
     void capture.then(() => {
-      if (baseline !== capture) return;
-      const queued = held ?? [];
+      if (baseline !== capture || !held) return;
+      const queued = held;
       held = null;
-      for (const [queuedEvent, queuedArgs] of queued) emit(queuedEvent, ...queuedArgs);
+      flushHeld(queued);
     });
     return true;
   }) as typeof ws.emit;
@@ -351,7 +464,12 @@ export function trackAgentTurns(ws: AgentRuntimeSocket, folder: string): void {
       return;
     }
     if (!changes || ws.readyState !== ws.OPEN) return;
-    const event: AgentServerEvent = { t: 'turn-changes', turnId: changes.turnId, files: changes.files };
+    const event: AgentServerEvent = {
+      t: 'turn-changes',
+      turnId: changes.turnId,
+      files: changes.files,
+      ...(changes.incomplete ? { incomplete: true as const } : {}),
+    };
     try { send(JSON.stringify(event)); } catch { /* socket gone */ }
   }
 }

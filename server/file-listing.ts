@@ -372,17 +372,24 @@ async function directoryTreeIsVisibleAsync(dir: string): Promise<boolean> {
   return false;
 }
 
+export interface MarkdownWalkOptions {
+  signal?: AbortSignal;
+  onUnreadableDir?: (rel: string, error: unknown) => void;
+}
+
 /** Markdown sources a person can open from the tree under the absolute `root`.
  *  Dot-notes stay out the way the workspace listing keeps them out, so a
  *  hidden derived note is never reported as something the reader can review. */
 export async function walkMarkdownSourcesAsync(
   root: string,
   fn: (rel: string, full: string) => Promise<void>,
+  options: MarkdownWalkOptions = {},
 ): Promise<void> {
   await walkAsync(root, '', async (rel, full, entry) => {
+    if (options.signal?.aborted) throw abortError();
     if (!entry.isFile() || entry.name.startsWith('.') || detectFormat(rel) !== 'md') return;
     await fn(rel, full);
-  });
+  }, options);
 }
 
 /** Junk OS files hidden from the workspace, matching Finder and Explorer.
@@ -415,10 +422,17 @@ async function walkAsync(
   dir: string,
   prefix: string,
   fn: (rel: string, full: string, ent: fs.Dirent) => Promise<void>,
+  options: MarkdownWalkOptions = {},
 ): Promise<void> {
+  if (options.signal?.aborted) throw abortError();
   let entries: fs.Dirent[];
   try { entries = await fs.promises.readdir(dir, { withFileTypes: true }); }
-  catch { return; }
+  catch (err: unknown) {
+    const code = (err as NodeJS.ErrnoException)?.code;
+    if (code !== 'ENOENT') options.onUnreadableDir?.(prefix, err);
+    return;
+  }
+  if (options.signal?.aborted) throw abortError();
   const noteStems = new Set<string>();
   const legacyDerivedStems = new Set<string>();
   for (const entry of entries) {
@@ -429,6 +443,7 @@ async function walkAsync(
     if (source) legacyDerivedStems.add(source[1]);
   }
   for (const entry of entries) {
+    if (options.signal?.aborted) throw abortError();
     if (isCloudPlaceholderName(entry.name)) continue;
     if (entry.isDirectory() && isHiddenDirName(entry.name)) continue;
     if (entry.isFile() && isOsJunkFile(entry.name)) continue;
@@ -447,7 +462,7 @@ async function walkAsync(
     const rel = prefix ? `${prefix}/${entry.name}` : entry.name;
     const full = path.join(dir, entry.name);
     await fn(rel, full, entry);
-    if (entry.isDirectory()) await walkAsync(full, rel, fn);
+    if (entry.isDirectory()) await walkAsync(full, rel, fn, options);
   }
 }
 

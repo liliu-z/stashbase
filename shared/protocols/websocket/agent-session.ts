@@ -166,6 +166,7 @@ export const agentServerEventSchema = z.union([
       t: z.literal("turn-changes"),
       turnId: boundedText(512),
       files: z.array(agentTurnChangedFileSchema).max(MAX_TURN_CHANGED_FILES),
+      incomplete: z.literal(true).optional(),
     })
     .strict(),
   z.object({ t: z.literal("notice"), message: boundedText(2_000) }).strict(),
