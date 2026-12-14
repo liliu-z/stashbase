@@ -80,7 +80,7 @@ export function AgentConnectionNotice({
               ? 'Update StashBase to continue'
               : 'Update this agent to continue'}
         </p>
-        <p className="mt-1">{notice.text}</p>
+        <p className="mt-1 wrap-anywhere">{notice.text}</p>
         <p className="mt-1">Your chat and draft are kept. Nothing is resent automatically.</p>
         {signingIn ? (
           <>
@@ -150,13 +150,21 @@ export function AgentConnectionNotice({
     );
   }
   return (
-    <div className="mx-auto flex w-full max-w-[46rem] shrink-0 items-center gap-2 px-5 pb-2 text-caption text-muted-foreground max-sm:px-4">
-      <span aria-hidden="true" className="size-1.5 shrink-0 rounded-full bg-muted-foreground" />
-      <span>{notice.text}</span>
+    <div className="mx-auto flex w-full max-w-[46rem] shrink-0 items-start gap-2 px-5 pb-2 text-caption text-muted-foreground max-sm:px-4">
+      <span
+        aria-hidden="true"
+        className="mt-1.5 size-1.5 shrink-0 rounded-full bg-muted-foreground"
+      />
+      <span className="min-w-0 flex-1 wrap-anywhere">{notice.text}</span>
       {(connection.kind === 'closed' || connection.kind === 'failed') && (
         // Outlined with no icon like every recovery, but named for what it
         // does: a turn's own Retry can sit on the same screen.
-        <Button className="ml-auto" onClick={onReconnect} size="compact" variant="tertiary">
+        <Button
+          className="ml-auto shrink-0"
+          onClick={onReconnect}
+          size="compact"
+          variant="tertiary"
+        >
           Reconnect
         </Button>
       )}

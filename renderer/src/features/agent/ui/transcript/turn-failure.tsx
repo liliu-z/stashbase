@@ -61,7 +61,7 @@ export function TurnFailure({
     (!outdated || updated) &&
     (!modelChanged || refreshed);
   return (
-    <section className={cn('border border-border/50 p-3', shape.panel)}>
+    <section className={cn('min-w-0 border border-border/50 p-3', shape.panel)}>
       <div className="flex items-start gap-2">
         <CircleX
           aria-hidden
@@ -76,7 +76,7 @@ export function TurnFailure({
               : 'The agent could not finish'}
         </h3>
       </div>
-      <p className="mt-1 text-caption text-muted-foreground">{block.text}</p>
+      <p className="mt-1 text-caption wrap-anywhere text-muted-foreground">{block.text}</p>
       <p className="mt-1 text-caption text-muted-foreground">
         {refusedSignIn
           ? signedIn

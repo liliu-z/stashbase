@@ -119,12 +119,14 @@ function DocumentTab({
       aria-label={tabLabel(name, dirty, preview)}
       // Italic is inherited by the label, so the tab says "only looking"
       // without the strip's label primitive knowing about previews.
-      className={preview ? 'italic' : undefined}
+      // Cap tab width so a 200+ character filename cannot claim the whole strip.
+      className={cn('max-w-56 shrink-0', preview && 'italic')}
       data-document-dirty={dirty || undefined}
       data-document-preview={preview || undefined}
       draggable
       icon={icon}
       label={name}
+      labelOverflow="middle"
       // A double click is the reader asking for the tab to stay; a kept tab
       // has nothing further to give.
       onDoubleClick={preview ? () => onKeep(value) : undefined}

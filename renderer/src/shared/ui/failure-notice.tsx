@@ -45,7 +45,7 @@ export function FailureLine({
   return (
     <Tag
       className={cn(
-        'text-caption',
+        'text-caption wrap-anywhere',
         input ? 'text-destructive' : 'text-muted-foreground',
         className,
       )}

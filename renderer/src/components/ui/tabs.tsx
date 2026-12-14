@@ -232,6 +232,8 @@ interface TabItemProps extends ComponentPropsWithoutRef<typeof TabsPrimitive.Tab
   value: string;
   icon?: IconComponent;
   label: string;
+  /** How the tab label behaves when the tab has a max-width constraint. */
+  labelOverflow?: 'nowrap' | 'truncate' | 'middle';
   /** Optional presentational action glyph. Keep the tab as the sole semantic
    *  control and provide its keyboard equivalent on the tab itself. */
   trailingIcon?: IconComponent;
@@ -244,6 +246,7 @@ const TabItem = forwardRef<HTMLButtonElement, TabItemProps>(
       value,
       icon: Icon,
       label,
+      labelOverflow = 'nowrap',
       trailingIcon: TrailingIcon,
       onTrailingClick,
       className,
@@ -311,12 +314,12 @@ const TabItem = forwardRef<HTMLButtonElement, TabItemProps>(
             size={sizeClasses.icon}
             strokeWidth={isActive ? 2 : 1.5}
             className={cn(
-              'transition-[color,stroke-width] duration-fast',
+              'shrink-0 transition-[color,stroke-width] duration-fast',
               isActive ? 'text-foreground' : 'text-muted-foreground',
             )}
           />
         )}
-        <TabsStripLabel label={label} isActive={isActive} />
+        <TabsStripLabel isActive={isActive} label={label} overflow={labelOverflow} />
         {/* The close glyph rests muted and turns to ink under its own pointer,
          *  at the same stroke, and stands in ink on the selected tab: a
          *  glyph darkens when it is the thing hovered, not when its row is,
@@ -325,7 +328,7 @@ const TabItem = forwardRef<HTMLButtonElement, TabItemProps>(
           <span
             aria-hidden="true"
             className={cn(
-              'flex size-4 items-center justify-center transition-colors duration-fast',
+              'flex size-4 shrink-0 items-center justify-center transition-colors duration-fast',
               isSelected ? 'text-foreground' : 'text-muted-foreground hover:text-foreground',
             )}
             data-tab-trailing=""

@@ -68,7 +68,9 @@ export function AgentWorkStatus({
           {unknown && (
             <>
               <span role="status">Outcome unknown</span>
-              <span>{interruption || 'The connection was interrupted.'}</span>
+              <span className="min-w-0 wrap-anywhere">
+                {interruption || 'The connection was interrupted.'}
+              </span>
               <span>
                 Review the chat before sending again; file changes may already have happened.
               </span>
@@ -128,10 +130,10 @@ export function AgentReadinessNotice({
       ? catalog.refresh
       : undefined;
   return (
-    <div className="mx-auto flex w-full max-w-[46rem] items-center gap-2 px-4 pb-3 text-caption text-muted-foreground">
-      <span>{message}</span>
+    <div className="mx-auto flex w-full max-w-[46rem] items-start gap-2 px-4 pb-3 text-caption text-muted-foreground">
+      <span className="min-w-0 flex-1 wrap-anywhere">{message}</span>
       {onRetry && (
-        <Button variant="tertiary" size="compact" onClick={onRetry}>
+        <Button className="shrink-0" variant="tertiary" size="compact" onClick={onRetry}>
           Retry
         </Button>
       )}

@@ -68,6 +68,8 @@ interface MenuItemProps extends HTMLAttributes<HTMLDivElement> {
    *  One option rather than three, because the three that were here were
    *  never chosen independently: every caller picked one of these shapes. */
   layout?: MenuItemLayout;
+  /** How a single-line label truncates when constrained. @default "truncate" */
+  labelOverflow?: 'truncate' | 'middle';
   /** When a boolean, the item is a radio-style option (role="menuitemradio"
    *  with aria-checked). When undefined, it is a plain action item
    *  (role="menuitem", no checked state announced). */
@@ -104,6 +106,7 @@ const MenuItem = forwardRef<HTMLDivElement, MenuItemProps>(
       description,
       badge,
       layout = 'stacked',
+      labelOverflow = 'truncate',
       checked,
       onSelect,
       disabled,
@@ -178,7 +181,7 @@ const MenuItem = forwardRef<HTMLDivElement, MenuItemProps>(
         )}
         data-menu-item-label
         emphasized={false}
-        overflow={wrapsLabel ? 'wrap' : 'truncate'}
+        overflow={wrapsLabel ? 'wrap' : labelOverflow}
       >
         {label}
       </WeightedLabel>
@@ -234,7 +237,7 @@ const MenuItem = forwardRef<HTMLDivElement, MenuItemProps>(
                 'font-normal text-muted-foreground',
                 inlineDescription
                   ? 'min-w-0 truncate'
-                  : 'mt-1 block leading-[17px] whitespace-normal',
+                  : 'mt-1 block leading-[17px] wrap-anywhere whitespace-normal',
               )}
             >
               {description}

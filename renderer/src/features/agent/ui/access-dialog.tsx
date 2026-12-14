@@ -201,7 +201,7 @@ export function AgentAccessDialog({
       >
         <DialogHeader>
           <DialogTitle>{title}</DialogTitle>
-          <DialogDescription>{description}</DialogDescription>
+          <DialogDescription className="wrap-anywhere">{description}</DialogDescription>
         </DialogHeader>
         {working && copy.waiting !== null && (
           <PreparationStatus

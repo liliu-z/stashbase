@@ -212,9 +212,14 @@ export function ScheduledTasksView({
                 </Button>
               </div>
               {tasks.loadFailure && (
-                <div className="flex items-center gap-2">
-                  <FailureNotice className="m-0" failure={tasks.loadFailure} />
-                  <Button onClick={tasks.retry} size="compact" variant="tertiary">
+                <div className="flex items-start gap-2">
+                  <FailureNotice className="m-0 min-w-0 flex-1" failure={tasks.loadFailure} />
+                  <Button
+                    className="shrink-0"
+                    onClick={tasks.retry}
+                    size="compact"
+                    variant="tertiary"
+                  >
                     Retry
                   </Button>
                 </div>
@@ -350,7 +355,7 @@ function TaskRow({
         <div className="flex min-w-0 items-center gap-2">
           <button
             className={cn(
-              'cursor-pointer truncate text-left text-body font-medium text-foreground hover:underline',
+              'min-w-0 cursor-pointer truncate text-left text-body font-medium text-foreground hover:underline',
               focusRing(shapeTokens.item),
             )}
             onClick={onEdit}
@@ -360,7 +365,7 @@ function TaskRow({
           </button>
           {hasDraft && <span className="shrink-0 text-caption text-muted-foreground">Draft</span>}
         </div>
-        <p className="m-0 text-caption text-muted-foreground">
+        <p className="m-0 min-w-0 text-caption break-words text-muted-foreground">
           {scheduleLabel(task.time)} · {projectAgent}
         </p>
         {task.problem ? (
@@ -378,32 +383,36 @@ function TaskRow({
           <p className="m-0 text-caption text-muted-foreground">Not run yet</p>
         )}
       </div>
-      {running && latest ? (
-        <Button
-          disabled={pending.has(`stop:${task.id}`)}
-          onClick={() => onStopRun(latest.runId)}
-          size="compact"
-          variant="tertiary"
-        >
-          Stop
-        </Button>
-      ) : (
-        <Button
-          disabled={task.problem !== null || pending.has(`run:${task.id}`)}
-          onClick={onRunNow}
-          size="compact"
-          variant="tertiary"
-        >
-          Run now
-        </Button>
-      )}
-      <Switch
-        checked={task.enabled}
-        disabled={task.problem !== null || pending.has(`switch:${task.id}`)}
-        label={`Run ${task.name || 'this task'} every day`}
-        labelHidden
-        onToggle={onToggle}
-      />
+      <div className="flex shrink-0 items-center gap-3">
+        {running && latest ? (
+          <Button
+            className="shrink-0"
+            disabled={pending.has(`stop:${task.id}`)}
+            onClick={() => onStopRun(latest.runId)}
+            size="compact"
+            variant="tertiary"
+          >
+            Stop
+          </Button>
+        ) : (
+          <Button
+            className="shrink-0"
+            disabled={task.problem !== null || pending.has(`run:${task.id}`)}
+            onClick={onRunNow}
+            size="compact"
+            variant="tertiary"
+          >
+            Run now
+          </Button>
+        )}
+        <Switch
+          checked={task.enabled}
+          disabled={task.problem !== null || pending.has(`switch:${task.id}`)}
+          label={`Run ${task.name || 'this task'} every day`}
+          labelHidden
+          onToggle={onToggle}
+        />
+      </div>
     </li>
   );
 }

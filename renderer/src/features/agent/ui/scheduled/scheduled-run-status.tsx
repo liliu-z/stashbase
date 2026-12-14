@@ -46,12 +46,12 @@ export function ScheduledRunStatus({
         )}
         strokeWidth={1.75}
       />
-      <div className="flex min-w-0 flex-col gap-0.5">
+      <div className="flex min-w-0 flex-1 flex-col gap-0.5">
         <p className="m-0 flex flex-wrap items-baseline gap-x-1.5 text-muted-foreground">
           <span className={cn('font-medium', failed ? 'text-destructive' : 'text-foreground')}>
             {status.label}
           </span>
-          {name && <span className="text-foreground">{name}</span>}
+          {name && <span className="min-w-0 wrap-anywhere text-foreground">{name}</span>}
           <span>{runWhenLabel(run)}</span>
           {run.trigger === 'manual' && <span>via Run now</span>}
           {run.sessionId && (
@@ -67,10 +67,10 @@ export function ScheduledRunStatus({
             </button>
           )}
         </p>
-        {run.reason && <p className="m-0 text-muted-foreground">{run.reason}</p>}
-        {status.note && <p className="m-0 text-muted-foreground">{status.note}</p>}
+        {run.reason && <p className="m-0 wrap-anywhere text-muted-foreground">{run.reason}</p>}
+        {status.note && <p className="m-0 wrap-anywhere text-muted-foreground">{status.note}</p>}
         {run.summary && run.summary !== run.reason && (
-          <blockquote className="m-0 mt-0.5 border-l-2 border-border pl-2 text-muted-foreground">
+          <blockquote className="m-0 mt-0.5 border-l-2 border-border pl-2 wrap-anywhere text-muted-foreground">
             {run.summary}
           </blockquote>
         )}

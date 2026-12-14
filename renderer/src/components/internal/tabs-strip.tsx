@@ -242,22 +242,29 @@ interface TabsStripLabelProps {
   label: string;
   /** Selected, or nearest the cursor — glyph and label darken together. */
   isActive: boolean;
+  /** How the label handles narrow tabs. @default "nowrap" */
+  overflow?: 'nowrap' | 'truncate' | 'middle';
   /** Observed by a strip that animates a collapsing label to a measured
    *  layout width rather than handing framer "auto". */
   measureRef?: Ref<HTMLSpanElement>;
 }
 
 /** A tab's label — the shared weight-reserving label at the strip's step. */
-export function TabsStripLabel({ label, isActive, measureRef }: TabsStripLabelProps) {
+export function TabsStripLabel({
+  label,
+  isActive,
+  overflow = 'nowrap',
+  measureRef,
+}: TabsStripLabelProps) {
   const sizeClasses = useSize();
   // Never emphasized: a selected tab reads exactly like a hovered one, in
   // weight as in tint. The weight-reserving label is kept for its trim.
   return (
     <WeightedLabel
-      className={sizeClasses.text}
+      className={cn(sizeClasses.text, overflow !== 'nowrap' && 'min-w-0 flex-1')}
       emphasized={false}
       lit={isActive}
-      overflow="nowrap"
+      overflow={overflow}
       ref={measureRef}
     >
       {label}
