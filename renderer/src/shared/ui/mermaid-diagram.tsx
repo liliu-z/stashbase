@@ -1,6 +1,6 @@
 /** Shared Mermaid diagram renderer with lazy loading, theme tracking, zoom/pan, and fullscreen preview. */
 import { Code2, Expand, Eye, Maximize2, Minus, Plus } from 'lucide-react';
-import { type ReactNode, useEffect, useId, useMemo, useState } from 'react';
+import { type ReactNode, useEffect, useId, useMemo, useRef, useState } from 'react';
 
 import { ChatMessageAction } from '@/components/ui/chat-message';
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog';
@@ -8,20 +8,19 @@ import { ViewerToolbar, ViewerToolbarButton } from '@/components/ui/viewer-toolb
 import { useShape } from '@/lib/shape-context';
 import { useTouchPrimary } from '@/lib/use-touch-primary';
 import { cn } from '@/lib/utils';
-import { useAppliedAppearance } from '@/shared/runtime/appearance-surface';
 
 import { parseSvgNaturalWidth, renderMermaidSvg, useDiagramViewport } from './mermaid-viewport';
 
 const ZOOM_STEP = 1.25;
+const STREAM_DEBOUNCE_MS = 150;
 let renderSequence = 0;
 
 function useIsDarkTheme(): boolean {
-  const appearance = useAppliedAppearance();
   const [systemDark, setSystemDark] = useState<boolean>(() => {
     if (typeof window !== 'undefined' && typeof window.matchMedia === 'function') {
       return window.matchMedia('(prefers-color-scheme: dark)').matches;
     }
-    return typeof document !== 'undefined' && document.documentElement.classList.contains('dark');
+    return false;
   });
 
   useEffect(() => {
@@ -33,8 +32,6 @@ function useIsDarkTheme(): boolean {
     return () => media.removeEventListener('change', onChange);
   }, []);
 
-  if (appearance?.theme === 'dark') return true;
-  if (appearance?.theme === 'light') return false;
   return systemDark;
 }
 
@@ -81,6 +78,8 @@ export function MermaidDiagram({
   const [svg, setSvg] = useState<string | null>(null);
   const [showSource, setShowSource] = useState(false);
   const [fullscreenOpen, setFullscreenOpen] = useState(false);
+  const hasRequestedRef = useRef(false);
+  const lastThemeRef = useRef(isDark);
 
   const inline = useDiagramViewport();
   const modal = useDiagramViewport();
@@ -95,25 +94,41 @@ export function MermaidDiagram({
     let cancelled = false;
     const trimmed = source.trim();
     if (!trimmed) {
+      hasRequestedRef.current = false;
       setSvg(null);
       return;
     }
 
-    renderSequence += 1;
-    const safePrefix = reactId.replace(/[^a-zA-Z0-9_-]/gu, '');
-    const elementId = `mermaid-${safePrefix}-${renderSequence}`;
+    const immediate = !hasRequestedRef.current || lastThemeRef.current !== isDark;
+    hasRequestedRef.current = true;
+    lastThemeRef.current = isDark;
 
-    void renderMermaidSvg(elementId, source, isDark, () => cancelled).then(
-      (rendered) => {
-        if (!cancelled && rendered) setSvg(rendered);
-      },
-      () => {
-        if (!cancelled) setSvg(null);
-      },
-    );
+    const execute = () => {
+      renderSequence += 1;
+      const safePrefix = reactId.replace(/[^a-zA-Z0-9_-]/gu, '');
+      const elementId = `mermaid-${safePrefix}-${renderSequence}`;
 
+      void renderMermaidSvg(elementId, source, isDark, () => cancelled).then(
+        (rendered) => {
+          if (!cancelled && rendered) setSvg(rendered);
+        },
+        () => {
+          if (!cancelled) setSvg(null);
+        },
+      );
+    };
+
+    if (immediate) {
+      execute();
+      return () => {
+        cancelled = true;
+      };
+    }
+
+    const timer = window.setTimeout(execute, STREAM_DEBOUNCE_MS);
     return () => {
       cancelled = true;
+      window.clearTimeout(timer);
     };
   }, [source, isDark, reactId]);
 
@@ -214,17 +229,19 @@ export function MermaidDiagram({
           ref={inline.setStage}
           {...inline.pointerHandlers}
         >
-          <div
-            className={cn(
-              'mx-auto [&_p]:m-0 [&_svg]:block [&_svg]:h-auto',
-              inline.fitToView
-                ? '[&_svg]:mx-auto [&_svg]:max-w-full'
-                : 'max-w-none [&_svg]:w-full [&_svg]:max-w-none!',
-            )}
-            // Safe: Mermaid renders with `securityLevel: 'strict'` (DOMPurify).
-            dangerouslySetInnerHTML={{ __html: svg }}
-            style={scaledContainerStyle(inline.fitToView, inline.scale, naturalWidth)}
-          />
+          {!fullscreenOpen && (
+            <div
+              className={cn(
+                'mx-auto [&_p]:m-0 [&_svg]:block [&_svg]:h-auto',
+                inline.fitToView
+                  ? '[&_svg]:mx-auto [&_svg]:max-w-full'
+                  : 'max-w-none [&_svg]:w-full [&_svg]:max-w-none!',
+              )}
+              // Safe: Mermaid renders with `securityLevel: 'strict'` (DOMPurify).
+              dangerouslySetInnerHTML={{ __html: svg }}
+              style={scaledContainerStyle(inline.fitToView, inline.scale, naturalWidth)}
+            />
+          )}
         </div>
       </div>
 

@@ -49,6 +49,7 @@ export function renderMermaidSvg(
         suppressErrorRendering: true,
         theme,
         // Pure SVG labels avoid foreignObject clipping and prose CSS interference.
+        htmlLabels: false,
         flowchart: { htmlLabels: false },
       });
       initializedTheme = theme;

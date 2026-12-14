@@ -2,9 +2,6 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test';
 
-import { applyAppearanceSurface } from '@/shared/runtime/appearance-surface';
-import { appearanceSurface as fixture } from '@/test/fakes/settings';
-
 import { MermaidDiagram } from './mermaid-diagram';
 
 const mermaidInitialize = vi.fn();
@@ -21,7 +18,6 @@ describe('MermaidDiagram', () => {
   beforeEach(() => {
     mermaidInitialize.mockReset();
     mermaidRender.mockReset();
-    applyAppearanceSurface({ ...fixture(), theme: 'light' });
   });
 
   afterEach(() => {
@@ -47,31 +43,59 @@ describe('MermaidDiagram', () => {
       securityLevel: 'strict',
       suppressErrorRendering: true,
       theme: 'default',
+      htmlLabels: false,
       flowchart: { htmlLabels: false },
     });
     expect(screen.queryByText('fallback-code')).toBeNull();
     expect(screen.getByRole('button', { name: 'Copy block' })).toBeTruthy();
   });
 
-  it('re-renders with dark theme when appearance changes', async () => {
-    mermaidRender
-      .mockResolvedValueOnce({ svg: '<svg data-testid="light-svg" />' })
-      .mockResolvedValueOnce({ svg: '<svg data-testid="dark-svg" />' });
-
-    const { container } = render(
-      <MermaidDiagram source="graph LR\nA-->B" fallback={<pre>raw</pre>} />,
+  it('re-renders with dark theme when OS color scheme changes', async () => {
+    let darkMatches = false;
+    const listeners = new Set<(event: MediaQueryListEvent) => void>();
+    const matchMediaSpy = vi.spyOn(window, 'matchMedia').mockImplementation(
+      (query: string) =>
+        ({
+          addEventListener: (_type: string, listener: (event: MediaQueryListEvent) => void) => {
+            listeners.add(listener);
+          },
+          dispatchEvent: () => true,
+          matches: query === '(prefers-color-scheme: dark)' ? darkMatches : false,
+          media: query,
+          onchange: null,
+          removeEventListener: (_type: string, listener: (event: MediaQueryListEvent) => void) => {
+            listeners.delete(listener);
+          },
+        }) as unknown as MediaQueryList,
     );
 
-    await waitFor(() => expect(screen.getByTestId('light-svg')).toBeTruthy());
-    expect(container.querySelector('[data-mermaid-theme="light"]')).not.toBeNull(); // dom-contract: theme attribute on MermaidDiagram root
+    try {
+      mermaidRender
+        .mockResolvedValueOnce({ svg: '<svg data-testid="light-svg" />' })
+        .mockResolvedValueOnce({ svg: '<svg data-testid="dark-svg" />' });
 
-    act(() => {
-      applyAppearanceSurface({ ...fixture(), theme: 'dark' });
-    });
+      const { container } = render(
+        <MermaidDiagram source="graph LR\nA-->B" fallback={<pre>raw</pre>} />,
+      );
 
-    await waitFor(() => expect(screen.getByTestId('dark-svg')).toBeTruthy());
-    expect(mermaidInitialize).toHaveBeenLastCalledWith(expect.objectContaining({ theme: 'dark' }));
-    expect(container.querySelector('[data-mermaid-theme="dark"]')).not.toBeNull(); // dom-contract: theme attribute on MermaidDiagram root
+      await waitFor(() => expect(screen.getByTestId('light-svg')).toBeTruthy());
+      expect(container.querySelector('[data-mermaid-theme="light"]')).not.toBeNull(); // dom-contract: theme attribute on MermaidDiagram root
+
+      act(() => {
+        darkMatches = true;
+        for (const listener of listeners) {
+          listener({ matches: true } as MediaQueryListEvent);
+        }
+      });
+
+      await waitFor(() => expect(screen.getByTestId('dark-svg')).toBeTruthy());
+      expect(mermaidInitialize).toHaveBeenLastCalledWith(
+        expect.objectContaining({ theme: 'dark' }),
+      );
+      expect(container.querySelector('[data-mermaid-theme="dark"]')).not.toBeNull(); // dom-contract: theme attribute on MermaidDiagram root
+    } finally {
+      matchMediaSpy.mockRestore();
+    }
   });
 
   it('falls back quietly to raw code block on invalid syntax without breaking subsequent renders', async () => {
@@ -272,6 +296,9 @@ describe('MermaidDiagram', () => {
 
     const dialog = await screen.findByRole('dialog');
     expect(within(dialog).getByTestId('mermaid-fullscreen-stage')).toBeTruthy();
+    // Only one copy of the SVG should be mounted so Mermaid marker/style IDs do not collide.
+    expect(screen.getAllByTestId('fs-svg')).toHaveLength(1);
+    expect(within(dialog).getByTestId('fs-svg')).toBeTruthy();
 
     await user.click(within(dialog).getByRole('button', { name: 'Zoom in' }));
     expect(within(dialog).getByRole('button', { name: 'Reset zoom' }).textContent).toBe('125%');
@@ -281,5 +308,34 @@ describe('MermaidDiagram', () => {
 
     await user.keyboard('{Escape}');
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(screen.getAllByTestId('fs-svg')).toHaveLength(1);
+  });
+
+  it('debounces rapid streaming source updates instead of rendering every chunk', async () => {
+    mermaidRender
+      .mockResolvedValueOnce({ svg: '<svg data-testid="initial-svg" />' })
+      .mockResolvedValueOnce({ svg: '<svg data-testid="final-svg" />' });
+
+    const { rerender } = render(
+      <MermaidDiagram source={'flowchart TD\nA-->B'} fallback={<pre>raw</pre>} />,
+    );
+    await waitFor(() => expect(screen.getByTestId('initial-svg')).toBeTruthy());
+
+    rerender(<MermaidDiagram source={'flowchart TD\nA-->B\nB-->'} fallback={<pre>raw</pre>} />);
+    rerender(<MermaidDiagram source={'flowchart TD\nA-->B\nB-->C'} fallback={<pre>raw</pre>} />);
+    rerender(
+      <MermaidDiagram source={'flowchart TD\nA-->B\nB-->C\nC-->D'} fallback={<pre>raw</pre>} />,
+    );
+
+    // Initial diagram stays visible without flashing back to raw code mid-stream.
+    expect(screen.getByTestId('initial-svg')).toBeTruthy();
+    expect(mermaidRender).toHaveBeenCalledTimes(1);
+
+    await waitFor(() => expect(screen.getByTestId('final-svg')).toBeTruthy());
+    expect(mermaidRender).toHaveBeenCalledTimes(2);
+    expect(mermaidRender).toHaveBeenLastCalledWith(
+      expect.any(String),
+      'flowchart TD\nA-->B\nB-->C\nC-->D',
+    );
   });
 });
