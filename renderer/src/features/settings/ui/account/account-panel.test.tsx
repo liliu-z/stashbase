@@ -99,7 +99,8 @@ describe('AccountPanel', () => {
     const rendered = renderPanel(agentRuntimePort(), account);
     const user = userEvent.setup();
 
-    expect(await screen.findByText('Ada Lovelace · ada@example.com')).not.toBeNull();
+    const identity = await screen.findByText('Ada Lovelace');
+    expect(identity.closest('li')?.textContent).toContain('ada@example.com');
     expect(screen.queryByRole('button', { name: 'Sign in' })).toBeNull();
     expect(await screen.findByText('Monthly base credits')).not.toBeNull();
     expect(rendered.onOpenExternal).not.toHaveBeenCalled();

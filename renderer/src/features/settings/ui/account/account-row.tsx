@@ -10,23 +10,33 @@ import { SignInPageLink } from '@/shared/ui/sign-in-page-link';
  *  line, with the page again and Stop waiting, as every browser wait does. */
 export function AccountRow({ account }: { account: AccountViewModel }) {
   const signedIn = account.account?.signedIn ?? false;
+  const title =
+    account.account === null
+      ? account.loading
+        ? 'Checking account…'
+        : 'Account unavailable'
+      : signedIn
+        ? (account.account.displayName ?? account.account.email ?? accountLabel(account.account))
+        : account.signInPending
+          ? 'Signing in…'
+          : 'Not signed in';
+  const detail =
+    account.account === null
+      ? account.loading
+        ? undefined
+        : 'Try again to check your sign-in status.'
+      : signedIn
+        ? account.account.displayName && account.account.email
+          ? account.account.email
+          : undefined
+        : account.signInPending
+          ? 'Finish signing in to StashBase in your browser.'
+          : 'Sign in for free agent credits every month.';
   return (
     <SettingsRow
       as="li"
-      detail={
-        account.account === null
-          ? account.loading
-            ? 'Checking…'
-            : 'Account unavailable.'
-          : signedIn
-            ? [account.account.displayName, account.account.email]
-                .filter((part): part is string => part !== null)
-                .join(' · ') || accountLabel(account.account)
-            : account.signInPending
-              ? 'Finish signing in to StashBase in your browser.'
-              : 'Sign in for free agent credits every month.'
-      }
-      title="Account"
+      detail={detail}
+      title={title}
       trail={
         account.loadFailed ? (
           <Button

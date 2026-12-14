@@ -118,7 +118,6 @@ export function NotificationsGroup({ port }: { port: NotificationPreferencesPort
   // choices recede, and OS guidance belongs below the list.
   return (
     <SettingsGroup
-      title="Notifications"
       hint={
         status &&
         (!status.supported

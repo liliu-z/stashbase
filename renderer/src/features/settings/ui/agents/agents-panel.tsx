@@ -16,6 +16,7 @@ import {
 } from '@/features/settings/ui/rows';
 import { isAgentAccessMode } from '@/shared/domain/agent-access';
 import { FailureNotice } from '@/shared/ui/failure-notice';
+import { SignInPageLink } from '@/shared/ui/sign-in-page-link';
 
 import { RuntimeRow } from './runtime-row';
 
@@ -49,6 +50,13 @@ export function AgentRuntimesPanel({
   const onOpenSignIn = (url: string) => void account.openExternal(url);
 
   const { catalog } = runtimes;
+  const stashbaseRuntime = catalog.runtimes.find((runtime) => runtime.id === 'stashbase') ?? null;
+  const externalRuntimes = catalog.runtimes.filter((runtime) => runtime.id !== 'stashbase');
+  const stashbaseNeedsSignIn =
+    stashbaseRuntime !== null &&
+    ((stashbaseRuntime.preparation.kind === 'failed' &&
+      stashbaseRuntime.preparation.failure.refusal === 'account-required') ||
+      account.account?.signedIn === false);
 
   return (
     <SettingsPane title="Agents">
@@ -80,34 +88,6 @@ export function AgentRuntimesPanel({
           </SettingsList>
         </SettingsGroup>
       )}
-      <SettingsGroup title="StashBase Agent">
-        <SettingsList as="ul">
-          {catalog.runtimes
-            .filter((runtime) => runtime.id === 'stashbase')
-            .map((runtime) => (
-              // Account access is managed on its own page.
-              <RuntimeRow
-                key={runtime.id}
-                runtime={runtime}
-                busy={runtimes.busy(runtime.id)}
-                failure={runtimes.failure(runtime.id)}
-                onAction={onAction}
-                onOpenSignIn={onOpenSignIn}
-                onStop={onStop}
-              />
-            ))}
-          <SettingsRow
-            as="li"
-            title="StashBase account"
-            detail="Manage sign-in methods, credits and subscription."
-            trail={
-              <Button size="compact" variant="tertiary" onClick={onOpenAccount}>
-                Open account
-              </Button>
-            }
-          />
-        </SettingsList>
-      </SettingsGroup>
 
       <SettingsGroup title="Your agents">
         <SettingsList as="ul">
@@ -119,19 +99,73 @@ export function AgentRuntimesPanel({
               onRetry={runtimes.refreshCatalog}
             />
           )}
-          {catalog.runtimes
-            .filter((runtime) => runtime.id !== 'stashbase')
-            .map((runtime) => (
-              <RuntimeRow
-                busy={runtimes.busy(runtime.id)}
-                failure={runtimes.failure(runtime.id)}
-                key={runtime.id}
-                onAction={onAction}
-                onOpenSignIn={onOpenSignIn}
-                onStop={onStop}
-                runtime={runtime}
-              />
-            ))}
+          {stashbaseRuntime && (
+            <RuntimeRow
+              busy={runtimes.busy(stashbaseRuntime.id)}
+              descriptionOverride={
+                stashbaseNeedsSignIn && account.signInPending
+                  ? 'Finish signing in to StashBase in your browser.'
+                  : undefined
+              }
+              extra={
+                stashbaseNeedsSignIn ? (
+                  <>
+                    {account.signInUrl && (
+                      <SignInPageLink
+                        className="mt-1"
+                        url={account.signInUrl}
+                        onOpen={onOpenSignIn}
+                      />
+                    )}
+                    {account.failure && (
+                      <FailureNotice className="mt-1" failure={account.failure} />
+                    )}
+                  </>
+                ) : null
+              }
+              failure={runtimes.failure(stashbaseRuntime.id)}
+              key={stashbaseRuntime.id}
+              onAction={onAction}
+              onOpenSignIn={onOpenSignIn}
+              onStop={onStop}
+              runtime={stashbaseRuntime}
+              trailOverride={
+                stashbaseNeedsSignIn ? (
+                  <div className="flex items-center gap-2">
+                    <Button
+                      disabled={account.busy || account.account === null}
+                      loading={account.signInPending}
+                      onClick={() => account.signIn('settings')}
+                      size="compact"
+                      variant="tertiary"
+                    >
+                      Sign in
+                    </Button>
+                    {account.canStopWaiting && (
+                      <Button onClick={account.stopWaiting} size="compact" variant="ghost">
+                        Cancel
+                      </Button>
+                    )}
+                  </div>
+                ) : (
+                  <Button size="compact" variant="tertiary" onClick={onOpenAccount}>
+                    Manage account
+                  </Button>
+                )
+              }
+            />
+          )}
+          {externalRuntimes.map((runtime) => (
+            <RuntimeRow
+              busy={runtimes.busy(runtime.id)}
+              failure={runtimes.failure(runtime.id)}
+              key={runtime.id}
+              onAction={onAction}
+              onOpenSignIn={onOpenSignIn}
+              onStop={onStop}
+              runtime={runtime}
+            />
+          ))}
         </SettingsList>
       </SettingsGroup>
     </SettingsPane>

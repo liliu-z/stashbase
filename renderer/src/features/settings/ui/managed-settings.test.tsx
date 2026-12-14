@@ -9,6 +9,7 @@ import {
   agentRuntimePort,
   appearancePort,
   mcpAccessPort,
+  SIGNED_IN_ACCOUNT,
 } from '@/test/fakes/settings';
 import { withQueryClient } from '@/test/query';
 
@@ -22,7 +23,7 @@ const appearance = appearancePort();
 function Harness({ initial = 'general' }: { initial?: SettingsTarget }) {
   const [section, setSection] = useState<SettingsTarget>(initial);
   return (
-    <AccountProvider port={accountPort()} openExternal={vi.fn()}>
+    <AccountProvider port={accountPort(SIGNED_IN_ACCOUNT)} openExternal={vi.fn()}>
       <ManagedSettings
         agentRuntimeApi={agentRuntimePort()}
         appearanceApi={appearance}
@@ -61,7 +62,7 @@ it('separates preferences and routes account access without losing saved editor 
     }),
   ).toHaveProperty('checked', true);
   await user.click(within(nav).getByRole('button', { name: 'Agents' }));
-  await user.click(await screen.findByRole('button', { name: 'Open account' }));
+  await user.click(await screen.findByRole('button', { name: 'Manage account' }));
   await screen.findByRole('heading', { name: 'Account' });
   expect(screen.queryByText('Your agents')).toBeNull();
   await user.click(within(nav).getByRole('button', { name: 'Advanced' }));

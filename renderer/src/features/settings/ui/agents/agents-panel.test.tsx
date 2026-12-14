@@ -6,7 +6,12 @@ import { failureMessage } from '@/features/settings/application/failure-messages
 import { type AccountPort, type AgentRuntimePort } from '@/features/settings/application/ports';
 import type { AgentCatalog, AgentRuntime } from '@/features/settings/domain/agent-catalog';
 import { AccountProvider } from '@/features/settings/ui/account/account-provider';
-import { accountPort, agentRuntime, agentRuntimePort } from '@/test/fakes/settings';
+import {
+  accountPort,
+  agentRuntime,
+  agentRuntimePort,
+  SIGNED_IN_ACCOUNT,
+} from '@/test/fakes/settings';
 import { withQueryClient } from '@/test/query';
 
 import { AgentRuntimesPanel } from './agents-panel';
@@ -21,13 +26,14 @@ function renderPanel(
   port: AgentRuntimePort,
   account: AccountPort = accountPort(),
   onOpenExternal = vi.fn(),
+  onOpenAccount = vi.fn(),
 ) {
   const rendered = withQueryClient(
     <AccountProvider port={account} openExternal={onOpenExternal}>
-      <AgentRuntimesPanel agentRuntimeApi={port} onOpenAccount={vi.fn()} />
+      <AgentRuntimesPanel agentRuntimeApi={port} onOpenAccount={onOpenAccount} />
     </AccountProvider>,
   );
-  return { ...rendered, onOpenExternal };
+  return { ...rendered, onOpenAccount, onOpenExternal };
 }
 
 afterEach(cleanup);
@@ -226,5 +232,41 @@ describe('AgentRuntimesPanel', () => {
     expect(port.prepareAgent).toHaveBeenCalledWith('antigravity', 'login', expect.anything(), {
       resetProvider: true,
     });
+  });
+
+  it('offers Sign in directly on StashBase Agent when signed out and Manage account when signed in', async () => {
+    const blocked = agentRuntime({
+      id: 'stashbase',
+      label: 'StashBase Agent',
+      installed: true,
+      preparation: {
+        kind: 'failed',
+        failure: {
+          note: 'Sign in to StashBase to use the included monthly agent allowance.',
+          refusal: 'account-required',
+          stage: 'authenticate',
+        },
+      },
+    });
+    const signedOutPort = agentRuntimePort({
+      listAgents: vi.fn(async () => catalog([blocked, codex])),
+    });
+    const account = accountPort();
+    renderPanel(signedOutPort, account);
+    const user = userEvent.setup();
+
+    expect(screen.queryByRole('heading', { name: 'StashBase Agent' })).toBeNull();
+    expect(screen.queryByText('StashBase account')).toBeNull();
+    await user.click(await screen.findByRole('button', { name: 'Sign in' }));
+    await user.click(await screen.findByRole('button', { name: 'Continue with Google' }));
+    await waitFor(() => expect(account.startSignIn).toHaveBeenCalledOnce());
+
+    cleanup();
+    const readyPort = agentRuntimePort({
+      listAgents: vi.fn(async () => catalog([agentRuntime(), codex])),
+    });
+    const { onOpenAccount } = renderPanel(readyPort, accountPort(SIGNED_IN_ACCOUNT));
+    await user.click(await screen.findByRole('button', { name: 'Manage account' }));
+    expect(onOpenAccount).toHaveBeenCalledOnce();
   });
 });
