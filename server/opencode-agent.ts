@@ -148,10 +148,6 @@ export class OpenCodeEventTranslator {
   private sessionId: string | null = null;
   private turnActive = false;
   private nativeTurnStarted = false;
-  /** A native busy reported with no open turn. Its late frames own no surface.
-   * Only a new prompt clears it: a stopped run's idle can still arrive before
-   * its own late error, so idle is not a safe end boundary. */
-  private strayRun = false;
   private stopping = false;
   private lastFinishReason: string | undefined;
   private completion: Record<string, string | number> = {};
@@ -176,7 +172,6 @@ export class OpenCodeEventTranslator {
   beginTurn(): AgentServerEvent[] {
     if (this.turnActive) return [];
     this.turnActive = true;
-    this.strayRun = false;
     this.stopping = false;
     this.turnNumber++;
     this.nativeTurnStarted = false;
@@ -184,17 +179,11 @@ export class OpenCodeEventTranslator {
     this.pendingContextOverflow = undefined;
     this.completion = {};
     this.diffs.clear();
+    this.errors.clear();
     this.retryNotices.clear();
     return [{ t: 'turn-start' }];
   }
   isTurnActive(): boolean { return this.turnActive; }
-  /** Mark a busy that arrived with no open turn. Returns true once per stray
-   * run, so the session loop aborts the native work only on the first event. */
-  noteStrayBusy(): boolean {
-    if (this.strayRun) return false;
-    this.strayRun = true;
-    return true;
-  }
   diagnostic(cause?: unknown): unknown {
     return { name: 'OpenCodeTurn', code: 'OPENCODE_TURN_FAILURE',
       message: `Native model completion: ${JSON.stringify(this.completion)}`, cause };
@@ -233,9 +222,9 @@ export class OpenCodeEventTranslator {
         return this.matches(event.properties.sessionID) ? this.finishTurn(false) : [];
       case 'session.error': {
         if (event.properties.sessionID && !this.matches(event.properties.sessionID)) return [];
-        // A stray run's late failure owns no surface. A later prompt clears
-        // this flag, so that turn still reports its own errors.
-        if (this.strayRun) return [];
+        // Only an active submitted turn owns error output; late errors from a
+        // stopped or stray native run must neither surface nor poison `errors`.
+        if (!this.turnActive) return [];
         if (this.stopping && event.properties.error?.name === 'MessageAbortedError') return [];
         const message = nativeErrorMessage(event.properties.error);
         // OpenCode emits this before attempting compaction. It is terminal
@@ -261,7 +250,7 @@ export class OpenCodeEventTranslator {
           ? [{ t: 'session-title', title: event.properties.info.title }]
           : [];
       case 'session.diff':
-        if (!this.matches(event.properties.sessionID)) return [];
+        if (!this.matches(event.properties.sessionID) || !this.turnActive) return [];
         return event.properties.diff.flatMap((diff) => this.fileDiff(diff));
       case 'message.updated': {
         const info = event.properties.info;
@@ -351,14 +340,14 @@ export class OpenCodeEventTranslator {
   private part(part: Part, delta?: string): AgentServerEvent[] {
     if (!this.matches(part.sessionID) || this.userMessages.has(part.messageID)) return [];
     if (!this.messageTurns.has(part.messageID)) this.messageTurns.set(part.messageID, this.turnNumber);
-    if (this.messageTurns.get(part.messageID) !== this.turnNumber) return [];
+    if (!this.turnActive || this.messageTurns.get(part.messageID) !== this.turnNumber) return [];
     if (this.summaryMessages.has(part.messageID)) {
       if (part.type === 'retry') {
         return [{ t: 'notice', message: `Retrying the model request (attempt ${part.attempt}).` }];
       }
       return [];
     }
-    if (part.type === 'step-finish' && this.turnActive) this.recordCompletion(part.messageID, part.reason, part.tokens);
+    if (part.type === 'step-finish') this.recordCompletion(part.messageID, part.reason, part.tokens);
     if (part.type === 'text' || part.type === 'reasoning') {
       const previous = this.content.get(part.id)?.text ?? '';
       const next = part.text;
@@ -439,6 +428,9 @@ export class OpenCodePanelSession extends AgentSessionBase {
   private readonly onClose = () => this.dispose();
   private preparingAttachments: AbortController | null = null;
   private attachmentPreparation: Promise<FilePartInput[]> | null = null;
+  private promptDispatch: Promise<unknown> | null = null;
+  private strayAbortSent = false;
+  private strayAbort: Promise<void> | null = null;
   /** Local model metadata from the catalog used to configure this session. */
   private model: { profile: string } | undefined;
 
@@ -540,14 +532,30 @@ export class OpenCodePanelSession extends AgentSessionBase {
     try {
       for await (const event of stream) {
         if (this.closed) return;
-        // Stop clears the turn before the native runtime settles. If the
-        // stopped run then reports busy with no turn open, abort that stray
-        // run instead of binding a model call to it.
+        // Stop clears the turn before the native runtime settles. If an
+        // unsolicited native run reports busy with no turn open, abort it once
+        // and keep its events out of the UI while the abort settles.
         if (event.type === 'session.status' && event.properties.status.type === 'busy'
             && event.properties.sessionID === this.sessionId && !this.translator.isTurnActive()
-            && this.translator.noteStrayBusy()) {
-          void this.client?.session.abort({ ...DATA_REQUEST, path: { id: event.properties.sessionID } })
-            .catch((error: unknown) => log.warn('Could not abort the stray native run.', error));
+            && !this.strayAbortSent) {
+          this.strayAbortSent = true;
+          const abort = Promise.resolve(
+            this.client?.session.abort({ ...DATA_REQUEST, path: { id: event.properties.sessionID } }),
+          )
+            .then(() => undefined, (error: unknown) => {
+              log.warn('Could not abort the stray native run.', error);
+            })
+            .finally(() => {
+              if (this.strayAbort === abort) this.strayAbort = null;
+            });
+          this.strayAbort = abort;
+        }
+        if (this.strayAbort) {
+          if ((event.type === 'permission.asked' || event.type === 'permission.updated')
+              && event.properties.sessionID === this.sessionId) {
+            await this.replyPermission(event.properties.id, false).catch(() => {});
+          }
+          continue;
         }
         const translated = this.translator.translate(event);
         for (const item of translated) {
@@ -556,7 +564,7 @@ export class OpenCodePanelSession extends AgentSessionBase {
             // OpenCode can ask for MCP permission before publishing the running
             // tool's arguments. Wait for that same call rather than granting a
             // tool-wide rule or showing an approval card without its file path.
-            if (!this.interrupted
+            if (!this.interrupted && this.turnInFlight()
                 && item.name.startsWith('stashbase_') && Object.keys(item.input).length === 0) {
               this.waitingToolPermissions.set(item.id, item);
               continue;
@@ -630,6 +638,7 @@ export class OpenCodePanelSession extends AgentSessionBase {
           this.permissionReview.abort();
           this.permissionReview = new AbortController();
           this.interrupted = false;
+          this.strayAbortSent = false;
           const modelID = this.model?.profile ?? DEFAULT_HOSTED_AGENT_PROFILE;
           this.beginDiagnosticTurn(event.telemetryTurnId, {
             model: modelID, native_session_id: this.sessionId, permission_mode: this.access,
@@ -656,9 +665,10 @@ export class OpenCodePanelSession extends AgentSessionBase {
               this.attachmentPreparation = null;
             }
           }
+          if (this.strayAbort) await this.strayAbort;
           if (this.closed || this.interrupted || preparation.signal.aborted) return;
           agentDiagnosticStage(this.ws, 'runtime_dispatched');
-          await this.client.session.promptAsync({
+          const dispatch = this.client.session.promptAsync({
             ...DATA_REQUEST,
             path: { id: this.sessionId },
             body: {
@@ -667,6 +677,12 @@ export class OpenCodePanelSession extends AgentSessionBase {
               parts: [{ type: 'text', text: event.text }, ...attachments],
             },
           });
+          this.promptDispatch = dispatch;
+          try {
+            await dispatch;
+          } finally {
+            if (this.promptDispatch === dispatch) this.promptDispatch = null;
+          }
           break;
         }
         case 'interrupt':
@@ -679,6 +695,7 @@ export class OpenCodePanelSession extends AgentSessionBase {
           this.waitingToolPermissions.clear();
           this.externalReadTargets.clear();
           if (this.attachmentPreparation) await this.attachmentPreparation.catch(() => undefined);
+          if (this.promptDispatch) await this.promptDispatch.catch(() => undefined);
           await this.client.session.abort({ ...DATA_REQUEST, path: { id: this.sessionId } });
           for (const item of this.translator.endTurnAfterInterrupt()) this.send(item);
           this.runtime.endTurn();

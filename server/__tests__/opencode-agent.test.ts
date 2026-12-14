@@ -35,7 +35,8 @@ import { PROJECT_APPROVAL_TIMEOUT_MS } from '../agent-project-approval.ts';
 
 function modeHarness(access: AgentAccessMode, folder = '/workspace', nativeStart = true, abortFailure = false, diagnostic?: () => unknown,
   review?: (signal?: AbortSignal) => Promise<string>, abort?: () => Promise<void>,
-  acknowledgePermission?: (id: string) => Promise<void>, attach?: (ws: WebSocket) => AgentRuntimeSocket) {
+  acknowledgePermission?: (id: string) => Promise<void>, attach?: (ws: WebSocket) => AgentRuntimeSocket,
+  dispatch?: () => Promise<void>) {
   const ws = new FakeWebSocket();
   const feed = new EventEmitter();
   const prompts: Array<{ agent: string }> = [];
@@ -55,6 +56,7 @@ function modeHarness(access: AgentAccessMode, folder = '/workspace', nativeStart
           create: async () => ({ data: { id: 'mode-session', title: 'New Chat', directory } }),
           promptAsync: async ({ body }: { body: { agent: string } }) => {
             prompts.push(body);
+            await dispatch?.();
             if (nativeStart) feed.emit('event', { type: 'session.status', properties: { sessionID: 'mode-session', status: { type: 'busy' } } });
             return { data: true };
           },
@@ -356,7 +358,7 @@ test('a rejected stray abort does not throw and fails no turn', async (t) => {
   assert.equal(harness.events().length, before, 'a rejected abort sends no frame');
 });
 
-test('a normal prompt still opens its turn on busy and closes it on idle', async (t) => {
+test('a normal prompt opens its turn on submit and closes it on idle after busy', async (t) => {
   const harness = modeHarness('auto');
   t.after(() => harness.session.dispose());
   await settle();
@@ -369,6 +371,65 @@ test('a normal prompt still opens its turn on busy and closes it on idle', async
     harness.events().filter(event => event.t === 'turn-start' || event.t === 'turn-end'),
     [{ t: 'turn-start' }, { t: 'turn-end', isError: false }],
   );
+  assert.equal(harness.session.turnInFlight(), false);
+});
+
+test('a new prompt waits for an in-flight stray abort and ignores its abort errors', async (t) => {
+  let aborts = 0;
+  let releaseStrayAbort!: () => void;
+  const strayAbort = new Promise<void>(resolve => { releaseStrayAbort = resolve; });
+  const harness = modeHarness('auto', '/workspace', true, false, undefined, undefined, async () => {
+    aborts++;
+    if (aborts === 2) await strayAbort;
+  });
+  t.after(() => harness.session.dispose());
+  await settle();
+  harness.send({ t: 'prompt', text: 'Start work' });
+  await settle();
+  harness.send({ t: 'interrupt' });
+  await settle();
+  harness.feed.emit('event', { type: 'session.status', properties: { sessionID: 'mode-session', status: { type: 'busy' } } });
+  await settle();
+  assert.equal(aborts, 2);
+
+  // Send the next prompt while the stray abort RPC is still in flight.
+  harness.send({ t: 'prompt', text: 'Next task' });
+  await settle();
+  assert.equal(harness.prompts.length, 1, 'next prompt must wait for the in-flight stray abort before dispatching');
+  harness.feed.emit('event', { type: 'session.error', properties: { sessionID: 'mode-session',
+    error: { name: 'MessageAbortedError', data: { message: 'Aborted' } } } });
+  await settle();
+  assert.equal(harness.session.turnInFlight(), true, 'stray abort errors must not end the waiting prompt turn');
+  assert.equal(harness.events().some(event => event.t === 'error'), false);
+
+  releaseStrayAbort();
+  await settle();
+  assert.equal(harness.prompts.length, 2, 'next prompt dispatches once the stray abort settles');
+  harness.feed.emit('event', { type: 'session.idle', properties: { sessionID: 'mode-session' } });
+  await settle();
+  assert.deepEqual(
+    harness.events().filter(event => event.t === 'turn-end'),
+    [{ t: 'turn-end', isError: false }, { t: 'turn-end', isError: false }],
+  );
+});
+
+test('Stop waits for an in-flight prompt dispatch before aborting the native session', async (t) => {
+  const order: string[] = [];
+  let finishDispatch!: () => void;
+  const dispatch = new Promise<void>(resolve => { finishDispatch = resolve; });
+  const harness = modeHarness('auto', '/workspace', false, false, undefined, undefined,
+    async () => { order.push('abort'); }, undefined, undefined,
+    async () => { order.push('prompt-start'); await dispatch; order.push('prompt-end'); });
+  t.after(() => harness.session.dispose());
+  await settle();
+  harness.send({ t: 'prompt', text: 'Start work' });
+  await settle();
+  harness.send({ t: 'interrupt' });
+  await settle();
+  assert.deepEqual(order, ['prompt-start'], 'abort must wait until promptAsync finishes');
+  finishDispatch();
+  await settle();
+  assert.deepEqual(order, ['prompt-start', 'prompt-end', 'abort']);
   assert.equal(harness.session.turnInFlight(), false);
 });
 
@@ -597,18 +658,35 @@ test('repeated native retry status does not repeat the same provider error in on
   assert.deepEqual(translator.translate(retry(error)), [{ t: 'notice', message: error }]);
 });
 
-test('a retry status is dropped whenever no turn is active', () => {
+test('turn-scoped native events are dropped outside an active turn without poisoning the next turn', () => {
   const translator = new OpenCodeEventTranslator();
   translator.bindSession('session-1');
   const retry = (message: string) => ({ type: 'session.status', properties: {
     sessionID: 'session-1', status: { type: 'retry', message, attempt: 1, next: 1000 },
   } }) as Event;
-  assert.deepEqual(translator.translate(retry('No turn is open.')), [], 'without a turn the notice is dropped');
-  assert.equal(translator.noteStrayBusy(), true);
-  assert.deepEqual(translator.translate(retry('Late stray retry.')), []);
+  assert.deepEqual(translator.translate(retry('No turn is open.')), [], 'retry status without a turn is dropped');
+  assert.deepEqual(translator.translate({ type: 'session.error', properties: {
+    sessionID: 'session-1', error: { name: 'UnknownError', data: { message: 'The agent model call is not bound to an active turn.' } },
+  } }), [], 'late session.error without a turn is dropped even without a prior stray busy');
+  assert.deepEqual(translator.translate({ type: 'message.part.updated', properties: {
+    part: { id: 'p-retry', sessionID: 'session-1', messageID: 'stray-msg', type: 'retry', attempt: 1, error: { name: 'APIError', data: { message: 'retry', isRetryable: true } }, time: { created: 1 } },
+  } } as unknown as Event), [], 'part retry notice without a turn is dropped');
+  assert.deepEqual(translator.translate({ type: 'message.part.updated', properties: {
+    part: { id: 'p-text', sessionID: 'session-1', messageID: 'stray-msg', type: 'text', text: 'Stray output' },
+  } }), [], 'text part without a turn is dropped');
+  assert.deepEqual(translator.translate({ type: 'session.diff', properties: {
+    sessionID: 'session-1', diff: [{ file: 'notes.md', before: 'a', after: 'b', additions: 1, deletions: 1 }],
+  } }), [], 'diff without a turn is dropped');
+
   translator.beginTurn();
-  assert.deepEqual(translator.translate(retry('Late stray retry.')),
-    [{ t: 'notice', message: 'Late stray retry.' }], 'a new prompt clears the stray state');
+  translator.translate({ type: 'session.status', properties: { sessionID: 'session-1', status: { type: 'busy' } } });
+  assert.deepEqual(translator.translate({ type: 'message.part.updated', properties: {
+    part: { id: 'p-text', sessionID: 'session-1', messageID: 'stray-msg', type: 'text', text: 'Stray output continued' },
+  } }), [], 'a stray message pinned before the next turn cannot leak into it');
+  assert.deepEqual(translator.translate(retry('Active turn retry.')),
+    [{ t: 'notice', message: 'Active turn retry.' }], 'an active turn still shows its own retry notice');
+  assert.deepEqual(translator.translate({ type: 'session.idle', properties: { sessionID: 'session-1' } }),
+    [{ t: 'turn-end', isError: false }], 'dropped pre-turn errors must not poison the next turn');
 });
 
 test('native text and reasoning deltas remain visible on stream failure without repeating final snapshots', () => {

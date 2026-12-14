@@ -397,6 +397,7 @@ test('pinned bundled OpenCode completes one SDK session against a fake compatibl
   assert.ok(events.some((event) => event.type === 'session.idle'));
 
   stage = 'shell command';
+  translator.beginTurn();
   const commandSubscription = await client.event.subscribe({ signal: subscriptions.signal, sseMaxRetryAttempts: 1 });
   const commandEvents: Event[] = [];
   const commandConsumed = (async () => {
