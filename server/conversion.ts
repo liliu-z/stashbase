@@ -696,12 +696,16 @@ export async function collectSourceCandidates(
   folderAbs: string,
   matches: (name: string) => boolean,
   onUnreadableDirectory?: (directory: UnreadableSourceDirectory) => void,
+  signal?: AbortSignal,
 ): Promise<string[]> {
+  signal?.throwIfAborted();
   const candidates: string[] = [];
   await walkSources(folderAbs, '', matches, (_rel, abs) => { candidates.push(abs); }, {
     maybeYield: createEventLoopYielder(),
     onUnreadableDirectory,
+    signal,
   });
+  signal?.throwIfAborted();
   return candidates;
 }
 
@@ -818,6 +822,7 @@ interface DiscoveryWalkState {
   maybeYield: () => Promise<void> | undefined;
   onUnreadableDirectory?: (directory: UnreadableSourceDirectory) => void;
   root?: string;
+  signal?: AbortSignal;
 }
 
 async function walkSources(
@@ -827,11 +832,14 @@ async function walkSources(
   fn: (rel: string, full: string) => void | Promise<void>,
   state: DiscoveryWalkState = { maybeYield: createEventLoopYielder() },
 ): Promise<void> {
+  state.signal?.throwIfAborted();
   if (!prefix) state.root = dir;
   let entries: fs.Dirent[];
   try {
     entries = await fs.promises.readdir(dir, { withFileTypes: true });
+    state.signal?.throwIfAborted();
   } catch (err: unknown) {
+    if (state.signal?.aborted) state.signal.throwIfAborted();
     const code = (err as NodeJS.ErrnoException)?.code;
     // A child folder moved or deleted mid-scan holds no sources now. The root
     // must still exist, so an unmounted drive cannot pass for an empty folder.
@@ -844,8 +852,12 @@ async function walkSources(
     return;
   }
   for (const e of entries) {
+    state.signal?.throwIfAborted();
     const wait = state.maybeYield();
-    if (wait) await wait;
+    if (wait) {
+      await wait;
+      state.signal?.throwIfAborted();
+    }
     if (isCloudPlaceholderName(e.name)) continue;
     // Match the index/sidebar project-directory policy so opening a code
     // checkout never walks dependency caches once per prepared format.
@@ -858,6 +870,7 @@ async function walkSources(
     else if (e.isFile() && matches(e.name)) {
       const pending = fn(rel, full);
       if (pending) await pending;
+      state.signal?.throwIfAborted();
     }
   }
 }

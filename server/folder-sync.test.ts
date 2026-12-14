@@ -378,3 +378,53 @@ for (const [location, code] of [['root', 'EACCES'], ['root', 'EPERM'], ['child',
     assert.equal(fs.readFileSync(derivedNoteFor(prepared), 'utf8'), 'keep on failed scan');
   });
 }
+
+test('P3-12: searchable source discovery counts tables (CSV/TSV/XLSX/ODS) while keeping them out of auto-conversion', async (t) => {
+  const { odsSpreadsheetFixture, spreadsheetFixture } = await import('./__tests__/spreadsheet-fixtures.ts');
+  const { writeAppConfigStrict } = await import('./app-config.ts');
+  const { grepFolder } = await import('./retrieval/grep.ts');
+  const { isAutoConvertibleSource } = await import('./conversion-dispatch.ts');
+
+  const folder = tempFolder(t, 'tables-count');
+  fs.mkdirSync(path.join(folder, '.hidden'), { recursive: true });
+  fs.mkdirSync(path.join(folder, 'nested-project'), { recursive: true });
+  fs.writeFileSync(path.join(folder, 'clients.csv'), 'Client\nAcme GmbH\n');
+  fs.writeFileSync(path.join(folder, 'model.xlsx'), spreadsheetFixture());
+  fs.writeFileSync(path.join(folder, 'spareparts.ods'), odsSpreadsheetFixture());
+  fs.writeFileSync(path.join(folder, '~$model.xlsx'), spreadsheetFixture());
+  fs.writeFileSync(path.join(folder, '.hidden', 'secret.csv'), 'Client\nHidden\n');
+  fs.writeFileSync(path.join(folder, 'photo.png'), Buffer.from([0x89, 0x50, 0x4e, 0x47]));
+  fs.writeFileSync(path.join(folder, 'nested-project', 'owned.csv'), 'Client\nNested\n');
+
+  const nestedRoot = path.join(folder, 'nested-project');
+  const openedAt = '2026-01-01T00:00:00Z';
+  writeAppConfigStrict({ recentFolders: [{ path: folder, openedAt }, { path: nestedRoot, openedAt }] });
+  t.after(() => writeAppConfigStrict({ recentFolders: [] }));
+
+  await syncFolderNow(folder);
+  const status = buildIndexStatus(folder);
+  // clients.csv + model.xlsx + spareparts.ods = 3; excludes ~$ lock, .hidden, nested project, un-OCR'd image.
+  assert.equal(status.total, 3);
+  assert.deepEqual(status.pendingConversions, [], 'tables must never enter PDF/DOCX extraction queue');
+  assert.equal(isAutoConvertibleSource('clients.csv'), false);
+  assert.equal(isAutoConvertibleSource('model.xlsx'), false);
+  assert.equal(isAutoConvertibleSource('spareparts.ods'), false);
+
+  // Matches what grep actually finds.
+  assert.deepEqual((await grepFolder('Acme GmbH', folder, { caseStrict: false, wholeWord: false })).files.map((f) => f.path), ['clients.csv']);
+  assert.deepEqual((await grepFolder('2469', folder, { caseStrict: false, wholeWord: false })).files.map((f) => f.path), ['model.xlsx']);
+  assert.deepEqual((await grepFolder('Rotterdam', folder, { caseStrict: false, wholeWord: false })).files.map((f) => f.path), ['spareparts.ods']);
+
+  // An on-demand OCR'd image is counted just as search scans it.
+  const photoAbs = path.join(folder, 'photo.png');
+  registerDerivedSource(photoAbs);
+  fs.writeFileSync(derivedNoteFor(photoAbs), 'OCR text', 'utf8');
+  t.after(() => deleteDerivedForSource(photoAbs));
+  await syncFolderNow(folder, { fresh: true });
+  assert.equal(buildIndexStatus(folder).total, 4);
+
+  // Deleting a table updates the count on re-discovery.
+  fs.rmSync(path.join(folder, 'clients.csv'));
+  await syncFolderNow(folder, { fresh: true });
+  assert.equal(buildIndexStatus(folder).total, 3);
+});

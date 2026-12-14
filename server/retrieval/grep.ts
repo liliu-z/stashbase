@@ -10,14 +10,21 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { collectSourceCandidates } from '../conversion.ts';
-import { currentPreparedTextPathAsync, isAutoConvertibleSource } from '../conversion-dispatch.ts';
+import { currentPreparedTextPathAsync } from '../conversion-dispatch.ts';
 import { derivedNoteFor, existingDerivedFileNamesAsync } from '../derived-store.ts';
 import { filesystemPath } from '../filesystem-path.ts';
 import { registeredFolderRootsAsync } from '../folder.ts';
-import { detectFormat, isConvertibleSource, isDelimitedTextFile, isImageFile } from '../format.ts';
+import {
+  detectFormat,
+  isConvertibleSource,
+  isDelimitedTextFile,
+  isImageFile,
+  isSearchableCandidateName,
+  isSpreadsheetFile,
+} from '../format.ts';
 import { htmlToPlaintext } from '../html.ts';
 import { createEventLoopYielder, isRetrievalEligiblePath, MAX_INDEXABLE_BYTES } from '../indexable.ts';
-import { isSpreadsheetFile, spreadsheetSearchRows } from '../spreadsheet-preview.ts';
+import { spreadsheetSearchRows } from '../spreadsheet-preview.ts';
 import type { KeywordHitFile } from '../../shared/search-results.ts';
 import { decodeDirectTextBytes } from '../text-decoding.ts';
 
@@ -227,24 +234,25 @@ async function candidates(
   folderRoot: string,
   options: ExactSearchOptions,
 ): Promise<{ list: Candidate[]; unreadable: boolean }> {
+  options.signal?.throwIfAborted();
   const unreadableDirectories: string[] = [];
   const owner = filesystemPath.absolute(folderRoot);
   const prefix = options.pathPrefix ? await filesystemPath.relativeAsync(owner, options.pathPrefix) : '';
+  options.signal?.throwIfAborted();
   if (prefix === null) throw new Error('Search scope is outside the bound folder.');
   const scopePrefix = prefix ? `${await filesystemPath.canonicalRelativeAsync(owner, prefix)}/` : '';
+  options.signal?.throwIfAborted();
   const extensions = options.extensions?.map((extension) => extension.toLowerCase());
   // A nested registered project owns its own files.
   const nested = (await registeredFolderRootsAsync()).filter((root) => !filesystemPath.equal(root, owner) && filesystemPath.contains(owner, root));
+  options.signal?.throwIfAborted();
   const paths = await collectSourceCandidates(
     owner,
-    (name) =>
-      detectFormat(name) !== null
-      || isAutoConvertibleSource(name)
-      || isImageFile(name)
-      || isDelimitedTextFile(name)
-      || isSpreadsheetFile(name),
+    isSearchableCandidateName,
     (directory) => { unreadableDirectories.push(directory.path); },
+    options.signal,
   );
+  options.signal?.throwIfAborted();
   // Only an unreadable folder this search would have read leaves it
   // incomplete: one inside the scope or above it, outside nested projects.
   const unreadable = unreadableDirectories.some((directory) => {
@@ -257,10 +265,15 @@ async function candidates(
   const derivedFiles = paths.some((absolute) => isImageFile(absolute))
     ? await existingDerivedFileNamesAsync()
     : null;
+  options.signal?.throwIfAborted();
   const maybeYield = createEventLoopYielder();
   for (const absolute of paths) {
+    options.signal?.throwIfAborted();
     const wait = maybeYield();
-    if (wait) await wait;
+    if (wait) {
+      await wait;
+      options.signal?.throwIfAborted();
+    }
     // Standalone images are only OCR'd on demand; skip un-OCR'd images in O(1)
     // before path checks or stat calls so photo/asset drives never slow search.
     if (isImageFile(absolute) && !derivedFiles?.has(path.basename(derivedNoteFor(absolute)))) continue;
@@ -279,6 +292,7 @@ async function candidates(
           : 'direct';
     list.push({ relative, absolute, kind });
   }
+  options.signal?.throwIfAborted();
   list.sort((left, right) => compareBytes(left.relative, right.relative));
   return { list, unreadable };
 }
@@ -327,7 +341,7 @@ function trimPartialCharacter(bytes: Buffer): Buffer {
   return expected > continuation + 1 ? bytes.subarray(0, end - 1) : bytes;
 }
 
-type SearchableText = { text: string; cut: boolean; used: number };
+type SearchableText = { text: string | null; cut: boolean; used: number };
 
 const HAS_TEXT = /\S/u;
 
@@ -360,7 +374,9 @@ async function searchableText(
     const { bytes, cut, size } = await readBounded(prepared, limit, scratch);
     if (size === 0 || size > MAX_INDEXABLE_BYTES) return null;
     const text = (cut ? trimPartialCharacter(bytes) : bytes).toString('utf8');
-    return HAS_TEXT.test(text) ? { text, cut, used: bytes.length } : null;
+    const hasText = HAS_TEXT.test(text);
+    if (!hasText && !cut) return null;
+    return { text: hasText ? text : null, cut, used: bytes.length };
   }
   if (candidate.kind === 'delimited') {
     const { bytes, cut, size } = await readBounded(candidate.absolute, limit, scratch);
@@ -372,7 +388,9 @@ async function searchableText(
     } catch {
       return null;
     }
-    return HAS_TEXT.test(text) ? { text, cut, used: slice.length } : null;
+    const hasText = HAS_TEXT.test(text);
+    if (!hasText && !cut) return null;
+    return { text: hasText ? text : null, cut, used: bytes.length };
   }
   // Direct text: MFS limited the decoded text. Legacy UTF-16 and
   // Windows-1252 exports decode to between half and three times their size.
@@ -390,9 +408,11 @@ async function searchableText(
 }
 
 export async function grepFolder(query: string, folderRoot: string, options: ExactSearchOptions): Promise<ExactSearchResult> {
+  options.signal?.throwIfAborted();
   const text = query.trim();
   if (!text) return { files: [], totalMatches: 0, truncated: false };
   const { list, unreadable } = await candidates(folderRoot, options);
+  options.signal?.throwIfAborted();
   const files: KeywordHitFile[] = [];
   let truncated = unreadable;
   let bytesRead = 0;
@@ -403,7 +423,10 @@ export async function grepFolder(query: string, folderRoot: string, options: Exa
   for (const candidate of list) {
     options.signal?.throwIfAborted();
     const wait = maybeYield();
-    if (wait) await wait;
+    if (wait) {
+      await wait;
+      options.signal?.throwIfAborted();
+    }
     // With no bytes left, a prepared source would read as empty; stop here
     // so the result is reported as incomplete.
     if (bytesRead >= GREP_BUDGET.maxBytes) {
@@ -420,6 +443,7 @@ export async function grepFolder(query: string, folderRoot: string, options: Exa
       let fileSize: number;
       try {
         const read = await readBounded(candidate.absolute, limit, scratch);
+        options.signal?.throwIfAborted();
         if (read.size === 0) continue;
         if (read.cut) {
           truncated = true;
@@ -428,6 +452,7 @@ export async function grepFolder(query: string, folderRoot: string, options: Exa
         fileBytes = Buffer.from(read.bytes);
         fileSize = read.size;
       } catch (error) {
+        if (options.signal?.aborted) options.signal.throwIfAborted();
         const code = (error as NodeJS.ErrnoException).code;
         if (code !== 'ENOENT' && code !== 'ENOTDIR') truncated = true;
         continue;
@@ -435,6 +460,7 @@ export async function grepFolder(query: string, folderRoot: string, options: Exa
       documentsSeen += 1;
       bytesRead += fileSize;
       const projected = await spreadsheetSearchRows(fileBytes, candidate.relative, options.signal);
+      options.signal?.throwIfAborted();
       truncated ||= projected.truncated;
       const fileMatches: KeywordHitFile['matches'] = [];
       let fileCount = 0;
@@ -462,7 +488,9 @@ export async function grepFolder(query: string, folderRoot: string, options: Exa
     let source: Awaited<ReturnType<typeof searchableText>>;
     try {
       source = await searchableText(candidate, GREP_BUDGET.maxBytes - bytesRead, scratch);
+      options.signal?.throwIfAborted();
     } catch (error) {
+      if (options.signal?.aborted) options.signal.throwIfAborted();
       // A file removed since the listing is simply absent; any other read
       // failure leaves the result incomplete.
       const code = (error as NodeJS.ErrnoException).code;
@@ -477,20 +505,23 @@ export async function grepFolder(query: string, folderRoot: string, options: Exa
     documentsSeen += 1;
     bytesRead += source.used;
     truncated ||= source.cut;
-    const allowed = GREP_BUDGET.maxMatches - matchesSeen;
-    const found = literalMatches(source.text, text, options, allowed + 1);
-    if (found.length > allowed) truncated = true;
-    const kept = found.slice(0, allowed);
-    matchesSeen += kept.length;
-    if (kept.length > 0) {
-      const { matches, count } = matchesByLine(source.text, mergeRanges(kept), candidate.kind === 'convertible' && /\.pdf$/i.test(candidate.relative));
-      if (count > 0) files.push({ path: candidate.relative, matches, totalMatches: count });
+    if (source.text !== null) {
+      const allowed = GREP_BUDGET.maxMatches - matchesSeen;
+      const found = literalMatches(source.text, text, options, allowed + 1);
+      if (found.length > allowed) truncated = true;
+      const kept = found.slice(0, allowed);
+      matchesSeen += kept.length;
+      if (kept.length > 0) {
+        const { matches, count } = matchesByLine(source.text, mergeRanges(kept), candidate.kind === 'convertible' && /\.pdf$/i.test(candidate.relative));
+        if (count > 0) files.push({ path: candidate.relative, matches, totalMatches: count });
+      }
     }
     if (matchesSeen >= GREP_BUDGET.maxMatches) {
       truncated = true;
       break;
     }
   }
+  options.signal?.throwIfAborted();
   files.sort((left, right) => compareBytes(left.path, right.path));
   return {
     files,

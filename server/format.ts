@@ -35,6 +35,7 @@ import {
   PLAIN_TEXT_EXTENSIONS,
   SPREADSHEET_EXTENSIONS,
   STRUCTURED_DATA_EXTENSIONS,
+  isSpreadsheetPath,
   type DirectTextFormat,
   type KnownViewerFormat,
 } from '../shared/file-formats.ts';
@@ -132,6 +133,20 @@ export function isDocxFile(name: string): boolean {
 
 export function isDelimitedTextFile(name: string): boolean {
   return DELIMITED_TEXT_PATTERN.test(pathBasename(name));
+}
+
+export function isSpreadsheetFile(name: string): boolean {
+  return isSpreadsheetPath(name);
+}
+
+/** Single source of truth for file names eligible for keyword search discovery
+ *  (direct text, convertible PDF/DOCX/on-demand image, CSV/TSV, XLSX/ODS).
+ *  Office lock files are excluded by `isConvertibleSource` / `isSpreadsheetFile`. */
+export function isSearchableCandidateName(name: string): boolean {
+  return detectFormat(name) !== null
+    || isConvertibleSource(name)
+    || isDelimitedTextFile(name)
+    || isSpreadsheetFile(name);
 }
 
 /** True for an unstructured **convertible source** — files

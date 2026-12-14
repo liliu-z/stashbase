@@ -10,8 +10,8 @@ export const HTML_NOTE_EXTENSIONS = ['html', 'htm'] as const;
 export const NOTE_EXTENSIONS = [...MARKDOWN_NOTE_EXTENSIONS, ...HTML_NOTE_EXTENSIONS] as const;
 export const STRUCTURED_DATA_EXTENSIONS = ['json'] as const;
 export const PLAIN_TEXT_EXTENSIONS = ['txt'] as const;
-/** Delimited tables. The source is editable text, but rows of data are not
- *  prose: they open as a table and stay out of search and automatic context. */
+/** Delimited tables. Editable as text, previewed as a table, and searchable
+ *  directly by keyword; they stay out of automatic Chat context unless attached. */
 export const DELIMITED_TEXT_EXTENSIONS = ['csv', 'tsv'] as const;
 export const SPREADSHEET_EXTENSIONS = ['xlsx', 'ods'] as const;
 export const DIRECT_TEXT_EXTENSIONS = [
@@ -151,6 +151,25 @@ export function isRetrievableViewerFormat(
   format: ViewerFormat,
 ): format is Exclude<KnownViewerFormat, 'audio'> {
   return format !== 'generic' && format !== 'audio';
+}
+
+const SPREADSHEET_EXTENSION_PATTERN = new RegExp(`\\.(?:${extensionAlternation(SPREADSHEET_EXTENSIONS)})$`, 'i');
+
+/** True for supported spreadsheet workbooks (`.xlsx`, `.ods`), excluding Office
+ *  temporary lock files (`~$...`, `.~...`). */
+export function isSpreadsheetPath(filePath: string): boolean {
+  const name = filePath.replace(/\\/g, '/').split('/').pop() ?? filePath;
+  return SPREADSHEET_EXTENSION_PATTERN.test(name) && !name.startsWith('~$') && !name.startsWith('.~');
+}
+
+/** True when keyword search can inspect a visible project file — either by its
+ *  viewer format or because it is a supported spreadsheet workbook whose viewer
+ *  slot is `generic`. Ordinary `generic` files remain non-searchable. */
+export function isSearchableProjectFile(
+  filePath: string,
+  format: ViewerFormat = viewerFormatOfPath(filePath),
+): boolean {
+  return isRetrievableViewerFormat(format) || (format === 'generic' && isSpreadsheetPath(filePath));
 }
 
 /**

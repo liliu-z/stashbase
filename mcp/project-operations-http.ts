@@ -38,9 +38,10 @@ export function createHttpProjectOperations(
   const pathQuery = (path: unknown) => `path=${encodeURIComponent(typeof path === 'string' ? path : '')}`;
   return {
     info: () => json(`${webBase}/api/project/info`, { headers: headers() }),
-    search: ({ query, topK, folder, pathPrefix, types, caseStrict, wholeWord }) =>
+    search: ({ query, topK, folder, pathPrefix, types, caseStrict, wholeWord }, signal) =>
       json(`${webBase}/api/project/search`, {
         method: 'POST', headers: headers({ 'content-type': 'application/json' }),
+        signal,
         body: JSON.stringify({
           query,
           top_k: topK,
@@ -51,8 +52,9 @@ export function createHttpProjectOperations(
           ...(wholeWord ? { whole_word: true } : {}),
         }),
       }),
-    keywordSearch: ({ query, caseStrict, wholeWord, folder, pathPrefix }) => json(`${webBase}/api/project/keyword-search`, {
+    keywordSearch: ({ query, caseStrict, wholeWord, folder, pathPrefix }, signal) => json(`${webBase}/api/project/keyword-search`, {
       method: 'POST', headers: headers({ 'content-type': 'application/json' }),
+      signal,
       body: JSON.stringify({
         query,
         case_strict: caseStrict === true,

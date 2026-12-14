@@ -108,7 +108,10 @@ export function createProjectMcpServer(opts: ProjectMcpServerOptions): Server {
         1,
         Math.min(MAX_TOP_K, Math.floor(typeof args.top_k === 'number' ? args.top_k : DEFAULT_TOP_K)),
       );
-      const searchResult = await operations.search({ query, topK: k, folder, pathPrefix, types, caseStrict, wholeWord });
+      const searchResult = await operations.search(
+        { query, topK: k, folder, pathPrefix, types, caseStrict, wholeWord },
+        signal,
+      );
       const hits = annotateSearchHitsForMcp(searchResult.hits);
       return {
         content: [{

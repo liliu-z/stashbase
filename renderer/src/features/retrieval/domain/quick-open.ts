@@ -1,15 +1,22 @@
-import { isRetrievableViewerFormat, type ViewerFormat } from '@/contracts/file-formats';
+import {
+  isRetrievableViewerFormat,
+  isSearchableProjectFile,
+  type ViewerFormat,
+} from '@/contracts/file-formats';
 import type { SourceReference } from '@/shared/domain/source-reference';
 import { basePathName, parentPathOf } from '@/shared/utils/file-path';
 
 type QuickOpenAction = 'open' | 'reveal';
 type QuickOpenRetrievalAccess = 'included' | 'excluded';
 
-/** Whether retrieval reaches a file of this format. A generic file opens and
- *  reveals like any other; it is only search that cannot see it, which is
- *  retrieval's own rule rather than the shell's. */
-export function retrievalAccessFor(format: ViewerFormat): QuickOpenRetrievalAccess {
-  return isRetrievableViewerFormat(format) ? 'included' : 'excluded';
+/** Whether retrieval reaches a file of this format/path. Supported workbooks
+ *  (`.xlsx`, `.ods`) use the `generic` viewer slot yet remain searchable,
+ *  whereas ordinary `generic` files stay excluded from Search. */
+export function retrievalAccessFor(format: ViewerFormat, path?: string): QuickOpenRetrievalAccess {
+  const reachable = path
+    ? isSearchableProjectFile(path, format)
+    : isRetrievableViewerFormat(format);
+  return reachable ? 'included' : 'excluded';
 }
 
 export interface QuickOpenSource {

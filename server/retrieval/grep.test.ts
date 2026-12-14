@@ -277,3 +277,130 @@ test('spreadsheets (XLSX/ODS) and delimited tables (CSV/TSV) are searchable with
     );
   });
 });
+
+test('P2-09: aborting during directory traversal stops further readdir calls and never swallows empty candidate aborts', async (t) => {
+  const files: Record<string, string> = {};
+  for (let i = 0; i < 8; i += 1) {
+    files[`dir-${i}/note.md`] = 'needle';
+  }
+  const root = project(t, files);
+
+  // Abort as soon as the first readdir returns: none of the 8 child directories may be read.
+  const controller = new AbortController();
+  const readdir = fs.promises.readdir;
+  let readdirCalls = 0;
+  t.mock.method(fs.promises, 'readdir', async (directory: fs.PathLike, ...rest: unknown[]) => {
+    readdirCalls += 1;
+    const entries = await (readdir as (...args: unknown[]) => Promise<unknown>)(directory, ...rest);
+    if (readdirCalls === 1) controller.abort();
+    return entries;
+  });
+
+  await assert.rejects(
+    grepFolder('needle', root, { ...plain, signal: controller.signal }),
+    { name: 'AbortError' },
+  );
+  assert.equal(readdirCalls, 1, 'no child directory reads occur after aborting on first readdir');
+
+  // When candidate filtering yields an empty list, an abort during traversal/filtering is still thrown.
+  const emptyController = new AbortController();
+  let emptyReads = 0;
+  t.mock.method(fs.promises, 'readdir', async (directory: fs.PathLike, ...rest: unknown[]) => {
+    emptyReads += 1;
+    const entries = await (readdir as (...args: unknown[]) => Promise<unknown>)(directory, ...rest);
+    if (emptyReads === 1) emptyController.abort();
+    return entries;
+  });
+  await assert.rejects(
+    grepFolder('needle', root, { ...plain, extensions: ['.pdf'], signal: emptyController.signal }),
+    { name: 'AbortError' },
+  );
+  assert.equal(emptyReads, 1);
+});
+
+test('P2-09: MCP HTTP adapter forwards AbortSignal on search and keywordSearch', async (t) => {
+  const { createHttpProjectOperations } = await import('../../mcp/project-operations-http.ts');
+  const receivedSignals: Array<AbortSignal | null | undefined> = [];
+  t.mock.method(globalThis, 'fetch', async (_url: unknown, init?: RequestInit) => {
+    receivedSignals.push(init?.signal);
+    return new Response(JSON.stringify({ folder: '/tmp', hits: [], files: [], totalMatches: 0, truncated: false }), {
+      status: 200,
+      headers: { 'content-type': 'application/json' },
+    });
+  });
+
+  const ops = createHttpProjectOperations('http://127.0.0.1:9999');
+  const searchController = new AbortController();
+  const keywordController = new AbortController();
+  await ops.search({ query: 'needle', topK: 5 }, searchController.signal);
+  await ops.keywordSearch({ query: 'needle' }, keywordController.signal);
+  assert.equal(receivedSignals[0], searchController.signal);
+  assert.equal(receivedSignals[1], keywordController.signal);
+});
+
+test('P2-10: blank-prefix truncation in CSV and prepared Markdown reports incomplete results and honors budgets', async (t) => {
+  const { createRetrieval } = await import('./index.ts');
+  const { preparedTextCandidatePath } = await import('../conversion-dispatch.ts');
+  const { deleteDerivedForSource } = await import('../derived-store.ts');
+  const maxFile = GREP_BUDGET.maxFileBytes;
+
+  const blankPrefix = ' '.repeat(maxFile);
+  const root = project(t, {
+    'blank-prefix.csv': `${blankPrefix}needle\n`,
+    'empty.csv': '',
+    'small-blank.csv': '   \n\t  \n',
+    // Multi-byte UTF-8 character (`😀` = 4 bytes) straddling the maxFileBytes boundary.
+    'utf8-boundary.csv': `${'a'.repeat(maxFile - 2)}😀needle\n`,
+  });
+
+  // Blank-prefix CSV > 5 MiB: zero matches AND truncated = true.
+  const blankCsv = await grepFolder('needle', root, { ...plain, pathPrefix: undefined, extensions: ['.csv'] });
+  const onlyBlankRoot = project(t, { 'blank-prefix.csv': `${blankPrefix}needle\n` });
+  const onlyBlank = await grepFolder('needle', onlyBlankRoot, plain);
+  assert.equal(onlyBlank.totalMatches, 0);
+  assert.equal(onlyBlank.truncated, true, 'truncated blank-prefix CSV must not report complete zero matches');
+
+  const retrieval = createRetrieval();
+  const retrievalRes = await retrieval.search({ query: 'needle', folderRoot: onlyBlankRoot });
+  assert.equal(retrievalRes.truncated, true);
+  assert.deepEqual(retrievalRes.availability, { state: 'partial', reason: 'truncated' });
+
+  // Normal empty and small whitespace-only CSV remain complete (truncated = false).
+  const cleanEmptyRoot = project(t, { 'empty.csv': '', 'small-blank.csv': '   \n\t \n' });
+  const cleanEmpty = await grepFolder('needle', cleanEmptyRoot, plain);
+  assert.equal(cleanEmpty.totalMatches, 0);
+  assert.equal(cleanEmpty.truncated, false);
+
+  // Multi-byte UTF-8 boundary split still decodes cleanly and marks truncated.
+  assert.equal(blankCsv.truncated, true);
+  const boundaryRoot = project(t, { 'utf8-boundary.csv': `${'a'.repeat(maxFile - 2)}😀needle\n` });
+  const boundary = await grepFolder('needle', boundaryRoot, plain);
+  assert.equal(boundary.totalMatches, 0);
+  assert.equal(boundary.truncated, true);
+
+  // Total byte budget exhaustion across blank-prefix CSVs stops and marks truncated.
+  const budgetFiles: Record<string, string> = {};
+  const countToExhaust = Math.ceil(GREP_BUDGET.maxBytes / maxFile);
+  for (let i = 0; i < countToExhaust; i += 1) {
+    budgetFiles[`${String(i).padStart(2, '0')}.csv`] = `${blankPrefix}x`;
+  }
+  budgetFiles['zz-hit.md'] = 'needle';
+  const budgetRoot = project(t, budgetFiles);
+  const budgeted = await grepFolder('needle', budgetRoot, plain);
+  assert.equal(budgeted.files.length, 0, 'budget consumed by blank-prefix CSVs prevents reading zz-hit.md');
+  assert.equal(budgeted.truncated, true);
+
+  // Prepared Markdown (PDF derived note) with > 5 MiB blank prefix also reports truncated = true.
+  const pdfRoot = project(t, { 'paper.pdf': '%PDF-1.4\n' });
+  const pdfAbs = path.join(pdfRoot, 'paper.pdf');
+  fs.utimesSync(pdfAbs, 100, 100);
+  const notePath = preparedTextCandidatePath(pdfAbs)!;
+  fs.mkdirSync(path.dirname(notePath), { recursive: true });
+  fs.writeFileSync(notePath, `${blankPrefix}needle\n<!-- stashbase-pdf-conversion: complete -->`, 'utf8');
+  fs.utimesSync(notePath, 200, 200);
+  t.after(() => deleteDerivedForSource(pdfAbs));
+
+  const pdfRes = await grepFolder('needle', pdfRoot, plain);
+  assert.equal(pdfRes.totalMatches, 0);
+  assert.equal(pdfRes.truncated, true, 'prepared Markdown blank-prefix truncation must report truncated');
+});

@@ -13,14 +13,16 @@
  * HTTP routes serving the window that opened it.
  */
 import fs from 'node:fs';
+import path from 'node:path';
 import { discoverConvertibleSources, isAutoConvertibleSource } from './conversion-dispatch.ts';
 import { cancelConversion, collectSourceCandidates, enforceDerivedBudgetNow, type UnreadableSourceDirectory } from './conversion.ts';
 import { logger } from './log.ts';
 import { createEventLoopYielder, isRetrievalEligiblePath } from './indexable.ts';
-import { detectFormat, isConvertibleSource } from './format.ts';
+import { isConvertibleSource, isImageFile, isSearchableCandidateName } from './format.ts';
 import { clearRecord } from './conversion-status.ts';
-import { deleteDerivedForSource, knownDerivedSourcesUnderFolder } from './derived-store.ts';
+import { deleteDerivedForSource, derivedNoteFor, existingDerivedFileNamesAsync, knownDerivedSourcesUnderFolder } from './derived-store.ts';
 import { filesystemPath } from './filesystem-path.ts';
+import { registeredFolderRootsAsync } from './folder.ts';
 import type { SyncResult } from '../shared/sync.ts';
 
 export type { SyncResult } from '../shared/sync.ts';
@@ -42,27 +44,44 @@ function shouldStop(opts: SyncOptions | undefined): boolean {
   return opts?.shouldContinue ? !opts.shouldContinue() : false;
 }
 
-/** Product-owned admission walk over the user's Folder. */
+/** Product-owned admission walk over the user's Folder. Shares format and
+ *  project-boundary admission with keyword search while keeping automatic
+ *  preparation restricted to `isAutoConvertibleSource`. */
 async function collectCurrentSources(root: string): Promise<{
   sources: string[];
   unreadableDirectories: UnreadableSourceDirectory[];
+  nestedRoots: string[];
 }> {
+  const owner = filesystemPath.absolute(root);
+  const nestedRoots = (await registeredFolderRootsAsync()).filter(
+    (candidate) => !filesystemPath.equal(candidate, owner) && filesystemPath.contains(owner, candidate),
+  );
   const unreadableDirectories: UnreadableSourceDirectory[] = [];
   const candidates = await collectSourceCandidates(
     root,
-    (name) => detectFormat(name) !== null || isAutoConvertibleSource(name),
-    (directory) => unreadableDirectories.push(directory),
+    isSearchableCandidateName,
+    (directory) => {
+      if (nestedRoots.some((nested) => filesystemPath.contains(nested, directory.path))) return;
+      unreadableDirectories.push(directory);
+    },
   );
+  const derivedFiles = candidates.some((sourcePath) => isImageFile(sourcePath))
+    ? await existingDerivedFileNamesAsync()
+    : null;
   const sources: string[] = [];
   const maybeYield = createEventLoopYielder();
   for (const sourcePath of candidates) {
     const wait = maybeYield();
     if (wait) await wait;
+    if (nestedRoots.some((nested) => filesystemPath.contains(nested, sourcePath))) continue;
+    // Match search semantics: standalone images are only OCR'd on demand, so
+    // un-OCR'd images are not counted as searchable sources.
+    if (isImageFile(sourcePath) && !derivedFiles?.has(path.basename(derivedNoteFor(sourcePath)))) continue;
     const rel = await folderRelOfAsync(root, sourcePath);
     if (rel != null && isRetrievalEligiblePath(rel)) sources.push(sourcePath);
   }
   sources.sort((left, right) => left.localeCompare(right));
-  return { sources, unreadableDirectories };
+  return { sources, unreadableDirectories, nestedRoots };
 }
 
 function cleanupRemovedSource(sourcePath: string): void {
@@ -112,10 +131,10 @@ export async function discoverFolderSources(
   opts: SyncOptions = {},
 ): Promise<FolderSourceInventory> {
   const startedAt = performance.now();
-  const { sources, unreadableDirectories } = await collectCurrentSources(root);
+  const { sources, unreadableDirectories, nestedRoots } = await collectCurrentSources(root);
   const isUnobserved = (sourcePath: string) => unreadableDirectories.some(
     (directory) => filesystemPath.contains(directory.path, sourcePath),
-  );
+  ) || nestedRoots.some((nested) => filesystemPath.contains(nested, sourcePath));
   const inventoryAt = performance.now();
   const inventory = (cancelled: boolean, cleanupAt = performance.now()): FolderSourceInventory => ({
     sources,

@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { createRequire } from 'node:module';
 import { Worker } from 'node:worker_threads';
+import { isSpreadsheetPath } from '../shared/file-formats.ts';
 import { spreadsheetPreviewSchema } from '../shared/protocols/http/files.ts';
 import type { GenericFilePreview } from '../shared/project-files.ts';
 
@@ -11,7 +12,7 @@ let xlsxModule: string | null = null;
 const cache = new Map<string, Workbook>();
 
 export function isSpreadsheetFile(name: string): boolean {
-  return /\.(?:xlsx|ods)$/i.test(name) && !/(?:^|[/\\])(?:~\$|\.~)/.test(name);
+  return isSpreadsheetPath(name);
 }
 
 // Resolve the installed parser explicitly, as DOCX does, so this worker works
