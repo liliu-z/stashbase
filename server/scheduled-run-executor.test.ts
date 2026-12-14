@@ -1,0 +1,139 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import type { AppConfigFile } from './app-config.ts';
+import type { AgentAdapter, AgentConnectionOptions } from './agent-contract.ts';
+import type { AgentRuntimeSocket } from './agent-socket-continuity.ts';
+import { createScheduledTaskStore } from './scheduled-tasks.ts';
+import { executeHeadlessScheduledRun } from './scheduled-run-executor.ts';
+
+function memoryStore() {
+  let stored: AppConfigFile = {};
+  const store = createScheduledTaskStore({
+    read: () => structuredClone(stored),
+    readFallback: () => structuredClone(stored),
+    write: (next) => { stored = structuredClone(next); },
+    now: () => new Date(2026, 9, 16, 8, 1),
+    createId: () => 'run-headless-1',
+  });
+  return { store };
+}
+
+test('headless scheduled executor runs in turbo mode, records summary, and renames history', async () => {
+  const { store } = memoryStore();
+  const root = '/projects/brief';
+  store.setEnabled(root, 'brief', true);
+  const claimed = store.claim(root, 'brief', { trigger: 'manual' });
+  assert.equal(claimed.ok, true);
+  if (!claimed.ok) return;
+
+  const received: AgentConnectionOptions[] = [];
+  let receivedPrompt = '';
+  let renamed: { id: string; title: string; folder: string } | null = null;
+
+  const adapter: Pick<AgentAdapter, 'attach' | 'history'> = {
+    attach(ws: AgentRuntimeSocket, options: AgentConnectionOptions) {
+      received.push(options);
+      ws.on('message', (raw: Buffer) => {
+        const msg = JSON.parse(String(raw)) as { t: string; text?: string };
+        if (msg.t === 'prompt') {
+          receivedPrompt = msg.text ?? '';
+          ws.send(JSON.stringify({ t: 'session-id', id: 'sess-99' }));
+          ws.send(JSON.stringify({ t: 'turn-start' }));
+          ws.send(JSON.stringify({ t: 'text', delta: 'Morning summary ready.' }));
+          ws.send(JSON.stringify({ t: 'turn-end', isError: false }));
+        }
+      });
+      queueMicrotask(() => ws.send(JSON.stringify({ t: 'ready' })));
+    },
+    history: {
+      list: async () => [],
+      messages: async () => [],
+      replay: async () => ({ protocol: 2, messages: [], effort: null }),
+      rename: async (id, title, folder) => {
+        renamed = { id, title, folder };
+        return { id, title, lastModified: Date.now(), hasContent: true, cwd: folder };
+      },
+      remove: async () => {},
+    },
+  };
+
+  const result = await executeHeadlessScheduledRun(adapter, store, {
+    folderPath: root,
+    taskId: 'brief',
+    runId: claimed.runId,
+    agent: 'claude',
+    prompt: 'Draft the daily brief.',
+    files: ['notes.md'],
+    title: 'Brief · Oct 16',
+  });
+
+  assert.equal(received[0]?.access, 'turbo');
+  assert.equal(received[0]?.folder, root);
+  assert.equal(receivedPrompt, '@notes.md\n\nDraft the daily brief.');
+  assert.deepEqual(result, {
+    status: 'completed',
+    sessionId: 'sess-99',
+    summary: 'Morning summary ready.',
+    reason: null,
+  });
+  assert.deepEqual(renamed, { id: 'sess-99', title: 'Brief · Oct 16', folder: root });
+  const recorded = store.states(root)('brief').runs[0];
+  assert.equal(recorded?.status, 'completed');
+  assert.equal(recorded?.sessionId, 'sess-99');
+  assert.equal(recorded?.summary, 'Morning summary ready.');
+});
+
+test('headless scheduled executor declines unattended clarifying questions instead of hanging', async () => {
+  const { store } = memoryStore();
+  const root = '/projects/brief';
+  store.setEnabled(root, 'brief', true);
+  const claimed = store.claim(root, 'brief', { trigger: 'manual' });
+  assert.equal(claimed.ok, true);
+  if (!claimed.ok) return;
+
+  const replies: Array<{ t: string; allow?: boolean }> = [];
+  const adapter: Pick<AgentAdapter, 'attach' | 'history'> = {
+    attach(ws: AgentRuntimeSocket) {
+      ws.on('message', (raw: Buffer) => {
+        const msg = JSON.parse(String(raw)) as { t: string; allow?: boolean };
+        if (msg.t === 'prompt') {
+          ws.send(JSON.stringify({ t: 'session-id', id: 'sess-q' }));
+          ws.send(JSON.stringify({
+            t: 'permission',
+            id: 'perm-1',
+            toolUseId: 'tool-1',
+            name: 'AskUserQuestion',
+            title: 'Which branch?',
+            input: {},
+          }));
+        } else if (msg.t === 'permission-reply') {
+          replies.push(msg);
+          ws.send(JSON.stringify({ t: 'turn-end', isError: false }));
+        }
+      });
+      queueMicrotask(() => ws.send(JSON.stringify({ t: 'ready' })));
+    },
+    history: {
+      list: async () => [],
+      messages: async () => [],
+      replay: async () => ({ protocol: 2, messages: [], effort: null }),
+      rename: async () => { throw new Error('unused'); },
+      remove: async () => {},
+    },
+  };
+
+  const result = await executeHeadlessScheduledRun(adapter, store, {
+    folderPath: root,
+    taskId: 'brief',
+    runId: claimed.runId,
+    agent: 'claude',
+    prompt: 'Run check',
+    title: 'Check · Oct 16',
+  });
+
+  assert.equal(replies.length, 1);
+  assert.equal(replies[0]?.allow, false);
+  assert.equal(result.status, 'failed');
+  assert.match(result.reason ?? '', /clarifying question/i);
+  assert.equal(store.states(root)('brief').runs[0]?.status, 'failed');
+});

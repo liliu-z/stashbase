@@ -9,6 +9,7 @@ import {
   createScheduledTaskStore,
   listScheduledProjects,
   parseScheduleFile,
+  saveScheduledTask,
   withTask,
   withoutTask,
 } from './scheduled-tasks.ts';
@@ -565,4 +566,65 @@ test('scheduled task state store ignores inherited Object.prototype keys', () =>
   store.forget('/tmp/proj', 'toString');
   assert.equal(writes, 0);
   assert.equal(store.states('/tmp/proj')('constructor').enabled, false);
+});
+
+test('concurrent first-time creation of .schedules.json rejects the second writer with FILE_CHANGED', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'stashbase-schedule-create-race-'));
+  const { store } = memoryStore();
+  try {
+    const firstDraft = { agent: 'claude' as const, files: [], name: 'Morning brief', prompt: 'Summarize updates.', time: '08:00' };
+    const secondDraft = { agent: 'codex' as const, files: [], name: 'Evening brief', prompt: 'Review notes.', time: '18:00' };
+    const outcomes = await Promise.allSettled([
+      saveScheduledTask(root, null, firstDraft, store),
+      saveScheduledTask(root, null, secondDraft, store),
+    ]);
+    const fulfilled = outcomes.filter((o) => o.status === 'fulfilled');
+    const rejected = outcomes.filter((o): o is PromiseRejectedResult => o.status === 'rejected');
+    assert.equal(fulfilled.length, 1);
+    assert.equal(rejected.length, 1);
+    assert.equal((rejected[0].reason as { code?: unknown })?.code, 'FILE_CHANGED');
+    const saved = JSON.parse(fs.readFileSync(path.join(root, '.schedules.json'), 'utf8')) as { tasks: Array<{ id: string }> };
+    assert.equal(saved.tasks.length, 1);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('monotonic run state accepts settle before sent and never reverts a terminal outcome', () => {
+  const { store } = memoryStore();
+  const root = '/projects/brief';
+  store.setEnabled(root, 'brief', true);
+  const claimed = store.claim(root, 'brief', { trigger: 'manual' });
+  assert.equal(claimed.ok, true);
+  if (!claimed.ok) return;
+
+  // Renderer reports completion before Main's `sent` ack arrives.
+  assert.equal(
+    store.settle(root, 'brief', claimed.runId, { reason: null, status: 'completed', summary: 'Done.' }),
+    true,
+  );
+  // Late `sent` ack backfills session metadata without reverting status back to `sent`.
+  assert.equal(
+    store.finish(root, 'brief', claimed.runId, {
+      agent: 'claude',
+      reason: null,
+      sessionId: 'native-fast',
+      status: 'sent',
+      title: 'Brief · Fast',
+    }),
+    true,
+  );
+  const run = store.states(root)('brief').runs[0];
+  assert.equal(run?.status, 'completed');
+  assert.equal(run?.summary, 'Done.');
+  assert.equal(run?.sessionId, 'native-fast');
+  assert.equal(run?.agent, 'claude');
+  assert.equal(run?.title, 'Brief · Fast');
+
+  // A subsequent settle cannot overwrite the terminal completed state.
+  assert.equal(
+    store.settle(root, 'brief', claimed.runId, { reason: 'Late error', status: 'failed', summary: null }),
+    false,
+  );
+  assert.equal(store.states(root)('brief').runs[0]?.status, 'completed');
 });

@@ -547,26 +547,44 @@ export function createScheduledTaskStore(io: ScheduledTaskStoreIo) {
       },
     ): boolean {
       live.delete(runId);
-      return updateRun(root, taskId, runId, (run) => run.status !== 'running' ? null : {
-        ...run,
-        agent: result.agent,
-        finishedAt: io.now().toISOString(),
-        reason: result.status === 'failed' ? (result.reason ?? 'The run did not start its chat.') : null,
-        sessionId: result.sessionId,
-        status: result.status,
-        title: result.title,
+      return updateRun(root, taskId, runId, (run) => {
+        if (run.status === 'running') {
+          return {
+            ...run,
+            agent: result.agent,
+            finishedAt: io.now().toISOString(),
+            reason: result.status === 'failed' ? (result.reason ?? 'The run did not start its chat.') : null,
+            sessionId: result.sessionId,
+            status: result.status,
+            title: result.title,
+          };
+        }
+        // Monotonic state machine: if the turn already settled (completed/failed)
+        // before the `sent` dispatch acknowledgement arrived from another process,
+        // backfill only missing session metadata and never revert a terminal state.
+        if ((run.status === 'completed' || run.status === 'failed') && result.status === 'sent') {
+          return {
+            ...run,
+            agent: run.agent ?? result.agent,
+            sessionId: run.sessionId ?? result.sessionId,
+            title: run.title ?? result.title,
+          };
+        }
+        return null;
       });
     },
 
-    /** Records how a sent run's first turn ended, as its window saw it. Only
-     *  a sent run takes it, so a late report never rewrites another outcome. */
+    /** Records how a run's first turn ended. Accepts both `sent` and `running`
+     *  (when settlement arrives ahead of the dispatch ack), never overwriting
+     *  an already-terminal outcome. */
     settle(
       root: string,
       taskId: string,
       runId: string,
       result: { status: 'completed' | 'failed'; reason: string | null; summary: string | null },
     ): boolean {
-      return updateRun(root, taskId, runId, (run) => run.status !== 'sent' ? null : {
+      live.delete(runId);
+      return updateRun(root, taskId, runId, (run) => (run.status !== 'sent' && run.status !== 'running') ? null : {
         ...run,
         finishedAt: io.now().toISOString(),
         reason: result.status === 'failed' ? (result.reason ?? 'The agent did not finish.') : null,
@@ -677,7 +695,7 @@ async function rewriteSchedule(
     if ((current?.version ?? null) !== baseVersion) throw fileChanged(current?.version ?? null);
     const parsed = parseScheduleFile(current?.content ?? null);
     if (parsed.problem) throw scheduleError(parsed.problem, 409, 'SCHEDULE_FILE_INVALID');
-    await saveFileContent(SCHEDULE_FILE_NAME, change(parsed), current ? { baseVersion: current.version } : {});
+    await saveFileContent(SCHEDULE_FILE_NAME, change(parsed), { baseVersion: current?.version ?? 'absent' });
   });
 }
 

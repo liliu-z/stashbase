@@ -165,11 +165,11 @@ export async function startScheduledRun(
   if (signal.aborted) return failed('The run was cancelled.');
 
   const session = runtime.startBackgroundChat({ agent: agentId, scope, title: request.title });
-  // What the chat pane settles for a chat the reader opens: a permission
-  // mode this runtime honours and the models it remembers.
+  // Scheduled runs execute unattended, so prefer Turbo mode whenever the
+  // runtime honors it while preserving protected-path server guards.
   const opening = session.store.getState();
   if (agent.abilities.modes.length > 0) {
-    const mode = honoredAccessMode(agent.abilities.modes, opening.accessMode);
+    const mode = honoredAccessMode(agent.abilities.modes, 'turbo');
     if (mode !== opening.accessMode) session.setAccessMode(mode, { persist: false });
   }
   if (agent.models.length > 0) session.seedModels(agent.models);
