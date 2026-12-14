@@ -9,7 +9,7 @@ import {
 } from './telemetry-state.ts';
 import { serverStartEventSchema, errorDiagnostic, boundedDiagnosticContext, type ServerStartEvent, type DiagnosticContext } from '../shared/protocols/http/telemetry.ts';
 import { usageBatchUrl } from '../shared/hosted-auth-network.ts';
-import destination from './telemetry-destination.json' with { type: 'json' };
+import destination from '../shared/telemetry-destination.json' with { type: 'json' };
 
 /** Main owns only these pre-renderer events. Its separate spool and read-only
  * config access cannot race the host's durable queue. Network delivery must be

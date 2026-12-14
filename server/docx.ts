@@ -17,7 +17,7 @@ import { derivedDir, derivedHtmlFor } from './derived-store.ts';
 import { TransientConversionError, type ConversionSpec } from './conversion.ts';
 import { logger } from './log.ts';
 import { hasNoExtractableText } from './indexable.ts';
-import { htmlToPlaintext } from './html.ts';
+import { htmlToPlaintext } from './html-plaintext.ts';
 
 const log = logger('docx');
 const DOCX_COMPLETE_MARKER = '<!-- stashbase-docx-conversion: complete -->';

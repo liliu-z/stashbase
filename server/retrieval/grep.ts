@@ -9,7 +9,7 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
-import { collectSourceCandidates } from '../conversion.ts';
+import { collectSourceCandidates } from '../source-walk.ts';
 import { currentPreparedTextPathAsync } from '../conversion-dispatch.ts';
 import { derivedNoteFor, existingDerivedFileNamesAsync } from '../derived-store.ts';
 import { filesystemPath } from '../filesystem-path.ts';
@@ -22,7 +22,7 @@ import {
   isSearchableCandidateName,
   isSpreadsheetFile,
 } from '../format.ts';
-import { htmlToPlaintext } from '../html.ts';
+import { htmlToPlaintext } from '../html-plaintext.ts';
 import { createEventLoopYielder, isRetrievalEligiblePath, MAX_INDEXABLE_BYTES } from '../indexable.ts';
 import { spreadsheetSearchRows } from '../spreadsheet-preview.ts';
 import type { KeywordHitFile } from '../../shared/search-results.ts';

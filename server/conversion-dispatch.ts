@@ -6,8 +6,8 @@
  * rules, or interactive-promotion logic.
  */
 import fs from 'node:fs';
+import { fileCapabilitiesForPath } from '../shared/file-formats.ts';
 import {
-  collectSourceCandidates,
   currentDerivedTextPath,
   discoverCandidateSources,
   isConversionTextUnavailable,
@@ -15,6 +15,7 @@ import {
   promoteConversion,
   type ConversionSpec,
 } from './conversion.ts';
+import { collectSourceCandidates } from './source-walk.ts';
 import { clearRecord } from './conversion-status.ts';
 import { noteDerivedAccess } from './derived-store.ts';
 import { DOCX_SPEC } from './docx.ts';
@@ -122,6 +123,7 @@ export function preparedTextCandidatePath(sourceAbs: string, displayName = sourc
 }
 
 function findAutoSpec(candidate: string): ConversionSpec | null {
+  if (fileCapabilitiesForPath(candidate)?.preparation !== 'auto') return null;
   return AUTO_SPECS.find((spec) => spec.matches(candidate)) ?? null;
 }
 

@@ -39,3 +39,19 @@ interface UploadResultEntry {
 export interface UploadResult {
   files: UploadResultEntry[];
 }
+
+/** Parse one optional public read-window bound. HTTP query parameters arrive
+ * as strings while MCP arguments arrive as numbers; both transports must
+ * reject malformed supplied values instead of silently widening to a whole
+ * file read. */
+export function parseProjectFileLineBound(raw: unknown, name: 'offset' | 'limit'): number | undefined {
+  if (raw === undefined) return undefined;
+  if ((typeof raw !== 'string' && typeof raw !== 'number') || (typeof raw === 'string' && !raw.trim())) {
+    throw Object.assign(new Error(`${name} must be a positive integer`), { status: 400 });
+  }
+  const value = Number(raw);
+  if (!Number.isInteger(value) || value < 1) {
+    throw Object.assign(new Error(`${name} must be a positive integer`), { status: 400 });
+  }
+  return value;
+}

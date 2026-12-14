@@ -17,7 +17,7 @@ import {
   ListToolsRequestSchema,
 } from '@modelcontextprotocol/sdk/types.js';
 import type { ProjectOperations } from '../server/project-operations/index.ts';
-import { parseProjectFileLineBound } from '../server/project-file-reader.ts';
+import { parseProjectFileLineBound } from '../shared/project-files.ts';
 import { createHttpProjectOperations } from './project-operations-http.ts';
 import {
   isRetiredSearchMode,

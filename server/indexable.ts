@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import { detectFormat } from './format.ts';
 import { SCHEDULE_FILE_NAME } from '../shared/protocols/http/scheduled-tasks.ts';
-import { htmlToPlaintext } from './html.ts';
+import { htmlToPlaintext } from './html-plaintext.ts';
 import { decodeDirectTextBytes } from './text-decoding.ts';
 
 /** Directories that are usually generated, dependency caches, VCS state,

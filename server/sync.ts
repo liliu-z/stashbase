@@ -15,7 +15,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { discoverConvertibleSources, isAutoConvertibleSource } from './conversion-dispatch.ts';
-import { cancelConversion, collectSourceCandidates, enforceDerivedBudgetNow, type UnreadableSourceDirectory } from './conversion.ts';
+import { cancelConversion, enforceDerivedBudgetNow } from './conversion.ts';
+import { collectSourceCandidates, type UnreadableSourceDirectory } from './source-walk.ts';
 import { logger } from './log.ts';
 import { createEventLoopYielder, isRetrievalEligiblePath } from './indexable.ts';
 import { isConvertibleSource, isImageFile, isSearchableCandidateName } from './format.ts';

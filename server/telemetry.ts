@@ -15,7 +15,7 @@ import {
   type PendingTurn, type QueuedUsage, type TelemetryState, type UsageIdentity,
 } from './telemetry-state.ts';
 import { finishTelemetryTurn, recordTelemetryToolResult, type TurnObservation } from './telemetry-turns.ts';
-import destination from './telemetry-destination.json' with { type: 'json' };
+import destination from '../shared/telemetry-destination.json' with { type: 'json' };
 import { hostedUsageFetch } from './hosted-auth-transport.ts';
 import { GALLERY_DOWNLOAD_API_URL, usageBatchUrl } from '../shared/hosted-auth-network.ts';
 import packageInfo from '../package.json' with { type: 'json' };

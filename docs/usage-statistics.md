@@ -604,7 +604,7 @@ persisted envelopes and maps them to the Capture API. The event allowlist is
 facts. Authentication and billing facts cannot be supplied by renderer event
 requests. No analytics SDK or remote configuration runs.
 
-`server/telemetry-destination.json` contains the public PostHog ingestion token
+`shared/telemetry-destination.json` contains the public PostHog ingestion token
 and host, never a Personal API key or secret. Forks should clear or replace it.
 Disable IP retention in the receiving project and choose its event retention
 period independently from the 30-day local delivery limit.

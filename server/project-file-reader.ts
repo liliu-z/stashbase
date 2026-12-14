@@ -1,3 +1,4 @@
+import { parseProjectFileLineBound } from '../shared/project-files.ts';
 import { readTextSnapshotAsync } from './text-file-transaction.ts';
 import path from 'node:path';
 import { derivedBatchesFor, derivedBundleFor, derivedHtmlFor, derivedNoteFor } from './derived-store.ts';
@@ -45,21 +46,7 @@ export interface ProjectFileLineRange {
   limit?: number;
 }
 
-/** Parse one optional public read-window bound. HTTP query parameters arrive
- * as strings while MCP arguments arrive as numbers; both transports must
- * reject malformed supplied values instead of silently widening to a whole
- * file read. */
-export function parseProjectFileLineBound(raw: unknown, name: 'offset' | 'limit'): number | undefined {
-  if (raw === undefined) return undefined;
-  if ((typeof raw !== 'string' && typeof raw !== 'number') || (typeof raw === 'string' && !raw.trim())) {
-    throw routeError(`${name} must be a positive integer`, 400);
-  }
-  const value = Number(raw);
-  if (!Number.isInteger(value) || value < 1) {
-    throw routeError(`${name} must be a positive integer`, 400);
-  }
-  return value;
-}
+export { parseProjectFileLineBound };
 
 export async function agentContextFile(rawPath: unknown): Promise<AgentContextFile> {
   const target = await normalizeProjectFilePath(rawPath);

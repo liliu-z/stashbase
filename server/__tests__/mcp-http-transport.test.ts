@@ -194,7 +194,9 @@ test('HTTP transport enforces the live Settings token and preserves the shared t
       },
     }, token);
     assert.equal(searched.status, 200);
-    assert.deepEqual(searchInput, {
+    const { signal: searchSignal, ...searchRest } = (searchInput ?? {}) as Record<string, unknown>;
+    assert.ok(searchSignal instanceof AbortSignal, 'MCP search_project forwards an AbortSignal');
+    assert.deepEqual(searchRest, {
       query: 'ExactMatch',
       topK: 3,
       folderRoot: '/tmp',

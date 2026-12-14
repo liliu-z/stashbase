@@ -5,7 +5,7 @@ import {
   AUTH_BASE_URL, USAGE_RELAY_PATH, USAGE_REQUEST_LIMIT, authMethod, authNetworkError, usageBatchUrl,
   ALLOWANCE_RELAY_PATH, ALLOWANCE_API_URL, GALLERY_DOWNLOAD_RELAY_PATH, GALLERY_DOWNLOAD_API_URL,
 } from '../../shared/hosted-auth-network.ts';
-import destination from '../../server/telemetry-destination.json' with { type: 'json' };
+import destination from '../../shared/telemetry-destination.json' with { type: 'json' };
 
 /** A bounded, process-private relay to Chromium's system-proxy-aware session.
  * It carries hosted Auth, credit reads and usage batches to fixed destinations.
