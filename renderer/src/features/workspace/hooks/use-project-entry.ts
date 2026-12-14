@@ -77,6 +77,7 @@ export function useProjectEntry(
   const [pendingRequest, setPendingRequest] = useState<Request | null>(null);
   const [failure, setFailure] = useState<FailureView | null>(null);
   const [conflict, setConflict] = useState<string | null>(null);
+  const [retainedFailure, setRetainedFailure] = useState(false);
   const remembered = useQuery({
     queryKey: COPY_LOCATION_KEY,
     queryFn: ({ signal }) => importer.location(signal),
@@ -101,6 +102,7 @@ export function useProjectEntry(
     setPendingRequest(request);
     setFailure(null);
     setConflict(null);
+    setRetainedFailure(false);
     let acquired = request.kind === 'copy' || request.kind === 'create' ? copy.path : null;
     try {
       let path: string;
@@ -177,7 +179,9 @@ export function useProjectEntry(
       if (error instanceof ProjectImportError) {
         setDraft((current) => ({ ...current, unknown: error.outcome === 'unknown' }));
         if (signal.aborted) return;
-        setConflict(error.destination?.directory ? error.destination.path : null);
+        const retainedFolder = error.outcome === 'retained' ? error.retainedPath : null;
+        setConflict(error.destination?.directory ? error.destination.path : retainedFolder);
+        setRetainedFailure(retainedFolder !== null);
         setFailure(projectEntryFailure(error, acquired));
       } else if (!signal.aborted) {
         setFailure(projectEntryFailure(error, acquired));
@@ -218,6 +222,7 @@ export function useProjectEntry(
     pending: pendingRequest !== null,
     canSubmit:
       !pendingRequest &&
+      !retainedFailure &&
       (draft.path !== null ||
         (draft.mode === 'create'
           ? !!folderName.trim() && !nameIssue && !!location
@@ -242,6 +247,7 @@ export function useProjectEntry(
         );
         setFailure(null);
         setConflict(null);
+        setRetainedFailure(false);
       })();
     },
     startAnotherCopy: () => {
@@ -263,12 +269,14 @@ export function useProjectEntry(
       );
       setFailure(null);
       setConflict(null);
+      setRetainedFailure(false);
     },
     setFolderName: (name) => {
       if (!operation.current && !draft.path && !draft.unknown) {
         setDraft({ ...draft, name });
         setFailure(null);
         setConflict(null);
+        setRetainedFailure(false);
       }
     },
     toggleModule: (id) => {

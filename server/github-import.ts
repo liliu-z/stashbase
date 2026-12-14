@@ -53,16 +53,12 @@ export interface GitHubImportDeps {
   publish(stagedRepository: string, target: string, signal: AbortSignal, commit: () => Promise<void>): Promise<void>;
 }
 
-interface PublishedEntry {
-  path: string;
-  stat: fs.BigIntStats;
-  children: PublishedEntry[];
-}
-
-function sameIdentity(a: fs.BigIntStats, b: fs.BigIntStats): boolean {
-  return a.ino !== 0n && a.dev === b.dev && a.ino === b.ino
-    && a.birthtimeNs === b.birthtimeNs;
-}
+import {
+  assertPublishedAncestors,
+  publishedPathExists,
+  rollbackPublishedEntry,
+  type PublishedEntry,
+} from './import-publication.ts';
 
 /** Publish without replacing entries, then roll back only unchanged owned items. */
 export async function publishStagedRepository(
@@ -77,12 +73,7 @@ export async function publishStagedRepository(
   async function publish(source: string, destination: string, parent?: PublishedEntry): Promise<void> {
     throwIfCancelled(signal);
     // Never continue into a directory that was replaced while we awaited I/O.
-    for (const ancestor of ancestors) {
-      const current = await fs.promises.lstat(ancestor.path, { bigint: true });
-      if (!current.isDirectory() || !sameIdentity(ancestor.stat, current)) {
-        throw destinationExists(path.basename(target));
-      }
-    }
+    await assertPublishedAncestors(ancestors, () => destinationExists(path.basename(target)));
     const sourceStat = await fs.promises.lstat(source, { bigint: true });
     let publishedStat: fs.BigIntStats;
     if (sourceStat.isDirectory()) {
@@ -133,8 +124,8 @@ export async function publishStagedRepository(
     await commit?.();
   } catch (err) {
     if (root) {
-      await rollbackPublication(root);
-      if (await pathExists(target)) {
+      await rollbackPublishedEntry(root);
+      if (await publishedPathExists(target)) {
         const retained = new GitHubImportError('Some files were retained after the import failed.', 'IMPORT_INCOMPLETE', 500, { cause: err });
         retained.retainedPath = target;
         throw retained;
@@ -142,23 +133,6 @@ export async function publishStagedRepository(
     }
     throw err;
   }
-}
-
-async function rollbackPublication(entry: PublishedEntry): Promise<void> {
-  try {
-    const current = await fs.promises.lstat(entry.path, { bigint: true });
-    if (!sameIdentity(entry.stat, current)) return;
-    if (entry.stat.isDirectory()) {
-      for (let i = entry.children.length - 1; i >= 0; i--) {
-        await rollbackPublication(entry.children[i]);
-      }
-      // Non-recursive removal preserves any new or modified user content.
-      await fs.promises.rmdir(entry.path);
-    } else if (current.size === entry.stat.size && current.mtimeNs === entry.stat.mtimeNs
-      && current.mode === entry.stat.mode) {
-      await fs.promises.unlink(entry.path);
-    }
-  } catch { /* Keep ambiguous or changed paths; the import failure is authoritative. */ }
 }
 
 export const productionGitHubImportDeps: GitHubImportDeps = {

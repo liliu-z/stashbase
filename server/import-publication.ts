@@ -6,7 +6,7 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { pipeline } from 'node:stream/promises';
 import { resolveWritableUnderAsync } from './file-paths.ts';
 
@@ -256,4 +256,179 @@ function identityForStat(stat: fs.Stats): FileIdentity {
 
 function sameIdentity(left: FileIdentity, right: FileIdentity): boolean {
   return left.device === right.device && left.inode === right.inode;
+}
+
+/** One entry created by a directory publication, tracked for safe rollback. */
+export interface PublishedEntry {
+  path: string;
+  stat: fs.BigIntStats;
+  /** SHA-256 of regular-file bytes we published, when recorded. */
+  sha256?: string;
+  children: PublishedEntry[];
+}
+
+export function samePublishedIdentity(a: fs.BigIntStats, b: fs.BigIntStats): boolean {
+  return a.ino !== 0n && a.dev === b.dev && a.ino === b.ino
+    && a.birthtimeNs === b.birthtimeNs;
+}
+
+export async function publishedPathExists(target: string): Promise<boolean> {
+  try {
+    await fs.promises.lstat(target);
+    return true;
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException)?.code === 'ENOENT') return false;
+    return true;
+  }
+}
+
+async function sha256File(filePath: string): Promise<string> {
+  const bytes = await fs.promises.readFile(filePath);
+  return createHash('sha256').update(bytes).digest('hex');
+}
+
+export async function assertPublishedAncestors(
+  ancestors: readonly PublishedEntry[],
+  onReplaced: () => Error,
+): Promise<void> {
+  for (const ancestor of ancestors) {
+    let current: fs.BigIntStats;
+    try {
+      current = await fs.promises.lstat(ancestor.path, { bigint: true });
+    } catch {
+      throw onReplaced();
+    }
+    if (!current.isDirectory() || !samePublishedIdentity(ancestor.stat, current)) {
+      throw onReplaced();
+    }
+  }
+}
+
+export async function createPublishedDirectory(
+  dirPath: string,
+  parent: PublishedEntry | undefined,
+  ancestors: readonly PublishedEntry[],
+  onReplaced: () => Error,
+): Promise<PublishedEntry> {
+  await assertPublishedAncestors(ancestors, onReplaced);
+  await fs.promises.mkdir(dirPath);
+  const stat = await fs.promises.lstat(dirPath, { bigint: true });
+  const entry: PublishedEntry = { path: dirPath, stat, children: [] };
+  parent?.children.push(entry);
+  return entry;
+}
+
+export async function ensurePublishedDirectoryPath(
+  root: PublishedEntry,
+  relativeDir: string,
+  dirMap: Map<string, PublishedEntry>,
+  ancestors: PublishedEntry[],
+  onReplaced: () => Error,
+): Promise<PublishedEntry> {
+  const parts = relativeDir.split('/').filter(Boolean);
+  let current = root;
+  let rel = '';
+  for (const part of parts) {
+    rel = rel ? `${rel}/${part}` : part;
+    const existing = dirMap.get(rel);
+    if (existing) {
+      current = existing;
+      continue;
+    }
+    const chain = ancestorChainFor(root, rel, dirMap);
+    const created = await createPublishedDirectory(
+      path.join(current.path, part),
+      current,
+      chain,
+      onReplaced,
+    );
+    dirMap.set(rel, created);
+    current = created;
+  }
+  void ancestors;
+  return current;
+}
+
+function ancestorChainFor(
+  root: PublishedEntry,
+  rel: string,
+  dirMap: Map<string, PublishedEntry>,
+): PublishedEntry[] {
+  const chain: PublishedEntry[] = [root];
+  const parts = rel.split('/').filter(Boolean);
+  let prefix = '';
+  for (let i = 0; i < parts.length - 1; i += 1) {
+    prefix = prefix ? `${prefix}/${parts[i]}` : parts[i]!;
+    const entry = dirMap.get(prefix);
+    if (entry) chain.push(entry);
+  }
+  return chain;
+}
+
+export async function writePublishedFile(
+  filePath: string,
+  content: string,
+  parent: PublishedEntry,
+  ancestors: readonly PublishedEntry[],
+  onReplaced: () => Error,
+): Promise<PublishedEntry> {
+  await assertPublishedAncestors(ancestors, onReplaced);
+  const bytes = Buffer.from(content, 'utf8');
+  await fs.promises.writeFile(filePath, bytes, { flag: 'wx' });
+  const stat = await fs.promises.lstat(filePath, { bigint: true });
+  const entry: PublishedEntry = {
+    path: filePath,
+    stat,
+    sha256: createHash('sha256').update(bytes).digest('hex'),
+    children: [],
+  };
+  parent.children.push(entry);
+  return entry;
+}
+
+export async function copyPublishedFile(
+  sourcePath: string,
+  destinationPath: string,
+  parent: PublishedEntry,
+  ancestors: readonly PublishedEntry[],
+  onReplaced: () => Error,
+): Promise<PublishedEntry> {
+  await assertPublishedAncestors(ancestors, onReplaced);
+  const sha256 = await sha256File(sourcePath);
+  await fs.promises.copyFile(sourcePath, destinationPath, fs.constants.COPYFILE_EXCL);
+  const stat = await fs.promises.lstat(destinationPath, { bigint: true });
+  const entry: PublishedEntry = { path: destinationPath, stat, sha256, children: [] };
+  parent.children.push(entry);
+  return entry;
+}
+
+/**
+ * Rolls back only entries whose filesystem identity (and, for regular files,
+ * metadata and recorded content digest) still match what this publication
+ * created. Directories are removed non-recursively so any externally added,
+ * edited, or replaced content is preserved intact.
+ */
+export async function rollbackPublishedEntry(entry: PublishedEntry): Promise<void> {
+  try {
+    const current = await fs.promises.lstat(entry.path, { bigint: true });
+    if (!samePublishedIdentity(entry.stat, current)) return;
+    if (entry.stat.isDirectory()) {
+      for (let i = entry.children.length - 1; i >= 0; i -= 1) {
+        await rollbackPublishedEntry(entry.children[i]!);
+      }
+      await fs.promises.rmdir(entry.path);
+    } else if (entry.stat.isSymbolicLink()) {
+      if (current.isSymbolicLink()) await fs.promises.unlink(entry.path);
+    } else if (
+      current.isFile() &&
+      current.size === entry.stat.size &&
+      current.mtimeNs === entry.stat.mtimeNs &&
+      current.mode === entry.stat.mode
+    ) {
+      if (entry.sha256 && (await sha256File(entry.path)) !== entry.sha256) return;
+      await fs.promises.unlink(entry.path);
+    }
+  } catch {
+    /* Preserve ambiguous or changed paths; the creation/import failure is authoritative. */
+  }
 }

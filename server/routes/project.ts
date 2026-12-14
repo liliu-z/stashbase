@@ -142,6 +142,7 @@ export function mount(app: express.Express): void {
           code: err.code,
           error: err.message,
           ...(err.destination ? { destination: err.destination } : {}),
+          ...(err.retainedPath ? { retainedPath: err.retainedPath } : {}),
         });
         return;
       }

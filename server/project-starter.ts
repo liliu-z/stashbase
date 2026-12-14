@@ -23,6 +23,15 @@ import {
   registerProjectFolderAsync,
   validateFolderName,
 } from './folder.ts';
+import {
+  copyPublishedFile,
+  createPublishedDirectory,
+  ensurePublishedDirectoryPath,
+  publishedPathExists,
+  rollbackPublishedEntry,
+  writePublishedFile,
+  type PublishedEntry,
+} from './import-publication.ts';
 import { errorMessage, logger } from './log.ts';
 import {
   acquireBaseTemplate,
@@ -42,18 +51,21 @@ export class StarterProjectError extends Error {
   readonly code: ProjectCreateErrorCode;
   readonly status: number;
   readonly destination?: { directory: boolean; path: string };
+  readonly retainedPath?: string;
 
   constructor(
     message: string,
     code: ProjectCreateErrorCode,
     status: number,
     destination?: { directory: boolean; path: string },
+    retainedPath?: string,
   ) {
     super(message);
     this.name = 'StarterProjectError';
     this.code = code;
     this.status = status;
     if (destination) this.destination = destination;
+    if (retainedPath) this.retainedPath = retainedPath;
   }
 }
 
@@ -277,33 +289,69 @@ function buildMergedSchedulesJson(modules: readonly ModuleManifest[]): string | 
   return `${JSON.stringify({ tasks }, null, 2)}\n`;
 }
 
+function destinationReplaced(name: string, target: string): StarterProjectError {
+  return new StarterProjectError(
+    `A folder named "${name}" already exists at that location.`,
+    'DESTINATION_EXISTS',
+    409,
+    { directory: true, path: target },
+  );
+}
+
+function ancestorChain(
+  root: PublishedEntry,
+  relDir: string,
+  dirMap: Map<string, PublishedEntry>,
+): PublishedEntry[] {
+  const chain: PublishedEntry[] = [root];
+  const parts = relDir.split('/').filter(Boolean);
+  let prefix = '';
+  for (const part of parts) {
+    prefix = prefix ? `${prefix}/${part}` : part;
+    const entry = dirMap.get(prefix);
+    if (entry) chain.push(entry);
+  }
+  return chain;
+}
+
 async function copyStagedTreeExclusively(
   sourceDir: string,
-  destinationDir: string,
+  root: PublishedEntry,
+  dirMap: Map<string, PublishedEntry>,
+  targetRelDir: string,
+  projectName: string,
   signal: AbortSignal,
 ): Promise<void> {
   if (signal.aborted) {
     throw new StarterProjectError('Project creation was cancelled.', 'CREATE_CANCELLED', 499);
   }
-  await fs.promises.mkdir(destinationDir, { recursive: true });
+  const onReplaced = () => destinationReplaced(projectName, root.path);
+  const parent = await ensurePublishedDirectoryPath(root, targetRelDir, dirMap, [], onReplaced);
   const entries = await fs.promises.readdir(sourceDir, { withFileTypes: true });
   for (const entry of entries) {
     if (signal.aborted) {
       throw new StarterProjectError('Project creation was cancelled.', 'CREATE_CANCELLED', 499);
     }
     const src = path.join(sourceDir, entry.name);
-    const dst = path.join(destinationDir, entry.name);
+    const nextRel = `${targetRelDir}/${entry.name}`;
     if (entry.isDirectory()) {
-      await copyStagedTreeExclusively(src, dst, signal);
+      await copyStagedTreeExclusively(src, root, dirMap, nextRel, projectName, signal);
     } else if (entry.isFile()) {
-      await fs.promises.copyFile(src, dst, fs.constants.COPYFILE_EXCL);
+      await copyPublishedFile(
+        src,
+        path.join(parent.path, entry.name),
+        parent,
+        ancestorChain(root, targetRelDir, dirMap),
+        onReplaced,
+      );
     }
   }
 }
 
 async function writeStagedBaseTemplate(
   base: StagedBaseTemplate,
-  target: string,
+  root: PublishedEntry,
+  dirMap: Map<string, PublishedEntry>,
   projectName: string,
   manifests: readonly ModuleManifest[],
   signal: AbortSignal,
@@ -312,6 +360,7 @@ async function writeStagedBaseTemplate(
   if (signal.aborted) {
     throw new StarterProjectError('Project creation was cancelled.', 'CREATE_CANCELLED', 499);
   }
+  const onReplaced = () => destinationReplaced(projectName, root.path);
   const current = rel ? path.join(base.stagedDir, rel) : base.stagedDir;
   const entries = await fs.promises.readdir(current, { withFileTypes: true });
   for (const entry of entries) {
@@ -320,24 +369,27 @@ async function writeStagedBaseTemplate(
     }
     const entryRel = rel ? `${rel}/${entry.name}` : entry.name;
     const src = path.join(current, entry.name);
-    const dst = path.join(target, entryRel);
     if (entry.isDirectory()) {
-      await fs.promises.mkdir(dst, { recursive: true });
-      await writeStagedBaseTemplate(base, target, projectName, manifests, signal, entryRel);
+      await ensurePublishedDirectoryPath(root, entryRel, dirMap, [], onReplaced);
+      await writeStagedBaseTemplate(base, root, dirMap, projectName, manifests, signal, entryRel);
     } else if (entry.isFile()) {
-      await fs.promises.mkdir(path.dirname(dst), { recursive: true });
+      const parent = rel
+        ? await ensurePublishedDirectoryPath(root, rel, dirMap, [], onReplaced)
+        : root;
+      const dst = path.join(parent.path, entry.name);
+      const chain = ancestorChain(root, rel, dirMap);
       if (TEMPLATE_TEXT_EXTS.has(path.extname(entry.name).toLowerCase())) {
         const raw = await fs.promises.readFile(src, 'utf8');
         const rendered = renderBaseTemplateText(entryRel, raw, projectName, manifests);
-        await fs.promises.writeFile(dst, rendered, { encoding: 'utf8', flag: 'wx' });
+        await writePublishedFile(dst, rendered, parent, chain, onReplaced);
       } else {
-        await fs.promises.copyFile(src, dst, fs.constants.COPYFILE_EXCL);
+        await copyPublishedFile(src, dst, parent, chain, onReplaced);
       }
     }
   }
   if (!rel) {
     for (const emptyDir of base.manifest.emptyDirs ?? []) {
-      await fs.promises.mkdir(path.join(target, emptyDir), { recursive: true });
+      await ensurePublishedDirectoryPath(root, emptyDir, dirMap, [], onReplaced);
     }
   }
 }
@@ -399,15 +451,39 @@ export async function createStarterProject(
   let stagedModules: StagedProjectModule[] = [];
   try {
     stagingRoot = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'stashbase-modules-'));
+    const batch = new AbortController();
+    const forwardAbort = () => batch.abort(signal.reason);
+    if (signal.aborted) batch.abort(signal.reason);
+    else signal.addEventListener('abort', forwardAbort, { once: true });
+    let firstAcquireError: unknown = null;
+    const noteAcquireFailure = (err: unknown) => {
+      if (!firstAcquireError) firstAcquireError = err;
+      if (!batch.signal.aborted) batch.abort(err);
+    };
     try {
-      const [baseResult, modulesResult] = await Promise.all([
-        deps.acquireBaseTemplate(stagingRoot, signal),
+      const basePromise = Promise.resolve()
+        .then(() => deps.acquireBaseTemplate(stagingRoot!, batch.signal))
+        .catch((err: unknown) => {
+          noteAcquireFailure(err);
+          throw err;
+        });
+      const modulesPromise = (
         moduleIds.length > 0
-          ? deps.acquireModules(moduleIds, stagingRoot, signal)
-          : Promise.resolve([] as StagedProjectModule[]),
-      ]);
-      stagedBase = baseResult;
-      stagedModules = modulesResult;
+          ? Promise.resolve().then(() => deps.acquireModules(moduleIds, stagingRoot!, batch.signal))
+          : Promise.resolve([] as StagedProjectModule[])
+      ).catch((err: unknown) => {
+        noteAcquireFailure(err);
+        throw err;
+      });
+      const [baseSettled, modulesSettled] = await Promise.allSettled([basePromise, modulesPromise]);
+      if (signal.aborted) {
+        throw new StarterProjectError('Project creation was cancelled.', 'CREATE_CANCELLED', 499);
+      }
+      if (firstAcquireError) throw firstAcquireError;
+      if (baseSettled.status === 'rejected') throw baseSettled.reason;
+      if (modulesSettled.status === 'rejected') throw modulesSettled.reason;
+      stagedBase = baseSettled.value;
+      stagedModules = modulesSettled.value;
     } catch (err: unknown) {
       if (err instanceof StarterProjectError) throw err;
       if (err instanceof ModuleAcquisitionError) {
@@ -418,6 +494,8 @@ export async function createStarterProject(
         'MODULE_DOWNLOAD_FAILED',
         502,
       );
+    } finally {
+      signal.removeEventListener('abort', forwardAbort);
     }
 
     const usedDirs = new Set<string>();
@@ -445,8 +523,10 @@ export async function createStarterProject(
       throw new StarterProjectError('Project creation was cancelled.', 'CREATE_CANCELLED', 499);
     }
 
+    const onReplaced = () => destinationReplaced(trimmed, target);
+    let root: PublishedEntry;
     try {
-      await fs.promises.mkdir(target);
+      root = await createPublishedDirectory(target, undefined, [], onReplaced);
     } catch (err: unknown) {
       if ((err as NodeJS.ErrnoException)?.code === 'EEXIST') {
         const existing = await fs.promises.stat(target).catch(() => null);
@@ -464,38 +544,29 @@ export async function createStarterProject(
       );
     }
 
-    let createdStat: fs.Stats | undefined;
+    const dirMap = new Map<string, PublishedEntry>();
     try {
-      createdStat = await fs.promises.lstat(target);
       const manifests = stagedModules.map((mod) => mod.manifest);
 
       if (stagedBase) {
-        await writeStagedBaseTemplate(stagedBase, target, trimmed, manifests, signal);
+        await writeStagedBaseTemplate(stagedBase, root, dirMap, trimmed, manifests, signal);
       } else {
-        await fs.promises.mkdir(path.join(target, 'workflows'), { recursive: true });
-        await fs.promises.mkdir(path.join(target, 'context'), { recursive: true });
-        const fallbackFiles: Array<[string, string]> = [
-          ['AGENTS.md', starterAgentsMd(trimmed, manifests)],
-          ['CLAUDE.md', STARTER_CLAUDE_MD],
-          ['README.md', starterReadmeMd(trimmed, manifests)],
-          ['context/me.md', STARTER_ME_MD],
-          ['workflows/setup.md', starterSetupMd(manifests)],
-        ];
-        for (const [rel, content] of fallbackFiles) {
-          await fs.promises.writeFile(path.join(target, rel), content, { encoding: 'utf8', flag: 'wx' });
-        }
+        const workflowsDir = await ensurePublishedDirectoryPath(root, 'workflows', dirMap, [], onReplaced);
+        const contextDir = await ensurePublishedDirectoryPath(root, 'context', dirMap, [], onReplaced);
+        await writePublishedFile(path.join(root.path, 'AGENTS.md'), starterAgentsMd(trimmed, manifests), root, [root], onReplaced);
+        await writePublishedFile(path.join(root.path, 'CLAUDE.md'), STARTER_CLAUDE_MD, root, [root], onReplaced);
+        await writePublishedFile(path.join(root.path, 'README.md'), starterReadmeMd(trimmed, manifests), root, [root], onReplaced);
+        await writePublishedFile(path.join(contextDir.path, 'me.md'), STARTER_ME_MD, contextDir, [root, contextDir], onReplaced);
+        await writePublishedFile(path.join(workflowsDir.path, 'setup.md'), starterSetupMd(manifests), workflowsDir, [root, workflowsDir], onReplaced);
       }
 
       const schedulesJson = buildMergedSchedulesJson(manifests);
       if (schedulesJson) {
-        await fs.promises.writeFile(path.join(target, '.schedules.json'), schedulesJson, {
-          encoding: 'utf8',
-          flag: 'wx',
-        });
+        await writePublishedFile(path.join(root.path, '.schedules.json'), schedulesJson, root, [root], onReplaced);
       }
 
       for (const mod of stagedModules) {
-        await copyStagedTreeExclusively(mod.stagedDir, path.join(target, mod.manifest.dir), signal);
+        await copyStagedTreeExclusively(mod.stagedDir, root, dirMap, mod.manifest.dir, trimmed, signal);
       }
 
       if (signal.aborted) {
@@ -504,19 +575,15 @@ export async function createStarterProject(
 
       await deps.register(target);
     } catch (err: unknown) {
-      try {
-        const current = await fs.promises.lstat(target);
-        if (
-          createdStat?.isDirectory() &&
-          current.isDirectory() &&
-          createdStat.ino !== 0 &&
-          current.dev === createdStat.dev &&
-          current.ino === createdStat.ino
-        ) {
-          await fs.promises.rm(target, { force: true, recursive: true });
-        }
-      } catch {
-        /* Preserve folders whose identity cannot be verified. */
+      await rollbackPublishedEntry(root);
+      if (await publishedPathExists(target)) {
+        throw new StarterProjectError(
+          'Some files were kept after project creation failed.',
+          'CREATE_INCOMPLETE',
+          500,
+          undefined,
+          target,
+        );
       }
       if (err instanceof StarterProjectError) throw err;
       throw new StarterProjectError(

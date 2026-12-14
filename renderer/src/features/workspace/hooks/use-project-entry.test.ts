@@ -210,6 +210,44 @@ describe('shared project entry', () => {
     expect(enterFolder).toHaveBeenCalledWith(`${HOME}/Weekly Notes`, expect.any(AbortSignal));
   });
 
+  it('surfaces retained paths on failed project creation and blocks blind same-name retry until changed', async () => {
+    const create = vi.fn(async () => {
+      throw new ProjectImportError(
+        'Some files were kept after project creation failed.',
+        'retained',
+        null,
+        `${HOME}/Weekly Notes`,
+      );
+    });
+    const enterFolder = vi.fn(async (_path: string) => {});
+    const hook = renderHook(
+      () =>
+        useProjectEntry(
+          folderPicker(),
+          projectLifecycle({ enterFolder }),
+          githubImportApi({ create }),
+        ),
+      { wrapper: queryWrapper(createTestQueryClient()) },
+    );
+    act(() => hook.result.current.create());
+    await waitFor(() => expect(hook.result.current.importDialog.request.location).toBe(HOME));
+    act(() => hook.result.current.importDialog.request.setFolderName('Weekly Notes'));
+    act(() => hook.result.current.importDialog.request.submit());
+
+    await waitFor(() =>
+      expect(hook.result.current.importDialog.request.failure?.message).toContain(
+        `${HOME}/Weekly Notes`,
+      ),
+    );
+    expect(hook.result.current.importDialog.request.existingPath).toBe(`${HOME}/Weekly Notes`);
+    expect(hook.result.current.importDialog.request.canSubmit).toBe(false);
+
+    // Editing the folder name clears the retained-failure block so the user can choose a new destination.
+    act(() => hook.result.current.importDialog.request.setFolderName('Weekly Notes 2'));
+    expect(hook.result.current.importDialog.request.canSubmit).toBe(true);
+    expect(hook.result.current.importDialog.request.existingPath).toBeNull();
+  });
+
   it('treats native cancellation as no entry and shares the entry command with Recent', async () => {
     const { result, enterFolder, chooseFolder } = setup();
     act(() => result.current.open());

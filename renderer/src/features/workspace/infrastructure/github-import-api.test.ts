@@ -157,3 +157,19 @@ it('creates a starter project and maps existing-folder conflicts cleanly', async
     outcome: 'conflict',
   });
 });
+
+it('maps CREATE_INCOMPLETE with retainedPath to a retained outcome without exposing GitHub error codes', async () => {
+  const request = vi.fn(async () => ({
+    status: 500,
+    body: {
+      code: 'CREATE_INCOMPLETE',
+      error: 'raw error',
+      retainedPath: '/home/me/Client Notes',
+    },
+  }));
+  const port = adapter({ request });
+  await expect(port.create('Client Notes', '/home/me', signal())).rejects.toMatchObject({
+    outcome: 'retained',
+    retainedPath: '/home/me/Client Notes',
+  });
+});

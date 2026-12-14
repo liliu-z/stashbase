@@ -5,7 +5,12 @@ import path from 'node:path';
 import test from 'node:test';
 
 import { filesystemPath } from './filesystem-path.ts';
-import { stageBaseTemplateFromLocalDir, stageModuleFromLocalDir } from './module-archive.ts';
+import {
+  ModuleAcquisitionError,
+  stageBaseTemplateFromLocalDir,
+  stageModuleFromArchiveUrl,
+  stageModuleFromLocalDir,
+} from './module-archive.ts';
 import {
   createStarterProject,
   StarterProjectError,
@@ -334,5 +339,175 @@ test('createStarterProject rejects invalid folder names and missing locations', 
       () => createStarterProject({ location: path.join(root, 'missing'), name: 'Valid' }, deps),
       (err: unknown) => err instanceof StarterProjectError && err.code === 'INVALID_LOCATION',
     );
+  });
+});
+
+test('createStarterProject preserves concurrent additions, in-place edits, and replacements on registration failure', async () => {
+  await withTempDir(async (root) => {
+    const home = path.join(root, 'StashBase');
+    const target = path.join(home, 'Sync Race');
+    const { deps } = makeDeps(home, {
+      register: async (createdPath) => {
+        await fs.writeFile(path.join(createdPath, 'mine.md'), 'from sync drive', 'utf8');
+        await fs.appendFile(path.join(createdPath, 'README.md'), '\nuser edit\n', 'utf8');
+        // Replace CLAUDE.md with a brand-new inode of identical content.
+        const claude = path.join(createdPath, 'CLAUDE.md');
+        const original = await fs.readFile(claude, 'utf8');
+        await fs.unlink(claude);
+        await fs.writeFile(claude, original, 'utf8');
+        throw new Error('register failed');
+      },
+    });
+
+    await assert.rejects(
+      () => createStarterProject({ name: 'Sync Race' }, deps),
+      (err: unknown) => {
+        assert.ok(err instanceof StarterProjectError);
+        assert.equal(err.code, 'CREATE_INCOMPLETE');
+        assert.equal(err.retainedPath, filesystemPath.absolute(target));
+        return true;
+      },
+    );
+
+    assert.equal(await fs.readFile(path.join(target, 'mine.md'), 'utf8'), 'from sync drive');
+    assert.match(await fs.readFile(path.join(target, 'README.md'), 'utf8'), /user edit/);
+    assert.equal(await fs.access(path.join(target, 'CLAUDE.md')).then(() => true, () => false), true);
+    // Untouched starter files were cleanly rolled back.
+    assert.equal(await fs.access(path.join(target, 'AGENTS.md')).then(() => true, () => false), false);
+    assert.equal(await fs.access(path.join(target, 'context')).then(() => true, () => false), false);
+  });
+});
+
+test('createStarterProject preserves a directory replaced before registration failure', async () => {
+  await withTempDir(async (root) => {
+    const home = path.join(root, 'StashBase');
+    const target = path.join(home, 'Replaced Dir');
+    const { deps } = makeDeps(home, {
+      register: async (createdPath) => {
+        const aside = `${createdPath}-old`;
+        await fs.rename(createdPath, aside);
+        await fs.mkdir(createdPath);
+        await fs.writeFile(path.join(createdPath, 'external.txt'), 'keep me', 'utf8');
+        await fs.rm(aside, { force: true, recursive: true });
+        throw new Error('register failed');
+      },
+    });
+
+    await assert.rejects(
+      () => createStarterProject({ name: 'Replaced Dir' }, deps),
+      (err: unknown) => err instanceof StarterProjectError && err.code === 'CREATE_INCOMPLETE' && err.retainedPath === filesystemPath.absolute(target),
+    );
+    assert.equal(await fs.readFile(path.join(target, 'external.txt'), 'utf8'), 'keep me');
+  });
+});
+
+test('createStarterProject rolls back cleanly when cancelled before registration', async () => {
+  await withTempDir(async (root) => {
+    const home = path.join(root, 'StashBase');
+    const controller = new AbortController();
+    const { deps } = makeDeps(home, {
+      acquireBaseTemplate: async () => {
+        controller.abort();
+        return null;
+      },
+    });
+    await assert.rejects(
+      () => createStarterProject({ name: 'Cancel Me', signal: controller.signal }, deps),
+      (err: unknown) => err instanceof StarterProjectError && err.code === 'CREATE_CANCELLED',
+    );
+    assert.equal(await fs.access(path.join(home, 'Cancel Me')).then(() => true, () => false), false);
+  });
+});
+
+test('createStarterProject aborts sibling template fetch and awaits it before removing stagingRoot', async () => {
+  await withTempDir(async (root) => {
+    const home = path.join(root, 'StashBase');
+    let baseAborted = false;
+    let stagingExistsWhenBaseFinished = false;
+    let releaseBase!: () => void;
+    let baseSettled = false;
+
+    const { deps } = makeDeps(home, {
+      acquireBaseTemplate: async (stagingRoot, signal) => {
+        signal.addEventListener('abort', () => {
+          baseAborted = true;
+        });
+        await new Promise<void>((resolve) => {
+          releaseBase = resolve;
+          setTimeout(resolve, 25);
+        });
+        stagingExistsWhenBaseFinished = await fs.access(stagingRoot).then(() => true, () => false);
+        baseSettled = true;
+        return null;
+      },
+      acquireModules: async () => {
+        throw new Error('module fetch failed immediately');
+      },
+    });
+
+    await assert.rejects(
+      () => createStarterProject({ name: 'Abort Sibling', modules: ['linkedin-posts'] }, deps),
+      (err: unknown) => err instanceof StarterProjectError && err.code === 'MODULE_DOWNLOAD_FAILED',
+    );
+    releaseBase?.();
+    assert.equal(baseAborted, true, 'sibling fetch receives batch abort');
+    assert.equal(baseSettled, true, 'createStarterProject waits for sibling fetch to finish');
+    assert.equal(stagingExistsWhenBaseFinished, true, 'stagingRoot stays alive until sibling finishes');
+  });
+});
+
+test('stageModuleFromArchiveUrl drains pending writes cleanly when archive stream fails mid-extraction', async () => {
+  const { gzipSync } = await import('node:zlib');
+  const { Header } = await import('tar');
+
+  function makeTarGz(entries: Array<{ name: string; content: string }>): Buffer {
+    const blocks: Buffer[] = [];
+    for (const item of entries) {
+      const data = Buffer.from(item.content, 'utf8');
+      const header = new Header({ path: item.name, type: 'File', size: data.length, mode: 0o644 });
+      header.encode();
+      blocks.push(header.block!);
+      blocks.push(data);
+      const pad = (512 - (data.length % 512)) % 512;
+      if (pad) blocks.push(Buffer.alloc(pad));
+    }
+    blocks.push(Buffer.alloc(1024));
+    return gzipSync(Buffer.concat(blocks));
+  }
+
+  await withTempDir(async (root) => {
+    const staging = path.join(root, 'staging');
+    await fs.mkdir(staging, { recursive: true });
+
+    const fullArchive = makeTarGz([
+      { name: 'README.md', content: 'hello\n' },
+      { name: 'body.md', content: 'x'.repeat(2048) },
+    ]);
+    // Truncate inside the gzip stream so extraction fails mid-entry.
+    const truncatedArchive = fullArchive.subarray(0, Math.floor(fullArchive.length * 0.55));
+
+    const fetchImpl: typeof fetch = async () => new Response(new Uint8Array(truncatedArchive), { status: 200 });
+
+    const unhandled: unknown[] = [];
+    const onUnhandled = (reason: unknown) => { unhandled.push(reason); };
+    process.on('unhandledRejection', onUnhandled);
+    try {
+      await assert.rejects(
+        () => stageModuleFromArchiveUrl(
+          'https://assets.stashbase.ai/modules/linkedin-posts.tar.gz',
+          'linkedin-posts',
+          path.join(staging, '0-linkedin-posts'),
+          new AbortController().signal,
+          fetchImpl,
+        ),
+        (err: unknown) => err instanceof ModuleAcquisitionError && err.code === 'MODULE_DOWNLOAD_FAILED',
+      );
+      await fs.rm(staging, { recursive: true, force: true });
+      await new Promise((resolve) => setTimeout(resolve, 25));
+      assert.equal(await fs.access(staging).then(() => true, () => false), false, 'no late writes recreate staging');
+      assert.deepEqual(unhandled, [], 'no unhandled rejections from aborted stream writes');
+    } finally {
+      process.off('unhandledRejection', onUnhandled);
+    }
   });
 });

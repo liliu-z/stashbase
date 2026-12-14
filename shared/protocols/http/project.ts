@@ -70,6 +70,7 @@ const projectCreateErrorCodeSchema = z.enum([
   'INVALID_FOLDER_NAME',
   'INVALID_LOCATION',
   'CREATE_FAILED',
+  'CREATE_INCOMPLETE',
   'UNKNOWN_MODULE',
   'MODULE_CONFLICT',
   'MODULE_DOWNLOAD_FAILED',
@@ -95,6 +96,7 @@ export const projectCreateFailureSchema = z
     code: projectCreateErrorCodeSchema.optional(),
     destination: z.object({ directory: z.boolean(), path: z.string().min(1) }).optional(),
     error: z.string().trim().min(1).max(500),
+    retainedPath: z.string().min(1).optional(),
   })
   .strip();
 

@@ -50,6 +50,8 @@ const CREATE_REFUSALS: Readonly<Record<ProjectCreateErrorCode, string>> = {
   CREATE_CANCELLED: 'Project creation was cancelled. You can try again.',
   CREATE_FAILED:
     'The project folder could not be created. Check destination permissions and disk space, then try again.',
+  CREATE_INCOMPLETE:
+    'Some files were kept after project creation failed. Inspect the retained folder, then choose a different name or remove it before retrying.',
   DESTINATION_EXISTS:
     'That folder already exists. Choose a different name, or open the existing folder.',
   INVALID_FOLDER_NAME: 'That folder name cannot be used. Choose a different one.',
@@ -111,13 +113,14 @@ export function createGitHubImportAdapter(client: HttpClient): GitHubImportPort 
       if (!failure.success || !failure.data.code) {
         throw new ProjectImportError(CREATE_REFUSALS.CREATE_FAILED, 'refused');
       }
-      const { code, destination } = failure.data;
+      const { code, destination, retainedPath } = failure.data;
       throw new ProjectImportError(
         code === 'DESTINATION_EXISTS' && destination?.directory === false
           ? 'A file already uses that destination. Choose a different folder name.'
           : CREATE_REFUSALS[code],
-        code === 'DESTINATION_EXISTS' ? 'conflict' : 'refused',
+        code === 'DESTINATION_EXISTS' ? 'conflict' : retainedPath ? 'retained' : 'refused',
         destination ?? null,
+        retainedPath ?? null,
       );
     },
     async run(url, folderName, location, signal, templateId) {

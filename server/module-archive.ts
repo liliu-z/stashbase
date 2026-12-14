@@ -130,10 +130,12 @@ async function extractModuleArchive(
   let expandedBytes = 0;
   let firstError: Error | null = null;
   const writes: Promise<void>[] = [];
+  const extractAbort = new AbortController();
 
   const fail = (err: Error, entry?: ReadEntry) => {
     firstError ??= err;
     entry?.resume();
+    if (!extractAbort.signal.aborted) extractAbort.abort(err);
     parser.abort(err);
   };
 
@@ -162,7 +164,16 @@ async function extractModuleArchive(
 
       if (entry.type === 'Directory') {
         entry.resume();
-        writes.push(fs.promises.mkdir(path.join(destination, rel), { recursive: true }).then(() => undefined));
+        writes.push(
+          Promise.resolve()
+            .then(async () => {
+              if (firstError || signal.aborted) return;
+              await fs.promises.mkdir(path.join(destination, rel), { recursive: true });
+            })
+            .catch((err: unknown) => {
+              fail(err instanceof Error ? err : new Error(String(err)));
+            }),
+        );
         return;
       }
       if (entry.type !== 'File' && entry.type !== 'OldFile') {
@@ -180,22 +191,49 @@ async function extractModuleArchive(
         }
         chunks.push(chunk);
       });
-      writes.push(
-        new Promise<void>((resolve, reject) => {
-          entry.on('error', reject);
-          entry.on('end', () => {
-            if (firstError || signal.aborted) {
-              resolve();
-              return;
-            }
-            const buf = Buffer.concat(chunks);
-            fs.promises
-              .mkdir(path.dirname(targetPath), { recursive: true })
-              .then(() => fs.promises.writeFile(targetPath, buf, { flag: 'wx' }))
-              .then(() => resolve(), reject);
-          });
-        }),
-      );
+      const writeWork = new Promise<void>((resolve, reject) => {
+        let startedWrite = false;
+        const onAbort = () => {
+          if (!startedWrite) resolve();
+        };
+        if (extractAbort.signal.aborted || signal.aborted) {
+          resolve();
+          return;
+        }
+        extractAbort.signal.addEventListener('abort', onAbort, { once: true });
+        signal.addEventListener('abort', onAbort, { once: true });
+        const cleanup = () => {
+          extractAbort.signal.removeEventListener('abort', onAbort);
+          signal.removeEventListener('abort', onAbort);
+        };
+        entry.on('error', (err) => {
+          cleanup();
+          reject(err);
+        });
+        entry.on('close', () => {
+          cleanup();
+          if (!startedWrite) resolve();
+        });
+        entry.on('end', () => {
+          cleanup();
+          if (firstError || signal.aborted) {
+            resolve();
+            return;
+          }
+          startedWrite = true;
+          const buf = Buffer.concat(chunks);
+          fs.promises
+            .mkdir(path.dirname(targetPath), { recursive: true })
+            .then(() => {
+              if (firstError || signal.aborted) return;
+              return fs.promises.writeFile(targetPath, buf, { flag: 'wx' });
+            })
+            .then(() => resolve(), reject);
+        });
+      }).catch((err: unknown) => {
+        fail(err instanceof Error ? err : new Error(String(err)), entry);
+      });
+      writes.push(writeWork);
     },
   });
 
@@ -212,18 +250,27 @@ async function extractModuleArchive(
       parser.end();
       callback(firstError);
     },
+    destroy(error, callback) {
+      if (error) fail(error);
+      callback(error);
+    },
   });
 
-  await pipeline(
-    Readable.fromWeb(body as unknown as import('node:stream/web').ReadableStream),
-    boundedBytes(MODULE_ARCHIVE_LIMITS.downloadBytes, onProgress),
-    createGunzip(),
-    boundedBytes(MODULE_ARCHIVE_LIMITS.expandedBytes, onProgress),
-    tarHeaderGuard(),
-    sink,
-    { signal },
-  );
-  await Promise.all(writes);
+  try {
+    await pipeline(
+      Readable.fromWeb(body as unknown as import('node:stream/web').ReadableStream),
+      boundedBytes(MODULE_ARCHIVE_LIMITS.downloadBytes, onProgress),
+      createGunzip(),
+      boundedBytes(MODULE_ARCHIVE_LIMITS.expandedBytes, onProgress),
+      tarHeaderGuard(),
+      sink,
+      { signal },
+    );
+  } catch (err) {
+    fail(err instanceof Error ? err : new Error(String(err)));
+  } finally {
+    await Promise.allSettled(writes);
+  }
   if (firstError) throw firstError;
 }
 
@@ -364,6 +411,39 @@ export async function stageModuleFromArchiveUrl(
   }
 }
 
+async function runBatchSettled<T>(
+  signal: AbortSignal,
+  start: (batchSignal: AbortSignal) => Array<Promise<T>>,
+): Promise<T[]> {
+  const batch = new AbortController();
+  const forwardAbort = () => batch.abort(signal.reason);
+  if (signal.aborted) batch.abort(signal.reason);
+  else signal.addEventListener('abort', forwardAbort, { once: true });
+  let firstError: unknown = null;
+  try {
+    const wrapped = start(batch.signal).map((promise) =>
+      promise.catch((err: unknown) => {
+        if (!firstError) firstError = err;
+        if (!batch.signal.aborted) batch.abort(err);
+        throw err;
+      }),
+    );
+    const settled = await Promise.allSettled(wrapped);
+    if (signal.aborted) {
+      throw new ModuleAcquisitionError('Project creation was cancelled.', 'CREATE_CANCELLED', 499);
+    }
+    if (firstError) throw firstError;
+    const values: T[] = [];
+    for (const result of settled) {
+      if (result.status === 'rejected') throw result.reason;
+      values.push(result.value);
+    }
+    return values;
+  } finally {
+    signal.removeEventListener('abort', forwardAbort);
+  }
+}
+
 export async function acquireProjectModules(
   moduleIds: readonly string[],
   stagingRoot: string,
@@ -373,9 +453,9 @@ export async function acquireProjectModules(
   if (moduleIds.length === 0) return [];
   const localRoot = resolveLocalModulesDir();
   if (localRoot) {
-    return Promise.all(
+    return runBatchSettled(signal, (batchSignal) =>
       moduleIds.map((id, idx) =>
-        stageModuleFromLocalDir(path.join(localRoot, id), id, path.join(stagingRoot, `${idx}-${id}`), signal),
+        stageModuleFromLocalDir(path.join(localRoot, id), id, path.join(stagingRoot, `${idx}-${id}`), batchSignal),
       ),
     );
   }
@@ -402,9 +482,9 @@ export async function acquireProjectModules(
     return { id, archive: entry.archive };
   });
 
-  return Promise.all(
+  return runBatchSettled(signal, (batchSignal) =>
     resolved.map((item, idx) =>
-      stageModuleFromArchiveUrl(item.archive, item.id, path.join(stagingRoot, `${idx}-${item.id}`), signal, request),
+      stageModuleFromArchiveUrl(item.archive, item.id, path.join(stagingRoot, `${idx}-${item.id}`), batchSignal, request),
     ),
   );
 }
