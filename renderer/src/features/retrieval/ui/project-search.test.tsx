@@ -1,8 +1,9 @@
-import { cleanup, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vite-plus/test';
 
 import type { ExactSearchPort, IndexDecisionPort } from '@/features/retrieval/application/ports';
+import { refreshFolderSearch } from '@/features/retrieval/application/queries';
 import type {
   ExactSearchFile,
   SearchNavigationIntent,
@@ -369,5 +370,126 @@ describe('Library Search', () => {
         type: 'open-search-source',
       }),
     );
+  });
+
+  it('keeps fixed-query results consistent across edit, rename, and delete without retyping', async () => {
+    const folderPath = '/project/research';
+    const disk = new Map<string, string>([
+      ['qa-search.md', 'External Analyst Brief — initial line'],
+    ]);
+    const exactApi = exactSearchApi({
+      search: vi.fn(async (request) => {
+        const files: ExactSearchFile[] = [];
+        for (const [path, content] of disk.entries()) {
+          const index = content.indexOf(request.query);
+          if (index === -1) continue;
+          files.push({
+            id: `${folderPath}\u0000${path}`,
+            matches: [
+              {
+                line: 1,
+                ranges: [{ end: index + request.query.length, start: index }],
+                text: content,
+              },
+            ],
+            source: { folderPath, path },
+            totalMatches: 1,
+          });
+        }
+        return { files, totalMatches: files.length, truncated: false };
+      }),
+    });
+    const onNavigate = vi.fn(async (intent: SearchNavigationIntent) =>
+      disk.has(intent.source.path),
+    );
+    const queryClient = createTestQueryClient();
+    const QueryWrapper = queryWrapper(queryClient);
+    const renderView = (active: boolean) => (
+      <QueryWrapper>
+        <ProjectSearch
+          active={active}
+          activeFolderPath={folderPath}
+          decisionApi={indexDecisionApi()}
+          delayMs={1}
+          exactApi={exactApi}
+          files={[...disk.keys()].map((path) => ({ folderPath, path }))}
+          focusRevision={0}
+          indexWarning={null}
+          onNavigate={onNavigate}
+          preparation={noPreparation}
+          readyCount={disk.size}
+        />
+      </QueryWrapper>
+    );
+
+    const rendered = render(renderView(true));
+    const user = userEvent.setup();
+    const input = screen.getByRole('combobox', { name: 'Search current workspace' });
+
+    await user.type(input, 'External Analyst Brief');
+    const initialHit = await screen.findByRole('option', {
+      name: /qa-search\.md, Line 1, External Analyst Brief — initial line/u,
+    });
+    await user.click(initialHit);
+    await waitFor(() =>
+      expect(onNavigate).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          source: { folderPath, path: 'qa-search.md' },
+        }),
+      ),
+    );
+    expect(screen.queryByText(/Could not open this source/u)).toBeNull();
+
+    // 1. Edit & save while Search stays open on the same query.
+    disk.set('qa-search.md', 'External Analyst Brief — edited line');
+    await act(async () => {
+      await refreshFolderSearch(queryClient, folderPath);
+    });
+    expect(
+      await screen.findByRole('option', {
+        name: /qa-search\.md, Line 1, External Analyst Brief — edited line/u,
+      }),
+    ).not.toBeNull();
+
+    // 2. Switch to Files (Search hidden), rename file, invalidate, and return to Search.
+    rendered.rerender(renderView(false));
+    const searchCallsWhileHidden = vi.mocked(exactApi.search).mock.calls.length;
+    disk.delete('qa-search.md');
+    disk.set('qa-renamed.md', 'External Analyst Brief — edited line');
+    await act(async () => {
+      await refreshFolderSearch(queryClient, folderPath);
+    });
+    expect(vi.mocked(exactApi.search).mock.calls.length).toBe(searchCallsWhileHidden);
+
+    rendered.rerender(renderView(true));
+    const renamedHit = await screen.findByRole('option', {
+      name: /qa-renamed\.md, Line 1, External Analyst Brief — edited line/u,
+    });
+    expect(screen.queryByRole('option', { name: /qa-search\.md/u })).toBeNull();
+    await user.click(renamedHit);
+    await waitFor(() =>
+      expect(onNavigate).toHaveBeenLastCalledWith(
+        expect.objectContaining({ source: { folderPath, path: 'qa-renamed.md' } }),
+      ),
+    );
+
+    // 3. Delete file after a failed stale click: switching back clears both hit and error.
+    disk.delete('qa-renamed.md');
+    await user.click(renamedHit);
+    expect(
+      await screen.findByText(
+        'Could not open this source. Your current document remains available.',
+      ),
+    ).not.toBeNull();
+
+    rendered.rerender(renderView(false));
+    await act(async () => {
+      await refreshFolderSearch(queryClient, folderPath);
+    });
+    rendered.rerender(renderView(true));
+
+    expect(await screen.findByText('No exact matches.')).not.toBeNull();
+    expect(screen.queryByRole('option', { name: /qa-renamed\.md/u })).toBeNull();
+    expect(screen.queryByText(/Could not open this source/u)).toBeNull();
   });
 });

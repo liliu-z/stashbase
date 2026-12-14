@@ -8,8 +8,14 @@ import type { WorkspaceRuntime } from '@/features/workspace/application/runtime'
 import type { FailureView } from '@/shared/domain/feature-error';
 
 /** The project lifetime owns an accepted import, including across mode changes. */
-export function useFileImport(runtime: WorkspaceRuntime, api: UploadPort) {
+export function useFileImport(
+  runtime: WorkspaceRuntime,
+  api: UploadPort,
+  options: { onFilesChanged?: (() => void) | undefined } = {},
+) {
   const client = useQueryClient();
+  const latest = useRef(options);
+  latest.current = options;
   const running = useRef(false);
   const [pending, setPending] = useState(false);
   const [failure, setFailure] = useState<FailureView | null>(null);
@@ -43,6 +49,7 @@ export function useFileImport(runtime: WorkspaceRuntime, api: UploadPort) {
       setPending(false);
       if (runtime.accept(captured, () => undefined)) {
         // Also refresh after unknown outcomes: some files may already exist.
+        latest.current.onFilesChanged?.();
         await refreshFolderListing(client, runtime.scope.folder.path);
       }
     }

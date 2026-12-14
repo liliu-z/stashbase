@@ -116,7 +116,12 @@ export function useFolderRefresh({
     void syncFolder(folderPath, attempt.signal).finally(() => {
       attempt.pending = false;
       if (focusSync.current !== attempt) return;
-      refreshFolder(queryClient, folderPath, { listing: true, status: true });
+      refreshFolder(queryClient, folderPath, {
+        listing: true,
+        scheduledTasks: true,
+        search: true,
+        status: true,
+      });
     });
   }, [folderPath, queryClient, refreshExternalListing, syncFolder]);
 
@@ -131,20 +136,37 @@ export function useFolderRefresh({
     // Share an in-flight listing read so repeated tree-version ticks on a slow
     // folder never starve the tree in an abort loop.
     void refreshFolderListing(queryClient, folderPath, { cancelRefetch: false });
+    refreshFolder(queryClient, folderPath, {
+      listing: false,
+      scheduledTasks: true,
+      search: true,
+      status: false,
+    });
   }, [folderPath, queryClient, treeVersion]);
 
   const refresh = useCallback(() => {
     if (!folderPath) return;
-    refreshFolder(queryClient, folderPath, { listing: true, status: true });
+    refreshFolder(queryClient, folderPath, { listing: true, search: true, status: true });
   }, [folderPath, queryClient]);
 
   const onAgentFilesChanged = useCallback(
     ({ scope, sources }: AgentFilesChanged) => {
       if (scope.kind !== 'folder') return;
       const folder = scope.path;
-      refreshFolder(queryClient, folder, { documents: sources, listing: true, status: false });
+      refreshFolder(queryClient, folder, {
+        documents: sources,
+        listing: true,
+        scheduledTasks: true,
+        search: true,
+        status: false,
+      });
       void syncFolder(folder, undefined, { fresh: true }).finally(() =>
-        refreshFolder(queryClient, folder, { listing: true, status: true }),
+        refreshFolder(queryClient, folder, {
+          listing: true,
+          scheduledTasks: true,
+          search: true,
+          status: true,
+        }),
       );
     },
     [queryClient, syncFolder],

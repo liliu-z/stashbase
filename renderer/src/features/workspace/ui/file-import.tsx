@@ -22,15 +22,17 @@ export interface FileImportAction {
 export function FileImport({
   api,
   children,
+  onFilesChanged,
   runtime,
 }: {
   api: UploadPort;
   children: (importAction: FileImportAction) => ReactNode;
+  onFilesChanged?: (() => void) | undefined;
   runtime: WorkspaceRuntime;
 }) {
   const [folderDropped, setFolderDropped] = useState(false);
   const input = useRef<HTMLInputElement>(null);
-  const state = useFileImport(runtime, api);
+  const state = useFileImport(runtime, api, { onFilesChanged });
   const drop = (dataTransfer: DataTransfer, parentPath: string) => {
     const hasFolder = Array.from(dataTransfer.items).some(
       (item) => item.webkitGetAsEntry()?.isDirectory,

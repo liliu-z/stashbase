@@ -2,7 +2,7 @@
  * Manages the active project's scheduled task list and edits while open,
  * pausing periodic refreshes when the folder scope becomes unavailable.
  */
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { useEffect, useMemo, useState } from 'react';
 
 import {
@@ -44,6 +44,13 @@ function scheduledTasksFailure(error: unknown): FailureView {
 }
 
 const queryKey = (folderPath: string) => ['agent', 'scheduled-tasks', folderPath] as const;
+
+/** Marks the project's cached scheduled tasks stale after file renames, moves,
+ *  deletes, or `.schedules.json` writes so the task list and mention chips
+ *  re-read immediately instead of showing pre-rename paths as stale. */
+export function refreshScheduledTasks(queryClient: QueryClient, folderPath: string): Promise<void> {
+  return queryClient.invalidateQueries({ queryKey: queryKey(folderPath) });
+}
 
 /** One project's task list while it is on screen, and the edits made to it. */
 export function useScheduledTasks(port: ScheduledTasksPort, folderPath: string, open: boolean) {
