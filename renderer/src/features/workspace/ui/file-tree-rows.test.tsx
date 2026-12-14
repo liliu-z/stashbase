@@ -198,13 +198,40 @@ describe('file tree row semantics', () => {
     expect(restricted.title).toBe('Show in file manager');
   });
 
-  it('explains a file Search cannot see', () => {
-    renderRow(rowFor('archive.zip'));
+  it('explains a file Search cannot see while keeping supported workbooks searchable', () => {
+    const { view } = renderRow(rowFor('archive.zip'));
 
     const row = screen.getByRole('treeitem', {
       name: 'archive.zip, excluded from Search and automatic Chat context',
     });
     expect(row.title).toBe('Search and automatic Chat context exclude this file.');
+
+    view.unmount();
+    const workbookRows = visibleTree(
+      buildTree(
+        listing([
+          listingFile({ format: 'generic', path: 'sources/sales.xlsx' }),
+          listingFile({ format: 'generic', path: 'sources/~$sales.xlsx' }),
+        ]),
+      ),
+      { sources: true },
+    );
+    const workbook = workbookRows.find((entry) => entry.node.path === 'sources/sales.xlsx');
+    const lockFile = workbookRows.find((entry) => entry.node.path === 'sources/~$sales.xlsx');
+    expect(workbook).toBeDefined();
+    expect(lockFile).toBeDefined();
+    if (!workbook || !lockFile) return;
+
+    const second = renderRow(workbook);
+    const workbookEl = screen.getByRole('treeitem', { name: 'sales.xlsx' });
+    expect(workbookEl.title).toBe('sources/sales.xlsx');
+    second.view.unmount();
+
+    renderRow(lockFile);
+    const lockEl = screen.getByRole('treeitem', {
+      name: '~$sales.xlsx, excluded from Search and automatic Chat context',
+    });
+    expect(lockEl.title).toBe('Search and automatic Chat context exclude this file.');
   });
 
   it('announces a preparation state that needs the user, unless the row is restricted', () => {

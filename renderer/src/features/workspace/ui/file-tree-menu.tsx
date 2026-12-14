@@ -48,8 +48,10 @@ export type FileTreeMenuTarget =
       reprocessable: boolean;
     };
 
-/** The target a row, or the space below the rows, gives the menu. Only a
- *  marked file outside the restricted set can be prepared again. */
+/** The target a row, or the space below the rows, gives the menu. Marked files
+ *  (failed or cancelled preparation) and standalone images (which run OCR on
+ *  demand rather than during automatic discovery) offer Reprocess outside the
+ *  restricted set. */
 export function fileTreeMenuTarget(
   row: TreeRow | undefined,
   marker: FileTreeRowMarker | undefined,
@@ -57,7 +59,8 @@ export function fileTreeMenuTarget(
 ): FileTreeMenuTarget {
   if (!row) return { kind: 'space' };
   const restricted = rowIsRestricted(row);
-  const reprocessable = Boolean(marker && canReprocess && !restricted);
+  const onDemandImage = row.node.type === 'file' && row.node.format === 'image';
+  const reprocessable = Boolean((marker || onDemandImage) && canReprocess && !restricted);
   return { entry: entryOf(row), kind: 'entry', reprocessable, restricted };
 }
 

@@ -38,6 +38,7 @@ import {
   type WorkspaceEntry,
 } from '@/features/workspace/domain/tree';
 import { cn } from '@/lib/utils';
+import { FilenameLabel } from '@/shared/ui/filename-label';
 
 import { writeTreeDrag } from './file-tree-drop';
 
@@ -89,9 +90,21 @@ export function rowIsRestricted(row: TreeRow): boolean {
   return row.node.type === 'folder' ? folderIsRestricted(row.node) : fileIsRestricted(row.node);
 }
 
+/** A workbook carries format `'generic'` on the wire yet opens as a
+ *  worksheet preview and participates in Search and automatic Chat context
+ *  (excluding Office lock files). */
+function rowIsSpreadsheet(row: TreeRow): boolean {
+  return (
+    row.node.type === 'file' &&
+    row.node.format === 'generic' &&
+    /\.(?:xlsx|ods)$/i.test(row.node.path) &&
+    !row.node.name.startsWith('~$')
+  );
+}
+
 /** A file excluded from Search and automatic Chat context. */
 function rowIsGeneric(row: TreeRow): boolean {
-  return row.node.type === 'file' && row.node.format === 'generic';
+  return row.node.type === 'file' && row.node.format === 'generic' && !rowIsSpreadsheet(row);
 }
 
 /** The run of a name a rename should offer for replacement: the stem ahead
@@ -126,10 +139,7 @@ function rowTitle(row: TreeRow, { marker, revealLabel }: RowDescription): string
 /** The leading icon: a folder's disclosure state, or the file's format. */
 export function rowIcon(row: TreeRow, expanded: boolean): LucideIcon {
   if (row.node.type !== 'folder') {
-    // A workbook has no format of its own yet opens as a worksheet preview.
-    return row.node.format === 'generic' && /\.(?:xlsx|ods)$/i.test(row.node.path)
-      ? FileSpreadsheet
-      : FILE_ICONS[row.node.format];
+    return rowIsSpreadsheet(row) ? FileSpreadsheet : FILE_ICONS[row.node.format];
   }
   if (rowIsRestricted(row)) return Folder;
   return expanded ? ChevronDown : ChevronRight;
@@ -234,7 +244,7 @@ export function FileTreeRow({
           // edge fade, so the document the tree reveals is never left dimmed.
           'w-full scroll-my-(--scroll-fade-size) justify-start gap-2',
           '[&>span:last-child]:w-full [&>span:last-child]:min-w-0 [&>span:last-child]:justify-start',
-          '[&>span:last-child>span]:min-w-0 [&>span:last-child>span]:flex-1 [&>span:last-child>span]:truncate [&>span:last-child>span]:text-left [&>span:last-child>span]:[text-box:normal]',
+          '[&>span:last-child>span]:min-w-0 [&>span:last-child>span]:flex-1 [&>span:last-child>span]:overflow-hidden [&>span:last-child>span]:text-left [&>span:last-child>span]:[text-box:normal]',
           // The row rests in ink, label and glyph alike, over the ghost
           // button's grey, the way the sidebar's menu rows do; hovered and
           // selected are one treatment, the one row tint, with neither colour
@@ -312,7 +322,7 @@ export function FileTreeRow({
         {...(trailingIcon === undefined ? {} : { trailingIcon })}
         variant="ghost"
       >
-        {row.node.name}
+        <FilenameLabel name={row.node.name} />
       </Button>
       {/* The row's "…" opens the same menu a right click does. A tree owns
        *  only its rows, so the button stays out of the accessibility tree
