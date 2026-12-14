@@ -22,7 +22,7 @@ import {
   isSearchableCandidateName,
   isSpreadsheetFile,
 } from '../format.ts';
-import { htmlToPlaintext } from '../html-plaintext.ts';
+import { htmlToPlaintextWithLines } from '../html-plaintext.ts';
 import { createEventLoopYielder, isRetrievalEligiblePath, MAX_INDEXABLE_BYTES } from '../indexable.ts';
 import { spreadsheetSearchRows } from '../spreadsheet-preview.ts';
 import type { KeywordHitFile } from '../../shared/search-results.ts';
@@ -152,6 +152,7 @@ function matchesByLine(
   text: string,
   ranges: Array<[number, number]>,
   includePdfPages: boolean,
+  sourceLines?: readonly number[],
 ): { matches: KeywordHitFile['matches']; count: number } {
   const lines: Array<{ start: number; end: number }> = [];
   let offset = 0;
@@ -179,9 +180,10 @@ function matchesByLine(
     .sort((a, b) => a[0] - b[0])
     .map(([line, lineRanges]) => {
       count += lineRanges.length;
-      const item = snippet(line + 1, text.slice(lines[line]!.start, lines[line]!.end), lineRanges);
+      const reportedLine = sourceLines?.[line] ?? (line + 1);
+      const item = snippet(reportedLine, text.slice(lines[line]!.start, lines[line]!.end), lineRanges);
       if (!pageMarkers) return item;
-      const pdfPage = pdfPageForLine(pageMarkers, item.line);
+      const pdfPage = pdfPageForLine(pageMarkers, line + 1);
       return pdfPage == null ? item : { ...item, pdfPage };
     });
   return { matches, count };
@@ -341,16 +343,30 @@ function trimPartialCharacter(bytes: Buffer): Buffer {
   return expected > continuation + 1 ? bytes.subarray(0, end - 1) : bytes;
 }
 
-type SearchableText = { text: string | null; cut: boolean; used: number };
+type SearchableText = {
+  text: string | null;
+  cut: boolean;
+  used: number;
+  sourceLines?: readonly number[];
+};
 
 const HAS_TEXT = /\S/u;
 
 /** Cut a projection to the bytes the budget still allows, as MFS's grep read did. */
-function withinBudget(text: string, limit: number): SearchableText | null {
+function withinBudget(
+  text: string,
+  limit: number,
+  sourceLines?: readonly number[],
+): SearchableText | null {
   if (!HAS_TEXT.test(text)) return null;
   const length = Buffer.byteLength(text, 'utf8');
-  if (length <= limit) return { text, cut: false, used: length };
-  return { text: trimPartialCharacter(Buffer.from(text, 'utf8').subarray(0, limit)).toString('utf8'), cut: true, used: limit };
+  if (length <= limit) return { text, cut: false, used: length, ...(sourceLines ? { sourceLines } : {}) };
+  return {
+    text: trimPartialCharacter(Buffer.from(text, 'utf8').subarray(0, limit)).toString('utf8'),
+    cut: true,
+    used: limit,
+    ...(sourceLines ? { sourceLines } : {}),
+  };
 }
 
 /** The searchable text of one source, or null when MFS would not have
@@ -365,10 +381,12 @@ async function searchableText(
     const prepared = await currentPreparedTextPathAsync(candidate.absolute, candidate.absolute);
     if (!prepared) return null;
     if (/\.html?$/i.test(prepared)) {
-      // DOCX: the projection is the body text of the prepared HTML.
+      // DOCX: the projection is the body text of the prepared HTML, retaining
+      // original prepared-HTML line numbers so read_file offsets match.
       const { bytes, size } = await readBounded(prepared, MAX_INDEXABLE_BYTES, scratch);
       if (size === 0 || size > MAX_INDEXABLE_BYTES) return null;
-      return withinBudget(htmlToPlaintext(bytes.toString('utf8')), limit);
+      const extracted = htmlToPlaintextWithLines(bytes.toString('utf8'));
+      return withinBudget(extracted.text, limit, extracted.sourceLines);
     }
     // Prepared Markdown is the projection; read only what the budget allows.
     const { bytes, cut, size } = await readBounded(prepared, limit, scratch);
@@ -403,7 +421,10 @@ async function searchableText(
     return null;
   }
   if (Buffer.byteLength(text, 'utf8') > MAX_INDEXABLE_BYTES) return null;
-  if (detectFormat(candidate.relative) === 'html') text = htmlToPlaintext(text);
+  if (detectFormat(candidate.relative) === 'html') {
+    const extracted = htmlToPlaintextWithLines(text);
+    return withinBudget(extracted.text, limit, extracted.sourceLines);
+  }
   return withinBudget(text, limit);
 }
 
@@ -512,7 +533,12 @@ export async function grepFolder(query: string, folderRoot: string, options: Exa
       const kept = found.slice(0, allowed);
       matchesSeen += kept.length;
       if (kept.length > 0) {
-        const { matches, count } = matchesByLine(source.text, mergeRanges(kept), candidate.kind === 'convertible' && /\.pdf$/i.test(candidate.relative));
+        const { matches, count } = matchesByLine(
+          source.text,
+          mergeRanges(kept),
+          candidate.kind === 'convertible' && /\.pdf$/i.test(candidate.relative),
+          source.sourceLines,
+        );
         if (count > 0) files.push({ path: candidate.relative, matches, totalMatches: count });
       }
     }

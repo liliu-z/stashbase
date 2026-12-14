@@ -30,9 +30,74 @@ test('Retrieval normalizes keyword matches into flat visible-source evidence', a
       { sourcePath: filesystemPath.join(folderRoot, 'notes/brief.md'), snippet: 'System architecture', ranges: [[7, 19]], sourceMatchCount: 2, locator: { line: 4 } },
       { sourcePath: filesystemPath.join(folderRoot, 'notes/brief.md'), snippet: 'architecture diagram', ranges: [[0, 12]], sourceMatchCount: 2, locator: { line: 9 } },
     ],
+    files: [{
+      path: 'notes/brief.md',
+      totalMatches: 2,
+      matches: [
+        { line: 4, text: 'System architecture', ranges: [[7, 19]] },
+        { line: 9, text: 'architecture diagram', ranges: [[0, 12]] },
+      ],
+    }],
     availability: { state: 'ready' },
     truncated: false,
   });
+});
+
+test('Retrieval allocates top_k round-robin across files and filters excluded paths before budgeting', async () => {
+  const folderRoot = filesystemPath.absolute('/project');
+  const retrieval = createRetrieval({
+    grep: async () => ({
+      files: [
+        {
+          path: '.env',
+          totalMatches: 10,
+          matches: Array.from({ length: 10 }, (_, idx) => ({ line: idx + 1, text: `secret token ${idx}`, ranges: [[7, 12]] as [number, number][] })),
+        },
+        {
+          path: 'a.md',
+          totalMatches: 40,
+          matches: Array.from({ length: 40 }, (_, idx) => ({ line: idx + 1, text: `token ${idx}`, ranges: [[0, 5]] as [number, number][] })),
+        },
+        {
+          path: 'z.md',
+          totalMatches: 1,
+          matches: [{ line: 3, text: 'token in z', ranges: [[0, 5]] as [number, number][] }],
+        },
+      ],
+      truncated: false,
+    }),
+  });
+
+  const result = await retrieval.search({
+    query: 'token',
+    folderRoot,
+    topK: 8,
+    excludePath: (abs) => abs.endsWith('/.env'),
+  });
+
+  assert.equal(result.evidence.length, 8);
+  assert.equal(result.truncated, true);
+  assert.equal(result.evidence.some((hit) => hit.sourcePath.endsWith('/.env')), false);
+  assert.equal(result.evidence[0]?.sourcePath, filesystemPath.join(folderRoot, 'a.md'));
+  assert.equal(result.evidence[1]?.sourcePath, filesystemPath.join(folderRoot, 'z.md'));
+});
+
+test('Retrieval matches filenames via shared matcher (exact, compact, and word initials) even when content has no hits', async (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'stashbase-file-match-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  fs.writeFileSync(path.join(root, '开题报告.md'), '研究背景\n');
+  fs.writeFileSync(path.join(root, 'Quarterly Financial Report.md'), 'Numbers only\n');
+  const retrieval = createRetrieval();
+
+  const chinese = await retrieval.search({ query: '开题报告', folderRoot: root, topK: 8, includeFileMatches: true });
+  assert.equal(chinese.evidence.length, 0);
+  assert.deepEqual(chinese.fileMatches?.map((m) => m.path), ['开题报告.md']);
+
+  const compact = await retrieval.search({ query: 'QuarterlyFinancial', folderRoot: root, topK: 8, includeFileMatches: true });
+  assert.deepEqual(compact.fileMatches?.map((m) => m.path), ['Quarterly Financial Report.md']);
+
+  const acronym = await retrieval.search({ query: 'qfr', folderRoot: root, topK: 8, includeFileMatches: true });
+  assert.deepEqual(acronym.fileMatches?.map((m) => m.path), ['Quarterly Financial Report.md']);
 });
 
 test('Retrieval applies top_k to keyword evidence and reports truncation', async () => {

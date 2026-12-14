@@ -43,6 +43,10 @@ export default defineConfig({
         replacement: fileURLToPath(new URL('../shared/file-formats.ts', import.meta.url)),
       },
       {
+        find: '@/contracts/file-match',
+        replacement: fileURLToPath(new URL('../shared/file-match.ts', import.meta.url)),
+      },
+      {
         find: '@/contracts/html-sanitization',
         replacement: fileURLToPath(new URL('../shared/html-sanitization.ts', import.meta.url)),
       },

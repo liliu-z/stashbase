@@ -29,10 +29,9 @@ import {
   type Retrieval,
 } from '../retrieval/index.ts';
 import { attributedRequestSession } from '../agent-session-registry.ts';
-import type { SearchHit } from '../../shared/search-results.ts';
+import type { ProjectFileMatch, ProjectKeywordFile, SearchHit } from '../../shared/search-results.ts';
 import { ProjectOperationError } from './errors.ts';
 import type { SearchTypeCategory } from '../../shared/search-types.ts';
-import type { ProjectKeywordFile } from '../../shared/search-results.ts';
 import { telemetry } from '../telemetry.ts';
 import { projectFileOperationOrigin, currentProjectDiagnosticScope } from '../project-request-scope.ts';
 import { isSensitiveAgentReadPath } from '../agent-file-permissions.ts';
@@ -53,7 +52,7 @@ export interface ProjectOperations {
     /** Transport attribution, never model-controlled tool arguments. */
     agentSessionId?: string;
     windowId?: string;
-  }, signal?: AbortSignal): Promise<{ folder: string; hits: SearchHit[]; truncated?: boolean }>;
+  }, signal?: AbortSignal): Promise<{ folder: string; hits: SearchHit[]; fileMatches?: ProjectFileMatch[]; truncated?: boolean }>;
   /** Keyword search over one explicit or attributed Folder. */
   keywordSearch(input: {
     query: string;
@@ -67,7 +66,7 @@ export interface ProjectOperations {
   createInteractiveNote(input: { path: unknown; name?: unknown }): Promise<unknown>;
   listDirectory(path?: unknown, signal?: AbortSignal): Promise<unknown>;
   read(path: unknown, range?: ProjectFileLineRange, signal?: AbortSignal): Promise<unknown>;
-  write(input: { path: unknown; content: unknown; baseVersion?: string }): Promise<unknown>;
+  write(input: { path: unknown; content: unknown; baseVersion?: string; overwrite?: boolean }): Promise<unknown>;
   edit(input: { path: unknown; oldText: unknown; newText: unknown; replaceAll?: boolean; baseVersion?: string }): Promise<unknown>;
   move(input: { path: unknown; newPath: unknown; cascade?: boolean }): Promise<unknown>;
   delete(path: unknown): Promise<unknown>;
@@ -128,7 +127,7 @@ export function createProjectOperations(
     } catch (error) {
       if (!signal?.aborted) {
         record({ event: 'project_file_operation', operation, ...origin,
-          outcome: error instanceof ProjectOperationError && error.code === 'FILE_CHANGED' ? 'conflict' : 'failed' });
+          outcome: error instanceof ProjectOperationError && (error.code === 'FILE_CHANGED' || error.code === 'FILE_EXISTS') ? 'conflict' : 'failed' });
       }
       throw error;
     }
@@ -167,6 +166,7 @@ export function createProjectOperations(
         if (defaultFolder && !filesystemPath.equal(scope.folderRoot, defaultFolder)) {
           throw routeError('Search must stay in the conversation project.', 403, 'PROJECT_SCOPE_MISMATCH');
         }
+        const excludePath = session ? isSensitiveAgentReadPath : undefined;
         const result = await deps.retrieval.search({
           query: trimmedQuery,
           topK,
@@ -175,14 +175,20 @@ export function createProjectOperations(
           types,
           caseStrict,
           wholeWord,
+          includeFileMatches: true,
+          ...(excludePath ? { excludePath } : {}),
           ...(signal ? { signal } : {}),
         });
+        const filteredEvidence = excludePath
+          ? result.evidence.filter((hit) => !excludePath(hit.sourcePath))
+          : result.evidence;
+        const fileMatches = excludePath && result.fileMatches
+          ? result.fileMatches.filter((match) => !excludePath(match.fileName))
+          : result.fileMatches;
         return {
           folder: scope.folderRoot,
-          hits: searchHitsFromEvidence(
-            session ? result.evidence.filter(hit => !isSensitiveAgentReadPath(hit.sourcePath)) : result.evidence,
-            [scope.folderRoot],
-          ),
+          hits: searchHitsFromEvidence(filteredEvidence, [scope.folderRoot]),
+          ...(fileMatches && fileMatches.length > 0 ? { fileMatches } : {}),
           ...(result.truncated ? { truncated: true } : {}),
         };
       }, undefined, signal);
@@ -192,18 +198,22 @@ export function createProjectOperations(
       const trimmedQuery = query.trim();
       if (!trimmedQuery) throw routeError('query required', 400);
       const scope = await deps.normalizeSearchScope(folder, pathPrefix);
+      const excludePath = currentProjectDiagnosticScope().runtime ? isSensitiveAgentReadPath : undefined;
       const result = await deps.retrieval.search({
         query: trimmedQuery,
         folderRoot: scope.folderRoot,
         pathPrefix: scope.pathPrefix,
         caseStrict: caseStrict === true,
         wholeWord: wholeWord === true,
+        ...(excludePath ? { excludePath } : {}),
         ...(signal ? { signal } : {}),
       });
-      const evidence = currentProjectDiagnosticScope().runtime
-        ? result.evidence.filter(hit => !isSensitiveAgentReadPath(hit.sourcePath)) : result.evidence;
-      const files = keywordFilesFromEvidence(evidence, scope.folderRoot)
-        .map((file) => ({ ...file, folder: scope.folderRoot }));
+      const baseFiles = result.files
+        ?? keywordFilesFromEvidence(
+          excludePath ? result.evidence.filter((hit) => !excludePath(hit.sourcePath)) : result.evidence,
+          scope.folderRoot,
+        );
+      const files = baseFiles.map((file) => ({ ...file, folder: scope.folderRoot }));
       return {
         files,
         totalMatches: files.reduce((total, file) => total + file.totalMatches, 0),
@@ -216,9 +226,9 @@ export function createProjectOperations(
     listDirectory: (path) => fileOperation('list', () => deps.listDirectory(path)),
     read: (path, range) => fileOperation('read', () => deps.read(path, range)),
     createInteractiveNote: (input) => asProjectOperation(() => deps.createInteractiveNote(input)),
-    write: ({ path, content, baseVersion }) => fileOperation('write', () => {
+    write: ({ path, content, baseVersion, overwrite }) => fileOperation('write', () => {
       if (typeof content !== 'string') throw routeError('content (string) required', 400, 'INVALID_ARGUMENTS');
-      return deps.write(path, content, { baseVersion });
+      return deps.write(path, content, { baseVersion, ...(overwrite === true ? { overwrite: true } : {}) });
     }, (result) => result.changed),
     edit: ({ path, oldText, newText, replaceAll, baseVersion }) => fileOperation('edit', () => {
       if (typeof oldText !== 'string') throw routeError('old_text (string) required', 400, 'INVALID_ARGUMENTS');
@@ -242,7 +252,7 @@ async function asProjectOperation<T>(work: () => Promise<T>): Promise<T> {
       : undefined;
     const status = typeof (error as { status?: unknown })?.status === 'number'
       ? (error as { status: number }).status
-      : code === 'FILE_CHANGED' ? 409 : 500;
+      : code === 'FILE_CHANGED' || code === 'FILE_EXISTS' ? 409 : 500;
     const wrapped = new ProjectOperationError(errorMessage(error), status, code, { cause: error });
     if (error && typeof error === 'object' && 'currentVersion' in error) Object.assign(wrapped, { currentVersion: error.currentVersion });
     throw wrapped;

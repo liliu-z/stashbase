@@ -319,7 +319,10 @@ remain explicit. This does not change permission, matching or version rules.
 ## Document-specific Diff
 
 An agent applies requested document changes directly through StashBase's file
-tools: `edit_file` for existing documents and `write_file` for new ones. Editing
+tools: `edit_file` for existing documents and `write_file` for new ones.
+Without a matching `baseVersion` or explicit `overwrite: true`, `write_file`
+refuses to replace an existing file with different content (`FILE_EXISTS`) so
+concurrent edits are never silently overwritten. Editing
 an existing empty file may match empty text only while the source is still empty.
 If the provided source version is stale, the edit asks for a fresh read before
 trying to match an excerpt. A missing or ambiguous match explains how to select

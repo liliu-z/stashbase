@@ -1,3 +1,4 @@
+import { rankFilePaths } from '@/contracts/file-match';
 import type { SourceReference } from '@/shared/domain/source-reference';
 
 export interface ExactSearchRange {
@@ -155,36 +156,15 @@ export function exactSearchSegments(
 
 const DEFAULT_FILE_MATCH_LIMIT = 20;
 
-/** Substring-matches visible project files by filename and path without any
- *  search index. Basename prefix hits rank ahead of basename substring hits,
- *  which rank ahead of parent-path hits. */
+/** Matches visible project files by filename and path using the shared
+ *  filename matcher (exact, prefix, substring, normalized compact text, and
+ *  word-initials acronyms) without any search index. */
 export function matchProjectFiles(
   files: readonly SourceReference[],
   folderPath: string,
   query: string,
   limit = DEFAULT_FILE_MATCH_LIMIT,
 ): SourceReference[] {
-  const needle = query.trim().toLowerCase();
-  if (!needle) return [];
-  const scored: Array<{ basename: string; rank: number; source: SourceReference }> = [];
-  for (const source of files) {
-    if (source.folderPath !== folderPath) continue;
-    const slash = source.path.lastIndexOf('/');
-    const basename = slash === -1 ? source.path : source.path.slice(slash + 1);
-    const lowerBase = basename.toLowerCase();
-    const lowerPath = source.path.toLowerCase();
-    let rank = -1;
-    if (lowerBase.startsWith(needle)) rank = 0;
-    else if (lowerBase.includes(needle)) rank = 1;
-    else if (lowerPath.includes(needle)) rank = 2;
-    if (rank === -1) continue;
-    scored.push({ basename, rank, source });
-  }
-  scored.sort(
-    (left, right) =>
-      left.rank - right.rank ||
-      left.basename.localeCompare(right.basename, undefined, { sensitivity: 'base' }) ||
-      left.source.path.localeCompare(right.source.path, undefined, { sensitivity: 'base' }),
-  );
-  return scored.slice(0, limit).map((entry) => entry.source);
+  const scoped = files.filter((source) => source.folderPath === folderPath);
+  return rankFilePaths(scoped, (source) => source.path, query, { limit });
 }

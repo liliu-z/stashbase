@@ -64,10 +64,36 @@ test('a phrase that crosses inline markup in an HTML file is found where the rea
       + '<table><tr><td>Acme</td><td>Seoul</td></tr></table>',
   });
   const match = async (query: string) => (await grepFolder(query, root, plain)).files.flatMap((file) => file.matches);
-  assert.deepEqual(await match('Acme, Inc.'), [{ line: 3, text: 'between Acme, Inc. and others', ranges: [[8, 18]] }]);
-  assert.deepEqual(await match('계약서를 검토한다'), [{ line: 4, text: '계약서를 검토한다', ranges: [[0, 9]] }]);
-  assert.deepEqual(await match('Acme Seoul'), [{ line: 5, text: 'Acme Seoul', ranges: [[0, 10]] }]);
+  assert.deepEqual(await match('Acme, Inc.'), [{ line: 1, text: 'between Acme, Inc. and others', ranges: [[8, 18]] }]);
+  assert.deepEqual(await match('계약서를 검토한다'), [{ line: 1, text: '계약서를 검토한다', ranges: [[0, 9]] }]);
+  assert.deepEqual(await match('Acme Seoul'), [{ line: 1, text: 'Acme Seoul', ranges: [[0, 10]] }]);
   assert.deepEqual(await match('AcmeSeoul'), []);
+});
+
+test('HTML search line numbers match read_file source line offsets', async (t) => {
+  const html = [
+    '<!doctype html>',
+    '<html>',
+    '<head><title>Quarterly Report</title><style>.hidden { color: red; }</style></head>',
+    '<body>',
+    '  <h1>Executive Summary</h1>',
+    '  <p>Key finding: <strong>revenue</strong> grew 24%.</p>',
+    '</body>',
+    '</html>',
+  ].join('\n');
+  const root = project(t, { 'report.html': html });
+  const result = await grepFolder('Key finding', root, plain);
+  assert.equal(result.files.length, 1);
+  const hit = result.files[0]!.matches[0]!;
+  assert.equal(hit.line, 6);
+  assert.equal(hit.text, 'Key finding: revenue grew 24%.');
+
+  const { readProjectFile } = await import('../project-file-reader.ts');
+  const { clearCurrentFolder, openProjectFolder } = await import('../folder.ts');
+  await openProjectFolder(root);
+  t.after(() => clearCurrentFolder());
+  const slice = await readProjectFile(path.join(root, 'report.html'), { offset: hit.line, limit: 1 });
+  assert.equal(slice.content.trim(), '<p>Key finding: <strong>revenue</strong> grew 24%.</p>');
 });
 
 test('scope and type filters apply before the match budget, and the budget stops in path order', async (t) => {

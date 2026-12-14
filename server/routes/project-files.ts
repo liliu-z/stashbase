@@ -172,7 +172,8 @@ export function mount(app: express.Express, operations: ProjectOperations = crea
       const filePath = req.body?.path;
       const content = req.body?.content;
       const baseVersion = typeof req.body?.baseVersion === 'string' ? req.body.baseVersion : undefined;
-      res.json(await operations.write({ path: filePath, content, baseVersion }));
+      const overwrite = req.body?.overwrite === true;
+      res.json(await operations.write({ path: filePath, content, baseVersion, overwrite }));
     } catch (err: unknown) {
       sendError(res, err);
     }

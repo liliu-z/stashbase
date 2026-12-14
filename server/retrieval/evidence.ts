@@ -15,9 +15,6 @@ export interface SourceEvidence {
   ranges?: Array<[number, number]>;
   heading?: string;
   locator: SourceLocator;
-  score?: number;
-  /** Opaque compatibility metadata, never a path or prepared representation. */
-  chunkIndex?: number;
   /** Total keyword matches for this source before the evidence list was capped. */
   sourceMatchCount?: number;
 }
@@ -47,14 +44,14 @@ export function searchHitsFromEvidence(evidence: SourceEvidence[], memberRoots?:
   return placed.map(({ entry, owner }, index) => ({
     fileName: entry.sourcePath,
     ...(owner ? { folder: owner.folder, path: owner.path } : {}),
-    chunkIndex: entry.chunkIndex ?? index,
+    chunkIndex: index,
     content: entry.snippet,
     heading: entry.heading ?? entry.locator.sheet ?? '',
     ...(entry.locator.line == null ? {} : { startLine: entry.locator.line }),
     ...(entry.locator.endLine == null ? {} : { endLine: entry.locator.endLine }),
     ...(entry.locator.page == null ? {} : { pdfPage: entry.locator.page }),
     ...(entry.locator.sheet == null ? {} : { sheet: entry.locator.sheet }),
-    score: entry.score ?? 0,
+    score: 0,
   }));
 }
 

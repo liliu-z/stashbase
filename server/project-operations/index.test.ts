@@ -19,13 +19,13 @@ test('Project Operations keeps result identity at the visible source path in one
   const operations = createProjectOperations({
     normalizeSearchScope: normalizeFolder,
     retrieval: { search: async () => ({
-      evidence: [{ sourcePath: '/project/paper.pdf', snippet: 'derived evidence', heading: '', locator: {}, score: 1, chunkIndex: 0 }],
+      evidence: [{ sourcePath: '/project/paper.pdf', snippet: 'derived evidence', heading: '', locator: {} }],
       availability: { state: 'ready' as const }, truncated: false,
     }) },
   });
   assert.deepEqual(
     await operations.search({ query: 'paper', topK: 8, folder: '/project' }),
-    { folder: '/project', hits: [{ fileName: '/project/paper.pdf', folder: '/project', path: 'paper.pdf', chunkIndex: 0, content: 'derived evidence', heading: '', score: 1 }] },
+    { folder: '/project', hits: [{ fileName: '/project/paper.pdf', folder: '/project', path: 'paper.pdf', chunkIndex: 0, content: 'derived evidence', heading: '', score: 0 }] },
   );
 });
 
@@ -45,6 +45,7 @@ test('Project Operations forwards Folder, path, type, and keyword options once',
   assert.deepEqual(inputs, [{
     query: 'ExactMatch', topK: 3, folderRoot: '/project',
     pathPrefix: '/project/notes', types: ['notes'], caseStrict: true, wholeWord: true,
+    includeFileMatches: true,
   }]);
 });
 

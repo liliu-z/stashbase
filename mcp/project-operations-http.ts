@@ -77,8 +77,15 @@ export function createHttpProjectOperations(
         + (range?.limit != null ? `&limit=${range.limit}` : ''),
       { headers: headers(), signal },
     ),
-    write: ({ path, content, baseVersion }) => json(`${webBase}/api/project/file`, {
-      method: 'PUT', headers: headers({ 'content-type': 'application/json' }), body: JSON.stringify({ path, content, ...(typeof baseVersion === 'string' ? { baseVersion } : {}) }),
+    write: ({ path, content, baseVersion, overwrite }) => json(`${webBase}/api/project/file`, {
+      method: 'PUT',
+      headers: headers({ 'content-type': 'application/json' }),
+      body: JSON.stringify({
+        path,
+        content,
+        ...(typeof baseVersion === 'string' ? { baseVersion } : {}),
+        ...(overwrite === true ? { overwrite: true } : {}),
+      }),
     }),
     edit: ({ path, oldText, newText, replaceAll, baseVersion }) => json(`${webBase}/api/project/file/edit`, {
       method: 'POST', headers: headers({ 'content-type': 'application/json' }),

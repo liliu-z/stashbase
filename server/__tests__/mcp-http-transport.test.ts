@@ -204,6 +204,7 @@ test('HTTP transport enforces the live Settings token and preserves the shared t
       types: ['pdf', 'docx'],
       caseStrict: true,
       wholeWord: true,
+      includeFileMatches: true,
     });
     const searchPayload = JSON.parse(searched.body.result.content[0].text);
     assert.equal(searchPayload.mode, 'keyword');

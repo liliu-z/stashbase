@@ -124,6 +124,9 @@ export function createProjectMcpServer(opts: ProjectMcpServerOptions): Server {
             types: types ?? null,
             top_k: k,
             ...(searchResult.truncated ? { truncated: true } : {}),
+            ...(searchResult.fileMatches && searchResult.fileMatches.length > 0
+              ? { file_matches: searchResult.fileMatches }
+              : {}),
             hits,
           }, null, 2),
         }],
@@ -151,7 +154,12 @@ export function createProjectMcpServer(opts: ProjectMcpServerOptions): Server {
     }
 
     if (req.params.name === 'write_file') {
-      const result = await operations.write({ path: args.path, content: args.content, baseVersion: typeof args.baseVersion === 'string' ? args.baseVersion : undefined });
+      const result = await operations.write({
+        path: args.path,
+        content: args.content,
+        baseVersion: typeof args.baseVersion === 'string' ? args.baseVersion : undefined,
+        overwrite: args.overwrite === true,
+      });
       return {
         content: [{ type: 'text', text: JSON.stringify(result, null, 2) }],
       };
@@ -295,17 +303,19 @@ const BUILTIN_TOOLS = [
     {
       name: 'write_file',
       description:
-        'Create or overwrite a UTF-8 text file, including Markdown, HTML, JSON, source code, configuration, ' +
-        'dotfiles such as .env, and extensionless files. Preserve the exact requested path; never append .md ' +
+        'Create a new UTF-8 text file, or replace an existing one when baseVersion (from read_file) or overwrite=true is explicitly passed. ' +
+        'Supports Markdown, HTML, JSON, source code, configuration, dotfiles such as .env, and extensionless files. ' +
+        'Without baseVersion or overwrite=true, an existing file with different content is refused with FILE_EXISTS so concurrent edits are never silently overwritten; ' +
+        'prefer edit_file for modifying existing files. Preserve the exact requested path; never append .md ' +
         'or change the extension to satisfy a format restriction. Creates parent folders as needed and writes ' +
-        'atomically with version checks. Binary files and invalid UTF-8 are refused. Only search-eligible ' +
-        'document formats update the search projection.',
+        'atomically. Binary files and invalid UTF-8 are refused.',
       inputSchema: {
         type: 'object',
         properties: {
           path: { type: 'string', description: 'Absolute file path under one of your folders.' },
           content: { type: 'string', description: 'Full literal file content. In JavaScript wrappers, use String.raw or escape every Markdown/LaTeX backslash.' },
-          baseVersion: { type: 'string', description: 'Optional version from read_file for optimistic conflict checks.' },
+          baseVersion: { type: 'string', description: 'Version from read_file required to safely replace an existing file without force-overwriting concurrent edits.' },
+          overwrite: { type: 'boolean', description: 'Explicitly replace an existing file without a baseVersion check. Defaults to false.' },
         },
         required: ['path', 'content'],
       },
@@ -387,9 +397,10 @@ const BUILTIN_TOOLS = [
     {
       name: 'search_project',
       description:
-        'Search one registered project, including current prepared text for PDFs, DOCX, and images. ' +
-        'Search is exact literal (keyword) matching over the project\'s current files and prepared text, ' +
-        'so query with the words, names, identifiers, error codes, or phrases you expect in the text. ' +
+        'Search one registered project by filename and content, including current prepared text for PDFs, DOCX, and images. ' +
+        'Content search is exact literal (keyword) matching over the project\'s current files and prepared text, ' +
+        'so query with the words, names, identifiers, error codes, or phrases you expect in the text; matching filenames ' +
+        'appear in `file_matches` even when file contents do not contain the query. ' +
         'It needs no setup. `mode` may be omitted; the only mode is `keyword`. ' +
         'Every request searches one Folder. A Folder Chat may omit `folder` to use its bound Folder; ' +
         'External clients must pass an absolute root from `list_projects` as `folder`. ' +

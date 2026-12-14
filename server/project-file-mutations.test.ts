@@ -213,12 +213,39 @@ $$`;
       : `before ${literalReplacement} after`);
   }
 
+  // Without baseVersion or explicit overwrite=true, write_file refuses to silently
+  // replace an existing file with different content.
+  await assert.rejects(
+    callTool(base, token, 'write_file', {
+      path: source,
+      content: 'silent overwrite attempt',
+    }),
+    /409|FILE_EXISTS/,
+  );
+  assert.equal(fs.readFileSync(source, 'utf8'), 'version one');
+
   const updated = await callTool(base, token, 'write_file', {
     path: source,
     content: 'version two',
     baseVersion: created.version,
   });
   assert.ok(updated.version);
+
+  // Explicit overwrite=true replaces an existing file without baseVersion.
+  const forcedPath = path.join(root, 'Drafts', 'Forced.md');
+  await callTool(base, token, 'write_file', { path: forcedPath, content: 'initial' });
+  await assert.rejects(
+    callTool(base, token, 'write_file', { path: forcedPath, content: 'replaced' }),
+    /409|FILE_EXISTS/,
+  );
+  const forced = await callTool<{ version: string; changed: boolean }>(base, token, 'write_file', {
+    path: forcedPath,
+    content: 'replaced',
+    overwrite: true,
+  });
+  assert.equal(forced.changed, true);
+  assert.equal(fs.readFileSync(forcedPath, 'utf8'), 'replaced');
+  await callTool(base, token, 'delete_file', { path: forcedPath });
   const exact = await callTool<{ mode: string; hits: { content?: string; fileName?: string }[] }>(
     base,
     token,

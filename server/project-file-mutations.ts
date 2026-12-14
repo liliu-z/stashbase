@@ -35,14 +35,38 @@ const log = logger('project-file-mutations');
 export async function writeProjectFile(
   rawPath: unknown,
   content: string,
-  opts: { baseVersion?: string } = {},
+  opts: { baseVersion?: string; overwrite?: boolean } = {},
 ): Promise<{ path: string; version?: string; indexWarning?: string; changed: boolean }> {
   const target = await normalizeProjectFilePath(rawPath);
   validateProjectWritableFolderRel(target.folderRel);
   validateProjectTextMutation(content);
+  const saveOpts = opts.baseVersion !== undefined
+    ? { baseVersion: opts.baseVersion }
+    : opts.overwrite === true
+      ? {}
+      : { baseVersion: 'absent' as const };
   return runWithFolderRoot(target.folderRoot, async () => {
-    const result = await saveTextFileContent(target.folderRel, content, opts);
-    return { path: target.abs, version: result.version, indexWarning: result.indexWarning, changed: result.changed };
+    try {
+      const result = await saveTextFileContent(target.folderRel, content, saveOpts);
+      return { path: target.abs, version: result.version, indexWarning: result.indexWarning, changed: result.changed };
+    } catch (error: unknown) {
+      if (
+        opts.baseVersion === undefined
+        && opts.overwrite !== true
+        && (error as { code?: unknown })?.code === 'FILE_CHANGED'
+      ) {
+        const currentVersion = (error as { currentVersion?: string | null }).currentVersion ?? null;
+        throw Object.assign(
+          routeError(
+            'file already exists; use edit_file to modify it, pass baseVersion from read_file, or pass overwrite=true to replace it',
+            409,
+            'FILE_EXISTS',
+          ),
+          { currentVersion },
+        );
+      }
+      throw error;
+    }
   });
 }
 

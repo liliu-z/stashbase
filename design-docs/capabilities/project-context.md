@@ -72,7 +72,7 @@ or missing preparation it suggests Reprocess or reading the original.
 
 | Caller or mode | Required behavior |
 |---|---|
-| By keyword | The only search mode. Works without an account, setup, or a search index. Project Search returns matching visible project filenames (**Files**) alongside direct keyword matches inside current file contents (**Content**): a saved edit is found at once, and a prepared file is found as soon as its preparation completes. `Cmd+P` Quick Open and `Cmd+F` Find in document remain available. |
+| By keyword | The only search mode. Works without an account, setup, or a search index. Project Search and Agent `search_project` share one filename matcher alongside direct keyword content matching (returning matching filenames in **Files** / `file_matches` and content hits in **Content** / `hits`): a saved edit is found at once, and a prepared file is found as soon as its preparation completes. Sensitive-path filtering runs before `topK` budgeting, bounded Agent results allocate `topK` round-robin across matching files, and HTML/DOCX search line numbers map back to the underlying HTML source lines read by `read_file`. `Cmd+P` Quick Open and `Cmd+F` Find in document remain available. |
 | Agent context | Always bound to the conversation's project. |
 | External MCP | Select one authorized registered project explicitly. |
 | Tool search without an explicit mode | Keyword search. A request for the retired `semantic` mode gets a clear error naming keyword search; it is never silently changed. |

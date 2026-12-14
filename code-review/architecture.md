@@ -136,10 +136,17 @@ preview, content editing, and rename/delete are separate permissions.
   UTF-8 text independently of document extension membership. Project writes use
   `saveTextFileContent`; Documents keeps its format gate in `saveFileContent`.
   Both use the same bounded, strict UTF-8 snapshots and versioned transaction.
+  Without `baseVersion` or explicit `overwrite: true`, `writeProjectFile`
+  enforces create-only semantics (`baseVersion: 'absent'`, returning `409 FILE_EXISTS`
+  with `currentVersion` when a different file already exists).
   Known binary containers and binary control bytes are refused before text
   replacement; atomic writes preserve existing file permissions. Generic text
   never enters indexing or automatic context merely because a tool can edit it.
   Paths remain literal; tools never complete a filename with a document suffix.
+  `shared/file-match.ts` provides the shared filename/path matching used by Quick
+  Open, Chat `@`, Project Search, and Agent `search_project`; `projectFileCapabilities`
+  in `shared/file-formats.ts` expresses pure per-file UI/context capabilities while
+  Host permission checks remain authoritative.
 - Legacy HTML and TXT share a read-only decoder with the indexing projection.
   UTF-16 BOMs take precedence over HTML charset declarations, then the decoder
   can fall back to Windows-1252. Mutation snapshots remain strict UTF-8. An open

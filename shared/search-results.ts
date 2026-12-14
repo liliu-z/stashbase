@@ -37,6 +37,13 @@ export interface SearchHit {
   score: number;
 }
 
+/** A filename/path match returned alongside keyword content hits. */
+export interface ProjectFileMatch {
+  fileName: string;
+  folder: string;
+  path: string;
+}
+
 /** One keyword-hit file from an explicit Folder query, as the
  *  `/api/keyword-search` response carries it. `folder` retains the selected
  *  member identity so a caller can open the result directly. */

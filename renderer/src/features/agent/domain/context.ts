@@ -9,6 +9,7 @@ import {
   viewerFormatOfPath,
   type ViewerFormat,
 } from '@/contracts/file-formats';
+import { matchFilePath } from '@/contracts/file-match';
 import type { AgentScope } from '@/features/agent/domain/session';
 import { isExternalSource } from '@/shared/domain/external-source';
 import { PASSAGE_QUOTE_LIMIT } from '@/shared/domain/passage';
@@ -139,23 +140,9 @@ export interface MentionSuggestion {
   format?: ViewerFormat;
 }
 
-function normalizeMentionText(value: string): string {
-  return value
-    .normalize('NFKD')
-    .toLowerCase()
-    .replace(/[\p{M}\p{P}\p{Z}]+/gu, '');
-}
-
-function mentionScore(path: string, query: string): number | null {
-  if (!query) return 5;
-  const fileName = normalizeMentionText(basePathName(path));
-  const lowerPath = normalizeMentionText(path);
-  if (fileName === query) return 0;
-  if (fileName.startsWith(query)) return 1;
-  if (fileName.includes(query)) return 2;
-  if (lowerPath.startsWith(query)) return 3;
-  if (lowerPath.includes(query)) return 4;
-  return null;
+function mentionTier(path: string, query: string): number | null {
+  if (!query.trim()) return 6;
+  return matchFilePath(path, query)?.tier ?? null;
 }
 
 function comparePaths(a: string, b: string): number {
@@ -173,7 +160,6 @@ export function rankMentionSuggestions(
 ): MentionSuggestion[] {
   if (!listing) return [];
   const open = new Set(openPaths);
-  const needle = normalizeMentionText(query);
   const suggestions: MentionSuggestion[] = [
     ...listing.files.map((file) => ({
       format: file.format,
@@ -183,7 +169,7 @@ export function rankMentionSuggestions(
     ...listing.folders.map((path) => ({ kind: 'folder' as const, path })),
   ];
   const ranked = suggestions
-    .map((suggestion) => ({ score: mentionScore(suggestion.path, needle), suggestion }))
+    .map((suggestion) => ({ score: mentionTier(suggestion.path, query), suggestion }))
     .filter(
       (candidate): candidate is { score: number; suggestion: MentionSuggestion } =>
         candidate.score !== null,
