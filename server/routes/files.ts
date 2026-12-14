@@ -11,7 +11,7 @@ import {
 } from '../active-file-operations.ts';
 import { getCurrentFolderBasename, resolveSafeAsync, sanitizeFilename } from '../file-paths.ts';
 import { listFilesAndFoldersAsync } from '../file-listing.ts';
-import { detectEditableTextFormat, detectViewerFormat, isDelimitedTextFile, isNoteName } from '../format.ts';
+import { detectEditableTextFormat, detectFormat, detectViewerFormat, isDelimitedTextFile, isNoteName } from '../format.ts';
 import { getWorkspacePreferences } from '../app-config.ts';
 import {
   exactRegisteredFolderRootAsync,
@@ -352,7 +352,7 @@ export function mount(
         // via `/asset/*`, but they're not viewable through this route —
         // a `readTextAsync` of binary bytes would otherwise hand the editor
         // garbled UTF-8 to render.
-        const format = detectEditableTextFormat(name);
+        const format = detectFormat(name) ?? (isDelimitedTextFile(name) ? 'csv' : null);
         if (!format) return res.status(415).json({ error: 'unsupported format' });
         let snapshot;
         try {
