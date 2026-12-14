@@ -54,7 +54,9 @@ Those instructions also say how to write math: `$...$` inline, with no space
 just inside the dollar signs, `$$` blocks for display, and dollar amounts as
 ordinary text. This applies to replies and Markdown file writes. Text the user
 will paste elsewhere as is, such as a drafted post or email, goes in a fenced
-block in the reply, so Chat's block Copy takes exactly that text.
+block in the reply, so Chat's block Copy takes exactly that text. Fenced
+`mermaid` blocks in Chat replies render as diagrams while retaining raw-source
+Copy and a source toggle.
 
 ## Voice Typing
 
