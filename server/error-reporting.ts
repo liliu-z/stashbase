@@ -264,17 +264,23 @@ function toolFailureKind(content: string): NonNullable<NonNullable<ErrorContext[
 }
 
 function toolFailurePrefix(content: string): NonNullable<NonNullable<ErrorContext['context']>['tool_failure_kind']> {
-  const prefix = content.slice(0, 256).trimStart().replace(/^Error:\s*/i, '');
-  if (/^EDIT_MISMATCH\b/.test(prefix)) return 'edit_mismatch';
-  if (/^EDIT_AMBIGUOUS\b/.test(prefix)) return 'edit_ambiguous';
-  if (/^FILE_CHANGED\b/.test(prefix)) return 'version_conflict';
-  if (/^(PATH_[A-Z_]+|PROJECT_PATH_OUTSIDE|PROJECT_SCOPE_MISMATCH|FOLDER_REQUIRED|FILE_PATH_REQUIRED|DERIVED_NOTE_HIDDEN|DERIVED_PATH_FORBIDDEN|SESSION_UNAVAILABLE)\b/.test(prefix)) return 'path_rejected';
-  if (/^(UNSUPPORTED_FORMAT|NOT_REGULAR_FILE|FILE_TOO_LARGE|INVALID_UTF8|BINARY_FILE)\b/.test(prefix)) return 'unsupported_file';
-  if (/^INVALID_(ARGUMENTS|TEXT_CONTENT|FILE_WRITE)\b/.test(prefix)) return 'invalid_arguments';
-  if (/^(ENOENT\b|FILE_NOT_FOUND\b|file not found\b|no such file or directory\b)/i.test(prefix)) return 'not_found';
-  if (/^(EACCES\b|EPERM\b|permission denied\b|access denied\b)/i.test(prefix)) return 'permission_denied';
-  if (/^(invalid (arguments|parameters)\b|validation error\b)/i.test(prefix)) return 'invalid_arguments';
-  if (/^(ETIMEDOUT\b|timeout\b|(?:operation|request|tool) timed out\b)/i.test(prefix)) return 'timeout';
+  let prefix = content.slice(0, 256).trimStart().replace(/^Error:\s*/i, '');
+  const mcp = prefix.match(/^MCP error (-?\d+):\s*/i);
+  if (mcp) prefix = prefix.slice(mcp[0].length).trimStart().replace(/^Error:\s*/i, '');
+  if (/^(CONVERSION_NOT_READY|CONVERSION_FAILED)\b/.test(prefix)) return 'conversion_unavailable';
+  if (/^(Tool execution aborted|Operation (?:was )?aborted|Aborted|Cancelled)\b/i.test(prefix)) return 'cancelled';
+  if (/^(EDIT_MISMATCH\b|old_text not found\b|oldString not found\b)/i.test(prefix)) return 'edit_mismatch';
+  if (/^(EDIT_AMBIGUOUS\b|old_text matched multiple times\b|oldString found multiple times\b|Found multiple matches\b)/i.test(prefix)) return 'edit_ambiguous';
+  if (/^(FILE_CHANGED\b|EEXIST\b|target exists\b|(?:file )?already exists\b|You must read the file\b|File has been modified since\b)/i.test(prefix)) return 'version_conflict';
+  if (/^(PATH_[A-Z_]+|PROJECT_PATH_OUTSIDE|PROJECT_SCOPE_MISMATCH|FOLDER_REQUIRED|FILE_PATH_REQUIRED|DERIVED_NOTE_HIDDEN|DERIVED_PATH_FORBIDDEN|SESSION_UNAVAILABLE|move_file currently supports moves within the same folder only|new_path must keep)\b/.test(prefix)) return 'path_rejected';
+  if (/^(UNSUPPORTED_FORMAT|NOT_REGULAR_FILE|FILE_TOO_LARGE|INVALID_UTF8|BINARY_FILE|EISDIR\b|Cannot read binary file\b)/i.test(prefix)) return 'unsupported_file';
+  if (/^(INVALID_(?:ARGUMENTS|TEXT_CONTENT|FILE_WRITE|SEARCH_TYPES|SEARCH_MODE)|SEMANTIC_SEARCH_RETIRED)\b/.test(prefix)) return 'invalid_arguments';
+  if (/^(ENOENT\b|FILE_NOT_FOUND\b|FOLDER_NOT_FOUND\b|(?:file|directory) not found\b|not found\b|no such file or directory\b)/i.test(prefix)) return 'not_found';
+  if (/^(EACCES\b|EPERM\b|permission denied\b|access denied\b|permission rejected\b|(?:the )?user (?:rejected|denied|declined|doesn't want to proceed)\b|rejected by user\b)/i.test(prefix)) return 'permission_denied';
+  if (/^(invalid (?:arguments|parameters)\b|validation error\b|unknown tool:|`?query`? (?:is )?required\b|path required\b|must be a positive integer\b)/i.test(prefix)) return 'invalid_arguments';
+  if (/^(ETIMEDOUT\b|timeout\b|(?:operation|request|tool|command) timed out\b|timed out after\b)/i.test(prefix)) return 'timeout';
+  if (/^(Command failed\b|Command exited with\b|Process exited with\b|Exit code\s+\d+\b)/i.test(prefix)) return 'command_failed';
+  if (mcp?.[1] === '-32602') return 'invalid_arguments';
   return 'unknown';
 }
 

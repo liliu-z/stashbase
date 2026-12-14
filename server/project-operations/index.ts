@@ -111,7 +111,12 @@ export function createProjectOperations(
 ): ProjectOperations {
   const deps = { ...productionDependencies, ...overrides };
   type FileOperation = Extract<TelemetryEvent, { event: 'project_file_operation' }>;
-  const fileOperation = async <T>(operation: FileOperation['operation'], work: () => Promise<T>, changed?: (result: T) => boolean): Promise<T> => {
+  const fileOperation = async <T>(
+    operation: FileOperation['operation'],
+    work: () => Promise<T>,
+    changed?: (result: T) => boolean,
+    signal?: AbortSignal,
+  ): Promise<T> => {
     // Capture the initiating identity and caller before file I/O can yield.
     const record = deps.scopedTelemetry();
     const origin = deps.fileOperationOrigin();
@@ -121,15 +126,17 @@ export function createProjectOperations(
         ...(changed ? { changed: changed(result) } : {}) });
       return result;
     } catch (error) {
-      record({ event: 'project_file_operation', operation, ...origin,
-        outcome: error instanceof ProjectOperationError && error.code === 'FILE_CHANGED' ? 'conflict' : 'failed' });
+      if (!signal?.aborted) {
+        record({ event: 'project_file_operation', operation, ...origin,
+          outcome: error instanceof ProjectOperationError && error.code === 'FILE_CHANGED' ? 'conflict' : 'failed' });
+      }
       throw error;
     }
   };
   return {
     info: async () => deps.getProjectInfo(),
 
-    async search({
+    search({
       query,
       topK = 8,
       folder,
@@ -140,43 +147,45 @@ export function createProjectOperations(
       agentSessionId,
       windowId,
     }, signal) {
-      const trimmedQuery = query.trim();
-      if (!trimmedQuery) throw routeError('query required', 400);
-      if (folder != null && typeof folder !== 'string') throw routeError('folder must be a string', 400);
-      if (pathPrefix != null && typeof pathPrefix !== 'string') throw routeError('path_prefix must be a string', 400);
-      folder = folder?.trim() ? folder : undefined;
-      // Scope must come from caller identity, never the app-wide sole active
-      // turn: an unrelated external MCP client may search concurrently.
-      const session = attributedRequestSession(agentSessionId, windowId);
-      if (!session && (agentSessionId != null || (windowId != null && !folder))) {
-        throw routeError('search session is no longer available or is ambiguous', 409);
-      }
-      const defaultFolder = session?.boundFolder() ?? undefined;
-      if (session && !defaultFolder) {
-        throw routeError('Open a project before searching its files.', 400, 'FOLDER_REQUIRED');
-      }
-      const scope = await deps.normalizeSearchScope(folder || defaultFolder, pathPrefix);
-      if (defaultFolder && !filesystemPath.equal(scope.folderRoot, defaultFolder)) {
-        throw routeError('Search must stay in the conversation project.', 403, 'PROJECT_SCOPE_MISMATCH');
-      }
-      const result = await deps.retrieval.search({
-        query: trimmedQuery,
-        topK,
-        folderRoot: scope.folderRoot,
-        pathPrefix: scope.pathPrefix,
-        types,
-        caseStrict,
-        wholeWord,
-        ...(signal ? { signal } : {}),
-      });
-      return {
-        folder: scope.folderRoot,
-        hits: searchHitsFromEvidence(
-          session ? result.evidence.filter(hit => !isSensitiveAgentReadPath(hit.sourcePath)) : result.evidence,
-          [scope.folderRoot],
-        ),
-        ...(result.truncated ? { truncated: true } : {}),
-      };
+      return fileOperation('search', async () => {
+        const trimmedQuery = query.trim();
+        if (!trimmedQuery) throw routeError('query required', 400);
+        if (folder != null && typeof folder !== 'string') throw routeError('folder must be a string', 400);
+        if (pathPrefix != null && typeof pathPrefix !== 'string') throw routeError('path_prefix must be a string', 400);
+        folder = folder?.trim() ? folder : undefined;
+        // Scope must come from caller identity, never the app-wide sole active
+        // turn: an unrelated external MCP client may search concurrently.
+        const session = attributedRequestSession(agentSessionId, windowId);
+        if (!session && (agentSessionId != null || (windowId != null && !folder))) {
+          throw routeError('search session is no longer available or is ambiguous', 409);
+        }
+        const defaultFolder = session?.boundFolder() ?? undefined;
+        if (session && !defaultFolder) {
+          throw routeError('Open a project before searching its files.', 400, 'FOLDER_REQUIRED');
+        }
+        const scope = await deps.normalizeSearchScope(folder || defaultFolder, pathPrefix);
+        if (defaultFolder && !filesystemPath.equal(scope.folderRoot, defaultFolder)) {
+          throw routeError('Search must stay in the conversation project.', 403, 'PROJECT_SCOPE_MISMATCH');
+        }
+        const result = await deps.retrieval.search({
+          query: trimmedQuery,
+          topK,
+          folderRoot: scope.folderRoot,
+          pathPrefix: scope.pathPrefix,
+          types,
+          caseStrict,
+          wholeWord,
+          ...(signal ? { signal } : {}),
+        });
+        return {
+          folder: scope.folderRoot,
+          hits: searchHitsFromEvidence(
+            session ? result.evidence.filter(hit => !isSensitiveAgentReadPath(hit.sourcePath)) : result.evidence,
+            [scope.folderRoot],
+          ),
+          ...(result.truncated ? { truncated: true } : {}),
+        };
+      }, undefined, signal);
     },
 
     async keywordSearch({ query, caseStrict, wholeWord, folder, pathPrefix }, signal) {
@@ -204,7 +213,7 @@ export function createProjectOperations(
 
     createProject: (input) => asProjectOperation(() => deps.createProject(input)),
 
-    listDirectory: (path) => asProjectOperation(() => deps.listDirectory(path)),
+    listDirectory: (path) => fileOperation('list', () => deps.listDirectory(path)),
     read: (path, range) => fileOperation('read', () => deps.read(path, range)),
     createInteractiveNote: (input) => asProjectOperation(() => deps.createInteractiveNote(input)),
     write: ({ path, content, baseVersion }) => fileOperation('write', () => {
@@ -217,8 +226,8 @@ export function createProjectOperations(
       return deps.edit(path, oldText, newText, { replaceAll, baseVersion });
     }, (result) => result.changed),
     // Agents move the same ordinary files Files can, as they already delete them.
-    move: ({ path, newPath, cascade }) => asProjectOperation(() => deps.move(path, newPath, { cascade, allowOpaque: true })),
-    delete: (path) => asProjectOperation(() => deps.delete(path)),
+    move: ({ path, newPath, cascade }) => fileOperation('move', () => deps.move(path, newPath, { cascade, allowOpaque: true })),
+    delete: (path) => fileOperation('delete', () => deps.delete(path)),
   };
 }
 
@@ -227,6 +236,7 @@ async function asProjectOperation<T>(work: () => Promise<T>): Promise<T> {
     return await work();
   } catch (error: unknown) {
     if (error instanceof ProjectOperationError) throw error;
+    if (error instanceof Error && error.name === 'AbortError') throw error;
     const code = typeof (error as { code?: unknown })?.code === 'string'
       ? (error as { code: string }).code
       : undefined;

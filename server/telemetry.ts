@@ -156,7 +156,12 @@ export function createTelemetry(options: {
     }
     if ('context' in payload.properties && payload.properties.context) payload.properties.context = sanitizeContext(payload.properties.context);
     if ('termination' in payload.properties && payload.properties.termination) payload.properties.termination = sanitizeTermination(payload.properties.termination);
-    if ('operation' in payload.properties) payload.properties.operation = diagnosticOperation(payload.properties.operation);
+    if (
+      (payload.event === 'application_error' || payload.event === 'application_warning' || payload.event === 'native_lifecycle')
+      && 'operation' in payload.properties
+    ) {
+      payload.properties.operation = diagnosticOperation(payload.properties.operation);
+    }
     return JSON.stringify(payload);
   };
   const send = async (batch: string[], controller: AbortController, gallery = false): Promise<'delivered' | 'rejected' | 'transport_failed' | 'event_deferred'> => {

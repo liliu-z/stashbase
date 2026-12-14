@@ -8,7 +8,7 @@ export function mount(app: express.Express, service = telemetry): void {
     try { res.json(service.preferences()); } catch (error) { sendError(res, error); }
   });
   app.get('/api/telemetry/delivery', (_req, res) => {
-    res.json({ delivery: service.delivery(), write_diagnostics: null });
+    res.json({ delivery: service.delivery() });
   });
   app.put('/api/telemetry', (req, res) => {
     const parsed = telemetryPreferencesRequestSchema.safeParse(req.body);

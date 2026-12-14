@@ -64,8 +64,7 @@ in provider history; absence is not evidence of source use.
 | `agent_connection_reattached` | Host accepts a replacement transport and its replay cursor | `runtime`, available `turn_id`, old and new connection IDs and replay frame count |
 | `http_request_lifecycle` | Host observes a slow local JSON request or a response closing before completion | `request_id`, `state`: pending / finished / closed, `elapsed_ms`, `headers_sent`, optional `http_status`, method, route template and available host instance ID |
 | `document_write_result` | Versioned editor save settles | `outcome`; success includes `changed` |
-| `project_file_operation` | Shared project file read, write or edit settles | `operation`, `origin`, `outcome`, optional runtime and turn/request correlation; writes/edits include `operation_id`, temporary target identity/relation, failure classification and `diagnostic_id` when captured; successes include `changed` |
-| `write_diagnostic_delivery` | Restricted write attachment storage/delivery observation | `diagnostic_id`, `status`, `completeness`, occurrence count; no paths or content |
+| `project_file_operation` | Shared project file operation (`read`, `write`, `edit`, `list`, `search`, `move` or `delete`) settles | `operation`, `origin`, `outcome`, optional runtime and turn/request correlation; write/edit successes include `changed` |
 | `account_login_started` | A browser sign-in flow starts | None |
 | `account_login_result` | Sign-in completes or fails | `outcome` |
 | `account_signed_out` | Local account is signed out | None |
@@ -96,14 +95,16 @@ keys, text, coordinates or document messages. Scripted DOM events, automatic
 page changes and background frames do not establish engagement. Browser-only
 development lacks this Electron bridge.
 
-`project_file_operation` measures the shared project operation boundary. A live
+`project_file_operation` measures the shared project operation boundary
+(`read`, `write`, `edit`, `list`, `search`, `move`, and `delete`). A live
 attributed Agent session supplies `origin: agent` and its runtime; otherwise the
 accepted transport supplies `mcp` or `http`. Successful writes/edits use the
 actual source transaction's `changed` result. An edit's internal read is not
-counted again. Paths, content and content hashes are absent. Native runtime
-filesystem operations and shell commands that bypass this boundary remain
-outside these file-operation counts. These operations describe workload and
-observed source changes; they do not establish human foreground activity.
+counted again, and cancelled searches do not emit a failure. Paths, content,
+content hashes and separate write-diagnostic attachments are absent. Native
+runtime filesystem operations and shell commands that bypass this boundary
+remain outside these file-operation counts. These operations describe workload
+and observed source changes; they do not establish human foreground activity.
 
 Runtime values are stashbase, claude, codex and antigravity. Outcomes are success, failed,
 cancelled or blocked; saves use conflict. Agent turns additionally use interrupted when execution continuity was lost without a confirmed result. Durations are under 10 seconds,
@@ -218,10 +219,14 @@ proximity alone does not establish their cause.
 An agent error immediately followed by an exit with the same explanation is
 one diagnostic with the original cause; both notifications still reach the UI.
 
-Tool failures report only fixed failure categories. Explicit codes and message
-prefixes, including bounded structured native error envelopes, are classified
-locally; tool output and document content are never included in those reports.
-Unrecognized failures stay `unknown`, and a tool failure alone is not a failed turn.
+Tool failures report only fixed failure categories (`not_found`,
+`permission_denied`, `invalid_arguments`, `timeout`, `path_rejected`,
+`edit_mismatch`, `edit_ambiguous`, `version_conflict`, `unsupported_file`,
+`conversion_unavailable`, `cancelled`, `command_failed`, or `unknown`). Explicit
+codes and message prefixes, including MCP JSON-RPC error wrappers and bounded
+structured native error envelopes, are classified locally; tool output and
+document content are never included in those reports. Unrecognized failures stay
+`unknown`, and a tool failure alone is not a failed turn.
 
 An identical diagnostic is reported when first seen. Repeats within its window
 (one minute for errors, ten minutes for warnings) are counted locally and sent as

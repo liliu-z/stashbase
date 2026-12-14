@@ -116,6 +116,7 @@ test('file outcomes retain the initiating identity and request while an account 
   const outcomes = events.filter((event) => event.event === 'project_file_operation');
   assert.equal(outcomes.length, 1);
   assert.equal(outcomes[0].distinct_id, initiatingAnonymousId);
+  assert.equal(outcomes[0].properties.operation, 'write');
   assert.equal(outcomes[0].properties.request_id, scope.request_id);
   assert.equal(outcomes[0].properties.turn_id, scope.turn_id);
   assert.equal(outcomes[0].properties.changed, true);
@@ -127,6 +128,60 @@ test('file outcomes retain the initiating identity and request while an account 
   await operations.write({ path: '/private/project/draft.md', content: 'still saved' });
   await new Promise<void>((resolve) => setImmediate(resolve));
   assert.equal(events.filter((event) => event.event === 'project_file_operation').length, 1);
+});
+
+test('project file operations preserve their operation names through outbound delivery', async (t) => {
+  let config: AppConfigFile = {};
+  const events: Array<{ event: string; properties: Record<string, unknown> }> = [];
+  const service = createTelemetry({
+    available: true, distribution: 'source', projectToken: 'test', host: 'https://example.test', version: 'test', os: 'linux',
+    read: () => structuredClone(config), write: (next) => { config = structuredClone(next); },
+    fetch: async (_url, init) => {
+      events.push(...JSON.parse(String(init?.body)).batch);
+      return new Response(null, { status: 200 });
+    },
+  });
+  t.after(() => service.close());
+  const operations = createProjectOperations({
+    scopedTelemetry: () => service.scoped(),
+    fileOperationOrigin: () => ({ origin: 'mcp' }),
+    normalizeSearchScope: normalizeFolder,
+    retrieval: {
+      search: async ({ signal }) => {
+        if (signal?.aborted) throw Object.assign(new Error('Aborted'), { name: 'AbortError' });
+        return { evidence: [], availability: { state: 'ready' as const }, truncated: false };
+      },
+    },
+    listDirectory: async () => ({ path: '/project', entries: [] }),
+    read: async () => ({ path: '/project/a.md', format: 'md', content: 'body' }),
+    write: async () => ({ path: '/project/a.md', version: 'v1', changed: true }),
+    edit: async () => ({ path: '/project/a.md', version: 'v2', changed: true, replacements: 1 }),
+    move: async () => ({ path: '/project/b.md', oldPath: '/project/a.md', linksUpdated: 0 }),
+    delete: async () => ({ path: '/project/b.md', alreadyGone: false }),
+  });
+  await operations.listDirectory('/project');
+  await operations.search({ query: 'hello', folder: '/project' });
+  const cancelled = new AbortController();
+  cancelled.abort();
+  await assert.rejects(operations.search({ query: 'hello', folder: '/project' }, cancelled.signal), { name: 'AbortError' });
+  await operations.read('/project/a.md');
+  await operations.write({ path: '/project/a.md', content: 'body' });
+  await operations.edit({ path: '/project/a.md', oldText: 'body', newText: 'next' });
+  await operations.move({ path: '/project/a.md', newPath: '/project/b.md', cascade: true });
+  await operations.delete('/project/b.md');
+  await service.flush();
+  assert.deepEqual(
+    events.filter((event) => event.event === 'project_file_operation').map((event) => [event.properties.operation, event.properties.outcome]),
+    [
+      ['list', 'success'],
+      ['search', 'success'],
+      ['read', 'success'],
+      ['write', 'success'],
+      ['edit', 'success'],
+      ['move', 'success'],
+      ['delete', 'success'],
+    ],
+  );
 });
 
 test('Project Operations defaults search to the attributed Folder', async (t) => {
