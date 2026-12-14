@@ -353,9 +353,10 @@ describe('Agent context composer', () => {
     expect(session.store.getState().context).toEqual([]);
   });
 
-  it('includes the current document in a follow-up sent to the running turn', async () => {
-    const { field, port, session } = renderComposer({
-      activeSource: { folderPath: SCOPE.path, path: 'notes.md' },
+  it('queues mid-turn submits consistently on steering runtimes and steers with the captured document on Send now', async () => {
+    const notes = { folderPath: SCOPE.path, path: 'notes.md' };
+    const { field, port, session, showDocument } = renderComposer({
+      activeSource: notes,
       status: 'streaming',
       steering: true,
     });
@@ -364,7 +365,14 @@ describe('Agent context composer', () => {
     act(() => port.listeners[0]?.onEvent({ kind: 'turn-started' }));
     expect(screen.getByRole('button', { name: 'Stop' })).not.toBeNull();
     typeInto(field, 'Use this page too');
-    await userEvent.click(screen.getByRole('button', { name: 'Send now' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Queue message' }));
+    expect(session.store.getState().queuedPrompts.map((item) => item.text)).toEqual([
+      'Use this page too',
+    ]);
+    showDocument(notes);
+    await userEvent.click(
+      screen.getByRole('button', { name: 'Send queued message now: Use this page too' }),
+    );
 
     await waitFor(() =>
       expect(port.sent).toContainEqual(

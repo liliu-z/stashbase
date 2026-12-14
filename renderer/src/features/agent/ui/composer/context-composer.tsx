@@ -282,12 +282,7 @@ export function AgentContextComposer({
   const canSteerQueued = (item: QueuedMessage): boolean => {
     const entry = queuedPrompts.find((queued) => queued.id === item.id);
     return Boolean(
-      status === 'streaming' &&
-      onSteer &&
-      entry &&
-      entry.context.length === 0 &&
-      !entry.skill &&
-      item.text.trim().length > 0,
+      status === 'streaming' && onSteer && entry && !entry.skill && item.text.trim().length > 0,
     );
   };
   const canSendQueuedNow = (item: QueuedMessage): boolean => {
@@ -393,13 +388,6 @@ export function AgentContextComposer({
               meta?.queuedId ? { queuedId: meta.queuedId } : undefined,
             );
           }}
-          onSteer={
-            onSteer &&
-            ((text) => {
-              currentSource.capture();
-              onSteer(text);
-            })
-          }
           onStop={onStop}
           onValueChange={session.setDraft}
           placeholder={placeholder}

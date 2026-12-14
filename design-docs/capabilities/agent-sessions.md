@@ -99,16 +99,19 @@ their actual capabilities through this common experience.
 
 ### Turns, Queues, and Continuity
 
-- One turn runs per chat. Queued follow-ups advance automatically after a
-  completed turn. **Stop** ends the running turn and pauses the queue (keeping
-  queued items intact to edit, reorder, remove, send individually, or resume
-  explicitly via **Resume**). Operating on queued items never clears or mixes in
-  the composer's current draft. Failure, refusal, or expired disconnect also
-  holds the queue.
-- Runtimes that support mid-turn follow-ups (Claude, Codex) absorb them into the
-  active turn unless explicitly queued (skills always queue); unread follow-ups
-  return to the queue head when the turn stops or ends. Waiting on a background
-  subagent remains part of the active turn.
+- One turn runs per chat. Submitting a message while a turn is running queues it
+  consistently across every runtime. Queued items edit in place (preserving
+  order and holding automatic advancement while editing), reorder, delete, and
+  dispatch immediately via **Send now (`→`)** without disturbing the composer's
+  current draft. Queued follow-ups advance automatically after a completed turn;
+  **Stop**, failure, refusal, or expired disconnect holds the queue until the
+  user sends an item explicitly.
+- On runtimes that support mid-turn follow-ups (Claude, Codex), **Send now**
+  steers a non-skill queued item directly into the active turn (unread
+  follow-ups return to the queue head when the turn stops or ends); on runtimes
+  without mid-turn steering (Antigravity, StashBase Agent), **Send now**
+  interrupts the current turn and dispatches that item once cancellation
+  settles. Waiting on a background subagent remains part of the active turn.
 - A ready chat keeps its native session alive for 30 seconds on unexpected
   window disconnect, replaying missed events on reconnect. Approvals and Stop
   require host receipt confirmation; expired or unconfirmed disconnects surface
