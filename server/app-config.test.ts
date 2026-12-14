@@ -11,6 +11,7 @@ import {
   normalizeWorkspacePreferences,
   type AppConfigFile,
 } from './app-config.ts';
+import { filesystemPath } from './filesystem-path.ts';
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -125,6 +126,7 @@ test('retired folder metadata does not escape project APIs or survive a membersh
   const configDir = path.join(home, '.stashbase');
   const configPath = path.join(configDir, 'config.json');
   const member = path.join(home, 'member');
+  const expectedMember = filesystemPath.absolute(member);
   const openedAt = '2026-08-17T00:00:00.000Z';
   fs.mkdirSync(configDir);
   fs.mkdirSync(member);
@@ -145,11 +147,11 @@ test('retired folder metadata does not escape project APIs or survive a membersh
       const folder = await import('./server/folder.ts');
       const project = await import('./server/project-info.ts');
       assert.deepEqual(folder.getRecentFolders(), [{
-        path: ${JSON.stringify(member)},
+        path: ${JSON.stringify(expectedMember)},
         openedAt: ${JSON.stringify(openedAt)},
       }]);
       assert.deepEqual(await folder.getRecentFoldersAsync(), [{
-        path: ${JSON.stringify(member)},
+        path: ${JSON.stringify(expectedMember)},
         openedAt: ${JSON.stringify(openedAt)},
       }]);
       assert.deepEqual(Object.keys(project.getProjectInfo().folders[0]).sort(), ['name', 'path']);
@@ -157,7 +159,7 @@ test('retired folder metadata does not escape project APIs or survive a membersh
       const persisted = JSON.parse(fs.readFileSync(${JSON.stringify(configPath)}, 'utf8')).recentFolders;
       assert.equal(persisted.length, 1);
       assert.deepEqual(Object.keys(persisted[0]).sort(), ['openedAt', 'path']);
-      assert.equal(persisted[0].path, ${JSON.stringify(member)});
+      assert.equal(persisted[0].path, ${JSON.stringify(expectedMember)});
     `);
     assert.equal(result.status, 0, result.stderr);
   } finally {

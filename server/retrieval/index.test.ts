@@ -97,7 +97,7 @@ test('Retrieval matches filenames and content in a single directory traversal (i
   const origReaddir = fs.promises.readdir;
   const readdirMock = t.mock.method(fs.promises, 'readdir', async (...args: Parameters<typeof origReaddir>) => {
     const target = String(args[0]);
-    if (target.startsWith(root)) readdirCalls += 1;
+    if (filesystemPath.contains(root, target)) readdirCalls += 1;
     return origReaddir(...args);
   });
 

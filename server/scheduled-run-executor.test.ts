@@ -4,6 +4,7 @@ import type { AppConfigFile } from './app-config.ts';
 import type { AgentAdapter, AgentConnectionOptions } from './agent-contract.ts';
 import type { AgentRuntimeSocket } from './agent-socket-continuity.ts';
 import { createScheduledTaskStore } from './scheduled-tasks.ts';
+import { filesystemPath } from './filesystem-path.ts';
 import {
   buildScheduledPrompt,
   executeHeadlessScheduledRun,
@@ -73,7 +74,7 @@ test('headless scheduled executor runs in turbo mode, records summary, and renam
 
   assert.equal(received[0]?.access, 'turbo');
   assert.equal(received[0]?.folder, root);
-  assert.equal(receivedPrompt, 'Draft the daily brief.\n\nAttached files:\n- /projects/brief/notes.md');
+  assert.equal(receivedPrompt, `Draft the daily brief.\n\nAttached files:\n- ${filesystemPath.join(root, 'notes.md')}`);
   assert.deepEqual(result, {
     status: 'completed',
     sessionId: 'sess-99',
@@ -224,5 +225,5 @@ test('buildScheduledPrompt formats derived PDF and spaced file references like o
   );
 
   const fileOnly = buildScheduledPrompt('/projects/work', '', ['workflows/daily.md']);
-  assert.equal(fileOnly, 'Follow the attached files.\n\nAttached files:\n- /projects/work/workflows/daily.md');
+  assert.equal(fileOnly, `Follow the attached files.\n\nAttached files:\n- ${filesystemPath.join('/projects/work', 'workflows/daily.md')}`);
 });
