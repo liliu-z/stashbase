@@ -194,3 +194,38 @@ test('entity-spelled query and fragment delimiters retain their original bytes',
   const plan = await runWithFolderRoot(root, () => planRenameLinksAsync([{ kind: 'file', old: 'old.md', new: 'new.md' }]));
   assert.equal(plan[0]?.newContent, '<a href="new.md&#63;view=a&amp;b=2&#35;part">n</a>');
 });
+
+test('renaming a referenced file updates structured files[] and exact @mentions in .schedules.json while keeping prose and unknown fields intact', async () => {
+  const root = fs.mkdtempSync(path.join(scratch, 'project-'));
+  fs.writeFileSync(path.join(root, 'guide.md'), '# Guide\n');
+  fs.writeFileSync(path.join(root, 'index.md'), 'See [Guide](guide.md).\n');
+  fs.writeFileSync(
+    path.join(root, '.schedules.json'),
+    JSON.stringify({
+      version: 1,
+      templateNote: 'keep-me',
+      tasks: [
+        {
+          id: 'daily',
+          name: 'Daily',
+          time: '08:00',
+          prompt: 'Follow @guide.md and keep prose mentioning guide.md untouched.',
+          files: ['guide.md'],
+          customField: true,
+        },
+      ],
+    }, null, 2),
+  );
+  const plan = await runWithFolderRoot(root, () =>
+    planRenameLinksAsync([{ kind: 'file', old: 'guide.md', new: 'rules.md' }]),
+  );
+  assert.deepEqual(plan.map((entry) => entry.fromName), ['index.md', '.schedules.json']);
+  const updatedSchedule = JSON.parse(plan[1]!.newContent);
+  assert.equal(updatedSchedule.templateNote, 'keep-me');
+  assert.equal(updatedSchedule.tasks[0].customField, true);
+  assert.deepEqual(updatedSchedule.tasks[0].files, ['rules.md']);
+  assert.equal(
+    updatedSchedule.tasks[0].prompt,
+    'Follow @rules.md and keep prose mentioning guide.md untouched.',
+  );
+});

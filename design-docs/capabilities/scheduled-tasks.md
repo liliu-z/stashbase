@@ -40,8 +40,13 @@ hidden window. Protected project write guards (such as `.git` and `.stashbase`)
 remain enforced.
 
 - The host resolves the task's Agent, preferred model, and named `@file`
-  references before starting; a missing file or unready Agent fails the run
-  immediately with a clear reason beside the task.
+  references through the same file-context resolution (`Attached files:`) used
+  by ordinary Chat before starting; a missing or unavailable file (such as an
+  undownloaded cloud placeholder) or unready Agent fails the run immediately
+  with a clear reason beside the task. Renaming or moving a referenced file
+  updates structured `files[]` references (and exact `@path` mention tokens) in
+  `.schedules.json` alongside Markdown/HTML links while leaving unrelated prose
+  and unknown fields intact.
 - Its title is the task's name and the day, such as "Daily brief · Oct 16",
   saved onto the native conversation history so the reader can open and review
   it from Chat at any time.

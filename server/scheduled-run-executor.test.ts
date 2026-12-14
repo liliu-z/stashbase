@@ -4,7 +4,11 @@ import type { AppConfigFile } from './app-config.ts';
 import type { AgentAdapter, AgentConnectionOptions } from './agent-contract.ts';
 import type { AgentRuntimeSocket } from './agent-socket-continuity.ts';
 import { createScheduledTaskStore } from './scheduled-tasks.ts';
-import { executeHeadlessScheduledRun, startHeadlessScheduledRun } from './scheduled-run-executor.ts';
+import {
+  buildScheduledPrompt,
+  executeHeadlessScheduledRun,
+  startHeadlessScheduledRun,
+} from './scheduled-run-executor.ts';
 
 function memoryStore() {
   let stored: AppConfigFile = {};
@@ -69,7 +73,7 @@ test('headless scheduled executor runs in turbo mode, records summary, and renam
 
   assert.equal(received[0]?.access, 'turbo');
   assert.equal(received[0]?.folder, root);
-  assert.equal(receivedPrompt, '@notes.md\n\nDraft the daily brief.');
+  assert.equal(receivedPrompt, 'Draft the daily brief.\n\nAttached files:\n- /projects/brief/notes.md');
   assert.deepEqual(result, {
     status: 'completed',
     sessionId: 'sess-99',
@@ -197,4 +201,28 @@ test('a sent run still blocks duplicate claims until it finishes or is stopped',
 
   const next = store.claim(root, 'brief', { trigger: 'manual' });
   assert.equal(next.ok, true);
+});
+
+test('buildScheduledPrompt formats derived PDF and spaced file references like ordinary Chat without duplicating @mentions', () => {
+  const prompt = buildScheduledPrompt(
+    '/projects/work',
+    'Summarize @Research 2026/report.pdf',
+    ['Research 2026/report.pdf', 'Research 2026/report.pdf'],
+    [{
+      path: '/projects/work/Research 2026/report.pdf',
+      folder: 'work',
+      sourcePath: 'Research 2026/report.pdf',
+      kind: 'derived',
+      sourceFormat: 'pdf',
+      available: true,
+      reason: 'Use read_file.',
+    }],
+  );
+  assert.equal(
+    prompt,
+    'Summarize @Research 2026/report.pdf\n\nAttached files:\n- Research 2026/report.pdf (for text context, use mcp__stashbase__read_file with path /projects/work/Research 2026/report.pdf; it returns the derived text representation for this pdf)',
+  );
+
+  const fileOnly = buildScheduledPrompt('/projects/work', '', ['workflows/daily.md']);
+  assert.equal(fileOnly, 'Follow the attached files.\n\nAttached files:\n- /projects/work/workflows/daily.md');
 });

@@ -431,7 +431,67 @@ export async function planRenameLinksAsync(renames: RenameEntry[], skipped: stri
       else if (result.value) out.push(result.value);
     }
   }
+  const schedulePlan = await planScheduledTaskRenamesAsync(renames);
+  if (schedulePlan) out.push(schedulePlan);
   return out;
+}
+
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+/** Update structured `files[]` references (and exact `@path` mention tokens)
+ *  inside `.schedules.json` when a referenced file or folder is moved/renamed.
+ *  Preserves all unknown fields and leaves natural-language prose untouched. */
+async function planScheduledTaskRenamesAsync(renames: RenameEntry[]): Promise<PlanEntry | null> {
+  let snapshot: Awaited<ReturnType<typeof readTextSnapshotAsync>>;
+  try {
+    snapshot = await readTextSnapshotAsync('.schedules.json');
+  } catch {
+    return null;
+  }
+  if (!snapshot) return null;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(snapshot.content);
+  } catch {
+    return null;
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
+  const tasks = (parsed as { tasks?: unknown }).tasks;
+  if (!Array.isArray(tasks)) return null;
+
+  let changes = 0;
+  for (const task of tasks) {
+    if (!task || typeof task !== 'object' || Array.isArray(task)) continue;
+    const record = task as { files?: unknown; prompt?: unknown };
+    if (!Array.isArray(record.files)) continue;
+    const updatedFiles: unknown[] = [];
+    for (const entry of record.files) {
+      if (typeof entry !== 'string') {
+        updatedFiles.push(entry);
+        continue;
+      }
+      const next = applyRenameForward(entry, renames);
+      if (next !== entry) {
+        changes += 1;
+        if (typeof record.prompt === 'string') {
+          const mentionRe = new RegExp(`(^|\\s)@${escapeRegExp(entry)}(?=$|\\s)`, 'gu');
+          record.prompt = record.prompt.replace(mentionRe, (_m, lead: string) => `${lead}@${next}`);
+        }
+      }
+      updatedFiles.push(next);
+    }
+    record.files = updatedFiles;
+  }
+  if (changes === 0) return null;
+  return {
+    fromName: '.schedules.json',
+    toName: '.schedules.json',
+    newContent: `${JSON.stringify(parsed, null, 2)}\n`,
+    changes,
+    baseVersion: snapshot.version,
+  };
 }
 
 export async function applyRenamePlanAsync(plan: PlanEntry[], stopOnFailure = false): Promise<AppliedRenamePlanAsync> {

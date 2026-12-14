@@ -6,7 +6,6 @@
  * Electron window, no Renderer IPC round-trip, and no cross-process state race.
  */
 import { EventEmitter } from 'node:events';
-import fs from 'node:fs';
 import {
   SCHEDULED_TASK_LIMITS,
   type ScheduledTaskDefinitionWire,
@@ -17,9 +16,10 @@ import { ensureAgentMcp } from './agent-mcp.ts';
 import { agentAdapter, agentExecutableFor, runtimeDescriptorFor } from './agent-registry.ts';
 import type { AgentRuntimeSocket } from './agent-socket-continuity.ts';
 import { readAppConfig } from './app-config.ts';
-import { resolveSafeAsync } from './file-paths.ts';
 import { filesystemPath } from './filesystem-path.ts';
 import { runWithFolderRoot } from './folder.ts';
+import type { AgentContextFile } from './project-file-access.ts';
+import { agentContextFile } from './project-file-reader.ts';
 import type { ScheduledTaskStore } from './scheduled-tasks.ts';
 import { trackAgentTurns } from './turn-changes.ts';
 
@@ -50,6 +50,8 @@ export interface HeadlessScheduledRunRequest {
   prompt: string;
   title: string;
   files?: readonly string[];
+  /** Optional host-resolved context metadata for `files`, matching ordinary Chat. */
+  resolvedFiles?: readonly AgentContextFile[];
   model?: string;
   effort?: string;
   startTimeoutMs?: number;
@@ -104,11 +106,50 @@ class InProcessAgentSocket extends EventEmitter implements AgentRuntimeSocket {
   }
 }
 
-function buildScheduledPrompt(prompt: string, files: readonly string[] | undefined): string {
-  const mentions = (files ?? []).map((file) => `@${file}`).join(' ');
+const PREPARED_FORMATS = new Set(['pdf', 'docx', 'audio']);
+
+function formatScheduledContextLine(
+  folderPath: string,
+  file: string,
+  resolved?: AgentContextFile,
+): string {
+  if (resolved?.kind === 'derived') {
+    return `- ${resolved.sourcePath} (for text context, use mcp__stashbase__read_file with path ${resolved.path}; it returns the derived text representation for this ${resolved.sourceFormat})`;
+  }
+  if (resolved && !resolved.available && PREPARED_FORMATS.has(resolved.sourceFormat)) {
+    return `- ${resolved.path} (StashBase text extraction is not ready; read this ${resolved.sourceFormat} directly with native tools)`;
+  }
+  return `- ${resolved?.path ?? filesystemPath.join(folderPath, file)}`;
+}
+
+/**
+ * Formats a scheduled task prompt using the same `Attached files:` suffix as
+ * ordinary Chat (`prompt-context.ts`), deduplicating referenced files without
+ * blindly prepending duplicate `@file` text before the user's prompt.
+ */
+export function buildScheduledPrompt(
+  folderPath: string,
+  prompt: string,
+  files: readonly string[] | undefined,
+  resolvedFiles?: readonly AgentContextFile[],
+): string {
+  const uniqueFiles: string[] = [];
+  const seen = new Set<string>();
+  for (const file of files ?? []) {
+    if (!seen.has(file)) {
+      seen.add(file);
+      uniqueFiles.push(file);
+    }
+  }
+  const bySource = new Map<string, AgentContextFile>();
+  for (const resolved of resolvedFiles ?? []) {
+    bySource.set(resolved.sourcePath, resolved);
+  }
   const trimmed = prompt.trim();
-  if (mentions && trimmed) return `${mentions}\n\n${trimmed}`;
-  return trimmed || mentions;
+  if (uniqueFiles.length === 0) return trimmed;
+  const lines = uniqueFiles.map((file) => formatScheduledContextLine(folderPath, file, bySource.get(file)));
+  const header = trimmed || 'Follow the attached files.';
+  return `${header}\n\nAttached files:\n${lines.join('\n')}`;
 }
 
 function summarizeReply(text: string): string | null {
@@ -138,18 +179,28 @@ function resolveProjectAgentPreferences(folderPath: string, requestedAgent: Agen
   };
 }
 
-async function missingNamedFile(folderPath: string, files: readonly string[]): Promise<boolean> {
-  if (files.length === 0) return false;
+async function resolveNamedFiles(
+  folderPath: string,
+  files: readonly string[],
+): Promise<{ ok: true; resolved: AgentContextFile[] } | { ok: false; reason: string }> {
+  if (files.length === 0) return { ok: true, resolved: [] };
+  const resolved: AgentContextFile[] = [];
+  const seen = new Set<string>();
   return runWithFolderRoot(folderPath, async () => {
     for (const file of files) {
+      if (seen.has(file)) continue;
+      seen.add(file);
       try {
-        const abs = await resolveSafeAsync(file, 'existing');
-        if (!(await fs.promises.stat(abs)).isFile()) return true;
+        const entry = await agentContextFile(filesystemPath.join(folderPath, file));
+        if (!entry.available && !PREPARED_FORMATS.has(entry.sourceFormat)) {
+          return { ok: false, reason: entry.reason };
+        }
+        resolved.push(entry);
       } catch {
-        return true;
+        return { ok: false, reason: 'A file this task names is no longer in the project.' };
       }
     }
-    return false;
+    return { ok: true, resolved };
   });
 }
 
@@ -172,7 +223,7 @@ export function startHeadlessScheduledRun(
   request: HeadlessScheduledRunRequest,
   signal?: AbortSignal,
 ): StartedHeadlessScheduledRun {
-  const promptText = buildScheduledPrompt(request.prompt, request.files);
+  const promptText = buildScheduledPrompt(request.folderPath, request.prompt, request.files, request.resolvedFiles);
   if (!promptText) {
     const reason = 'This task has nothing to send.';
     store.settle(request.folderPath, request.taskId, request.runId, {
@@ -413,8 +464,9 @@ export async function launchScheduledTaskInHost(input: {
     return { status: 'failed', reason };
   };
 
-  if (await missingNamedFile(input.folderPath, input.task.files)) {
-    return failBeforeStart('A file this task names is no longer in the project.');
+  const fileResolution = await resolveNamedFiles(input.folderPath, input.task.files);
+  if (!fileResolution.ok) {
+    return failBeforeStart(fileResolution.reason);
   }
 
   const prefs = resolveProjectAgentPreferences(input.folderPath, input.task.agent);
@@ -444,6 +496,7 @@ export async function launchScheduledTaskInHost(input: {
     agent: adapter.id,
     prompt: input.task.prompt,
     files: input.task.files,
+    resolvedFiles: fileResolution.resolved,
     title: input.title,
     ...(adapter.capabilities.models && prefs.model ? { model: prefs.model } : {}),
     ...(adapter.capabilities.effort && prefs.effort ? { effort: prefs.effort } : {}),
