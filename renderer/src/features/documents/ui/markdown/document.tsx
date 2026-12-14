@@ -141,7 +141,30 @@ export function MarkdownDocument({
     attach: attachReview,
     bar: reviewBar,
     reversed: reviewReversed,
-  } = useRevisionReview({ creationState, revision });
+  } = useRevisionReview({
+    creationState,
+    onRestoreBefore: (beforeBody, clearReview) => {
+      const editor = editorRef.current;
+      if (!editor || readOnlyRef.current) return false;
+      const next = frontmatterRef.current + beforeBody;
+      changesRef.current?.discard();
+      clearReview();
+      observedValueRef.current = next;
+      suppressChangeRef.current = true;
+      editor.editor.action(replaceAll(beforeBody));
+      changesRef.current?.rebase(beforeBody);
+      onChangeRef.current(next);
+      queueMicrotask(() => {
+        suppressChangeRef.current = false;
+        refreshHeadingsRef.current();
+      });
+      return true;
+    },
+    onReviewBefore: (beforeBody) => {
+      changesRef.current?.rememberSource(beforeBody);
+    },
+    revision,
+  });
   const askAgentRun = useAskAgent(onAskAgent, source);
   const attachHighlights = useMarkdownHighlights({
     active,

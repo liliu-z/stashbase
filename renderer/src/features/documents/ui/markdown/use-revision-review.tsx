@@ -47,21 +47,35 @@ export interface RevisionReviewBinding {
 
 export function useRevisionReview({
   creationState,
+  onRestoreBefore,
+  onReviewBefore,
   revision,
 }: {
   creationState: 'creating' | 'failed' | 'ready';
+  /** Restores the exact pre-turn body when Undo all is pressed with no
+   *  individual changes kept, avoiding serializer reformatting. */
+  onRestoreBefore?(beforeBody: string, clearReview: () => void): boolean;
+  /** Supplies the pre-turn body while a review is open so individual Undo
+   *  clicks can also keep original block Markdown. */
+  onReviewBefore?(beforeBody: string | null): void;
   revision: RevisionBinding;
 }): RevisionReviewBinding {
   const surfaceRef = useRef<RevisionSurface | null>(null);
   const openIdRef = useRef<string | null>(null);
+  const beforeBodyRef = useRef<string | null>(null);
   // Held in refs so a caller building a fresh bundle every render does not
   // rebuild the editor or restart the review it holds.
   const reportRef = useRef(revision.onPending);
   reportRef.current = revision.onPending;
+  const restoreRef = useRef(onRestoreBefore);
+  restoreRef.current = onRestoreBefore;
+  const reviewBeforeRef = useRef(onReviewBefore);
+  reviewBeforeRef.current = onReviewBefore;
   const state = revision.state;
 
   const attach = useCallback((editor: CrepeBuilder) => {
     openIdRef.current = null;
+    beforeBodyRef.current = null;
     const surface = attachRevisionReview(editor, (pending) => {
       const reviewId = openIdRef.current;
       if (reviewId !== null) reportRef.current(reviewId, pending);
@@ -79,13 +93,31 @@ export function useRevisionReview({
     if (state.kind === 'idle') {
       if (openIdRef.current === null) return;
       openIdRef.current = null;
+      beforeBodyRef.current = null;
       surface.clear();
       return;
     }
     if (openIdRef.current === state.review.id) return;
     openIdRef.current = state.review.id;
-    surface.start(splitLeadingYamlFrontmatter(state.review.before).body);
+    const beforeBody = splitLeadingYamlFrontmatter(state.review.before).body;
+    beforeBodyRef.current = beforeBody;
+    reviewBeforeRef.current?.(beforeBody);
+    surface.start(beforeBody);
   }, [creationState, state]);
+
+  const undoAll = () => {
+    const surface = surfaceRef.current;
+    if (!surface) return;
+    const beforeBody = beforeBodyRef.current;
+    if (
+      beforeBody !== null &&
+      !surface.hasKeptChanges() &&
+      restoreRef.current?.(beforeBody, () => surface.clear())
+    ) {
+      return;
+    }
+    surface.undoAll();
+  };
 
   return {
     active: state.kind !== 'idle',
@@ -93,7 +125,7 @@ export function useRevisionReview({
     bar:
       state.kind === 'reviewing' ? (
         <MarkdownReviewBar
-          onUndoAll={() => surfaceRef.current?.undoAll()}
+          onUndoAll={undoAll}
           onKeepAll={() => surfaceRef.current?.clear()}
           pending={state.pending}
         />
