@@ -87,13 +87,11 @@ export function WorkspacePanes({
 }: WorkspacePanesProps) {
   const referencedPassages = useReferencedPassages(agent.runtime);
   const dependencies = useDependencies();
-  // Files dropped on the workspace open in place and go to the chat beside
-  // them; Files keeps the copy.
+  // Files dropped on Documents open in place; Files copies into the project;
+  // Chat (including its composer) attaches dropped files as context.
   const externalFiles = useExternalFiles({
-    agent: agent.runtime,
     documents,
     externalFiles: dependencies.documents.adapters.externalFiles,
-    onOpened: onShowDocuments,
     workspace,
   });
   const account = useAccountView();
@@ -136,45 +134,40 @@ export function WorkspacePanes({
     [onReviewTurnChange, onShowDocuments],
   );
   return (
-    // The whole row opens a dropped desktop file, so it works before any
-    // document is open; the message box inside keeps attaching.
-    <DocumentDropZone
-      notice={externalFiles.notice}
-      onDropFiles={documents ? externalFiles.dropFiles : undefined}
-    >
-      <AgentDocumentWorkspace
-        chatPaneOpen={chatPaneOpen}
-        documentsShown={mode === 'documents'}
-        newTabOpen={newTab.open}
-        agent={
-          <AgentWorkspace
-            catalog={dependencies.agent.catalog}
-            accountSignedIn={account.account?.signedIn ?? false}
-            header={mode === 'documents'}
-            scheduledTasks={dependencies.agent.scheduledTasks}
-            onOpenAgentSettings={() => settings.openSettings('agents')}
-            onOpenAppSettings={() => settings.openSettings('general')}
-            onOpenExternal={openExternal}
-            loadSourceImage={loadSourceImage}
-            onOpenSource={openAgentSource}
-            onReprocess={onReprocess}
-            onReviewTurnChange={reviewTurnChange}
-            // The bundled runtime's only gate is the account, so the picker's
-            // row starts the same browser sign-in the sidebar's footer row does.
-            onSignIn={(signal) => (signal ? account.signInAndWait(signal) : account.signIn())}
-            runtime={agent.runtime}
-            settingsOpen={settings.open}
-          />
-        }
-        onPaneWidthChange={session.runtime.setAgentPaneWidth}
-        paneWidth={session.shell.agentPaneWidth}
-        runtime={documents}
-        document={
-          documents ? (
-            // The New tab's page lies over the document rather than replacing
-            // it, so the editors underneath keep their state for its close.
-            // `isolate` keeps the document's own layers, such as a table row's
-            // z-index, beneath the page instead of drawing through it.
+    <AgentDocumentWorkspace
+      chatPaneOpen={chatPaneOpen}
+      documentsShown={mode === 'documents'}
+      newTabOpen={newTab.open}
+      agent={
+        <AgentWorkspace
+          catalog={dependencies.agent.catalog}
+          accountSignedIn={account.account?.signedIn ?? false}
+          header={mode === 'documents'}
+          scheduledTasks={dependencies.agent.scheduledTasks}
+          onOpenAgentSettings={() => settings.openSettings('agents')}
+          onOpenAppSettings={() => settings.openSettings('general')}
+          onOpenExternal={openExternal}
+          loadSourceImage={loadSourceImage}
+          onOpenSource={openAgentSource}
+          onReprocess={onReprocess}
+          onReviewTurnChange={reviewTurnChange}
+          // The bundled runtime's only gate is the account, so the picker's
+          // row starts the same browser sign-in the sidebar's footer row does.
+          onSignIn={(signal) => (signal ? account.signInAndWait(signal) : account.signIn())}
+          runtime={agent.runtime}
+          settingsOpen={settings.open}
+        />
+      }
+      onPaneWidthChange={session.runtime.setAgentPaneWidth}
+      paneWidth={session.shell.agentPaneWidth}
+      runtime={documents}
+      document={
+        documents ? (
+          <DocumentDropZone notice={externalFiles.notice} onDropFiles={externalFiles.dropFiles}>
+            {/* The New tab's page lies over the document rather than replacing
+                  it, so the editors underneath keep their state for its close.
+                  `isolate` keeps the document's own layers, such as a table row's
+                  z-index, beneath the page instead of drawing through it. */}
             <div className="relative h-full">
               <div aria-hidden={newTab.open} className="isolate h-full" inert={newTab.open}>
                 <DocumentWorkspace
@@ -241,9 +234,9 @@ export function WorkspacePanes({
                 />
               )}
             </div>
-          ) : null
-        }
-      />
-    </DocumentDropZone>
+          </DocumentDropZone>
+        ) : null
+      }
+    />
   );
 }

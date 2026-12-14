@@ -1,7 +1,6 @@
 import { act, cleanup, renderHook } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vite-plus/test';
 
-import { createAgentWorkspaceRuntime } from '@/features/agent/test-support';
 import {
   createDocumentTabsRuntime,
   type ExternalFileOpening,
@@ -9,7 +8,6 @@ import {
 } from '@/features/documents/public';
 import { createWorkspaceRuntime } from '@/features/workspace/test-support';
 import { externalSource } from '@/shared/domain/external-source';
-import { idleAgentSessionPort } from '@/test/fakes/agent';
 import { documentTabsRuntimeOptions, externalFilesApi, sourceApi } from '@/test/fakes/documents';
 import { RESEARCH_FOLDER, workspaceRuntimeOptions } from '@/test/fakes/workspace';
 import { createTestQueryClient, queryWrapper } from '@/test/query';
@@ -33,23 +31,15 @@ function setup(open: ExternalFilePort['open'], prepare?: () => Promise<string | 
       ...(prepare ? { prepare } : {}),
     }),
   );
-  let nextChat = 0;
-  const agent = createAgentWorkspaceRuntime({
-    createId: () => `chat-${++nextChat}`,
-    folderPath,
-    port: idleAgentSessionPort(),
-  });
   const externalFiles = externalFilesApi({ open: vi.fn(open) });
-  const hook = renderHook(() => useExternalFiles({ agent, documents, externalFiles, workspace }), {
+  const hook = renderHook(() => useExternalFiles({ documents, externalFiles, workspace }), {
     wrapper: queryWrapper(createTestQueryClient()),
   });
   return {
-    agent,
     documents,
     dispose() {
       documents.dispose();
       workspace.dispose();
-      agent.dispose();
     },
     externalFiles,
     hook,
@@ -57,8 +47,8 @@ function setup(open: ExternalFilePort['open'], prepare?: () => Promise<string | 
 }
 
 describe('useExternalFiles', () => {
-  it('opens a dropped file in place, hands it to the chat, and ends both with its tab', async () => {
-    const { agent, documents, dispose, externalFiles, hook } = setup(async () => ({
+  it('opens a dropped file in place and revokes its read grant when its tab closes', async () => {
+    const { documents, dispose, externalFiles, hook } = setup(async () => ({
       kind: 'external',
       source: outside,
     }));
@@ -66,15 +56,11 @@ describe('useExternalFiles', () => {
     act(() => hook.result.current.dropFiles?.([new File(['# Notes'], 'notes.md')]));
 
     await vi.waitFor(() => expect(documents.openSources()).toEqual([outside]));
-    expect(agent.activeSession().store.getState().context).toMatchObject([
-      { dropped: true, kind: 'source', source: outside },
-    ]);
     // Dropping is the reader's own act: the tab stays rather than being a preview.
     expect(documents.store.getState().tabs[0]?.preview).toBe(false);
 
     await act(() => documents.closeSource(outside));
     expect(externalFiles.revoke).toHaveBeenCalledWith(outside);
-    expect(agent.activeSession().store.getState().context).toEqual([]);
     dispose();
   });
 
@@ -94,22 +80,16 @@ describe('useExternalFiles', () => {
     dispose();
   });
 
-  it("opens another project's file and one the tree hides, but binds only what the chat can use", async () => {
+  it("opens another project's file and one the tree hides without error", async () => {
     const openings: Record<string, ExternalFileOpening> = {
       'config.md': { kind: 'project', path: '.notes/config.md' },
       'draft.md': { kind: 'project', path: 'drafts/draft.md' },
       'plan.md': { folderPath: '/Users/reader/Other', kind: 'project', path: 'notes/plan.md' },
     };
-    const { agent, documents, dispose, hook } = setup(
+    const { documents, dispose, hook } = setup(
       async (file) =>
         openings[file.name] ?? { kind: 'refused', name: file.name, reason: 'unavailable' },
     );
-    agent.setScopeEnvironment({
-      folderPath,
-      listing: { files: [{ format: 'md', path: 'drafts/draft.md' }], folders: ['drafts'] },
-      readiness: {},
-      versions: {},
-    });
 
     act(() =>
       hook.result.current.dropFiles?.(
@@ -118,10 +98,6 @@ describe('useExternalFiles', () => {
     );
 
     await vi.waitFor(() => expect(documents.openSources()).toHaveLength(3));
-    // Bound, either of the first two would only refuse the next send.
-    expect(agent.activeSession().store.getState().context).toMatchObject([
-      { dropped: true, kind: 'source', source: { folderPath, path: 'drafts/draft.md' } },
-    ]);
     expect(hook.result.current.notice).toBeNull();
     dispose();
   });

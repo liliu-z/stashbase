@@ -151,7 +151,7 @@ function RecentRow({
         >
           <MenuItem icon={ExternalLink} label={revealLabel} onSelect={onReveal} />
           <DropdownSeparator />
-          <MenuItem destructive icon={Trash2} label="Remove from recent" onSelect={onRemove} />
+          <MenuItem destructive icon={Trash2} label="Remove project" onSelect={onRemove} />
         </DropdownContent>
       </DropdownMenu>
     </li>

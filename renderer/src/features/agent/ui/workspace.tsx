@@ -1,5 +1,5 @@
 /** Conversation surface. Reads session state and invokes runtime actions. */
-import { useCallback, useEffect, useRef } from 'react';
+import { useCallback, useEffect, useRef, type DragEvent } from 'react';
 import { useStore } from 'zustand';
 import { useShallow } from 'zustand/react/shallow';
 
@@ -8,6 +8,7 @@ import type { AgentCatalogPort } from '@/features/agent/application/ports';
 import type { AgentSessionRuntime } from '@/features/agent/application/session-runtime';
 import { honoredAccessMode } from '@/features/agent/domain/access';
 import { agentGate, undescribedAgent } from '@/features/agent/domain/agent-catalog';
+import { fileContextItem } from '@/features/agent/domain/draft-context';
 import {
   agentSkills,
   agentTurnIsActive,
@@ -25,6 +26,7 @@ import { useChangedSource, useProjectPathFor } from '@/features/agent/hooks/use-
 import { useRenameConversation } from '@/features/agent/hooks/use-conversation-history';
 import { cn } from '@/lib/utils';
 import { useStickToBottom } from '@/shared/runtime/use-stick-to-bottom';
+import { dragCarriesSource, readSourceDrag } from '@/shared/utils/source-drag';
 
 import { AgentAccessDialog } from './access-dialog';
 import { ChatHeader } from './chat-header';
@@ -156,9 +158,42 @@ function ChatWorkspace({
   };
   const focusBlockId = useAttentionFocus(runtime, activeId, logRef);
   const renaming = useRenameConversation(runtime);
+  const onChatDragOver = (event: DragEvent<HTMLDivElement>) => {
+    if (event.target instanceof Element && event.target.closest('[data-file-drop="attach"]'))
+      return;
+    const carriesFiles = Array.from(event.dataTransfer?.types ?? []).includes('Files');
+    const carriesSource = dragCarriesSource(event.dataTransfer);
+    if (!carriesSource && (!carriesFiles || !selectedAgent.abilities.attachments)) return;
+    if (state.draftLocked) return;
+    event.preventDefault();
+    event.dataTransfer.dropEffect = 'copy';
+  };
+  const onChatDrop = (event: DragEvent<HTMLDivElement>) => {
+    if (event.defaultPrevented) return;
+    if (event.target instanceof Element && event.target.closest('[data-file-drop="attach"]'))
+      return;
+    if (state.draftLocked) return;
+    if (dragCarriesSource(event.dataTransfer)) {
+      const source = readSourceDrag(event.dataTransfer);
+      if (source) {
+        event.preventDefault();
+        active.addContext(fileContextItem(source));
+      }
+      return;
+    }
+    if (!selectedAgent.abilities.attachments) return;
+    const files = Array.from(event.dataTransfer?.files ?? []);
+    if (files.length === 0) return;
+    event.preventDefault();
+    void active.attachFiles(files);
+  };
 
   return (
-    <div className="flex h-full min-h-0 w-full flex-col bg-surface-2">
+    <div
+      className="flex h-full min-h-0 w-full flex-col bg-surface-2"
+      onDragOver={onChatDragOver}
+      onDrop={onChatDrop}
+    >
       <ChatHeader
         blank={!header}
         failure={renaming.failure}

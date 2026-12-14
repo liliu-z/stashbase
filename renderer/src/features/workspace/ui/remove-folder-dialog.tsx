@@ -29,8 +29,9 @@ export function RemoveFolderDialog({
       confirmLabel="Remove"
       description={
         <>
-          StashBase will forget <span className="font-medium text-foreground">{name}</span> and
-          clear its prepared and indexed data. The folder and its files will stay on disk.
+          StashBase will remove <span className="font-medium text-foreground">{name}</span> and
+          clear its local settings, scheduled task switches and run history, and prepared cache. The
+          folder and its files will stay on disk.
         </>
       }
       details={<PathChip path={displayPath} title={folderPath ?? undefined} />}

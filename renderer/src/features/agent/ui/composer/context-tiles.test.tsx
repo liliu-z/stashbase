@@ -48,11 +48,10 @@ describe('bound context tiles', () => {
     expect(onRemove).toHaveBeenCalledWith(sourceItem('chart.png', 'image'));
   });
 
-  it('shows a file opened by a drop as the chip it was offered as, not a tile', async () => {
+  it('shows an external file as a document chip rather than an image tile', async () => {
     const onRemove = vi.fn();
-    const dropped: SourceItem = {
+    const external: SourceItem = {
       boundVersion: null,
-      dropped: true,
       format: 'image',
       kind: 'source',
       source: {
@@ -60,17 +59,25 @@ describe('bound context tiles', () => {
         path: '/Users/reader/header-wave.png',
       },
     };
-    render(<DraftSourceTiles onRemove={onRemove} size={80} validations={[validation(dropped)]} />);
+    render(<DraftSourceTiles onRemove={onRemove} size={80} validations={[validation(external)]} />);
 
     expect(screen.queryByRole('img', { name: 'header-wave.png' })).toBeNull();
     expect(screen.getByText('header-wave.png')).not.toBeNull();
     await userEvent.click(screen.getByRole('button', { name: 'Remove header-wave.png' }));
-    expect(onRemove).toHaveBeenCalledWith(dropped);
+    expect(onRemove).toHaveBeenCalledWith(external);
   });
 
   it('draws each source the same way in the draft and in the sent turn', () => {
-    const dropped: SourceItem = { ...sourceItem('header-wave.png', 'image'), dropped: true };
-    const items = [sourceItem('chart.png', 'image'), sourceItem('notes.md', 'md'), dropped];
+    const external: SourceItem = {
+      boundVersion: null,
+      format: 'image',
+      kind: 'source',
+      source: {
+        folderPath: 'external:grant-token-abcdefghijklmn',
+        path: '/Users/reader/header-wave.png',
+      },
+    };
+    const items = [sourceItem('chart.png', 'image'), sourceItem('notes.md', 'md'), external];
     const tiles = (container: HTMLElement) =>
       items.map(
         (item) => within(container).queryByRole('img', { name: item.source.path }) !== null,

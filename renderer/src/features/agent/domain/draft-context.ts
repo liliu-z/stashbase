@@ -49,25 +49,20 @@ export function currentContextSource(
   return bound ? null : active;
 }
 
-/** A file bound by its own name rather than a listing entry: an external
- *  file, or one the reader dropped on the document pane. A dropped one
- *  leaves the draft with its tab. */
+/** A file bound by its own name rather than a listing entry. */
 export function fileContextItem(
   source: SourceReference,
-  dropped = false,
 ): Extract<AgentContextItem, { kind: 'source' }> {
   return {
     boundVersion: null,
     format: viewerFormatOfPath(source.path),
     kind: 'source',
     source,
-    ...(dropped ? { dropped: true as const } : {}),
   };
 }
 
-/** A file bound because the reader opened it here, by dropping it on the
- *  workspace or as an external file, shows as a document chip rather than
+/** An external file bound in the draft shows as a document chip rather than
  *  as a tile or a mention. */
 export function showsAsDocumentChip(item: Extract<AgentContextItem, { kind: 'source' }>): boolean {
-  return item.dropped === true || isExternalSource(item.source);
+  return isExternalSource(item.source);
 }

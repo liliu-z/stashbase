@@ -32,9 +32,6 @@ export type AgentContextItem =
       format: ViewerFormat;
       /** Conversion version seen when the item was bound; null when unknown. */
       boundVersion: number | null;
-      /** Bound by dropping the file on the document pane rather than by the
-       *  reader's own choice here, so it leaves the draft with the file's tab. */
-      dropped?: true | undefined;
     }
   | {
       kind: 'passage';

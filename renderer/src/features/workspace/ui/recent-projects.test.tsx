@@ -81,7 +81,7 @@ describe('RecentProjects', () => {
     // From right-clicking the row itself.
     const row = screen.getByRole('button', { name: /^Research/u });
     fireEvent.contextMenu(row, { clientX: 40, clientY: 60 });
-    await user.click(await screen.findByRole('menuitem', { name: 'Remove from recent' }));
+    await user.click(await screen.findByRole('menuitem', { name: 'Remove project' }));
     expect(onRemove).toHaveBeenCalledWith('/home/person/Research');
     expect(enterFolder).not.toHaveBeenCalled();
 
