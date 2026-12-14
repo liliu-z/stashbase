@@ -219,7 +219,9 @@ function withMcpErrors(operations: ProjectOperations): ProjectOperations {
           const code = typeof (error as { code?: unknown })?.code === 'string'
             ? (error as { code: string }).code
             : undefined;
-          throw new Error(code ? `${code}: ${error instanceof Error ? error.message : String(error)}` : error instanceof Error ? error.message : String(error));
+          const message = error instanceof Error ? error.message : String(error);
+          const alreadyPrefixed = code !== undefined && message.startsWith(`${code}:`);
+          throw new Error(code && !alreadyPrefixed ? `${code}: ${message}` : message);
         }
       };
     },

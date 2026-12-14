@@ -251,6 +251,14 @@ async function asProjectOperation<T>(work: () => Promise<T>): Promise<T> {
     const code = typeof (error as { code?: unknown })?.code === 'string'
       ? (error as { code: string }).code
       : undefined;
+    if (code === 'ENAMETOOLONG') {
+      throw new ProjectOperationError(
+        'file path is too long for this filesystem',
+        400,
+        'PATH_TOO_LONG',
+        { cause: error },
+      );
+    }
     const status = typeof (error as { status?: unknown })?.status === 'number'
       ? (error as { status: number }).status
       : code === 'FILE_CHANGED' || code === 'FILE_EXISTS' ? 409 : 500;
