@@ -174,10 +174,15 @@ describe('first-send Agent access', () => {
     const dialog = await requestAccess('Connect Codex');
     await userEvent.click(dialog.getByRole('button', { name: 'Connect' }));
     const failure = await dialog.findByRole('status');
+    expect(dialog.getByRole('heading', { name: 'Couldn’t connect Codex' })).not.toBeNull();
+    expect(dialog.queryByText('Installs and signs in via your browser.')).toBeNull();
     expect(failure.textContent).toContain('Installation failed.');
-    expect(failure.textContent).toContain('Download failed (403) from chatgpt.com.');
     expect(failure.textContent).toContain('Your message was kept.');
     expect(failure.textContent).not.toContain('Try again');
+    expect(dialog.queryByText('Download failed (403) from chatgpt.com.')).toBeNull();
+    await userEvent.click(dialog.getByRole('button', { name: 'Show details' }));
+    expect(dialog.getByText('Download failed (403) from chatgpt.com.')).not.toBeNull();
+    expect(dialog.getByRole('button', { name: 'Cancel' })).not.toBeNull();
     expect(port.connect).not.toHaveBeenCalled();
     expect(draftOf(runtime)).toBe('Help me write an introduction');
     await userEvent.click(dialog.getByRole('button', { name: 'Retry' }));

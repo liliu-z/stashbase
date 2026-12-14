@@ -1,3 +1,5 @@
+import { useEffect, useState } from 'react';
+
 import { Button } from '@/components/ui/button';
 import type { AgentConnection } from '@/features/agent/domain/session';
 import type { AgentRuntimeUpdateView } from '@/features/agent/hooks/use-agent-runtime-update';
@@ -57,9 +59,13 @@ export function AgentConnectionNotice({
   runtimeUpdate?: AgentRuntimeUpdateView | undefined;
 }) {
   const notice = connectionNotice(connection);
-  if (!notice) return null;
   const failure =
     connection.kind === 'closed' || connection.kind === 'failed' ? connection.failure : undefined;
+  const [signInStarted, setSignInStarted] = useState(false);
+  useEffect(() => {
+    setSignInStarted(false);
+  }, [connection.kind, failure]);
+  if (!notice) return null;
   if (connectionNeedsRepair(connection)) {
     const appOutdated = failure === 'app-outdated';
     const signingIn = failure === 'auth-expired';
@@ -67,7 +73,9 @@ export function AgentConnectionNotice({
       <section className="mx-auto w-full max-w-[46rem] px-5 pb-2 text-caption text-muted-foreground">
         <p className="font-medium text-foreground">
           {signingIn
-            ? 'Sign in to continue'
+            ? signInStarted
+              ? 'Reconnect after signing in'
+              : 'Sign in to continue'
             : appOutdated
               ? 'Update StashBase to continue'
               : 'Update this agent to continue'}
@@ -76,14 +84,38 @@ export function AgentConnectionNotice({
         <p className="mt-1">Your chat and draft are kept. Nothing is resent automatically.</p>
         {signingIn ? (
           <>
-            <p className="mt-1">After signing in, reconnect to continue.</p>
-            <div className="mt-2 flex gap-2">
-              <Button onClick={onSignIn} size="compact" variant="tertiary">
-                Sign in
-              </Button>
-              <Button onClick={onReconnect} size="compact" variant="tertiary">
-                Reconnect
-              </Button>
+            <p className="mt-1">
+              {signInStarted
+                ? 'Once sign-in finishes, reconnect to continue this chat.'
+                : 'Sign in first, then reconnect when you are back.'}
+            </p>
+            <div className="mt-2 flex items-center gap-2">
+              {signInStarted ? (
+                <>
+                  <Button onClick={onReconnect} size="compact" variant="primary">
+                    Reconnect
+                  </Button>
+                  <Button onClick={onSignIn} size="compact" variant="ghost">
+                    Sign in
+                  </Button>
+                </>
+              ) : (
+                <>
+                  <Button
+                    onClick={() => {
+                      setSignInStarted(true);
+                      onSignIn();
+                    }}
+                    size="compact"
+                    variant="primary"
+                  >
+                    Sign in
+                  </Button>
+                  <Button onClick={onReconnect} size="compact" variant="ghost">
+                    Reconnect
+                  </Button>
+                </>
+              )}
             </div>
           </>
         ) : appOutdated ? (

@@ -577,6 +577,8 @@ export const SetupFailure: Story = {
   play: async () => {
     await requestSetup();
     await userEvent.click(screen.getByRole('button', { name: 'Sign in' }));
+    await screen.findByRole('heading', { name: 'Couldn’t connect Codex' });
+    await userEvent.click(await screen.findByRole('button', { name: 'Show details' }));
     await screen.findByText(/Invalid TOML at line 12/);
   },
 };

@@ -1,7 +1,7 @@
 /** The first-send access gate: one question, the action that answers it, and
  *  the way out. */
-import { LoaderCircle } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { ChevronDown, ChevronRight, LoaderCircle } from 'lucide-react';
+import { useEffect, useId, useState } from 'react';
 
 import { Button } from '@/components/ui/button';
 import {
@@ -123,6 +123,24 @@ function PreparationStatus({
   );
 }
 
+const MESSAGE_KEPT = 'Your message was kept.';
+
+function parseAccessFailure(failure: string): {
+  details: string | null;
+  kept: boolean;
+  summary: string;
+} {
+  const parts = failure
+    .split(/\n{2,}/)
+    .map((part) => part.trim())
+    .filter((part) => part.length > 0);
+  const kept = parts.at(-1) === MESSAGE_KEPT;
+  const body = kept ? parts.slice(0, -1) : parts;
+  const summary = body[0] ?? 'Could not connect.';
+  const details = body.slice(1).join('\n\n') || null;
+  return { details, kept, summary };
+}
+
 export function AgentAccessDialog({
   open,
   agent,
@@ -151,6 +169,24 @@ export function AgentAccessDialog({
   onStopWaiting?: () => void;
 }) {
   const copy = gateCopy(agent, needsSignIn, needsProviderReset);
+  const label = agentLabel(agent);
+  const [showDetails, setShowDetails] = useState(false);
+  const detailsId = useId();
+
+  useEffect(() => {
+    setShowDetails(false);
+  }, [failure, open]);
+
+  const parsedFailure = failure ? parseAccessFailure(failure) : null;
+  const showFailureState = Boolean(parsedFailure && !working && !needsProviderReset);
+  const title = showFailureState ? `Couldn’t connect ${label}` : copy.title;
+  const description =
+    showFailureState && parsedFailure
+      ? parsedFailure.kept
+        ? `${parsedFailure.summary} ${MESSAGE_KEPT}`
+        : parsedFailure.summary
+      : copy.description;
+
   return (
     <Dialog
       open={open}
@@ -160,12 +196,12 @@ export function AgentAccessDialog({
     >
       <DialogContent
         initialFocus="panel"
-        width={failure ? 'wide' : 'narrow'}
+        width={showDetails || (failure && needsProviderReset) ? 'wide' : 'narrow'}
         className="max-h-[calc(100dvh-2rem)] overflow-y-auto"
       >
         <DialogHeader>
-          <DialogTitle>{copy.title}</DialogTitle>
-          <DialogDescription>{copy.description}</DialogDescription>
+          <DialogTitle>{title}</DialogTitle>
+          <DialogDescription>{description}</DialogDescription>
         </DialogHeader>
         {working && copy.waiting !== null && (
           <PreparationStatus
@@ -176,21 +212,53 @@ export function AgentAccessDialog({
             onStopWaiting={onStopWaiting}
           />
         )}
-        {failure && (
+        {showFailureState && parsedFailure && (
+          <div className="mt-1 flex flex-col gap-2">
+            <span className="sr-only" role="status">
+              {description}
+            </span>
+            {parsedFailure.details && (
+              <>
+                <button
+                  aria-controls={detailsId}
+                  aria-expanded={showDetails}
+                  className="flex cursor-pointer items-center gap-1 self-start text-caption text-muted-foreground hover:text-foreground"
+                  onClick={() => setShowDetails((current) => !current)}
+                  type="button"
+                >
+                  {showDetails ? (
+                    <ChevronDown aria-hidden className="size-3.5" />
+                  ) : (
+                    <ChevronRight aria-hidden className="size-3.5" />
+                  )}
+                  <span>{showDetails ? 'Hide details' : 'Show details'}</span>
+                </button>
+                {showDetails && (
+                  <div id={detailsId}>
+                    <FailureLine
+                      announce={false}
+                      className="wrap-anywhere whitespace-pre-wrap"
+                      tone="capability"
+                    >
+                      {parsedFailure.details}
+                    </FailureLine>
+                  </div>
+                )}
+              </>
+            )}
+          </div>
+        )}
+        {failure && needsProviderReset && !working && (
           <FailureLine className="mt-1 wrap-anywhere whitespace-pre-wrap" tone="capability">
             {failure}
           </FailureLine>
         )}
         <DialogFooter>
           <Button onClick={onCancel} variant="tertiary">
-            Not now
+            {showFailureState ? 'Cancel' : 'Not now'}
           </Button>
-          <Button
-            loading={working}
-            onClick={() => onConfirm()}
-            variant={failure && !needsProviderReset ? 'tertiary' : 'primary'}
-          >
-            {failure && !needsProviderReset ? 'Retry' : copy.action}
+          <Button loading={working} onClick={() => onConfirm()} variant="primary">
+            {showFailureState ? 'Retry' : copy.action}
           </Button>
         </DialogFooter>
       </DialogContent>
