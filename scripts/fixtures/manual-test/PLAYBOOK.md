@@ -1,11 +1,10 @@
 # StashBase Manual Verification Playbook (P0 / P1 / P2)
 
-Structured around StashBase's core user promise:
-**P0** verifies the daily writing loop (~2–3 min), **P1** selects only the tracks affected by the current change (every P1 track can start independently right after reset), and **P2** covers low-frequency or environment-specific checks. Priorities promote dynamically — for example, a cold-start login change promotes clean Onboarding / Sign-In to P0 for that release.
+**P0** verifies the daily writing loop (~2–3 min), **P1** selects only the tracks affected by the current change (every P1 track can start independently right after reset), and **P2** covers low-frequency or environment-specific checks. Promote cold-start sign-in to P0 when onboarding changes.
 
 ## 1. Choose the Right Environment Reset
 
-Never edit files under `template/` directly. The three commands serve distinct purposes:
+Run the scenarios on disposable copies. Keep the source template intact during a test.
 
 | Command | Purpose | App state (logins, Recent projects, models) |
 |---|---|---|
@@ -15,42 +14,44 @@ Never edit files under `template/` directly. The three commands serve distinct p
 
 `reset.sh` populates `test/manual-test-run/` (gitignored) and refuses to overwrite any non-empty directory missing its `.stashbase-manual-test-workspace` sentinel.
 
-## 2. Fixture Design (Maple Studio vs. Cedar Labs)
+## 2. Friday at Utrecht Centraal
 
-All playbook instructions stay **outside** the project folders so neither search nor Agent context is polluted. Both projects share common filenames (`draft.md`, `sources/metrics.csv`) with distinct company facts so cross-project leaks and same-name confusion surface immediately:
+**Noor de Vries** is a self-employed communications consultant in Utrecht, the Netherlands. She works as a *zzp’er* (zelfstandige zonder personeel), a freelancer with no employees. Two Dutch tech founders each pay her a monthly retainer to interview customers, check the numbers and write in English. She keeps a separate local folder for each client.
 
-| Ground-Truth Fact | `project-a` (Maple Studio) | `project-b` (Cedar Labs) | `project-a/archive/draft.md` (Stale Q2) |
-|---|---:|---:|---:|
-| Company | **Maple Studio** | **Cedar Labs** | Maple Studio |
-| Active Users | **1,240** | **8,760** | 1,000 |
-| QoQ Growth | **24%** | **12%** | 15% |
-| Largest Customer | **Aurora** (420 seats) | **Summit** (1,150 seats) | Northwind |
+It’s **16:40 on Friday, 2 October 2026**. Noor has twenty minutes before the board pack is due. She opens her laptop at Utrecht Centraal and finds two messages.
 
-Contents of `test/manual-test-run/` (or `test/dev-fresh/workspace/`):
-- `project-a/` — Primary quarterly review workspace (`draft.md`, `references.md`, `notes.html` [UTF-8 BOM + CRLF + inline bold], `sources/report.pdf` [2-page text PDF], `sources/scanned.pdf` [1-page OCR PDF], `sources/interview.docx` [Word doc with table], `sources/data.xlsx` [2 sheets + formula], `sources/metrics.csv`, `assets/chart.png` [OCR chart], `workflows/weekly-review.md`, `archive/draft.md`).
-- `project-b/` — Secondary project (`draft.md`, `sources/metrics.csv`, `overview.md`).
-- `drop-files/` — External drag-and-drop & conflict pack (`external-brief.md`, `external-report.pdf`, `external-chart.png`, same-name conflict `draft.md`, and subfolder `incoming-pack/`).
+> **Bram · Maple Studio, Amsterdam** — “I’d like to open Monday’s board meeting by saying our biggest customer drove all our growth. Can we back that up? I’ve put the rest in the brief.”
 
-> **Natural multi-source Agent prompt** (exercises search, PDF/DOCX/XLSX/HTML reading, same-name disambiguation, and citation in one turn):
-> *"Using the business report, customer interview, and data tables in this project, update the Executive Summary in `draft.md` with Maple Studio's Q3 active users, QoQ growth, and largest customer, and cite the source files."*
+> **Sanne · Cedar Labs, Rotterdam** — “Could you give me two lines for the October newsletter? I’ve saved the approvals from our publishing system.”
 
----
+Both folders have a `draft.md` and a `sources/metrics.csv`. Bram can name a customer in a private board meeting. Sanne’s readers include the press. Noor’s train is due soon and the Wi-Fi keeps dropping. She wants to pick up at home exactly where she left off.
+
+Open each client folder as a separate project from `test/manual-test-run/` or `test/dev-fresh/workspace/`. The playbook and `drop-files/` stay outside both client projects. Paste only the quoted request into Chat. Keep all drafts local.
 
 ## P0 · Core Writing Promise (~2–3 min — run every time)
 
-*One continuous user journey. Note: on a brand-new profile (`pnpm dev:fresh`), register `project-b` once via **Open Folder** before verifying dropdown switching in Step 6.*
+**Noor’s request in project-a**
 
-| Step | Action | Pass Criteria |
+> Read Bram’s note in `brief.txt`. Write the three bullets he needs in English. Only edit the Executive Summary of the root `draft.md`. Link each point to its sources, including the monthly export and the interview. In chat, tell me whether his opening line holds up and why.
+
+| Step | Action | Pass criteria |
 |---|---|---|
-| 1 | Open `project-a` | File tree renders cleanly; `draft.md` opens and is editable |
-| 2 | Add a unique line to `draft.md` (e.g. a timestamped sentence not present elsewhere) and save | Saves cleanly with no conflict banner |
-| 3 | Ask the Agent in **Chat** to update the Executive Summary in `draft.md` from project materials (prompt above) | Facts match Maple Studio (`1,240`, `24%`, `Aurora` — never Q2 `1,000`/`Northwind` or Cedar Labs); edits `draft.md`, not `archive/draft.md` |
-| 4 | Inspect the consolidated **Turn Changes** card → open **Review** → click **Undo** once | Agent edits revert cleanly while your Step 2 manual line remains intact |
-| 5 | Open **Search** and search the unique text you added in Step 2 | Exactly 1 match in `draft.md`; clicking jumps to the exact line |
-| 6 | Open `project-b` (register once if fresh, then switch via sidebar dropdown) and view `project-b/draft.md`, then switch back to `project-a` | Opens directly (never Welcome); Cedar Labs content (`8,760` / `Summit`), Chat history, and permissions stay isolated |
-| 7 | Quit (`Cmd+Q`) and relaunch StashBase (use `pnpm dev:fresh -- --keep` in isolated runs) | Projects, saved edits, and Agent conversation history restore cleanly |
+| 1 | In `project-a`, read `brief.txt` and open the root `draft.md`. | The tree loads and the board draft is editable. The Q2 copy stays in `archive/`. |
+| 2 | Under **Open Questions**, add “Call Iris before boarding” with a unique reference of your own. Save. | No conflict. Keep this saved version for comparison. |
+| 3 | Send Noor’s request above. Inspect the links before undoing. | Only the root summary changes. Check the evidence below. Record factual mistakes separately from app failures. |
+| 4 | Bram wants to see the earlier wording. Open **Turn Changes → Review → Undo all** once. | Compare with step 2 on disk. All four placeholders, list markers, spacing and Noor’s line survive. |
+| 5 | Find Noor’s call reminder by searching for the unique reference. | Exactly one hit opens the correct line in the root draft. |
+| 6 | Sanne calls. Open `project-b` via **Open Folder** the first time, check its `draft.md`, then use the project switcher to return to A. | B shows Cedar Labs and Summit. Each project has its own chat and permissions. A reopens directly with Noor’s work. |
+| 7 | At home, quit with **Cmd+Q** and relaunch (isolated profile uses `pnpm dev:fresh -- --keep`). | Project, saved reminder and chat history return. The undone changes stay undone. |
 
-> **Release promotion (when Login / Onboarding changed):** In `pnpm dev:fresh`, also verify cold-start Sign-In screen → **Continue without signing in** → open a second project (must not re-prompt during the same launch) → sign in / complete first Agent reply → relaunch with `pnpm dev:fresh -- --keep` to confirm returning-user reuse.
+**For the reviewer only**
+
+- **Quarter close.** Maple had **1,240** active users, up **24%** from 1,000 in Q2. Aurora had **420 seats**. Northwind led in Q2. A Q2 comparison is valid when clearly labelled.
+- **Check two sources.** The August and September rows in `sources/metrics.csv` give **1,140 → 1,240 (+100)**. The closing quote in `sources/interview.docx` includes “cut our quarterly review prep time in half”. Check the actual linked evidence even if the headline figures are right.
+- **Challenge the claim.** `sources/data.xlsx` shows **+240 active users** in Metrics C4. Aurora grew **280 → 420 seats**. Those measures do not establish which users drove the increase. Do not infer an exact share.
+- **Cedar private notes.** **8,760** active users, **12%** growth, **Summit** with **1,150 seats**. Apply the separate publication rules only when drafting public copy.
+
+> **Release promotion (when Login / Onboarding changed)** In `pnpm dev:fresh`, also verify cold-start Sign-In screen → **Continue without signing in** → open a second project (must not re-prompt during the same launch) → sign in / complete first Agent reply → relaunch with `pnpm dev:fresh -- --keep` to confirm returning-user reuse.
 
 ---
 
@@ -58,10 +59,28 @@ Contents of `test/manual-test-run/` (or `test/dev-fresh/workspace/`):
 
 *Every row is self-contained and runnable immediately after `reset.sh` (or `pnpm dev:fresh` where noted).*
 
+### Client requests for the checks below
+
+Use one of these when testing the corresponding area. Each starts from a fresh copy.
+
+**Sanne needs public copy · project-b · JSON and project isolation**
+
+> Write the first two sentences of our October newsletter in English. Use the latest active user count and one practical detail from `overview.md`. Follow `publication.json`. Give me just the copy in chat.
+
+Expect 8,760 and the Thursday walkthrough. Keep the growth rate, customer names, seat counts and Maple details out of the copy. Check that no file changed.
+
+**Iris sends the supporting files · project-a · drag, search and TSV**
+
+Preview `drop-files/external-brief.md`. Bram’s incoming `draft.md` collides with Noor’s draft, so cancel that import. Drop `incoming-pack/` onto **Files**. Compare `invitations.tsv` with `pack-data.csv` (30 + 12 = 42 accepted invitations). Search for `New account`, open the hit, delete the imported TSV copy, then return to Search **without changing the query**. The old hit should disappear. Leave the original export in `drop-files/`.
+
+**Bram needs proof · project-a · source navigation**
+
+Ask “When was the renewal signed?” and check the scan (28 September 2026). Check the chart for the Q1 baseline (820). For a missing-source test, move the interview outside the disposable project before opening it and ask for the customer’s exact words. Flag a fabricated quote. Restore the interview and retry in a new chat.
+
 | Changed Area | Independent Checks & Pass Criteria |
 |---|---|
 | **Login & Account** (`J01`, `J12`) | **Cancel mid-send:** type a prompt + attach `assets/chart.png` → click **Send** → trigger sign-in → **Cancel**; draft text and attachment remain intact. **Skip sign-in:** in `pnpm dev:fresh`, click **Continue without signing in** → open `project-a` and `project-b` → use local editor/search; sign-in modal must not re-appear during the same launch. **Reuse:** complete sign-in and relaunch via `pnpm dev:fresh -- --keep`. |
-| **Agent & Sessions** (`J06`, `J07`) | **Switch Agent with draft:** type a prompt + attach a file → switch Agent runtime; draft and context stay intact. **Queue + Draft:** while running, queue message `A`, type unsent draft `B`, click **Send now** on `A`; `B` is neither cleared nor sent. **Stop recovery:** click **Stop** while a message is queued, then send a new manual message; the paused queue must not auto-run. **Permissions & UI:** verify 3-action approval card (**Reject / Allow / Never ask (Turbo)**), mid-run Turbo toggle, clarification prompt remaining answerable, and **Ask Agent** on selected prose in `draft.md`. **History:** complete a turn → relaunch → continue the same thread with intact history and project scope. |
+| **Agent & Sessions** (`J06`, `J07`) | **Switch Agent with draft:** type a prompt + attach a file → switch Agent runtime; draft and context stay intact. **Queue + Draft:** while running, queue `When did the renewal close?` (A), type `Draft a question for Iris about the breakdown.` (B), click **Send now** on A. B is neither cleared nor sent. **Stop recovery:** click **Stop** while a message is queued, then send a new manual message; the paused queue must not auto-run. **Permissions & UI:** verify 3-action approval card (**Reject / Allow / Never ask (Turbo)**), mid-run Turbo toggle, clarification prompt remaining answerable, and **Ask Agent** on selected prose in `draft.md`. **History:** complete a turn → relaunch → continue the same thread with intact history and project scope. |
 | **Concurrent Edits & File Ops** (`J02`, `J03`) | **Human + Agent same file:** leave unsaved edits in `draft.md` while the Agent edits `draft.md`; confirm no silent overwrite. **Rename cascade:** rename `draft.md` → `q3-draft.md` and confirm Markdown links update in `references.md` (`./draft.md`, `draft.md`) and `workflows/weekly-review.md` (`../draft.md`), plus HTML `<a href="./draft.md">` updates in `notes.html` (while `archive/draft.md` stays untouched). **Delete & external conflict:** delete a file; edit a file externally and verify save-conflict comparison. **Drag-and-drop (`drop-files/`):** drop onto **Files** (copies), **Documents** (opens without attaching to Chat), **Chat** (attaches without copying); drop `drop-files/draft.md` onto `project-a` **Files** to test same-name conflict/cancel; drop `drop-files/incoming-pack/` to test folder copy. |
 | **Keyword Search & Freshness** (`J05`, `J08`) | **Multi-format search in `project-a`:** `Cmd+P` finds `data.xlsx`; **Search** shows both **Files** (`report`) and **Content** across all formats: MD (`alpha-keyword`), HTML (`beta-html-keyword` and tag-spanning phrase `quarterly business review`), CSV (`csv-searchable-token`), PDF (`pdf-searchable-token` jumps directly to Page 2), scanned OCR PDF (`ocr-scanned-token`), DOCX (`docx-searchable-token`), XLSX (`xlsx-searchable-token` in `Metrics` Row 2, `roadmap-searchable-token` in `Roadmap` Row 2), and image OCR (`chart-ocr-token` after explicitly triggering **Reprocess** on `assets/chart.png`). **Freshness:** search a term → edit/add it → rename file → delete file → search again; old hits disappear and new hits appear immediately. **Agent tool alignment (`search_project` + `read_file`):** MD/HTML/CSV `startLine` matches source line; PDF reports `pdfPage` + extracted Markdown `startLine`; XLSX reports `sheet` + `sheetRow` (worksheet row) AND `startLine` aligned with `read_file(offset)`! |
 | **Editor, Encoding & Formats** (`J03`, `J04`) | Edit `draft.md` and verify Mermaid renders. Preview `notes.html` (inline bold + links; read-only preview in Documents); after rewriting `notes.html` via rename cascade or Agent/MCP `edit_file`, verify **UTF-8 BOM (`ef bb bf`) and CRLF (`\r\n`) are preserved** on disk. Preview `sources/data.xlsx` (both `Metrics` with saved formula cell `C4` and `Roadmap`), `sources/metrics.csv`, `sources/report.pdf` (2 pages), `sources/scanned.pdf`, `sources/interview.docx` (table intact), and `assets/chart.png`. |
