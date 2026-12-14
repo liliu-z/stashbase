@@ -13,9 +13,7 @@ Output shape:
 
     <out_note>          (AppData markdown)
 
-Args: ``<pdf> <out_note> [bundle_dir]``. ``<bundle_dir>`` is kept optional for
-CLI compatibility; any stale bundle directory from an earlier extraction is
-removed.
+Args: ``<pdf> <out_note>``.
 
 With ``--probe-text-layer <pdf>``, samples a few pages without OCR and
 exits 0 when a text layer is detected, 10 when the PDF looks scanned.
@@ -560,7 +558,6 @@ def _effective_batch_size(pdf_path: Path, batch_size: int | None) -> int:
 def convert_with_pymupdf(
     pdf_path: Path,
     out_path: Path,
-    bundle_dir: Path | None = None,
     pages: list[int] | None = None,
     batch_size: int | None = None,
     ocr_max_mpix: float = DEFAULT_OCR_MAX_MPIX,
@@ -569,8 +566,7 @@ def convert_with_pymupdf(
     """Extract Markdown text in resumable page batches.
 
     Native PDF text is read directly with PyMuPDF and local RapidOCR runs only
-    on pages without an extractable text layer. Any stale figure bundle from
-    older extractions is removed."""
+    on pages without an extractable text layer."""
     out_path.parent.mkdir(parents=True, exist_ok=True)
     tmp_fd, tmp_note_name = tempfile.mkstemp(
         prefix=f"{out_path.name}.tmp-",
@@ -634,8 +630,6 @@ def convert_with_pymupdf(
                 out.write(f"\n\n{PDF_COMPLETE_MARKER}\n")
         finally:
             shutil.rmtree(batch_parent, ignore_errors=True)
-        if bundle_dir is not None:
-            shutil.rmtree(bundle_dir, ignore_errors=True)
         _replace(tmp_note, out_path)
         shutil.rmtree(resume_dir, ignore_errors=True)
     except Exception:
@@ -662,7 +656,6 @@ def main() -> int:
     )
     parser.add_argument("pdf")
     parser.add_argument("out_path", nargs="?", help="Target AppData markdown path.")
-    parser.add_argument("bundle_dir", nargs="?", help="Optional legacy bundle dir to clean up.")
     parser.add_argument("--pages", type=parse_page_range, help="1-based inclusive page range, e.g. 3 or 3-10.")
     env_batch_size = os.environ.get("STASHBASE_PDF_BATCH_SIZE")
     parser.add_argument(
@@ -705,13 +698,11 @@ def main() -> int:
         _log("out_path is required")
         return 2
     out_path = Path(args.out_path).resolve()
-    bundle_dir = Path(args.bundle_dir).resolve() if args.bundle_dir else None
 
     try:
         convert_with_pymupdf(
             pdf_path,
             out_path,
-            bundle_dir,
             args.pages,
             args.batch_size,
             args.ocr_max_mpix,

@@ -87,14 +87,10 @@ class PdfExtractTests(unittest.TestCase):
             source = root / "Mixed.pdf"
             source.write_bytes(b"%PDF-1.7\n")
             out = root / "out.md"
-            bundle = root / "out_files"
-            bundle.mkdir()
-            (bundle / "old.png").write_bytes(b"stale")
 
-            pdf_extract.convert_with_pymupdf(source, out, bundle, batch_timeout_s=0)
+            pdf_extract.convert_with_pymupdf(source, out, batch_timeout_s=0)
 
             ocr.assert_called_once_with(b"rendered page")
-            self.assertFalse(bundle.exists())
             text = out.read_text(encoding="utf-8")
             self.assertIn("native page one text", text)
             self.assertIn("ocr page two text", text)

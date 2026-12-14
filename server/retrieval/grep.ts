@@ -9,6 +9,7 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
+import { rankFilePaths } from '../../shared/file-match.ts';
 import { collectSourceCandidates } from '../source-walk.ts';
 import { currentPreparedTextPathAsync } from '../conversion-dispatch.ts';
 import { derivedNoteFor, existingDerivedFileNamesAsync } from '../derived-store.ts';
@@ -18,6 +19,7 @@ import {
   detectFormat,
   isConvertibleSource,
   isDelimitedTextFile,
+  isDerivedNoteName,
   isImageFile,
   isSearchableCandidateName,
   isSpreadsheetFile,
@@ -25,7 +27,7 @@ import {
 import { htmlToPlaintextWithLines } from '../html-plaintext.ts';
 import { createEventLoopYielder, isRetrievalEligiblePath, MAX_INDEXABLE_BYTES } from '../indexable.ts';
 import { spreadsheetSearchRows } from '../spreadsheet-preview.ts';
-import type { KeywordHitFile } from '../../shared/search-results.ts';
+import type { KeywordHitFile, ProjectFileMatch } from '../../shared/search-results.ts';
 import { decodeDirectTextBytes } from '../text-decoding.ts';
 
 export interface ExactSearchOptions {
@@ -35,6 +37,12 @@ export interface ExactSearchOptions {
   pathPrefix?: string;
   /** Lowercase dot-prefixed source extensions. */
   extensions?: string[];
+  /** Optional predicate excluding paths before budgeting (e.g. sensitive paths for Agents). */
+  excludePath?: (sourcePath: string) => boolean;
+  /** Include filename/path matches from the same directory walk. */
+  includeFileMatches?: boolean;
+  /** Maximum number of filename/path matches to return when `includeFileMatches` is true. */
+  fileMatchLimit?: number;
   /** Stops the search between files, e.g. when the request closes. */
   signal?: AbortSignal;
 }
@@ -42,6 +50,12 @@ export interface ExactSearchOptions {
 export interface ExactSearchResult {
   /** Folder-relative source paths, sorted. */
   files: KeywordHitFile[];
+  /** Visible project files whose filename or path matches the query. */
+  fileMatches?: ProjectFileMatch[];
+  /** Optional 1-based `read_file` line numbers for matches whose UI locator
+   *  differs from `read_file` output (e.g. XLSX/ODS worksheet rows vs derived
+   *  Markdown lines). Kept out of `files` so HTTP wire schemas stay strict. */
+  readLineByMatch?: ReadonlyMap<KeywordHitFile['matches'][number], number>;
   totalMatches: number;
   /** A budget was reached or a path could not be read. */
   truncated: boolean;
@@ -234,8 +248,9 @@ function compareBytes(left: string, right: string): number {
 
 async function candidates(
   folderRoot: string,
+  query: string,
   options: ExactSearchOptions,
-): Promise<{ list: Candidate[]; unreadable: boolean }> {
+): Promise<{ list: Candidate[]; fileMatches?: ProjectFileMatch[]; unreadable: boolean }> {
   options.signal?.throwIfAborted();
   const unreadableDirectories: string[] = [];
   const owner = filesystemPath.absolute(folderRoot);
@@ -248,9 +263,10 @@ async function candidates(
   // A nested registered project owns its own files.
   const nested = (await registeredFolderRootsAsync()).filter((root) => !filesystemPath.equal(root, owner) && filesystemPath.contains(owner, root));
   options.signal?.throwIfAborted();
+  const includeFileMatches = options.includeFileMatches === true;
   const paths = await collectSourceCandidates(
     owner,
-    isSearchableCandidateName,
+    includeFileMatches ? (name) => !isDerivedNoteName(name) : isSearchableCandidateName,
     (directory) => { unreadableDirectories.push(directory.path); },
     options.signal,
   );
@@ -264,39 +280,52 @@ async function candidates(
     return relative.startsWith(scopePrefix) || scopePrefix.startsWith(relative);
   });
   const list: Candidate[] = [];
+  const fileMatchCandidates: ProjectFileMatch[] = [];
   const derivedFiles = paths.some((absolute) => isImageFile(absolute))
     ? await existingDerivedFileNamesAsync()
     : null;
   options.signal?.throwIfAborted();
   const maybeYield = createEventLoopYielder();
-  for (const absolute of paths) {
+  for (const rawAbsolute of paths) {
     options.signal?.throwIfAborted();
     const wait = maybeYield();
     if (wait) {
       await wait;
       options.signal?.throwIfAborted();
     }
-    // Standalone images are only OCR'd on demand; skip un-OCR'd images in O(1)
-    // before path checks or stat calls so photo/asset drives never slow search.
-    if (isImageFile(absolute) && !derivedFiles?.has(path.basename(derivedNoteFor(absolute)))) continue;
-    const relative = path.relative(owner, absolute).replace(/\\/g, '/');
-    if (!relative || relative.startsWith('../') || !isRetrievalEligiblePath(relative)) continue;
+    const absolute = filesystemPath.absolute(rawAbsolute);
+    const relative = path.relative(owner, rawAbsolute).replace(/\\/g, '/');
+    if (!relative || relative.startsWith('../')) continue;
     // Scope filters apply before any budget is spent.
     if (scopePrefix && !relative.startsWith(scopePrefix)) continue;
     if (extensions && !extensions.some((extension) => relative.toLowerCase().endsWith(extension))) continue;
     if (nested.some((root) => filesystemPath.contains(root, absolute))) continue;
-    const kind: Candidate['kind'] = isConvertibleSource(absolute)
+    if (options.excludePath?.(absolute)) continue;
+    if (includeFileMatches) {
+      fileMatchCandidates.push({ fileName: absolute, folder: owner, path: relative });
+    }
+    // Filename matching covers all visible project files; content search
+    // reads only searchable, retrieval-eligible sources.
+    if (includeFileMatches && !isSearchableCandidateName(rawAbsolute)) continue;
+    if (!isRetrievalEligiblePath(relative)) continue;
+    // Standalone images are only OCR'd on demand; skip un-OCR'd images in O(1)
+    // before stat calls so photo/asset drives never slow search.
+    if (isImageFile(rawAbsolute) && !derivedFiles?.has(path.basename(derivedNoteFor(rawAbsolute)))) continue;
+    const kind: Candidate['kind'] = isConvertibleSource(rawAbsolute)
       ? 'convertible'
-      : isSpreadsheetFile(absolute)
+      : isSpreadsheetFile(rawAbsolute)
         ? 'spreadsheet'
-        : isDelimitedTextFile(absolute)
+        : isDelimitedTextFile(rawAbsolute)
           ? 'delimited'
           : 'direct';
-    list.push({ relative, absolute, kind });
+    list.push({ relative, absolute: rawAbsolute, kind });
   }
   options.signal?.throwIfAborted();
   list.sort((left, right) => compareBytes(left.relative, right.relative));
-  return { list, unreadable };
+  const fileMatches = includeFileMatches
+    ? rankFilePaths(fileMatchCandidates, (item) => item.path, query, { limit: options.fileMatchLimit ?? 20 })
+    : undefined;
+  return { list, fileMatches, unreadable };
 }
 
 interface ReadScratch {
@@ -432,9 +461,10 @@ export async function grepFolder(query: string, folderRoot: string, options: Exa
   options.signal?.throwIfAborted();
   const text = query.trim();
   if (!text) return { files: [], totalMatches: 0, truncated: false };
-  const { list, unreadable } = await candidates(folderRoot, options);
+  const { list, fileMatches, unreadable } = await candidates(folderRoot, text, options);
   options.signal?.throwIfAborted();
   const files: KeywordHitFile[] = [];
+  const readLineByMatch = new Map<KeywordHitFile['matches'][number], number>();
   let truncated = unreadable;
   let bytesRead = 0;
   let matchesSeen = 0;
@@ -497,7 +527,9 @@ export async function grepFolder(query: string, folderRoot: string, options: Exa
         if (kept.length === 0) continue;
         matchesSeen += kept.length;
         fileCount += kept.length;
-        fileMatches.push({ ...snippet(entry.row, entry.text, mergeRanges(kept)), sheet: entry.sheet });
+        const matchEntry = { ...snippet(entry.row, entry.text, mergeRanges(kept)), sheet: entry.sheet };
+        if (entry.readLine != null) readLineByMatch.set(matchEntry, entry.readLine);
+        fileMatches.push(matchEntry);
       }
       if (fileCount > 0) files.push({ path: candidate.relative, matches: fileMatches, totalMatches: fileCount });
       if (matchesSeen >= GREP_BUDGET.maxMatches) {
@@ -551,6 +583,8 @@ export async function grepFolder(query: string, folderRoot: string, options: Exa
   files.sort((left, right) => compareBytes(left.path, right.path));
   return {
     files,
+    ...(fileMatches && fileMatches.length > 0 ? { fileMatches } : {}),
+    ...(readLineByMatch.size > 0 ? { readLineByMatch } : {}),
     totalMatches: files.reduce((sum, file) => sum + file.totalMatches, 0),
     truncated,
   };

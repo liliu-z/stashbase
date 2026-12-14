@@ -1,6 +1,6 @@
 /**
  * App-data home for convertible-source derived text (PDF/image markdown,
- * DOCX HTML, image/PDF bundles, and PDF resume-batch scratch). These never live in
+ * DOCX HTML, and PDF resume-batch scratch). These never live in
  * the user's opened folder; all generated artifacts are per-machine derived
  * state under app data (see `local-data.ts`). The source file is the user-facing file
  * and is what gets indexed (under its own path, with the derived text as
@@ -29,7 +29,7 @@ const log = logger('derived-store');
  *  large external drives from filling the system drive. */
 export const DEFAULT_DERIVED_MAX_BYTES = 512 * 1024 * 1024;
 const DEFAULT_DERIVED_TARGET_RATIO = 0.85;
-const DERIVED_ENTRY_RE = /^([0-9a-f]{32})(\.md|\.html|_files|\.md\.batches|\.batches)$/i;
+const DERIVED_ENTRY_RE = /^([0-9a-f]{32})(\.md|\.html|\.md\.batches|\.batches)$/i;
 
 const lastUsedAt = new Map<string, number>();
 
@@ -154,11 +154,6 @@ export function derivedHtmlFor(sourceAbs: string): string {
   return path.join(derivedDir(), `${derivedKey(sourceAbs)}.html`);
 }
 
-/** Absolute path of the derived image bundle (`_files/`) for a source. */
-export function derivedBundleFor(sourceAbs: string): string {
-  return path.join(derivedDir(), `${derivedKey(sourceAbs)}_files`);
-}
-
 /** Absolute path of the PDF resume-batch scratch dir for a source. */
 export function derivedBatchesFor(sourceAbs: string): string {
   return path.join(derivedDir(), `${derivedKey(sourceAbs)}.batches`);
@@ -190,7 +185,6 @@ export function deleteDerivedForSource(sourceAbs: string): DerivedCleanupStats {
   const removals = [
     rmDerivedArtifact(derivedNoteFor(sourceAbs)),
     rmDerivedArtifact(derivedHtmlFor(sourceAbs)),
-    rmDerivedArtifact(derivedBundleFor(sourceAbs)),
     rmDerivedArtifact(derivedBatchesFor(sourceAbs)),
     rmDerivedArtifact(`${derivedNoteFor(sourceAbs)}.batches`),
   ];
@@ -273,7 +267,6 @@ export interface DerivedBudgetResult {
   totalBytesBefore: number;
   totalBytesAfter: number;
   activeBytesAfter: number;
-  evictedLegacyBundles: number;
   evictedSources: number;
   freedBytes: number;
 }
@@ -330,11 +323,9 @@ function measureEntrySize(absPath: string): { bytes: number; mtimeMs: number } {
 
 /** Enforce a total byte budget on `<appData>/derived.nosync/`.
  *
- *  1. Legacy `*_files/` PDF figure bundles (unread since `write_images=False`)
- *     are reclaimed first so disk space is freed without losing searchable text.
- *  2. If still above `targetBytes`, evicts whole source groups in LRU order,
- *     preferring closed/inactive projects before currently active folders and
- *     never touching `protectedSources` (in-flight or just-completed work). */
+ *  When usage exceeds `maxBytes`, evicts whole source groups in LRU order down
+ *  to `targetBytes`, preferring closed/inactive projects before currently active
+ *  folders and never touching `protectedSources` (in-flight or just-completed work). */
 export function enforceDerivedStoreBudget(options: DerivedBudgetOptions = {}): DerivedBudgetResult {
   const maxBytes = options.maxBytes ?? DEFAULT_DERIVED_MAX_BYTES;
   const targetBytes = Math.min(maxBytes, options.targetBytes ?? Math.floor(maxBytes * DEFAULT_DERIVED_TARGET_RATIO));
@@ -343,7 +334,7 @@ export function enforceDerivedStoreBudget(options: DerivedBudgetOptions = {}): D
   try {
     dirents = fs.readdirSync(dir, { withFileTypes: true });
   } catch {
-    return { totalBytesBefore: 0, totalBytesAfter: 0, activeBytesAfter: 0, evictedLegacyBundles: 0, evictedSources: 0, freedBytes: 0 };
+    return { totalBytesBefore: 0, totalBytesAfter: 0, activeBytesAfter: 0, evictedSources: 0, freedBytes: 0 };
   }
 
   const protectedKeys = new Set<string>();
@@ -385,31 +376,11 @@ export function enforceDerivedStoreBudget(options: DerivedBudgetOptions = {}): D
   }
 
   const totalBytesBefore = totalBytes;
-  let evictedLegacyBundles = 0;
   let evictedSources = 0;
   let manifestDirty = false;
 
   if (totalBytes > maxBytes) {
-    // Pass 1: reclaim legacy `_files` figure directories first without losing text.
-    const legacyBundles: Array<{ group: DerivedKeyGroup; entry: DerivedArtifactEntry }> = [];
-    for (const group of groups.values()) {
-      if (group.protected) continue;
-      for (const entry of group.entries) {
-        if (entry.suffix === '_files') legacyBundles.push({ group, entry });
-      }
-    }
-    legacyBundles.sort((a, b) => a.entry.mtimeMs - b.entry.mtimeMs || a.group.key.localeCompare(b.group.key));
-    for (const { group, entry } of legacyBundles) {
-      if (totalBytes <= targetBytes) break;
-      const removal = rmDerivedArtifact(entry.abs);
-      if (removal.failed.length > 0) continue;
-      group.entries = group.entries.filter((item) => item !== entry);
-      group.totalBytes -= entry.bytes;
-      totalBytes -= entry.bytes;
-      evictedLegacyBundles += 1;
-    }
-
-    // Pass 2: LRU eviction of whole source groups (inactive folders first).
+    // LRU eviction of whole source groups (inactive folders first).
     if (totalBytes > targetBytes) {
       const candidates = [...groups.values()]
         .filter((group) => !group.protected && group.entries.length > 0)
@@ -453,10 +424,10 @@ export function enforceDerivedStoreBudget(options: DerivedBudgetOptions = {}): D
         log.warn(`derived budget eviction failed to update manifest: ${errorMessage(err)}`);
       }
     }
-    if (evictedLegacyBundles > 0 || evictedSources > 0) {
+    if (evictedSources > 0) {
       log.info(
         `derived budget eviction reclaimed ${Math.round((totalBytesBefore - totalBytes) / (1024 * 1024))} MiB ` +
-        `(${evictedLegacyBundles} legacy bundle(s), ${evictedSources} source(s); now ${Math.round(totalBytes / (1024 * 1024))} MiB)`,
+        `(${evictedSources} source(s); now ${Math.round(totalBytes / (1024 * 1024))} MiB)`,
       );
     }
   }
@@ -470,7 +441,6 @@ export function enforceDerivedStoreBudget(options: DerivedBudgetOptions = {}): D
     totalBytesBefore,
     totalBytesAfter: totalBytes,
     activeBytesAfter,
-    evictedLegacyBundles,
     evictedSources,
     freedBytes: totalBytesBefore - totalBytes,
   };

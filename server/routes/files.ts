@@ -6,7 +6,6 @@ import express from 'express';
 import {
   createTextExclusiveAsync,
   fileVersionAsync,
-  fileStatVersionAsync,
   pathExistsAsync,
   resolveExistingAsync,
 } from '../active-file-operations.ts';
@@ -284,23 +283,6 @@ export function mount(
           if (asset?.encoding) res.setHeader('x-stashbase-file-encoding', asset.encoding);
         }
         res.sendStatus(status);
-      } catch (err: unknown) {
-        sendError(res, err);
-      }
-    });
-  });
-
-  // Renderer liveness checks use JSON rather than fetch HEAD: Electron's
-  // network observer reports successful HEAD requests as ERR_ABORTED, which
-  // makes routine cross-window tab retention indistinguishable from a real
-  // request failure in release E2E diagnostics.
-  app.get('/api/file-stat/*', (req, res) => {
-    const name = (req.params as any)[0] as string;
-    void runWithExplicitReadFolder(req, res, async () => {
-      try {
-        const status = await fileHeadStatusAsync(name);
-        if (status !== 204) return res.status(status).json({ error: status === 404 ? 'not found' : 'unsupported format' });
-        res.json({ version: (await fileStatVersionAsync(name)) ?? undefined });
       } catch (err: unknown) {
         sendError(res, err);
       }

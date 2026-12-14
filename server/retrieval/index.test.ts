@@ -8,7 +8,7 @@ import { filesystemPath } from '../filesystem-path.ts';
 import type { ExactSearchOptions } from './grep.ts';
 import { createRetrieval } from './index.ts';
 
-test('Retrieval normalizes keyword matches into flat visible-source evidence', async () => {
+test('Retrieval normalizes keyword matches into file-grouped results and flat visible-source hits', async () => {
   const folderRoot = filesystemPath.absolute('/project');
   const retrieval = createRetrieval({
     grep: async () => ({
@@ -26,9 +26,9 @@ test('Retrieval normalizes keyword matches into flat visible-source evidence', a
   const result = await retrieval.search({ query: 'architecture', folderRoot });
 
   assert.deepEqual(result, {
-    evidence: [
-      { sourcePath: filesystemPath.join(folderRoot, 'notes/brief.md'), snippet: 'System architecture', ranges: [[7, 19]], sourceMatchCount: 2, locator: { line: 4 } },
-      { sourcePath: filesystemPath.join(folderRoot, 'notes/brief.md'), snippet: 'architecture diagram', ranges: [[0, 12]], sourceMatchCount: 2, locator: { line: 9 } },
+    hits: [
+      { fileName: filesystemPath.join(folderRoot, 'notes/brief.md'), folder: folderRoot, path: 'notes/brief.md', chunkIndex: 0, content: 'System architecture', heading: '', startLine: 4, score: 0 },
+      { fileName: filesystemPath.join(folderRoot, 'notes/brief.md'), folder: folderRoot, path: 'notes/brief.md', chunkIndex: 1, content: 'architecture diagram', heading: '', startLine: 9, score: 0 },
     ],
     files: [{
       path: 'notes/brief.md',
@@ -38,7 +38,6 @@ test('Retrieval normalizes keyword matches into flat visible-source evidence', a
         { line: 9, text: 'architecture diagram', ranges: [[0, 12]] },
       ],
     }],
-    availability: { state: 'ready' },
     truncated: false,
   });
 });
@@ -75,32 +74,58 @@ test('Retrieval allocates top_k round-robin across files and filters excluded pa
     excludePath: (abs) => abs.endsWith('/.env'),
   });
 
-  assert.equal(result.evidence.length, 8);
+  assert.equal(result.hits.length, 8);
   assert.equal(result.truncated, true);
-  assert.equal(result.evidence.some((hit) => hit.sourcePath.endsWith('/.env')), false);
-  assert.equal(result.evidence[0]?.sourcePath, filesystemPath.join(folderRoot, 'a.md'));
-  assert.equal(result.evidence[1]?.sourcePath, filesystemPath.join(folderRoot, 'z.md'));
+  assert.equal(result.hits.some((hit) => hit.fileName.endsWith('/.env')), false);
+  assert.equal(result.hits[0]?.fileName, filesystemPath.join(folderRoot, 'a.md'));
+  assert.equal(result.hits[1]?.fileName, filesystemPath.join(folderRoot, 'z.md'));
 });
 
-test('Retrieval matches filenames via shared matcher (exact, compact, and word initials) even when content has no hits', async (t) => {
+test('Retrieval matches filenames and content in a single directory traversal (including non-searchable visible files)', async (t) => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'stashbase-file-match-'));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  fs.mkdirSync(path.join(root, 'sub-a', 'deep'), { recursive: true });
+  fs.mkdirSync(path.join(root, 'sub-b'), { recursive: true });
+  fs.mkdirSync(path.join(root, 'sub-c'), { recursive: true });
   fs.writeFileSync(path.join(root, '开题报告.md'), '研究背景\n');
-  fs.writeFileSync(path.join(root, 'Quarterly Financial Report.md'), 'Numbers only\n');
+  fs.writeFileSync(path.join(root, 'sub-a', 'Quarterly Financial Report.md'), 'Numbers only\n');
+  fs.writeFileSync(path.join(root, 'sub-b', 'budget-diagram.png'), 'raw png bytes');
+  fs.writeFileSync(path.join(root, 'sub-c', 'notes.md'), 'Quarterly review notes\n');
   const retrieval = createRetrieval();
 
+  let readdirCalls = 0;
+  const origReaddir = fs.promises.readdir;
+  const readdirMock = t.mock.method(fs.promises, 'readdir', async (...args: Parameters<typeof origReaddir>) => {
+    const target = String(args[0]);
+    if (target.startsWith(root)) readdirCalls += 1;
+    return origReaddir(...args);
+  });
+
+  const combined = await retrieval.search({ query: 'Quarterly', folderRoot: root, topK: 8, includeFileMatches: true });
+  readdirMock.mock.restore();
+  // 5 directories total: root, sub-a, sub-a/deep, sub-b, sub-c — walked once, not twice.
+  assert.equal(readdirCalls, 5);
+  assert.equal(combined.hits.length, 1);
+  assert.equal(combined.hits[0]?.path, 'sub-c/notes.md');
+  assert.deepEqual(combined.fileMatches?.map((m) => m.path), ['sub-a/Quarterly Financial Report.md']);
+
   const chinese = await retrieval.search({ query: '开题报告', folderRoot: root, topK: 8, includeFileMatches: true });
-  assert.equal(chinese.evidence.length, 0);
+  assert.equal(chinese.hits.length, 0);
   assert.deepEqual(chinese.fileMatches?.map((m) => m.path), ['开题报告.md']);
 
   const compact = await retrieval.search({ query: 'QuarterlyFinancial', folderRoot: root, topK: 8, includeFileMatches: true });
-  assert.deepEqual(compact.fileMatches?.map((m) => m.path), ['Quarterly Financial Report.md']);
+  assert.deepEqual(compact.fileMatches?.map((m) => m.path), ['sub-a/Quarterly Financial Report.md']);
 
   const acronym = await retrieval.search({ query: 'qfr', folderRoot: root, topK: 8, includeFileMatches: true });
-  assert.deepEqual(acronym.fileMatches?.map((m) => m.path), ['Quarterly Financial Report.md']);
+  assert.deepEqual(acronym.fileMatches?.map((m) => m.path), ['sub-a/Quarterly Financial Report.md']);
+
+  // Un-OCR'd image is still discoverable by filename even though skipped by content search.
+  const imageByName = await retrieval.search({ query: 'budget-diagram', folderRoot: root, topK: 8, includeFileMatches: true });
+  assert.equal(imageByName.hits.length, 0);
+  assert.deepEqual(imageByName.fileMatches?.map((m) => m.path), ['sub-b/budget-diagram.png']);
 });
 
-test('Retrieval applies top_k to keyword evidence and reports truncation', async () => {
+test('Retrieval applies top_k to keyword hits and reports truncation', async () => {
   const retrieval = createRetrieval({
     grep: async () => ({
       files: [{
@@ -120,9 +145,8 @@ test('Retrieval applies top_k to keyword evidence and reports truncation', async
     topK: 1,
   });
 
-  assert.equal(result.evidence.length, 1);
-  assert.equal(result.evidence[0]?.locator.line, 4);
-  assert.deepEqual(result.availability, { state: 'partial', reason: 'truncated' });
+  assert.equal(result.hits.length, 1);
+  assert.equal(result.hits[0]?.startLine, 4);
   assert.equal(result.truncated, true);
 });
 
@@ -176,8 +200,8 @@ test('keyword retrieval rejects deleted, cancelled, failed, stale, and incomplet
       async function expectCount(count, label) {
         // Runs the real Node grep over these files.
         const result = await retrieval.search({ query: 'needle', folderRoot: root });
-        assert.equal(result.evidence.length, count, label);
-        if (count) assert.equal(result.evidence[0].sourcePath, filesystemPath.absolute(source));
+        assert.equal(result.hits.length, count, label);
+        if (count) assert.equal(result.hits[0].fileName, filesystemPath.absolute(source));
       }
       try {
         await expectCount(1, 'live direct source');

@@ -11,7 +11,7 @@
  */
 import { mkdirSync, rmSync } from 'node:fs';
 import path from 'node:path';
-import { derivedNoteFor, derivedBundleFor, derivedBatchesFor, derivedDir } from './derived-store.ts';
+import { derivedNoteFor, derivedBatchesFor, derivedDir } from './derived-store.ts';
 import { managedConversionExtractor } from './python-host.ts';
 import { EnvironmentUnavailableConversionError, TransientConversionError, type ConversionSpec } from './conversion.ts';
 import { runExtractor } from './extractor-process.ts';
@@ -24,33 +24,23 @@ const PDF_CONVERSION_COST = 10;
 interface ConvertResult {
   /** Absolute AppData path of the written derived Markdown. */
   notePath: string;
-  /** Absolute AppData path of the extracted asset bundle. */
-  bundleDir: string;
 }
 
-/** Derive the AppData paths for a given PDF. Returns both the markdown note
- *  and the extracted asset bundle dir so callers don't repeat the naming. */
-function derivedPathsForPdf(pdfAbsPath: string): { notePath: string; bundleDir: string } {
+/** Derive the AppData markdown path for a given PDF. */
+function derivedNotePathForPdf(pdfAbsPath: string): string {
   // Derived artifacts live in per-machine app data, NEVER in the user's
   // opened folder (see `derived-store.ts`). The PDF resume-batch scratch
   // follows `notePath` automatically (`pdf_extract.py:_resume_dir_for`).
-  return {
-    notePath: derivedNoteFor(pdfAbsPath),
-    bundleDir: derivedBundleFor(pdfAbsPath),
-  };
+  return derivedNoteFor(pdfAbsPath);
 }
 
 function cleanupDerivedPdf(pdfAbsPath: string): void {
-  const { notePath, bundleDir } = derivedPathsForPdf(pdfAbsPath);
-  rmSync(notePath, { force: true });
-  rmSync(bundleDir, { recursive: true, force: true });
+  rmSync(derivedNotePathForPdf(pdfAbsPath), { force: true });
   rmSync(derivedBatchesFor(pdfAbsPath), { recursive: true, force: true });
 }
 
 function cleanupFinalPdfArtifacts(pdfAbsPath: string): void {
-  const { notePath, bundleDir } = derivedPathsForPdf(pdfAbsPath);
-  rmSync(notePath, { force: true });
-  rmSync(bundleDir, { recursive: true, force: true });
+  rmSync(derivedNotePathForPdf(pdfAbsPath), { force: true });
 }
 
 /** Run the extractor on a single PDF. Resolves with paths on success;
@@ -62,7 +52,7 @@ async function convertPdf(
   signal?: AbortSignal,
 ): Promise<ConvertResult> {
   signal?.throwIfAborted();
-  const { notePath, bundleDir } = derivedPathsForPdf(pdfAbsPath);
+  const notePath = derivedNotePathForPdf(pdfAbsPath);
   mkdirSync(derivedDir(), { recursive: true });
 
   const handleStderrLine = (line: string) => {
@@ -81,12 +71,12 @@ async function convertPdf(
   const { code, signal: exitSignal, cancelled, stderrTail, stderr } = await runExtractor({
     mode: 'pdf',
     script: 'pdf_extract.py',
-    args: [pdfAbsPath, notePath, bundleDir],
+    args: [pdfAbsPath, notePath],
     signal,
     onStderrLine: handleStderrLine,
   });
   if (cancelled) throw new TransientConversionError('pdf_extract cancelled');
-  if (code === 0) return { notePath, bundleDir };
+  if (code === 0) return { notePath };
   const diagnosticStderr = stderr ?? stderrTail;
   if (isUnavailablePdfExtractorError(diagnosticStderr)) {
     throw Object.assign(new EnvironmentUnavailableConversionError(
@@ -110,7 +100,7 @@ export const PDF_SPEC: ConversionSpec = {
   lane: 'heavy',
   cost: PDF_CONVERSION_COST,
   matches: (name) => /\.pdf$/i.test(name),
-  derivedNote: (abs) => derivedPathsForPdf(abs).notePath,
+  derivedNote: (abs) => derivedNotePathForPdf(abs),
   completeMarker: { text: '<!-- stashbase-pdf-conversion: complete -->', tailBytes: 4096 },
   interactive: true,
   convert: convertPdf,

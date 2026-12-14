@@ -49,7 +49,7 @@ export interface ExactSearchNavigationIntent {
   readonly type: 'open-search-source';
 }
 
-export interface FileSearchNavigationIntent {
+interface FileSearchNavigationIntent {
   readonly source: SourceReference;
   readonly type: 'open-search-file';
 }

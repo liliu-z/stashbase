@@ -9,7 +9,7 @@ import { maybeConvert } from './conversion.ts';
 import { derivedNoteFor, registerDerivedSource } from './derived-store.ts';
 import { derivedHtmlPathForDocx } from './docx.ts';
 import { registerProjectFolderAsync } from './folder.ts';
-import { agentContextFile, readProjectFile } from './project-file-reader.ts';
+import { agentContextFile, applyLineRange, readProjectFile } from './project-file-reader.ts';
 import { registerAttributedAgentSession, unregisterAttributedAgentSession } from './agent-session-registry.ts';
 import { withAgentProjectScope } from './project-request-scope.ts';
 import { filesystemPath } from './filesystem-path.ts';
@@ -217,4 +217,19 @@ test('an older non-UTF-8 export reads decoded and read-only; an old .doc says wh
   const doc = path.join(root, 'inventory.doc');
   fs.writeFileSync(doc, Buffer.concat([Buffer.from('d0cf11e0a1b11ae1', 'hex'), Buffer.from('Boat inventory \x96 sculls', 'latin1')]));
   await assert.rejects(readProjectFile(doc), { status: 415, code: 'UNSUPPORTED_FORMAT', message: /legacy Word \(\.doc\).*read the original file directly/ });
+
+  // Line-window slicing aligns LF, CRLF, and standalone CR line numbers with retrieval/grep.ts.
+  const crWindow = applyLineRange(
+    { path: page, format: 'html', content: 'line1\rline2\rline3\r', encoding: 'utf8' },
+    { offset: 2, limit: 1 },
+  );
+  assert.equal(crWindow.totalLines, 3);
+  assert.equal(crWindow.content, 'line2\r');
+  assert.equal(crWindow.nextOffset, 3);
+  const crlfWindow = applyLineRange(
+    { path: page, format: 'html', content: 'a\r\nb\r\nc', encoding: 'utf8' },
+    { offset: 2, limit: 2 },
+  );
+  assert.equal(crlfWindow.totalLines, 3);
+  assert.equal(crlfWindow.content, 'b\r\nc');
 });

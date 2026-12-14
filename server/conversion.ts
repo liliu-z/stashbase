@@ -47,10 +47,9 @@ import {
 import {
   collectSourceCandidates,
   walkSources,
-  type UnreadableSourceDirectory,
 } from './source-walk.ts';
 
-export { collectSourceCandidates, type UnreadableSourceDirectory };
+export { collectSourceCandidates };
 import {
   DEFAULT_DERIVED_MAX_BYTES,
   derivedDir,

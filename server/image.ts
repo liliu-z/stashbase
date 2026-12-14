@@ -7,8 +7,6 @@
  * on completion the note is admitted to the index directly — so a screenshot's text becomes searchable. The image itself
  * stays on disk as the user-facing file.
  *
- * Unlike PDFs there is no image bundle — OCR yields only text.
- *
  * Conversion status reuses the same `state.db`-backed store as PDFs
  * (`conversion-status.ts`, keyed by path) so search readiness and persistent
  * failures cover images and PDFs through one path.
@@ -21,7 +19,7 @@ import { EnvironmentUnavailableConversionError, TransientConversionError, type C
 import { runExtractor } from './extractor-process.ts';
 
 /** Run the OCR extractor on a single image. Resolves with the AppData note
- *  path (the OCR text layer; there is no image bundle) on success; rejects
+ *  path (the OCR text layer) on success; rejects
  *  with the extractor's stderr tail on failure. */
 async function convertImage(
   imageAbsPath: string,
@@ -48,8 +46,7 @@ async function convertImage(
     { exit_code: code, signal: exitSignal, stderr: stderr ?? stderrTail });
 }
 
-/** Conversion spec wiring images into the shared `conversion.ts` plumbing.
- *  Unlike PDFs there's no image bundle — OCR yields only the text note. */
+/** Conversion spec wiring images into the shared `conversion.ts` plumbing. */
 export const IMAGE_SPEC: ConversionSpec = {
   kind: 'ocr_extract',
   extractor: managedConversionExtractor,

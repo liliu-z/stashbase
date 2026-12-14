@@ -84,8 +84,8 @@ test('HTTP transport enforces the live Settings token and preserves the shared t
       retrieval: { search: async (input) => {
         searchInput = input as unknown as Record<string, unknown>;
         return {
-          evidence: [],
-          availability: { state: 'ready' as const },
+          files: [],
+          hits: [],
           truncated: false,
         };
       } },

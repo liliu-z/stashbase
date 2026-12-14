@@ -36,12 +36,12 @@ after(() => {
   fs.rmSync(fixture, { recursive: true, force: true });
 });
 
-test('startup and registration retain unavailable members and favorites', async (t) => {
+test('startup and registration retain unavailable members', async (t) => {
   const unavailable = path.join(home, 'external');
   const opened = path.join(home, 'opened');
   fs.mkdirSync(unavailable);
   fs.mkdirSync(opened);
-  const member = { path: unavailable, openedAt: '2026-01-01T00:00:00Z', favorite: true };
+  const member = { path: unavailable, openedAt: '2026-01-01T00:00:00Z' };
   config.writeAppConfigStrict({ recentFolders: [member] });
   const stat = fs.promises.stat;
   const inaccessible = t.mock.method(fs.promises, 'stat', async (...args: Parameters<typeof stat>) => {

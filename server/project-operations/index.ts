@@ -24,8 +24,6 @@ import { errorMessage } from '../log.ts';
 import { filesystemPath } from '../filesystem-path.ts';
 import {
   createRetrieval,
-  keywordFilesFromEvidence,
-  searchHitsFromEvidence,
   type Retrieval,
 } from '../retrieval/index.ts';
 import { attributedRequestSession } from '../agent-session-registry.ts';
@@ -179,15 +177,15 @@ export function createProjectOperations(
           ...(excludePath ? { excludePath } : {}),
           ...(signal ? { signal } : {}),
         });
-        const filteredEvidence = excludePath
-          ? result.evidence.filter((hit) => !excludePath(hit.sourcePath))
-          : result.evidence;
+        const hits = excludePath
+          ? result.hits.filter((hit) => !excludePath(hit.fileName))
+          : result.hits;
         const fileMatches = excludePath && result.fileMatches
           ? result.fileMatches.filter((match) => !excludePath(match.fileName))
           : result.fileMatches;
         return {
           folder: scope.folderRoot,
-          hits: searchHitsFromEvidence(filteredEvidence, [scope.folderRoot]),
+          hits,
           ...(fileMatches && fileMatches.length > 0 ? { fileMatches } : {}),
           ...(result.truncated ? { truncated: true } : {}),
         };
@@ -208,12 +206,7 @@ export function createProjectOperations(
         ...(excludePath ? { excludePath } : {}),
         ...(signal ? { signal } : {}),
       });
-      const baseFiles = result.files
-        ?? keywordFilesFromEvidence(
-          excludePath ? result.evidence.filter((hit) => !excludePath(hit.sourcePath)) : result.evidence,
-          scope.folderRoot,
-        );
-      const files = baseFiles.map((file) => ({ ...file, folder: scope.folderRoot }));
+      const files = result.files.map((file) => ({ ...file, folder: scope.folderRoot }));
       return {
         files,
         totalMatches: files.reduce((total, file) => total + file.totalMatches, 0),

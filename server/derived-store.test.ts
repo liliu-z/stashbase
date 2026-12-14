@@ -1,12 +1,10 @@
 import './__tests__/isolated-home.ts';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import {
   deleteDerivedForSource,
-  derivedBundleFor,
   derivedDir,
   derivedNoteFor,
   enforceDerivedStoreBudget,
@@ -20,30 +18,6 @@ function writeSizedFile(filePath: string, bytes: number, mtimeSec: number): void
   fs.writeFileSync(filePath, Buffer.alloc(bytes, 0x61));
   fs.utimesSync(filePath, mtimeSec, mtimeSec);
 }
-
-test('derived store budget reclaims legacy _files bundles before evicting searchable text', (t) => {
-  const dir = derivedDir();
-  fs.rmSync(dir, { recursive: true, force: true });
-  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
-
-  const pdfA = path.join(os.tmpdir(), 'derived-budget-a.pdf');
-  const pdfB = path.join(os.tmpdir(), 'derived-budget-b.pdf');
-  registerDerivedSource(pdfA);
-  registerDerivedSource(pdfB);
-
-  writeSizedFile(derivedNoteFor(pdfA), 1_000, 1_700_000_000);
-  writeSizedFile(path.join(derivedBundleFor(pdfA), 'fig-1.png'), 8_000, 1_700_000_000);
-  writeSizedFile(derivedNoteFor(pdfB), 1_000, 1_700_000_100);
-
-  const result = enforceDerivedStoreBudget({ maxBytes: 5_000, targetBytes: 4_000 });
-  assert.equal(result.evictedLegacyBundles, 1);
-  assert.equal(result.evictedSources, 0);
-  assert.equal(fs.existsSync(derivedBundleFor(pdfA)), false);
-  assert.equal(fs.existsSync(derivedNoteFor(pdfA)), true);
-  assert.equal(fs.existsSync(derivedNoteFor(pdfB)), true);
-  assert.equal(hasRegisteredDerivedSource(pdfA), true);
-  assert.equal(result.totalBytesAfter, 2_000);
-});
 
 test('derived store LRU evicts inactive and oldest sources first while protecting in-flight entries', (t) => {
   const dir = derivedDir();

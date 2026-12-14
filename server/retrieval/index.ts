@@ -1,27 +1,17 @@
 /**
- * Source-oriented retrieval.
+ * Direct keyword retrieval over project files.
  *
- * Keyword search (Node, `grep.ts`) reads visible sources and current prepared
- * text directly without an index. Permission/sensitivity filtering runs before
+ * Keyword search (`grep.ts`) walks the owning project folder once to collect
+ * both visible filename matches (when requested) and searchable content
+ * matches without an index. Permission/sensitivity filtering runs before
  * `topK` allocation, and bounded Agent/MCP queries allocate `topK` round-robin
  * across matching files so one high-frequency file cannot starve others.
  */
-import path from 'node:path';
-import { rankFilePaths } from '../../shared/file-match.ts';
-import type { KeywordHitFile, ProjectFileMatch } from '../../shared/search-results.ts';
+import type { KeywordHitFile, ProjectFileMatch, SearchHit } from '../../shared/search-results.ts';
 import type { SearchTypeCategory } from '../../shared/search-types.ts';
 import { filesystemPath } from '../filesystem-path.ts';
-import { registeredFolderRootsAsync } from '../folder.ts';
-import { isDerivedNoteName, searchExtensionsForTypes } from '../format.ts';
-import { collectSourceCandidates } from '../source-walk.ts';
-import type { SourceEvidence } from './evidence.ts';
+import { searchExtensionsForTypes } from '../format.ts';
 import { grepFolder, type ExactSearchOptions } from './grep.ts';
-
-export { keywordFilesFromEvidence, searchHitsFromEvidence } from './evidence.ts';
-
-type RetrievalAvailability =
-  | { state: 'ready' }
-  | { state: 'partial'; reason: 'truncated' };
 
 interface RetrievalQuery {
   query: string;
@@ -40,85 +30,31 @@ interface RetrievalQuery {
   signal?: AbortSignal;
 }
 
-export interface RetrievalResult {
-  evidence: SourceEvidence[];
+interface RetrievalResult {
   /** Filtered file-grouped keyword results directly from `grep`. */
-  files?: KeywordHitFile[];
+  files: KeywordHitFile[];
+  /** Flat round-robin selected hits (capped to `topK` when specified) for Agent/MCP callers. */
+  hits: SearchHit[];
   /** Visible project files whose filename or path matches the query. */
   fileMatches?: ProjectFileMatch[];
-  availability: RetrievalAvailability;
   truncated: boolean;
 }
 
 export interface RetrievalDependencies {
-  grep: (query: string, folderRoot: string, opts: ExactSearchOptions) => Promise<{ files: KeywordHitFile[]; truncated: boolean }>;
-  findFiles?: (
+  grep: (
     query: string,
     folderRoot: string,
-    opts: {
-      pathPrefix?: string;
-      extensions?: string[];
-      excludePath?: (sourcePath: string) => boolean;
-      limit: number;
-      signal?: AbortSignal;
-    },
-  ) => Promise<ProjectFileMatch[]>;
-}
-
-async function defaultFindFiles(
-  query: string,
-  folderRoot: string,
-  opts: {
-    pathPrefix?: string;
-    extensions?: string[];
-    excludePath?: (sourcePath: string) => boolean;
-    limit: number;
-    signal?: AbortSignal;
-  },
-): Promise<ProjectFileMatch[]> {
-  opts.signal?.throwIfAborted();
-  const rootAbs = filesystemPath.absolute(folderRoot);
-  const nestedRoots = (await registeredFolderRootsAsync())
-    .map((entry) => filesystemPath.absolute(entry))
-    .filter((entry) => !filesystemPath.equal(entry, rootAbs) && filesystemPath.contains(rootAbs, entry));
-  const allowedExtensions = opts.extensions ? new Set(opts.extensions.map((ext) => ext.toLowerCase())) : null;
-  const prefixAbs = opts.pathPrefix ? filesystemPath.absolute(opts.pathPrefix) : null;
-
-  let collected: string[];
-  try {
-    collected = await collectSourceCandidates(
-      rootAbs,
-      (name) => {
-        if (isDerivedNoteName(name)) return false;
-        if (!allowedExtensions) return true;
-        return allowedExtensions.has(path.extname(name).toLowerCase());
-      },
-      () => {},
-      opts.signal,
-    );
-  } catch (error: unknown) {
-    if (opts.signal?.aborted) opts.signal.throwIfAborted();
-    const code = (error as NodeJS.ErrnoException)?.code;
-    if (code === 'ENOENT' || code === 'ENOTDIR') return [];
-    throw error;
-  }
-
-  const candidates: ProjectFileMatch[] = [];
-  for (const rawAbs of collected) {
-    const fileName = filesystemPath.absolute(rawAbs);
-    if (nestedRoots.some((nested) => filesystemPath.contains(nested, fileName))) continue;
-    if (prefixAbs && !filesystemPath.contains(prefixAbs, fileName)) continue;
-    if (opts.excludePath?.(fileName)) continue;
-    const rel = filesystemPath.relative(rootAbs, fileName);
-    if (!rel) continue;
-    candidates.push({ fileName, folder: rootAbs, path: rel });
-  }
-  return rankFilePaths(candidates, (item) => item.path, query, { limit: opts.limit });
+    opts: ExactSearchOptions,
+  ) => Promise<{
+    files: KeywordHitFile[];
+    fileMatches?: ProjectFileMatch[];
+    readLineByMatch?: ReadonlyMap<KeywordHitFile['matches'][number], number>;
+    truncated: boolean;
+  }>;
 }
 
 const productionDependencies: RetrievalDependencies = {
   grep: grepFolder,
-  findFiles: defaultFindFiles,
 };
 
 /** The retrieval module interface shared by UI routes and project/MCP operations. */
@@ -126,68 +62,75 @@ export interface Retrieval {
   search(query: RetrievalQuery): Promise<RetrievalResult>;
 }
 
-function toEvidence(
+function toSearchHit(
+  folderRoot: string,
   file: KeywordHitFile,
   sourcePath: string,
   match: KeywordHitFile['matches'][number],
-): SourceEvidence {
+  index: number,
+  readLineByMatch?: ReadonlyMap<KeywordHitFile['matches'][number], number>,
+): SearchHit {
+  const readLine = readLineByMatch?.get(match);
   return {
-    sourcePath,
-    snippet: match.text,
-    ranges: match.ranges,
-    sourceMatchCount: file.totalMatches,
-    locator: {
-      line: match.line,
-      ...(match.pdfPage == null ? {} : { page: match.pdfPage }),
-      ...(match.sheet == null ? {} : { sheet: match.sheet }),
-    },
+    fileName: sourcePath,
+    folder: folderRoot,
+    path: file.path,
+    chunkIndex: index,
+    content: match.text,
+    heading: match.sheet ?? '',
+    startLine: readLine ?? match.line,
+    ...(match.pdfPage == null ? {} : { pdfPage: match.pdfPage }),
+    ...(match.sheet == null ? {} : { sheet: match.sheet, sheetRow: match.line }),
+    score: 0,
   };
 }
 
 /**
- * Selects up to `limit` evidence items across `files`.
+ * Selects up to `limit` flat `SearchHit` entries across `files`.
  * When `limit` is set, allocates round-robin (1st hit from every file, then
  * 2nd hit from every file, etc.) so one dense file never crowds out other
  * matching files in bounded Agent/MCP results.
  */
-function selectEvidence(
+function selectSearchHits(
   files: readonly KeywordHitFile[],
   folderRoot: string,
   limit: number | undefined,
-): { evidence: SourceEvidence[]; totalAvailable: number } {
+  readLineByMatch?: ReadonlyMap<KeywordHitFile['matches'][number], number>,
+): { hits: SearchHit[]; totalAvailable: number } {
   let totalAvailable = 0;
   for (const file of files) totalAvailable += file.matches.length;
 
+  const rootAbs = filesystemPath.absolute(folderRoot);
   if (limit == null) {
-    const evidence: SourceEvidence[] = [];
+    const hits: SearchHit[] = [];
     for (const file of files) {
-      const sourcePath = filesystemPath.absolute(file.path, folderRoot);
-      for (const match of file.matches) evidence.push(toEvidence(file, sourcePath, match));
+      const sourcePath = filesystemPath.absolute(file.path, rootAbs);
+      for (const match of file.matches) {
+        hits.push(toSearchHit(rootAbs, file, sourcePath, match, hits.length, readLineByMatch));
+      }
     }
-    return { evidence, totalAvailable };
+    return { hits, totalAvailable };
   }
 
-  const resolvedPaths = files.map((file) => filesystemPath.absolute(file.path, folderRoot));
-  const evidence: SourceEvidence[] = [];
-  for (let round = 0; evidence.length < limit; round += 1) {
+  const resolvedPaths = files.map((file) => filesystemPath.absolute(file.path, rootAbs));
+  const hits: SearchHit[] = [];
+  for (let round = 0; hits.length < limit; round += 1) {
     let added = false;
-    for (let fileIndex = 0; fileIndex < files.length && evidence.length < limit; fileIndex += 1) {
+    for (let fileIndex = 0; fileIndex < files.length && hits.length < limit; fileIndex += 1) {
       const file = files[fileIndex]!;
       const match = file.matches[round];
       if (!match) continue;
-      evidence.push(toEvidence(file, resolvedPaths[fileIndex]!, match));
+      hits.push(toSearchHit(rootAbs, file, resolvedPaths[fileIndex]!, match, hits.length, readLineByMatch));
       added = true;
     }
     if (!added) break;
   }
-  return { evidence, totalAvailable };
+  return { hits, totalAvailable };
 }
 
 export function createRetrieval(overrides: Partial<RetrievalDependencies> = {}): Retrieval {
-  const hasCustomGrep = overrides.grep !== undefined;
   const deps: RetrievalDependencies = {
     ...productionDependencies,
-    ...(hasCustomGrep && overrides.findFiles === undefined ? { findFiles: undefined } : {}),
     ...overrides,
   };
   return {
@@ -195,33 +138,30 @@ export function createRetrieval(overrides: Partial<RetrievalDependencies> = {}):
       const text = query.query.trim();
       if (!text) throw new Error('query required');
       const extensions = searchExtensionsForTypes(query.types ?? []) ?? undefined;
+      const limit = query.topK == null ? undefined : Math.max(1, Math.floor(query.topK));
       const result = await deps.grep(text, query.folderRoot, {
         caseStrict: query.caseStrict === true,
         wholeWord: query.wholeWord === true,
         pathPrefix: query.pathPrefix,
         extensions,
+        ...(query.excludePath ? { excludePath: query.excludePath } : {}),
+        ...(query.includeFileMatches
+          ? { includeFileMatches: true, fileMatchLimit: limit == null ? 20 : Math.min(limit, 20) }
+          : {}),
         ...(query.signal ? { signal: query.signal } : {}),
       });
       const filteredFiles = query.excludePath
         ? result.files.filter((file) => !query.excludePath!(filesystemPath.absolute(file.path, query.folderRoot)))
         : result.files;
-      const limit = query.topK == null ? undefined : Math.max(1, Math.floor(query.topK));
-      const { evidence, totalAvailable } = selectEvidence(filteredFiles, query.folderRoot, limit);
-      const truncated = result.truncated || evidence.length < totalAvailable;
-      const fileMatches = query.includeFileMatches && deps.findFiles
-        ? await deps.findFiles(text, query.folderRoot, {
-          pathPrefix: query.pathPrefix,
-          extensions,
-          excludePath: query.excludePath,
-          limit: limit == null ? 20 : Math.min(limit, 20),
-          ...(query.signal ? { signal: query.signal } : {}),
-        })
-        : undefined;
+      const filteredFileMatches = query.excludePath && result.fileMatches
+        ? result.fileMatches.filter((match) => !query.excludePath!(match.fileName))
+        : result.fileMatches;
+      const { hits, totalAvailable } = selectSearchHits(filteredFiles, query.folderRoot, limit, result.readLineByMatch);
+      const truncated = result.truncated || hits.length < totalAvailable;
       return {
-        evidence,
         files: filteredFiles,
-        ...(fileMatches && fileMatches.length > 0 ? { fileMatches } : {}),
-        availability: truncated ? { state: 'partial', reason: 'truncated' } : { state: 'ready' },
+        hits,
+        ...(filteredFileMatches && filteredFileMatches.length > 0 ? { fileMatches: filteredFileMatches } : {}),
         truncated,
       };
     },

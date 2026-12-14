@@ -103,11 +103,6 @@ export async function configuredFolderRootsAsync(): Promise<string[]> {
 /** Config JSON is external durable input. Keep malformed/legacy empty path
  * values from reaching the strict filesystem-path API; valid path semantics
  * still come exclusively from that module. */
-function storedFolderPathEquals(value: unknown, target: string): boolean {
-  if (typeof value !== 'string' || !value.trim()) return false;
-  try { return filesystemPath.equal(value, target); } catch { return false; }
-}
-
 async function storedFolderPathEqualsAsync(value: unknown, target: string): Promise<boolean> {
   if (typeof value !== 'string' || !value.trim()) return false;
   try { return await filesystemPath.equalAsync(value, target); } catch { return false; }
@@ -463,7 +458,6 @@ function currentRecentFolder(value: RecentFolder): RecentFolder {
   return {
     path: value.path,
     openedAt: value.openedAt,
-    ...(value.favorite === true ? { favorite: true } : {}),
   };
 }
 
@@ -504,7 +498,7 @@ async function prepareProjectRegistration(normalized: string) {
   const existing = list[matches.findIndex(Boolean)];
   const root = existing ? filesystemPath.absolute(existing.path) : normalized;
   config.recentFolders = [
-    { path: root, openedAt: new Date().toISOString(), ...(existing?.favorite === true ? { favorite: true } : {}) },
+    { path: root, openedAt: new Date().toISOString() },
     ...list.filter((_, index) => !matches[index]),
   ];
   return { config, revision, root };
@@ -585,20 +579,4 @@ export async function removeRecentAsync(absPath: string): Promise<void> {
   (err as any).code = 'CONFIG_BUSY';
   (err as any).status = 409;
   throw err;
-}
-
-/** Star / unstar a member folder in the project list. Returns false when
- *  the path is not a member (nothing persisted). Clearing removes the
- *  field so config.json stays free of `favorite: false` noise. */
-export function setRecentFavorite(absPath: string, favorite: boolean): boolean {
-  const target = filesystemPath.absolute(absPath);
-  const cfg = readConfigStrict();
-  const list = (cfg.recentFolders ?? []).map(currentRecentFolder);
-  const entry = list.find((v) => storedFolderPathEquals(v.path, target));
-  if (!entry) return false;
-  if (favorite) entry.favorite = true;
-  else delete entry.favorite;
-  cfg.recentFolders = list;
-  writeConfigStrict(cfg);
-  return true;
 }

@@ -9,7 +9,7 @@ import path from "node:path";
 import test from "node:test";
 import express from "express";
 
-import { clearCurrentFolder, removeRecentAsync, openProjectFolder } from "../folder.ts";
+import { clearCurrentFolder, removeRecentAsync, openProjectFolder, runWithWindowId } from "../folder.ts";
 import { clearRecord, hasFailed, markFailed } from '../conversion-status.ts';
 import { deleteDerivedForSource, derivedNoteFor, registerDerivedSource } from '../derived-store.ts';
 import { mount as mountFiles } from "./files.ts";
@@ -54,13 +54,9 @@ test('a companion move preserves unreadable sources and external replacements du
   const legacy = Buffer.from(`<meta charset="windows-1252">${html} \x80`, 'latin1');
   fs.mkdirSync(path.join(root, 'page_files'));
   fs.writeFileSync(page, legacy);
-  const preview = await fetch(`${server.origin}/api/rename-preview?folder=${encodeURIComponent(root)}`, {
-    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ old: 'page.html', new: 'moved.html' }),
-  });
-  for (const refused of [preview, await renamePage()]) {
-    assert.equal(refused.status, 409);
-    assert.equal((await refused.json() as { code: string }).code, 'COMPANION_LINKS_UNREADABLE');
-  }
+  const refused = await renamePage();
+  assert.equal(refused.status, 409);
+  assert.equal((await refused.json() as { code: string }).code, 'COMPANION_LINKS_UNREADABLE');
   assert.deepEqual(fs.readFileSync(page), legacy);
 
   fs.writeFileSync(page, html);
@@ -364,12 +360,13 @@ test('a lost rename response can be confirmed without repeating its filesystem w
     const replay = await fetch(operation, { method: 'PATCH', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ new_name: 'target.bin' }) });
     assert.equal(replay.status, 200);
     assert.equal(fs.readFileSync(path.join(root, 'source.bin'), 'utf8'), 'newer file');
-    const foreign = await fetch(`${server.origin}/api/file-operations/rename-once`, { headers: { 'x-stashbase-window-id': 'another-window' } });
+    await runWithWindowId('another-window', () => openProjectFolder(root));
+    const foreign = await fetch(`${server.origin}/api/file-operations/rename-once${query}`, { headers: { 'x-stashbase-window-id': 'another-window' } });
     assert.equal(foreign.status, 404);
     const changed = await fetch(operation, { method: 'PATCH', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ new_name: 'different.bin' }) });
     assert.equal(changed.status, 409);
   } finally {
-    await server.close(); clearCurrentFolder(); await removeRecentAsync(root);
+    await server.close(); clearCurrentFolder(); clearCurrentFolder('another-window'); await removeRecentAsync(root);
     fs.rmSync(root, { recursive: true, force: true });
   }
 });

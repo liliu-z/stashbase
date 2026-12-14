@@ -240,7 +240,7 @@ function annotateSearchHitsForMcp(hits: unknown[]): unknown[] {
     if (/\.(?:xlsx|ods)$/i.test(fileName)) {
       return {
         ...obj,
-        read_hint: 'Use read_file on this workbook path; StashBase returns Markdown tables of its visible worksheets.',
+        read_hint: 'Use read_file on this workbook path; StashBase returns Markdown tables of its visible worksheets. startLine aligns with read_file offset; sheet and sheetRow identify the worksheet row.',
       };
     }
     return hit;

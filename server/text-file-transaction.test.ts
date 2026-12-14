@@ -121,16 +121,16 @@ test('a cleared source is not searchable and an identical save is a no-op', asyn
     const cleared = await saveFileContent('note.md', '');
     assert.equal(fs.readFileSync(source, 'utf8'), '');
     assert.equal(cleared.indexWarning, undefined);
-    assert.equal((await retrieval.search({ query: 'oldneedle', folderRoot: root })).evidence.length, 0);
+    assert.equal((await retrieval.search({ query: 'oldneedle', folderRoot: root })).hits.length, 0);
     const retried = await saveFileContent('note.md', '', { baseVersion: textVersion('oldneedle') });
     assert.equal(retried.version, cleared.version);
     assert.equal(retried.changed, false);
   });
   // Eligibility is derived from disk, not from saved state.
   fs.writeFileSync(source, '\uFEFF \n\t');
-  assert.equal((await retrieval.search({ query: 'draft', folderRoot: root })).evidence.length, 0);
+  assert.equal((await retrieval.search({ query: 'draft', folderRoot: root })).hits.length, 0);
   fs.writeFileSync(source, 'a new draft');
-  assert.equal((await retrieval.search({ query: 'draft', folderRoot: root })).evidence.length, 1);
+  assert.equal((await retrieval.search({ query: 'draft', folderRoot: root })).hits.length, 1);
 });
 
 test('a deleted source refuses a versioned save and is recreated only by an explicit overwrite', async (t) => {

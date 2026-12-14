@@ -19,8 +19,9 @@ test('Project Operations keeps result identity at the visible source path in one
   const operations = createProjectOperations({
     normalizeSearchScope: normalizeFolder,
     retrieval: { search: async () => ({
-      evidence: [{ sourcePath: '/project/paper.pdf', snippet: 'derived evidence', heading: '', locator: {} }],
-      availability: { state: 'ready' as const }, truncated: false,
+      files: [],
+      hits: [{ fileName: '/project/paper.pdf', folder: '/project', path: 'paper.pdf', chunkIndex: 0, content: 'derived evidence', heading: '', score: 0 }],
+      truncated: false,
     }) },
   });
   assert.deepEqual(
@@ -35,7 +36,7 @@ test('Project Operations forwards Folder, path, type, and keyword options once',
     normalizeSearchScope: normalizeFolder,
     retrieval: { search: async (input) => {
       inputs.push(input as unknown as Record<string, unknown>);
-      return { evidence: [], availability: { state: 'ready' as const }, truncated: false };
+      return { files: [], hits: [], truncated: false };
     } },
   });
   await operations.search({
@@ -53,8 +54,9 @@ test('Project Operations surfaces a truncated result signal', async () => {
   const operations = createProjectOperations({
     normalizeSearchScope: normalizeFolder,
     retrieval: { search: async () => ({
-      evidence: [{ sourcePath: '/project/a.md', snippet: 'match', heading: '', locator: { line: 3 } }],
-      availability: { state: 'partial' as const, reason: 'truncated' as const }, truncated: true,
+      files: [],
+      hits: [{ fileName: '/project/a.md', folder: '/project', path: 'a.md', chunkIndex: 0, content: 'match', heading: '', startLine: 3, score: 0 }],
+      truncated: true,
     }) },
   });
   const result = await operations.search({ query: 'match', folder: '/project' });
@@ -69,7 +71,7 @@ test('external search never inherits an unrelated active chat project', async (t
   const operations = createProjectOperations({
     normalizeSearchScope: normalizeFolder,
     retrieval: { search: async () => ({
-      evidence: [], availability: { state: 'ready' as const }, truncated: false,
+      files: [], hits: [], truncated: false,
     }) },
   });
   const result = await operations.search({ query: 'answer', folder: '/project' });
@@ -150,7 +152,7 @@ test('project file operations preserve their operation names through outbound de
     retrieval: {
       search: async ({ signal }) => {
         if (signal?.aborted) throw Object.assign(new Error('Aborted'), { name: 'AbortError' });
-        return { evidence: [], availability: { state: 'ready' as const }, truncated: false };
+        return { files: [], hits: [], truncated: false };
       },
     },
     listDirectory: async () => ({ path: '/project', entries: [] }),
@@ -197,7 +199,7 @@ test('Project Operations defaults search to the attributed Folder', async (t) =>
     normalizeSearchScope: normalizeFolder,
     retrieval: { search: async (input) => {
       reached.push(input.folderRoot);
-      return { evidence: [], availability: { state: 'ready' as const }, truncated: false };
+      return { files: [], hits: [], truncated: false };
     } },
   });
   assert.equal((await operations.search({ query: 'answer', agentSessionId: sessionId })).folder, '/project/one');

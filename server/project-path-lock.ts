@@ -17,7 +17,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { filesystemPath } from './filesystem-path.ts';
 
-export type PathLockKind = 'entry' | 'subtree';
+type PathLockKind = 'entry' | 'subtree';
 
 export interface PathLockScope {
   /** Absolute filesystem path (need not exist yet). */
@@ -51,7 +51,7 @@ const queue: QueuedWaiter[] = [];
  * Atomic replacement and rename own a directory entry, not the old inode, so
  * we resolve the nearest existing ancestor via realpath and keep any
  * not-yet-created suffix intact before applying volume identity rules. */
-export async function canonicalPathLockIdentity(target: string): Promise<string> {
+async function canonicalPathLockIdentity(target: string): Promise<string> {
   const normalized = filesystemPath.absolute(target);
   const suffix: string[] = [];
   let current = normalized;

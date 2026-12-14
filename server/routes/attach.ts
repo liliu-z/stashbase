@@ -21,20 +21,14 @@ import { errorMessage, logger } from '../log.ts';
 import {
   attachRoot,
   isAttachmentBatchLive,
-  isTransientAttachmentPath,
   markAttachmentBatchLive,
-  readSubmittedAttachment,
   recordUploadedAttachments,
   transientAttachmentPreviewPath,
-  transientAttachmentPreviewUrl,
 } from '../transient-attachments.ts';
 
 export {
   attachRoot,
-  isTransientAttachmentPath,
-  readSubmittedAttachment,
   transientAttachmentPreviewPath,
-  transientAttachmentPreviewUrl,
 };
 
 const log = logger('routes/attach');

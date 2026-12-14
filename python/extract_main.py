@@ -10,7 +10,7 @@ the individual scripts via the venv interpreter, so this entry only
 matters for the packaged binary.
 
 Usage:
-    stashbase-extract pdf   <pdf>   <out_note> <bundle_dir>
+    stashbase-extract pdf   <pdf>   <out_note>
     stashbase-extract ocr   <image> <out_note>
 """
 

@@ -158,8 +158,8 @@ test('project search validates and forwards file-type filters', async (t) => {
     retrieval: { search: async (input) => {
       searchInput = input as unknown as Record<string, unknown>;
       return {
-        evidence: [],
-        availability: { state: 'ready' as const },
+        files: [],
+        hits: [],
         truncated: false,
       };
     } },
@@ -213,6 +213,7 @@ test('project search validates and forwards file-type filters', async (t) => {
       types: ['notes'],
       caseStrict: true,
       wholeWord: true,
+      includeFileMatches: true,
     });
 
     searchInput = undefined;

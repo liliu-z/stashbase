@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { createRequire } from 'node:module';
+import path from 'node:path';
 import { Worker } from 'node:worker_threads';
 import { isSpreadsheetPath } from '../shared/file-formats.ts';
 import { spreadsheetPreviewSchema } from '../shared/protocols/http/files.ts';
@@ -459,13 +460,17 @@ const tableCell = (value: string) => value.replace(/\\/g, '\\\\').replace(/\|/g,
  * holds the column names. Anything the preview leaves out is stated, never
  * dropped silently.
  */
-export function spreadsheetAgentText(name: string, workbook: Workbook): string {
+function renderSpreadsheetAgentMarkdown(
+  name: string,
+  workbook: Workbook,
+): { text: string; rowLines: Map<string, number> } {
   const kind = /\.ods$/i.test(name) ? 'ODS' : 'XLSX';
   const lines = [
     `# ${name}`,
     '',
     `Worksheet values as saved in this ${kind} file. ${counted(workbook.sheetCount, 'visible worksheet')}; hidden worksheets are not included.`,
   ];
+  const rowLines = new Map<string, number>();
   if (workbook.hasFormulas) {
     lines.push('Formula cells show the result saved in the file. StashBase did not recalculate them.');
   }
@@ -514,6 +519,7 @@ export function spreadsheetAgentText(name: string, workbook: Workbook): string {
     );
     for (const { number, row } of rows) {
       lines.push(`| ${number} | ${kept.map((offset) => tableCell(row[offset])).join(' | ')} |`);
+      rowLines.set(`${index}:${number}`, lines.length);
     }
     if (sheet.formulas.length > 0) {
       const shown = sheet.formulas.slice(0, 200).map(
@@ -525,13 +531,19 @@ export function spreadsheetAgentText(name: string, workbook: Workbook): string {
       lines.push('', `Formula cells (saved results, not recalculated): ${shown.join('; ')}${rest}.`);
     }
   });
-  return `${lines.join('\n')}\n`;
+  return { text: `${lines.join('\n')}\n`, rowLines };
+}
+
+export function spreadsheetAgentText(name: string, workbook: Workbook): string {
+  return renderSpreadsheetAgentMarkdown(name, workbook).text;
 }
 
 export interface SpreadsheetSearchRow {
   sheet: string;
   /** 1-based Excel row number. */
   row: number;
+  /** 1-based line number in the Markdown returned by `read_file`. */
+  readLine?: number;
   /** Visible non-empty cell values joined for search without metadata boilerplate. */
   text: string;
 }
@@ -540,7 +552,8 @@ export interface SpreadsheetSearchRow {
  * Search-ready row projection of a workbook using the same bounded parse as
  * preview and `read_file`. Keeps only visible cell values (never English
  * boilerplate like "visible worksheet" or "recalculated") so keyword search
- * produces zero false positives while preserving sheet name and 1-based row.
+ * produces zero false positives while preserving sheet name, 1-based worksheet
+ * row, and the exact 1-based line number in `read_file`'s Markdown output.
  */
 export async function spreadsheetSearchRows(
   bytes: Buffer,
@@ -552,9 +565,11 @@ export async function spreadsheetSearchRows(
     return { rows: [], truncated: true };
   }
   const { workbook } = preview;
+  const { rowLines } = renderSpreadsheetAgentMarkdown(path.basename(name), workbook);
   let truncated = workbook.sheetCount > workbook.sheets.length;
   const rows: SpreadsheetSearchRow[] = [];
-  for (const sheet of workbook.sheets) {
+  for (let sheetIndex = 0; sheetIndex < workbook.sheets.length; sheetIndex += 1) {
+    const sheet = workbook.sheets[sheetIndex]!;
     const columns = sheet.rows[0]?.length ?? 0;
     if (sheet.rows.length < sheet.rowCount || columns < sheet.columnCount) {
       truncated = true;
@@ -564,9 +579,11 @@ export async function spreadsheetSearchRows(
         .map((cell) => cell.replace(/\r\n|\r|\n/g, ' ').trim())
         .filter((cell) => cell.length > 0);
       if (cells.length === 0) continue;
+      const rowNumber = sheet.firstRow + offset + 1;
       rows.push({
         sheet: sheet.name,
-        row: sheet.firstRow + offset + 1,
+        row: rowNumber,
+        readLine: rowLines.get(`${sheetIndex}:${rowNumber}`),
         text: cells.join(' | '),
       });
     }

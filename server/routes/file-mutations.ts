@@ -3,9 +3,6 @@ import { sanitizeFilename } from '../file-paths.ts';
 import { currentWindowId, toSourcePath } from '../folder.ts';
 import { detectFormat, detectViewerFormat } from '../format.ts';
 import { guardExplicitFolder, withGuardedActiveFolder, sendError } from '../http.ts';
-import { planRenameLinksAsync, type RenameEntry } from '../links.ts';
-import { planBundleRenameAsync } from '../active-file-operations.ts';
-import { normalizeFolderRelativePath } from '../folder-relative-path.ts';
 import { moveTargetAsync, type MutationTarget } from '../rename-helpers.ts';
 import { deleteProjectFile, moveProjectFile } from '../project-file-mutations.ts';
 
@@ -47,47 +44,6 @@ export function mountFileMutationRoutes(app: express.Express): void {
       try {
         const result = await deleteProjectFile(toSourcePath(name));
         res.json({ alreadyGone: result.alreadyGone });
-      } catch (err: unknown) {
-        sendError(res, err);
-      }
-    });
-  });
-
-  app.post('/api/rename-preview', async (req, res) => {
-    await withGuardedActiveFolder(req, res, async () => {
-      const kind = req.body?.kind === 'folder' ? 'folder' : 'file';
-      const oldInput = typeof req.body?.old === 'string' ? req.body.old : '';
-      const newInput = typeof req.body?.new === 'string' ? req.body.new : '';
-      if (!oldInput || !newInput) {
-        res.status(400).json({ error: 'old and new required' });
-        return;
-      }
-      let oldPath: string;
-      let newPath: string;
-      try {
-        oldPath = normalizeFolderRelativePath(oldInput, { allowQuotes: true, writable: true });
-        newPath = normalizeFolderRelativePath(newInput, { allowQuotes: true, writable: true });
-      } catch (error) {
-        res.status(400).json({ error: error instanceof Error ? error.message : String(error) });
-        return;
-      }
-      if (oldPath === newPath) {
-        res.json({ files: 0, links: 0 });
-        return;
-      }
-      const renames: RenameEntry[] = [{ kind, old: oldPath, new: newPath }];
-      try {
-        if (kind === 'file') {
-          const bundle = await planBundleRenameAsync(oldPath, newPath);
-          if (bundle) renames.push(bundle);
-        }
-        const linksSkipped: string[] = [];
-        const plan = await planRenameLinksAsync(renames, linksSkipped, kind === 'file' ? oldPath : undefined);
-        res.json({
-          files: plan.length,
-          links: plan.reduce((total, entry) => total + entry.changes, 0),
-          ...(linksSkipped.length ? { linksSkipped } : {}),
-        });
       } catch (err: unknown) {
         sendError(res, err);
       }

@@ -20,7 +20,7 @@ export async function startSpeechPreparation(): Promise<void> {
   await speechService.initialize();
   // Inspect local disk for an already-installed offline model without starting
   // a 731 MB network transfer until the user explicitly enables voice typing.
-  if (process.env.STASHBASE_ISOLATED_AGENTS !== '1') await speechModel.initialize();
+  await speechModel.initialize();
 }
 
 export async function closeSpeech(): Promise<void> {

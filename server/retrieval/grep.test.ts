@@ -233,7 +233,7 @@ test('an unreadable folder makes only the searches that would have read it incom
 
 test('spreadsheets (XLSX/ODS) and delimited tables (CSV/TSV) are searchable with sheet and row locators', async (t) => {
   const { odsSpreadsheetFixture, spreadsheetFixture } = await import('../__tests__/spreadsheet-fixtures.ts');
-  const { createRetrieval, searchHitsFromEvidence } = await import('./index.ts');
+  const { createRetrieval } = await import('./index.ts');
   const { listImmediateDirectoryAsync } = await import('../file-listing.ts');
   const { runWithFolderRoot } = await import('../folder.ts');
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'stashbase-grep-tables-'));
@@ -278,19 +278,45 @@ test('spreadsheets (XLSX/ODS) and delimited tables (CSV/TSV) are searchable with
   assert.equal(odsHit.files[0]?.matches[0]?.line, 4);
   assert.deepEqual((await grepFolder('Secret', root, plain)).files, []);
 
-  // Retrieval `data` category covers tables + spreadsheets and emits `sheet` and `heading` for MCP/Agent hits.
+  // Retrieval `data` category covers tables + spreadsheets, emits `sheet` + `sheetRow`
+  // for worksheet coordinates, and aligns `startLine` with `read_file` offset.
   const retrieval = createRetrieval();
   const dataSearch = await retrieval.search({
     folderRoot: root,
     query: 'Second sheet',
     types: ['data'],
   });
-  const hits = searchHitsFromEvidence(dataSearch.evidence, [root]);
+  const hits = dataSearch.hits;
   assert.equal(hits.length, 1);
   assert.equal(hits[0]?.path, 'tables/model.xlsx');
   assert.equal(hits[0]?.sheet, 'Notes');
+  assert.equal(hits[0]?.sheetRow, 4);
   assert.equal(hits[0]?.heading, 'Notes');
-  assert.equal(hits[0]?.startLine, 4);
+  assert.ok((hits[0]?.startLine ?? 0) > 4, 'startLine should point to the derived Markdown line, not the raw sheet row');
+  const { readProjectFile } = await import('../project-file-reader.ts');
+  const { clearCurrentFolder, openProjectFolder } = await import('../folder.ts');
+  await openProjectFolder(root);
+  t.after(() => clearCurrentFolder());
+  const windowRead = await readProjectFile(path.join(root, 'tables', 'model.xlsx'), {
+    offset: hits[0]!.startLine,
+    limit: 1,
+  });
+  assert.match(windowRead.content, /\|\s*4\s*\|\s*Second sheet\s*\|/);
+
+  // Same alignment holds for ODS workbooks across multiple sheets.
+  const odsSearch = await retrieval.search({
+    folderRoot: root,
+    query: 'Rotterdam',
+    types: ['data'],
+  });
+  assert.equal(odsSearch.hits.length, 1);
+  assert.equal(odsSearch.hits[0]?.sheet, 'Notes');
+  assert.equal(odsSearch.hits[0]?.sheetRow, 4);
+  const odsSlice = await readProjectFile(path.join(root, 'tables', 'spareparts.ods'), {
+    offset: odsSearch.hits[0]!.startLine,
+    limit: 1,
+  });
+  assert.match(odsSlice.content, /\|\s*4\s*\|\s*Rotterdam dock\s*\|/);
 
   // Agent directory listing exposes CSV, TSV, XLSX, and ODS while keeping lock files out.
   await runWithFolderRoot(root, async () => {
@@ -389,7 +415,6 @@ test('P2-10: blank-prefix truncation in CSV and prepared Markdown reports incomp
   const retrieval = createRetrieval();
   const retrievalRes = await retrieval.search({ query: 'needle', folderRoot: onlyBlankRoot });
   assert.equal(retrievalRes.truncated, true);
-  assert.deepEqual(retrievalRes.availability, { state: 'partial', reason: 'truncated' });
 
   // Normal empty and small whitespace-only CSV remain complete (truncated = false).
   const cleanEmptyRoot = project(t, { 'empty.csv': '', 'small-blank.csv': '   \n\t \n' });

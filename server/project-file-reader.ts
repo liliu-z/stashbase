@@ -1,7 +1,7 @@
 import { parseProjectFileLineBound } from '../shared/project-files.ts';
 import { readTextSnapshotAsync } from './text-file-transaction.ts';
 import path from 'node:path';
-import { derivedBatchesFor, derivedBundleFor, derivedHtmlFor, derivedNoteFor } from './derived-store.ts';
+import { derivedBatchesFor, derivedHtmlFor, derivedNoteFor } from './derived-store.ts';
 import { filesystemPath } from './filesystem-path.ts';
 import { runWithFolderRoot } from './folder.ts';
 import { detectFormat, detectViewerFormat, isKnownBinaryFile } from './format.ts';
@@ -128,17 +128,21 @@ export function applyLineRange(
   const offset = Math.max(1, Math.trunc(range?.offset ?? 1));
   const limit = range?.limit == null ? null : Math.max(0, Math.trunc(range.limit));
 
-  const lines = read.content.split('\n');
-  const endsWithNewline = lines.length > 1 && lines[lines.length - 1] === '';
-  if (endsWithNewline) lines.pop();
+  // Match LF, CRLF, and standalone CR identically to retrieval/grep.ts while
+  // preserving each line's original terminator.
+  const lines: string[] = read.content === ''
+    ? ['']
+    : [
+        ...(read.content.match(/[^\r\n]*(?:\r\n|\n|\r)/g) ?? []),
+        ...(/[\r\n]$/.test(read.content)
+          ? []
+          : [read.content.slice(read.content.match(/[\s\S]*[\r\n]/)?.[0].length ?? 0)]),
+      ];
   const totalLines = lines.length;
 
   const start = Math.min(offset - 1, totalLines);
   const end = limit == null ? totalLines : Math.min(start + limit, totalLines);
-  const window = lines.slice(start, end);
-  const content = window.length === 0
-    ? ''
-    : window.join('\n') + (end < totalLines || endsWithNewline ? '\n' : '');
+  const content = lines.slice(start, end).join('');
 
   // A window must never be mistaken for the whole file: without the version
   // token it cannot be laundered into an optimistic full-file overwrite.
@@ -242,8 +246,9 @@ function publicPreparationReason(sourceAbs: string, lastError?: string): string 
     .filter((line) => line && !line.startsWith('at ')).at(-1);
   if (!reason) return 'extraction failed';
   const artifacts = [
-    derivedBatchesFor(sourceAbs), derivedBundleFor(sourceAbs),
-    derivedHtmlFor(sourceAbs), derivedNoteFor(sourceAbs),
+    derivedBatchesFor(sourceAbs),
+    derivedHtmlFor(sourceAbs),
+    derivedNoteFor(sourceAbs),
   ];
   const paths = new Set([...artifacts, ...artifacts.map((artifact) => path.dirname(artifact))]);
   for (const location of paths) {

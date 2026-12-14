@@ -10,21 +10,21 @@ import type { z } from 'zod';
 import type { exactSearchResponseSchema } from './protocols/http/search.ts';
 
 export interface SearchHit {
-  /** The indexer emits an absolute POSIX source path here; the search route
-   *  remaps it to a folder-relative display path before responding, so the
-   *  renderer never sees the absolute spelling. */
+  /** Absolute POSIX source path of the visible project file. */
   fileName: string;
   /** Owning member folder root (absolute) and folder-relative visible path.
    *  Present on project search responses so a caller opens a hit in
    *  its own folder identity without splitting `fileName` against roots. */
   folder?: string;
   path?: string;
+  /** Kept for response compatibility; sequential 0-based index within the hit list. */
   chunkIndex: number;
-  /** Indexed chunk body — already heading-prefixed for markdown / html. */
+  /** Matched line snippet. */
   content: string;
-  /** Heading breadcrumb (`A › B › C`), or empty if the chunker didn't tag one. */
+  /** Worksheet name for spreadsheet hits, or empty string. */
   heading: string;
-  /** 1-based source-line offsets — useful for "jump to line N" UX. */
+  /** 1-based line offset in `read_file` output (source line for text/HTML/CSV,
+   *  derived Markdown/HTML line for PDF/DOCX/XLSX/ODS). */
   startLine?: number;
   endLine?: number;
   /** For hits remapped from a PDF-derived hidden markdown note:
@@ -33,6 +33,8 @@ export interface SearchHit {
   pdfPage?: number;
   /** For hits inside an XLSX or ODS workbook: the visible worksheet name. */
   sheet?: string;
+  /** For hits inside an XLSX or ODS workbook: 1-based worksheet row number. */
+  sheetRow?: number;
   /** Kept for response compatibility; keyword hits carry 0. */
   score: number;
 }

@@ -14,8 +14,6 @@
 import { VIEWABLE_FILE_EXTENSION_ALTERNATION } from '../shared/file-formats.ts';
 import { INLINE_ELEMENTS, htmlToPlaintext } from './html-plaintext.ts';
 
-export { htmlToPlaintext } from './html-plaintext.ts';
-
 export interface HtmlAnalysis {
   /** The original HTML plus the viewer's chrome. This is what the iframe
    *  viewer renders. */

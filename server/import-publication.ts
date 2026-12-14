@@ -270,7 +270,7 @@ export interface PublishedEntry {
   children: PublishedEntry[];
 }
 
-export function samePublishedIdentity(a: fs.BigIntStats, b: fs.BigIntStats): boolean {
+function samePublishedIdentity(a: fs.BigIntStats, b: fs.BigIntStats): boolean {
   return a.ino !== 0n && a.dev === b.dev && a.ino === b.ino
     && a.birthtimeNs === b.birthtimeNs;
 }
@@ -290,7 +290,7 @@ async function sha256File(filePath: string): Promise<string> {
   return createHash('sha256').update(bytes).digest('hex');
 }
 
-export async function assertPublishedAncestors(
+async function assertPublishedAncestors(
   ancestors: readonly PublishedEntry[],
   onReplaced: () => Error,
 ): Promise<void> {
