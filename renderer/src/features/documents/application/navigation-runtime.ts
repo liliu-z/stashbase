@@ -136,13 +136,14 @@ export function createDocumentNavigationRuntime(
       total: 0,
       wholeWord,
     });
-    const directLocate = pending.target.quoteFormat !== 'markdown' && !!controller.locateTarget;
-    const pendingMatch =
-      pending.target.quoteFormat === 'markdown' && controller.locatePassage
-        ? controller.locatePassage(query)
-        : controller.locateTarget
-          ? controller.locateTarget(pending.target)
-          : controller.setQuery(query, { caseSensitive, wholeWord });
+    const passageLocator =
+      pending.target.quoteFormat === 'markdown' ? controller.locatePassage : undefined;
+    const directLocate = !passageLocator && !!controller.locateTarget;
+    const pendingMatch = passageLocator
+      ? passageLocator.call(controller, query)
+      : controller.locateTarget
+        ? controller.locateTarget(pending.target)
+        : controller.setQuery(query, { caseSensitive, wholeWord });
     void Promise.resolve(pendingMatch)
       .then(async (initial: LocateTargetResult) => {
         if (disposed || sequence !== requestSequence || findController !== controller) return;

@@ -165,7 +165,8 @@ it('handles direct locateTarget outcomes for destination-only hits and missing d
       .fn()
       .mockResolvedValueOnce({ current: 0, located: true, total: 0 })
       .mockResolvedValueOnce({ current: 2, located: true, total: 2 })
-      .mockResolvedValueOnce({ current: 0, located: false, total: 0 }),
+      .mockResolvedValueOnce({ current: 0, located: false, total: 0 })
+      .mockResolvedValueOnce({ current: 2, located: true, total: 2 }),
     next,
     previous: vi.fn(() => ({ current: 0, total: 0 })),
     setQuery: vi.fn(() => ({ current: 0, total: 0 })),
@@ -208,5 +209,17 @@ it('handles direct locateTarget outcomes for destination-only hits and missing d
   await vi.waitFor(() =>
     expect(runtime.store.getState().searchNotice).toBe(SEARCH_NOTICES.match.missing),
   );
+
+  runtime.requestSearch('pdf-tab', {
+    caseSensitive: false,
+    occurrenceIndex: 1,
+    purpose: 'passage',
+    query: '**quoted passage**',
+    quoteFormat: 'markdown',
+    wholeWord: false,
+  });
+  await vi.waitFor(() => expect(runtime.store.getState().find.current).toBe(2));
+  expect(runtime.store.getState().searchNotice).toBeNull();
+  expect(next).not.toHaveBeenCalled();
   runtime.dispose();
 });

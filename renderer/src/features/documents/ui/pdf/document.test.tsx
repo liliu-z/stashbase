@@ -278,6 +278,7 @@ describe('PDF document viewer', () => {
       if (options && typeof options === 'object' && typeof options.top === 'number') {
         lastScrollTop = options.top;
         region.scrollTop = options.top;
+        region.dispatchEvent(new Event('scroll'));
       }
     });
 
@@ -301,5 +302,11 @@ describe('PDF document viewer', () => {
     fireEvent.scroll(region);
     await waitFor(() => expect(runtime.store.getState().pdfPage).toBe(3));
     expect(screen.getByRole('button', { name: 'Page number' }).textContent).toBe('3');
+
+    // Subsequent manual scrolling must still update the current page after the effect rebinds.
+    region.scrollTop = 3100;
+    fireEvent.scroll(region);
+    await waitFor(() => expect(runtime.store.getState().pdfPage).toBe(4));
+    expect(screen.getByRole('button', { name: 'Page number' }).textContent).toBe('4');
   });
 });
