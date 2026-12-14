@@ -35,310 +35,72 @@ import { agentDiagnosticStage } from './error-reporting.ts';
  */
 import { isStashbaseWorkspaceEdit } from './agent-file-permissions.ts';
 import { AgentApprovalGate } from './agent-approval-gate.ts';
-import {
-  commandSessionKey,
-  fileReadSessionKey,
-  fileWriteSessionKey,
-  stashbaseToolSessionKey,
-  webHostScope,
-  type SessionApprovalKey,
-} from './agent-approval-memory.ts';
+import type { SessionApprovalKey } from './agent-approval-memory.ts';
 import { isOrdinaryClaudeRead, projectNativeReadGuard, projectNativeWriteGuard } from './agent-native-write-guard.ts';
 import { AgentSessionBase } from './agent-session-base.ts';
 import { randomUUID } from 'node:crypto';
-import { spawn } from 'node:child_process';
 import { filesystemPath } from './filesystem-path.ts';
 import type { AgentRuntimeSocket } from './agent-socket-continuity.ts';
 import {
-  getSessionInfo,
   query,
   type Query,
   type SDKMessage,
   type SDKUserMessage,
-  type PermissionMode,
   type PermissionResult,
   type PermissionUpdate,
   type EffortLevel,
-  type SpawnOptions,
-  type SpawnedProcess,
 } from '@anthropic-ai/claude-agent-sdk';
 import { logger, errorMessage } from './log.ts';
-import { getCurrentFolder, registeredRootForAbs, runWithWindowId } from './folder.ts';
+import { getCurrentFolder, runWithWindowId } from './folder.ts';
 import { composeAgentRuntimeInstructions } from './agent-runtime-instructions.ts';
-import { agentCliEnv, commandDir, resolveAgentCli } from './agent-cli.ts';
-import { nativeAgentCliSpec } from './native-agents.ts';
-import { agentCliLaunch } from './agent-cli-launch.ts';
+import { agentCliEnv, commandDir } from './agent-cli.ts';
 import { ensureClaudeFolderTrust } from './agent-rules.ts';
 import { isAgentAccessMode, type AgentAccessMode, type AgentSessionTermination } from './agent-contract.ts';
 import { rememberAgentDefaultModel, rememberAgentModels } from './agent-model-catalog.ts';
 import { claudeCatalog, readClaudeUserSettings } from './claude-model-catalog.ts';
-import type { AgentClientEvent, AgentConnectionOptions, AgentModel, AgentServerEvent, AgentSkill } from './agent-contract.ts';
+import type { AgentClientEvent, AgentConnectionOptions, AgentModel } from './agent-contract.ts';
 import { liveSessionSet } from './agent-session-registry.ts';
 import { consumeAgentTurnFailure } from './agent-runtime-paths.ts';
-import { detectViewerFormat } from './format.ts';
-import { isSpreadsheetFile } from './spreadsheet-preview.ts';
 import { stringifyToolResult } from './claude-history.ts';
-import { currentPreparedTextPathAsync } from './conversion-dispatch.ts';
+import {
+  QUESTION_TOOL,
+  Pushable,
+  ClaudeNativeSessionOwnership,
+  answeredInput,
+  claudeAccessModeFromNative,
+  claudeActiveModelEvent,
+  claudeModeLabel,
+  claudeModelCatalogFailureEvent,
+  claudeNativePermissionMode,
+  claudePermissionMode,
+  claudeSessionApprovalKey,
+  claudeSkillCatalogEvent,
+  claudeSkillPrompt,
+  missingClaudeMessage,
+  nativeDerivedReadRedirect,
+  needsPrompt,
+  resolveClaudeBinary,
+  resumeMatchesCwd,
+  selectClaudeModel,
+  spawnClaudeCodeProcess,
+  type ClaudePendingApproval as Pending,
+} from './claude-session-helpers.ts';
 
-type ClaudeSkillCommand = { name: string; description: string; argumentHint: string };
+export {
+  ClaudeNativeSessionOwnership,
+  claudeActiveModelEvent,
+  claudeModelCatalogFailureEvent,
+  claudePermissionMode,
+  claudeSkillCatalogEvent,
+  claudeSkillPrompt,
+  resumeMatchesCwd,
+  selectClaudeModel,
+  sessionInfoMatchesCwd,
+} from './claude-session-helpers.ts';
+
 type ClaudeResultMessage = Extract<SDKMessage, { type: 'result' }>;
 
-export function claudeSkillCatalogEvent(commands: readonly ClaudeSkillCommand[]): Extract<AgentServerEvent, { t: 'skills' }> {
-  const skills: AgentSkill[] = commands.filter((command) => Boolean(command.name)).map((command) => ({ id: command.name, label: command.name, ...(command.description ? { description: command.description } : {}), ...(command.argumentHint ? { argumentHint: command.argumentHint } : {}) }));
-  return { t: 'skills', skills, state: skills.length ? 'available' : 'empty' };
-}
-
-export function claudeSkillPrompt(body: string, skill?: string): string {
-  return skill ? `/${skill}${body.trim() ? ` ${body}` : ''}` : body;
-}
-
 const log = logger('agent');
-
-function resolveClaudeBinary(): string | null {
-  return resolveAgentCli(nativeAgentCliSpec('claude'), (message) => log.warn(message));
-}
-
-function missingClaudeMessage(): string {
-  return 'Claude CLI not found. Install Claude or set STASHBASE_CLAUDE_BIN to the claude executable.';
-}
-
-/** Map the Shared Agent Contract's Access value to the validated StashBase
- * access mode. Keep validation at this adapter boundary so callers cannot turn
- * an arbitrary WebSocket query value into an unsupported native setting. */
-export function claudePermissionMode(access?: string): AgentAccessMode {
-  return isAgentAccessMode(access) ? access : 'auto';
-}
-
-function claudeNativePermissionMode(mode: AgentAccessMode): PermissionMode {
-  return mode === 'turbo' ? 'bypassPermissions' : 'auto';
-}
-
-/** Map a native SDK permissionMode report back into StashBase's two modes.
- * When Claude falls back from native `auto` to `default` or `acceptEdits`
- * (for example on an account without Anthropic's classifier), StashBase stays
- * in `auto` and applies its own local rules + per-chat memory in `canUseTool`. */
-function claudeAccessModeFromNative(nativeMode: string): AgentAccessMode | null {
-  if (nativeMode === 'bypassPermissions') return 'turbo';
-  if (nativeMode === 'auto' || nativeMode === 'acceptEdits' || nativeMode === 'default') return 'auto';
-  return null;
-}
-
-function claudeModeLabel(mode: AgentAccessMode): string {
-  return { auto: 'Auto', turbo: 'Turbo' }[mode];
-}
-
-/** Validate and apply a requested model at the SDK boundary. The caller must
- * still wait for the SDK init event before presenting it as the active model.
- * With nothing requested the runtime is left alone: it starts on the model the
- * user's own Claude settings name, and the SDK's `setModel(undefined)` does
- * not keep that but replaces it with the CLI's built-in default. A resumed
- * session is no exception: the client clears its model when it restores a
- * chat, so a requested model is one the reader chose for this chat. */
-export async function selectClaudeModel(
-  requested: string | undefined,
-  models: AgentModel[],
-  setModel: (model: string) => Promise<void>,
-): Promise<{ fallback?: string }> {
-  if (!requested) return {};
-  if (!models.some((entry) => entry.id === requested)) return { fallback: 'That model is no longer available; using the runtime default.' };
-  try {
-    await setModel(requested);
-    return {};
-  } catch (err: unknown) {
-    return { fallback: 'That model could not be selected; using the runtime default.' };
-  }
-}
-
-/** A model id without the context-window suffix the CLI's aliases carry
- * (`opus[1m]`) and its reported release names may drop. */
-function claudeModelBaseName(id: string): string {
-  return id.replace(/\[[^\]]*\]$/, '');
-}
-
-/** The catalog entry the runtime's reported model names. The init event
- * carries a resolved release name (`claude-fable-5-1`) where the catalog lists
- * aliases and context variants (`claude-fable-5-1[1m]`), so an exact id wins,
- * then the same name without its suffix; a name the catalog cannot place
- * stays visible under its own id. */
-export function claudeActiveModelEvent(models: AgentModel[], reported: string): Extract<AgentServerEvent, { t: 'models' }> {
-  const listed =
-    models.find((entry) => entry.id === reported) ??
-    models.find((entry) => claudeModelBaseName(entry.id) === claudeModelBaseName(reported));
-  return {
-    t: 'models',
-    models: listed ? models : [...models, { id: reported, label: reported }],
-    activeModel: listed?.id ?? reported,
-  };
-}
-
-export function claudeModelCatalogFailureEvent(
-  requested: string | undefined,
-): Extract<AgentServerEvent, { t: 'models' }> {
-  return {
-    t: 'models',
-    models: [],
-    ...(requested
-      ? { fallback: 'This Claude runtime cannot verify that model; using the runtime default.' }
-      : {}),
-  };
-}
-
-function spawnClaudeCodeProcess(options: SpawnOptions): SpawnedProcess {
-  const command = resolveClaudeBinary() ?? options.command;
-  if (command !== options.command) {
-    log.info(`spawning Claude via ${command}`);
-  }
-  const launch = agentCliLaunch(command, options.args);
-  return spawn(launch.command, launch.args, {
-    cwd: options.cwd,
-    env: agentCliEnv(options.env as NodeJS.ProcessEnv, [commandDir(command)]),
-    stdio: ['pipe', 'pipe', 'pipe'],
-    signal: options.signal,
-    windowsVerbatimArguments: launch.windowsVerbatimArguments,
-  });
-}
-
-const LOW_RISK_TOOLS = new Set([
-  'Read', 'Glob', 'Grep', 'LS', 'ToolSearch',
-  'ListMcpResourcesTool',
-  ...['list_projects', 'list_directory', 'read_file', 'search_project']
-    .map((name) => `mcp__stashbase__${name}`),
-]);
-
-function needsPrompt(name: string): boolean {
-  return !LOW_RISK_TOOLS.has(name);
-}
-
-function claudeSessionApprovalKey(
-  name: string,
-  input: Record<string, unknown>,
-  cwd: string | null,
-): SessionApprovalKey | null {
-  if (name === QUESTION_TOOL) return null;
-  if (name.startsWith('mcp__stashbase__')) {
-    const stashbaseKey = stashbaseToolSessionKey(name.slice('mcp__stashbase__'.length), input, cwd);
-    if (stashbaseKey !== undefined) return stashbaseKey;
-  }
-  if (name === 'Bash') return commandSessionKey(input.command);
-  if (name === 'WebFetch') {
-    const host = webHostScope(input.url);
-    return host ? { kind: 'web-host', host } : null;
-  }
-  if (['Read', 'Glob', 'Grep', 'LS'].includes(name)) {
-    const base = typeof input.cwd === 'string' && input.cwd ? input.cwd : cwd;
-    return fileReadSessionKey(input.file_path ?? input.path, base, name !== 'Read');
-  }
-  if (['Write', 'Edit', 'MultiEdit', 'NotebookEdit'].includes(name)) {
-    return fileWriteSessionKey(input.file_path ?? input.notebook_path ?? input.path, cwd);
-  }
-  return { kind: 'tool', name };
-}
-
-/** The SDK's clarifying-question tool: its `canUseTool` round trip is how the
- *  reader's answers reach the model. */
-const QUESTION_TOOL = 'AskUserQuestion';
-
-/** Answers ride the allow reply as the question tool's updated input, keyed
- *  by question text the way the SDK reads them. Only that tool takes them;
- *  a reply carrying answers for any other tool runs it on its original input. */
-function answeredInput(p: Pending, answers: unknown): Record<string, unknown> {
-  if (p.name !== QUESTION_TOOL || !answers || typeof answers !== 'object' || Array.isArray(answers)) {
-    return p.input;
-  }
-  return { ...p.input, answers };
-}
-
-type AgentReadableDerivedFormat = 'pdf' | 'docx' | 'xlsx' | 'ods';
-
-function agentReadableDerivedFormat(rel: string): AgentReadableDerivedFormat | null {
-  if (isSpreadsheetFile(rel)) return /\.ods$/i.test(rel) ? 'ods' : 'xlsx';
-  const format = detectViewerFormat(rel);
-  return format === 'pdf' || format === 'docx' ? format : null;
-}
-
-function nativeReadPath(input: Record<string, unknown>, cwd: string): string | null {
-  const raw = typeof input.file_path === 'string'
-    ? input.file_path
-    : typeof input.path === 'string'
-      ? input.path
-      : '';
-  if (!raw.trim()) return null;
-  try {
-    return filesystemPath.absolute(raw.trim(), cwd);
-  } catch {
-    return null;
-  }
-}
-
-async function nativeDerivedReadRedirect(
-  name: string,
-  input: Record<string, unknown>,
-  cwd: string,
-  alreadyRedirected: Set<string>,
-): Promise<PermissionResult | null> {
-  if (name !== 'Read') return null;
-  const abs = nativeReadPath(input, cwd);
-  if (!abs || filesystemPath.relative(cwd, abs) == null) return null;
-  const folderRoot = registeredRootForAbs(abs);
-  if (!folderRoot) return null;
-  const rel = filesystemPath.relative(folderRoot, abs);
-  if (!rel) return null;
-  const sourceFormat = agentReadableDerivedFormat(rel);
-  // A workbook is parsed when read, so it has no prepared file to wait for.
-  if (!sourceFormat || (sourceFormat !== 'xlsx' && sourceFormat !== 'ods' && !await currentPreparedTextPathAsync(abs))) return null;
-  const key = filesystemPath.identity(abs);
-  if (alreadyRedirected.has(key)) return null;
-  alreadyRedirected.add(key);
-  const textKind = sourceFormat === 'docx'
-    ? 'derived HTML'
-    : sourceFormat === 'xlsx' || sourceFormat === 'ods'
-      ? 'worksheet tables'
-      : 'extracted Markdown';
-  return {
-    behavior: 'deny',
-    message: `StashBase has ${textKind} ready for this ${sourceFormat.toUpperCase()}. Use mcp__stashbase__read_file with {"path":"${abs}"} to read that agent-readable text. If read_file cannot read it or you specifically need the original source file, call native Read again.`,
-  };
-}
-
-/** Minimal pushable async-iterable — the streaming-input channel the SDK
- *  consumes. We `push()` a user message per prompt; the generator the SDK
- *  awaits yields them as they arrive, and stays open (so the session is
- *  long-lived) until `end()`. */
-class Pushable<T> implements AsyncIterable<T> {
-  private values: T[] = [];
-  private resolvers: ((r: IteratorResult<T>) => void)[] = [];
-  private done = false;
-
-  push(v: T): void {
-    const r = this.resolvers.shift();
-    if (r) r({ value: v, done: false });
-    else this.values.push(v);
-  }
-
-  end(): void {
-    this.done = true;
-    let r: ((r: IteratorResult<T>) => void) | undefined;
-    while ((r = this.resolvers.shift())) r({ value: undefined as never, done: true });
-  }
-
-  [Symbol.asyncIterator](): AsyncIterator<T> {
-    return {
-      next: (): Promise<IteratorResult<T>> => {
-        if (this.values.length) return Promise.resolve({ value: this.values.shift() as T, done: false });
-        if (this.done) return Promise.resolve({ value: undefined as never, done: true });
-        return new Promise((resolve) => this.resolvers.push(resolve));
-      },
-    };
-  }
-}
-
-interface Pending {
-  resolve: (r: PermissionResult) => void;
-  name: string;
-  input: Record<string, unknown>;
-  suggestions?: PermissionUpdate[];
-  sessionKey: SessionApprovalKey | null;
-}
 
 /** One live Agent-SDK session bridged to one WebSocket. */
 export class AgentSession extends AgentSessionBase {
@@ -1211,86 +973,11 @@ export class AgentSession extends AgentSessionBase {
   }
 }
 
-export async function resumeMatchesCwd(sessionId: string, cwd: string): Promise<boolean> {
-  try {
-    const info = await getSessionInfo(sessionId);
-    return sessionInfoMatchesCwd(info, cwd);
-  } catch {
-    return false;
-  }
-}
-
-export function sessionInfoMatchesCwd(info: { cwd?: unknown } | null | undefined, cwd: string): boolean {
-  return !!(info
-    && typeof info.cwd === 'string'
-    && info.cwd.trim()
-    && filesystemPath.equal(info.cwd, cwd));
-}
-
 /** Live agent sessions — one per structured chat tab. Each is pinned to a
  *  member folder; a window-folder switch leaves them running. */
 const sessions = liveSessionSet<AgentSession>();
 
-/** Serializes ownership of one persisted Claude transcript. After folder
- * validation, active ownership is registered before a resumed query starts so
- * a reconnect cannot race ahead of the old WebSocket close event. */
-export class ClaudeNativeSessionOwnership {
-  private active = new Map<string, AgentSession>();
-  private ownedIds = new Map<AgentSession, Set<string>>();
-  private tails = new Map<string, Promise<void>>();
-
-  register(id: string, session: AgentSession): void {
-    if (!this.active.has(id)) this.claim(id, session);
-  }
-
-  async acquire(id: string, session: AgentSession): Promise<boolean> {
-    const previousTail = this.tails.get(id) ?? Promise.resolve();
-    let release!: () => void;
-    const tail = new Promise<void>((resolve) => { release = resolve; });
-    const queued = previousTail.then(() => tail);
-    this.tails.set(id, queued);
-    await previousTail;
-    try {
-      if (session.isClosed) return false;
-      const previous = this.active.get(id);
-      if (previous && previous !== session) {
-        previous.dispose();
-        await previous.retirement();
-      }
-      if (session.isClosed) return false;
-      this.claim(id, session);
-      return true;
-    } finally {
-      release();
-      if (this.tails.get(id) === queued) this.tails.delete(id);
-    }
-  }
-
-  release(session: AgentSession): void {
-    const ids = this.ownedIds.get(session);
-    if (!ids) return;
-    for (const id of ids) {
-      if (this.active.get(id) === session) this.active.delete(id);
-    }
-    this.ownedIds.delete(session);
-  }
-
-  private claim(id: string, session: AgentSession): void {
-    const previous = this.active.get(id);
-    if (previous === session) return;
-    if (previous) {
-      const previousIds = this.ownedIds.get(previous);
-      previousIds?.delete(id);
-      if (previousIds?.size === 0) this.ownedIds.delete(previous);
-    }
-    this.active.set(id, session);
-    const ids = this.ownedIds.get(session) ?? new Set<string>();
-    ids.add(id);
-    this.ownedIds.set(session, ids);
-  }
-}
-
-const nativeOwnership = new ClaudeNativeSessionOwnership();
+const nativeOwnership = new ClaudeNativeSessionOwnership<AgentSession>();
 
 export function attachAgentWebSocket(ws: AgentRuntimeSocket, options: AgentConnectionOptions): void {
   const { windowId, resume } = options;

@@ -3,9 +3,9 @@
  * Preparation never imports a project source or starts indexing. */
 import path from 'node:path';
 import type { FilePartInput } from '@opencode-ai/sdk';
-import { readSubmittedAttachment } from './routes/attach.ts';
+import { readSubmittedAttachment } from './transient-attachments.ts';
 import { extractDocxInWorker } from './docx.ts';
-import { htmlToPlaintext } from './html.ts';
+import { htmlToPlaintext } from './html-plaintext.ts';
 import { rasterImageType } from './raster-image.ts';
 import { isSpreadsheetFile, spreadsheetAgentText, spreadsheetFilePreview } from './spreadsheet-preview.ts';
 

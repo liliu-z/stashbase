@@ -18,13 +18,14 @@ import type {
 } from '@/features/agent/domain/agent-catalog';
 import type { AgentModel } from '@/features/agent/domain/runtime-catalog';
 import { toModel } from '@/features/agent/infrastructure/model-wire';
+import {
+  hasPendingCatalogMetadata,
+  parseRunningBootstrapWire,
+  type RunningBootstrapPhaseWire,
+} from '@/platform/http/agent-catalog-wire';
 import type { HttpClient } from '@/platform/http/client';
 import { fetchAgentCatalogWire, postAgentActionWire } from '@/platform/http/endpoints';
-import type {
-  AgentBootstrapStatusWire,
-  AgentsResponseWire,
-  AgentWire,
-} from '@/protocols/http/agent-runtime';
+import type { AgentsResponseWire, AgentWire } from '@/protocols/http/agent-runtime';
 
 /** A runtime that advertises nothing runs plain prompts. `modes` is the one
  *  capability every runtime has unless it says otherwise: a service that
@@ -62,19 +63,21 @@ function toRememberedModels(remembered: AgentWire['catalog']): readonly AgentMod
   );
 }
 
-const PREPARATION_STEPS: Partial<
-  Record<AgentBootstrapStatusWire['phase'], AgentPreparation['step']>
-> = { authenticating: 'sign-in', configuring: 'check', installing: 'install' };
+const PREPARATION_STEPS: Record<RunningBootstrapPhaseWire, AgentPreparation['step']> = {
+  authenticating: 'sign-in',
+  configuring: 'check',
+  installing: 'install',
+};
 
 /** The service's running phase, as the step a reader waits on. */
 function toPreparation(wire: AgentWire['bootstrap']): AgentPreparation | undefined {
-  const step = wire && PREPARATION_STEPS[wire.phase];
-  if (!wire || !step) return undefined;
+  const running = parseRunningBootstrapWire(wire);
+  if (!running) return undefined;
   return {
-    step,
-    ...(wire.message ? { note: wire.message } : {}),
-    ...(step === 'sign-in' && wire.signInUrl ? { signInUrl: wire.signInUrl } : {}),
-    ...(wire.signInAttempt ? { signInAttempt: wire.signInAttempt } : {}),
+    step: PREPARATION_STEPS[running.phase],
+    ...(running.note ? { note: running.note } : {}),
+    ...(running.signInUrl ? { signInUrl: running.signInUrl } : {}),
+    ...(running.signInAttempt ? { signInAttempt: running.signInAttempt } : {}),
   };
 }
 
@@ -119,7 +122,7 @@ function toAgent(wire: AgentWire): Agent {
 function toCatalog(wire: AgentsResponseWire): AgentCatalog {
   return {
     agents: wire.clis.map(toAgent),
-    ...(wire.clis.some((runtime) => runtime.metadataPending) ? { metadataPending: true } : {}),
+    ...(hasPendingCatalogMetadata(wire) ? { metadataPending: true } : {}),
   };
 }
 

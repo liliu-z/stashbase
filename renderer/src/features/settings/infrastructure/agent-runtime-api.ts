@@ -21,6 +21,11 @@ import type {
 } from '@/features/settings/domain/agent-catalog';
 import type { BillingPlan, BillingStatus } from '@/features/settings/domain/billing';
 import {
+  hasPendingCatalogMetadata,
+  parseRunningBootstrapWire,
+  type RunningBootstrapPhaseWire,
+} from '@/platform/http/agent-catalog-wire';
+import {
   request,
   requestOptions,
   type TransportCall,
@@ -75,9 +80,8 @@ function toStage(step: AgentBootstrapFailureWire['stage']): AgentRuntimeStage {
   }
 }
 
-/** The stage a still-running bootstrap is standing on, or null when its phase
- *  is not a preparation step at all. */
-function runningStage(phase: AgentBootstrapStatusWire['phase']): AgentPreparationStage | null {
+/** The stage a still-running bootstrap is standing on. */
+function runningStage(phase: RunningBootstrapPhaseWire): AgentPreparationStage {
   switch (phase) {
     case 'installing':
       return 'install';
@@ -85,10 +89,6 @@ function runningStage(phase: AgentBootstrapStatusWire['phase']): AgentPreparatio
       return 'authenticate';
     case 'configuring':
       return 'configure';
-    case 'idle':
-    case 'ready':
-    case 'failed':
-      return null;
   }
 }
 
@@ -119,14 +119,14 @@ function toPreparation(wire: AgentBootstrapStatusWire | undefined): AgentPrepara
         : { note: null, refusal: 'operation-failed', stage: 'discover' },
     };
   }
-  const stage = runningStage(wire.phase);
-  if (stage) {
+  const running = parseRunningBootstrapWire(wire);
+  if (running) {
     return {
       kind: 'running',
-      note: wire.message ?? null,
-      stage,
-      ...(wire.phase === 'authenticating' && wire.signInUrl ? { signInUrl: wire.signInUrl } : {}),
-      ...(wire.signInAttempt ? { signInAttempt: wire.signInAttempt } : {}),
+      note: running.note,
+      stage: runningStage(running.phase),
+      ...(running.signInUrl ? { signInUrl: running.signInUrl } : {}),
+      ...(running.signInAttempt ? { signInAttempt: running.signInAttempt } : {}),
     };
   }
   return wire.phase === 'ready' ? { kind: 'ready' } : { kind: 'idle' };
@@ -161,7 +161,7 @@ function toAgentCatalog(wire: AgentsResponseWire): AgentCatalog {
   return {
     debug: toDebugControls(wire.debug),
     runtimes: wire.clis.map(toRuntime),
-    ...(wire.clis.some((entry) => entry.metadataPending) ? { metadataPending: true } : {}),
+    ...(hasPendingCatalogMetadata(wire) ? { metadataPending: true } : {}),
   };
 }
 

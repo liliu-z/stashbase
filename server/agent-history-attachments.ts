@@ -1,7 +1,7 @@
 import path from 'node:path';
 import { attachmentImageContentType, VIEWABLE_FILE_EXTENSIONS } from '../shared/file-formats.ts';
 import { AGENT_SESSION_QUOTE_MAX } from '../shared/protocols/http/agent-sessions.ts';
-import { isTransientAttachmentPath, transientAttachmentPreviewPath, transientAttachmentPreviewUrl } from './routes/attach.ts';
+import { isTransientAttachmentPath, transientAttachmentPreviewPath, transientAttachmentPreviewUrl } from './transient-attachments.ts';
 
 export interface RestoredAttachment {
   path: string;
