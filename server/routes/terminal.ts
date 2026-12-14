@@ -124,13 +124,13 @@ export function mount(app: express.Express): void {
       return;
     }
     try {
-      if (id === 'antigravity' && req.body?.enterprise !== undefined) {
+      if (id === 'antigravity' && (req.body?.enterprise !== undefined || req.body?.resetProvider !== undefined)) {
         const selection = antigravitySignInRequestSchema.safeParse(req.body);
         if (!selection.success) {
           res.status(400).json({ error: 'Invalid Antigravity sign-in option.' });
           return;
         }
-        loginAgentBootstrap(id, selection.data.enterprise);
+        loginAgentBootstrap(id, selection.data);
       } else {
         loginAgentBootstrap(id);
       }

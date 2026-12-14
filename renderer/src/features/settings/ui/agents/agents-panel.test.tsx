@@ -41,7 +41,7 @@ const codex = agentRuntime({
 });
 
 describe('AgentRuntimesPanel', () => {
-  it('offers Gemini Enterprise separately from the default Antigravity sign-in', async () => {
+  it('starts default Antigravity sign-in without exposing a separate Gemini Enterprise button', async () => {
     const antigravity = agentRuntime({
       id: 'antigravity',
       label: 'Antigravity',
@@ -61,16 +61,9 @@ describe('AgentRuntimesPanel', () => {
     });
     renderPanel(port);
     const user = userEvent.setup();
-    await user.click(await screen.findByRole('button', { name: 'Use Gemini Enterprise' }));
-    expect(port.prepareAgent).toHaveBeenNthCalledWith(
-      1,
-      'antigravity',
-      'login',
-      expect.anything(),
-      { enterprise: true },
-    );
     await user.click(await screen.findByRole('button', { name: 'Sign in' }));
-    expect(port.prepareAgent).toHaveBeenNthCalledWith(2, 'antigravity', 'login', expect.anything());
+    expect(screen.queryByRole('button', { name: 'Use Gemini Enterprise' })).toBeNull();
+    expect(port.prepareAgent).toHaveBeenCalledWith('antigravity', 'login', expect.anything());
   });
 
   it('passes the observed Antigravity attempt when stopping browser sign-in', async () => {
@@ -91,7 +84,7 @@ describe('AgentRuntimesPanel', () => {
       prepareAgent: vi.fn(async () => catalog([antigravity])),
     });
     renderPanel(port);
-    await userEvent.setup().click(await screen.findByRole('button', { name: 'Stop waiting' }));
+    await userEvent.setup().click(await screen.findByRole('button', { name: 'Cancel' }));
     expect(port.prepareAgent).toHaveBeenCalledWith('antigravity', 'stop', expect.anything(), {
       signInAttemptId,
     });
@@ -207,5 +200,31 @@ describe('AgentRuntimesPanel', () => {
     await userEvent.setup().click(turbo);
     expect(setDefaultAccessMode).toHaveBeenCalledWith('turbo', expect.anything());
     expect((screen.getByRole('radio', { name: 'Turbo' }) as HTMLInputElement).checked).toBe(true);
+  });
+
+  it('offers one-click Switch to Google recovery when Antigravity has a modelProvider conflict', async () => {
+    const blocked = agentRuntime({
+      id: 'antigravity',
+      label: 'Antigravity',
+      installed: true,
+      preparation: {
+        kind: 'failed',
+        failure: {
+          note: 'Remove "modelProvider" from settings.json.',
+          refusal: 'authentication-check-failed',
+          stage: 'authenticate',
+          retryAction: 'reset-provider',
+        },
+      },
+    });
+    const port = agentRuntimePort({
+      listAgents: vi.fn(async () => catalog([blocked])),
+      prepareAgent: vi.fn(async () => catalog([{ ...blocked, preparation: { kind: 'ready' } }])),
+    });
+    renderPanel(port);
+    await userEvent.setup().click(await screen.findByRole('button', { name: 'Switch to Google' }));
+    expect(port.prepareAgent).toHaveBeenCalledWith('antigravity', 'login', expect.anything(), {
+      resetProvider: true,
+    });
   });
 });

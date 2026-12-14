@@ -64,6 +64,8 @@ export interface AgentRuntimesViewModel {
   failure(id: AgentId): FailureView | null;
   install(id: AgentId): void;
   login(id: AgentId, enterprise?: true): void;
+  /** Clears Antigravity's API-key `"modelProvider"` setting and starts Google sign-in. */
+  resetProvider(id: AgentId): void;
   /** Stops waiting on a browser sign-in; the service retires the runtime's
    *  login and leaves it signed out, so Sign in is offered again. */
   stop(id: AgentId, signInAttemptId?: string): void;
@@ -232,6 +234,10 @@ export function useAgentRuntimes(port: AgentRuntimePort): AgentRuntimesViewModel
         enterprise
           ? port.prepareAgent(id, 'login', signal, { enterprise })
           : port.prepareAgent(id, 'login', signal),
+      ),
+    resetProvider: (id) =>
+      void run(id, 'login', (signal) =>
+        port.prepareAgent(id, 'login', signal, { resetProvider: true }),
       ),
     refreshCatalog: () => void catalog.refetch(),
     stop: (id, signInAttemptId) =>

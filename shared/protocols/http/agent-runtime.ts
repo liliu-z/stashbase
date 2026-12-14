@@ -5,7 +5,15 @@ import { agentModelSchema } from '../agent-model';
 
 export const agentIdSchema = z.enum(['stashbase', 'claude', 'codex', 'antigravity']);
 
-export const antigravitySignInRequestSchema = z.object({ enterprise: z.literal(true) }).strict();
+export const antigravitySignInRequestSchema = z
+  .object({
+    enterprise: z.literal(true).optional(),
+    resetProvider: z.literal(true).optional(),
+  })
+  .strict()
+  .refine((value) => value.enterprise === true || value.resetProvider === true, {
+    message: 'At least one Antigravity sign-in option must be specified.',
+  });
 export const agentStopRequestSchema = z.object({ signInAttemptId: z.string().uuid() }).strict();
 
 const agentBootstrapPhaseSchema = z.enum([
@@ -43,16 +51,34 @@ const agentBootstrapFailureSchema = z
     message: z.string().max(2000),
     retryable: z.boolean(),
     manualRecovery: agentBootstrapManualRecoverySchema.optional(),
-    retryAction: z.enum(['bootstrap', 'login', 'update']).optional(),
+    retryAction: z.enum(['bootstrap', 'login', 'update', 'reset-provider']).optional(),
   })
   .strict();
+
+const signInUrlSchema = z
+  .string()
+  .max(4000)
+  .refine((value) => {
+    try {
+      const url = new URL(value);
+      if (url.username || url.password || url.hash) return false;
+      if (url.protocol === 'https:') return true;
+      return (
+        url.protocol === 'http:' &&
+        Boolean(url.port) &&
+        ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname)
+      );
+    } catch {
+      return false;
+    }
+  }, 'Expected an HTTPS or loopback HTTP sign-in URL.');
 
 const agentBootstrapStatusSchema = z
   .object({
     phase: agentBootstrapPhaseSchema,
     progress: z.number().finite().optional(),
     message: z.string().max(2000).optional(),
-    signInUrl: z.string().max(4000).regex(/^https:\/\//).optional(),
+    signInUrl: signInUrlSchema.optional(),
     signInAttempt: z.object({ id: z.string().uuid(), enterprise: z.literal(true).optional() }).strict().optional(),
     failure: agentBootstrapFailureSchema.optional(),
   })

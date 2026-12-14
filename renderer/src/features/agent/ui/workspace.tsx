@@ -361,13 +361,13 @@ function ChatWorkspace({
       <AgentAccessDialog
         agent={access.agent}
         needsSignIn={access.needsSignIn}
+        needsProviderReset={access.needsProviderReset}
         open={access.open}
         working={access.working}
         startedAt={access.startedAt}
         preparation={access.preparation}
         failure={access.failure}
-        enterprise={access.enterprise}
-        onConfirm={(enterprise) => void access.confirm(enterprise)}
+        onConfirm={() => void access.confirm()}
         onCancel={access.cancel}
         onOpenSignIn={onOpenExternal}
         onStopWaiting={access.stopWaiting}

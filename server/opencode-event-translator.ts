@@ -7,7 +7,7 @@ import { INTERRUPTED_MODEL_RESPONSE } from './hosted-agent-stream.ts';
 
 // The pinned native binary emits this recovery event; the legacy SDK's Event
 // union omits it. Keep the extension at the native protocol boundary.
-export type ContextOverflowEvent = { type: 'session.error'; properties: { sessionID?: string; error: ContextOverflowError } };
+type ContextOverflowEvent = { type: 'session.error'; properties: { sessionID?: string; error: ContextOverflowError } };
 export type OpenCodeEvent = Event | EventPermissionAsked | EventMessagePartDelta | ContextOverflowEvent;
 
 /** Keep OpenCode's provider-specific tool vocabulary behind the adapter.
@@ -48,7 +48,7 @@ export function providerErrorDiagnostic(error: unknown): unknown {
   };
 }
 
-export function nativeErrorMessage(
+function nativeErrorMessage(
   error: Extract<Event, { type: 'session.error' }>['properties']['error'] | ContextOverflowError,
 ): string {
   if (!error) return 'The agent turn failed.';
@@ -67,7 +67,7 @@ export function nativeErrorMessage(
   return error.name;
 }
 
-export function nativeTurnError(
+function nativeTurnError(
   error: Extract<Event, { type: 'session.error' }>['properties']['error'] | ContextOverflowError,
   compacting: boolean,
 ): Extract<AgentServerEvent, { t: 'error' }> {

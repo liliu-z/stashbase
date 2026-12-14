@@ -32,6 +32,7 @@ export type AgentBootstrapFailureCode =
 
 export type AgentBootstrapManualRecovery = 'install-command' | 'mcp-settings';
 export type AgentBootstrapAction = 'bootstrap' | 'login' | 'update';
+export type AgentBootstrapRetryAction = AgentBootstrapAction | 'reset-provider';
 
 export interface AgentSignInAttempt {
   id: string;
@@ -45,7 +46,7 @@ export interface AgentBootstrapFailure {
   retryable: boolean;
   manualRecovery?: AgentBootstrapManualRecovery;
   /** Retry the operation that failed, rather than only rechecking readiness. */
-  retryAction?: AgentBootstrapAction;
+  retryAction?: AgentBootstrapRetryAction;
 }
 
 export interface AgentBootstrapStatus {

@@ -25,6 +25,7 @@ import type {
   AgentBootstrapFailureCode,
   AgentBootstrapFailureStage,
   AgentBootstrapManualRecovery,
+  AgentBootstrapRetryAction,
   AgentBootstrapStatus,
   AgentBootstrapAction,
 } from '../shared/agent-runtime.ts';
@@ -45,6 +46,9 @@ export interface AgentLoginOptions {
   reauthenticate?: boolean;
   /** Explicitly request Antigravity's Gemini Enterprise browser flow. */
   enterprise?: true;
+  /** Explicitly clear Antigravity's `"modelProvider"` API-key setting before
+   * signing in with Google. Only set on explicit user recovery. */
+  resetProvider?: true;
   /** The runtime is starting the provider's browser authorization. */
   onSignInStarted?(enterprise?: true): void;
   /** The provider page the CLI printed, for a browser that did not open. */
@@ -96,6 +100,7 @@ export class AgentBootstrapCoordinator {
     kind: AgentBootstrapAction | 'connect';
     enterprise?: true;
     enterpriseBrowser?: true;
+    resetProvider?: true;
   }>();
   private readonly attempts = new Map<NativeAgentId, string>();
   private readonly diagnostics = new Map<NativeAgentId, ErrorDiagnostic>();
@@ -135,8 +140,9 @@ export class AgentBootstrapCoordinator {
     return this.start(id, 'bootstrap', { probeLoginShell: true });
   }
 
-  login(id: NativeAgentId, enterprise?: true): AgentBootstrapStatus {
-    return this.start(id, 'login', { probeLoginShell: true, enterprise });
+  login(id: NativeAgentId, options?: true | { enterprise?: true; resetProvider?: true }): AgentBootstrapStatus {
+    const normalized = options === true ? { enterprise: true as const } : (options ?? {});
+    return this.start(id, 'login', { probeLoginShell: true, ...normalized });
   }
 
   /** A provider refusal invalidates readiness without deleting its credentials. */
@@ -170,7 +176,7 @@ export class AgentBootstrapCoordinator {
   private start(
     id: NativeAgentId,
     action: AgentBootstrapAction | 'connect',
-    options?: { probeLoginShell?: boolean; enterprise?: true },
+    options?: { probeLoginShell?: boolean; enterprise?: true; resetProvider?: true },
     source?: 'startup',
   ): AgentBootstrapStatus {
     if (this.runs.has(id)) {
@@ -179,7 +185,12 @@ export class AgentBootstrapCoordinator {
       // action. An explicit check (`POST /api/terminal/clis/:id/check`) shares only
       // another check/connect flight and fails with 409 against login/bootstrap/update.
       const passiveStartupProbe = action === 'connect' && source === 'startup';
-      if (!passiveStartupProbe && (action !== running.kind || options?.enterprise !== running.enterprise)) {
+      if (
+        !passiveStartupProbe &&
+        (action !== running.kind ||
+          options?.enterprise !== running.enterprise ||
+          options?.resetProvider !== running.resetProvider)
+      ) {
         throw new AgentSetupBusyError(`${agentLabel(id)} is already ${ACTION_PROGRESS[running.kind]}.`);
       }
       return this.status(id);
@@ -197,7 +208,11 @@ export class AgentBootstrapCoordinator {
     const { signal } = controller;
     this.controllers.set(id, controller);
     this.diagnostics.delete(id);
-    this.actions.set(id, { kind: action, enterprise: options?.enterprise });
+    this.actions.set(id, {
+      kind: action,
+      enterprise: options?.enterprise,
+      resetProvider: options?.resetProvider,
+    });
     // `authenticating` waits on the reader, who can stop the sign-in. The
     // preceding readiness checks run under `configuring`.
     this.statuses.set(id, {
@@ -262,7 +277,7 @@ export class AgentBootstrapCoordinator {
         reportStage(stage, 'started');
         this.statuses.set(id, { phase: 'configuring', message: `Checking ${agentLabel(id)} sign-in…` });
         const refusalAtStart = this.refusedSignIns.get(id);
-        if (!await this.prepareAuthentication(id, executable, action, signal, options?.enterprise)) return;
+        if (!await this.prepareAuthentication(id, executable, action, signal, options)) return;
         signal.throwIfAborted();
         const newRefusal = this.refusedSignIns.get(id);
         if (newRefusal && newRefusal !== refusalAtStart) {
@@ -286,7 +301,7 @@ export class AgentBootstrapCoordinator {
           return;
         }
         if (!signal.aborted && error instanceof AgentConfigurationError) {
-          this.fail(id, action, stage, 'authentication-check-failed', error, undefined, 'bootstrap');
+          this.fail(id, action, stage, 'authentication-check-failed', error, undefined, 'reset-provider');
           return;
         }
         if (!signal.aborted && error instanceof AgentBrowserSignInUnsupportedError) {
@@ -361,7 +376,7 @@ export class AgentBootstrapCoordinator {
         return false;
       }
       if (error instanceof AgentConfigurationError) {
-        this.fail(id, action, 'authentication', 'authentication-check-failed', error, undefined, 'bootstrap');
+        this.fail(id, action, 'authentication', 'authentication-check-failed', error, undefined, 'reset-provider');
         return false;
       }
       // Antigravity's check asks Google. Offer login for an unanswered check
@@ -386,14 +401,15 @@ export class AgentBootstrapCoordinator {
 
   private async prepareAuthentication(
     id: NativeAgentId, executable: string, action: AgentBootstrapAction | 'connect', signal: AbortSignal,
-    enterprise?: true,
+    options?: { enterprise?: true; resetProvider?: true },
   ): Promise<boolean> {
     if (action === 'login') {
       const browser = `Finish signing in to ${agentLabel(id)} in your browser. Switch to the browser if it stays in the background.`;
       const refusal = this.refusedSignIns.get(id);
       const result = await this.dependencies.login(id, executable, signal, {
         reauthenticate: refusal !== undefined,
-        ...(enterprise ? { enterprise } : {}),
+        ...(options?.enterprise ? { enterprise: options.enterprise } : {}),
+        ...(options?.resetProvider ? { resetProvider: options.resetProvider } : {}),
         onSignInStarted: (enterpriseBrowser) => {
           if (signal.aborted) return;
           if (enterpriseBrowser) this.actions.get(id)!.enterpriseBrowser = enterpriseBrowser;
@@ -459,7 +475,7 @@ export class AgentBootstrapCoordinator {
     code: AgentBootstrapFailureCode,
     error: unknown,
     manualRecovery?: AgentBootstrapManualRecovery,
-    retryAction: AgentBootstrapAction = action === 'connect' ? 'bootstrap' : action,
+    retryAction: AgentBootstrapRetryAction = action === 'connect' ? 'bootstrap' : action,
   ): void {
     const message = agentSetupDiagnostic(error);
     const diagnostic = errorDiagnostic(error);

@@ -47,7 +47,7 @@ export interface AgentPreparationFailure {
   /** The service's own sentence, or null when it sent none. Only the service
    *  knows which piece is missing, so its wording is what the row shows. */
   readonly note: string | null;
-  readonly retryAction?: 'install' | 'login' | 'update';
+  readonly retryAction?: 'install' | 'login' | 'update' | 'reset-provider';
 }
 
 /**

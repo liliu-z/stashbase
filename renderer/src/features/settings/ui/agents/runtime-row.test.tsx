@@ -92,7 +92,7 @@ describe('RuntimeRow', () => {
     expect(screen.getByRole('button', { name: 'Sign in' })).toHaveProperty('disabled', true);
     await user.click(screen.getByRole('button', { name: 'Open sign-in page' }));
     expect(onOpenSignIn).toHaveBeenCalledWith(url);
-    await user.click(screen.getByRole('button', { name: 'Stop waiting' }));
+    await user.click(screen.getByRole('button', { name: 'Cancel' }));
     expect(onStop).toHaveBeenCalledWith(subject);
   });
 

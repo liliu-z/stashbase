@@ -185,4 +185,3 @@ export type ScheduledTaskDraftWire = z.infer<typeof scheduledTaskDraftSchema>;
 export type ScheduledTaskRunWire = z.infer<typeof scheduledTaskRunSchema>;
 export type ScheduledTaskWire = z.infer<typeof scheduledTaskSchema>;
 export type ProjectScheduleWire = z.infer<typeof projectScheduleSchema>;
-export type ScheduleExecuteResponseWire = z.infer<typeof scheduleExecuteResponseSchema>;

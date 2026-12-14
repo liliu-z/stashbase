@@ -35,8 +35,9 @@ export function AgentRuntimesPanel({
   const runtimes = useAgentRuntimes(agentRuntimeApi);
   const defaultAccessMode = useDefaultAccessMode(agentRuntimeApi);
 
-  const onAction = (action: AgentRuntimeAction, runtime: AgentRuntime, enterprise?: true) => {
-    if (enterprise || action.kind === 'login') runtimes.login(runtime.id, enterprise);
+  const onAction = (action: AgentRuntimeAction, runtime: AgentRuntime) => {
+    if (action.kind === 'login') runtimes.login(runtime.id);
+    else if (action.kind === 'reset-provider') runtimes.resetProvider(runtime.id);
     else if (action.kind === 'update') runtimes.update(runtime.id);
     else runtimes.install(runtime.id);
   };

@@ -22,6 +22,7 @@ function viewModel(overrides: Partial<AgentRuntimesViewModel> = {}): AgentRuntim
     failure: () => null,
     install: vi.fn(),
     login: vi.fn(),
+    resetProvider: vi.fn(),
     stop: vi.fn(),
     update: vi.fn(),
     refreshCatalog: vi.fn(),

@@ -13,7 +13,7 @@ import type { AgentRuntime, AgentRuntimeStage } from '@/features/settings/domain
 const PREPARATION_FAILED = 'Setup failed';
 const PREPARING = 'Preparing…';
 
-type AgentRuntimeActionKind = 'install' | 'login' | 'retry' | 'update';
+type AgentRuntimeActionKind = 'install' | 'login' | 'reset-provider' | 'retry' | 'update';
 
 export interface AgentRuntimeAction {
   readonly kind: AgentRuntimeActionKind;
@@ -80,16 +80,18 @@ export function describeRuntime(
     // that does not run, which connecting again replaces. Every other
     // failure is recovered by Retry, whatever it reruns.
     const offered: AgentRuntimeAction =
-      failure.retryAction === 'update' && failure.stage === 'authenticate'
-        ? { kind: 'update', label: 'Update' }
-        : failure.stage === 'authenticate' &&
-            failure.refusal !== 'account-refused' &&
-            failure.refusal !== 'authentication-check-failed'
-          ? { kind: 'login', label: 'Sign in' }
-          : {
-              kind: failure.stage === 'configure' ? 'retry' : (failure.retryAction ?? 'retry'),
-              label: 'Retry',
-            };
+      failure.retryAction === 'reset-provider'
+        ? { kind: 'reset-provider', label: 'Switch to Google' }
+        : failure.retryAction === 'update' && failure.stage === 'authenticate'
+          ? { kind: 'update', label: 'Update' }
+          : failure.stage === 'authenticate' &&
+              failure.refusal !== 'account-refused' &&
+              failure.refusal !== 'authentication-check-failed'
+            ? { kind: 'login', label: 'Sign in' }
+            : {
+                kind: failure.stage === 'configure' ? 'retry' : (failure.retryAction ?? 'retry'),
+                label: 'Retry',
+              };
     return offering(
       { description: failure.note ?? PREPARATION_FAILED, stage: failure.stage },
       offered,

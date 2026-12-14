@@ -4,14 +4,14 @@
  * take minutes, so the step the service reports and when the answer started
  * travel with it for the prompt to show.
  *
- * Only one dialog is ever open. The StashBase Agent's answer is the account's
- * own sign-in dialog, so the prompt hands over to it and steps aside, still
- * holding the send; it comes back only to say the sign-in did not finish.
+ * Only one dialog is ever open. The StashBase Agent opens the account's own
+ * sign-in dialog directly while holding the send; leaving that dialog without
+ * signing in drops the held send quietly while keeping the draft intact.
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useStore } from 'zustand';
 
-import { connectAgent } from '@/features/agent/application/connect-agent';
+import { AgentSetupRefused, connectAgent } from '@/features/agent/application/connect-agent';
 import { agentAccessFailure } from '@/features/agent/application/failure-messages';
 import type { AgentCatalogPort } from '@/features/agent/application/ports';
 import type { AgentWorkspaceRuntime } from '@/features/agent/application/workspace-runtime';
@@ -46,10 +46,19 @@ export function useAgentAccess({
   const [open, setOpen] = useState(false);
   const [working, setWorking] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
-  const [enterprise, setEnterprise] = useState(false);
+  const [failureResetProvider, setFailureResetProvider] = useState(false);
   /** When the answer started, and the step the service reports it is on. */
   const [startedAt, setStartedAt] = useState<number | null>(null);
   const [preparation, setPreparation] = useState<AgentPreparation | null>(null);
+  const preparationRef = useRef<AgentPreparation | null>(null);
+  const catalogRef = useRef(catalog);
+  const onRefreshRef = useRef(onRefresh);
+  catalogRef.current = catalog;
+  onRefreshRef.current = onRefresh;
+  const updatePreparation = useCallback((next: AgentPreparation | null) => {
+    preparationRef.current = next;
+    setPreparation(next);
+  }, []);
   /** The Agent the open prompt is about. It outlives the prompt so the panel
    *  keeps its own words while it animates away. */
   const [agent, setAgent] = useState<AgentId>(DEFAULT_AGENT_ID);
@@ -64,14 +73,28 @@ export function useAgentAccess({
     signal: AbortSignal;
   }>(null);
   const cancel = useCallback(() => {
+    const request = pending.current;
+    const activePreparation = preparationRef.current;
     requestSignal('access');
     pending.current = null;
     setOpen(false);
     setWorking(false);
     setFailure(null);
+    setFailureResetProvider(false);
     setStartedAt(null);
-    setPreparation(null);
-  }, [requestSignal]);
+    updatePreparation(null);
+    if (request?.busy && !request.stopping && activePreparation?.step === 'sign-in') {
+      const signInAttemptId = activePreparation.signInAttempt?.id;
+      const stopSignal = new AbortController().signal;
+      const stopping = signInAttemptId
+        ? catalogRef.current.prepareAgent(request.snapshot.agent, 'stop', stopSignal, {
+            signInAttemptId,
+          })
+        : catalogRef.current.prepareAgent(request.snapshot.agent, 'stop', stopSignal);
+      const refresh = () => onRefreshRef.current();
+      void stopping.then(refresh, refresh);
+    }
+  }, [requestSignal, updatePreparation]);
   useEffect(() => {
     const check = () => {
       const workspace = runtime.store.getState();
@@ -116,23 +139,28 @@ export function useAgentAccess({
     };
     setAgent(snapshot.agent);
     setFailure(null);
-    setEnterprise(false);
+    setFailureResetProvider(false);
+    // StashBase Agent skips the intermediate confirmation dialog and opens
+    // the account sign-in dialog directly while holding the draft/send.
+    if (snapshot.agent === DEFAULT_AGENT_ID) {
+      void confirm();
+      return;
+    }
     setOpen(true);
   };
 
   /** Answer the prompt for the Agent it asked about: the account for the
    *  bundled runtime, installation and provider sign-in for a native one. */
-  const confirm = async (selection = enterprise) => {
+  const confirm = async () => {
     const request = pending.current;
     if (!request || request.busy) return;
     request.busy = true;
     const chosen = request.snapshot.agent;
     const attempt = requestSignal('attempt');
     setWorking(true);
-    setEnterprise(selection);
     setFailure(null);
     setStartedAt(Date.now());
-    setPreparation(null);
+    updatePreparation(null);
     const signal = AbortSignal.any([request.signal, request.session.signal, attempt]);
     try {
       // Persist the explicit choice, keeping cancellation active across the write.
@@ -141,18 +169,26 @@ export function useAgentAccess({
       if (!selected || runtime.activeSession() !== request.session)
         throw new Error('Your agent choice could not be applied.');
       request.snapshot = request.session.store.getState();
-      let ready = !selection && agents.find((entry) => entry.id === chosen)?.ready === true;
+      let ready = agents.find((entry) => entry.id === chosen)?.ready === true;
       if (!ready && chosen === DEFAULT_AGENT_ID) {
-        // The account's dialog asks how to sign in; this one steps aside
-        // rather than staying open underneath it.
         setOpen(false);
-        if (!(await onSignIn(signal))) throw new Error('Sign-in was not completed.');
+        const signedIn = await onSignIn(signal);
+        signal.throwIfAborted();
+        if (!signedIn) {
+          if (pending.current === request) {
+            pending.current = null;
+            setWorking(false);
+            setStartedAt(null);
+            updatePreparation(null);
+          }
+          return;
+        }
       } else if (!ready) {
         const entry = agents.find((candidate) => candidate.id === chosen);
         const connected = await connectAgent(catalog, chosen, entry, signal, {
-          ...(selection ? { enterprise: true } : {}),
+          ...(failureResetProvider ? { resetProvider: true as const } : {}),
           onStep: (step) => {
-            if (pending.current === request && !signal.aborted) setPreparation(step);
+            if (pending.current === request && !signal.aborted) updatePreparation(step);
           },
         });
         signal.throwIfAborted();
@@ -171,18 +207,22 @@ export function useAgentAccess({
       pending.current = null;
       setOpen(false);
       setWorking(false);
-      setPreparation(null);
+      updatePreparation(null);
       await request.session.sendPrompt(request.text, request.options);
     } catch (error) {
       if (signal.aborted) return;
       request.busy = false;
       setWorking(false);
       setStartedAt(null);
-      setPreparation(null);
+      updatePreparation(null);
       // The prompt stays, or comes back from a hand-off, with what stopped:
       // a failure that closed it would leave the reader guessing whether
       // their message went anywhere.
       setFailure(agentAccessFailure(error));
+      setFailureResetProvider(
+        error instanceof AgentSetupRefused && error.setup?.retryAction === 'reset-provider',
+      );
+      if (error instanceof AgentSetupRefused) onRefresh();
       setOpen(true);
     }
   };
@@ -198,7 +238,7 @@ export function useAgentAccess({
     requestSignal('attempt');
     request.stopping = true;
     setStartedAt(null);
-    setPreparation(null);
+    updatePreparation(null);
     const settle = () => {
       request.stopping = false;
       request.busy = false;
@@ -216,6 +256,11 @@ export function useAgentAccess({
   /** Whether the only thing missing is a sign-in, as for an expired runtime,
    *  rather than a setup that may install it first. */
   const needsSignIn = agents.some((entry) => entry.id === agent && entry.needsSignIn);
+  const needsProviderReset =
+    failureResetProvider ||
+    agents.some(
+      (entry) => entry.id === agent && entry.setupFailure?.retryAction === 'reset-provider',
+    );
   return {
     agent,
     open,
@@ -223,8 +268,8 @@ export function useAgentAccess({
     startedAt,
     preparation,
     failure,
-    enterprise,
     needsSignIn,
+    needsProviderReset,
     send,
     confirm,
     cancel,

@@ -63,8 +63,11 @@ export function beginAgentBootstrap(id: NativeAgentId): AgentBootstrapStatus {
   return agentBootstrapCoordinator.begin(id);
 }
 
-export function loginAgentBootstrap(id: NativeAgentId, enterprise?: true): AgentBootstrapStatus {
-  return agentBootstrapCoordinator.login(id, enterprise);
+export function loginAgentBootstrap(
+  id: NativeAgentId,
+  options?: true | { enterprise?: true; resetProvider?: true },
+): AgentBootstrapStatus {
+  return agentBootstrapCoordinator.login(id, options);
 }
 
 /** Stop waiting on a preparation the reader started, such as a browser

@@ -6,7 +6,13 @@ import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { antigravityAuthState, antigravityIsAuthenticated, loginToAntigravity } from '../antigravity-setup.ts';
+import {
+  antigravityAuthState,
+  antigravityIsAuthenticated,
+  authorizationPage,
+  clearAntigravityModelProvider,
+  loginToAntigravity,
+} from '../antigravity-setup.ts';
 import { AgentAccountRefusedError, AgentBrowserSignInUnsupportedError } from '../agent-setup-diagnostic.ts';
 import { AgentBootstrapCoordinator } from '../agent-bootstrap-coordinator.ts';
 import { updateAntigravity, verifyAgentExecutable } from '../agent-install-scripts.ts';
@@ -63,7 +69,7 @@ else { console.error(${JSON.stringify(geminiConfigurationFailure)}); process.exi
   coordinator.connectIfInstalled('antigravity');
   const failure = (await coordinator.wait('antigravity')).failure;
   assert.equal(failure?.code, 'authentication-check-failed');
-  assert.equal(failure?.retryAction, 'bootstrap');
+  assert.equal(failure?.retryAction, 'reset-provider');
   assert.match(failure?.message ?? '', /settings\.json/);
   assert.match(failure?.message ?? '', /default backend/i);
   assert.ok(failure?.message.includes(`Remove "modelProvider" from ${path.join(os.homedir(), '.gemini', 'antigravity-cli', 'settings.json')}`));
@@ -71,7 +77,7 @@ else { console.error(${JSON.stringify(geminiConfigurationFailure)}); process.exi
   coordinator.login('antigravity');
   const login = await coordinator.wait('antigravity');
   assert.equal(login.failure?.code, 'authentication-check-failed');
-  assert.equal(login.failure?.retryAction, 'bootstrap');
+  assert.equal(login.failure?.retryAction, 'reset-provider');
   assert.equal(browsers, 0);
   assert.equal(configured, 0);
   fs.writeFileSync(repaired, '');
@@ -80,10 +86,29 @@ else { console.error(${JSON.stringify(geminiConfigurationFailure)}); process.exi
   assert.equal(configured, 1);
 });
 
+test('explicit provider reset removes only modelProvider from settings.json while preserving other keys and malformed files', async (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'stashbase-agy-settings-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const settings = path.join(root, 'settings.json');
+  fs.writeFileSync(settings, '\uFEFF{\n  "modelProvider": "gemini",\n  "theme": "light",\n  "auth": { "type": "oauth-personal" }\n}\n');
+  assert.equal(await clearAntigravityModelProvider(settings), true);
+  const updated = fs.readFileSync(settings, 'utf8');
+  assert.ok(updated.startsWith('\uFEFF'), 'BOM should be preserved');
+  assert.deepEqual(JSON.parse(updated.slice(1)), { theme: 'light', auth: { type: 'oauth-personal' } });
+  // Second call is a clean no-op.
+  assert.equal(await clearAntigravityModelProvider(settings), false);
+  // Malformed JSON is rejected without corrupting the file.
+  const broken = path.join(root, 'broken.json');
+  fs.writeFileSync(broken, '{ bad json');
+  await assert.rejects(clearAntigravityModelProvider(broken), /Could not parse/);
+  assert.equal(fs.readFileSync(broken, 'utf8'), '{ bad json');
+});
+
 test('the sign-in check tells signed out, refused, and unknown apart', () => {
   for (const result of [
     { status: 1, stdout: '', stderr: geminiConfigurationFailure },
     { status: 0, stdout: JSON.stringify({ status: 'ERROR', error: geminiConfigurationFailure }), stderr: '' },
+    { status: 2, stdout: '', stderr: "error: usage is not available with a Gemini API key; see https://aistudio.google.com/usage for the key's usage" },
   ]) assert.equal(antigravityAuthState(result).state, 'configuration-error');
   assert.deepEqual(antigravityAuthState({ status: 0, stdout: '{"status":"SUCCESS","command":{"name":"usage"}}', stderr: '' }), { state: 'signed-in' });
   assert.deepEqual(antigravityAuthState({ status: 0, stdout: '{"status":"SUCCESS"}', stderr: 'Not signed in' }), { state: 'signed-in' });
@@ -197,6 +222,51 @@ test('Antigravity requests provider-owned browser sign-in through ACP and checks
   assert.equal(status.failure?.code, 'account-refused');
   assert.equal(readinessChecks, 1);
   assert.deepEqual(pages, [googleSignInPage]);
+});
+
+test('Antigravity 1.5.30+ captures its loopback onboarding sign-in URL from the ACP log file and ignores untrusted hosts', async (t) => {
+  assert.equal(
+    authorizationPage('I1214 22:17:47.157765 84 manager.go:1201] Opening browser for Google sign-in: http://127.0.0.1:57855/onboarding?login=true&acpOnboarding=1'),
+    'http://127.0.0.1:57855/onboarding?login=true&acpOnboarding=1',
+  );
+  assert.equal(
+    authorizationPage('I1214 22:17:47.157765 84 manager.go:1201] Opening browser for Google sign-in: http://untrusted.example:57855/onboarding?login=true'),
+    undefined,
+  );
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'stashbase-agy-log-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const script = path.join(root, 'fixture.cjs');
+  const onboardingUrl = 'http://127.0.0.1:57855/onboarding?login=true&acpOnboarding=1';
+  fs.writeFileSync(script, `
+const fs = require('node:fs');
+const args = process.argv.slice(2);
+if (args[0] === '--help') { console.log('  acp   Start the ACP server'); process.exit(0); }
+if (args[0] === 'acp' && args[1] === '--help') { console.log('  --log-file   Override ACP log file path'); process.exit(0); }
+const logIdx = args.indexOf('--log-file');
+const logFile = logIdx !== -1 ? args[logIdx + 1] : null;
+const reply = (id, body) => console.log(JSON.stringify({jsonrpc:'2.0', id, ...body}));
+require('node:readline').createInterface({input: process.stdin}).on('line', line => {
+  const request = JSON.parse(line);
+  if (request.method === 'initialize') {
+    reply(request.id, {result:{protocolVersion:1, authMethods:[{id:'oauth-personal'}]}});
+    return;
+  }
+  if (request.method === 'authenticate' && logFile) {
+    fs.writeFileSync(logFile, 'I1214 22:17:47.157765 84 manager.go:1201] Opening browser for Google sign-in: ${onboardingUrl}\\n');
+    setTimeout(() => reply(request.id, {result:{}}), 400);
+  }
+});
+`);
+  const executable = path.join(root, process.platform === 'win32' ? 'agy.cmd' : 'agy');
+  fs.writeFileSync(executable, process.platform === 'win32'
+    ? `@"${process.execPath}" "${script}" %*\r\n`
+    : `#!/bin/sh\nexec '${process.execPath}' '${script}' "$@"\n`, { mode: 0o755 });
+  const pages: string[] = [];
+  await loginToAntigravity(executable, new AbortController().signal, {
+    reauthenticate: true,
+    onSignInUrl: (url) => pages.push(url),
+  }, { isAuthenticated: async () => false });
+  assert.deepEqual(pages, [onboardingUrl]);
 });
 
 test('Antigravity stops an in-progress browser wait and keeps OAuth parameters out of failed diagnostics', async (t) => {

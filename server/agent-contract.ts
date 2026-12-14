@@ -50,7 +50,7 @@ export function parseAgentEffort(value: unknown): string | undefined {
     : undefined;
 }
 
-export interface AgentCapabilities {
+interface AgentCapabilities {
   connection: true;
   prompts: true;
   interrupt: true;
@@ -105,7 +105,7 @@ export function resolveAgentSessionFolder(
 }
 
 /** A session always belongs to one registered project. */
-export type AgentSessionScope = { kind: 'folder'; path: string };
+type AgentSessionScope = { kind: 'folder'; path: string };
 export type AgentSessionScopeResolution =
   | { ok: true; scope: AgentSessionScope }
   | { ok: false; message: string };

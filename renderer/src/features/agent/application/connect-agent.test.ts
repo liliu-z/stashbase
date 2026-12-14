@@ -35,6 +35,26 @@ it('retries the failed update before first-send instead of accepting the still-i
   expect(port.prepareAgent).toHaveBeenCalledWith('claude', 'update', expect.anything());
 });
 
+it('switches Antigravity back to Google sign-in when modelProvider blocks authentication', async () => {
+  const ready = { ...CLAUDE_AGENT, id: 'antigravity' as const, ready: true };
+  const blocked = {
+    ...ready,
+    ready: false,
+    setupFailure: {
+      stage: 'authentication' as const,
+      message: 'Remove "modelProvider" from settings.json.',
+      retryAction: 'reset-provider' as const,
+    },
+  };
+  const port = agentCatalogPort([ready]);
+  await connectAgent(port, 'antigravity', blocked, new AbortController().signal, {
+    wait: immediately,
+  });
+  expect(port.prepareAgent).toHaveBeenCalledWith('antigravity', 'login', expect.anything(), {
+    resetProvider: true,
+  });
+});
+
 it('follows a sign-in already running instead of asking for a second one', async () => {
   const signingIn = {
     step: 'sign-in' as const,

@@ -15,7 +15,7 @@ const reasonSchema = z.string().trim().min(1).max(500);
 
 /** `sent`: the chat exists and its request was accepted. `failed`: the reason
  *  the reader reads beside the task. */
-export const scheduledRunOutcomeSchema = z.discriminatedUnion('status', [
+const scheduledRunOutcomeSchema = z.discriminatedUnion('status', [
   z
     .object({
       agent: agentIdSchema,

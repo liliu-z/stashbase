@@ -4,5 +4,8 @@ export interface AgentSignInAttempt {
   readonly enterprise?: true | undefined;
 }
 
-/** An explicit account choice or the specific sign-in to stop. */
-export type AgentPreparationRequestOptions = { enterprise: true } | { signInAttemptId: string };
+/** An explicit account choice, provider reset, or the specific sign-in to stop. */
+export type AgentPreparationRequestOptions =
+  | { enterprise: true }
+  | { resetProvider: true }
+  | { signInAttemptId: string };

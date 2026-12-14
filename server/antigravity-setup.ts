@@ -6,6 +6,7 @@
  * storage. StashBase starts that request through ACP without a terminal.
  */
 import { spawn } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 import fs from 'node:fs/promises';
 import readline from 'node:readline';
 import os from 'node:os';
@@ -23,7 +24,55 @@ const SIGNED_OUT = /authentication required|not (?:signed|logged) in|sign[- ]?in
 /** Google answering a signed-in account with an eligibility rule, such as an
  * unsupported region, rather than a sign-in problem. */
 const REFUSED = /PERMISSION_DENIED|not eligible|ineligible|not (?:currently )?available in your (?:location|country|region)/i;
-const MISSING_PROVIDER_KEY = /\bmodelProvider\b[^\n]*\benvironment variable is not set\b/i;
+const API_KEY_PROVIDER_CONFLICT =
+  /\bmodelProvider\b[^\n]*\benvironment variable is not set\b|usage is not available with a Gemini API key|remove "modelProvider" from settings\.json/i;
+
+function antigravitySettingsPath(): string {
+  return path.join(os.homedir(), '.gemini', 'antigravity-cli', 'settings.json');
+}
+
+/** Remove only top-level `"modelProvider"` from Antigravity's native settings
+ * when the user explicitly chooses to switch back to Google sign-in. Preserves
+ * every other key, BOM, and file permissions; never touches malformed JSON. */
+export async function clearAntigravityModelProvider(settingsPath = antigravitySettingsPath()): Promise<boolean> {
+  let raw: string;
+  let mode: number | undefined;
+  try {
+    const [content, stat] = await Promise.all([
+      fs.readFile(settingsPath, 'utf8'),
+      fs.stat(settingsPath).catch(() => undefined),
+    ]);
+    raw = content;
+    mode = stat ? (stat.mode & 0o777) : undefined;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException)?.code === 'ENOENT') return false;
+    throw new AgentConfigurationError(`Could not read ${settingsPath} to switch Antigravity to Google sign-in.`);
+  }
+  const hasBom = raw.startsWith('\uFEFF');
+  const body = hasBom ? raw.slice(1) : raw;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(body);
+  } catch {
+    throw new AgentConfigurationError(`Could not parse ${settingsPath}. Remove "modelProvider" manually, then retry.`);
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw new AgentConfigurationError(`Unexpected format in ${settingsPath}. Remove "modelProvider" manually, then retry.`);
+  }
+  const record = parsed as Record<string, unknown>;
+  if (!Object.hasOwn(record, 'modelProvider')) return false;
+  delete record.modelProvider;
+  const serialized = `${hasBom ? '\uFEFF' : ''}${JSON.stringify(record, null, 2)}\n`;
+  const tempPath = `${settingsPath}.stashbase-tmp-${process.pid}-${randomUUID()}`;
+  try {
+    await fs.writeFile(tempPath, serialized, { encoding: 'utf8', ...(mode !== undefined ? { mode } : {}) });
+    await fs.rename(tempPath, settingsPath);
+  } catch (error) {
+    await fs.rm(tempPath, { force: true }).catch(() => {});
+    throw new AgentConfigurationError(`Could not update ${settingsPath} to remove "modelProvider": ${error instanceof Error ? error.message : String(error)}`);
+  }
+  return true;
+}
 
 export type AntigravityAuthState =
   | { state: 'signed-in' }
@@ -41,8 +90,8 @@ export function antigravityAuthState(result: ProbeResult): AntigravityAuthState 
   const envelope = lastJsonObject(result.stdout);
   const error = typeof envelope?.error === 'string' ? envelope.error : '';
   const status = typeof envelope?.status === 'string' ? envelope.status.toUpperCase() : '';
-  if ((result.status !== 0 || status === 'ERROR') && MISSING_PROVIDER_KEY.test(`${error}\n${output}`)) {
-    const settings = path.join(os.homedir(), '.gemini', 'antigravity-cli', 'settings.json');
+  if ((result.status !== 0 || status === 'ERROR') && API_KEY_PROVIDER_CONFLICT.test(`${error}\n${output}`)) {
+    const settings = antigravitySettingsPath();
     return { state: 'configuration-error', reason: `Antigravity is set to use an API key instead of a Google sign-in. Remove "modelProvider" from ${settings}, then retry to sign in with Google using the default backend.` };
   }
   if (result.status === 0 && status === 'SUCCESS') return { state: 'signed-in' };
@@ -99,6 +148,7 @@ function providerSentence(text: string): string {
 }
 
 const AUTHORIZATION_PREFIX = 'Open the following link to authenticate the ACP server: ';
+const LOG_BROWSER_PREFIX = 'Opening browser for Google sign-in: ';
 const BROWSER_SIGN_IN_UNSUPPORTED = 'Update Antigravity to use browser sign-in from StashBase.';
 
 export async function antigravityHasAcp(executable: string, signal: AbortSignal): Promise<boolean> {
@@ -107,26 +157,59 @@ export async function antigravityHasAcp(executable: string, signal: AbortSignal)
   return status === 0 && /^\s+acp\s+\S/m.test(`${stdout}\n${stderr}`);
 }
 
-/** The CLI can print the same loopback authorization page as a browser fallback. */
-function authorizationPage(line: string): string | undefined {
-  if (!line.startsWith(AUTHORIZATION_PREFIX)) return undefined;
-  const address = line.slice(AUTHORIZATION_PREFIX.length).trim();
+async function antigravitySupportsAcpLogFile(executable: string, signal: AbortSignal): Promise<boolean> {
+  const env = agentCliEnv({}, [commandDir(executable)]);
+  const help = await probeAgentCommand(executable, ['acp', '--help'], { env, signal, timeoutMs: 5000 }).catch(() => {
+    signal.throwIfAborted();
+    return undefined;
+  });
+  return help?.status === 0 && /^\s+--log-file\b/m.test(`${help.stdout}\n${help.stderr}`);
+}
+
+function isLoopbackHost(hostname: string): boolean {
+  return hostname === 'localhost' || hostname === '127.0.0.1' || hostname === '[::1]';
+}
+
+function validatedGoogleOAuthUrl(address: string): string | undefined {
   if (address.length > 4000 || /\s/.test(address)) return undefined;
   const url = URL.parse(address);
   if (!url || url.origin !== 'https://accounts.google.com' || url.username || url.password || url.hash) return undefined;
   if (url.pathname !== '/o/oauth2/v2/auth' && url.pathname !== '/o/oauth2/auth') return undefined;
   const callback = URL.parse(url.searchParams.get('redirect_uri') ?? '');
   if (!callback || callback.protocol !== 'http:' || !callback.port ||
-      !['localhost', '127.0.0.1', '[::1]'].includes(callback.hostname) || callback.username || callback.password) return undefined;
+      !isLoopbackHost(callback.hostname) || callback.username || callback.password) return undefined;
   if (url.searchParams.get('response_type') !== 'code' || !url.searchParams.get('state') ||
       url.searchParams.getAll('redirect_uri').length !== 1) return undefined;
   return address;
 }
 
+function validatedLoopbackOnboardingUrl(address: string): string | undefined {
+  if (address.length > 4000 || /\s/.test(address)) return undefined;
+  const url = URL.parse(address);
+  if (!url || url.protocol !== 'http:' || !url.port || !isLoopbackHost(url.hostname)) return undefined;
+  if (url.username || url.password || url.hash) return undefined;
+  if (url.pathname !== '/onboarding') return undefined;
+  return address;
+}
+
+/** The CLI can print the loopback authorization page on stdio (older agy) or
+ * log its local onboarding page to the ACP log file (agy 1.5.30+). */
+export function authorizationPage(line: string): string | undefined {
+  if (line.startsWith(AUTHORIZATION_PREFIX)) {
+    return validatedGoogleOAuthUrl(line.slice(AUTHORIZATION_PREFIX.length).trim());
+  }
+  const logIndex = line.indexOf(LOG_BROWSER_PREFIX);
+  if (logIndex !== -1) {
+    const address = line.slice(logIndex + LOG_BROWSER_PREFIX.length).trim();
+    return validatedGoogleOAuthUrl(address) ?? validatedLoopbackOnboardingUrl(address);
+  }
+  return undefined;
+}
+
 /** Reuse the provider's selected enterprise identity when it is configured. */
-async function oauthMethod(): Promise<'oauth-personal' | 'oauth-business'> {
+async function oauthMethod(settingsPath = antigravitySettingsPath()): Promise<'oauth-personal' | 'oauth-business'> {
   try {
-    const settings = await fs.readFile(path.join(os.homedir(), '.gemini', 'antigravity-cli', 'settings.json'), 'utf8');
+    const settings = await fs.readFile(settingsPath, 'utf8');
     return JSON.parse(settings.replace(/^\uFEFF/, '')).auth?.type === 'oauth-business' ? 'oauth-business' : 'oauth-personal';
   } catch {
     return 'oauth-personal';
@@ -137,11 +220,15 @@ export async function loginToAntigravity(
   executable: string,
   signal: AbortSignal,
   options: AgentLoginOptions,
-  limits: { isAuthenticated?: (executable: string, signal: AbortSignal) => Promise<boolean>; timeoutMs?: number } = {},
+  limits: { isAuthenticated?: (executable: string, signal: AbortSignal) => Promise<boolean>; timeoutMs?: number; settingsPath?: string } = {},
 ): Promise<void | 'verified'> {
   const deadline = AbortSignal.timeout(limits.timeoutMs ?? 10 * 60_000);
   const bounded = AbortSignal.any([signal, deadline]);
   bounded.throwIfAborted();
+  if (options.resetProvider) {
+    await clearAntigravityModelProvider(limits.settingsPath);
+    bounded.throwIfAborted();
+  }
   try {
     const signedIn = await (limits.isAuthenticated ?? antigravityIsAuthenticated)(executable, bounded);
     bounded.throwIfAborted();
@@ -155,10 +242,13 @@ export async function loginToAntigravity(
   if (!await antigravityHasAcp(executable, bounded)) {
     throw new AgentBrowserSignInUnsupportedError(BROWSER_SIGN_IN_UNSUPPORTED);
   }
-  const method = options.enterprise ? 'oauth-business' : await oauthMethod();
+  const supportsLogFile = await antigravitySupportsAcpLogFile(executable, bounded);
+  const method = options.enterprise ? 'oauth-business' : await oauthMethod(limits.settingsPath);
   bounded.throwIfAborted();
+  const logDir = supportsLogFile ? await fs.mkdtemp(path.join(os.tmpdir(), 'stashbase-agy-login-')) : undefined;
+  const logFile = logDir ? path.join(logDir, 'acp.log') : undefined;
   const env = agentCliEnv({}, [commandDir(executable)]);
-  const launch = agentCliLaunch(executable, ['acp']);
+  const launch = agentCliLaunch(executable, logFile ? ['acp', '--log-file', logFile] : ['acp']);
   const child = spawn(launch.command, launch.args, {
     cwd: os.tmpdir(), env, detached: process.platform !== 'win32', windowsHide: true,
     windowsVerbatimArguments: launch.windowsVerbatimArguments, stdio: ['pipe', 'pipe', 'pipe'],
@@ -169,17 +259,45 @@ export async function loginToAntigravity(
   let detail = '';
   let page: string | undefined;
   let requesting = false;
+  let logPollTimer: ReturnType<typeof setTimeout> | undefined;
   const completion = waitForExtractorTree(child)
     .then((code) => new Error(`Antigravity closed before browser sign-in finished (exit ${code ?? 'unknown'}).`),
       (error: Error) => error)
     .finally(() => { exited = true; });
 
-  const capture = (line: string) => {
+  const recordPage = (line: string) => {
     if (requesting && !page && !bounded.aborted) {
       page = authorizationPage(line);
       if (page) options.onSignInUrl?.(page);
     }
+  };
+  const capture = (line: string) => {
+    recordPage(line);
     detail = loginOutputDetail(`${detail} ${line}`);
+  };
+  const startLogPoll = () => {
+    if (!logFile) return;
+    let scannedLines = 0;
+    const poll = async () => {
+      if (exited || page || bounded.aborted) return;
+      try {
+        const content = await fs.readFile(logFile, 'utf8');
+        const lines = content.split(/\r?\n/);
+        for (let i = scannedLines; i < lines.length; i++) {
+          recordPage(lines[i]!);
+          if (page) return;
+        }
+        scannedLines = Math.max(0, lines.length - 1);
+      } catch {
+        // Log file may not be created yet.
+      }
+      if (!exited && !page && !bounded.aborted) {
+        logPollTimer = setTimeout(() => { void poll(); }, 150);
+        logPollTimer.unref?.();
+      }
+    };
+    logPollTimer = setTimeout(() => { void poll(); }, 150);
+    logPollTimer.unref?.();
   };
   stderr.on('line', capture);
   const request = (id: number, method: string, params: unknown) => {
@@ -217,6 +335,7 @@ export async function loginToAntigravity(
       clearTimeout(handshake);
       requesting = true;
       options.onSignInStarted?.(method === 'oauth-business' ? true : undefined);
+      startLogPoll();
       request(2, 'authenticate', { methodId: method });
     });
     if (bounded.aborted) onAbort();
@@ -234,11 +353,13 @@ export async function loginToAntigravity(
     throw new Error(detail && !cause.includes(detail) ? `${cause}\n${detail}` : cause);
   } finally {
     clearTimeout(handshake);
+    clearTimeout(logPollTimer);
     if (onAbort) bounded.removeEventListener('abort', onAbort);
     if (!exited) terminateExtractorTree(child);
     await completion;
     stdout.close();
     stderr.close();
+    if (logDir) await fs.rm(logDir, { recursive: true, force: true }).catch(() => {});
   }
 }
 

@@ -202,7 +202,7 @@ function containsConversationToken(text: string, id: string): boolean {
   }
 }
 
-export function isStreamInterruption(message: string): boolean {
+function isStreamInterruption(message: string): boolean {
   return message.trim().replace(/\s+/g, ' ')
     === 'The stream was interrupted. Please continue the task you were working on.';
 }

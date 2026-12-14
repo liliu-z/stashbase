@@ -68,7 +68,12 @@ export async function connectAgent(
   agent: AgentId,
   known: Agent | undefined,
   signal: AbortSignal,
-  { enterprise, onStep, wait = pause }: PreparationFollow & { enterprise?: true } = {},
+  {
+    enterprise,
+    resetProvider,
+    onStep,
+    wait = pause,
+  }: PreparationFollow & { enterprise?: true; resetProvider?: true } = {},
 ): Promise<Agent> {
   const bounded = boundedPreparation(signal);
   const settled = (catalog: AgentCatalog) =>
@@ -99,14 +104,25 @@ export async function connectAgent(
     // opened again, and answering once more starts a new one.
     if (signingIn && !current?.ready) throw new AgentSetupRefused(current?.setupFailure);
   }
+  const shouldResetProvider =
+    agent === 'antigravity' &&
+    (resetProvider === true || current?.setupFailure?.retryAction === 'reset-provider');
   const loginFirst =
+    shouldResetProvider ||
     current?.needsSignIn ||
     (enterpriseLogin && (current?.ready || current?.setupFailure?.accountRefused));
   const login = () =>
-    enterpriseLogin
-      ? port.prepareAgent(agent, 'login', bounded, { enterprise: true })
-      : port.prepareAgent(agent, 'login', bounded);
-  const action = loginFirst ? 'login' : (current?.setupFailure?.retryAction ?? 'bootstrap');
+    shouldResetProvider
+      ? port.prepareAgent(agent, 'login', bounded, { resetProvider: true })
+      : enterpriseLogin
+        ? port.prepareAgent(agent, 'login', bounded, { enterprise: true })
+        : port.prepareAgent(agent, 'login', bounded);
+  const retryAction = current?.setupFailure?.retryAction;
+  const action = loginFirst
+    ? 'login'
+    : retryAction && retryAction !== 'reset-provider'
+      ? retryAction
+      : 'bootstrap';
   let entry = await settled(
     await (action === 'login' ? login() : port.prepareAgent(agent, action, bounded)),
   );
