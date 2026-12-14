@@ -795,7 +795,12 @@ The updater re-enables the window and can be retried after the draft is resolved
   overload retries. Original gateway errors remain in diagnostics. The translator
   unwraps only this owned terminal envelope and consumes native text/reasoning
   delta events, reconciling final snapshots without duplicating output. Stale
-  deltas cannot cross session, message, or turn boundaries.
+  deltas cannot cross session, message, or turn boundaries. Turn-scoped native
+  events (`busy`, `retry`, errors, message/part updates, and diffs) never open
+  a turn or surface without an active submitted turn. An unsolicited `busy`
+  outside an active turn is aborted once, the next prompt waits for any
+  in-flight stray abort before dispatching, and Stop waits for an in-flight
+  prompt dispatch before aborting.
 - Project agent preferences are explicit choices in Node-owned app config, keyed
   by registered project scope. Readiness and history restore never write them.
   Model and thinking effort are stored separately per agent in that project;

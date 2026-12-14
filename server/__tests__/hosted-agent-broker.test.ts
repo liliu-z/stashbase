@@ -565,7 +565,7 @@ test('hosted Agent broker isolates session credentials and rejects calls outside
     body: '{}',
   });
   const payload = await response.json() as { error: { code: string } };
-  assert.equal(response.status, 409);
+  assert.equal(response.status, 422);
   assert.equal(payload.error.code, 'agent_turn_required');
   assert.equal(called, false);
   assert.throws(

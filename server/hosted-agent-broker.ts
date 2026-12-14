@@ -380,7 +380,7 @@ export class HostedAgentBroker {
       return;
     }
     if (!channel.turnId) {
-      writeJson(response, 409, { error: { message: 'The agent model call is not bound to an active turn.', code: 'agent_turn_required' } });
+      writeJson(response, 422, { error: { message: 'The agent model call is not bound to an active turn.', code: 'agent_turn_required' } });
       return;
     }
     const turnId = channel.turnId;
