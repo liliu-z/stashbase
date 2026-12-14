@@ -9,6 +9,7 @@ import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import { pipeline } from 'node:stream/promises';
 import { resolveWritableUnderAsync } from './file-paths.ts';
+import { withProjectPathLock } from './project-path-lock.ts';
 
 const PUBLICATION_RECOVERY_SUFFIX = '.publication.json';
 
@@ -39,31 +40,33 @@ export async function publishStagedImport(input: {
   signal: AbortSignal;
 }): Promise<PublishedImport> {
   const target = await resolveWritableUnderAsync(input.folderRoot, input.relativePath, 'upload path');
-  await fs.promises.mkdir(path.dirname(target), { recursive: true });
-  await resolveWritableUnderAsync(input.folderRoot, input.relativePath, 'upload path');
-  const tmp = path.join(path.dirname(target), `.${path.basename(target)}.${process.pid}.${randomUUID()}.tmp`);
-  try {
-    // The OS staging root can be on another device, so first finish the write
-    // in a same-directory temporary file rather than relying on a cross-device
-    // rename. Publication below never replaces a destination created meanwhile.
-    await pipeline(
-      fs.createReadStream(input.stagedPath),
-      fs.createWriteStream(tmp, { flags: 'wx' }),
-      { signal: input.signal },
-    );
-    if (input.signal.aborted) throw input.signal.reason ?? new Error('upload request closed');
-    // `rename` replaces an existing destination on POSIX. Collision planning
-    // happens before this potentially long copy, so another window/process can
-    // create the target in the meantime. A same-filesystem hard link is the
-    // preferred no-clobber primitive: it atomically exposes the completed inode
-    // and fails with EEXIST instead of destroying user bytes.
-    await publishNoClobber(tmp, target, input.stagedPath, input.signal);
-    try { await fs.promises.rm(tmp, { force: true }); } catch { /* hidden duplicate; target is safely published */ }
-  } catch (err) {
-    try { await fs.promises.rm(tmp, { force: true }); } catch { /* best-effort partial cleanup */ }
-    throw err;
-  }
-  return { path: target };
+  return withProjectPathLock([{ path: target, kind: 'entry' }], async () => {
+    await fs.promises.mkdir(path.dirname(target), { recursive: true });
+    await resolveWritableUnderAsync(input.folderRoot, input.relativePath, 'upload path');
+    const tmp = path.join(path.dirname(target), `.${path.basename(target)}.${process.pid}.${randomUUID()}.tmp`);
+    try {
+      // The OS staging root can be on another device, so first finish the write
+      // in a same-directory temporary file rather than relying on a cross-device
+      // rename. Publication below never replaces a destination created meanwhile.
+      await pipeline(
+        fs.createReadStream(input.stagedPath),
+        fs.createWriteStream(tmp, { flags: 'wx' }),
+        { signal: input.signal },
+      );
+      if (input.signal.aborted) throw input.signal.reason ?? new Error('upload request closed');
+      // `rename` replaces an existing destination on POSIX. Collision planning
+      // happens before this potentially long copy, so another window/process can
+      // create the target in the meantime. A same-filesystem hard link is the
+      // preferred no-clobber primitive: it atomically exposes the completed inode
+      // and fails with EEXIST instead of destroying user bytes.
+      await publishNoClobber(tmp, target, input.stagedPath, input.signal);
+      try { await fs.promises.rm(tmp, { force: true }); } catch { /* hidden duplicate; target is safely published */ }
+    } catch (err) {
+      try { await fs.promises.rm(tmp, { force: true }); } catch { /* best-effort partial cleanup */ }
+      throw err;
+    }
+    return { path: target };
+  });
 }
 
 const LINK_UNSUPPORTED_CODES = new Set([

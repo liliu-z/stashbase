@@ -27,6 +27,7 @@ import { applyRenamePlanAsync, planRenameLinksAsync, type RenameEntry } from './
 import { errorCode, logger } from './log.ts';
 import { noteTreeChanged } from './watcher.ts';
 import { fileChanged } from './text-file-transaction.ts';
+import { withProjectPathLock, type PathLockScope } from './project-path-lock.ts';
 
 const log = logger('project-file-mutations');
 
@@ -94,25 +95,10 @@ function countOccurrences(content: string, needle: string): number {
   }
 }
 
-// Overlapping moves of one file both reported success on Windows, where a
-// rename follows the opened file, so the first caller's path was wrong.
-// ponytail: one move at a time per host; per-source queues if bulk moves need throughput.
-let moveQueue: Promise<unknown> = Promise.resolve();
-
-export function moveProjectFile(
+export async function moveProjectFile(
   rawPath: unknown,
   rawNewPath: unknown,
   opts: { cascade?: boolean; allowOpaque?: boolean } = {},
-): Promise<{ path: string; oldPath: string; linksUpdated: number; linksSkipped?: string[]; indexWarning?: string }> {
-  const move = moveQueue.then(() => moveProjectFileNow(rawPath, rawNewPath, opts));
-  moveQueue = move.catch(() => undefined);
-  return move;
-}
-
-async function moveProjectFileNow(
-  rawPath: unknown,
-  rawNewPath: unknown,
-  opts: { cascade?: boolean; allowOpaque?: boolean },
 ): Promise<{ path: string; oldPath: string; linksUpdated: number; linksSkipped?: string[]; indexWarning?: string }> {
   const [oldTarget, newTarget] = await Promise.all([
     normalizeProjectFilePath(rawPath),
@@ -127,13 +113,6 @@ async function moveProjectFileNow(
     const oldFormat = detectViewerFormat(oldTarget.folderRel);
     const opaque = oldFormat == null;
     if (opaque && !opts.allowOpaque) throw routeError('unsupported format', 415, 'UNSUPPORTED_FORMAT');
-    if (opaque) {
-      const source = sourceKindNoFollow(oldTarget.folderRel);
-      if (source === 'missing') throw routeError('not found', 404);
-      if (source === 'other') {
-        throw routeError('source is not a regular file; move_file moves one file at a time, not folders', 415, 'UNSUPPORTED_FORMAT');
-      }
-    }
     const oldStructuredFormat = detectFormat(oldTarget.folderRel);
     const newFormat = oldStructuredFormat ? detectFormat(newTarget.folderRel) : detectViewerFormat(newTarget.folderRel);
     if (!opaque && newFormat !== oldFormat) {
@@ -144,63 +123,84 @@ async function moveProjectFileNow(
     if (opaque && path.extname(newTarget.folderRel).toLocaleLowerCase() !== path.extname(oldTarget.folderRel).toLocaleLowerCase()) {
       throw routeError('new_path must keep the original extension', 400);
     }
-    const viewerOnly = !opaque && !oldStructuredFormat && isConvertibleSource(oldTarget.folderRel);
-    if (!(await pathExistsAsync(oldTarget.folderRel))) throw routeError('not found', 404);
-    if ((await pathExistsAsync(newTarget.folderRel)) && !(await isSameExistingPathAsync(oldTarget.folderRel, newTarget.folderRel))) {
-      throw routeError('target exists', 409);
-    }
-    const bundleEntry = await planBundleRenameAsync(oldTarget.folderRel, newTarget.folderRel);
-    await prepareFileOperation(oldTarget.folderRel);
-    const renames: RenameEntry[] = [{ kind: 'file', old: oldTarget.folderRel, new: newTarget.folderRel }];
-    if (bundleEntry) renames.push(bundleEntry);
+    const oldAbs = await resolveSafeAsync(oldTarget.folderRel, 'creatable', 'file', { writable: true });
+    const newAbs = await resolveSafeAsync(newTarget.folderRel, 'creatable', 'file', { writable: true });
     const cascadeOn = oldStructuredFormat !== 'json' && opts.cascade !== false;
-    const linksSkipped: string[] = [];
-    const linkPlan = cascadeOn ? await planRenameLinksAsync(renames, linksSkipped, oldTarget.folderRel) : [];
-    const undoDisk = await renameOnDiskAsync(oldTarget.folderRel, newTarget.folderRel, bundleEntry);
-    const applied = cascadeOn ? await applyRenamePlanAsync(linkPlan, true) : null;
-    if (applied?.failed.length) {
-      await applied.rollback();
-      try {
-        await undoDisk();
-      } catch (rollback) {
-        log.warn(`project move: could not restore ${oldTarget.folderRel} after a failed link update:`, rollback);
-        noteTreeChanged();
-        throw routeError('The file move was partially applied. Refresh Files to check the original and destination paths.', 500, 'FILE_MOVE_PARTIAL');
-      }
-      throw routeError(`failed to update links in ${applied.failed.map((failure) => failure.name).join(', ')}`, 500);
-    }
-    noteTreeChanged();
-
-    // Search reads files directly, so a move updates nothing for ordinary
-    // text. Prepared PDF/image/DOCX text is keyed by source path and must be
-    // prepared again under the new path.
-    let indexWarning: string | undefined;
-    if (viewerOnly) {
-      clearRecord(oldTarget.abs);
-      clearRecord(newTarget.abs);
-      try { deleteDerivedForSource(oldTarget.abs); } catch (err: unknown) {
-        log.warn(`project move: old derived cleanup failed for ${oldTarget.abs}:`, err);
-      }
-      try { deleteDerivedForSource(newTarget.abs); } catch (err: unknown) {
-        log.warn(`project move: stale target derived cleanup failed for ${newTarget.abs}:`, err);
-      }
-      if (isRetrievalEligiblePath(newTarget.folderRel)) {
-        try {
-          if (queueConvertibleSource(newTarget.abs, newTarget.folderRel)) {
-            indexWarning = 'Searchable text is being regenerated in the background.';
-          }
-        } catch (err: unknown) {
-          log.warn(`project move: conversion kickoff failed for ${newTarget.abs}:`, err);
+    // A cascading move scans and rewrites links across the project; hold the
+    // project subtree lock so concurrent saves/deletes in this project serialize
+    // cleanly while unrelated projects proceed in parallel. Non-cascading moves
+    // lock only the source and destination entries.
+    const lockScopes: PathLockScope[] = cascadeOn
+      ? [{ path: oldTarget.folderRoot, kind: 'subtree' }]
+      : [
+          { path: oldAbs, kind: 'entry' },
+          { path: newAbs, kind: 'entry' },
+        ];
+    return withProjectPathLock(lockScopes, async () => {
+      if (opaque) {
+        const source = sourceKindNoFollow(oldTarget.folderRel);
+        if (source === 'missing') throw routeError('not found', 404);
+        if (source === 'other') {
+          throw routeError('source is not a regular file; move_file moves one file at a time, not folders', 415, 'UNSUPPORTED_FORMAT');
         }
       }
-    }
-    return {
-      oldPath: oldTarget.abs,
-      path: newTarget.abs,
-      linksUpdated: linkPlan.reduce((total, plan) => total + plan.changes, 0),
-      ...(linksSkipped.length ? { linksSkipped } : {}),
-      indexWarning,
-    };
+      const viewerOnly = !opaque && !oldStructuredFormat && isConvertibleSource(oldTarget.folderRel);
+      if (!(await pathExistsAsync(oldTarget.folderRel))) throw routeError('not found', 404);
+      if ((await pathExistsAsync(newTarget.folderRel)) && !(await isSameExistingPathAsync(oldTarget.folderRel, newTarget.folderRel))) {
+        throw routeError('target exists', 409);
+      }
+      const bundleEntry = await planBundleRenameAsync(oldTarget.folderRel, newTarget.folderRel);
+      await prepareFileOperation(oldTarget.folderRel);
+      const renames: RenameEntry[] = [{ kind: 'file', old: oldTarget.folderRel, new: newTarget.folderRel }];
+      if (bundleEntry) renames.push(bundleEntry);
+      const linksSkipped: string[] = [];
+      const linkPlan = cascadeOn ? await planRenameLinksAsync(renames, linksSkipped, oldTarget.folderRel) : [];
+      const undoDisk = await renameOnDiskAsync(oldTarget.folderRel, newTarget.folderRel, bundleEntry);
+      const applied = cascadeOn ? await applyRenamePlanAsync(linkPlan, true) : null;
+      if (applied?.failed.length) {
+        await applied.rollback();
+        try {
+          await undoDisk();
+        } catch (rollback) {
+          log.warn(`project move: could not restore ${oldTarget.folderRel} after a failed link update:`, rollback);
+          noteTreeChanged();
+          throw routeError('The file move was partially applied. Refresh Files to check the original and destination paths.', 500, 'FILE_MOVE_PARTIAL');
+        }
+        throw routeError(`failed to update links in ${applied.failed.map((failure) => failure.name).join(', ')}`, 500);
+      }
+      noteTreeChanged();
+
+      // Search reads files directly, so a move updates nothing for ordinary
+      // text. Prepared PDF/image/DOCX text is keyed by source path and must be
+      // prepared again under the new path.
+      let indexWarning: string | undefined;
+      if (viewerOnly) {
+        clearRecord(oldTarget.abs);
+        clearRecord(newTarget.abs);
+        try { deleteDerivedForSource(oldTarget.abs); } catch (err: unknown) {
+          log.warn(`project move: old derived cleanup failed for ${oldTarget.abs}:`, err);
+        }
+        try { deleteDerivedForSource(newTarget.abs); } catch (err: unknown) {
+          log.warn(`project move: stale target derived cleanup failed for ${newTarget.abs}:`, err);
+        }
+        if (isRetrievalEligiblePath(newTarget.folderRel)) {
+          try {
+            if (queueConvertibleSource(newTarget.abs, newTarget.folderRel)) {
+              indexWarning = 'Searchable text is being regenerated in the background.';
+            }
+          } catch (err: unknown) {
+            log.warn(`project move: conversion kickoff failed for ${newTarget.abs}:`, err);
+          }
+        }
+      }
+      return {
+        oldPath: oldTarget.abs,
+        path: newTarget.abs,
+        linksUpdated: linkPlan.reduce((total, plan) => total + plan.changes, 0),
+        ...(linksSkipped.length ? { linksSkipped } : {}),
+        indexWarning,
+      };
+    });
   });
 }
 
@@ -215,27 +215,29 @@ export async function deleteProjectFile(
     // up; the shared write guard also refuses a path whose real location,
     // through a directory alias or link, is a protected segment such as .git.
     const sourcePath = await resolveSafeAsync(target.folderRel, 'creatable', 'file', { writable: true });
-    let stat: fs.Stats | undefined;
-    try { stat = await fs.promises.lstat(sourcePath); }
-    catch (err: unknown) {
-      if (errorCode(err) !== 'ENOENT') throw err;
-    }
-    if (stat && !stat.isFile()) {
-      throw routeError('source is not a regular file', 415, 'UNSUPPORTED_FORMAT');
-    }
-    await prepareFileOperation(target.folderRel);
-    const removed = await deleteFileAsync(target.folderRel);
-    try { deleteDerivedForSource(target.abs); }
-    catch (err: unknown) { log.warn(`project delete: derived cleanup failed for ${target.abs}:`, err); }
-    try { clearRecord(target.abs); }
-    catch (err: unknown) { log.warn(`project delete: preparation status cleanup failed for ${target.abs}:`, err); }
-    if (removed) {
-      noteTreeChanged();
-    }
-    return {
-      path: target.abs,
-      alreadyGone: !removed,
-    };
+    return withProjectPathLock([{ path: sourcePath, kind: 'entry' }], async () => {
+      let stat: fs.Stats | undefined;
+      try { stat = await fs.promises.lstat(sourcePath); }
+      catch (err: unknown) {
+        if (errorCode(err) !== 'ENOENT') throw err;
+      }
+      if (stat && !stat.isFile()) {
+        throw routeError('source is not a regular file', 415, 'UNSUPPORTED_FORMAT');
+      }
+      await prepareFileOperation(target.folderRel);
+      const removed = await deleteFileAsync(target.folderRel);
+      try { deleteDerivedForSource(target.abs); }
+      catch (err: unknown) { log.warn(`project delete: derived cleanup failed for ${target.abs}:`, err); }
+      try { clearRecord(target.abs); }
+      catch (err: unknown) { log.warn(`project delete: preparation status cleanup failed for ${target.abs}:`, err); }
+      if (removed) {
+        noteTreeChanged();
+      }
+      return {
+        path: target.abs,
+        alreadyGone: !removed,
+      };
+    });
   });
 }
 
