@@ -70,7 +70,8 @@ row mechanically:
 | Parsing or paths | Keep semantics identical while varying encoding, whitespace, inline markup, or non-ASCII/spaced paths |
 | Async work | Mutate state, cancel, switch project, or close while the operation is in flight |
 | Failure & retry | Inject a failure mid-flight, inspect preserved user data, then retry |
-| Bounds & limits | Test at `limit - 1`, `limit`, and `limit + 1` |
+| Bounds & limits | Test at `limit - 1`, `limit`, and `limit + 1` (checking serialized UTF-8 bytes as well as characters) |
+| Extreme content | Replace clean defaults (short demo titles and filenames) with 220+ char filenames, same-prefix siblings, deep paths, unspaced URLs/hashes, multilingual/emoji text, or long error paths, then perform the *next* action (edit → save → reopen) |
 
 **Realism rules:** use the smallest environment that separates working from
 broken behavior—prefer real temp files, production state transitions, and real
@@ -116,7 +117,7 @@ entries apply the same rules.
 When reviewing cross-surface UI or auditing Storybook states, compare surfaces
 that represent the **same concept side by side** (for example, all sign-in
 entries, all failure/recovery surfaces, or every Turbo permission surface)
-across five dimensions:
+across six dimensions:
 
 | Dimension | What to check |
 |---|---|
@@ -125,6 +126,18 @@ across five dimensions:
 | **Same hierarchy** | Do peer buttons, menus, and settings rows follow the same visual weight and layout rules? |
 | **State transitions** | Across idle → loading → failure → recovery, does stale guidance from a prior stage remain? |
 | **User decisions** | When the next step is unambiguous or sequential, are equal-weight actions still competing? |
+| **Content resilience** | Under extreme user input, filesystem paths, Agent output, or external errors at minimum supported width, do layouts stay contained, actions stay reachable, and create → read → edit → save → reopen complete cleanly? |
+
+For **Content resilience**, swap ideal defaults for the shared extreme fixtures
+in `renderer/src/test/fixtures/extreme-content.ts` (220+ char filenames,
+same-prefix `-v1`/`-v2` siblings, 10-level paths, 500-char unspaced URLs/hashes,
+multilingual/emoji/combining characters, and long absolute-path errors) at
+minimum supported widths, and verify five layout rules:
+- **Filenames:** preserve both start and distinguishing ending (e.g., `Research Paper…2026-v2.pdf`) while keeping the full string in the DOM.
+- **Prose, errors, summaries:** wrap anywhere inside the column rather than clipping or causing pane-level horizontal scroll.
+- **Code and tables:** scroll horizontally only within their own content box.
+- **Buttons and action rails:** retain usable space and never squish or clip.
+- **Size and length limits:** explain the limit and recovery step instead of reporting generic unavailability.
 
 ### Necessity Review
 
