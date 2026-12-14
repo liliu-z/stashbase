@@ -1,35 +1,24 @@
 /**
  * The scheduled-tasks boundary: the server's task routes for the list and the
- * form, and the preload bridge for Run now and for the runs main hands this
- * window. The only module in the feature that sees either wire shape.
+ * form, and the preload bridge for Run now. The only module in the feature
+ * that sees either wire shape.
  */
 import { missedRuns, nextRun, withMissedRun } from '@/contracts/scheduled-task-timing';
 import {
   ScheduledTasksError,
   type ScheduledRunNowResult,
-  type ScheduledRunsPort,
   type ScheduledTasksExtra,
   type ScheduledTasksPort,
 } from '@/features/agent/application/ports';
 import type {
   ProjectSchedule,
-  ScheduledRunOutcome,
   ScheduledTask,
   ScheduledTaskRun,
 } from '@/features/agent/domain/scheduled-tasks';
 import type { ScheduledTasksBridge } from '@/platform/electron/scheduled-tasks';
-import {
-  request,
-  send,
-  type TransportFailure,
-  type TransportRequest,
-} from '@/platform/http/classify';
+import { request, type TransportFailure, type TransportRequest } from '@/platform/http/classify';
 import type { HttpClient } from '@/platform/http/client';
-import {
-  scheduledRunNowResponseSchema,
-  scheduledRunOutcomeSchema,
-  scheduledRunRequestSchema,
-} from '@/protocols/electron/scheduled-tasks';
+import { scheduledRunNowResponseSchema } from '@/protocols/electron/scheduled-tasks';
 import { agentRuntimeFailureSchema } from '@/protocols/http/agent-runtime';
 import {
   projectScheduleSchema,
@@ -173,18 +162,6 @@ export function createScheduledTasksAdapter(
       schedule(call(`${PATH}/task`, signal, 'DELETE', { baseVersion, folderPath, taskId })),
     setEnabled: (folderPath, taskId, enabled, signal) =>
       schedule(call(`${PATH}/enabled`, signal, 'PUT', { enabled, folderPath, taskId })),
-    async settle(folderPath, taskId, runId, outcome, signal) {
-      await send(client, {
-        ...call(`${PATH}/runs/settled`, signal, 'PUT', {
-          folderPath,
-          reason: outcome.status === 'failed' ? outcome.reason.slice(0, 500) : null,
-          runId,
-          status: outcome.status,
-          summary: outcome.summary,
-          taskId,
-        }),
-      });
-    },
     async runNow(folderPath, taskId) {
       if (!bridge) return DESKTOP_ONLY;
       const response = scheduledRunNowResponseSchema.safeParse(
@@ -195,21 +172,5 @@ export function createScheduledTasksAdapter(
         ? { ok: true, outcome: response.data.outcome }
         : { message: response.data.failure.message, ok: false };
     },
-  };
-}
-
-/** Hands each run main sends this window to `handler`, and its answer back. */
-export function createScheduledRunsAdapter(bridge: ScheduledTasksBridge): ScheduledRunsPort {
-  return {
-    onRunRequested: (handler) =>
-      bridge.onRunRequested(async (raw): Promise<ScheduledRunOutcome> => {
-        const parsed = scheduledRunRequestSchema.safeParse(raw);
-        if (!parsed.success) return { reason: 'The run request was invalid.', status: 'failed' };
-        const { requestId: _requestId, ...run } = parsed.data;
-        const outcome = scheduledRunOutcomeSchema.safeParse(await handler(run));
-        return outcome.success
-          ? outcome.data
-          : { reason: 'The chat could not be started.', status: 'failed' };
-      }),
   };
 }

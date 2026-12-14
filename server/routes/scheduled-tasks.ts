@@ -2,18 +2,19 @@ import type express from 'express';
 import {
   projectScheduleSchema,
   scheduleClaimRequestSchema,
-  scheduleClaimResponseSchema,
+  scheduleExecuteResponseSchema,
   scheduledProjectsSchema,
   scheduleEnabledRequestSchema,
-  scheduleFinishRequestSchema,
-  scheduleSettleRequestSchema,
   scheduleTaskDeleteRequestSchema,
   scheduleTaskSaveRequestSchema,
   scheduleTaskSaveResponseSchema,
+  type ScheduledTaskDefinitionWire,
 } from '../../shared/protocols/http/scheduled-tasks.ts';
+import type { ScheduledRunOutcome } from '../../shared/protocols/electron/scheduled-tasks.ts';
 import { exactRegisteredFolderRootAsync } from '../folder.ts';
 import { filesystemPath } from '../filesystem-path.ts';
 import { sendError } from '../http.ts';
+import { launchScheduledTaskInHost, runTitle } from '../scheduled-run-executor.ts';
 import {
   deleteScheduledTask,
   listScheduledProjects,
@@ -45,9 +46,21 @@ async function projectRoot(raw: unknown): Promise<string> {
   return root;
 }
 
-/** The task list the renderer shows and edits, and the run bookkeeping
- *  Electron main reads before every scheduled or manual run. */
-export function mount(app: express.Express, store: ScheduledTaskStore = scheduledTaskStore): void {
+export type ScheduledRunLauncher = (input: {
+  folderPath: string;
+  task: ScheduledTaskDefinitionWire;
+  runId: string;
+  title: string;
+  store: ScheduledTaskStore;
+}) => Promise<ScheduledRunOutcome>;
+
+/** The task list the renderer shows and edits, and the single Node entry
+ *  point that claims and runs scheduled or manual tasks in unattended Turbo mode. */
+export function mount(
+  app: express.Express,
+  store: ScheduledTaskStore = scheduledTaskStore,
+  launch: ScheduledRunLauncher = launchScheduledTaskInHost,
+): void {
   app.get('/api/scheduled-tasks', async (req, res) => {
     try {
       const root = await projectRoot(req.query.folder);
@@ -106,27 +119,18 @@ export function mount(app: express.Express, store: ScheduledTaskStore = schedule
           : { trigger: 'manual' },
       );
       if (!claimed.ok) throw refusal(CLAIM_REFUSALS[claimed.refusal], 409, 'TASK_NOT_CLAIMED');
-      res.json(scheduleClaimResponseSchema.parse({ runId: claimed.runId, task }));
-    } catch (error) { sendError(res, error); }
-  });
-
-  app.put('/api/scheduled-tasks/runs', async (req, res) => {
-    try {
-      const parsed = scheduleFinishRequestSchema.safeParse(req.body);
-      if (!parsed.success) return res.status(400).json({ error: 'Invalid run result.', code: 'INVALID_SCHEDULE' });
-      const { folderPath, runId, taskId, ...result } = parsed.data;
-      const root = await projectRoot(folderPath);
-      res.json({ recorded: store.finish(root, taskId, runId, result) });
-    } catch (error) { sendError(res, error); }
-  });
-
-  app.put('/api/scheduled-tasks/runs/settled', async (req, res) => {
-    try {
-      const parsed = scheduleSettleRequestSchema.safeParse(req.body);
-      if (!parsed.success) return res.status(400).json({ error: 'Invalid run result.', code: 'INVALID_SCHEDULE' });
-      const { folderPath, runId, taskId, ...result } = parsed.data;
-      const root = await projectRoot(folderPath);
-      res.json({ recorded: store.settle(root, taskId, runId, result) });
+      const outcome = await launch({
+        folderPath: root,
+        task,
+        runId: claimed.runId,
+        title: runTitle(task.name),
+        store,
+      });
+      res.json(scheduleExecuteResponseSchema.parse(
+        outcome.status === 'sent'
+          ? { status: 'sent', agent: outcome.agent, runId: claimed.runId, sessionId: outcome.sessionId }
+          : { status: 'failed', reason: outcome.reason, runId: claimed.runId },
+      ));
     } catch (error) { sendError(res, error); }
   });
 }

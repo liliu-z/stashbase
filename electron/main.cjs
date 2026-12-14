@@ -48,7 +48,6 @@ const {
   createSingleFlight,
   createWindowRegistry,
   focusWindow,
-  openFolderInBackground,
   openOrFocusFolder,
   releaseWindowContextWithRetry,
   shouldQuitAfterLastWindow,
@@ -103,7 +102,6 @@ let replacementWindowLifecycle = null;
 let replacementAppearance = null;
 let replacementEditableContextMenu = null;
 let replacementUpdates = null;
-let replacementScheduledTasks = null;
 let scheduledTaskScheduler = null;
 let desktopUpdateWindows = null;
 const lifecycleGate = createAppLifecycleGate({
@@ -138,9 +136,6 @@ attachChildProcessDiagnostics(app, {
   hostInstanceId: () => serverHost.getHostInstanceId(),
   record: (...args) => nativeDiagnostics.record(...args),
 });
-// Windows a scheduled run opened without showing them. Each is revealed,
-// still without taking focus, the next time the reader comes back to StashBase.
-const backgroundWindows = new Set();
 let workspaceSessionRestoreWindow = null;
 // Windows a launch reopened a project in also restore that project's tabs.
 const reopenedProjectWindows = new WeakSet();
@@ -387,14 +382,13 @@ function installReplacementBoundary() {
     windows: () => mainWindows,
     setAutoCheck: writeAutoUpdatePreference,
   });
-  replacementScheduledTasks = scheduledTasks.registerScheduledTasksIpc({
+  scheduledTasks.registerScheduledTasksIpc({
     ...ipcBoundary,
     showsFolder: async (win, folder) => (await windowRegistry.windowsByFolder(folder)).includes(win),
-    runNow: (win, folder, taskId) => scheduledTaskScheduler.runNow(folder, taskId, win),
+    runNow: (folder, taskId) => scheduledTaskScheduler.runNow(folder, taskId),
   });
   scheduledTaskScheduler = createScheduledTaskScheduler({
     server: createScheduleServer(serverUrl),
-    dispatch: dispatchScheduledRun,
     // An update install or app quit closes every window; nothing new starts meanwhile.
     paused: () => lifecycleGate.isSchedulerPaused(),
     onDiagnostic: (error, action, severity) => nativeDiagnostics.record(error, 'scheduled-task', { action, process: 'electron-main' }, severity),
@@ -402,54 +396,6 @@ function installReplacementBoundary() {
   replacementBoundaryInstalled = true;
 }
 
-// A scheduled run behaves as if the reader opened a new chat in the project
-// and sent the request: in the project's own window, which is opened in the
-// background when there is none. The window starts the chat through its
-// ordinary send path and answers whether that worked.
-async function dispatchScheduledRun({ folderPath, runId, task, title, window }) {
-  const blockedBefore = lifecycleGate.scheduledDispatchBlockReason();
-  if (blockedBefore) return { reason: blockedBefore, status: 'failed' };
-  let target = window;
-  if (!target) {
-    const opened = await openFolderInBackground({
-      createWindow: () => createWindow({ background: true }),
-      enterFolder: (win, folder) => projectEntry.enterFolder(win, folder),
-      folder: folderPath,
-      registry: windowRegistry,
-    });
-    target = opened.win;
-  }
-  const blockedAfter = lifecycleGate.scheduledDispatchBlockReason();
-  if (blockedAfter) return { reason: blockedAfter, status: 'failed' };
-  if (!isLiveMainWindow(target)) {
-    return { reason: 'The project window closed before the chat started.', status: 'failed' };
-  }
-  return replacementScheduledTasks.request(target, {
-    agent: task.agent,
-    files: task.files,
-    folderPath,
-    prompt: task.prompt,
-    runId,
-    taskId: task.id,
-    title,
-  });
-}
-
-// Coming back to StashBase shows what scheduled runs opened meanwhile, behind
-// whatever the reader is looking at, without moving focus.
-function revealBackgroundWindows() {
-  const focused = BrowserWindow.getFocusedWindow();
-  let revealed = false;
-  for (const win of [...backgroundWindows]) {
-    backgroundWindows.delete(win);
-    if (!isLiveMainWindow(win) || win.isVisible()) continue;
-    win.showInactive();
-    revealed = true;
-  }
-  // Showing a window can order it above the one just focused; keep the
-  // reader's own window in front.
-  if (revealed && focused && !focused.isDestroyed()) focused.moveTop();
-}
 let lastMainWindow = null;
 
 // The projects the next launch reopens. Quitting and installing an update
@@ -622,7 +568,7 @@ function windowBackgroundColor() {
   return replacementAppearance?.backgroundColor() ?? '#fafafa';
 }
 
-async function createWindow({ background = false, reopensProject = false } = {}) {
+async function createWindow({ reopensProject = false } = {}) {
   if (!lifecycleGate.canCreateWindow()) return;
   try {
     await serverHost.ensureServer();
@@ -654,10 +600,6 @@ async function createWindow({ background = false, reopensProject = false } = {})
     // place the folder identity is spelled out.
     title: 'StashBase',
     backgroundColor: windowBackgroundColor(),
-    // A window a scheduled run opens stays out of sight, so nothing appears
-    // over whatever the reader is doing. It renders unthrottled meanwhile:
-    // its workspace has to mount and its chat has to start while hidden.
-    show: !background,
     ...applicationWindowChromeOptions(),
     webPreferences: {
       ...applicationWindowWebPreferences({
@@ -667,20 +609,12 @@ async function createWindow({ background = false, reopensProject = false } = {})
           ...(replacementAppearance?.windowArguments() ?? []),
         ],
       }),
-      ...(background ? { backgroundThrottling: false } : {}),
     },
   });
   const webContentsId = win.webContents.id;
   // The reader's saved workspace belongs to a window they opened.
-  if (!workspaceSessionRestoreWindow && !background) workspaceSessionRestoreWindow = win;
+  if (!workspaceSessionRestoreWindow) workspaceSessionRestoreWindow = win;
   if (reopensProject) reopenedProjectWindows.add(win);
-  if (background) {
-    backgroundWindows.add(win);
-    win.once('show', () => {
-      backgroundWindows.delete(win);
-      if (!win.webContents.isDestroyed()) win.webContents.setBackgroundThrottling(true);
-    });
-  }
   attachWindowDiagnostics(win, { windowId, appSessionId, hostInstanceId: () => serverHost.getHostInstanceId(),
     record: (...args) => nativeDiagnostics.record(...args), quitting: () => lifecycleGate.isQuitRequested() });
   mainWindows.add(win);
@@ -688,7 +622,7 @@ async function createWindow({ background = false, reopensProject = false } = {})
   if (mainWindowCapabilities.length > 0) {
     replacementWindowCapabilities.set(win, new Set(mainWindowCapabilities));
   }
-  if (!background) lastMainWindow = win;
+  lastMainWindow = win;
   replacementWindowLifecycle?.attach(win);
   win.webContents.on('context-menu', (_event, params) => {
     const template = replacementEditableContextMenu?.(
@@ -705,7 +639,6 @@ async function createWindow({ background = false, reopensProject = false } = {})
   win.on('closed', () => {
     rememberOpenProjects(win);
     mainWindows.delete(win);
-    backgroundWindows.delete(win);
     windowRegistry.remove(windowId);
     releaseWindowContext(windowId);
     if (lastMainWindow === win) {
@@ -713,11 +646,6 @@ async function createWindow({ background = false, reopensProject = false } = {})
     }
     if (mainWindows.size === 0) {
       if (shouldQuitAfterLastWindow(process.platform, lifecycleGate.isQuitRequested())) app.quit();
-    } else if (!lifecycleGate.isQuitRequested() && process.platform !== 'darwin'
-      && [...mainWindows].every((candidate) => backgroundWindows.has(candidate))) {
-      // Where closing the last window quits, a hidden one must not keep the
-      // app running out of sight. It is shown instead, so its chat is kept.
-      revealBackgroundWindows();
     }
   });
 
@@ -864,10 +792,7 @@ if (!hasSingleInstanceLock) {
     await desktopUpdates.start();
     app.on('browser-window-focus', () => {
       void desktopUpdates.checkOnActivity();
-      revealBackgroundWindows();
     });
-    app.on('did-become-active', revealBackgroundWindows);
-    app.on('activate', revealBackgroundWindows);
     powerMonitor.on('resume', () => {
       void desktopUpdates.checkOnActivity();
       void scheduledTaskScheduler?.check();

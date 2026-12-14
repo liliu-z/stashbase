@@ -39,12 +39,6 @@ describe('AgentWorkspaceRuntime', () => {
     expect(surface()).toBe('chat');
 
     runtime.showScheduledTasks(true);
-    // A scheduled run's chat opens behind the list rather than over it.
-    runtime.startBackgroundChat({
-      agent: 'claude',
-      scope: { kind: 'folder', path: '/project/Research' },
-      title: 'Daily brief · Oct 16',
-    });
     expect(surface()).toBe('scheduled-tasks');
     expect(runtime.store.getState().activeId).toBe('chat-1');
 

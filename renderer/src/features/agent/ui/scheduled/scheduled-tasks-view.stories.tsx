@@ -117,7 +117,6 @@ function port(schedule: ProjectSchedule): ScheduledTasksPort {
     }),
     save: async () => ({ schedule, taskId: 'daily-brief' }),
     setEnabled: async () => schedule,
-    settle: async () => undefined,
   };
 }
 

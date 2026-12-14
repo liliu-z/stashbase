@@ -461,7 +461,29 @@ test('the routes read, save, switch, claim and finish one registered project, an
       const root = filesystemPath.absolute(project);
       fs.mkdirSync(project, { recursive: true });
       config.writeAppConfigStrict({ recentFolders: [{ path: project, openedAt: new Date().toISOString() }] });
-      const app = express(); app.use(express.json()); mount(app);
+      const launched = [];
+      let launchStarted = null;
+      const launchReady = new Promise((resolve) => { launchStarted = resolve; });
+      let releaseLaunch = null;
+      const app = express(); app.use(express.json());
+      mount(app, undefined, async ({ folderPath, task, runId, title, store }) => {
+        launched.push({ folderPath, task, runId, title });
+        launchStarted();
+        await new Promise((resolve) => { releaseLaunch = resolve; });
+        store.finish(folderPath, task.id, runId, {
+          agent: 'claude',
+          reason: null,
+          sessionId: 'native-1',
+          status: 'sent',
+          title,
+        });
+        store.settle(folderPath, task.id, runId, {
+          reason: null,
+          status: 'completed',
+          summary: 'Saved briefs/oct-16.md.',
+        });
+        return { agent: 'claude', sessionId: 'native-1', status: 'sent' };
+      });
       const server = app.listen(0, '127.0.0.1');
       await new Promise(resolve => server.once('listening', resolve));
       const base = 'http://127.0.0.1:' + server.address().port + '/api/scheduled-tasks';
@@ -519,20 +541,21 @@ test('the routes read, save, switch, claim and finish one registered project, an
       const cfg = config.readAppConfigStrict();
       cfg.scheduledTasks[0].tasks['daily-brief'].enabledAt = new Date(dueMinute.getTime() - 120_000).toISOString();
       config.writeAppConfigStrict(cfg);
-      response = await send('/runs', 'POST', { ...claim, occurrence: dueMinute.toISOString() });
-      assert.equal(response.status, 200);
-      const claimed = await response.json();
-      assert.deepEqual(claimed.task.files, ['brief.md']);
+      const runPromise = send('/runs', 'POST', { ...claim, occurrence: dueMinute.toISOString() });
+      await launchReady;
+      assert.equal(launched.length, 1);
+      assert.deepEqual(launched[0].task.files, ['brief.md']);
+      // While the run is still starting ('running'), a concurrent manual run is refused.
       assert.equal((await send('/runs', 'POST', { ...claim, occurrence: undefined, trigger: 'manual' })).status, 409);
-      response = await send('/runs', 'PUT', { agent: 'claude', folderPath: project, reason: null, runId: claimed.runId, sessionId: 'native-1', status: 'sent', taskId: 'daily-brief', title: 'Brief · Oct 16' });
-      assert.deepEqual(await response.json(), { recorded: true });
+      releaseLaunch();
+      response = await runPromise;
+      assert.equal(response.status, 200);
+      const executed = await response.json();
+      assert.equal(executed.status, 'sent');
+      assert.equal(executed.sessionId, 'native-1');
       assert.equal((await read()).tasks[0].runs[0].sessionId, 'native-1');
-      response = await send('/runs/settled', 'PUT', { folderPath: project, reason: null, runId: claimed.runId, status: 'completed', summary: 'Saved briefs/oct-16.md.', taskId: 'daily-brief' });
-      assert.deepEqual(await response.json(), { recorded: true });
       assert.equal((await read()).tasks[0].runs[0].status, 'completed');
       assert.equal((await read()).tasks[0].runs[0].summary, 'Saved briefs/oct-16.md.');
-      // The excerpt has a bound the list relies on.
-      assert.equal((await send('/runs/settled', 'PUT', { folderPath: project, reason: null, runId: claimed.runId, status: 'completed', summary: 'x'.repeat(301), taskId: 'daily-brief' })).status, 400);
       assert.equal((await send('/runs', 'POST', { ...claim, taskId: 'missing' })).status, 409);
 
       // Deleting a task forgets its switch, so a new task that takes its id

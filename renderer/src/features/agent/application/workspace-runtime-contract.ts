@@ -1,7 +1,7 @@
 /** What one window's Agent workspace offers the shell and its surfaces: the
- *  verbs a chat list, a chat pane and a scheduled run call, and what it is
- *  built from. Kept beside the runtime, as the session's own contract is, so
- *  the shape a caller programs against reads on its own. */
+ *  verbs a chat list and a chat pane call, and what it is built from. Kept
+ *  beside the runtime, as the session's own contract is, so the shape a caller
+ *  programs against reads on its own. */
 import type { StoreApi } from 'zustand/vanilla';
 
 import type {
@@ -36,15 +36,6 @@ export interface AgentWorkspaceRuntime {
   listHistory(agent: AgentId, scope: AgentScope, signal: AbortSignal): Promise<AgentHistoryEntry[]>;
   newChat(agent?: AgentId, scope?: AgentScope): AgentSessionRuntime;
   continueInNewChat(errorBlockId: string): boolean;
-  /** A new chat that does not take the window: it is not shown, never
-   *  reuses a blank chat the reader may be about to type into, keeps the
-   *  Agent it was started on, and keeps `title` as a name of its own. A
-   *  scheduled run starts here. */
-  startBackgroundChat(options: {
-    agent: AgentId;
-    scope: AgentScope;
-    title: string;
-  }): AgentSessionRuntime;
   /** The Agent a new chat in `scope` starts on. */
   preferredAgent(scope: AgentScope): AgentId;
   /** Shows the project's scheduled tasks in the chat's place, or the chat. */

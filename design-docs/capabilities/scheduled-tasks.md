@@ -31,20 +31,26 @@ a file a template ships or the reader writes; none needs a release of StashBase.
 - A task stores file paths, never their contents. Each run reads the files as they
   are at that moment, so improving a workflow improves the next run.
 
-### A run is a chat the reader could have sent
+### A run executes deterministically in unattended Turbo mode
 
-A run is the reader opening a new chat in the project, writing the request, and
-pressing Send. It uses the same session, send path, and context checks as any chat,
-so the agent, model, permission mode, approvals, and clarifying questions behave
-exactly as they do when the reader is at the keyboard. There is no separate automation
-engine and no second permission model to learn or to secure.
+A scheduled task runs directly in the Node host on the project's chosen Agent
+(or the task's own Agent), using unattended **Turbo** mode so a due task runs
+to completion without waiting at a keyboard for approval clicks or opening a
+hidden window. Protected project write guards (such as `.git` and `.stashbase`)
+remain enforced.
 
-- The chat runs on the task's agent, or on the project's agent when the task names
-  none, and keeps it for its whole life.
-- Its title is the task's name and the day, such as "Daily brief · Oct 16", kept as a
-  name of its own, so each day's result is easy to find in the chat list.
-- An approval or a question waits in the run's chat until the reader comes back. A
-  run never answers on the reader's behalf.
+- The host resolves the task's Agent, preferred model, and named `@file`
+  references before starting; a missing file or unready Agent fails the run
+  immediately with a clear reason beside the task.
+- Its title is the task's name and the day, such as "Daily brief · Oct 16",
+  saved onto the native conversation history so the reader can open and review
+  it from Chat at any time.
+- If a runtime raises an interactive clarifying question while unattended, the
+  runner declines it and settles the run cleanly rather than hanging indefinitely.
+- Enabling a task on this computer authorizes deterministic unattended execution
+  even if the task's definition in `.schedules.json` is updated later; switches
+  and run history remain strictly machine-local so copying a template never
+  enables a task automatically.
 
 ### Definitions travel with the project; switches and history stay on the computer
 

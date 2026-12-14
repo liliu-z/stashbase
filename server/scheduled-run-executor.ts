@@ -1,26 +1,37 @@
 /**
- * Thin headless Node executor for unattended scheduled Agent runs.
+ * Single-owner headless Node executor for scheduled Agent runs.
  *
- * Reuses the existing `AgentAdapter` contract directly over an in-process
- * `AgentRuntimeSocket` in `turbo` mode so scheduled tasks do not depend on a
- * hidden Electron BrowserWindow or three-process completion races.
- *
- * Unattended rules:
- * - Always connects with `access: 'turbo'` (protected paths such as `.git` and
- *   `.stashbase` remain enforced by the host adapters).
- * - If a runtime still raises a clarifying question or unexpected interactive
- *   permission prompt, deny it immediately with a clear unattended notice and
- *   settle the run rather than hanging indefinitely.
- * - Records `sent` and terminal `completed | failed` outcomes directly into the
- *   owning `ScheduledTaskStore`.
+ * Runs claimed tasks directly against the owning `AgentAdapter` over an
+ * in-process `AgentRuntimeSocket` in unattended `turbo` mode — no hidden
+ * Electron window, no Renderer IPC round-trip, and no cross-process state race.
  */
 import { EventEmitter } from 'node:events';
-import { SCHEDULED_TASK_LIMITS } from '../shared/protocols/http/scheduled-tasks.ts';
-import type { AgentAdapter, AgentId, AgentServerEvent } from './agent-contract-types.ts';
+import fs from 'node:fs';
+import {
+  SCHEDULED_TASK_LIMITS,
+  type ScheduledTaskDefinitionWire,
+} from '../shared/protocols/http/scheduled-tasks.ts';
+import type { ScheduledRunOutcome } from '../shared/protocols/electron/scheduled-tasks.ts';
+import type { AgentAdapter, AgentId, AgentServerEvent } from './agent-contract.ts';
+import { ensureAgentMcp } from './agent-mcp.ts';
+import { agentAdapter, agentExecutableFor, runtimeDescriptorFor } from './agent-registry.ts';
 import type { AgentRuntimeSocket } from './agent-socket-continuity.ts';
+import { readAppConfig } from './app-config.ts';
+import { resolveSafeAsync } from './file-paths.ts';
+import { filesystemPath } from './filesystem-path.ts';
+import { runWithFolderRoot } from './folder.ts';
 import type { ScheduledTaskStore } from './scheduled-tasks.ts';
+import { trackAgentTurns } from './turn-changes.ts';
 
+const DEFAULT_START_TIMEOUT_MS = 150_000;
 const DEFAULT_HEADLESS_TIMEOUT_MS = 10 * 60_000;
+const DAY_FORMAT = new Intl.DateTimeFormat('en-US', { day: 'numeric', month: 'short' });
+
+/** The run's chat title: the task's name and the day, so each day's result
+ *  is easy to find in the chat list. */
+export function runTitle(name: string, now: Date = new Date()): string {
+  return `${name.trim()} · ${DAY_FORMAT.format(now)}`.slice(0, 200);
+}
 
 export interface HeadlessScheduledRunRequest {
   folderPath: string;
@@ -30,6 +41,9 @@ export interface HeadlessScheduledRunRequest {
   prompt: string;
   title: string;
   files?: readonly string[];
+  model?: string;
+  effort?: string;
+  startTimeoutMs?: number;
   timeoutMs?: number;
 }
 
@@ -38,6 +52,11 @@ export interface HeadlessScheduledRunResult {
   sessionId: string | null;
   summary: string | null;
   reason: string | null;
+}
+
+export interface StartedHeadlessScheduledRun {
+  started: Promise<ScheduledRunOutcome>;
+  completed: Promise<HeadlessScheduledRunResult>;
 }
 
 class InProcessAgentSocket extends EventEmitter implements AgentRuntimeSocket {
@@ -88,14 +107,62 @@ function summarizeReply(text: string): string | null {
   return compact ? compact.slice(0, SCHEDULED_TASK_LIMITS.summary) : null;
 }
 
-/** Execute one already-claimed scheduled task directly against an AgentAdapter
- *  in unattended Turbo mode and record its outcome in `store`. */
-export async function executeHeadlessScheduledRun(
+function resolveProjectAgentPreferences(folderPath: string, requestedAgent: AgentId | null): {
+  agent: AgentId;
+  model?: string;
+  effort?: string;
+} {
+  const config = readAppConfig();
+  const projects = config.agentPreferences ?? [];
+  const projectEntry = projects.find((entry) => {
+    try { return filesystemPath.equal(entry.scope, folderPath); }
+    catch { return false; }
+  });
+  const defaultAgent: AgentId = config.lastSelectedAgent ?? projects.at(-1)?.agent ?? 'stashbase';
+  const agent: AgentId = requestedAgent ?? projectEntry?.agent ?? defaultAgent;
+  const model = projectEntry?.models?.[agent] ?? config.lastSelectedModels?.[agent];
+  const effort = projectEntry?.efforts?.[agent] ?? config.lastSelectedEfforts?.[agent];
+  return {
+    agent,
+    ...(model ? { model } : {}),
+    ...(effort ? { effort } : {}),
+  };
+}
+
+async function missingNamedFile(folderPath: string, files: readonly string[]): Promise<boolean> {
+  if (files.length === 0) return false;
+  return runWithFolderRoot(folderPath, async () => {
+    for (const file of files) {
+      try {
+        const abs = await resolveSafeAsync(file, 'existing');
+        if (!(await fs.promises.stat(abs)).isFile()) return true;
+      } catch {
+        return true;
+      }
+    }
+    return false;
+  });
+}
+
+function notReadyReason(adapter: AgentAdapter, descriptor: ReturnType<typeof runtimeDescriptorFor>): string {
+  const label = adapter.id === 'stashbase' ? 'the StashBase Agent' : adapter.label;
+  const code = descriptor.bootstrap?.failure?.code;
+  const retry = descriptor.bootstrap?.failure?.retryAction;
+  if (code === 'authentication-required' || code === 'account-required' || retry === 'login') {
+    return `Sign in to use ${label}, then run this task again.`;
+  }
+  return descriptor.error
+    ?? `${adapter.id === 'stashbase' ? 'The StashBase Agent' : adapter.label} is not ready on this computer. Set it up in Chat, then run this task again.`;
+}
+
+/** Start one already-claimed scheduled task directly against an AgentAdapter
+ *  in unattended Turbo mode and record its lifecycle in `store`. */
+export function startHeadlessScheduledRun(
   adapter: Pick<AgentAdapter, 'attach' | 'history'>,
   store: ScheduledTaskStore,
   request: HeadlessScheduledRunRequest,
   signal?: AbortSignal,
-): Promise<HeadlessScheduledRunResult> {
+): StartedHeadlessScheduledRun {
   const promptText = buildScheduledPrompt(request.prompt, request.files);
   if (!promptText) {
     const reason = 'This task has nothing to send.';
@@ -104,12 +171,28 @@ export async function executeHeadlessScheduledRun(
       reason,
       summary: null,
     });
-    return { status: 'failed', sessionId: null, summary: null, reason };
+    return {
+      started: Promise.resolve({ status: 'failed', reason }),
+      completed: Promise.resolve({ status: 'failed', sessionId: null, summary: null, reason }),
+    };
   }
 
+  const startTimeoutMs = request.startTimeoutMs ?? DEFAULT_START_TIMEOUT_MS;
   const timeoutMs = request.timeoutMs ?? DEFAULT_HEADLESS_TIMEOUT_MS;
 
-  return new Promise<HeadlessScheduledRunResult>((resolve) => {
+  let resolveStarted!: (outcome: ScheduledRunOutcome) => void;
+  let startedSettled = false;
+  const started = new Promise<ScheduledRunOutcome>((resolve) => { resolveStarted = resolve; });
+  const finishStart = (outcome: ScheduledRunOutcome): void => {
+    if (startedSettled) return;
+    startedSettled = true;
+    if (startTimer) { clearTimeout(startTimer); startTimer = null; }
+    resolveStarted(outcome);
+  };
+
+  let startTimer: ReturnType<typeof setTimeout> | null = null;
+
+  const completed = new Promise<HeadlessScheduledRunResult>((resolve) => {
     let settled = false;
     let promptSent = false;
     let sentRecorded = false;
@@ -123,6 +206,7 @@ export async function executeHeadlessScheduledRun(
       if (settled) return;
       settled = true;
       if (timer) { clearTimeout(timer); timer = null; }
+      if (startTimer) { clearTimeout(startTimer); startTimer = null; }
       signal?.removeEventListener('abort', onAbort);
       socket.receiveClient({ t: 'close' });
       socket.close(1000, 'scheduled_run_complete');
@@ -142,6 +226,11 @@ export async function executeHeadlessScheduledRun(
         reason: result.reason,
         summary: result.summary,
       });
+      finishStart(
+        result.sessionId && result.status === 'completed'
+          ? { status: 'sent', agent: request.agent, sessionId: result.sessionId }
+          : { status: 'failed', reason: result.reason ?? 'The agent did not start the chat in time.' },
+      );
       if (result.sessionId && adapter.history?.rename) {
         void adapter.history.rename(result.sessionId, request.title, request.folderPath).catch(() => {});
       }
@@ -183,6 +272,7 @@ export async function executeHeadlessScheduledRun(
               title: request.title,
             });
           }
+          finishStart({ status: 'sent', agent: request.agent, sessionId: event.id });
           break;
         }
         case 'text': {
@@ -190,8 +280,6 @@ export async function executeHeadlessScheduledRun(
           break;
         }
         case 'permission': {
-          // Never hang unattended waiting for a human to answer a clarifying
-          // question or approve an unexpected interactive prompt.
           blockedByQuestion = event.name === 'AskUserQuestion'
             ? 'The agent asked a clarifying question during an unattended scheduled run.'
             : `The agent requested interactive approval (${event.name}) during an unattended scheduled run.`;
@@ -242,6 +330,18 @@ export async function executeHeadlessScheduledRun(
     }
     signal?.addEventListener('abort', onAbort, { once: true });
 
+    startTimer = setTimeout(() => {
+      if (!startedSettled) {
+        finalize({
+          status: 'failed',
+          sessionId,
+          summary: summarizeReply(assistantText),
+          reason: 'The agent did not start the chat in time.',
+        });
+      }
+    }, startTimeoutMs);
+    startTimer.unref?.();
+
     timer = setTimeout(() => {
       finalize({
         status: 'failed',
@@ -253,10 +353,13 @@ export async function executeHeadlessScheduledRun(
     timer.unref?.();
 
     try {
+      trackAgentTurns(socket, request.folderPath);
       adapter.attach(socket, {
         windowId: `scheduled:${request.runId}`,
         folder: request.folderPath,
         access: 'turbo',
+        ...(request.model ? { model: request.model } : {}),
+        ...(request.effort ? { effort: request.effort } : {}),
       });
     } catch (error: unknown) {
       finalize({
@@ -267,4 +370,72 @@ export async function executeHeadlessScheduledRun(
       });
     }
   });
+
+  return { started, completed };
+}
+
+/** Convenience wrapper awaiting full completion of a headless run (used by tests). */
+export async function executeHeadlessScheduledRun(
+  adapter: Pick<AgentAdapter, 'attach' | 'history'>,
+  store: ScheduledTaskStore,
+  request: HeadlessScheduledRunRequest,
+  signal?: AbortSignal,
+): Promise<HeadlessScheduledRunResult> {
+  return startHeadlessScheduledRun(adapter, store, request, signal).completed;
+}
+
+/** Production entry used by `POST /api/scheduled-tasks/runs`: validates named
+ *  files, resolves project Agent/model preferences, verifies runtime readiness,
+ *  and starts the unattended Turbo run in Node. */
+export async function launchScheduledTaskInHost(input: {
+  folderPath: string;
+  task: ScheduledTaskDefinitionWire;
+  runId: string;
+  title: string;
+  store: ScheduledTaskStore;
+}): Promise<ScheduledRunOutcome> {
+  const failBeforeStart = (reason: string): ScheduledRunOutcome => {
+    input.store.settle(input.folderPath, input.task.id, input.runId, {
+      status: 'failed',
+      reason,
+      summary: null,
+    });
+    return { status: 'failed', reason };
+  };
+
+  if (await missingNamedFile(input.folderPath, input.task.files)) {
+    return failBeforeStart('A file this task names is no longer in the project.');
+  }
+
+  const prefs = resolveProjectAgentPreferences(input.folderPath, input.task.agent);
+  const adapter = agentAdapter(prefs.agent);
+  if (!adapter) return failBeforeStart('Unsupported agent runtime.');
+
+  const descriptor = runtimeDescriptorFor(adapter);
+  if (!descriptor.installed || descriptor.state !== 'available' || descriptor.bootstrap?.phase !== 'ready') {
+    return failBeforeStart(notReadyReason(adapter, descriptor));
+  }
+  if (adapter.id !== 'stashbase' && !agentExecutableFor(adapter.id)) {
+    return failBeforeStart(`${adapter.label} CLI is not available.`);
+  }
+  try {
+    if (adapter.id !== 'stashbase') ensureAgentMcp(adapter.id);
+  } catch (error: unknown) {
+    const message = error instanceof Error ? error.message : String(error);
+    return failBeforeStart(`Could not connect StashBase MCP: ${message}`);
+  }
+
+  const { started, completed } = startHeadlessScheduledRun(adapter, input.store, {
+    folderPath: input.folderPath,
+    taskId: input.task.id,
+    runId: input.runId,
+    agent: adapter.id,
+    prompt: input.task.prompt,
+    files: input.task.files,
+    title: input.title,
+    ...(adapter.capabilities.models && prefs.model ? { model: prefs.model } : {}),
+    ...(adapter.capabilities.effort && prefs.effort ? { effort: prefs.effort } : {}),
+  });
+  void completed.catch(() => {});
+  return started;
 }

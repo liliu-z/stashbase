@@ -17,12 +17,10 @@ import {
   createAgentSessionAdapter,
   createSpeechAdapter,
   type VoiceTypingPorts,
-  createScheduledRunsAdapter,
   createScheduledTasksAdapter,
   type AgentCatalogPort,
   type AgentContextPort,
   type AgentSessionPort,
-  type ScheduledRunsPort,
   type ScheduledTasksPort,
 } from '@/features/agent/public';
 import { createDocumentAdapters, type DocumentAdapters } from '@/features/documents/public';
@@ -105,8 +103,6 @@ export interface AppDependencies {
     session: AgentSessionPort;
     /** The project's scheduled tasks, for its task list. */
     scheduledTasks?: ScheduledTasksPort;
-    /** The runs main hands this window, in the desktop shell only. */
-    scheduledRuns?: ScheduledRunsPort;
   };
   documents: {
     adapters: DocumentAdapters;
@@ -179,9 +175,6 @@ export function createDependencies(): AppDependencies {
       context: createAgentContextAdapter(http, bridge.runtime.serverOrigin),
       session: createAgentSessionAdapter(http, bridge.runtime.serverOrigin),
       scheduledTasks: createScheduledTasksAdapter(http, bridge.scheduledTasks),
-      ...(bridge.scheduledTasks
-        ? { scheduledRuns: createScheduledRunsAdapter(bridge.scheduledTasks) }
-        : {}),
     },
     documents: {
       adapters: createDocumentAdapters({

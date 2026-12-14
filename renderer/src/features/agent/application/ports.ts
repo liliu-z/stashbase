@@ -12,9 +12,7 @@ import type { ResolvedContextFile as ResolvedContextText } from '@/features/agen
 import type {
   ProjectSchedule,
   ScheduledRunOutcome,
-  ScheduledRunRequest,
   ScheduledTaskDraft,
-  ScheduledTurnOutcome,
 } from '@/features/agent/domain/scheduled-tasks';
 import type {
   AgentId,
@@ -180,19 +178,4 @@ export interface ScheduledTasksPort {
     signal: AbortSignal,
   ): Promise<ProjectSchedule>;
   runNow(folderPath: string, taskId: string): Promise<ScheduledRunNowResult>;
-  /** Reports how a sent run's first turn ended, so the list keeps it. */
-  settle(
-    folderPath: string,
-    taskId: string,
-    runId: string,
-    outcome: ScheduledTurnOutcome,
-    signal: AbortSignal,
-  ): Promise<void>;
-}
-
-/** The runs main asks this window to start. */
-export interface ScheduledRunsPort {
-  onRunRequested(
-    handler: (request: ScheduledRunRequest) => Promise<ScheduledRunOutcome>,
-  ): () => void;
 }

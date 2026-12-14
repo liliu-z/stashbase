@@ -66,7 +66,6 @@ export function createAgentWorkspaceRuntime({
   const projectAgents = createProjectAgents(preferencesPort, controller.signal);
   const preferred = (scope: AgentScope) => projectAgents.get(scope);
   const restorations = new Map<string, Promise<boolean>>();
-  const pinnedAgents = new Set<string>(); // a late preferences read never moves these
   let folderPath = initialFolderPath;
   let disposed = false;
   let started = autostart;
@@ -156,7 +155,7 @@ export function createAgentWorkspaceRuntime({
     async loadPreferences() {
       if (!preferencesPort || !(await projectAgents.load()) || disposed) return;
       for (const { runtime: session } of sessions.values()) {
-        if (!pinnedAgents.has(session.id)) projectAgents.apply(session);
+        projectAgents.apply(session);
       }
     },
     async chooseAgent(agent) {
@@ -203,7 +202,6 @@ export function createAgentWorkspaceRuntime({
         return;
       }
       if (sessions.size === 1) {
-        pinnedAgents.delete(id);
         mountSession(
           id,
           preferred(scopeForWindowFolder(folderPath)),
@@ -217,7 +215,6 @@ export function createAgentWorkspaceRuntime({
       mounted?.unsubscribe();
       mounted?.runtime.dispose();
       sessions.delete(id);
-      pinnedAgents.delete(id);
       const visibleScope = scopeForWindowFolder(folderPath);
       const nextWorkspace = removeAgentTab(store.getState(), id, visibleScope);
       store.setState(nextWorkspace, true);
@@ -267,14 +264,6 @@ export function createAgentWorkspaceRuntime({
       if (!draft) return false;
       const { agent, scope } = source.store.getState();
       return runtime.newChat(agent, scope).seedContinuation(draft);
-    },
-    startBackgroundChat({ agent, scope, title }) {
-      const id = createId();
-      if (disposed || !id.trim() || sessions.has(id)) throw new Error('Cannot start a chat.');
-      const { runtime: session } = mountSession(id, agent, scope, false, title);
-      pinnedAgents.add(id);
-      session.rename(title); // as the reader renaming it: automatic naming never replaces it
-      return session;
     },
     preferredAgent: preferred,
     showScheduledTasks(open) {

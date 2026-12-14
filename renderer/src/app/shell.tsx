@@ -7,12 +7,7 @@
  */
 import { useEffect, useState } from 'react';
 
-import {
-  askAbout,
-  useAgentWorkspaceRuntime,
-  useScheduledRunReceiver,
-  VoiceReleaseBarrier,
-} from '@/features/agent/public';
+import { askAbout, useAgentWorkspaceRuntime, VoiceReleaseBarrier } from '@/features/agent/public';
 import {
   RevisionPreview,
   useDocumentCommands,
@@ -208,15 +203,6 @@ function WorkspaceWindow() {
     workspaceDeps.adapters.lifecycle,
     documents ? folderPath : null,
   );
-  // A scheduled run starts its chat here once this window's project is the
-  // one main entered it into, as entry acknowledges.
-  useScheduledRunReceiver({
-    catalog: dependencies.agent.catalog,
-    folderPath: documents ? folderPath : null,
-    runs: dependencies.agent.scheduledRuns,
-    runtime,
-    tasks: dependencies.agent.scheduledTasks,
-  });
   const gallery = useGalleryShop(
     dependencies.gallery,
     (mod) => entry.createWithModules([mod.id], mod.name),

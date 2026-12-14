@@ -132,7 +132,6 @@ function setup(initial: ProjectSchedule = busy, overrides: Partial<ScheduledTask
       };
       return schedule;
     }),
-    settle: vi.fn(async () => undefined),
     ...overrides,
   };
   let id = 0;

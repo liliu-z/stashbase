@@ -71,45 +71,6 @@ export interface ScheduledTaskDraft {
   readonly time: string;
 }
 
-/** One run as a window starts it. */
-export interface ScheduledRunRequest {
-  readonly agent: AgentId | null;
-  readonly files: readonly string[];
-  readonly folderPath: string;
-  readonly prompt: string;
-  /** The run its first turn's outcome is reported against. */
-  readonly runId: string;
-  readonly taskId: string;
-  readonly title: string;
-}
-
-/** How a sent run's first turn ended, as its window saw it, with the start
- *  of the Agent’s last reply: a turn can end normally and still say it could
- *  not do the work. */
-export type ScheduledTurnOutcome =
-  | { readonly status: 'completed'; readonly summary: string | null }
-  | { readonly status: 'failed'; readonly reason: string; readonly summary: string | null };
-
-const SUMMARY_MAX = 300;
-
-/** A reply as one plain line for the task list: headings, list markers,
- *  link targets, bold and code marks and line breaks dropped, cut at a word
- *  near the limit. */
-export function runSummary(reply: string): string | null {
-  const line = reply
-    .replace(/^#{1,6}\s+/gmu, '')
-    .replace(/^\s*(?:[-*+]|\d+[.)])\s+/gmu, '')
-    .replace(/!?\[([^\]]*)\]\([^)]*\)/gu, '$1')
-    .replace(/[*`]+/gu, '')
-    .replace(/\s+/gu, ' ')
-    .trim();
-  if (!line) return null;
-  if (line.length <= SUMMARY_MAX) return line;
-  const cut = line.slice(0, SUMMARY_MAX - 1);
-  const space = cut.lastIndexOf(' ');
-  return `${(space > SUMMARY_MAX / 2 ? cut.slice(0, space) : cut).trimEnd()}…`;
-}
-
 export type ScheduledRunOutcome =
   | { readonly status: 'sent'; readonly agent: AgentId; readonly sessionId: string }
   | { readonly status: 'failed'; readonly reason: string };
@@ -149,25 +110,6 @@ export function draftProblem(draft: ScheduledTaskDraft): string | null {
     return 'Say what to do, or mention a file to follow.';
   }
   return null;
-}
-
-/** Each named file as the composer spells a mention. */
-function mentions(files: readonly string[]): string {
-  const named = files.map((file) => `@${file}`);
-  if (named.length <= 1) return named.join('');
-  return `${named.slice(0, -1).join(', ')} and ${named.at(-1)}`;
-}
-
-/**
- * The request a run sends. A task that only names files, whether in `files`
- * alone or as bare mentions, asks the Agent to follow them, so a reader never
- * has to say whether a file is a workflow, a skill or a checklist. A file
- * named beside the request but not mentioned in it is still bound to the run.
- */
-export function scheduledRunPrompt(prompt: string, files: readonly string[]): string {
-  const said = files.reduce((text, file) => text.split(`@${file}`).join(''), prompt);
-  if (said.trim()) return prompt;
-  return `Follow the steps in ${mentions(files)}.`;
 }
 
 /** "Every day at 8:00 AM", in the reader's own clock, the way the list

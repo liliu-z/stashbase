@@ -154,38 +154,27 @@ export const scheduleClaimRequestSchema = z
   })
   .strict();
 
-export const scheduleClaimResponseSchema = z
-  .object({ runId: z.string().min(1).max(64), task: scheduledTaskDefinitionSchema })
-  .strip();
-
-export const scheduleFinishRequestSchema = z
-  .object({
-    agent: agentIdSchema.nullable(),
-    folderPath,
-    reason: z.string().max(500).nullable(),
-    runId: z.string().min(1).max(64),
-    sessionId: z.string().min(1).max(256).nullable(),
-    status: z.enum(['sent', 'failed']),
-    taskId: z.string().min(1).max(64),
-    /** The chat's title, such as "Daily brief · Oct 16". */
-    title: z.string().min(1).max(200).nullable(),
-  })
-  .strict();
-
-/** A window's report of how a sent run's first turn ended. */
-export const scheduleSettleRequestSchema = z
-  .object({
-    folderPath,
-    reason: z.string().max(500).nullable(),
-    runId: z.string().min(1).max(64),
-    status: z.enum(['completed', 'failed']),
-    summary: z.string().max(SCHEDULED_TASK_LIMITS.summary).nullable(),
-    taskId: z.string().min(1).max(64),
-  })
-  .strict();
+export const scheduleExecuteResponseSchema = z.discriminatedUnion('status', [
+  z
+    .object({
+      agent: agentIdSchema,
+      runId: z.string().min(1).max(64),
+      sessionId: z.string().min(1).max(256),
+      status: z.literal('sent'),
+    })
+    .strict(),
+  z
+    .object({
+      reason: z.string().trim().min(1).max(500),
+      runId: z.string().min(1).max(64).optional(),
+      status: z.literal('failed'),
+    })
+    .strict(),
+]);
 
 export type ScheduledTaskDefinitionWire = z.infer<typeof scheduledTaskDefinitionSchema>;
 export type ScheduledTaskDraftWire = z.infer<typeof scheduledTaskDraftSchema>;
 export type ScheduledTaskRunWire = z.infer<typeof scheduledTaskRunSchema>;
 export type ScheduledTaskWire = z.infer<typeof scheduledTaskSchema>;
 export type ProjectScheduleWire = z.infer<typeof projectScheduleSchema>;
+export type ScheduleExecuteResponseWire = z.infer<typeof scheduleExecuteResponseSchema>;
