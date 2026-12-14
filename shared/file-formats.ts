@@ -130,20 +130,210 @@ export type ViewerFormat = (typeof VIEWER_FORMATS)[number];
 /** The viewer format a file name's extension claims; an unclaimed name is
  *  `generic`. The server's listing reaches the same answer for every name it
  *  shows, so a tab and a tree row agree. */
-export function viewerFormatOfPath(path: string): ViewerFormat {
-  const name = path.slice(path.lastIndexOf('/') + 1);
+export type FormatPreparationMode = 'none' | 'auto' | 'on-demand';
+export type FormatSearchKind = 'none' | 'direct' | 'delimited' | 'spreadsheet' | 'convertible';
+export type FormatSearchCategory = 'notes' | 'data' | 'pdf' | 'image' | 'docx';
+
+export interface FileFormatCapability {
+  readonly id:
+    | 'markdown'
+    | 'html'
+    | 'json'
+    | 'plain-text'
+    | 'delimited'
+    | 'spreadsheet'
+    | 'pdf'
+    | 'image'
+    | 'docx'
+    | 'audio-video';
+  readonly extensions: readonly string[];
+  readonly viewerFormat: ViewerFormat;
+  /** Direct text formats owned by `detectFormat` (md, html, json, txt). */
+  readonly directTextFormat: DirectTextFormat | null;
+  /** Editable as text in Documents (md, json, txt, csv/tsv). */
+  readonly editableInDocuments: boolean;
+  /** Note-bundle (`<stem>_files`) & cross-note link rewrite family. */
+  readonly isNote: boolean;
+  /** Keyword search participation and extraction strategy. */
+  readonly searchKind: FormatSearchKind;
+  readonly searchCategory: FormatSearchCategory | null;
+  /** AppData preparation cadence (`auto` = PDF/DOCX, `on-demand` = image OCR). */
+  readonly preparation: FormatPreparationMode;
+  /** Office temporary lock files (`~$...`, `.~...`) sharing this suffix are ignored. */
+  readonly excludeOfficeLocks: boolean;
+  /** Eligible for in-place external file preview when dropped outside a project. */
+  readonly externalPreview: boolean;
+}
+
+/**
+ * Single cross-process capability registry for all recognized project file formats.
+ *
+ * Adding or changing a format updates one row here; server format detection,
+ * search category mapping, folder source discovery, and renderer Quick Open
+ * all derive from this table instead of maintaining parallel extension checks.
+ */
+export const FILE_FORMAT_REGISTRY: readonly FileFormatCapability[] = [
+  {
+    id: 'markdown',
+    extensions: MARKDOWN_NOTE_EXTENSIONS,
+    viewerFormat: 'md',
+    directTextFormat: 'md',
+    editableInDocuments: true,
+    isNote: true,
+    searchKind: 'direct',
+    searchCategory: 'notes',
+    preparation: 'none',
+    excludeOfficeLocks: false,
+    externalPreview: true,
+  },
+  {
+    id: 'html',
+    extensions: HTML_NOTE_EXTENSIONS,
+    viewerFormat: 'html',
+    directTextFormat: 'html',
+    editableInDocuments: false,
+    isNote: true,
+    searchKind: 'direct',
+    searchCategory: 'notes',
+    preparation: 'none',
+    excludeOfficeLocks: false,
+    externalPreview: false,
+  },
+  {
+    id: 'json',
+    extensions: STRUCTURED_DATA_EXTENSIONS,
+    viewerFormat: 'json',
+    directTextFormat: 'json',
+    editableInDocuments: true,
+    isNote: false,
+    searchKind: 'direct',
+    searchCategory: 'data',
+    preparation: 'none',
+    excludeOfficeLocks: false,
+    externalPreview: true,
+  },
+  {
+    id: 'plain-text',
+    extensions: PLAIN_TEXT_EXTENSIONS,
+    viewerFormat: 'txt',
+    directTextFormat: 'txt',
+    editableInDocuments: true,
+    isNote: false,
+    searchKind: 'direct',
+    searchCategory: 'notes',
+    preparation: 'none',
+    excludeOfficeLocks: false,
+    externalPreview: true,
+  },
+  {
+    id: 'delimited',
+    extensions: DELIMITED_TEXT_EXTENSIONS,
+    viewerFormat: 'csv',
+    directTextFormat: null,
+    editableInDocuments: true,
+    isNote: false,
+    searchKind: 'delimited',
+    searchCategory: 'data',
+    preparation: 'none',
+    excludeOfficeLocks: false,
+    externalPreview: true,
+  },
+  {
+    id: 'spreadsheet',
+    extensions: SPREADSHEET_EXTENSIONS,
+    viewerFormat: 'generic',
+    directTextFormat: null,
+    editableInDocuments: false,
+    isNote: false,
+    searchKind: 'spreadsheet',
+    searchCategory: 'data',
+    preparation: 'none',
+    excludeOfficeLocks: true,
+    externalPreview: true,
+  },
+  {
+    id: 'pdf',
+    extensions: PDF_EXTENSIONS,
+    viewerFormat: 'pdf',
+    directTextFormat: null,
+    editableInDocuments: false,
+    isNote: false,
+    searchKind: 'convertible',
+    searchCategory: 'pdf',
+    preparation: 'auto',
+    excludeOfficeLocks: false,
+    externalPreview: true,
+  },
+  {
+    id: 'image',
+    extensions: IMAGE_SOURCE_EXTENSIONS,
+    viewerFormat: 'image',
+    directTextFormat: null,
+    editableInDocuments: false,
+    isNote: false,
+    searchKind: 'convertible',
+    searchCategory: 'image',
+    preparation: 'on-demand',
+    excludeOfficeLocks: false,
+    externalPreview: true,
+  },
+  {
+    id: 'docx',
+    extensions: DOCX_EXTENSIONS,
+    viewerFormat: 'docx',
+    directTextFormat: null,
+    editableInDocuments: false,
+    isNote: false,
+    searchKind: 'convertible',
+    searchCategory: 'docx',
+    preparation: 'auto',
+    excludeOfficeLocks: true,
+    externalPreview: false,
+  },
+  {
+    id: 'audio-video',
+    extensions: AUDIO_SOURCE_EXTENSIONS,
+    viewerFormat: 'audio',
+    directTextFormat: null,
+    editableInDocuments: false,
+    isNote: false,
+    searchKind: 'none',
+    searchCategory: null,
+    preparation: 'none',
+    excludeOfficeLocks: false,
+    externalPreview: false,
+  },
+] as const;
+
+const CAPABILITY_BY_EXTENSION = new Map<string, FileFormatCapability>(
+  FILE_FORMAT_REGISTRY.flatMap((entry) =>
+    entry.extensions.map((extension) => [extension, entry] as const),
+  ),
+);
+
+function basenameOfPath(filePath: string): string {
+  return filePath.replace(/\\/g, '/').split('/').pop() ?? filePath;
+}
+
+function isOfficeLockBasename(name: string): boolean {
+  return name.startsWith('~$') || name.startsWith('.~');
+}
+
+/** Resolve the declared capability entry for `filePath`, or `null` for generic /
+ *  unrecognized files and ignored Office lock files (`~$...`, `.~...`). */
+export function fileCapabilitiesForPath(filePath: string): FileFormatCapability | null {
+  const name = basenameOfPath(filePath);
   const dot = name.lastIndexOf('.');
-  const extension = dot >= 0 ? name.slice(dot + 1).toLowerCase() : '';
-  const claims = (extensions: readonly string[]) => extensions.includes(extension);
-  if (claims(MARKDOWN_NOTE_EXTENSIONS)) return 'md';
-  if (claims(STRUCTURED_DATA_EXTENSIONS)) return 'json';
-  if (claims(PLAIN_TEXT_EXTENSIONS)) return 'txt';
-  if (claims(DELIMITED_TEXT_EXTENSIONS)) return 'csv';
-  if (claims(HTML_NOTE_EXTENSIONS)) return 'html';
-  if (claims(DOCX_EXTENSIONS)) return 'docx';
-  if (claims(PDF_EXTENSIONS)) return 'pdf';
-  if (claims(AUDIO_SOURCE_EXTENSIONS)) return 'audio';
-  return claims(IMAGE_SOURCE_EXTENSIONS) ? 'image' : 'generic';
+  if (dot < 0) return null;
+  const extension = name.slice(dot + 1).toLowerCase();
+  const entry = CAPABILITY_BY_EXTENSION.get(extension) ?? null;
+  if (!entry) return null;
+  if (entry.excludeOfficeLocks && isOfficeLockBasename(name)) return null;
+  return entry;
+}
+
+export function viewerFormatOfPath(path: string): ViewerFormat {
+  return fileCapabilitiesForPath(path)?.viewerFormat ?? 'generic';
 }
 
 /** Search reaches these viewer formats directly or through prepared text. */
@@ -153,23 +343,22 @@ export function isRetrievableViewerFormat(
   return format !== 'generic' && format !== 'audio';
 }
 
-const SPREADSHEET_EXTENSION_PATTERN = new RegExp(`\\.(?:${extensionAlternation(SPREADSHEET_EXTENSIONS)})$`, 'i');
-
 /** True for supported spreadsheet workbooks (`.xlsx`, `.ods`), excluding Office
  *  temporary lock files (`~$...`, `.~...`). */
 export function isSpreadsheetPath(filePath: string): boolean {
-  const name = filePath.replace(/\\/g, '/').split('/').pop() ?? filePath;
-  return SPREADSHEET_EXTENSION_PATTERN.test(name) && !name.startsWith('~$') && !name.startsWith('.~');
+  return fileCapabilitiesForPath(filePath)?.id === 'spreadsheet';
 }
 
-/** True when keyword search can inspect a visible project file — either by its
- *  viewer format or because it is a supported spreadsheet workbook whose viewer
- *  slot is `generic`. Ordinary `generic` files remain non-searchable. */
+/** True when keyword search can inspect a visible project file — derived from
+ *  the shared capability registry. Keeps ordinary `generic` files and Office
+ *  lock files excluded while admitting `.xlsx`/`.ods` workbooks. */
 export function isSearchableProjectFile(
   filePath: string,
   format: ViewerFormat = viewerFormatOfPath(filePath),
 ): boolean {
-  return isRetrievableViewerFormat(format) || (format === 'generic' && isSpreadsheetPath(filePath));
+  const capability = fileCapabilitiesForPath(filePath);
+  if (capability) return capability.searchKind !== 'none';
+  return isRetrievableViewerFormat(format);
 }
 
 /**
@@ -184,6 +373,11 @@ export const EXTERNAL_FILE_VIEWER_FORMATS = ['md', 'json', 'txt', 'csv', 'pdf', 
 
 export type ExternalFileViewerFormat = (typeof EXTERNAL_FILE_VIEWER_FORMATS)[number];
 
+const EXTERNAL_PREVIEW_VIEWER_SET = new Set<ViewerFormat>([
+  ...FILE_FORMAT_REGISTRY.filter((entry) => entry.externalPreview).map((entry) => entry.viewerFormat),
+  'generic',
+]);
+
 export function isExternalFileViewerFormat(format: ViewerFormat): format is ExternalFileViewerFormat {
-  return (EXTERNAL_FILE_VIEWER_FORMATS as readonly string[]).includes(format);
+  return EXTERNAL_PREVIEW_VIEWER_SET.has(format);
 }
