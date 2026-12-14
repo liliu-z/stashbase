@@ -321,7 +321,7 @@ describe('Agent workspace', () => {
     await userEvent.click(screen.getByRole('button', { name: /Permission mode: Auto/u }));
     await userEvent.click(
       await screen.findByRole('menuitemradio', {
-        name: 'Turbo. Runs without asking',
+        name: 'Turbo. Runs without asking. Remembered for this project.',
       }),
     );
     expect(sent.at(-1)).toEqual({ kind: 'set-access-mode', mode: 'turbo' });
@@ -412,7 +412,7 @@ describe('Agent workspace', () => {
     await userEvent.click(screen.getByRole('button', { name: /^Permission mode: Turbo\./u }));
     expect(
       (await screen.findAllByRole('menuitemradio')).map((row) => row.getAttribute('aria-label')),
-    ).toEqual(['Turbo. Runs without asking']);
+    ).toEqual(['Turbo. Runs without asking. Remembered for this project.']);
   });
 
   it('takes the latest prompt back into the composer from its edit control', async () => {

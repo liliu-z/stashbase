@@ -141,8 +141,9 @@ their actual capabilities through this common experience.
     and safe read-only commands/web reads; destructive moves/deletes, shell
     execution, external targets, sensitive paths (`.env`, keys), and unfamiliar
     tools show the approval card (**Reject**, **Allow** with optional per-chat
-    or runtime-offered scopes, and **Never ask (Turbo)** for the active chat
-    only). Clarifying questions (`AskUserQuestion`) always stay interactive.
+    or runtime-offered scopes, and **Never ask (Turbo)**, which switches to
+    Turbo and remembers it for the project just like the composer picker).
+    Clarifying questions (`AskUserQuestion`) always stay interactive.
   - **Turbo** runs tool calls without prompting (including sensitive reads),
     while protected workspace directories (`.git`, `.stashbase`) stay unwritable,
     Claude's in-project native-write redirect stays active, and clarifying

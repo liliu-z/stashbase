@@ -171,6 +171,7 @@ export function createSessionControls({
             if (current.accessMode !== 'turbo') {
               transition({ mode: 'turbo', kind: 'set-access-mode' });
             }
+            onAccessModeChange?.(current.scope, current.agent, 'turbo');
           }
         },
       );

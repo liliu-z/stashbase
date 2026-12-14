@@ -12,8 +12,8 @@ import { NARROW_LABEL, NARROW_TRIGGER } from './narrow';
 const MODE_LABELS = { auto: 'Auto', turbo: 'Turbo' } as const;
 
 const MODE_DESCRIPTIONS = {
-  auto: 'Asks before risky actions',
-  turbo: 'Runs without asking',
+  auto: 'Asks before risky actions. Remembered for this project.',
+  turbo: 'Runs without asking. Remembered for this project.',
 } satisfies Record<AgentAccessMode, string>;
 
 const MODE_ICONS = {
@@ -48,7 +48,7 @@ export function AgentPermissionMode({
       >
         <span className={NARROW_LABEL}>{MODE_LABELS[mode]}</span>
       </ComposerMenuTrigger>
-      <DropdownContent align="end" className="w-60" selectionAppearance="none" side="top">
+      <DropdownContent align="end" className="w-64" selectionAppearance="none" side="top">
         {offered.map((entry) => (
           <MenuItem
             checked={entry === mode}

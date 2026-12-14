@@ -181,7 +181,7 @@ export function AgentPermissionCard({
               leadingIcon={Zap}
               onClick={() => reply(true, { switchToTurbo: true })}
               size="compact"
-              title="Switch to Turbo mode: run actions without asking. Protected directories (.git, .stashbase) stay blocked."
+              title="Switch to Turbo mode for this project: run actions without asking. Protected directories (.git, .stashbase) stay blocked."
               variant="ghost"
             >
               Never ask (Turbo)
