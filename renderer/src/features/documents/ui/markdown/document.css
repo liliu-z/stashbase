@@ -12,6 +12,12 @@
   min-height: 0;
 }
 
+/* When DocumentWorkspace owns the 40px header bar above this surface, drop the
+   duplicate band and keep only the 16px top fade below it. */
+.markdown-surface[data-hosted-header] {
+  --reading-bar-height: 0px;
+}
+
 .markdown-surface > * {
   grid-area: 1 / 1;
 }
@@ -112,6 +118,11 @@
   border: 1px solid var(--border);
   border-radius: var(--shape-input-radius, 8px);
   box-shadow: var(--shadow-4);
+}
+
+.markdown-surface[data-hosted-header] .markdown-review-bar {
+  top: 8px;
+  left: 16px;
 }
 
 .markdown-review-count {

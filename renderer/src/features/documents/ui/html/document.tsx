@@ -256,7 +256,7 @@ export function HtmlDocument({
   const preview = usePreviewLayers(`${resource.url}#${revision}`, resource.url, active);
   const scrollRef = useRef<ScrollPosition | null>(null);
   return (
-    <div className="relative min-h-0 flex-1 overflow-hidden">
+    <div className="relative min-h-0 flex-1 overflow-hidden border-t border-border">
       {preview.layers.map((layer) => (
         <div
           className={cn(

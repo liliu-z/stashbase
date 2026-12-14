@@ -26,6 +26,7 @@ import type { MarkdownViewMode } from '@/features/documents/domain/document';
 import { splitLeadingYamlFrontmatter } from '@/features/documents/domain/markdown';
 import type { DocumentHeading } from '@/features/documents/domain/outline';
 import type { DocumentSelection } from '@/features/documents/domain/selection';
+import { DocumentHeaderActions, useDocumentHeaderSlot } from '@/features/documents/ui/header-slot';
 import { LinkFailureNotice } from '@/features/documents/ui/link-failure-notice';
 import { cn } from '@/lib/utils';
 import type { SourceReference } from '@/shared/domain/source-reference';
@@ -366,28 +367,42 @@ export function MarkdownDocument({
     return () => cancelAnimationFrame(frame);
   }, [active, creationState, headings, navigation, pendingAnchor, tabId]);
 
+  const { hosted: hostedHeader } = useDocumentHeaderSlot();
+  const modeControl = canChangeMode && (
+    <TabsSubtle
+      aria-label="Markdown mode"
+      className={hostedHeader ? undefined : 'markdown-mode-control'}
+      iconOnly
+      onSelect={(index) => onModeChange(index === 0 ? 'writer' : 'reading')}
+      selectedIndex={mode === 'writer' ? 0 : 1}
+      size="compact"
+      track
+    >
+      <TabsSubtleItem icon={PenLine} label="Edit" title="Edit" />
+      <TabsSubtleItem icon={BookOpen} label="Read" title="Read" />
+    </TabsSubtle>
+  );
+
   return (
     <div
       aria-label={`${name} Markdown content`}
       className="markdown-surface bg-surface-2"
+      data-hosted-header={hostedHeader || undefined}
       data-markdown-state={creationState}
       data-read-only={readOnly || undefined}
       role="document"
     >
-      {canChangeMode && (
-        <TabsSubtle
-          aria-label="Markdown mode"
-          className="markdown-mode-control"
-          iconOnly
-          onSelect={(index) => onModeChange(index === 0 ? 'writer' : 'reading')}
-          selectedIndex={mode === 'writer' ? 0 : 1}
-          size="compact"
-          track
-        >
-          <TabsSubtleItem icon={PenLine} label="Edit" title="Edit" />
-          <TabsSubtleItem icon={BookOpen} label="Read" title="Read" />
-        </TabsSubtle>
-      )}
+      <DocumentHeaderActions
+        fallback={
+          <>
+            {modeControl}
+            {!reviewBar && <div className="markdown-reading-control">{readingControl}</div>}
+          </>
+        }
+      >
+        {creationState === 'ready' && readingControl}
+        {modeControl}
+      </DocumentHeaderActions>
       {creationState === 'creating' && (
         <div className="markdown-status" role="status">
           Opening {name}
@@ -396,7 +411,7 @@ export function MarkdownDocument({
       {creationState === 'failed' && (
         <MarkdownOpenFailure onRetry={() => setAttempt((current) => current + 1)} />
       )}
-      {reviewBar ?? <div className="markdown-reading-control">{readingControl}</div>}
+      {reviewBar}
       <LinkFailureNotice failed={linkFailure.failed} onDismiss={linkFailure.dismiss} />
       <div
         className={cn('markdown-crepe', readOnly && 'markdown-crepe-readonly')}

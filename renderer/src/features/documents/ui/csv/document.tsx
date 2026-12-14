@@ -30,6 +30,7 @@ import {
 import { useDelimitedTable } from '@/features/documents/hooks/use-delimited-table';
 import { RefreshFailedBanner } from '@/features/documents/ui/banner';
 import { FilePlaceholder } from '@/features/documents/ui/file-placeholder';
+import { DocumentHeaderActions, useDocumentHeaderSlot } from '@/features/documents/ui/header-slot';
 import { PlainTextSource } from '@/features/documents/ui/source/plain-text-source';
 import { documentStatusRenderer } from '@/features/documents/ui/source/status';
 import type { DocumentViewerStatus } from '@/features/documents/ui/source/viewer';
@@ -67,6 +68,7 @@ export function CsvDocument({
   status,
   tableApi,
 }: CsvDocumentProps) {
+  const { hosted: hostedHeader } = useDocumentHeaderSlot();
   const mode = useStore(runtime.store, (state) => state.tableMode);
   const dirty = useStore(runtime.store, (state) => !!state.editor && isDocumentDirty(state.editor));
   const conflict = useStore(runtime.store, (state) => state.editor?.save.kind === 'conflict');
@@ -174,30 +176,44 @@ export function CsvDocument({
     runtime.setTableMode(next);
   };
 
+  const delimiterLabel = `${DELIMITER_NAMES[page.delimiter]}${page.editable ? '' : ' · Too large to edit as text'}`;
+  const viewSwitch = (
+    <TabsSubtle
+      aria-label="CSV view"
+      iconOnly
+      onSelect={(index) => choose(index === 0 ? 'table' : 'source')}
+      selectedIndex={shown === 'table' ? 0 : 1}
+      size="compact"
+      track
+    >
+      <TabsSubtleItem icon={Sheet} label="Table" title="Table" />
+      <TabsSubtleItem disabled={!page.editable} icon={FileCode2} label="Source" title="Source" />
+    </TabsSubtle>
+  );
+
   return (
-    <div className="flex min-h-0 flex-1 flex-col bg-surface-2" data-table-mode={shown}>
-      <div className="flex h-10 shrink-0 items-center gap-3 border-b border-border pr-[5px] pl-4">
-        <p className="min-w-0 flex-1 truncate text-caption text-muted-foreground">
-          {DELIMITER_NAMES[page.delimiter]}
-          {!page.editable && ' · Too large to edit as text'}
-        </p>
-        <TabsSubtle
-          aria-label="CSV view"
-          iconOnly
-          onSelect={(index) => choose(index === 0 ? 'table' : 'source')}
-          selectedIndex={shown === 'table' ? 0 : 1}
-          size="compact"
-          track
+    <div
+      className={`flex min-h-0 flex-1 flex-col bg-surface-2${hostedHeader ? ' border-t border-border' : ''}`}
+      data-table-mode={shown}
+    >
+      <DocumentHeaderActions
+        fallback={
+          <div className="flex h-10 shrink-0 items-center gap-3 border-b border-border pr-[5px] pl-4">
+            <p className="min-w-0 flex-1 truncate text-caption text-muted-foreground">
+              {delimiterLabel}
+            </p>
+            {viewSwitch}
+          </div>
+        }
+      >
+        <p
+          className="max-w-[16rem] truncate text-caption text-muted-foreground"
+          title={delimiterLabel}
         >
-          <TabsSubtleItem icon={Sheet} label="Table" title="Table" />
-          <TabsSubtleItem
-            disabled={!page.editable}
-            icon={FileCode2}
-            label="Source"
-            title="Source"
-          />
-        </TabsSubtle>
-      </div>
+          {delimiterLabel}
+        </p>
+        {viewSwitch}
+      </DocumentHeaderActions>
       {head.isError && <RefreshFailedBanner onRetry={() => void head.refetch()} />}
       {shown === 'table' ? (
         <DataGrid

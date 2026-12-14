@@ -61,12 +61,7 @@ export function AppearanceMenu({ appearanceApi }: { appearanceApi: AppearancePor
         />
       </Tooltip>
       <Popover.Portal>
-        <Popover.Positioner
-          align="start"
-          className="z-50 outline-none"
-          side="bottom"
-          sideOffset={6}
-        >
+        <Popover.Positioner align="end" className="z-50 outline-none" side="bottom" sideOffset={6}>
           <Popover.Popup
             aria-label="Appearance"
             className={cn(

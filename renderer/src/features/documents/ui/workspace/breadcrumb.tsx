@@ -1,10 +1,9 @@
 /** Where the document in front lives: its project, the folders under it, and
- *  its own name, in one quiet row above the page. Tabs show only a name, so
- *  this is what tells two files of one name apart. Each folder is a button
- *  that shows that folder in Files; the project and the document itself are
- *  only read. A file opened from outside the project names its directory
+ *  its own name, in the quiet 40px header row above the page. Tabs show only a
+ *  name, so this is what tells two files of one name apart. Each folder is a
+ *  button that shows that folder in Files; the project and the document itself
+ *  are only read. A file opened from outside the project names its directory
  *  and offers nothing to reveal, because the tree does not hold it. */
-import { ChevronRight } from 'lucide-react';
 import { Fragment } from 'react';
 
 import { sourceName } from '@/features/documents/domain/document';
@@ -36,9 +35,11 @@ function breadcrumbTrail(source: SourceReference): Crumb[] {
 }
 
 export function DocumentBreadcrumb({
+  className,
   onRevealFolder,
   source,
 }: {
+  className?: string | undefined;
   /** Shows a project-relative folder in Files. Absent, folders are text. */
   onRevealFolder?: ((folder: string) => void) | undefined;
   source: SourceReference;
@@ -46,15 +47,17 @@ export function DocumentBreadcrumb({
   const sizeClasses = useSize();
   const shape = useShape();
   const trail = breadcrumbTrail(source);
-  const separator = (
-    <ChevronRight aria-hidden="true" className="shrink-0 opacity-60" size={12} strokeWidth={1.75} />
-  );
+  const name = sourceName(source);
   return (
     <nav
       aria-label="Document location"
-      className={cn('flex min-w-0 shrink-0 px-3 pt-1 text-muted-foreground', sizeClasses.caption)}
+      className={cn(
+        'flex min-w-0 items-center text-muted-foreground',
+        sizeClasses.caption,
+        className,
+      )}
     >
-      <ol className="flex min-w-0 items-center gap-0.5">
+      <ol className="flex min-w-0 items-center gap-1.5">
         {trail.map(({ folder, label }, index) => (
           // The outer folders give way first, so the document's own name and
           // the folder nearest it stay readable in a narrow pane.
@@ -66,8 +69,8 @@ export function DocumentBreadcrumb({
               {folder !== undefined && onRevealFolder ? (
                 <button
                   className={cn(
-                    'min-w-0 cursor-pointer truncate px-1 py-0.5 transition-colors duration-fast hover:bg-hover hover:text-foreground',
-                    shape.chip,
+                    '-mx-1 min-w-0 cursor-pointer truncate px-1 py-0.5 leading-snug transition-colors duration-fast hover:bg-hover hover:text-foreground',
+                    shape.mark,
                     focusRing(),
                   )}
                   onClick={() => onRevealFolder(folder)}
@@ -77,19 +80,26 @@ export function DocumentBreadcrumb({
                   {label}
                 </button>
               ) : (
-                <span className="min-w-0 truncate px-1 py-0.5" title={label}>
+                <span className="min-w-0 truncate py-0.5 leading-snug" title={label}>
                   {label}
                 </span>
               )}
             </li>
-            <li aria-hidden="true" className="flex shrink-0 items-center">
-              {separator}
+            <li
+              aria-hidden="true"
+              className="flex shrink-0 items-center text-muted-foreground/40 select-none"
+            >
+              /
             </li>
           </Fragment>
         ))}
         <li className="flex min-w-0 shrink items-center">
-          <span aria-current="page" className="min-w-0 truncate px-1 py-0.5 text-foreground">
-            {sourceName(source)}
+          <span
+            aria-current="page"
+            className="min-w-0 truncate py-0.5 leading-snug font-medium text-foreground/85"
+            title={name}
+          >
+            {name}
           </span>
         </li>
       </ol>

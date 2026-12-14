@@ -21,6 +21,7 @@ import {
 import { retainDocumentTabIds } from '@/features/documents/domain/retained-tabs';
 import type { DocumentSelection } from '@/features/documents/domain/selection';
 import { useDocumentTabs } from '@/features/documents/hooks/use-document-tabs';
+import { DocumentHeaderSlotProvider } from '@/features/documents/ui/header-slot';
 import { DocumentSource } from '@/features/documents/ui/source/document';
 import { documentViewerEntry } from '@/features/documents/ui/source/registry';
 import type {
@@ -102,6 +103,7 @@ export function DocumentWorkspace({
   const openFailure = useStore(runtime.store, (state) => state.openFailure);
   const closeDecision = useStore(runtime.store, (state) => state.closeDecision);
   const { activeTab, activeTabId, tabs } = useDocumentTabs(runtime);
+  const [headerActions, setHeaderActions] = useState<HTMLDivElement | null>(null);
   const [retention, setRetention] = useState<{ ids: string[]; runtime: DocumentTabsRuntime }>(
     () => ({
       ids: [],
@@ -157,46 +159,51 @@ export function DocumentWorkspace({
         key={tab.id}
         role="region"
       >
-        <DocumentReadingSurface
-          onInputActivity={onInputActivity}
-          runtime={document}
-          history={runtime.history}
-          active={active && !hidden}
-          onRead={() =>
-            recordUsage?.({
-              event: 'document_engaged',
-              activity: 'read',
-              format: documentViewerFormat(tab.source.path),
-            })
-          }
-        >
-          <DocumentSource
-            active={active && !hidden}
-            assetApi={assetApi}
-            docxPreviewApi={docxPreviewApi}
-            genericPreviewApi={genericPreviewApi}
-            navigation={runtime.navigation}
-            onAskAgent={onAskAgent}
-            referencedPassages={referencedPassages}
-            onNavigate={onNavigate}
-            onOpenExternal={onOpenExternal}
-            onOpenPrepared={onOpenPrepared}
-            onReveal={onReveal}
-            renderPreparation={renderPreparation}
-            renderReadingControl={renderReadingControl}
-            revealLabel={revealLabel}
+        <DocumentHeaderSlotProvider container={headerActions} isFront={!hidden}>
+          <DocumentReadingSurface
+            onInputActivity={onInputActivity}
             runtime={document}
-            sourceApi={sourceApi}
-            tableApi={tableApi}
-            viewers={viewers}
-          />
-        </DocumentReadingSurface>
+            history={runtime.history}
+            active={active && !hidden}
+            onRead={() =>
+              recordUsage?.({
+                event: 'document_engaged',
+                activity: 'read',
+                format: documentViewerFormat(tab.source.path),
+              })
+            }
+          >
+            <DocumentSource
+              active={active && !hidden}
+              assetApi={assetApi}
+              docxPreviewApi={docxPreviewApi}
+              genericPreviewApi={genericPreviewApi}
+              navigation={runtime.navigation}
+              onAskAgent={onAskAgent}
+              referencedPassages={referencedPassages}
+              onNavigate={onNavigate}
+              onOpenExternal={onOpenExternal}
+              onOpenPrepared={onOpenPrepared}
+              onReveal={onReveal}
+              renderPreparation={renderPreparation}
+              renderReadingControl={renderReadingControl}
+              revealLabel={revealLabel}
+              runtime={document}
+              sourceApi={sourceApi}
+              tableApi={tableApi}
+              viewers={viewers}
+            />
+          </DocumentReadingSurface>
+        </DocumentHeaderSlotProvider>
       </div>
     );
   };
 
   return (
-    <section aria-label="Document workspace" className="relative flex h-full min-h-0 flex-col">
+    <section
+      aria-label="Document workspace"
+      className="relative flex h-full min-h-0 flex-col bg-surface-2"
+    >
       <DiscardDraftDialog
         onCancel={runtime.dismissCloseDecision}
         onConfirm={() => void runtime.closeWithoutSaving()}
@@ -214,21 +221,28 @@ export function DocumentWorkspace({
           </FloatingNotice>
         </FloatingNotices>
       )}
+      {activeTab && (
+        // Matches the Chat pane's 40px header across the seam: location trail on
+        // the left, the active viewer's controls on the right in the titlebar
+        // toggle's column.
+        <div className="relative flex h-10 shrink-0 items-center gap-3 bg-surface-2 pr-[5px] pl-4">
+          <DocumentBreadcrumb
+            className="min-w-0 flex-1"
+            onRevealFolder={
+              // The same scope rule as the tree following the document in front.
+              folderReveal?.folderPath === activeTab.source.folderPath
+                ? folderReveal.reveal
+                : undefined
+            }
+            source={activeTab.source}
+          />
+          <div className="flex shrink-0 items-center gap-1.5" ref={setHeaderActions} />
+        </div>
+      )}
       {searchNotice && (
         <NoticeStrip onDismiss={runtime.navigation.dismissSearchNotice} role="status">
           {activeFindable ? searchNotice : SEARCH_NOTICES[searchPurpose].unavailable}
         </NoticeStrip>
-      )}
-      {activeTab && (
-        <DocumentBreadcrumb
-          onRevealFolder={
-            // The same scope rule as the tree following the document in front.
-            folderReveal?.folderPath === activeTab.source.folderPath
-              ? folderReveal.reveal
-              : undefined
-          }
-          source={activeTab.source}
-        />
       )}
       {retainedIds.map((tabId) => renderDocument(tabId, tabId !== activeTabId))}
       {activeTab &&

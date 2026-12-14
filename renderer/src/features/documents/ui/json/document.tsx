@@ -25,6 +25,7 @@ import {
   type JsonTreeAnalysis,
 } from '@/features/documents/domain/json-source';
 import { useCodeEditorSession } from '@/features/documents/ui/code-editor/use-editor-session';
+import { DocumentHeaderActions } from '@/features/documents/ui/header-slot';
 
 import { createJsonSourceEditor } from './source-editor';
 import { JsonTree } from './tree';
@@ -97,6 +98,34 @@ export function JsonDocument({
     if (pane !== activePane) runtime.setJsonSession({ viewMode: pane });
   };
 
+  const issueBadge = !analysis.available && (
+    <span
+      className="block max-w-[16rem] truncate text-caption text-destructive"
+      role="status"
+      title={analysis.message}
+    >
+      {sourceIssueLabel(analysis)}
+    </span>
+  );
+  const viewSwitch = (
+    <TabsSubtle
+      aria-label="JSON view"
+      iconOnly
+      onSelect={(index) => choosePane(index === 0 ? 'tree' : 'source')}
+      selectedIndex={activePane === 'tree' ? 0 : 1}
+      size="compact"
+      track
+    >
+      <TabsSubtleItem
+        disabled={!analysis.available}
+        icon={ListTree}
+        label="Preview"
+        title="Preview"
+      />
+      <TabsSubtleItem icon={FileCode2} label="Source" title="Source" />
+    </TabsSubtle>
+  );
+
   return (
     <div
       aria-label={`${name} JSON content`}
@@ -105,42 +134,26 @@ export function JsonDocument({
       ref={rootRef}
       role="document"
     >
-      {/* The 40px row puts the view control where Markdown's mode control
-          sits: centred 20px below the pane top, in the panel toggle's column. */}
-      <div className="flex h-10 shrink-0 items-center gap-3 pr-[5px] pl-3">
-        <div className="min-w-0 flex-1">
-          {/* Not a `FailureLine`: this is a standing badge for the state the
-              open document is in, not a refusal of something the reader just
-              did. It keeps the attention colour because the document really
-              does have a problem, and the polite role because it is restated
-              on every switch to a broken file rather than raised once. */}
-          {!analysis.available && (
-            <span
-              className="block truncate text-caption text-destructive"
-              role="status"
-              title={analysis.message}
-            >
-              {sourceIssueLabel(analysis)}
-            </span>
-          )}
-        </div>
-        <TabsSubtle
-          aria-label="JSON view"
-          iconOnly
-          onSelect={(index) => choosePane(index === 0 ? 'tree' : 'source')}
-          selectedIndex={activePane === 'tree' ? 0 : 1}
-          size="compact"
-          track
-        >
-          <TabsSubtleItem
-            disabled={!analysis.available}
-            icon={ListTree}
-            label="Preview"
-            title="Preview"
-          />
-          <TabsSubtleItem icon={FileCode2} label="Source" title="Source" />
-        </TabsSubtle>
-      </div>
+      <DocumentHeaderActions
+        fallback={
+          /* The 40px row puts the view control where Markdown's mode control
+             sits: centred 20px below the pane top, in the panel toggle's column. */
+          <div className="flex h-10 shrink-0 items-center gap-3 pr-[5px] pl-3">
+            <div className="min-w-0 flex-1">
+              {/* Not a `FailureLine`: this is a standing badge for the state the
+                  open document is in, not a refusal of something the reader just
+                  did. It keeps the attention colour because the document really
+                  does have a problem, and the polite role because it is restated
+                  on every switch to a broken file rather than raised once. */}
+              {issueBadge}
+            </div>
+            {viewSwitch}
+          </div>
+        }
+      >
+        {issueBadge}
+        {viewSwitch}
+      </DocumentHeaderActions>
 
       <JsonTree
         hidden={activePane !== 'tree'}
