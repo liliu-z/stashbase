@@ -27,6 +27,13 @@ Playback depends on codecs. Previewability, content editing, file mutation, and
 retrieval are independent capabilities. The [glossary](../glossary.md#format-capability)
 defines those distinctions; [Project Context](project-context.md) owns preparation.
 
+Fenced `mermaid` blocks in Markdown documents render through the same diagram
+viewer as Chat (zoom, pan, fullscreen preview, and raw-source Copy). In Read
+mode they offer a source toggle; in Edit mode they expand into the live source
+editor on Edit, double-click, or caret entry and collapse back when focus leaves
+or Escape is pressed. Invalid syntax falls back to raw source without altering
+the file.
+
 JSON opens as a read-only outline of keys, values, and types. **Preview /
 Source** switches to the source text, which is where JSON is edited; the switch
 keeps the source's undo history and the outline's selection. JSON that is empty,

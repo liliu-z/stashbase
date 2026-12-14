@@ -169,31 +169,35 @@ const ARROWS = {
 } as const;
 
 /**
- * Native caret motion skips a rendered formula. An arrow at the edge of the
- * adjacent textblock enters its source instead, mirroring CodeMirror's exit.
+ * Native caret motion skips a rendered preview block. An arrow at the edge of
+ * the adjacent textblock enters its source instead, mirroring CodeMirror's exit.
  */
-function enterFormula(view: EditorView, event: KeyboardEvent): boolean {
-  const direction = ARROWS[event.key as keyof typeof ARROWS];
-  const { selection } = view.state;
-  if (
-    !direction ||
-    event.shiftKey ||
-    event.altKey ||
-    event.ctrlKey ||
-    event.metaKey ||
-    !(selection instanceof TextSelection) ||
-    !selection.empty ||
-    !view.endOfTextblock(direction)
-  )
-    return false;
-  const forward = direction === 'down' || direction === 'right';
-  const { $head } = selection;
-  const edge = view.state.doc.resolve(forward ? $head.after() : $head.before());
-  const target = Selection.findFrom(edge, forward ? 1 : -1);
-  if (!(target instanceof TextSelection) || !isMath(target.$head.parent)) return false;
-  view.dispatch(view.state.tr.setSelection(target).scrollIntoView());
-  return true;
+export function createCodeBlockArrowEntry(matches: (node: ProseMirrorNode) => boolean) {
+  return (view: EditorView, event: KeyboardEvent): boolean => {
+    const direction = ARROWS[event.key as keyof typeof ARROWS];
+    const { selection } = view.state;
+    if (
+      !direction ||
+      event.shiftKey ||
+      event.altKey ||
+      event.ctrlKey ||
+      event.metaKey ||
+      !(selection instanceof TextSelection) ||
+      !selection.empty ||
+      !view.endOfTextblock(direction)
+    )
+      return false;
+    const forward = direction === 'down' || direction === 'right';
+    const { $head } = selection;
+    const edge = view.state.doc.resolve(forward ? $head.after() : $head.before());
+    const target = Selection.findFrom(edge, forward ? 1 : -1);
+    if (!(target instanceof TextSelection) || !matches(target.$head.parent)) return false;
+    view.dispatch(view.state.tr.setSelection(target).scrollIntoView());
+    return true;
+  };
 }
+
+const enterFormula = createCodeBlockArrowEntry(isMath);
 
 /** Register after codeMirror so non-math blocks keep their existing view. */
 export function mathBlocks() {

@@ -35,6 +35,7 @@ import { writeToClipboard } from '@/shared/ui/clipboard';
 import { watchMarkdownChanges } from './changes';
 import { listItemSemantics } from './list-items';
 import { math } from './math';
+import { createMermaidPortalRegistry, MermaidBlockPortals, mermaidBlocks } from './mermaid-blocks';
 import { MarkdownOpenFailure } from './open-failure';
 
 import '@milkdown/crepe/theme/common/style.css';
@@ -133,6 +134,7 @@ export function MarkdownDocument({
   const [headings, setHeadings] = useState<DocumentHeading[]>([]);
   const linkFailure = useDocumentLinks(hostRef, source, onNavigate, onOpenExternal);
   const [wordCounter] = useState(createWordCounter);
+  const [mermaidRegistry] = useState(createMermaidPortalRegistry);
   const {
     active: reviewActive,
     attach: attachReview,
@@ -189,7 +191,8 @@ export function MarkdownDocument({
       .addFeature(toolbar, selectionToolbar({ askAgent: askAgentRun }))
       .addFeature(table)
       .addFeature(codeMirror, { copyText: 'Copy code', languages })
-      .addFeature(math);
+      .addFeature(math)
+      .addFeature(mermaidBlocks(mermaidRegistry));
     editor.editor.config((ctx) =>
       ctx.update(editorViewOptionsCtx, (previous) => ({
         ...previous,
@@ -260,9 +263,19 @@ export function MarkdownDocument({
         refreshHeadingsRef.current = () => undefined;
       }
       stopCreation();
+      mermaidRegistry.clear();
       releaseHeldEdits();
     };
-  }, [askAgentRun, attachHighlights, attachReview, attempt, navigation, tabId, wordCounter]);
+  }, [
+    askAgentRun,
+    attachHighlights,
+    attachReview,
+    attempt,
+    mermaidRegistry,
+    navigation,
+    tabId,
+    wordCounter,
+  ]);
 
   useEffect(() => {
     editorRef.current?.setReadonly(readOnly);
@@ -390,6 +403,7 @@ export function MarkdownDocument({
         data-review-reversed={reviewReversed || undefined}
         ref={hostRef}
       />
+      <MermaidBlockPortals registry={mermaidRegistry} />
       {creationState === 'ready' && <WordCount counter={wordCounter} />}
     </div>
   );

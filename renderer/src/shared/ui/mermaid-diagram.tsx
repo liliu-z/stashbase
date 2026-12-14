@@ -1,5 +1,5 @@
 /** Shared Mermaid diagram renderer with lazy loading, theme tracking, zoom/pan, and fullscreen preview. */
-import { Code2, Expand, Eye, Maximize2, Minus, Plus } from 'lucide-react';
+import { Code2, Expand, Eye, Maximize2, Minus, PenLine, Plus } from 'lucide-react';
 import { type ReactNode, useEffect, useId, useMemo, useRef, useState } from 'react';
 
 import { ChatMessageAction } from '@/components/ui/chat-message';
@@ -50,6 +50,108 @@ function scaledContainerStyle(
   };
 }
 
+export interface MermaidFullscreenDialogProps {
+  open: boolean;
+  onOpenChange(open: boolean): void;
+  svg: string | null;
+  naturalWidth: number | null;
+}
+
+/** Fullscreen zoom/pan Mermaid dialog, usable either inline by `MermaidDiagram`
+ *  or hoisted outside ProseMirror when `MermaidDiagram` is portaled into an editor. */
+export function MermaidFullscreenDialog({
+  open,
+  onOpenChange,
+  svg,
+  naturalWidth,
+}: MermaidFullscreenDialogProps) {
+  const shape = useShape();
+  const modal = useDiagramViewport();
+  const { fit } = modal;
+
+  useEffect(() => {
+    if (open) fit();
+  }, [open, fit]);
+
+  return (
+    <Dialog modal onOpenChange={onOpenChange} open={open}>
+      <DialogContent
+        className="flex h-[calc(100%-2rem)] max-w-[calc(100%-2rem)] flex-col overflow-hidden p-0"
+        initialFocus="panel"
+        onKeyDown={(event) => {
+          if (event.key === '+' || event.key === '=') modal.zoomBy(ZOOM_STEP);
+          else if (event.key === '-') modal.zoomBy(1 / ZOOM_STEP);
+          else if (event.key === '0') modal.resetZoom();
+          else if (modal.canPan && event.key.startsWith('Arrow')) {
+            event.preventDefault();
+            const step = 48;
+            modal.panBy(
+              event.key === 'ArrowLeft' ? step : event.key === 'ArrowRight' ? -step : 0,
+              event.key === 'ArrowUp' ? step : event.key === 'ArrowDown' ? -step : 0,
+            );
+          }
+        }}
+      >
+        <DialogTitle className="sr-only">Mermaid diagram preview</DialogTitle>
+        <DialogDescription className="sr-only">
+          Use zoom controls or Ctrl+wheel to zoom, and drag or use arrow keys to pan.
+        </DialogDescription>
+        <ViewerToolbar label="Diagram zoom controls">
+          <ViewerToolbarButton label="Zoom out" onClick={() => modal.zoomBy(1 / ZOOM_STEP)}>
+            <Minus aria-hidden="true" />
+          </ViewerToolbarButton>
+          <button
+            aria-label="Reset zoom"
+            className={cn(
+              'px-1.5 font-sans text-ui-12 leading-6 text-foreground tabular-nums transition-colors hover:bg-muted',
+              shape.item,
+            )}
+            onClick={modal.resetZoom}
+            title="Reset zoom (100%)"
+            type="button"
+          >
+            {Math.round(modal.scale * 100)}%
+          </button>
+          <ViewerToolbarButton label="Zoom in" onClick={() => modal.zoomBy(ZOOM_STEP)}>
+            <Plus aria-hidden="true" />
+          </ViewerToolbarButton>
+          <ViewerToolbarButton
+            active={modal.fitToView}
+            aria-pressed={modal.fitToView}
+            label="Fit to view"
+            onClick={modal.fit}
+          >
+            <Maximize2 aria-hidden="true" />
+          </ViewerToolbarButton>
+        </ViewerToolbar>
+        <div
+          className={cn(
+            'grid min-h-0 flex-1 touch-none place-items-center overflow-auto bg-surface-1 p-6 pt-16',
+            modal.canPan ? 'cursor-grab active:cursor-grabbing' : 'cursor-default',
+          )}
+          data-testid="mermaid-fullscreen-stage"
+          ref={modal.setStage}
+          {...modal.pointerHandlers}
+        >
+          {open && svg && (
+            <div
+              className={cn(
+                'mx-auto [&_p]:m-0 [&_svg]:block [&_svg]:h-auto',
+                modal.fitToView
+                  ? '[&_svg]:mx-auto [&_svg]:max-w-full'
+                  : 'max-w-none [&_svg]:w-full [&_svg]:max-w-none!',
+              )}
+              // Safe: Mermaid renders with `securityLevel: 'strict'` (DOMPurify).
+              dangerouslySetInnerHTML={{ __html: svg }}
+              style={scaledContainerStyle(modal.fitToView, modal.scale, naturalWidth)}
+            />
+          )}
+        </div>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
 export interface MermaidDiagramProps {
   /** Raw Mermaid diagram definition. */
   source: string;
@@ -57,6 +159,12 @@ export interface MermaidDiagramProps {
   fallback: ReactNode;
   /** Optional action buttons (such as Copy) placed alongside the source/diagram toggle. */
   actions?: ReactNode;
+  /** When provided (e.g. in editable Documents mode), replaces the read-only source
+   *  toggle with an Edit action and triggers on double-clicking the diagram stage. */
+  onEditSource?: (() => void) | undefined;
+  /** Optional external fullscreen host (e.g. hoisted outside a ProseMirror editor). */
+  expanded?: boolean | undefined;
+  onExpand?: ((svg: string, naturalWidth: number | null) => void) | undefined;
   className?: string;
   /** Preserves Markdown source-range attributes for transcript selection-copy. */
   [attribute: `data-markdown-${string}`]: unknown;
@@ -68,6 +176,9 @@ export function MermaidDiagram({
   source,
   fallback,
   actions,
+  onEditSource,
+  expanded,
+  onExpand,
   className,
   ...rest
 }: MermaidDiagramProps) {
@@ -82,7 +193,7 @@ export function MermaidDiagram({
   const lastThemeRef = useRef(isDark);
 
   const inline = useDiagramViewport();
-  const modal = useDiagramViewport();
+  const isExpanded = onExpand ? Boolean(expanded) : fullscreenOpen;
 
   const naturalWidth = useMemo(() => (svg ? parseSvgNaturalWidth(svg) : null), [svg]);
 
@@ -212,12 +323,21 @@ export function MermaidDiagram({
           <ChatMessageAction
             icon={Expand}
             label="Expand diagram"
-            onClick={() => {
-              modal.fit();
-              setFullscreenOpen(true);
+            onClick={(event) => {
+              event.stopPropagation();
+              if (onExpand) onExpand(svg, naturalWidth);
+              else setFullscreenOpen(true);
             }}
           />
-          <ChatMessageAction icon={Code2} label="View source" onClick={() => setShowSource(true)} />
+          {onEditSource ? (
+            <ChatMessageAction icon={PenLine} label="Edit diagram" onClick={onEditSource} />
+          ) : (
+            <ChatMessageAction
+              icon={Code2}
+              label="View source"
+              onClick={() => setShowSource(true)}
+            />
+          )}
           {actions}
         </div>
         <div
@@ -226,10 +346,11 @@ export function MermaidDiagram({
             inline.canPan ? 'cursor-grab active:cursor-grabbing' : 'cursor-default',
           )}
           data-testid="mermaid-stage"
+          onDoubleClick={onEditSource}
           ref={inline.setStage}
           {...inline.pointerHandlers}
         >
-          {!fullscreenOpen && (
+          {!isExpanded && (
             <div
               className={cn(
                 'mx-auto [&_p]:m-0 [&_svg]:block [&_svg]:h-auto',
@@ -245,79 +366,14 @@ export function MermaidDiagram({
         </div>
       </div>
 
-      <Dialog modal onOpenChange={setFullscreenOpen} open={fullscreenOpen}>
-        <DialogContent
-          className="flex h-[calc(100%-2rem)] max-w-[calc(100%-2rem)] flex-col overflow-hidden p-0"
-          initialFocus="panel"
-          onKeyDown={(event) => {
-            if (event.key === '+' || event.key === '=') modal.zoomBy(ZOOM_STEP);
-            else if (event.key === '-') modal.zoomBy(1 / ZOOM_STEP);
-            else if (event.key === '0') modal.resetZoom();
-            else if (modal.canPan && event.key.startsWith('Arrow')) {
-              event.preventDefault();
-              const step = 48;
-              modal.panBy(
-                event.key === 'ArrowLeft' ? step : event.key === 'ArrowRight' ? -step : 0,
-                event.key === 'ArrowUp' ? step : event.key === 'ArrowDown' ? -step : 0,
-              );
-            }
-          }}
-        >
-          <DialogTitle className="sr-only">Mermaid diagram preview</DialogTitle>
-          <DialogDescription className="sr-only">
-            Use zoom controls or Ctrl+wheel to zoom, and drag or use arrow keys to pan.
-          </DialogDescription>
-          <ViewerToolbar label="Diagram zoom controls">
-            <ViewerToolbarButton label="Zoom out" onClick={() => modal.zoomBy(1 / ZOOM_STEP)}>
-              <Minus aria-hidden="true" />
-            </ViewerToolbarButton>
-            <button
-              aria-label="Reset zoom"
-              className={cn(
-                'px-1.5 font-sans text-ui-12 leading-6 text-foreground tabular-nums transition-colors hover:bg-muted',
-                shape.item,
-              )}
-              onClick={modal.resetZoom}
-              title="Reset zoom (100%)"
-              type="button"
-            >
-              {Math.round(modal.scale * 100)}%
-            </button>
-            <ViewerToolbarButton label="Zoom in" onClick={() => modal.zoomBy(ZOOM_STEP)}>
-              <Plus aria-hidden="true" />
-            </ViewerToolbarButton>
-            <ViewerToolbarButton
-              active={modal.fitToView}
-              aria-pressed={modal.fitToView}
-              label="Fit to view"
-              onClick={modal.fit}
-            >
-              <Maximize2 aria-hidden="true" />
-            </ViewerToolbarButton>
-          </ViewerToolbar>
-          <div
-            className={cn(
-              'grid min-h-0 flex-1 touch-none place-items-center overflow-auto bg-surface-1 p-6 pt-16',
-              modal.canPan ? 'cursor-grab active:cursor-grabbing' : 'cursor-default',
-            )}
-            data-testid="mermaid-fullscreen-stage"
-            ref={modal.setStage}
-            {...modal.pointerHandlers}
-          >
-            <div
-              className={cn(
-                'mx-auto [&_p]:m-0 [&_svg]:block [&_svg]:h-auto',
-                modal.fitToView
-                  ? '[&_svg]:mx-auto [&_svg]:max-w-full'
-                  : 'max-w-none [&_svg]:w-full [&_svg]:max-w-none!',
-              )}
-              // Safe: Mermaid renders with `securityLevel: 'strict'` (DOMPurify).
-              dangerouslySetInnerHTML={{ __html: svg }}
-              style={scaledContainerStyle(modal.fitToView, modal.scale, naturalWidth)}
-            />
-          </div>
-        </DialogContent>
-      </Dialog>
+      {!onExpand && (
+        <MermaidFullscreenDialog
+          naturalWidth={naturalWidth}
+          onOpenChange={setFullscreenOpen}
+          open={fullscreenOpen}
+          svg={svg}
+        />
+      )}
     </>
   );
 }

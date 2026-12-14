@@ -143,6 +143,29 @@ describe('MermaidDiagram', () => {
     expect(screen.getByTestId('toggle-svg')).toBeTruthy();
   });
 
+  it('shows Edit diagram instead of View source when onEditSource is provided', async () => {
+    const user = userEvent.setup();
+    const onEditSource = vi.fn();
+    mermaidRender.mockResolvedValueOnce({ svg: '<svg data-testid="editable-svg" />' });
+
+    render(
+      <MermaidDiagram
+        source="flowchart TD\nA --> B"
+        fallback={<pre>fallback</pre>}
+        onEditSource={onEditSource}
+      />,
+    );
+
+    await waitFor(() => expect(screen.getByTestId('editable-svg')).toBeTruthy());
+    expect(screen.queryByRole('button', { name: 'View source' })).toBeNull();
+
+    await user.click(screen.getByRole('button', { name: 'Edit diagram' }));
+    expect(onEditSource).toHaveBeenCalledTimes(1);
+
+    fireEvent.doubleClick(screen.getByTestId('mermaid-stage'));
+    expect(onEditSource).toHaveBeenCalledTimes(2);
+  });
+
   it('ignores stale render results after unmount or source update', async () => {
     let resolveFirst!: (value: { svg: string }) => void;
     mermaidRender

@@ -460,7 +460,7 @@ Host/services: `electron/project/dialog.ts`, `electron/project/preload.ts`, `ser
 The [Documents design](../design-docs/journeys/documents.md) owns navigation, continuity,
 and recovery behavior; the evidence below establishes its exercised paths.
 
-**Implementation:** Renderer: `renderer/src/features/documents/ui/source/registry.tsx`, `renderer/src/features/documents/application/document-runtime.ts`, `renderer/src/features/documents/ui/markdown/document.tsx`.
+**Implementation:** Renderer: `renderer/src/features/documents/ui/source/registry.tsx`, `renderer/src/features/documents/application/document-runtime.ts`, `renderer/src/features/documents/ui/markdown/document.tsx`, `renderer/src/features/documents/ui/markdown/mermaid-blocks.tsx`.
 The Markdown reading bar composes the Settings-owned
 `renderer/src/features/settings/ui/appearance/appearance-menu.tsx`; durable
 font and text-size preferences cross `shared/protocols/http/appearance.ts` to

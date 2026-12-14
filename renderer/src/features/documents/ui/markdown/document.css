@@ -315,6 +315,31 @@ html[data-focus-mode='on'] .markdown-crepe:focus-within .ProseMirror > :not(.is-
   display: none;
 }
 
+/* Mermaid blocks render through the shared diagram viewer and expand into
+   CodeMirror only when edited, keeping language tools so a fence can change. */
+.markdown-crepe .stashbase-mermaid-block {
+  min-width: 0;
+  margin: 0.75em 0;
+}
+
+.markdown-crepe .stashbase-mermaid-block-preview:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+  border-radius: var(--shape-card-radius, 12px);
+}
+
+.markdown-crepe .stashbase-mermaid-block-source {
+  padding: 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--shape-input-radius, 8px);
+  background: var(--muted);
+}
+
+.markdown-crepe .stashbase-mermaid-block-source .milkdown-code-block {
+  margin: 0;
+  padding: 0;
+}
+
 /* One family for headings and prose, so hierarchy comes from size alone; the
    serif's optical-size axis also gives large headings a tighter display cut. */
 .markdown-crepe .milkdown .ProseMirror :is(h1, h2, h3, h4, h5, h6) {
