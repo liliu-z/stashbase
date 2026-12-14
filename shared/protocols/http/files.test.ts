@@ -10,6 +10,8 @@ import {
   documentTextSourceRequestSchema,
   documentTextSourceResponseSchema,
   genericFilePreviewResponseSchema,
+  MAX_TEXT_SOURCE_BYTES,
+  utf8ByteLength,
   workspaceCreateEntryRequestSchema,
   workspaceDeleteEntryResponseSchema,
   workspaceEntryPathResponseSchema,
@@ -319,6 +321,38 @@ test('document text overwrite requires an explicit conflict decision', () => {
       content: '# Editor draft\n',
       folderPath: '/project/notes',
       path: 'drafts/plan.md',
+    }).success,
+    false,
+  );
+});
+
+test('bounded source text enforces UTF-8 bytes rather than UTF-16 code units', () => {
+  assert.equal(utf8ByteLength('abc'), 3);
+  assert.equal(utf8ByteLength('é'), 2);
+  assert.equal(utf8ByteLength('汉'), 3);
+  assert.equal(utf8ByteLength('🚀'), 4);
+
+  const cjkBase = '汉'.repeat(Math.floor(MAX_TEXT_SOURCE_BYTES / 3));
+  const atLimit = `${cjkBase}ab`;
+  const overLimit = `${cjkBase}abc`;
+  assert.equal(utf8ByteLength(atLimit), MAX_TEXT_SOURCE_BYTES);
+  assert.equal(utf8ByteLength(overLimit), MAX_TEXT_SOURCE_BYTES + 1);
+
+  assert.equal(
+    documentTextSaveRequestSchema.safeParse({
+      baseVersion: 'sha256:v1',
+      content: atLimit,
+      folderPath: '/project/notes',
+      path: 'cjk.md',
+    }).success,
+    true,
+  );
+  assert.equal(
+    documentTextSaveRequestSchema.safeParse({
+      baseVersion: 'sha256:v1',
+      content: overLimit,
+      folderPath: '/project/notes',
+      path: 'cjk.md',
     }).success,
     false,
   );

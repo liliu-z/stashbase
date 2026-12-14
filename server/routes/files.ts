@@ -6,8 +6,10 @@ import express from 'express';
 import {
   createTextExclusiveAsync,
   fileVersionAsync,
+  MAX_TEXT_READ_BYTES,
   pathExistsAsync,
   resolveExistingAsync,
+  textWriteSizeError,
 } from '../active-file-operations.ts';
 import { getCurrentFolderBasename, resolveSafeAsync, sanitizeFilename } from '../file-paths.ts';
 import { listFilesAndFoldersAsync } from '../file-listing.ts';
@@ -103,6 +105,14 @@ async function handleWriteFile(req: express.Request, res: express.Response): Pro
     ? (req.body ?? {}).baseVersion
     : undefined;
   const rawFolder = typeof req.query.folder === 'string' ? req.query.folder : '';
+
+  if (typeof content === 'string') {
+    const contentBytes = Buffer.byteLength(content, 'utf8');
+    if (contentBytes > MAX_TEXT_READ_BYTES) {
+      sendError(res, textWriteSizeError(contentBytes, MAX_TEXT_READ_BYTES));
+      return;
+    }
+  }
 
   if (rawFolder) {
     const overwrite = (req.body ?? {}).overwrite === true;

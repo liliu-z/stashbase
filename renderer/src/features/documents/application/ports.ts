@@ -147,12 +147,14 @@ export interface DocumentTurnChangesPort {
 export type DocumentTurnChangesError = FeatureError<'expired'>;
 export const DocumentTurnChangesError = featureErrorClass<'expired'>('DocumentTurnChangesError');
 
-export type DocumentSourceFailureKind = FeatureFailureKind<'unsupported-encoding' | 'missing'>;
+export type DocumentSourceFailureKind = FeatureFailureKind<
+  'unsupported-encoding' | 'missing' | 'too-large'
+>;
 
-export type DocumentSourceError = FeatureError<'unsupported-encoding' | 'missing'>;
-export const DocumentSourceError = featureErrorClass<'unsupported-encoding' | 'missing'>(
-  'DocumentSourceError',
-);
+export type DocumentSourceError = FeatureError<'unsupported-encoding' | 'missing' | 'too-large'>;
+export const DocumentSourceError = featureErrorClass<
+  'unsupported-encoding' | 'missing' | 'too-large'
+>('DocumentSourceError');
 
 export type DelimitedTableFailureKind = FeatureFailureKind<'missing'>;
 
@@ -178,11 +180,11 @@ export type DocxPreviewFailureKind = FeatureFailureKind<'timeout'>;
 export type DocxPreviewError = FeatureError<'timeout'>;
 export const DocxPreviewError = featureErrorClass<'timeout'>('DocxPreviewError');
 
-export type DocumentSaveFailureKind = FeatureFailureKind<'conflict' | 'missing'>;
+export type DocumentSaveFailureKind = FeatureFailureKind<'conflict' | 'missing' | 'too-large'>;
 
 /** The only failure that carries state: a conflict reports the version the
  *  server holds so the editor can offer an overwrite against a known base. */
-export class DocumentSaveError extends FeatureError<'conflict' | 'missing'> {
+export class DocumentSaveError extends FeatureError<'conflict' | 'missing' | 'too-large'> {
   readonly currentVersion: string | null;
 
   constructor(

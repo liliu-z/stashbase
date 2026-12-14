@@ -5,7 +5,8 @@ import os from 'node:os';
 import path from 'node:path';
 import test, { after } from 'node:test';
 import { runWithFolderRoot } from './folder.ts';
-import { saveFileContent } from './file-save.ts';
+import { saveFileContent, saveTextFileContent } from './file-save.ts';
+import { createTextExclusiveAsync, MAX_TEXT_READ_BYTES } from './active-file-operations.ts';
 import { readTextSnapshotAsync, textVersion } from './text-file-transaction.ts';
 import { applyRenamePlanAsync, planRenameLinksAsync } from './links.ts';
 import { DIRECTORY_LINK } from './__tests__/filesystem-links.ts';
@@ -165,5 +166,72 @@ test('an absent-version save creates a sibling but never replaces a concurrently
     await assert.rejects(saveFileContent('raced.json', '{}', { baseVersion: 'absent' }), { code: 'FILE_CHANGED' });
     fs.symlinkSync(path.join(root, '..'), path.join(root, 'outside'), DIRECTORY_LINK);
     await assert.rejects(saveFileContent('outside/forbidden.json', '{}', { baseVersion: 'absent' }));
+  });
+});
+
+test('a 255-byte filename completes create, read, edit, save, agent write, and reopen without ENAMETOOLONG', async () => {
+  const root = folder();
+  const maxName = `${'a'.repeat(252)}.md`;
+  assert.equal(Buffer.byteLength(maxName, 'utf8'), 255);
+  await runWithFolderRoot(root, async () => {
+    assert.equal(await createTextExclusiveAsync(maxName, '# Initial\n'), true);
+    const opened = await readTextSnapshotAsync(maxName);
+    assert.ok(opened);
+    assert.equal(opened.content, '# Initial\n');
+
+    const edited = await saveFileContent(maxName, '# Edited by user\n', { baseVersion: opened.version });
+    assert.equal(edited.changed, true);
+
+    const agentSaved = await saveTextFileContent(maxName, '# Edited by agent\n', { baseVersion: edited.version });
+    assert.equal(agentSaved.changed, true);
+
+    const reopened = await readTextSnapshotAsync(maxName);
+    assert.equal(reopened?.content, '# Edited by agent\n');
+    assert.equal(reopened?.version, agentSaved.version);
+    assert.deepEqual(fs.readdirSync(root), [maxName]);
+  });
+});
+
+test('UTF-8 byte ceiling stays consistent across save, CRLF preservation, and reopen', async () => {
+  const root = folder();
+  // Each '汉' is 3 UTF-8 bytes; 2_796_202 * 3 = 8_388_606 bytes (MAX_TEXT_READ_BYTES - 2).
+  const cjkBase = '汉'.repeat(Math.floor(MAX_TEXT_READ_BYTES / 3));
+  const atLimit = `${cjkBase}ab`;
+  const overLimit = `${cjkBase}abc`;
+  assert.equal(Buffer.byteLength(atLimit, 'utf8'), MAX_TEXT_READ_BYTES);
+  assert.equal(Buffer.byteLength(overLimit, 'utf8'), MAX_TEXT_READ_BYTES + 1);
+
+  await runWithFolderRoot(root, async () => {
+    // 1. Exactly 8 MiB UTF-8 saves, reopens, and can be shortened.
+    const savedAtLimit = await saveFileContent('cjk.md', atLimit);
+    const reopened = await readTextSnapshotAsync('cjk.md');
+    assert.equal(reopened?.version, savedAtLimit.version);
+    assert.equal(Buffer.byteLength(reopened?.content ?? '', 'utf8'), MAX_TEXT_READ_BYTES);
+
+    // 2. 8 MiB + 1 UTF-8 byte is refused BEFORE touching disk, preserving the previous file.
+    await assert.rejects(
+      saveFileContent('cjk.md', overLimit, { baseVersion: savedAtLimit.version }),
+      (err: { code?: string; status?: number }) => err.code === 'FILE_TOO_LARGE' && err.status === 413,
+    );
+    assert.equal(fs.statSync(path.join(root, 'cjk.md')).size, MAX_TEXT_READ_BYTES);
+
+    const shortened = await saveFileContent('cjk.md', 'short\n', { baseVersion: savedAtLimit.version });
+    assert.equal((await readTextSnapshotAsync('cjk.md'))?.content, 'short\n');
+    assert.equal(shortened.changed, true);
+
+    // 3. CRLF expansion past 8 MiB is rejected BEFORE writing to disk.
+    const crlfOriginal = 'a\r\nb\r\n';
+    fs.writeFileSync(path.join(root, 'crlf.md'), crlfOriginal, 'utf8');
+    const crlfSnap = await readTextSnapshotAsync('crlf.md');
+    assert.ok(crlfSnap);
+    // 10 lines of LF expand by +10 bytes when CRLF is preserved, pushing a
+    // MAX_TEXT_READ_BYTES - 5 LF draft to MAX_TEXT_READ_BYTES + 5 on disk.
+    const lfDraft = `${'a'.repeat(MAX_TEXT_READ_BYTES - 15)}${'\n'.repeat(10)}`;
+    assert.equal(Buffer.byteLength(lfDraft, 'utf8'), MAX_TEXT_READ_BYTES - 5);
+    await assert.rejects(
+      saveFileContent('crlf.md', lfDraft, { baseVersion: crlfSnap.version }),
+      (err: { code?: string; status?: number }) => err.code === 'FILE_TOO_LARGE' && err.status === 413,
+    );
+    assert.equal(fs.readFileSync(path.join(root, 'crlf.md'), 'utf8'), crlfOriginal);
   });
 });

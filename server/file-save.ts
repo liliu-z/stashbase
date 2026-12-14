@@ -1,3 +1,4 @@
+import { MAX_TEXT_READ_BYTES, textWriteSizeError } from './active-file-operations.ts';
 import { normalizeFolderRelativePath } from './folder-relative-path.ts';
 import { detectEditableTextFormat, detectFormat, isDelimitedTextFile, isDerivedNoteName, isKnownBinaryFile } from './format.ts';
 import { fileChanged, readTextSnapshotAsync, replaceTextSnapshotAsync, withTextFileTransaction } from './text-file-transaction.ts';
@@ -70,6 +71,10 @@ export async function saveTextFileContent(
     const savedContent = preserveTextSourceFormat(previous?.content ?? '', content, {
       keepUnchangedLineEndings: isDelimitedTextFile(name),
     });
+    const serializedBytes = Buffer.byteLength(savedContent, 'utf8');
+    if (serializedBytes > MAX_TEXT_READ_BYTES) {
+      throw textWriteSizeError(serializedBytes, MAX_TEXT_READ_BYTES);
+    }
     // A byte-identical retry succeeds even if its original baseline is stale.
     if (previous?.content === savedContent) {
       return { ...previous, changed: false, indexWarning: savedFileSearchWarning(name, savedContent) };

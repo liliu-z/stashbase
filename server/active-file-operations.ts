@@ -47,6 +47,16 @@ export async function readFileBytesBoundedAsync(absPath: string, maxBytes = MAX_
   }
 }
 
+export function textWriteSizeError(actual: number, max = MAX_TEXT_READ_BYTES): Error {
+  const err = new Error(`file is too large to save (${actual} bytes > ${max} bytes)`) as Error & {
+    code: string;
+    status: number;
+  };
+  err.code = 'FILE_TOO_LARGE';
+  err.status = 413;
+  return err;
+}
+
 function textReadSizeError(actual: number, max: number): Error {
   const err = new Error(`file is too large to read in one response (${actual} bytes > ${max} bytes)`) as Error & {
     code: string;
@@ -137,6 +147,8 @@ async function saveBytesAsync(
  *  (POSIX O_EXCL via `wx` flag) and serializes with `ProjectPathLock` so a
  *  concurrent move or delete targeting the same path cannot interleave. */
 export async function createTextExclusiveAsync(relPath: string, content: string): Promise<boolean> {
+  const bytes = Buffer.byteLength(content, 'utf8');
+  if (bytes > MAX_TEXT_READ_BYTES) throw textWriteSizeError(bytes, MAX_TEXT_READ_BYTES);
   const target = await resolveSafeAsync(relPath, 'creatable', 'file', { writable: true });
   return withProjectPathLock([{ path: target, kind: 'entry' }], async () => {
     await fs.promises.mkdir(path.dirname(target), { recursive: true });

@@ -42,7 +42,7 @@ const ORIGIN = { firstColumn: 0, firstRow: 0 };
 const TABLE_FIND_SCAN_LIMIT = 2_000;
 
 /** The source view loads text, so it reports text failures in their words. */
-const sourceStatus = documentStatusRenderer<'unsupported-encoding' | 'missing'>(
+const sourceStatus = documentStatusRenderer<'unsupported-encoding' | 'missing' | 'too-large'>(
   'DocumentSourceError',
   DOCUMENT_SOURCE_MESSAGES,
 );

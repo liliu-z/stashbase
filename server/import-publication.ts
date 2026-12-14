@@ -6,12 +6,14 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
-import { createHash, randomUUID } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { pipeline } from 'node:stream/promises';
 import { resolveWritableUnderAsync } from './file-paths.ts';
 import { withProjectPathLock } from './project-path-lock.ts';
 
 const PUBLICATION_RECOVERY_SUFFIX = '.publication.json';
+const PUBLICATION_TEMPORARY_PREFIX = '.sb-import-';
+const PUBLICATION_TEMPORARY_NONCE_PATTERN = /^[0-9a-f]{16}$/u;
 
 interface FileIdentity {
   device: string;
@@ -43,7 +45,10 @@ export async function publishStagedImport(input: {
   return withProjectPathLock([{ path: target, kind: 'entry' }], async () => {
     await fs.promises.mkdir(path.dirname(target), { recursive: true });
     await resolveWritableUnderAsync(input.folderRoot, input.relativePath, 'upload path');
-    const tmp = path.join(path.dirname(target), `.${path.basename(target)}.${process.pid}.${randomUUID()}.tmp`);
+    const tmp = path.join(
+      path.dirname(target),
+      `${PUBLICATION_TEMPORARY_PREFIX}${process.pid}-${randomBytes(8).toString('hex')}.tmp`,
+    );
     try {
       // The OS staging root can be on another device, so first finish the write
       // in a same-directory temporary file rather than relying on a cross-device
@@ -247,8 +252,14 @@ function validateRecoveryRecord(recordPath: string, record: PublicationRecoveryR
     throw new Error('import publication temporary must share the target directory');
   }
   const temporaryName = path.basename(record.temporaryPath);
-  const expectedPrefix = `.${path.basename(record.targetPath)}.${record.pid}.`;
-  if (!temporaryName.startsWith(expectedPrefix) || !temporaryName.endsWith('.tmp')) {
+  const expectedPrefix = `${PUBLICATION_TEMPORARY_PREFIX}${record.pid}-`;
+  if (
+    !temporaryName.startsWith(expectedPrefix)
+    || !temporaryName.endsWith('.tmp')
+    || !PUBLICATION_TEMPORARY_NONCE_PATTERN.test(
+      temporaryName.slice(expectedPrefix.length, -'.tmp'.length),
+    )
+  ) {
     throw new Error('import publication temporary identity mismatch');
   }
 }

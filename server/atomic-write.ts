@@ -2,12 +2,14 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 
-/** Hidden sibling temp file, so the rename stays on one filesystem and a
- *  crash leaves a dot-file instead of a half-written target. */
+/** Hidden sibling temp file with a short, target-independent name so atomic
+ *  replacement stays on one filesystem without overflowing OS filename limits
+ *  (e.g. 255-byte components) for long target names, and a crash leaves a
+ *  dot-file instead of a half-written target. */
 function temporarySibling(file: string): string {
   return path.join(
     path.dirname(file),
-    `.${path.basename(file)}.${process.pid}.${crypto.randomUUID()}.tmp`,
+    `.sb-${process.pid}-${crypto.randomBytes(8).toString('hex')}.tmp`,
   );
 }
 

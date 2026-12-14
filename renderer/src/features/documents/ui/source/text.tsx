@@ -176,10 +176,12 @@ export function TextSurface({
         <NoticeStrip action={{ label: 'Retry', onAct: () => void source.refetch() }} role="status">
           {source.error instanceof DocumentSourceError && source.error.kind === 'missing'
             ? DOCUMENT_SOURCE_MESSAGES.missing
-            : source.error instanceof DocumentSourceError &&
-                source.error.kind === 'unsupported-encoding'
-              ? 'The current file uses an unsupported encoding. Showing the last loaded source.'
-              : 'Refresh failed. Showing the last loaded source.'}
+            : source.error instanceof DocumentSourceError && source.error.kind === 'too-large'
+              ? DOCUMENT_SOURCE_MESSAGES['too-large']
+              : source.error instanceof DocumentSourceError &&
+                  source.error.kind === 'unsupported-encoding'
+                ? 'The current file uses an unsupported encoding. Showing the last loaded source.'
+                : 'Refresh failed. Showing the last loaded source.'}
         </NoticeStrip>
       )}
       {mutationPending && (

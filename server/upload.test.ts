@@ -169,7 +169,7 @@ test('startup recovery removes an abandoned fallback reservation', async () => {
   const id = '00000000-0000-4000-8000-000000000000';
   const staged = path.join(stagingRoot, `${deadPid}-1-${id}.upload`);
   const target = path.join(project, 'recording.wav');
-  const temporary = path.join(project, `.recording.wav.${deadPid}.${id}.tmp`);
+  const temporary = path.join(project, `.sb-import-${deadPid}-0123456789abcdef.tmp`);
   const recordPath = `${staged}.publication.json`;
   fs.mkdirSync(project, { recursive: true });
   fs.mkdirSync(stagingRoot, { recursive: true });
@@ -208,7 +208,7 @@ test('startup recovery preserves a committed fallback stream', async () => {
   const id = '00000000-0000-4000-8000-000000000001';
   const staged = path.join(stagingRoot, `${deadPid}-1-${id}.upload`);
   const target = path.join(project, 'recording.wav');
-  const temporary = path.join(project, `.recording.wav.${deadPid}.${id}.tmp`);
+  const temporary = path.join(project, `.sb-import-${deadPid}-0123456789abcdef.tmp`);
   const recordPath = `${staged}.publication.json`;
   fs.mkdirSync(project, { recursive: true });
   fs.mkdirSync(stagingRoot, { recursive: true });
@@ -245,7 +245,7 @@ test('startup recovery preserves a legacy completed fallback rename', async () =
   const id = '00000000-0000-4000-8000-000000000002';
   const staged = path.join(stagingRoot, `${deadPid}-1-${id}.upload`);
   const target = path.join(project, 'recording.wav');
-  const temporary = path.join(project, `.recording.wav.${deadPid}.${id}.tmp`);
+  const temporary = path.join(project, `.sb-import-${deadPid}-0123456789abcdef.tmp`);
   const recordPath = `${staged}.publication.json`;
   fs.mkdirSync(project, { recursive: true });
   fs.mkdirSync(stagingRoot, { recursive: true });
@@ -280,7 +280,7 @@ test('startup recovery preserves a target without a durable ownership identity',
   const id = '00000000-0000-4000-8000-000000000003';
   const staged = path.join(stagingRoot, `${deadPid}-1-${id}.upload`);
   const target = path.join(project, 'recording.wav');
-  const temporary = path.join(project, `.recording.wav.${deadPid}.${id}.tmp`);
+  const temporary = path.join(project, `.sb-import-${deadPid}-0123456789abcdef.tmp`);
   const recordPath = `${staged}.publication.json`;
   fs.mkdirSync(project, { recursive: true });
   fs.mkdirSync(stagingRoot, { recursive: true });
@@ -323,5 +323,27 @@ test('upload route mount reclaims staged files left by a dead server', async () 
     assert.equal(fs.existsSync(stale), false);
   } finally {
     fs.rmSync(stale, { force: true });
+  }
+});
+
+test('staged publication supports 255-byte filenames without ENAMETOOLONG', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'stashbase-upload-long-name-'));
+  const staged = path.join(root, 'staged.upload');
+  const project = path.join(root, 'Library');
+  const maxComponentName = `${'a'.repeat(251)}.txt`;
+  fs.mkdirSync(project);
+  fs.writeFileSync(staged, 'long filename payload');
+  try {
+    const { publishStagedImport } = await import('./import-publication.ts');
+    const published = await publishStagedImport({
+      folderRoot: project,
+      relativePath: maxComponentName,
+      stagedPath: staged,
+      signal: new AbortController().signal,
+    });
+    assert.equal(path.basename(published.path), maxComponentName);
+    assert.equal(fs.readFileSync(published.path, 'utf8'), 'long filename payload');
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
   }
 });

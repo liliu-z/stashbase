@@ -37,6 +37,13 @@ export function sendError(res: express.Response, err: unknown): void {
     });
     return;
   }
+  if (errorCode(err) === 'ENAMETOOLONG') {
+    res.status(400).json({
+      error: 'file path is too long for this filesystem',
+      code: 'PATH_TOO_LONG',
+    });
+    return;
+  }
   const status = (err as { status?: unknown })?.status;
   if (typeof status === 'number' && status >= 400 && status <= 599) {
     const code = typeof (err as { code?: unknown }).code === 'string' ? (err as { code: string }).code : undefined;

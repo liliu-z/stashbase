@@ -40,7 +40,7 @@ function viewerEntry<const Service extends DocumentViewerService>(
   return entry;
 }
 
-const sourceStatus = documentStatusRenderer<'unsupported-encoding' | 'missing'>(
+const sourceStatus = documentStatusRenderer<'unsupported-encoding' | 'missing' | 'too-large'>(
   'DocumentSourceError',
   DOCUMENT_SOURCE_MESSAGES,
 );
