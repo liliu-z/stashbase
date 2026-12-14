@@ -175,3 +175,105 @@ test('a host that stops answering is reported once, then with its count when it 
     ['The operation was aborted due to timeout', 'list', undefined],
   ]);
 });
+
+test('a scheduled run whose five-minute window expires during claim settles as failed without dispatching', async () => {
+  let currentNow = at(16, 8, 1);
+  const calls = [];
+  let releaseClaim;
+  const scheduler = createScheduledTaskScheduler({
+    server: {
+      listProjects: async () => [{ folderPath: '/p', tasks: [task()] }],
+      claim: (request) => {
+        calls.push(['claim', request]);
+        return new Promise((resolve) => {
+          releaseClaim = () => resolve({
+            ok: true,
+            runId: 'run-late',
+            task: { agent: null, files: [], id: request.taskId, name: 'Daily brief', prompt: '', time: '08:00' },
+          });
+        });
+      },
+      finish: async (request) => { calls.push(['finish', request]); },
+    },
+    dispatch: async (run) => {
+      calls.push(['dispatch', run]);
+      return { agent: 'claude', sessionId: 'native', status: 'sent' };
+    },
+    now: () => currentNow,
+    setTimer: () => null,
+    clearTimer: () => {},
+  });
+
+  const checking = scheduler.check();
+  await new Promise((resolve) => setImmediate(resolve));
+  currentNow = at(16, 8, 7);
+  releaseClaim();
+  await checking;
+
+  assert.deepEqual(calls.map(([kind]) => kind), ['claim', 'finish']);
+  assert.equal(calls[1][1].status, 'failed');
+  assert.match(calls[1][1].reason, /five-minute/);
+});
+
+test('pausing for an update or disposing during claim blocks dispatch, settles claimed runs, and resumes after update cancel', async () => {
+  let isPaused = false;
+  let currentNow = at(16, 8, 1);
+  const calls = [];
+  let releaseClaim;
+  const scheduler = createScheduledTaskScheduler({
+    server: {
+      listProjects: async () => [{ folderPath: '/p', tasks: [task()] }],
+      claim: (request) => {
+        calls.push(['claim', request]);
+        return new Promise((resolve) => {
+          releaseClaim = () => resolve({
+            ok: true,
+            runId: `run-${calls.length}`,
+            task: { agent: null, files: [], id: request.taskId, name: 'Daily brief', prompt: '', time: '08:00' },
+          });
+        });
+      },
+      finish: async (request) => { calls.push(['finish', request]); },
+    },
+    dispatch: async (run) => {
+      calls.push(['dispatch', run]);
+      return { agent: 'claude', sessionId: 'native', status: 'sent' };
+    },
+    paused: () => isPaused,
+    now: () => currentNow,
+    setTimer: () => null,
+    clearTimer: () => {},
+  });
+
+  // 1. Update pause starts while claim() is in flight: dispatch is skipped and run settles as failed.
+  const checking = scheduler.check();
+  await new Promise((resolve) => setImmediate(resolve));
+  isPaused = true;
+  releaseClaim();
+  await checking;
+  assert.deepEqual(calls.map(([kind]) => kind), ['claim', 'finish']);
+  assert.equal(calls[1][1].status, 'failed');
+
+  // 2. Manual Run now is also refused while paused without claiming.
+  const manualBlocked = await scheduler.runNow('/p', 'brief', { id: 'win' });
+  assert.equal(manualBlocked.status, 'failed');
+  assert.equal(calls.length, 2);
+
+  // 3. Update cancelled: next eligible run dispatches normally.
+  isPaused = false;
+  const resumed = scheduler.runNow('/p', 'brief', { id: 'win' });
+  await new Promise((resolve) => setImmediate(resolve));
+  releaseClaim();
+  assert.equal((await resumed).status, 'sent');
+  assert.equal(calls.filter(([k]) => k === 'dispatch').length, 1);
+
+  // 4. Dispose during an in-flight manual claim settles without dispatching.
+  const beforeDispose = calls.length;
+  const pendingManual = scheduler.runNow('/p', 'brief', { id: 'win' });
+  await new Promise((resolve) => setImmediate(resolve));
+  scheduler.dispose();
+  releaseClaim();
+  const disposedOutcome = await pendingManual;
+  assert.equal(disposedOutcome.status, 'failed');
+  assert.deepEqual(calls.slice(beforeDispose).map(([k]) => k), ['claim', 'finish']);
+});

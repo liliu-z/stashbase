@@ -190,6 +190,7 @@ function memoryStore(start = '2026-10-16T09:00:00.000Z') {
   };
   return {
     io,
+    setNow(next: Date) { now = next; },
     advance(ms: number) { now = new Date(now.getTime() + ms); },
     config: () => config,
     store: createScheduledTaskStore(io),
@@ -199,7 +200,7 @@ function memoryStore(start = '2026-10-16T09:00:00.000Z') {
 test('one occurrence is claimed at most once, and never one from before the switch was turned on', () => {
   // Local times: the task's 08:00 is local, so a UTC fixture would make the
   // 16th a missed day in zones west of UTC.
-  const { store, advance } = memoryStore(local(16, 9).toISOString());
+  const { store, advance, setNow } = memoryStore(local(16, 9).toISOString());
   const root = '/projects/brief';
   const claim = (occurrence: Date) => store.claim(root, 'brief', { occurrence: occurrence.toISOString(), time: '08:00', trigger: 'schedule' });
 
@@ -208,6 +209,7 @@ test('one occurrence is claimed at most once, and never one from before the swit
   assert.equal(store.states(root)('brief').enabledAt, local(16, 9).toISOString());
   assert.deepEqual(claim(local(16, 8)), { ok: false, refusal: 'not-due' });
 
+  setNow(local(17, 8));
   const first = claim(local(17, 8));
   assert.deepEqual(first, { ok: true, runId: 'run-1' });
   assert.deepEqual(claim(local(17, 8)), { ok: false, refusal: 'running' });
@@ -229,7 +231,7 @@ test('one occurrence is claimed at most once, and never one from before the swit
   store.setEnabled(root, 'brief', false);
   advance(60_000);
   store.setEnabled(root, 'brief', true);
-  assert.equal(store.states(root)('brief').enabledAt, local(16, 9, 2).toISOString());
+  assert.equal(store.states(root)('brief').enabledAt, local(17, 8, 2).toISOString());
 });
 
 test('a missed run is listed as missed and never run late', () => {
@@ -263,10 +265,13 @@ test('a missed run is listed as missed and never run late', () => {
 });
 
 test('a scheduled run keeps the days it missed in history as one entry', () => {
-  const { store } = memoryStore(local(10, 12).toISOString());
+  const { store, setNow } = memoryStore(local(10, 12).toISOString());
   const root = '/projects/brief';
   const sent = { agent: 'claude' as const, reason: null, sessionId: 'native', status: 'sent' as const, title: 'Brief' };
-  const claim = (day: number) => store.claim(root, 'brief', { occurrence: local(day, 8).toISOString(), time: '08:00', trigger: 'schedule' });
+  const claim = (day: number) => {
+    setNow(local(day, 8, 1));
+    return store.claim(root, 'brief', { occurrence: local(day, 8).toISOString(), time: '08:00', trigger: 'schedule' });
+  };
   store.setEnabled(root, 'brief', true);
 
   assert.deepEqual(claim(11), { ok: true, runId: 'run-1' });
@@ -317,7 +322,7 @@ test('a spring-forward day records the missed days the list showed, at the task\
   try {
     const at = (month: number, day: number, hours: number, minutes = 0) => new Date(2026, month - 1, day, hours, minutes);
     // Switched on at 03:00 on the 6th, after that day's 02:30; closed until 03:32 on the 8th.
-    const { store } = memoryStore(at(3, 6, 3).toISOString());
+    const { store, setNow } = memoryStore(at(3, 6, 3).toISOString());
     const root = '/projects/brief';
     store.setEnabled(root, 'brief', true);
     const task = timing({ enabledAt: at(3, 6, 3).toISOString(), time: '02:30' });
@@ -331,6 +336,7 @@ test('a spring-forward day records the missed days the list showed, at the task\
     assert.deepEqual(pending, { count: 1, first: at(3, 7, 2, 30), last: at(3, 7, 2, 30) });
 
     // What the server records when it claims today's moved run.
+    setNow(now);
     assert.equal(store.claim(root, 'brief', { occurrence: due.toISOString(), time: task.time, trigger: 'schedule' }).ok, true);
     const recorded = store.states(root)('brief').runs.find((run) => run.status === 'missed');
     assert.deepEqual(
@@ -373,6 +379,46 @@ test('a sent run takes its first turn\'s outcome once, and history keeps the new
   // The reply's start is kept within the list's bound.
   assert.match(after[1]?.summary ?? '', /^I couldn't save the brief\. x+$/);
   assert.equal(after[1]?.summary?.length, 300);
+});
+
+test('claim rejects rescheduled and expired occurrences without consuming the new time slot', () => {
+  const { store, setNow } = memoryStore(local(10, 12).toISOString());
+  const root = '/projects/brief';
+  const sent = { agent: 'claude' as const, reason: null, sessionId: 'native', status: 'sent' as const, title: 'Brief' };
+  store.setEnabled(root, 'brief', true);
+
+  // 1. Task was 08:00, rescheduled to 17:00 before claim arrives at 08:01.
+  setNow(local(16, 8, 1));
+  assert.deepEqual(
+    store.claim(root, 'brief', { occurrence: local(16, 8).toISOString(), time: '17:00', trigger: 'schedule' }),
+    { ok: false, refusal: 'not-due' },
+  );
+  assert.equal(store.states(root)('brief').lastOccurrence, null);
+  assert.equal(store.states(root)('brief').lastDispatchedAt, null);
+
+  // 2. Clock moves past the 5-minute window (08:07) for an 08:00 task.
+  setNow(local(16, 8, 7));
+  assert.deepEqual(
+    store.claim(root, 'brief', { occurrence: local(16, 8).toISOString(), time: '08:00', trigger: 'schedule' }),
+    { ok: false, refusal: 'not-due' },
+  );
+
+  // 3. Rescheduled 17:00 slot still runs cleanly when 17:00 arrives.
+  setNow(local(16, 17, 1));
+  const claimed = store.claim(root, 'brief', { occurrence: local(16, 17).toISOString(), time: '17:00', trigger: 'schedule' });
+  assert.equal(claimed.ok, true);
+  if (claimed.ok) store.finish(root, 'brief', claimed.runId, sent);
+
+  // 4. Same-day duplicate run after rescheduling to 18:00 is refused.
+  setNow(local(16, 18, 1));
+  assert.deepEqual(
+    store.claim(root, 'brief', { occurrence: local(16, 18).toISOString(), time: '18:00', trigger: 'schedule' }),
+    { ok: false, refusal: 'not-due' },
+  );
+
+  // 5. Manual run still works without altering lastOccurrence.
+  assert.equal(store.claim(root, 'brief', { trigger: 'manual' }).ok, true);
+  assert.equal(store.states(root)('brief').lastOccurrence, local(16, 17).toISOString());
 });
 
 test('a run left running by an earlier process reads as failed and does not block the next one', () => {
@@ -460,9 +506,19 @@ test('the routes read, save, switch, claim and finish one registered project, an
       const listed = await (await fetch(base + '/projects')).json();
       assert.deepEqual(listed.projects.map(entry => entry.folderPath), [root]);
 
+      // Claiming an occurrence for a task whose time does not match now is refused,
+      // then rescheduling to the current minute allows claiming today's due occurrence.
       const claim = { folderPath: project, occurrence: new Date(Date.now() - 86_400_000).toISOString(), taskId: 'daily-brief', trigger: 'schedule' };
       assert.equal((await send('/runs', 'POST', claim)).status, 409);
-      response = await send('/runs', 'POST', { ...claim, occurrence: new Date(Date.now() + 1000).toISOString() });
+      const dueNow = new Date();
+      const dueMinute = new Date(dueNow.getFullYear(), dueNow.getMonth(), dueNow.getDate(), dueNow.getHours(), dueNow.getMinutes());
+      const dueTime = String(dueMinute.getHours()).padStart(2, '0') + ':' + String(dueMinute.getMinutes()).padStart(2, '0');
+      schedule = await read();
+      await send('/task', 'PUT', { baseVersion: schedule.version, folderPath: project, task: { ...draft, id: 'daily-brief', name: 'Brief', time: dueTime } });
+      const cfg = config.readAppConfigStrict();
+      cfg.scheduledTasks[0].tasks['daily-brief'].enabledAt = new Date(dueMinute.getTime() - 120_000).toISOString();
+      config.writeAppConfigStrict(cfg);
+      response = await send('/runs', 'POST', { ...claim, occurrence: dueMinute.toISOString() });
       assert.equal(response.status, 200);
       const claimed = await response.json();
       assert.deepEqual(claimed.task.files, ['brief.md']);

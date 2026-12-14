@@ -40,7 +40,7 @@ import {
   type ScheduledTaskRunWire,
   type ScheduledTaskWire,
 } from '../shared/protocols/http/scheduled-tasks.ts';
-import { missedRuns, withMissedRun } from '../shared/scheduled-task-timing.ts';
+import { dueOccurrence, missedRuns, withMissedRun } from '../shared/scheduled-task-timing.ts';
 
 const log = logger('scheduled-tasks');
 
@@ -479,11 +479,13 @@ export function createScheduledTaskStore(io: ScheduledTaskStoreIo) {
           const at = request.occurrence ? Date.parse(request.occurrence) : Number.NaN;
           if (!current.enabled) return { ok: false, refusal: 'disabled' } as const;
           if (!Number.isFinite(at)) return { ok: false, refusal: 'not-due' } as const;
-          if (current.enabledAt && at < Date.parse(current.enabledAt)) {
-            return { ok: false, refusal: 'not-due' } as const;
-          }
           if (current.lastOccurrence && at <= Date.parse(current.lastOccurrence)) {
             return { ok: false, refusal: 'already-claimed' } as const;
+          }
+          const now = io.now();
+          const expected = dueOccurrence({ ...current, problem: null, time: request.time }, now);
+          if (!expected || expected.getTime() !== at) {
+            return { ok: false, refusal: 'not-due' } as const;
           }
           // Days skipped since the last run are kept in history as one entry
           // before this run moves the last occurrence past them.
@@ -507,7 +509,7 @@ export function createScheduledTaskStore(io: ScheduledTaskStoreIo) {
           }
           occurrence = claimed.toISOString();
           state.lastOccurrence = occurrence;
-          state.lastDispatchedAt = io.now().toISOString();
+          state.lastDispatchedAt = now.toISOString();
         }
         const runId = io.createId();
         live.add(runId);

@@ -431,11 +431,17 @@ function installReplacementBoundary() {
   scheduledTaskScheduler = createScheduledTaskScheduler({
     server: createScheduleServer(serverUrl),
     dispatch: dispatchScheduledRun,
-    // An update install closes every window; nothing new starts meanwhile.
-    paused: () => desktopUpdateWindows.isActive(),
+    // An update install or app quit closes every window; nothing new starts meanwhile.
+    paused: () => quitRequested || quitting || desktopUpdateWindows.isActive(),
     onDiagnostic: (error, action, severity) => nativeDiagnostics.record(error, 'scheduled-task', { action, process: 'electron-main' }, severity),
   });
   replacementBoundaryInstalled = true;
+}
+
+function scheduledDispatchBlockReason() {
+  if (quitRequested || quitting) return 'StashBase is closing.';
+  if (desktopUpdateWindows.isActive()) return 'StashBase is installing an update.';
+  return null;
 }
 
 // A scheduled run behaves as if the reader opened a new chat in the project
@@ -443,6 +449,8 @@ function installReplacementBoundary() {
 // background when there is none. The window starts the chat through its
 // ordinary send path and answers whether that worked.
 async function dispatchScheduledRun({ folderPath, runId, task, title, window }) {
+  const blockedBefore = scheduledDispatchBlockReason();
+  if (blockedBefore) return { reason: blockedBefore, status: 'failed' };
   let target = window;
   if (!target) {
     const opened = await openFolderInBackground({
@@ -453,6 +461,8 @@ async function dispatchScheduledRun({ folderPath, runId, task, title, window }) 
     });
     target = opened.win;
   }
+  const blockedAfter = scheduledDispatchBlockReason();
+  if (blockedAfter) return { reason: blockedAfter, status: 'failed' };
   if (!isLiveMainWindow(target)) {
     return { reason: 'The project window closed before the chat started.', status: 'failed' };
   }

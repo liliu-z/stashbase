@@ -19,7 +19,7 @@ import {
   type ScheduledTaskDefinitionWire,
 } from '../../shared/protocols/http/scheduled-tasks.ts';
 import type { ScheduledRunOutcome } from '../../shared/protocols/electron/scheduled-tasks.ts';
-import { dueOccurrence } from '../../shared/scheduled-task-timing.ts';
+import { dueOccurrence, ON_TIME_WINDOW_MS } from '../../shared/scheduled-task-timing.ts';
 import { HTTP_REQUEST_ID_HEADER } from '../../shared/protocols/http/request-diagnostics.ts';
 
 export { dueOccurrence } from '../../shared/scheduled-task-timing.ts';
@@ -153,12 +153,20 @@ export function createScheduledTaskScheduler<W>({
   let listFailures = 0;
   const running = new Set<string>();
 
+  function blockReason(): string | null {
+    if (disposed) return 'StashBase is closing.';
+    if (paused()) return 'StashBase is installing an update.';
+    return null;
+  }
+
   async function run(
     folderPath: string,
     taskId: string,
     trigger: Trigger,
     options: { occurrence?: Date; window?: W } = {},
   ): Promise<ScheduledRunOutcome> {
+    const blockedBefore = blockReason();
+    if (blockedBefore) return { reason: blockedBefore, status: 'failed' };
     const key = `${folderPath}\u0000${taskId}`;
     if (running.has(key)) return { reason: 'This task is already running.', status: 'failed' };
     running.add(key);
@@ -178,17 +186,32 @@ export function createScheduledTaskScheduler<W>({
       if (!claim.ok) return { reason: claim.reason, status: 'failed' };
       const title = runTitle(claim.task.name, now());
       let outcome: ScheduledRunOutcome;
-      try {
-        outcome = await dispatch({
-          folderPath,
-          runId: claim.runId,
-          task: claim.task,
-          title,
-          window: options.window,
-        });
-      } catch (error) {
-        onDiagnostic(error, 'dispatch');
-        outcome = { reason: failureReason(error), status: 'failed' };
+      const blockedAfterClaim = blockReason();
+      const expiredBeforeDispatch =
+        trigger === 'schedule' &&
+        options.occurrence !== undefined &&
+        (now().getTime() - options.occurrence.getTime() < 0 ||
+          now().getTime() - options.occurrence.getTime() > ON_TIME_WINDOW_MS);
+      if (blockedAfterClaim) {
+        outcome = { reason: blockedAfterClaim, status: 'failed' };
+      } else if (expiredBeforeDispatch) {
+        outcome = {
+          reason: 'This scheduled run missed its five-minute window before it could start.',
+          status: 'failed',
+        };
+      } else {
+        try {
+          outcome = await dispatch({
+            folderPath,
+            runId: claim.runId,
+            task: claim.task,
+            title,
+            window: options.window,
+          });
+        } catch (error) {
+          onDiagnostic(error, 'dispatch');
+          outcome = { reason: failureReason(error), status: 'failed' };
+        }
       }
       try {
         await server.finish({
@@ -264,7 +287,8 @@ export function createScheduledTaskScheduler<W>({
     /** The task list's Run now, in the window that asked. It does not move
      *  the task's schedule. */
     runNow(folderPath: string, taskId: string, window: W): Promise<ScheduledRunOutcome> {
-      if (disposed) return Promise.resolve({ reason: 'StashBase is closing.', status: 'failed' });
+      const blocked = blockReason();
+      if (blocked) return Promise.resolve({ reason: blocked, status: 'failed' });
       return run(folderPath, taskId, 'manual', { window });
     },
     dispose() {
