@@ -12,6 +12,7 @@ import { fileContextItem } from '@/features/agent/domain/draft-context';
 import {
   agentSkills,
   agentTurnIsActive,
+  agentTurnRetry,
   agentSessionIsBusy,
   agentComposerAccepts,
 } from '@/features/agent/domain/session';
@@ -269,6 +270,7 @@ function ChatWorkspace({
               pending={
                 state.preparingPrompt ? [state.preparingPrompt, ...state.steers] : state.steers
               }
+              retryStatus={agentTurnRetry(state.connection)}
               runtimeUpdate={selectedAgent.updatable ? runtimeUpdate : undefined}
               signedIn={signedIn}
               sourceFor={sourceFor}

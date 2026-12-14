@@ -1,5 +1,6 @@
 import { setAgentProcessSnapshot, updateAgentDiagnosticContext, agentDiagnosticStage } from './error-reporting.ts';
 import { AgentSessionBase } from './agent-session-base.ts';
+import { agentTurnRetryEvent } from './agent-turn-failure.ts';
 import { isStashbaseWorkspaceEdit, isWorkspaceFileChange } from './agent-file-permissions.ts';
 import { AgentApprovalGate } from './agent-approval-gate.ts';
 import {
@@ -1026,7 +1027,9 @@ export class CodexSession extends AgentSessionBase {
     if (!this.isActiveTurn(turnId)) return;
 
     if (params.willRetry === true) {
-      log.info(`Codex reported a retryable error: ${notificationMessage(params)}`);
+      const reason = notificationMessage(params);
+      log.info(`Codex reported a retryable error: ${reason}`);
+      this.send(agentTurnRetryEvent({ reason }));
       return;
     }
 

@@ -5,6 +5,7 @@ import { agentActiveTurn, agentTurnIsActive } from './session-selectors';
 export {
   agentReconnectAttempt,
   agentTurnIsActive,
+  agentTurnRetry,
   agentCanSend,
   agentComposerAccepts,
   agentSessionPhase,
@@ -53,6 +54,7 @@ export {
   type AgentSessionPhase,
   type AgentSessionState,
   type AgentSkillCatalog,
+  type AgentTurnRetryStatus,
 } from './session-state';
 
 import { boundedQueue, retireQueue, returnSteers, transitionFollowUp } from './session-follow-ups';
@@ -70,6 +72,12 @@ export {
  *  live state the transport is not in. */
 function withTurn(connection: AgentConnection, turn: AgentActiveTurn | null): AgentConnection {
   return connection.kind === 'live' ? { kind: 'live', turn } : connection;
+}
+
+function clearTurnRetry(connection: AgentConnection): AgentConnection {
+  return connection.kind === 'live' && connection.turn?.retry
+    ? { kind: 'live', turn: { promptBlockId: connection.turn.promptBlockId } }
+    : connection;
 }
 
 export function transitionAgentSession(
@@ -199,26 +207,57 @@ export function transitionAgentSession(
           agentActiveTurn(state.connection) ?? { promptBlockId: null },
         ),
       };
+    case 'turn-status': {
+      if (state.connection.kind !== 'live' || !state.connection.turn) return state;
+      if (action.state === 'active') {
+        const connection = clearTurnRetry(state.connection);
+        return connection === state.connection ? state : { ...state, connection };
+      }
+      return {
+        ...state,
+        connection: {
+          kind: 'live',
+          turn: {
+            promptBlockId: state.connection.turn.promptBlockId,
+            retry: {
+              ...(action.message === undefined ? {} : { message: action.message }),
+              ...(action.attempt === undefined ? {} : { attempt: action.attempt }),
+              ...(action.maxAttempts === undefined ? {} : { maxAttempts: action.maxAttempts }),
+              ...(action.nextAt === undefined ? {} : { nextAt: action.nextAt }),
+            },
+          },
+        },
+      };
+    }
     case 'append-text':
       return {
         ...state,
+        connection: clearTurnRetry(state.connection),
         transcript: appendStreamingBlock(state.transcript, 'assistant', action.id, action.delta),
       };
     case 'append-thinking':
       return {
         ...state,
+        connection: clearTurnRetry(state.connection),
         transcript: appendStreamingBlock(state.transcript, 'thinking', action.id, action.delta),
       };
-    case 'tool-started':
-      return sameTranscript(state, startTool(state.transcript, action));
+    case 'tool-started': {
+      const connection = clearTurnRetry(state.connection);
+      const transcript = startTool(state.transcript, action);
+      return connection === state.connection && transcript === state.transcript
+        ? state
+        : { ...state, connection, transcript };
+    }
     case 'tool-output':
       return {
         ...state,
+        connection: clearTurnRetry(state.connection),
         transcript: appendToolOutput(state.transcript, action.id, action.delta),
       };
     case 'tool-finished':
       return {
         ...state,
+        connection: clearTurnRetry(state.connection),
         transcript: finishTool(state.transcript, action.id, action.content, action.isError),
       };
     case 'file-changed':
@@ -233,7 +272,11 @@ export function transitionAgentSession(
         ),
       );
     case 'permission-requested':
-      return { ...state, transcript: requestToolPermission(state.transcript, action) };
+      return {
+        ...state,
+        connection: clearTurnRetry(state.connection),
+        transcript: requestToolPermission(state.transcript, action),
+      };
     case 'reply-permission':
       return {
         ...state,

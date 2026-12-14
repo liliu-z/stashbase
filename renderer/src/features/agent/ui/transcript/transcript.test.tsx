@@ -1,4 +1,4 @@
-import { cleanup, render, screen, within } from '@testing-library/react';
+import { act, cleanup, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vite-plus/test';
 
@@ -487,4 +487,45 @@ it('locates passage references in sent messages and unread follow-ups', async ()
   for (const reference of references) await user.click(reference);
   expect(onOpenSource).toHaveBeenCalledTimes(2);
   expect(onOpenSource).toHaveBeenLastCalledWith(source, 'Opening words', 'markdown');
+});
+
+it('shows live retry countdown in place of Thinking and stays visible after activity groups', () => {
+  vi.useFakeTimers();
+  try {
+    vi.setSystemTime(new Date('2026-12-15T00:00:00.000Z'));
+    const nextAt = Date.now() + 4_000;
+    const { rerender } = render(
+      <AgentTranscript
+        activeTurn
+        blocks={[{ id: 'u1', kind: 'user', text: 'Continue drafting' }]}
+        onOpenExternal={vi.fn()}
+        onPermission={vi.fn(() => true)}
+        onRetry={vi.fn(() => true)}
+        retryStatus={{ attempt: 1, message: 'Connection lost.', nextAt }}
+      />,
+    );
+    expect(screen.getByRole('status').textContent).toContain('Connection lost. Retrying in 4s…');
+
+    act(() => {
+      vi.advanceTimersByTime(2_000);
+    });
+    expect(screen.getByRole('status').textContent).toContain('Connection lost. Retrying in 2s…');
+
+    rerender(
+      <AgentTranscript
+        activeTurn
+        blocks={[
+          { id: 'u1', kind: 'user', text: 'Continue drafting' },
+          { id: 't1', input: { path: 'draft.md' }, kind: 'tool', name: 'Read', status: 'done' },
+        ]}
+        onOpenExternal={vi.fn()}
+        onPermission={vi.fn(() => true)}
+        onRetry={vi.fn(() => true)}
+        retryStatus={{ message: 'Connection lost.' }}
+      />,
+    );
+    expect(screen.getByRole('status').textContent).toContain('Connection lost. Retrying…');
+  } finally {
+    vi.useRealTimers();
+  }
 });

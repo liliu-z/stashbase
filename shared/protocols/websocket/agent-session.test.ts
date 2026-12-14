@@ -11,6 +11,8 @@ test("agent socket schemas accept lifecycle, transcript, and scope-retirement ev
   for (const event of [
     { t: "ready" },
     { t: "session-id", id: "native-1" },
+    { t: "turn-status", state: "retrying", message: "Connection lost.", attempt: 1, nextAt: 4000 },
+    { t: "turn-status", state: "active" },
     { t: "text", delta: "hello" },
     { t: "exit", message: "Not logged in", failure: { kind: "auth-expired" } },
     { t: "exit", message: "Update StashBase", failure: { kind: "app-outdated" } },
@@ -41,6 +43,10 @@ test("agent socket schemas reject contradictory scope and unrecognized wire even
     false,
   );
   assert.equal(agentServerEventSchema.safeParse({ t: "mystery" }).success, false);
+  assert.equal(
+    agentServerEventSchema.safeParse({ t: "turn-status", state: "retrying", attempt: 0 }).success,
+    false,
+  );
   assert.equal(agentClientEventSchema.safeParse({ t: "close", extra: true }).success, false);
   assert.equal(
     agentClientEventSchema.safeParse({

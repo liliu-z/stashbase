@@ -19,7 +19,7 @@
  * unclassified and renders as a plain error.
  */
 
-import type { AgentTurnFailure, AgentTurnFailureKind } from '../shared/agent-protocol.ts';
+import type { AgentServerEvent, AgentTurnFailure, AgentTurnFailureKind } from '../shared/agent-protocol.ts';
 
 export type { AgentTurnFailure, AgentTurnFailureKind } from '../shared/agent-protocol.ts';
 
@@ -85,4 +85,51 @@ export function agentSessionExitEvent(
 ): { t: 'exit'; message?: string; failure?: AgentTurnFailure } {
   const failure = message ? agentTurnFailureFor(message) : undefined;
   return { t: 'exit', ...(message ? { message } : {}), ...(failure ? { failure } : {}) };
+}
+
+/** Normalize raw provider retry reasons into a short status prefix shown beside
+ *  the live retry countdown. */
+export function retryStatusMessage(reason?: string | null, status?: number | null): string | undefined {
+  if (status === null) return 'Connection lost.';
+  if (status === 429) return 'Rate limited.';
+  if (status === 529 || (typeof status === 'number' && status >= 500)) {
+    return 'Service is temporarily unavailable.';
+  }
+  const text = reason?.trim() ?? '';
+  if (!text || /^unknown(?: error)?$/i.test(text)) return undefined;
+  const kind = classifyAgentTurnFailure(text);
+  if (kind === 'network' || /timed out|timeout|terminated|socket|disconnected|reconnect/i.test(text)) {
+    return 'Connection lost.';
+  }
+  if (kind === 'rate-limit') {
+    return /overloaded|529/i.test(text) ? 'Service is temporarily unavailable.' : 'Rate limited.';
+  }
+  if (/500|502|503|504|524|unavailable|internal server error|server[_ ]error|overloaded|bad gateway|gateway timeout/i.test(text)) {
+    return 'Service is temporarily unavailable.';
+  }
+  return text.length > 160 ? `${text.slice(0, 157).trimEnd()}…` : text;
+}
+
+export function agentTurnRetryEvent(options: {
+  reason?: string | null;
+  status?: number | null;
+  attempt?: number;
+  maxAttempts?: number;
+  nextAt?: number;
+}): Extract<AgentServerEvent, { t: 'turn-status' }> {
+  const message = retryStatusMessage(options.reason, options.status);
+  const attempt = typeof options.attempt === 'number' && Number.isInteger(options.attempt) && options.attempt > 0
+    ? options.attempt : undefined;
+  const maxAttempts = typeof options.maxAttempts === 'number' && Number.isInteger(options.maxAttempts) && options.maxAttempts > 0
+    ? options.maxAttempts : undefined;
+  const nextAt = typeof options.nextAt === 'number' && Number.isFinite(options.nextAt) && options.nextAt >= 0
+    ? Math.round(options.nextAt) : undefined;
+  return {
+    t: 'turn-status',
+    state: 'retrying',
+    ...(message ? { message } : {}),
+    ...(attempt !== undefined ? { attempt } : {}),
+    ...(maxAttempts !== undefined ? { maxAttempts } : {}),
+    ...(nextAt !== undefined ? { nextAt } : {}),
+  };
 }

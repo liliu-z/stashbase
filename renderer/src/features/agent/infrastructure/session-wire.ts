@@ -82,6 +82,17 @@ export function sessionEvent(event: AgentServerEvent): AgentSessionEvent | null 
       return { kind: 'titled', title: event.title };
     case 'turn-start':
       return { kind: 'turn-started' };
+    case 'turn-status':
+      return event.state === 'active'
+        ? { kind: 'turn-status', state: 'active' }
+        : {
+            kind: 'turn-status',
+            state: 'retrying',
+            ...(event.message === undefined ? {} : { message: event.message }),
+            ...(event.attempt === undefined ? {} : { attempt: event.attempt }),
+            ...(event.maxAttempts === undefined ? {} : { maxAttempts: event.maxAttempts }),
+            ...(event.nextAt === undefined ? {} : { nextAt: event.nextAt }),
+          };
     case 'text':
       return { delta: event.delta, kind: 'text' };
     case 'thinking':

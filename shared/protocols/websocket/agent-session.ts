@@ -109,6 +109,16 @@ export const agentServerEventSchema = z.union([
     })
     .strict(),
   z.object({ t: z.literal("turn-start") }).strict(),
+  z
+    .object({
+      t: z.literal("turn-status"),
+      state: z.enum(["active", "retrying"]),
+      message: boundedText(500).optional(),
+      attempt: z.number().int().positive().optional(),
+      maxAttempts: z.number().int().positive().optional(),
+      nextAt: z.number().int().nonnegative().optional(),
+    })
+    .strict(),
   z.object({ t: z.literal("text"), delta: boundedText(1_048_576) }).strict(),
   z.object({ t: z.literal("thinking"), delta: boundedText(1_048_576) }).strict(),
   z

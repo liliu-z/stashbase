@@ -2,7 +2,7 @@ import type { ContextOverflowError, EventMessagePartDelta, EventPermissionAsked 
 import type { Event, FileDiff, Part, ToolPart } from '@opencode-ai/sdk';
 import { boundSessionTitle } from '../shared/protocols/http/agent-sessions.ts';
 import type { AgentServerEvent } from './agent-contract.ts';
-import { agentTurnErrorEvent } from './agent-turn-failure.ts';
+import { agentTurnErrorEvent, agentTurnRetryEvent } from './agent-turn-failure.ts';
 import { INTERRUPTED_MODEL_RESPONSE } from './hosted-agent-stream.ts';
 
 // The pinned native binary emits this recovery event; the legacy SDK's Event
@@ -107,7 +107,7 @@ export class OpenCodeEventTranslator {
   private diffCounter = 0;
   private readonly errors = new Set<string>();
   private pendingContextOverflow: string | undefined;
-  private readonly retryNotices = new Set<string>();
+  private retrying = false;
   /** OpenCode streams the reader's own prompt as parts too; only its role,
    * announced on the message before its parts, tells them from the reply.
    * Internal compaction summaries are likewise kept out of visible prose. */
@@ -126,7 +126,7 @@ export class OpenCodeEventTranslator {
     this.completion = {};
     this.diffs.clear();
     this.errors.clear();
-    this.retryNotices.clear();
+    this.retrying = false;
     return [{ t: 'turn-start' }];
   }
   isTurnActive(): boolean { return this.turnActive; }
@@ -162,14 +162,15 @@ export class OpenCodeEventTranslator {
           // loop, which aborts it, and keep it out of the UI.
           if (!this.turnActive) return [];
           this.nativeTurnStarted = true;
-          return [];
+          if (!this.retrying) return [];
+          this.retrying = false;
+          return [{ t: 'turn-status', state: 'active' }];
         }
         if (event.properties.status.type === 'retry') {
           if (!this.turnActive) return [];
-          const message = event.properties.status.message;
-          if (this.retryNotices.has(message)) return [];
-          this.retryNotices.add(message);
-          return [{ t: 'notice', message }];
+          this.retrying = true;
+          const { message, attempt, next } = event.properties.status;
+          return [agentTurnRetryEvent({ reason: message, attempt, nextAt: next })];
         }
         return this.finishTurn(false);
       }
@@ -242,6 +243,7 @@ export class OpenCodeEventTranslator {
         const part = this.content.get(partID);
         if (!part || part.messageID !== messageID || !delta) return [];
         part.text += delta;
+        this.retrying = false;
         return [{ t: part.type === 'text' ? 'text' : 'thinking', delta }];
       }
       case 'permission.asked':
@@ -288,6 +290,7 @@ export class OpenCodeEventTranslator {
     }
     isError ||= this.errors.size > 0;
     this.turnActive = false;
+    this.retrying = false;
     this.errors.clear();
     return [...events, { t: 'turn-end', isError }];
   }
@@ -297,8 +300,13 @@ export class OpenCodeEventTranslator {
     if (!this.messageTurns.has(part.messageID)) this.messageTurns.set(part.messageID, this.turnNumber);
     if (!this.turnActive || this.messageTurns.get(part.messageID) !== this.turnNumber) return [];
     if (this.summaryMessages.has(part.messageID)) {
-      if (part.type === 'retry') {
-        return [{ t: 'notice', message: `Retrying the model request (attempt ${part.attempt}).` }];
+      if (part.type === 'retry' && !this.retrying) {
+        this.retrying = true;
+        return [agentTurnRetryEvent({
+          attempt: part.attempt,
+          reason: part.error?.data?.message,
+          status: part.error?.data?.statusCode,
+        })];
       }
       return [];
     }
@@ -309,12 +317,20 @@ export class OpenCodeEventTranslator {
       const addition = delta ?? (next.startsWith(previous) ? next.slice(previous.length) : next);
       this.content.set(part.id, { text: next, type: part.type, messageID: part.messageID });
       if (!addition) return [];
+      this.retrying = false;
       return [{ t: part.type === 'text' ? 'text' : 'thinking', delta: addition }];
     }
     if (part.type === 'retry') {
-      return [{ t: 'notice', message: `Retrying the model request (attempt ${part.attempt}).` }];
+      if (this.retrying) return [];
+      this.retrying = true;
+      return [agentTurnRetryEvent({
+        attempt: part.attempt,
+        reason: part.error?.data?.message,
+        status: part.error?.data?.statusCode,
+      })];
     }
     if (part.type !== 'tool') return [];
+    this.retrying = false;
     return this.tool(part);
   }
 

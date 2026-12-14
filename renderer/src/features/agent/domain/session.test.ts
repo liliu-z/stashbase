@@ -3,6 +3,8 @@ import { describe, expect, it } from 'vite-plus/test';
 import {
   agentScopesEqual,
   agentSessionIsBlank,
+  agentTurnRetry,
+  agentWorkStatus,
   createAgentSessionState,
   scopeForWindowFolder,
   scopeLabel,
@@ -450,5 +452,53 @@ describe('Agent session domain', () => {
       message: 'Skill directory is unreadable.',
     });
     expect(failed.skill).toBe(null);
+  });
+
+  it('tracks live turn retry status without adding permanent notices and clears it on progress or turn end', () => {
+    const live = transitionAgentSession(
+      createAgentSessionState({
+        agent: 'stashbase',
+        id: 'chat-retry',
+        scope: { kind: 'folder', path: '/project/Research' },
+      }),
+      { kind: 'ready' },
+    );
+    const active = transitionAgentSession(live, {
+      at: 1,
+      context: [],
+      id: 'u1',
+      kind: 'submit-prompt',
+      text: 'Draft the intro',
+    });
+    const retrying = transitionAgentSession(active, {
+      attempt: 2,
+      kind: 'turn-status',
+      message: 'Connection lost.',
+      nextAt: 9_000,
+      state: 'retrying',
+    });
+    expect(agentTurnRetry(retrying.connection)).toEqual({
+      attempt: 2,
+      message: 'Connection lost.',
+      nextAt: 9_000,
+    });
+    expect(agentWorkStatus(retrying)).toBe('Retrying…');
+    expect(retrying.transcript).toHaveLength(1);
+
+    const resumed = transitionAgentSession(retrying, { kind: 'turn-status', state: 'active' });
+    expect(agentTurnRetry(resumed.connection)).toBe(null);
+    expect(agentWorkStatus(resumed)).toBe('Working…');
+
+    const retryingAgain = transitionAgentSession(resumed, {
+      kind: 'turn-status',
+      message: 'Connection lost.',
+      state: 'retrying',
+    });
+    const streaming = transitionAgentSession(retryingAgain, {
+      delta: 'Hello',
+      id: 'reply-1',
+      kind: 'append-text',
+    });
+    expect(agentTurnRetry(streaming.connection)).toBe(null);
   });
 });

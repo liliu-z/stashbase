@@ -1,4 +1,5 @@
 import { agentDiagnosticStage } from './error-reporting.ts';
+import { agentTurnRetryEvent } from './agent-turn-failure.ts';
 /**
  * Structured-agent sidecar. Where `terminal.ts` bridges a raw PTY to an
  * xterm, this bridges the **Claude Agent SDK** to a WebSocket as a
@@ -421,6 +422,18 @@ export class AgentSession extends AgentSessionBase {
     }
     if (msg.type === 'system' && msg.subtype === 'api_retry') {
       log.info(`Claude SDK is retrying: attempt ${msg.attempt} of ${msg.max_retries} (delay ${msg.retry_delay_ms}ms)`);
+      if (this.turnActive) {
+        const nextAt = Number.isFinite(msg.retry_delay_ms) && msg.retry_delay_ms > 0
+          ? Date.now() + msg.retry_delay_ms
+          : undefined;
+        this.send(agentTurnRetryEvent({
+          attempt: msg.attempt,
+          maxAttempts: msg.max_retries,
+          nextAt,
+          reason: typeof msg.error === 'string' ? msg.error : undefined,
+          status: msg.error_status,
+        }));
+      }
       return;
     }
     switch (msg.type) {

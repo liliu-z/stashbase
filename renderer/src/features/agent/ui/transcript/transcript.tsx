@@ -1,13 +1,17 @@
 /** Presents shaped conversation blocks in order, with day breaks and a quiet
  *  action row for settled prompts and replies. */
-import { Fragment, memo, useCallback, useMemo, useState } from 'react';
+import { Fragment, memo, useCallback, useEffect, useMemo, useState } from 'react';
 
 import { Button } from '@/components/ui/button';
 import { ChatMessage } from '@/components/ui/chat-message';
 import { ThinkingIndicator } from '@/components/ui/thinking-indicator';
 import type { AgentContextItem } from '@/features/agent/domain/context';
 import { agentQuestions } from '@/features/agent/domain/question';
-import { latestUserBlock, type AgentTranscriptBlock } from '@/features/agent/domain/session';
+import {
+  latestUserBlock,
+  type AgentTranscriptBlock,
+  type AgentTurnRetryStatus,
+} from '@/features/agent/domain/session';
 import type { AgentPermissionDecision } from '@/features/agent/domain/session-command';
 import { replyTimeLabel, startOfLocalDay, transcriptDayBreaks } from '@/features/agent/domain/time';
 import type { AgentModelRefreshView } from '@/features/agent/hooks/use-agent-model-refresh';
@@ -58,6 +62,31 @@ interface TranscriptDecisions {
 }
 
 const NO_PENDING: readonly PendingFollowUp[] = [];
+
+function formatRetryStatusLabel(retry: AgentTurnRetryStatus, now: number): string {
+  const remaining =
+    retry.nextAt !== undefined ? Math.max(0, Math.ceil((retry.nextAt - now) / 1000)) : 0;
+  const action = remaining > 0 ? `Retrying in ${remaining}s…` : 'Retrying…';
+  const prefix = retry.message?.trim();
+  return prefix ? `${prefix} ${action}` : action;
+}
+
+function RetryStatusIndicator({ retry }: { retry: AgentTurnRetryStatus }) {
+  const [now, setNow] = useState(() => Date.now());
+  const nextAt = retry.nextAt;
+  useEffect(() => {
+    if (nextAt === undefined || nextAt <= Date.now()) return;
+    const timer = setInterval(() => {
+      const current = Date.now();
+      setNow(current);
+      if (current >= nextAt) clearInterval(timer);
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [nextAt]);
+  return (
+    <ThinkingIndicator className="px-0" label={formatRetryStatusLabel(retry, now)} size="compact" />
+  );
+}
 
 const TranscriptBlock = memo(function TranscriptBlock({
   block,
@@ -207,6 +236,7 @@ export const AgentTranscript = memo(function AgentTranscript({
   onReviewTurnChange,
   pending = NO_PENDING,
   projectPathFor,
+  retryStatus,
   runtimeUpdate,
   signedIn,
   sourceFor,
@@ -236,6 +266,8 @@ export const AgentTranscript = memo(function AgentTranscript({
     | undefined;
   /** Opens what a turn changed in one file as a review inside the document. */
   onReviewTurnChange?: ((review: AgentTurnChangeReview) => void) | undefined;
+  /** Live retry state while the runtime waits to resend a failed model call. */
+  retryStatus?: AgentTurnRetryStatus | null | undefined;
   /** The in-place update of the conversation's runtime, offered on a turn
    *  the runtime was too old for. Absent where nothing can run one. */
   runtimeUpdate?: AgentRuntimeUpdateView | undefined;
@@ -354,7 +386,14 @@ export const AgentTranscript = memo(function AgentTranscript({
           />
         );
       })}
-      {activeTurn && !narrated && <ThinkingIndicator className="px-0" size="compact" />}
+      {activeTurn && retryStatus ? (
+        <RetryStatusIndicator
+          key={`${retryStatus.attempt ?? 0}:${retryStatus.nextAt ?? 'static'}`}
+          retry={retryStatus}
+        />
+      ) : (
+        activeTurn && !narrated && <ThinkingIndicator className="px-0" size="compact" />
+      )}
       {pending.map((prompt) => (
         <div className="flex min-w-0 flex-col opacity-60" key={prompt.id}>
           <span className="sr-only">Not read yet. </span>

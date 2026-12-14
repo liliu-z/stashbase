@@ -1797,9 +1797,12 @@ test('Codex Session error with willRetry: true stays active through successful c
   await settle();
 
   const runtime = session as unknown as { busy: boolean };
-  let events = ws.sent.map((item) => JSON.parse(item) as { t: string; isError?: boolean });
+  let events = ws.sent.map((item) => JSON.parse(item) as { t: string; state?: string; message?: string; isError?: boolean });
   assert.deepEqual(events.filter((event) => event.t === 'error'), []);
   assert.deepEqual(events.filter((event) => event.t === 'turn-end'), []);
+  assert.deepEqual(events.filter((event) => event.t === 'turn-status'), [
+    { t: 'turn-status', state: 'retrying', message: 'Rate limited.' },
+  ]);
   assert.equal(runtime.busy, true);
 
   emitCodexTurnCompleted(native.proc, 'turn-1', 'completed');

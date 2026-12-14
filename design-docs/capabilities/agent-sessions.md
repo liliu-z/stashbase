@@ -177,9 +177,15 @@ contract without taking window focus or opening interactive access dialogs.
   internal summaries). Unread image/PDF overflows stop before compaction so
   attachments are never silently discarded, offering **Continue in a new chat**
   with editable excerpts (never auto-sending). Empty pre-output responses or
-  pre-output stream drops retry at most once within the turn without repeating
-  completed file writes; post-output drops preserve streamed text and fail
-  visibly. Antigravity's known post-completion repeated stream-interruption
+  pre-output stream drops retry without repeating completed file writes, and
+  hosted model requests enforce response-header and stream-idle timeouts (reset
+  on any data or heartbeat) so silent half-open connections fail into recovery
+  instead of hanging. Post-output stream drops or idle timeouts preserve
+  streamed text and fail visibly with a terminal interruption (never
+  auto-retrying after partial output). While a runtime backs off to retry
+  (StashBase Agent, Claude, or Codex), the live turn indicator displays the
+  temporary retry status and countdown without cluttering durable transcript
+  history. Antigravity's known post-completion repeated stream-interruption
   error downgrades to a notice only when the current turn explicitly confirmed a
   complete main reply with no unfinished work.
 - **Uncertain outcomes & reuse:** reconnect to inspect uncertain outcomes before

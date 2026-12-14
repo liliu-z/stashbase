@@ -11,6 +11,7 @@ import {
   type AgentSessionState,
   type AgentSessionPhase,
   type AgentSkillCatalog,
+  type AgentTurnRetryStatus,
 } from './session-state';
 
 // Connection
@@ -33,6 +34,10 @@ export function agentActiveTurn(connection: AgentConnection): AgentActiveTurn | 
 
 export function agentTurnIsActive(connection: AgentConnection): boolean {
   return agentActiveTurn(connection) !== null;
+}
+
+export function agentTurnRetry(connection: AgentConnection): AgentTurnRetryStatus | null {
+  return agentActiveTurn(connection)?.retry ?? null;
 }
 
 /** Whether the connection can carry a prompt right now. A draft has no
@@ -150,9 +155,10 @@ export function agentWorkStatus(state: AgentSessionState): string | null {
   if (state.delivery === 'stopping') return 'Stopping…';
   if (state.delivery === 'preparing') return 'Preparing…';
   if (agentTurnIsActive(state.connection)) {
-    return state.transcript.some((block) => block.kind === 'tool' && block.status === 'awaiting')
-      ? 'Waiting for approval'
-      : 'Working…';
+    if (state.transcript.some((block) => block.kind === 'tool' && block.status === 'awaiting')) {
+      return 'Waiting for approval';
+    }
+    return agentTurnRetry(state.connection) ? 'Retrying…' : 'Working…';
   }
   if (state.connection.kind === 'restoring') return 'Loading chat…';
   if (state.connection.kind === 'connecting' || state.connection.kind === 'reconnecting')

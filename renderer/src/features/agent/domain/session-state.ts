@@ -24,12 +24,22 @@ export const MAX_QUEUED_PROMPTS = 20;
  *  word an unnamed document takes, so nothing unnamed reads as an action. */
 export const UNTITLED_CHAT_TITLE = 'Untitled';
 
+/** Temporary retry state reported by a runtime while recovering a failed
+ *  model request inside an active turn. Never persisted into transcript history. */
+export interface AgentTurnRetryStatus {
+  message?: string | undefined;
+  attempt?: number | undefined;
+  maxAttempts?: number | undefined;
+  nextAt?: number | undefined;
+}
+
 /** The turn the runtime is streaming right now. A turn exists only while the
  *  connection is live, which is why it lives inside that member. */
 export interface AgentActiveTurn {
   /** Transcript id of the user block this turn answers, when it has one. A
    *  turn the runtime opened by itself answers no particular prompt. */
   promptBlockId: string | null;
+  retry?: AgentTurnRetryStatus | undefined;
 }
 
 /** Where the conversation's transport stands. Every member carries exactly
@@ -204,6 +214,15 @@ type AgentSessionStateEvent =
       error: string | null;
     }
   | { kind: 'turn-started' }
+  | { kind: 'turn-status'; state: 'active' }
+  | {
+      kind: 'turn-status';
+      state: 'retrying';
+      message?: string;
+      attempt?: number;
+      maxAttempts?: number;
+      nextAt?: number;
+    }
   | {
       kind: 'tool-started';
       id: string;

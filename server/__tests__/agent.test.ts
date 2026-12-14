@@ -104,7 +104,11 @@ test("Claude appends the shared role and StashBase routing policy", async (t) =>
 
 interface TurnEvent {
   t: string;
+  state?: string;
   message?: string;
+  attempt?: number;
+  maxAttempts?: number;
+  nextAt?: number;
   isError?: boolean;
 }
 
@@ -591,7 +595,7 @@ async function startScriptedClaudeTurn(
     releaseMessages,
     turnEvents: () => ws.sent
       .map((value) => JSON.parse(value) as TurnEvent)
-      .filter((event) => event.t === 'turn-start' || event.t === 'error' || event.t === 'turn-end'),
+      .filter((event) => event.t === 'turn-start' || event.t === 'turn-status' || event.t === 'error' || event.t === 'turn-end'),
   };
 }
 
@@ -1471,7 +1475,7 @@ test('Claude malformed or empty error lists use stable subtype fallbacks', async
   }
 });
 
-test('Claude api_retry followed by success emits no permanent error', async (t) => {
+test('Claude api_retry followed by success emits live retry status and no permanent error', async (t) => {
   const turn = await startScriptedClaudeTurn(t, 'claude-retry-window', [
     claudeRetryMessage(),
     claudeSuccessResult(),
@@ -1480,13 +1484,19 @@ test('Claude api_retry followed by success emits no permanent error', async (t) 
   turn.releaseMessages();
   await settle();
 
-  assert.deepEqual(turn.turnEvents(), [
-    { t: 'turn-start' },
-    { t: 'turn-end', isError: false },
-  ]);
+  const events = turn.turnEvents();
+  assert.equal(events.length, 3);
+  assert.deepEqual(events[0], { t: 'turn-start' });
+  assert.equal(events[1]?.t, 'turn-status');
+  assert.equal(events[1]?.state, 'retrying');
+  assert.equal(events[1]?.message, 'Connection lost.');
+  assert.equal(events[1]?.attempt, 1);
+  assert.equal(events[1]?.maxAttempts, 3);
+  assert.equal(typeof events[1]?.nextAt, 'number');
+  assert.deepEqual(events[2], { t: 'turn-end', isError: false });
 });
 
-test('Claude api_retry followed by failure emits one ordered terminal error', async (t) => {
+test('Claude api_retry followed by failure emits live retry status then one ordered terminal error', async (t) => {
   const turn = await startScriptedClaudeTurn(t, 'claude-retry-fail-window', [
     claudeRetryMessage(),
     claudeErrorResult('error_during_execution', ['Request timed out']),
@@ -1495,11 +1505,13 @@ test('Claude api_retry followed by failure emits one ordered terminal error', as
   turn.releaseMessages();
   await settle();
 
-  assert.deepEqual(turn.turnEvents(), [
-    { t: 'turn-start' },
-    { t: 'error', message: 'Request timed out' },
-    { t: 'turn-end', isError: true },
-  ]);
+  const events = turn.turnEvents();
+  assert.equal(events.length, 4);
+  assert.deepEqual(events[0], { t: 'turn-start' });
+  assert.equal(events[1]?.t, 'turn-status');
+  assert.equal(events[1]?.state, 'retrying');
+  assert.deepEqual(events[2], { t: 'error', message: 'Request timed out' });
+  assert.deepEqual(events[3], { t: 'turn-end', isError: true });
 });
 
 test('Claude ignores repeated terminal results for an already settled turn', async (t) => {

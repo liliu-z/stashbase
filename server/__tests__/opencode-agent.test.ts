@@ -641,21 +641,33 @@ test('proactive compaction announces itself, keeps summary prose out of chat, an
   );
 });
 
-test('repeated native retry status does not repeat the same provider error in one turn', () => {
+test('native retry status emits live retry updates on every attempt and clears on busy', () => {
   const translator = new OpenCodeEventTranslator();
   translator.bindSession('session-1');
-  const retry = (message: string) => ({ type: 'session.status', properties: {
-    sessionID: 'session-1', status: { type: 'retry', message, attempt: 1, next: 1000 },
+  const retry = (message: string, attempt: number, next: number) => ({ type: 'session.status', properties: {
+    sessionID: 'session-1', status: { type: 'retry', message, attempt, next },
   } }) as Event;
-  const error = 'Too many Agent requests or too much short-term usage.';
   translator.beginTurn();
-  assert.deepEqual(translator.translate(retry(error)), [{ t: 'notice', message: error }]);
-  assert.deepEqual(translator.translate(retry(error)), []);
-  assert.deepEqual(translator.translate(retry('The service is temporarily unavailable.')),
-    [{ t: 'notice', message: 'The service is temporarily unavailable.' }]);
+  assert.deepEqual(translator.translate(retry('fetch failed', 1, 2000)), [
+    { t: 'turn-status', state: 'retrying', message: 'Connection lost.', attempt: 1, nextAt: 2000 },
+  ]);
+  assert.deepEqual(translator.translate(retry('fetch failed', 2, 6000)), [
+    { t: 'turn-status', state: 'retrying', message: 'Connection lost.', attempt: 2, nextAt: 6000 },
+  ]);
+  assert.deepEqual(translator.translate(retry('The service is temporarily unavailable.', 3, 14000)), [
+    { t: 'turn-status', state: 'retrying', message: 'Service is temporarily unavailable.', attempt: 3, nextAt: 14000 },
+  ]);
+  assert.deepEqual(translator.translate({ type: 'session.status', properties: {
+    sessionID: 'session-1', status: { type: 'busy' },
+  } }), [{ t: 'turn-status', state: 'active' }]);
+  assert.deepEqual(translator.translate({ type: 'session.status', properties: {
+    sessionID: 'session-1', status: { type: 'busy' },
+  } }), [], 'subsequent busy status without an active retry stays quiet');
   translator.endTurnWithError();
   translator.beginTurn();
-  assert.deepEqual(translator.translate(retry(error)), [{ t: 'notice', message: error }]);
+  assert.deepEqual(translator.translate(retry('Too many Agent requests or too much short-term usage.', 1, 3000)), [
+    { t: 'turn-status', state: 'retrying', message: 'Rate limited.', attempt: 1, nextAt: 3000 },
+  ]);
 });
 
 test('turn-scoped native events are dropped outside an active turn without poisoning the next turn', () => {
@@ -684,7 +696,8 @@ test('turn-scoped native events are dropped outside an active turn without poiso
     part: { id: 'p-text', sessionID: 'session-1', messageID: 'stray-msg', type: 'text', text: 'Stray output continued' },
   } }), [], 'a stray message pinned before the next turn cannot leak into it');
   assert.deepEqual(translator.translate(retry('Active turn retry.')),
-    [{ t: 'notice', message: 'Active turn retry.' }], 'an active turn still shows its own retry notice');
+    [{ t: 'turn-status', state: 'retrying', message: 'Active turn retry.', attempt: 1, nextAt: 1000 }],
+    'an active turn still shows its own retry status');
   assert.deepEqual(translator.translate({ type: 'session.idle', properties: { sessionID: 'session-1' } }),
     [{ t: 'turn-end', isError: false }], 'dropped pre-turn errors must not poison the next turn');
 });
@@ -718,11 +731,14 @@ test('accounting recovery refusal settles as a rate limit after native retries f
   translator.beginTurn();
   translator.translate({ type: 'session.status', properties: { sessionID: 'session-1', status: { type: 'busy' } } });
   const message = 'Agent calls have unresolved accounting or repeated recent fee waivers. Wait before retrying; contact support if this persists.';
-  for (const notice of ['fetch failed', message]) {
+  for (const [notice, expected] of [
+    ['fetch failed', 'Connection lost.'],
+    [message, 'Rate limited.'],
+  ] as const) {
     assert.deepEqual(translator.translate({ type: 'session.status', properties: {
       sessionID: 'session-1', status: { type: 'retry', message: notice, attempt: 1, next: 1000 },
-    } }), [{ t: 'notice', message: notice }]);
-    assert.equal(translator.isTurnActive(), true, 'a retry notice does not release native work');
+    } }), [{ t: 'turn-status', state: 'retrying', message: expected, attempt: 1, nextAt: 1000 }]);
+    assert.equal(translator.isTurnActive(), true, 'a retry status does not release native work');
   }
   assert.deepEqual(translator.translate({ type: 'session.error', properties: {
     sessionID: 'session-1', error: { name: 'APIError', data: { message, statusCode: 429, isRetryable: true } },
