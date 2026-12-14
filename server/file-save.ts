@@ -67,12 +67,9 @@ export async function saveTextFileContent(
   validateTextFileWrite(name);
   return withTextFileTransaction(name, async () => {
     const previous = await readTextSnapshotAsync(name, 'write_previous');
-    const format = detectFormat(name);
-    const savedContent = format !== 'html'
-      ? preserveTextSourceFormat(previous?.content ?? '', content, {
-          keepUnchangedLineEndings: isDelimitedTextFile(name),
-        })
-      : content;
+    const savedContent = preserveTextSourceFormat(previous?.content ?? '', content, {
+      keepUnchangedLineEndings: isDelimitedTextFile(name),
+    });
     // A byte-identical retry succeeds even if its original baseline is stale.
     if (previous?.content === savedContent) {
       return { ...previous, changed: false, indexWarning: savedFileSearchWarning(name, savedContent) };

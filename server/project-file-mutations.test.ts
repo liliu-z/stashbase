@@ -298,6 +298,46 @@ $$`;
   await callTool(base, token, 'delete_file', { path: jsonTarget });
   assert.equal(fs.existsSync(jsonTarget), false);
 
+  // Existing UTF-8 HTML/HTM files preserve BOM and CRLF on whole-file writes and edits,
+  // while newly created HTML files keep the exact bytes written.
+  for (const ext of ['html', 'htm']) {
+    const htmlPath = path.join(root, `page.${ext}`);
+    const initialHtml = '\uFEFF<!doctype html>\r\n<html>\r\n<body>Old</body>\r\n</html>\r\n';
+    fs.writeFileSync(htmlPath, initialHtml, 'utf8');
+    const htmlRead = await callTool<{ content: string; version: string }>(base, token, 'read_file', { path: htmlPath });
+    const rewritten = await callTool<{ version: string; changed: boolean }>(base, token, 'write_file', {
+      path: htmlPath,
+      content: '<!doctype html>\n<html>\n<body>Updated</body>\n</html>\n',
+      baseVersion: htmlRead.version,
+    });
+    assert.equal(rewritten.changed, true);
+    assert.ok(rewritten.version);
+    assert.equal(
+      fs.readFileSync(htmlPath, 'utf8'),
+      '\uFEFF<!doctype html>\r\n<html>\r\n<body>Updated</body>\r\n</html>\r\n',
+    );
+    const editedHtml = await callTool<{ replacements: number; version: string }>(base, token, 'edit_file', {
+      path: htmlPath,
+      old_text: 'Updated',
+      new_text: 'Edited',
+      baseVersion: rewritten.version,
+    });
+    assert.equal(editedHtml.replacements, 1);
+    assert.equal(
+      fs.readFileSync(htmlPath, 'utf8'),
+      '\uFEFF<!doctype html>\r\n<html>\r\n<body>Edited</body>\r\n</html>\r\n',
+    );
+    await assert.rejects(
+      callTool(base, token, 'write_file', { path: htmlPath, content: '<p>stale</p>', baseVersion: htmlRead.version }),
+      /409|FILE_CHANGED/,
+    );
+    await callTool(base, token, 'delete_file', { path: htmlPath });
+  }
+  const freshHtmlPath = path.join(root, 'fresh.html');
+  await callTool(base, token, 'write_file', { path: freshHtmlPath, content: '<p>fresh</p>\n' });
+  assert.equal(fs.readFileSync(freshHtmlPath, 'utf8'), '<p>fresh</p>\n');
+  await callTool(base, token, 'delete_file', { path: freshHtmlPath });
+
   const textSource = path.join(root, 'Plain', 'README.TXT');
   const textTarget = path.join(root, 'Archive', 'README.TXT');
   const textLinkSource = path.join(root, 'Plain text link.md');
