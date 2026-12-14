@@ -107,4 +107,20 @@ describe('search surface', () => {
 
     expect(await screen.findByText('No exact matches.')).not.toBeNull();
   });
+
+  it('explains the query length limit instead of reporting StashBase unavailable', async () => {
+    const search = vi.fn();
+    renderSurface(exactSearchApi({ search }));
+    const user = userEvent.setup();
+
+    await user.click(queryField());
+    await user.paste('x'.repeat(4097));
+
+    const alert = await screen.findByRole('alert');
+    expect(alert.textContent).toBe(
+      'Search query is too long (maximum 4,096 characters). Shorten the text and try again.',
+    );
+    expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull();
+    expect(search).not.toHaveBeenCalled();
+  });
 });

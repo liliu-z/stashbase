@@ -1,5 +1,7 @@
 import { z } from 'zod';
 
+export const MAX_EXACT_SEARCH_QUERY_CHARS = 4096;
+
 const folderPathSchema = z.string().trim().min(1).max(4096);
 const relativePathSchema = z.string().trim().min(1).max(4096);
 
@@ -7,7 +9,7 @@ export const exactSearchRequestSchema = z
   .object({
     case_strict: z.boolean(),
     folder: folderPathSchema,
-    query: z.string().trim().min(1).max(4096),
+    query: z.string().trim().min(1).max(MAX_EXACT_SEARCH_QUERY_CHARS),
     whole_word: z.boolean(),
   })
   .strict();

@@ -90,4 +90,40 @@ describe('exact search API', () => {
       ),
     ).rejects.toMatchObject({ kind: 'unavailable' });
   });
+
+  it('classifies overlong queries as query-too-long without hitting the server', async () => {
+    const client: HttpClient = { request: vi.fn() };
+    const api = createExactSearchAdapter(client);
+
+    await expect(
+      api.search(
+        {
+          caseSensitive: false,
+          folderPath: '/project/research',
+          query: 'a'.repeat(4097),
+          wholeWord: false,
+        },
+        new AbortController().signal,
+      ),
+    ).rejects.toMatchObject({ kind: 'query-too-long' });
+    expect(client.request).not.toHaveBeenCalled();
+
+    const serverTooLong = createExactSearchAdapter({
+      request: vi.fn(async () => ({
+        body: { code: 'QUERY_TOO_LONG', error: 'query must be at most 4096 characters' },
+        status: 400,
+      })),
+    });
+    await expect(
+      serverTooLong.search(
+        {
+          caseSensitive: false,
+          folderPath: '/project/research',
+          query: 'a'.repeat(4096),
+          wholeWord: false,
+        },
+        new AbortController().signal,
+      ),
+    ).rejects.toMatchObject({ kind: 'query-too-long' });
+  });
 });

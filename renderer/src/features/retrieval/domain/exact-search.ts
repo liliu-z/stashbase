@@ -1,6 +1,9 @@
 import { rankFilePaths } from '@/contracts/file-match';
 import type { SourceReference } from '@/shared/domain/source-reference';
 
+/** Maximum trimmed query length accepted by keyword search. */
+export const MAX_EXACT_SEARCH_QUERY_CHARS = 4096;
+
 export interface ExactSearchRange {
   readonly end: number;
   readonly start: number;

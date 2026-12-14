@@ -6,10 +6,18 @@ import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from 
 
 import { CommandItem, CommandList } from '@/components/ui/command-menu';
 import { InputField, InputGroup } from '@/components/ui/input-group';
-import { retrievalFailure } from '@/features/retrieval/application/failure-messages';
-import type { ExactSearchPort, IndexDecisionPort } from '@/features/retrieval/application/ports';
+import {
+  failureMessage,
+  retrievalFailure,
+} from '@/features/retrieval/application/failure-messages';
+import {
+  ExactSearchError,
+  type ExactSearchPort,
+  type IndexDecisionPort,
+} from '@/features/retrieval/application/ports';
 import { retrievalQueryKeys } from '@/features/retrieval/application/queries';
 import {
+  MAX_EXACT_SEARCH_QUERY_CHARS,
   matchProjectFiles,
   type SearchNavigationIntent,
 } from '@/features/retrieval/domain/exact-search';
@@ -73,17 +81,18 @@ export function SearchSurface({
   const filesGroupId = useId();
   const contentGroupId = useId();
   const trimmedQuery = query.trim();
+  const queryTooLong = trimmedQuery.length > MAX_EXACT_SEARCH_QUERY_CHARS;
   const decisions = useIndexDecisions(decisionApi, folderPath);
 
   const fileHits = useMemo(
-    () => (trimmedQuery ? matchProjectFiles(files, folderPath, trimmedQuery) : []),
-    [files, folderPath, trimmedQuery],
+    () => (trimmedQuery && !queryTooLong ? matchProjectFiles(files, folderPath, trimmedQuery) : []),
+    [files, folderPath, queryTooLong, trimmedQuery],
   );
 
   const lane = useMemo(() => {
-    if (!trimmedQuery) return null;
+    if (!trimmedQuery || queryTooLong) return null;
     return exactSearchLane(exactApi, folderPath, trimmedQuery);
-  }, [exactApi, folderPath, trimmedQuery]);
+  }, [exactApi, folderPath, queryTooLong, trimmedQuery]);
   const run = useDebouncedQuery({
     cancelKey: retrievalQueryKeys.all,
     delayMs,
@@ -195,10 +204,19 @@ export function SearchSurface({
 
       {preparationLine && <PreparationReadinessNotice line={preparationLine} />}
 
+      {queryTooLong && <SearchFailure message={failureMessage('query-too-long')} />}
+
       {lane && searching && fileCount === 0 && <StatusLine>Searching…</StatusLine>}
 
       {lane && !searching && run.isError && (
-        <SearchFailure message={retrievalFailure(run.error).message} onRetry={run.refetch} />
+        <SearchFailure
+          message={retrievalFailure(run.error).message}
+          onRetry={
+            run.error instanceof ExactSearchError && run.error.kind === 'query-too-long'
+              ? undefined
+              : run.refetch
+          }
+        />
       )}
 
       {lane && !searching && run.isSuccess && count === 0 && (

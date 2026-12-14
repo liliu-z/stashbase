@@ -28,6 +28,7 @@ import {
 } from '../retrieval/index.ts';
 import { attributedRequestSession } from '../agent-session-registry.ts';
 import type { ProjectFileMatch, ProjectKeywordFile, SearchHit } from '../../shared/search-results.ts';
+import { MAX_EXACT_SEARCH_QUERY_CHARS } from '../../shared/protocols/http/search.ts';
 import { ProjectOperationError } from './errors.ts';
 import type { SearchTypeCategory } from '../../shared/search-types.ts';
 import { telemetry } from '../telemetry.ts';
@@ -195,6 +196,13 @@ export function createProjectOperations(
     async keywordSearch({ query, caseStrict, wholeWord, folder, pathPrefix }, signal) {
       const trimmedQuery = query.trim();
       if (!trimmedQuery) throw routeError('query required', 400);
+      if (trimmedQuery.length > MAX_EXACT_SEARCH_QUERY_CHARS) {
+        throw routeError(
+          `query must be at most ${MAX_EXACT_SEARCH_QUERY_CHARS} characters`,
+          400,
+          'QUERY_TOO_LONG',
+        );
+      }
       const scope = await deps.normalizeSearchScope(folder, pathPrefix);
       const excludePath = currentProjectDiagnosticScope().runtime ? isSensitiveAgentReadPath : undefined;
       const result = await deps.retrieval.search({
