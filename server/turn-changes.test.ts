@@ -289,3 +289,29 @@ test('a directory read error during finishTurn marks the scan incomplete instead
   );
   assert.equal(turn.files.some((entry) => entry.path === inSub), false);
 });
+
+test('a temporarily missing project root (ENOENT) neither reports files deleted nor causes later false creations', async (t) => {
+  const folder = tempFolder(t);
+  write(folder, 'One.md', 'one\n');
+  write(folder, 'Two.md', 'two\n');
+  const baseline = await beginTurnBaseline(folder);
+
+  let rootOffline = true;
+  const originalReaddir = fs.promises.readdir;
+  t.mock.method(fs.promises, 'readdir', async (target: fs.PathLike, options?: unknown) => {
+    if (rootOffline && String(target) === folder) {
+      throw Object.assign(new Error('No such file or directory'), { code: 'ENOENT' });
+    }
+    return (originalReaddir as (...a: unknown[]) => Promise<unknown>).call(fs.promises, target, options);
+  });
+
+  // While the project root is temporarily unreachable, files are NOT reported as deleted.
+  const duringOutage = await finishTurn(baseline);
+  assert.equal(duringOutage, null);
+
+  // Once the root returns, a subsequent turn does NOT falsely report existing files as created.
+  rootOffline = false;
+  const recoveredBaseline = await beginTurnBaseline(folder);
+  const afterRecovery = await finishTurn(recoveredBaseline);
+  assert.equal(afterRecovery, null);
+});

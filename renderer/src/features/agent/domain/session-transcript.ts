@@ -91,6 +91,7 @@ export type AgentTranscriptBlock =
       /** The host's identity for the turn, which is what a review asks for. */
       turnId: string;
       files: readonly AgentTurnChangedFile[];
+      incomplete?: true;
     }
   | {
       kind: 'tool';
@@ -246,7 +247,7 @@ export function recordFileChange(
  */
 export function recordTurnChanges(
   transcript: AgentTranscriptBlock[],
-  changes: { turnId: string; files: readonly AgentTurnChangedFile[] },
+  changes: { turnId: string; files: readonly AgentTurnChangedFile[]; incomplete?: true },
   nextPromptId: string | null,
 ): AgentTranscriptBlock[] {
   const id = `turn-changes-${changes.turnId}`;
@@ -254,6 +255,7 @@ export function recordTurnChanges(
   const block: AgentTranscriptBlock = {
     files: changes.files,
     id,
+    ...(changes.incomplete ? { incomplete: true as const } : {}),
     kind: 'turn-changes',
     turnId: changes.turnId,
   };

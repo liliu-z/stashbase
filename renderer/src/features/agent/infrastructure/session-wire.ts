@@ -150,7 +150,12 @@ export function sessionEvent(event: AgentServerEvent): AgentSessionEvent | null 
     case 'steer-result':
       return { id: event.id, kind: 'steer-result', ok: event.ok };
     case 'turn-changes':
-      return { files: event.files, kind: 'turn-changed', turnId: event.turnId };
+      return {
+        files: event.files,
+        ...(event.incomplete ? { incomplete: true as const } : {}),
+        kind: 'turn-changed',
+        turnId: event.turnId,
+      };
   }
 }
 

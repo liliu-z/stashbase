@@ -229,6 +229,7 @@ type AgentSessionStateEvent =
       kind: 'turn-changed';
       turnId: string;
       files: readonly AgentTurnChangedFile[];
+      incomplete?: true;
     }
   | {
       kind: 'permission-requested';

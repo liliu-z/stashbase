@@ -429,7 +429,9 @@ async function walkAsync(
   try { entries = await fs.promises.readdir(dir, { withFileTypes: true }); }
   catch (err: unknown) {
     const code = (err as NodeJS.ErrnoException)?.code;
-    if (code !== 'ENOENT') options.onUnreadableDir?.(prefix, err);
+    // A disappeared subdirectory may be a real deletion, whereas a missing
+    // project root means the folder itself went offline — match source-walk.ts.
+    if (code !== 'ENOENT' || prefix === '') options.onUnreadableDir?.(prefix, err);
     return;
   }
   if (options.signal?.aborted) throw abortError();

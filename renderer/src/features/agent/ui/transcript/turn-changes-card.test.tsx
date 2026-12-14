@@ -115,4 +115,17 @@ describe('the changed-in-this-turn card', () => {
 
     expect(screen.queryByRole('button')).toBeNull();
   });
+
+  it('notes when part of the project could not be scanned', () => {
+    render(
+      <AgentTurnChangesCard
+        files={[{ additions: 1, change: 'edited', deletions: 0, path: `${folderPath}/plan.md` }]}
+        incomplete
+        sourceFor={sourceFor}
+        turnId="turn-3"
+      />,
+    );
+
+    expect(screen.getByText(/may be incomplete/i)).toBeTruthy();
+  });
 });

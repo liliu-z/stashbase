@@ -74,6 +74,7 @@ function FileAction({
 
 export function AgentTurnChangesCard({
   files,
+  incomplete,
   onOpenSource,
   onReviewTurnChange,
   projectPathFor,
@@ -81,6 +82,7 @@ export function AgentTurnChangesCard({
   turnId,
 }: {
   files: readonly AgentTurnChangedFile[];
+  incomplete?: boolean | undefined;
   onOpenSource?: ((source: SourceReference, phrase: string | null) => void) | undefined;
   onReviewTurnChange?: ((review: AgentTurnChangeReview) => void) | undefined;
   projectPathFor?: ((path: string) => string | null) | undefined;
@@ -109,6 +111,11 @@ export function AgentTurnChangesCard({
         <div className="flex">
           <Counts additions={additions} deletions={deletions} />
         </div>
+        {incomplete ? (
+          <p className="text-ui-12 text-muted-foreground">
+            Some folders could not be read; this list may be incomplete.
+          </p>
+        ) : null}
       </div>
       <ul className="m-0 flex list-none flex-col gap-1 px-3 py-2" id={listId}>
         {visibleFiles.map((file) => {

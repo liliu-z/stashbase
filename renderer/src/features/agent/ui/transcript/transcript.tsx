@@ -147,6 +147,7 @@ const TranscriptBlock = memo(function TranscriptBlock({
     return (
       <AgentTurnChangesCard
         files={block.files}
+        incomplete={block.incomplete}
         onOpenSource={onOpenSource}
         onReviewTurnChange={onReviewTurnChange}
         projectPathFor={projectPathFor}
