@@ -710,9 +710,8 @@ async function smokePdfExtractor(extractBin) {
   try {
     const pdf = path.join(tmp, 'smoke.pdf');
     const out = path.join(tmp, '.smoke.md');
-    const bundle = path.join(tmp, '.smoke_files');
     writeTinyPdf(pdf);
-    const probe = await runProcess(extractBin, ['pdf', pdf, out, bundle], { timeoutMs: 120_000 });
+    const probe = await runProcess(extractBin, ['pdf', pdf, out], { timeoutMs: 120_000 });
     if (probe.code !== 0) {
       throw new Error(`pdf extractor failed: exit=${probe.code}\n${probe.output.slice(-4_000)}`);
     }
