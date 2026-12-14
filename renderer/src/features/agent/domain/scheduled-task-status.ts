@@ -6,7 +6,7 @@
  */
 import type { ScheduledTask, ScheduledTaskRun } from './scheduled-tasks';
 
-export type RunTone = 'progress' | 'waiting' | 'done' | 'failed' | 'quiet' | 'missed';
+export type RunTone = 'progress' | 'done' | 'failed' | 'missed';
 
 export interface RunStatusView {
   readonly label: string;
@@ -15,35 +15,28 @@ export interface RunStatusView {
   readonly tone: RunTone;
 }
 
-/**
- * What became of one run. `live` is the work status of the run's chat when
- * this window holds it, which knows more than the record does while the
- * first turn is still going.
- */
-export function runStatus(run: ScheduledTaskRun, live: string | null): RunStatusView {
+/** True while a run is actively executing in the host (either starting up or
+ *  waiting on its first turn to settle). */
+export function isScheduledRunActive(run: Pick<ScheduledTaskRun, 'status'> | undefined): boolean {
+  return run?.status === 'running' || run?.status === 'sent';
+}
+
+/** What became of one run, converged onto four user-visible states. */
+export function runStatus(run: ScheduledTaskRun): RunStatusView {
   switch (run.status) {
     case 'running':
-      return { label: 'Starting its chat', tone: 'progress' };
+    case 'sent':
+      return { label: 'Running', tone: 'progress' };
     case 'missed':
       return {
         label: (run.missedCount ?? 1) > 1 ? `Missed ${run.missedCount} runs` : 'Missed',
         note: 'StashBase was closed or asleep then.',
         tone: 'missed',
       };
-    // The first turn ended; whether the work got done is in its reply.
     case 'completed':
       return { label: 'Finished', tone: 'done' };
     case 'failed':
-      return { label: run.sessionId ? 'Did not finish' : 'Did not run', tone: 'failed' };
-    case 'sent':
-      if (live === 'Waiting for approval')
-        return { label: 'Waiting for your approval', tone: 'waiting' };
-      if (live === 'Finished') return { label: 'Finished', tone: 'done' };
-      if (live === 'Did not finish') return { label: 'Did not finish', tone: 'failed' };
-      if (live === 'Stopped') return { label: 'Stopped', tone: 'quiet' };
-      if (live) return { label: 'Working', tone: 'progress' };
-      // No window here followed the turn to its end, such as after a restart.
-      return { label: 'Started', note: 'Open its chat to see how it ended.', tone: 'quiet' };
+      return { label: 'Failed', tone: 'failed' };
   }
 }
 

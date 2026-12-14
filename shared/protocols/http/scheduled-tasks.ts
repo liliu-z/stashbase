@@ -154,6 +154,14 @@ export const scheduleClaimRequestSchema = z
   })
   .strict();
 
+export const scheduleStopRunRequestSchema = z
+  .object({
+    folderPath,
+    runId: z.string().min(1).max(64),
+    taskId: z.string().min(1).max(64),
+  })
+  .strict();
+
 export const scheduleExecuteResponseSchema = z.discriminatedUnion('status', [
   z
     .object({

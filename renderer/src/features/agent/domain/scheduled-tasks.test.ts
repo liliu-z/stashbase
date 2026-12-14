@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vite-plus/test';
 
-import { scheduleLabel, taskDraft, type ScheduledTask } from './scheduled-tasks';
+import { derivedTaskName, scheduleLabel, taskDraft, type ScheduledTask } from './scheduled-tasks';
 
 const task = (prompt: string, files: string[]): ScheduledTask => ({
   agent: null,
@@ -28,5 +28,13 @@ describe('scheduled task requests', () => {
     expect(scheduleLabel('08:05', 'en-US')).toBe('Every day at 8:05 AM');
     expect(scheduleLabel('25:00', 'en-US')).toBe('Every day at 25:00');
     expect(scheduleLabel('08:60', 'en-US')).toBe('Every day at 08:60');
+  });
+
+  it('derives a default task name from the first non-blank line or mentioned file', () => {
+    expect(derivedTaskName('  Summarize today’s notes\nWith bullet points.', [])).toBe(
+      'Summarize today’s notes',
+    );
+    expect(derivedTaskName('', ['workflows/daily-brief.md'])).toBe('daily-brief');
+    expect(derivedTaskName('', [])).toBe('');
   });
 });

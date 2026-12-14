@@ -4,7 +4,7 @@ import type { AppConfigFile } from './app-config.ts';
 import type { AgentAdapter, AgentConnectionOptions } from './agent-contract.ts';
 import type { AgentRuntimeSocket } from './agent-socket-continuity.ts';
 import { createScheduledTaskStore } from './scheduled-tasks.ts';
-import { executeHeadlessScheduledRun } from './scheduled-run-executor.ts';
+import { executeHeadlessScheduledRun, startHeadlessScheduledRun } from './scheduled-run-executor.ts';
 
 function memoryStore() {
   let stored: AppConfigFile = {};
@@ -136,4 +136,65 @@ test('headless scheduled executor declines unattended clarifying questions inste
   assert.equal(result.status, 'failed');
   assert.match(result.reason ?? '', /clarifying question/i);
   assert.equal(store.states(root)('brief').runs[0]?.status, 'failed');
+});
+
+test('a sent run still blocks duplicate claims until it finishes or is stopped', async () => {
+  const { store } = memoryStore();
+  const root = '/projects/brief';
+  store.setEnabled(root, 'brief', true);
+  const claimed = store.claim(root, 'brief', { trigger: 'manual' });
+  assert.equal(claimed.ok, true);
+  if (!claimed.ok) return;
+
+  const clientMessages: Array<{ t: string }> = [];
+  const adapter: Pick<AgentAdapter, 'attach' | 'history'> = {
+    attach(ws: AgentRuntimeSocket) {
+      ws.on('message', (raw: Buffer) => {
+        const msg = JSON.parse(String(raw)) as { t: string };
+        clientMessages.push(msg);
+        if (msg.t === 'prompt') {
+          ws.send(JSON.stringify({ t: 'session-id', id: 'sess-active' }));
+          ws.send(JSON.stringify({ t: 'turn-start' }));
+        }
+      });
+      queueMicrotask(() => ws.send(JSON.stringify({ t: 'ready' })));
+    },
+    history: {
+      list: async () => [],
+      messages: async () => [],
+      rename: async () => ({}),
+      remove: async () => {},
+    },
+  };
+
+  const controller = new AbortController();
+  const { started, completed } = startHeadlessScheduledRun(adapter, store, {
+    folderPath: root,
+    taskId: 'brief',
+    runId: claimed.runId,
+    agent: 'claude',
+    prompt: 'Long running brief',
+    title: 'Brief · Oct 16',
+  }, controller.signal);
+
+  const startOutcome = await started;
+  assert.equal(startOutcome.status, 'sent');
+  assert.equal(store.states(root)('brief').runs[0]?.status, 'sent');
+
+  // P0: While the first turn is still running after session-id, duplicate claims must be refused.
+  assert.deepEqual(store.claim(root, 'brief', { trigger: 'manual' }), {
+    ok: false,
+    refusal: 'running',
+  });
+
+  // Stopping sends interrupt, settles the run as failed, and unlocks the task.
+  controller.abort();
+  const result = await completed;
+  assert.equal(result.status, 'failed');
+  assert.equal(result.reason, 'Stopped.');
+  assert.equal(clientMessages.some((msg) => msg.t === 'interrupt'), true);
+  assert.equal(store.states(root)('brief').runs[0]?.status, 'failed');
+
+  const next = store.claim(root, 'brief', { trigger: 'manual' });
+  assert.equal(next.ok, true);
 });

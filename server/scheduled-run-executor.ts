@@ -26,6 +26,15 @@ import { trackAgentTurns } from './turn-changes.ts';
 const DEFAULT_START_TIMEOUT_MS = 150_000;
 const DEFAULT_HEADLESS_TIMEOUT_MS = 10 * 60_000;
 const DAY_FORMAT = new Intl.DateTimeFormat('en-US', { day: 'numeric', month: 'short' });
+const activeScheduledRuns = new Map<string, AbortController>();
+
+/** Cancel an active headless scheduled run by id; returns true if running. */
+export function stopScheduledRun(runId: string): boolean {
+  const controller = activeScheduledRuns.get(runId);
+  if (!controller) return false;
+  controller.abort();
+  return true;
+}
 
 /** The run's chat title: the task's name and the day, so each day's result
  *  is easy to find in the chat list. */
@@ -238,11 +247,12 @@ export function startHeadlessScheduledRun(
     };
 
     const onAbort = (): void => {
+      socket.receiveClient({ t: 'interrupt' });
       finalize({
         status: 'failed',
         sessionId,
         summary: summarizeReply(assistantText),
-        reason: 'The scheduled run was cancelled.',
+        reason: 'Stopped.',
       });
     };
 
@@ -425,6 +435,8 @@ export async function launchScheduledTaskInHost(input: {
     return failBeforeStart(`Could not connect StashBase MCP: ${message}`);
   }
 
+  const controller = new AbortController();
+  activeScheduledRuns.set(input.runId, controller);
   const { started, completed } = startHeadlessScheduledRun(adapter, input.store, {
     folderPath: input.folderPath,
     taskId: input.task.id,
@@ -435,7 +447,13 @@ export async function launchScheduledTaskInHost(input: {
     title: input.title,
     ...(adapter.capabilities.models && prefs.model ? { model: prefs.model } : {}),
     ...(adapter.capabilities.effort && prefs.effort ? { effort: prefs.effort } : {}),
-  });
-  void completed.catch(() => {});
+  }, controller.signal);
+  void completed
+    .catch(() => {})
+    .finally(() => {
+      if (activeScheduledRuns.get(input.runId) === controller) {
+        activeScheduledRuns.delete(input.runId);
+      }
+    });
   return started;
 }

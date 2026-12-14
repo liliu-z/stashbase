@@ -52,7 +52,7 @@ function conflict({ response, serverMessage }: TransportFailure) {
 function call(
   path: string,
   signal: AbortSignal,
-  method: 'GET' | 'PUT' | 'DELETE' = 'GET',
+  method: 'GET' | 'POST' | 'PUT' | 'DELETE' = 'GET',
   body?: unknown,
 ): TransportRequest<ScheduledTasksExtra> {
   return {
@@ -162,6 +162,8 @@ export function createScheduledTasksAdapter(
       schedule(call(`${PATH}/task`, signal, 'DELETE', { baseVersion, folderPath, taskId })),
     setEnabled: (folderPath, taskId, enabled, signal) =>
       schedule(call(`${PATH}/enabled`, signal, 'PUT', { enabled, folderPath, taskId })),
+    stopRun: (folderPath, taskId, runId, signal) =>
+      schedule(call(`${PATH}/runs/stop`, signal, 'POST', { folderPath, runId, taskId })),
     async runNow(folderPath, taskId) {
       if (!bridge) return DESKTOP_ONLY;
       const response = scheduledRunNowResponseSchema.safeParse(

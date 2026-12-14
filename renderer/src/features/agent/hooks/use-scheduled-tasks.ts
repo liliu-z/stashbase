@@ -99,11 +99,21 @@ export function useScheduledTasks(port: ScheduledTasksPort, folderPath: string, 
         adopt(await port.setEnabled(folderPath, taskId, enabled, signalFor(`switch:${taskId}`))),
       ),
     /** Saves against the version the form started from; answers the task's
-     *  id, or null when it was refused. */
-    save: (draft: ScheduledTaskDraft, baseVersion: string | null) =>
+     *  id, or null when it was refused. When `enable` is requested on a newly
+     *  created task, enables it on this computer right after saving. */
+    save: (draft: ScheduledTaskDraft, baseVersion: string | null, options?: { enable?: boolean }) =>
       attempt('save', async () => {
         const saved = await port.save(folderPath, baseVersion, draft, signalFor('save'));
         adopt(saved.schedule);
+        if (options?.enable) {
+          try {
+            adopt(await port.setEnabled(folderPath, saved.taskId, true, signalFor('save')));
+          } catch (error) {
+            if (!(error instanceof DOMException && error.name === 'AbortError')) {
+              setFailure(scheduledTasksFailure(error));
+            }
+          }
+        }
         return saved.taskId;
       }),
     remove: (taskId: string, baseVersion: string | null) =>
@@ -120,6 +130,10 @@ export function useScheduledTasks(port: ScheduledTasksPort, folderPath: string, 
         if (!result.ok) setFailure({ message: result.message, tone: 'capability' });
         return result.ok ? result.outcome : null;
       }),
+    stopRun: (taskId: string, runId: string) =>
+      attempt(`stop:${taskId}`, async () =>
+        adopt(await port.stopRun(folderPath, taskId, runId, signalFor(`stop:${taskId}`))),
+      ),
   };
 }
 

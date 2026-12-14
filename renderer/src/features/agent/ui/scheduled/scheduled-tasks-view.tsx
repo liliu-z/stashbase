@@ -7,7 +7,7 @@
  * Writing or editing a task happens in the same page.
  */
 import { CalendarClock, Plus } from 'lucide-react';
-import { useId, useMemo, useState } from 'react';
+import { useId, useState } from 'react';
 import { useStore } from 'zustand';
 
 import { Button } from '@/components/ui/button';
@@ -15,7 +15,11 @@ import { Switch } from '@/components/ui/switch';
 import type { AgentCatalogPort, ScheduledTasksPort } from '@/features/agent/application/ports';
 import type { AgentWorkspaceRuntime } from '@/features/agent/application/workspace-runtime';
 import { agentLabel } from '@/features/agent/domain/agent-catalog';
-import { nextRunLabel, runHistory } from '@/features/agent/domain/scheduled-task-status';
+import {
+  isScheduledRunActive,
+  nextRunLabel,
+  runHistory,
+} from '@/features/agent/domain/scheduled-task-status';
 import {
   scheduleLabel,
   type ScheduledTask,
@@ -64,19 +68,6 @@ export function ScheduledTasksView({
   const environment = useStore(runtime.store, (state) =>
     state.scopeEnvironment?.folderPath === scope.path ? state.scopeEnvironment : null,
   );
-  const tabs = useStore(runtime.store, (state) => state.tabs);
-  // A run whose chat this window holds reads its live state from the chat.
-  const live = useMemo(
-    () =>
-      new Map(
-        tabs.flatMap((tab) =>
-          tab.nativeSessionId ? [[tab.nativeSessionId, tab.status ?? null]] : [],
-        ),
-      ),
-    [tabs],
-  );
-  const liveStatus = (run: ScheduledTaskRun) =>
-    run.sessionId ? (live.get(run.sessionId) ?? null) : null;
   const schedule = tasks.schedule;
   const projectAgent = runtime.preferredAgent(scope);
   const now = Date.now();
@@ -150,9 +141,9 @@ export function ScheduledTasksView({
                     if (removed) edit(null);
                   });
                 }}
-                onSave={(draft) =>
-                  void tasks.save(draft, schedule?.version ?? null).then((taskId) => {
-                    if (taskId) edit(null);
+                onSave={(draft, options) =>
+                  void tasks.save(draft, schedule?.version ?? null, options).then((taskId) => {
+                    if (taskId) setEditing(null);
                   })
                 }
                 projectAgent={projectAgent}
@@ -207,11 +198,11 @@ export function ScheduledTasksView({
                   {(schedule?.tasks ?? []).map((task) => (
                     <TaskRow
                       key={task.id}
-                      live={liveStatus}
                       now={now}
                       onEdit={() => edit({ taskId: task.id })}
                       onOpenChat={(run) => openChat(task, run)}
                       onRunNow={() => void tasks.runNow(task.id)}
+                      onStopRun={(runId) => void tasks.stopRun(task.id, runId)}
                       onToggle={() => void tasks.setEnabled(task.id, !task.enabled)}
                       pending={tasks.pending}
                       projectAgent={agentLabel(task.agent ?? projectAgent)}
@@ -239,7 +230,6 @@ export function ScheduledTasksView({
                   {runHistory(schedule?.tasks ?? []).map(({ run, task }) => (
                     <li key={run.runId}>
                       <ScheduledRunStatus
-                        live={liveStatus(run)}
                         name={task.name}
                         onOpenChat={() => openChat(task, run)}
                         run={run}
@@ -262,27 +252,28 @@ export function ScheduledTasksView({
 }
 
 function TaskRow({
-  live,
   now,
   onEdit,
   onOpenChat,
   onRunNow,
+  onStopRun,
   onToggle,
   pending,
   projectAgent,
   task,
 }: {
-  live(run: ScheduledTaskRun): string | null;
   now: number;
   onEdit(): void;
   onOpenChat(run: ScheduledTaskRun): void;
   onRunNow(): void;
+  onStopRun(runId: string): void;
   onToggle(): void;
   pending: ReadonlySet<string>;
   projectAgent: string;
   task: ScheduledTask;
 }) {
   const latest = task.runs[0];
+  const running = isScheduledRunActive(latest);
   const next = nextRunLabel(task, now);
   return (
     <li className="flex items-start gap-3 border-b border-border/50 px-4 py-3 last:border-b-0">
@@ -310,21 +301,30 @@ function TaskRow({
           </p>
         )}
         {latest ? (
-          <ScheduledRunStatus live={live(latest)} onOpenChat={onOpenChat} run={latest} />
+          <ScheduledRunStatus onOpenChat={onOpenChat} run={latest} />
         ) : (
           <p className="m-0 text-caption text-muted-foreground">Not run yet</p>
         )}
       </div>
-      <Button
-        disabled={
-          task.problem !== null || latest?.status === 'running' || pending.has(`run:${task.id}`)
-        }
-        onClick={onRunNow}
-        size="compact"
-        variant="tertiary"
-      >
-        Run now
-      </Button>
+      {running && latest ? (
+        <Button
+          disabled={pending.has(`stop:${task.id}`)}
+          onClick={() => onStopRun(latest.runId)}
+          size="compact"
+          variant="tertiary"
+        >
+          Stop
+        </Button>
+      ) : (
+        <Button
+          disabled={task.problem !== null || pending.has(`run:${task.id}`)}
+          onClick={onRunNow}
+          size="compact"
+          variant="tertiary"
+        >
+          Run now
+        </Button>
+      )}
       <Switch
         checked={task.enabled}
         disabled={task.problem !== null || pending.has(`switch:${task.id}`)}

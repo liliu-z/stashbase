@@ -178,4 +178,10 @@ export interface ScheduledTasksPort {
     signal: AbortSignal,
   ): Promise<ProjectSchedule>;
   runNow(folderPath: string, taskId: string): Promise<ScheduledRunNowResult>;
+  stopRun(
+    folderPath: string,
+    taskId: string,
+    runId: string,
+    signal: AbortSignal,
+  ): Promise<ProjectSchedule>;
 }

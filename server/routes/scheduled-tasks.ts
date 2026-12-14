@@ -5,6 +5,7 @@ import {
   scheduleExecuteResponseSchema,
   scheduledProjectsSchema,
   scheduleEnabledRequestSchema,
+  scheduleStopRunRequestSchema,
   scheduleTaskDeleteRequestSchema,
   scheduleTaskSaveRequestSchema,
   scheduleTaskSaveResponseSchema,
@@ -14,7 +15,7 @@ import type { ScheduledRunOutcome } from '../../shared/protocols/electron/schedu
 import { exactRegisteredFolderRootAsync } from '../folder.ts';
 import { filesystemPath } from '../filesystem-path.ts';
 import { sendError } from '../http.ts';
-import { launchScheduledTaskInHost, runTitle } from '../scheduled-run-executor.ts';
+import { launchScheduledTaskInHost, runTitle, stopScheduledRun } from '../scheduled-run-executor.ts';
 import {
   deleteScheduledTask,
   listScheduledProjects,
@@ -131,6 +132,23 @@ export function mount(
           ? { status: 'sent', agent: outcome.agent, runId: claimed.runId, sessionId: outcome.sessionId }
           : { status: 'failed', reason: outcome.reason, runId: claimed.runId },
       ));
+    } catch (error) { sendError(res, error); }
+  });
+
+  app.post('/api/scheduled-tasks/runs/stop', async (req, res) => {
+    try {
+      const parsed = scheduleStopRunRequestSchema.safeParse(req.body);
+      if (!parsed.success) return res.status(400).json({ error: 'Invalid stop request.', code: 'INVALID_SCHEDULE' });
+      const root = await projectRoot(parsed.data.folderPath);
+      const stopped = stopScheduledRun(parsed.data.runId);
+      if (!stopped) {
+        store.settle(root, parsed.data.taskId, parsed.data.runId, {
+          reason: 'Stopped.',
+          status: 'failed',
+          summary: null,
+        });
+      }
+      res.json(projectScheduleSchema.parse(await readProjectSchedule(root, store)));
     } catch (error) { sendError(res, error); }
   });
 }

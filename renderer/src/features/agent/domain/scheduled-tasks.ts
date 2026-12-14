@@ -102,12 +102,30 @@ export function taskDraft(task: ScheduledTask): ScheduledTaskDraft {
   };
 }
 
+/** Derives a short default task name from the first non-blank line of the
+ *  request, or from the first mentioned file when the request only names files. */
+export function derivedTaskName(prompt: string, files: readonly string[]): string {
+  const firstLine =
+    prompt
+      .split(/\r?\n/u)
+      .map((line) => line.trim())
+      .find(Boolean) ?? '';
+  const compact = firstLine.replace(/\s+/gu, ' ');
+  if (compact) return compact.length > 60 ? `${compact.slice(0, 60).trimEnd()}…` : compact;
+  const firstFile = files[0];
+  if (!firstFile) return '';
+  const base = firstFile.split(/[\\/]/u).at(-1) ?? firstFile;
+  return base.replace(/\.[^.]+$/u, '') || base;
+}
+
 /** What stops the form from saving, or null. The server checks the same. */
 export function draftProblem(draft: ScheduledTaskDraft): string | null {
-  if (!draft.name.trim()) return 'Give this task a name.';
   if (!/^(?:[01]\d|2[0-3]):[0-5]\d$/u.test(draft.time)) return 'Set a time like 08:00.';
   if (!draft.prompt.trim() && draft.files.length === 0) {
     return 'Say what to do, or mention a file to follow.';
+  }
+  if (!draft.name.trim() && !derivedTaskName(draft.prompt, draft.files)) {
+    return 'Give this task a name.';
   }
   return null;
 }

@@ -992,9 +992,9 @@ The updater re-enables the window and can be retried after the draft is resolved
   starts the turn is still preparing or connecting is held until that prompt
   submits, and returned if it never does. A taken one becomes a user block
   at that point, and a refused one, or one a turn or connection ended without,
-  goes to the head of the queue. Sessions advance queues after a completed or confirmed-stopped
-  turn; failure and connection loss hold them until a later turn completes or an
-  uncertain outcome is confirmed. Transport refusal retains the queued
+  goes to the head of the queue. Sessions advance queues only after a completed
+  turn; Stop, failure, and connection loss hold the queue until a later turn
+  completes or the reader resumes explicitly. Transport refusal retains the queued
   request; uncertain delivery retains the visible submission and forbids automatic
   resend. Clear the composer when a send is dispatched; restore that snapshot on
   refusal or Stop only while it is still empty, never over newer input. Explicit

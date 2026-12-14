@@ -3,6 +3,7 @@
  * name, its daily time, the Agent that runs it and what to do. The task file
  * is never shown; this form is how a reader reads and changes it.
  */
+import { ChevronDown, ChevronRight } from 'lucide-react';
 import { useEffect, useId, useState } from 'react';
 
 import { Button } from '@/components/ui/button';
@@ -10,6 +11,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger } from '@/components/u
 import { AGENT_ORDER, agentLabel } from '@/features/agent/domain/agent-catalog';
 import type { AgentScopeEnvironment } from '@/features/agent/domain/context';
 import {
+  derivedTaskName,
   draftProblem,
   emptyTaskDraft,
   taskDraft,
@@ -47,7 +49,7 @@ export interface ScheduledTaskFormProps {
   missing: boolean;
   onCancel(): void;
   onDelete(): void;
-  onSave(draft: ScheduledTaskDraft): void;
+  onSave(draft: ScheduledTaskDraft, options?: { enable?: boolean }): void;
   /** Which Agent "the project's Agent" currently means. */
   projectAgent: AgentId;
   saving: boolean;
@@ -70,7 +72,15 @@ export function ScheduledTaskForm({
   const [opened, setOpened] = useState<ScheduledTaskDraft>(() => latest ?? emptyTaskDraft());
   const [draft, setDraft] = useState<ScheduledTaskDraft>(opened);
   const [confirmingDelete, setConfirmingDelete] = useState(false);
-  const ids = { agent: useId(), name: useId(), note: useId(), prompt: useId(), time: useId() };
+  const [showOptions, setShowOptions] = useState(() => task !== null);
+  const ids = {
+    agent: useId(),
+    name: useId(),
+    note: useId(),
+    options: useId(),
+    prompt: useId(),
+    time: useId(),
+  };
   const dirty = !sameDraft(draft, opened);
   const latestKey = latest ? JSON.stringify(latest) : null;
 
@@ -88,6 +98,13 @@ export function ScheduledTaskForm({
   const changedUnderneath = latest !== null && dirty && !sameDraft(latest, opened);
 
   const problem = draftProblem(draft);
+  const submit = (enable?: boolean) => {
+    const name = draft.name.trim() || derivedTaskName(draft.prompt, draft.files);
+    const next = missing
+      ? { ...draft, id: undefined, name }
+      : { ...draft, id: task?.id ?? draft.id, name };
+    onSave(next, enable === undefined ? undefined : { enable });
+  };
   // Following the project and pinning one Agent are different choices even
   // when they name the same Agent today, so each says which it is.
   const agentItems = [
@@ -98,60 +115,6 @@ export function ScheduledTaskForm({
   return (
     <>
       <div className="flex flex-col gap-3">
-        <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_auto]">
-          <label className="flex min-w-0 flex-col gap-1" htmlFor={ids.name}>
-            <span className={LABEL_CLASS}>Name</span>
-            <input
-              className={LINE_CLASS}
-              disabled={saving}
-              id={ids.name}
-              maxLength={120}
-              onChange={(event) => setDraft({ ...draft, name: event.target.value })}
-              placeholder="Daily brief"
-              value={draft.name}
-            />
-          </label>
-          <label className="flex flex-col gap-1" htmlFor={ids.time}>
-            <span className={LABEL_CLASS}>Every day at</span>
-            <input
-              aria-describedby={ids.note}
-              className={cn(LINE_CLASS, 'w-36')}
-              disabled={saving}
-              id={ids.time}
-              onChange={(event) => setDraft({ ...draft, time: event.target.value })}
-              required
-              step={60}
-              type="time"
-              value={draft.time}
-            />
-          </label>
-        </div>
-        <p className="m-0 text-caption text-muted-foreground" id={ids.note}>
-          Runs only while StashBase is open. A run missed while it was closed or asleep is listed as
-          missed and does not run later.
-        </p>
-        <div className="flex flex-col gap-1">
-          <label className={LABEL_CLASS} htmlFor={ids.agent}>
-            Agent
-          </label>
-          <Select
-            disabled={saving}
-            items={agentItems}
-            onValueChange={(value) =>
-              setDraft({ ...draft, agent: value === PROJECT_AGENT ? null : (value as AgentId) })
-            }
-            value={draft.agent ?? PROJECT_AGENT}
-          >
-            <SelectTrigger className="w-full sm:w-72" id={ids.agent} />
-            <SelectContent>
-              {agentItems.map((item) => (
-                <SelectItem key={item.value} value={item.value}>
-                  {item.label}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-        </div>
         <div className="flex flex-col gap-1">
           <span className={LABEL_CLASS} id={ids.prompt}>
             What to do
@@ -168,6 +131,81 @@ export function ScheduledTaskForm({
             Mention a file with @, such as a workflow. Each run reads it as it is then.
           </p>
         </div>
+        <label className="flex flex-col gap-1" htmlFor={ids.time}>
+          <span className={LABEL_CLASS}>Every day at</span>
+          <input
+            aria-describedby={ids.note}
+            className={cn(LINE_CLASS, 'w-36')}
+            disabled={saving}
+            id={ids.time}
+            onChange={(event) => setDraft({ ...draft, time: event.target.value })}
+            required
+            step={60}
+            type="time"
+            value={draft.time}
+          />
+        </label>
+        <p className="m-0 text-caption text-muted-foreground" id={ids.note}>
+          Runs only while StashBase is open. A run missed while it was closed or asleep is listed as
+          missed and does not run later.
+        </p>
+        <div className="flex flex-col gap-2">
+          <button
+            aria-controls={ids.options}
+            aria-expanded={showOptions}
+            className="flex cursor-pointer items-center gap-1 self-start text-caption text-muted-foreground hover:text-foreground"
+            onClick={() => setShowOptions((current) => !current)}
+            type="button"
+          >
+            {showOptions ? (
+              <ChevronDown aria-hidden className="size-3.5" />
+            ) : (
+              <ChevronRight aria-hidden className="size-3.5" />
+            )}
+            <span>More options</span>
+          </button>
+          {showOptions && (
+            <div className="flex flex-col gap-3" id={ids.options}>
+              <label className="flex min-w-0 flex-col gap-1" htmlFor={ids.name}>
+                <span className={LABEL_CLASS}>Name</span>
+                <input
+                  className={LINE_CLASS}
+                  disabled={saving}
+                  id={ids.name}
+                  maxLength={120}
+                  onChange={(event) => setDraft({ ...draft, name: event.target.value })}
+                  placeholder={derivedTaskName(draft.prompt, draft.files) || 'Daily brief'}
+                  value={draft.name}
+                />
+              </label>
+              <div className="flex flex-col gap-1">
+                <label className={LABEL_CLASS} htmlFor={ids.agent}>
+                  Agent
+                </label>
+                <Select
+                  disabled={saving}
+                  items={agentItems}
+                  onValueChange={(value) =>
+                    setDraft({
+                      ...draft,
+                      agent: value === PROJECT_AGENT ? null : (value as AgentId),
+                    })
+                  }
+                  value={draft.agent ?? PROJECT_AGENT}
+                >
+                  <SelectTrigger className="w-full sm:w-72" id={ids.agent} />
+                  <SelectContent>
+                    {agentItems.map((item) => (
+                      <SelectItem key={item.value} value={item.value}>
+                        {item.label}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+            </div>
+          )}
+        </div>
       </div>
       {missing && (
         <FailureLine className="m-0" tone="input">
@@ -180,7 +218,12 @@ export function ScheduledTaskForm({
         </FailureLine>
       )}
       {failure && <FailureNotice className="m-0" failure={failure} />}
-      <div className="flex items-center justify-end gap-2">
+      {task === null && (
+        <p className="m-0 text-caption text-muted-foreground">
+          Enabled tasks run automatically on this computer in Turbo mode.
+        </p>
+      )}
+      <div className="flex flex-wrap items-center justify-end gap-2">
         {task && !missing && (
           <Button
             className="mr-auto"
@@ -194,15 +237,32 @@ export function ScheduledTaskForm({
         <Button onClick={onCancel} variant="ghost">
           Back
         </Button>
-        <Button
-          disabled={problem !== null || (!dirty && !missing && task !== null) || saving}
-          loading={saving}
-          onClick={() =>
-            onSave(missing ? { ...draft, id: undefined } : { ...draft, id: task?.id ?? draft.id })
-          }
-        >
-          Save
-        </Button>
+        {task === null ? (
+          <>
+            <Button
+              disabled={problem !== null || saving}
+              onClick={() => submit(false)}
+              variant="tertiary"
+            >
+              Save without enabling
+            </Button>
+            <Button
+              disabled={problem !== null || saving}
+              loading={saving}
+              onClick={() => submit(true)}
+            >
+              Save &amp; enable
+            </Button>
+          </>
+        ) : (
+          <Button
+            disabled={problem !== null || (!dirty && !missing) || saving}
+            loading={saving}
+            onClick={() => submit()}
+          >
+            Save
+          </Button>
+        )}
       </div>
     </>
   );

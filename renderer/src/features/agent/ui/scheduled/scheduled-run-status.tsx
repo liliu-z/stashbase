@@ -2,15 +2,7 @@
  *  start of the Agent's last reply, and a way into the chat it started. Ink
  *  and grey throughout; red marks only a run that did not run or did not
  *  finish, the one thing to act on. */
-import {
-  CalendarX2,
-  CircleAlert,
-  CircleCheck,
-  CircleDashed,
-  CircleX,
-  LoaderCircle,
-  type LucideIcon,
-} from 'lucide-react';
+import { CalendarX2, CircleCheck, CircleX, LoaderCircle, type LucideIcon } from 'lucide-react';
 
 import {
   runStatus,
@@ -27,24 +19,19 @@ const TONE_ICONS: Readonly<Record<RunTone, LucideIcon>> = {
   failed: CircleX,
   missed: CalendarX2,
   progress: LoaderCircle,
-  quiet: CircleDashed,
-  waiting: CircleAlert,
 };
 
 export function ScheduledRunStatus({
-  live,
   name,
   onOpenChat,
   run,
 }: {
-  /** The run's chat's live work status, when this window holds the chat. */
-  live: string | null;
   /** The task's name, for a history line; absent beside the task itself. */
   name?: string | undefined;
   onOpenChat(run: ScheduledTaskRun): void;
   run: ScheduledTaskRun;
 }) {
-  const status = runStatus(run, live);
+  const status = runStatus(run);
   const Icon = TONE_ICONS[status.tone];
   const failed = status.tone === 'failed';
   return (

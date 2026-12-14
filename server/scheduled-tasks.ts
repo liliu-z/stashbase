@@ -361,7 +361,15 @@ export function createScheduledTaskStore(io: ScheduledTaskStoreIo) {
       title: text(run.title, 200),
       trigger: run.trigger === 'manual' ? 'manual' : 'schedule',
     };
-    if (status !== 'running') return view;
+    if (status !== 'running' && status !== 'sent') return view;
+    if (status === 'sent') {
+      if (live.has(runId)) return view;
+      return {
+        ...view,
+        reason: 'StashBase closed before this run finished.',
+        status: 'failed',
+      };
+    }
     const overdue = io.now().getTime() - Date.parse(startedAt) > RUN_REPORT_DEADLINE_MS;
     if (live.has(runId) && !overdue) return view;
     return {
@@ -472,7 +480,9 @@ export function createScheduledTaskStore(io: ScheduledTaskStoreIo) {
     ): { ok: true; runId: string } | { ok: false; refusal: ClaimRefusal } {
       return mutate(root, taskId, (state) => {
         const current = stateView(state);
-        if (current.runs[0]?.status === 'running') return { ok: false, refusal: 'running' } as const;
+        if (current.runs[0]?.status === 'running' || current.runs[0]?.status === 'sent') {
+          return { ok: false, refusal: 'running' } as const;
+        }
         let occurrence: string | null = null;
         let missed: StoredRun | null = null;
         if (request.trigger === 'schedule') {
@@ -546,7 +556,7 @@ export function createScheduledTaskStore(io: ScheduledTaskStoreIo) {
         title: string | null;
       },
     ): boolean {
-      live.delete(runId);
+      if (result.status === 'failed') live.delete(runId);
       return updateRun(root, taskId, runId, (run) => {
         if (run.status === 'running') {
           return {

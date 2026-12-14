@@ -215,11 +215,14 @@ test('one occurrence is claimed at most once, and never one from before the swit
   assert.deepEqual(first, { ok: true, runId: 'run-1' });
   assert.deepEqual(claim(local(17, 8)), { ok: false, refusal: 'running' });
   assert.equal(store.finish(root, 'brief', 'run-1', { agent: 'claude', reason: null, sessionId: 'native-1', status: 'sent', title: 'Brief · Oct 17' }), true);
+  assert.deepEqual(claim(local(17, 8)), { ok: false, refusal: 'running' });
+  assert.equal(store.states(root)('brief').runs[0]?.status, 'sent');
+  assert.equal(store.settle(root, 'brief', 'run-1', { reason: null, status: 'completed', summary: 'Done.' }), true);
   assert.deepEqual(claim(local(17, 8)), { ok: false, refusal: 'already-claimed' });
 
   const state = store.states(root)('brief');
   assert.equal(state.lastOccurrence, local(17, 8).toISOString());
-  assert.equal(state.runs[0]?.status, 'sent');
+  assert.equal(state.runs[0]?.status, 'completed');
   assert.equal(state.runs[0]?.sessionId, 'native-1');
 
   // A manual run does not move the schedule, and a run that already reported
@@ -277,18 +280,20 @@ test('a scheduled run keeps the days it missed in history as one entry', () => {
 
   assert.deepEqual(claim(11), { ok: true, runId: 'run-1' });
   store.finish(root, 'brief', 'run-1', sent);
+  store.settle(root, 'brief', 'run-1', { reason: null, status: 'completed', summary: 'Done.' });
   // Closed from the 12th through the 14th.
   assert.deepEqual(claim(15), { ok: true, runId: 'run-3' });
   let runs = store.states(root)('brief').runs;
-  assert.deepEqual(runs.map((run) => [run.status, run.missedCount]), [['running', null], ['missed', 3], ['sent', null]]);
+  assert.deepEqual(runs.map((run) => [run.status, run.missedCount]), [['running', null], ['missed', 3], ['completed', null]]);
   assert.equal(runs[1]?.startedAt, local(12, 8).toISOString());
   assert.equal(runs[1]?.occurrence, local(14, 8).toISOString());
 
   // The next day's run follows with nothing missed between them.
   store.finish(root, 'brief', 'run-3', sent);
+  store.settle(root, 'brief', 'run-3', { reason: null, status: 'completed', summary: 'Done.' });
   assert.deepEqual(claim(16), { ok: true, runId: 'run-4' });
   runs = store.states(root)('brief').runs;
-  assert.deepEqual(runs.map((run) => run.status), ['running', 'sent', 'missed', 'sent']);
+  assert.deepEqual(runs.map((run) => run.status), ['running', 'completed', 'missed', 'completed']);
 });
 
 test('a missed entry is recorded in its place in time, below a Run now made after it', () => {
@@ -299,19 +304,21 @@ test('a missed entry is recorded in its place in time, below a Run now made afte
   advance(local(11, 8).getTime() - local(10, 12).getTime());
   assert.equal(store.claim(root, 'brief', { occurrence: local(11, 8).toISOString(), time: '08:00', trigger: 'schedule' }).ok, true);
   store.finish(root, 'brief', 'run-1', sent);
+  store.settle(root, 'brief', 'run-1', { reason: null, status: 'completed', summary: 'Done.' });
   // Closed on the 12th; Run now at 06:50 on the 13th, then that day's 08:00.
   advance(local(13, 6, 50).getTime() - local(11, 8).getTime());
   assert.deepEqual(store.claim(root, 'brief', { trigger: 'manual' }), { ok: true, runId: 'run-2' });
   store.finish(root, 'brief', 'run-2', sent);
+  store.settle(root, 'brief', 'run-2', { reason: null, status: 'completed', summary: 'Done.' });
   advance(local(13, 8).getTime() - local(13, 6, 50).getTime());
   assert.equal(store.claim(root, 'brief', { occurrence: local(13, 8).toISOString(), time: '08:00', trigger: 'schedule' }).ok, true);
 
   const runs = store.states(root)('brief').runs;
   assert.deepEqual(runs.map((run) => [run.status, run.trigger]), [
     ['running', 'schedule'],
-    ['sent', 'manual'],
+    ['completed', 'manual'],
     ['missed', 'schedule'],
-    ['sent', 'schedule'],
+    ['completed', 'schedule'],
   ]);
 });
 
@@ -360,6 +367,9 @@ test('a sent run takes its first turn\'s outcome once, and history keeps the new
     assert.equal(claimed.ok, true);
     if (!claimed.ok) return;
     store.finish(root, 'brief', claimed.runId, { agent: 'claude', reason: null, sessionId: `native-${day}`, status: 'sent', title: `Brief ${day}` });
+    if (day < 31) {
+      store.settle(root, 'brief', claimed.runId, { reason: null, status: 'completed', summary: `Done ${day}` });
+    }
   }
   const runs = store.states(root)('brief').runs;
   assert.equal(runs.length, 30);
@@ -370,16 +380,20 @@ test('a sent run takes its first turn\'s outcome once, and history keeps the new
   assert.equal(store.settle(root, 'brief', newest, { reason: 'Rate limited.', status: 'failed', summary: null }), true);
   // Only a sent run takes an outcome: a second report changes nothing.
   assert.equal(store.settle(root, 'brief', newest, { reason: null, status: 'completed', summary: 'Late.' }), false);
-  assert.equal(store.settle(root, 'brief', runs[1]?.runId ?? '', {
+  const previous = store.claim(root, 'brief', { trigger: 'manual' });
+  assert.equal(previous.ok, true);
+  if (!previous.ok) return;
+  store.finish(root, 'brief', previous.runId, { agent: 'claude', reason: null, sessionId: 'native-32', status: 'sent', title: 'Brief 32' });
+  assert.equal(store.settle(root, 'brief', previous.runId, {
     reason: null,
     status: 'completed',
     summary: `I couldn't save the brief. ${'x'.repeat(400)}`,
   }), true);
   const after = store.states(root)('brief').runs;
-  assert.deepEqual([after[0]?.status, after[0]?.reason, after[0]?.summary, after[1]?.status], ['failed', 'Rate limited.', null, 'completed']);
+  assert.deepEqual([after[0]?.status, after[1]?.status, after[1]?.reason, after[1]?.summary], ['completed', 'failed', 'Rate limited.', null]);
   // The reply's start is kept within the list's bound.
-  assert.match(after[1]?.summary ?? '', /^I couldn't save the brief\. x+$/);
-  assert.equal(after[1]?.summary?.length, 300);
+  assert.match(after[0]?.summary ?? '', /^I couldn't save the brief\. x+$/);
+  assert.equal(after[0]?.summary?.length, 300);
 });
 
 test('claim rejects rescheduled and expired occurrences without consuming the new time slot', () => {
@@ -408,7 +422,10 @@ test('claim rejects rescheduled and expired occurrences without consuming the ne
   setNow(local(16, 17, 1));
   const claimed = store.claim(root, 'brief', { occurrence: local(16, 17).toISOString(), time: '17:00', trigger: 'schedule' });
   assert.equal(claimed.ok, true);
-  if (claimed.ok) store.finish(root, 'brief', claimed.runId, sent);
+  if (claimed.ok) {
+    store.finish(root, 'brief', claimed.runId, sent);
+    store.settle(root, 'brief', claimed.runId, { reason: null, status: 'completed', summary: 'Done.' });
+  }
 
   // 4. Same-day duplicate run after rescheduling to 18:00 is refused.
   setNow(local(16, 18, 1));
