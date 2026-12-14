@@ -1,9 +1,15 @@
-/** Desktop notification preference switches and permission recovery in General settings. */
+/** Desktop notification policy selector and permission recovery in General settings. */
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useState } from 'react';
 
 import { Button } from '@/components/ui/button';
-import { Switch } from '@/components/ui/switch';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  type SelectOption,
+} from '@/components/ui/select';
 import {
   SettingsGroup,
   SettingsList,
@@ -16,31 +22,60 @@ import type {
   NotificationStatus,
 } from '@/shared/domain/notifications';
 
-const categories: { kind: NotificationKind; title: string; detail: string }[] = [
-  {
-    kind: 'agent-confirmation',
-    title: 'Waiting for approval',
-    detail: 'When an agent needs approval or an answer.',
-  },
-  {
-    kind: 'agent-completed',
-    title: 'Chat finished',
-    detail: 'When a chat finishes.',
-  },
-  {
-    kind: 'agent-failed',
-    title: 'Chat did not finish',
-    detail: 'When a chat cannot finish. Stopped chats stay quiet.',
-  },
+type NotificationPreset = 'off' | 'needed' | 'all';
+
+const PRESET_OPTIONS: readonly SelectOption[] = [
+  { value: 'off', label: 'Off' },
+  { value: 'needed', label: 'Only when needed' },
+  { value: 'all', label: 'All' },
 ];
-type Change = { enabled: boolean; kind?: NotificationKind };
+
+const PRESET_DETAIL: Record<NotificationPreset, string> = {
+  off: 'Desktop notifications are turned off.',
+  needed:
+    'Notify while StashBase is in the background when an agent needs approval, an answer, or could not finish.',
+  all: 'Notify while StashBase is in the background for approvals, answers, failures, and finished chats.',
+};
+
+const PRESET_CATEGORIES: Record<
+  Exclude<NotificationPreset, 'off'>,
+  Record<NotificationKind, boolean>
+> = {
+  needed: {
+    'agent-confirmation': true,
+    'agent-completed': false,
+    'agent-failed': true,
+  },
+  all: {
+    'agent-confirmation': true,
+    'agent-completed': true,
+    'agent-failed': true,
+  },
+};
+
+function presetFor(status: NotificationStatus): NotificationPreset {
+  if (
+    !status.enabled ||
+    (!status.categories['agent-confirmation'] &&
+      !status.categories['agent-completed'] &&
+      !status.categories['agent-failed'])
+  ) {
+    return 'off';
+  }
+  return status.categories['agent-completed'] ? 'all' : 'needed';
+}
+
+function isNotificationPreset(value: string): value is NotificationPreset {
+  return value === 'off' || value === 'needed' || value === 'all';
+}
+
 const queryKey = ['settings', 'notifications'] as const;
 
 export function NotificationsGroup({ port }: { port: NotificationPreferencesPort }) {
   const client = useQueryClient();
   const query = useQuery({ queryKey, queryFn: () => port.read(), retry: false });
   const [busy, setBusy] = useState(false);
-  const [failed, setFailed] = useState<Change | null>(null);
+  const [failed, setFailed] = useState<NotificationPreset | null>(null);
   useEffect(
     () =>
       port.onChanged((status) => {
@@ -48,22 +83,37 @@ export function NotificationsGroup({ port }: { port: NotificationPreferencesPort
       }),
     [client, port],
   );
-  const change = async (requested: Change) => {
-    if (!query.data || busy) return;
+  const applyPreset = async (preset: NotificationPreset) => {
+    const current = client.getQueryData<NotificationStatus>(queryKey) ?? query.data;
+    if (!current || busy) return;
     setBusy(true);
     setFailed(null);
     try {
-      const status = requested.kind
-        ? await port.setCategory(requested.kind, requested.enabled)
-        : await port.setEnabled(requested.enabled);
-      client.setQueryData(queryKey, status);
+      let latest = current;
+      if (preset === 'off') {
+        if (latest.enabled) {
+          latest = await port.setEnabled(false);
+        }
+      } else {
+        const target = PRESET_CATEGORIES[preset];
+        for (const kind of ['agent-confirmation', 'agent-completed', 'agent-failed'] as const) {
+          if (latest.categories[kind] !== target[kind]) {
+            latest = await port.setCategory(kind, target[kind]);
+          }
+        }
+        if (!latest.enabled) {
+          latest = await port.setEnabled(true);
+        }
+      }
+      client.setQueryData(queryKey, latest);
     } catch {
-      setFailed(requested);
+      setFailed(preset);
     } finally {
       setBusy(false);
     }
   };
   const status = query.data;
+  const preset = status ? presetFor(status) : 'needed';
   // Use the shared Settings grammar: system failures stay quiet, disabled
   // choices recede, and OS guidance belongs below the list.
   return (
@@ -73,8 +123,8 @@ export function NotificationsGroup({ port }: { port: NotificationPreferencesPort
         status &&
         (!status.supported
           ? 'System notifications are unavailable on this device.'
-          : !status.enabled
-            ? 'Your choices are saved while notifications are off.'
+          : preset === 'off'
+            ? 'Stopped chats and background alerts stay quiet.'
             : 'System notification settings and Do Not Disturb also apply.')
       }
     >
@@ -98,40 +148,32 @@ export function NotificationsGroup({ port }: { port: NotificationPreferencesPort
         {status && (
           <>
             <SettingsRow
-              title="Enable desktop notifications"
+              title="Desktop notifications"
               titleTone={!status.supported ? 'muted' : 'default'}
-              detail="Show system notifications while StashBase is in the background."
+              detail={PRESET_DETAIL[preset]}
               trail={
-                <Switch
-                  label="Enable desktop notifications"
-                  labelHidden
-                  checked={status.enabled}
+                <Select
                   disabled={busy || !status.supported}
-                  onToggle={() => {
-                    void change({ enabled: !status.enabled });
+                  items={PRESET_OPTIONS}
+                  onValueChange={(value) => {
+                    if (isNotificationPreset(value)) {
+                      void applyPreset(value);
+                    }
                   }}
-                />
+                  size="compact"
+                  value={preset}
+                >
+                  <SelectTrigger aria-label="Desktop notifications" className="w-48" />
+                  <SelectContent>
+                    {PRESET_OPTIONS.map((option) => (
+                      <SelectItem key={option.value} value={option.value}>
+                        {option.label}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
               }
             />
-            {categories.map(({ kind, title, detail }) => (
-              <SettingsRow
-                key={kind}
-                title={title}
-                titleTone={!status.enabled || !status.supported ? 'muted' : 'default'}
-                detail={detail}
-                trail={
-                  <Switch
-                    label={title}
-                    labelHidden
-                    checked={status.categories[kind]}
-                    disabled={busy || !status.enabled || !status.supported}
-                    onToggle={() => {
-                      void change({ kind, enabled: !status.categories[kind] });
-                    }}
-                  />
-                }
-              />
-            ))}
             <NotificationSystemSettings port={port} settings={status.systemSettings} />
             {status.delivery === 'failed' && (
               <SettingsMessage message="The last notification could not be delivered. Check StashBase in your system notification settings." />
@@ -140,7 +182,7 @@ export function NotificationsGroup({ port }: { port: NotificationPreferencesPort
               <SettingsMessage
                 message="Notification preferences could not be saved."
                 onRetry={() => {
-                  void change(failed);
+                  void applyPreset(failed);
                 }}
               />
             )}

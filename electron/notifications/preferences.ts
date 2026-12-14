@@ -4,7 +4,7 @@ import { notificationPreferenceSchema, type NotificationKind, type NotificationP
 
 /** Main is the sole writer. An unreadable preference is never silently reset. */
 export function notificationPreferences(filePath: string) {
-  let value: NotificationPreferences = { enabled: true, categories: { 'agent-confirmation': true, 'agent-completed': true, 'agent-failed': true } };
+  let value: NotificationPreferences = { enabled: true, categories: { 'agent-confirmation': true, 'agent-completed': false, 'agent-failed': true } };
   let readable = true;
   try {
     value = notificationPreferenceSchema.parse(JSON.parse(fs.readFileSync(filePath, 'utf8')));

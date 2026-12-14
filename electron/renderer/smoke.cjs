@@ -328,7 +328,7 @@ app
       externalNavigation: { ok: true },
       externalNavigationFrozen: true,
       notificationsFrozen: true,
-      notificationsRead: { enabled: true, categories: { 'agent-confirmation': true, 'agent-completed': true, 'agent-failed': true }, supported: false, settingsTarget: 'manual', delivery: 'unknown' },
+      notificationsRead: { enabled: true, categories: { 'agent-confirmation': true, 'agent-completed': false, 'agent-failed': true }, supported: false, settingsTarget: 'manual', delivery: 'unknown' },
       folderResult: { ok: true, folderPath: null },
       globalKeys: [
         'externalFiles',

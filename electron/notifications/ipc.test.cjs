@@ -167,6 +167,7 @@ test('category changes are isolated, persisted, shared, and revoke only their na
   const h = harness(t);
   const peer = h.addWindow();
   h.invoke('read', undefined, peer);
+  h.invoke('set-enabled', { kind: 'agent-completed', enabled: true });
   const completed = { ...request('done'), kind: 'agent-completed' };
   const failed = { ...request('failed'), kind: 'agent-failed' };
   h.invoke('sync', { kind: completed.kind, events: [completed] });
@@ -225,7 +226,7 @@ test('settings launch is authorized, takes no destination, and focus refreshes a
   available = false;
   h.win.emit('focus');
   assert.deepEqual(h.win.sent.at(-1), ['notifications:changed', {
-    enabled: true, categories: { 'agent-confirmation': true, 'agent-completed': true, 'agent-failed': true },
+    enabled: true, categories: { 'agent-confirmation': true, 'agent-completed': false, 'agent-failed': true },
     supported: false, settingsTarget: 'macos', delivery: 'unknown',
   }]);
   assert.equal(h.notices.length, 0, 'returning to the app never sends a notification or replays an outcome');
@@ -243,6 +244,7 @@ test('tray sessions stay live with alerts off; badge state follows background no
   h.invoke('set-enabled', { enabled: false });
   assert.equal(latest.sections[0].items.length, 2, 'notification opt-out must not hide session activity');
   h.invoke('set-enabled', { enabled: true });
+  h.invoke('set-enabled', { kind: 'agent-completed', enabled: true });
   h.invoke('sync', [request()]);
   h.invoke('sync', { kind: 'agent-completed', events: [{ ...request('done'), kind: 'agent-completed' }] }, peer);
   h.tick(); assert.equal(latest.unread, 2);

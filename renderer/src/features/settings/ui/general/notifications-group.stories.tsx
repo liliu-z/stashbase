@@ -14,7 +14,7 @@ function notificationPort(
 ): NotificationPreferencesPort {
   let status: NotificationStatus = {
     enabled: true,
-    categories: { 'agent-confirmation': true, 'agent-completed': true, 'agent-failed': true },
+    categories: { 'agent-confirmation': true, 'agent-completed': false, 'agent-failed': true },
     supported: true,
     delivery: 'unknown',
     systemSettings: {
