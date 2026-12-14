@@ -67,10 +67,11 @@ a task is switched on, and the record of its runs, belong to the computer that r
   agent never switches its tasks on, so nothing spends agent credits until the
   reader decides it should.
 - A folder synced to two computers is not run twice: each computer has its own switch.
-- Creating a new task in the task list offers **Save & enable** (noting that
-  enabled tasks run automatically on this computer in Turbo mode) alongside
+- Creating a new task in the task list offers **Save & enable** alongside
   **Save without enabling**; editing an existing task preserves its current
-  switch state.
+  switch state, keeps unsaved edits across **Back**, and offers **Discard
+  changes** when modified. The page header states that tasks run in Turbo mode
+  without asking for approval while StashBase is open.
 
 ### The file is the source; the list is its view
 
@@ -110,9 +111,10 @@ never has to open a chat or a log to find out.
 - A finished run quotes the start of the agent's last reply. A turn can end normally
   and still say it could not do the work, so "finished" alone would claim more than
   the app knows.
-- A run history lists every recent run with its time, its outcome, its reason when it
-  failed, and a way into its chat. Days a task missed are one entry that says which
-  days, and that StashBase was closed or asleep then.
+- A collapsible **Run history** (collapsed by default so the latest run is not
+  repeated beneath each task) lists every recent run with its time, its outcome,
+  its reason when it failed, and a way into its chat. Days a task missed are one
+  entry that says which days, and that StashBase was closed or asleep then.
 - A chat a task started carries a clock in the chat list, so it reads as the task's
   and not as one the reader started.
 - How a run's first turn ended is kept once it settles, so the outcome is still there

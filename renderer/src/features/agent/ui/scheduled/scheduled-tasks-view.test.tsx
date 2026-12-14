@@ -233,8 +233,11 @@ describe('ScheduledTasksView', () => {
     );
   });
 
-  it('lists every run with its converged status and the start of its reply', async () => {
+  it('keeps Run history collapsed by default and expands to list every run', async () => {
     setup();
+    await row('Daily brief');
+    expect(screen.queryByRole('list', { name: 'Run history' })).toBeNull();
+    await userEvent.click(screen.getByRole('button', { name: 'Run history (3)' }));
     const history = await screen.findByRole('list', { name: 'Run history' });
     await within(history).findByText('Saved briefs/oct-15.md with three open threads.');
     const lines = within(history).getAllByRole('listitem');
@@ -248,10 +251,16 @@ describe('ScheduledTasksView', () => {
     ).toBe('BLOCKQUOTE');
   });
 
-  it('is a list even with no tasks, and writes a new task in the same page', async () => {
+  it('is a list even with no tasks, states Turbo mode at the top, and writes a new task in the same page', async () => {
     const { port } = setup({ folderPath: FOLDER, problem: null, tasks: [], version: null });
     const list = await screen.findByRole('list', { name: 'Scheduled tasks' });
+    expect(
+      screen.getByText(
+        'Tasks run in Turbo mode without asking for approval. StashBase must be open for scheduled runs.',
+      ),
+    ).not.toBeNull();
     expect(await within(list).findByText(/^No tasks yet\./u)).not.toBeNull();
+    await userEvent.click(screen.getByRole('button', { name: 'Run history' }));
     expect(screen.getByText(/^No runs yet\./u)).not.toBeNull();
 
     await userEvent.click(screen.getByRole('button', { name: 'New task' }));
@@ -263,7 +272,9 @@ describe('ScheduledTasksView', () => {
     await userEvent.click(screen.getByRole('button', { name: 'More options' }));
     await userEvent.type(screen.getByLabelText('Name'), 'Weekly review');
     expect(
-      screen.getByText('Enabled tasks run automatically on this computer in Turbo mode.'),
+      screen.getByText(
+        'Starts a new chat in this project every day in Turbo mode, without asking for approval.',
+      ),
     ).not.toBeNull();
     await userEvent.click(screen.getByRole('button', { name: 'Save & enable' }));
 
@@ -390,5 +401,33 @@ describe('ScheduledTasksView', () => {
 
     expect(await screen.findByText(/The task file changed while you were editing/u)).not.toBeNull();
     expect(screen.getByLabelText('Name')).toHaveProperty('value', 'Morning brief');
+  });
+
+  it('preserves unsaved edits across Back and lets the reader discard changes explicitly', async () => {
+    setup();
+    await userEvent.click(await screen.findByRole('button', { name: 'Weekly' }));
+    expect(screen.queryByRole('button', { name: 'Discard changes' })).toBeNull();
+
+    const field = screen.getByRole('textbox', { name: 'What to do' });
+    typeInto(field, 'Include a short checklist.');
+    expect(screen.getByRole('button', { name: 'Discard changes' })).not.toBeNull();
+
+    await userEvent.click(screen.getByRole('button', { name: 'Back' }));
+    const weekly = await row('Weekly');
+    expect(within(weekly).getByText('Draft')).not.toBeNull();
+
+    await userEvent.click(within(weekly).getByRole('button', { name: 'Weekly' }));
+    expect(screen.getByRole('textbox', { name: 'What to do' }).textContent).toContain(
+      'Include a short checklist.',
+    );
+
+    await userEvent.click(screen.getByRole('button', { name: 'Discard changes' }));
+    const cleared = await row('Weekly');
+    expect(within(cleared).queryByText('Draft')).toBeNull();
+
+    await userEvent.click(within(cleared).getByRole('button', { name: 'Weekly' }));
+    expect(screen.getByRole('textbox', { name: 'What to do' }).textContent).not.toContain(
+      'Include a short checklist.',
+    );
   });
 });

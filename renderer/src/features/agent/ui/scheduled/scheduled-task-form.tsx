@@ -42,13 +42,22 @@ function sameDraft(left: ScheduledTaskDraft, right: ScheduledTaskDraft): boolean
   );
 }
 
+export interface ScheduledTaskFormDraftState {
+  readonly draft: ScheduledTaskDraft;
+  readonly opened: ScheduledTaskDraft;
+}
+
 export interface ScheduledTaskFormProps {
   environment: AgentScopeEnvironment | null;
   failure: FailureView | null;
+  /** Unsaved edits preserved across Back navigation for this task. */
+  initialDraft?: ScheduledTaskFormDraftState | null;
   /** True for a task being edited that has since left the task file. */
   missing: boolean;
   onCancel(): void;
   onDelete(): void;
+  onDiscard?(): void;
+  onDraftChange?(state: ScheduledTaskFormDraftState | null): void;
   onSave(draft: ScheduledTaskDraft, options?: { enable?: boolean }): void;
   /** Which Agent "the project's Agent" currently means. */
   projectAgent: AgentId;
@@ -60,19 +69,26 @@ export interface ScheduledTaskFormProps {
 export function ScheduledTaskForm({
   environment,
   failure,
+  initialDraft = null,
   missing,
   onCancel,
   onDelete,
+  onDiscard,
+  onDraftChange,
   onSave,
   projectAgent,
   saving,
   task,
 }: ScheduledTaskFormProps) {
   const latest = task ? taskDraft(task) : null;
-  const [opened, setOpened] = useState<ScheduledTaskDraft>(() => latest ?? emptyTaskDraft());
-  const [draft, setDraft] = useState<ScheduledTaskDraft>(opened);
+  const [opened, setOpened] = useState<ScheduledTaskDraft>(
+    () => initialDraft?.opened ?? latest ?? emptyTaskDraft(),
+  );
+  const [draft, setDraft] = useState<ScheduledTaskDraft>(() => initialDraft?.draft ?? opened);
   const [confirmingDelete, setConfirmingDelete] = useState(false);
-  const [showOptions, setShowOptions] = useState(() => task !== null);
+  const [showOptions, setShowOptions] = useState(
+    () => task !== null || Boolean(initialDraft?.draft.name || initialDraft?.draft.agent),
+  );
   const ids = {
     agent: useId(),
     name: useId(),
@@ -95,6 +111,9 @@ export function ScheduledTaskForm({
       setDraft(next);
     }
   }, [dirty, latestKey, opened]);
+  useEffect(() => {
+    onDraftChange?.(dirty ? { draft, opened } : null);
+  }, [dirty, draft, onDraftChange, opened]);
   const changedUnderneath = latest !== null && dirty && !sameDraft(latest, opened);
 
   const problem = draftProblem(draft);
@@ -218,11 +237,6 @@ export function ScheduledTaskForm({
         </FailureLine>
       )}
       {failure && <FailureNotice className="m-0" failure={failure} />}
-      {task === null && (
-        <p className="m-0 text-caption text-muted-foreground">
-          Enabled tasks run automatically on this computer in Turbo mode.
-        </p>
-      )}
       <div className="flex flex-wrap items-center justify-end gap-2">
         {task && !missing && (
           <Button
@@ -232,6 +246,11 @@ export function ScheduledTaskForm({
             variant="ghost"
           >
             {confirmingDelete ? 'Delete for good' : 'Delete'}
+          </Button>
+        )}
+        {dirty && onDiscard && (
+          <Button disabled={saving} onClick={onDiscard} variant="ghost">
+            Discard changes
           </Button>
         )}
         <Button onClick={onCancel} variant="ghost">

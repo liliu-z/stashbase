@@ -6,8 +6,8 @@
  * so a task a template or the Agent wrote appears without reopening anything.
  * Writing or editing a task happens in the same page.
  */
-import { CalendarClock, Plus } from 'lucide-react';
-import { useId, useState } from 'react';
+import { CalendarClock, ChevronDown, ChevronRight, Plus } from 'lucide-react';
+import { useCallback, useId, useState } from 'react';
 import { useStore } from 'zustand';
 
 import { Button } from '@/components/ui/button';
@@ -35,7 +35,7 @@ import { cn } from '@/lib/utils';
 import { FailureLine, FailureNotice } from '@/shared/ui/failure-notice';
 
 import { ScheduledRunStatus } from './scheduled-run-status';
-import { ScheduledTaskForm } from './scheduled-task-form';
+import { ScheduledTaskForm, type ScheduledTaskFormDraftState } from './scheduled-task-form';
 import { ScheduledTasksButton } from './scheduled-tasks-button';
 
 export interface ScheduledTasksViewProps {
@@ -64,7 +64,9 @@ export function ScheduledTasksView({
 }: ScheduledTasksViewProps) {
   const tasks = useScheduledTasks(port, scope.path, true);
   const [editing, setEditing] = useState<Editing>(null);
-  const ids = { history: useId(), list: useId() };
+  const [drafts, setDrafts] = useState<Record<string, ScheduledTaskFormDraftState>>({});
+  const [showHistory, setShowHistory] = useState(false);
+  const ids = { history: useId(), historyList: useId(), list: useId() };
   const environment = useStore(runtime.store, (state) =>
     state.scopeEnvironment?.folderPath === scope.path ? state.scopeEnvironment : null,
   );
@@ -74,6 +76,32 @@ export function ScheduledTasksView({
   const editingTask = editing?.taskId
     ? (schedule?.tasks.find((task) => task.id === editing.taskId) ?? null)
     : null;
+  const draftKeyFor = (taskId: string | null) => `${scope.path}:${taskId ?? 'new'}`;
+  const editingDraftKey = editing ? draftKeyFor(editing.taskId) : null;
+  const clearDraft = useCallback((key: string) => {
+    setDrafts((current) => {
+      if (!(key in current)) return current;
+      const next = { ...current };
+      delete next[key];
+      return next;
+    });
+  }, []);
+  const handleDraftChange = useCallback(
+    (next: ScheduledTaskFormDraftState | null) => {
+      if (!editingDraftKey) return;
+      if (next === null) {
+        clearDraft(editingDraftKey);
+        return;
+      }
+      setDrafts((current) => {
+        const previous = current[editingDraftKey];
+        if (previous?.draft === next.draft && previous?.opened === next.opened) return current;
+        return { ...current, [editingDraftKey]: next };
+      });
+    },
+    [clearDraft, editingDraftKey],
+  );
+  const history = runHistory(schedule?.tasks ?? []);
 
   const edit = (next: Editing) => {
     tasks.clearFailure();
@@ -126,26 +154,41 @@ export function ScheduledTasksView({
                   {editing.taskId ? 'Edit task' : 'New task'}
                 </h3>
                 <p className="m-0 text-caption text-muted-foreground">
-                  Starts a new chat in this project every day, as if you had sent the request.
+                  Starts a new chat in this project every day in Turbo mode, without asking for
+                  approval.
                 </p>
               </div>
               <ScheduledTaskForm
                 environment={environment}
                 failure={tasks.failure}
-                key={editing.taskId ?? 'new'}
+                initialDraft={editingDraftKey ? (drafts[editingDraftKey] ?? null) : null}
+                key={editingDraftKey ?? 'new'}
                 missing={editing.taskId !== null && schedule !== null && editingTask === null}
                 onCancel={() => edit(null)}
                 onDelete={() => {
                   if (!editing.taskId) return;
+                  const key = draftKeyFor(editing.taskId);
                   void tasks.remove(editing.taskId, schedule?.version ?? null).then((removed) => {
-                    if (removed) edit(null);
+                    if (removed) {
+                      clearDraft(key);
+                      edit(null);
+                    }
                   });
                 }}
-                onSave={(draft, options) =>
+                onDiscard={() => {
+                  if (editingDraftKey) clearDraft(editingDraftKey);
+                  edit(null);
+                }}
+                onDraftChange={handleDraftChange}
+                onSave={(draft, options) => {
+                  const key = editingDraftKey;
                   void tasks.save(draft, schedule?.version ?? null, options).then((taskId) => {
-                    if (taskId) setEditing(null);
-                  })
-                }
+                    if (taskId) {
+                      if (key) clearDraft(key);
+                      setEditing(null);
+                    }
+                  });
+                }}
                 projectAgent={projectAgent}
                 saving={tasks.pending.has('save')}
                 task={editingTask}
@@ -155,9 +198,8 @@ export function ScheduledTasksView({
             <>
               <div className="flex items-start gap-4">
                 <p className="m-0 min-w-0 flex-1 text-caption text-muted-foreground">
-                  Each task starts a new chat in this project at its time, every day. Tasks run only
-                  while StashBase is open; a run missed while it was closed or asleep is listed as
-                  missed and does not run later.
+                  Tasks run in Turbo mode without asking for approval. StashBase must be open for
+                  scheduled runs.
                 </p>
                 <Button
                   disabled={!schedule || schedule.problem !== null}
@@ -197,6 +239,7 @@ export function ScheduledTasksView({
                 >
                   {(schedule?.tasks ?? []).map((task) => (
                     <TaskRow
+                      hasDraft={draftKeyFor(task.id) in drafts}
                       key={task.id}
                       now={now}
                       onEdit={() => edit({ taskId: task.id })}
@@ -223,25 +266,49 @@ export function ScheduledTasksView({
                 </ul>
               </section>
               <section aria-labelledby={ids.history} className="flex flex-col gap-2">
-                <h3 className={SECTION_LABEL} id={ids.history}>
-                  Run history
+                <h3 className="m-0 flex" id={ids.history}>
+                  <button
+                    aria-controls={ids.historyList}
+                    aria-expanded={showHistory}
+                    className={cn(
+                      'flex cursor-pointer items-center gap-1 text-caption font-medium text-muted-foreground hover:text-foreground',
+                      focusRing(shapeTokens.item),
+                    )}
+                    onClick={() => setShowHistory((current) => !current)}
+                    type="button"
+                  >
+                    {showHistory ? (
+                      <ChevronDown aria-hidden className="size-3.5" />
+                    ) : (
+                      <ChevronRight aria-hidden className="size-3.5" />
+                    )}
+                    <span>
+                      {history.length > 0 ? `Run history (${history.length})` : 'Run history'}
+                    </span>
+                  </button>
                 </h3>
-                <ul aria-label="Run history" className="m-0 flex list-none flex-col gap-3 p-0">
-                  {runHistory(schedule?.tasks ?? []).map(({ run, task }) => (
-                    <li key={run.runId}>
-                      <ScheduledRunStatus
-                        name={task.name}
-                        onOpenChat={() => openChat(task, run)}
-                        run={run}
-                      />
-                    </li>
-                  ))}
-                  {schedule && schedule.tasks.every((task) => task.runs.length === 0) && (
-                    <li className="text-caption text-muted-foreground">
-                      No runs yet. Every run is listed here, whether it ran or not.
-                    </li>
-                  )}
-                </ul>
+                {showHistory && (
+                  <ul
+                    aria-label="Run history"
+                    className="m-0 flex list-none flex-col gap-3 p-0"
+                    id={ids.historyList}
+                  >
+                    {history.map(({ run, task }) => (
+                      <li key={run.runId}>
+                        <ScheduledRunStatus
+                          name={task.name}
+                          onOpenChat={() => openChat(task, run)}
+                          run={run}
+                        />
+                      </li>
+                    ))}
+                    {schedule && history.length === 0 && (
+                      <li className="text-caption text-muted-foreground">
+                        No runs yet. Every run is listed here, whether it ran or not.
+                      </li>
+                    )}
+                  </ul>
+                )}
               </section>
             </>
           )}
@@ -252,6 +319,7 @@ export function ScheduledTasksView({
 }
 
 function TaskRow({
+  hasDraft,
   now,
   onEdit,
   onOpenChat,
@@ -262,6 +330,7 @@ function TaskRow({
   projectAgent,
   task,
 }: {
+  hasDraft: boolean;
   now: number;
   onEdit(): void;
   onOpenChat(run: ScheduledTaskRun): void;
@@ -278,16 +347,19 @@ function TaskRow({
   return (
     <li className="flex items-start gap-3 border-b border-border/50 px-4 py-3 last:border-b-0">
       <div className="flex min-w-0 flex-1 flex-col gap-1">
-        <button
-          className={cn(
-            'cursor-pointer self-start truncate text-left text-body font-medium text-foreground hover:underline',
-            focusRing(shapeTokens.item),
-          )}
-          onClick={onEdit}
-          type="button"
-        >
-          {task.name || 'Unnamed task'}
-        </button>
+        <div className="flex min-w-0 items-center gap-2">
+          <button
+            className={cn(
+              'cursor-pointer truncate text-left text-body font-medium text-foreground hover:underline',
+              focusRing(shapeTokens.item),
+            )}
+            onClick={onEdit}
+            type="button"
+          >
+            {task.name || 'Unnamed task'}
+          </button>
+          {hasDraft && <span className="shrink-0 text-caption text-muted-foreground">Draft</span>}
+        </div>
         <p className="m-0 text-caption text-muted-foreground">
           {scheduleLabel(task.time)} · {projectAgent}
         </p>
