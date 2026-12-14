@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import vm from 'node:vm';
+import { parseDocument } from 'htmlparser2';
 import { analyzeHtml } from './html.ts';
 import { injectHtmlDataClient } from './html-data.ts';
 
@@ -45,6 +47,71 @@ test('injected chrome never reaches the indexed plaintext', () => {
   const { plaintext } = analyzeHtml('<html><head><title>t</title></head><body><h1>Hi</h1><p>x</p></body></html>');
   assert.doesNotMatch(plaintext, /scrollbar/);
   assert.equal(plaintext, 't\n\n# Hi\n\nx');
+});
+
+test('inline markup leaves the text around it joined, as the reader sees it', () => {
+  const cases: Array<[html: string, text: string]> = [
+    ['<p>between <strong>Acme</strong>, Inc. and the <B\nclass="x">Supplier</B >.</p>', 'between Acme, Inc. and the Supplier.'],
+    ['<p><strong>계약서</strong>를 검토한다.</p>', '계약서를 검토한다.'],
+    ['<p>Read the <a href="x.html">user guide</a>, then mix H<sub>2</sub>O.</p>', 'Read the user guide, then mix H2O.'],
+    // Word processors wrap each run of a word in its own element.
+    ['<p><font size="3"><b>계약서</b></font><font size="3"><span>를</span></font></p>', '계약서를'],
+    ['<p>docu<wbr>ment<!-- --> 3<!-- -->.</p>', 'document 3.'],
+    ['<h2>H<sub>2</sub>O</h2>', '## H2O'],
+  ];
+  for (const [html, text] of cases) assert.equal(analyzeHtml(html).plaintext, text);
+});
+
+test('markup that sets text apart still separates it', () => {
+  const cases: Array<[html: string, text: string]> = [
+    ['<table><tr><th>Name</th><td>Acme</td></tr><tr><td><b>Total</b></td><td><b>10</b></td></tr></table>', 'Name Acme\nTotal 10'],
+    ['<ul><li><b>One</b></li><li><a href="x">Two</a></li></ul>', 'One\nTwo'],
+    ['<p><em>First</em></p><p><em>Second</em></p>line<br>break', 'First\nSecond\nline\nbreak'],
+    ['<dl><dt>Term</dt><dd>Meaning</dd></dl>', 'Term Meaning'],
+    ['a<img alt="">b<input>c<button>d</button>e<select><option>f</option><option>g</option></select>h', 'a b c d e f g h'],
+    ['<ruby>漢字<rt>かんじ</rt></ruby>', '漢字 かんじ'],
+    // Names that only begin like an inline element are other elements.
+    ['one<b-card>two</b-card><article>three</article>', 'one two three'],
+  ];
+  for (const [html, text] of cases) assert.equal(analyzeHtml(html).plaintext, text);
+});
+
+// A search result opens the preview at its position among Find's matches, so
+// both must count the same text.
+test('Find in the frame matches across inline markup, like keyword search', () => {
+  const body = '<p>the <b>계약</b>은 and 계약은</p><p>H<sub>2</sub>O, <a href="x">H2O</a></p><table><tr><td>H2</td><td>O</td></tr></table><script>"H2O"</script>';
+  const script = /<script>([\s\S]*)<\/script>$/u.exec(analyzeHtml('').preparedHtml)![1]!;
+  const ranges: Array<[text: string, offset: number]> = [];
+  const replies: Array<{ total: number }> = [];
+  const listeners: Record<string, (event: unknown) => void> = {};
+  const parent = { postMessage: (reply: { total: number }) => replies.push(reply) };
+  type TextNode = { nodeValue: string };
+  const document = {
+    addEventListener() {},
+    body: parseDocument(body),
+    createElement: () => ({}),
+    createRange: () => ({
+      getBoundingClientRect: () => null,
+      getClientRects: () => [],
+      setStart: (node: TextNode, offset: number) => ranges.push([node.nodeValue, offset]),
+      setEnd: (node: TextNode, offset: number) => ranges.push([node.nodeValue, offset]),
+    }),
+    getElementById: () => null,
+    head: { appendChild() {} },
+  };
+  vm.runInNewContext(script, {
+    document,
+    window: { addEventListener: (type: string, listener: (event: unknown) => void) => { listeners[type] = listener; }, parent },
+  });
+  const find = (query: string, wholeWord = false) => {
+    ranges.length = 0;
+    listeners.message!({ data: { op: 'set', query, type: 'stashbase-find', wholeWord }, source: parent });
+    return replies.at(-1)!.total;
+  };
+  assert.equal(find('계약은'), 2);
+  assert.deepEqual(ranges, [['계약', 0], ['은 and 계약은', 1], ['은 and 계약은', 6], ['은 and 계약은', 9]]);
+  assert.equal(find('h2o'), 2);
+  assert.equal(find('계약', true), 0);
 });
 
 test('the frame forwards the original link for parent-side scope resolution', () => {

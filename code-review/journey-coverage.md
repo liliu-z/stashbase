@@ -746,6 +746,12 @@ Host/services: `server/retrieval/index.ts`; By keyword: `server/retrieval/grep.t
 
 **Status:** Partial.
 
+- **Phrases across inline markup (2026-12-10):** keyword search and the HTML
+  preview's Find match text that crosses bold, links, subscripts and similar
+  markup in HTML; search also does so in DOCX. `html.test.ts` covers the joined
+  and separated elements and Find's ranges; `grep.test.ts` covers lines and
+  ranges. Gap: inline elements that only CSS sets apart are read as one word.
+
 - **Keyword search in Node (2026-12-10):** By keyword no longer calls MFS.
   `server/retrieval/grep.ts` lists the project's eligible sources, applies the
   path and type filters, then reads direct text from disk (HTML as body text)
