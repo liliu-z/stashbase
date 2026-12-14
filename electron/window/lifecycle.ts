@@ -1,6 +1,7 @@
 import type { BrowserWindow, IpcMain, IpcMainInvokeEvent } from 'electron';
 
 import {
+  WINDOW_CONTEXT_RELEASE_CANCELLED_CHANNEL,
   WINDOW_CONTEXT_RELEASE_READY_CHANNEL,
   WINDOW_CONTEXT_RELEASE_PENDING_CHANNEL,
   WINDOW_FULLSCREEN_CHANNEL,
@@ -46,6 +47,7 @@ export function registerWindowLifecycle(
   const approvedClose = new WeakSet<LifecycleWindow>();
   const retiredClose = new WeakSet<LifecycleWindow>();
   const closing = new WeakSet<LifecycleWindow>();
+  const closeDisabled = new WeakMap<LifecycleWindow, boolean>();
   const acks = createAckCoordinator({
     channel: WINDOW_PREPARE_CONTEXT_RELEASE_CHANNEL,
     message: (reason, requestId) => ({ reason, requestId }),
@@ -53,13 +55,44 @@ export function registerWindowLifecycle(
     timeoutMs,
   });
 
+  const notifyReleaseCancelled = (
+    window: LifecycleWindow,
+    reason: WindowContextReleaseReason,
+  ) => {
+    if (window.isDestroyed() || window.webContents.isDestroyed() || !loaded.has(window)) return;
+    window.webContents.send(WINDOW_CONTEXT_RELEASE_CANCELLED_CHANNEL, {
+      reason,
+      requestId: 'cancelled',
+    });
+  };
+
+  const lockWindowForClose = (window: LifecycleWindow) => {
+    if (window.isDestroyed() || closeDisabled.has(window)) return;
+    if (typeof window.setEnabled !== 'function') return;
+    const wasEnabled = typeof window.isEnabled === 'function' ? window.isEnabled() : true;
+    closeDisabled.set(window, wasEnabled);
+    if (wasEnabled) window.setEnabled(false);
+  };
+
+  const restoreWindowForClose = (window: LifecycleWindow) => {
+    const wasEnabled = closeDisabled.get(window);
+    if (wasEnabled === undefined) return;
+    closeDisabled.delete(window);
+    if (!window.isDestroyed() && typeof window.setEnabled === 'function') {
+      window.setEnabled(wasEnabled);
+    }
+  };
+
   const request = (
     window: LifecycleWindow,
     reason: WindowContextReleaseReason,
   ): Promise<boolean> => {
     if (window.isDestroyed() || window.webContents.isDestroyed()) return Promise.resolve(false);
     if (!loaded.has(window)) return Promise.resolve(true);
-    return acks.request(window.webContents, reason);
+    return acks.request(window.webContents, reason).then((ready) => {
+      if (!ready) notifyReleaseCancelled(window, reason);
+      return ready;
+    });
   };
 
   dependencies.ipcMain.handle(WINDOW_CONTEXT_RELEASE_PENDING_CHANNEL, (event: IpcMainInvokeEvent, payload) => {
@@ -80,12 +113,15 @@ export function registerWindowLifecycle(
       if (!senderWindow) return windowContextReleaseResponseSchema.parse({ ok: true });
       const response = windowContextReleaseReadySchema.safeParse(rawResponse);
       if (response.success) {
-        acks.acknowledge(
+        const acknowledged = acks.acknowledge(
           event.sender.id,
           response.data.requestId,
           response.data.reason,
           response.data.ready,
         );
+        if (acknowledged && response.data.ready && response.data.reason === 'window-close') {
+          lockWindowForClose(senderWindow);
+        }
       }
       return windowContextReleaseResponseSchema.parse({ ok: true });
     },
@@ -135,12 +171,20 @@ export function registerWindowLifecycle(
         void (needsSave ? request(window, 'window-close') : Promise.resolve(true))
           .catch(() => false)
           .then(async (ready) => {
-            if (!ready) { dependencies.onCloseBlocked?.(); return; }
+            if (!ready) {
+              restoreWindowForClose(window);
+              dependencies.onCloseBlocked?.();
+              return;
+            }
             if (!dependencies.isLiveWindow(window)) return;
+            if (!approvedClose.has(window)) lockWindowForClose(window);
             // A failed/unreachable host cannot retain a window whose saves
             // succeeded. The closed handler still retries context cleanup.
             await dependencies.beforeClose?.(window).catch(() => {});
-            if (!dependencies.isLiveWindow(window)) return;
+            if (!dependencies.isLiveWindow(window)) {
+              restoreWindowForClose(window);
+              return;
+            }
             retiredClose.add(window);
             window.close();
           })
@@ -159,6 +203,8 @@ export function registerWindowLifecycle(
     },
     revokeCloseApproval(window: LifecycleWindow) {
       approvedClose.delete(window);
+      restoreWindowForClose(window);
+      notifyReleaseCancelled(window, 'update-install');
     },
   };
 }

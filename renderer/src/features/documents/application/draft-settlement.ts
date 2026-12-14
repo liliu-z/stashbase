@@ -50,24 +50,134 @@ export interface DraftSettlementContext {
   uncertainMutations: Set<string>;
 }
 
-/** Save shared drafts and reveal the actual source when a form cannot settle. */
+/** Maximum convergence passes while concurrent edits keep arriving during a multi-document save. */
+const MAX_SETTLEMENT_PASSES = 8;
+
+function collectDocumentGroup(documents: Iterable<DocumentRuntime>): DocumentRuntime[] {
+  const ordered: DocumentRuntime[] = [];
+  const seen = new Set<DocumentRuntime>();
+  const add = (doc: DocumentRuntime | null | undefined) => {
+    if (!doc || doc.signal.aborted || seen.has(doc)) return;
+    seen.add(doc);
+    ordered.push(doc);
+    const shared = doc.htmlData?.store.getState().document;
+    if (shared) add(shared);
+  };
+  for (const doc of documents) add(doc);
+  return ordered;
+}
+
+function findUnsettledDocument(documents: readonly DocumentRuntime[]): DocumentRuntime | null {
+  for (const doc of documents) {
+    if (doc.signal.aborted) continue;
+    const editor = doc.store.getState().editor;
+    if (!editor) continue;
+    if (
+      isDocumentDirty(editor) ||
+      editor.save.kind === 'conflict' ||
+      editor.save.kind === 'merging' ||
+      editor.save.kind === 'detached'
+    ) {
+      return doc;
+    }
+  }
+  return null;
+}
+
+function revealDocument(
+  context: Pick<DraftSettlementContext, 'store' | 'navigation'>,
+  document: DocumentRuntime,
+): void {
+  const target = document.htmlData?.store.getState().document ?? document;
+  context.store.setState((state) =>
+    openDocumentTab(state, { id: target.scope.id, source: target.scope.source }, false),
+  );
+  context.navigation.activate(target.scope.id);
+}
+
+export interface SaveOpenDocumentsOptions {
+  /** Hold all open documents read-only once the final stability check succeeds. */
+  lockOnSuccess?: boolean;
+  setReleaseLocked?: (locked: boolean) => void;
+  onDetached?: (document: DocumentRuntime) => false;
+  disposed?: () => boolean;
+  hasUncertainMutations?: () => boolean;
+}
+
+/**
+ * Save every document in `documents` (including bound shared JSON drafts) and
+ * re-verify that the entire group is clean before returning `true`.
+ *
+ * A single pass over `[A, B]` is not enough: editing `A` while `B` is awaiting
+ * its save leaves `A` dirty when the loop ends. Re-settling held edits and
+ * checking the whole group closes that race and refuses release if edits never
+ * stabilize.
+ */
 export async function saveOpenDocuments(
   context: Pick<DraftSettlementContext, 'store' | 'navigation'>,
   api: DocumentSourcePort,
-  documents: Iterable<DocumentRuntime>,
+  documents: Iterable<DocumentRuntime> | (() => Iterable<DocumentRuntime>),
+  options: SaveOpenDocumentsOptions = {},
 ): Promise<boolean> {
-  for (const document of documents) {
-    if (document.signal.aborted) continue;
-    if (!(await document.save(api))) {
-      const failed = document.htmlData?.store.getState().document ?? document;
-      context.store.setState((state) =>
-        openDocumentTab(state, { id: failed.scope.id, source: failed.scope.source }, false),
-      );
-      context.navigation.activate(failed.scope.id);
+  const select = typeof documents === 'function' ? documents : () => documents;
+  const unlock = () => {
+    if (options.lockOnSuccess) options.setReleaseLocked?.(false);
+  };
+  const refuseDetached = (detached: DocumentRuntime): false => {
+    unlock();
+    if (options.onDetached) return options.onDetached(detached);
+    revealDocument(context, detached);
+    return false;
+  };
+
+  for (let pass = 0; pass < MAX_SETTLEMENT_PASSES; pass += 1) {
+    if (options.disposed?.() || options.hasUncertainMutations?.()) {
+      unlock();
+      return false;
+    }
+    const before = collectDocumentGroup(select());
+    for (const doc of before) doc.settleEdits();
+    const live = collectDocumentGroup(select());
+    const detachedBefore = live.find(isDetachedDraft);
+    if (detachedBefore) return refuseDetached(detachedBefore);
+
+    for (const document of live) {
+      if (document.signal.aborted) continue;
+      if (!(await document.save(api))) {
+        unlock();
+        revealDocument(context, document);
+        return false;
+      }
+    }
+
+    if (options.disposed?.() || options.hasUncertainMutations?.()) {
+      unlock();
+      return false;
+    }
+
+    // Lock before the final synchronous check when confirming a release barrier
+    // so no input can land between stability verification and host teardown.
+    if (options.lockOnSuccess) options.setReleaseLocked?.(true);
+
+    const after = collectDocumentGroup(select());
+    for (const doc of after) doc.settleEdits();
+    const detachedAfter = after.find(isDetachedDraft);
+    if (detachedAfter) return refuseDetached(detachedAfter);
+
+    const unsettled = findUnsettledDocument(after);
+    if (!unsettled) return true;
+
+    // A new edit or conflict landed while another document was saving.
+    // Unlock so the next pass (or the reader, on refusal) can proceed cleanly.
+    unlock();
+    if (pass === MAX_SETTLEMENT_PASSES - 1) {
+      revealDocument(context, unsettled);
       return false;
     }
   }
-  return true;
+
+  unlock();
+  return false;
 }
 
 /**

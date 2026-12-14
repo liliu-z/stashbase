@@ -746,8 +746,11 @@ test('one refused save cancels the update install and leaves every window unappr
     },
   });
   assert.equal(prevented, 1);
-  assert.equal(setup.sent.length, 3);
-  assert.equal(setup.sent.at(-1).payload.reason, 'window-close');
+  const prepareSent = setup.sent.filter((message) => message.channel === 'window:prepare-context-release');
+  const cancelSent = setup.sent.filter((message) => message.channel === 'window:context-release-cancelled');
+  assert.equal(prepareSent.length, 3);
+  assert.equal(cancelSent.length, 1);
+  assert.equal(prepareSent.at(-1).payload.reason, 'window-close');
 });
 
 test('an install that fails after every window approved stops pre-approving their closes', async () => {
@@ -777,8 +780,11 @@ test('an install that fails after every window approved stops pre-approving thei
     },
   });
   assert.equal(prevented, 1);
-  assert.equal(setup.sent.length, 3);
-  assert.equal(setup.sent.at(-1).payload.reason, 'window-close');
+  const prepareSent = setup.sent.filter((message) => message.channel === 'window:prepare-context-release');
+  const cancelSent = setup.sent.filter((message) => message.channel === 'window:context-release-cancelled');
+  assert.equal(prepareSent.length, 3);
+  assert.equal(cancelSent.length, 2);
+  assert.equal(prepareSent.at(-1).payload.reason, 'window-close');
 });
 
 test('POSIX registry keeps distinct folder names with trailing spaces distinct', async () => {

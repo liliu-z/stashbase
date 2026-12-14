@@ -21,7 +21,9 @@ function harness({ load = true, timeoutMs = 1_000, beforeClose } = {}) {
   let fullscreen = false;
   let focused = true;
   let visible = true;
+  let enabled = true;
   let blocked = 0;
+  const enabledChanges = [];
   const webContents = {
     id: 41,
     isDestroyed: () => false,
@@ -35,6 +37,11 @@ function harness({ load = true, timeoutMs = 1_000, beforeClose } = {}) {
       closeCalls += 1;
     },
     isDestroyed: () => false,
+    isEnabled: () => enabled,
+    setEnabled: (value) => {
+      enabled = value;
+      enabledChanges.push(value);
+    },
     isFullScreen: () => fullscreen,
     isFocused: () => focused,
     isVisible: () => visible,
@@ -61,6 +68,8 @@ function harness({ load = true, timeoutMs = 1_000, beforeClose } = {}) {
   return {
     close: (payload) => windowHandlers.get('close')(payload),
     closeCalls: () => closeCalls,
+    enabled: () => enabled,
+    enabledChanges,
     blocked: () => blocked,
     event,
     finishLoad,
@@ -229,6 +238,37 @@ test('native close remains blocked when its save barrier times out', async () =>
   assert.equal(prevented, true);
   assert.equal(setup.closeCalls(), 0);
   assert.equal(setup.handlers.has('window:safe-reload'), false);
+  assert.equal(setup.enabled(), true, 'a timed-out close keeps the window enabled');
+  assert.equal(setup.sent.at(-1)[0], 'window:context-release-cancelled');
+});
+
+test('normal close locks native window input as soon as ready ACK lands and unlocks on refusal or update revoke', async () => {
+  let releaseHost;
+  const setup = harness({
+    beforeClose: () => new Promise((resolve) => { releaseHost = resolve; }),
+  });
+  const closeEvent = { preventDefault() {} };
+  const ready = setup.handlers.get('window:context-release-ready');
+
+  setup.close(closeEvent);
+  await ready(setup.event, { ...setup.sent.at(-1)[1], ready: false });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(setup.enabled(), true);
+  assert.equal(setup.sent.at(-1)[0], 'window:context-release-cancelled');
+
+  setup.lifecycle.approveClose(setup.window);
+  setup.lifecycle.revokeCloseApproval(setup.window);
+  assert.equal(setup.sent.at(-1)[0], 'window:context-release-cancelled');
+  assert.equal(setup.enabled(), true);
+
+  setup.close(closeEvent);
+  const req = setup.sent.findLast(([ch]) => ch === 'window:prepare-context-release')[1];
+  await ready(setup.event, { ...req, ready: true });
+  assert.equal(setup.enabled(), false, 'window input is locked immediately after ready ACK before host retirement');
+  await new Promise((resolve) => setImmediate(resolve));
+  releaseHost();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(setup.closeCalls(), 1);
 });
 
 test('the lifecycle service reports renderer readiness only after the first load', () => {
@@ -269,7 +309,7 @@ test('an approved close skips the barrier until the approval is revoked', async 
   setup.lifecycle.revokeCloseApproval(setup.window);
   setup.close(closeEvent);
   assert.equal(prevented, 1);
-  assert.equal(setup.sent.length, 1);
+  assert.equal(setup.sent.filter(([ch]) => ch === 'window:prepare-context-release').length, 1);
   assert.equal(setup.sent.at(-1)[1].reason, 'window-close');
 
   const ready = setup.handlers.get('window:context-release-ready');

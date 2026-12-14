@@ -71,6 +71,7 @@ export function createDocumentTabsRuntime({
   const editWatches = new Map<string, () => void>();
   let nextDocumentGeneration = 0;
   let disposed = false;
+  let releaseLocked = false;
   const uncertainMutations = new Set<string>();
   let sourcesCache: { tabs: unknown; sources: readonly SourceReference[] } = {
     sources: [],
@@ -88,8 +89,15 @@ export function createDocumentTabsRuntime({
 
   const enqueueTransition = createSerialQueue();
 
+  const setReleaseLocked = (locked: boolean) => {
+    releaseLocked = locked;
+    for (const doc of documents.values()) doc.setReleasePending(locked);
+  };
+
   const saveDocuments = (items: Iterable<DocumentRuntime>) =>
-    saveOpenDocuments({ store, navigation }, api, items);
+    saveOpenDocuments({ store, navigation }, api, items, {
+      disposed: () => disposed,
+    });
 
   const keep = (tabId: string): boolean => {
     if (!documents.has(tabId)) return false;
@@ -111,6 +119,7 @@ export function createDocumentTabsRuntime({
     });
     documents.set(id, runtime);
     sourceIds.set(sourceIdentity(source), id);
+    if (releaseLocked) runtime.setReleasePending(true);
 
     editWatches.set(
       id,
@@ -355,6 +364,7 @@ export function createDocumentTabsRuntime({
     dispose() {
       if (disposed) return;
       disposed = true;
+      releaseLocked = false;
       guard.retireOperations();
       controller.abort();
       void preparing?.cancel();
@@ -364,13 +374,21 @@ export function createDocumentTabsRuntime({
       navigation.dispose();
       store.setState(disposeDocumentTabsState);
     },
-    flush() {
+    flush(options) {
       return enqueueTransition(async () => {
         if (disposed || uncertainMutations.size) return false;
-        const detached = [...documents.values()].find(isDetachedDraft);
-        if (detached) return askAboutDraft(settlement, detached.scope.id);
-        return saveDocuments([...documents.values()]);
+        return saveOpenDocuments({ store, navigation }, api, () => documents.values(), {
+          disposed: () => disposed,
+          hasUncertainMutations: () => uncertainMutations.size > 0,
+          lockOnSuccess: options?.lockOnSuccess === true,
+          onDetached: (detached) => askAboutDraft(settlement, detached.scope.id),
+          setReleaseLocked,
+        });
       });
+    },
+    unlockRelease() {
+      if (!releaseLocked) return;
+      setReleaseLocked(false);
     },
     mutate(path, operation) {
       return enqueueTransition(() => mutateOpenSources(settlement, path, operation));

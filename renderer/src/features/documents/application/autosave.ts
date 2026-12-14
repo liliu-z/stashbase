@@ -40,6 +40,7 @@ export function watchAutosave({ api, save, store }: AutosaveOptions): {
     const editor = state.editor;
     if (
       !state.mutationPending &&
+      !state.releasePending &&
       api &&
       editor &&
       isDocumentDirty(editor) &&

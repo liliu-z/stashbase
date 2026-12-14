@@ -131,6 +131,7 @@ export function TextSurface({
     finishMerge,
     markdownMode,
     mutationPending,
+    releasePending,
     resolveConflict,
     restoreSource,
     retrySave,
@@ -207,6 +208,7 @@ export function TextSurface({
             onChange: change,
             readOnly:
               mutationPending ||
+              releasePending ||
               access === 'read-only' ||
               editor === null ||
               (editor.save.kind === 'merging' && editor.save.finishing),

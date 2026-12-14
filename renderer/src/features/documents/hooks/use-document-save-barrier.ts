@@ -10,8 +10,14 @@ export function useDocumentSaveBarrier(
   const runtimeRef = useRef(runtime);
   runtimeRef.current = runtime;
 
-  useEffect(
-    () => lifecycle.onPrepareContextRelease(() => runtimeRef.current?.flush() ?? true),
-    [lifecycle],
-  );
+  useEffect(() => {
+    const unsubscribe = lifecycle.onPrepareContextRelease(
+      () => runtimeRef.current?.flush({ lockOnSuccess: true }) ?? true,
+      { onCancel: () => runtimeRef.current?.unlockRelease() },
+    );
+    return () => {
+      unsubscribe();
+      runtimeRef.current?.unlockRelease();
+    };
+  }, [lifecycle]);
 }

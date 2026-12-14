@@ -115,7 +115,7 @@ export interface DocumentQueryScope {
 export interface DocumentWindowLifecyclePort {
   onPrepareContextRelease(
     handler: (reason: WindowReleaseReason) => boolean | Promise<boolean>,
-    options?: { interactive: boolean },
+    options?: { interactive?: boolean; onCancel?: () => void },
   ): () => void;
 }
 

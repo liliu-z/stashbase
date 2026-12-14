@@ -20,6 +20,7 @@ export interface DocumentState {
   lifecycle: 'active' | 'disposed';
   markdownMode: MarkdownViewMode;
   mutationPending: boolean;
+  releasePending: boolean;
   pdfPage: number;
   readingRequest: number;
   /** The inline revision review, if one is open. Its transitions live in
@@ -164,6 +165,7 @@ export function createDocumentState(scope: DocumentScope, access: DocumentAccess
     },
     lifecycle: 'active',
     mutationPending: false,
+    releasePending: false,
     markdownMode: access === 'editable' ? 'writer' : 'reading',
     pdfPage: 1,
     readingRequest: 0,
@@ -219,7 +221,12 @@ export function reconcileDocumentSource(
   state: DocumentState,
   source: DocumentTextSource,
 ): DocumentState {
-  if (state.lifecycle === 'disposed' || state.access !== 'editable' || state.mutationPending)
+  if (
+    state.lifecycle === 'disposed' ||
+    state.access !== 'editable' ||
+    state.mutationPending ||
+    state.releasePending
+  )
     return state;
   if (state.revision.kind !== 'idle') return state;
   const editor = state.editor;
@@ -250,6 +257,7 @@ export function changeDocumentText(state: DocumentState, value: string): Documen
     state.lifecycle === 'disposed' ||
     state.access !== 'editable' ||
     state.mutationPending ||
+    state.releasePending ||
     !state.editor
   )
     return state;
