@@ -1,7 +1,7 @@
 import type { Meta, StoryObj } from '@storybook/react-vite';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { Plug } from 'lucide-react';
-import type { ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
 import { expect, screen, userEvent } from 'storybook/test';
 
 import type { McpAccessPort } from '@/features/settings/application/ports';
@@ -11,7 +11,9 @@ import { SettingsShell } from '@/features/settings/ui/shell';
 import { McpAccessPanel } from './mcp-access-panel';
 
 function Queries({ children }: { children: ReactNode }) {
-  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const [queryClient] = useState(
+    () => new QueryClient({ defaultOptions: { queries: { retry: false } } }),
+  );
   return <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>;
 }
 
@@ -64,21 +66,21 @@ const meta = {
 export default meta;
 type Story = StoryObj;
 
+const LOOPBACK_PORT = port(reachable);
+const DOCKER_FAILED_PORT = port({
+  ...reachable,
+  dockerAccess: true,
+  dockerActive: false,
+  dockerError: 'listen EADDRINUSE: address already in use 0.0.0.0:8848',
+});
+const DOCKER_ACTIVE_PORT = port({ ...reachable, dockerAccess: true, dockerActive: true });
+
 export const LoopbackOnly: Story = {
-  render: () => <McpAccessPanel mcpAccessApi={port(reachable)} />,
+  render: () => <McpAccessPanel mcpAccessApi={LOOPBACK_PORT} />,
 };
 
 export const DockerListenerFailed: Story = {
-  render: () => (
-    <McpAccessPanel
-      mcpAccessApi={port({
-        ...reachable,
-        dockerAccess: true,
-        dockerActive: false,
-        dockerError: 'listen EADDRINUSE: address already in use 0.0.0.0:8848',
-      })}
-    />
-  ),
+  render: () => <McpAccessPanel mcpAccessApi={DOCKER_FAILED_PORT} />,
 };
 
 /** Run at a short desktop viewport too: DOM-only tests cannot detect overflow. */
@@ -95,11 +97,7 @@ export const InSettingsWindow: Story = {
           label: 'Advanced',
           icon: Plug,
           available: true,
-          render: () => (
-            <McpAccessPanel
-              mcpAccessApi={port({ ...reachable, dockerAccess: true, dockerActive: true })}
-            />
-          ),
+          render: () => <McpAccessPanel mcpAccessApi={DOCKER_ACTIVE_PORT} />,
         },
       ]}
     />

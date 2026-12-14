@@ -8,12 +8,32 @@
 import type { Meta, StoryObj } from '@storybook/react-vite';
 import { useEffect, useMemo } from 'react';
 
+import type {
+  DocumentQueryScope,
+  DocumentSourcePort,
+} from '@/features/documents/application/ports';
 import { createDocumentTabsRuntime } from '@/features/documents/application/tabs-runtime';
-import { documentQueryScope, sourceApi, textSource } from '@/test/fakes/documents';
+import type { DocumentTextSource } from '@/features/documents/domain/document';
 
 import { DocumentTabs } from './tabs';
 
 const FOLDER_PATH = '/project/notes';
+
+function textSource(overrides: Partial<DocumentTextSource> = {}): DocumentTextSource {
+  return { content: '# Plan', format: 'md', version: 'v1', ...overrides };
+}
+
+const storySourceApi: DocumentSourcePort = {
+  load: async () => textSource(),
+  overwrite: async () => textSource({ version: 'v2' }),
+  save: async () => textSource({ version: 'v2' }),
+};
+
+const storyQueryScope: DocumentQueryScope = {
+  cancel: async () => undefined,
+  remove: () => undefined,
+  replaceSource: () => undefined,
+};
 
 const RESTORED = {
   activeTabId: 'tab-1',
@@ -27,9 +47,9 @@ const RESTORED = {
 function TabsPreview({ unsaved = false }: { unsaved?: boolean }) {
   const runtime = useMemo(() => {
     const next = createDocumentTabsRuntime({
-      api: sourceApi(),
+      api: storySourceApi,
       createId: () => 'tab-new',
-      createQueries: () => documentQueryScope(),
+      createQueries: () => storyQueryScope,
       folderPath: FOLDER_PATH,
       generation: 1,
       restored: RESTORED,

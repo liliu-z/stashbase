@@ -14,24 +14,43 @@ import {
   visibleTree,
   type ExpandedFolders,
   type TreeRow,
+  type WorkspaceFile,
+  type WorkspaceFolder,
+  type WorkspaceListing,
 } from '@/features/workspace/domain/tree';
-import { listing, listingFile, listingFolder, RESEARCH_FOLDER } from '@/test/fakes/workspace';
 
 import { RenameNameRow } from './file-tree-naming';
 import { FileTreeRow, type FileTreeRowMarker } from './file-tree-rows';
 
 const REVEAL_LABEL = 'Show in file manager';
+const RESEARCH_FOLDER = { name: 'Research', path: '/Library/Research' };
 
-const RESEARCH_LISTING = listing(
-  [
-    listingFile({ path: 'MISSION.md' }),
-    listingFile({ format: 'json', path: 'index.json' }),
-    listingFile({ path: 'lessons/week-1.md' }),
-    listingFile({ path: 'lessons/week-2.md' }),
-    listingFile({ format: 'pdf', path: 'reference/style-guide.pdf' }),
+function storyFile(overrides: Partial<WorkspaceFile> & { path: string }): WorkspaceFile {
+  return {
+    availability: 'available',
+    format: 'md',
+    kind: 'regular',
+    size: 12,
+    ...overrides,
+  };
+}
+
+function storyFolder(path: string): WorkspaceFolder {
+  return { kind: 'normal', path };
+}
+
+const RESEARCH_LISTING: WorkspaceListing = {
+  files: [
+    storyFile({ path: 'MISSION.md' }),
+    storyFile({ format: 'json', path: 'index.json' }),
+    storyFile({ path: 'lessons/week-1.md' }),
+    storyFile({ path: 'lessons/week-2.md' }),
+    storyFile({ format: 'pdf', path: 'reference/style-guide.pdf' }),
   ],
-  [listingFolder({ path: 'lessons' }), listingFolder({ path: 'reference' })],
-);
+  folderName: RESEARCH_FOLDER.name,
+  folders: [storyFolder('lessons'), storyFolder('reference')],
+  showHiddenFiles: false,
+};
 
 const EXPANDED: ExpandedFolders = { lessons: true };
 
