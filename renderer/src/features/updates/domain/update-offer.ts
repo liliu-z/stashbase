@@ -20,10 +20,16 @@ interface UpdateAction {
 /** One row, tied to its phase so `sentence` cannot read a field the phase does
  *  not have. */
 interface UpdateOfferFor<Phase extends UpdatePhaseName> {
-  readonly action: UpdateAction | null;
+  readonly action:
+    | UpdateAction
+    | null
+    | ((status: Extract<UpdateStatus, { phase: Phase }>) => UpdateAction | null);
   /** Whether the window volunteers this on its own. A phase the window stays
    *  quiet about is only an answer Settings gives when asked. */
   readonly announce: boolean;
+  /** Whether this phase is active in-flight progress worth keeping visible
+   *  in place after the reader triggers an update action from the notice. */
+  readonly progress: boolean;
   sentence(status: Extract<UpdateStatus, { phase: Phase }>): string;
 }
 
@@ -31,6 +37,7 @@ interface UpdateOfferFor<Phase extends UpdatePhaseName> {
 export interface UpdateOffer {
   readonly action: UpdateAction | null;
   readonly announce: boolean;
+  readonly progress: boolean;
   readonly sentence: string;
 }
 
@@ -38,51 +45,64 @@ const UPDATE_OFFERS: { readonly [Phase in UpdatePhaseName]: UpdateOfferFor<Phase
   store: {
     action: { kind: 'primary', label: 'Open Microsoft Store' },
     announce: false,
+    progress: false,
     sentence: () => 'Microsoft Store manages updates for this app.',
   },
   'store-available': {
     action: { kind: 'primary', label: 'Open Microsoft Store' },
     announce: true,
+    progress: false,
     sentence: (status) => `StashBase ${status.version} is available in Microsoft Store.`,
   },
   unsupported: {
     action: null,
     announce: false,
+    progress: false,
     sentence: () => 'This build of StashBase does not check for updates.',
   },
   idle: {
     action: null,
     announce: false,
+    progress: false,
     sentence: () => 'No update check yet.',
   },
   checking: {
     action: null,
     announce: false,
+    progress: true,
     sentence: () => 'Checking for updates…',
   },
   current: {
     action: null,
     announce: false,
+    progress: false,
     sentence: () => 'StashBase is up to date.',
   },
   // Main downloads a found release on its own, so the window stays quiet
-  // until there is something to restart into. Settings still answers.
+  // until there is something to restart into. Settings still answers, and a
+  // notice the reader just acted on stays in place through this progress.
   available: {
     action: null,
     announce: false,
+    progress: true,
     sentence: (status) => `StashBase ${status.version} is available.`,
   },
   downloading: {
     action: null,
     announce: false,
+    progress: true,
     sentence: (status) =>
       status.percent === null
         ? `Downloading StashBase ${status.version}…`
         : `Downloading StashBase ${status.version}… ${status.percent}%`,
   },
   ready: {
-    action: { kind: 'primary', label: 'Restart to update' },
+    action: (status) => ({
+      kind: 'primary',
+      label: status.checkFailed ? 'Install downloaded version' : 'Restart to update',
+    }),
     announce: true,
+    progress: false,
     sentence: (status) =>
       status.checkFailed
         ? `Could not check for a newer version. StashBase ${status.version} is still ready to install.`
@@ -91,6 +111,7 @@ const UPDATE_OFFERS: { readonly [Phase in UpdatePhaseName]: UpdateOfferFor<Phase
   installing: {
     action: null,
     announce: true,
+    progress: false,
     sentence: () => 'Installing the update. StashBase will restart.',
   },
   // Deliberately generic. Main publishes this same phase for a check that
@@ -99,6 +120,7 @@ const UPDATE_OFFERS: { readonly [Phase in UpdatePhaseName]: UpdateOfferFor<Phase
   error: {
     action: { kind: 'check', label: 'Retry' },
     announce: true,
+    progress: false,
     sentence: () => 'StashBase could not finish the update.',
   },
 };
@@ -108,8 +130,9 @@ function resolved<Phase extends UpdatePhaseName>(
   status: Extract<UpdateStatus, { phase: Phase }>,
 ): UpdateOffer {
   return {
-    action: row.action,
+    action: typeof row.action === 'function' ? row.action(status) : row.action,
     announce: row.announce,
+    progress: row.progress,
     sentence: row.sentence(status),
   };
 }

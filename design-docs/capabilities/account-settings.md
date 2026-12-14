@@ -106,10 +106,14 @@ development simulators use a separate dev-only entry.
 - **Application updates:** direct builds check automatically (15-minute cadence
   with 5-minute foreground/wake throttle, plus manual Check at any time),
   download in the background, and announce **Restart to update** only when
-  ready—never auto-relaunching. Restart rechecks for a newer release, settles
-  open document/voice saves, and awaits prior server shutdown before relaunch.
-  Microsoft Store builds receive updates through the Store only, checking the
-  Store version feed without downloading outside the Store.
+  ready—never auto-relaunching. Background checks over a ready download stay
+  quiet so the offer stays clickable (clicking joins the in-flight check rather
+  than dropping the request), while an action triggered from the notice keeps
+  checking/download/install progress visible in place. Restart rechecks for a
+  newer release (offering **Install downloaded version** if the check fails),
+  settles open document/voice saves, and awaits prior server shutdown before
+  relaunch. Microsoft Store builds receive updates through the Store only,
+  checking the Store version feed without downloading outside the Store.
 - **Usage statistics & diagnostics:** default-on under one opt-out switch (with
   `STASHBASE_TELEMETRY_DISABLED=1` and test-runner suppression). Uses random
   installation IDs (linked on sign-in, retired on sign-out/switch; never

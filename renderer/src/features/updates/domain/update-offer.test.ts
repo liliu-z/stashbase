@@ -64,6 +64,11 @@ describe('updateOffer', () => {
       'ready',
       'store-available',
     ]);
+    expect(phasesWhere((status) => updateOffer(status).progress)).toEqual([
+      'available',
+      'checking',
+      'downloading',
+    ]);
   });
 
   it('names what each phase invites, and invites nothing in the rest', () => {
@@ -71,6 +76,13 @@ describe('updateOffer', () => {
       kind: 'primary',
       label: 'Restart to update',
     });
+    expect(updateOffer({ phase: 'ready', version: '2.1.0', checkFailed: true }).action).toEqual({
+      kind: 'primary',
+      label: 'Install downloaded version',
+    });
+    expect(updateOffer({ phase: 'ready', version: '2.1.0', checkFailed: true }).sentence).toBe(
+      'Could not check for a newer version. StashBase 2.1.0 is still ready to install.',
+    );
     expect(updateOffer(STATUS['store-available']).action).toEqual({
       kind: 'primary',
       label: 'Open Microsoft Store',

@@ -31,8 +31,9 @@ export interface UpdateNoticeViewModel {
 }
 
 export function useUpdateNotice(port: UpdatesPort | null): UpdateNoticeViewModel {
-  const { failure, run, state } = useUpdates(port);
+  const { failure, run, running, state } = useUpdates(port);
   const [dismissed, setDismissed] = useState<string | null>(null);
+  const [following, setFollowing] = useState(false);
 
   const offer = updateOffer(state.status);
   const { action } = offer;
@@ -40,26 +41,35 @@ export function useUpdateNotice(port: UpdatesPort | null): UpdateNoticeViewModel
   // thing the window said, identified by phase and version. A later phase, or
   // the same phase about a newer version, is a different thing and comes back.
   const key = updateStatusKey(state.status);
+  // Keep the notice card in place through checking/downloading once the reader
+  // explicitly triggers an action here, then return to quiet background rules.
+  const activeFollow = following && (running || offer.progress);
+  if (following && !activeFollow) setFollowing(false);
 
   const act = useCallback(() => {
     if (!action) return;
+    setFollowing(true);
     if (action.kind === 'primary') run((updater) => updater.runPrimaryAction());
     else run((updater) => updater.check());
   }, [action, run]);
 
-  const dismiss = useCallback(() => setDismissed(key), [key]);
+  const dismiss = useCallback(() => {
+    setFollowing(false);
+    setDismissed(key);
+  }, [key]);
+
+  const visible = (offer.announce || activeFollow) && dismissed !== key;
 
   return {
     act,
     dismiss,
     failure: dismissed === key ? null : failure,
-    offer:
-      offer.announce && dismissed !== key
-        ? {
-            actionLabel: action?.label ?? null,
-            message: offer.sentence,
-            recovers: action?.kind === 'check',
-          }
-        : null,
+    offer: visible
+      ? {
+          actionLabel: action?.label ?? null,
+          message: offer.sentence,
+          recovers: action?.kind === 'check',
+        }
+      : null,
   };
 }

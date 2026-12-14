@@ -123,12 +123,15 @@ function createUpdateManager(options) {
   let started = false;
   let startPromise = null;
   let checking = null;
+  let silentCheck = false;
+  let checkAvailabilityMatched = false;
   let downloading = null;
   let downloadedVersion = null;
   let retainedDownload = null;
   let lastCheckAt = null;
   let updateSimulation = 'off';
   let installAttempt = null;
+  let restartPromise = null;
 
   function snapshot() {
     const simulation = { enabled: debugEnabled, value: updateSimulation };
@@ -182,12 +185,22 @@ function createUpdateManager(options) {
     timer?.unref?.();
   }
 
+  function surfaceCheck() {
+    if (!silentCheck) return;
+    silentCheck = false;
+    if (checking && state.phase === 'ready') {
+      publish({ phase: 'checking', message: undefined, checkFailed: false });
+    }
+  }
+
   function onChecking() {
+    if (silentCheck) return;
     publish({ phase: 'checking', message: undefined, checkFailed: false });
   }
 
   function onAvailable(info = {}) {
     if (downloadedVersion && info.version === downloadedVersion) {
+      checkAvailabilityMatched = true;
       publish({
         phase: 'ready', availableVersion: downloadedVersion, percent: 100,
         message: undefined, checkFailed: false,
@@ -198,6 +211,7 @@ function createUpdateManager(options) {
     // pending payload. Do not offer the previous installer after a failed download.
     downloadedVersion = null;
     retainedDownload = null;
+    silentCheck = false;
     publish({
       phase: 'available',
       availableVersion: typeof info.version === 'string' ? info.version : state.availableVersion,
@@ -209,6 +223,7 @@ function createUpdateManager(options) {
   function onNotAvailable() {
     downloadedVersion = null;
     retainedDownload = null;
+    silentCheck = false;
     publish({
       phase: 'current',
       availableVersion: undefined,
@@ -237,10 +252,11 @@ function createUpdateManager(options) {
 
   const reportedErrors = new WeakSet();
   function onError(error) {
+    const stage = silentCheck ? 'checking' : state.phase;
     if (!error || typeof error !== 'object' || !reportedErrors.has(error)) {
       if (error && typeof error === 'object') reportedErrors.add(error);
-      const severity = state.phase === 'checking' && checkNetworkError(error) ? 'warning' : 'error';
-      try { onDiagnostic(error, { stage: state.phase, target_version: state.availableVersion }, severity); } catch { /* reporting is optional */ }
+      const severity = stage === 'checking' && checkNetworkError(error) ? 'warning' : 'error';
+      try { onDiagnostic(error, { stage, target_version: state.availableVersion }, severity); } catch { /* reporting is optional */ }
     }
     if (retainedDownload) {
       publish({
@@ -251,6 +267,7 @@ function createUpdateManager(options) {
     }
     if (state.phase === 'installing') {
       installAttempt = null;
+      restartPromise = null;
       afterInstallFailure();
     }
     publish({ phase: 'error', message: errorMessage(error), percent: undefined });
@@ -349,7 +366,10 @@ function createUpdateManager(options) {
     await start();
     if (disposed) return snapshot();
     if (isWindowsStore) return checkStore();
-    if (checking) return checking;
+    if (checking) {
+      if (manual) surfaceCheck();
+      return checking;
+    }
     if (!isPackaged) {
       return publish({ phase: 'unsupported', message: 'Update checks are available in packaged builds.' });
     }
@@ -361,10 +381,20 @@ function createUpdateManager(options) {
     cancelScheduledCheck();
     lastCheckAt = now();
     retainedDownload = state.phase === 'ready' ? downloadedVersion : null;
-    publish({ phase: 'checking', message: undefined, checkFailed: false });
+    silentCheck = !manual && Boolean(retainedDownload);
+    checkAvailabilityMatched = false;
+    if (!silentCheck) {
+      publish({ phase: 'checking', message: undefined, checkFailed: false });
+    }
     const work = Promise.resolve().then(async () => {
       try {
         await updater.checkForUpdates();
+        if (state.phase === 'checking' && checkAvailabilityMatched && downloadedVersion) {
+          publish({
+            phase: 'ready', availableVersion: downloadedVersion, percent: 100,
+            message: undefined, checkFailed: false,
+          });
+        }
         // A found release downloads in the background. The check itself
         // ends here; the download reports through its own phases.
         void download();
@@ -373,7 +403,9 @@ function createUpdateManager(options) {
       } finally {
         if (checking === work) {
           checking = null;
+          silentCheck = false;
           retainedDownload = null;
+          checkAvailabilityMatched = false;
         }
         if (state.autoCheckEnabled) scheduleCheck(checkIntervalMs);
       }
@@ -433,20 +465,40 @@ function createUpdateManager(options) {
       await openDownloadPage();
       return snapshot();
     }
-    if (disposed || checking || state.phase !== 'ready') return snapshot();
-    // A failed recheck already tells the reader that this installer may be
-    // older. Preserve their explicit choice to install that ready download.
-    if (state.checkFailed) return installReadyUpdate();
-    // Otherwise refresh an offer that may have waited for days. Download its
-    // successor before asking windows to save, and never silently install the
-    // previous version if this restart's refresh fails.
-    await downloading;
-    await check();
-    await downloading;
-    if (disposed || state.checkFailed) return snapshot();
-    // A finished download only waits. Restarting is always the reader's own
-    // click, never a consequence of the download completing.
-    return installReadyUpdate();
+    if (disposed) return snapshot();
+    if (restartPromise) return restartPromise;
+    const hasReadyDownload = state.phase === 'ready' || Boolean(checking && retainedDownload);
+    if (!hasReadyDownload) return snapshot();
+    const allowOfflineInstall = state.checkFailed === true;
+    const work = (async () => {
+      // A failed recheck already tells the reader that this installer may be
+      // older. When no check is in flight, preserve their explicit choice to
+      // install that ready download immediately.
+      if (allowOfflineInstall && !checking) {
+        await downloading;
+        if (disposed) return snapshot();
+        return installReadyUpdate();
+      }
+      // Otherwise refresh an offer that may have waited for days (or join an
+      // in-flight background check without losing this click). Download any
+      // successor before asking windows to save, and never silently install
+      // the previous version unless the reader already accepted an offline install.
+      await downloading;
+      if (disposed) return snapshot();
+      await check({ manual: true });
+      await downloading;
+      if (disposed) return snapshot();
+      if (state.checkFailed && !allowOfflineInstall) return snapshot();
+      // A finished download only waits. Restarting is always the reader's own
+      // click, never a consequence of the download completing.
+      return installReadyUpdate();
+    })();
+    restartPromise = work;
+    try {
+      return await work;
+    } finally {
+      if (restartPromise === work) restartPromise = null;
+    }
   }
 
   async function openDownloadPage() {

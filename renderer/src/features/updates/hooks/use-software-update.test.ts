@@ -180,7 +180,7 @@ it('checks again from a ready download without invoking installation', async () 
   const { result } = renderHook(() => useSoftwareUpdate(updates.port));
   await waitFor(() => expect(result.current.checkAgain).not.toBeNull());
   expect(result.current.status).toContain('Could not check for a newer version');
-  expect(result.current.actionLabel).toBe('Restart to update');
+  expect(result.current.actionLabel).toBe('Install downloaded version');
   await act(async () => result.current.checkAgain?.());
   expect(updates.port.check).toHaveBeenCalledTimes(1);
   expect(updates.port.runPrimaryAction).not.toHaveBeenCalled();
