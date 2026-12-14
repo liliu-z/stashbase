@@ -89,21 +89,25 @@ apply, and the caller-owned directory is preserved.
 
 ## Source CI
 
-The [source workflow](../.github/workflows/ci.yml) owns job and stage deadlines.
-Its whole-job budget covers the renderer/host audit and real-model CPU speech
-verification; stage deadlines bound individual hangs. Release packaging has
-separate job limits. Workflow concurrency serializes publication without cancelling signing
+The [source workflow](../.github/workflows/ci.yml) owns job and stage deadlines
+across two parallel matrix jobs (`source-build` and `speech-native`):
+`source-build` covers the renderer/host audit, Python extractors, OpenCode
+verification, and Electron smoke; `speech-native` runs real-model CPU speech
+verification (`pnpm test:speech:native --download`) with a cached pinned model.
+Stage deadlines bound individual hangs. Release packaging has separate job
+limits. Workflow concurrency serializes publication without cancelling signing
 or asset uploads; source runs on the same ref are also serialized.
 
-- The macOS, Windows, and Linux matrix retains renderer behavior tests,
-  host/Python suites, native OpenCode verification, platform builds, and real
-  Electron lifecycle smoke. Linux runs the complete renderer gate; Windows and
-  macOS run renderer behavior without repeating coverage or the Story sweep.
-  Both Apple Silicon and Intel macOS runners run the source checks. Non-Linux
-  renderer behavior runs use two workers to limit hosted Intel contention.
-  Whole-test deadlines and cold Workspace/Settings readiness waits are explicit
-  in configuration and their owning tests; content and first-reply assertions
-  remain required.
+- The macOS (Apple Silicon and Intel), Windows, and Linux `source-build` matrix
+  retains host/Python suites, native OpenCode verification, platform builds,
+  and real Electron lifecycle smoke. Linux runs the complete renderer gate
+  (`pnpm check:web`) plus `pnpm test:docs`, `pnpm check:host-architecture`, and
+  `pnpm test:icons`; Windows and macOS run targeted core renderer behavior
+  checks (`app.onboarding.test.tsx`, `catalog-api.test.ts`,
+  `use-project-entry-receiver.test.ts`) and `pnpm build:web` without repeating
+  the full JSDOM/coverage/Story sweep. Whole-test deadlines and cold
+  Workspace/Settings readiness waits are explicit in configuration and their
+  owning tests; content and first-reply assertions remain required.
 - `pnpm check:web` is the release-blocking renderer gate, run once on Linux:
   boundaries, size, conventions, unused exports, duplication, formatting, lint,
   coverage, structural Story accessibility, typecheck, production build, and
@@ -200,15 +204,17 @@ those diagnostics before enabling compilation or adopting that additional policy
   says a release job already did.
 - Local voice typing ships the pinned `transcribe-cpp` binding, target native
   package, and Koffi outside asar, plus the built speech worker and model license
-  notices. Model weights are excluded: first launch prepares them silently in
-  the user's data directory, also after updates. macOS requires the microphone
-  usage description and audio-input entitlement. Windows packaging stages the
-  x64 Visual C++ 14.40+ runtime DLLs app-locally from the build host's Visual Studio
-  redistributable directory, so users need no separate runtime installer; missing
-  or incompatible inputs fail packaging. Verify capture, native library loading,
-  automatic preparation, offline reuse and idle unload in each final signed
-  artifact, including a clean Windows VM without a preinstalled redistributable.
-  Source model smoke is not evidence of these packaged behaviors.
+  notices. Model weights are excluded: they download on demand when the user
+  enables dictation from the composer microphone or
+  **Settings → General → Voice typing** and are reused across updates. macOS
+  requires the microphone usage description and audio-input entitlement. Windows
+  packaging stages the x64 Visual C++ 14.40+ runtime DLLs app-locally from the
+  build host's Visual Studio redistributable directory, so users need no separate
+  runtime installer; missing or incompatible inputs fail packaging. Verify
+  capture, native library loading, on-demand download, offline reuse and idle
+  unload in each final signed artifact, including a clean Windows VM without a
+  preinstalled redistributable. Source model smoke is not evidence of these
+  packaged behaviors.
 - Every unbundled local dependency loaded by the Electron main process must be
   included in the electron-builder input. The package-input test scans relative
   CommonJS dependencies that cross out of `electron/` so a source-only smoke

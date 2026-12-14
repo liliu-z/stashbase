@@ -65,8 +65,9 @@ in provider history; absence is not evidence of source use.
 | `http_request_lifecycle` | Host observes a slow local JSON request or a response closing before completion | `request_id`, `state`: pending / finished / closed, `elapsed_ms`, `headers_sent`, optional `http_status`, method, route template and available host instance ID |
 | `document_write_result` | Versioned editor save settles | `outcome`; success includes `changed` |
 | `project_file_operation` | Shared project file operation (`read`, `write`, `edit`, `list`, `search`, `move` or `delete`) settles | `operation`, `origin`, `outcome`, optional runtime and turn/request correlation; write/edit successes include `changed` |
-| `account_login_started` | A browser sign-in flow starts | None |
-| `account_login_result` | Sign-in completes or fails | `outcome` |
+| `account_sign_in_prompt` | Sign-in modal is shown, skipped, or dismissed without signing in | `entry` (`launch` / `agent` / `sidebar` / `titlebar` / `settings` / `other`), `outcome` (`shown` / `skipped` / `dismissed`) |
+| `account_login_started` | A Google OAuth or email OTP sign-in flow starts | optional `method` (`google` / `email`), optional `entry` |
+| `account_login_result` | Google OAuth or email OTP sign-in completes or fails | `outcome`, optional `method` (`google` / `email`), optional `entry` |
 | `account_signed_out` | Local account is signed out | None |
 | `$identify` | Verified account links its preceding anonymous identity | `$anon_distinct_id` |
 | `billing_checkout_result` | Host obtains a verified Checkout page or fails | `outcome` |

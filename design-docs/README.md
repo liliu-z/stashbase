@@ -24,7 +24,7 @@ helper; these documents state product contracts, not implementation inventories.
 | [Project Entry and Lifetime](capabilities/project-entry.md) | Project identity, acquisition, window selection, registration/removal |
 | [Project Files](capabilities/project-files.md) | Format capabilities, source preservation, mutations, saving/release, planned prose diff |
 | [Agent Sessions](capabilities/agent-sessions.md) | Conversation identity, readiness, submissions, execution, continuity and recovery |
-| [Project Context](capabilities/project-context.md) | Preparation, indexing readiness, retrieval, and source evidence |
+| [Project Context](capabilities/project-context.md) | Preparation, direct keyword retrieval, and source evidence |
 | [Account and Settings](capabilities/account-settings.md) | Access prerequisites, configuration scope, credentials, and shared settings decisions |
 | [Scheduled Tasks](capabilities/scheduled-tasks.md) | Recurring agent requests: their file, switches, runs, and what the reader sees of them |
 
@@ -32,8 +32,8 @@ helper; these documents state product contracts, not implementation inventories.
 
 For a user task, start with its journey and follow its capability links. For a
 shared behavior, start with its capability and compare all affected journeys.
-Read only relevant sections. [AGENTS.md](../AGENTS.md#vertical-and-horizontal-review)
-defines when both reviews are required.
+Read only relevant sections. [Review Guide](../code-review/README.md#intent-first-review)
+defines when vertical and horizontal reviews are required.
 
 [Engineering Boundaries](../code-review/architecture.md) maps responsibilities to
 implementation owners. [Journey Coverage](../code-review/journey-coverage.md) owns

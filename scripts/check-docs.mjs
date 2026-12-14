@@ -223,7 +223,7 @@ for (const [index, id] of uniqueJourneyIds.entries()) {
       failures.push(`code-review/journey-coverage.md: ${id} retirement status differs from its design`);
     }
     const labels = retired ? ['Implementation', 'Status', 'Evidence']
-      : ['Implementation', 'Status', 'Contract Test', 'Driven Runtime Pass', 'AI Eval', 'Release Check'];
+      : ['Implementation', 'Status', 'Verification', 'Release Check'];
     for (const label of labels) {
       if (!coverageSection.includes(`**${label}:**`)) {
         failures.push(`code-review/journey-coverage.md: ${id} missing ${label}`);

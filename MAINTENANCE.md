@@ -98,16 +98,24 @@ Keep `code-review/` to four documents: the review guide, Engineering Boundaries,
 Journey Coverage, and the Release Runbook. A module, feature, or helper does not
 need its own review document.
 
-Engineering Boundaries records cross-module authority, ordering, security,
-durability, cancellation, and recovery requirements. Journey Coverage maps Jxx
-outcomes directly to a few primary code entry points and records unresolved
-implementation/evidence gaps. Release operations stay in the runbook.
+- **L0/L1 budget:** keep [AGENTS.md](AGENTS.md) and [code-review/README.md](code-review/README.md)
+  short enough to load cheaply in every session. Move detailed procedures or
+  domain rules down to `CONTRIBUTING.md`, `design-docs/`, or `architecture.md`
+  rather than growing the entry guides.
+- **Engineering Boundaries (`architecture.md`):** record cross-module ownership,
+  authority, ordering, security, durability, cancellation, and recovery
+  invariants. Single-module implementation walkthroughs and local rationale
+  belong beside code; lint rules and thresholds belong in executable
+  configuration; exact assertions belong in tests.
+- **Journey Coverage (`journey-coverage.md`):** maintain a current-state
+  snapshot—Traceability Map, primary code entry points, verification commands,
+  and unresolved gaps. Do not append dated manual pass diaries; when a gap is
+  closed and covered by tests, delete the gap instead of logging its history.
+- **Release operations** stay in the Release Runbook.
 
-Do not preserve implementation essays in another documentation folder. Local
-rationale belongs beside its code, exact rules/limits in executable configuration,
-and fixtures/assertions in tests. Add to an existing section only when the rule
-is hard to recover from those owners. Update changed boundaries and journeys in
-the same change as code; never turn cleanup into a second specification layer.
+Do not preserve implementation essays in another documentation folder. Update
+changed boundaries and journeys in the same change as code; never turn cleanup
+into a second specification layer.
 
 ## Human and AI Responsibilities
 

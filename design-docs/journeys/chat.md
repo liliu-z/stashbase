@@ -64,25 +64,24 @@ Chat, Documents assistance, and runtimes.
 
 The draft starts with the [remembered agent choice](../capabilities/agent-sessions.md#choice-and-readiness),
 inheriting the user's choice from other projects when this project has none.
-If the selected agent is unavailable, Send presents its access prompt before
-starting login, installation, or a session:
+If the selected agent is unavailable, Send gates execution without losing the draft:
 
-- StashBase Agent offers Sign in for free agent credits.
-- A native agent offers Connect Codex, Connect Claude, or Connect Antigravity
-  when it may need installing, and Sign in when only its own sign-in is
-  missing, such as an expired one.
-- Not now drops only the held send; the draft stays, and a sign-in or setup
-  already started carries on. Another agent can be selected from the draft.
+- StashBase Agent opens the account sign-in dialog directly while holding the
+  send. Signing in sends that retained submission once; closing the dialog
+  without signing in drops only the held send and leaves the draft intact in the
+  composer.
+- A native agent presents its access prompt before starting installation or
+  provider login: Connect Codex, Connect Claude, or Connect Antigravity when it
+  may need installing, and Sign in when only its own sign-in is missing, such as
+  an expired one. Not now drops only the held send; the draft stays, and a
+  sign-in or setup already started carries on. Another agent can be selected
+  from the draft.
 
-The prompt is about the selected agent. On explicit confirmation, keep the request
-while access is prepared. Readiness may continue only this same submission once.
-Changing the request, project, conversation, or agent, or cancelling the prompt,
-retires that continuation. Standalone Settings setup never sends a draft.
-Only one dialog is open at a time: StashBase Agent's Sign in hands over to the
-account's sign-in dialog instead of staying open beneath it, still holding the
-send, which goes once the account is signed in. If the reader leaves that
-dialog without signing in, the prompt returns saying the message was kept,
-with Retry.
+The prompt is about the selected agent. Keep the request while access is
+prepared. Readiness may continue only this same submission once. Changing the
+request, project, conversation, or agent, or cancelling the prompt, retires that
+continuation. Standalone Settings setup never sends a draft. Only one dialog is
+open at a time.
 If preparation fails, the same prompt stays open with the failed step and the
 service's own explanation, including any supplied error code or file location.
 Keep the diagnostic visible as wrapping plain text, followed once by "Your

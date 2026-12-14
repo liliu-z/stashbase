@@ -6,72 +6,68 @@ brainstorm with an agent, and begin drafting when ready.
 ## Choose a Folder and an Agent
 
 The first launch opens at Welcome. Later launches, including a restart to
-update, reopen the projects you had open. Open an existing folder, create an empty
-project, import a public GitHub repository, or choose **Make a copy** in the
-Gallery. Importing and making a copy both ask for the folder name and where to
-put it; **Change…** picks another location, and the next copy starts where the
-last one went. To find a project's folder later, open the project name at the
-top of the sidebar and choose **Show in Finder** (**Show in File Explorer** on
-Windows). Chat becomes available inside the project, even if it contains no
-files. An entry's **Copy prompt** copies its build request for you to paste;
-it does not start a conversation automatically.
+update, reopen the projects you had open. Open an existing local folder, drop a
+folder onto Welcome, create a new project with **Create a project**, or pick a
+template in the Gallery and choose **Use in new project**. **Create a project**
+lets you name the folder, pick its location with **Change…** (subsequent
+projects start where the last one went), and optionally combine one or more
+Gallery templates. To find a project's folder later, open the project name at
+the top of the sidebar and choose **Show in Finder** (**Show in File Explorer**
+on Windows). Chat becomes available inside the project even when the folder is
+empty.
 
-Choose Claude, Codex, or Antigravity and sign in with your provider account.
-A missing runtime waits for **Connect Claude**, **Connect Codex**, or
-**Connect Antigravity** before installation. If Claude is too old for the model
-you chose, the failed turn offers **Update Claude**. When a newer release of
-your runtime is out, the model menu offers **Update** for it. **Settings → Agents**
-shows each installed runtime's version, any newer release, and an **Update**
-that runs the runtime's own updater in place. Release checks follow
-**Check for updates automatically**.
+Choose Claude, Codex, Antigravity, or the built-in **StashBase Agent**.
+Missing external runtimes wait for **Connect Claude**, **Connect Codex**, or
+**Connect Antigravity** before installing or signing in. When a newer release
+of an installed runtime is available, the model menu and **Settings → Agents**
+offer **Update**, which runs the runtime's own updater in place. StashBase
+application updates follow **Settings → General → Check for updates
+automatically**.
 
-Every agent offers **Auto** and **Turbo** permission modes (with a user-wide
-default in **Settings → Agents** for new projects). **Auto** runs ordinary
-project reads, searches, writes, safe read-only commands, and routine public
-web reads automatically, and lets approval cards remember similar actions for
-the rest of the chat. **Turbo** runs without asking for approval while keeping
-protected directories (`.git`, `.stashbase`) intact. Antigravity's chat list
-lives in StashBase: removing a chat there leaves the conversation in
-Antigravity.
+Every agent—including **StashBase Agent**—offers **Auto** and **Turbo**
+permission modes, with a user-wide default for new projects in
+**Settings → Agents** and independent per-project choices in the composer:
 
-If you can't use any of them, the built-in **StashBase Agent** provides a fallback
-with free credits. Sign in to StashBase from the bottom of the sidebar or
-**Settings → Account**; no separate agent installation or model API key is required.
+- **Auto:** runs ordinary project reads, searches, writes, safe read-only
+  commands, and routine public web reads automatically, and lets approval cards
+  remember similar actions for the rest of the chat.
+- **Turbo:** runs without asking for approval while keeping protected
+  directories (`.git`, `.stashbase`) intact.
 
-After upgrading to 2.16.15, sign in to StashBase again with the **same Google
-account** you used before. This release switches account authentication to
-Better Auth. Your existing subscription and credits stay linked to that account;
-your local projects and files are unchanged. Older releases remain compatible
-during the transition, and upgrading is optional. New users should install the
-latest release before signing in.
+Antigravity's chat list lives in StashBase: removing a chat there leaves the
+conversation in Antigravity.
 
-Start with an idea or question in the project's Chat. When ready, ask the
-agent to create an outline or draft, or write directly in a new document.
-References and search are available when useful; neither a wiki nor a
-completed index is required to brainstorm.
+If you do not have an external CLI set up, sign in to StashBase from the bottom
+of the sidebar or **Settings → Account** to use the built-in **StashBase Agent**
+with free monthly credits; no separate CLI installation or model API key is
+required.
 
-For a source-filled project, you can ask your agent to organize references
-into linked wiki pages. Search always targets one project,
-and wiki maintenance runs only when requested.
+Start with an idea or question in the project's Chat. When ready, ask the agent
+to create an outline or draft, or write directly in a new document. References,
+search, and wiki pages are optional; neither a wiki nor background preparation
+is required to brainstorm. For a source-filled project, you can ask your agent
+to organize references into linked wiki pages. Search always targets one
+project, and wiki maintenance runs only when requested.
 
 ## Dictate a Message
 
 Click the microphone beside Send in Chat or the Documents agent pane to dictate
-in English. Allow system microphone access when requested. Your typed draft stays
-visible while a waveform and timer show recording; click Stop to finish. The
-completed text is added to your draft once processing ends. Review or undo it,
-record another clip, or send it yourself. Dictation never sends a message.
+in English. Allow system microphone access when requested. Your typed draft
+stays visible while a waveform and timer show recording; click Stop to finish.
+The completed text is added to your draft once processing ends. Review or undo
+it, record another clip, or send it yourself. Dictation never sends a message.
 
-Voice typing prepares silently on first launch, including after updating an
-existing installation. Until it is ready the microphone is disabled. Open
-**Settings → General → Voice typing** to see progress, Stop, Resume, or Retry.
-The model download is about 731 MB; once prepared, recognition works offline
-and audio stays on your computer. Stop in Settings remains paused after restart.
+The offline dictation model (~731 MB) downloads on demand—never automatically
+at startup. Click the composer microphone or open
+**Settings → General → Voice typing** to download it, monitor progress, or
+Pause/Resume/Retry. Once prepared, recognition runs offline and audio stays on
+your computer; the verified model is reused across app updates.
 
 Leaving a conversation or hiding its pane stops recording and keeps the result
 in the original conversation. A failed recording can be retried or discarded;
-completed words can be kept when available. Closing with voice work asks before
-discarding it, because unsent chat drafts are not saved across application exits.
+completed words can be kept when available. Closing with active voice work asks
+before discarding it, because unsent chat drafts are not saved across
+application exits.
 
 ## Read and Work Alongside Chat
 
@@ -79,77 +75,82 @@ Selecting a source opens it alongside the same conversation. The Files sidebar,
 persistent tabs, and format-specific viewers let you browse, read, and edit
 supported files directly.
 
-- **Cmd/Ctrl+O:** find and open a file in the active folder.
+- **Cmd/Ctrl+P:** Quick Open—find and open a file in the active project.
 - **Cmd/Ctrl+Shift+P** or **F1:** open the Command Palette.
 - **Project name at the top of the sidebar:** switch to a recent project, or
-  open, create, or import one. It opens in its own window.
+  open or create one. Each project opens in its own window.
 - **File → New Window** or **Cmd/Ctrl+Shift+N:** work in another window.
 - **Cmd/Ctrl+W:** close the active document tab.
 - **@ mentions in Chat:** find a file or folder and insert its relative path.
 - **Enter while the agent works:** with Claude or Codex, your message joins the
   work in progress and the agent reads it at its next step. **Option/Alt+Enter**
-  keeps it for after the reply instead. Other agents always keep it for after.
+  queues it for after the reply instead. Other agents queue follow-ups for after
+  the current reply.
 
 Tool calls and file edits can be reviewed in Chat. Project guidance belongs in
 your own `AGENTS.md` or `CLAUDE.md`; StashBase never creates or rewrites them.
 
-Default offers **Ask** (confirm changes and commands), **Edit** (allow ordinary
-document writes in this project; confirm other actions), and **Plan** (read and
-explore without writes or commands). Choose a mode between turns. Default has
-no **Auto** option because its runtime has no automatic risk reviewer.
-
 Drafting, editing, agent file-change reports, and save-conflict comparisons are
-available, and so is the document diff: after the agent writes, choose
-**Review** in **Changed in this turn** to undo or keep each change in the document.
-Changes are already saved when you review them. **Keep all** leaves the saved
-file unchanged; **Undo all** restores the earlier text. New files offer **Open**
-instead of Review.
+available, along with document diff review: after an agent turn edits files,
+choose **Review** in the consolidated **Changed in this turn** card to undo or
+keep each change in the document. Changes are already saved when you review
+them. **Keep all** leaves the saved file unchanged; **Undo all** restores the
+earlier text. Newly created files offer **Open** instead of Review.
 
 Select text in a Markdown document and choose **Heading** on the selection
-toolbar to turn it into Text, Heading 1, Heading 2 or Heading 3. Deeper
-headings, lists and quotes are in the `/` menu.
+toolbar to turn it into Text, Heading 1, Heading 2, or Heading 3. Deeper
+headings, lists, and quotes are in the `/` menu.
 
-Some files can be listed without being searchable or editable. Muted files
-are excluded from Search and automatic Chat context. Preview, editing,
-retrieval text, and agent file access vary by format; see the canonical
+Some files can be listed without being searchable or editable. Preview,
+editing, retrieval text, and agent file access vary by format; see the canonical
 [Format Capability Matrix](../design-docs/capabilities/project-files.md#format-capability-matrix).
+
+Desktop notifications are configured in **Settings → Notifications** using three
+modes: **Off**, **Only when needed** (default—approvals, questions, and
+failures while in the background), and **All** (also notifies on completed
+turns).
 
 ## Schedule Tasks
 
-A scheduled task starts a new chat in its project at a set time every day, as if you
-had written the request and pressed Send. Use it for recurring work such as a daily
-brief.
+A scheduled task starts a new chat in its project at a set time every day,
+running unattended in the background without opening a hidden window. Use it
+for recurring work such as a daily brief.
 
-Choose **Scheduled tasks** under **New chat** in the Chats sidebar, or its calendar
-button in the chat pane's header beside a document. The project's task list takes the
-chat's place; open any chat to go back. Each task has a name, a time, the agent that
-runs it, and what to do: a sentence, a project file mentioned with `@` (such as a
-workflow), or both. A task that only mentions a file asks the agent to follow it. The
-file is read as it is when the task runs.
+Choose **Scheduled tasks** under **New chat** in the Chats sidebar, or its
+calendar button in the chat pane's header beside a document. The project's task
+list takes the chat's place; open any chat to go back. Each task has a name, a
+time, the agent that runs it, and what to do: a sentence, a project file
+mentioned with `@` (such as a workflow), or both. A task that only mentions a
+file asks the agent to follow it. The file is read as it is when the task runs,
+and renaming a referenced file updates `.schedules.json` automatically.
 
-The list shows each task's next run, or that it is off, and what became of its latest
-run: starting, working, waiting for your approval, finished, did not finish, did not run,
-or missed, with the reason. A finished run quotes the start of the agent's last reply,
-so you can see whether it did the work without opening the chat. **Run history** below
-lists every recent run with its time, outcome, and chat, and the days a task missed
-because StashBase was closed or asleep. A run's chat shows a clock in the chat list.
+The list shows each task's next run (or that it is off) and the outcome of its
+latest run: running, completed, failed, or missed, with the reason. A completed
+run quotes the start of the agent's last reply so you can check the outcome
+without opening the chat. **Run history** below lists recent runs with their
+time, outcome, and chat link, along with any days missed because StashBase was
+closed or asleep. A run's chat shows a clock icon in the chat list.
 
-- Tasks run only while StashBase is open. A run that cannot start within five minutes
-  of its time, because StashBase was closed or the computer slept, never runs late. It
-  is listed as missed, and the task runs at its next time.
-- The switch beside a task belongs to this computer. Copying a project or a template,
-  or syncing the folder to another computer, never switches a task on.
-- **Run now** starts a run right away without moving the task's next run.
-- A run's chat is titled with the task and the day, such as "Daily brief · Oct 16", and
-  appears at the top of the chat list. If the agent asks for approval or asks a
-  question, the chat waits for you there. StashBase does not take focus. Like any
-  chat, it can notify you while StashBase is in the background, as your notification
-  settings allow.
-- When the project has no open window, StashBase opens one out of sight and shows it
-  the next time you come back to the app.
+- Tasks run only while StashBase is open. A run that cannot start within five
+  minutes of its scheduled time (because StashBase was closed or the computer
+  slept) never runs late—it is recorded as missed and runs at its next
+  occurrence.
+- The enable switch beside a task belongs to this computer. Copying a project
+  or template, or syncing the folder to another computer, never turns a task on
+  automatically.
+- **Run now** starts a run immediately without shifting the task's next
+  scheduled time, and **Stop** cancels a running task cleanly.
+- Scheduled runs execute headlessly in Node using **Turbo** mode (protected
+  directories `.git` and `.stashbase` remain protected) and decline clarifying
+  questions instead of hanging indefinitely.
+- A run's chat is titled with the task and the date, such as
+  `Daily brief · Oct 16`, and appears at the top of the chat list. StashBase
+  does not steal focus, and background notifications follow your
+  **Settings → Notifications** policy.
 
-Tasks are saved in `.schedules.json` at the project root, hidden in Files unless hidden
-files are shown. A template can ship one, and an agent can write it with its file tools:
+Tasks are saved in `.schedules.json` at the project root, hidden in Files
+unless hidden files are shown and excluded from keyword search. A template can
+ship one, and an agent can write it with its file tools:
 
 ```json
 {
@@ -166,25 +167,27 @@ files are shown. A template can ship one, and an agent can write it with its fil
 }
 ```
 
-`time` is local 24-hour time and `files` lists project-relative paths. `agent` is
-`default` (StashBase Agent), `claude`, `codex`, or `antigravity`. The file also accepts
-`StashBase Agent`. Leave it out to use the project's agent. Fields the
-list does not know are kept when you edit a task there.
+`time` is local 24-hour time and `files` lists project-relative paths. `agent`
+is `default` (StashBase Agent), `claude`, `codex`, or `antigravity`. The file
+also accepts `StashBase Agent`. Leave `agent` out to use the project's agent.
+Unknown fields are preserved when you edit a task in the UI.
 
 ## Search Your Project
 
-Search finds the exact words you type in your project. It needs no account or
-API key and works from the start, including on a saved edit straight away.
+Search (**By keyword**) reads your project's files directly with no search
+index. It needs no account or API key and finds saved edits immediately.
 
-Search covers direct text in supported Markdown, UTF-8 plain text, HTML, and
-JSON files, plus prepared text from PDFs, DOCX files, and images.
-Results point back to the visible source file. Some material needs preparation
-before it can appear; Search reports readiness, and failed preparation can be
-retried.
+Search covers direct text in Markdown, UTF-8 plain text, HTML, JSON, CSV, and
+TSV files, searchable worksheet rows in XLSX and ODS workbooks, and prepared
+text from PDFs, DOCX files, and OCR'd images. Results point back to the visible
+source file (with PDF page numbers and spreadsheet sheet/row locations when
+available). Some formats need preparation before their text can be searched;
+Search reports readiness, and failed preparation can be retried.
 
-Agents search the same way, including prepared document text.
+Agents search the same way (matching both filenames and file contents in one
+pass), including prepared document text.
 
-Search by meaning was removed. If you saved an OpenAI or OpenRouter key for it
+Search by meaning is retired. If you saved an OpenAI or OpenRouter key for it
 in an earlier version, StashBase no longer uses or sends that key.
 
 ## Preview Recordings
@@ -195,9 +198,8 @@ as agent/MCP content.
 
 ## Manage Access
 
-Folders join the project registry only when you explicitly add or open them,
-including making a Gallery copy.
-Removing a folder clears StashBase's state for it without deleting its files.
+Folders join the project registry only when you explicitly open or create them.
+Removing a project clears StashBase's state for it without deleting its files.
 
 For an external agent client, keep StashBase running and register the
 configuration from **Settings → Advanced → External apps (MCP)**. See
@@ -214,24 +216,24 @@ beside the Files selection. Name the new file or folder in Files.
 
 An interactive note has its own folder with `index.html` and `assets/note.json`.
 Enter a title and body. Changes save automatically, and the status reports
-**Saved** only after saving finishes. Closing the note also settles its accepted draft. Move or copy
-the whole folder to keep the page with its data. `assets` starts collapsed; opening
-the page does not add a JSON tab. You can open the data file from Files when needed.
+**Saved** only after saving finishes. Closing the note also settles its
+accepted draft. Move or copy the whole folder to keep the page with its data.
+`assets` starts collapsed; opening the page does not add a JSON tab. You can
+open the data file from Files when needed.
 
 You can also ask an Agent to create an interactive note. Its
-`create_interactive_note` tool takes an existing project directory and an optional
-note name, creates the same blank starter, and returns the entry and data paths.
-The Agent can then customize the page with ordinary file tools. This entry currently
-provides the blank starter; there is no template picker.
+`create_interactive_note` tool takes an existing project directory and an
+optional note name, creates the same blank starter, and returns the entry and
+data paths. The Agent can then customize the page with ordinary file tools.
 
 Pages run in a sandbox: `alert`, `confirm`, and `prompt` are ignored (`confirm`
-answers false), so build dialogs into the page itself. StashBase shows the page's own markup unchanged, and
-error line numbers match the file.
+answers false), so build dialogs into the page itself. StashBase shows the
+page's own markup unchanged, and error line numbers match the file.
 
 Authored HTML can use any JSON filename or subdirectory under its own `assets/`.
-Supply its relative path to `load`; later updates and saves use that same binding.
-A no-argument `load()` uses the same-stem JSON sibling. A loaded page cannot switch
-its data file without reopening.
+Supply its relative path to `load`; later updates and saves use that same
+binding. A no-argument `load()` uses the same-stem JSON sibling. A loaded page
+cannot switch its data file without reopening.
 
 Form authors can use the injected API directly, including in an early script:
 
@@ -251,24 +253,25 @@ async function onSaveClick() {
 }
 ```
 
-`update` changes the shared draft, and StashBase writes it to the file about half
-a second later. `save` resolves only when saving succeeds, and rejects on failure
-or conflict. Update and Save must come from a user interaction with the form. Closing the form or leaving the
-project also settles its data draft through the normal document save barrier.
-A missing JSON loads as `null`; the first write creates it without replacing a
-file another writer created in the meantime. Invalid JSON is an error, not an empty form.
-Use JSON-compatible values (no `undefined`, functions, or non-finite numbers).
-Forms use the JSON tree limits: 500 KiB, 20,000 nodes, and 80 levels of nesting.
-Duplicate object keys are refused so neither value is silently discarded.
+`update` changes the shared draft, and StashBase writes it to the file about
+half a second later. `save` resolves only when saving succeeds, and rejects on
+failure or conflict. Update and Save must come from a user interaction with the
+form. Closing the form or leaving the project also settles its data draft
+through the normal document save barrier. A missing JSON loads as `null`; the
+first write creates it without replacing a file another writer created in the
+meantime. Invalid JSON is an error, not an empty form. Use JSON-compatible
+values (no `undefined`, functions, or non-finite numbers). Forms use the JSON
+tree limits: 500 KiB, 20,000 nodes, and 80 levels of nesting. Duplicate object
+keys are refused so neither value is silently discarded.
 
-Valid changes saved in the JSON editor automatically reload the HTML with the new
-data. External JSON changes appear within about two seconds while the form is
-visible, or when you return to it. The form's own updates and saves do not reset
-it. Unsaved data stays in place, and invalid JSON keeps the last usable preview.
-If saving conflicts with a disk change, StashBase opens the JSON comparison; your
-draft remains available. A change to the HTML file reloads the form at once with
-the same data. Anything typed that the page has not passed to `update` is lost.
-Renaming the HTML or moving its whole directory
-preserves explicit relative references. If you rename a resource, update its
-reference in the HTML too. The interface is supplied only inside StashBase; opening
-the HTML in an ordinary browser does not supply it. No localStorage is used.
+Valid changes saved in the JSON editor automatically reload the HTML with the
+new data. External JSON changes appear within about two seconds while the form
+is visible, or when you return to it. The form's own updates and saves do not
+reset it. Unsaved data stays in place, and invalid JSON keeps the last usable
+preview. If saving conflicts with a disk change, StashBase opens the JSON
+comparison; your draft remains available. A change to the HTML file reloads the
+form at once with the same data. Anything typed that the page has not passed to
+`update` is lost. Renaming the HTML or moving its whole directory preserves
+explicit relative references. If you rename a resource, update its reference in
+the HTML too. The interface is supplied only inside StashBase; opening the HTML
+in an ordinary browser does not supply it. No `localStorage` is used.

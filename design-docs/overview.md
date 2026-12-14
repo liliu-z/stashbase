@@ -23,14 +23,14 @@ Both share the project and preserve unfinished work when switching.
 ## Product Principles
 
 - **Ordinary files are authoritative.** Documents and agent-written wiki pages
-  remain user-owned; extracted text, checkpoints, and indexes stay hidden.
+  remain user-owned; extracted text and checkpoints stay hidden.
 - **One project scope.** Each folder has an independent search namespace.
   Missing results or failures never broaden access.
 - **Deliberate actions.** Discussion does not implicitly authorize file changes,
   attach an open document, install a runtime, or start sign-in.
 - **Local work stays available.** Browsing, editing, preview, and keyword search
-  require no account. Agent and optional embedding requests use their configured
-  services; local ownership does not imply offline model execution.
+  require no account. Agent requests use their configured services; local
+  ownership does not imply offline model execution.
 - **Preserve continuity.** Mode changes and background work retain documents,
   conversations, and drafts. Failures offer recovery without silently losing work.
 
@@ -39,7 +39,7 @@ retrieval, MCP, and Gallery support that work without creating a separate store.
 
 ## Feature Status
 
-Project entry, discussion, drafting, editing, preparation, indexing, and retrieval
+Project entry, discussion, drafting, editing, preparation, keyword retrieval,
 and document-specific diff are implemented; its scope is in
 [Project Files](capabilities/project-files.md#document-specific-diff). Known limitations and missing evidence
 remain in the owning designs and [Journey Coverage](../code-review/journey-coverage.md).

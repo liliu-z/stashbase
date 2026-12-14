@@ -64,12 +64,12 @@ jobs:
         if: runner.os == 'Linux'
         run: pnpm check:web
 
-      - name: Test renderer behavior
-        timeout-minutes: 15
+      - name: Test core renderer behavior
+        timeout-minutes: 10
         if: runner.os != 'Linux'
-        # Leave room for lazy imports plus each assertion's own wait timeout;
-        # the full suite has taken 4 to 10 minutes on macOS Intel runners.
-        run: pnpm test:renderer --maxWorkers=2 --testTimeout=15000
+        # Full JSDOM renderer coverage runs once on Linux (`pnpm check:web`).
+        # Other platforms keep core onboarding, catalog, and project-entry handoff checks.
+        run: pnpm test:renderer src/app.onboarding.test.tsx src/features/agent/infrastructure/catalog-api.test.ts src/features/workspace/hooks/use-project-entry-receiver.test.ts
 
       - name: Build renderer
         id: renderer-native
@@ -128,18 +128,6 @@ jobs:
         if: ${{ !cancelled() && steps.python.outcome == 'success' }}
         run: pnpm test:opencode:native
 
-      - name: Cache the pinned speech model
-        if: ${{ !cancelled() && steps.python.outcome == 'success' }}
-        uses: actions/cache@v6
-        with:
-          path: profiling.nosync/speech-model
-          key: speech-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('server/speech/model-manifest.ts') }}
-
-      - name: Verify local speech in embedded Node
-        timeout-minutes: 15
-        if: ${{ !cancelled() && steps.python.outcome == 'success' }}
-        run: pnpm test:speech:native --download
-
       - name: Typecheck server + mcp + Electron
         if: ${{ !cancelled() && steps.python.outcome == 'success' }}
         run: pnpm typecheck:host
@@ -156,3 +144,36 @@ jobs:
       - name: Smoke real Electron app lifecycle (macOS and Windows)
         if: ${{ !cancelled() && steps.services.outcome == 'success' && steps.electron.outcome == 'success' && steps.renderer-native.outcome == 'success' && runner.os != 'Linux' }}
         run: pnpm test:electron:smoke:built
+
+  speech-native:
+    name: Local speech (${{ matrix.os }})
+    timeout-minutes: 20
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest, macos-15-intel]
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: pnpm/action-setup@v6
+        with:
+          version: 11.5.1
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+          cache: 'pnpm'
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Cache the pinned speech model
+        uses: actions/cache@v6
+        with:
+          path: profiling.nosync/speech-model
+          key: speech-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('server/speech/model-manifest.ts') }}
+
+      - name: Verify local speech in embedded Node
+        timeout-minutes: 15
+        run: pnpm test:speech:native --download

@@ -76,8 +76,7 @@ text → reprocess if needed.
 
 ### Required Results
 
-Preserve the original and ordinary previews. Distinguish completed preparation from
-semantic indexing; only current complete text is evidence.
+Preserve the original and ordinary previews. Only current, complete prepared text is evidence.
 
 ### Failure and Recovery
 
@@ -102,7 +101,7 @@ text in current files and prepared text, including a saved edit at once.
 ### Failure and Recovery
 
 Distinguish empty, failed, and partial results. Withhold known-stale evidence and repair
-the affected preparation/index without blocking local work.
+the affected preparation without blocking local work.
 
 **Capabilities:** [Project Context](../capabilities/project-context.md), [Project Files](../capabilities/project-files.md).
 

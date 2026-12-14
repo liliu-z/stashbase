@@ -36,6 +36,7 @@
     "storybook": "pnpm --filter @stashbase/renderer storybook",
     "dev:server": "node scripts/dev-server.mjs",
     "dev:desktop": "node scripts/electron/dev.mjs",
+    "dev:fresh": "node --import tsx scripts/dev-fresh.mjs",
     "start": "tsx server/index.ts",
     "mcp": "tsx mcp/server.ts",
     "build:web": "vp run @stashbase/renderer#build",
