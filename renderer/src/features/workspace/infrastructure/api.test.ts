@@ -11,9 +11,7 @@ describe('project API', () => {
         body: {
           current: { name: 'Notes', path: '/project/notes' },
           homeDir: '/project',
-          recent: [
-            { favorite: true, openedAt: '2026-08-31T12:00:00.000Z', path: '/project/notes' },
-          ],
+          recent: [{ openedAt: '2026-08-31T12:00:00.000Z', path: '/project/notes' }],
         },
         status: 200,
       })),
@@ -22,7 +20,7 @@ describe('project API', () => {
     await expect(api.load(new AbortController().signal)).resolves.toEqual({
       activeFolder: { name: 'Notes', path: '/project/notes' },
       homeDirectory: '/project',
-      projects: [{ favorite: true, openedAt: '2026-08-31T12:00:00.000Z', path: '/project/notes' }],
+      projects: [{ openedAt: '2026-08-31T12:00:00.000Z', path: '/project/notes' }],
     });
   });
 

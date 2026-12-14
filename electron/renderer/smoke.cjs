@@ -404,7 +404,6 @@ app
 
     projectMembers = [
       {
-        favorite: false,
         openedAt: '2026-09-01T00:00:00.000Z',
         path: '/project/engineering-blogs',
       },

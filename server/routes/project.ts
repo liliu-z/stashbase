@@ -1,6 +1,5 @@
 import { randomUUID } from 'node:crypto';
 import { telemetry } from '../telemetry.ts';
-import { errorDiagnostic } from '../error-diagnostics.ts';
 /**
  * Project registration and removal, window folder bindings, and imports.
  *
@@ -12,15 +11,11 @@ import { errorDiagnostic } from '../error-diagnostics.ts';
 import express from 'express';
 import fs from 'node:fs';
 import os from 'node:os';
-import path from 'node:path';
-import { githubImportRequestSchema } from '../../shared/protocols/http/github-import.ts';
-import { getLastCopyLocation, rememberCopyLocation } from '../app-config.ts';
+import { getLastCopyLocation } from '../app-config.ts';
 import { revealInOsFileManager } from '../http.ts';
-import { createProjectImportOperations } from '../project-import-operations.ts';
 import {
   clearFolderPathAsync,
   beginProjectFolderRemovalAsync,
-  clearCurrentFolder,
   configuredDescendantProjectRootsAsync,
   currentWindowId,
   exactConfiguredProjectRootAsync,
@@ -29,7 +24,6 @@ import {
   notifyFolderSwitch,
   removeRecentAsync,
   openProjectFolder,
-  setRecentFavorite,
 } from '../folder.ts';
 import { filesystemPath } from '../filesystem-path.ts';
 import { forgetFolderTurnChanges } from '../turn-changes.ts';
@@ -47,7 +41,6 @@ import {
   projectRemoveFolderRequestSchema,
   projectRevealFolderRequestSchema,
 } from '../../shared/protocols/http/project.ts';
-import { GitHubImportError, importPublicGitHubRepository } from '../github-import.ts';
 import { inspectProjectFolderEntry } from '../project-folder-guard.ts';
 import { createStarterProject, StarterProjectError } from '../project-starter.ts';
 
@@ -232,33 +225,7 @@ export function mount(app: express.Express): void {
     }
   });
 
-  // Close the current window's active folder. Idempotent: if this window
-  // is already on Welcome, there is nothing to do. This keeps the
-  // server-side window binding in lockstep with renderer goHome(), so
-  // subsequent polls return NO_FOLDER instead of silently reviving the
-  // previous folder.
-  app.delete('/api/folder', (_req, res) => {
-    try {
-      clearCurrentFolder();
-      res.json({ ok: true });
-    } catch (err: unknown) {
-      res.status(400).json({ error: errorMessage(err) });
-    }
-  });
-
-  // Default folder home: where New Folder starts its native picker.
-  // Read-only — there is no configurable folder home.
-  app.get('/api/folder-home', async (_req, res) => {
-    try {
-      const root = getFolderHome();
-      await ensureFolderHomeAsync(root);
-      res.json({ path: root });
-    } catch (err: unknown) {
-      sendFolderOperationError(res, err);
-    }
-  });
-
-  // Where a Gallery or GitHub copy starts: the last copy's location while it
+  // Where a new project or Gallery copy starts: the last copy's location while it
   // is still a directory, so a reader who keeps projects elsewhere is not
   // sent back to the folder home each time.
   app.get('/api/copy-location', async (_req, res) => {
@@ -284,77 +251,6 @@ export function mount(app: express.Express): void {
     }
   });
 
-  // Receipts survive HTTP disconnection. Explicit cancellation, not losing a
-  // response, owns cancellation for receipt-bearing clients.
-  const imports = createProjectImportOperations<{ status: number; body: unknown; diagnosticReported?: boolean }>();
-  async function acquire(
-    input: { url: string; folderName: string; location?: string | undefined; templateId?: string | undefined },
-    signal: AbortSignal,
-    operationId: string,
-  ) {
-    const record = telemetry.scoped();
-    try {
-      const result = await importPublicGitHubRepository({ ...input, signal });
-      // Acquisition is committed even if a later window handoff fails.
-      // Receipt recovery does not re-enter this operation. Reporting never waits for network.
-      if (input.templateId) record({ event: 'gallery_download_completed', template_id: input.templateId, operation_id: operationId });
-      rememberCopyLocation(path.dirname(result.path));
-      return { status: 200, body: result };
-    } catch (err) {
-      const status = err instanceof GitHubImportError ? err.status : 500;
-      // Acquisition owns its diagnostic even when the original response is
-      // lost. Receipt reads must not count the same failed copy again.
-      record({ event: status >= 500 ? 'application_error' : 'application_warning',
-        source: 'server', operation: 'http.github', diagnostic: errorDiagnostic(err),
-        context: { operation_id: operationId, ...(err instanceof GitHubImportError && err.stage ? { stage: err.stage } : {}) },
-      });
-      if (!(err instanceof GitHubImportError)) {
-        return { status: 500, diagnosticReported: true, body: { code: 'LOCAL_IMPORT_FAILED', error: 'The local import failed.' } };
-      }
-      let destination;
-      if (err.code === 'DESTINATION_EXISTS') {
-        const target = path.join(input.location ?? getFolderHome(), input.folderName);
-        const stat = await fs.promises.stat(target).catch(() => null);
-        destination = stat ? { path: target, directory: stat.isDirectory() } : undefined;
-      }
-      return { status: err.status, diagnosticReported: true, body: {
-        code: err.code, error: err.message,
-        ...(destination ? { destination } : {}),
-        ...(err.retainedPath ? { retainedPath: err.retainedPath } : {}),
-      } };
-    }
-  }
-  app.post('/api/github/import', async (req, res) => {
-    const parsed = githubImportRequestSchema.safeParse(req.body);
-    if (!parsed.success) { res.status(400).json({ code: 'INVALID_GITHUB_URL', error: 'Invalid import request.' }); return; }
-    const { operationId, ...input } = parsed.data;
-    const controller = new AbortController();
-    const abort = () => { if (!res.writableEnded) controller.abort(); };
-    if (!operationId) res.once('close', abort);
-    try {
-      const result = await (operationId
-        ? imports.start(currentWindowId(), operationId, JSON.stringify(input), (signal) => acquire(input, signal, operationId))
-        : acquire(input, controller.signal, randomUUID()));
-      if (!res.destroyed) {
-        res.locals.diagnosticReported = result.diagnosticReported;
-        res.status(result.status).json(result.body);
-      }
-    } catch {
-      if (!res.destroyed) res.status(409).json({ error: 'That receipt belongs to another import request.' });
-    } finally { res.removeListener('close', abort); }
-  });
-  app.get('/api/github/import/:operationId', async (req, res) => {
-    const receipt = imports.result(currentWindowId(), req.params.operationId);
-    if (!receipt) { res.status(404).json({ code: 'OUTCOME_UNKNOWN', error: 'The import outcome is unknown.' }); return; }
-    const result = await receipt;
-    res.locals.diagnosticReported = result.diagnosticReported;
-    res.status(result.status).json(result.body);
-  });
-  app.delete('/api/github/import/:operationId', (req, res) => {
-    imports.cancel(currentWindowId(), req.params.operationId, { status: 499, body: { code: 'IMPORT_CANCELLED', error: 'The import was cancelled.' } });
-    res.json({ ok: true });
-  });
-
   // Show a registered project's folder in the system file manager. Only a
   // member is revealed: the path names a project, not an arbitrary place.
   app.post('/api/projects/reveal', async (req, res) => {
@@ -371,23 +267,6 @@ export function mount(app: express.Express): void {
         return;
       }
       revealInOsFileManager(root);
-      res.json({});
-    } catch (err: unknown) {
-      sendFolderOperationError(res, err);
-    }
-  });
-
-  // Star / unstar a member folder. Pure project metadata — never touches
-  // the folder on disk or its index. Powers the Welcome Favorites view.
-  app.post('/api/folders/favorite', (req, res) => {
-    try {
-      const raw = typeof req.body?.path === 'string' ? req.body.path : '';
-      if (!raw.trim()) return res.status(400).json({ error: 'path required' });
-      if (typeof req.body?.favorite !== 'boolean') {
-        return res.status(400).json({ error: 'favorite must be a boolean' });
-      }
-      const changed = setRecentFavorite(filesystemPath.absolute(raw), req.body.favorite);
-      if (!changed) return res.status(404).json({ error: 'folder is not in your folders' });
       res.json({});
     } catch (err: unknown) {
       sendFolderOperationError(res, err);

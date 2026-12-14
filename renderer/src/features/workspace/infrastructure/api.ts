@@ -25,7 +25,6 @@ function mapSnapshot(snapshot: ProjectRegistrySnapshotWire): ProjectRegistrySnap
       : null,
     homeDirectory: snapshot.homeDir,
     projects: snapshot.recent.map((member) => ({
-      favorite: member.favorite === true,
       openedAt: member.openedAt,
       path: member.path,
     })),

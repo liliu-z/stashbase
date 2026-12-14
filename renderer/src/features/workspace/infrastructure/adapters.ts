@@ -1,6 +1,6 @@
 import type {
+  CreateProjectPort,
   FilesPort,
-  GitHubImportPort,
   ProjectLifecyclePort,
   ProjectRegistryPort,
   UploadPort,
@@ -12,8 +12,8 @@ import type { ProjectLifecycleBridge } from '@/platform/electron/project-lifecyc
 import type { HttpClient } from '@/platform/http/client';
 
 import { createProjectRegistryAdapter } from './api';
+import { createProjectCreationAdapter } from './create-project-api';
 import { createFilesAdapter } from './files-api';
-import { createGitHubImportAdapter } from './github-import-api';
 import { createProjectLifecycleAdapter } from './project-lifecycle';
 import type { WorkspaceSessionBridge } from './session-persistence';
 import { createWorkspaceSessionAdapter } from './session-persistence';
@@ -23,8 +23,8 @@ import { createWorkspacePreferencesAdapter } from './workspace-preferences-api';
 /** Every port the Workspace feature needs a real implementation of, in one
  *  record so the app wires the feature rather than individual transports. */
 export interface WorkspaceAdapters {
+  createProject: CreateProjectPort;
   files: FilesPort;
-  githubImport: GitHubImportPort;
   project: ProjectRegistryPort;
   lifecycle: ProjectLifecyclePort;
   preferences: WorkspacePreferencesPort;
@@ -46,8 +46,8 @@ export function createWorkspaceAdapters({
   workspaceSession,
 }: WorkspaceAdapterOptions): WorkspaceAdapters {
   return {
+    createProject: createProjectCreationAdapter(http),
     files: createFilesAdapter(http),
-    githubImport: createGitHubImportAdapter(http),
     project: createProjectRegistryAdapter(http),
     preferences: createWorkspacePreferencesAdapter(http),
     lifecycle: createProjectLifecycleAdapter(project, http.reportError),

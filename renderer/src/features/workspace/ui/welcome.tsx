@@ -67,13 +67,13 @@ export function ProjectWelcome({
   const removal = useRemoveFolder(api, lifecycle);
   const reveal = useRevealFolder(api);
   const sizeClasses = useSize();
-  const importDialog = folders.importDialog;
+  const createDialog = folders.createDialog;
   const drop = useFolderDrop({
     disabled:
       folders.isPending ||
       removal.target !== null ||
       removal.isPending ||
-      importDialog.open ||
+      createDialog.open ||
       folders.folderWarningDialog.open,
     onDropFiles: folders.openDropped,
   });

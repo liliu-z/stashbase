@@ -201,8 +201,8 @@ function requestBytes(port, requestPath, timeoutMs, options = {}) {
 }
 
 async function requestOk(port, timeoutMs) {
-  const res = await requestJson(port, '/api/folder', timeoutMs);
-  return res.ok && res.statusCode >= 200 && res.statusCode < 500;
+  const res = await requestJson(port, '/api/health', timeoutMs);
+  return res.ok && res.statusCode === 200 && res.body?.app === 'stashbase' && res.body?.ok === true;
 }
 
 async function requestApi(port, method, requestPath, body) {

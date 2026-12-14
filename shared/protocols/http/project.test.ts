@@ -29,7 +29,6 @@ test('project protocol accepts current first-folder fixtures', () => {
       homeDir: '/home/person/StashBase',
       recent: [
         {
-          favorite: true,
           futureField: true,
           openedAt: '2026-08-31T12:00:00.000Z',
           path: '/home/person/Notes',
@@ -41,7 +40,6 @@ test('project protocol accepts current first-folder fixtures', () => {
       homeDir: '/home/person/StashBase',
       recent: [
         {
-          favorite: true,
           openedAt: '2026-08-31T12:00:00.000Z',
           path: '/home/person/Notes',
         },

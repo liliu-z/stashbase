@@ -25,7 +25,7 @@ const NOTES: ActiveProjectFolder = { name: 'Notes', path: '/project/notes' };
 const active = projectRegistrySnapshot({
   activeFolder: NOTES,
   homeDirectory: '/project',
-  projects: [{ favorite: false, openedAt: '2026-09-01T00:00:00.000Z', path: NOTES.path }],
+  projects: [{ openedAt: '2026-09-01T00:00:00.000Z', path: NOTES.path }],
 });
 const removed = projectRegistrySnapshot({ ...active, activeFolder: null, projects: [] });
 

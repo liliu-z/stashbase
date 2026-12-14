@@ -14,7 +14,7 @@ import { useWorkspaceSession } from './use-workspace-session';
 
 afterEach(cleanup);
 
-const member = { favorite: false, openedAt: '2026-09-01T00:00:00.000Z', path: '/project/notes' };
+const member = { openedAt: '2026-09-01T00:00:00.000Z', path: '/project/notes' };
 const settled = projectRegistrySnapshot({
   activeFolder: null,
   homeDirectory: '/project',

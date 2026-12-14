@@ -8,7 +8,6 @@ export interface ActiveProjectFolder {
 }
 
 export interface RegisteredProject {
-  favorite: boolean;
   openedAt: string;
   path: string;
 }

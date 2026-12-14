@@ -12,7 +12,7 @@ import { App } from '@/app/shell';
 import type { GalleryEntry } from '@/features/gallery/public';
 import { appDependencies, galleryPort } from '@/test/fakes/app';
 import {
-  githubImportApi,
+  createProjectApi,
   projectApi,
   projectLifecycle,
   projectRegistrySnapshot,
@@ -62,7 +62,7 @@ function harness({
     }),
     workspace: {
       adapters: workspaceAdapters({
-        githubImport: githubImportApi({ create }),
+        createProject: createProjectApi({ create }),
         lifecycle: projectLifecycle(),
         project: projectApi({
           load: vi.fn(async () => ({

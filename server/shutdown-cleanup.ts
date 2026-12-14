@@ -4,13 +4,11 @@ export interface ShutdownCleanupOptions {
   closeMcp(): Promise<void>;
   cancelAgentInstalls(): Promise<string[]>;
   closeBundledAgent(): Promise<void>;
-  cancelGitHubImports(): Promise<number>;
   cancelConversions(): Promise<string[]>;
   closeStateDb(): void;
   onCancelled?(paths: string[]): void;
   onAgentInstallsCancelled?(ids: string[]): void;
-  onGitHubImportsCancelled?(count: number): void;
-  onError(step: 'speech' | 'mcp-http' | 'agent-installs' | 'bundled-agent' | 'github-imports' | 'conversions' | 'state-db', error: unknown): void;
+  onError(step: 'speech' | 'mcp-http' | 'agent-installs' | 'bundled-agent' | 'conversions' | 'state-db', error: unknown): void;
 }
 
 export async function runShutdownCleanup(options: ShutdownCleanupOptions): Promise<void> {
@@ -33,13 +31,6 @@ export async function runShutdownCleanup(options: ShutdownCleanupOptions): Promi
     await options.closeBundledAgent();
   } catch (err: unknown) {
     options.onError('bundled-agent', err);
-  }
-
-  try {
-    const cancelled = await options.cancelGitHubImports();
-    options.onGitHubImportsCancelled?.(cancelled);
-  } catch (err: unknown) {
-    options.onError('github-imports', err);
   }
 
   try {

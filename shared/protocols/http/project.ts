@@ -6,7 +6,6 @@ const folderPathSchema = z.string().min(1).max(4096)
 const folderNameSchema = z.string().min(1).max(255);
 
 const registeredProjectSchema = z.object({
-  favorite: z.boolean().optional(),
   openedAt: z.string().trim().min(1).max(64),
   path: folderPathSchema,
 });
@@ -77,6 +76,10 @@ const projectCreateErrorCodeSchema = z.enum([
   'MODULE_DOWNLOAD_FAILED',
   'CREATE_CANCELLED',
 ]);
+
+/** Where a new project starts: the last used directory while it still exists,
+ *  otherwise the folder home. */
+export const copyLocationSchema = z.object({ path: z.string().min(1) }).strip();
 
 export const projectCreateRequestSchema = z
   .object({

@@ -40,7 +40,6 @@
     "shared/file-formats.ts",
     "shared/file-match.ts",
     "shared/folder-name.ts",
-    "shared/github-import.ts",
     "shared/html-sanitization.ts",
     "shared/scheduled-task-timing.ts"
   ],
@@ -68,7 +67,6 @@
     "shared/protocols/http/external-files.ts",
     "shared/protocols/http/files.ts",
     "shared/protocols/http/gallery.ts",
-    "shared/protocols/http/github-import.ts",
     "shared/protocols/http/index-status.ts",
     "shared/protocols/http/project.ts",
     "shared/protocols/http/referrals.ts",

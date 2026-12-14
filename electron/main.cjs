@@ -611,7 +611,6 @@ async function createWindow({ reopensProject = false } = {}) {
       }),
     },
   });
-  const webContentsId = win.webContents.id;
   // The reader's saved workspace belongs to a window they opened.
   if (!workspaceSessionRestoreWindow) workspaceSessionRestoreWindow = win;
   if (reopensProject) reopenedProjectWindows.add(win);
@@ -683,8 +682,7 @@ async function createWindow({ reopensProject = false } = {}) {
   // windows load the same document and there is one answer to "how does a
   // window learn its folder" rather than two.
   win.loadURL(USE_DEV_VITE ? serverUrl() : APP_URL);
-  // Claim the warning once across windows. Background scheduled work must
-  // not steal focus; show it only when a reader opens or reveals a window.
+  // Claim the warning once across windows when a reader opens a window.
   const showPreparationStorageWarning = () => {
     if (win.isDestroyed()) return;
     const detail = serverHost.consumePreparationStorageWarning();
@@ -698,8 +696,7 @@ async function createWindow({ reopensProject = false } = {}) {
       noLink: true,
     }).catch((error) => console.warn('[electron] Could not show storage warning:', error));
   };
-  if (background) win.once('show', showPreparationStorageWarning);
-  else showPreparationStorageWarning();
+  showPreparationStorageWarning();
   return win;
 }
 

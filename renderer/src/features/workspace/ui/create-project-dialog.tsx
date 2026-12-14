@@ -1,6 +1,7 @@
 /**
- * Shared confirmation dialog for creating a new local project (with 0, 1, or
- * multiple pluggable modules) and copying a repository into a local folder.
+ * Confirmation dialog for creating a new local project (with 0, 1, or multiple
+ * template modules), including inline name validation, conflict recovery, and
+ * cancellation.
  */
 import { Button } from '@/components/ui/button';
 import {
@@ -13,7 +14,7 @@ import {
 } from '@/components/ui/dialog';
 import { InputField, InputGroup } from '@/components/ui/input-group';
 import type { ProjectModuleOption } from '@/features/workspace/hooks/project-entry-types';
-import type { GitHubImportView } from '@/features/workspace/hooks/use-project-entry';
+import type { CreateProjectView } from '@/features/workspace/hooks/use-project-entry';
 import { FOCUS_RING } from '@/lib/focus-ring';
 import { useIcon } from '@/lib/icon-context';
 import { useShape } from '@/lib/shape-context';
@@ -22,25 +23,19 @@ import { FailureNotice } from '@/shared/ui/failure-notice';
 
 const NO_MODULES: readonly ProjectModuleOption[] = [];
 
-export interface ImportGitHubDialogProps {
-  import: GitHubImportView;
+export interface CreateProjectDialogProps {
+  request: CreateProjectView;
   modules?: readonly ProjectModuleOption[];
   onClose(): void;
   open: boolean;
 }
 
-/**
- * Create a new local starter project (optionally assembled with one or more
- * pluggable modules), or make a local copy of a repository. Both share the
- * same folder-name and location confirmation, inline name validation, conflict
- * recovery, and cancellation rules.
- */
-export function ImportGitHubDialog({
-  import: request,
+export function CreateProjectDialog({
+  request,
   modules = NO_MODULES,
   onClose,
   open,
-}: ImportGitHubDialogProps) {
+}: CreateProjectDialogProps) {
   const CheckIcon = useIcon('check');
   const shape = useShape();
   const close = () => {
@@ -48,20 +43,15 @@ export function ImportGitHubDialog({
     onClose();
   };
 
-  const isCreate = request.mode === 'create';
   const selectedCount = request.selectedModules.length;
 
   return (
     <Dialog onOpenChange={(next) => !next && close()} open={open}>
-      <DialogContent className={cn(isCreate && 'max-w-[460px]')}>
+      <DialogContent className="max-w-[460px]">
         <DialogHeader className="pr-8">
-          <DialogTitle>{isCreate ? 'Create a project' : 'Make a copy'}</DialogTitle>
+          <DialogTitle>Create a project</DialogTitle>
           <DialogDescription>
-            {isCreate
-              ? 'Create a new local folder with shared context, optionally adding templates.'
-              : request.source
-                ? `Copy “${request.source}” to your computer as a new project.`
-                : 'Copy this project to your computer.'}
+            Create a new local folder with shared context, optionally adding templates.
           </DialogDescription>
         </DialogHeader>
         <form
@@ -78,9 +68,9 @@ export function ImportGitHubDialog({
               autoComplete="off"
               disabled={request.inputLocked}
               error={request.nameIssue ?? undefined}
-              label={isCreate ? 'Project name' : 'Folder name'}
+              label="Project name"
               onChange={request.setFolderName}
-              placeholder={isCreate ? 'My project' : 'repo'}
+              placeholder="My project"
               resting="outline"
               spellCheck={false}
               value={request.folderName}
@@ -111,7 +101,7 @@ export function ImportGitHubDialog({
               value={request.location ?? ''}
             />
           </InputGroup>
-          {isCreate && modules.length > 0 && (
+          {modules.length > 0 && (
             <fieldset className="m-0 flex min-w-0 flex-col gap-1 border-0 p-0">
               <div className="flex items-baseline justify-between gap-2 px-2.5">
                 <legend className="p-0 text-body text-muted-foreground">Templates</legend>
@@ -204,14 +194,14 @@ export function ImportGitHubDialog({
             <Button onClick={close} type="button" variant="ghost">
               Cancel
             </Button>
-            {(request.retainedPath || request.checkingOutcome) && (
+            {request.retainedPath && (
               <Button
                 disabled={request.pending}
                 onClick={request.startAnotherCopy}
                 type="button"
                 variant="tertiary"
               >
-                {isCreate ? 'Start another project' : 'Start another copy'}
+                Start another project
               </Button>
             )}
             {request.existingPath && (
@@ -225,13 +215,7 @@ export function ImportGitHubDialog({
               </Button>
             )}
             <Button disabled={!request.canSubmit} loading={request.pending} type="submit">
-              {request.retainedPath
-                ? 'Open project'
-                : request.checkingOutcome
-                  ? 'Check result'
-                  : isCreate
-                    ? 'Create project'
-                    : 'Make a copy'}
+              {request.retainedPath ? 'Open project' : 'Create project'}
             </Button>
           </DialogFooter>
         </form>

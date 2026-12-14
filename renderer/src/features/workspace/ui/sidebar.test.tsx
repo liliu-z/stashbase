@@ -17,12 +17,10 @@ const emptyProject = projectRegistrySnapshot({
 
 const RESEARCH = { name: 'Research', path: '/project/research' };
 const researchMember = {
-  favorite: false,
   openedAt: '2026-08-31T12:00:00.000Z',
   path: RESEARCH.path,
 };
 const notesMember = {
-  favorite: false,
   openedAt: '2026-08-30T12:00:00.000Z',
   path: '/project/notes',
 };
@@ -52,8 +50,7 @@ function projectEntry(overrides: Partial<ProjectEntry> = {}): ProjectEntry {
     open: vi.fn(),
     openDropped: vi.fn(),
     select: vi.fn(),
-    copy: vi.fn(),
-    importDialog: { open: false, request: {} as never, close: vi.fn() },
+    createDialog: { open: false, request: {} as never, close: vi.fn() },
     ...overrides,
   };
 }

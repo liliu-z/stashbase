@@ -8,10 +8,9 @@ test('MCP listener close failure cannot skip conversion and state cleanup', asyn
     closeMcp: async () => { events.push('mcp'); throw new Error('close failed'); },
     cancelAgentInstalls: async () => { events.push('agent-installs'); return []; },
     closeBundledAgent: async () => { events.push('bundled-agent'); },
-    cancelGitHubImports: async () => { events.push('github-imports'); return 0; },
     cancelConversions: async () => { events.push('conversions'); return []; },
     closeStateDb: () => { events.push('state-db'); },
     onError: (step) => { events.push(`error:${step}`); },
   });
-  assert.deepEqual(events, ['mcp', 'error:mcp-http', 'agent-installs', 'bundled-agent', 'github-imports', 'conversions', 'state-db']);
+  assert.deepEqual(events, ['mcp', 'error:mcp-http', 'agent-installs', 'bundled-agent', 'conversions', 'state-db']);
 });

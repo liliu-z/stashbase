@@ -79,7 +79,6 @@ import {
 } from './agent-runtime-installer.ts';
 import { createClientErrorHandler } from './client-error.ts';
 import { stopOpenCodeRuntime } from './opencode-runtime.ts';
-import { cancelAllGitHubImports } from './github-import.ts';
 import { mount as mountSpeechRoutes } from './routes/speech.ts';
 import { closeSpeech, speechService, startSpeechPreparation } from './speech/index.ts';
 import { parsePortArg, SERVER_PORT_BIND_EXIT_CODE } from '../shared/port-arg.ts';
@@ -270,7 +269,6 @@ app.use([
   '/api/file-preview',
   '/api/folders',
   '/api/interactive-notes',
-  '/api/rename-preview',
   '/api/reveal',
   '/asset',
   '/asset-derived',
@@ -561,7 +559,6 @@ async function shutdown(reason: string): Promise<void> {
       closeMcp: () => mcpHttpService.close(),
       cancelAgentInstalls: cancelAgentRuntimeInstalls,
       closeBundledAgent: async () => { await Promise.all([stopOpenCodeRuntime(), closeAgentProcesses()]); },
-      cancelGitHubImports: cancelAllGitHubImports,
       cancelConversions: async () => {
         const cancelled = await cancelAllConversions();
         await closeExtractorRuntime();
@@ -573,9 +570,6 @@ async function shutdown(reason: string): Promise<void> {
       },
       onAgentInstallsCancelled: (cancelled) => {
         if (cancelled.length) log.info(`shutdown: cancelled ${cancelled.length} Agent install(s)`);
-      },
-      onGitHubImportsCancelled: (cancelled) => {
-        if (cancelled > 0) log.info(`shutdown: cancelled ${cancelled} GitHub import(s)`);
       },
       onError: (step, err) => {
         log.warn(`shutdown: ${step} cleanup failed:`, err);

@@ -6,7 +6,6 @@
     "baseUrl": ".",
     "paths": {
       "@/protocols/*": ["../shared/protocols/*"],
-      "@/contracts/github-import": ["../shared/github-import.ts"],
       "@/contracts/folder-name": ["../shared/folder-name.ts"],
       "@/contracts/file-formats": ["../shared/file-formats.ts"],
       "@/contracts/file-match": ["../shared/file-match.ts"],

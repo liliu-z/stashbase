@@ -134,6 +134,48 @@ test('a new renderer claims a missed entry event and acknowledges only after rea
   unsubscribe();
 });
 
+test('detaching onEnterFolder mid-flight hands the pending entry to the replacement handler without failing main', async () => {
+  const request = { requestId: 'd876e56e-d2e6-4786-ad71-702ea9fb6331', folderPath: '/projects/Founder' };
+  let pending = request;
+  const ipc = createIpc((channel, payload) => {
+    if (channel === 'project:entry-pending') return pending;
+    if (channel === 'project:entry-finished') {
+      pending = null;
+      return { ok: true, payload };
+    }
+    return { ok: true };
+  });
+  const api = createProjectPreload(ipc);
+  let settleFirst;
+  let secondCalls = 0;
+
+  const unsubscribeFirst = api.onEnterFolder(async () => new Promise((resolve) => {
+    settleFirst = resolve;
+  }));
+  await new Promise(setImmediate);
+  assert.equal(typeof settleFirst, 'function');
+
+  // StrictMode unmounts the first subscriber and immediately mounts a second.
+  unsubscribeFirst();
+  const unsubscribeSecond = api.onEnterFolder(async (incoming) => {
+    secondCalls += 1;
+    assert.deepEqual(incoming, request);
+    return null;
+  });
+  await new Promise(setImmediate);
+
+  // The detached first handler resolves with an interruption error; preload
+  // must not report that failure to main and must let the second handler claim.
+  settleFirst('Opening was interrupted.');
+  await new Promise(setImmediate);
+  await new Promise(setImmediate);
+
+  assert.equal(secondCalls, 1);
+  const finished = ipc.invocations.filter(([channel]) => channel === 'project:entry-finished');
+  assert.deepEqual(finished, [['project:entry-finished', { ...request, failure: null }]]);
+  unsubscribeSecond();
+});
+
 test('project preload resolves dropped folders via pathForFile and validates responses', async () => {
   const ipc = createIpc({ ok: true, folderPath: '/workspace/notes' });
   const file = { name: 'notes' };

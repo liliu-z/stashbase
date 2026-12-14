@@ -30,6 +30,39 @@ function stopSpawnedServer(proc) {
   }, 1500).unref();
 }
 
+/** Coordinate clean server teardown on Electron `will-quit`. */
+function coordinateWillQuit({
+  event,
+  app,
+  lifecycleGate,
+  serverProc,
+  closeAuthNetwork,
+  requestShutdown,
+  shutdownReason,
+  shouldRelaunch,
+}) {
+  if (!lifecycleGate.beginQuitting()) return;
+  closeAuthNetwork?.();
+  if (!serverProc || serverProc.exitCode != null || serverProc.signalCode != null) {
+    if (shouldRelaunch()) app.relaunch();
+    return;
+  }
+  event.preventDefault();
+  void requestShutdown(shutdownReason()).then((result) => {
+    if (result?.reachable && result.statusCode === 202) return;
+    try { serverProc.kill('SIGTERM'); } catch { /* already gone */ }
+  });
+  const fallback = setTimeout(() => {
+    try { serverProc.kill('SIGKILL'); } catch { /* already gone */ }
+    app.exit(process.exitCode || 0);
+  }, 8000);
+  serverProc.once('exit', () => {
+    clearTimeout(fallback);
+    if (shouldRelaunch()) app.relaunch();
+    app.exit(process.exitCode || 0);
+  });
+}
+
 /**
  * Owns the desktop-hosted Node server process lifecycle: log file allocation,
  * port selection/fallback, auth network bridge setup, single-flight readiness,
@@ -296,32 +329,24 @@ function createServerHost({
 
   /** Coordinate clean server teardown on Electron `will-quit`. */
   function handleWillQuit(event, { shutdownReason, shouldRelaunch }) {
-    if (!lifecycleGate.beginQuitting()) return;
-    authNetworkBridge?.close();
-    authNetworkBridge = null;
-    if (!serverProc || serverProc.exitCode != null || serverProc.signalCode != null) {
-      if (shouldRelaunch()) app.relaunch();
-      return;
-    }
-    event.preventDefault();
-    void requestJson(currentPort, '/api/internal/shutdown', 1500, {
-      method: 'POST',
-      headers: {
-        'x-stashbase-shutdown-token': shutdownToken,
-        'x-stashbase-shutdown-reason': shutdownReason(),
+    coordinateWillQuit({
+      event,
+      app,
+      lifecycleGate,
+      serverProc,
+      closeAuthNetwork: () => {
+        authNetworkBridge?.close();
+        authNetworkBridge = null;
       },
-    }).then((result) => {
-      if (result.reachable && result.statusCode === 202) return;
-      try { serverProc.kill('SIGTERM'); } catch { /* already gone */ }
-    });
-    const fallback = setTimeout(() => {
-      try { serverProc.kill('SIGKILL'); } catch { /* already gone */ }
-      app.exit(process.exitCode || 0);
-    }, 8000);
-    serverProc.once('exit', () => {
-      clearTimeout(fallback);
-      if (shouldRelaunch()) app.relaunch();
-      app.exit(process.exitCode || 0);
+      requestShutdown: (reason) => requestJson(currentPort, '/api/internal/shutdown', 1500, {
+        method: 'POST',
+        headers: {
+          'x-stashbase-shutdown-token': shutdownToken,
+          'x-stashbase-shutdown-reason': reason,
+        },
+      }),
+      shutdownReason,
+      shouldRelaunch,
     });
   }
 
@@ -340,4 +365,4 @@ function createServerHost({
   };
 }
 
-module.exports = { createServerHost };
+module.exports = { coordinateWillQuit, createServerHost };

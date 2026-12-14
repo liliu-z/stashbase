@@ -70,35 +70,34 @@ test('Linux deb install failure does not schedule a relaunch', () => {
 });
 
 test('Electron defers the Linux deb relaunch until its server child exits', async () => {
-  const source = fs.readFileSync(path.join(__dirname, 'main.cjs'), 'utf8');
-  const start = source.indexOf("app.on('before-quit', () => { quitRequested = true; });");
-  const end = source.indexOf("app.on('quit', () => {", start);
-  assert.ok(start >= 0 && end > start);
-  const app = new EventEmitter();
-  const child = Object.assign(new EventEmitter(), { exitCode: null, signalCode: null });
+  const { createAppLifecycleGate } = require('./app-lifecycle-gate.cjs');
+  const { coordinateWillQuit } = require('./server-host.cjs');
+  const lifecycleGate = createAppLifecycleGate();
+  const child = Object.assign(new EventEmitter(), { exitCode: null, signalCode: null, kill() {} });
   const events = [];
-  app.relaunch = () => events.push('relaunch');
-  app.exit = () => events.push('exit');
-  vm.runInNewContext(source.slice(start, end), {
+  const app = {
+    relaunch: () => events.push('relaunch'),
+    exit: () => events.push('exit'),
+  };
+  const invoke = (label) => coordinateWillQuit({
+    event: { preventDefault: () => events.push(label) },
     app,
+    lifecycleGate,
     serverProc: child,
-    authNetworkBridge: { close: () => events.push('close-auth-network') },
-    relaunchAfterServerExit: true,
-    desktopUpdates: { getState: () => ({ phase: 'installing' }) },
-    requestJson: async (_port, _path, _timeout, options) => {
-      assert.equal(options.headers['x-stashbase-shutdown-reason'], 'app_update');
+    closeAuthNetwork: () => events.push('close-auth-network'),
+    requestShutdown: async (reason) => {
+      assert.equal(reason, 'app_update');
       return { reachable: true, statusCode: 202 };
     },
-    SERVER_PORT: 8090,
-    SERVER_SHUTDOWN_TOKEN: 'test-token',
-    process: { exitCode: 0 },
-    setTimeout,
-    clearTimeout,
+    shutdownReason: () => 'app_update',
+    shouldRelaunch: () => true,
   });
-  app.emit('will-quit', { preventDefault: () => events.push('wait') });
+
+  invoke('wait');
   await new Promise((resolve) => setImmediate(resolve));
   assert.deepEqual(events, ['close-auth-network', 'wait']);
-  app.emit('will-quit', { preventDefault: () => events.push('wait-again') });
+  // A second will-quit while teardown is already running is ignored.
+  invoke('wait-again');
   child.exitCode = 0;
   child.emit('exit', 0);
   assert.deepEqual(events, ['close-auth-network', 'wait', 'relaunch', 'exit']);

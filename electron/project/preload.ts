@@ -112,14 +112,30 @@ export function createProjectPreload(
     if (parsed.success) for (const handler of cancelledHandlers) handler(parsed.data.requestId);
   });
   const running = new Set<string>();
+  function claimPendingFor(handler: (request: ProjectEntryRequest) => Promise<string | null>) {
+    void ipcRenderer.invoke(PROJECT_ENTRY_PENDING_CHANNEL).then((payload) => {
+      if (entryHandler !== handler) return;
+      const parsed = projectEntryPendingSchema.safeParse(payload);
+      if (parsed.success && parsed.data) void receiveEntry(parsed.data);
+    }).catch(() => {});
+  }
   async function receiveEntry(payload: unknown) {
     const parsed = projectEntryRequestSchema.safeParse(payload);
-    if (!parsed.success || !entryHandler || running.has(parsed.data.requestId)) return;
-    running.add(parsed.data.requestId);
+    const handler = entryHandler;
+    if (!parsed.success || !handler || running.has(parsed.data.requestId)) return;
     const request = parsed.data;
+    running.add(request.requestId);
     let failure: string | null;
-    try { failure = await entryHandler(request); }
+    try { failure = await handler(request); }
     catch { failure = 'The project could not be opened. Try again.'; }
+    // If the subscriber detached mid-flight (e.g. a React StrictMode remount),
+    // leave the pending entry unsettled in main and let the active replacement
+    // handler reclaim whatever main still considers pending.
+    if (entryHandler !== handler) {
+      running.delete(request.requestId);
+      if (entryHandler) claimPendingFor(entryHandler);
+      return;
+    }
     try {
       await ipcRenderer.invoke(PROJECT_ENTRY_FINISHED_CHANNEL, { ...request, failure });
     } catch { /* Main reports its bounded readiness timeout to the caller. */ }
@@ -174,10 +190,7 @@ export function createProjectPreload(
   return Object.freeze({
     onEnterFolder(handler: (request: ProjectEntryRequest) => Promise<string | null>) {
       entryHandler = handler;
-      void ipcRenderer.invoke(PROJECT_ENTRY_PENDING_CHANNEL).then((payload) => {
-        const parsed = projectEntryPendingSchema.safeParse(payload);
-        if (parsed.success && parsed.data) void receiveEntry(parsed.data);
-      }).catch(() => {});
+      claimPendingFor(handler);
       return () => { if (entryHandler === handler) entryHandler = null; };
     },
     async chooseFolder(request = {}) {

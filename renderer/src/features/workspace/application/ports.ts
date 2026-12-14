@@ -94,22 +94,17 @@ export interface WorkspacePreferencesPort {
   setShowHiddenFiles(next: boolean, signal: AbortSignal): Promise<boolean>;
 }
 
-/** Acquire a public GitHub repository as a project folder. The server owns
- *  cloning, isolated staging, atomic publication, registration, and the
- *  background sync trigger; this only asks and reports. A refusal names a code
- *  the caller turns into a sentence, so no transport prose reaches a reader,
- *  and a cancelled request leaves no partial member behind. */
-export interface GitHubImportPort {
-  /** Where the next copy or new project starts: the last location while it
-   *  remains, otherwise the folder home. */
+/** Create a starter project folder (with 0, 1, or more template modules). The
+ *  server owns isolated staging, atomic publication, and registration; this
+ *  maps refusal codes to reader-facing copy. */
+export interface CreateProjectPort {
+  /** Where a new project starts: the last used directory while it remains,
+   *  otherwise the folder home. */
   location(signal: AbortSignal): Promise<string>;
   /** Why the server would refuse this destination name, or null when usable.
    *  Carried here rather than re-derived in the feature so inline feedback is
    *  the same rule the request will meet. */
   folderNameIssue(name: string): string | null;
-  /** The destination name the server would derive from this URL, or why it
-   *  would refuse the URL. */
-  readUrl(raw: string): { folderName: string; ok: true } | { message: string; ok: false };
   /** Creates a brand-new starter project folder inside `location` (optionally
    *  assembled with pluggable modules) and returns its path. Refuses existing
    *  destinations without overwriting them. */
@@ -118,14 +113,6 @@ export interface GitHubImportPort {
     location: string,
     signal: AbortSignal,
     modules?: readonly string[],
-  ): Promise<string>;
-  /** Resolves the published folder path, created inside `location`. */
-  run(
-    url: string,
-    folderName: string,
-    location: string,
-    signal: AbortSignal,
-    templateId?: string,
   ): Promise<string>;
 }
 

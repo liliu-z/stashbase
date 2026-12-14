@@ -823,3 +823,36 @@ test('Welcome is reused and concurrent entry requests wait instead of allocating
   assert.notEqual(next.win, welcome);
   assert.equal(registry.folderForWindow(welcome), '/projects/Notes');
 });
+
+test('electron main process CJS entrypoints contain no undeclared identifier references', () => {
+  const ts = require('typescript');
+  const root = path.resolve(__dirname, '..');
+  const files = [];
+  const walk = (dir) => {
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      const fullPath = path.join(dir, entry.name);
+      if (entry.isDirectory()) walk(fullPath);
+      else if (entry.name.endsWith('.cjs') && !entry.name.endsWith('.test.cjs')) files.push(fullPath);
+    }
+  };
+  walk(__dirname);
+  const program = ts.createProgram(files, {
+    allowJs: true,
+    checkJs: true,
+    noEmit: true,
+    moduleResolution: ts.ModuleResolutionKind.Node10,
+    target: ts.ScriptTarget.ES2022,
+    module: ts.ModuleKind.CommonJS,
+  });
+  const missing = ts.getPreEmitDiagnostics(program)
+    .filter((diagnostic) => diagnostic.code === 2304 || diagnostic.code === 2552)
+    .map((diagnostic) => {
+      const file = diagnostic.file ? path.relative(root, diagnostic.file.fileName) : '<unknown>';
+      const position = diagnostic.file
+        ? diagnostic.file.getLineAndCharacterOfPosition(diagnostic.start)
+        : { line: 0, character: 0 };
+      const message = ts.flattenDiagnosticMessageText(diagnostic.messageText, ' ');
+      return `${file}:${position.line + 1}:${position.character + 1} ${message}`;
+    });
+  assert.deepEqual(missing, []);
+});

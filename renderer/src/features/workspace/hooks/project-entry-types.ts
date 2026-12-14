@@ -9,27 +9,20 @@ export interface ProjectModuleOption {
   readonly dir: string;
 }
 
-export interface GitHubImportView {
-  /** Whether the dialog is creating a brand-new starter project or copying a
-   *  Gallery entry. Both share the same folder-name and location confirmation. */
-  mode: 'create' | 'gallery';
+export interface CreateProjectView {
   folderName: string;
   /** The directory the project is created in: the reader's choice, otherwise
    *  where the last project went, otherwise the folder home. */
   location: string | null;
-  /** The Gallery entry being copied, or null when creating a new project. */
-  source: string | null;
   /** Module IDs checked for assembly into the new project (0, 1, or many). */
   selectedModules: readonly string[];
   nameIssue: string | null;
   failure: FailureView | null;
   canSubmit: boolean;
   pending: boolean;
-  url: string;
   retainedPath: string | null;
   existingPath: string | null;
   inputLocked: boolean;
-  checkingOutcome: boolean;
   cancel(): void;
   chooseLocation(): void;
   setFolderName(next: string): void;
@@ -51,7 +44,7 @@ export interface FolderWarningDialogView {
 }
 
 export type EntryRequest =
-  | { kind: 'open' | 'create' | 'copy' }
+  | { kind: 'open' | 'create' }
   | { kind: 'confirm-open'; path: string }
   | { kind: 'drop'; file: File }
   | { kind: 'select'; path: string };
@@ -66,10 +59,9 @@ export interface ProjectEntry {
   open(): void;
   openDropped(files: FileList | readonly File[]): void;
   select(path: string): void;
-  copy(source: { id?: string; repo: string; name: string }): void;
-  importDialog: {
+  createDialog: {
     open: boolean;
-    request: GitHubImportView;
+    request: CreateProjectView;
     close(): void;
   };
 }

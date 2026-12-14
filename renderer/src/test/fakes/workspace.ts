@@ -8,8 +8,8 @@
 import { vi } from 'vite-plus/test';
 
 import type {
+  CreateProjectPort,
   FilesPort,
-  GitHubImportPort,
   ProjectFolderPickerPort,
   ProjectLifecyclePort,
   ProjectRegistryPort,
@@ -74,9 +74,7 @@ export function projectRegistrySnapshot(
   return {
     activeFolder: RESEARCH_FOLDER,
     homeDirectory: '/home/person',
-    projects: [
-      { favorite: false, openedAt: '2026-09-02T00:00:00.000Z', path: RESEARCH_FOLDER.path },
-    ],
+    projects: [{ openedAt: '2026-09-02T00:00:00.000Z', path: RESEARCH_FOLDER.path }],
     ...overrides,
   };
 }
@@ -184,25 +182,15 @@ export function workspaceRuntimeOptions(
   };
 }
 
-/** Acquisition that succeeds, with stand-in rules. The real mapping from the
- *  repository contracts is the adapter's, and `github-import-api.test.ts`
+/** Project creation that succeeds, with stand-in rules. The real mapping from
+ *  the repository contracts is the adapter's, and `create-project-api.test.ts`
  *  proves it there; a fake reaching into infrastructure would only move that
  *  proof somewhere it does not belong. */
-export function githubImportApi(overrides: Partial<GitHubImportPort> = {}): GitHubImportPort {
+export function createProjectApi(overrides: Partial<CreateProjectPort> = {}): CreateProjectPort {
   return {
     location: vi.fn(async () => '/home/person/Documents/StashBase'),
     folderNameIssue: (name: string) => (name.includes('/') ? 'name cannot contain slashes' : null),
-    readUrl: (raw: string) => {
-      const match = /^https:\/\/github\.com\/[^/]+\/([^/]+)$/.exec(raw.trim());
-      return match?.[1]
-        ? { folderName: match[1], ok: true as const }
-        : {
-            message: 'Enter a complete https://github.com/<owner>/<repo> URL.',
-            ok: false as const,
-          };
-    },
     create: vi.fn(async (folderName: string, location: string) => `${location}/${folderName}`),
-    run: vi.fn(async (_url: string, folderName: string) => `/home/me/${folderName}`),
     ...overrides,
   };
 }
@@ -224,7 +212,7 @@ export function workspaceAdapters(overrides: Partial<WorkspaceAdapters> = {}): W
   return {
     files: filesApi(),
     project: projectApi(),
-    githubImport: githubImportApi(),
+    createProject: createProjectApi(),
     lifecycle: projectLifecycle(),
     preferences: workspacePreferences(),
     session: sessionPersistence(),
