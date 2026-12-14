@@ -1647,32 +1647,29 @@ Host/services: `server/gallery-catalog.ts`, `server/routes/gallery.ts`, `server/
 
 **Intent:** [J14](../design-docs/journeys/README.md#j14-run-a-scheduled-task-in-a-project).
 
-**Implementation:** Renderer: `renderer/src/features/agent/application/scheduled-run.ts`,
-`renderer/src/features/agent/ui/scheduled/scheduled-tasks-view.tsx`,
-`renderer/src/features/agent/hooks/use-scheduled-run-receiver.ts`. Main:
-`electron/scheduled-tasks/scheduler.ts`, `electron/scheduled-tasks/ipc.ts`,
-`electron/multi-window.cjs`. Host: `server/scheduled-tasks.ts`,
-`server/routes/scheduled-tasks.ts`.
+**Implementation:** Host: `server/scheduled-tasks.ts`,
+`server/scheduled-run-executor.ts`, `server/routes/scheduled-tasks.ts`. Main:
+`electron/scheduled-tasks/scheduler.ts`, `electron/scheduled-tasks/ipc.ts`.
+Renderer: `renderer/src/features/agent/ui/scheduled/scheduled-tasks-view.tsx`.
 
 **Status:** Partial.
 
-- **Contract Test:** `server/scheduled-tasks.test.ts` covers lenient parsing,
+- **Contract Test:** `server/scheduled-tasks.test.ts` and
+  `server/scheduled-run-executor.test.ts` cover lenient parsing,
   including both `StashBase Agent` and the saved `default` value for the bundled agent,
-  single-task edits that keep unknown fields, version conflicts, unreadable files left
-  untouched, at-most-once claims, enabled-time cutoff, bounded run history, forward-only
+  single-task edits that keep unknown fields, version conflicts (including concurrent
+  first-time task-file creation), unreadable files left
+  untouched, at-most-once claims, enabled-time cutoff, bounded run history, monotonic
   run reports with their bounded reply excerpt, missed days recorded as one entry in
   its place in time (including across a clock change and below a later Run now), the
   five-minute on-time window with no late runs (including server-side re-validation
-  against rescheduled or expired occurrences), stale running runs, and removal.
+  against rescheduled or expired occurrences), stale running runs, headless unattended
+  `turbo` execution (declining clarifying questions instead of hanging, renaming native
+  history), and removal.
   Electron suites cover the due rule with its on-time window, pause/quit/update-barrier
-  gating across automatic and manual runs (settling claimed-but-blocked runs as failed),
-  one run per day, Run now, the run
-  coordinator's late-subscriber pull and deadlines, preload de-duplication, and the
-  no-focus window rule. Renderer suites drive a run through the real session runtime
-  over a fake port (sent in the background with its title and file, its first-turn
-  outcome and reply excerpt reported, refused for a missing file or an unready agent),
-  the surface that stands in the chat's place, and the list page: next run, latest-run
-  states including a held chat's live approval wait and missed days, today's run
+  gating across automatic and manual runs, one run per day, Run now, and IPC sender
+  authorization. Renderer suites cover the surface that stands in the chat's place and
+  the list page: next run, latest-run states including missed days, today's run
   listed as missed once its window passed, the run history with reply excerpts, the
   empty list, the in-page form with its agent
   choices, and the clock on run chats in the chat list.

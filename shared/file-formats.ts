@@ -172,7 +172,7 @@ export interface FileFormatCapability {
  * search category mapping, folder source discovery, and renderer Quick Open
  * all derive from this table instead of maintaining parallel extension checks.
  */
-export const FILE_FORMAT_REGISTRY: readonly FileFormatCapability[] = [
+export const FILE_FORMAT_REGISTRY = [
   {
     id: 'markdown',
     extensions: MARKDOWN_NOTE_EXTENSIONS,
@@ -303,7 +303,7 @@ export const FILE_FORMAT_REGISTRY: readonly FileFormatCapability[] = [
     excludeOfficeLocks: false,
     externalPreview: false,
   },
-] as const;
+] as const satisfies readonly FileFormatCapability[];
 
 const CAPABILITY_BY_EXTENSION = new Map<string, FileFormatCapability>(
   FILE_FORMAT_REGISTRY.flatMap((entry) =>
@@ -369,14 +369,21 @@ export function isSearchableProjectFile(
  * copied into the project; audio and video qualify but are not needed.
  * `generic` opens for UTF-8 text and self-contained XLSX/ODS previews.
  */
-export const EXTERNAL_FILE_VIEWER_FORMATS = ['md', 'json', 'txt', 'csv', 'pdf', 'image', 'generic'] as const;
+export type ExternalFileViewerFormat =
+  | Extract<(typeof FILE_FORMAT_REGISTRY)[number], { externalPreview: true }>['viewerFormat']
+  | 'generic';
 
-export type ExternalFileViewerFormat = (typeof EXTERNAL_FILE_VIEWER_FORMATS)[number];
+export const EXTERNAL_FILE_VIEWER_FORMATS: readonly ExternalFileViewerFormat[] = Array.from(
+  new Set<ExternalFileViewerFormat>([
+    ...FILE_FORMAT_REGISTRY.filter(
+      (entry): entry is Extract<(typeof FILE_FORMAT_REGISTRY)[number], { externalPreview: true }> =>
+        entry.externalPreview,
+    ).map((entry) => entry.viewerFormat),
+    'generic',
+  ]),
+);
 
-const EXTERNAL_PREVIEW_VIEWER_SET = new Set<ViewerFormat>([
-  ...FILE_FORMAT_REGISTRY.filter((entry) => entry.externalPreview).map((entry) => entry.viewerFormat),
-  'generic',
-]);
+const EXTERNAL_PREVIEW_VIEWER_SET = new Set<ViewerFormat>(EXTERNAL_FILE_VIEWER_FORMATS);
 
 export function isExternalFileViewerFormat(format: ViewerFormat): format is ExternalFileViewerFormat {
   return EXTERNAL_PREVIEW_VIEWER_SET.has(format);

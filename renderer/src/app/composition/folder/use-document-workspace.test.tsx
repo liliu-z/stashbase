@@ -1,14 +1,20 @@
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vite-plus/test';
 
-import { useWorkspaceSession, type WorkspaceListing } from '@/features/workspace/public';
+import { DocumentSaveError } from '@/features/documents/test-support';
+import {
+  useWorkspace,
+  useWorkspaceSession,
+  type WorkspaceListing,
+} from '@/features/workspace/public';
 import { createWorkspaceRuntime } from '@/features/workspace/test-support';
-import { pendingSourceApi } from '@/test/fakes/documents';
+import { pendingSourceApi, sourceApi, textSource } from '@/test/fakes/documents';
 import {
   folderSession,
   listing,
   listingFile,
   projectApi,
+  projectRegistrySnapshot,
   RESEARCH_FOLDER,
   sessionPersistence,
   workspaceRuntimeOptions,
@@ -168,5 +174,123 @@ describe('document workspace composition', () => {
 
     rerender({ currentWorkspace: null });
     expect(restoredDocument?.signal.aborted).toBe(true);
+  });
+
+  it('preserves an unsaved draft across a transient project outage and surfaces an Agent edit conflict on recovery', async () => {
+    let unavailable = false;
+    let diskContent = 'initial text';
+    let diskVersion = 'v1';
+
+    const project = projectApi({
+      load: vi.fn(async () =>
+        projectRegistrySnapshot({
+          activeFolder: unavailable
+            ? { ...RESEARCH_FOLDER, unavailable: true as const }
+            : RESEARCH_FOLDER,
+        }),
+      ),
+    });
+    const persistence = sessionPersistence({
+      load: async () => ({
+        activeFolderPath: RESEARCH_FOLDER.path,
+        folders: [restored],
+        shell: { agentPaneWidth: 576, sidebarOpen: true, sidebarWidth: 300 },
+        version: 1,
+      }),
+    });
+    const api = sourceApi({
+      load: vi.fn(async () => textSource({ content: diskContent, version: diskVersion })),
+      overwrite: vi.fn(async (_source, input) => {
+        diskContent = input.content;
+        diskVersion = 'v3';
+        return textSource({ content: diskContent, version: diskVersion });
+      }),
+      save: vi.fn(async (_source, input) => {
+        if (input.baseVersion !== diskVersion) {
+          throw new DocumentSaveError('conflict', 'File changed on disk.', {
+            currentVersion: diskVersion,
+          });
+        }
+        diskContent = input.content;
+        diskVersion = 'v3';
+        return textSource({ content: diskContent, version: diskVersion });
+      }),
+    });
+    const queryClient = createTestQueryClient();
+    const currentListing = listing([listingFile({ path: 'plan.md', format: 'md' })]);
+
+    const { result } = renderHook(
+      () => {
+        const session = useWorkspaceSession(project, persistence);
+        const workspace = useWorkspace(project, session);
+        const documents = useDocumentWorkspace(
+          workspace,
+          session,
+          currentListing,
+          api,
+          () => 'tab-extra',
+        );
+        return { documents, workspace };
+      },
+      { wrapper: queryWrapper(queryClient) },
+    );
+
+    await waitFor(() => expect(result.current.documents?.getDocument('restored-tab')).toBeTruthy());
+    const initialGeneration = result.current.workspace?.scope.generation;
+    const doc = result.current.documents?.getDocument('restored-tab');
+    if (!doc) throw new Error('Expected restored tab document runtime');
+    act(() => {
+      doc.reconcile(textSource({ content: diskContent, version: diskVersion }));
+      doc.change('unsaved author draft');
+    });
+    expect(doc.store.getState().editor?.value).toBe('unsaved author draft');
+    expect(doc.store.getState().editor?.baseline).toBe('initial text');
+
+    // 1. Project folder goes temporarily unavailable (e.g. iCloud/drive detach):
+    //    the workspace stays mounted and the unsaved draft is NOT discarded.
+    unavailable = true;
+    await act(async () => {
+      await queryClient.invalidateQueries();
+    });
+    await waitFor(() => expect(project.load).toHaveBeenCalledTimes(2));
+    expect(result.current.workspace?.scope.generation).toBe(initialGeneration);
+    expect(doc.signal.aborted).toBe(false);
+    expect(doc.store.getState().editor?.value).toBe('unsaved author draft');
+    expect(doc.store.getState().editor?.baseline).toBe('initial text');
+
+    // 2. Folder recovers, and meanwhile an Agent modified plan.md on disk to v2.
+    unavailable = false;
+    diskContent = 'agent revision on disk';
+    diskVersion = 'v2';
+    await act(async () => {
+      await queryClient.invalidateQueries();
+    });
+    await waitFor(() => expect(project.load).toHaveBeenCalledTimes(3));
+    expect(result.current.workspace?.scope.generation).toBe(initialGeneration);
+
+    // 3. Attempting to save against v1 surfaces a conflict without overwriting disk.
+    let saved = true;
+    await act(async () => {
+      saved = await doc.save(api);
+    });
+    expect(saved).toBe(false);
+    expect(diskContent).toBe('agent revision on disk');
+    expect(doc.store.getState().editor?.save).toMatchObject({
+      conflict: {
+        diskContent: 'agent revision on disk',
+        diskVersion: 'v2',
+        editorContent: 'unsaved author draft',
+      },
+      kind: 'conflict',
+    });
+
+    // 4. Author resolves by writing their revision against v2.
+    await act(async () => {
+      saved = await doc.resolveConflict(api, 'overwrite');
+    });
+    expect(saved).toBe(true);
+    expect(diskContent).toBe('unsaved author draft');
+    expect(doc.store.getState().editor?.baseline).toBe('unsaved author draft');
+    expect(doc.store.getState().editor?.save.kind).toBe('saved');
   });
 });

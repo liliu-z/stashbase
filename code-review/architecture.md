@@ -30,37 +30,22 @@ only Python processes are on-demand extractors. Generation replacement waits for
 retire; late callbacks cannot mutate replacement state. Cleanup attempts every
 owner independently, even when one fails.
 
-Cross-layer boundaries are enforced mechanically: `dependency-cruiser.config.cjs`
-guards `renderer/src` (`pnpm check:renderer-architecture`) and
-`dependency-cruiser.host.config.cjs` guards `shared/`, `electron/`, `server/`,
-and `mcp/` (`pnpm check:host-architecture`). Host checks ensure `shared/` stays
-I/O-free, `electron/` communicates with `server/` over local HTTP without
-cross-layer imports, domain/leaf server modules never import HTTP route handlers,
-the MCP protocol factory (`mcp/project-server.ts`) depends only on `shared/` and
-`server/project-operations/`, direct keyword retrieval (`server/retrieval/`) never
-imports the conversion scheduler (`server/conversion.ts`) or HTML preview chrome
-injector (`server/html.ts`) — using `server/source-walk.ts` and
-`server/html-plaintext.ts` instead — the Agent control plane
-(`agent-bootstrap-coordinator.ts`, `agent-auth-flow.ts`,
-`agent-install-scripts.ts` → `agent-runtime-installer.ts`) and contract/registry
-split (`agent-contract-types.ts` → `agent-registry.ts`) stay directional, and the
-entire host module graph remains globally acyclic.
-In-process filesystem mutations (text saves, file moves/deletes, folder
-create/move/delete, and staged import publication) share one canonical path/subtree
-coordinator (`server/project-path-lock.ts`). Explicit folder execution
-(`runWithFolderRoot`) uses a dedicated `AsyncLocalStorage` separate from window
-bindings, and temporarily unavailable projects stay bound (`unavailable: true`) so
-unsaved drafts are never discarded without an explicit save barrier. Scheduled
-task state transitions are monotonic (`running` → `sent` → `completed | failed`,
-accepting settlement ahead of dispatch ack), unattended runs prefer `turbo` mode,
-and `server/scheduled-run-executor.ts` provides a thin headless Node runner.
-File-format capabilities derive from one cross-process table
-(`FILE_FORMAT_REGISTRY` in `shared/file-formats.ts`), Electron main desktop
-lifecycle state (`running`, update barrier, quit requested, quitting) flows through
-`electron/app-lifecycle-gate.cjs` beside `electron/server-host.cjs` and
-`electron/deep-links.cjs`, and Settings/Chat share pure catalog wire parsing
-(`renderer/src/platform/http/agent-catalog-wire.ts`) while keeping separate
-domain models and lifecycles.
+Cross-layer boundaries are enforced mechanically by
+`dependency-cruiser.config.cjs` (`pnpm check:renderer-architecture`) and
+`dependency-cruiser.host.config.cjs` (`pnpm check:host-architecture`):
+`shared/` stays I/O-free, `electron/` reaches `server/` only over local HTTP,
+domain/leaf server modules never import HTTP routes, `mcp/project-server.ts`
+depends only on `shared/` and `server/project-operations/`, `server/retrieval/`
+never imports `server/conversion.ts` or `server/html.ts`, Agent control-plane
+modules and contract/registry (`server/agent-contract.ts` →
+`server/agent-registry.ts`) stay directional, and the host graph is acyclic.
+Shared cross-process invariants — canonical path/subtree locking
+(`server/project-path-lock.ts`), isolated explicit-folder execution
+(`runWithFolderRoot`), transient project unavailability (`unavailable: true`),
+file-format capabilities (`FILE_FORMAT_REGISTRY`), desktop lifecycle gating
+(`electron/app-lifecycle-gate.cjs`), and Node-owned scheduled execution
+(`server/scheduled-run-executor.ts`) — are specified in their owning sections
+below.
 
 ## Shared Capability Owners
 
@@ -1276,13 +1261,14 @@ The updater re-enables the window and can be retried after the draft is resolved
 ## Scheduled Tasks
 
 [Scheduled tasks](../design-docs/capabilities/scheduled-tasks.md) split
-across three owners; none keeps another's state.
+cleanly between clock, execution/state, and UI; Node is the single writer for
+both claiming and recording run outcomes.
 
 | Owner | Authority |
 |---|---|
-| Node `server/scheduled-tasks.ts` | Reads the project task file (.schedules.json) leniently, writes one task per list edit through the shared text transaction, and keeps each task's switch, last claimed occurrence, and last run in app config keyed by project scope. Project removal forgets them. |
-| Electron main `electron/scheduled-tasks/` | The clock: checks after launch, every minute, and on resume or unlock; decides what is due in local time; claims through the server; finds or opens the project's window; asks it to start the run; records the outcome. |
-| Renderer agent feature | Starts the run's chat through the session's ordinary send path, answers whether its request was accepted, and reports how its first turn ended. Shows the task list in the chat's place. |
+| Node `server/scheduled-tasks.ts`, `server/scheduled-run-executor.ts` | Reads the project task file (.schedules.json) leniently, writes one task per list edit through the shared text transaction, keeps machine-local switches and run history in app config keyed by project scope, claims occurrences atomically, and executes runs headlessly in unattended `turbo` mode through the registered Agent adapters. Project removal forgets switches and history. |
+| Electron main `electron/scheduled-tasks/` | The clock and desktop `Run now` trigger: checks after launch, every minute, and on resume or unlock; decides what is due in local time; checks pause/quit/update-barrier eligibility; and invokes `POST /api/scheduled-tasks/runs`. Never opens hidden windows or proxies renderer execution. |
+| Renderer agent feature | Shows and edits the task list in the chat's place, triggers desktop `Run now`, and opens a recorded run's native conversation history on demand. |
 
 - Project enumeration reads configured membership and starts schedule snapshots
   independently, with a two-second wait per project. Slow projects return a
@@ -1300,42 +1286,29 @@ across three owners; none keeps another's state.
 - Claims are at most once. Before recording a claim, the server re-validates the
   requested occurrence against the current task, switch, history, and clock using
   `shared/scheduled-task-timing.ts`, rejecting rescheduled or expired occurrences
-  without occupying the new slot. Electron re-checks the five-minute window and
-  pause/quit/update-barrier eligibility before claim, after claim, and after window
-  handoff (covering both automatic and manual runs), settling any claimed-but-blocked
-  run as failed so it never stays `running` or dispatches late. The server refuses an
-  occurrence at or before the one last claimed and a second run of a task still
-  running in this process; a run left running by an earlier process reads as failed.
-  A lost answer never causes a second dispatch.
-- Each task keeps a bounded run history. A run moves forward only: main's report
-  applies only to a run still starting, and the window's first-turn report only to a
-  sent run, so a late or repeated report never rewrites an outcome. The first-turn
-  report carries a bounded excerpt of the agent's last reply, kept with the outcome.
+  without occupying the new slot. Electron checks the five-minute window and
+  pause/quit/update-barrier eligibility before invoking the server (covering both
+  automatic and manual runs). The server refuses an occurrence at or before the
+  one last claimed and a second run of a task still running in this process; a
+  run left running by an earlier process reads as failed.
+- Each task keeps a bounded run history with monotonic transitions (`running` →
+  `sent` → `completed | failed`), accepting settlement even if it lands before
+  the `sent` record and never reverting a terminal outcome. All state writes
+  happen inside Node (`server/scheduled-run-executor.ts`), carrying a bounded
+  excerpt of the agent's last reply.
+- Unattended execution validates named files exist, resolves the task or project
+  Agent/model/effort preferences, verifies runtime readiness without opening
+  interactive dialogs, runs with `access: 'turbo'` (declining interactive
+  clarifying questions instead of hanging), tracks Markdown turn changes, and
+  renames the native conversation to `<Task name> · <Date>`.
 - Main reaches state only through the server's task routes, as it does for update
   preferences; it reads neither config nor task files. Every request names its project
   and only registered projects answer.
-- A run's window is chosen by folder identity in the shared entry lane. Without one,
-  main opens a window with `show: false` and background throttling off, enters the
-  folder through the acknowledged project entry handoff, and reveals it with
-  `showInactive` on the next app activation or window focus, keeping the focused window
-  in front. It never claims session restoration. Where closing the last window quits,
-  closing every visible window reveals hidden ones instead of leaving the app unseen.
-- Runs stay claimable per window until answered, because a window opened for a run
-  subscribes after the first push; the preload starts each request once. Main's
-  three-minute deadline outlasts the renderer's own start deadline.
-- `startBackgroundChat` mounts the run: never activated, never a reused blank chat,
-  agent pinned against a late preference load, title marked as renamed. The run checks
-  catalog readiness instead of opening the access dialog, settles access mode and
-  remembered models as the chat pane does for an active chat, binds named files as
-  source context with no bound version, and sends. An unsent chat is discarded on
-  failure. Once the first turn settles the window reports its outcome against the run
-  id main passed with the request, then saves the title through the history rename.
 - The list stands in the chat's place through the workspace's `surface`; activating
-  any chat restores the chat, while a background run leaves it. The chat stays
-  mounted, hidden, so its scroll, draft, and focus survive. A run's live state comes
-  from the chat tab whose native id it names.
+  any chat restores the chat. The chat stays mounted, hidden, so its scroll,
+  draft, and focus survive.
 - The task file stays out of Files unless hidden files are shown, and out of
-  indexing; agent and MCP writes follow the ordinary editable-file rules.
+  keyword search; agent and MCP writes follow the ordinary editable-file rules.
 
 ## Credentials and External Access
 
@@ -2281,7 +2254,7 @@ before committing. Release-specific evidence stays in the [Release Runbook](rele
 | Settings/account/MCP | `server/app-config.ts`, `server/hosted-account.ts`, `server/mcp-http-settings.ts`, `server/project-operations/index.ts` | `pnpm test:server` |
 | Renderer ownership and mechanics | `renderer/src/app/dependencies.ts`, `renderer/renderer-architecture.json`, `scripts/renderer/check-web.mjs` | Focused `pnpm test:renderer <path>`; Story checks `pnpm test:renderer:a11y`; complete `pnpm check:web`; wire changes add `pnpm test:protocols` |
 | Gallery | `server/routes/gallery.ts` | `pnpm test:electron`, `pnpm test:electron:smoke`, `pnpm test:server`, focused renderer tests |
-| Scheduled tasks | `server/scheduled-tasks.ts`, `electron/scheduled-tasks/scheduler.ts`, `electron/scheduled-tasks/ipc.ts`, `renderer/src/features/agent/application/scheduled-run.ts` | `pnpm test:server`, `pnpm test:electron`, focused `pnpm test:renderer src/features/agent` |
+| Scheduled tasks | `server/scheduled-tasks.ts`, `server/scheduled-run-executor.ts`, `electron/scheduled-tasks/scheduler.ts`, `electron/scheduled-tasks/ipc.ts` | `pnpm test:server`, `pnpm test:electron`, focused `pnpm test:renderer src/features/agent` |
 
 Source tests, controlled native smokes, model quality, and packaged delivery
 prove different things. Renderer component tests bind timeout/interval pairs to
