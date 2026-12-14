@@ -1,5 +1,5 @@
-/** One resumable, verified model installation. Reads never start a download;
- * launch and explicit Settings commands are the only demand owners. */
+/** One resumable, verified model installation. Reads and app launch only check
+ * local disk; explicit user commands from the mic entry or Settings start downloads. */
 import { createHash } from 'node:crypto';
 import { createReadStream } from 'node:fs';
 import fs from 'node:fs/promises';

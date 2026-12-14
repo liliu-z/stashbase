@@ -21,6 +21,8 @@ export function createSpeechAdapter(http: HttpClient): SpeechPort {
     });
   return {
     model: (signal) => callSpeechModelWire(http, { error: AgentSessionError }, signal),
+    modelCommand: (action, signal) =>
+      callSpeechModelWire(http, { error: AgentSessionError }, signal, action),
     start: (id, conversation, folder, signal) =>
       call(`/jobs?${new URLSearchParams({ folder })}`, signal, { id, conversation }),
     audio(id, sequence, pcm, signal) {

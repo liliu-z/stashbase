@@ -41,6 +41,12 @@ function VoicePreview({
           totalBytes: 731357568,
           error: null,
         }),
+        modelCommand: async (action) => ({
+          phase: action === 'stop' ? 'paused' : 'downloading',
+          downloadedBytes: 320000000,
+          totalBytes: 731357568,
+          error: null,
+        }),
         start: async () => recording,
         audio: async () => recording,
         status: async () => recording,

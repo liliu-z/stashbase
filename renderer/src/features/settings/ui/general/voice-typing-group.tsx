@@ -23,7 +23,7 @@ function description(state: VoiceModelState | undefined): string {
     case 'unsupported':
       return state.error ?? 'Voice typing is unavailable on this computer.';
     case 'missing':
-      return 'Waiting to prepare voice typing';
+      return `Not downloaded · Downloads a ${Math.round(state.totalBytes / 1_000_000)} MB offline model when enabled`;
   }
 }
 
@@ -34,9 +34,7 @@ export function VoiceTypingGroup({ port }: { port: VoiceModelPort }) {
     queryFn: ({ signal }) => port.load(signal),
     retry: false,
     refetchInterval: (currentQuery) =>
-      ['downloading', 'verifying', 'missing'].includes(currentQuery.state.data?.phase ?? '')
-        ? 1000
-        : false,
+      ['downloading', 'verifying'].includes(currentQuery.state.data?.phase ?? '') ? 1000 : false,
   });
   const command = useSettingsCommand(
     'voice-model',
@@ -54,11 +52,19 @@ export function VoiceTypingGroup({ port }: { port: VoiceModelPort }) {
   const action =
     state?.phase === 'downloading' || state?.phase === 'verifying'
       ? 'stop'
-      : state?.phase === 'paused'
+      : state?.phase === 'paused' || state?.phase === 'missing'
         ? 'resume'
-        : state?.phase === 'failed' || state?.phase === 'missing'
+        : state?.phase === 'failed'
           ? 'retry'
           : null;
+  const actionLabel =
+    action === 'stop'
+      ? 'Stop'
+      : state?.phase === 'missing'
+        ? 'Download'
+        : action === 'resume'
+          ? 'Resume'
+          : 'Retry';
   const percent = state
     ? Math.min(100, Math.round((state.downloadedBytes / state.totalBytes) * 100))
     : 0;
@@ -94,7 +100,7 @@ export function VoiceTypingGroup({ port }: { port: VoiceModelPort }) {
                 disabled={command.busy}
                 onClick={() => command.run(action)}
               >
-                {action === 'stop' ? 'Stop' : action === 'resume' ? 'Resume' : 'Retry'}
+                {actionLabel}
               </Button>
             ) : undefined
           }

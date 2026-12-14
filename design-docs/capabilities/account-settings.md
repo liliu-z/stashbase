@@ -71,13 +71,13 @@ platform capabilities stay named and disabled in navigation.
   the included default. The installed-font list never leaves the device.
   Custom colors, custom CSS, imported editor themes, and per-project
   appearance are out of scope.
-- **Notifications:** desktop delivery and system permission recovery. A persisted "Enable desktop notifications" switch is
-  shared across desktop windows and enabled by default. Separate "Waiting for approval",
-  "Chat finished" and "Chat did not finish" switches also default on. The master switch
-  preserves these choices when turned off. Changing one category preserves other
-  windows' category changes. Notifications cover pending agent approvals/questions
-  and submitted task outcomes while the app is in the background; user-requested
-  stops stay quiet. Disabled outcome notifications are not replayed later.
+- **Notifications:** desktop delivery and system permission recovery. A persisted
+  policy selector shared across desktop windows offers three presets: **Off**,
+  **Only when needed** (the default — pending approvals, questions, and failed
+  chats), and **All** (adding finished chats). Notifications cover pending agent
+  approvals/questions and submitted task outcomes while the app is in the
+  background; user-requested stops stay quiet. Disabled outcome notifications
+  are not replayed later.
   The status explains
   unsupported systems and failed delivery; it does not equate API support with OS
   authorization. System settings and Focus/Do Not Disturb remain authoritative.
@@ -174,8 +174,11 @@ platform capabilities stay named and disabled in navigation.
   There is no setup prompt, notification, or download row in the composer.
   This compact Settings row alone shows preparation progress and Stop, Resume,
   or Retry. Stop persists across restarts; interrupted downloads resume and a
-  verified model is reused across app updates. Until ready, the composer's
-  disabled microphone points here in its tooltip. Preparation needs about
+  verified model is reused across app updates. Launch checks local disk for an
+  already-installed model without downloading automatically; when missing,
+  clicking the composer's microphone prompts **Enable offline dictation · 731 MB**
+  with inline download progress, Stop/Resume, and Retry (and Settings retains
+  the same model controls). Preparation needs about
   731 MB plus free working space; the application installer excludes model
   weights. Once prepared, dictation works offline. A microphone action never
   sends audio to a service. See [Voice typing](agent-sessions.md#voice-typing)

@@ -9,6 +9,7 @@ export interface SpeechRecording {
 }
 export interface SpeechPort {
   model(signal: AbortSignal): Promise<VoiceModelState>;
+  modelCommand(action: 'stop' | 'resume' | 'retry', signal: AbortSignal): Promise<VoiceModelState>;
   start(
     id: string,
     conversation: string,
