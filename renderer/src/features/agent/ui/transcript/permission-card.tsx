@@ -1,11 +1,13 @@
 /** Approval card for one tool call awaiting user permission, with
  *  plain-language command summaries, collapsible command inspection, and
  *  an immediate switch to Turbo mode. */
-import { ChevronRight, CircleAlert, Zap } from 'lucide-react';
+import { ChevronDown, ChevronRight, CircleAlert, Zap } from 'lucide-react';
 import { useId, useRef, useState } from 'react';
 
 import { Button } from '@/components/ui/button';
 import { Disclosure } from '@/components/ui/disclosure';
+import { DropdownContent, DropdownMenu, DropdownTrigger } from '@/components/ui/dropdown';
+import { MenuItem } from '@/components/ui/menu-item';
 import type { AgentPermissionDecision } from '@/features/agent/domain/session-command';
 import { focusRing } from '@/lib/focus-ring';
 import { useShape } from '@/lib/shape-context';
@@ -124,40 +126,49 @@ export function AgentPermissionCard({
       ) : (
         <AgentToolPayload indent={false} projectPathFor={projectPathFor} tool={tool} />
       )}
-      {permissionId && tool.approvalScopes?.includes('always') && (
-        <p className="mt-2 pl-6 text-ui-12 leading-5 text-muted-foreground">
-          Applies to this permission. Individual actions can still require approval.
-        </p>
-      )}
       {permissionId ? (
         <div className="mt-4 flex flex-row-reverse flex-wrap items-center gap-2">
           <div className="flex flex-wrap items-center justify-end gap-2">
             <Button onClick={() => reply(false)} size="compact" variant="ghost">
               Reject
             </Button>
-            {extraScopes.map((scope) => (
-              <Button
-                key={scope}
-                onClick={() => reply(true, { scope })}
-                size="compact"
-                variant="tertiary"
-              >
-                Always allow
-              </Button>
-            ))}
-            {chatScope ? (
-              <>
-                <Button onClick={() => reply(true)} size="compact" variant="tertiary">
-                  Allow once
+            {scopes.length > 0 ? (
+              <div className="inline-flex items-center">
+                <Button className="rounded-r-none" onClick={() => reply(true)} size="compact">
+                  Allow
                 </Button>
-                <Button
-                  onClick={() => reply(true, { scope: chatScope })}
-                  size="compact"
-                  title={sessionCopy.title}
-                >
-                  {sessionCopy.label}
-                </Button>
-              </>
+                <DropdownMenu size="compact">
+                  <DropdownTrigger
+                    render={
+                      <Button
+                        aria-label="More allow options"
+                        className="border-primary-foreground/20 -ml-px rounded-l-none border-l px-1.5"
+                        size="compact"
+                      >
+                        <ChevronDown aria-hidden className="size-3.5" strokeWidth={1.75} />
+                      </Button>
+                    }
+                  />
+                  <DropdownContent align="end" className="min-w-52">
+                    <MenuItem label="Allow once" onSelect={() => reply(true)} />
+                    {chatScope && (
+                      <MenuItem
+                        description={sessionCopy.title}
+                        label={sessionCopy.label}
+                        onSelect={() => reply(true, { scope: chatScope })}
+                      />
+                    )}
+                    {extraScopes.map((scope) => (
+                      <MenuItem
+                        description="Applies to this permission only."
+                        key={scope}
+                        label="Always allow"
+                        onSelect={() => reply(true, { scope })}
+                      />
+                    ))}
+                  </DropdownContent>
+                </DropdownMenu>
+              </div>
             ) : (
               <Button onClick={() => reply(true)} size="compact">
                 Allow

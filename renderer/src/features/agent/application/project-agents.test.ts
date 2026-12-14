@@ -258,7 +258,6 @@ describe('project Agent preferences', () => {
           agent: previous?.agent ?? agent,
           ...(change?.accessMode ? { accessMode: change.accessMode } : {}),
         });
-        if (change?.accessMode) defaultAccessMode = change.accessMode;
       }),
     };
     const runtime = workspace(preferences);
@@ -272,8 +271,9 @@ describe('project Agent preferences', () => {
       }),
     );
     expect(runtime.newChat().store.getState().accessMode).toBe('auto');
+    // Changing one project's Composer mode does not alter the global default for other projects.
     runtime.setWindowFolder('/another-new-project');
-    expect(runtime.activeSession().store.getState().accessMode).toBe('auto');
+    expect(runtime.activeSession().store.getState().accessMode).toBe('turbo');
     runtime.dispose();
   });
 });

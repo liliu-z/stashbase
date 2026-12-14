@@ -131,6 +131,21 @@ export function ComposerActions({
       <div className="flex min-w-0 items-center gap-1.5">{leftContent}</div>
       <div className="flex shrink-0 items-center gap-1.5">
         {rightContent}
+        {mode === 'queue' && onStop && (
+          <Tooltip content="Stop" side="top">
+            <Button
+              type="button"
+              variant="secondary"
+              size="icon-compact"
+              className={shape.circle}
+              onClick={() => onStop()}
+              disabled={disabled}
+              aria-label="Stop"
+            >
+              <span aria-hidden className={`block h-3 w-3 ${shape.glyph} bg-current`} />
+            </Button>
+          </Tooltip>
+        )}
         <Tooltip content={label} side="top">
           <Button
             type="button"

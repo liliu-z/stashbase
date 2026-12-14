@@ -42,6 +42,7 @@ import { MentionRowsListbox, useMentionRows } from './context-rows';
 import { DraftSourceTiles, isVisualSource } from './context-tiles';
 import { useComposerFocusRequest } from './focus';
 import { MentionEditor, type MentionEditorHandle, type MentionEditorProps } from './mention-editor';
+import { QueuedMessagesCard } from './queued-messages-card';
 import { useComposerUploads } from './use-composer-uploads';
 import { useCurrentSource } from './use-current-source';
 import { VoiceTypingControls, VoiceTypingMic } from './voice-typing-controls';
@@ -118,12 +119,26 @@ export function AgentContextComposer({
   const voice = session.voice;
   const voiceState = useStore(voice?.store ?? noVoice);
   const locked = voiceState.phase !== 'idle';
-  const { context, contextIssue, draft, queuedPrompts, scope, skill, skillCatalog } = useStore(
+  const {
+    connectionKind,
+    context,
+    contextIssue,
+    delivery,
+    draft,
+    queuePaused,
+    queuedPrompts,
+    scope,
+    skill,
+    skillCatalog,
+  } = useStore(
     session.store,
     useShallow((state) => ({
+      connectionKind: state.connection.kind,
       context: state.context,
       contextIssue: state.contextIssue,
+      delivery: state.delivery,
       draft: state.draft,
+      queuePaused: state.queuePaused,
       queuedPrompts: state.queuedPrompts,
       scope: state.scope,
       skill: state.skill,
@@ -266,122 +281,168 @@ export function AgentContextComposer({
     void session.attachFiles(files);
   };
 
+  const canSteerQueued = (item: QueuedMessage): boolean => {
+    const entry = queuedPrompts.find((queued) => queued.id === item.id);
+    return Boolean(
+      status === 'streaming' &&
+      onSteer &&
+      entry &&
+      entry.context.length === 0 &&
+      !entry.skill &&
+      item.text.trim().length > 0,
+    );
+  };
+  const canSendQueuedNow = (item: QueuedMessage): boolean => {
+    const entry = queuedPrompts.find((queued) => queued.id === item.id);
+    if (!entry || delivery === 'unknown') return false;
+    if (connectionKind === 'retired' || connectionKind === 'restoring') return false;
+    if (status === 'streaming' && connectionKind === 'reconnecting') return false;
+    return true;
+  };
+  const sendQueuedNow = (item: QueuedMessage) => {
+    if (!canSendQueuedNow(item)) return;
+    if (canSteerQueued(item)) {
+      void session.steerQueued(item.id).then((steered) => {
+        if (!steered) void session.sendQueued(item.id);
+      });
+      return;
+    }
+    void session.sendQueued(item.id);
+  };
+  const canResumeQueue =
+    status !== 'streaming' && connectionKind === 'live' && delivery !== 'unknown';
+
   return (
-    <div
-      // This wrapper owns the card surface; InputMessage stays transparent.
-      className={cn('relative flex flex-col bg-surface-3 shadow-surface-3', shape.card)}
-      onDragOverCapture={onDragOverCapture}
-      onDropCapture={onDropCapture}
-      onPasteCapture={onPasteCapture}
-      onKeyDownCapture={(event) => {
-        if (!event.currentTarget.contains(event.target as Node)) return;
-        if (locked && event.key === 'Escape') {
-          event.preventDefault();
-          event.stopPropagation();
-          void voice?.cancel();
-        }
-      }}
-    >
-      {!locked && <MentionRowsListbox id={listboxId} panel={panel} />}
-      {voiceState.error && (
-        <FailureLine className="m-0 px-3 pt-2" tone="capability">
-          {voiceState.error}
-        </FailureLine>
+    <div className="flex flex-col gap-2">
+      {!locked && queue.length > 0 && (
+        <QueuedMessagesCard
+          canResume={canResumeQueue}
+          canSendNow={canSendQueuedNow}
+          items={queue}
+          onEdit={(item) => void session.editQueued(item.id)}
+          onRemove={(item) => onQueueChange(queue.filter((queued) => queued.id !== item.id))}
+          onReorder={onQueueChange}
+          onResume={() => void session.continueQueue()}
+          onSendNow={sendQueuedNow}
+          paused={queuePaused}
+        />
       )}
-      {!attachments && uploads.length > 0 && (
-        <FailureLine className="m-0 px-3 pt-2" tone="input">
-          This agent cannot use these uploads. Remove them or choose another agent.
-        </FailureLine>
-      )}
-      {issue && (
-        <FailureLine className="m-0 px-3 pt-2" tone="input">
-          {issue}
-        </FailureLine>
-      )}
-      <InputMessage
-        readOnly={locked}
-        showQueue={!locked}
-        actionSlot={locked && voice ? <VoiceTypingControls voice={voice} /> : undefined}
-        accept={ATTACH_ACCEPT}
-        // A row dragged from the tree or a tab is taken by `onDropCapture`
-        // above; the box lights for it as it does for a desktop file.
-        acceptsDrag={dragCarriesSource}
-        // The card above carries the surface and the focus ring; the inner
-        // component must not draw its own edge, including its inline one.
-        className="bg-transparent shadow-none!"
-        files={uploads}
-        onFilesChange={syncUploads}
-        onEditQueued={session.editQueued}
-        editor={mentionEditorSlot({
-          chipPaths,
-          appendSnapshot: voiceState.insertion,
-          listbox: panel.binding,
-          onMentionAdded,
-          onMentionRemoved,
-          onQueryChange: panel.onQueryChange,
-          onSkillRemoved: () => onSkillChange(null),
-          ref: editorRef,
-          skill: armedSkill,
-          skillsEnabled: skills,
-          statuses,
-        })}
-        leftSlot={attachmentSlot(attachments)}
-        maxRows={maxRows}
-        minRows={minRows}
-        onQueueChange={(next) => {
-          const existing = session.store.getState().queuedPrompts;
-          if (next.some((item) => !existing.some((queued) => queued.id === item.id)))
-            currentSource.capture();
-          onQueueChange(next);
+      <div
+        // This wrapper owns the card surface; InputMessage stays transparent.
+        className={cn('relative flex flex-col bg-surface-3 shadow-surface-3', shape.card)}
+        onDragOverCapture={onDragOverCapture}
+        onDropCapture={onDropCapture}
+        onPasteCapture={onPasteCapture}
+        onKeyDownCapture={(event) => {
+          if (!event.currentTarget.contains(event.target as Node)) return;
+          if (locked && event.key === 'Escape') {
+            event.preventDefault();
+            event.stopPropagation();
+            void voice?.cancel();
+          }
         }}
-        onSend={(text, _files, meta) => {
-          if (!meta?.queuedId) currentSource.capture();
-          void (onSend ?? session.sendPrompt)(
-            text,
-            meta?.queuedId ? { queuedId: meta.queuedId } : undefined,
-          );
-        }}
-        onSteer={
-          onSteer &&
-          ((text) => {
-            currentSource.capture();
-            onSteer(text);
-          })
-        }
-        onStop={onStop}
-        onValueChange={session.setDraft}
-        placeholder={placeholder}
-        placeholderIsPrompt={placeholderIsPrompt}
-        previewSlot={
-          !locked && tileValidations.length > 0 ? (
-            <div aria-label="Attached context" className="contents" role="list">
-              <DraftSourceTiles
-                onOpenSource={onOpenSource}
-                onRemove={removeTile}
-                onReprocess={onReprocess}
-                size={80}
-                validations={tileValidations}
-              />
-            </div>
-          ) : undefined
-        }
-        queue={queue}
-        rightSlot={
-          <>
-            {rightSlot}
-            {voice && <VoiceTypingMic voice={voice} />}
-          </>
-        }
-        sendable={
-          sendable &&
-          (attachments || uploads.length === 0) &&
-          !validations.some((item) => item.status === 'stale')
-        }
-        // A skill or a bound tile is a sendable prompt on its own.
-        sendableWithoutText={armedSkill !== null || context.length > 0}
-        status={status}
-        value={draft}
-      />
+      >
+        {!locked && <MentionRowsListbox id={listboxId} panel={panel} />}
+        {voiceState.error && (
+          <FailureLine className="m-0 px-3 pt-2" tone="capability">
+            {voiceState.error}
+          </FailureLine>
+        )}
+        {!attachments && uploads.length > 0 && (
+          <FailureLine className="m-0 px-3 pt-2" tone="input">
+            This agent cannot use these uploads. Remove them or choose another agent.
+          </FailureLine>
+        )}
+        {issue && (
+          <FailureLine className="m-0 px-3 pt-2" tone="input">
+            {issue}
+          </FailureLine>
+        )}
+        <InputMessage
+          readOnly={locked}
+          showQueue={false}
+          actionSlot={locked && voice ? <VoiceTypingControls voice={voice} /> : undefined}
+          accept={ATTACH_ACCEPT}
+          // A row dragged from the tree or a tab is taken by `onDropCapture`
+          // above; the box lights for it as it does for a desktop file.
+          acceptsDrag={dragCarriesSource}
+          // The card above carries the surface and the focus ring; the inner
+          // component must not draw its own edge, including its inline one.
+          className="bg-transparent shadow-none!"
+          files={uploads}
+          onFilesChange={syncUploads}
+          onEditQueued={session.editQueued}
+          editor={mentionEditorSlot({
+            chipPaths,
+            appendSnapshot: voiceState.insertion,
+            listbox: panel.binding,
+            onMentionAdded,
+            onMentionRemoved,
+            onQueryChange: panel.onQueryChange,
+            onSkillRemoved: () => onSkillChange(null),
+            ref: editorRef,
+            skill: armedSkill,
+            skillsEnabled: skills,
+            statuses,
+          })}
+          leftSlot={attachmentSlot(attachments)}
+          maxRows={maxRows}
+          minRows={minRows}
+          onQueueChange={(next) => {
+            const existing = session.store.getState().queuedPrompts;
+            if (next.some((item) => !existing.some((queued) => queued.id === item.id)))
+              currentSource.capture();
+            onQueueChange(next);
+          }}
+          onSend={(text, _files, meta) => {
+            if (!meta?.queuedId) currentSource.capture();
+            void (onSend ?? session.sendPrompt)(
+              text,
+              meta?.queuedId ? { queuedId: meta.queuedId } : undefined,
+            );
+          }}
+          onSteer={
+            onSteer &&
+            ((text) => {
+              currentSource.capture();
+              onSteer(text);
+            })
+          }
+          onStop={onStop}
+          onValueChange={session.setDraft}
+          placeholder={placeholder}
+          placeholderIsPrompt={placeholderIsPrompt}
+          previewSlot={
+            !locked && tileValidations.length > 0 ? (
+              <div aria-label="Attached context" className="contents" role="list">
+                <DraftSourceTiles
+                  onOpenSource={onOpenSource}
+                  onRemove={removeTile}
+                  onReprocess={onReprocess}
+                  size={80}
+                  validations={tileValidations}
+                />
+              </div>
+            ) : undefined
+          }
+          queue={queue}
+          rightSlot={
+            <>
+              {rightSlot}
+              {voice && <VoiceTypingMic voice={voice} />}
+            </>
+          }
+          sendable={
+            sendable &&
+            (attachments || uploads.length === 0) &&
+            !validations.some((item) => item.status === 'stale')
+          }
+          // A skill or a bound tile is a sendable prompt on its own.
+          sendableWithoutText={armedSkill !== null || context.length > 0}
+          status={status}
+          value={draft}
+        />
+      </div>
     </div>
   );
 }

@@ -285,8 +285,8 @@ type AgentSessionLocalAction =
   | { kind: 'set-context-issue'; message: string | null }
   | { kind: 'request-composer-focus'; requested: boolean }
   | { kind: 'set-queue'; queue: AgentQueuedPrompt[] }
-  /** A follow-up left for the running turn; the draft it came from clears. */
-  | { kind: 'steer-sent'; prompt: AgentQueuedPrompt }
+  /** A follow-up left for the running turn; clears the composer unless taken from the queue. */
+  | { kind: 'steer-sent'; prompt: AgentQueuedPrompt; fromQueue?: true }
   /** The runtime took it: it becomes a user message here, mid-turn. */
   | { kind: 'steer-taken'; id: string; blockId: string; at: number }
   /** The runtime did not take it, so it goes next instead. */

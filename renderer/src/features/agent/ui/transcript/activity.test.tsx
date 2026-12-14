@@ -135,7 +135,7 @@ describe('Agent activity', () => {
     expect(screen.getByRole('button', { name: 'Allow' })).not.toBeNull();
   });
 
-  it('promotes Allow in chat beside Allow once, offers Turbo, and folds raw commands', async () => {
+  it('keeps Reject, Allow, and Turbo top-level while tucking scope grants into the Allow menu', async () => {
     const onReply = vi.fn(() => true);
     render(
       <AgentPermissionCard
@@ -143,7 +143,7 @@ describe('Agent activity', () => {
         onReply={onReply}
         tool={{
           ...command,
-          approvalScopes: ['session'],
+          approvalScopes: ['session', 'always'],
           input: { command: 'ls -la /outside/scripts' },
           permissionId: 'permission-3',
           permissionRequested: true,
@@ -161,14 +161,25 @@ describe('Agent activity', () => {
     );
     expect(screen.getByLabelText('Command details').textContent).toBe('ls -la /outside/scripts');
 
-    expect(screen.queryByRole('button', { name: 'Allow' })).toBeNull();
-    const allowOnce = screen.getByRole('button', { name: 'Allow once' });
-    const allowChat = screen.getByRole('button', { name: 'Allow in chat' });
+    // Top-level actions stay Reject, Allow, and Never ask (Turbo).
+    expect(screen.queryByRole('button', { name: 'Always allow' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Allow in chat' })).toBeNull();
+    const allow = screen.getByRole('button', { name: 'Allow' });
+    const more = screen.getByRole('button', { name: 'More allow options' });
     const switchTurbo = screen.getByRole('button', { name: 'Never ask (Turbo)' });
-    await userEvent.click(allowOnce);
+
+    await userEvent.click(allow);
     expect(onReply).toHaveBeenLastCalledWith('tool-1', 'permission-3', true);
-    await userEvent.click(allowChat);
+
+    await userEvent.click(more);
+    await userEvent.click(await screen.findByRole('menuitem', { name: /Allow in chat/u }));
     expect(onReply).toHaveBeenLastCalledWith('tool-1', 'permission-3', true, { scope: 'session' });
+    await waitFor(() => expect(screen.queryByRole('menu')).toBeNull());
+
+    await userEvent.click(more);
+    await userEvent.click(await screen.findByRole('menuitem', { name: /Always allow/u }));
+    expect(onReply).toHaveBeenLastCalledWith('tool-1', 'permission-3', true, { scope: 'always' });
+
     await userEvent.click(switchTurbo);
     expect(onReply).toHaveBeenLastCalledWith('tool-1', 'permission-3', true, {
       switchToTurbo: true,

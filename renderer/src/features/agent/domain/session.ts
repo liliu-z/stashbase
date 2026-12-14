@@ -258,9 +258,9 @@ export function transitionAgentSession(
         connection: withTurn(state.connection, null),
         delivery,
         preparingPrompt: null,
-        // Stop ends only the running turn. A turn that ends, completed or
-        // stopped, releases a queue an earlier failure held; a failed one holds it.
-        queuePaused: delivery === 'failed',
+        // Stop and failure pause the queue; once paused, the queue stays paused
+        // across unrelated prompts until the reader explicitly resumes it.
+        queuePaused: state.queuePaused || delivery === 'failed' || delivery === 'stopped',
         transcript: stampClosingReply(
           settlePendingTools(
             state.transcript,

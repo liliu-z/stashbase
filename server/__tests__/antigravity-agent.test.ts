@@ -418,7 +418,7 @@ test('withdrawn, stale, rejected and unsupported approval replies cannot grant s
     }
     if (outcome === 'stop') h.ws.client({ t: 'interrupt' });
     reply(card.id, outcome === 'unsupported' ? 'always' : 'session', outcome !== 'rejected');
-    assert.equal((await pending).decision, 'deny', outcome);
+    assert.equal((await pending).decision, outcome === 'mode' ? 'allow' : 'deny', outcome);
     const probe = review();
     if (outcome === 'stop') {
       assert.equal((await probe).decision, 'deny');

@@ -238,6 +238,7 @@ export function AgentActivityGroup({
   projectPathFor,
   sourceFor,
   steps,
+  suppressChangedFiles = false,
 }: {
   /** A tool whose ask was just decided: the group that receives it takes
    *  focus once, at its summary, so the decision stays reachable. */
@@ -250,6 +251,9 @@ export function AgentActivityGroup({
   projectPathFor?: ((path: string) => string | null) | undefined;
   sourceFor?: ((path: string) => SourceReference | null) | undefined;
   steps: AgentActivityStep[];
+  /** Suppress the inline changed-files summary when the turn already carries
+   *  the unified end-of-turn changes card. */
+  suppressChangedFiles?: boolean;
 }) {
   const visibleSteps = visibleActivitySteps(steps);
   const tools = visibleSteps.filter((step): step is AgentToolBlock => step.kind === 'tool');
@@ -294,12 +298,14 @@ export function AgentActivityGroup({
         .map((tool) => (
           <AgentToolRow key={tool.id} projectPathFor={projectPathFor} tool={tool} />
         ))}
-      <AgentChangedFiles
-        changes={changes}
-        onOpenSource={onOpenSource}
-        projectPathFor={projectPathFor}
-        sourceFor={sourceFor}
-      />
+      {!suppressChangedFiles && (
+        <AgentChangedFiles
+          changes={changes}
+          onOpenSource={onOpenSource}
+          projectPathFor={projectPathFor}
+          sourceFor={sourceFor}
+        />
+      )}
     </div>
   );
 }

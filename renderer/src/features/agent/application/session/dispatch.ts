@@ -94,6 +94,9 @@ export interface AgentPromptDispatcher {
    *  does every prompt sent while the turn is stopping or its outcome is
    *  unknown. */
   steer(text: string): Promise<void>;
+  /** Steers a queued follow-up into the running turn using only its own text
+   *  and context, never touching or clearing the composer draft. */
+  steerQueued(queuedId: string): Promise<boolean>;
   /** Sends the follow-ups held for a turn that has now started, or returns
    *  them to the queue when the prompt that was to start it did not. */
   settleHeld(): void;
@@ -320,6 +323,44 @@ export function createPromptDispatcher({
       if (startsTurn(current)) held.set(steer.id, wire);
       else if (!takesFollowUp(current) || !sendSteer(steer.id, wire))
         transition({ id: steer.id, kind: 'steer-returned' });
+    },
+
+    async steerQueued(queuedId) {
+      const opening = state();
+      if (disposed()) return false;
+      const queued = opening.queuedPrompts.find((item) => item.id === queuedId);
+      const prompt = queued?.text.trim() ?? '';
+      if (!queued || !prompt || queued.skill || !(takesFollowUp(opening) || startsTurn(opening))) {
+        return false;
+      }
+      const stale = staleContext(
+        validateContext(queued.context, {
+          ...(environment() ?? NO_ENVIRONMENT),
+          scope: opening.scope,
+          hasUpload: (path) => transientFiles.has(path),
+        }),
+      );
+      if (stale.length > 0) return false;
+      const steer = {
+        context: queued.context,
+        id: queued.id,
+        skill: null,
+        text: prompt,
+      };
+      transition({ fromQueue: true, kind: 'steer-sent', prompt: steer });
+      const lines = await resolveLines(steer.context);
+      if (disposed()) return true;
+      const current = state();
+      if (!current.steers.some((item) => item.id === steer.id)) return true;
+      if (lines === 'stale') {
+        transition({ id: steer.id, kind: 'steer-returned' });
+        return false;
+      }
+      const wire = renderPromptContext(prompt, lines);
+      if (startsTurn(current)) held.set(steer.id, wire);
+      else if (!takesFollowUp(current) || !sendSteer(steer.id, wire))
+        transition({ id: steer.id, kind: 'steer-returned' });
+      return true;
     },
 
     settleHeld() {

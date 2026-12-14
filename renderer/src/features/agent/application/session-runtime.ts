@@ -235,6 +235,9 @@ export function createAgentSessionRuntime({
     isBlank: () => agentSessionIsBlank(state()),
     interrupt: controls.interrupt,
     continueQueue: controls.continueQueue,
+    sendQueued: controls.sendQueued,
+    steerQueued: (queuedId) =>
+      state().draftLocked ? Promise.resolve(false) : dispatcher.steerQueued(queuedId),
     confirmOutcome: controls.confirmOutcome,
     changeAgent: (nextAgent) => !state().draftLocked && controls.changeAgent(nextAgent),
     editQueued: (queuedId) => !state().draftLocked && controls.editQueued(queuedId),

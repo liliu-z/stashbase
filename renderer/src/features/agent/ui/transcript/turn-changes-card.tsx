@@ -106,7 +106,7 @@ export function AgentTurnChangesCard({
     <section aria-labelledby={headingId} className={cn('border border-border/50', shape.panel)}>
       <div className="flex flex-col items-start gap-1 border-b border-border/50 px-3 py-3">
         <h3 className="text-ui-13 font-medium text-foreground" id={headingId}>
-          Changed {files.length} {files.length === 1 ? 'file' : 'files'}
+          Files changed during this turn ({files.length})
         </h3>
         <div className="flex">
           <Counts additions={additions} deletions={deletions} />

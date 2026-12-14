@@ -291,6 +291,12 @@ export class AntigravitySession extends AgentSessionBase {
         break;
       case 'set-mode': {
         const mode = antigravityAccessMode(msg.mode);
+        if (mode === 'turbo') {
+          this.accessMode = 'turbo';
+          this.send({ t: 'access-mode', mode: 'turbo' });
+          this.approvals.switchToTurbo((entry) => entry.resolve({ decision: 'allow' }));
+          break;
+        }
         if (mode !== this.accessMode) {
           this.approvals.clearMemory();
           this.denyPendingApprovals('The permission mode changed.');

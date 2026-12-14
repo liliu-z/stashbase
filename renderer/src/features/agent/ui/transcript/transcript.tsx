@@ -286,7 +286,7 @@ export const AgentTranscript = memo(function AgentTranscript({
       : null;
   const tail = blocks.at(-1);
   const narrated = liveGroup !== null || (tail?.kind === 'tool' && tail.status === 'awaiting');
-  const renderGroup = (group: TranscriptGroup) =>
+  const renderGroup = (group: TranscriptGroup, suppressChangedFiles = false) =>
     group.kind === 'activity' ? (
       <AgentActivityGroup
         focusToolId={decidedToolId}
@@ -296,6 +296,7 @@ export const AgentTranscript = memo(function AgentTranscript({
         projectPathFor={projectPathFor}
         sourceFor={sourceFor}
         steps={group.steps}
+        suppressChangedFiles={suppressChangedFiles}
       />
     ) : (
       <Fragment key={group.id}>
@@ -336,20 +337,23 @@ export const AgentTranscript = memo(function AgentTranscript({
           Show earlier messages
         </Button>
       )}
-      {turns.map((turn, index) => (
-        <TurnProcess
-          canFold={canFoldProcess}
-          completed={turn.completed && !(activeTurn && index === turns.length - 1)}
-          finalId={turn.finalId}
-          focusBlockId={focusBlockId}
-          groups={turn.groups}
-          id={turn.id}
-          key={turn.id}
-          onToggle={onProcessToggle}
-          renderGroup={renderGroup}
-          scope={disclosureScope ?? localDisclosureScope}
-        />
-      ))}
+      {turns.map((turn, index) => {
+        const hasTurnChanges = turn.groups.some((group) => group.kind === 'turn-changes');
+        return (
+          <TurnProcess
+            canFold={canFoldProcess}
+            completed={turn.completed && !(activeTurn && index === turns.length - 1)}
+            finalId={turn.finalId}
+            focusBlockId={focusBlockId}
+            groups={turn.groups}
+            id={turn.id}
+            key={turn.id}
+            onToggle={onProcessToggle}
+            renderGroup={(group) => renderGroup(group, hasTurnChanges)}
+            scope={disclosureScope ?? localDisclosureScope}
+          />
+        );
+      })}
       {activeTurn && !narrated && <ThinkingIndicator className="px-0" size="compact" />}
       {pending.map((prompt) => (
         <div className="flex min-w-0 flex-col opacity-60" key={prompt.id}>

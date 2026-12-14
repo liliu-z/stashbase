@@ -22,11 +22,14 @@ const MODE_ICONS = {
 } satisfies Record<AgentAccessMode, typeof ShieldCheck>;
 
 export function AgentPermissionMode({
+  busy,
   disabled,
   mode,
   modes,
   onChange,
 }: {
+  /** While a turn is running, only escalating to Turbo is permitted. */
+  busy?: boolean;
   disabled?: boolean;
   mode: AgentAccessMode;
   /** The modes supported by this runtime. */
@@ -50,6 +53,7 @@ export function AgentPermissionMode({
           <MenuItem
             checked={entry === mode}
             description={MODE_DESCRIPTIONS[entry]}
+            disabled={Boolean(busy && entry !== 'turbo')}
             icon={MODE_ICONS[entry]}
             key={entry}
             label={MODE_LABELS[entry]}

@@ -44,6 +44,8 @@ export interface AgentSessionRuntime {
   isBlank(): boolean;
   interrupt(): boolean;
   continueQueue(): Promise<boolean>;
+  sendQueued(id: string): Promise<boolean>;
+  steerQueued(id: string): Promise<boolean>;
   confirmOutcome(): void;
   changeAgent(agent: AgentId): boolean;
   editQueued(id: string): boolean;

@@ -33,7 +33,9 @@ describe('the changed-in-this-turn card', () => {
       />,
     );
 
-    expect(screen.getByRole('region', { name: 'Changed 3 files' })).not.toBeNull();
+    expect(
+      screen.getByRole('region', { name: 'Files changed during this turn (3)' }),
+    ).not.toBeNull();
     expect(
       screen.getAllByRole('button').map((button) => button.getAttribute('aria-label')),
     ).toEqual(['Review changes to plan.md', 'Open summary.md']);
@@ -64,9 +66,9 @@ describe('the changed-in-this-turn card', () => {
     expect(screen.getByText('old/').closest('[title]')?.getAttribute('title')).toBe(
       `${folderPath}/old/plan.md`,
     );
-    expect(screen.getByRole('region', { name: 'Changed 1 file' }).textContent).not.toContain(
-      folderPath,
-    );
+    expect(
+      screen.getByRole('region', { name: 'Files changed during this turn (1)' }).textContent,
+    ).not.toContain(folderPath);
   });
 
   it('previews three files, expands the remaining files, and collapses without losing actions', async () => {
@@ -84,7 +86,9 @@ describe('the changed-in-this-turn card', () => {
       />,
     );
 
-    expect(screen.getByRole('heading', { name: 'Changed 5 files' })).not.toBeNull();
+    expect(
+      screen.getByRole('heading', { name: 'Files changed during this turn (5)' }),
+    ).not.toBeNull();
     expect(screen.getByLabelText('16 added, 7 removed')).not.toBeNull();
     expect(screen.getAllByRole('listitem')).toHaveLength(3);
     expect(screen.queryByText('fourth.md')).toBeNull();

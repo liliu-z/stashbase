@@ -158,7 +158,7 @@ describe('conversation recovery and pending work', () => {
     );
   });
 
-  it('stops approvals and sends the next queued request once cancellation is confirmed', async () => {
+  it('stops approvals and pauses queued requests once cancellation is confirmed', async () => {
     const { session, emit, sent } = live();
     await session.sendPrompt('First');
     session.setQueue([{ id: 'q', text: 'Second' }]);
@@ -183,25 +183,134 @@ describe('conversation recovery and pending work', () => {
     expect(session.store.getState().queuedPrompts).toHaveLength(1);
     emit({ kind: 'turn-ended', isError: false });
     expect(session.store.getState().delivery).toBe('stopped');
-    await vi.waitFor(() =>
-      expect(sent.filter((command) => command.kind === 'prompt')).toHaveLength(2),
-    );
+    expect(session.store.getState().queuePaused).toBe(true);
+    await Promise.resolve();
+    expect(sent.filter((command) => command.kind === 'prompt')).toHaveLength(1);
+    expect(session.store.getState().queuedPrompts.map((item) => item.text)).toEqual(['Second']);
+
+    // Resuming the paused queue explicitly sends the queued prompt.
+    await session.continueQueue();
+    expect(sent.filter((command) => command.kind === 'prompt')).toHaveLength(2);
     expect(session.store.getState().queuedPrompts).toEqual([]);
   });
 
-  it('holds the queue after a failed turn and releases it when the next turn completes', async () => {
+  it('interrupts the running turn and sends the chosen queued message when Send now is triggered mid-turn', async () => {
+    const { session, emit, sent } = live();
+    await session.sendPrompt('First');
+    session.setQueue([
+      { id: 'q1', text: 'Second' },
+      { id: 'q2', text: 'Urgent third' },
+    ]);
+
+    expect(await session.sendQueued('q2')).toBe(true);
+    expect(session.store.getState().delivery).toBe('stopping');
+    expect(sent).toContainEqual({ kind: 'interrupt' });
+
+    // Once cancellation settles, the chosen queued message sends immediately while q1 remains queued.
+    emit({ kind: 'turn-ended', isError: false });
+    await vi.waitFor(() =>
+      expect(sent.filter((command) => command.kind === 'prompt')).toHaveLength(2),
+    );
+    expect(sent.filter((command) => command.kind === 'prompt')[1]).toMatchObject({
+      text: 'Urgent third',
+    });
+    expect(session.store.getState().queuedPrompts.map((item) => item.text)).toEqual(['Second']);
+  });
+
+  it('keeps a paused queue paused across unrelated prompts and single queued sends until explicitly resumed', async () => {
     const { session, emit, sent } = live();
     const prompts = () => sent.filter((command) => command.kind === 'prompt');
     await session.sendPrompt('First');
-    session.setQueue([{ id: 'q', text: 'Depends on first' }]);
+    session.setQueue([
+      { id: 'q1', text: 'Depends on first' },
+      { id: 'q2', text: 'Also queued' },
+    ]);
     emit({ kind: 'turn-ended', isError: true });
     await Promise.resolve();
     expect(session.store.getState().queuePaused).toBe(true);
     expect(prompts()).toHaveLength(1);
-    await session.sendPrompt('First, again');
+
+    // An unrelated prompt finishing must NOT auto-run the paused queue.
+    await session.sendPrompt('Unrelated question');
     emit({ kind: 'turn-ended', isError: false });
-    await vi.waitFor(() => expect(prompts()).toHaveLength(3));
+    await Promise.resolve();
+    expect(session.store.getState().queuePaused).toBe(true);
+    expect(prompts()).toHaveLength(2);
+
+    // Sending one specific queued message while paused must NOT auto-run the rest.
+    expect(await session.sendQueued('q2')).toBe(true);
+    emit({ kind: 'turn-ended', isError: false });
+    await Promise.resolve();
+    expect(session.store.getState().queuePaused).toBe(true);
+    expect(prompts()).toHaveLength(3);
+    expect(session.store.getState().queuedPrompts.map((item) => item.text)).toEqual([
+      'Depends on first',
+    ]);
+
+    // Explicit Resume clears pause and runs the remaining queue.
+    expect(await session.continueQueue()).toBe(true);
+    expect(session.store.getState().queuePaused).toBe(false);
+    expect(prompts()).toHaveLength(4);
     expect(prompts().at(-1)).toMatchObject({ text: 'Depends on first' });
+  });
+
+  it('steers a queued message without touching or bleeding the active composer draft and attachments', async () => {
+    const { session, sent } = live();
+    await session.sendPrompt('First');
+    session.setQueue([{ id: 'q1', text: 'Steer from queue' }]);
+    session.setDraft('Unsent draft B');
+    session.addContext({
+      boundVersion: null,
+      format: 'md',
+      kind: 'source',
+      source: { folderPath: '/project/notes', path: 'draft-b.md' },
+    });
+
+    expect(await session.steerQueued('q1')).toBe(true);
+    await vi.waitFor(() =>
+      expect(sent.filter((command) => command.kind === 'steer')).toHaveLength(1),
+    );
+    expect(sent.find((command) => command.kind === 'steer')).toMatchObject({
+      text: 'Steer from queue',
+    });
+    expect(session.store.getState().draft).toBe('Unsent draft B');
+    expect(session.store.getState().context).toHaveLength(1);
+    expect(session.store.getState().queuedPrompts).toEqual([]);
+  });
+
+  it('keeps an awaiting AskUserQuestion card interactive when switching to Turbo mid-turn', async () => {
+    const { session, emit } = live();
+    await session.sendPrompt('First');
+    emit({
+      kind: 'permission-requested',
+      id: 'perm-q',
+      toolUseId: 'tool-q',
+      name: 'AskUserQuestion',
+      title: 'Clarify',
+      input: {
+        questions: [
+          {
+            header: 'Scope',
+            multiSelect: false,
+            options: [{ description: 'Short', label: 'Short' }],
+            question: 'How long?',
+          },
+        ],
+      },
+    });
+    emit({
+      kind: 'permission-requested',
+      id: 'perm-bash',
+      toolUseId: 'tool-bash',
+      name: 'Bash',
+      title: 'Run tests',
+      input: { command: 'pnpm test' },
+    });
+
+    session.setAccessMode('turbo');
+    const tools = session.store.getState().transcript.filter((block) => block.kind === 'tool');
+    expect(tools.find((block) => block.id === 'tool-q')?.status).toBe('awaiting');
+    expect(tools.find((block) => block.id === 'tool-bash')?.status).toBe('running');
   });
 
   it('pauses on failure and preserves uncertainty through reconnect without automatically resending', async () => {

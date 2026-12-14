@@ -437,4 +437,49 @@ describe('Agent context composer', () => {
       'This file belongs to a different project.',
     );
   });
+
+  it('enables offline dictation on demand from the mic entry with inline progress and retry', async () => {
+    const fixture = speechFixture();
+    let modelState: {
+      phase: 'missing' | 'downloading' | 'paused' | 'failed' | 'ready';
+      downloadedBytes: number;
+      totalBytes: number;
+      error: string | null;
+    } = {
+      phase: 'missing',
+      downloadedBytes: 0,
+      totalBytes: 731_357_568,
+      error: null,
+    };
+    fixture.speech.model = vi.fn(async () => ({ ...modelState }));
+    fixture.speech.modelCommand = vi.fn(async (action) => {
+      if (action === 'resume') {
+        modelState = { ...modelState, phase: 'downloading', downloadedBytes: 220_000_000 };
+      } else if (action === 'stop') {
+        modelState = { ...modelState, phase: 'paused' };
+      } else {
+        modelState = { ...modelState, phase: 'ready', downloadedBytes: modelState.totalBytes };
+      }
+      return { ...modelState };
+    });
+
+    renderComposer({ voice: fixture.ports });
+    await waitFor(() =>
+      expect(
+        screen.getByRole('button', { name: 'Dictate in English' }).hasAttribute('disabled'),
+      ).toBe(false),
+    );
+    await userEvent.click(screen.getByRole('button', { name: 'Dictate in English' }));
+
+    expect(await screen.findByText('Enable offline dictation · 731 MB')).not.toBeNull();
+    await userEvent.click(screen.getByRole('button', { name: 'Download' }));
+    expect(fixture.speech.modelCommand).toHaveBeenCalledWith('resume', expect.any(AbortSignal));
+    expect(
+      await screen.findByRole('progressbar', { name: 'Offline dictation download' }),
+    ).not.toBeNull();
+
+    await userEvent.click(screen.getByRole('button', { name: 'Stop' }));
+    expect(fixture.speech.modelCommand).toHaveBeenCalledWith('stop', expect.any(AbortSignal));
+    expect(await screen.findByText('Offline dictation paused')).not.toBeNull();
+  });
 });

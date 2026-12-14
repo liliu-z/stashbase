@@ -304,7 +304,15 @@ export class CodexSession extends AgentSessionBase {
         this.setModelForNextTurn(msg.model);
         break;
       case 'set-mode':
-        if (!this.busy && isAgentAccessMode(msg.mode)) {
+        if (isAgentAccessMode(msg.mode)) {
+          if (this.busy) {
+            if (msg.mode === 'turbo') {
+              this.accessMode = 'turbo';
+              this.send({ t: 'access-mode', mode: 'turbo' });
+              this.approvals.switchToTurbo((entry) => this.approvePendingForTurbo(entry));
+            }
+            break;
+          }
           if (msg.mode !== this.accessMode) this.approvals.clearMemory();
           this.accessMode = msg.mode;
         }

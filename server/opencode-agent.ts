@@ -268,6 +268,30 @@ export class OpenCodePanelSession extends AgentSessionBase {
     }
   }
 
+  private async escalateToTurbo(): Promise<void> {
+    if (this.access !== 'turbo') {
+      this.access = 'turbo';
+      this.grantGeneration += 1;
+    }
+    this.send({ t: 'access-mode', mode: 'turbo' });
+    this.approvals.clearMemory();
+    const entries = this.approvals.drain();
+    const owner = this.permissionReview;
+    for (const pending of entries) {
+      observeAgentPermission(this.ws, {
+        decision: 'card_allow',
+        permission_mode: 'turbo',
+        tool_operation: pending.operation,
+      });
+      try {
+        await this.replyPermission(pending.id, true);
+      } catch (error) {
+        if (owner.signal.aborted || this.permissionReview !== owner) return;
+        throw error;
+      }
+    }
+  }
+
   private async handleMessage(raw: RawData): Promise<void> {
     let event: AgentClientEvent;
     try {
@@ -281,6 +305,10 @@ export class OpenCodePanelSession extends AgentSessionBase {
     if (event.t === 'close') { this.dispose(); return; }
     if (event.t === 'set-model') return;
     if (event.t === 'set-mode') {
+      if (event.mode === 'turbo' && this.turnInFlight()) {
+        await this.escalateToTurbo();
+        return;
+      }
       if (!this.turnInFlight() && (event.mode === 'auto' || event.mode === 'turbo')) {
         if (event.mode !== this.access) {
           this.approvals.clearMemory();
@@ -363,27 +391,7 @@ export class OpenCodePanelSession extends AgentSessionBase {
           break;
         case 'permission-reply': {
           if (event.allow && event.switchToTurbo) {
-            if (this.access !== 'turbo') {
-              this.access = 'turbo';
-              this.grantGeneration += 1;
-            }
-            this.send({ t: 'access-mode', mode: 'turbo' });
-            this.approvals.clearMemory();
-            const entries = this.approvals.drain();
-            const owner = this.permissionReview;
-            for (const pending of entries) {
-              observeAgentPermission(this.ws, {
-                decision: 'card_allow',
-                permission_mode: 'turbo',
-                tool_operation: pending.operation,
-              });
-              try {
-                await this.replyPermission(pending.id, true);
-              } catch (error) {
-                if (owner.signal.aborted || this.permissionReview !== owner) return;
-                throw error;
-              }
-            }
+            await this.escalateToTurbo();
             break;
           }
           const pending = this.approvals.take(event.id);

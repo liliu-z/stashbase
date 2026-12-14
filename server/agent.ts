@@ -801,7 +801,20 @@ export class AgentSession extends AgentSessionBase {
       case 'set-mode': {
         if (isAgentAccessMode(msg.mode)) {
           if (this.turnActive) {
-            this.send({ t: 'access-mode', mode: this.access });
+            if (msg.mode === 'turbo') {
+              const previousAccess = this.access;
+              this.access = 'turbo';
+              this.send({ t: 'access-mode', mode: 'turbo' });
+              this.approvals.switchToTurbo(
+                (entry) => entry.resolve({ behavior: 'allow', updatedInput: entry.input }),
+                (entry) => entry.name !== QUESTION_TOOL,
+              );
+              if (this.q && previousAccess !== 'turbo') {
+                this.modeChanges = this.modeChanges.then(() => this.applyMidTurnTurbo(previousAccess));
+              }
+            } else {
+              this.send({ t: 'access-mode', mode: this.access });
+            }
             break;
           }
           const mode = msg.mode;

@@ -45,7 +45,8 @@ describe('Agent workspace', () => {
       });
     });
     expect(screen.queryByRole('button', { name: 'Always allow' })).toBeNull();
-    await userEvent.click(screen.getByRole('button', { name: 'Allow in chat' }));
+    await userEvent.click(screen.getByRole('button', { name: 'More allow options' }));
+    await userEvent.click(await screen.findByRole('menuitem', { name: /Allow in chat/u }));
     expect(sent.at(-1)).toEqual({
       kind: 'reply-permission',
       id: 'command-approval',
@@ -278,7 +279,9 @@ describe('Agent workspace', () => {
       });
     });
     expect(screen.getByRole('heading', { name: 'Run this command?' })).not.toBeNull();
-    await userEvent.click(screen.getByRole('button', { name: 'Allow in chat' }));
+    await userEvent.click(screen.getByRole('button', { name: 'More allow options' }));
+    await userEvent.click(await screen.findByRole('menuitem', { name: /Allow in chat/u }));
+    await waitFor(() => expect(screen.queryByRole('menu')).toBeNull());
     expect(sent.at(-1)).toEqual({
       allow: true,
       always: null,
@@ -299,7 +302,9 @@ describe('Agent workspace', () => {
         approvalScopes: ['session', 'always'],
       }),
     );
-    await userEvent.click(screen.getByRole('button', { name: 'Always allow' }));
+    await userEvent.click(screen.getByRole('button', { name: 'More allow options' }));
+    await userEvent.click(await screen.findByRole('menuitem', { name: /Always allow/u }));
+    await waitFor(() => expect(screen.queryByRole('menu')).toBeNull());
     expect(sent.at(-1)).toEqual({
       kind: 'reply-permission',
       id: 'permission-2',
@@ -309,10 +314,10 @@ describe('Agent workspace', () => {
       scope: 'always',
     });
 
+    // While a turn is running in Auto, Composer allows escalating to Turbo mid-run.
     expect(
       screen.getByRole('button', { name: /Permission mode: Auto/u }).hasAttribute('disabled'),
-    ).toBe(true);
-    act(() => listeners[0]?.onEvent({ kind: 'turn-ended', isError: false }));
+    ).toBe(false);
     await userEvent.click(screen.getByRole('button', { name: /Permission mode: Auto/u }));
     await userEvent.click(
       await screen.findByRole('menuitemradio', {
@@ -320,6 +325,11 @@ describe('Agent workspace', () => {
       }),
     );
     expect(sent.at(-1)).toEqual({ kind: 'set-access-mode', mode: 'turbo' });
+    // Once in Turbo while busy, the picker stays disabled until the turn finishes.
+    expect(
+      screen.getByRole('button', { name: /Permission mode: Turbo/u }).hasAttribute('disabled'),
+    ).toBe(true);
+    act(() => listeners[0]?.onEvent({ kind: 'turn-ended', isError: false }));
 
     act(() => {
       runtime.activeSession().setAccessMode('auto');

@@ -61,10 +61,13 @@ Copy and a source toggle.
 ## Voice Typing
 
 Chat and the Documents agent pane share English voice typing, independently of
-the chosen agent or its account. A microphone beside Send starts local capture
-and loads the speech model on demand. System microphone permission is requested
-only after this action. Model preparation belongs to
-[General settings](account-settings.md#settings-organization).
+the chosen agent or its account. The offline speech model (about 731 MB) is
+prepared on demand rather than downloaded automatically at app launch: clicking
+the microphone before the model is installed offers **Enable offline dictation ·
+731 MB** with inline progress, Stop/Resume, and Retry right at the microphone
+entry (and [General settings](account-settings.md#settings-organization)
+retains the same management controls). Once ready, clicking the microphone
+starts local capture and requests system microphone permission only then.
 
 While recording, the existing draft stays visible and cannot be edited or sent.
 A level waveform and elapsed timer provide feedback, with Stop as the only
@@ -122,11 +125,17 @@ for unsent text.
   Show the snapshot as a pending user message while resolving context or starting
   the session. It becomes a sent message only after transport acceptance;
   preparation failure or cancellation removes the pending bubble and restores the draft.
-- One turn runs per conversation. Follow-ups queue explicitly and advance on
-  their own; the queue never needs starting. Stop ends only the running turn,
-  and once it is confirmed the next queued message goes. Failure, connection
-  loss beyond the reconnect window, or a refused send holds the queue until a
-  later turn completes or the reader reviews an uncertain outcome.
+- One turn runs per conversation. Follow-ups queue explicitly in a stacked card
+  above the composer and advance on their own after a completed turn; the queue
+  never needs starting. Stop ends the running turn and pauses the queue so
+  queued follow-ups stay intact for the reader to edit, reorder, remove, or
+  resume explicitly (and a visible Stop control stays available while running
+  even when a draft is typed). A paused queue stays paused across unrelated
+  prompts or individual queued sends until the reader explicitly clicks
+  **Resume**. Operating on a queued message (including per-row Send now /
+  interrupt-and-send) never clears or mixes in the composer's current draft or
+  attachments. Failure, connection loss beyond the reconnect window, or a
+  refused send also holds the queue until the reader resumes explicitly.
 - A ready chat keeps its native session for up to 30 seconds after an unexpected
   window connection drop. The owning window reconnects and catches up on missed
   events, including a reply that completed while the window was disconnected.
@@ -341,20 +350,25 @@ for unsent text.
     execution shell commands, external reads/writes, sensitive files, or
     unfamiliar tools), command cards summarize the action and scope in plain
     language on a collapsible line that expands to show the raw command.
-    The approval card highlights the per-chat remember option (**Allow in chat**,
-    **Allow moves**, **Allow deletes**, or **Allow commands**) alongside
-    **Allow once** when chat memory is available (Codex also offers **Always
-    allow** when the native request supports it), and falls back to **Allow**
-    when no per-chat scope applies. Remembered grants cover similar actions
+    The approval card presents three top-level choices: **Reject**, **Allow**
+    (approving once, with an attached menu for single-tool **Allow in chat** /
+    **Allow moves** / **Allow deletes** / **Allow commands** and **Always
+    allow** scopes when offered by the runtime), and **Never ask (Turbo)**.
+    Remembered grants cover similar actions
     (matching command families, external directories, web hosts, project
     moves/deletes, exact sensitive paths, or native permission suggestions)
     across turns until the permission mode changes or the chat closes/reconnects.
-    Each approval card in Auto also offers a **Never ask (Turbo)** action that
-    immediately approves the pending non-question approval cards in the current
-    turn, switches the live session to **Turbo**, and saves the mode through the
-    same project/default preference path as the composer picker (Codex stops
-    prompting immediately and lifts its workspace sandbox on the next turn;
-    protected directories and clarifying questions still apply). Stop cancels
+    **Never ask (Turbo)** and mid-run Composer escalation immediately approve
+    pending non-question tool approvals in the current turn while keeping
+    interactive clarifying questions (`AskUserQuestion`) open for the reader.
+    **Never ask (Turbo)** switches only the active chat session to **Turbo**
+    without changing project or global preferences (Codex stops prompting
+    immediately and lifts its workspace sandbox on the next turn; protected
+    directories still apply). Permission scope is kept explicit across the three
+    controls: **Settings** sets the global default for new projects, the
+    **Composer** mode picker sets the current project's preference (and allows
+    escalating from Auto to Turbo mid-run), and **Never ask (Turbo)** applies to
+    the current chat only. Stop cancels
     unanswered approvals, retires model/tool work, and preserves transcripts and
     completed file edits; cancellation never rolls back edits.
   - **Turbo** runs all tool calls without asking for approval (including host

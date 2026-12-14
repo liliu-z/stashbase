@@ -29,9 +29,13 @@ export function createAgentProjectApproval(socket: AgentRuntimeSocket, turnInFli
         }
       }
       if (event.t === 'close' || event.t === 'interrupt') retire();
-      if (event.t === 'set-mode' && !turn.signal.aborted) {
-        retire();
-        turn = new AbortController();
+      if (event.t === 'set-mode') {
+        if (event.mode === 'turbo') {
+          gate.switchToTurbo((entry) => entry.resolve({ allowed: true }));
+        } else if (!turn.signal.aborted) {
+          retire();
+          turn = new AbortController();
+        }
       }
     } catch { /* The native adapter owns invalid input. */ }
   };
