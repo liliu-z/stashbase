@@ -2,10 +2,9 @@
  * Tree-version signal — the surviving piece of the old fs.watch layer.
  *
  * StashBase does not watch the filesystem. Reconcile runs at deterministic
- * event points instead: folder open/switch, MCP `reindex`, and the
- * renderer's `/api/sync` on window focus, after an Agent write settles, or after
- * an Agent turn that ran a shell command, a subagent, or another tool whose
- * writes name no file. There is no debounce window, no self-write suppression
+ * event points instead: folder open/switch and the renderer's `/api/sync` on
+ * window focus, after an Agent write settles, or after an Agent turn that ran
+ * a shell command, a subagent, or another tool whose writes name no file. There is no debounce window, no self-write suppression
  * TTL, and no watcher-vs-import race gate. External edits made while the
  * app is open are reconciled on the next event point. Separately, the renderer
  * polls its listing while visible and refreshes it immediately on focus or

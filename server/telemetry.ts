@@ -1,7 +1,6 @@
 /** One Node owner for identity, opt-out and durable delivery across windows.
  * Only allowlisted facts enter the queue; account credentials never do. */
 import { createNativeDiagnostics, type NativeDiagnostic } from './native-diagnostics.ts';
-import { telemetryAvailable } from './telemetry-environment.ts';
 import { randomUUID } from 'node:crypto';
 import type { AppConfigFile } from './app-config.ts';
 import { readAppConfigStrict, writeAppConfigStrict } from './app-config.ts';
@@ -10,15 +9,16 @@ import { boundedDiagnosticContext, telemetryEventSchema, type TelemetryEvent, ty
 import { diagnosticAlreadyReported, diagnosticOperation, errorDiagnostic } from './error-diagnostics.ts';
 import { diagnosticText } from '../shared/protocols/diagnostics.ts';
 import { diagnosticScope, type DiagnosticScope } from './diagnostic-context.ts';
-import { accountUsageId, usageState, usageIdentity, usagePayload, QUEUE_LIMIT,
-  turnCapacity, TURN_LIMIT, noteDelivery, type PendingTurn, type QueuedUsage, type UsageIdentity, type TelemetryState } from './telemetry-state.ts';
+import {
+  accountUsageId, clearServerStartTelemetry, initialUsageIdentity, noteDelivery,
+  QUEUE_LIMIT, telemetryAvailable, TURN_LIMIT, turnCapacity, usageIdentity, usagePayload, usageState,
+  type PendingTurn, type QueuedUsage, type TelemetryState, type UsageIdentity,
+} from './telemetry-state.ts';
 import { finishTelemetryTurn, recordTelemetryToolResult, type TurnObservation } from './telemetry-turns.ts';
 import destination from './telemetry-destination.json' with { type: 'json' };
 import { hostedUsageFetch } from './hosted-auth-transport.ts';
 import { GALLERY_DOWNLOAD_API_URL, usageBatchUrl } from '../shared/hosted-auth-network.ts';
 import packageInfo from '../package.json' with { type: 'json' };
-import { resetWriteDiagnostics } from './write-diagnostic-lifecycle.ts';
-import { initialUsageIdentity, clearServerStartTelemetry } from './telemetry-bootstrap.ts';
 export type { TelemetryState } from './telemetry-state.ts';
 
 const turnIdentity = (turn: PendingTurn): UsageIdentity => ({ installationId: turn.installationId, anonymousId: turn.anonymousId, firstSeenAt: turn.firstSeenAt, ...(turn.userId ? { userId: turn.userId } : {}) });
@@ -660,7 +660,7 @@ export function createTelemetry(options: {
       catch { /* Never replace the original condition. */ }
     },
     update(next: { enabled: boolean }) {
-      if (!next.enabled) { collectionStopped = true; cancel(); options.native?.clear(); options.clearStartup?.(); resetWriteDiagnostics(); }
+      if (!next.enabled) { collectionStopped = true; cancel(); options.native?.clear(); options.clearStartup?.(); }
       const config = options.read();
       const state = usageState(config, now());
       // Disabling erases the queue and all local analytics identity. No final

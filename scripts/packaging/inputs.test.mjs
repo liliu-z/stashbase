@@ -203,22 +203,6 @@ syncBuiltinESMExports();
   }
 });
 
-test('the packaged daemon pins the public MFS project and excludes retired ONNX wiring', () => {
-  const requirements = fs.readFileSync(path.join(root, 'python', 'requirements.txt'), 'utf8');
-  const build = fs.readFileSync(path.join(root, 'scripts', 'build-python-sidecar.mjs'), 'utf8');
-  const daemonExcludes = build.match(/const daemonExcludedModules = \[([\s\S]*?)\n\];/)?.[1] ?? '';
-  const daemonForbidden = build.match(/const daemonForbiddenEntries = \[([\s\S]*?)\n\];/)?.[1] ?? '';
-
-  assert.match(requirements, /^mfs @ https:\/\/github\.com\/liliu-z\/mfs\/archive\/refs\/tags\/v\d+\.\d+\.\d+\.tar\.gz$/m);
-  assert.doesNotMatch(requirements, /mfs-cli|\[onnx\]/);
-  assert.doesNotMatch(build, /mfs\.embedder\.onnx|mfs\.store|mfs\.ingest\.scanner/);
-  assert.match(build, /'--hidden-import',\s*'mfs\._process_supervisor'/);
-  assert.match(build, /'--copy-metadata',\s*'mfs'/);
-  for (const runtime of ['onnxruntime', 'tokenizers']) {
-    assert.ok(daemonExcludes.includes(`'${runtime}'`) || daemonForbidden.includes(`'${runtime}'`));
-  }
-});
-
 test('bundled OpenCode runtime and SDK are pinned with an explicit packaged executable', () => {
   assert.equal(pkg.dependencies?.['@opencode-ai/sdk'], '1.18.19');
   assert.equal(pkg.dependencies?.['opencode-ai'], '1.18.19');
@@ -263,7 +247,6 @@ test('the packaging CLI validates component version and bytes before invoking th
   fs.symlinkSync(path.join(root, 'node_modules'), path.join(tmp, 'node_modules'), process.platform === 'win32' ? 'junction' : 'dir');
   const sidecar = path.join(tmp, 'python', 'sidecar.nosync');
   fs.mkdirSync(sidecar, { recursive: true });
-  fs.writeFileSync(path.join(sidecar, 'stashbase-daemon'), Buffer.from('7f454c46', 'hex'));
   const bytes = Buffer.from('component archive fixture');
   const manifest = { schema: 1, version: componentVersion, platform: 'linux', arch: 'x64',
     asset: `stashbase-extract-${componentVersion}-linux-x64.tar.gz`,
@@ -288,7 +271,7 @@ test('the packaging CLI validates component version and bytes before invoking th
       return '';
     }; syncBuiltinESMExports();`;
   const run = (platform = '--linux', environment = process.env) => spawnSync(process.execPath, ['--import', `data:text/javascript,${encodeURIComponent(preload)}`,
-    path.join(tmp, 'scripts', 'package-desktop.mjs'), platform, '--skip-sidecar-build'], {
+    path.join(tmp, 'scripts', 'package-desktop.mjs'), platform, '--skip-component-download'], {
     encoding: 'utf8', env: environment,
   });
   fs.writeFileSync(manifestPath, JSON.stringify(manifest));
@@ -302,7 +285,6 @@ test('the packaging CLI validates component version and bytes before invoking th
 
   // Exercise the actual CLI argument consumer without building an installer.
   // Placing --x64 between --win and its target list makes yargs reject nsis/zip.
-  fs.writeFileSync(path.join(sidecar, 'stashbase-daemon.exe'), Buffer.from('4d5a0000', 'hex'));
   const windowsManifest = { ...manifest, platform: 'win32',
     asset: `stashbase-extract-${componentVersion}-win32-x64.tar.gz` };
   fs.writeFileSync(manifestPath, JSON.stringify(windowsManifest));

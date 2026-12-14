@@ -33,7 +33,6 @@ import { filesystemPath } from '../filesystem-path.ts';
 import { publishStagedImport, recoverInterruptedPublication } from '../import-publication.ts';
 import { queueConvertibleSource } from '../conversion-dispatch.ts';
 import { isRetrievalEligiblePath } from '../indexable.ts';
-import { indexer } from '../state.ts';
 import { noteTreeChanged } from '../watcher.ts';
 import type { UploadResult } from '../../shared/project-files.ts';
 
@@ -232,7 +231,6 @@ async function processUploadedFiles(
     res.status(400).json({ error: errorMessage(err) });
     return;
   }
-  const folderRoot = filesystemPath.absolute(folderAbs);
   // Optional `dir` form field: folder-relative path of the folder to
   // drop the files into. Sanitised the same way we treat any other
   // write path so a stray `..` or absolute path can't escape the folder.
@@ -256,7 +254,6 @@ async function processUploadedFiles(
   );
 
   const out: { file: string; error?: string }[] = [];
-  const toIndex: { name: string; sourcePath: string; text: string }[] = [];
   const toConvert: { abs: string; rel: string }[] = [];
   for (let i = 0; i < files.length; i++) {
     const f = files[i];
@@ -266,8 +263,9 @@ async function processUploadedFiles(
       validateUploadPath(name);
       // Always save bytes to disk — bundle assets (PNG / CSS / WOFF
       // shipped alongside an arxiv HTML) are needed by the iframe even
-      // though they're not indexable. Only indexable formats go to
-      // the indexer.
+      // though they're not searchable. Direct-text sources are saved
+      // **exactly as dropped** and searched from disk; only PDF/image/DOCX
+      // sources need preparation.
       const textFormat = detectFormat(name) != null;
       const retrievalEligible = isRetrievalEligiblePath(name);
       const published = await publishStagedImport({
@@ -275,23 +273,10 @@ async function processUploadedFiles(
         relativePath: name,
         stagedPath: f.path,
         signal,
-        captureIndexText: textFormat && retrievalEligible,
       });
       const savedAbs = published.path;
       out.push({ file: name });
-      if (textFormat && retrievalEligible) {
-        // Direct-text sources are saved and indexed
-        // **exactly as dropped** — we never rewrite the user's file. Inline
-        // `data:` resources stay inline (the preview renders them directly;
-        // HTML's `analyzeHtml` flattens them out of the *indexed* text in
-        // memory). This honours the "don't modify the opened folder" rule
-        // now that any folder on disk can be opened in place.
-        if (published.indexText !== undefined) {
-          toIndex.push({ name, sourcePath: filesystemPath.join(folderRoot, name), text: published.indexText });
-        } else if (published.indexSkipReason) {
-          log.info(`upload: imported ${name} without indexing: ${published.indexSkipReason}`);
-        }
-      } else if (!textFormat && retrievalEligible && folderAbs && isConvertibleSource(name)) {
+      if (!textFormat && retrievalEligible && folderAbs && isConvertibleSource(name)) {
         // The shared dispatcher owns PDF/OCR/DOCX/audio scheduling so import,
         // rename, move, and folder rediscovery cannot drift by format.
         toConvert.push({ abs: savedAbs, rel: name });
@@ -305,20 +290,10 @@ async function processUploadedFiles(
   if (out.some((x) => !x.error)) noteTreeChanged();
   const payload: UploadResult = { files: out };
   res.json(payload);
-  // Background indexing — don't await; the response has already been sent.
-  (async () => {
-    for (const { name, sourcePath, text } of toIndex) {
-      try {
-        await indexer.upsertFile(sourcePath, text);
-      } catch (err: unknown) {
-        log.warn(`upload: index failed for ${name}:`, err);
-      }
-    }
-  })();
   // Kick off conversions fire-and-forget. They handle their own async
   // failures internally; guard only against a synchronous throw at
   // kickoff (the response is already sent, so it'd otherwise be an
-  // unhandled error) — same discipline as the index loop above.
+  // unhandled error).
   for (const { abs, rel } of toConvert) {
     try { queueConvertibleSource(abs, rel, { urgency: 'interactive' }); }
     catch (err: unknown) { log.warn(`upload: conversion kickoff failed for ${rel}:`, err); }

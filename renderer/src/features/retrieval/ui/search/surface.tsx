@@ -1,17 +1,12 @@
 /**
- * The workspace search surface.
- *
- * It owns one query field, one tab per registered backend, the folder warning
- * and preparation notices, and the selected backend's rows. Everything a
- * backend differs by — its request, its rows, its copy — comes from the
- * registry entry, so this module has no per-backend branch.
+ * The workspace keyword search surface.
  */
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 
 import { CommandList } from '@/components/ui/command-menu';
 import { InputField, InputGroup } from '@/components/ui/input-group';
 import { retrievalFailure } from '@/features/retrieval/application/failure-messages';
-import type { IndexDecisionPort } from '@/features/retrieval/application/ports';
+import type { ExactSearchPort, IndexDecisionPort } from '@/features/retrieval/application/ports';
 import { retrievalQueryKeys } from '@/features/retrieval/application/queries';
 import type { SearchNavigationIntent } from '@/features/retrieval/domain/exact-search';
 import {
@@ -27,22 +22,17 @@ import {
 } from '@/features/retrieval/ui/readiness-notices';
 import { listNavigationTarget } from '@/shared/utils/list-cursor';
 
-import {
-  selectedBackend,
-  type SearchBackendRegistry,
-  type SearchRequestContext,
-  type SearchRowsView,
-} from './backend';
+import { EXACT_DELAY_MS, exactSearchLane, type SearchRowsView } from './exact-backend';
 import { FooterNote, SearchFailure, StatusLine } from './status-line';
-import { SearchTabStrip } from './tab-strip';
 
 const RESULT_PAGE_SIZE = 6;
 const INPUT_LABEL = 'Search current workspace';
 
 export interface SearchSurfaceProps {
   active: boolean;
-  backends: SearchBackendRegistry;
   decisionApi: IndexDecisionPort;
+  delayMs?: number;
+  exactApi: ExactSearchPort;
   focusRevision: number;
   folderPath: string;
   indexWarning: string | null;
@@ -54,8 +44,9 @@ export interface SearchSurfaceProps {
 
 export function SearchSurface({
   active,
-  backends,
   decisionApi,
+  delayMs = EXACT_DELAY_MS,
+  exactApi,
   focusRevision,
   folderPath,
   indexWarning,
@@ -63,7 +54,6 @@ export function SearchSurface({
   preparation,
   readyCount,
 }: SearchSurfaceProps) {
-  const [backendId, setBackendId] = useState(backends[0].id);
   const [query, setQuery] = useState('');
   const [activeIndex, setActiveIndex] = useState(0);
   const [navigationFailure, setNavigationFailure] = useState(false);
@@ -72,15 +62,13 @@ export function SearchSurface({
   const trimmedQuery = query.trim();
   const decisions = useIndexDecisions(decisionApi, folderPath);
 
-  const backend = selectedBackend(backends, backendId);
   const lane = useMemo(() => {
     if (!trimmedQuery) return null;
-    const context: SearchRequestContext = { folderPath, query: trimmedQuery };
-    return backend.lane(context);
-  }, [backend, folderPath, trimmedQuery]);
+    return exactSearchLane(exactApi, folderPath, trimmedQuery);
+  }, [exactApi, folderPath, trimmedQuery]);
   const run = useDebouncedQuery({
     cancelKey: retrievalQueryKeys.all,
-    delayMs: backend.delayMs,
+    delayMs,
     lane,
   });
 
@@ -90,7 +78,7 @@ export function SearchSurface({
   const notice = indexWarningNotice(indexWarning);
   const preparationLine = preparationReadinessLine(preparation, readyCount);
 
-  useEffect(() => setActiveIndex(0), [backendId, folderPath, query, run.data]);
+  useEffect(() => setActiveIndex(0), [folderPath, query, run.data]);
 
   useEffect(() => {
     if (!active) return;
@@ -143,7 +131,7 @@ export function SearchSurface({
   };
 
   return (
-    <section aria-label={backend.surfaceLabel} className="flex h-full min-h-0 flex-col">
+    <section aria-label="Exact workspace search" className="flex h-full min-h-0 flex-col">
       {/* p-2: the 8px above the field is the same step the tree region's own
        *  group keeps above its first row, so Files, Document outline and
        *  Search all start on one line under the navigator's strip. The 8px at
@@ -162,18 +150,13 @@ export function SearchSurface({
             labelHidden
             onChange={setQuery}
             onKeyDown={onInputKeyDown}
-            placeholder={backend.placeholder}
+            placeholder="Search"
             resting="outline"
             role="combobox"
             spellCheck={false}
             value={query}
           />
         </InputGroup>
-        {backends.length > 1 && (
-          <div className="flex items-center pt-1.5">
-            <SearchTabStrip backends={backends} onSelect={setBackendId} selectedId={backend.id} />
-          </div>
-        )}
       </div>
 
       {notice && (
@@ -194,13 +177,13 @@ export function SearchSurface({
       )}
 
       {lane && !searching && run.isSuccess && count === 0 && (
-        <StatusLine>{backend.emptyMessage}</StatusLine>
+        <StatusLine>No exact matches.</StatusLine>
       )}
 
       {rows && !searching && count > 0 && (
         <CommandList
           activeIndex={activeIndex}
-          aria-label={backend.resultsLabel}
+          aria-label="Keyword search results"
           className="max-h-none min-h-0 flex-1"
           id={resultsId}
           onActiveIndexChange={setActiveIndex}

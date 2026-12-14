@@ -5,7 +5,6 @@
  * instead of trusting a path typed minutes ago.
  */
 import {
-  isRetrievableViewerFormat,
   VIEWABLE_FILE_EXTENSION_ALTERNATION,
   viewerFormatOfPath,
   type ViewerFormat,
@@ -179,9 +178,11 @@ export function rankMentionSuggestions(
   const open = new Set(openPaths);
   const needle = normalizeMentionText(query);
   const suggestions: MentionSuggestion[] = [
-    ...listing.files
-      .filter((file) => isRetrievableViewerFormat(file.format))
-      .map((file) => ({ format: file.format, kind: 'file' as const, path: file.path })),
+    ...listing.files.map((file) => ({
+      format: file.format,
+      kind: 'file' as const,
+      path: file.path,
+    })),
     ...listing.folders.map((path) => ({ kind: 'folder' as const, path })),
   ];
   const ranked = suggestions
@@ -299,7 +300,7 @@ function validateItem(item: AgentContextItem, environment: ContextEnvironment): 
       return {
         item,
         key,
-        reason: 'Preparation failed; the agent gets the source only.',
+        reason: 'Searchable text unavailable; the agent will read the original file.',
         status: 'failed',
       };
     case 'blocked':

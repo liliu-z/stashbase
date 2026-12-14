@@ -40,6 +40,9 @@ const anchors = new Map(files.map((file) => {
 
 for (const [source, markdown] of contents) {
   const relativeSource = path.relative(repoRoot, source).split(path.sep).join('/');
+  // Module payloads under `modules/<id>/` contain project-relative template links
+  // validated by `pnpm check:modules`, not repository documentation links.
+  if (/^modules\/[^/]+\//.test(relativeSource)) continue;
   if (
     /^(?:design-docs|code-review)\//.test(relativeSource)
     && /(?:\]\([^\n)]*|`[^`\n]*)research\//.test(markdown)

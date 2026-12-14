@@ -13,9 +13,8 @@ import {
   killAntigravitySessionsForFolder,
 } from './antigravity-session-runtime.ts';
 import { antigravityHistory } from './antigravity-history.ts';
-import { ANTIGRAVITY_ACCESS_MODES } from './antigravity-protocol.ts';
 import { claudeHistoryActions } from './claude-history.ts';
-import { codexHistoryActions } from './codex-history-adapter.ts';
+import { codexHistoryActions } from './codex-history.ts';
 import {
   attachOpenCodeWebSocket,
   killActiveOpenCode,
@@ -63,7 +62,6 @@ export const BUILT_IN_AGENT_ADAPTERS: readonly AgentAdapter[] = [
       // paths in the prompt's `Attached files:` block, which it reads with its
       // own tools, as Claude and Codex do.
       attachments: true,
-      modes: ANTIGRAVITY_ACCESS_MODES,
       // Antigravity discovers the project's skills itself and offers no
       // listing to invoke one by name.
       skills: false,

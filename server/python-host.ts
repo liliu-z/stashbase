@@ -4,8 +4,8 @@
  * so `image.ts` and any future converter share one interpreter-discovery
  * path instead of each re-implementing the packaged-vs-dev venv probe.
  *
- * Packaged apps ship no Python interpreter: the index daemon is a bundled
- * PyInstaller binary and the extractor installs on first demand. Development
+ * Packaged apps ship no Python: the PyInstaller extractor installs as a
+ * component on first demand. Development
  * runs the repo's live `.venv.nosync` so built artifacts never shadow source
  * edits.
  */
@@ -19,11 +19,11 @@ import { logger } from './log.ts';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
-export const PROJECT_ROOT = process.env.STASHBASE_APP_ROOT
+const PROJECT_ROOT = process.env.STASHBASE_APP_ROOT
   ? path.resolve(process.env.STASHBASE_APP_ROOT)
   : path.resolve(__dirname, '..');
 
-export const RESOURCES_ROOT = process.env.STASHBASE_RESOURCES_PATH
+const RESOURCES_ROOT = process.env.STASHBASE_RESOURCES_PATH
   ? path.resolve(process.env.STASHBASE_RESOURCES_PATH)
   : PROJECT_ROOT;
 const DEVELOPMENT_RUNTIME = isDevelopmentRuntime();
@@ -80,7 +80,7 @@ export const managedConversionExtractor = {
 /** Absolute path to the Python interpreter to spawn. Honours
  *  `STASHBASE_PYTHON`, then the dev venv populated by `pnpm setup:python`,
  *  then bare `python3`. Packaged apps ship no interpreter; they run the
- *  PyInstaller daemon and extractor binaries instead. */
+ *  PyInstaller extractor component instead. */
 export function pythonBin(): string {
   if (process.env.STASHBASE_PYTHON) return process.env.STASHBASE_PYTHON;
   const venv = path.join(PROJECT_ROOT, 'python', '.venv.nosync');
@@ -91,7 +91,7 @@ export function pythonBin(): string {
 }
 
 /** A PyInstaller --onedir executable: `<root>/<name>/<name>[.exe]`. */
-export function sidecarExecutable(root: string, name: string): string {
+function sidecarExecutable(root: string, name: string): string {
   return path.join(root, name, process.platform === 'win32' ? `${name}.exe` : name);
 }
 
@@ -147,6 +147,6 @@ function isPackagedRuntime(): boolean {
   return !DEVELOPMENT_RUNTIME && RESOURCES_ROOT !== PROJECT_ROOT;
 }
 
-export function isFile(candidate: string): boolean {
+function isFile(candidate: string): boolean {
   try { return statSync(candidate).isFile(); } catch { return false; }
 }

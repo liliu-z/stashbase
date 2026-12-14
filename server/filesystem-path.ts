@@ -8,48 +8,6 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
-import { writeDiagnosticEvidence, writeDiagnosticStep } from './write-diagnostic-context.ts';
-
-type PathEvidence = Record<string, string | number | boolean | null>;
-
-/** Observe a check where it executes. These helpers never repeat a filesystem
- * call, include file bytes, or retain directory enumeration results. */
-function observePathCheck<T>(action: string, evidence: PathEvidence, work: () => T): T {
-  const started = performance.now();
-  try {
-    const result = work();
-    writeDiagnosticEvidence(action, { ...evidence, outcome: 'ok', duration_ms: performance.now() - started,
-      ...(typeof result === 'string' || typeof result === 'boolean' ? { result } : {}) });
-    return result;
-  } catch (error) {
-    recordPathCheckError(action, evidence, error, started);
-    throw error;
-  }
-}
-
-async function observePathCheckAsync<T>(action: string, evidence: PathEvidence, work: () => Promise<T>): Promise<T> {
-  const started = performance.now();
-  try {
-    const result = await work();
-    writeDiagnosticEvidence(action, { ...evidence, outcome: 'ok', duration_ms: performance.now() - started,
-      ...(typeof result === 'string' || typeof result === 'boolean' ? { result } : {}) });
-    return result;
-  } catch (error) {
-    recordPathCheckError(action, evidence, error, started);
-    throw error;
-  }
-}
-
-function recordPathCheckError(action: string, evidence: PathEvidence, error: unknown, started?: number): void {
-  const value = error as NodeJS.ErrnoException | null;
-  writeDiagnosticEvidence(action, {
-    ...evidence, outcome: 'error', duration_ms: started === undefined ? null : performance.now() - started,
-    error_type: error instanceof Error ? error.name : typeof error,
-    code: typeof value?.code === 'string' ? value.code : null,
-    errno: typeof value?.errno === 'number' ? value.errno : null,
-    syscall: typeof value?.syscall === 'string' ? value.syscall : null,
-  });
-}
 
 export function pathError(message: string, code: string): Error {
   return Object.assign(new Error(message), { code });
@@ -58,12 +16,12 @@ export function pathError(message: string, code: string): Error {
 // fs.promises.realpath() has no `.native` counterpart (unlike the sync and
 // callback APIs), so wrap the callback-style native binding directly.
 function realpathNativeAsync(input: fs.PathLike): Promise<string> {
-  return observePathCheckAsync('path.realpath', { path: String(input), syscall: 'realpath', mode: 'async' }, () => new Promise((resolve, reject) => {
+  return new Promise((resolve, reject) => {
     fs.realpath.native(input, (error, resolvedPath) => {
       if (error) reject(error);
       else resolve(resolvedPath);
     });
-  }));
+  });
 }
 
 /** Bounds a chain of dangling links, like the OS's own symlink limit. */
@@ -168,18 +126,7 @@ export function createFilesystemPath(
 
   function identity(input: string): string {
     const source = absolute(input);
-    const result = platform === 'win32' ? source.toLowerCase() : platform === 'darwin' ? darwinIdentity(source) : source;
-    recordIdentity(source, result);
-    return result;
-  }
-
-  function recordIdentity(source: string, result: string): void {
-    writeDiagnosticEvidence('path.identity', {
-      path: source, comparison_identity: result, platform,
-      case_rule: platform === 'win32' ? 'lowercase' : platform === 'darwin' ? 'per_volume' : 'sensitive',
-      unicode_rule: platform === 'darwin' ? 'NFC' : 'preserve',
-      separator_rule: platform === 'win32' ? 'backslash_to_slash' : 'preserve',
-    });
+    return platform === 'win32' ? source.toLowerCase() : platform === 'darwin' ? darwinIdentity(source) : source;
   }
 
   function darwinIdentity(source: string): string {
@@ -187,7 +134,6 @@ export function createFilesystemPath(
     const identitySegments: string[] = [];
     let cursor = '/';
     let insensitive = isCaseInsensitiveVolume(cursor);
-    const caseRules = [{ from_component: 0, case_insensitive: insensitive }];
 
     for (let i = 0; i < segments.length; i += 1) {
       const segment = segments[i];
@@ -204,9 +150,7 @@ export function createFilesystemPath(
         }
         cursor = candidate;
         insensitive = isCaseInsensitiveVolume(cursor, st);
-        if (caseRules.at(-1)?.case_insensitive !== insensitive) caseRules.push({ from_component: i + 1, case_insensitive: insensitive });
-      } catch (error) {
-        recordPathCheckError('path.identity_suffix', { path: candidate, fallback: 'retain_remaining_segments' }, error);
+      } catch {
         for (const suffix of segments.slice(i + 1)) {
           identitySegments.push(macIdentitySegment(suffix, insensitive));
         }
@@ -214,7 +158,6 @@ export function createFilesystemPath(
       }
     }
 
-    writeDiagnosticEvidence('path.volume_rules', { path: source, rules: caseRules, unicode_rule: 'NFC' });
     return `/${identitySegments.join('/')}`;
   }
 
@@ -227,8 +170,7 @@ export function createFilesystemPath(
         directory = path.posix.dirname(directory);
         directoryStat = fs.statSync(directory);
       }
-    } catch (error) {
-      recordPathCheckError('path.volume_case', { path: directory, fallback: 'case_sensitive' }, error);
+    } catch {
       return false;
     }
     const cached = volumeCaseInsensitive.get(directoryStat.dev);
@@ -246,28 +188,23 @@ export function createFilesystemPath(
           if (sameFilesystemAlias(
             path.posix.join(cursor, entry),
             path.posix.join(cursor, alias),
-            false,
           )) {
             volumeCaseInsensitive.set(device, true);
-            writeDiagnosticEvidence('path.volume_case', { path: directory, device, case_insensitive: true, source: 'observed_alias' });
             return true;
           }
         }
         if (inspectedAlias) {
           volumeCaseInsensitive.set(device, false);
-          writeDiagnosticEvidence('path.volume_case', { path: directory, device, case_insensitive: false, source: 'observed_distinct_entries' });
           return false;
         }
-      } catch (error) {
-        recordPathCheckError('path.volume_case_probe', { path: cursor, syscall: 'readdir', fallback: 'case_sensitive' }, error);
+      } catch {
         break;
       }
       const parent = path.posix.dirname(cursor);
       if (parent === cursor) break;
       try {
         if (fs.statSync(parent).dev !== device) break;
-      } catch (error) {
-        recordPathCheckError('path.volume_case_probe', { path: parent, syscall: 'stat', fallback: 'case_sensitive' }, error);
+      } catch {
         break;
       }
       cursor = parent;
@@ -275,7 +212,6 @@ export function createFilesystemPath(
 
     // Empty/unreadable case-sensitive volumes must not collapse distinct names.
     volumeCaseInsensitive.set(device, false);
-    writeDiagnosticEvidence('path.volume_case', { path: directory, device, case_insensitive: false, source: 'fallback_unproven' });
     return false;
   }
 
@@ -288,14 +224,8 @@ export function createFilesystemPath(
 
   function equal(a: string, b: string): boolean {
     const quick = lexicalEquality(a, b);
-    if (quick !== undefined) {
-      writeDiagnosticEvidence('path.equal', { a, b, matches: quick, rule: 'lexical_fast_path', platform });
-      return quick;
-    }
-    const aKey = identity(a), bKey = identity(b);
-    const matches = aKey === bKey;
-    writeDiagnosticEvidence('path.equal', { a, b, a_identity: aKey, b_identity: bKey, matches, rule: 'volume_identity', platform });
-    return matches;
+    if (quick !== undefined) return quick;
+    return identity(a) === identity(b);
   }
 
   /** Volume rules can change case sensitivity, never other characters.
@@ -311,16 +241,12 @@ export function createFilesystemPath(
   function contains(root: string, candidate: string): boolean {
     const rootKey = identity(root);
     const candidateKey = identity(candidate);
-    const matches = candidateKey === rootKey || candidateKey.startsWith(childPrefix(rootKey));
-    writeDiagnosticEvidence('path.contains', { root, candidate, root_identity: rootKey, candidate_identity: candidateKey, matches, platform });
-    return matches;
+    return candidateKey === rootKey || candidateKey.startsWith(childPrefix(rootKey));
   }
 
   async function identityAsync(input: string): Promise<string> {
     const source = absolute(input);
-    const result = platform === 'win32' ? source.toLowerCase() : platform === 'darwin' ? await darwinIdentityAsync(source) : source;
-    recordIdentity(source, result);
-    return result;
+    return platform === 'win32' ? source.toLowerCase() : platform === 'darwin' ? darwinIdentityAsync(source) : source;
   }
 
   async function darwinIdentityAsync(source: string): Promise<string> {
@@ -328,7 +254,6 @@ export function createFilesystemPath(
     const identitySegments: string[] = [];
     let cursor = '/';
     let insensitive = await isCaseInsensitiveVolumeAsync(cursor);
-    const caseRules = [{ from_component: 0, case_insensitive: insensitive }];
 
     for (let i = 0; i < segments.length; i += 1) {
       const segment = segments[i];
@@ -345,9 +270,7 @@ export function createFilesystemPath(
         }
         cursor = candidate;
         insensitive = await isCaseInsensitiveVolumeAsync(cursor, st);
-        if (caseRules.at(-1)?.case_insensitive !== insensitive) caseRules.push({ from_component: i + 1, case_insensitive: insensitive });
-      } catch (error) {
-        recordPathCheckError('path.identity_suffix', { path: candidate, fallback: 'retain_remaining_segments' }, error);
+      } catch {
         for (const suffix of segments.slice(i + 1)) {
           identitySegments.push(macIdentitySegment(suffix, insensitive));
         }
@@ -355,7 +278,6 @@ export function createFilesystemPath(
       }
     }
 
-    writeDiagnosticEvidence('path.volume_rules', { path: source, rules: caseRules, unicode_rule: 'NFC' });
     return `/${identitySegments.join('/')}`;
   }
 
@@ -368,8 +290,7 @@ export function createFilesystemPath(
         directory = path.posix.dirname(directory);
         directoryStat = await fs.promises.stat(directory);
       }
-    } catch (error) {
-      recordPathCheckError('path.volume_case', { path: directory, fallback: 'case_sensitive' }, error);
+    } catch {
       return false;
     }
     const cached = volumeCaseInsensitive.get(directoryStat.dev);
@@ -387,35 +308,29 @@ export function createFilesystemPath(
           if (await sameFilesystemAliasAsync(
             path.posix.join(cursor, entry),
             path.posix.join(cursor, alias),
-            false,
           )) {
             volumeCaseInsensitive.set(device, true);
-            writeDiagnosticEvidence('path.volume_case', { path: directory, device, case_insensitive: true, source: 'observed_alias' });
             return true;
           }
         }
         if (inspectedAlias) {
           volumeCaseInsensitive.set(device, false);
-          writeDiagnosticEvidence('path.volume_case', { path: directory, device, case_insensitive: false, source: 'observed_distinct_entries' });
           return false;
         }
-      } catch (error) {
-        recordPathCheckError('path.volume_case_probe', { path: cursor, syscall: 'readdir', fallback: 'case_sensitive' }, error);
+      } catch {
         break;
       }
       const parent = path.posix.dirname(cursor);
       if (parent === cursor) break;
       try {
         if ((await fs.promises.stat(parent)).dev !== device) break;
-      } catch (error) {
-        recordPathCheckError('path.volume_case_probe', { path: parent, syscall: 'stat', fallback: 'case_sensitive' }, error);
+      } catch {
         break;
       }
       cursor = parent;
     }
 
     volumeCaseInsensitive.set(device, false);
-    writeDiagnosticEvidence('path.volume_case', { path: directory, device, case_insensitive: false, source: 'fallback_unproven' });
     return false;
   }
 
@@ -424,21 +339,14 @@ export function createFilesystemPath(
       identityAsync(root),
       identityAsync(candidate),
     ]);
-    const matches = candidateKey === rootKey || candidateKey.startsWith(childPrefix(rootKey));
-    writeDiagnosticEvidence('path.contains', { root, candidate, root_identity: rootKey, candidate_identity: candidateKey, matches, platform });
-    return matches;
+    return candidateKey === rootKey || candidateKey.startsWith(childPrefix(rootKey));
   }
 
   async function equalAsync(a: string, b: string): Promise<boolean> {
     const quick = lexicalEquality(a, b);
-    if (quick !== undefined) {
-      writeDiagnosticEvidence('path.equal', { a, b, matches: quick, rule: 'lexical_fast_path', platform });
-      return quick;
-    }
+    if (quick !== undefined) return quick;
     const [aKey, bKey] = await Promise.all([identityAsync(a), identityAsync(b)]);
-    const matches = aKey === bKey;
-    writeDiagnosticEvidence('path.equal', { a, b, a_identity: aKey, b_identity: bKey, matches, rule: 'volume_identity', platform });
-    return matches;
+    return aKey === bKey;
   }
 
   function relative(root: string, candidate: string): string | null {
@@ -488,16 +396,13 @@ export function createFilesystemPath(
       try {
         const found = matchingExistingEntry(cursor, segment, platform === 'darwin');
         if (found) spelling = found;
-      } catch (error) {
-        recordPathCheckError('path.canonical_component', { path: pathApi.join(cursor, segment), fallback: 'caller_spelling' }, error);
+      } catch {
         // A create target may have a missing suffix. Preserve caller spelling.
       }
       canonical.push(spelling);
       cursor = pathApi.join(cursor, spelling);
     }
-    const result = canonical.join('/');
-    writeDiagnosticEvidence('path.canonical_relative', { root, relative_path: relativePath, canonical_relative: result, platform });
-    return result;
+    return canonical.join('/');
   }
 
   function canonicalCreatableRelative(root: string, relativePath: string): string {
@@ -513,47 +418,44 @@ export function createFilesystemPath(
     relativePath: string,
     options: ResolveUnderOptions = {},
   ): string {
-    return writeDiagnosticStep('path_resolution', 'path.resolve_under', () => {
-      const access = options.access ?? 'lexical';
-      const label = options.label ?? 'path';
-      const rootSource = absolute(root);
-      const resolvedRelative = access === 'lexical'
-        ? relativePath
-        : access === 'creatable'
-          ? canonicalCreatableRelative(rootSource, relativePath)
-          : canonicalRelative(rootSource, relativePath);
-      const targetSource = joinLexically(rootSource, resolvedRelative);
-      const rootNative = toNative(rootSource, platform);
-      const targetNative = toNative(targetSource, platform);
-      writeDiagnosticEvidence('path.resolve_under.inputs', { root, relative_path: relativePath, root_source: rootSource, target_source: targetSource, root_native: rootNative, target_native: targetNative, access, platform });
-      if (access === 'lexical') return targetSource;
+    const access = options.access ?? 'lexical';
+    const label = options.label ?? 'path';
+    const rootSource = absolute(root);
+    const resolvedRelative = access === 'lexical'
+      ? relativePath
+      : access === 'creatable'
+        ? canonicalCreatableRelative(rootSource, relativePath)
+        : canonicalRelative(rootSource, relativePath);
+    const targetSource = joinLexically(rootSource, resolvedRelative);
+    const rootNative = toNative(rootSource, platform);
+    const targetNative = toNative(targetSource, platform);
+    if (access === 'lexical') return targetSource;
 
-      const rootReal = observePathCheck('path.realpath', { path: rootNative, syscall: 'realpath', mode: 'sync' }, () => fs.realpathSync.native(rootNative));
-      if (access === 'existing') {
-        const targetReal = observePathCheck('path.realpath', { path: targetNative, syscall: 'realpath', mode: 'sync' }, () => fs.realpathSync.native(targetNative));
-        if (!contains(rootReal, targetReal)) {
-          throw pathError(`${label} escapes folder through symlink`, 'PATH_SYMLINK_ESCAPE');
-        }
-        return targetSource;
-      }
-
-      // Start at the target itself. If it already exists as a symlink, checking
-      // only its parent would approve a subsequent write that follows outside
-      // the folder. Missing suffixes naturally walk up to their first existing
-      // ancestor.
-      let probe = targetNative;
-      while (!observePathCheck('path.exists', { path: probe, syscall: 'existsSync', errors_available: false }, () => fs.existsSync(probe))) {
-        const parent = pathApi.dirname(probe);
-        if (parent === probe) break;
-        probe = parent;
-      }
-      if (!contains(rootNative, probe)) throw pathError(`${label} escapes folder`, 'PATH_OUTSIDE_ROOT');
-      const probeReal = observePathCheck('path.realpath', { path: probe, syscall: 'realpath', mode: 'sync' }, () => fs.realpathSync.native(probe));
-      if (!contains(rootReal, probeReal)) {
+    const rootReal = fs.realpathSync.native(rootNative);
+    if (access === 'existing') {
+      const targetReal = fs.realpathSync.native(targetNative);
+      if (!contains(rootReal, targetReal)) {
         throw pathError(`${label} escapes folder through symlink`, 'PATH_SYMLINK_ESCAPE');
       }
       return targetSource;
-    });
+    }
+
+    // Start at the target itself. If it already exists as a symlink, checking
+    // only its parent would approve a subsequent write that follows outside
+    // the folder. Missing suffixes naturally walk up to their first existing
+    // ancestor.
+    let probe = targetNative;
+    while (!fs.existsSync(probe)) {
+      const parent = pathApi.dirname(probe);
+      if (parent === probe) break;
+      probe = parent;
+    }
+    if (!contains(rootNative, probe)) throw pathError(`${label} escapes folder`, 'PATH_OUTSIDE_ROOT');
+    const probeReal = fs.realpathSync.native(probe);
+    if (!contains(rootReal, probeReal)) {
+      throw pathError(`${label} escapes folder through symlink`, 'PATH_SYMLINK_ESCAPE');
+    }
+    return targetSource;
   }
 
   // --- Async mirrors for the request-handling path -------------------------
@@ -575,16 +477,13 @@ export function createFilesystemPath(
       try {
         const found = await matchingExistingEntryAsync(cursor, segment, platform === 'darwin');
         if (found) spelling = found;
-      } catch (error) {
-        recordPathCheckError('path.canonical_component', { path: pathApi.join(cursor, segment), fallback: 'caller_spelling' }, error);
+      } catch {
         // A create target may have a missing suffix. Preserve caller spelling.
       }
       canonical.push(spelling);
       cursor = pathApi.join(cursor, spelling);
     }
-    const result = canonical.join('/');
-    writeDiagnosticEvidence('path.canonical_relative', { root, relative_path: relativePath, canonical_relative: result, platform });
-    return result;
+    return canonical.join('/');
   }
 
   async function canonicalCreatableRelativeAsync(root: string, relativePath: string): Promise<string> {
@@ -600,47 +499,44 @@ export function createFilesystemPath(
     relativePath: string,
     options: ResolveUnderOptions = {},
   ): Promise<string> {
-    return writeDiagnosticStep('path_resolution', 'path.resolve_under', async () => {
-      const access = options.access ?? 'lexical';
-      const label = options.label ?? 'path';
-      const rootSource = absolute(root);
-      const resolvedRelative = access === 'lexical'
-        ? relativePath
-        : access === 'creatable'
-          ? await canonicalCreatableRelativeAsync(rootSource, relativePath)
-          : await canonicalRelativeAsync(rootSource, relativePath);
-      const targetSource = joinLexically(rootSource, resolvedRelative);
-      const rootNative = toNative(rootSource, platform);
-      const targetNative = toNative(targetSource, platform);
-      writeDiagnosticEvidence('path.resolve_under.inputs', { root, relative_path: relativePath, root_source: rootSource, target_source: targetSource, root_native: rootNative, target_native: targetNative, access, platform });
-      if (access === 'lexical') return targetSource;
+    const access = options.access ?? 'lexical';
+    const label = options.label ?? 'path';
+    const rootSource = absolute(root);
+    const resolvedRelative = access === 'lexical'
+      ? relativePath
+      : access === 'creatable'
+        ? await canonicalCreatableRelativeAsync(rootSource, relativePath)
+        : await canonicalRelativeAsync(rootSource, relativePath);
+    const targetSource = joinLexically(rootSource, resolvedRelative);
+    const rootNative = toNative(rootSource, platform);
+    const targetNative = toNative(targetSource, platform);
+    if (access === 'lexical') return targetSource;
 
-      const rootReal = await realpathNativeAsync(rootNative);
-      if (access === 'existing') {
-        const targetReal = await realpathNativeAsync(targetNative);
-        if (!(await containsAsync(rootReal, targetReal))) {
-          throw pathError(`${label} escapes folder through symlink`, 'PATH_SYMLINK_ESCAPE');
-        }
-        return targetSource;
-      }
-
-      // Start at the target itself. If it already exists as a symlink, checking
-      // only its parent would approve a subsequent write that follows outside
-      // the folder. Missing suffixes naturally walk up to their first existing
-      // ancestor.
-      let probe = targetNative;
-      while (!(await existsAsync(probe))) {
-        const parent = pathApi.dirname(probe);
-        if (parent === probe) break;
-        probe = parent;
-      }
-      if (!(await containsAsync(rootNative, probe))) throw pathError(`${label} escapes folder`, 'PATH_OUTSIDE_ROOT');
-      const probeReal = await realpathNativeAsync(probe);
-      if (!(await containsAsync(rootReal, probeReal))) {
+    const rootReal = await realpathNativeAsync(rootNative);
+    if (access === 'existing') {
+      const targetReal = await realpathNativeAsync(targetNative);
+      if (!(await containsAsync(rootReal, targetReal))) {
         throw pathError(`${label} escapes folder through symlink`, 'PATH_SYMLINK_ESCAPE');
       }
       return targetSource;
-    });
+    }
+
+    // Start at the target itself. If it already exists as a symlink, checking
+    // only its parent would approve a subsequent write that follows outside
+    // the folder. Missing suffixes naturally walk up to their first existing
+    // ancestor.
+    let probe = targetNative;
+    while (!(await existsAsync(probe))) {
+      const parent = pathApi.dirname(probe);
+      if (parent === probe) break;
+      probe = parent;
+    }
+    if (!(await containsAsync(rootNative, probe))) throw pathError(`${label} escapes folder`, 'PATH_OUTSIDE_ROOT');
+    const probeReal = await realpathNativeAsync(probe);
+    if (!(await containsAsync(rootReal, probeReal))) {
+      throw pathError(`${label} escapes folder through symlink`, 'PATH_SYMLINK_ESCAPE');
+    }
+    return targetSource;
   }
 
   return {
@@ -741,28 +637,21 @@ function swapAsciiLetterCase(input: string): string {
   return input;
 }
 
-function sameFilesystemEntry(a: string, b: string, includePaths = true): boolean {
+function sameFilesystemEntry(a: string, b: string): boolean {
   try {
     const aStat = fs.statSync(a);
     const bStat = fs.statSync(b);
-    const same = aStat.dev === bStat.dev && aStat.ino === bStat.ino;
-    if (includePaths) writeDiagnosticEvidence('path.same_entry', { a, b, a_device: aStat.dev, b_device: bStat.dev, a_inode: aStat.ino, b_inode: bStat.ino, same });
-    return same;
-  } catch (error) {
-    recordPathCheckError('path.same_entry', includePaths ? { a, b, fallback: 'not_same' } : { purpose: 'volume_case_probe', paths: 'unrelated_entries_omitted', fallback: 'not_same' }, error);
+    return aStat.dev === bStat.dev && aStat.ino === bStat.ino;
+  } catch {
     return false;
   }
 }
 
-function sameFilesystemAlias(a: string, b: string, includePaths = true): boolean {
-  if (!sameFilesystemEntry(a, b, includePaths)) return false;
+function sameFilesystemAlias(a: string, b: string): boolean {
+  if (!sameFilesystemEntry(a, b)) return false;
   try {
-    const aReal = fs.realpathSync.native(a), bReal = fs.realpathSync.native(b);
-    const same = aReal === bReal;
-    if (includePaths) writeDiagnosticEvidence('path.same_alias', { a, b, a_realpath: aReal, b_realpath: bReal, same });
-    return same;
-  } catch (error) {
-    recordPathCheckError('path.same_alias', includePaths ? { a, b, fallback: 'not_same' } : { purpose: 'volume_case_probe', paths: 'unrelated_entries_omitted', fallback: 'not_same' }, error);
+    return fs.realpathSync.native(a) === fs.realpathSync.native(b);
+  } catch {
     return false;
   }
 }
@@ -771,8 +660,7 @@ function matchingExistingEntry(cursor: string, segment: string, verifyAlias: boo
   let entries: string[];
   try {
     entries = fs.readdirSync(cursor);
-  } catch (error) {
-    recordPathCheckError('path.canonical_readdir', { path: cursor, syscall: 'readdir', fallback: 'caller_spelling' }, error);
+  } catch {
     return undefined;
   }
   const exact = entries.find((entry) => entry === segment);
@@ -788,37 +676,28 @@ function matchingExistingEntry(cursor: string, segment: string, verifyAlias: boo
 
 async function existsAsync(target: string): Promise<boolean> {
   try {
-    await observePathCheckAsync('path.exists', { path: target, syscall: 'access', mode: 'async', fallback_on_error: 'not_exists' }, () => fs.promises.access(target));
+    await fs.promises.access(target);
     return true;
   } catch {
     return false;
   }
 }
 
-async function sameFilesystemEntryAsync(a: string, b: string, includePaths = true): Promise<boolean> {
+async function sameFilesystemEntryAsync(a: string, b: string): Promise<boolean> {
   try {
     const [aStat, bStat] = await Promise.all([fs.promises.stat(a), fs.promises.stat(b)]);
-    const same = aStat.dev === bStat.dev && aStat.ino === bStat.ino;
-    if (includePaths) writeDiagnosticEvidence('path.same_entry', { a, b, a_device: aStat.dev, b_device: bStat.dev, a_inode: aStat.ino, b_inode: bStat.ino, same });
-    return same;
-  } catch (error) {
-    recordPathCheckError('path.same_entry', includePaths ? { a, b, fallback: 'not_same' } : { purpose: 'volume_case_probe', paths: 'unrelated_entries_omitted', fallback: 'not_same' }, error);
+    return aStat.dev === bStat.dev && aStat.ino === bStat.ino;
+  } catch {
     return false;
   }
 }
 
-async function sameFilesystemAliasAsync(a: string, b: string, includePaths = true): Promise<boolean> {
-  if (!(await sameFilesystemEntryAsync(a, b, includePaths))) return false;
+async function sameFilesystemAliasAsync(a: string, b: string): Promise<boolean> {
+  if (!(await sameFilesystemEntryAsync(a, b))) return false;
   try {
-    const [aReal, bReal] = await Promise.all([
-      includePaths ? realpathNativeAsync(a) : new Promise<string>((resolve, reject) => fs.realpath.native(a, (error, value) => error ? reject(error) : resolve(value))),
-      includePaths ? realpathNativeAsync(b) : new Promise<string>((resolve, reject) => fs.realpath.native(b, (error, value) => error ? reject(error) : resolve(value))),
-    ]);
-    const same = aReal === bReal;
-    if (includePaths) writeDiagnosticEvidence('path.same_alias', { a, b, a_realpath: aReal, b_realpath: bReal, same });
-    return same;
-  } catch (error) {
-    recordPathCheckError('path.same_alias', includePaths ? { a, b, fallback: 'not_same' } : { purpose: 'volume_case_probe', paths: 'unrelated_entries_omitted', fallback: 'not_same' }, error);
+    const [aReal, bReal] = await Promise.all([realpathNativeAsync(a), realpathNativeAsync(b)]);
+    return aReal === bReal;
+  } catch {
     return false;
   }
 }
@@ -831,8 +710,7 @@ async function matchingExistingEntryAsync(
   let entries: string[];
   try {
     entries = await fs.promises.readdir(cursor);
-  } catch (error) {
-    recordPathCheckError('path.canonical_readdir', { path: cursor, syscall: 'readdir', fallback: 'caller_spelling' }, error);
+  } catch {
     return undefined;
   }
   const exact = entries.find((entry) => entry === segment);

@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test'
 
 import { usePreparationCommands } from '@/app/composition/commands/use-preparation-commands';
 import { PreparationError } from '@/features/preparation/test-support';
-import { useFiles, type WorkspaceRuntime } from '@/features/workspace/public';
+import { FilesError, useFiles, type WorkspaceRuntime } from '@/features/workspace/public';
 import { createWorkspaceRuntime, workspaceQueryKeys } from '@/features/workspace/test-support';
 import { preparationControlApi } from '@/test/fakes/preparation';
 import { filesApi, listing, workspaceRuntimeOptions } from '@/test/fakes/workspace';
@@ -306,6 +306,38 @@ describe('folder refresh on application focus', () => {
 
     await act(async () => failFirst?.(new PreparationError('unauthorized', 'old folder removed')));
     expect(result.current.failure).toBeNull();
+  });
+
+  it('pauses periodic polling and focus sync while the folder is scope-lost, then recovers on focus', async () => {
+    const { result, setDisk, control, files } = mount();
+    await advance();
+    vi.mocked(files.load).mockRejectedValue(
+      new FilesError('scope-lost', 'This project is no longer available in this window.'),
+    );
+
+    // First 5s tick observes the missing folder and enters scope-lost.
+    await advance(5_001);
+    const loadsAfterLoss = vi.mocked(files.load).mock.calls.length;
+
+    // Subsequent 5s ticks stay quiet instead of spamming the host.
+    await advance(20_001);
+    expect(files.load).toHaveBeenCalledTimes(loadsAfterLoss);
+
+    // Focusing while still missing checks the listing once without firing sync.
+    await focus();
+    expect(files.load).toHaveBeenCalledTimes(loadsAfterLoss + 1);
+    expect(control.sync).not.toHaveBeenCalled();
+
+    // Once the directory returns, focusing recovers the listing and resumes polling.
+    const recovered = listing(['returned.md']);
+    setDisk(recovered);
+    vi.mocked(files.load).mockImplementation(async () => recovered);
+    await focus();
+    expect(result.current.listing?.files.map((file) => file.path)).toEqual(['returned.md']);
+
+    const loadsAfterRecovery = vi.mocked(files.load).mock.calls.length;
+    await advance(5_001);
+    expect(files.load).toHaveBeenCalledTimes(loadsAfterRecovery + 1);
   });
 
   it('removes its focus listener and polling on unmount', async () => {

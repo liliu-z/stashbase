@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 
-const inputs = ['python/requirements.txt', 'python/requirements-extract.txt', 'python/build-requirements.txt'];
+const inputs = ['python/requirements-extract.txt', 'python/build-requirements.txt'];
 const digest = createHash('sha256');
 for (const file of inputs) digest.update(file).update('\0').update(fs.readFileSync(file)).update('\0');
 const stamp = `# requirements-sha256: ${digest.digest('hex')}`;

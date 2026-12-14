@@ -984,18 +984,34 @@ test('Codex carries native session grants, MCP approval choices, and Turbo auto-
   assert.deepEqual(fallbackSession.permission.approvalScopes, ['session']);
   assert.deepEqual(fallbackSession.result, { action: 'accept', content: null, _meta: null });
 
-  // In Turbo mode, Codex approvals are accepted without emitting permission cards.
+  // Switching to Turbo from an approval card approves pending cards immediately and stops prompts for the rest of the turn.
+  const midTurnIdA = ++sequence;
+  const midTurnIdB = ++sequence;
+  native.proc.stdout.write(`${JSON.stringify({ id: midTurnIdA, method: 'item/commandExecution/requestApproval', params: { threadId: 'thread-1', turnId: 'turn-1', itemId: `item-${midTurnIdA}`, command: 'npm test' } })}\n`);
+  native.proc.stdout.write(`${JSON.stringify({ id: midTurnIdB, method: 'item/commandExecution/requestApproval', params: { threadId: 'thread-1', turnId: 'turn-1', itemId: `item-${midTurnIdB}`, command: 'npm run build' } })}\n`);
+  await settle();
+  const pendingCards = ws.sent.map(value => JSON.parse(value)).filter(event => event.t === 'permission');
+  ws.emit('message', JSON.stringify({ t: 'permission-reply', id: pendingCards.at(-2).id, allow: true, switchToTurbo: true }));
+  await settle();
+  assert.deepEqual(native.responses.find(response => response.id === midTurnIdA)?.result, { decision: 'accept' });
+  assert.deepEqual(native.responses.find(response => response.id === midTurnIdB)?.result, { decision: 'accept' });
+  assert.deepEqual(ws.sent.map(value => JSON.parse(value)).filter(event => event.t === 'access-mode').at(-1), { t: 'access-mode', mode: 'turbo' });
+
+  const cardsAfterSwitch = ws.sent.map(value => JSON.parse(value)).filter(event => event.t === 'permission').length;
+  const sameTurnTurboId = ++sequence;
+  native.proc.stdout.write(`${JSON.stringify({ id: sameTurnTurboId, method: 'item/commandExecution/requestApproval', params: { threadId: 'thread-1', turnId: 'turn-1', itemId: 'item-same-turn-turbo', command: 'rm -rf tmp' } })}\n`);
+  await settle();
+  assert.deepEqual(native.responses.find(response => response.id === sameTurnTurboId)?.result, { decision: 'accept' });
+  assert.equal(ws.sent.map(value => JSON.parse(value)).filter(event => event.t === 'permission').length, cardsAfterSwitch);
+
+  // Next turn starts directly in Turbo with dangerFullAccess.
   emitCodexTurnCompleted(native.proc, 'turn-1', 'completed');
   await settle();
-  ws.emit('message', JSON.stringify({ t: 'set-mode', mode: 'turbo' }));
   ws.emit('message', JSON.stringify({ t: 'prompt', text: 'Run without prompts' }));
   await settle();
-  const cardsBeforeTurbo = ws.sent.map(value => JSON.parse(value)).filter(event => event.t === 'permission').length;
-  const turboId = ++sequence;
-  native.proc.stdout.write(`${JSON.stringify({ id: turboId, method: 'item/commandExecution/requestApproval', params: { threadId: 'thread-1', turnId: 'turn-1', itemId: 'item-turbo', command: 'rm -rf tmp' } })}\n`);
-  await settle();
-  assert.deepEqual(native.responses.find(response => response.id === turboId)?.result, { decision: 'accept' });
-  assert.equal(ws.sent.map(value => JSON.parse(value)).filter(event => event.t === 'permission').length, cardsBeforeTurbo);
+  const nextTurnStart = native.requests.filter(request => request.method === 'turn/start').at(-1);
+  assert.equal(nextTurnStart?.params?.approvalPolicy, 'never');
+  assert.deepEqual(nextTurnStart?.params?.sandboxPolicy, { type: 'dangerFullAccess' });
 });
 
 test('Codex Edit auto-accepts only physical file-change grants inside the open folder', () => {

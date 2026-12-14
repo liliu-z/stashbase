@@ -1192,7 +1192,7 @@ test('window retirement cancels each runtime turn while an unexpected socket los
         : runtime === 'antigravity' ? new AntigravitySession(ws, windowId, undefined, undefined, undefined, undefined, undefined)
         : new OpenCodePanelSession(ws, { windowId, folder: '/workspace' }, {
           models: async () => [], client: async () => new Promise<never>(() => {}),
-          beginTurn() {}, endTurn() {}, complete: async () => '',
+          beginTurn() {}, endTurn() {},
           onExit: () => () => {}, close: async () => {},
         });
       const turn_id = crypto.randomUUID();

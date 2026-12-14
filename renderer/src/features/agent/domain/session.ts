@@ -242,6 +242,7 @@ export function transitionAgentSession(
           action.toolUseId,
           action.allow,
           action.answers,
+          action.switchToTurbo,
         ),
       };
     case 'settle-turn': {

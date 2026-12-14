@@ -2,7 +2,7 @@
  *  folders, the three ways to add one, and the Gallery band the caller
  *  composes in. */
 import { useQuery } from '@tanstack/react-query';
-import { FolderDown, LoaderCircle, Plus } from 'lucide-react';
+import { ChevronRight, FolderOpen, LoaderCircle, Plus } from 'lucide-react';
 import type { ReactNode } from 'react';
 
 import { Button } from '@/components/ui/button';
@@ -17,13 +17,14 @@ import type { ProjectEntry } from '@/features/workspace/hooks/use-project-entry'
 import { useRemoveFolder } from '@/features/workspace/hooks/use-remove-folder';
 import { useRevealFolder } from '@/features/workspace/hooks/use-reveal-folder';
 import { focusRing } from '@/lib/focus-ring';
-import { useShape } from '@/lib/shape-context';
+import { useSize } from '@/lib/size-context';
 import { cn } from '@/lib/utils';
 import { Logo } from '@/shared/brand/logo';
 import { FailureLine } from '@/shared/ui/failure-notice';
 
 import { FolderDropOverlay } from './folder-drop-overlay';
 import { FramedColumn } from './framed-column';
+import newProjectIllustration from './new-project-illustration.webp';
 import { RecentProjects } from './recent-projects';
 import { RemoveFolderDialog } from './remove-folder-dialog';
 
@@ -39,6 +40,21 @@ export interface ProjectWelcomeProps {
   revealLabel?: string;
 }
 
+/** Hand-drawn stationery spot illustration matching the Template covers
+ *  (warm golden-ochre folder, cobalt pen, and pine completion mark). */
+function NewProjectIllustration() {
+  return (
+    <img
+      alt=""
+      aria-hidden="true"
+      className="pointer-events-none mr-5 hidden h-[92px] w-[94px] shrink-0 object-contain opacity-[0.82] brightness-[1.03] saturate-[0.72] select-none @min-[24rem]:block"
+      decoding="async"
+      draggable={false}
+      src={newProjectIllustration}
+    />
+  );
+}
+
 export function ProjectWelcome({
   api,
   entry: folders,
@@ -50,7 +66,7 @@ export function ProjectWelcome({
   const project = useQuery(projectQuery(api));
   const removal = useRemoveFolder(api, lifecycle);
   const reveal = useRevealFolder(api);
-  const shape = useShape();
+  const sizeClasses = useSize();
   const importDialog = folders.importDialog;
   const drop = useFolderDrop({
     disabled:
@@ -87,37 +103,34 @@ export function ProjectWelcome({
   return (
     <>
       <div className="relative flex h-full flex-col" {...drop.handlers} ref={drop.surfaceRef}>
-        <div className="flex h-full flex-col overflow-y-auto px-6 py-11">
+        <div className="flex h-full flex-col overflow-y-auto px-6 py-10">
           <main className="@container my-auto flex w-full flex-col items-center">
-            {/* The mark is a lockup, not a paragraph: name on one line, tagline
-             * on one line. The measure is wide enough for the tagline to stay
-             * single at the default size, so a centered two-line block never
-             * argues with the hard left edge below it. */}
+            {/* The mark is a lockup, not a paragraph: tight SVG viewBox removes
+             * asymmetric left/right padding and cap/baseline trimming levels
+             * both halves cleanly over the tagline below. */}
             <div className="flex w-full max-w-2xl flex-col items-center text-center">
-              <div className="flex items-center gap-3">
-                <Logo aria-hidden="true" className="size-10" />
-                <h1 className="brand-wordmark text-display">StashBase</h1>
+              <div className="flex items-center gap-2">
+                <Logo
+                  aria-hidden="true"
+                  className="h-5 w-auto shrink-0"
+                  strokeScale={1.1}
+                  viewBox="88 47 352 392"
+                />
+                <h1 className="brand-wordmark text-display leading-none [text-box:trim-both_cap_alphabetic]">
+                  StashBase
+                </h1>
               </div>
-              <p className="mt-3 text-body leading-relaxed text-muted-foreground">
-                Stop re-explaining your work to AI. See your files update right beside chat.
+              <p className="mt-2.5 text-body leading-relaxed text-muted-foreground">
+                Set up your workspace once. Reuse it every time.
               </p>
             </div>
 
-            <section aria-label="Choose a project" className="mt-10 w-full max-w-5xl">
-              <div className="grid grid-cols-1 gap-6 @min-[44rem]:grid-cols-2">
-                <FramedColumn title="Get started">
-                  <ul
-                    aria-label="Add a project"
-                    className="@container grid flex-1 grid-cols-1 gap-4 @min-[24rem]:grid-cols-[1.25fr_1fr]"
-                  >
-                    <li className="flex flex-col justify-center py-6 pr-3 pl-5">
-                      <p className="text-body font-medium text-foreground">
-                        A structured folder in one click
-                      </p>
-                      <p className="mt-1 text-caption leading-relaxed text-muted-foreground">
-                        Then set up your context in chat.
-                      </p>
-                      <div className="mt-4">
+            <section aria-label="Choose a project" className="mt-9 w-full max-w-5xl">
+              <div className="grid grid-cols-1 gap-5 @min-[44rem]:grid-cols-2">
+                <FramedColumn title="Start a project">
+                  <ul aria-label="Add a project" className="@container flex flex-1 flex-col">
+                    <li className="flex flex-1 items-center justify-between gap-6 px-5 py-3">
+                      <div className="min-w-0">
                         <Button
                           aria-label="Create a project"
                           disabled={folders.isPending}
@@ -125,41 +138,55 @@ export function ProjectWelcome({
                           onClick={folders.create}
                           size="compact"
                         >
-                          Create project
+                          New project
                         </Button>
+                        <p className="mt-4 text-caption leading-relaxed text-muted-foreground">
+                          Create a structured folder in one click.
+                          <br />
+                          Tell your agent about your work in chat.
+                        </p>
                       </div>
+                      <NewProjectIllustration />
                     </li>
-                    <li className="mx-3.5 mb-3.5 flex @min-[24rem]:my-3.5 @min-[24rem]:mr-3.5 @min-[24rem]:ml-0">
+                    <li className="px-2 pb-2.5">
+                      <div className="mx-3 mb-2 border-t border-border/60" />
                       <button
                         aria-label="Open a project"
                         className={cn(
-                          'flex flex-1 cursor-pointer flex-col items-center justify-center gap-2 border border-dashed border-foreground/20 bg-surface-1/60 px-4 py-6 text-center transition-colors duration-fast outline-none hover:border-foreground/35 hover:bg-hover disabled:pointer-events-none disabled:opacity-50',
-                          shape.panel,
+                          'group flex h-10 w-full cursor-pointer items-center justify-between gap-3 px-3 text-left transition-colors duration-fast outline-none hover:bg-hover disabled:pointer-events-none disabled:opacity-50',
+                          sizeClasses.radius,
                           focusRing(),
                         )}
                         disabled={folders.isPending}
                         onClick={folders.open}
                         type="button"
                       >
-                        {opening ? (
-                          <LoaderCircle
-                            aria-hidden="true"
-                            className="size-5 text-muted-foreground motion-safe:animate-spin"
-                            strokeWidth={1.5}
-                          />
-                        ) : (
-                          <FolderDown
-                            aria-hidden="true"
-                            className="size-5 text-muted-foreground"
-                            strokeWidth={1.5}
-                          />
-                        )}
-                        <span className="flex flex-col gap-0.5">
-                          <span className="text-caption font-medium text-foreground">
+                        <span className="flex min-w-0 items-center gap-2">
+                          {opening ? (
+                            <LoaderCircle
+                              aria-hidden="true"
+                              className="size-3.5 shrink-0 text-muted-foreground motion-safe:animate-spin"
+                              strokeWidth={1.5}
+                            />
+                          ) : (
+                            <FolderOpen
+                              aria-hidden="true"
+                              className="size-3.5 shrink-0 text-muted-foreground transition-colors duration-fast group-hover:text-foreground"
+                              strokeWidth={1.5}
+                            />
+                          )}
+                          <span className="truncate text-caption font-medium text-foreground">
                             Open existing folder
                           </span>
-                          <span className="text-caption text-muted-foreground">or drop here</span>
+                          <span className="truncate text-caption text-muted-foreground">
+                            or drop here
+                          </span>
                         </span>
+                        <ChevronRight
+                          aria-hidden="true"
+                          className="size-3.5 shrink-0 text-muted-foreground/60 transition-[color,transform] duration-fast group-hover:translate-x-0.5 group-hover:text-foreground"
+                          strokeWidth={1.5}
+                        />
                       </button>
                     </li>
                   </ul>
@@ -178,6 +205,7 @@ export function ProjectWelcome({
                   revealLabel={revealLabel}
                 />
               </div>
+
               {folders.failure && (
                 <FailureLine className="mt-3" tone="input">
                   {folders.failure}
@@ -196,12 +224,14 @@ export function ProjectWelcome({
             </section>
 
             {gallery && (
-              <section className="mt-10 w-full max-w-5xl">
-                <h2 className="text-title font-medium">Explore the Gallery</h2>
-                <p className="mt-1 text-body leading-relaxed text-muted-foreground">
-                  Find ideas for your own workflow.
-                </p>
-                <div className="mt-4">{gallery}</div>
+              <section className="mt-9 w-full max-w-5xl">
+                <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5">
+                  <h2 className="text-subtitle font-medium text-foreground">Templates</h2>
+                  <p className="text-caption text-muted-foreground">
+                    Use one or more in a project.
+                  </p>
+                </div>
+                <div className="mt-3.5">{gallery}</div>
               </section>
             )}
           </main>

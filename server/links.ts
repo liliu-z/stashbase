@@ -55,9 +55,7 @@ export interface RenameEntry {
 }
 
 interface CascadeResult {
-  /** Files whose contents were rewritten + saved to disk. Caller is
-   *  responsible for re-indexing — `indexer.upsertFile` per entry, or
-   *  bundled into whatever follow-up sync the route runs. */
+  /** Files whose contents were rewritten + saved to disk. */
   updated: Array<{ name: string; changes: number }>;
   /** Files that failed to read / write. */
   failed: Array<{ name: string; error: string }>;

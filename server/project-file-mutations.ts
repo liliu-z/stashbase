@@ -8,7 +8,6 @@ import { saveTextFileContent } from './file-save.ts';
 import {
   deleteFileAsync,
   pathExistsAsync,
-  readTextAsync,
   renameOnDiskAsync,
   planBundleRenameAsync,
 } from './active-file-operations.ts';
@@ -16,7 +15,7 @@ import { filesystemPath } from './filesystem-path.ts';
 import { isSameExistingPathAsync, resolveSafe, resolveSafeAsync } from './file-paths.ts';
 import { runWithFolderRoot } from './folder.ts';
 import { detectFormat, detectViewerFormat, isConvertibleSource } from './format.ts';
-import { contentSizeError, isRetrievalEligiblePath, shouldIndexFilePath } from './indexable.ts';
+import { isRetrievalEligiblePath } from './indexable.ts';
 import {
   normalizeProjectFilePath,
   routeError,
@@ -25,11 +24,8 @@ import {
 } from './project-file-access.ts';
 import { readProjectFile } from './project-file-reader.ts';
 import { applyRenamePlanAsync, planRenameLinksAsync, type RenameEntry } from './links.ts';
-import { errorCode, errorMessage, logger } from './log.ts';
-import { indexer } from './state.ts';
+import { errorCode, logger } from './log.ts';
 import { noteTreeChanged } from './watcher.ts';
-import { isWriteDiagnosticActive, writeDiagnosticEvidence, writeDiagnosticStep } from './write-diagnostic-context.ts';
-import { writeDiagnosticTextMetrics } from './write-diagnostic-text.ts';
 import { fileChanged } from './text-file-transaction.ts';
 
 const log = logger('project-file-mutations');
@@ -40,10 +36,8 @@ export async function writeProjectFile(
   opts: { baseVersion?: string } = {},
 ): Promise<{ path: string; version?: string; indexWarning?: string; changed: boolean }> {
   const target = await normalizeProjectFilePath(rawPath);
-  writeDiagnosticStep('validation', 'validate_write_target_and_text', () => {
-    validateProjectWritableFolderRel(target.folderRel);
-    validateProjectTextMutation(content);
-  }, { content: writeDiagnosticTextMetrics(content) });
+  validateProjectWritableFolderRel(target.folderRel);
+  validateProjectTextMutation(content);
   return runWithFolderRoot(target.folderRoot, async () => {
     const result = await saveTextFileContent(target.folderRel, content, opts);
     return { path: target.abs, version: result.version, indexWarning: result.indexWarning, changed: result.changed };
@@ -57,61 +51,34 @@ export async function editProjectFile(
   opts: { replaceAll?: boolean; baseVersion?: string } = {},
 ): Promise<{ path: string; replacements: number; version?: string; indexWarning?: string; changed: boolean }> {
   const current = await readProjectFile(rawPath);
-  const { next, replacements } = writeDiagnosticStep('edit_match', 'match_edit_text', () => {
-    if (current.derived) {
-      throw routeError('edit_file cannot edit derived PDF, DOCX, XLSX or ODS text; create or edit a UTF-8 text source file instead', 415, 'UNSUPPORTED_FORMAT');
-    }
-    if (current.readOnly) {
-      throw routeError(
-        `edit_file cannot edit read-only ${current.encoding ?? 'non-UTF-8'} files; StashBase only edits UTF-8 text files`,
-        415,
-        'UNSUPPORTED_ENCODING',
-      );
-    }
-    if (opts.baseVersion !== undefined && opts.baseVersion !== current.version) {
-      throw fileChanged(current.version ?? null);
-    }
-    const count = oldText ? countOccurrences(current.content, oldText) : Number(current.content === '');
-    // These comparisons explain a refused literal edit; they never authorize a
-    // replacement or retain either string in the diagnostic attachment.
-    let normalizedCounts: Record<string, number> | null = null;
-    if (count === 0 && oldText && isWriteDiagnosticActive()) {
-      const normalizeLines = (text: string) => text.replace(/\r\n?/g, '\n');
-      const sourceNfc = current.content.normalize('NFC');
-      const needleNfc = oldText.normalize('NFC');
-      normalizedCounts = {
-        nfc: countOccurrences(sourceNfc, needleNfc),
-        line_endings: countOccurrences(normalizeLines(current.content), normalizeLines(oldText)),
-        nfc_and_line_endings: countOccurrences(normalizeLines(sourceNfc), normalizeLines(needleNfc)),
-      };
-    }
-    writeDiagnosticEvidence('edit_match_result', {
-      match_count: count,
-      replace_all: opts.replaceAll === true,
-      comparison: 'literal_utf16',
-      normalization_applied: 'none',
-      diagnostic_normalized_match_counts: normalizedCounts,
-      source: writeDiagnosticTextMetrics(current.content),
-      old_text: writeDiagnosticTextMetrics(oldText),
-      new_text: writeDiagnosticTextMetrics(newText),
-      read_version: current.version ?? null,
-      request_version: opts.baseVersion ?? null,
-    });
-    if (!oldText) {
-      if (count === 0) throw routeError('empty old_text only matches an empty file. Read the current file and copy the exact text to replace.', 409, 'EDIT_MISMATCH');
-      return { next: newText, replacements: 1 };
-    }
-    if (count === 0) {
-      throw routeError('old_text not found. Read the current file and copy a literal excerpt, including whitespace and line endings.', 409, 'EDIT_MISMATCH');
-    }
-    if (!opts.replaceAll && count > 1) {
-      throw routeError('old_text matched multiple times. Include surrounding text to match one occurrence. Set replace_all=true only to change every match.', 409, 'EDIT_AMBIGUOUS');
-    }
-    return {
-      next: opts.replaceAll ? current.content.split(oldText).join(newText) : current.content.replace(oldText, () => newText),
-      replacements: opts.replaceAll ? count : 1,
-    };
-  });
+  if (current.derived) {
+    throw routeError('edit_file cannot edit derived PDF, DOCX, XLSX or ODS text; create or edit a UTF-8 text source file instead', 415, 'UNSUPPORTED_FORMAT');
+  }
+  if (current.readOnly) {
+    throw routeError(
+      `edit_file cannot edit read-only ${current.encoding ?? 'non-UTF-8'} files; StashBase only edits UTF-8 text files`,
+      415,
+      'UNSUPPORTED_ENCODING',
+    );
+  }
+  if (opts.baseVersion !== undefined && opts.baseVersion !== current.version) {
+    throw fileChanged(current.version ?? null);
+  }
+  const count = oldText ? countOccurrences(current.content, oldText) : Number(current.content === '');
+  let next: string;
+  let replacements: number;
+  if (!oldText) {
+    if (count === 0) throw routeError('empty old_text only matches an empty file. Read the current file and copy the exact text to replace.', 409, 'EDIT_MISMATCH');
+    next = newText;
+    replacements = 1;
+  } else if (count === 0) {
+    throw routeError('old_text not found. Read the current file and copy a literal excerpt, including whitespace and line endings.', 409, 'EDIT_MISMATCH');
+  } else if (!opts.replaceAll && count > 1) {
+    throw routeError('old_text matched multiple times. Include surrounding text to match one occurrence. Set replace_all=true only to change every match.', 409, 'EDIT_AMBIGUOUS');
+  } else {
+    next = opts.replaceAll ? current.content.split(oldText).join(newText) : current.content.replace(oldText, () => newText);
+    replacements = opts.replaceAll ? count : 1;
+  }
   const written = await writeProjectFile(rawPath, next, { baseVersion: opts.baseVersion ?? current.version });
   return { ...written, replacements };
 }
@@ -204,73 +171,28 @@ async function moveProjectFileNow(
     }
     noteTreeChanged();
 
+    // Search reads files directly, so a move updates nothing for ordinary
+    // text. Prepared PDF/image/DOCX text is keyed by source path and must be
+    // prepared again under the new path.
     let indexWarning: string | undefined;
-    try {
-      const newPathIsRetrievalEligible = isRetrievalEligiblePath(newTarget.folderRel);
-      if (opaque) {
-        await indexer.deleteFile(oldTarget.abs).catch((err) => {
-          log.warn(`project move: failed to remove opaque source index row ${oldTarget.abs}:`, err);
-        });
-        await indexer.deleteFile(newTarget.abs).catch((err) => {
-          log.warn(`project move: failed to remove opaque target index row ${newTarget.abs}:`, err);
-        });
-      } else if (viewerOnly) {
-        clearRecord(oldTarget.abs);
-        clearRecord(newTarget.abs);
-        try { deleteDerivedForSource(oldTarget.abs); } catch (err: unknown) {
-          log.warn(`project move: old derived cleanup failed for ${oldTarget.abs}:`, err);
-        }
-        try { deleteDerivedForSource(newTarget.abs); } catch (err: unknown) {
-          log.warn(`project move: stale target derived cleanup failed for ${newTarget.abs}:`, err);
-        }
-        await indexer.deleteFile(oldTarget.abs).catch((err) => {
-          log.warn(`project move: failed to remove old source index row ${oldTarget.abs}:`, err);
-        });
-        if (newPathIsRetrievalEligible) {
-          try {
-            if (!queueConvertibleSource(newTarget.abs, newTarget.folderRel)) {
-              throw new Error(`no conversion owner for ${oldFormat} source`);
-            }
-          } catch (err: unknown) {
-            log.warn(`project move: conversion kickoff failed for ${newTarget.abs}:`, err);
+    if (viewerOnly) {
+      clearRecord(oldTarget.abs);
+      clearRecord(newTarget.abs);
+      try { deleteDerivedForSource(oldTarget.abs); } catch (err: unknown) {
+        log.warn(`project move: old derived cleanup failed for ${oldTarget.abs}:`, err);
+      }
+      try { deleteDerivedForSource(newTarget.abs); } catch (err: unknown) {
+        log.warn(`project move: stale target derived cleanup failed for ${newTarget.abs}:`, err);
+      }
+      if (isRetrievalEligiblePath(newTarget.folderRel)) {
+        try {
+          if (queueConvertibleSource(newTarget.abs, newTarget.folderRel)) {
+            indexWarning = 'Searchable text is being regenerated in the background.';
           }
-          indexWarning = 'Searchable text is being regenerated in the background.';
-        }
-      } else if (!newPathIsRetrievalEligible) {
-        await indexer.deleteFile(oldTarget.abs).catch((err) => {
-          log.warn(`project move: failed to remove hidden source index row ${oldTarget.abs}:`, err);
-        });
-        await indexer.deleteFile(newTarget.abs).catch((err) => {
-          log.warn(`project move: failed to remove hidden target index row ${newTarget.abs}:`, err);
-        });
-      } else {
-        const movedContent = (await readTextAsync(newTarget.folderRel)) ?? '';
-        const tooLarge = contentSizeError(movedContent);
-        if (tooLarge) {
-          await indexer.deleteFile(oldTarget.abs).catch((err) => {
-            log.warn(`project move: failed to remove old index row ${oldTarget.abs}:`, err);
-          });
-          indexWarning = `${tooLarge}. The file moved, but it won't be searchable until you split or reduce it and run sync.`;
-        } else {
-          await indexer.renameFile(oldTarget.abs, newTarget.abs, movedContent);
+        } catch (err: unknown) {
+          log.warn(`project move: conversion kickoff failed for ${newTarget.abs}:`, err);
         }
       }
-      for (const updated of applied?.updated ?? []) {
-        if (updated.name === newTarget.folderRel) continue;
-        if (!shouldIndexFilePath(updated.name)) {
-          await indexer.deleteFile(filesystemPath.join(oldTarget.folderRoot, updated.name));
-          continue;
-        }
-        const body = await readTextAsync(updated.name);
-        if (body != null) await indexer.upsertFile(filesystemPath.join(oldTarget.folderRoot, updated.name), body);
-      }
-    } catch (err) {
-      // The disk move is already valid. Report search-projection lag instead of
-      // rolling it back after link rewrites have completed.
-      await indexer.deleteFile(oldTarget.abs).catch((cleanupErr) => {
-        log.warn(`project move: stale-source cleanup failed for ${oldTarget.abs}:`, cleanupErr);
-      });
-      indexWarning = `Moved, but the file couldn't be updated for search: ${errorMessage(err)}`;
     }
     return {
       oldPath: oldTarget.abs,
@@ -284,7 +206,7 @@ async function moveProjectFileNow(
 
 export async function deleteProjectFile(
   rawPath: unknown,
-): Promise<{ path: string; alreadyGone: boolean; indexWarning?: string }> {
+): Promise<{ path: string; alreadyGone: boolean }> {
   const target = await normalizeProjectFilePath(rawPath);
   validateProjectWritableFolderRel(target.folderRel);
   return runWithFolderRoot(target.folderRoot, async () => {
@@ -310,16 +232,9 @@ export async function deleteProjectFile(
     if (removed) {
       noteTreeChanged();
     }
-    let indexWarning: string | undefined;
-    try { await indexer.deleteFile(target.abs); }
-    catch (err: unknown) {
-      log.warn(`project delete: index cleanup failed for ${target.abs}:`, err);
-      indexWarning = 'Deleted, but search-data cleanup failed. Run sync to reconcile.';
-    }
     return {
       path: target.abs,
       alreadyGone: !removed,
-      ...(indexWarning ? { indexWarning } : {}),
     };
   });
 }

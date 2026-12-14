@@ -17,7 +17,6 @@ import {
   ListToolsRequestSchema,
 } from '@modelcontextprotocol/sdk/types.js';
 import type { ProjectOperations } from '../server/project-operations/index.ts';
-import { writeDiagnosticErrorIds } from '../server/write-diagnostic-context.ts';
 import { parseProjectFileLineBound } from '../server/project-file-reader.ts';
 import { createHttpProjectOperations } from './project-operations-http.ts';
 import {
@@ -68,7 +67,6 @@ export function createProjectMcpServer(opts: ProjectMcpServerOptions): Server {
   }));
 
   server.setRequestHandler(CallToolRequestSchema, async (req, { signal }) => {
-    try {
     const args = (req.params.arguments ?? {}) as Record<string, unknown>;
     const folder = typeof args.folder === 'string' && args.folder.trim() ? args.folder : undefined;
 
@@ -182,13 +180,6 @@ export function createProjectMcpServer(opts: ProjectMcpServerOptions): Server {
       };
     }
 
-    if (req.params.name === 'reindex') {
-      const result = await operations.reindex({ folder }, signal);
-      return {
-        content: [{ type: 'text', text: JSON.stringify(result, null, 2) }],
-      };
-    }
-
     if (req.params.name === 'create_project') {
       const result = await operations.createProject({
         name: args.name,
@@ -200,14 +191,6 @@ export function createProjectMcpServer(opts: ProjectMcpServerOptions): Server {
     }
 
     throw new Error(`unknown tool: ${req.params.name}`);
-    } catch (error) {
-      const ids = writeDiagnosticErrorIds(error);
-      if (!ids) throw error;
-      const failure = { stashbase_write_error: 1, error: { ...ids,
-        code: (error as { code?: string }).code ?? 'UNCLASSIFIED_EXCEPTION',
-        message: error instanceof Error ? error.message : 'File write failed' } };
-      return { isError: true, structuredContent: failure, content: [{ type: 'text', text: JSON.stringify(failure) }] };
-    }
   });
 
   return server;
@@ -225,8 +208,6 @@ function withMcpErrors(operations: ProjectOperations): ProjectOperations {
           const code = typeof (error as { code?: unknown })?.code === 'string'
             ? (error as { code: string }).code
             : undefined;
-          const ids = writeDiagnosticErrorIds(error);
-          if (ids) throw error;
           throw new Error(code ? `${code}: ${error instanceof Error ? error.message : String(error)}` : error instanceof Error ? error.message : String(error));
         }
       };
@@ -239,11 +220,19 @@ function annotateSearchHitsForMcp(hits: unknown[]): unknown[] {
     if (!hit || typeof hit !== 'object' || Array.isArray(hit)) return hit;
     const obj = hit as Record<string, unknown>;
     const fileName = typeof obj.fileName === 'string' ? obj.fileName : '';
-    if (!/\.pdf$/i.test(fileName)) return hit;
-    return {
-      ...obj,
-      read_hint: 'Use read_file on this PDF path; StashBase returns extracted Markdown when conversion has completed.',
-    };
+    if (/\.pdf$/i.test(fileName)) {
+      return {
+        ...obj,
+        read_hint: 'Use read_file on this PDF path; StashBase returns extracted Markdown when conversion has completed.',
+      };
+    }
+    if (/\.(?:xlsx|ods)$/i.test(fileName)) {
+      return {
+        ...obj,
+        read_hint: 'Use read_file on this workbook path; StashBase returns Markdown tables of its visible worksheets.',
+      };
+    }
+    return hit;
   });
 }
 
@@ -383,7 +372,7 @@ const BUILTIN_TOOLS = [
         'Delete an ordinary project file by exact absolute path, regardless of extension or contents, ' +
         'including code, configuration, and binary files. Requires deletion authorization; ' +
         'directories and protected paths are refused. Also removes note bundles or ' +
-        'PDF/image derived artifacts owned by that file, and removes its MFS search projection.',
+        'PDF/image derived artifacts owned by that file.',
       inputSchema: {
         type: 'object',
         properties: {
@@ -481,31 +470,6 @@ const BUILTIN_TOOLS = [
           },
         },
         required: ['name'],
-      },
-    },
-    {
-      name: 'reindex',
-      description:
-        'Rebuild this project’s search index as a maintenance action. In an Agent chat, this requires approval. ' +
-        'Reconcile search data with the files currently on disk, then report ' +
-        'index health. StashBase file tools update the index themselves when possible; ' +
-        'call this after bulk external changes or when a file tool returns an index warning. ' +
-        'You do NOT need to say what changed: the sweep offers every admitted text ' +
-        'projection to MFS, which identifies unchanged content, and removes identities ' +
-        'missing from disk. A rename is reported as an old removal plus a new add or update. ' +
-        'Requires `folder`, the absolute root of one registered project. Only that folder is traversed. ' +
-        'Returns `{folders: [{folder, added, modified, removed, failed}], ' +
-        'total, indexed, pendingCount, pending, upToDate}` — the totals come from a ' +
-        'same-project index-status check run after the sweep.',
-      inputSchema: {
-        type: 'object',
-        properties: {
-          folder: {
-            type: 'string',
-            description: 'Absolute folder root from list_projects to reconcile. Required; only this project is reconciled.',
-          },
-        },
-        required: ['folder'],
       },
     },
   ];

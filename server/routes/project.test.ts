@@ -19,14 +19,12 @@ const isolatedEnvNames = [
 test('project routes return authoritative membership and open the selected folder', async (t) => {
   const testHome = fs.mkdtempSync(path.join(os.tmpdir(), 'stashbase-project-route-'));
   const originalEnv = new Map(isolatedEnvNames.map((name) => [name, process.env[name]]));
-  let closeIndexer: (() => Promise<void>) | undefined;
   let closeStateDb: (() => void) | undefined;
   let clearWindowFolder: (() => void) | undefined;
   let server: HttpServer | undefined;
 
   t.after(async () => {
     clearWindowFolder?.();
-    await closeIndexer?.();
     // Removing a folder clears its semantic-indexing decision, which opens the
     // state database under the redirected app data root. better-sqlite3 keeps
     // that file plus its WAL and shared-memory sidecars open for the rest of
@@ -51,7 +49,8 @@ test('project routes return authoritative membership and open the selected folde
   process.env.STASHBASE_LOCAL_DATA_ROOT = path.join(testHome, 'stashbase-data');
   process.env.STASHBASE_FOLDER_HOME = path.join(testHome, 'default-home');
 
-  const [{ default: express }, folder, { withWindowContext }, projectRoutes, state, stateDb, appConfig] =
+  // state.ts wires the folder-open sync this route relies on.
+  const [{ default: express }, folder, { withWindowContext }, projectRoutes, , stateDb, appConfig] =
     await Promise.all([
       import('express'),
       import('../folder.ts'),
@@ -61,7 +60,6 @@ test('project routes return authoritative membership and open the selected folde
       import('../state-db.ts'),
       import('../app-config.ts'),
     ]);
-  closeIndexer = () => state.indexer.close();
   closeStateDb = stateDb.closeStateDb;
   clearWindowFolder = () =>
     folder.runWithWindowId('project-window', () => folder.clearCurrentFolder());
@@ -122,6 +120,26 @@ test('project routes return authoritative membership and open the selected folde
   assert.equal(await copyLocation(), elsewhere);
   fs.rmSync(elsewhere, { recursive: true });
   assert.equal(await copyLocation(), homePath);
+
+  // An unwritable or blocked default folder home must never reject unhandled
+  // out of Express 4: `/api/folder-home` still answers, and `/api/copy-location`
+  // falls back to the user's home directory.
+  const blocker = path.join(testHome, 'not-a-directory');
+  fs.writeFileSync(blocker, 'blocked');
+  const blockedHome = path.join(blocker, 'StashBase');
+  const savedFolderHome = process.env.STASHBASE_FOLDER_HOME;
+  process.env.STASHBASE_FOLDER_HOME = blockedHome;
+  try {
+    const blockedFolderHome = await fetch(`${baseUrl}/api/folder-home`, { headers });
+    assert.equal(blockedFolderHome.status, 200);
+    assert.equal(
+      ((await blockedFolderHome.json()) as { path: string }).path,
+      filesystemPath.absolute(blockedHome),
+    );
+    assert.equal(await copyLocation(), filesystemPath.absolute(testHome));
+  } finally {
+    process.env.STASHBASE_FOLDER_HOME = savedFolderHome;
+  }
 
   // Reveal names a registered project only; anywhere else is not shown.
   const revealUnregistered = await fetch(`${baseUrl}/api/projects/reveal`, {

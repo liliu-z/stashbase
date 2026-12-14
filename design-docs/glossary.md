@@ -120,7 +120,14 @@ agent work. It is not the product name or a global search scope.
 
 Ordinary Markdown under `wiki/`, following the project's conventions.
 **Build Wiki** requests their creation/improvement; no mandatory entry filename
-or automatic regeneration is implied. **Gallery** offers ready-made project copies.
+or automatic regeneration is implied.
+
+## Module
+
+A pluggable, self-contained capability (such as **LinkedIn Posts**) published in the
+**Gallery** from `modules/<id>/`. Readers can select zero, one, or multiple modules
+when creating a project; each selected module is laid out directly at the project root
+beside shared `context/` and linked from root `AGENTS.md` via `@<dir>/AGENTS.md`.
 
 ## Canvas
 

@@ -10,7 +10,8 @@ import { antigravityAuthState, antigravityIsAuthenticated, loginToAntigravity } 
 import { AgentAccountRefusedError, AgentBrowserSignInUnsupportedError } from '../agent-setup-diagnostic.ts';
 import { AgentBootstrapCoordinator, updateAntigravity, verifyAgentExecutable } from '../agent-runtime-installer.ts';
 import { antigravityCurrentModel, antigravityModelsFromListing, withCurrentModel } from '../antigravity-model-catalog.ts';
-import { antigravityErrorFromStderr, isReadOnlyCommand, parseAntigravityLine } from '../antigravity-protocol.ts';
+import { antigravityErrorFromStderr, parseAntigravityLine } from '../antigravity-protocol.ts';
+import { isReadOnlyShellSyntax } from '../agent-shell-policy.ts';
 import { antigravityHookCommand, antigravityHookLauncher, ensureAgentMcp } from '../agent-mcp.ts';
 
 const geminiConfigurationFailure = 'modelProvider is set to "gemini" in settings.json, but the GEMINI_API_KEY environment variable is not set. Set GEMINI_API_KEY to your Gemini API key, or remove "modelProvider" from settings.json to use the default backend.';
@@ -306,20 +307,19 @@ test('model variants that differ only by effort become one model with those effo
 
 test('Auto runs a command unasked only when the line itself shows it only reads', () => {
   const allowedCommands = process.platform === 'win32'
-    ? ['ls -la', 'Get-Location', 'Get-ChildItem minutes', 'type notes.md', 'cat "notes with spaces.md"', 'ls && pwd', 'git log --oneline -5']
-    : ['ls -la', 'grep -rn TODO .', 'cat notes.md | head -20', 'find . -name "*.md"',
-      'sort -rn notes.txt', 'rg --files', 'date -u +%Y', 'cat "notes with spaces.md"', 'echo "a|b"', 'ls && pwd', 'git log --oneline -5'];
+    ? ['ls -la', 'Get-Location', 'Get-ChildItem minutes', 'type notes.md', 'cat "notes with spaces.md"', 'git log --oneline -5']
+    : ['ls -la', 'head -20 notes.md', 'wc -l notes.md', 'date -u +%Y', 'cat "notes with spaces.md"', 'git log --oneline -5'];
   for (const command of allowedCommands) {
-    assert.equal(isReadOnlyCommand(command), true, command);
+    assert.equal(isReadOnlyShellSyntax(command), true, command);
   }
-  for (const command of ['rm -rf drafts', 'ls; rm x', 'ls && rm x', 'ls > out.txt', 'echo $(whoami)', 'find . -delete',
+  for (const command of ['rm -rf drafts', 'ls; rm x', 'ls && rm x', 'ls && pwd', 'cat notes.md | head -20', 'ls > out.txt', 'echo $(whoami)', 'find . -delete',
     'git push', 'git -C . status', 'git -c core.pager=sh log', 'sort -o x y', 'rg --pre=sh x', 'npm install', 'python script.py', '',
     'sort "-o" output.txt input.txt', "sort '-o' output.txt input.txt", 'sort -"o" output.txt input.txt',
     'sort -fo output.txt input.txt', 'sort --compress-program=sh input.txt', 'sort --out=output.txt input.txt',
     "find . '-delete'", 'find . -"exec" touch out +', 'find . "-fprint" out',
     "rg '--pre=sh' x", 'rg --hostname-bin=sh x', 'rg -z x', 'date 112412002026', 'date --set=tomorrow',
     'sort *', 'find . -name *.md', 'cat notes[12].md', 'ls || pwd', 'ls |', 'ls "unterminated', 'ls\nrm x']) {
-    assert.equal(isReadOnlyCommand(command), false, command);
+    assert.equal(isReadOnlyShellSyntax(command), false, command);
   }
 });
 

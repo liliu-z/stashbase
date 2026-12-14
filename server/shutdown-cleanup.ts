@@ -7,11 +7,10 @@ export interface ShutdownCleanupOptions {
   cancelGitHubImports(): Promise<number>;
   cancelConversions(): Promise<string[]>;
   closeStateDb(): void;
-  closeIndexer(): Promise<void>;
   onCancelled?(paths: string[]): void;
   onAgentInstallsCancelled?(ids: string[]): void;
   onGitHubImportsCancelled?(count: number): void;
-  onError(step: 'speech' | 'mcp-http' | 'agent-installs' | 'bundled-agent' | 'github-imports' | 'conversions' | 'state-db' | 'indexer', error: unknown): void;
+  onError(step: 'speech' | 'mcp-http' | 'agent-installs' | 'bundled-agent' | 'github-imports' | 'conversions' | 'state-db', error: unknown): void;
 }
 
 export async function runShutdownCleanup(options: ShutdownCleanupOptions): Promise<void> {
@@ -43,7 +42,6 @@ export async function runShutdownCleanup(options: ShutdownCleanupOptions): Promi
     options.onError('github-imports', err);
   }
 
-
   try {
     const cancelled = await options.cancelConversions();
     options.onCancelled?.(cancelled);
@@ -55,11 +53,5 @@ export async function runShutdownCleanup(options: ShutdownCleanupOptions): Promi
     options.closeStateDb();
   } catch (err: unknown) {
     options.onError('state-db', err);
-  }
-
-  try {
-    await options.closeIndexer();
-  } catch (err: unknown) {
-    options.onError('indexer', err);
   }
 }

@@ -14,7 +14,6 @@ import { writeProjectFile } from './project-file-mutations.ts';
 import { withAgentProjectScope } from './project-request-scope.ts';
 import { mount as mountMcp } from './routes/mcp-http.ts';
 import { mount as mountProjectFiles } from './routes/project-files.ts';
-import { indexer } from './state.ts';
 import { textVersion } from './text-file-transaction.ts';
 
 test('Agent text tools preserve code and configuration independently of document formats', async (t) => {
@@ -25,8 +24,6 @@ test('Agent text tools preserve code and configuration independently of document
   fs.mkdirSync(root); fs.mkdirSync(other);
   await registerProjectFolderAsync(root);
   await registerProjectFolderAsync(other);
-  const indexed = t.mock.method(indexer, 'upsertFile', async () => ({ outcome: 'unchanged' as const }));
-  const deleted = t.mock.method(indexer, 'deleteFile', async () => undefined);
 
   const app = express();
   app.use(express.json());
@@ -68,8 +65,6 @@ test('Agent text tools preserve code and configuration independently of document
       }), /FILE_CHANGED/);
       assert.equal(fs.readFileSync(file, 'utf8'), original.replace('one', 'two'));
     }
-    assert.equal(indexed.mock.callCount(), 0, 'generic text never enters the search index');
-    assert.equal(deleted.mock.callCount(), 0, 'generic text does not require the index daemon');
     await assert.rejects(runWithFolderRoot(root, () => saveFileContent('.env', 'editor write')),
       { code: 'UNSUPPORTED_FORMAT' });
   });

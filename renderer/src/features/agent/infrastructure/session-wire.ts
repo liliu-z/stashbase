@@ -59,6 +59,7 @@ export function clientEvent(command: AgentSessionCommand): AgentClientEvent {
         ...(command.always === null ? {} : { always: command.always }),
         ...(command.scope ? { scope: command.scope } : {}),
         ...(command.answers === null ? {} : { answers: command.answers }),
+        ...(command.switchToTurbo ? { switchToTurbo: true } : {}),
       };
     case 'select-model':
       return { t: 'set-model', ...(command.model === null ? {} : { model: command.model }) };

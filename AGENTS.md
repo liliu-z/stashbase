@@ -126,12 +126,11 @@ probe a Connector write first. Connector reads remain available when useful.
 ## Temporary worktrees
 
 Secondary Git worktrees do not inherit ignored local dependencies. Before
-running Electron journeys that exercise indexing or sync, make sure the
+running Electron journeys that exercise preparation, make sure the
 worktree has `python/.venv.nosync`: reuse a working primary checkout's venv via
 an explicit symlink when appropriate, or run `pnpm setup:python`. Without it,
-`/api/index-status` and `/api/sync` return misleading 500 responses with
-`ModuleNotFoundError: No module named 'mfs'`; treat that as worktree setup, not
-as a product regression. Never commit the venv or its symlink.
+PDF, DOCX and image preparation fails because the source-mode extractor cannot
+start; treat that as worktree setup, not as a product regression. Never commit the venv or its symlink.
 
 ## Electron launch environment
 
@@ -151,8 +150,8 @@ When the user reports a bug or asks for a feature, run the full loop:
 
 1. Locate and diagnose after reading the relevant design and engineering boundary sections.
 2. Implement while preserving these cross-cutting constraints: sync and
-   conversion are folder-explicit; hidden derived notes never surface; one
-   daemon owns the local index; credentials live only in Settings, never env.
+   conversion are folder-explicit; hidden derived notes never surface; search
+   reads files directly with no index; credentials live only in Settings, never env.
 3. During implementation, run the smallest check that exercises the changed
    user outcome. At completion, run the core gate once plus affected checks;
    do not run the full repository audit after each fix.

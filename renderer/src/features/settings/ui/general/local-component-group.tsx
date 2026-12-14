@@ -1,9 +1,13 @@
 import { Button } from '@/components/ui/button';
-import type { LocalComponentViewModel } from '@/features/settings/hooks/use-local-component';
+import type { LocalComponentPort } from '@/features/settings/application/ports';
+import {
+  useLocalComponent,
+  type LocalComponentViewModel,
+} from '@/features/settings/hooks/use-local-component';
 import { SettingsGroup, SettingsList, SettingsRow } from '@/features/settings/ui/rows';
 import { FailureNotice } from '@/shared/ui/failure-notice';
 
-export function LocalComponentGroup({ model }: { model: LocalComponentViewModel }) {
+function LocalComponentGroup({ model }: { model: LocalComponentViewModel }) {
   return (
     <SettingsGroup title="Text extraction">
       <SettingsList>
@@ -28,5 +32,17 @@ export function LocalComponentGroup({ model }: { model: LocalComponentViewModel 
         </>
       )}
     </SettingsGroup>
+  );
+}
+
+/** Shown only beside a source waiting for the shared PDF/OCR component. */
+export function LocalComponentRecovery({ port }: { port?: LocalComponentPort | undefined }) {
+  const model = useLocalComponent(port, true);
+  if (!model || (model.status !== 'failed' && model.status !== 'downloading' && !model.failure))
+    return null;
+  return (
+    <div className="shrink-0 border-b border-border p-3">
+      <LocalComponentGroup model={model} />
+    </div>
   );
 }

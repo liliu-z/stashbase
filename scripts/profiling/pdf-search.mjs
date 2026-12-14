@@ -4,7 +4,6 @@
 //
 //   pnpm profile:pdf-search --label before --download
 //   pnpm profile:pdf-search --diff before,after
-//   pnpm profile:pdf-search --label before --without-mfs
 //   pnpm profile:pdf-search --label before --variant large
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
@@ -23,7 +22,7 @@ import { pythonBin } from '../../server/python-host.ts';
 
 const options = parseArguments(process.argv.slice(2), {
   label: '', runs: 2, repeats: 10, download: false, corpus: '', notes: '', port: 8191, keep: false, reuse: false, diff: '',
-  'without-mfs': false, variant: 'ordinary',
+  variant: 'ordinary',
 });
 /** Project sizes. `large` measures scan cost over many direct-text files. */
 const variantNotes = { ordinary: 300, large: 10_000 };
@@ -40,7 +39,6 @@ function readJson(file) {
 
 const sha256 = (bytes) => crypto.createHash('sha256').update(bytes).digest('hex');
 const paperFile = (paper) => `${paper.id}${paper.version}.pdf`;
-const findPaper = (file) => manifest.papers.find((paper) => paperFile(paper) === file);
 
 /** A problem the person running the scenario can fix; printed without a stack trace. */
 class UsageError extends Error {}
@@ -263,16 +261,13 @@ async function portIsFree(port) {
   });
 }
 
-async function startHost(profile, logFile, { withoutMfs = false } = {}) {
+async function startHost(profile, logFile) {
   if (!(await portIsFree(options.port))) {
     throw new UsageError(`Port ${options.port} is in use. Stop the other run or pass --port.`);
   }
   const token = crypto.randomBytes(16).toString('hex');
   const env = { ...isolatedEnvironment(profile), STASHBASE_SHUTDOWN_TOKEN: token, STASHBASE_DEV_RUNTIME: '1' };
   delete env.ELECTRON_RUN_AS_NODE;
-  // A daemon that exits at once: Node rejects the daemon's arguments.
-  if (withoutMfs) env.STASHBASE_DAEMON_BIN = process.execPath;
-  else delete env.STASHBASE_DAEMON_BIN;
   const output = fs.openSync(logFile, 'a');
   const started = performance.now();
   const child = spawn(process.execPath, ['--import', 'tsx', ...hostProbeArguments, 'server/index.ts', `--port=${options.port}`], {
@@ -286,7 +281,7 @@ async function startHost(profile, logFile, { withoutMfs = false } = {}) {
   const stop = async () => {
     if (childExited()) return;
     const exited = new Promise((resolve) => child.once('exit', resolve));
-    // The same graceful shutdown Electron uses, so the daemon closes its store.
+    // The same graceful shutdown Electron uses, so extractors stop cleanly.
     await fetch(`${origin}/api/internal/shutdown`, { method: 'POST', headers: { 'x-stashbase-shutdown-token': token } })
       .catch(() => undefined);
     if (await Promise.race([exited.then(() => true), delay(20_000).then(() => false)])) return;
@@ -332,8 +327,7 @@ async function startHost(profile, logFile, { withoutMfs = false } = {}) {
   };
 }
 
-/** Only a guard against a hung host: reopening the large variant reconciles
- * every note and takes minutes with MFS. */
+/** Only a guard against a hung host. */
 const callTimeoutMs = 10 * 60_000;
 
 async function call(origin, method, route, body) {
@@ -759,90 +753,6 @@ async function run() {
   if (failed) process.exitCode = 1;
 }
 
-// ---------- without MFS ----------
-
-/** The MFS removal plan's PR 1 and PR 2 checks: with the MFS daemon unable
- * to start, a PDF added after the project opens is still discovered, prepared
- * and readable through read_file (fails before PR 1), and keyword search
- * finds both the prepared paper and an ordinary note (fails before PR 2). */
-async function runWithoutMfs() {
-  const paper = findPaper('2112.07367v1.pdf');
-  assert.ok(paper, 'Without-MFS paper is missing from pdf-papers.json.');
-  const corpus = await ensureCorpus([paper]);
-  const work = path.join(scenarioDirectory, 'work-without-mfs');
-  const profile = path.join(work, 'profile');
-  const project = path.join(work, 'Notes');
-  const logFile = path.join(work, 'host.log');
-  const added = `papers/${paperFile(paper)}`;
-  const timeoutMs = 120_000;
-  fs.rmSync(work, { recursive: true, force: true });
-  for (const directory of ['home', 'data', 'config']) fs.mkdirSync(path.join(profile, directory), { recursive: true });
-  // Simulate an upgrading user who still has leftover MFS store files on disk;
-  // startup and preparation must ignore them once MFS is gone.
-  const leftoverStore = path.join(profile, 'data', 'stashbase', 'vector-store.nosync');
-  fs.mkdirSync(leftoverStore, { recursive: true });
-  fs.writeFileSync(path.join(leftoverStore, 'LOCK'), 'stale-mfs-lock\n');
-  fs.writeFileSync(path.join(leftoverStore, 'legacy.db'), 'corrupt-mfs-residue');
-  fs.mkdirSync(project, { recursive: true });
-  fs.writeFileSync(path.join(project, 'draft.md'), '# Draft\n\nA writing project before any papers are added.\n');
-  touchTree(project);
-
-  const outcome = {
-    openError: null, syncError: null, discovered: false, readable: false, readableMs: null, lastReadError: null,
-    searchable: false, searchError: null,
-  };
-  const host = await startHost(profile, logFile, { withoutMfs: true });
-  try {
-    await call(host.origin, 'POST', '/api/projects/open', { path: project })
-      .catch((error) => { outcome.openError = httpError(error); });
-    fs.mkdirSync(path.join(project, 'papers'));
-    fs.copyFileSync(path.join(corpus, path.posix.basename(added)), path.join(project, added));
-    const addedAt = performance.now();
-    // What focusing the window or an agent's reindex asks for after an outside change.
-    await call(host.origin, 'POST', `/api/sync?${new URLSearchParams({ folder: project, fresh: 'true' })}`)
-      .catch((error) => { outcome.syncError = httpError(error); });
-    while (performance.now() - addedAt < timeoutMs) {
-      const status = await indexStatus(host.origin, project).catch(() => null);
-      if (status && [...status.pendingConversions, ...Object.keys(status.conversionProgress)].includes(added)) {
-        outcome.discovered = true;
-      }
-      const read = await readPrepared(host.origin, project, added)
-        .catch((error) => { outcome.lastReadError = httpError(error); return null; });
-      if (read?.derived) {
-        Object.assign(outcome, { discovered: true, readable: true, readableMs: Math.round(performance.now() - addedAt), lastReadError: null });
-        break;
-      }
-      await delay(500);
-    }
-    if (outcome.readable) {
-      try {
-        const paperHit = await search(host.origin, project, { query: 'Pillai' });
-        const noteHit = await search(host.origin, project, { query: 'writing project' });
-        outcome.searchable = paperHit.files.some((file) => file.path === added)
-          && noteHit.files.some((file) => file.path === 'draft.md');
-        if (!outcome.searchable) outcome.searchError = 'keyword search did not return the paper and the note';
-      } catch (error) {
-        outcome.searchError = httpError(error);
-      }
-    }
-  } finally {
-    await host.stop();
-    if (!options.keep) fs.rmSync(work, { recursive: true, force: true });
-  }
-  record({ case: 'without-mfs', environment: environmentSummary(), startupMs: Math.round(host.startupMs), file: added, ...outcome });
-  if (outcome.readable && outcome.searchable) {
-    console.log(`Without MFS: ${added} was prepared and readable after ${outcome.readableMs} ms, and keyword search found it.`);
-  } else if (outcome.readable) {
-    console.error(`Without MFS: ${added} was readable, but keyword search failed: ${outcome.searchError}. `
-      + 'Keyword search must not depend on MFS: this is a regression.');
-    process.exitCode = 1;
-  } else {
-    console.error(`Without MFS: ${added} was not prepared and readable within ${timeoutMs / 1000} s. `
-      + 'Discovery and preparation must not depend on MFS: this is a regression.');
-    process.exitCode = 1;
-  }
-}
-
 // ---------- snapshot diff ----------
 
 function diffSnapshots(before, after) {
@@ -900,14 +810,10 @@ try {
     process.exitCode = diffSnapshots(...options.diff.split(','));
   } else {
     if (!options.label) throw new UsageError('Pass --label <name>.');
-    if (options['without-mfs'] && options.variant !== 'ordinary') {
-      throw new UsageError('--without-mfs uses its own small project; leave out --variant.');
-    }
     for (const [name, minimum] of [['runs', 1], ['repeats', 1], ['notes', 1]]) {
       if (!(Number.isSafeInteger(options[name]) && options[name] >= minimum)) throw new UsageError(`Invalid --${name}`);
     }
-    if (options['without-mfs']) await runWithoutMfs();
-    else await run();
+    await run();
   }
 } catch (error) {
   if (!(error instanceof UsageError)) throw error;

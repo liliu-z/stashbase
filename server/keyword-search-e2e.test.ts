@@ -2,9 +2,8 @@
  * End-to-end keyword-search, preparation-availability, project-isolation,
  * mutation-consistency, and MCP verification against a real isolated host.
  *
- * Intentionally avoids importing MFS internals (`indexer.mfs.ts`, `mfs-daemon.ts`)
- * or mocking `retrieval`: every assertion goes through public HTTP and MCP
- * surfaces so the exact same suite guards behavior before and after MFS removal.
+ * Intentionally avoids mocking `retrieval`: every assertion goes through public
+ * HTTP and MCP surfaces, so the suite guards behavior whatever implements search.
  */
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
@@ -15,8 +14,6 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
-import { blake3 } from '@noble/hashes/blake3.js';
-import { bytesToHex } from '@noble/hashes/utils.js';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { createProjectMcpServer } from '../mcp/project-server.ts';
@@ -207,7 +204,7 @@ function seedPreparedPdf(localDataRoot: string, pdfPath: string, derivedMarkdown
   fs.utimesSync(pdfPath, sourceTime, sourceTime);
 
   const canonical = filesystemPath.absolute(pdfPath);
-  const key = bytesToHex(blake3(new TextEncoder().encode(canonical))).slice(0, 32);
+  const key = crypto.createHash('sha256').update(canonical).digest('hex').slice(0, 32);
   const derivedRoot = path.join(localDataRoot, 'derived.nosync');
   fs.mkdirSync(derivedRoot, { recursive: true });
   const manifestFile = path.join(derivedRoot, 'manifest.json');
@@ -414,9 +411,9 @@ test('real host keyword search preserves isolation, query semantics, mutations, 
   assert.deepEqual(hitPaths(await keywordSearch(host.origin, lab, 'utf16_txt_beacon')), ['notes/legacy-utf16.txt']);
   assert.deepEqual(hitPaths(await keywordSearch(host.origin, lab, 'media_should_not_index')), []);
 
-  // Multi-format & PDF page locator (.csv is viewer-only, not in direct-text search admission).
+  // Multi-format & PDF page locator (JSON and delimited CSV tables are searchable).
   assert.deepEqual(hitPaths(await keywordSearch(host.origin, lab, 'json_payload_beacon')), ['data/records.json']);
-  assert.deepEqual(hitPaths(await keywordSearch(host.origin, lab, 'csv_cell_beacon')), []);
+  assert.deepEqual(hitPaths(await keywordSearch(host.origin, lab, 'csv_cell_beacon')), ['data/table.csv']);
   const pdfRes = await keywordSearch(host.origin, lab, 'pdf_page_two_beacon');
   assert.deepEqual(hitPaths(pdfRes), ['papers/brief.pdf']);
   assert.equal(pdfRes.files[0]!.matches[0]!.pdfPage, 2, 'PDF keyword hit must report page 2');

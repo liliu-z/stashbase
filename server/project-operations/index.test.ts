@@ -177,18 +177,6 @@ test('Project Operations rejects stale or ambiguous attribution when no Folder w
 });
 
 
-test('reindex requires one project and never fans out after a failure', async () => {
-  const reached: string[] = [];
-  const operations = createProjectOperations({
-    normalizeSearchScope: normalizeFolder,
-    reindexFolder: async (folder) => { reached.push(folder); throw new Error('controlled failure'); },
-  });
-  await assert.rejects(operations.reindex(), /folder required/);
-  assert.deepEqual(reached, []);
-  await assert.rejects(operations.reindex({ folder: '/project/one' }), /controlled failure/);
-  assert.deepEqual(reached, ['/project/one']);
-});
-
 test('directory listing requires a path instead of exposing a virtual global root', async () => {
   const operations = createProjectOperations();
   await assert.rejects(operations.listDirectory(), /path required/);

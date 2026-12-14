@@ -44,7 +44,7 @@ CODE_EXT='\.(ts|tsx|cts|mts|cjs|mjs|js|jsx|py|css)$'
 
 # Verification code: unit tests, Electron smoke drivers, the renderer test
 # toolkit, and Story harnesses.
-TEST_PAT='(\.test\.(ts|tsx|cjs|mjs)$|__tests__/|_test\.py$|^renderer/src/test/|smoke|-runner\.cjs$|\.harness\.tsx$)'
+TEST_PAT='(\.test\.(ts|tsx|cjs|mjs)$|__tests__/|_test\.py$|^renderer/src/test/|smoke|-runner\.cjs$|\.harness\.tsx?$|-story-fixtures\.ts$)'
 STORY_PAT='\.stories\.(ts|tsx)$'
 
 # git lists deleted-but-tracked paths too; keep only what exists on disk.
@@ -66,7 +66,7 @@ BUCKETS=(
   "MCP server|^mcp/"
   "Python sidecar|^python/"
   "Shared protocols|^shared/"
-  "Build + dev scripts|^(scripts/|build/|toolchain/|[^/]+\.(config\.)?(ts|cjs|mjs)$)"
+  "Build + dev scripts|^(scripts/|build/|toolchain/|[^/]+\.(config\.)?(ts|cjs|mjs|js)$)"
 )
 
 # The renderer dominates the total, so split it along its feature-sliced

@@ -28,9 +28,9 @@ export interface ProjectInfo {
   }>;
 }
 
-/** The agent's orientation card: the folder home + member folders. No
- *  daemon call — agents enumerate files under the selected project and
- *  search with `search_project`. */
+/** The agent's orientation card: the folder home + member folders. Agents
+ *  enumerate files under the selected project and search with
+ *  `search_project`. */
 export function getProjectInfo(): ProjectInfo {
   return {
     folder_home: getFolderHome(),

@@ -37,7 +37,7 @@ function unique(items: string[]): string[] {
   return [...new Set(items.filter((item) => item.trim().length > 0))];
 }
 
-function environmentValue(env: NodeJS.ProcessEnv, name: string): string {
+export function environmentValue(env: NodeJS.ProcessEnv, name: string): string {
   const key = Object.keys(env).find((candidate) => candidate.toLowerCase() === name.toLowerCase());
   const value = key ? env[key] : undefined;
   return typeof value === 'string' ? value : '';

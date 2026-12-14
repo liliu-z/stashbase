@@ -4,7 +4,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { SoftwareUpdateRow } from '@/shared/domain/software-update';
 
 import { GeneralPanel } from './general-panel';
-import { LocalComponentRecovery } from './local-component-recovery';
+import { LocalComponentRecovery } from './local-component-group';
 
 const softwareUpdate: SoftwareUpdateRow = {
   autoCheckEnabled: true,

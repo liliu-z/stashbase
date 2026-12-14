@@ -287,7 +287,7 @@ export function WorkspaceSidebar({
             <li className="mx-2 my-1 h-px bg-border" role="none" />
             <SidebarMenuItem>
               <SidebarMenuButton icon={Store} onClick={onBrowseGallery}>
-                Gallery
+                Templates
               </SidebarMenuButton>
             </SidebarMenuItem>
             <li className="mx-2 my-1 h-px bg-border" role="none" />

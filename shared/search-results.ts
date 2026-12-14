@@ -31,6 +31,8 @@ export interface SearchHit {
    *  best-known 1-based PDF page. Present when the derived note carries
    *  page markers. */
   pdfPage?: number;
+  /** For hits inside an XLSX or ODS workbook: the visible worksheet name. */
+  sheet?: string;
   /** Kept for response compatibility; keyword hits carry 0. */
   score: number;
 }
@@ -40,6 +42,6 @@ export interface SearchHit {
  *  member identity so a caller can open the result directly. */
 export type ProjectKeywordFile = z.infer<typeof exactSearchResponseSchema>['files'][number];
 
-/** The folder-local hit file the MFS adapter produces, before the route
+/** The folder-local hit file keyword search produces, before the route
  *  stamps the member folder on it. */
 export type KeywordHitFile = Omit<ProjectKeywordFile, 'folder'>;

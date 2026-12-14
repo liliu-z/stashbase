@@ -17,18 +17,12 @@ import {
   isProtectedProjectWriteTarget,
   isStashbaseWorkspaceEdit,
 } from './agent-file-permissions.ts';
-import { isReadOnlyShellSyntax, isSafeProjectReadOnlyCommand } from './agent-shell-policy.ts';
+import { isSafeProjectReadOnlyCommand } from './agent-shell-policy.ts';
+import { isRoutineWebUrl } from './default-agent-permissions.ts';
 import { resolveWritableUnderAsync } from './file-paths.ts';
 import { filesystemPath, realLandingPathAsync } from './filesystem-path.ts';
 
 export type JsonObject = Record<string, unknown>;
-
-/** The permission promises this adapter keeps. Auto is StashBase's own rule
- * set, applied in the approval hook: Antigravity's native Auto decides inside
- * the CLI, where it refuses StashBase's MCP tools and asks no one. Turbo
- * allows all tool calls in the hook while keeping protected project
- * directories unwritable. */
-export const ANTIGRAVITY_ACCESS_MODES = ['auto', 'turbo'] as const satisfies readonly AgentAccessMode[];
 
 export interface AntigravityLaunch {
   mode?: AgentAccessMode;
@@ -169,7 +163,7 @@ export function antigravityErrorFromStderr(stderr: string): string {
 /** StashBase's own MCP tools, which the routing policy names. */
 const STASHBASE_TOOLS = new Set([
   'list_projects', 'list_directory', 'read_file', 'write_file', 'edit_file',
-  'move_file', 'delete_file', 'search_project', 'create_project', 'create_interactive_note', 'reindex',
+  'move_file', 'delete_file', 'search_project', 'create_project', 'create_interactive_note',
 ]);
 const STASHBASE_READ_TOOLS = new Set(['list_projects', 'list_directory', 'read_file', 'search_project']);
 const STASHBASE_WRITE_TOOLS = new Set(['write_file', 'edit_file', 'create_interactive_note']);
@@ -200,7 +194,6 @@ type AntigravityToolKind =
   | 'stashbase-read'
   | 'stashbase-write'
   | 'stashbase-other'
-  | 'maintenance'
   | 'file-write'
   | 'command'
   | 'network'
@@ -227,7 +220,6 @@ export interface ClassifiedTool {
 export function classifyAntigravityTool(call: AntigravityToolCall): ClassifiedTool {
   const stashbase = stashbaseToolCall(call);
   if (stashbase) {
-    if (stashbase.tool === 'reindex') return { kind: 'maintenance', stashbase };
     const kind = STASHBASE_READ_TOOLS.has(stashbase.tool)
       ? 'stashbase-read'
       : STASHBASE_WRITE_TOOLS.has(stashbase.tool) ? 'stashbase-write' : 'stashbase-other';
@@ -284,7 +276,6 @@ export function antigravityToolDecision(
   switch (tool.kind) {
     case 'read':
     case 'stashbase-read':
-    case 'maintenance':
       return 'allow';
     case 'file-read':
       return isOrdinaryProjectRead(tool.path, cwd).then(allowed => allowed ? 'allow' : 'ask');
@@ -331,22 +322,11 @@ async function nativeFileDecision(toolPath: string, cwd: string): Promise<Antigr
   }
 }
 
-/** Syntactic read-only shell check shared with StashBase Agent. */
-export function isReadOnlyCommand(command: string): boolean {
-  return isReadOnlyShellSyntax(command);
-}
-
 /** A web search, or reading a public page whose address carries no query
  * that could take local text out with it. Browsing stays with the reader. */
 function isRoutineWebRead(web: ClassifiedTool['web']): boolean {
   if (web?.kind === 'search') return true;
-  if (web?.kind !== 'url' || !web.url) return false;
-  try {
-    const url = new URL(web.url);
-    return (url.protocol === 'https:' || url.protocol === 'http:') && !url.search && !url.username && !url.password;
-  } catch {
-    return false;
-  }
+  return web?.kind === 'url' && isRoutineWebUrl(web.url);
 }
 
 /** How a tool call reads in the transcript and on an approval card. Native

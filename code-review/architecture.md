@@ -8,7 +8,8 @@ implementation details, exact limits, and protocol variants belong to code/tests
 ## Runtime Ownership
 
 ```text
-Electron windows → shared Node server → Python daemon → one MFS store
+Electron windows → shared Node server
+                         ├─ preparation extractor processes
                          ├─ native Agent sessions
                          ├─ MCP project operations
                          ├─ account/model broker
@@ -20,12 +21,12 @@ Electron windows → shared Node server → Python daemon → one MFS store
 | User filesystem | Source files, Wiki Pages, and native instruction files |
 | Electron main | Window/capability identity, server-child lifetime, native save barriers, updates |
 | Node server | Registered projects, authorized file operations, preparation, Settings, MCP operations, agent adapters, voice model and recording ownership |
-| Python/MFS | Completed text projections, revisions, chunking, and index status through public APIs (being removed; vector indexing stays off) |
 | Native agent runtime | Sessions, conversation history, native capabilities and tool execution |
 | Renderer | Window-local presentation, live buffers, scoped commands, and caches; no durable data authority |
 
-Closing one window releases its work, not services used by peers. Only Node
-binds folders into the daemon. Generation replacement waits for old owners to
+Closing one window releases its work, not services used by peers. No index
+exists; Node owns discovery, preparation status and keyword search, and the
+only Python processes are on-demand extractors. Generation replacement waits for old owners to
 retire; late callbacks cannot mutate replacement state. Cleanup attempts every
 owner independently, even when one fails.
 
@@ -40,13 +41,13 @@ Journey-specific entry points and evidence stay in [Journey Coverage](journey-co
 | [Project entry and lifetime](../design-docs/capabilities/project-entry.md) | Renderer coordinates entry; Electron selects windows and hands off; Node validates directory identity and membership. See [project scope](#project-scope-and-paths) and [import publication](#import-publication). |
 | [Project files](../design-docs/capabilities/project-files.md) | Renderer owns live drafts; Node owns source/version transactions shared by HTTP, agent, and MCP; Electron gates window release. See [source transactions](#source-transactions) and [draft durability](#draft-durability). |
 | [Agent sessions](../design-docs/capabilities/agent-sessions.md) | Renderer owns draft/turn interaction; Node owns session routing and adapter lifetime; native runtimes own their sessions and execution. See [sessions and permissions](#agent-sessions-and-permissions). |
-| [Project context](../design-docs/capabilities/project-context.md) | Node schedules preparation, binds project scope, and runs keyword search; Python/MFS owns published index state. See [preparation and retrieval](#preparation-and-retrieval). |
+| [Project context](../design-docs/capabilities/project-context.md) | Node discovers sources, schedules preparation, and runs keyword search within one project scope. See [preparation and retrieval](#preparation-and-retrieval). |
 | [Account and settings](../design-docs/capabilities/account-settings.md) | Node owns persistent settings, account state, and external credentials; renderer owns scoped interaction. See [credentials and access](#credentials-and-external-access) and [native lifecycle](#native-lifecycle-and-updates). |
 
 ## Project Scope and Paths
 
 - One registered folder is one search namespace. Shared storage is not a global
-  Library. Search/reindex never aggregate projects when scope is absent.
+  Library. Search never aggregates projects when scope is absent.
 - Keep filesystem spelling for I/O and display, including whitespace, case, and
   Unicode. Use comparison identity only for equality and subtree matching.
   Realpath-aware containment protects existing and creatable targets; lexical
@@ -150,14 +151,30 @@ preview, content editing, and rename/delete are separate permissions.
   ODS), asks SheetJS (dense) for only the first 1,000 rows, and refuses more than
   500,000 materialized cells there, because a worker out of heap can abort the host.
   Sheet extents cover the declared range, the listed cells and the parsed cells.
-  A bounded content-hash cache reuses unchanged parses across callers. The renderer
-  displays text, never workbook HTML, hyperlinks or executable formulas. Neither
-  path widens the binary-file write gate, preparation or retrieval; `edit_file`
-  refuses the derived text, and Claude's native `Read` of a project workbook is
-  redirected once to `read_file`, as for prepared PDF and DOCX.
-- CSV and TSV are editable text outside `detectFormat`, which stays the indexing
-  and retrieval test: `detectEditableTextFormat` admits them to the versioned text
-  read/save routes and external-file grants. `delimited-table.ts` owns the quoting
+  A bounded content-hash cache reuses unchanged parses across callers. Keyword
+  and Agent search (`server/retrieval/grep.ts`) scan visible cell rows via
+  `spreadsheetSearchRows` (without metadata boilerplate) under the `data` search
+  category, carrying `sheet` and 1-based row locators through HTTP/MCP search
+  responses to the spreadsheet viewer's Find controller. The renderer displays
+  text, never workbook HTML, hyperlinks or executable formulas. Neither path
+  widens the binary-file write gate or preparation; `edit_file` refuses the
+  derived text, `list_directory` exposes all ordinary visible project files
+  (excluding dotfiles, `.stashbase`, `_files` bundles, `.tmp`, cloud
+  placeholders, and Office lock files), and Claude's native `Read` of a project
+  workbook is redirected once to `read_file`, as for prepared PDF and DOCX.
+- **Graceful native fallback:** StashBase text extraction and `read_file` are
+  fast-path enhancements, never dead-end blockers. Whenever prepared text is
+  missing/pending/failed (`CONVERSION_NOT_READY`, `CONVERSION_FAILED`) or a
+  format is unsupported by `read_file` (`UNSUPPORTED_FORMAT`), prompt context
+  and `read_file` errors pass the original absolute file path and direct the
+  Agent runtime to fall back transparently to native local-file reading tools
+  (without relaying internal StashBase extraction errors to the user or
+  bypassing sensitive-file / project-scope permissions). Any visible project
+  file can be `@`-mentioned or attached by path as the active file beside Chat.
+- CSV and TSV are editable text outside `detectFormat`, which stays the direct
+  document-format test: `detectEditableTextFormat` admits them to the versioned text
+  read/save routes and external-file grants, while `grep.ts` searches them
+  directly under the `data` search category (bounded by `GREP_BUDGET.maxFileBytes`). `delimited-table.ts` owns the quoting
   rules in one resumable byte-level record reader shared by the full-file scan
   (strict UTF-8, a checkpoint every 256 records, the widest record) and page reads
   that seek to the nearest checkpoint. Scans yield between 1 MiB chunks, stop at
@@ -286,8 +303,12 @@ recovery remain separate responsibilities.
 
 Preparation status identifies failures by the current source path; the renderer
 does not reconstruct source names from retired hidden-note formats.
-Search by meaning is retired: `/api/index-status` carries no semantic state,
-and its `pending` list is always empty.
+Search by meaning is retired and no index exists. `server/index-status.ts`
+builds `/api/index-status` from Node state only: `total` is the number of
+visible searchable sources found by the folder's last discovery, so a save or
+deletion is counted at the next reconcile. The status carries preparation
+progress, preparation failures, the tree version and the folder warning; it has
+no indexed, pending or orphaned counts.
 
 `server/state-db.ts` owns the startup preparation-storage check: load the native
 addon in the actual server runtime, round-trip a disposable WAL database in app
@@ -299,16 +320,11 @@ from server identity. Electron relays only a verified server's bounded warning,
 once on a foreground window; unavailable preparation does not block editing.
 Checks never replace damaged state or rebuild dependencies inside the running app.
 
-StashBase owns preparation so previews and readable text work independently of
-vector indexing. It sends complete text into MFS Internal namespaces; MFS alone
-owns revisions, unchanged classification, chunking, and index status. Do not add
-a second projection ledger or query MFS implementation tables.
-Node passes the folder identity and the canonical folder-relative search
-prefix. The daemon uses that identity to select one namespace.
+StashBase owns preparation so previews and readable text work without an index.
+Prepared text is read from its derived artifact when it is needed; nothing is
+copied into a second text store.
 
-MFS dependency updates follow published upstream releases. Pin the versioned
-release archive in Python requirements and constraints; setup verifies both its
-source URL and installed package version. Python setup and sidecar builds pass
+Installers ship no Python. Python setup and the extractor build pass
 the checked-in constraint as an encoded local file URL in `PIP_CONSTRAINT`, so
 pip receives one path even when checkout names contain whitespace. They never
 evaluate that path as shell code or share a mutable temporary constraint copy.
@@ -355,31 +371,37 @@ evaluate that path as shell code or share a mutable temporary constraint copy.
   It holds the queue: later tasks fail the same way without running the extractor
   until the derived store's volume has 1 GiB free. Reconciliation then queues
   those files again, so freed space needs no per-file Reprocess.
+  `server/derived-store.ts` caps `derived.nosync` at 512 MiB (evicting legacy
+  `*_files/` figure bundles first, then inactive-folder and least-recently-used
+  entries while protecting in-flight conversions). Automatic discovery, upload,
+  and move skip standalone image OCR (`IMAGE_SPEC` remains available on explicit
+  Reprocess); DOCX derived HTML omits embedded base64 images; PDF extraction
+  defaults to fast plain-text-first extraction with RapidOCR only on empty pages;
+  and each reconcile caps eager background queueing at 200 un-prepared files
+  while allowing on-demand interactive preparation for PDF and DOCX.
   Optional helpers must not block browsing or steal native focus.
-- Preparation never depends on the index. A conversion completes when its
-  current output is complete; publication into MFS runs after the task settles,
-  one publication at a time, and its failure is only logged. Prepared text above
-  the 8 MiB read ceiling fails preparation as unreadable, not as unindexable.
-- Reconcile is folder-explicit and rediscovers lost in-memory work. Boot binds
-  every registered folder and reconciles none; a folder reconciles when a window
-  opens it, offering sources in bounded batches that yield the shared event loop.
-  Each reconcile first runs Node-owned discovery (`discoverFolderSources`):
-  inventory, retirement of removed prepared output, and preparation queueing.
-  Only then does it bind MFS and project text, so an unavailable index cannot
-  stop discovery or preparation.
+- A conversion completes when its current output is complete; nothing is
+  published afterwards. Prepared text above the 8 MiB read ceiling fails
+  preparation as unreadable.
+- Reconcile is folder-explicit and rediscovers lost in-memory work. Boot
+  reconciles no folder; a folder reconciles when a window opens it or an Agent
+  turn needs fresh project state, walking sources in bounded batches that yield
+  the shared event loop. A reconcile is Node-owned discovery
+  (`discoverFolderSources`) only: inventory, retirement of removed prepared
+  output, and preparation queueing. Its result reports unreadable child
+  directories and cancellation, and it records the folder's source count.
+  A changed count or a failure advances the tree version.
   Concurrent ordinary requests share the latest queued or running reconcile for
   that folder identity and generation. Requests requiring a fresh scan can
   share the queue tail until it starts. Window-owned cancellation keeps its own
   entry. A request cannot join an older scan past either kind of entry.
-  Reconciles taking at least one second log elapsed, queue, and bind times.
-  Completed scan bodies taking at least one second also log source inventory,
-  index inventory, cleanup, discovery, and projection times.
+  Reconciles taking at least one second log elapsed and queue times with the
+  source count and the inventory, cleanup and discovery times.
   Apply common hidden/dependency exclusions to paths relative to the owning
-  registered folder before traversal and mutation-triggered scheduling. The
-  MFS adapter repeats that check against its longest bound folder; ancestors
-  outside the project must not affect eligibility.
+  registered folder before traversal and mutation-triggered scheduling;
+  ancestors outside the project must not affect eligibility.
   A child directory denied with `EACCES` or `EPERM` is recorded as a partial-scan
-  failure. Reconciliation preserves index rows, derived artifacts and preparation
+  failure. Reconciliation preserves derived artifacts and preparation
   state beneath that directory while processing readable peers, including their
   confirmed removals. A child directory that returns `ENOENT`/`ENOTDIR` while
   the root still exists was moved or deleted mid-scan and counts as absent.
@@ -387,61 +409,39 @@ evaluate that path as shell code or share a mutable temporary constraint copy.
   unexpected traversal errors still fail reconciliation before cleanup. The
   next readable scan reconciles the retained subtree normally. Status polling clears durable preparation problems
   only after `ENOENT`/`ENOTDIR` confirms absence; permission and I/O errors retain
-  failed and cancelled records. Folder-scoped index warnings name skipped paths and
-  reach Search. Queuing invalidates stale final
+  failed and cancelled records. The folder warning ("N folder(s) could not be
+  read") names skipped paths and reaches Search; the next clean reconcile clears
+  it. Queuing invalidates stale final
   output; confirmed source removal retires all owned artifacts.
-- The longest registered folder owns a source namespace. Nested binding replay
-  retires ancestor projections in order with admission. Daemon readiness waits
-  for current config/bindings; reset/removal races retry the authoritative operation
-  once from bind instead of recording expected retirement as source failure.
-- Keyword search never uses the index. `server/retrieval/grep.ts` reads the
-  same text MFS receives: direct text from disk (HTML flattened) and the
+- The longest registered folder owns a source. Discovery and search skip nested
+  registered projects.
+- Keyword search reads files directly. `server/retrieval/grep.ts` reads
+  direct text from disk (HTML flattened) and the
   current, complete prepared text, through `currentPreparedTextPathAsync`.
   It walks the owning folder with the shared source walk, skips nested
   registered projects, applies path and type filters before any budget, and
-  keeps MFS's match rules, path order and budgets so results do not change.
+  keeps the match rules, path order and budgets of the retired MFS search.
   Reads are asynchronous and the event loop is yielded between files; the
   route's close signal stops the scan between files.
   A file removed after the listing is absent. An unreadable file, or an
   unreadable folder the search would have read, marks the result incomplete.
-- Direct reconcile and prepared-text admission acknowledge accepted revisions
-  without awaiting index builds; completed parsing releases its lane and text.
-  The MFS daemon provides one light slot per worker for its UTF-8 processor and
-  chunker. This avoids failed reservations and repeated walks of the pending
-  queue while the daemon accepts a large project's first projections.
-  Typed daemon retirement errors cross per-file handlers so the reconcile owner
-  can rebind and retry. Store deletion failure must propagate.
 - UI **By keyword** maps to internal grep; HTTP/MCP call it `keyword`, the
   default when mode is omitted. The retired `semantic` mode is answered with
   `SEMANTIC_SEARCH_RETIRED` (HTTP 400, MCP tool error) and never falls back to
-  another search. Every folder is bound to the daemon without a key, so no
-  embedding request is made; a key an earlier version saved in the settings file
-  stays on disk unread.
+  another search. No embedding request is made; a key an earlier version saved
+  in the settings file stays on disk unread.
+- There is no reindex operation: the MCP tool and the project reindex/status
+  routes are gone. A user save warns when its text exceeds the search size limit.
+  Index stores an earlier version wrote stay on disk unread.
 - Retrieval and prepared reads share current-source eligibility and complete-output
   checks. Apply namespace/path/type narrowing before bounded results; report
   truncation and partial reads. Remap all evidence to visible sources. Agent
   context and file reads expose only source identity; the host resolves prepared
   output after authorizing the source. AppData paths are not alternate read inputs.
-- Node/Python JSON-RPC is UTF-8 in both directions. The launcher pins the
-  process encoding; the daemon also configures its standard streams so direct
-  and frozen launches cannot inherit a Windows ANSI code page.
-- MFS startup has one shared readiness/retirement promise. Its ninety-second
-  deadline retains the timeout and last observed startup phase, then retires
-  the whole process tree. Timeout evidence separates command preparation,
-  synchronous process creation, readiness waiting and watchdog callback lateness;
-  a late callback does not establish slow Python initialization. Close waits for
-  pipe/group release, using Windows
-  taskkill or a dedicated POSIX process group. A 3.5-second close deadline
-  rejects without allowing replacement; actual late closure releases the fence.
-  A retired or timed-out generation cannot publish late readiness or replies.
-- The daemon and its source-mode Python dependency probe both override the
-  host's `OPENBLAS_NUM_THREADS` with `1`. OpenBLAS's per-thread buffer pool
-  otherwise commits about 1.1 GB on the measured 8-thread Windows machine.
-  The daemon keeps the pool for the whole session. Either import can fail when commit is short.
-  Other native thread pools keep their defaults; the extractor pins its own.
-- Resource ceilings must stay finite and aligned across Node/Python. No-op reconcile
-  spends no embeddings but still transfers text for MFS revision classification.
-  A rename is not a zero-reembedding guarantee. Ranking-quality evidence and
+- The extractor pins its own native thread pools, including
+  `OPENBLAS_NUM_THREADS`.
+- Resource ceilings must stay finite and aligned across Node/Python. A no-op
+  reconcile stats sources but reads no source text. Ranking-quality evidence and
   the deferred evaluation are tracked in [J05](journey-coverage.md#j05-search).
 
 ### Optional Local Components
@@ -549,15 +549,7 @@ The updater re-enables the window and can be retried after the draft is resolved
   This guidance does not broaden HTTP/MCP authorization or write permissions.
   The bundled Agent's model broker puts project read, list, and search tools
   first in Bash and the corresponding native file tools' model-facing guidance.
-  It names only tools included in that request. For a channel bound to a project,
-  `hosted-agent-project-reads.ts` can route a supported implicit whole-file read
-  to the project file tool before OpenCode executes it. It verifies the requested
-  and real paths and uses the project bridge for the actual access. The original
-  directory listing and search calls retain their matching and visibility rules.
-  Replacements require a successful tool finish and the stream's `[DONE]`
-  marker. Forced tool choices, explicit shell requests, compound commands,
-  unresolved targets, and failed or incomplete streams retain original
-  dispatch. Other calls in the same batch keep their arguments and approvals.
+  It names only tools included in that request.
 
 - Boot performs bounded asynchronous discovery/auth/MCP preparation, never install
   or login. Explicit installation and updates run only the selected runtime's
@@ -1049,9 +1041,9 @@ The updater re-enables the window and can be retried after the draft is resolved
   metadata. Codex owns its remembered grants; StashBase does not cache blanket
   tool authorization for Codex. Native automatic-review denials remain visible and are not replayed.
   Ordinary project reads and orientation use the low-risk path. The scoped
-  project bridge confirms sensitive reads and reindex through the attributed
+  project bridge confirms sensitive reads through the attributed
   live session's socket. Each card settles one request, and Stop, a mode change,
-  turn retirement or request cancellation withdraws it. Plan denies reindex.
+  turn retirement or request cancellation withdraws it.
   Native runtime read controls and project scope stay in force. Document writes remain
   permissioned and Review never grants a write in advance. Edit policy grants only its
   bounded writes; move/delete/commands/network/broader access require their own
@@ -1087,7 +1079,7 @@ The updater re-enables the window and can be retried after the draft is resolved
   applied mode, so reconnect/readiness cannot replay a rejected choice.
   Headless `agy` cannot ask the reader, so Antigravity
   runs with `--dangerously-skip-permissions` and every tool call passes the
-  approval hook. `server/routes/antigravity-hook.ts` reviews a call only for the
+  approval hook. `server/routes/agent-sessions.ts` (`mountAntigravityHook`) reviews a call only for the
   live Antigravity session named by the private attribution id its process
   inherited, from that session's conversation or a subagent conversation
   verified as belonging to it (via hook parent/root lineage, `agy`'s stream and
@@ -1487,7 +1479,7 @@ allowance snapshot to the gateway so their explanation reflects held capacity.
   malformed/unreadable state fails closed. Configuration writes remain synchronous
   and atomic; no network response may replace a captured stale config snapshot.
   Before the first host, main may publish a random initial anonymous identity in
-  `server/telemetry-bootstrap.ts`'s separate seed file. The host adopts that seed
+  `server/telemetry-state.ts`'s separate seed file. The host adopts that seed
   only while analytics configuration is absent; main never writes app-config.
   Opt-out removes the seed along with queued startup events. Later account and
   privacy transitions remain host-owned and cannot revive that seed.
@@ -1583,7 +1575,7 @@ allowance snapshot to the gateway so their explanation reflects held capacity.
   startup without changing saved preferences/identity. Electron passes it to Node;
   Settings cannot override it. Source and packaged launches follow the same
   default-on preference and opt-out. The host, Electron
-  and MCP native entry points share `server/telemetry-environment.ts`: Node test
+  and MCP native entry points share `server/telemetry-state.ts` (`telemetryAvailable`): Node test
   workers, `NODE_ENV=test`, Vitest and Jest markers suppress admission even with
   an inherited packaged flag. The isolated host-test fixture also sets the override
   for descendants. Manual source/development and packaged checks must still set it; collection tests
@@ -1620,8 +1612,7 @@ allowance snapshot to the gateway so their explanation reflects held capacity.
   contributes one diagnostic, retaining the original cause; both protocol events
   still reach the renderer. Closed sessions cannot publish late discovery failures.
   Allowance-query diagnostics retain the original network cause or upstream
-  status/request ID separately from the local HTTP result. Unexpected daemon
-  and agent startup exits retain bounded, credential-filtered stderr and the
+  status/request ID separately from the local HTTP result. Unexpected agent startup exits retain bounded, credential-filtered stderr and the
   available exit code/signal, without serializing process configuration.
   Managed agent retirement reports one typed result per attempt, linked to its
   process-start identity, purpose and first initiating reason. Timeout retains
@@ -1690,7 +1681,7 @@ allowance snapshot to the gateway so their explanation reflects held capacity.
 - Host log level is the reported severity. `log.error` means an operation failed
   for the user or data may be inconsistent; `log.warn` means it degraded and
   continued; an expected state (a size limit the UI states,
-  cancellation, intentional daemon retirement) is `log.info` and is not reported.
+  cancellation, intentional process retirement) is `log.info` and is not reported.
   Pass the caught error as its own argument rather than interpolating its message,
   so the original cause and the surrounding operation both survive. HTTP 4xx responses are
   warnings and 5xx are errors.
@@ -1698,36 +1689,6 @@ allowance snapshot to the gateway so their explanation reflects held capacity.
   return definitions, IP-retention setup and delivery limits. An absent event
   proves neither abandonment nor continued use after opt-out; subscription rights
   observed by a desktop are not a hosted payment ledger.
-
-### Restricted Write Diagnostics
-
-`write-diagnostic-context.ts` observes existing checks through async-local scope;
-`project-operations` starts Agent/MCP write/edit traces and `saveFileContent` starts
-Documents traces. The path, membership, scope, snapshot, match, version and atomic
-publication owners record operands and results when executed. No diagnostic-only
-filesystem probes run on the success path. Explicit refusal branches have codes;
-uncaught exceptions retain type and application frames, never arbitrary messages.
-The operation keeps raw/escaped paths, the actual comparison identities, checked
-registered roots and session root. Failed steps and unexecuted stages stay distinct;
-ordered steps expose staging before the commit version recheck and cleanup after failure.
-
-`write-diagnostics.ts` owns bounded asynchronous attachment persistence (owner-only
-files/directory, seven-day retention). Telemetry's admission closure fences queued
-work by consent and account, and opt-out clears memory/disk and aborts upload.
-Routine event schema 9 exports operation/diagnostic/target IDs and fixed result
-facts. HTTP response headers and the structured StashBase MCP error join transport
-and tool observations to the same operation. A session's live socket supplies its
-turn; missing third-party IDs and runtime versions remain unavailable. Tool output
-is never copied into a package. Only a validated structured error can retroactively
-supply its tool-call ID; timing proximity never establishes a join.
-
-The production build currently has no private attachment upload destination.
-Attachments remain local with delivery `unavailable`; the injected uploader is
-covered by controlled tests, not production delivery evidence. Never send complete
-path attachments through PostHog. The local reader/replay script and current limits
-are documented in [Usage statistics](../docs/usage-statistics.md#write-failure-diagnostics).
-Native CLI/shell writes, file import/move/delete, exclusive creation and failures
-before the host text-write entry are coverage gaps, not inferred successes.
 
 ## Renderer Boundaries
 
@@ -1783,7 +1744,8 @@ registered host boundaries; renderer shared types are a different layer.
   Whole-turn folding toggles stable group shells without another measured
   animation; nested activity owns its motion, and message actions keep their
   overhang and focus rings outside group bounds.
-  App composition chooses the root `index.html` preview once the first folder
+  App composition opens root `index.html` (falling back to root `README.md`) as
+  a kept tab once the first folder
   listing arrives, only if restoration and user navigation have left no document.
   App composition switches to Documents when a user opens a Chat file result or
   local file link, restoring the last Documents sidebar panel.
@@ -2033,17 +1995,15 @@ One token/geometry/motion system serves app and catalog through shared providers
 Server-rendered pages opened outside the renderer restate those token values
 locally and track the token layer when it moves. Bundled kit code never loads
 registry/CDN assets at runtime. Overrideable CSS belongs in its layer; scoped
-themes resolve their own tokens. Node's Settings own saved appearance through
-one wire schema that is also its normalizer. Theme palettes and their token
-mapping live in `shared/appearance-themes.ts`; a theme overrides tokens as
-`--light-*`/`--dark-*` root properties, and the stylesheet's literals are the
-StashBase theme. Electron main keeps only a disposable copy of the applied
-appearance for native chrome, the spellchecker, and the next window's first
-paint, refreshed by every window on each apply. Main lists installed fonts and
-spellcheck languages from the operating system under its own window
-capability; windows are never granted Chromium's font-access permission.
-Chrome type follows the interface size. Reduced motion (system or Settings) must
-settle both JS and CSS lifetimes, including transition-end waiters. Structural
+themes resolve their own tokens. Node's Settings own saved reading typography and editor preferences through
+one wire schema (`shared/protocols/http/appearance.ts`) that is also its
+normalizer; color scheme always follows the operating system via the
+stylesheet's built-in `light-dark()` tokens. Electron main keeps only a
+disposable copy of the applied preferences for the spellchecker and the next
+window's first paint, refreshed by every window on each apply. Main lists
+spellcheck languages from the operating system under its own window capability.
+Reduced motion follows the operating system and settles both JS and CSS
+lifetimes, including transition-end waiters. Structural
 shape, DOM-test, swallowed-error, and third-party token exceptions remain locally
 justified and bounded. Stories/axe do not prove painted contrast or composition.
 
@@ -2097,9 +2057,16 @@ termination can leave an initiation without a terminal fact.
 Single-instance and startup arbitration prevent duplicate initial windows.
 Packaged launches own their server; bounded POSIX orphan reclaim verifies sibling
 identity and a dead parent before killing. Foreign/live-parented listeners remain untouched.
-During a packaged relaunch, a compatible server owned by the previous instance
-gets a bounded shutdown window before the replacement starts its own server.
-If it stays live, startup reports the occupied port instead of racing a second bind.
+During a packaged relaunch, a StashBase server owned by the previous instance
+(including across updates whose install path changes) gets a bounded shutdown
+window before the replacement starts its own server. If a StashBase instance
+stays live, startup reports the occupied port instead of racing a second bind
+against the same local config and state store. When no explicit `--port` is
+passed (and outside Vite dev mode), a foreign local service on the default port
+or a non-StashBase bind failure (`EADDRINUSE`/`EACCES`, including Windows
+excluded port ranges) falls back to an OS-assigned IPv4 loopback port, keeping
+`app://` CSP, request authorization, scheduled tasks, renderer origin, and the
+MCP/hook launchers aligned on the chosen port.
 The Linux deb updater defers relaunch scheduling until the owned server has
 exited during main's quit sequence.
 
@@ -2216,22 +2183,7 @@ templates continue. Generic outages still defer the destination. Hosted storage 
 GET returns only current catalog IDs and aggregate counts. UI display is not
 implemented in this change. Catalog and cover addresses remain unchanged.
 
-Node proxies a validated whole index and restricted screenshots; the renderer
-never contacts arbitrary catalog hosts. Screenshot URLs resolve against the
-native-provided server origin, not the bundled `app://renderer` origin. The
-production image CSP permits that server’s `/api/gallery/image` proxy in
-addition to project `/asset/` previews and bundled/data/blob images; native main-frame request authorization
-still applies. Normalize URLs before exact host/path
-checks, refuse redirects, validate before caching, and fall back to the bundled
-snapshot on malformed/unreachable publications. The index has no version gate;
-project entries carry one `screenshot` URL and a plain-text introduction. Index reads carry no project
-or composer content. Both entrances share one copy latch. Acquisition uses the
-ordinary import transaction; later window failure preserves the registered copy.
-Only successful catalog loads remain fresh for the window session. Failed loads
-retain any successful catalog (or the bundled fallback) and remain retryable.
-The selected entry is an ID resolved against that catalog, not an independent
-copy of its metadata. Image retries retain the restricted proxy origin. Gallery metadata never installs
-ongoing agent instructions. Gallery browses and copies projects only.
+Node proxies a validated whole module index (`modules[]`) and restricted covers (`server/gallery-catalog.ts`, `server/routes/gallery.ts`); the renderer never contacts arbitrary catalog hosts. Cover URLs resolve against the native-provided server origin, not the bundled `app://renderer` origin. The production image CSP permits that server’s `/api/gallery/image` proxy (and local dev `/api/gallery/local-cover/:id`) in addition to project `/asset/` previews and bundled/data/blob images; native main-frame request authorization still applies. Normalize URLs before exact host/path checks, refuse redirects, validate before caching, and fall back to the bundled snapshot on malformed/unreachable publications. In local development (`STASHBASE_LOCAL_MODULES_DIR` or `STASHBASE_DEV_VITE=1`), the catalog reads `modules/<id>/` and `modules/_base/` directly from disk. Module and base starter archives download through `server/module-archive.ts` with bounded gzip/tar streaming, symlink/hidden/traversal refusal, manifest validation (`shared/module-manifest.ts`), and packaging-file stripping (`module.json`, `base.json`, `cover.*`) before `server/project-starter.ts` assembles the project atomically (falling back to the built-in starter offline) with shared context, `@`-linked module agent guides, chained setup, unified root Project Guide Markdown, and disabled-by-default merged scheduled tasks. Gallery metadata never installs ongoing agent instructions by browsing alone.
 
 ## Validation
 
@@ -2259,11 +2211,11 @@ before committing. Release-specific evidence stays in the [Release Runbook](rele
 |---|---|---|
 | Window/process lifetime, trust, updates | `electron/main.cjs`, `electron/window/lifecycle.ts`, `electron/renderer/requests.cjs`, `electron/update-window-barrier.cjs` | `pnpm test:electron`, `pnpm test:electron:smoke`, `pnpm test:updates` |
 | Project paths, source transactions, import/recovery | `server/folder.ts`, `server/filesystem-path.ts`, `server/text-file-transaction.ts`, `server/project-file-mutations.ts` | `pnpm test:server` |
-| Preparation, daemon, retrieval | `server/conversion-scheduler.ts`, `server/sync.ts`, `server/mfs-daemon.ts`, `python/stashbase_daemon.py` | `pnpm test:server`, `pnpm test:python` |
+| Preparation, discovery, retrieval | `server/conversion-scheduler.ts`, `server/sync.ts`, `server/state.ts`, `server/retrieval/grep.ts` | `pnpm test:server`, `pnpm test:python` |
 | Agent processes and protocol | `server/agent-contract.ts`, `server/agent-runtime-installer.ts`, `server/agent-adapters.ts` | `pnpm test:server`, `pnpm test:agent:native`, `pnpm test:opencode:native`, `pnpm test:protocols` |
 | Settings/account/MCP | `server/app-config.ts`, `server/hosted-account.ts`, `server/mcp-http-settings.ts`, `server/project-operations/index.ts` | `pnpm test:server` |
 | Renderer ownership and mechanics | `renderer/src/app/dependencies.ts`, `renderer/renderer-architecture.json`, `scripts/renderer/check-web.mjs` | Focused `pnpm test:renderer <path>`; Story checks `pnpm test:renderer:a11y`; complete `pnpm check:web`; wire changes add `pnpm test:protocols` |
-| Bug report / Gallery | `electron/bug-report-service.cjs`, `electron/bug-report-handoff.cjs`, `server/routes/gallery.ts` | `pnpm test:electron`, `pnpm test:electron:smoke`, `pnpm test:server`, focused renderer tests |
+| Gallery | `server/routes/gallery.ts` | `pnpm test:electron`, `pnpm test:electron:smoke`, `pnpm test:server`, focused renderer tests |
 | Scheduled tasks | `server/scheduled-tasks.ts`, `electron/scheduled-tasks/scheduler.ts`, `electron/scheduled-tasks/ipc.ts`, `renderer/src/features/agent/application/scheduled-run.ts` | `pnpm test:server`, `pnpm test:electron`, focused `pnpm test:renderer src/features/agent` |
 
 Source tests, controlled native smokes, model quality, and packaged delivery

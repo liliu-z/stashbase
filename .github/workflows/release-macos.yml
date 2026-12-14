@@ -66,10 +66,6 @@ jobs:
       - name: Verify native build architecture
         run: test "$(node -p process.arch)" = "${{ matrix.arch }}"
 
-      - uses: ./.github/actions/prepare-native-components
-        with:
-          extractor: 'false'
-
       - name: Prepare Apple signing credentials
         env:
           APPLE_API_KEY_P8: ${{ secrets.APPLE_API_KEY_P8 }}
@@ -98,7 +94,7 @@ jobs:
 
       - name: Build and verify macOS assets
         env:
-          STASHBASE_SKIP_SIDECAR_BUILD: '1'
+          STASHBASE_SKIP_COMPONENT_DOWNLOAD: '1'
           APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
           APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
           CSC_LINK: ${{ secrets.MAC_CSC_LINK }}

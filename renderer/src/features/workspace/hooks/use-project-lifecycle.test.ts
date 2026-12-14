@@ -134,6 +134,54 @@ describe('project lifecycle recovery', () => {
     expect(queryClient.getQueryData(workspaceQueryKeys.project)).toEqual(active);
   });
 
+  it('stops repeating openFolder after rebind fails for a missing directory', async () => {
+    const queryClient = createRetainingTestQueryClient();
+    const membership = projectRegistrySnapshot({ ...active, activeFolder: null });
+    const api = projectApi({
+      load: vi.fn(async () => membership),
+      openFolder: vi.fn(async () => {
+        throw new Error('ENOENT');
+      }),
+    });
+    const native = lifecycleHarness();
+    const runtime = notesRuntime(queryClient, 5);
+    const recovery = renderHook(() => useProjectLifecycle(api, native.lifecycle, runtime), {
+      wrapper: queryWrapper(queryClient),
+    });
+
+    act(() => recovery.result.current.recoverLostScope(runtime.scope));
+    await waitFor(() => expect(api.openFolder).toHaveBeenCalledTimes(1));
+
+    act(() => recovery.result.current.recoverLostScope(runtime.scope));
+    act(() => recovery.result.current.recoverLostScope(runtime.scope));
+    await Promise.resolve();
+
+    expect(api.load).toHaveBeenCalledTimes(1);
+    expect(api.openFolder).toHaveBeenCalledTimes(1);
+    expect(runtime.signal.aborted).toBe(false);
+  });
+
+  it('still allows recovery after a transient server load failure', async () => {
+    const queryClient = createRetainingTestQueryClient();
+    const membership = projectRegistrySnapshot({ ...active, activeFolder: null });
+    const api = projectApi({
+      load: vi.fn().mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce(membership),
+      openFolder: vi.fn(async () => active),
+    });
+    const native = lifecycleHarness();
+    const runtime = notesRuntime(queryClient, 6);
+    const recovery = renderHook(() => useProjectLifecycle(api, native.lifecycle, runtime), {
+      wrapper: queryWrapper(queryClient),
+    });
+
+    act(() => recovery.result.current.recoverLostScope(runtime.scope));
+    await waitFor(() => expect(api.load).toHaveBeenCalledTimes(1));
+
+    act(() => recovery.result.current.recoverLostScope(runtime.scope));
+    await waitFor(() => expect(api.openFolder).toHaveBeenCalledTimes(1));
+    expect(queryClient.getQueryData(workspaceQueryKeys.project)).toEqual(active);
+  });
+
   it('evicts a disposed runtime when authoritative membership omits its folder', () => {
     const queryClient = createRetainingTestQueryClient();
     const api = projectApi({ load: vi.fn() });

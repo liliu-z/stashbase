@@ -22,7 +22,6 @@ import { logger } from './log.ts';
 import { HostedAgentRequestDiagnostic } from './hosted-agent-diagnostics.ts';
 import { telemetry } from './telemetry.ts';
 import { modelStream, INTERRUPTED_MODEL_RESPONSE } from './hosted-agent-stream.ts';
-import { projectReadRoute, routeProjectReadStream } from './hosted-agent-project-reads.ts';
 
 const log = logger('hosted-agent-broker');
 const MAX_BODY_BYTES = 16 * 1024 * 1024;
@@ -93,7 +92,6 @@ interface BrokerRequest {
   mediaEncodedBytes: number;
   unreadMedia: boolean;
   hasPriorReply: boolean;
-  readIntent?: string;
 }
 
 class RequestSizeLimitError extends Error {
@@ -163,16 +161,6 @@ async function readBody(request: http.IncomingMessage): Promise<BrokerRequest> {
   const functions = Array.isArray(payload.tools)
     ? payload.tools.flatMap(tool => tool?.type === 'function' && tool.function ? [tool.function] : []) : [];
   let changed = guideProjectReads(functions);
-  // A forced tool choice belongs to the caller. Only offer a local read route
-  // when the original tool and its replacement are both in the native menu.
-  let readIntent: string | undefined;
-  if ((payload.tool_choice == null || payload.tool_choice === 'auto') && Array.isArray(payload.messages)
-      && functions.some(tool => tool.name === 'bash') && functions.some(tool => tool.name === 'stashbase_read_file')) {
-    const content = payload.messages.filter(message => message?.role === 'user').at(-1)?.content;
-    const userText = typeof content === 'string' ? content : Array.isArray(content)
-      ? content.flatMap(part => part?.type === 'text' && typeof part.text === 'string' ? [part.text] : []).join('\n') : '';
-    if (userText.trim()) readIntent = userText;
-  }
   let mediaParts = 0;
   let mediaEncodedBytes = 0;
   let unreadMedia = false;
@@ -201,7 +189,7 @@ async function readBody(request: http.IncomingMessage): Promise<BrokerRequest> {
     }
   }
   return { body: changed ? Buffer.from(JSON.stringify(parsed)) : body,
-    mediaParts, mediaEncodedBytes, unreadMedia, hasPriorReply, readIntent };
+    mediaParts, mediaEncodedBytes, unreadMedia, hasPriorReply };
 }
 
 /** Why a refused request must stop instead of compacting, if it must. Native
@@ -216,31 +204,7 @@ function unreadMediaRefusal(request: BrokerRequest): string | undefined {
     : 'This chat is too long for the model to also read the newly attached files. Start a new chat with the files.';
 }
 
-/** The text of a streamed completion, read whole. A stream error or an empty
- * answer fails with the caller's own error. */
-function completionText(stream: string): string {
-  let text = '';
-  let done = false;
-  let finish: string | undefined;
-  for (const line of stream.split(/\r?\n/)) {
-    const data = line.startsWith('data:') ? line.slice(5).trim() : '';
-    if (!data) continue;
-    if (data === '[DONE]') { done = true; continue; }
-    const chunk = JSON.parse(data) as { error?: { message?: string }; choices?: Array<{ delta?: { content?: unknown }; finish_reason?: string | null }> };
-    if (chunk.error) throw new Error(chunk.error.message ?? 'The agent model failed.');
-    if (chunk.choices?.[0]?.finish_reason) finish = chunk.choices[0].finish_reason;
-    const content = chunk.choices?.[0]?.delta?.content;
-    if (typeof content === 'string') text += content;
-  }
-  if (!text.trim()) throw new Error('The agent model returned an empty response.');
-  if (!done || finish !== 'stop') throw new Error(finish === 'length'
-    ? 'The model reached its output limit before finishing. Ask for a shorter passage and try again.'
-    : 'The model response did not finish completely. Try again before using it as finished work.');
-  return text;
-}
-
 export class HostedAgentBroker {
-  private readonly permissionReviews = new Set<AbortController>();
   private server: http.Server | null = null;
   private startPromise: Promise<void> | null = null;
   private port = 0;
@@ -346,70 +310,6 @@ export class HostedAgentBroker {
     channel.model = { ...model };
   }
 
-  /**
-   * One model call on the main Agent's own profile, inside the session's
-   * running turn and accounted under it (the Auto permission review). The
-   * caller's signal gates dispatch and the approval decision, not an already
-   * dispatched read-only classification. Drain that response under a bounded
-   * lifetime so manual fallback does not turn successful work into unknown fees.
-   * Returns the generated classification text.
-   */
-  async complete(
-    agentSessionId: string,
-    model: HostedAgentTurnModel,
-    messages: ReadonlyArray<{ role: 'system' | 'user'; content: string }>,
-    signal?: AbortSignal,
-  ): Promise<string> {
-    const apiKey = this.channelBySession.get(agentSessionId);
-    const channel = apiKey ? this.channels.get(apiKey) : undefined;
-    if (!channel?.turnId) throw new Error('The permission review is not bound to an active turn.');
-    const turnId = channel.turnId;
-    const admissionSignal = signal ? AbortSignal.any([signal, channel.turnAbort.signal]) : channel.turnAbort.signal;
-    const lifetime = new AbortController();
-    let callSignal: AbortSignal | undefined;
-    const body = JSON.stringify({ model: model.profile, messages, stream: true, max_tokens: 256 });
-    const idempotencyKey = crypto.randomUUID();
-    let attempt = 0;
-    const call = async (forceRefresh: boolean) => {
-      const diagnostic = new HostedAgentRequestDiagnostic(idempotencyKey, ++attempt, { profile: model.profile, turnId, purpose: 'permission_review' });
-      try {
-        admissionSignal.throwIfAborted();
-        lifetime.signal.throwIfAborted();
-        const token = await this.dependencies.accessToken({ forceRefresh });
-        admissionSignal.throwIfAborted();
-        lifetime.signal.throwIfAborted();
-        if (!callSignal) {
-          callSignal = AbortSignal.any([lifetime.signal, AbortSignal.timeout(30_000)]);
-          this.permissionReviews.add(lifetime);
-        }
-        return diagnostic.response(await this.dependencies.fetch(this.dependencies.upstreamUrl, {
-          method: 'POST',
-          headers: this.gatewayHeaders(token, {
-            accept: 'text/event-stream', idempotencyKey, turnId,
-          }),
-          body,
-          signal: callSignal,
-        }));
-      } catch (error) { if (!admissionSignal.aborted) diagnostic.fail(error); throw error; }
-    };
-    try {
-      let upstream = await call(false);
-      if (upstream.status === 401) {
-        await upstream.body?.cancel();
-        upstream = await call(true);
-      }
-      if (!upstream.ok) {
-        const payload = await upstream.json().catch(() => null) as GatewayError | null;
-        const code = payload?.error?.code ?? payload?.code;
-        throw new Error((code && MODEL_REFUSALS[code])
-          ?? payload?.error?.message ?? payload?.message ?? `The agent gateway failed (HTTP ${upstream.status}).`);
-      }
-      return completionText(await upstream.text());
-    } finally {
-      this.permissionReviews.delete(lifetime);
-    }
-  }
-
   private gatewayHeaders(
     token: string,
     call: { accept: string; idempotencyKey: string; turnId: string },
@@ -455,7 +355,6 @@ export class HostedAgentBroker {
     this.server = null;
     this.port = 0;
     for (const channel of this.channels.values()) channel.turnAbort.abort();
-    for (const review of this.permissionReviews) review.abort();
     this.channels.clear();
     this.channelBySession.clear();
     if (!server) return;
@@ -502,8 +401,6 @@ export class HostedAgentBroker {
     try {
       const prepared = await readBody(request);
       const { body } = prepared;
-      const route = channel.project && prepared.readIntent ? projectReadRoute(channel.project, prepared.readIntent) : undefined;
-      const mapFrames = route ? (source: AsyncIterable<string>) => routeProjectReadStream(source, route, signal) : undefined;
       signal.throwIfAborted();
       let idempotencyKey = crypto.randomUUID();
 
@@ -522,6 +419,10 @@ export class HostedAgentBroker {
           body,
           signal,
         });
+        if (upstream.ok && upstream.headers.get('content-type')?.includes('text/event-stream')) {
+          diagnostic.beginResponse(upstream);
+          return upstream;
+        }
         return diagnostic.response(upstream);
       };
 
@@ -552,7 +453,7 @@ export class HostedAgentBroker {
       let stream: Readable | 'empty' | 'interrupted' = 'empty';
       let interrupted = false;
       if (upstream.ok) {
-        stream = await modelStream(upstream, signal, mapFrames);
+        stream = await modelStream(upstream, signal, diagnostic);
         interrupted = stream === 'interrupted';
         if (typeof stream === 'string' && !retriedOutage) {
           // A fresh model attempt has its own accounting identity, but keeps
@@ -560,7 +461,7 @@ export class HostedAgentBroker {
           log.warn(`${stream} model response; retrying the current model call once`);
           idempotencyKey = crypto.randomUUID();
           upstream = await authenticatedCall();
-          if (upstream.ok) stream = await modelStream(upstream, signal, mapFrames);
+          if (upstream.ok) stream = await modelStream(upstream, signal, diagnostic);
           interrupted ||= stream === 'interrupted';
         }
       }
@@ -673,7 +574,6 @@ export const stopHostedAgentBroker = (): Promise<void> => broker.close();
 export const hostedAgentRuntime = (...args: Parameters<HostedAgentBroker['runtime']>) => broker.runtime(...args);
 export const beginHostedAgentTurn = (agentSessionId: string, turnId: string, model?: HostedAgentTurnModel) =>
   broker.beginTurn(agentSessionId, turnId, model);
-export const completeHostedAgentModel = (...args: Parameters<HostedAgentBroker['complete']>) => broker.complete(...args);
 export const hostedAgentDiagnostic = (agentSessionId: string) => broker.diagnostic(agentSessionId);
 export const endHostedAgentTurn = (agentSessionId: string) => broker.endTurn(agentSessionId);
 export const releaseHostedAgentChannel = (agentSessionId: string) => broker.releaseChannel(agentSessionId);

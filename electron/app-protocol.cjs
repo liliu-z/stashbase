@@ -80,8 +80,9 @@ function assetPathFromRequest(rawUrl, rendererRoot) {
 }
 
 function installAppProtocol({ protocol, net, rendererRoot, serverOrigin }) {
-  const contentSecurityPolicy = productionContentSecurityPolicy(serverOrigin);
+  const resolveServerOrigin = typeof serverOrigin === 'function' ? serverOrigin : () => serverOrigin;
   protocol.handle('app', async (request) => {
+    const contentSecurityPolicy = productionContentSecurityPolicy(resolveServerOrigin());
     if (request.method !== 'GET' && request.method !== 'HEAD') {
       return response(405, null, contentSecurityPolicy, { allow: 'GET, HEAD' });
     }

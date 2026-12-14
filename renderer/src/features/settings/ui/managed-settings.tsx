@@ -1,7 +1,6 @@
 import {
   Bell,
   Bot,
-  Palette,
   Type,
   UserRound,
   Settings as SettingsIcon,
@@ -11,7 +10,6 @@ import {
 import { AccountPanel } from './account/account-panel';
 import { AdvancedPanel } from './advanced-panel';
 import { AgentRuntimesPanel } from './agents/agents-panel';
-import { AppearancePanel } from './appearance/appearance-panel';
 import { EditorPanel } from './appearance/editor-panel';
 import { GeneralPanel } from './general/general-panel';
 import { NotificationsGroup } from './general/notifications-group';
@@ -43,15 +41,6 @@ export default function ManagedSettings({
       label: 'Account',
       render: () => <AccountPanel agentRuntimeApi={agentRuntimeApi} />,
     },
-    appearanceApi
-      ? {
-          available: true,
-          icon: Palette,
-          id: 'appearance',
-          label: 'Appearance',
-          render: () => <AppearancePanel appearanceApi={appearanceApi} />,
-        }
-      : { available: false, icon: Palette, id: 'appearance', label: 'Appearance' },
     appearanceApi
       ? {
           available: true,

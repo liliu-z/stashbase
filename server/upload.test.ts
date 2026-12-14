@@ -91,31 +91,6 @@ test('staged publication is asynchronous, cancellable, and removes its partial t
   }
 });
 
-test('large imported text is published without being loaded into the Node heap', async () => {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'stashbase-upload-text-test-'));
-  const staged = path.join(root, 'staged.upload');
-  const project = path.join(root, 'Library');
-  fs.mkdirSync(project);
-  fs.closeSync(fs.openSync(staged, 'w'));
-  fs.truncateSync(staged, 9 * 1024 * 1024);
-  try {
-    const { publishStagedImport } = await import('./import-publication.ts');
-    const result = await publishStagedImport({
-      folderRoot: project,
-      relativePath: 'large.md',
-      stagedPath: staged,
-      signal: new AbortController().signal,
-      captureIndexText: true,
-    });
-
-    assert.equal(fs.statSync(result.path).size, 9 * 1024 * 1024);
-    assert.equal(result.indexText, undefined);
-    assert.match(result.indexSkipReason ?? '', /too large to index/);
-  } finally {
-    fs.rmSync(root, { recursive: true, force: true });
-  }
-});
-
 test('staged publication never replaces a target created after collision planning', async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'stashbase-upload-race-test-'));
   const staged = path.join(root, 'staged.upload');

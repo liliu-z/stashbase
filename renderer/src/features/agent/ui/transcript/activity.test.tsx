@@ -4,7 +4,8 @@ import { afterEach, describe, expect, it, vi } from 'vite-plus/test';
 
 import { expectFocused } from '@/test/dom';
 
-import { AgentActivityGroup, AgentPermissionCard } from './activity';
+import { AgentActivityGroup } from './activity';
+import { AgentPermissionCard } from './permission-card';
 import type { AgentToolBlock } from './tool-presentation';
 
 const command: AgentToolBlock = {
@@ -89,7 +90,7 @@ describe('Agent activity', () => {
         }}
       />,
     );
-    expect(screen.queryByRole('button', { name: 'Allow for this chat' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Allow in chat' })).toBeNull();
     await userEvent.click(screen.getByRole('button', { name: 'Reject' }));
     expect(onReply).toHaveBeenCalledWith('tool-1', 'permission-1', false);
     rerender(
@@ -132,6 +133,46 @@ describe('Agent activity', () => {
       expect(container.querySelector('.cm-changedLine')?.textContent).toContain('Accepted'); // dom-contract: CodeMirror internals
     });
     expect(screen.getByRole('button', { name: 'Allow' })).not.toBeNull();
+  });
+
+  it('promotes Allow in chat beside Allow once, offers Turbo, and folds raw commands', async () => {
+    const onReply = vi.fn(() => true);
+    render(
+      <AgentPermissionCard
+        canSwitchToTurbo
+        onReply={onReply}
+        tool={{
+          ...command,
+          approvalScopes: ['session'],
+          input: { command: 'ls -la /outside/scripts' },
+          permissionId: 'permission-3',
+          permissionRequested: true,
+          status: 'awaiting',
+        }}
+      />,
+    );
+
+    expect(
+      screen.getByRole('heading', { name: 'View folder outside this project?' }),
+    ).not.toBeNull();
+    expect(screen.queryByLabelText('Command details')).toBeNull();
+    await userEvent.click(
+      screen.getByRole('button', { name: 'Checks outside/scripts/ (read-only)' }),
+    );
+    expect(screen.getByLabelText('Command details').textContent).toBe('ls -la /outside/scripts');
+
+    expect(screen.queryByRole('button', { name: 'Allow' })).toBeNull();
+    const allowOnce = screen.getByRole('button', { name: 'Allow once' });
+    const allowChat = screen.getByRole('button', { name: 'Allow in chat' });
+    const switchTurbo = screen.getByRole('button', { name: 'Never ask (Turbo)' });
+    await userEvent.click(allowOnce);
+    expect(onReply).toHaveBeenLastCalledWith('tool-1', 'permission-3', true);
+    await userEvent.click(allowChat);
+    expect(onReply).toHaveBeenLastCalledWith('tool-1', 'permission-3', true, { scope: 'session' });
+    await userEvent.click(switchTurbo);
+    expect(onReply).toHaveBeenLastCalledWith('tool-1', 'permission-3', true, {
+      switchToTurbo: true,
+    });
   });
 
   it('lists what settled work changed, with Open only for files inside the scope', async () => {

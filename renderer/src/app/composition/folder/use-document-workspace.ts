@@ -85,12 +85,11 @@ export function useDocumentWorkspace(
     if (!listing) return;
     // Decide once per project entry, including when no landing page exists.
     initialized.current = runtime;
-    const index = listing.files.find((file) => file.path === 'index.html');
-    if (index && !fileIsRestricted(index)) {
-      void runtime.open(
-        { folderPath: runtime.scope.folderPath, path: index.path },
-        { preview: true },
-      );
+    const landing =
+      listing.files.find((file) => file.path === 'index.html') ??
+      listing.files.find((file) => file.path === 'README.md');
+    if (landing && !fileIsRestricted(landing)) {
+      void runtime.open({ folderPath: runtime.scope.folderPath, path: landing.path });
     }
   }, [listing, runtime]);
 

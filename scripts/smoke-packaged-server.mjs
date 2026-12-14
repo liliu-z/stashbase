@@ -1,4 +1,3 @@
-import { smokeDaemon } from './packaging/smoke-daemon.mjs';
 import { createExtractorRuntime } from '../server/extractor-runtime.ts';
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
@@ -417,7 +416,10 @@ async function assertPackagedUserFlow(port, home) {
   const movedBody = await requestApi(port, 'GET', `/api/files/${encodePath('项目 A/moved windows.md')}`);
   if (!/keyword-four/.test(movedBody?.content ?? '')) throw new Error(`moved file read failed: ${JSON.stringify(movedBody)}`);
 
-  const keyword = await requestApi(port, 'GET', '/api/keyword-search?q=keyword-one');
+  const keyword = await requestApi(port, 'POST', '/api/project/keyword-search', {
+    folder: folderRoot,
+    query: 'keyword-one',
+  });
   if ((keyword?.totalMatches ?? 0) < 2) throw new Error(`keyword search missed fixture content: ${JSON.stringify(keyword)}`);
 
   const status = await requestApi(port, 'GET', '/api/index-status');
@@ -739,7 +741,7 @@ for (const [name, option] of [
 }
 console.log('[smoke] packaged Electron fuse policy verified');
 const serverEntry = path.join(appRoot, 'dist', 'server', 'index.mjs');
-const daemonBin = findSidecarExecutable(resourcesPath, 'stashbase-daemon');
+if (fs.existsSync(findSidecarExecutable(resourcesPath, 'stashbase-daemon'))) throw new Error('Installer still includes the retired index daemon');
 const bundledExtractBin = findSidecarExecutable(resourcesPath, 'stashbase-extract');
 if (fs.existsSync(bundledExtractBin)) throw new Error('Base installer unexpectedly includes the downloadable extractor');
 const openCodeBin = findPackagedOpenCode(resourcesPath);
@@ -748,7 +750,6 @@ assertFile(electronBin, 'packaged Electron binary');
 assertFile(appRoot, 'app.asar');
 assertFile(openCodeBin, 'packaged OpenCode binary');
 if (ripgrepBin) assertFile(ripgrepBin, 'packaged Windows ripgrep binary');
-assertFile(daemonBin, 'packaged Python daemon sidecar');
 assertFile(path.join(resourcesPath, 'python', 'extractor-runtime.json'), 'pinned extractor component manifest');
 
 await smokeElectronMainDependencies(electronBin, appRoot, resourcesPath);
@@ -765,7 +766,6 @@ if (ripgrepBin) {
   console.log('[smoke] packaged Windows ripgrep binary is executable');
 }
 await smokePackagedOpenCode(openCodeBin);
-await smokeDaemon(daemonBin);
 {
   const componentHome = fs.mkdtempSync(path.join(os.tmpdir(), 'stashbase-extractor-smoke-'));
   const manifest = JSON.parse(fs.readFileSync(path.join(resourcesPath, 'python', 'extractor-runtime.json'), 'utf8'));

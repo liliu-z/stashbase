@@ -7,9 +7,8 @@
  * the bootstrap listener), without adding lines ahead of authored code, so
  * an error's line number in the frame still matches the file.
  *
- * Chunking is **not done here** — that's MFS's job. We emit `plaintext`
- * shaped like markdown (`# Heading\n\nbody…`) so MFS's markdown chunker
- * keeps respecting heading boundaries even though it doesn't parse HTML.
+ * We emit `plaintext` shaped like markdown (`# Heading\n\nbody…`) so keyword
+ * search and attachments read the document's text, not its markup.
  */
 
 import { VIEWABLE_FILE_EXTENSION_ALTERNATION } from '../shared/file-formats.ts';
@@ -18,12 +17,12 @@ export interface HtmlAnalysis {
   /** The original HTML plus the viewer's chrome. This is what the iframe
    *  viewer renders. */
   preparedHtml: string;
-  /** Markdown-shaped plaintext of the doc (`# heading\n\nbody…`). Fed
-   *  to MFS for chunking + embedding; preserves heading boundaries. */
+  /** Markdown-shaped plaintext of the doc (`# heading\n\nbody…`), the
+   *  text keyword search reads; preserves heading boundaries. */
   plaintext: string;
 }
 
-export function analyzeHtml(html: string): HtmlAnalysis {
+export function htmlToPlaintext(html: string): string {
   // Single combined regex walks heading elements and skips non-indexable
   // blocks (script/style/noscript/template) in one pass, so each heading
   // starts a section of the plaintext.
@@ -51,9 +50,13 @@ export function analyzeHtml(html: string): HtmlAnalysis {
   const tailText = collapseWhitespace(htmlToText(indexableSegments.join('')));
   if (tailText) plaintextParts.push(tailText);
 
+  return plaintextParts.join('\n').trim();
+}
+
+export function analyzeHtml(html: string): HtmlAnalysis {
   return {
     preparedHtml: addScrollBootstrap(addViewerScrollbar(html)),
-    plaintext: plaintextParts.join('\n').trim(),
+    plaintext: htmlToPlaintext(html),
   };
 }
 

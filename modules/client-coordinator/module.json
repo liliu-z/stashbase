@@ -1,0 +1,14 @@
+{
+  "id": "client-coordinator",
+  "name": "Client Coordinator",
+  "category": "clients",
+  "description": "Track client decisions, open actions, meeting briefs, and weekly updates.",
+  "about": "Turn rough call notes and emails into clear decisions, action lists, pre-call briefs, and client-ready weekly updates.\n\n1. Log notes: paste call notes, transcripts, or emails and say \"Log these meeting notes\". The agent saves a clean summary and updates client-ops/tracker.md with decisions, owners, and due dates.\n\n2. Prep for calls: say \"Prep a brief for my next client call\" to pull open actions, recent decisions, and unresolved questions into a one-page agenda.\n\n3. Draft updates: say \"Draft this week's client status update\" to turn verified progress into a send-ready update under client-ops/updates/.",
+  "dir": "client-ops",
+  "order": 2,
+  "quickPrompts": [
+    "Log these meeting notes",
+    "Prep a brief for my next client call",
+    "Draft this week's client status update"
+  ]
+}

@@ -92,16 +92,14 @@ Visibility alone does not grant retrieval or tool access. Missing results,
 invalid identity, and failures never broaden project scope.
 
 Keep empty results distinct from failed or partial work. Withhold known-stale
-evidence, show remaining usable results, and recover the affected preparation,
-index state. Bounded reads identify their extent.
+evidence, show remaining usable results, and recover the affected preparation. Bounded reads identify their extent.
 
 Concurrent sync requests for one project share a scan and its result. An Agent
-write, a file Reprocess, a change to indexing settings, or an explicit MCP
-reindex requires a scan that starts after the request. Later requests can share
+write or a file Reprocess requires a scan that starts after the request. Later requests can share
 that scan, and focusing the window leaves the Agent's request active.
 
 An unreadable child directory must not stop other readable files from updating.
-Skip that subtree, retain its existing index and prepared state, and identify the
+Skip that subtree, retain its existing prepared state, and identify the
 directory in the project's Search warning with a retry action, including when
 only keyword search is configured. Missing inventory is not proof of deletion.
 After access returns, Retry uses a fresh scan. It updates or removes retained

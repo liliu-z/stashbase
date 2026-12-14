@@ -305,6 +305,7 @@ type AgentSessionLocalAction =
       toolUseId: string;
       allow: boolean;
       answers?: Record<string, string> | undefined;
+      switchToTurbo?: boolean | undefined;
     }
   | { kind: 'append-notice'; id: string; message: string }
   | {

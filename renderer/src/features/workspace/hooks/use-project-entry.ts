@@ -32,6 +32,7 @@ export type { FolderWarningDialogView, GitHubImportView, ProjectEntry };
 type Request = EntryRequest;
 type Draft = {
   mode: 'create' | 'gallery';
+  modules: readonly string[];
   templateId?: string;
   url: string;
   name: string | null;
@@ -42,6 +43,7 @@ type Draft = {
 };
 const emptyDraft: Draft = {
   mode: 'create',
+  modules: [],
   url: '',
   name: null,
   location: null,
@@ -107,7 +109,9 @@ export function useProjectEntry(
           const name = copy.name?.trim() ?? '';
           const location = copy.location ?? remembered.data ?? null;
           if (!name || importer.folderNameIssue(name) || !location) return;
-          acquired = await importer.create(name, location, signal);
+          acquired = copy.modules.length
+            ? await importer.create(name, location, signal, copy.modules)
+            : await importer.create(name, location, signal);
           void cache.invalidateQueries({ queryKey: COPY_LOCATION_KEY });
           if (mounted.current && operation.current === signal)
             setDraft({ ...copy, location, name, path: acquired, unknown: false });
@@ -204,6 +208,7 @@ export function useProjectEntry(
     folderName,
     location,
     source: draft.source,
+    selectedModules: draft.modules,
     nameIssue,
     failure,
     retainedPath: draft.path,
@@ -266,6 +271,19 @@ export function useProjectEntry(
         setConflict(null);
       }
     },
+    toggleModule: (id) => {
+      if (!operation.current && !draft.path && !draft.unknown && draft.mode === 'create') {
+        setDraft((current) => {
+          const exists = current.modules.includes(id);
+          const modules = exists
+            ? current.modules.filter((item) => item !== id)
+            : [...current.modules, id];
+          return { ...current, modules };
+        });
+        setFailure(null);
+        setConflict(null);
+      }
+    },
     submit: () => {
       void run({ kind: draft.mode === 'create' ? 'create' : 'copy' });
     },
@@ -318,6 +336,22 @@ export function useProjectEntry(
       if (operation.current) return;
       if (draft.unknown) return setDialogOpen(true);
       if (draft.mode !== 'create' || !draft.path) setDraft({ ...emptyDraft, mode: 'create' });
+      setFailure(null);
+      setConflict(null);
+      setDialogOpen(true);
+    },
+    createWithModules: (moduleIds, suggestedName) => {
+      if (operation.current) return;
+      if (draft.unknown) return setDialogOpen(true);
+      const unique = Array.from(new Set(moduleIds));
+      const validName =
+        suggestedName && importer.folderNameIssue(suggestedName) === null ? suggestedName : null;
+      setDraft({
+        ...emptyDraft,
+        mode: 'create',
+        modules: unique,
+        name: validName,
+      });
       setFailure(null);
       setConflict(null);
       setDialogOpen(true);

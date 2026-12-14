@@ -8,6 +8,7 @@ export interface ExactSearchRange {
 export interface ExactSearchMatch {
   readonly line: number;
   readonly pdfPage?: number;
+  readonly sheet?: string;
   readonly ranges: readonly ExactSearchRange[];
   readonly text: string;
 }
@@ -40,6 +41,7 @@ export interface SearchNavigationIntent {
     readonly occurrenceIndex: number;
     readonly pdfPage?: number;
     readonly query: string;
+    readonly sheet?: string;
     readonly wholeWord: boolean;
   };
   readonly type: 'open-search-source';
@@ -87,6 +89,7 @@ export function exactSearchNavigationIntent(
       line: occurrence.match.line,
       occurrenceIndex: occurrence.occurrenceIndex,
       ...(occurrence.match.pdfPage === undefined ? {} : { pdfPage: occurrence.match.pdfPage }),
+      ...(occurrence.match.sheet === undefined ? {} : { sheet: occurrence.match.sheet }),
       query: request.query,
       wholeWord: request.wholeWord,
     },

@@ -14,7 +14,6 @@ const {
 } = require('../app-protocol.cjs');
 const {
   applicationWindowWebPreferences,
-  isAllowedApplicationUrl,
   secureApplicationWindow,
 } = require('../window-security.cjs');
 const { installRequestAuthorization } = require('./requests.cjs');
@@ -85,9 +84,6 @@ app
     const workspaceSession = require(
       path.join(repositoryRoot, 'dist', 'electron', 'workspace', 'session.cjs'),
     );
-    const bugReportReview = require(
-      path.join(repositoryRoot, 'dist', 'electron', 'bug-report', 'review-ipc.cjs'),
-    );
     const updates = require(
       path.join(repositoryRoot, 'dist', 'electron', 'updates', 'ipc.cjs'),
     );
@@ -127,16 +123,6 @@ app
     const windowLifecycleService = windowLifecycle.registerWindowLifecycle({
       BrowserWindow, ipcMain, expectedOrigins: new Set([APP_ORIGIN]),
       isLiveWindow, hasCapability,
-    });
-    // No draft is ever bound here, so every review channel must answer FORBIDDEN.
-    bugReportReview.registerBugReportReviewIpc({
-      ipcMain,
-      bugReports: {},
-      draftIdForSender: () => null,
-      isReviewFrameUrl: (url) => isAllowedApplicationUrl(url, APP_ORIGIN),
-      prepareApprovedReport: async () => ({ ok: false }),
-      openPreparedReport: async () => ({ ok: false }),
-      savePreparedReport: async () => ({ ok: false }),
     });
     boundary.registerDialog({
       BrowserWindow,
@@ -505,56 +491,6 @@ app
     authorizedWindows.delete(peer);
     peer.destroy();
     console.log('real two-window session persistence smoke passed');
-
-    const reviewWindow = new BrowserWindow({
-      show: false,
-      webPreferences: applicationWindowWebPreferences({
-        preloadPath: path.join(
-          repositoryRoot, 'dist', 'electron', 'bug-report', 'review-window-preload.cjs',
-        ),
-      }),
-    });
-    secureApplicationWindow(reviewWindow, APP_ORIGIN);
-    phase = 'bug report renderer';
-    await reviewWindow.loadURL(`${APP_URL}bug-report.html`);
-    const reviewResult = await reviewWindow.webContents.executeJavaScript(`
-      (async () => {
-        const deadline = Date.now() + 5000;
-        while (document.title !== 'Report a Bug' && Date.now() < deadline) {
-          await new Promise((resolve) => setTimeout(resolve, 25));
-        }
-        return {
-          bridgeFrozen: Object.isFrozen(window.stashbase.bugReportReview),
-          bridgeKeys: Object.keys(window.stashbase.bugReportReview).sort(),
-          get: await window.stashbase.bugReportReview.get(),
-          globalKeys: Object.keys(window.stashbase),
-          title: document.title,
-        };
-      })()
-    `);
-
-    assert.deepEqual(reviewResult, {
-      bridgeFrozen: true,
-      bridgeKeys: [
-        'discard',
-        'excludeArtifact',
-        'get',
-        'getArtifactPreview',
-        'includeArtifact',
-        'openGitHub',
-        'prepare',
-        'reopen',
-        'saveArtifacts',
-        'updateDescription',
-      ],
-      get: {
-        ok: false,
-        error: { code: 'FORBIDDEN', message: 'This window cannot access a bug report review.' },
-      },
-      globalKeys: ['bugReportReview'],
-      title: 'Report a Bug',
-    });
-    reviewWindow.destroy();
 
     console.log('replacement Electron boundary smoke passed');
     clearTimeout(timeout);

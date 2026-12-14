@@ -65,7 +65,7 @@ same version of `scripts/profiling/project-sync.mjs` for both runs. Copy it from
 the fixed checkout into any baseline with an older scenario, even when that
 baseline already has a `profile:project-sync` command.
 
-For the empty-index measurement, run these commands in the baseline and fixed
+For the first-scan measurement, run these commands in the baseline and fixed
 checkouts respectively:
 
 ```sh
@@ -73,28 +73,30 @@ node --import tsx --import ./server/__tests__/isolated-home.ts scripts/profiling
 pnpm profile:project-sync --label after --runs 0
 ```
 
-The scenario uses the real loopback `/api/sync` route and the live Python daemon in
-an isolated profile. It loads the daemon source from the checkout even if a
-local frozen build is present.
+The scenario uses the real loopback `/api/sync` route in an isolated profile.
+Since the index daemon was removed (2026-12-10) a sync is Node discovery only,
+so no Python process starts. Runs from before that change measured MFS
+publication too; compare them only as a before/after pair.
 The default fixture has 1,200 files with equal numbers of Markdown, TXT, HTML,
 PDF, DOCX, and PNG sources. PDF, DOCX, and PNG have precomputed AppData text,
-so the timings cover reconcile rather than conversion. Keyword indexing runs
-locally.
+so the timings cover reconcile rather than conversion.
 
-With `--runs 0`, keyword search verifies every fixture source under its original
-path. The `cold-keyword-verification` record includes the number of searchable
-sources and elapsed time for the initial sync plus all verification queries.
+With `--runs 0`, keyword search (`/api/keyword-search`, one query per section)
+verifies every fixture source under its original path. The
+`cold-keyword-verification` record includes the number of searchable sources and
+elapsed time for the initial sync plus all verification queries.
 
-Omit `--runs 0` in both commands to measure one empty-index pass followed by
+Omit `--runs 0` in both commands to measure one `first-scan` pass followed by
 two rounds with a single request and four concurrent requests. Each warm case
 edits one Markdown file. `--files`, `--runs`, and `--requests` override the
 workload. Compare rows with the same `case` in
 `profiling.nosync/project-sync/results.jsonl`.
-Burst rows report first and last response latency, the actual reconcile count,
-and each caller's number of changes. Phase timings sum bind, source inventory,
-index inventory, and projection calls across the scans. The first single
-request immediately follows the initial index build and can still pay for
-background index work, so compare bursts separately from that measurement.
+Rows report first and last response latency, the actual reconcile count
+(counted from scans of the project root) and the folder's source count.
+
+On Windows 11 (Ryzen 5 5600H, 8 GB) with the default fixture, the first scan
+took 741 ms, a four-request burst ran one reconcile, and keyword search found
+all 1,200 sources.
 
 ## Link planning for a project move
 
@@ -374,30 +376,13 @@ them, papers whose pages need OCR fail to prepare and the run fails.
    the 10 ms sampling interval, so an idle loop reads about 10 ms, or about
    15.6 ms on Windows, whose timers tick every 15.6 ms; a 200 ms stall reads
    about 215 ms. Memory of the host and its child processes, with Python
-   processes (the MFS daemon and extractors) counted separately, is taken
+   processes (extractors; the MFS daemon too in runs before 2026-12-10)
+   counted separately, is taken
    after startup, after preparation, with the prepared project open and idle,
    and after the searches, together with the host's peak.
 
 The command exits with an error when a source fails to prepare, a known answer
 is wrong, or runs disagree.
-
-**Without MFS**
-
-`pnpm profile:pdf-search --label before --without-mfs` checks the MFS removal
-plan's PR 1 and PR 2: with MFS unavailable, a newly added PDF can still be
-discovered, prepared and read through `read_file`, and keyword search finds it
-and an ordinary note. It starts the host with a daemon command that exits at
-once and a pre-seeded leftover `vector-store.nosync/` directory (simulating an
-upgrading user's old MFS store), opens a small project, adds one paper, asks for
-a sync as a window focus or an agent's reindex would, and waits up to 120 seconds
-for the paper's prepared text. Then it searches by keyword for a word in the
-paper and one in the note. It writes one `without-mfs` record and exits with an
-error when the paper is not readable or either search misses.
-Since PR 1 the paper must become readable: discovery and preparation run before
-the index is bound, so only the sync's index step fails (`syncError` records
-it). Since PR 2 keyword search runs in Node and finds both. Before PR 1 the
-paper was never discovered. It takes under a minute when it passes and uses its
-own `work-without-mfs/` folder.
 
 **Output**
 
@@ -447,7 +432,6 @@ snapshots match the earlier `b889ef7f` baseline.)
 | Event-loop utilization | under 0.1; 0.34–0.39 during reads | under 0.1; 0.32–0.43 during reads |
 | Memory before the project opens | one host process, no Python | one host process, no Python |
 | Memory after open, idle (host + Python) | 438–444 MB (224–227 + 206–210) | 450–456 MB (175–182 + 264–268) |
-| `--without-mfs` | fails: the sync returns HTTP 500 "MFS daemon exited" and the new paper is never discovered | not run |
 
 Event-loop delays include the timer interval: an idle loop reads about 15.6 ms
 on Windows. In the large project, every search except `the`, `network` and the
@@ -473,6 +457,44 @@ fallback, so preparation time and results reflect that path.
 - `--variant ordinary|large` (default `ordinary`); `--notes` overrides the
   variant's note count (at least 1: the freshness check edits the first note).
 - `--port` (default 8191).
+
+## Scenario: office formats
+
+`pnpm profile:office --prepare` generates a deterministic European office-format
+project at `profiling.nosync/office-corpus/project/` (`office-fixtures.mjs` and
+`office-corpus.mjs`). Pass `--corpus <dir>` to copy additional private samples
+into `99-custom/` without committing them.
+
+The starter corpus covers six numbered folders:
+
+- `01-documents/`: rich `.docx` (EU diacritics, table, tracked changes, header
+  and footnote), LibreOffice `.odt`, `.rtf`, and legacy OLE2 `.doc`.
+- `02-spreadsheets-csv/`: `.xlsx` (formulas, currency, hidden sheet),
+  LibreOffice `.ods`, legacy BIFF8 `.xls`, UTF-8 semicolon `.csv`,
+  Windows-1252 semicolon `.csv`, UTF-16LE `.tsv`, and a 2,500-row `.csv`.
+- `03-presentations/`: `.pptx` (slides, table, speaker notes) and LibreOffice
+  `.odp`.
+- `04-pdf-and-ocr/`: multilingual born-digital `.pdf`, a two-page German/French
+  image-only scanned `.pdf`, and a German/French receipt `.png` (uses PyMuPDF
+  when `pnpm setup:python-extract` is installed, with a minimal fallback
+  otherwise).
+- `05-text-email-web/`: `.eml` archive, Windows-1252 and UTF-16LE `.txt`,
+  Windows-1252 `.html`, and `.json`.
+- `06-edge-and-broken/`: empty `.docx`, corrupted `.xlsx` and `.pdf`, encrypted
+  `.ods`, oversized 501k-cell `.xlsx`, and Office/LibreOffice lock files.
+
+**Workflow**
+
+- Generate the project locally: `pnpm profile:office --prepare`.
+- Inspect visually in an isolated Electron window (real projects and settings
+  stay untouched): `env -u ELECTRON_RUN_AS_NODE pnpm profile:office --open`
+  (or open `profiling.nosync/office-corpus/project/` directly in `pnpm dev`).
+- Run the headless baseline (listing, preparation, UI preview routes, Agent
+  `read_file`, keyword search, timings, and memory):
+  `pnpm profile:office --label before`.
+- Compare snapshots before and after format changes:
+  `pnpm profile:office --diff before,after` and
+  `pnpm profile:compare office-corpus --labels before,after`.
 
 ## Scenario: local speech
 
@@ -565,5 +587,5 @@ For host work, start the host with `hostProbeArguments` and an `'ipc'` stdio
 entry, then call `readHostProbe` from the harness: it returns the event-loop
 delay and utilisation since the previous call, and the host's memory.
 `processTreeMemory` adds the memory of the host's child processes, such as the
-Python daemon and extractors. `pdf-search.mjs` shows both. CPU profiles of the
+Python extractors. `pdf-search.mjs` shows both. CPU profiles of the
 host need `--cpu-prof`, which the harness does not add yet.

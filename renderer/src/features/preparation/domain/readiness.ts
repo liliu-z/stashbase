@@ -103,11 +103,10 @@ export function folderPreparationSummary(
   };
 }
 
-/** Poll quickly while preparation or embedding work is moving, slowly when idle. */
+/** Poll quickly while preparation work is moving, slowly when idle. */
 export function preparationPollInterval(status: FolderIndexStatus | null | undefined): number {
   if (!status) return POLL_BUSY_MS;
-  const busy = status.pendingConversions.length > 0 || !status.indexSettled;
-  return busy ? POLL_BUSY_MS : POLL_IDLE_MS;
+  return status.pendingConversions.length > 0 ? POLL_BUSY_MS : POLL_IDLE_MS;
 }
 
 function progressCopy(progress: PreparationProgress | null, format: PreparedFormat): string {
@@ -118,8 +117,6 @@ function progressCopy(progress: PreparationProgress | null, format: PreparedForm
       return progress.tasksAhead > 0
         ? 'Waiting for other file preparation to finish…'
         : 'Waiting to prepare searchable text…';
-    case 'indexing':
-      return 'Indexing searchable text…';
     case 'extracting':
       if (format === 'pdf' && progress.currentPage !== undefined) {
         return `Reading page ${progress.currentPage}…`;

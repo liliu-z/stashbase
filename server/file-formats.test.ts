@@ -60,6 +60,9 @@ test('TXT is case-insensitive direct text in the notes search category without n
   assert.equal(isConvertibleSource('plain.txt'), false);
   assert.ok(searchExtensionsForTypes(['notes'])?.includes('.txt'));
   assert.equal(searchExtensionsForTypes(['data'])?.includes('.txt'), false);
+  for (const ext of ['.json', '.csv', '.tsv', '.xlsx', '.ods']) {
+    assert.ok(searchExtensionsForTypes(['data'])?.includes(ext), `data search category should include ${ext}`);
+  }
 });
 
 test('TXT keeps its extension across rename compatibility checks', () => {

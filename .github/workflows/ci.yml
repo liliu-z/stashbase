@@ -3,7 +3,11 @@ name: CI
 on:
   push:
     branches: [main]
+    paths-ignore:
+      - 'modules/**'
   pull_request:
+    paths-ignore:
+      - 'modules/**'
 
 permissions:
   contents: read

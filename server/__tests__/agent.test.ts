@@ -411,6 +411,51 @@ test('Claude permission callback allows project writes in Auto, remembers per-ch
   assert.equal((await closing).behavior, 'deny');
 });
 
+test('Claude switches to Turbo immediately from an approval card while keeping clarifying questions interactive', async (t) => {
+  const ws = new FakeAgentWebSocket();
+  let canUseTool: CanUseTool | undefined;
+  const nativeModes: string[] = [];
+  const session = new AgentSession(
+    ws as unknown as WebSocket, 'turbo-switch-window', undefined, undefined, 'auto', undefined, undefined,
+    ((request: { prompt: AsyncIterable<unknown>; options: { canUseTool: CanUseTool } }) => {
+      canUseTool = request.options.canUseTool;
+      const base = streamingClaudeQuery(request.prompt);
+      return Object.assign(base, {
+        setPermissionMode: async (mode: string) => { nativeModes.push(mode); },
+      });
+    }) as never,
+    () => '/fake/claude', undefined, process.cwd(),
+  );
+  t.after(() => session.dispose());
+  session.begin();
+  await settle();
+  assert.ok(canUseTool);
+  const permissionEvents = () => ws.sent.map((s) => JSON.parse(s)).filter((event) => event.t === 'permission');
+  const bashA = canUseTool('Bash', { command: 'npm test' }, { signal: new AbortController().signal, toolUseID: 'bash-a' });
+  const bashB = canUseTool('Bash', { command: 'npm run build' }, { signal: new AbortController().signal, toolUseID: 'bash-b' });
+  const question = canUseTool('AskUserQuestion', {
+    questions: [{ question: 'Keep draft?', header: 'Scope', multiSelect: false, options: [{ label: 'Yes', description: 'Keep it' }] }],
+  }, { signal: new AbortController().signal, toolUseID: 'q-1' });
+  await settle();
+  const cards = permissionEvents();
+  assert.equal(cards.length, 3);
+
+  ws.emit('message', JSON.stringify({ t: 'permission-reply', id: cards[0].id, allow: true, switchToTurbo: true }));
+  assert.equal((await bashA).behavior, 'allow');
+  assert.equal((await bashB).behavior, 'allow');
+  await settle();
+  assert.deepEqual(nativeModes, ['bypassPermissions']);
+  assert.deepEqual(ws.sent.map((s) => JSON.parse(s)).filter((e) => e.t === 'access-mode').at(-1), { t: 'access-mode', mode: 'turbo' });
+
+  // Subsequent tool call in the same turn passes automatically, while the clarifying question still waits.
+  const cardsBeforeNext = permissionEvents().length;
+  assert.equal((await canUseTool('Bash', { command: 'npm run lint' }, { signal: new AbortController().signal, toolUseID: 'bash-c' })).behavior, 'allow');
+  assert.equal(permissionEvents().length, cardsBeforeNext);
+  ws.emit('message', JSON.stringify({ t: 'permission-reply', id: cards[2].id, allow: true, answers: { 'Keep draft?': 'Yes' } }));
+  const qResult = await question;
+  assert.equal(qResult.behavior, 'allow');
+});
+
 test('Claude clarifying questions return the reader\'s answers even in Turbo mode, and no other tool takes them', async (t) => {
   const ws = new FakeAgentWebSocket();
   let canUseTool: CanUseTool | undefined;

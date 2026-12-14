@@ -36,6 +36,14 @@ export function useProjectLifecycle(
   const queryClient = useQueryClient();
   const runtimeRef = useRef(runtime);
   const signalFor = useRequestSignals<'reconcile'>();
+  /** Tracks one active or failed rebind per (folder, generation) so a deleted
+   *  directory cannot spin `recoverLostScope` into a retry loop while cached UI
+   *  remains visible. Reset whenever the mounted workspace scope changes. */
+  const rebindStateRef = useRef<{
+    path: string;
+    generation: number;
+    status: 'pending' | 'failed';
+  } | null>(null);
 
   useLayoutEffect(() => {
     const previous = runtimeRef.current;
@@ -47,6 +55,12 @@ export function useProjectLifecycle(
         (member) => member.path === previous.scope.folder.path,
       );
       if (remainsAuthorized === false) previous.retire();
+    }
+    if (
+      previous?.scope.folder.path !== runtime?.scope.folder.path ||
+      previous?.scope.generation !== runtime?.scope.generation
+    ) {
+      rebindStateRef.current = null;
     }
     runtimeRef.current = runtime;
   }, [queryClient, runtime]);
@@ -94,15 +108,33 @@ export function useProjectLifecycle(
       ) {
         return;
       }
+      const existing = rebindStateRef.current;
+      if (
+        existing &&
+        existing.path === capturedScope.folder.path &&
+        existing.generation === capturedScope.generation
+      ) {
+        return;
+      }
+      const attempt = {
+        path: capturedScope.folder.path,
+        generation: capturedScope.generation,
+        status: 'pending' as const,
+      };
+      rebindStateRef.current = attempt;
       const signal = signalFor('reconcile');
       void api
         .load(signal)
         .then(async (snapshot) => {
-          if (signal.aborted || runtimeRef.current !== current) return;
+          if (signal.aborted || runtimeRef.current !== current) {
+            if (rebindStateRef.current === attempt) rebindStateRef.current = null;
+            return;
+          }
           const remainsAuthorized = snapshot.projects.some(
             (member) => member.path === capturedScope.folder.path,
           );
           if (!remainsAuthorized) {
+            if (rebindStateRef.current === attempt) rebindStateRef.current = null;
             if (!(await retireFolder(capturedScope.folder.path))) return;
             if (!signal.aborted) queryClient.setQueryData(workspaceQueryKeys.project, snapshot);
             return;
@@ -110,6 +142,7 @@ export function useProjectLifecycle(
 
           try {
             const rebound = await api.openFolder(capturedScope.folder.path, signal);
+            if (rebindStateRef.current === attempt) rebindStateRef.current = null;
             if (signal.aborted || runtimeRef.current !== current) return;
             // The folder is being re-read from scratch. Work captured against
             // the tree before that is no longer about this folder, so its
@@ -120,12 +153,18 @@ export function useProjectLifecycle(
               queryKey: workspaceQueryKeys.folder(capturedScope.folder.path),
             });
           } catch {
-            // Membership still authorizes the folder. Preserve cached UI and its
-            // failure instead of converting a transient server loss into removal.
+            // Membership still authorizes the folder, and the host answered
+            // `api.load`, so this failure means the directory itself could not
+            // be reopened (e.g. moved or unmounted on disk). Preserve cached UI
+            // and stop automatic rebind attempts for this scope generation.
+            if (rebindStateRef.current === attempt) {
+              rebindStateRef.current = signal.aborted ? null : { ...attempt, status: 'failed' };
+            }
           }
         })
         .catch(() => {
           // Server loss is not proof of scope loss; retain the runtime for retry.
+          if (rebindStateRef.current === attempt) rebindStateRef.current = null;
         });
     },
     [api, queryClient, retireFolder, signalFor],

@@ -176,7 +176,7 @@ function pssKb(pid) {
 
 function classify(args) {
   if (/opencode|codex|claude|antigravity/iu.test(args)) return "agents";
-  if (/python|stashbase-daemon/iu.test(args)) return "python";
+  if (/python/iu.test(args)) return "python";
   if (/server\/index/u.test(args)) return "host";
   // Chromium's helper processes re-execute the Electron binary as /proc/self/exe.
   if (/electron|^\/proc\/self\/exe/iu.test(args)) return "electron";
