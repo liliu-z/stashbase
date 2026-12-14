@@ -4,7 +4,7 @@ import {
   speechAudioSchema, speechFinishSchema, speechJobSchema, speechModelCommandSchema,
   speechModelStatusSchema, speechStartSchema,
 } from '../../shared/protocols/http/speech.ts';
-import { currentWindowId, getCurrentFolder } from '../folder.ts';
+import { currentWindowId } from '../folder.ts';
 import { guardExplicitFolder, sendError } from '../http.ts';
 import { speechModel, speechService } from '../speech/index.ts';
 
@@ -25,9 +25,8 @@ export function mount(app: express.Express, model = speechModel, service = speec
       res.status(400).json({ error: 'Choose a project conversation for voice typing.' }); return;
     }
     try {
-      if (!(await guardExplicitFolder(req, res))) return;
-      const folder = getCurrentFolder();
-      if (!folder) { res.status(412).json({ error: 'Open a project before using voice typing.' }); return; }
+      const folder = await guardExplicitFolder(req, res);
+      if (!folder) return;
       res.json(speechJobSchema.parse(await service.start(currentWindowId(), folder, parsed.data.conversation, parsed.data.id)));
     } catch (error) { sendError(res, error); }
   });

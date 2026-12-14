@@ -53,11 +53,26 @@ export async function withTextFileTransaction<T>(name: string, operation: () => 
   });
 }
 
-/** Called inside the source transaction. Recheck external edits after staging. */
+/** Called inside the source transaction. Recheck external edits after staging,
+ *  and use OS-level no-clobber publication when `expectedVersion === null` so
+ *  an external writer creating the file before publish is never overwritten. */
 export async function replaceTextSnapshotAsync(name: string, content: string, expectedVersion: string | null): Promise<TextSnapshot> {
-  await saveTextAsync(name, content, async () => {
-    const current = await readTextSnapshotAsync(name, 'commit_recheck');
-    if ((current?.version ?? null) !== expectedVersion) throw fileChanged(current?.version ?? null);
-  });
+  try {
+    await saveTextAsync(
+      name,
+      content,
+      async () => {
+        const current = await readTextSnapshotAsync(name, 'commit_recheck');
+        if ((current?.version ?? null) !== expectedVersion) throw fileChanged(current?.version ?? null);
+      },
+      { exclusive: expectedVersion === null },
+    );
+  } catch (error: unknown) {
+    if (expectedVersion === null && (error as NodeJS.ErrnoException)?.code === 'EEXIST') {
+      const current = await readTextSnapshotAsync(name, 'commit_recheck').catch(() => null);
+      throw fileChanged(current?.version ?? null);
+    }
+    throw error;
+  }
   return { content, version: textVersion(content) };
 }

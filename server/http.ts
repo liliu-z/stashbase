@@ -11,7 +11,7 @@ import childProcess from 'node:child_process';
 import path from 'node:path';
 import { logger, errorMessage, errorCode } from './log.ts';
 import { filesystemPath } from './filesystem-path.ts';
-import { getCurrentFolder, runWithWindowId, WINDOW_ID_HEADER } from './folder.ts';
+import { getCurrentFolder, runWithFolderRoot, runWithWindowId, WINDOW_ID_HEADER } from './folder.ts';
 
 const log = logger('http');
 
@@ -50,29 +50,54 @@ export function sendError(res: express.Response, err: unknown): void {
  *  Present, it must name the window's active folder: a mismatch is a lost
  *  renderer scope and answers `409 FOLDER_CHANGED`, never permission to act
  *  on the window's newer folder. Absent, the window's folder applies for
- *  callers that predate explicit scope. Returns false after responding. */
+ *  callers that predate explicit scope. Captures the active root BEFORE any
+ *  await and returns it on success, or null after responding. */
 export async function guardExplicitFolder(
   req: express.Request,
   res: express.Response,
-): Promise<boolean> {
+): Promise<string | null> {
+  const pinned = getCurrentFolder();
   const rawFolder = typeof req.query.folder === 'string' ? req.query.folder : '';
-  if (!rawFolder) return true;
-  const current = getCurrentFolder();
-  let matchesActiveFolder = false;
-  if (current && filesystemPath.isAbsolute(rawFolder)) {
-    try {
-      matchesActiveFolder = await filesystemPath.equalAsync(current, rawFolder);
-    } catch {
-      // A missing or malformed expected folder is a lost renderer scope,
-      // never permission to fall through to the window's newer folder.
+  if (rawFolder) {
+    let matchesActiveFolder = false;
+    if (pinned && filesystemPath.isAbsolute(rawFolder)) {
+      try {
+        matchesActiveFolder = await filesystemPath.equalAsync(pinned, rawFolder);
+      } catch {
+        // A missing or malformed expected folder is a lost renderer scope,
+        // never permission to fall through to the window's newer folder.
+      }
+    }
+    if (!matchesActiveFolder) {
+      res.status(409).json({
+        code: 'FOLDER_CHANGED',
+        error: 'the requested folder is no longer active in this window',
+      });
+      return null;
     }
   }
-  if (matchesActiveFolder) return true;
-  res.status(409).json({
-    code: 'FOLDER_CHANGED',
-    error: 'the requested folder is no longer active in this window',
-  });
-  return false;
+  if (!pinned) {
+    res.status(412).json({ error: 'no folder open', code: 'NO_FOLDER' });
+    return null;
+  }
+  return pinned;
+}
+
+/** Pin the window's active folder before any async work and run `fn` inside
+ *  `runWithFolderRoot(pinned, ...)` so an in-flight mutation can never drift
+ *  onto a different project if the window switches while waiting on a lock. */
+export async function withGuardedActiveFolder(
+  req: express.Request,
+  res: express.Response,
+  fn: (folderRoot: string) => Promise<void> | void,
+): Promise<void> {
+  const pinned = await guardExplicitFolder(req, res);
+  if (!pinned) return;
+  try {
+    await runWithFolderRoot(pinned, () => fn(pinned));
+  } catch (err: unknown) {
+    if (!res.headersSent) sendError(res, err);
+  }
 }
 
 /** Express middleware: 412 when no folder is currently open. Mounted on

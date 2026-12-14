@@ -25,12 +25,24 @@ export function writeFileAtomic(file: string, data: string | Uint8Array, options
   }
 }
 
+const LINK_UNSUPPORTED_CODES = new Set([
+  'EACCES',
+  'EPERM',
+  'EXDEV',
+  'ENOSYS',
+  'ENOTSUP',
+  'EOPNOTSUPP',
+]);
+
 /** Async `writeFileAtomic`. `beforeRename` runs after the bytes are written
- *  and may abort the publish by throwing. */
+ *  and may abort the publish by throwing. When `exclusive` is true, publish
+ *  via no-clobber hard link (`EEXIST` if a concurrent external writer created
+ *  `file` after `beforeRename`), falling back to `O_EXCL` (`wx`) on volumes
+ *  without hard-link support. */
 export async function writeFileAtomicAsync(
   file: string,
   data: string | Uint8Array,
-  options: { mode?: number; beforeRename?: () => Promise<void> } = {},
+  options: { mode?: number; beforeRename?: () => Promise<void>; exclusive?: boolean } = {},
 ): Promise<void> {
   await fs.promises.mkdir(path.dirname(file), { recursive: true });
   const tmp = temporarySibling(file);
@@ -42,7 +54,21 @@ export async function writeFileAtomicAsync(
       await fs.promises.chmod(tmp, options.mode);
     }
     await options.beforeRename?.();
-    await fs.promises.rename(tmp, file);
+    if (options.exclusive) {
+      try {
+        await fs.promises.link(tmp, file);
+      } catch (err: unknown) {
+        const code = (err as NodeJS.ErrnoException)?.code;
+        if (!code || !LINK_UNSUPPORTED_CODES.has(code)) throw err;
+        await fs.promises.writeFile(file, data, {
+          flag: 'wx',
+          ...(options.mode === undefined ? {} : { mode: options.mode }),
+        });
+      }
+      try { await fs.promises.rm(tmp, { force: true }); } catch { /* best-effort */ }
+    } else {
+      await fs.promises.rename(tmp, file);
+    }
   } catch (err) {
     try { await fs.promises.rm(tmp, { force: true }); } catch { /* best-effort */ }
     throw err;

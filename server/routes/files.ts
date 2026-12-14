@@ -21,7 +21,7 @@ import {
   runWithFolderRoot,
 } from '../folder.ts';
 import { filesystemPath } from '../filesystem-path.ts';
-import { guardExplicitFolder, sendError, revealInOsFileManager } from '../http.ts';
+import { guardExplicitFolder, withGuardedActiveFolder, sendError, revealInOsFileManager } from '../http.ts';
 import { noteTreeChanged } from '../watcher.ts';
 import { saveFileContent, savedFileSearchWarning } from '../file-save.ts';
 import { readTextSnapshotAsync } from '../text-file-transaction.ts';
@@ -129,15 +129,8 @@ async function handleWriteFile(req: express.Request, res: express.Response): Pro
       res.status(415).json({ code: 'UNSUPPORTED_FORMAT', error: 'unsupported editable format' });
       return;
     }
-    if (!(await guardExplicitFolder(req, res))) return;
-    const current = getCurrentFolder();
-    if (!current) {
-      res.status(409).json({
-        code: 'FOLDER_CHANGED',
-        error: 'the document folder is no longer active in this window',
-      });
-      return;
-    }
+    const current = await guardExplicitFolder(req, res);
+    if (!current) return;
     const record = telemetry.scoped();
     try {
       const { changed: contentChanged, ...saved } = await runWithFolderRoot(current, () =>
@@ -213,14 +206,15 @@ export function mount(
 
   // ----- create -----
   app.post('/api/interactive-notes', async (req, res) => {
-    if (!(await guardExplicitFolder(req, res))) return;
-    const parsed = interactiveNoteCreateRequestSchema.safeParse(req.body);
-    if (!parsed.success) return res.status(400).json({ error: 'Invalid interactive note request.' });
-    try {
-      res.json(await createInteractiveNote(parsed.data));
-    } catch (error) {
-      sendError(res, error);
-    }
+    await withGuardedActiveFolder(req, res, async () => {
+      const parsed = interactiveNoteCreateRequestSchema.safeParse(req.body);
+      if (!parsed.success) { res.status(400).json({ error: 'Invalid interactive note request.' }); return; }
+      try {
+        res.json(await createInteractiveNote(parsed.data));
+      } catch (error) {
+        sendError(res, error);
+      }
+    });
   });
 
   // Body: { name?, content?, dir? }.
@@ -230,46 +224,48 @@ export function mount(
   // New Note is intentionally Markdown even though existing JSON and TXT
   // sources have their own editing surfaces (HTML remains preview-only here).
   app.post('/api/files', async (req, res) => {
-    if (!(await guardExplicitFolder(req, res))) return;
-    const requestedName = typeof req.body?.name === 'string' ? req.body.name.trim() : '';
-    const content = typeof req.body?.content === 'string' ? req.body.content : '';
-    const dir = typeof req.body?.dir === 'string' ? req.body.dir.trim() : '';
-    const ext = '.md';
-    const prefix = dir ? dir.replace(/\/+$/, '') + '/' : '';
-    try {
-      let name: string;
-      if (requestedName) {
-        // Honour an extension the caller already typed; otherwise
-        // attach Markdown. Existing note extensions remain recognized so an
-        // explicit .html request is not rewritten to .html.md.
-        const hasExt = isNoteName(requestedName);
-        const base = hasExt ? requestedName : requestedName + ext;
-        // Silently scrub characters that break cross-platform sync —
-        // user keeps the original title in the file's first heading.
-        name = sanitizeFilename(prefix + base);
-        if (!(await createTextExclusiveAsync(name, content))) {
-          return res.status(409).json({ error: 'file exists' });
-        }
-      } else {
-        const MAX_TRIES = 10_000;
-        let i = 1;
-        let claimed = '';
-        for (; i <= MAX_TRIES; i++) {
-          const candidate = `${prefix}untitled-${i}${ext}`;
-          if (await createTextExclusiveAsync(candidate, content)) {
-            claimed = candidate;
-            break;
+    await withGuardedActiveFolder(req, res, async () => {
+      const requestedName = typeof req.body?.name === 'string' ? req.body.name.trim() : '';
+      const content = typeof req.body?.content === 'string' ? req.body.content : '';
+      const dir = typeof req.body?.dir === 'string' ? req.body.dir.trim() : '';
+      const ext = '.md';
+      const prefix = dir ? dir.replace(/\/+$/, '') + '/' : '';
+      try {
+        let name: string;
+        if (requestedName) {
+          // Honour an extension the caller already typed; otherwise
+          // attach Markdown. Existing note extensions remain recognized so an
+          // explicit .html request is not rewritten to .html.md.
+          const hasExt = isNoteName(requestedName);
+          const base = hasExt ? requestedName : requestedName + ext;
+          // Silently scrub characters that break cross-platform sync —
+          // user keeps the original title in the file's first heading.
+          name = sanitizeFilename(prefix + base);
+          if (!(await createTextExclusiveAsync(name, content))) {
+            res.status(409).json({ error: 'file exists' });
+            return;
           }
+        } else {
+          const MAX_TRIES = 10_000;
+          let i = 1;
+          let claimed = '';
+          for (; i <= MAX_TRIES; i++) {
+            const candidate = `${prefix}untitled-${i}${ext}`;
+            if (await createTextExclusiveAsync(candidate, content)) {
+              claimed = candidate;
+              break;
+            }
+          }
+          if (!claimed) throw new Error(`could not find a free untitled-N (tried ${MAX_TRIES})`);
+          name = claimed;
         }
-        if (!claimed) throw new Error(`could not find a free untitled-N (tried ${MAX_TRIES})`);
-        name = claimed;
+        const indexWarning = savedFileSearchWarning(name, content);
+        noteTreeChanged();
+        res.json({ name, content, indexWarning, version: (await fileVersionAsync(name)) ?? undefined });
+      } catch (err: unknown) {
+        sendError(res, err);
       }
-      const indexWarning = savedFileSearchWarning(name, content);
-      noteTreeChanged();
-      res.json({ name, content, indexWarning, version: (await fileVersionAsync(name)) ?? undefined });
-    } catch (err: unknown) {
-      sendError(res, err);
-    }
+    });
   });
 
   // HEAD and GET accept an optional `?folder=` (validated member folder) so

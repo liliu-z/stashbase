@@ -6,6 +6,7 @@ import { deleteDerivedForSource } from './derived-store.ts';
 import { prepareFileOperation } from './file-operation-guard.ts';
 import { saveTextFileContent } from './file-save.ts';
 import {
+  bundleDirSibling,
   deleteFileAsync,
   pathExistsAsync,
   renameOnDiskAsync,
@@ -129,12 +130,13 @@ export async function moveProjectFile(
     // A cascading move scans and rewrites links across the project; hold the
     // project subtree lock so concurrent saves/deletes in this project serialize
     // cleanly while unrelated projects proceed in parallel. Non-cascading moves
-    // lock only the source and destination entries.
+    // lock the source and destination entries plus any companion `_files` subtrees.
     const lockScopes: PathLockScope[] = cascadeOn
       ? [{ path: oldTarget.folderRoot, kind: 'subtree' }]
       : [
           { path: oldAbs, kind: 'entry' },
           { path: newAbs, kind: 'entry' },
+          ...(await companionBundleLockScopes([oldTarget.folderRel, newTarget.folderRel])),
         ];
     return withProjectPathLock(lockScopes, async () => {
       if (opaque) {
@@ -215,7 +217,11 @@ export async function deleteProjectFile(
     // up; the shared write guard also refuses a path whose real location,
     // through a directory alias or link, is a protected segment such as .git.
     const sourcePath = await resolveSafeAsync(target.folderRel, 'creatable', 'file', { writable: true });
-    return withProjectPathLock([{ path: sourcePath, kind: 'entry' }], async () => {
+    const deleteScopes: PathLockScope[] = [
+      { path: sourcePath, kind: 'entry' },
+      ...(await companionBundleLockScopes([target.folderRel])),
+    ];
+    return withProjectPathLock(deleteScopes, async () => {
       let stat: fs.Stats | undefined;
       try { stat = await fs.promises.lstat(sourcePath); }
       catch (err: unknown) {
@@ -248,4 +254,19 @@ function sourceKindNoFollow(folderRel: string): 'file' | 'missing' | 'other' {
     const code = errorCode(error);
     return code === 'ENOENT' || code === 'ENOTDIR' ? 'missing' : 'other';
   }
+}
+
+async function companionBundleLockScopes(rels: readonly string[]): Promise<PathLockScope[]> {
+  const scopes: PathLockScope[] = [];
+  for (const rel of rels) {
+    const bundle = bundleDirSibling(rel);
+    if (!bundle) continue;
+    try {
+      const abs = await resolveSafeAsync(bundle, 'creatable', 'bundle', { writable: true });
+      scopes.push({ path: abs, kind: 'subtree' });
+    } catch {
+      /* protected or outside scope: let the operation's own validation report it */
+    }
+  }
+  return scopes;
 }

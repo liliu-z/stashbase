@@ -15,7 +15,7 @@ import { applyRenamePlanAsync, planRenameLinksAsync } from '../links.ts';
 import { requireCurrentFolder, toSourcePath } from '../folder.ts';
 import { withProjectPathLock, type PathLockScope } from '../project-path-lock.ts';
 import { logger } from '../log.ts';
-import { guardExplicitFolder, sendError } from '../http.ts';
+import { withGuardedActiveFolder, sendError } from '../http.ts';
 import { moveTargetAsync, renameWithRollback, type MutationTarget } from '../rename-helpers.ts';
 import { noteTreeChanged } from '../watcher.ts';
 import { clearRecordsUnder } from '../conversion-status.ts';
@@ -37,48 +37,50 @@ function scheduleConversionRediscovery(sourcePrefix: string, displayPath: string
 
 export function mount(app: express.Express): void {
   app.post('/api/folders', async (req, res) => {
-    if (!(await guardExplicitFolder(req, res))) return;
-    const requested = typeof req.body?.path === 'string' ? req.body.path.trim() : '';
-    if (!requested) return res.status(400).json({ error: 'path required' });
-    try {
-      const folderPath = sanitizeFilename(requested);
-      const targetAbs = await resolveSafeAsync(folderPath, 'creatable', 'folder', { writable: true });
-      const created = await withProjectPathLock([{ path: targetAbs, kind: 'entry' }], () => createFolderAsync(folderPath));
-      if (!created) return res.status(409).json({ error: 'folder exists' });
-      noteTreeChanged();
-      res.json({ path: folderPath });
-    } catch (err: unknown) {
-      sendError(res, err);
-    }
+    await withGuardedActiveFolder(req, res, async () => {
+      const requested = typeof req.body?.path === 'string' ? req.body.path.trim() : '';
+      if (!requested) { res.status(400).json({ error: 'path required' }); return; }
+      try {
+        const folderPath = sanitizeFilename(requested);
+        const targetAbs = await resolveSafeAsync(folderPath, 'creatable', 'folder', { writable: true });
+        const created = await withProjectPathLock([{ path: targetAbs, kind: 'entry' }], () => createFolderAsync(folderPath));
+        if (!created) { res.status(409).json({ error: 'folder exists' }); return; }
+        noteTreeChanged();
+        res.json({ path: folderPath });
+      } catch (err: unknown) {
+        sendError(res, err);
+      }
+    });
   });
 
   app.delete('/api/folders/*', async (req, res) => {
-    if (!(await guardExplicitFolder(req, res))) return;
-    const p = (req.params as any)[0] as string;
-    try {
-      // Refuse protected aliases before cancelling work or deleting derived state.
-      const targetAbs = await resolveSafeAsync(p, 'creatable', 'folder', { writable: true });
-      const sourcePrefix = toSourcePath(p);
-      const removed = await withProjectPathLock([{ path: targetAbs, kind: 'subtree' }], async () => {
-        await cancelConversionsUnderAndWait(sourcePrefix);
-        // Recursive delete on disk — the route layer trusts the UI's
-        // confirm prompt to be the guardrail against "oops, I just
-        // wiped a populated folder".
-        try { deleteDerivedUnderFolder(sourcePrefix); }
-        catch (err: unknown) { log.warn(`delete_prefix: derived cleanup failed for ${p}:`, err); }
-        const didRemove = await deleteFolderAsync(p);
-        forgetFolderTurnChanges(sourcePrefix);
-        if (didRemove) {
-          noteTreeChanged();
-        }
-        try { clearRecordsUnder(sourcePrefix); }
-        catch (err: unknown) { log.warn(`delete_prefix: preparation status cleanup failed for ${p}:`, err); }
-        return didRemove;
-      });
-      res.json({ alreadyGone: !removed });
-    } catch (err: unknown) {
-      sendError(res, err);
-    }
+    await withGuardedActiveFolder(req, res, async () => {
+      const p = (req.params as any)[0] as string;
+      try {
+        // Refuse protected aliases before cancelling work or deleting derived state.
+        const targetAbs = await resolveSafeAsync(p, 'creatable', 'folder', { writable: true });
+        const sourcePrefix = toSourcePath(p);
+        const removed = await withProjectPathLock([{ path: targetAbs, kind: 'subtree' }], async () => {
+          await cancelConversionsUnderAndWait(sourcePrefix);
+          // Recursive delete on disk — the route layer trusts the UI's
+          // confirm prompt to be the guardrail against "oops, I just
+          // wiped a populated folder".
+          try { deleteDerivedUnderFolder(sourcePrefix); }
+          catch (err: unknown) { log.warn(`delete_prefix: derived cleanup failed for ${p}:`, err); }
+          const didRemove = await deleteFolderAsync(p);
+          forgetFolderTurnChanges(sourcePrefix);
+          if (didRemove) {
+            noteTreeChanged();
+          }
+          try { clearRecordsUnder(sourcePrefix); }
+          catch (err: unknown) { log.warn(`delete_prefix: preparation status cleanup failed for ${p}:`, err); }
+          return didRemove;
+        });
+        res.json({ alreadyGone: !removed });
+      } catch (err: unknown) {
+        sendError(res, err);
+      }
+    });
   });
 
   // Rename or move a folder. Body: { new_name } is the new basename, kept
@@ -87,80 +89,81 @@ export function mount(app: express.Express): void {
   // then rewrite links elsewhere in the project. If the link update fails,
   // roll back the disk move.
   app.patch('/api/folders/*', async (req, res) => {
-    if (!(await guardExplicitFolder(req, res))) return;
-    const oldPath = (req.params as any)[0] as string;
-    const target = typeof req.body?.dir === 'string'
-      ? await moveTargetAsync(oldPath, req.body.dir)
-      : renameTarget(oldPath, req.body?.new_name);
-    if ('error' in target) return res.status(target.status).json({ error: target.error });
-    const newPath = target.path;
-    if (newPath === oldPath) return res.json({ path: oldPath });
-    let oldAbs: string;
-    let newAbs: string;
-    try {
-      oldAbs = await resolveSafeAsync(oldPath, 'creatable', 'source folder', { writable: true });
-      newAbs = await resolveSafeAsync(newPath, 'creatable', 'target folder', { writable: true });
-    } catch (err: unknown) {
-      sendError(res, err);
-      return;
-    }
-    const cascadeOn = req.body?.cascade !== false;
-    const lockScopes: PathLockScope[] = cascadeOn
-      ? [{ path: requireCurrentFolder(), kind: 'subtree' }]
-      : [
-          { path: oldAbs, kind: 'subtree' },
-          { path: newAbs, kind: 'subtree' },
-        ];
-    await withProjectPathLock(lockScopes, async () => {
-      if (!(await pathExistsAsync(oldPath))) {
-        res.status(404).json({ error: 'source folder not found' });
+    await withGuardedActiveFolder(req, res, async () => {
+      const oldPath = (req.params as any)[0] as string;
+      const target = typeof req.body?.dir === 'string'
+        ? await moveTargetAsync(oldPath, req.body.dir)
+        : renameTarget(oldPath, req.body?.new_name);
+      if ('error' in target) { res.status(target.status).json({ error: target.error }); return; }
+      const newPath = target.path;
+      if (newPath === oldPath) { res.json({ path: oldPath }); return; }
+      let oldAbs: string;
+      let newAbs: string;
+      try {
+        oldAbs = await resolveSafeAsync(oldPath, 'creatable', 'source folder', { writable: true });
+        newAbs = await resolveSafeAsync(newPath, 'creatable', 'target folder', { writable: true });
+      } catch (err: unknown) {
+        sendError(res, err);
         return;
       }
-      if ((await pathExistsAsync(newPath)) && !(await isSameExistingPathAsync(oldPath, newPath))) {
-        res.status(409).json({ error: 'target already exists' });
-        return;
-      }
-      const oldSourcePrefix = toSourcePath(oldPath);
-      const newSourcePrefix = toSourcePath(newPath);
-      const oldPrefixIsRetrievalEligible = isRetrievalEligibleDirectoryPath(oldPath);
-      const newPrefixIsRetrievalEligible = isRetrievalEligibleDirectoryPath(newPath);
-      await cancelConversionsUnderAndWait(oldSourcePrefix);
-      const linksSkipped: string[] = [];
-      const linkPlan = cascadeOn
-        ? await planRenameLinksAsync([{ kind: 'folder', old: oldPath, new: newPath }], linksSkipped)
-        : [];
+      const cascadeOn = req.body?.cascade !== false;
+      const lockScopes: PathLockScope[] = cascadeOn
+        ? [{ path: requireCurrentFolder(), kind: 'subtree' }]
+        : [
+            { path: oldAbs, kind: 'subtree' },
+            { path: newAbs, kind: 'subtree' },
+          ];
+      await withProjectPathLock(lockScopes, async () => {
+        if (!(await pathExistsAsync(oldPath))) {
+          res.status(404).json({ error: 'source folder not found' });
+          return;
+        }
+        if ((await pathExistsAsync(newPath)) && !(await isSameExistingPathAsync(oldPath, newPath))) {
+          res.status(409).json({ error: 'target already exists' });
+          return;
+        }
+        const oldSourcePrefix = toSourcePath(oldPath);
+        const newSourcePrefix = toSourcePath(newPath);
+        const oldPrefixIsRetrievalEligible = isRetrievalEligibleDirectoryPath(oldPath);
+        const newPrefixIsRetrievalEligible = isRetrievalEligibleDirectoryPath(newPath);
+        await cancelConversionsUnderAndWait(oldSourcePrefix);
+        const linksSkipped: string[] = [];
+        const linkPlan = cascadeOn
+          ? await planRenameLinksAsync([{ kind: 'folder', old: oldPath, new: newPath }], linksSkipped)
+          : [];
 
-      await renameWithRollback({
-        kind: 'folder',
-        from: oldPath,
-        to: newPath,
-        res,
-        doDisk: () => renameFolderAsync(oldPath, newPath),
-        afterRollback: () => {
-          // A queued task may have observed the source missing while the link
-          // update was in progress and retired its old identity. Re-scan the
-          // restored prefix so rollback restores background work as well as disk.
-          if (oldPrefixIsRetrievalEligible) scheduleConversionRediscovery(oldSourcePrefix, oldPath);
-        },
-        afterDisk: async () => {
-          const applied = cascadeOn ? await applyRenamePlanAsync(linkPlan) : null;
-          try {
-            if (applied?.failed.length) {
-              throw new Error(`failed to update links in ${applied.failed.map((f) => f.name).join(', ')}`);
+        await renameWithRollback({
+          kind: 'folder',
+          from: oldPath,
+          to: newPath,
+          res,
+          doDisk: () => renameFolderAsync(oldPath, newPath),
+          afterRollback: () => {
+            // A queued task may have observed the source missing while the link
+            // update was in progress and retired its old identity. Re-scan the
+            // restored prefix so rollback restores background work as well as disk.
+            if (oldPrefixIsRetrievalEligible) scheduleConversionRediscovery(oldSourcePrefix, oldPath);
+          },
+          afterDisk: async () => {
+            const applied = cascadeOn ? await applyRenamePlanAsync(linkPlan) : null;
+            try {
+              if (applied?.failed.length) {
+                throw new Error(`failed to update links in ${applied.failed.map((f) => f.name).join(', ')}`);
+              }
+              forgetFolderTurnChanges(oldSourcePrefix);
+            } catch (err) {
+              await applied?.rollback();
+              throw err;
             }
-            forgetFolderTurnChanges(oldSourcePrefix);
-          } catch (err) {
-            await applied?.rollback();
-            throw err;
-          }
-        },
-        okResponse: () => {
-          try { deleteDerivedUnderFolder(oldSourcePrefix); }
-          catch (err: unknown) { log.warn(`rename_folder: old derived cleanup failed for ${oldPath}:`, err); }
-          if (newPrefixIsRetrievalEligible) scheduleConversionRediscovery(newSourcePrefix, newPath);
-          noteTreeChanged();
-          return { path: newPath, ...(linksSkipped.length ? { linksSkipped } : {}) };
-        },
+          },
+          okResponse: () => {
+            try { deleteDerivedUnderFolder(oldSourcePrefix); }
+            catch (err: unknown) { log.warn(`rename_folder: old derived cleanup failed for ${oldPath}:`, err); }
+            if (newPrefixIsRetrievalEligible) scheduleConversionRediscovery(newSourcePrefix, newPath);
+            noteTreeChanged();
+            return { path: newPath, ...(linksSkipped.length ? { linksSkipped } : {}) };
+          },
+        });
       });
     });
   });

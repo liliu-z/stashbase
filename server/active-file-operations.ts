@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { writeFileAtomicAsync } from './atomic-write.ts';
+import { withProjectPathLock } from './project-path-lock.ts';
 import { errorCode } from './log.ts';
 import { matchNoteStem } from './format.ts';
 import { filesystemPath } from './filesystem-path.ts';
@@ -100,11 +101,21 @@ export async function fileAbsoluteStatVersionAsync(target: string): Promise<stri
   }
 }
 
-export async function saveTextAsync(relPath: string, content: string, beforePublish?: () => Promise<void>): Promise<void> {
-  await saveBytesAsync(relPath, Buffer.from(content, 'utf8'), beforePublish);
+export async function saveTextAsync(
+  relPath: string,
+  content: string,
+  beforePublish?: () => Promise<void>,
+  options: { exclusive?: boolean } = {},
+): Promise<void> {
+  await saveBytesAsync(relPath, Buffer.from(content, 'utf8'), beforePublish, options);
 }
 
-async function saveBytesAsync(relPath: string, bytes: Buffer, beforePublish?: () => Promise<void>): Promise<void> {
+async function saveBytesAsync(
+  relPath: string,
+  bytes: Buffer,
+  beforePublish?: () => Promise<void>,
+  options: { exclusive?: boolean } = {},
+): Promise<void> {
   const target = await resolveSafeAsync(relPath, 'creatable', 'file', { writable: true });
   await fs.promises.mkdir(path.dirname(target), { recursive: true });
   await resolveSafeAsync(relPath, 'creatable', 'file', { writable: true });
@@ -115,24 +126,29 @@ async function saveBytesAsync(relPath: string, bytes: Buffer, beforePublish?: ()
       return undefined;
     },
   );
-  await writeFileAtomicAsync(target, bytes, { mode, beforeRename: beforePublish });
+  await writeFileAtomicAsync(target, bytes, {
+    mode,
+    beforeRename: beforePublish,
+    exclusive: options.exclusive,
+  });
 }
 
 /** Exclusive-create variant: returns false if the file already exists
- *  (POSIX O_EXCL via `wx` flag). Used by `+ new file` so concurrent
- *  clicks can't race-pick the same `untitled-N.md`. Creates intermediate
- *  directories if needed. */
+ *  (POSIX O_EXCL via `wx` flag) and serializes with `ProjectPathLock` so a
+ *  concurrent move or delete targeting the same path cannot interleave. */
 export async function createTextExclusiveAsync(relPath: string, content: string): Promise<boolean> {
   const target = await resolveSafeAsync(relPath, 'creatable', 'file', { writable: true });
-  await fs.promises.mkdir(path.dirname(target), { recursive: true });
-  await resolveSafeAsync(relPath, 'creatable', 'file', { writable: true });
-  try {
-    await fs.promises.writeFile(target, content, { encoding: 'utf8', flag: 'wx' });
-    return true;
-  } catch (err: any) {
-    if (errorCode(err) === 'EEXIST') return false;
-    throw err;
-  }
+  return withProjectPathLock([{ path: target, kind: 'entry' }], async () => {
+    await fs.promises.mkdir(path.dirname(target), { recursive: true });
+    await resolveSafeAsync(relPath, 'creatable', 'file', { writable: true });
+    try {
+      await fs.promises.writeFile(target, content, { encoding: 'utf8', flag: 'wx' });
+      return true;
+    } catch (err: any) {
+      if (errorCode(err) === 'EEXIST') return false;
+      throw err;
+    }
+  });
 }
 
 /** Same-filesystem source move with a rollback for its companion bundle. */
@@ -284,7 +300,7 @@ export async function deleteFileAsync(relPath: string): Promise<boolean> {
 
 /** Map a note's folder-relative path to its `<stem>_files/` sibling
  *  bundle dir. Returns null when the path isn't a recognised note. */
-function bundleDirSibling(noteRel: string): string | null {
+export function bundleDirSibling(noteRel: string): string | null {
   const m = matchNoteStem(path.posix.basename(noteRel));
   if (!m) return null;
   const dir = path.posix.dirname(noteRel);

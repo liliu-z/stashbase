@@ -4,7 +4,16 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { withProjectPathLock } from './project-path-lock.ts';
-import { runWithFolderRoot, registerProjectFolderAsync } from './folder.ts';
+import {
+  clearCurrentFolder,
+  openProjectFolder,
+  registerProjectFolderAsync,
+  runWithFolderRoot,
+  runWithWindowId,
+} from './folder.ts';
+import { createTextExclusiveAsync } from './active-file-operations.ts';
+import { writeFileAtomicAsync } from './atomic-write.ts';
+import { withGuardedActiveFolder } from './http.ts';
 import { saveFileContent } from './file-save.ts';
 import { moveProjectFile, deleteProjectFile } from './project-file-mutations.ts';
 import { textVersion } from './text-file-transaction.ts';
@@ -172,6 +181,108 @@ test('concurrent delete and save on the same file serialize without resurrecting
     }
     // Either way, delete won cleanly when it ran first, or ran after save: file must be deleted.
     assert.equal(fs.existsSync(aPath), false);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('window project switch while waiting on a path lock never deletes a folder in the newer project (P0-1)', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'stashbase-cross-project-delete-'));
+  const projA = path.join(root, 'proj-a');
+  const projB = path.join(root, 'proj-b');
+  const aNotes = path.join(projA, 'notes');
+  const bNotes = path.join(projB, 'notes');
+  fs.mkdirSync(aNotes, { recursive: true });
+  fs.mkdirSync(bNotes, { recursive: true });
+  fs.writeFileSync(path.join(aNotes, 'a.md'), 'from A', 'utf8');
+  fs.writeFileSync(path.join(bNotes, 'b.md'), 'from B', 'utf8');
+
+  const lockHeld = deferred();
+  const releaseLock = deferred();
+  try {
+    await runWithWindowId('win-switch', async () => {
+      await openProjectFolder(projA);
+      // Hold a lock on A/notes so the incoming guarded request must wait.
+      const holder = withProjectPathLock([{ path: aNotes, kind: 'subtree' }], async () => {
+        lockHeld.resolve();
+        await releaseLock.promise;
+      });
+      await lockHeld.promise;
+
+      const fakeRes = {
+        headersSent: false,
+        statusCode: 200,
+        status(code: number) { fakeRes.statusCode = code; return fakeRes; },
+        json() { fakeRes.headersSent = true; return fakeRes; },
+      };
+      const req = { query: { folder: projA } } as never;
+      const res = fakeRes as never;
+
+      // Start the guarded folder delete while window is on A.
+      const deleting = withGuardedActiveFolder(req, res, async () => {
+        await withProjectPathLock([{ path: aNotes, kind: 'subtree' }], async () => {
+          const { deleteFolderAsync } = await import('./active-file-operations.ts');
+          await deleteFolderAsync('notes');
+        });
+      });
+
+      // Switch the SAME window to B while the delete is waiting on the lock.
+      await openProjectFolder(projB);
+      releaseLock.resolve();
+      await Promise.all([holder, deleting]);
+
+      assert.equal(fs.existsSync(aNotes), false, 'A/notes should be deleted');
+      assert.equal(fs.existsSync(path.join(bNotes, 'b.md')), true, 'B/notes must remain untouched');
+    });
+  } finally {
+    clearCurrentFolder('win-switch');
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('concurrent createTextExclusiveAsync (New Note) and moveProjectFile serialize without overwriting (P0-2)', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'stashbase-new-note-move-race-'));
+  try {
+    await registerProjectFolderAsync(root);
+    const aPath = path.join(root, 'a.md');
+    const bPath = path.join(root, 'b.md');
+    fs.writeFileSync(aPath, 'Original', 'utf8');
+
+    const [created, moved] = await Promise.allSettled([
+      runWithFolderRoot(root, () => createTextExclusiveAsync('b.md', 'another draft')),
+      moveProjectFile(aPath, bPath, { cascade: false }),
+    ]);
+
+    const didCreate = created.status === 'fulfilled' && created.value === true;
+    const didMove = moved.status === 'fulfilled';
+    assert.equal(Number(didCreate) + Number(didMove), 1, 'exactly one of create or move may claim b.md');
+    if (didCreate) {
+      assert.equal(fs.readFileSync(bPath, 'utf8'), 'another draft');
+      assert.equal(fs.readFileSync(aPath, 'utf8'), 'Original');
+    } else {
+      assert.equal(fs.readFileSync(bPath, 'utf8'), 'Original');
+      assert.equal(fs.existsSync(aPath), false);
+    }
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('exclusive atomic publish refuses to overwrite a file created externally after beforeRename (P0-2)', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'stashbase-exclusive-publish-'));
+  const target = path.join(root, '.schedules.json');
+  try {
+    await assert.rejects(
+      () => writeFileAtomicAsync(target, '{"tasks":[{"id":"mine"}]}', {
+        exclusive: true,
+        beforeRename: async () => {
+          // Simulate an external process creating the target after recheck, right before publish.
+          fs.writeFileSync(target, '{"tasks":[{"id":"external"}]}', 'utf8');
+        },
+      }),
+      (err: NodeJS.ErrnoException) => err.code === 'EEXIST',
+    );
+    assert.equal(fs.readFileSync(target, 'utf8'), '{"tasks":[{"id":"external"}]}');
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }
