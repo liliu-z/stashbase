@@ -41,7 +41,7 @@ export function useAgentAccess({
 }) {
   // `access` spans a held send; `attempt` spans one answer to it, so stopping
   // an answer ends that lane and nothing more: the send stays held.
-  const requestSignal = useRequestSignals<'access' | 'attempt'>();
+  const requestSignal = useRequestSignals<'access' | 'attempt' | 'stop'>();
   const activeId = useStore(runtime.store, (state) => state.activeId);
   const [open, setOpen] = useState(false);
   const [working, setWorking] = useState(false);
@@ -85,7 +85,7 @@ export function useAgentAccess({
     updatePreparation(null);
     if (request?.busy && !request.stopping && activePreparation?.step === 'sign-in') {
       const signInAttemptId = activePreparation.signInAttempt?.id;
-      const stopSignal = new AbortController().signal;
+      const stopSignal = requestSignal('stop');
       const stopping = signInAttemptId
         ? catalogRef.current.prepareAgent(request.snapshot.agent, 'stop', stopSignal, {
             signInAttemptId,

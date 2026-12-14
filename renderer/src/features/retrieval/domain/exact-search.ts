@@ -1,3 +1,7 @@
+/**
+ * Domain types and matching/navigation helpers for direct keyword search
+ * across a single project's files and content.
+ */
 import { rankFilePaths } from '@/contracts/file-match';
 import type { SourceReference } from '@/shared/domain/source-reference';
 

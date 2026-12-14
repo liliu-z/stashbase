@@ -27,6 +27,7 @@ import {
 
 import { WeightedLabel } from '@/components/ui/weighted-label';
 import { FOCUS_RING_BORDER } from '@/lib/focus-ring';
+import type { IconComponent } from '@/lib/icon-context';
 import { mergeRefs } from '@/lib/merge-refs';
 import { outsetBox, overlayBox } from '@/lib/proximity-geometry';
 import { useShape } from '@/lib/shape-context';
@@ -236,6 +237,68 @@ export function TabsStripIndicators({
   );
 }
 
+/* ─────────────────────── TabContent ─────────────────────── */
+
+function TabIcon({ icon: Icon, isActive }: { icon: IconComponent; isActive: boolean }) {
+  const sizeClasses = useSize();
+  return (
+    <Icon
+      size={sizeClasses.icon}
+      strokeWidth={isActive ? 2 : 1.5}
+      className={cn(
+        'shrink-0 transition-[color,stroke-width] duration-fast',
+        isActive ? 'text-foreground' : 'text-muted-foreground',
+      )}
+    />
+  );
+}
+
+/** A tab's leading icon and label for the standard strip. */
+export function TabContent({
+  icon,
+  isActive,
+  label,
+  overflow = 'nowrap',
+}: {
+  icon?: IconComponent | undefined;
+  isActive: boolean;
+  label: string;
+  overflow?: 'nowrap' | 'truncate' | 'middle' | undefined;
+}) {
+  return (
+    <>
+      {icon && <TabIcon icon={icon} isActive={isActive} />}
+      <TabsStripLabel isActive={isActive} label={label} overflow={overflow} />
+    </>
+  );
+}
+
+/** A tab's leading icon and optionally collapsing label for the subtle strip. */
+export function CollapsingTabContent({
+  collapseLabel = false,
+  icon,
+  isActive,
+  label,
+  showLabel = true,
+}: {
+  collapseLabel?: boolean | undefined;
+  icon?: IconComponent | undefined;
+  isActive: boolean;
+  label: string;
+  showLabel?: boolean | undefined;
+}) {
+  return (
+    <>
+      {icon && <TabIcon icon={icon} isActive={isActive} />}
+      {collapseLabel ? (
+        <TabsStripCollapsingLabel isActive={isActive} label={label} show={showLabel} />
+      ) : (
+        <TabsStripLabel isActive={isActive} label={label} />
+      )}
+    </>
+  );
+}
+
 /* ─────────────────────── TabsStripLabel ─────────────────────── */
 
 interface TabsStripLabelProps {
@@ -250,12 +313,7 @@ interface TabsStripLabelProps {
 }
 
 /** A tab's label — the shared weight-reserving label at the strip's step. */
-export function TabsStripLabel({
-  label,
-  isActive,
-  overflow = 'nowrap',
-  measureRef,
-}: TabsStripLabelProps) {
+function TabsStripLabel({ label, isActive, overflow = 'nowrap', measureRef }: TabsStripLabelProps) {
   const sizeClasses = useSize();
   // Never emphasized: a selected tab reads exactly like a hovered one, in
   // weight as in tint. The weight-reserving label is kept for its trim.
@@ -285,7 +343,7 @@ export function TabsStripLabel({
  * when "auto" lands. The shared measurement hook is transform-immune and owns
  * the observer's lifetime — the same setup as the accordions' height.
  */
-export function TabsStripCollapsingLabel({
+function TabsStripCollapsingLabel({
   isActive,
   label,
   show,

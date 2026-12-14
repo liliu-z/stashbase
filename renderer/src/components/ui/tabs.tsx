@@ -30,11 +30,7 @@ import {
 } from 'react';
 
 import { useProximityRow } from '@/components/internal/proximity-row';
-import {
-  TabsStripIndicators,
-  TabsStripLabel,
-  useTabsStrip,
-} from '@/components/internal/tabs-strip';
+import { TabContent, TabsStripIndicators, useTabsStrip } from '@/components/internal/tabs-strip';
 import type { IconComponent } from '@/lib/icon-context';
 import { useShape } from '@/lib/shape-context';
 import { SizeProvider, useSize, type SizeVariant } from '@/lib/size-context';
@@ -309,17 +305,7 @@ const TabItem = forwardRef<HTMLButtonElement, TabItemProps>(
         )}
         {...props}
       >
-        {Icon && (
-          <Icon
-            size={sizeClasses.icon}
-            strokeWidth={isActive ? 2 : 1.5}
-            className={cn(
-              'shrink-0 transition-[color,stroke-width] duration-fast',
-              isActive ? 'text-foreground' : 'text-muted-foreground',
-            )}
-          />
-        )}
-        <TabsStripLabel isActive={isActive} label={label} overflow={labelOverflow} />
+        <TabContent icon={Icon} isActive={isActive} label={label} overflow={labelOverflow} />
         {/* The close glyph rests muted and turns to ink under its own pointer,
          *  at the same stroke, and stands in ink on the selected tab: a
          *  glyph darkens when it is the thing hovered, not when its row is,

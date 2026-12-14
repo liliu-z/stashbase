@@ -37,14 +37,12 @@ export interface QueuedMessagesCardProps {
 }
 
 const ICON_BUTTON = cn(
-  'flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-md',
+  'flex size-6 shrink-0 cursor-pointer items-center justify-center',
   'text-muted-foreground/70 transition-colors duration-fast',
   'hover:bg-hover hover:text-foreground disabled:pointer-events-none disabled:opacity-35',
   'outline-none',
   FOCUS_RING,
 );
-
-const ROW_ACTION_BUTTON = cn(ICON_BUTTON, 'group-hover/qrow:text-muted-foreground');
 
 export function QueuedMessagesCard({
   items,
@@ -56,6 +54,8 @@ export function QueuedMessagesCard({
   onReorder,
 }: QueuedMessagesCardProps) {
   const shape = useShape();
+  const iconButton = cn(ICON_BUTTON, shape.chip);
+  const rowActionButton = cn(iconButton, 'group-hover/qrow:text-muted-foreground');
   const enter = useMotionTier(spring.fast);
   const leave = useMotionTier(spring.fast.exit);
   const [collapsed, setCollapsed] = useState(false);
@@ -140,7 +140,7 @@ export function QueuedMessagesCard({
         <button
           aria-expanded={!collapsed}
           aria-label={collapsed ? 'Expand queued messages' : 'Collapse queued messages'}
-          className={ICON_BUTTON}
+          className={iconButton}
           onClick={() => {
             if (!collapsed && activeEditingId) cancelEdit();
             setCollapsed((current) => !current);
@@ -268,7 +268,7 @@ export function QueuedMessagesCard({
                         <Tooltip content="Save (Enter)" side="top">
                           <button
                             aria-label="Save queued message"
-                            className={ICON_BUTTON}
+                            className={iconButton}
                             disabled={!canSave}
                             onClick={(event) => {
                               event.stopPropagation();
@@ -282,7 +282,7 @@ export function QueuedMessagesCard({
                         <Tooltip content="Cancel (Esc)" side="top">
                           <button
                             aria-label="Cancel editing queued message"
-                            className={ICON_BUTTON}
+                            className={iconButton}
                             onClick={(event) => {
                               event.stopPropagation();
                               cancelEdit();
@@ -301,7 +301,7 @@ export function QueuedMessagesCard({
                         >
                           <button
                             aria-label={`Send queued message now: ${label}`}
-                            className={ROW_ACTION_BUTTON}
+                            className={rowActionButton}
                             disabled={!sendEnabled}
                             onClick={(event) => {
                               event.stopPropagation();
@@ -315,7 +315,7 @@ export function QueuedMessagesCard({
                         <Tooltip content="Edit" side="top">
                           <button
                             aria-label={`Edit queued message: ${label}`}
-                            className={ROW_ACTION_BUTTON}
+                            className={rowActionButton}
                             onClick={(event) => {
                               event.stopPropagation();
                               beginEdit(item);
@@ -328,7 +328,7 @@ export function QueuedMessagesCard({
                         <Tooltip content="Delete" side="top">
                           <button
                             aria-label={`Remove queued message: ${label}`}
-                            className={ROW_ACTION_BUTTON}
+                            className={rowActionButton}
                             onClick={(event) => {
                               event.stopPropagation();
                               onRemove(item);

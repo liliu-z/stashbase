@@ -26,7 +26,7 @@ import { modelStream, INTERRUPTED_MODEL_RESPONSE, DEFAULT_STREAM_IDLE_TIMEOUT_MS
 const log = logger('hosted-agent-broker');
 const MAX_BODY_BYTES = 16 * 1024 * 1024;
 const UPLOAD_LIMIT_CODE = 'agent_request_size_limit';
-export const DEFAULT_RESPONSE_TIMEOUT_MS = 60_000;
+const DEFAULT_RESPONSE_TIMEOUT_MS = 60_000;
 const GATEWAY_UNAVAILABLE = 'The StashBase Agent is temporarily unavailable. Try again in a few minutes, or switch to another agent.';
 const AGENT_GATEWAY_PATH = '/v1/agent/chat/completions';
 const UUID_PATTERN = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;

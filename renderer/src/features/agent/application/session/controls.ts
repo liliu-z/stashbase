@@ -98,6 +98,15 @@ export function createSessionControls({
       current.connection.kind === 'restoring'
     )
       return Promise.resolve(false);
+    const dispatchQueued = () => {
+      pendingSendQueuedId = null;
+      return session()
+        .sendPrompt(target.text, { queuedId: target.id })
+        .then((result) => {
+          if (!result.ok) transition({ kind: 'pause-queue', paused: true });
+          return result.ok;
+        });
+    };
     if (agentSessionIsBusy(current)) {
       if (current.connection.kind === 'reconnecting' && current.connection.turn !== undefined)
         return Promise.resolve(false);
@@ -108,26 +117,12 @@ export function createSessionControls({
         pendingSendQueuedId = null;
         return Promise.resolve(false);
       }
-      if (!agentSessionIsBusy(state())) {
-        pendingSendQueuedId = null;
-        return session()
-          .sendPrompt(target.text, { queuedId: target.id })
-          .then((result) => {
-            if (!result.ok) transition({ kind: 'pause-queue', paused: true });
-            return result.ok;
-          });
-      }
+      if (!agentSessionIsBusy(state())) return dispatchQueued();
       return Promise.resolve(true);
     }
-    pendingSendQueuedId = null;
     // Sending one specific queued message never silently unpauses the rest of
     // a paused queue; only explicit Resume (`continueQueue`) clears pause.
-    return session()
-      .sendPrompt(target.text, { queuedId: target.id })
-      .then((result) => {
-        if (!result.ok) transition({ kind: 'pause-queue', paused: true });
-        return result.ok;
-      });
+    return dispatchQueued();
   };
   return {
     replyPermission(

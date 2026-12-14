@@ -4,7 +4,7 @@ import { extractSseData, type HostedAgentRequestDiagnostic } from './hosted-agen
 const MAX_PREFIX_BYTES = 64 * 1024;
 export const DEFAULT_STREAM_IDLE_TIMEOUT_MS = 45_000;
 
-export class StreamIdleTimeoutError extends Error {
+class StreamIdleTimeoutError extends Error {
   readonly status = 504;
   readonly code = 'ETIMEDOUT';
   constructor(readonly idleTimeoutMs: number) {
@@ -14,7 +14,7 @@ export class StreamIdleTimeoutError extends Error {
 
 type StreamReadResult = Awaited<ReturnType<ReadableStreamDefaultReader<Uint8Array>['read']>>;
 
-export async function readChunkWithIdleTimeout(
+async function readChunkWithIdleTimeout(
   reader: ReadableStreamDefaultReader<Uint8Array>,
   signal: AbortSignal,
   idleTimeoutMs?: number,

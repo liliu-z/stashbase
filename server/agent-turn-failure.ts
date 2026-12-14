@@ -89,7 +89,7 @@ export function agentSessionExitEvent(
 
 /** Normalize raw provider retry reasons into a short status prefix shown beside
  *  the live retry countdown. */
-export function retryStatusMessage(reason?: string | null, status?: number | null): string | undefined {
+function retryStatusMessage(reason?: string | null, status?: number | null): string | undefined {
   if (status === null) return 'Connection lost.';
   if (status === 429) return 'Rate limited.';
   if (status === 529 || (typeof status === 'number' && status >= 500)) {
