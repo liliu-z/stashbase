@@ -2,7 +2,7 @@ import { z } from "zod";
 
 const boundedText = (maximum: number) => z.string().max(maximum);
 
-export const AGENT_SESSION_TITLE_MAX = 2_000;
+const AGENT_SESSION_TITLE_MAX = 2_000;
 
 /** Clamp runtime-sourced session text to the wire limit without splitting a
  *  UTF-16 surrogate pair. Leaves values within the limit untouched. */
