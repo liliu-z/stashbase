@@ -15,6 +15,7 @@ import {
 import { currentPreparedTextPathAsync, preparedTextCandidatePath } from './conversion-dispatch.ts';
 import { isConversionPending, isConversionTextUnavailable } from './conversion.ts';
 import { stoppedConversion } from './conversion-status.ts';
+import { isCloudPlaceholderName } from './indexable.ts';
 import { isSpreadsheetFile, spreadsheetAgentText, spreadsheetFilePreview } from './spreadsheet-preview.ts';
 import {
   normalizeProjectFilePath,
@@ -54,6 +55,18 @@ export async function agentContextFile(rawPath: unknown): Promise<AgentContextFi
   return runWithFolderRoot(target.folderRoot, async () => {
     const sourceFormat = detectViewerFormat(target.folderRel) ?? 'generic';
     if (!(await pathExistsAsync(target.folderRel))) throw routeError('not found', 404, 'FILE_NOT_FOUND');
+
+    if (target.folderRel.split('/').some(isCloudPlaceholderName)) {
+      return {
+        path: target.abs,
+        folder: folderName,
+        sourcePath: target.folderRel,
+        kind: 'direct',
+        sourceFormat,
+        available: false,
+        reason: 'This file is a cloud placeholder and has not been downloaded to this computer yet.',
+      };
+    }
 
     if (sourceFormat !== 'pdf' && sourceFormat !== 'docx') {
       return {

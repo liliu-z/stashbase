@@ -388,3 +388,35 @@ const EXTERNAL_PREVIEW_VIEWER_SET = new Set<ViewerFormat>(EXTERNAL_FILE_VIEWER_F
 export function isExternalFileViewerFormat(format: ViewerFormat): format is ExternalFileViewerFormat {
   return EXTERNAL_PREVIEW_VIEWER_SET.has(format);
 }
+
+export type ProjectFileEntryKind = 'regular' | 'symlink' | 'special' | 'cloud-placeholder';
+
+export interface ProjectFileCapabilities {
+  readonly canOpen: boolean;
+  readonly canAttachToAgent: boolean;
+  readonly canSearch: boolean;
+  readonly canEditInDocuments: boolean;
+  readonly canMutate: boolean;
+}
+
+/**
+ * Pure capability query shared by Files, Quick Open, Project Search, Chat `@`,
+ * and Host context checks. Permission and sensitivity rules remain enforced by
+ * the Host (e.g. a person may see `.env` in Files while Agent reads still
+ * require authorization).
+ */
+export function projectFileCapabilities(
+  filePath: string,
+  viewerFormat: ViewerFormat = viewerFormatOfPath(filePath),
+  kind: ProjectFileEntryKind = 'regular',
+): ProjectFileCapabilities {
+  const restricted = kind !== 'regular';
+  const entry = fileCapabilitiesForPath(filePath);
+  return {
+    canOpen: !restricted,
+    canAttachToAgent: !restricted,
+    canSearch: !restricted && isSearchableProjectFile(filePath, viewerFormat),
+    canEditInDocuments: !restricted && entry?.editableInDocuments === true,
+    canMutate: !restricted,
+  };
+}

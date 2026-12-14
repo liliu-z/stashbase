@@ -8,7 +8,7 @@ import {
 } from '@/features/documents/public';
 import { sourceReadiness } from '@/features/preparation/public';
 import type { FolderIndexStatus } from '@/features/preparation/public';
-import type { WorkspaceListing } from '@/features/workspace/public';
+import { fileIsRestricted, type WorkspaceListing } from '@/features/workspace/public';
 import { isExternalSource } from '@/shared/domain/external-source';
 
 export interface AgentEnvironment {
@@ -73,7 +73,9 @@ export function useAgentEnvironment(
       activeSource: shownSource,
       folderPath,
       listing: {
-        files: listing.files.map((file) => ({ format: file.format, path: file.path })),
+        files: listing.files
+          .filter((file) => !fileIsRestricted(file))
+          .map((file) => ({ format: file.format, path: file.path })),
         folders: listing.folders
           .filter((folder) => folder.kind === 'normal')
           .map((folder) => folder.path),
