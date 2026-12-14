@@ -139,7 +139,7 @@ Node is the single writer for claiming and recording scheduled runs; Electron ow
 | Renderer (`renderer/src/features/agent/ui/scheduled/`) | Task list/editor surface (chat stays mounted hidden), `Run now`, opening run history chats |
 
 - `shared/scheduled-task-timing.ts` is the sole due/missed-day rule across Electron, Node, and renderer. Runs outside the 5-minute on-time window are marked missed, never run late.
-- Claims re-validate occurrence, switch, history, and clock on the server, rejecting expired/rescheduled/already-running occurrences. Run states advance monotonically (`running` → `sent` → `completed | failed`); leftover `running` records from dead processes read as failed.
+- Claims re-validate occurrence, switch, history, and clock on the server, rejecting expired/rescheduled/already-running occurrences. Run states advance monotonically (`running` → `sent` → `completed | stopped | failed`); leftover `running` records from dead processes read as failed.
 - Headless execution validates named files, never opens interactive dialogs, declines clarifying questions instead of hanging, tracks Markdown turn changes, and renames the native chat to `<Task name> · <Date>`.
 - The project task file (.schedules.json) stays hidden from ordinary Files (unless hidden files are toggled on) and excluded from keyword search.
 

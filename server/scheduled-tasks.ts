@@ -297,7 +297,7 @@ const RUN_HISTORY_LIMIT = 30;
  *  own dispatch deadline is well inside it. */
 const RUN_REPORT_DEADLINE_MS = 10 * 60_000;
 
-const RUN_STATUSES: ReadonlySet<unknown> = new Set(['running', 'sent', 'completed', 'failed', 'missed']);
+const RUN_STATUSES: ReadonlySet<unknown> = new Set(['running', 'sent', 'completed', 'stopped', 'failed', 'missed']);
 
 function instant(value: unknown): string | null {
   return typeof value === 'string' && Number.isFinite(Date.parse(value)) ? value : null;
@@ -569,10 +569,10 @@ export function createScheduledTaskStore(io: ScheduledTaskStoreIo) {
             title: result.title,
           };
         }
-        // Monotonic state machine: if the turn already settled (completed/failed)
+        // Monotonic state machine: if the turn already settled (completed/stopped/failed)
         // before the `sent` dispatch acknowledgement arrived from another process,
         // backfill only missing session metadata and never revert a terminal state.
-        if ((run.status === 'completed' || run.status === 'failed') && result.status === 'sent') {
+        if ((run.status === 'completed' || run.status === 'stopped' || run.status === 'failed') && result.status === 'sent') {
           return {
             ...run,
             agent: run.agent ?? result.agent,
@@ -591,7 +591,7 @@ export function createScheduledTaskStore(io: ScheduledTaskStoreIo) {
       root: string,
       taskId: string,
       runId: string,
-      result: { status: 'completed' | 'failed'; reason: string | null; summary: string | null },
+      result: { status: 'completed' | 'stopped' | 'failed'; reason: string | null; summary: string | null },
     ): boolean {
       live.delete(runId);
       return updateRun(root, taskId, runId, (run) => (run.status !== 'sent' && run.status !== 'running') ? null : {

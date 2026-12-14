@@ -6,7 +6,7 @@
  */
 import type { ScheduledTask, ScheduledTaskRun } from './scheduled-tasks';
 
-export type RunTone = 'progress' | 'done' | 'failed' | 'missed';
+export type RunTone = 'progress' | 'done' | 'stopped' | 'failed' | 'missed';
 
 export interface RunStatusView {
   readonly label: string;
@@ -21,7 +21,7 @@ export function isScheduledRunActive(run: Pick<ScheduledTaskRun, 'status'> | und
   return run?.status === 'running' || run?.status === 'sent';
 }
 
-/** What became of one run, converged onto four user-visible states. */
+/** What became of one run, converged onto five user-visible states. */
 export function runStatus(run: ScheduledTaskRun): RunStatusView {
   switch (run.status) {
     case 'running':
@@ -35,6 +35,8 @@ export function runStatus(run: ScheduledTaskRun): RunStatusView {
       };
     case 'completed':
       return { label: 'Finished', tone: 'done' };
+    case 'stopped':
+      return { label: 'Stopped', tone: 'stopped' };
     case 'failed':
       return { label: 'Failed', tone: 'failed' };
   }

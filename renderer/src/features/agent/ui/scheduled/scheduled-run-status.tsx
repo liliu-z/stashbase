@@ -2,7 +2,14 @@
  *  start of the Agent's last reply, and a way into the chat it started. Ink
  *  and grey throughout; red marks only a run that did not run or did not
  *  finish, the one thing to act on. */
-import { CalendarX2, CircleCheck, CircleX, LoaderCircle, type LucideIcon } from 'lucide-react';
+import {
+  CalendarX2,
+  CircleCheck,
+  CircleStop,
+  CircleX,
+  LoaderCircle,
+  type LucideIcon,
+} from 'lucide-react';
 
 import {
   runStatus,
@@ -19,6 +26,7 @@ const TONE_ICONS: Readonly<Record<RunTone, LucideIcon>> = {
   failed: CircleX,
   missed: CalendarX2,
   progress: LoaderCircle,
+  stopped: CircleStop,
 };
 
 export function ScheduledRunStatus({

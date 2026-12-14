@@ -191,13 +191,13 @@ test('a sent run still blocks duplicate claims until it finishes or is stopped',
     refusal: 'running',
   });
 
-  // Stopping sends interrupt, settles the run as failed, and unlocks the task.
+  // Stopping sends interrupt, settles the run as stopped, and unlocks the task.
   controller.abort();
   const result = await completed;
-  assert.equal(result.status, 'failed');
-  assert.equal(result.reason, 'Stopped.');
+  assert.equal(result.status, 'stopped');
+  assert.equal(result.reason, null);
   assert.equal(clientMessages.some((msg) => msg.t === 'interrupt'), true);
-  assert.equal(store.states(root)('brief').runs[0]?.status, 'failed');
+  assert.equal(store.states(root)('brief').runs[0]?.status, 'stopped');
 
   const next = store.claim(root, 'brief', { trigger: 'manual' });
   assert.equal(next.ok, true);

@@ -23,7 +23,7 @@ export interface ScheduledTaskRun {
   /** The native conversation the run started, to open it from the list. */
   readonly sessionId: string | null;
   readonly startedAt: number;
-  readonly status: 'running' | 'sent' | 'completed' | 'failed' | 'missed';
+  readonly status: 'running' | 'sent' | 'completed' | 'stopped' | 'failed' | 'missed';
   /** For a missed entry, how many daily runs it covers, from `startedAt`
    *  (the first one's time) to `occurrence` (the last one's). */
   readonly missedCount: number | null;

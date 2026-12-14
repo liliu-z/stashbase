@@ -143,8 +143,8 @@ export function mount(
       const stopped = stopScheduledRun(parsed.data.runId);
       if (!stopped) {
         store.settle(root, parsed.data.taskId, parsed.data.runId, {
-          reason: 'Stopped.',
-          status: 'failed',
+          reason: null,
+          status: 'stopped',
           summary: null,
         });
       }
