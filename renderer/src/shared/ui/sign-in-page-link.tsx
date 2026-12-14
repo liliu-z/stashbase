@@ -18,7 +18,7 @@ export function SignInPageLink({
       Browser did not open?{' '}
       <button
         className={cn(
-          'cursor-pointer text-foreground underline-offset-2 hover:underline',
+          'cursor-pointer font-medium text-foreground underline decoration-muted-foreground/50 underline-offset-4 transition-colors hover:decoration-foreground',
           focusRing(shapeTokens.item),
         )}
         onClick={() => onOpen(url)}

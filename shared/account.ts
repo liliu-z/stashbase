@@ -56,15 +56,13 @@ export interface HostedBillingRedirect {
   url: string;
 }
 
-/** Banners about the account. Each is shown until the reader takes it up or
- * declines it; signing out shows the sign-in banner again. */
-export type HostedAccountOffer = 'sign-in';
+export type AccountLoginEntry = 'launch' | 'agent' | 'sidebar' | 'titlebar' | 'settings' | 'other';
 
 export interface HostedAccountState {
   generation?: string;
   signedIn: boolean;
-  /** Offers this installation has not shown to completion yet. */
-  offers: HostedAccountOffer[];
+  /** Whether the cold-launch sign-in modal should still be shown for this host run. */
+  signInPrompt: boolean;
   email?: string;
   displayName?: string;
   /** Same-origin renderer endpoint; the provider URL remains Node-only. */

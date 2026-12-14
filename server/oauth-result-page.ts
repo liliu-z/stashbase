@@ -61,22 +61,19 @@ export function oauthResultPage({
      * own fixed frame grey and the focus ring. */
     :root {
       color-scheme: light;
-      --background: #fafafa;
+      --background: #f7f7f8;
       --surface: #ffffff;
       --foreground: #171717;
-      --muted-foreground: #737373;
-      /* Mixed from the ink, so it re-resolves on its own under the dark
-         scheme below. */
-      --border: color-mix(in oklab, var(--foreground) 12%, transparent);
+      --muted-foreground: #6b7280;
+      --border: color-mix(in oklab, var(--foreground) 9%, transparent);
+      --success: #16a34a;
       --destructive: #ef4444;
       --focus-ring: #6b97ff;
       --brand-frame: #a3a3a3;
-      --hairline: 1px;
-      --motion-fast: 80ms;
-      --shadow-color: rgb(0 0 0 / 0.06);
+      --motion-fast: 100ms;
       --surface-shadow:
-        0 0 0 var(--hairline) var(--shadow-color), 0 1px 1px -0.5px var(--shadow-color),
-        0 3px 3px -1.5px var(--shadow-color);
+        0 1px 2px rgb(0 0 0 / 0.04),
+        0 10px 28px -8px rgb(0 0 0 / 0.08);
       font-family: 'Inter Variable', Inter, system-ui, -apple-system, 'PingFang SC',
         'Hiragino Sans', 'Microsoft YaHei UI', 'Noto Sans CJK SC', sans-serif;
     }
@@ -84,60 +81,52 @@ export function oauthResultPage({
     @media (prefers-color-scheme: dark) {
       :root {
         color-scheme: dark;
-        --background: #171717;
-        --surface: #252525;
+        --background: #141414;
+        --surface: #1f1f1f;
         --foreground: #f5f5f5;
         --muted-foreground: #a3a3a3;
+        --border: color-mix(in oklab, var(--foreground) 11%, transparent);
+        --success: #4ade80;
         --destructive: #f87171;
         --surface-shadow:
-          inset 0 1px 0 0 rgba(255, 255, 255, 0.02),
-          inset 0 0 0 var(--hairline) rgba(255, 255, 255, 0.02),
-          0 0 0 var(--hairline) rgba(0, 0, 0, 0.12), 0 1px 1px -0.5px rgba(0, 0, 0, 0.18),
-          0 3px 3px -1.5px rgba(0, 0, 0, 0.18);
+          0 1px 2px rgb(0 0 0 / 0.28),
+          0 12px 32px -8px rgb(0 0 0 / 0.45);
       }
     }
 
-    /* One device pixel on hi-DPI panels, as in the token layer. */
-    @media (min-resolution: 1.5dppx) {
-      :root { --hairline: 0.5px; }
-    }
-
-    * { box-sizing: border-box; corner-shape: squircle; }
+    * { box-sizing: border-box; }
     body {
       margin: 0; min-width: 280px; min-height: 100vh;
       color: var(--foreground); background: var(--background);
       -webkit-font-smoothing: antialiased; -moz-osx-font-smoothing: grayscale;
     }
     .shell { min-height: 100vh; display: grid; place-items: center; padding: 32px 20px; }
-    .stack { width: min(100%, 400px); text-align: center; }
-    .brand { display: inline-flex; align-items: center; gap: 8px; margin-bottom: 16px; font-size: 13px; font-weight: 600; font-variation-settings: 'wght' 600; }
+    .stack { width: min(100%, 360px); text-align: center; }
+    .brand { display: inline-flex; align-items: center; gap: 8px; margin-bottom: 20px; font-size: 14px; font-weight: 600; letter-spacing: -0.01em; }
     .brand-mark { display: grid; place-items: center; width: 20px; height: 20px; }
     .brand-mark svg { width: 20px; height: 20px; }
-    /* A card is a level-3 surface: the shadow's first layer is the hairline
-       edge, so the card draws no border of its own. */
-    .card { padding: 24px; border-radius: 32px; background: var(--surface); box-shadow: var(--surface-shadow); }
-    .result-mark {
-      display: grid; place-items: center; width: 36px; height: 36px; margin: 4px auto 14px; border-radius: 50%;
-      background: color-mix(in oklab, ${isSuccess ? 'var(--foreground) 6%' : 'var(--destructive) 12%'}, transparent);
+    .card {
+      padding: 32px 28px 26px;
+      border-radius: 20px;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      box-shadow: var(--surface-shadow);
     }
-    .result-mark svg { width: 18px; height: 18px; fill: none; stroke: ${isSuccess ? 'currentColor' : 'var(--destructive)'}; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
-    h1 { margin: 0; font-size: 16px; line-height: 1.25; font-weight: 700; font-variation-settings: 'wght' 700; }
-    .message { margin: 6px 0 0; color: var(--muted-foreground); font-size: 13px; line-height: 1.5; }
-    /* The status and the button follow the message directly: a rule between
-       them read as a second, unrelated notice. */
-    .return-area { margin-top: 16px; }
-    /* The live region holds its line once it has something to say, so later
-       status changes do not move the button. Before the first one it
-       collapses, so the failure card is not a gap under its own rule. */
-    .status { min-height: 18px; margin: 0; color: var(--muted-foreground); font-size: 12px; line-height: 1.5; }
+    .result-mark {
+      display: grid; place-items: center; width: 44px; height: 44px; margin: 0 auto 16px; border-radius: 9999px;
+      background: color-mix(in oklab, ${isSuccess ? 'var(--success) 12%' : 'var(--destructive) 12%'}, transparent);
+    }
+    .result-mark svg { width: 20px; height: 20px; fill: none; stroke: ${isSuccess ? 'var(--success)' : 'var(--destructive)'}; stroke-width: 2.25; stroke-linecap: round; stroke-linejoin: round; }
+    h1 { margin: 0; font-size: 18px; line-height: 1.3; font-weight: 650; letter-spacing: -0.02em; text-wrap: balance; }
+    .message { margin: 6px 0 0; color: var(--muted-foreground); font-size: 14px; line-height: 1.5; text-wrap: balance; }
+    .return-area { margin-top: 20px; padding-top: 16px; border-top: 1px solid var(--border); }
+    .status { min-height: 18px; margin: 0; color: var(--muted-foreground); font-size: 13px; line-height: 1.5; text-wrap: balance; }
     .status:empty { min-height: 0; }
-    /* The 36px control: 16px corner, 16px lead padding, 10px beside a
-       trailing glyph, 13px label at the body weight. */
     .button {
-      display: inline-flex; height: 36px; align-items: center; justify-content: center; gap: 6px;
-      margin-top: 12px; padding: 0 10px 0 16px; border-radius: 16px;
+      display: inline-flex; height: 38px; align-items: center; justify-content: center; gap: 6px;
+      margin-top: 12px; padding: 0 14px 0 18px; border-radius: 10px;
       color: var(--background); background: var(--foreground);
-      font-size: 13px; text-decoration: none;
+      font-size: 13px; font-weight: 500; text-decoration: none;
       transition: background-color var(--motion-fast) ease;
     }
     .button:hover { background: color-mix(in oklab, var(--foreground) 84%, var(--background)); }

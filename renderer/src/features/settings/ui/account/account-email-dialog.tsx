@@ -91,12 +91,13 @@ export function AccountEmailDialog({
   access,
   submitLabel,
   onClose,
+  choice,
   alternative,
   waiting,
   unavailable = false,
 }: {
   title: string;
-  description: string;
+  description?: string | undefined;
   email: string;
   onEmailChange?: ((value: string) => void) | undefined;
   access: EmailAccessFieldsState & {
@@ -105,6 +106,8 @@ export function AccountEmailDialog({
   };
   submitLabel: string;
   onClose(): void;
+  /** Optional provider-choice step shown before the email form is expanded. */
+  choice?: ReactNode;
   alternative?: ReactNode;
   waiting?: ReactNode;
   unavailable?: boolean;
@@ -112,7 +115,7 @@ export function AccountEmailDialog({
   const form = useRef<HTMLFormElement>(null);
   const editableEmail = Boolean(onEmailChange);
   useEffect(() => {
-    if (!access.busy && !waiting)
+    if (!access.busy && !waiting && !choice)
       form.current
         ?.querySelector<HTMLElement>(
           access.sent
@@ -122,7 +125,7 @@ export function AccountEmailDialog({
               : 'button[type="submit"]',
         )
         ?.focus();
-  }, [access.sent, access.busy, waiting, editableEmail]);
+  }, [access.sent, access.busy, choice, waiting, editableEmail]);
   return (
     <Dialog
       open
@@ -130,42 +133,43 @@ export function AccountEmailDialog({
         if (!open) onClose();
       }}
     >
-      <DialogContent>
+      <DialogContent initialFocus={choice ? 'panel' : 'first'}>
         <DialogHeader className="text-center">
           <DialogTitle>{title}</DialogTitle>
-          <DialogDescription>{description}</DialogDescription>
+          {description && <DialogDescription>{description}</DialogDescription>}
         </DialogHeader>
         <div className="flex flex-col gap-4 text-caption">
-          {!waiting && (
-            <>
-              <form
-                ref={form}
-                className="flex flex-col gap-4"
-                onSubmit={(event) => {
-                  event.preventDefault();
-                  if (!access.busy && !unavailable && (access.sent || access.remaining === 0)) {
-                    if (access.sent) access.verify();
-                    else access.send();
-                  }
-                }}
-              >
-                <AccountEmailFields email={email} onEmailChange={onEmailChange} access={access} />
-                <Button
-                  className="w-full"
-                  type="submit"
-                  loading={access.busy}
-                  disabled={access.busy || unavailable || (!access.sent && access.remaining > 0)}
+          {!waiting &&
+            (choice ?? (
+              <>
+                <form
+                  ref={form}
+                  className="flex flex-col gap-4"
+                  onSubmit={(event) => {
+                    event.preventDefault();
+                    if (!access.busy && !unavailable && (access.sent || access.remaining === 0)) {
+                      if (access.sent) access.verify();
+                      else access.send();
+                    }
+                  }}
                 >
-                  {access.sent
-                    ? submitLabel
-                    : access.remaining > 0
-                      ? `Send code in ${access.remaining}s`
-                      : 'Send email code'}
-                </Button>
-              </form>
-              {alternative}
-            </>
-          )}
+                  <AccountEmailFields email={email} onEmailChange={onEmailChange} access={access} />
+                  <Button
+                    className="w-full"
+                    type="submit"
+                    loading={access.busy}
+                    disabled={access.busy || unavailable || (!access.sent && access.remaining > 0)}
+                  >
+                    {access.sent
+                      ? submitLabel
+                      : access.remaining > 0
+                        ? `Send code in ${access.remaining}s`
+                        : 'Send email code'}
+                  </Button>
+                </form>
+                {alternative}
+              </>
+            ))}
           {waiting}
           {access.failure && <FailureNotice failure={access.failure} />}
         </div>

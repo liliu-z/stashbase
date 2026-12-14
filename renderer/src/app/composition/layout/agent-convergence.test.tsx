@@ -203,7 +203,7 @@ function harness(): Harness {
         load: vi.fn(async () =>
           projectRegistrySnapshot({
             activeFolder: { name: 'Notes', path: FOLDER },
-            projects: [{ favorite: false, openedAt: '2026-09-02T00:00:00.000Z', path: FOLDER }],
+            projects: [{ openedAt: '2026-09-02T00:00:00.000Z', path: FOLDER }],
           }),
         ),
       }),

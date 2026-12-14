@@ -89,7 +89,11 @@ export function useAccountAccess(
         if (emailVerification) await port.sendEmailProof(signal);
         else if (managing) await port.sendLinkCode(signal);
         else {
-          const started = await port.sendEmail(email.trim(), signal);
+          const started = await port.sendEmail(
+            email.trim(),
+            signal,
+            account.accessEntry ?? 'other',
+          );
           if (signal.aborted) {
             await port.cancelEmail(started.flowId);
             signal.throwIfAborted();

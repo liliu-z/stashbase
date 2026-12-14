@@ -153,7 +153,9 @@ export function WorkspacePanes({
           onReviewTurnChange={reviewTurnChange}
           // The bundled runtime's only gate is the account, so the picker's
           // row starts the same browser sign-in the sidebar's footer row does.
-          onSignIn={(signal) => (signal ? account.signInAndWait(signal) : account.signIn())}
+          onSignIn={(signal) =>
+            signal ? account.signInAndWait(signal, 'agent') : account.signIn('agent')
+          }
           runtime={agent.runtime}
           settingsOpen={settings.open}
         />

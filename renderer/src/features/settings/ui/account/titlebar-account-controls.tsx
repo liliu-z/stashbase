@@ -43,7 +43,7 @@ export function TitlebarAccountControls({
             // keeps the action's name visible beside the spinner.
             disabled={account.loading || (!person && !account.loadFailed)}
             leadingIcon={account.signInPending ? SignInWaiting : UserRound}
-            onClick={account.loadFailed ? account.retryAccount : account.signIn}
+            onClick={account.loadFailed ? account.retryAccount : () => account.signIn('titlebar')}
             size="compact"
             title={account.failure?.message}
             variant="ghost"

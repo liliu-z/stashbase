@@ -142,29 +142,31 @@ test('the sign-in banner: sign-in answers it, sign-out brings it back, Not now h
     };
     const account = await import('./server/hosted-account.ts');
     const config = await import('./server/app-config.ts');
-    const first = await account.hostedAccountState();
-    const started = account.beginHostedOAuth('google', 'http://127.0.0.1:8090');
+    const first = await account.hostedAccountState(false, 'win-1');
+    const secondWindow = await account.hostedAccountState(false, 'win-2');
+    const started = account.beginHostedOAuth('google', 'http://127.0.0.1:8090', 'win-1', 'account', 'launch');
     await account.exchangeHostedOAuthCode(started.flowId, 'auth-code-1');
-    const signedIn = await account.hostedAccountState();
+    const signedIn = await account.hostedAccountState(false, 'win-1');
     await account.signOutHostedAccount();
-    const signedOut = await account.hostedAccountState();
-    config.markAccountOfferSeen('sign-in');
-    const declined = await account.hostedAccountState();
-    // Not signed in, a sign-out call is not a sign-out: the Not now stands.
+    const signedOut = await account.hostedAccountState(false, 'win-1');
+    account.resetSignInPrompt();
+    const reset = await account.hostedAccountState(false, 'win-1');
+    account.dismissSignInPrompt();
+    const dismissed = await account.hostedAccountState(false, 'win-1');
+    // Not signed in, a sign-out call leaves the dismissal standing.
     await account.signOutHostedAccount();
-    const stillDeclined = await account.hostedAccountState();
-    config.resetAccountOffers();
-    const reset = await account.hostedAccountState();
-    process.stdout.write(JSON.stringify({ first, signedIn, signedOut, declined, stillDeclined, reset }));
+    const stillDismissed = await account.hostedAccountState(false, 'win-1');
+    process.stdout.write(JSON.stringify({ first, secondWindow, signedIn, signedOut, reset, dismissed, stillDismissed }));
   `);
   assert.equal(result.status, 0, result.stderr);
   const output = JSON.parse(result.stdout);
-  assert.deepEqual(output.first, { signedIn: false, offers: ['sign-in'] });
-  assert.deepEqual(output.signedIn.offers, []);
-  assert.deepEqual(output.signedOut, { signedIn: false, offers: ['sign-in'] });
-  assert.deepEqual(output.declined.offers, []);
-  assert.deepEqual(output.stillDeclined.offers, []);
-  assert.deepEqual(output.reset.offers, ['sign-in']);
+  assert.deepEqual(output.first, { signedIn: false, signInPrompt: true });
+  assert.deepEqual(output.secondWindow, { signedIn: false, signInPrompt: false });
+  assert.equal(output.signedIn.signInPrompt, false);
+  assert.deepEqual(output.signedOut, { signedIn: false, signInPrompt: false });
+  assert.deepEqual(output.reset, { signedIn: false, signInPrompt: true });
+  assert.deepEqual(output.dismissed, { signedIn: false, signInPrompt: false });
+  assert.deepEqual(output.stillDismissed, { signedIn: false, signInPrompt: false });
 });
 
 test('billing calls carry the desktop session, refresh once on 401, and open only Stripe pages', () => {
@@ -628,7 +630,7 @@ test('sign out clears display profile data with the local session', () => {
     process.stdout.write(JSON.stringify({ session: config.getHostedAccountSession() ?? null, state: await account.hostedAccountState() }));
   `);
   assert.equal(result.status, 0, result.stderr);
-  assert.deepEqual(JSON.parse(result.stdout), { session: null, state: { signedIn: false, offers: ['sign-in'] } });
+  assert.deepEqual(JSON.parse(result.stdout), { session: null, state: { signedIn: false, signInPrompt: false } });
 });
 
 test('concurrent hosted token refreshes share one request', () => {
@@ -1059,4 +1061,50 @@ test('referral routes fence the account, hold Checkout during claim, and recover
   assert.equal(out.checkouts[3].referral.confirmImmediatePayment, true);
   assert.equal(out.stale.code, 'referral_account_changed');
   assert.equal(out.staleMutation.code, 'referral_account_changed');
+});
+
+test('email OTP sign-in emits account login telemetry with method and entry and dismisses launch prompt', () => {
+  const result = runIsolated(`
+    let verifyCount = 0;
+    globalThis.fetch = async (url) => {
+      const target = String(url);
+      if (target.endsWith('/api/auth/email/send')) return Response.json({ ok: true });
+      if (target.endsWith('/api/auth/desktop/email/verify')) {
+        verifyCount += 1;
+        if (verifyCount === 1) return Response.json({ code: 'otp_invalid' }, { status: 400 });
+        return Response.json({ token: 'refresh-email' });
+      }
+      if (['/get-session', '/token'].some(path => target.endsWith(path))) {
+        return authReply(url, { accessToken: 'access-email', sessionToken: 'refresh-email', user: { id: 'user-email', email: 'email@example.com' } });
+      }
+      throw new Error('unexpected URL ' + url);
+    };
+    const { telemetry } = await import('./server/telemetry.ts');
+    const captured = [];
+    const originalCapture = telemetry.capture.bind(telemetry);
+    telemetry.capture = (event) => {
+      captured.push(event);
+      return originalCapture(event);
+    };
+    const account = await import('./server/hosted-account.ts');
+    const started = await account.sendHostedEmail('email@example.com', 'launch');
+    let failedError = null;
+    try { await account.verifyHostedEmail(started.flowId, '000000'); }
+    catch (error) { failedError = error.message; }
+    const state = await account.verifyHostedEmail(started.flowId, '123456');
+    process.stdout.write(JSON.stringify({ captured, failedError, state }));
+  `);
+  assert.equal(result.status, 0, result.stderr);
+  const out = JSON.parse(result.stdout);
+  assert.match(out.failedError, /incorrect or expired/i);
+  assert.equal(out.state.signedIn, true);
+  assert.equal(out.state.signInPrompt, false);
+  assert.deepEqual(
+    out.captured.filter((e: { event: string }) => e.event.startsWith('account_login_')),
+    [
+      { event: 'account_login_started', method: 'email', entry: 'launch' },
+      { event: 'account_login_result', outcome: 'failed', method: 'email', entry: 'launch' },
+      { event: 'account_login_result', outcome: 'success', method: 'email', entry: 'launch' },
+    ],
+  );
 });

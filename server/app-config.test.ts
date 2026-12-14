@@ -153,12 +153,11 @@ test('retired folder metadata does not escape project APIs or survive a membersh
         openedAt: ${JSON.stringify(openedAt)},
       }]);
       assert.deepEqual(Object.keys(project.getProjectInfo().folders[0]).sort(), ['name', 'path']);
-      assert.equal(folder.setRecentFavorite(${JSON.stringify(member)}, true), true);
-      assert.deepEqual(JSON.parse(fs.readFileSync(${JSON.stringify(configPath)}, 'utf8')).recentFolders, [{
-        path: ${JSON.stringify(member)},
-        openedAt: ${JSON.stringify(openedAt)},
-        favorite: true,
-      }]);
+      await folder.registerProjectFolderAsync(${JSON.stringify(member)});
+      const persisted = JSON.parse(fs.readFileSync(${JSON.stringify(configPath)}, 'utf8')).recentFolders;
+      assert.equal(persisted.length, 1);
+      assert.deepEqual(Object.keys(persisted[0]).sort(), ['openedAt', 'path']);
+      assert.equal(persisted[0].path, ${JSON.stringify(member)});
     `);
     assert.equal(result.status, 0, result.stderr);
   } finally {

@@ -1,7 +1,7 @@
 /** Settings feature ports: account, agent runtimes, appearance, billing, MCP,
  *  referrals, speech, telemetry, and updates. */
 import type {
-  AccountOffer,
+  AccountLoginEntry,
   HostedAccount,
   HostedSignIn,
   HostedSignInStatus,
@@ -90,14 +90,18 @@ export interface AccountPort {
    *  failure. */
   avatar(signal: AbortSignal): Promise<Blob | null>;
   load(signal: AbortSignal): Promise<HostedAccount>;
-  /** Records a banner as taken up or declined; answers the account. */
-  markOfferSeen(offer: AccountOffer, signal: AbortSignal): Promise<HostedAccount>;
-  /** Development: shows every banner again; answers the account. */
-  resetOffers(signal: AbortSignal): Promise<HostedAccount>;
+  /** Dismisses the cold-launch sign-in prompt for this host run; answers the account. */
+  dismissSignInPrompt(signal: AbortSignal): Promise<HostedAccount>;
+  /** Development: shows the cold-launch sign-in modal again; answers the account. */
+  resetSignInPrompt(signal: AbortSignal): Promise<HostedAccount>;
   signInStatus(flowId: string, signal: AbortSignal): Promise<HostedSignInStatus>;
   signOut(signal: AbortSignal): Promise<HostedAccount>;
-  startSignIn(signal: AbortSignal): Promise<HostedSignIn>;
-  sendEmail(email: string, signal: AbortSignal): Promise<{ flowId: string }>;
+  startSignIn(signal: AbortSignal, entry?: AccountLoginEntry): Promise<HostedSignIn>;
+  sendEmail(
+    email: string,
+    signal: AbortSignal,
+    entry?: AccountLoginEntry,
+  ): Promise<{ flowId: string }>;
   verifyEmail(flowId: string, otp: string, signal: AbortSignal): Promise<HostedAccount>;
   cancelEmail(flowId: string): Promise<void>;
   methods(signal: AbortSignal): Promise<{ email: string; google: boolean }>;

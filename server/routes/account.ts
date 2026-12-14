@@ -1,7 +1,7 @@
 import { hostedBillingChangeRequestSchema } from '../../shared/protocols/http/agent-runtime.ts';
 import express from 'express';
 import type { z } from 'zod';
-import { emailProofSchema, emailSendSchema, emailVerifySchema, emailFlowSchema, accountLinkActionSchema } from '../../shared/protocols/http/account.ts';
+import { accountLoginEntrySchema, emailProofSchema, emailSendSchema, emailVerifySchema, emailFlowSchema, accountLinkActionSchema } from '../../shared/protocols/http/account.ts';
 import {
   referralAcceptInputSchema,
   referralCheckoutInputSchema,
@@ -9,11 +9,13 @@ import {
   referralPreviewInputSchema,
   referralScopeSchema,
 } from '../../shared/protocols/http/referrals.ts';
-import { getHostedAccountSession, markAccountOfferSeen, resetAccountOffers } from '../app-config.ts';
+import { getHostedAccountSession } from '../app-config.ts';
 import {
   HostedApiError,
   assertHostedGeneration,
   beginHostedOAuth,
+  dismissSignInPrompt,
+  resetSignInPrompt,
   sendHostedEmail, verifyHostedEmail, cancelHostedEmail, hostedSignInMethods, accountOperation,
   createFailedHostedOAuthFlow,
   createHostedBillingPortal,
@@ -144,28 +146,18 @@ function checkAccountGeneration(req: express.Request): void {
 export function mount(app: express.Express, { appReturnToken }: AccountRouteOptions): void {
   app.get('/api/account', async (req, res) => {
     const refresh = req.query.refresh === '1';
-    res.json(await hostedAccountState(refresh));
+    res.json(await hostedAccountState(refresh, currentWindowId()));
   });
 
-  app.post('/api/account/offers/:offer/seen', async (req, res) => {
-    const offer = req.params.offer;
-    if (offer !== 'sign-in') return res.status(400).json({ error: 'Unknown offer.' });
-    try {
-      markAccountOfferSeen(offer);
-      res.json(await hostedAccountState());
-    } catch (error: unknown) {
-      res.status(500).json({ error: errorMessage(error) });
-    }
+  app.post('/api/account/sign-in-prompt/dismiss', async (_req, res) => {
+    dismissSignInPrompt();
+    res.json(await hostedAccountState(false, currentWindowId()));
   });
 
-  // Developer tools use this to see first-launch banners again.
-  app.delete('/api/account/offers', async (_req, res) => {
-    try {
-      resetAccountOffers();
-      res.json(await hostedAccountState());
-    } catch (error: unknown) {
-      res.status(500).json({ error: errorMessage(error) });
-    }
+  // Developer tools use this to preview the cold-launch sign-in modal again.
+  app.delete('/api/account/sign-in-prompt', async (_req, res) => {
+    resetSignInPrompt();
+    res.json(await hostedAccountState(false, currentWindowId()));
   });
 
   app.get('/api/account/avatar', async (_req, res) => {
@@ -238,7 +230,7 @@ export function mount(app: express.Express, { appReturnToken }: AccountRouteOpti
   app.post('/api/account/email/send', async (req, res) => {
     const input = emailSendSchema.safeParse(req.body);
     if (!input.success) return res.status(400).json({ error: 'Enter a valid email address.' });
-    try { res.json(await sendHostedEmail(input.data.email)); }
+    try { res.json(await sendHostedEmail(input.data.email, input.data.entry)); }
     catch (error) { res.status(400).json({ error: errorMessage(error) }); }
   });
   app.post('/api/account/email/verify', async (req, res) => {
@@ -276,7 +268,9 @@ export function mount(app: express.Express, { appReturnToken }: AccountRouteOpti
       if (!provider) return res.status(400).json({ error: 'Unsupported sign-in provider.' });
       const purpose = oauthPurpose(req.body?.purpose ?? 'account');
       if (!purpose) return res.status(400).json({ error: 'Unsupported sign-in purpose.' });
-      res.json(beginHostedOAuth(provider, callbackOrigin(req), currentWindowId(), purpose));
+      const parsedEntry = req.body?.entry === undefined ? undefined : accountLoginEntrySchema.safeParse(req.body.entry);
+      if (parsedEntry && !parsedEntry.success) return res.status(400).json({ error: 'Unsupported sign-in entry.' });
+      res.json(beginHostedOAuth(provider, callbackOrigin(req), currentWindowId(), purpose, parsedEntry?.data));
     } catch (error: unknown) {
       res.status(400).json({ error: errorMessage(error) });
     }

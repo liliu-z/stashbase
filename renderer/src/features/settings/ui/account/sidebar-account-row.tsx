@@ -66,7 +66,7 @@ export function SidebarAccountRow({
             // hover hint repeating it; the failure under a Retry says what
             // failed.
             label={account.loadFailed ? 'Retry' : 'Sign in'}
-            onClick={account.loadFailed ? account.retryAccount : account.signIn}
+            onClick={account.loadFailed ? account.retryAccount : () => account.signIn('sidebar')}
           />
           {account.failure && <FailureNotice className="px-2 pb-1" failure={account.failure} />}
         </SidebarMenuItem>

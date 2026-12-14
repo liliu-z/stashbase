@@ -60,7 +60,7 @@ describe('account row', () => {
     expect(
       await dialog.findByText('Finish signing in to StashBase in your browser.'),
     ).not.toBeNull();
-    await userEvent.setup().click(dialog.getByRole('button', { name: 'Stop waiting' }));
+    await userEvent.setup().click(dialog.getByRole('button', { name: 'Cancel' }));
     await userEvent
       .setup()
       .click(await dialog.findByRole('button', { name: 'Continue with Google' }));
@@ -68,7 +68,7 @@ describe('account row', () => {
   });
 
   it(
-    'recovers account loading and shares the browser wait with Settings across reopening',
+    'recovers account loading and stops waiting immediately when the sign-in dialog closes',
     async () => {
       const account = accountPort(SIGNED_OUT_ACCOUNT, {
         load: vi
@@ -89,22 +89,17 @@ describe('account row', () => {
       await user.click(await screen.findByRole('button', { name: 'Sign in' }));
       await user.click(await screen.findByRole('button', { name: 'Continue with Google' }));
       await screen.findByText('Finish signing in to StashBase in your browser.');
-      // Leaving the dialog leaves the browser wait running for the window.
+      // Closing the sign-in dialog cancels the browser wait with no lingering notice.
       await user.click(screen.getByRole('button', { name: 'Close' }));
       await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+      expect(screen.queryByText('Finish signing in to StashBase in your browser.')).toBeNull();
       await user.click(screen.getByRole('button', { name: 'Settings' }));
       await user.click(await screen.findByRole('button', { name: 'Account' }, LAZY));
-      let dialog = within(screen.getByRole('dialog', { name: 'Settings' }));
-      expect(dialog.getByText('Finish signing in to StashBase in your browser.')).not.toBeNull();
+      const dialog = within(screen.getByRole('dialog', { name: 'Settings' }));
+      expect(dialog.queryByText('Finish signing in to StashBase in your browser.')).toBeNull();
       expect(dialog.getByRole<HTMLButtonElement>('button', { name: 'Sign in' }).disabled).toBe(
-        true,
+        false,
       );
-      await user.keyboard('{Escape}');
-      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
-      await user.click(screen.getByRole('button', { name: 'Settings' }));
-      dialog = within(await screen.findByRole('dialog', { name: 'Settings' }));
-      await user.click(dialog.getByRole('button', { name: 'Account' }));
-      await user.click(await dialog.findByRole('button', { name: 'Stop waiting' }));
       await user.keyboard('{Escape}');
       await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
       expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Sign in' }).disabled).toBe(
@@ -226,25 +221,40 @@ describe('account row', () => {
   });
 });
 
-describe('account banners', () => {
-  it('offers sign-in while signed out and remembers Not now', async () => {
-    const account = accountPort({ ...SIGNED_OUT_ACCOUNT, offers: ['sign-in'] });
+describe('cold-launch sign-in modal', () => {
+  it('opens automatically while signed out, dismisses on skip, and records prompt usage', async () => {
+    const account = accountPort({ ...SIGNED_OUT_ACCOUNT, signInPrompt: true });
+    const recordUsage = vi.fn();
     const base = appDependencies();
     render(
       <Providers>
         <App
-          dependencies={appDependencies({ settings: { ...base.settings, accountApi: account } })}
+          dependencies={appDependencies({
+            recordUsage,
+            settings: { ...base.settings, accountApi: account },
+          })}
         />
       </Providers>,
     );
     const user = userEvent.setup();
 
-    expect(await screen.findByText('Sign in for free agent credits every month.')).not.toBeNull();
-    await user.click(screen.getByRole('button', { name: 'Not now' }));
-    await waitFor(() =>
-      expect(account.markOfferSeen).toHaveBeenCalledWith('sign-in', expect.anything()),
-    );
-    expect(screen.queryByText('Sign in for free agent credits every month.')).toBeNull();
+    const dialog = within(await screen.findByRole('dialog', { name: 'Welcome to StashBase' }));
+    expect(dialog.getByText('Sign in to get free Agent credits every month.')).not.toBeNull();
+    expect(dialog.getByRole('button', { name: 'Continue with Google' })).not.toBeNull();
+    expect(dialog.getByRole('button', { name: 'Continue with Email' })).not.toBeNull();
+    expect(recordUsage).toHaveBeenCalledWith({
+      event: 'account_sign_in_prompt',
+      entry: 'launch',
+      outcome: 'shown',
+    });
+    await user.click(dialog.getByRole('button', { name: 'Continue without signing in' }));
+    await waitFor(() => expect(account.dismissSignInPrompt).toHaveBeenCalledOnce());
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(recordUsage).toHaveBeenCalledWith({
+      event: 'account_sign_in_prompt',
+      entry: 'launch',
+      outcome: 'skipped',
+    });
   });
 });
 

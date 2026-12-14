@@ -14,7 +14,6 @@ import {
   type ReferralPort,
 } from '@/features/settings/application/ports';
 import type {
-  AccountOffer,
   HostedAccount,
   HostedSignIn,
   HostedSignInStatus,
@@ -32,7 +31,6 @@ import {
   accountLinkStartSchema,
   accountLinkStatusSchema,
   accountCommandSchema,
-  hostedAccountOfferSchema,
   hostedAccountStateSchema,
   hostedOAuthStartRequestSchema,
   hostedOAuthStartResponseSchema,
@@ -127,8 +125,7 @@ function toAccount(wire: HostedAccountStateWire): HostedAccount {
     displayName: wire.displayName ?? null,
     email: wire.email ?? null,
     ...(wire.generation ? { generation: wire.generation } : {}),
-    // An offer this build does not know is not shown.
-    offers: (wire.offers ?? []).filter((offer): offer is AccountOffer => offer === 'sign-in'),
+    signInPrompt: wire.signInPrompt === true,
     signedIn: wire.signedIn,
   };
 }
@@ -161,11 +158,11 @@ export function createAccountAdapter(
   const avatarTarget = new URL('/api/account/avatar', serverOrigin);
   return {
     referrals: createReferralAdapter(client),
-    async sendEmail(email, signal) {
+    async sendEmail(email, signal, entry) {
       return request(client, {
         ...accessRequest('/api/account/email/send', signal),
         method: 'POST',
-        body: emailSendSchema.parse({ email }),
+        body: emailSendSchema.parse({ email, ...(entry ? { entry } : {}) }),
         schema: emailFlowSchema,
       });
     },
@@ -262,11 +259,11 @@ export function createAccountAdapter(
         }),
       );
     },
-    async markOfferSeen(offer, signal) {
+    async dismissSignInPrompt(signal) {
       return toAccount(
         await request(client, {
           ...settingsRequest({
-            path: `/api/account/offers/${hostedAccountOfferSchema.parse(offer)}/seen`,
+            path: '/api/account/sign-in-prompt/dismiss',
             signal,
           }),
           method: 'POST',
@@ -274,10 +271,10 @@ export function createAccountAdapter(
         }),
       );
     },
-    async resetOffers(signal) {
+    async resetSignInPrompt(signal) {
       return toAccount(
         await request(client, {
-          ...settingsRequest({ path: '/api/account/offers', signal }),
+          ...settingsRequest({ path: '/api/account/sign-in-prompt', signal }),
           method: 'DELETE',
           schema: hostedAccountStateSchema,
         }),
@@ -301,11 +298,15 @@ export function createAccountAdapter(
         }),
       );
     },
-    async startSignIn(signal) {
+    async startSignIn(signal, entry) {
       return toSignIn(
         await request(client, {
           ...settingsRequest({ path: '/api/account/oauth/start', signal }),
-          body: hostedOAuthStartRequestSchema.parse({ provider: 'google', purpose: 'account' }),
+          body: hostedOAuthStartRequestSchema.parse({
+            provider: 'google',
+            purpose: 'account',
+            ...(entry ? { entry } : {}),
+          }),
           method: 'POST',
           schema: hostedOAuthStartResponseSchema,
         }),

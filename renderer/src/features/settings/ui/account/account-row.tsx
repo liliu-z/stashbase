@@ -51,7 +51,7 @@ export function AccountRow({ account }: { account: AccountViewModel }) {
             <Button
               disabled={account.busy || account.account === null}
               loading={account.signInPending}
-              onClick={() => account.signIn()}
+              onClick={() => account.signIn('settings')}
               size="compact"
               variant="tertiary"
             >
@@ -59,7 +59,7 @@ export function AccountRow({ account }: { account: AccountViewModel }) {
             </Button>
             {account.canStopWaiting && (
               <Button onClick={account.stopWaiting} size="compact" variant="ghost">
-                Stop waiting
+                Cancel
               </Button>
             )}
           </div>

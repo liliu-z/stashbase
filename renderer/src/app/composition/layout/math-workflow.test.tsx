@@ -34,7 +34,7 @@ function mathWorkflow() {
     load: vi.fn(async () =>
       projectRegistrySnapshot({
         activeFolder: { name: 'Math', path: FOLDER },
-        projects: [{ path: FOLDER, favorite: false, openedAt: '2026-11-02T00:00:00.000Z' }],
+        projects: [{ path: FOLDER, openedAt: '2026-11-02T00:00:00.000Z' }],
       }),
     ),
   });

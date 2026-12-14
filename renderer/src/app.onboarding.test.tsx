@@ -85,7 +85,7 @@ function onboarding(provider: Provider) {
     expect(path).toBe(folder);
     snapshot = projectRegistrySnapshot({
       activeFolder: { path, name: 'First essay' },
-      projects: [{ path, favorite: false, openedAt: '2026-10-26T00:00:00.000Z' }],
+      projects: [{ path, openedAt: '2026-10-26T00:00:00.000Z' }],
     });
     return snapshot;
   });
@@ -215,10 +215,7 @@ function onboarding(provider: Provider) {
       folder = '/projects/Next essay';
       snapshot = projectRegistrySnapshot({
         activeFolder: { path: folder, name: 'Next essay' },
-        projects: [
-          ...snapshot.projects,
-          { path: folder, favorite: false, openedAt: '2026-10-29T00:00:00.000Z' },
-        ],
+        projects: [...snapshot.projects, { path: folder, openedAt: '2026-10-29T00:00:00.000Z' }],
       });
     },
     signIn: () => {
@@ -279,7 +276,7 @@ async function recoverAuthentication(
   expect(within(card).getByRole('button', { name: 'Sign in' })).not.toBeNull();
   await user.click(screen.getByRole('button', { name: 'Send' }));
   const dialog = within(await screen.findByRole('dialog'));
-  expect(dialog.getByRole('heading', { name: `Sign in to use ${provider.label}` })).not.toBeNull();
+  expect(dialog.getByRole('heading', { name: `Sign in to ${provider.label}` })).not.toBeNull();
   await user.click(dialog.getByRole('button', { name: 'Sign in' }));
   await waitFor(() => expect(signInRequests()).toHaveLength(2));
   expect(fixture.prompts).toEqual([...sentBeforeRecovery, 'Check my introduction']);
@@ -315,24 +312,18 @@ it.each(providers)(
     await user.click(screen.getByRole('button', { name: 'Send' }));
     let dialog = within(await screen.findByRole('dialog'));
     // Declining access must keep the idea and must not launch any runtime.
-    await user.click(dialog.getByRole('button', { name: 'Not now' }));
+    await user.click(
+      dialog.getByRole('button', { name: provider.id === 'stashbase' ? 'Close' : 'Not now' }),
+    );
     expect(fixture.dependencies.agent.session.connect).not.toHaveBeenCalled();
     expect(fixture.dependencies.agent.catalog.prepareAgent).not.toHaveBeenCalled();
     expect(screen.getByRole('textbox', { name: 'Message' }).textContent).toBe(request);
     await user.click(screen.getByRole('button', { name: 'Send' }));
     dialog = within(await screen.findByRole('dialog'));
-    await user.click(
-      dialog.getByRole('button', {
-        name:
-          provider.id === 'stashbase'
-            ? 'Sign in'
-            : provider.id === 'antigravity'
-              ? 'Use Gemini Enterprise'
-              : `Connect ${provider.label}`,
-      }),
-    );
     if (provider.id === 'stashbase') {
-      await user.click(await screen.findByRole('button', { name: 'Continue with Google' }));
+      await user.click(dialog.getByRole('button', { name: 'Continue with Google' }));
+    } else {
+      await user.click(dialog.getByRole('button', { name: 'Connect' }));
     }
     const signInRequests = () =>
       provider.id === 'stashbase'
@@ -344,9 +335,7 @@ it.each(providers)(
     const firstLogin = vi
       .mocked(fixture.dependencies.agent.catalog.prepareAgent)
       .mock.calls.find(([, action]) => action === 'login');
-    expect(firstLogin?.[3]).toEqual(
-      provider.id === 'antigravity' ? { enterprise: true } : undefined,
-    );
+    expect(firstLogin?.[3]).toBeUndefined();
     expect(fixture.prompts).toHaveLength(0);
     const resumeRefresh = provider.id === 'antigravity' ? fixture.holdChatRefresh() : undefined;
     await act(async () => fixture.signIn());

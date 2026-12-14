@@ -9,8 +9,7 @@ export interface WorkspaceNoticePlacement {
   readonly floating: readonly DismissibleNotice[];
   /** Work the reader was not watching, at the sidebar's foot. */
   readonly corner: readonly DismissibleNotice[];
-  /** Standing conditions of the whole window, in the strip under the title
-   *  row. The sign-in banner joins these in `WorkspaceNoticeStrip`. */
+  /** Standing conditions of the whole window, in the strip under the title row. */
   readonly strip: readonly WorkspaceNotice[];
 }
 
@@ -25,8 +24,7 @@ export interface WorkspaceNoticePlacement {
  * not open floats over the workspace, since nothing opened to carry it. The
  * host disagreeing about which folder this window is on is a standing
  * condition that only resolves when the host answers again, so it holds the
- * strip and cannot be dismissed. Nothing here offers setup; the strip's only
- * invitation is the settings feature's sign-in banner.
+ * strip and cannot be dismissed. Nothing here offers setup.
  */
 export function useWorkspaceNotices({
   dismissPreparationFailure,

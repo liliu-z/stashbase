@@ -1,6 +1,15 @@
 import { z } from 'zod';
 import { accountGenerationSchema } from './referrals';
 
+export const accountLoginEntrySchema = z.enum([
+  'launch',
+  'agent',
+  'sidebar',
+  'titlebar',
+  'settings',
+  'other',
+]);
+
 /** `GET /api/account`. */
 export const hostedAccountStateSchema = z
   .object({
@@ -8,15 +17,14 @@ export const hostedAccountStateSchema = z
     displayName: z.string().max(240).optional(),
     email: z.string().max(320).optional(),
     generation: accountGenerationSchema.optional(),
-    offers: z.array(z.string().max(64)).max(8).optional(),
+    signInPrompt: z.boolean().optional(),
     signedIn: z.boolean(),
   })
   .passthrough();
 
-export const hostedAccountOfferSchema = z.enum(['sign-in']);
-
 export const hostedOAuthStartRequestSchema = z
   .object({
+    entry: accountLoginEntrySchema.optional(),
     provider: z.literal('google'),
     purpose: z.literal('account'),
   })
@@ -51,7 +59,12 @@ export type HostedAccountStateWire = z.infer<typeof hostedAccountStateSchema>;
 export type HostedOAuthStartResponseWire = z.infer<typeof hostedOAuthStartResponseSchema>;
 export type HostedOAuthStatusWire = z.infer<typeof hostedOAuthStatusSchema>;
 
-export const emailSendSchema = z.object({ email: z.string().trim().email().max(320) }).strict();
+export const emailSendSchema = z
+  .object({
+    email: z.string().trim().email().max(320),
+    entry: accountLoginEntrySchema.optional(),
+  })
+  .strict();
 export const emailFlowSchema = z.object({ flowId: z.string().min(1).max(128) }).strict();
 export const emailVerifySchema = emailFlowSchema.extend({ otp: z.string().regex(/^\d{6}$/) });
 export const accountMethodsSchema = z.object({ email: z.string().email(), google: z.boolean() });

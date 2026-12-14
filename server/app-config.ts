@@ -18,7 +18,6 @@ import type {
   WorkspacePreferences,
 } from '../shared/preferences.ts';
 import { normalizeAppearancePreferences } from '../shared/protocols/http/appearance.ts';
-import type { HostedAccountOffer } from '../shared/account.ts';
 import { normalizeHostedDisplayName, parseGoogleAvatarUrl } from './hosted-account-profile.ts';
 
 export type {
@@ -36,8 +35,6 @@ const CONFIG_FILE = path.join(CONFIG_DIR, 'config.json');
 export interface RecentFolder {
   path: string;
   openedAt: string;
-  /** User-starred in the Welcome project list. Absent = not a favorite. */
-  favorite?: boolean;
 }
 
 const DEFAULT_UPDATE_PREFERENCES: UpdatePreferences = {
@@ -83,10 +80,6 @@ export interface AppConfigFile {
   // whole-file read-modify-write keeps it on disk untouched (no migration).
   account?: {
     session?: HostedAccountSession;
-    /** Account banners already taken up or declined. Kept outside the
-     *  session so an answer outlasts the launch; signing out forgets the
-     *  sign-in banner's answer on purpose. */
-    offersSeen?: HostedAccountOffer[];
   };
   /** Settings-managed bearer credential and explicit exposure preference for
    *  the Streamable HTTP MCP transport. The token lives beside the existing
@@ -277,43 +270,6 @@ export function setHostedAccountSession(session: HostedAccountSession | undefine
     delete cfg.account?.session;
     if (cfg.account && Object.keys(cfg.account).length === 0) delete cfg.account;
   }
-  writeAppConfigStrict(cfg);
-}
-
-const ACCOUNT_OFFERS: readonly HostedAccountOffer[] = ['sign-in'];
-
-/** Offers still to show. An unreadable or malformed record shows them again,
- *  which costs one dismissal rather than hiding sign-in. */
-export function pendingAccountOffers(): HostedAccountOffer[] {
-  const seen = readAppConfig().account?.offersSeen;
-  const list = Array.isArray(seen) ? seen : [];
-  return ACCOUNT_OFFERS.filter((offer) => !list.includes(offer));
-}
-
-export function markAccountOfferSeen(offer: HostedAccountOffer): void {
-  const cfg = readAppConfigStrict();
-  const seen = Array.isArray(cfg.account?.offersSeen) ? cfg.account.offersSeen : [];
-  if (seen.includes(offer)) return;
-  cfg.account = { ...(cfg.account ?? {}), offersSeen: [...seen.filter((item) => ACCOUNT_OFFERS.includes(item)), offer] };
-  writeAppConfigStrict(cfg);
-}
-
-/** Shows an offer again: signing out returns the reader to where the
- *  sign-in banner first found them. */
-export function forgetAccountOfferSeen(offer: HostedAccountOffer): void {
-  const cfg = readAppConfigStrict();
-  const seen = cfg.account?.offersSeen;
-  if (!Array.isArray(seen) || !seen.includes(offer)) return;
-  cfg.account = { ...cfg.account, offersSeen: seen.filter((item) => item !== offer) };
-  writeAppConfigStrict(cfg);
-}
-
-/** Development reset: the next launch behaves like a first one for banners. */
-export function resetAccountOffers(): void {
-  const cfg = readAppConfigStrict();
-  if (!cfg.account?.offersSeen) return;
-  delete cfg.account.offersSeen;
-  if (Object.keys(cfg.account).length === 0) delete cfg.account;
   writeAppConfigStrict(cfg);
 }
 

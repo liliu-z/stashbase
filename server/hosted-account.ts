@@ -2,9 +2,10 @@ import { telemetry } from './telemetry.ts';
 import { errorDiagnostic } from './error-diagnostics.ts';
 import packageJson from '../package.json' with { type: 'json' };
 import crypto from 'node:crypto';
-import type { HostedBillingChange, HostedAccountState, HostedAgentAllowance, HostedBillingPlan, HostedBillingRedirect, HostedBillingStatus, HostedOAuthProvider, HostedOAuthPurpose, HostedOAuthStart, HostedOAuthStatus } from '../shared/account.ts';
+import type { AccountLoginEntry, HostedBillingChange, HostedAccountState, HostedAgentAllowance, HostedBillingPlan, HostedBillingRedirect, HostedBillingStatus, HostedOAuthProvider, HostedOAuthPurpose, HostedOAuthStart, HostedOAuthStatus } from '../shared/account.ts';
 
 export type {
+  AccountLoginEntry,
   HostedAccountState,
   HostedAgentAllowance,
   HostedBillingPlan,
@@ -16,10 +17,7 @@ export type {
   HostedOAuthStatus,
 } from '../shared/account.ts';
 import {
-  forgetAccountOfferSeen,
   getHostedAccountSession,
-  markAccountOfferSeen,
-  pendingAccountOffers,
   setHostedAccountSession,
   type HostedAccountSession,
 } from './app-config.ts';
@@ -57,6 +55,7 @@ interface PendingOAuthFlow {
   purpose: HostedOAuthPurpose;
   verifier: string;
   windowId?: string;
+  entry?: AccountLoginEntry;
   createdAt: number;
   state: 'pending' | 'exchanging' | 'exchanged' | 'complete' | 'error';
   error?: string;
@@ -66,7 +65,23 @@ interface PendingOAuthFlow {
 
 const OAUTH_FLOW_TTL_MS = 10 * 60 * 1000;
 const pendingOAuthFlows = new Map<string, PendingOAuthFlow>();
-let emailFlow: { id: string; email: string; expires: number } | null = null;
+let emailFlow: { id: string; email: string; expires: number; entry?: AccountLoginEntry } | null = null;
+/** Cold-launch sign-in prompt state: lives only for this host process so a
+ * signed-out cold launch prompts once (in at most one window), skipping or
+ * signing out keeps the rest of the run quiet, and the next cold launch starts
+ * fresh. */
+let launchSignInPromptDismissed = false;
+let launchSignInPromptWindowId: string | undefined;
+
+export function dismissSignInPrompt(): void {
+  launchSignInPromptDismissed = true;
+  launchSignInPromptWindowId = undefined;
+}
+
+export function resetSignInPrompt(): void {
+  launchSignInPromptDismissed = false;
+  launchSignInPromptWindowId = undefined;
+}
 let tokenRefresh: { sessionKey: string; promise: Promise<string> } | null = null;
 let profileHydration: { sessionKey: string; attemptedAt: number; promise: Promise<void> } | null = null;
 const PROFILE_HYDRATION_RETRY_MS = 5 * 60 * 1000;
@@ -189,6 +204,7 @@ export function beginHostedOAuth(
   callbackOrigin: string,
   windowId?: string,
   purpose: HostedOAuthPurpose = 'account',
+  entry?: AccountLoginEntry,
 ): HostedOAuthStart {
   pruneOAuthFlows();
   const origin = assertLoopbackCallbackOrigin(callbackOrigin);
@@ -204,6 +220,7 @@ export function beginHostedOAuth(
     purpose,
     verifier,
     ...(windowId?.trim() ? { windowId: windowId.trim().slice(0, 128) } : {}),
+    ...(entry ? { entry } : {}),
     createdAt: Date.now(),
     state: 'pending',
   });
@@ -212,7 +229,7 @@ export function beginHostedOAuth(
   authorize.searchParams.set('state', flowId);
   authorize.searchParams.set('challenge', challenge);
   authorize.searchParams.set('callback', callback.toString());
-  telemetry.capture({ event: 'account_login_started' });
+  telemetry.capture({ event: 'account_login_started', method: 'google', ...(entry ? { entry } : {}) });
   return { flowId, provider, purpose, url: authorize.toString() };
 }
 
@@ -239,8 +256,7 @@ export async function exchangeHostedOAuthCode(flowId: string, authCode: string):
     }
     setHostedAccountSession(session);
     telemetry.identityChanged();
-    // A completed sign-in answers the sign-in banner for good.
-    markAccountOfferSeen('sign-in');
+    dismissSignInPrompt();
     flow.state = 'exchanged';
     return session;
   } catch (error: unknown) {
@@ -250,16 +266,25 @@ export async function exchangeHostedOAuthCode(flowId: string, authCode: string):
 }
 
 /** Email proofs stay in the host; only profile state crosses to the renderer. */
-export async function sendHostedEmail(email: string): Promise<{ flowId: string }> {
+export async function sendHostedEmail(email: string, entry?: AccountLoginEntry): Promise<{ flowId: string }> {
   if (getHostedAccountSession()) throw new Error('Sign out before signing in to another account.');
   retireOAuthFlows('A newer sign-in request was started.');
-  const flow = { id: crypto.randomBytes(32).toString('hex'), email: email.trim().toLowerCase(), expires: Date.now() + 300_000 };
+  const flow = { id: crypto.randomBytes(32).toString('hex'), email: email.trim().toLowerCase(), expires: Date.now() + 300_000, ...(entry ? { entry } : {}) };
   emailFlow = flow;
+  telemetry.capture({ event: 'account_login_started', method: 'email', ...(entry ? { entry } : {}) });
   try {
     await authRequest('/email/send', undefined, { email: flow.email });
     if (emailFlow !== flow) throw new Error('This sign-in request was cancelled.');
     return { flowId: flow.id };
-  } catch (error) { if (emailFlow === flow) emailFlow = null; throw error; }
+  } catch (error) {
+    const active = emailFlow === flow;
+    if (active) {
+      emailFlow = null;
+      telemetry.capture({ event: 'account_login_result', outcome: 'failed', method: 'email', ...(entry ? { entry } : {}) });
+      telemetry.capture({ event: 'agent_setup_result', runtime: 'stashbase', stage: 'login', outcome: 'failed', diagnostic: errorDiagnostic(error) });
+    }
+    throw error;
+  }
 }
 
 export function cancelHostedEmail(flowId: string): void {
@@ -268,19 +293,28 @@ export function cancelHostedEmail(flowId: string): void {
 
 export async function verifyHostedEmail(flowId: string, otp: string): Promise<HostedAccountState> {
   const flow = emailFlow;
-  if (!flow || flow.id !== flowId || flow.expires <= Date.now()) throw new Error('This code expired. Request a new code.');
-  const response = await authRequest<{ token: string }>('/desktop/email/verify', undefined, { email: flow.email, otp });
-  if (!response?.token) throw new Error('The authentication service returned no session.');
+  const entry = flow?.entry;
   try {
-    const session = await sessionFrom(response.token);
-    if (emailFlow !== flow || getHostedAccountSession()) throw new Error('This sign-in request was cancelled.');
-    setHostedAccountSession(session);
-    emailFlow = null;
-    telemetry.identityChanged();
-    markAccountOfferSeen('sign-in');
-    return hostedAccountState();
+    if (!flow || flow.id !== flowId || flow.expires <= Date.now()) throw new Error('This code expired. Request a new code.');
+    const response = await authRequest<{ token: string }>('/desktop/email/verify', undefined, { email: flow.email, otp });
+    if (!response?.token) throw new Error('The authentication service returned no session.');
+    try {
+      const session = await sessionFrom(response.token);
+      if (emailFlow !== flow || getHostedAccountSession()) throw new Error('This sign-in request was cancelled.');
+      setHostedAccountSession(session);
+      emailFlow = null;
+      telemetry.identityChanged();
+      dismissSignInPrompt();
+      telemetry.capture({ event: 'account_login_result', outcome: 'success', method: 'email', ...(entry ? { entry } : {}) });
+      telemetry.capture({ event: 'agent_setup_result', runtime: 'stashbase', stage: 'login', outcome: 'success' });
+      return hostedAccountState();
+    } catch (error) {
+      await authRequest('/sign-out', response.token, {}).catch(() => undefined);
+      throw error;
+    }
   } catch (error) {
-    await authRequest('/sign-out', response.token, {}).catch(() => undefined);
+    telemetry.capture({ event: 'account_login_result', outcome: 'failed', method: 'email', ...(entry ? { entry } : {}) });
+    telemetry.capture({ event: 'agent_setup_result', runtime: 'stashbase', stage: 'login', outcome: 'failed', diagnostic: errorDiagnostic(error) });
     throw error;
   }
 }
@@ -302,7 +336,7 @@ export function finishHostedOAuth(flowId: string): void {
   const flow = pendingOAuthFlows.get(flowId);
   if (flow?.state === 'exchanged') {
     flow.state = 'complete';
-    telemetry.capture({ event: 'account_login_result', outcome: 'success' });
+    telemetry.capture({ event: 'account_login_result', outcome: 'success', method: 'google', ...(flow.entry ? { entry: flow.entry } : {}) });
     telemetry.capture({ event: 'agent_setup_result', runtime: 'stashbase', stage: 'login', outcome: 'success' });
   }
 }
@@ -361,7 +395,7 @@ export function failHostedOAuth(flowId: string, error: unknown): void {
   const flow = pendingOAuthFlows.get(flowId);
   if (!flow || flow.state === 'complete') return;
   if (flow.state !== 'error') {
-    telemetry.capture({ event: 'account_login_result', outcome: 'failed' });
+    telemetry.capture({ event: 'account_login_result', outcome: 'failed', method: 'google', ...(flow.entry ? { entry: flow.entry } : {}) });
     telemetry.capture({ event: 'agent_setup_result', runtime: 'stashbase', stage: 'login', outcome: 'failed',
       diagnostic: errorDiagnostic(error) });
   }
@@ -405,6 +439,7 @@ export async function hostedAccessToken(options: { forceRefresh?: boolean } = {}
       if (error instanceof HostedAuthError && error.invalidSession
         && current && `${current.userId}\0${current.sessionToken}\0${current.accessToken}` === sessionKey) {
         setHostedAccountSession(undefined);
+        dismissSignInPrompt();
         telemetry.identityChanged();
       }
       throw error;
@@ -428,10 +463,9 @@ export async function signOutHostedAccount(): Promise<void> {
   avatarCache = null;
   profileHydration = null;
   if (!session) return;
-  // Signed out, the reader is back where the sign-in banner first found them,
-  // so it shows again; a Not now from then on holds until the next sign-out.
-  // A sign-out with no session is not one, and leaves a Not now standing.
-  try { forgetAccountOfferSeen('sign-in'); } catch { /* the sign-out stands without the banner */ }
+  // Explicit sign-out keeps the rest of this app run quiet; the next cold
+  // launch will prompt again while signed out.
+  dismissSignInPrompt();
   try { await authRequest('/sign-out', session.sessionToken, {}); } catch { /* local sign-out still succeeds */ }
 }
 
@@ -698,16 +732,30 @@ export async function createHostedBillingPortal(): Promise<HostedBillingRedirect
   }
 }
 
-export async function hostedAccountState(_refresh = false): Promise<HostedAccountState> {
+export async function hostedAccountState(_refresh = false, windowId?: string): Promise<HostedAccountState> {
   let session = getHostedAccountSession();
-  const offers = pendingAccountOffers();
-  if (!session) return { signedIn: false, offers };
+  if (!session) {
+    let signInPrompt = false;
+    if (!launchSignInPromptDismissed) {
+      const normalizedWindow = windowId?.trim() || undefined;
+      if (normalizedWindow) {
+        if (launchSignInPromptWindowId === undefined || launchSignInPromptWindowId === normalizedWindow) {
+          launchSignInPromptWindowId = normalizedWindow;
+          signInPrompt = true;
+        }
+      } else {
+        signInPrompt = true;
+      }
+    }
+    return { signedIn: false, signInPrompt };
+  }
+  dismissSignInPrompt();
   void hydrateHostedProfile(session).catch(() => { /* display-only profile data never gates account or local workflows */ });
   session = getHostedAccountSession() ?? session;
   return {
     signedIn: true,
     generation: hostedAccountGeneration(),
-    offers,
+    signInPrompt: false,
     email: session.email,
     ...(session.displayName ? { displayName: session.displayName } : {}),
     ...(session.avatarUrl ? { avatarUrl: '/api/account/avatar' } : {}),

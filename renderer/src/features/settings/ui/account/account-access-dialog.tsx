@@ -1,4 +1,6 @@
-/** Login and current-email verification use the same modal and host email flow. */
+/** Login and current-email verification share the modal chrome and host email flow. */
+import { useState } from 'react';
+
 import { Button } from '@/components/ui/button';
 import type { AccountPort } from '@/features/settings/application/ports';
 import type { AccountViewModel } from '@/features/settings/hooks/use-account';
@@ -16,6 +18,7 @@ export function AccountAccessDialog({
   port: AccountPort;
   emailVerification?: { onClose(): void; onVerified(): void };
 }) {
+  const [emailMode, setEmailMode] = useState(false);
   const view = useAccountAccess(
     port,
     account,
@@ -24,19 +27,53 @@ export function AccountAccessDialog({
       : undefined,
   );
   const waiting = !emailVerification && account.signInPending;
+  const launch = !emailVerification && account.accessEntry === 'launch';
+  const title = emailVerification
+    ? 'Verify email sign-in'
+    : launch
+      ? 'Welcome to StashBase'
+      : 'Sign in to StashBase';
+  const description = emailVerification
+    ? 'Verify that you can receive sign-in codes at your account email.'
+    : 'Sign in to get free Agent credits every month.';
+  const skipAction = launch && (
+    <Button
+      className="mt-1 w-full"
+      disabled={view.busy}
+      onClick={account.skipLaunchPrompt}
+      variant="ghost"
+    >
+      Continue without signing in
+    </Button>
+  );
+
   return (
     <AccountEmailDialog
-      title={emailVerification ? 'Verify email sign-in' : 'Sign in to StashBase'}
-      description={
-        emailVerification
-          ? 'Verify that you can receive sign-in codes at your account email.'
-          : 'Use your original email to keep your subscription and credits. New emails create a free account.'
-      }
+      title={title}
+      description={description}
       email={view.email}
       onEmailChange={emailVerification ? undefined : view.setEmail}
       access={{ ...view, failure: view.failure ?? account.failure }}
       submitLabel={emailVerification ? 'Verify email' : 'Sign in'}
       onClose={emailVerification?.onClose ?? account.closeAccess}
+      choice={
+        !emailVerification && !emailMode ? (
+          <div className="flex flex-col gap-2.5">
+            <Button className="w-full" disabled={view.busy} onClick={account.signInWithGoogle}>
+              Continue with Google
+            </Button>
+            <Button
+              className="w-full"
+              disabled={view.busy}
+              onClick={() => setEmailMode(true)}
+              variant="tertiary"
+            >
+              Continue with Email
+            </Button>
+            {skipAction}
+          </div>
+        ) : undefined
+      }
       alternative={
         !emailVerification && (
           <>
@@ -48,6 +85,7 @@ export function AccountAccessDialog({
             <Button disabled={view.busy} onClick={account.signInWithGoogle} variant="tertiary">
               Continue with Google
             </Button>
+            {skipAction}
           </>
         )
       }

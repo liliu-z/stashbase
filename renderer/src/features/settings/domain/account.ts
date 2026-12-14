@@ -7,8 +7,8 @@
  * account.
  */
 
-/** A banner about the account: sign in while signed out. */
-export type AccountOffer = 'sign-in';
+/** Where a sign-in modal was opened from, for usage telemetry. */
+export type AccountLoginEntry = 'launch' | 'agent' | 'sidebar' | 'titlebar' | 'settings' | 'other';
 
 export interface HostedAccount {
   /** Non-secret host fence, stable through an access-token refresh. */
@@ -18,8 +18,8 @@ export interface HostedAccount {
   readonly avatarUrl: string | null;
   readonly displayName: string | null;
   readonly email: string | null;
-  /** Offers this installation has not shown to completion yet. */
-  readonly offers: readonly AccountOffer[];
+  /** Whether the cold-launch sign-in modal should be shown in this run. */
+  readonly signInPrompt: boolean;
   readonly signedIn: boolean;
 }
 

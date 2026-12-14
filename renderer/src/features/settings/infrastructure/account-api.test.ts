@@ -16,7 +16,7 @@ describe('account API', () => {
           avatarUrl: '/api/account/avatar',
           displayName: 'Ada Lovelace',
           email: 'ada@example.com',
-          offers: ['sign-in', 'retired-offer'],
+          signInPrompt: false,
           signedIn: true,
         },
         status: 200,
@@ -27,7 +27,7 @@ describe('account API', () => {
       avatarUrl: '/api/account/avatar',
       displayName: 'Ada Lovelace',
       email: 'ada@example.com',
-      offers: ['sign-in'],
+      signInPrompt: false,
       signedIn: true,
     });
   });
@@ -71,10 +71,10 @@ describe('account API', () => {
         : { body: { state: 'complete' }, status: 200 },
     );
     const api = createAccountAdapter({ request }, ORIGIN, noFetch);
-    const started = await api.startSignIn(signal);
+    const started = await api.startSignIn(signal, 'launch');
     expect(started).toEqual({ flowId: 'f1', url: 'https://accounts.example/x' });
     expect(request).toHaveBeenCalledWith({
-      body: { provider: 'google', purpose: 'account' },
+      body: { entry: 'launch', provider: 'google', purpose: 'account' },
       method: 'POST',
       path: '/api/account/oauth/start',
       signal,
@@ -99,7 +99,7 @@ describe('account API', () => {
       avatarUrl: null,
       displayName: null,
       email: null,
-      offers: [],
+      signInPrompt: false,
       signedIn: false,
     });
     expect(request).toHaveBeenCalledWith({ method: 'DELETE', path: '/api/account', signal });

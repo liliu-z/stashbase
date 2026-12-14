@@ -8,7 +8,7 @@ export const SIGNED_OUT = {
   avatarUrl: null,
   displayName: null,
   email: null,
-  offers: [],
+  signInPrompt: false,
   signedIn: false,
 } as const;
 
@@ -60,13 +60,13 @@ export const signedIn: AccountPort = {
     avatarUrl: null,
     displayName: 'Ada Lovelace',
     email: 'ada@example.com',
-    offers: [],
+    signInPrompt: false,
     signedIn: true,
     generation: STORY_GENERATION,
   }),
   signInStatus: async () => ({ state: 'pending' }),
-  markOfferSeen: async () => SIGNED_OUT,
-  resetOffers: async () => SIGNED_OUT,
+  dismissSignInPrompt: async () => SIGNED_OUT,
+  resetSignInPrompt: async () => SIGNED_OUT,
   signOut: async () => SIGNED_OUT,
   startSignIn: async () => ({ flowId: 'flow', url: 'https://accounts.example/sign-in' }),
 };

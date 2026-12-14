@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { rendererDeliverySchema } from '../telemetry-delivery';
 import { agentAccessModeSchema } from '../websocket/agent-session';
+import { accountLoginEntrySchema } from './account';
 export { countDelivery, type RendererDelivery } from '../telemetry-delivery';
 
 const runtime = z.enum(['stashbase', 'claude', 'codex', 'antigravity']);
@@ -46,6 +47,7 @@ export const agentToolSummarySchema = toolCounts.extend({
   limited: z.boolean(),
 }).strict();
 
+const accountLoginMethodSchema = z.enum(['google', 'email']);
 const outcome = z.enum(['success', 'failed', 'cancelled', 'blocked']);
 const requestSize = {
   request_bytes: z.number().int().positive(),
@@ -137,8 +139,23 @@ export const telemetryEventSchema = z.discriminatedUnion('event', [
   z.object({ event: z.literal('app_active'), mode: z.enum(['welcome', 'documents', 'chat']) }).strict(),
   z.object({ event: z.literal('document_engaged'), activity: z.enum(['read', 'edit']),
     format: z.enum(['md', 'txt', 'json', 'csv', 'html', 'pdf', 'docx', 'image', 'audio', 'generic']) }).strict(),
-  z.object({ event: z.literal('account_login_started') }).strict(),
-  z.object({ event: z.literal('account_login_result'), ...correlation, outcome }).strict(),
+  z.object({
+    event: z.literal('account_sign_in_prompt'),
+    entry: accountLoginEntrySchema,
+    outcome: z.enum(['shown', 'skipped', 'dismissed']),
+  }).strict(),
+  z.object({
+    event: z.literal('account_login_started'),
+    method: accountLoginMethodSchema.optional(),
+    entry: accountLoginEntrySchema.optional(),
+  }).strict(),
+  z.object({
+    event: z.literal('account_login_result'),
+    ...correlation,
+    outcome,
+    method: accountLoginMethodSchema.optional(),
+    entry: accountLoginEntrySchema.optional(),
+  }).strict(),
   z.object({ event: z.literal('account_signed_out') }).strict(),
   z.object({ event: z.literal('billing_checkout_result'), ...correlation, outcome: z.enum(['success', 'failed']) }).strict(),
   z.object({ event: z.literal('billing_portal_result'), ...correlation, outcome: z.enum(['success', 'failed']) }).strict(),
@@ -254,7 +271,7 @@ export type TelemetryEvent = z.infer<typeof telemetryEventSchema>;
 /** Authentication, billing and persisted writes are host facts. Renderers
  * cannot manufacture identity links or account/conversion outcomes. */
 export const rendererTelemetryEventSchema = telemetryEventSchema.refine((value) =>
-  (['app_opened', 'app_active', 'document_engaged', 'agent_turn_started', 'agent_turn_finished'].includes(value.event)
+  (['app_opened', 'app_active', 'document_engaged', 'agent_turn_started', 'agent_turn_finished', 'account_sign_in_prompt'].includes(value.event)
     || (value.event === 'project_folder_scope' && (value.stage === 'dialog' || value.stage === 'loading')))
   && !('tool_summary' in value && value.tool_summary !== undefined)
   && (!('source' in value) || value.source === undefined || value.source === 'renderer'));

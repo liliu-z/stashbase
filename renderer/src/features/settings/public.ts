@@ -20,7 +20,6 @@ export { createMcpAccessAdapter } from './infrastructure/mcp-access-api';
 export { createSystemTextAdapter } from './infrastructure/system-text';
 export { useAccountView, useRefreshAgentAllowance } from './hooks/account-context';
 export { AccountProvider } from './ui/account/account-provider';
-export { useAccountOffers } from './hooks/use-account-offers';
 export { SidebarAccountRow } from './ui/account/sidebar-account-row';
 export { TitlebarAccountControls } from './ui/account/titlebar-account-controls';
 export { DeveloperTools, Settings } from './ui/settings';

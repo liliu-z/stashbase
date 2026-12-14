@@ -258,9 +258,7 @@ describe('workspace shell', () => {
           load: vi.fn(async () =>
             projectRegistrySnapshot({
               activeFolder: { name: 'Notes', path: '/project/notes' },
-              projects: [
-                { favorite: false, openedAt: '2026-09-02T00:00:00.000Z', path: '/project/notes' },
-              ],
+              projects: [{ openedAt: '2026-09-02T00:00:00.000Z', path: '/project/notes' }],
             }),
           ),
         }),

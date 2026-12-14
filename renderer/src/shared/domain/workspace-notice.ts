@@ -12,10 +12,6 @@ export interface WorkspaceNotice {
   readonly dismissLabel: string;
   readonly message: string;
   readonly onDismiss: (() => void) | null;
-  /** Something offered rather than reported (`invitation`), or the wait
-   *  after taking it up (`wait`), drawn as a centred banner. Only the
-   *  invitation carries the offer's mark. */
-  readonly offer?: 'invitation' | 'wait';
   readonly tone: FailureView['tone'];
 }
 

@@ -24,7 +24,7 @@ import {
   useProjectEntry,
   useProjectEntryReceiver,
   FolderScopeDialog,
-  ImportGitHubDialog,
+  CreateProjectDialog,
   useFiles,
   useHiddenFiles,
   useProject,
@@ -194,7 +194,7 @@ function WorkspaceWindow() {
   const entry = useProjectEntry(
     dependencies.project.folderPicker,
     workspaceDeps.adapters.lifecycle,
-    workspaceDeps.adapters.githubImport,
+    workspaceDeps.adapters.createProject,
     workspaceDeps.adapters.project,
     scopeUsage.recordDialogDecision,
   );
@@ -235,6 +235,13 @@ function WorkspaceWindow() {
     // runtime picker, and Settings all read the same open sign-in rather than
     // each starting one of their own.
     <AccountProvider
+      onSignInPrompt={(signInEntry, outcome) =>
+        dependencies.recordUsage({
+          event: 'account_sign_in_prompt',
+          entry: signInEntry,
+          outcome,
+        })
+      }
       openExternal={dependencies.documents.openExternal}
       port={dependencies.settings.accountApi}
     >
@@ -247,11 +254,11 @@ function WorkspaceWindow() {
         dialogs={
           <>
             {gallery.surfaces}
-            <ImportGitHubDialog
-              import={entry.importDialog.request}
+            <CreateProjectDialog
               modules={gallery.modules}
-              onClose={entry.importDialog.close}
-              open={entry.importDialog.open}
+              onClose={entry.createDialog.close}
+              open={entry.createDialog.open}
+              request={entry.createDialog.request}
             />
             <FolderScopeDialog
               dialog={entry.folderWarningDialog}
