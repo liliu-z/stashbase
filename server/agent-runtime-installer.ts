@@ -84,7 +84,7 @@ export interface AgentBootstrapDependencies {
 
 const IDLE_STATUS: AgentBootstrapStatus = { phase: 'idle' };
 
-class AgentSetupBusyError extends Error { readonly status = 409; }
+export class AgentSetupBusyError extends Error { readonly status = 409; }
 
 const INSTALLATION_TIMEOUT_MS = 8 * 60_000;
 const ACTION_LABELS = { bootstrap: 'Install / connect', login: 'Sign in', update: 'Update', connect: 'Check' } as const;
@@ -177,7 +177,11 @@ export class AgentBootstrapCoordinator {
   ): AgentBootstrapStatus {
     if (this.runs.has(id)) {
       const running = this.actions.get(id)!;
-      if (action !== 'connect' && (action !== running.kind || options?.enterprise !== running.enterprise)) {
+      // Only background startup discovery may passively observe a different in-flight
+      // action. An explicit check (`POST /api/terminal/clis/:id/check`) shares only
+      // another check/connect flight and fails with 409 against login/bootstrap/update.
+      const passiveStartupProbe = action === 'connect' && source === 'startup';
+      if (!passiveStartupProbe && (action !== running.kind || options?.enterprise !== running.enterprise)) {
         throw new AgentSetupBusyError(`${agentLabel(id)} is already ${ACTION_PROGRESS[running.kind]}.`);
       }
       return this.status(id);

@@ -175,6 +175,13 @@ export class AntigravitySession extends AgentSessionBase {
   private approvalSequence = 0;
   private turnSequence = 0;
   private readonly approvals = new AgentApprovalGate<PendingApproval>();
+  private pendingHistoryTurns: Array<{
+    id: string;
+    folder: string;
+    blocks: AntigravityHistoryBlock[];
+    title?: string;
+  }> = [];
+  private historyDrain: Promise<void> | null = null;
 
   constructor(
     ws: AgentRuntimeSocket,
@@ -640,8 +647,27 @@ export class AntigravitySession extends AgentSessionBase {
     const folder = this.cwd;
     if (!id || !folder) return;
     const title = this.resumed ? undefined : nativeSessionTitle(turn.titleHint || turn.prompt) || undefined;
-    void this.history.appendTurn(id, folder, turn.blocks, title).catch((error) => {
-      log.warn(`could not record Antigravity turn for ${id}:`, error);
+    this.pendingHistoryTurns.push({ id, folder, blocks: [...turn.blocks], ...(title ? { title } : {}) });
+    this.drainPendingHistory();
+  }
+
+  private drainPendingHistory(): void {
+    if (this.historyDrain) return;
+    this.historyDrain = (async () => {
+      while (this.pendingHistoryTurns.length > 0) {
+        const next = this.pendingHistoryTurns[0]!;
+        try {
+          await this.history.appendTurn(next.id, next.folder, next.blocks, next.title);
+          this.pendingHistoryTurns.shift();
+        } catch (error) {
+          // Retain the failed turn at the head of the queue so a subsequent
+          // turn retries it in order; appendTurn deduplicates by block id.
+          log.warn(`could not record Antigravity turn for ${next.id}:`, error);
+          return;
+        }
+      }
+    })().finally(() => {
+      this.historyDrain = null;
     });
   }
 

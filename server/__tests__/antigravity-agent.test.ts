@@ -743,3 +743,79 @@ test('the hook route refuses a chat it does not know and leaves other runtimes\'
   assert.equal((await ask('ended-session')).decision, 'deny');
   assert.deepEqual(await ask('codex-session'), { decision: 'allow' });
 });
+
+test('antigravity history preserves existing bytes on transient read errors, corruption, and ownership mismatch, and deduplicates retries', async (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'stashbase-agy-hist-'));
+  const historyDir = path.join(root, 'history');
+  const folderA = path.join(root, 'project-a');
+  const folderB = path.join(root, 'project-b');
+  fs.mkdirSync(folderA, { recursive: true });
+  fs.mkdirSync(folderB, { recursive: true });
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+
+  let failNextRead = false;
+  const store = createAntigravityHistoryStore(historyDir, {
+    readFileSync: (file, encoding) => {
+      if (failNextRead) {
+        failNextRead = false;
+        throw Object.assign(new Error('transient disk read failure'), { code: 'EIO' });
+      }
+      return fs.readFileSync(file, encoding);
+    },
+  });
+
+  // 1. First creation + manual rename.
+  await store.appendTurn('conv-safe', folderA, [
+    { kind: 'user', id: 'u1', text: 'first prompt' },
+    { kind: 'assistant', id: 'a1', text: 'first reply' },
+  ], 'First title');
+  await store.actions().rename('conv-safe', 'Manual Title', folderA);
+
+  const file = path.join(historyDir, 'conv-safe.json');
+  const beforeEio = fs.readFileSync(file);
+
+  // 2. Transient EIO during append must reject and leave bytes unchanged.
+  const turn2 = [
+    { kind: 'user' as const, id: 'u2', text: 'second prompt' },
+    { kind: 'assistant' as const, id: 'a2', text: 'second reply' },
+  ];
+  failNextRead = true;
+  await assert.rejects(() => store.appendTurn('conv-safe', folderA, turn2), { code: 'EIO' });
+  assert.deepEqual(fs.readFileSync(file), beforeEio);
+
+  // 3. Recovery retry appends turn 2 in order, preserves manual title, and is idempotent.
+  await store.appendTurn('conv-safe', folderA, turn2);
+  await store.appendTurn('conv-safe', folderA, turn2);
+  const afterRecovery = await store.actions().messages('conv-safe', folderA) as Array<{ id: string }>;
+  assert.deepEqual(afterRecovery.map((b) => b.id), ['u1', 'a1', 'u2', 'a2']);
+  assert.equal(store.title('conv-safe'), 'Manual Title');
+
+  // 4. Wrong folder mismatch must reject without overwriting.
+  const beforeMismatch = fs.readFileSync(file);
+  await assert.rejects(
+    () => store.appendTurn('conv-safe', folderB, [{ kind: 'user', id: 'u3', text: 'wrong folder' }]),
+    /another project/,
+  );
+  assert.deepEqual(fs.readFileSync(file), beforeMismatch);
+
+  // 5. Corrupt JSON & id mismatch must reject without overwriting, while list() stays tolerant.
+  const corruptFile = path.join(historyDir, 'conv-corrupt.json');
+  fs.writeFileSync(corruptFile, '{not-json', 'utf8');
+  await assert.rejects(
+    () => store.appendTurn('conv-corrupt', folderA, [{ kind: 'user', id: 'u1', text: 'x' }]),
+    /Corrupt/,
+  );
+  assert.equal(fs.readFileSync(corruptFile, 'utf8'), '{not-json');
+
+  const wrongIdFile = path.join(historyDir, 'conv-wrong-id.json');
+  const wrongIdRaw = JSON.stringify({ version: 1, id: 'other-id', folder: folderA, title: 'x', createdAt: 1, updatedAt: 1, blocks: [] });
+  fs.writeFileSync(wrongIdFile, wrongIdRaw, 'utf8');
+  await assert.rejects(
+    () => store.appendTurn('conv-wrong-id', folderA, [{ kind: 'user', id: 'u1', text: 'x' }]),
+    /mismatch/,
+  );
+  assert.equal(fs.readFileSync(wrongIdFile, 'utf8'), wrongIdRaw);
+
+  const listed = await store.actions().list(folderA) as Array<{ id: string }>;
+  assert.equal(listed.some((row) => row.id === 'conv-safe'), true);
+});

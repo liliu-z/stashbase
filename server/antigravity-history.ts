@@ -54,6 +54,20 @@ class SessionNotFoundError extends Error {
   constructor() { super('session not found for current folder'); }
 }
 
+class HistoryIntegrityError extends Error {
+  readonly status = 500;
+  readonly code: string;
+  constructor(message: string, code: string, options?: ErrorOptions) {
+    super(message, options);
+    this.name = 'HistoryIntegrityError';
+    this.code = code;
+  }
+}
+
+export interface AntigravityHistoryDeps {
+  readFileSync?: (file: string, encoding: BufferEncoding) => string;
+}
+
 function antigravityHistoryDirectory(): string {
   return path.join(appDataRoot(), 'agent-history', 'antigravity');
 }
@@ -67,21 +81,69 @@ function recordFile(id: string, directory: string): string {
   return path.join(directory, `${id}.json`);
 }
 
-function readRecord(file: string): ConversationRecord | null {
+function parseRecordPayload(raw: string, file: string): ConversationRecord {
+  let parsed: Partial<ConversationRecord>;
   try {
-    const parsed = JSON.parse(fs.readFileSync(file, 'utf8')) as Partial<ConversationRecord>;
-    if (parsed?.version !== 1 || typeof parsed.id !== 'string' || typeof parsed.folder !== 'string'
-      || !Array.isArray(parsed.blocks)) return null;
-    return {
-      version: 1,
-      id: parsed.id,
-      folder: parsed.folder,
-      title: typeof parsed.title === 'string' ? parsed.title : '',
-      ...(parsed.manualTitle === true ? { manualTitle: true } : {}),
-      createdAt: typeof parsed.createdAt === 'number' ? parsed.createdAt : 0,
-      updatedAt: typeof parsed.updatedAt === 'number' ? parsed.updatedAt : 0,
-      blocks: parsed.blocks,
-    };
+    parsed = JSON.parse(raw) as Partial<ConversationRecord>;
+  } catch (error) {
+    throw new HistoryIntegrityError(`Corrupt Antigravity history record ${file}`, 'CORRUPT_HISTORY', { cause: error });
+  }
+  if (parsed?.version !== 1 || typeof parsed.id !== 'string' || typeof parsed.folder !== 'string'
+    || !Array.isArray(parsed.blocks)) {
+    throw new HistoryIntegrityError(`Invalid Antigravity history schema in ${file}`, 'INVALID_HISTORY');
+  }
+  return {
+    version: 1,
+    id: parsed.id,
+    folder: parsed.folder,
+    title: typeof parsed.title === 'string' ? parsed.title : '',
+    ...(parsed.manualTitle === true ? { manualTitle: true } : {}),
+    createdAt: typeof parsed.createdAt === 'number' ? parsed.createdAt : 0,
+    updatedAt: typeof parsed.updatedAt === 'number' ? parsed.updatedAt : 0,
+    blocks: parsed.blocks,
+  };
+}
+
+/** Strict read before mutating or appending: only a confirmed ENOENT returns
+ * null (safe to create fresh). Any I/O failure, corrupt JSON, invalid schema,
+ * or ownership mismatch throws so original bytes on disk are preserved. */
+function readRecordStrict(
+  file: string,
+  expectedId: string,
+  expectedFolder: string,
+  readFile: (file: string, encoding: BufferEncoding) => string,
+): ConversationRecord | null {
+  let raw: string;
+  try {
+    raw = readFile(file, 'utf8');
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null;
+    throw error;
+  }
+  const record = parseRecordPayload(raw, file);
+  if (record.id !== expectedId) {
+    throw new HistoryIntegrityError(
+      `Antigravity history record id mismatch (${record.id} !== ${expectedId})`,
+      'HISTORY_ID_MISMATCH',
+    );
+  }
+  if (!sameFolder(record.folder, expectedFolder)) {
+    throw new HistoryIntegrityError(
+      `Antigravity history record belongs to another project`,
+      'HISTORY_FOLDER_MISMATCH',
+    );
+  }
+  return record;
+}
+
+/** Tolerant read for directory listing and title lookup: skips unreadable or
+ * corrupt individual records without breaking the rest of the chat list. */
+function readRecordTolerant(
+  file: string,
+  readFile: (file: string, encoding: BufferEncoding) => string,
+): ConversationRecord | null {
+  try {
+    return parseRecordPayload(readFile(file, 'utf8'), file);
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== 'ENOENT') log.warn(`unreadable Antigravity history ${file}:`, error);
     return null;
@@ -144,9 +206,14 @@ export interface AntigravityHistoryStore {
   actions(): AgentHistoryActions;
 }
 
-export function createAntigravityHistoryStore(directoryOverride?: string): AntigravityHistoryStore {
+export function createAntigravityHistoryStore(
+  directoryOverride?: string,
+  deps: AntigravityHistoryDeps = {},
+): AntigravityHistoryStore {
   // Resolved per use, so app data moved after import (tests, a custom root) is honoured.
   const dir = () => directoryOverride ?? antigravityHistoryDirectory();
+  const readFile = (file: string, encoding: BufferEncoding) =>
+    (deps.readFileSync ?? fs.readFileSync)(file, encoding);
   const serialize = (id: string, write: () => void): Promise<void> => {
     const next = (writes.get(id) ?? Promise.resolve()).then(write, write);
     const settled = next.catch((error) => { log.warn(`Antigravity history write failed for ${id}:`, error); });
@@ -156,8 +223,14 @@ export function createAntigravityHistoryStore(directoryOverride?: string): Antig
   };
 
   const scoped = (id: string, folder: string): ConversationRecord => {
-    const record = readRecord(recordFile(id, dir()));
+    const record = readRecordTolerant(recordFile(id, dir()), readFile);
     if (!record || !sameFolder(record.folder, folder)) throw new SessionNotFoundError();
+    return record;
+  };
+
+  const scopedStrict = (id: string, folder: string): ConversationRecord => {
+    const record = readRecordStrict(recordFile(id, dir()), id, folder, readFile);
+    if (!record) throw new SessionNotFoundError();
     return record;
   };
 
@@ -166,19 +239,23 @@ export function createAntigravityHistoryStore(directoryOverride?: string): Antig
       return serialize(id, () => {
         const file = recordFile(id, dir());
         const now = Date.now();
-        const current = readRecord(file);
-        const record: ConversationRecord = current && sameFolder(current.folder, folder)
-          ? current
-          : { version: 1, id, folder, title: '', createdAt: now, updatedAt: now, blocks: [] };
+        const current = readRecordStrict(file, id, folder, readFile);
+        const record: ConversationRecord = current
+          ?? { version: 1, id, folder, title: '', createdAt: now, updatedAt: now, blocks: [] };
         if (!record.title && title) record.title = title;
-        record.blocks.push(...blocks.map(bounded));
+        const existingIds = new Set(record.blocks.map((block) => block.id));
+        const incoming = blocks
+          .filter((block) => !existingIds.has(block.id))
+          .map(bounded);
+        if (current && incoming.length === 0) return;
+        record.blocks.push(...incoming);
         record.updatedAt = now;
         writeFileAtomic(file, JSON.stringify(record));
       });
     },
     title(id) {
       if (!validId(id)) return null;
-      return readRecord(recordFile(id, dir()))?.title || null;
+      return readRecordTolerant(recordFile(id, dir()), readFile)?.title || null;
     },
     actions() {
       return {
@@ -188,7 +265,7 @@ export function createAntigravityHistoryStore(directoryOverride?: string): Antig
           try { names = await fs.promises.readdir(directory); } catch { return []; }
           return names
             .filter((name) => name.endsWith('.json'))
-            .map((name) => readRecord(path.join(directory, name)))
+            .map((name) => readRecordTolerant(path.join(directory, name), readFile))
             .filter((record): record is ConversationRecord => !!record && sameFolder(record.folder, folder))
             .map(toRow)
             .sort((a, b) => b.lastModified - a.lastModified);
@@ -203,7 +280,7 @@ export function createAntigravityHistoryStore(directoryOverride?: string): Antig
           scoped(id, folder);
           let row: AntigravitySessionRow | null = null;
           await serialize(id, () => {
-            const record = scoped(id, folder);
+            const record = scopedStrict(id, folder);
             record.title = title;
             record.manualTitle = true;
             writeFileAtomic(recordFile(id, dir()), JSON.stringify(record));

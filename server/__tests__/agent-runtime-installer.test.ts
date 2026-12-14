@@ -8,6 +8,7 @@ import { agentCliSearchDirs, resolveAgentCli, resolveAgentCliWithLoginShell } fr
 import { AgentAuthenticationRequiredError } from '../agent-setup-diagnostic.ts';
 import {
   AgentBootstrapCoordinator,
+  AgentSetupBusyError,
   agentIsAuthenticated,
   agentPowerShellInstallerScript,
   agentSignInUrl,
@@ -1622,6 +1623,38 @@ test('pending authentication keeps the event loop live, deduplicates checks, and
   assert.equal(checks, 1);
   assert.deepEqual(await coordinator.cancelAll(), ['codex']);
   assert.equal(configured, 0);
+});
+
+test('explicit check rejects with busy error (409) during login/update while startup discovery may passively observe', async () => {
+  let loginEntered!: () => void;
+  const entered = new Promise<void>((resolve) => { loginEntered = resolve; });
+  const coordinator = new AgentBootstrapCoordinator(fakeDependencies({
+    resolveExecutable: async () => '/fixture/codex',
+    isAuthenticated: async () => false,
+    login: async (_id, _executable, signal) => {
+      loginEntered();
+      await new Promise<void>((resolve) => signal.addEventListener('abort', () => resolve(), { once: true }));
+    },
+  }).dependencies);
+
+  coordinator.login('codex');
+  await entered;
+
+  // Explicit check (source !== 'startup') conflicts with an in-flight login.
+  assert.throws(
+    () => coordinator.connectIfInstalled('codex', { probeLoginShell: true }),
+    (err: unknown) => err instanceof AgentSetupBusyError && /signing in/i.test(err.message),
+  );
+  // Update also conflicts with an in-flight login.
+  assert.throws(
+    () => coordinator.update('codex'),
+    (err: unknown) => err instanceof AgentSetupBusyError,
+  );
+  // Background startup discovery may passively observe the active login flight.
+  const observed = coordinator.connectIfInstalled('codex', { probeLoginShell: true, source: 'startup' });
+  assert.equal(observed.phase, coordinator.status('codex').phase);
+
+  await coordinator.cancelAll();
 });
 
 test('CLI probes time out and cancel while unrelated event-loop work remains live', async () => {
