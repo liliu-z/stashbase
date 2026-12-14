@@ -32,62 +32,6 @@ const pyinstallerEnv = {
   ...process.env,
   PYINSTALLER_CONFIG_DIR: cachePath,
 };
-// A developer venv can still hold the retired index daemon's packages; keep
-// them out of the extractor bundle.
-const extractExcludedModules = [
-  'blake3',
-  'mfs',
-  'milvus',
-  'milvus_lite',
-  'openai',
-  'pyarrow',
-  'pymilvus',
-  'tiktoken',
-];
-const extractForbiddenEntries = [
-  'blake3',
-  'mfs',
-  'milvus',
-  'milvus_lite',
-  'openai',
-  'pyarrow',
-  'pymilvus',
-  'tiktoken',
-];
-
-function assertNoBundleEntries(bundleDir, forbiddenNames, label) {
-  const internalDir = path.join(bundleDir, '_internal');
-  if (!fs.existsSync(internalDir)) return;
-  const forbidden = new Set(forbiddenNames.map((name) => name.toLowerCase()));
-  const hits = [];
-  const stack = [internalDir];
-
-  while (stack.length > 0) {
-    const current = stack.pop();
-    for (const entry of fs.readdirSync(current, { withFileTypes: true })) {
-      const lower = entry.name.toLowerCase();
-      const packageName = lower.endsWith('.dist-info') || lower.endsWith('.egg-info')
-        ? lower.replace(/[-.].*$/, '')
-        : lower;
-      if (forbidden.has(lower) || forbidden.has(packageName)) {
-        hits.push(path.relative(bundleDir, path.join(current, entry.name)));
-        continue;
-      }
-      if (entry.isDirectory()) {
-        stack.push(path.join(current, entry.name));
-      }
-    }
-  }
-
-  if (hits.length > 0) {
-    throw new Error(
-      `${label} bundle contains excluded heavy modules:\n` +
-        hits.slice(0, 20).map((hit) => `  - ${hit}`).join('\n') +
-        (hits.length > 20 ? `\n  ... and ${hits.length - 20} more` : ''),
-    );
-  }
-  console.log(`[build:python-sidecar] ${label} excludes verified`);
-}
 
 // Always reconcile an existing developer environment with the locked inputs;
 // release cache misses use a fresh environment. A successful version probe alone
@@ -136,10 +80,7 @@ execFileSync(
     '--collect-all',
     'rapidocr_onnxruntime',
     '--collect-all',
-    'pymupdf4llm',
-    '--collect-all',
     'pymupdf',
-    ...extractExcludedModules.flatMap((moduleName) => ['--exclude-module', moduleName]),
     '--distpath',
     distPath,
     '--workpath',
@@ -160,5 +101,4 @@ if (!fs.existsSync(extractBin)) {
   throw new Error(`PyInstaller did not produce ${extractBin}`);
 }
 fs.chmodSync(extractBin, 0o755);
-assertNoBundleEntries(path.dirname(extractBin), extractForbiddenEntries, 'extractor');
 console.log('[build:python-sidecar] done ->', extractBin);

@@ -1,8 +1,22 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { telemetryEventSchema, agentTurnStageSchema, diagnosticContextSchema, agentToolSummarySchema, AGENT_TOOL_RESULT_LIMIT } from '../shared/protocols/http/telemetry.ts';
 import type { AppConfigFile } from './app-config.ts';
+import { appDataRoot } from './local-data.ts';
 import { countDelivery, hostDeliverySchema, rendererDeliverySchema, type HostDelivery } from '../shared/protocols/telemetry-delivery.ts';
+
+/** Runtime admission shared by the host and native diagnostic entry points.
+ * Source launches are real usage too; test runners and explicit suppression
+ * remain excluded regardless of distribution. */
+export function telemetryAvailable(environment: NodeJS.ProcessEnv = process.env): boolean {
+  return environment.STASHBASE_TELEMETRY_DISABLED !== '1'
+    && !environment.NODE_TEST_CONTEXT
+    && environment.NODE_ENV !== 'test'
+    && !environment.VITEST
+    && !environment.JEST_WORKER_ID;
+}
 
 export const QUEUE_LIMIT = 500;
 /** Gaps of one to three weeks between uses are normal; undelivered events
@@ -146,4 +160,33 @@ export function usagePayload(entry: QueuedUsage) {
       $process_person_profile: Boolean(entry.userId), $geoip_disable: true, $ip: null,
     },
   };
+}
+
+export const serverStartTelemetryRoot = () => path.join(appDataRoot(), 'server-start-telemetry');
+
+/** Reading an admitted collector's seed must never recreate a revoked spool. */
+export function readInitialUsageIdentity(directory = serverStartTelemetryRoot()): UsageIdentity | undefined {
+  try {
+    return usageIdentitySchema.omit({ userId: true }).strict().parse(JSON.parse(fs.readFileSync(path.join(directory, 'identity.json'), 'utf8')));
+  } catch { return undefined; }
+}
+
+/** Main cannot write the host's app-config. Publish an initial anonymous seed
+ * separately; the host adopts it only while telemetry has never been initialized. */
+export function initialUsageIdentity(directory = serverStartTelemetryRoot(), now = Date.now()): UsageIdentity | undefined {
+  const file = path.join(directory, 'identity.json');
+  try {
+    fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
+    if (!fs.existsSync(file)) {
+      const identity = usageIdentity({ enabled: true }, now);
+      try { fs.writeFileSync(file, JSON.stringify(identity), { flag: 'wx', mode: 0o600 }); }
+      catch (error) { if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error; }
+    }
+    return readInitialUsageIdentity(directory);
+  } catch { return undefined; }
+}
+
+export function clearServerStartTelemetry(directory = serverStartTelemetryRoot()): void {
+  try { fs.rmSync(directory, { recursive: true, force: true }); }
+  catch { /* A failed analytics cleanup must not block privacy preferences. */ }
 }

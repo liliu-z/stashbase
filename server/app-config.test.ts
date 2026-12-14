@@ -47,7 +47,7 @@ test('hidden-files visibility persists across fresh app-config processes', () =>
 });
 
 test('desktop update checks are default-on and preserve unrelated config', () => {
-  let config: AppConfigFile = { appearance: { theme: 'dark' } };
+  let config: AppConfigFile = { appearance: { readingFont: 'sans' } };
   const store = createUpdatePreferencesStore({
     read: () => structuredClone(config),
     write: (next) => { config = structuredClone(next); },
@@ -55,7 +55,7 @@ test('desktop update checks are default-on and preserve unrelated config', () =>
 
   assert.deepEqual(store.get(), { autoCheck: true });
   assert.deepEqual(store.set({ autoCheck: false }), { autoCheck: false });
-  assert.equal(config.appearance?.theme, 'dark');
+  assert.equal(config.appearance?.readingFont, 'sans');
   assert.deepEqual(store.get(), { autoCheck: false });
   assert.deepEqual(normalizeUpdatePreferences({ autoCheck: 'yes' }), {
     autoCheck: true,
@@ -252,10 +252,10 @@ test('concurrent async registrations preserve membership and unrelated settings'
         folder.registerProjectFolderAsync(${JSON.stringify(first)}),
         folder.registerProjectFolderAsync(${JSON.stringify(second)}),
       ]);
-      queueMicrotask(() => config.setAppearancePreferences({ theme: 'dark' }));
+      queueMicrotask(() => config.setAppearancePreferences({ readingFont: 'sans' }));
       await registrations;
       const saved = config.readAppConfigStrict();
-      assert.equal(saved.appearance?.theme, 'dark');
+      assert.equal(saved.appearance?.readingFont, 'sans');
       assert.deepEqual(
         new Set(saved.recentFolders?.map((entry) => entry.path)),
         new Set([

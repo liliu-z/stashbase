@@ -40,7 +40,11 @@ export async function extractorVersion(root, read = (file) => fs.readFile(path.j
     hash.update(JSON.stringify([key, resolution]));
     for (const [child, value] of Object.entries(snapshot.dependencies ?? {}).sort()) dependency(child, value);
   }
-  for (const name of ['tar', 'zod']) dependency(name, lock.importers['.'].dependencies[name].version);
+  const rootImporter = lock.importers['.'];
+  for (const name of ['tar', 'zod']) {
+    const entry = rootImporter.dependencies?.[name] ?? rootImporter.devDependencies?.[name];
+    dependency(name, entry.version);
+  }
   return `0.0.0-extractor.${hash.digest('hex')}`;
 }
 

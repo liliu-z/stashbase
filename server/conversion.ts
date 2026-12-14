@@ -88,8 +88,6 @@ export interface ConversionSpec {
   lane: ConversionLane;
   /** Initial relative cost within one urgency tier. Lower runs first. */
   cost: number;
-  /** Optional scheduler-owned, bounded preflight that refines relative cost. */
-  classifyCost?: (absPath: string, signal: AbortSignal) => Promise<number>;
   /** Does this filename look like a convertible source? */
   matches: (name: string) => boolean;
   /** The AppData derived-note path for a source file. */
@@ -104,9 +102,6 @@ export interface ConversionSpec {
   validatePrepared?: (derived: Buffer) => Promise<boolean>;
   /** Opening the source promotes or queues its preparation (DOCX preview). */
   interactive?: boolean;
-  /** Register format-owned resources for each new task, including automatic
-   * rediscovery. Coalesced requests do not transfer that ownership. */
-  onScheduled?: (sourceAbs: string, completion: Promise<void>, urgency: ConversionUrgency) => void;
   /** Run the extractor; resolve on success, reject with the stderr tail. */
   convert: (
     absPath: string,
@@ -302,7 +297,6 @@ function isSourceInActiveFolder(sourcePath: string): boolean {
 
 const scheduler = new ConversionScheduler({
   laneCapacity: { light: 2, heavy: 1 },
-  classifierCapacity: 4,
   ageingMs: 60_000,
   isActive: isSourceInActiveFolder,
 });
@@ -614,9 +608,6 @@ function runConversion(
     lane: spec.lane,
     urgency,
     cost,
-    classifyCost: spec.classifyCost
-      ? (signal) => spec.classifyCost!(absPath, signal)
-      : undefined,
     run: async (context) => {
       const outcome = await executeConversion(absPath, sourcePath, spec, context, retryFromVersion);
       rediscoverAfterFinish = outcome === 'rediscover';
@@ -631,7 +622,6 @@ function runConversion(
     },
   });
   if (scheduled.created) {
-    spec.onScheduled?.(absPath, scheduled.completion, urgency);
     if (retryFromVersion === undefined) {
       try { (spec.cleanupBeforeConvert ?? spec.cleanupDerived)?.(absPath); } catch (err: unknown) {
         log.warn(`${spec.kind}: enqueue cleanup failed for ${absPath}:`, err);

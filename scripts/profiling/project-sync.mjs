@@ -116,8 +116,11 @@ try {
     // One search per section stays below the production grep match budget.
     for (let start = 0; start < options.files; start += filesPerSection) {
       const section = `section-${Math.floor(start / filesPerSection)}`;
-      const query = new URLSearchParams({ q: 'Fixture record', folder: root, path_prefix: section, case_strict: 'true' });
-      const response = await fetch(`${origin}/api/keyword-search?${query}`);
+      const response = await fetch(`${origin}/api/project/keyword-search`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ query: 'Fixture record', folder: root, path_prefix: section, case_strict: true }),
+      });
       const result = await response.json();
       assert.equal(response.status, 200, JSON.stringify(result));
       const expected = Array.from({ length: Math.min(filesPerSection, options.files - start) }, (_, offset) => {

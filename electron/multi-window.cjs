@@ -32,7 +32,6 @@ function createApplicationMenuTemplate({
   onNewWindow,
   onCloseWindow,
   onOpenExternal,
-  onReportBug = () => { },
   includeDeveloperTools = false,
 }) {
   const isMac = platform === 'darwin';
@@ -109,10 +108,6 @@ function createApplicationMenuTemplate({
         // Bugs belong on the issue tracker, not in chat: an issue is
         // searchable by the next person who hits the same thing, and a
         // Discord message is not.
-        {
-          label: 'Report a Bug…',
-          click: () => onReportBug(),
-        },
         {
           label: 'Report an Issue',
           click: () => onOpenExternal(LINKS.issues),

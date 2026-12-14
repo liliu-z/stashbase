@@ -70,7 +70,7 @@ export function listCodexSessions(folder: string): Promise<CodexSessionRow[]> {
   return result;
 }
 
-export async function getCodexSessionMessages(threadId: string, folder: string): Promise<CodexSessionBlock[]> {
+async function getCodexSessionMessages(threadId: string, folder: string): Promise<CodexSessionBlock[]> {
   const cwd = folder;
   const thread = await withTemporaryCodexAppServer(cwd, (request) => readScopedThread(request, threadId, folder, true));
   return codexThreadToBlocks(thread, codexRolloutToolsByTurn(stringValue(thread.path)));
@@ -91,7 +91,7 @@ async function readScopedThread(
   return thread;
 }
 
-export async function renameCodexSession(threadId: string, title: string, folder: string): Promise<CodexSessionRow> {
+async function renameCodexSession(threadId: string, title: string, folder: string): Promise<CodexSessionRow> {
   const cwd = folder;
   return withTemporaryCodexAppServer(cwd, async (request) => {
     await readScopedThread(request, threadId, folder);
@@ -102,7 +102,7 @@ export async function renameCodexSession(threadId: string, title: string, folder
   });
 }
 
-export async function deleteCodexSession(threadId: string, folder: string): Promise<void> {
+async function deleteCodexSession(threadId: string, folder: string): Promise<void> {
   const cwd = folder;
   await withTemporaryCodexAppServer(cwd, async (request) => {
     await readScopedThread(request, threadId, folder);
@@ -470,4 +470,14 @@ function strictSecondsToMillis(value: unknown): number | undefined {
   return typeof value === 'number' && Number.isFinite(value) && value > 0
     ? Math.round(value * 1000)
     : undefined;
+}
+
+export function codexHistoryActions(): import('./agent-contract.ts').AgentHistoryActions {
+  return {
+    list: listCodexSessions,
+    messages: getCodexSessionMessages,
+    replay: async (id, folder) => ({ protocol: 2, messages: await getCodexSessionMessages(id, folder), effort: null }),
+    rename: renameCodexSession,
+    remove: deleteCodexSession,
+  };
 }

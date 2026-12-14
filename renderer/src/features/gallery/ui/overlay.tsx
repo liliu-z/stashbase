@@ -23,6 +23,7 @@ export function GalleryOverlay({
   onClose,
   onCopy,
   onOpen,
+  onOpenExternal,
   open,
 }: {
   copying: boolean;
@@ -34,6 +35,7 @@ export function GalleryOverlay({
   onClose(): void;
   onCopy(entry: GalleryEntry): void;
   onOpen(entry: GalleryEntry): void;
+  onOpenExternal?: ((href: string) => void) | undefined;
   open: boolean;
 }) {
   return (
@@ -43,13 +45,13 @@ export function GalleryOverlay({
         width="wide"
       >
         <DialogHeader className="shrink-0">
-          <DialogTitle>Gallery</DialogTitle>
-          <DialogDescription>Find ideas for your own workflow.</DialogDescription>
+          <DialogTitle>Templates</DialogTitle>
+          <DialogDescription>Use one or more in a new project.</DialogDescription>
         </DialogHeader>
         <GalleryIndexRecovery recovery={recovery} />
         {unavailable && (
           <FailureLine tone="capability">
-            This project is no longer in the Gallery. Choose another project below.
+            This template is no longer available. Choose another template below.
           </FailureLine>
         )}
         {entry ? (
@@ -59,6 +61,7 @@ export function GalleryOverlay({
             entry={entry}
             onBack={onBack}
             onCopy={onCopy}
+            onOpenExternal={onOpenExternal}
           />
         ) : (
           <div className="min-h-0 flex-1 overflow-y-auto">

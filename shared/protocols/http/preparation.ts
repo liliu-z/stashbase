@@ -16,7 +16,7 @@ export const preparationAcknowledgementSchema = z.object({ ok: z.literal(true) }
 
 export const preparationReprocessResponseSchema = z
   .object({
-    mode: z.enum(['conversion', 'index']),
+    mode: z.literal('conversion'),
     ok: z.literal(true),
   })
   .passthrough();

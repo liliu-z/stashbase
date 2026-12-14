@@ -103,7 +103,7 @@ describe('project welcome', () => {
     const user = userEvent.setup();
     expect(await screen.findByRole('heading', { level: 1, name: 'StashBase' })).not.toBeNull();
     expect(screen.getByText('Set up your workspace once. Reuse it every time.')).not.toBeNull();
-    expect(screen.getByRole('heading', { level: 2, name: 'Get started' })).not.toBeNull();
+    expect(screen.getByRole('heading', { level: 2, name: 'Start a project' })).not.toBeNull();
     expect(screen.getByRole('heading', { level: 2, name: 'Recent projects' })).not.toBeNull();
     expect(screen.getByText('Projects you open will appear here.')).not.toBeNull();
     expect(screen.queryByRole('list', { name: 'Recent projects' })).toBeNull();
@@ -326,7 +326,7 @@ describe('project welcome', () => {
     expect(
       await screen.findByRole('heading', {
         level: 2,
-        name: 'Explore the Gallery',
+        name: 'Templates',
       }),
     ).not.toBeNull();
     expect(screen.getByText('Widget Handbook')).not.toBeNull();
@@ -336,7 +336,7 @@ describe('project welcome', () => {
     expect(await screen.findByRole('heading', { level: 1, name: 'StashBase' })).not.toBeNull();
     expect(
       screen.queryByRole('heading', {
-        name: 'Explore the Gallery',
+        name: 'Templates',
       }),
     ).toBeNull();
   });

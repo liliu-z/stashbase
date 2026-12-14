@@ -11,6 +11,7 @@ import { errorDiagnostic } from '../error-diagnostics.ts';
  */
 import express from 'express';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { githubImportRequestSchema } from '../../shared/protocols/http/github-import.ts';
 import { getLastCopyLocation, rememberCopyLocation } from '../app-config.ts';
@@ -109,18 +110,33 @@ async function removeProjectFolder(rawPath: string): Promise<void> {
 
 export function mount(app: express.Express): void {
   app.get('/api/projects', async (_req, res) => {
-    res.json(await getProjectRegistrySnapshot());
+    try {
+      res.json(await getProjectRegistrySnapshot());
+    } catch (err: unknown) {
+      sendFolderOperationError(res, err);
+    }
   });
 
   app.post('/api/projects/create', async (req, res) => {
     const request = projectCreateRequestSchema.safeParse(req.body);
     if (!request.success) {
-      res.status(400).json({ code: 'INVALID_FOLDER_NAME', error: 'Invalid project name.' });
+      res.status(400).json({ code: 'INVALID_FOLDER_NAME', error: 'Invalid project creation request.' });
       return;
     }
+    const controller = new AbortController();
+    const abort = () => { if (!res.writableEnded) controller.abort(); };
+    res.once('close', abort);
+    const record = telemetry.scoped();
     try {
-      res.json(await createStarterProject(request.data));
+      const created = await createStarterProject({ ...request.data, signal: controller.signal });
+      for (const moduleId of created.modules) {
+        record({ event: 'gallery_download_completed', template_id: moduleId, operation_id: randomUUID() });
+      }
+      if (!res.destroyed) {
+        res.json({ path: created.path });
+      }
     } catch (err: unknown) {
+      if (res.destroyed) return;
       if (err instanceof StarterProjectError) {
         res.status(err.status).json({
           code: err.code,
@@ -130,6 +146,8 @@ export function mount(app: express.Express): void {
         return;
       }
       sendFolderOperationError(res, err);
+    } finally {
+      res.removeListener('close', abort);
     }
   });
 
@@ -230,26 +248,39 @@ export function mount(app: express.Express): void {
   // Default folder home: where New Folder starts its native picker.
   // Read-only — there is no configurable folder home.
   app.get('/api/folder-home', async (_req, res) => {
-    const root = getFolderHome();
-    await fs.promises.mkdir(root, { recursive: true });
-    res.json({ path: root });
+    try {
+      const root = getFolderHome();
+      await ensureFolderHomeAsync(root);
+      res.json({ path: root });
+    } catch (err: unknown) {
+      sendFolderOperationError(res, err);
+    }
   });
 
   // Where a Gallery or GitHub copy starts: the last copy's location while it
   // is still a directory, so a reader who keeps projects elsewhere is not
   // sent back to the folder home each time.
   app.get('/api/copy-location', async (_req, res) => {
-    const remembered = getLastCopyLocation();
-    if (remembered) {
-      const stat = await fs.promises.stat(remembered).catch(() => null);
-      if (stat?.isDirectory()) {
-        res.json({ path: remembered });
+    try {
+      const remembered = getLastCopyLocation();
+      if (remembered) {
+        const stat = await fs.promises.stat(remembered).catch(() => null);
+        if (stat?.isDirectory()) {
+          res.json({ path: remembered });
+          return;
+        }
+      }
+      const root = getFolderHome();
+      if (await ensureFolderHomeAsync(root)) {
+        res.json({ path: root });
         return;
       }
+      const home = filesystemPath.absolute(os.homedir());
+      const homeStat = await fs.promises.stat(home).catch(() => null);
+      res.json({ path: homeStat?.isDirectory() ? home : root });
+    } catch (err: unknown) {
+      sendFolderOperationError(res, err);
     }
-    const root = getFolderHome();
-    await fs.promises.mkdir(root, { recursive: true });
-    res.json({ path: root });
   });
 
   // Receipts survive HTTP disconnection. Explicit cancellation, not losing a
@@ -361,6 +392,17 @@ export function mount(app: express.Express): void {
       sendFolderOperationError(res, err);
     }
   });
+}
+
+async function ensureFolderHomeAsync(root: string): Promise<boolean> {
+  try {
+    await fs.promises.mkdir(root, { recursive: true });
+    return true;
+  } catch (err: unknown) {
+    log.warn(`failed to create folder home ${root}:`, err);
+    const stat = await fs.promises.stat(root).catch(() => null);
+    return Boolean(stat?.isDirectory());
+  }
 }
 
 function sendFolderOperationError(res: express.Response, err: unknown): void {

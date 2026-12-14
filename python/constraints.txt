@@ -6,7 +6,6 @@ flatbuffers==25.12.19
 humanfriendly==10.0 ; platform_machine == 'x86_64' and sys_platform == 'darwin'
 macholib==1.16.4 ; sys_platform == 'darwin'
 mpmath==1.3.0 ; platform_machine == 'x86_64' and sys_platform == 'darwin'
-networkx==3.6.1
 numpy==2.5.3
 onnxruntime==1.23.2 ; platform_machine == 'x86_64' and sys_platform == 'darwin'
 onnxruntime==1.30.0 ; platform_machine != 'x86_64' or sys_platform != 'darwin'
@@ -17,13 +16,10 @@ pefile==2024.8.26 ; sys_platform == 'win32'
 pillow==12.3.0
 pip==26.2.1
 protobuf==7.36.1
-psutil==7.2.2
 pyclipper==1.4.0
 pyinstaller==6.22.3
 pyinstaller-hooks-contrib==2026.7
 pymupdf==1.28.2
-pymupdf-layout==1.28.2
-pymupdf4llm==1.28.2
 pywin32-ctypes==0.2.3 ; sys_platform == 'win32'
 pyyaml==6.0.3
 rapidocr-onnxruntime==1.2.3
@@ -31,6 +27,5 @@ setuptools==84.0.0
 shapely==2.1.2
 six==1.17.0
 sympy==1.14.0 ; platform_machine == 'x86_64' and sys_platform == 'darwin'
-tabulate==0.10.0
 
-# requirements-sha256: 9cb43361f2819a22876a1d728f1d60abd274834add2fa12de738ac6091bdb7e0
+# requirements-sha256: 0ad8347ba10ee891ae81b4d44e008afe9dc69a001b23ad74db8a5674ec0d9e69

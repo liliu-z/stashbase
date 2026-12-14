@@ -426,7 +426,7 @@ describe('workspace shell', () => {
         .filter((item) => item.getAttribute('aria-selected') === 'true')
         .map((item) => item.getAttribute('data-path'));
 
-    const landingTab = await view.findByRole('tab', { name: 'index.html, preview' });
+    const landingTab = await view.findByRole('tab', { name: 'index.html' });
     expect(view.getByLabelText('Document workspace')).not.toBeNull();
     expect(selectedRows()).toEqual(['index.html']);
     await act(async () => landingTab.querySelector<HTMLElement>('[data-tab-trailing]')?.click());

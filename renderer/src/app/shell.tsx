@@ -219,9 +219,10 @@ function WorkspaceWindow() {
   });
   const gallery = useGalleryShop(
     dependencies.gallery,
-    entry.copy,
+    (mod) => entry.createWithModules([mod.id], mod.name),
     entry.isPending,
     activeFolder?.path ?? null,
+    (href) => void dependencies.documents.openExternal(href),
   );
   const updateNotice = useUpdateNotice(dependencies.updates);
   const updatePreview = useUpdatePreview(import.meta.env.DEV);
@@ -262,6 +263,7 @@ function WorkspaceWindow() {
             {gallery.surfaces}
             <ImportGitHubDialog
               import={entry.importDialog.request}
+              modules={gallery.modules}
               onClose={entry.importDialog.close}
               open={entry.importDialog.open}
             />

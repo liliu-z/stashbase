@@ -117,15 +117,13 @@ test('window preload sends only a valid appearance record to the desktop', async
   const ipc = ipcFixture();
   const preload = createWindowLifecyclePreload(ipc);
   const appearance = {
-    theme: 'dark', lightTheme: 'stashbase-light', darkTheme: 'nord', uiScale: 'default',
-    readingTextSize: 3, readingFont: 'serif', writingFont: 'Literata', codeFont: null, lineSpacing: 'default',
-    lineWidth: 'wide', pageTexture: 'dots', reduceMotion: 'system', spellcheck: true, spellcheckLanguage: null,
+    readingTextSize: 3, readingFont: 'serif', spellcheck: true, spellcheckLanguage: null,
     focusMode: false, typewriterScrolling: false, wordCount: true,
   };
 
   await preload.setAppearance(appearance);
   assert.deepEqual(ipc.invocations.at(-1), ['window:appearance', appearance]);
 
-  await assert.rejects(preload.setAppearance({ ...appearance, darkTheme: 'sepia' }));
+  await assert.rejects(preload.setAppearance({ ...appearance, readingFont: 'custom' }));
   assert.equal(ipc.invocations.length, 1);
 });

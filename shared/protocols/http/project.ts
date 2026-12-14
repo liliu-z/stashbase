@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { MODULE_ID_RE } from '../../module-manifest';
 
 const folderPathSchema = z.string().min(1).max(4096)
   .refine((value) => value.trim().length > 0, 'Path must contain a visible character.');
@@ -69,11 +70,16 @@ const projectCreateErrorCodeSchema = z.enum([
   'INVALID_FOLDER_NAME',
   'INVALID_LOCATION',
   'CREATE_FAILED',
+  'UNKNOWN_MODULE',
+  'MODULE_CONFLICT',
+  'MODULE_DOWNLOAD_FAILED',
+  'CREATE_CANCELLED',
 ]);
 
 export const projectCreateRequestSchema = z
   .object({
     location: folderPathSchema.optional(),
+    modules: z.array(z.string().trim().regex(MODULE_ID_RE)).max(20).optional(),
     name: z.string().trim().min(1).max(64),
   })
   .strict();

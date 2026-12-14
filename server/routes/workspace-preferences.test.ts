@@ -3,7 +3,7 @@ import { test } from 'node:test';
 
 import express from 'express';
 
-import { mount } from './workspace-preferences.ts';
+import { mount } from './preferences.ts';
 
 async function put(body: unknown): Promise<number> {
   const app = express();

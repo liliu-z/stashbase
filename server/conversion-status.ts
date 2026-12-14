@@ -125,12 +125,11 @@ export function clearRecordsUnder(sourcePathPrefix: string, excludedRoots: reado
 }
 
 export function listFailed(): Array<{ path: string; entry: ConversionStatusEntry }> {
-  return listConversionStatus('failed').filter(({ path }) => getConversionStatus(path)?.status === 'failed');
+  return listConversionStatus('failed');
 }
 
 export function listPreparationProblems(): Array<{ path: string; entry: ConversionStatusEntry }> {
   return [...listConversionStatus('failed'), ...listConversionStatus('cancelled')]
-    .filter(({ path, entry }) => getConversionStatus(path)?.status === entry.status)
     .sort((left, right) => left.path.localeCompare(right.path));
 }
 

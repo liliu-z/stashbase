@@ -17,6 +17,6 @@ export function appDataRoot(): string {
 }
 
 export function appStateDbPath(): string {
-  return path.join(appDataRoot(), 'state', 'state.db');
+  return path.join(appDataRoot(), 'state', 'conversion-status.json');
 }
 

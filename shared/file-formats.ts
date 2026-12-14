@@ -63,13 +63,6 @@ export const LEGACY_DERIVED_SOURCE_EXTENSIONS = [
   ...DOCX_EXTENSIONS,
 ] as const;
 
-/** Older converters also emitted extension-less sibling names such as
- * `.paper.md`, but only for PDF and image sources. */
-export const LEGACY_EXTENSIONLESS_DERIVED_SOURCE_EXTENSIONS = [
-  ...PDF_EXTENSIONS,
-  ...IMAGE_SOURCE_EXTENSIONS,
-] as const;
-
 export const VIEWABLE_FILE_EXTENSIONS = [
   ...DIRECT_TEXT_EXTENSIONS,
   ...DELIMITED_TEXT_EXTENSIONS,
@@ -153,11 +146,11 @@ export function viewerFormatOfPath(path: string): ViewerFormat {
   return claims(IMAGE_SOURCE_EXTENSIONS) ? 'image' : 'generic';
 }
 
-/** Search and automatic Agent context may consume only these formats. */
+/** Search reaches these viewer formats directly or through prepared text. */
 export function isRetrievableViewerFormat(
   format: ViewerFormat,
-): format is Exclude<KnownViewerFormat, 'audio' | 'csv'> {
-  return format !== 'generic' && format !== 'audio' && format !== 'csv';
+): format is Exclude<KnownViewerFormat, 'audio'> {
+  return format !== 'generic' && format !== 'audio';
 }
 
 /**

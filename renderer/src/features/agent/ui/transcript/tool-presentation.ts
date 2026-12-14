@@ -8,6 +8,10 @@ import type { AgentTranscriptBlock } from '@/features/agent/domain/session';
 import { agentToolKind, type AgentToolKind } from '@/features/agent/domain/tool-kind';
 import { basePathName } from '@/shared/utils/file-path';
 
+import { agentCommandSummary, type AgentCommandSummary } from './command-presentation';
+
+export type { AgentCommandSummary };
+
 export type AgentToolBlock = Extract<AgentTranscriptBlock, { kind: 'tool' }>;
 
 /** What a call's status reads as, on its row and on a decided card. */
@@ -88,7 +92,28 @@ export function agentToolRow(tool: AgentToolBlock): {
   }
 }
 
-export function agentPermissionTitle(tool: AgentToolBlock): string {
+const GENERIC_COMMAND_TITLE = /^(?:Allow .+ to )?run this command\?$/iu;
+
+export function agentCommandApproval(
+  tool: AgentToolBlock,
+  projectPathFor?: ((path: string) => string | null) | undefined,
+): AgentCommandSummary | null {
+  if (agentToolKind(tool.name) !== 'command') return null;
+  return agentCommandSummary(argumentsOf(tool.input), projectPathFor);
+}
+
+export function agentPermissionTitle(
+  tool: AgentToolBlock,
+  projectPathFor?: ((path: string) => string | null) | undefined,
+): string {
+  const command = agentCommandApproval(tool, projectPathFor);
+  if (
+    command &&
+    command.title !== 'Run this command?' &&
+    (!tool.permissionTitle || GENERIC_COMMAND_TITLE.test(tool.permissionTitle))
+  ) {
+    return command.title;
+  }
   if (tool.permissionTitle) return tool.permissionTitle;
   switch (agentToolKind(tool.name)) {
     case 'command':
@@ -108,7 +133,7 @@ export function agentSessionApprovalCopy(toolName: string): { label: string; tit
     toolName === 'stashbase:move_file'
   ) {
     return {
-      label: 'Allow moves for this chat',
+      label: 'Allow moves',
       title:
         'Allows file moves within this project until the permission mode changes or this chat closes.',
     };
@@ -119,23 +144,28 @@ export function agentSessionApprovalCopy(toolName: string): { label: string; tit
     toolName === 'stashbase:delete_file'
   ) {
     return {
-      label: 'Allow deletes for this chat',
+      label: 'Allow deletes',
       title:
         'Allows file deletions within this project until the permission mode changes or this chat closes.',
     };
   }
   return {
-    label: 'Allow for this chat',
+    label: 'Allow in chat',
     title: 'Allows this kind of action without asking again in this chat.',
   };
 }
 
 export function agentToolPayload(input: Record<string, unknown>): string {
-  const entries = Object.entries(argumentsOf(input)).flatMap(([key, value]) => {
-    if (value === null || value === undefined || value === '') return [];
+  const present = Object.entries(argumentsOf(input)).filter(
+    ([, value]) => value !== null && value !== undefined && value !== '',
+  );
+  if (present.length === 1 && present[0]?.[0] === 'command' && typeof present[0][1] === 'string') {
+    return clipText(present[0][1], PAYLOAD_CHARACTER_LIMIT);
+  }
+  const entries = present.map(([key, value]) => {
     if (typeof value === 'string') {
       const text = clipText(value, PAYLOAD_CHARACTER_LIMIT);
-      return [text.includes('\n') || text.length > 100 ? `${key}:\n${text}` : `${key}: ${text}`];
+      return text.includes('\n') || text.length > 100 ? `${key}:\n${text}` : `${key}: ${text}`;
     }
     let serialized: string;
     try {
@@ -143,7 +173,7 @@ export function agentToolPayload(input: Record<string, unknown>): string {
     } catch {
       serialized = String(value);
     }
-    return [`${key}: ${clipText(serialized, PAYLOAD_CHARACTER_LIMIT)}`];
+    return `${key}: ${clipText(serialized, PAYLOAD_CHARACTER_LIMIT)}`;
   });
   if (entries.length > 0) return entries.join('\n\n');
   try {

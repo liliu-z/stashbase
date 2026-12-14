@@ -14,10 +14,11 @@ import type { AgentModelRefreshView } from '@/features/agent/hooks/use-agent-mod
 import type { AgentRuntimeUpdateView } from '@/features/agent/hooks/use-agent-runtime-update';
 import type { SourceReference } from '@/shared/domain/source-reference';
 
-import { AgentActivityGroup, AgentPermissionCard, visibleActivitySteps } from './activity';
+import { AgentActivityGroup, visibleActivitySteps } from './activity';
 import { CopyAction } from './copy-action';
 import { DayDivider } from './day-divider';
 import { AgentMarkdown } from './markdown';
+import { AgentPermissionCard } from './permission-card';
 import { AgentQuestionCard } from './question-card';
 import {
   closingReplies,
@@ -60,6 +61,7 @@ const NO_PENDING: readonly PendingFollowUp[] = [];
 
 const TranscriptBlock = memo(function TranscriptBlock({
   block,
+  canSwitchToTurbo,
   closing,
   editable,
   modelRefresh,
@@ -81,6 +83,7 @@ const TranscriptBlock = memo(function TranscriptBlock({
   transientFile,
 }: TranscriptDecisions & {
   block: AgentTranscriptBlock;
+  canSwitchToTurbo?: boolean | undefined;
   /** This reply closes a settled turn, so it carries the copy and time row. */
   closing: boolean;
   /** This prompt is the latest and its turn has settled, so it can be taken
@@ -172,7 +175,12 @@ const TranscriptBlock = memo(function TranscriptBlock({
       {questions ? (
         <AgentQuestionCard onReply={onPermission} questions={questions} tool={block} />
       ) : (
-        <AgentPermissionCard onReply={onPermission} projectPathFor={projectPathFor} tool={block} />
+        <AgentPermissionCard
+          canSwitchToTurbo={canSwitchToTurbo}
+          onReply={onPermission}
+          projectPathFor={projectPathFor}
+          tool={block}
+        />
       )}
     </div>
   );
@@ -182,6 +190,7 @@ export const AgentTranscript = memo(function AgentTranscript({
   activeTurn,
   blocks,
   canFoldProcess,
+  canSwitchToTurbo,
   disclosureScope,
   onProcessToggle,
   focusBlockId,
@@ -205,6 +214,7 @@ export const AgentTranscript = memo(function AgentTranscript({
   activeTurn: boolean;
   blocks: AgentTranscriptBlock[];
   canFoldProcess?: (() => boolean) | undefined;
+  canSwitchToTurbo?: boolean | undefined;
   disclosureScope?: object | undefined;
   onProcessToggle?: (() => void) | undefined;
   /** Preparing requests and follow-ups the runtime has not read yet. They
@@ -294,6 +304,7 @@ export const AgentTranscript = memo(function AgentTranscript({
         <div className="flex min-w-0 flex-col" data-notification-block-id={group.id} tabIndex={-1}>
           <TranscriptBlock
             block={group}
+            canSwitchToTurbo={canSwitchToTurbo}
             closing={closing.has(group.id)}
             editable={group.id === editableId}
             modelRefresh={modelRefresh}

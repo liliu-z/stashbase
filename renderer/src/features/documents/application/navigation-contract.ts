@@ -22,6 +22,8 @@ export interface FindMatchInfo {
 export interface DocumentFindController {
   /** Locate a quoted passage without changing the editor selection. */
   locatePassage?(quote: string): FindMatchInfo | Promise<FindMatchInfo>;
+  /** Jump directly to a structured search hit (e.g. a workbook sheet and row). */
+  locateTarget?(target: DocumentSearchTarget): FindMatchInfo | Promise<FindMatchInfo>;
   close(): void;
   next(): FindMatchInfo | Promise<FindMatchInfo>;
   previous(): FindMatchInfo | Promise<FindMatchInfo>;

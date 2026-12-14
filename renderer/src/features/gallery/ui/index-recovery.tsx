@@ -11,7 +11,7 @@ export function GalleryIndexRecovery({ recovery }: { recovery: GalleryRecovery |
   return (
     <div className="mb-3 flex shrink-0 items-center gap-3">
       <FailureLine className="m-0" tone="capability">
-        The latest Gallery is unavailable. You can still browse the saved projects.
+        The latest templates are unavailable. You can still browse the saved templates.
       </FailureLine>
       <Button loading={recovery.pending} onClick={recovery.retry} size="compact" variant="tertiary">
         Retry

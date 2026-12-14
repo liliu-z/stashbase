@@ -40,33 +40,24 @@ it('separates preferences and routes account access without losing saved editor 
   withQueryClient(<Harness />);
   const user = userEvent.setup();
   const nav = screen.getByLabelText('Settings sections');
-  expect(within(nav).getAllByRole('button')).toHaveLength(7);
-  for (const name of [
-    'Account',
-    'Appearance',
-    'Editor',
-    'Agents',
-    'Notifications',
-    'General',
-    'Advanced',
-  ]) {
+  expect(within(nav).getAllByRole('button')).toHaveLength(6);
+  for (const name of ['Account', 'Editor', 'Agents', 'Notifications', 'General', 'Advanced']) {
     expect(within(nav).getByRole('button', { name: new RegExp(name) })).toBeDefined();
   }
-  expect(screen.queryByRole('radiogroup', { name: 'Mode' })).toBeNull();
-  await user.click(within(nav).getByRole('button', { name: 'Appearance' }));
-  await screen.findByRole('radiogroup', { name: 'Mode' });
-  expect(screen.queryByRole('radiogroup', { name: 'Line width' })).toBeNull();
   await user.click(within(nav).getByRole('button', { name: 'Editor' }));
-  const width = await screen.findByRole('radiogroup', { name: 'Line width' });
-  await user.click(within(width).getByRole('radio', { name: 'Wide' }));
+  const font = await screen.findByRole('radiogroup', { name: 'Document font' });
+  await user.click(within(font).getByRole('radio', { name: 'Sans' }));
   await waitFor(() =>
-    expect(appearance.update).toHaveBeenCalledWith({ lineWidth: 'wide' }, expect.any(AbortSignal)),
+    expect(appearance.update).toHaveBeenCalledWith(
+      { readingFont: 'sans' },
+      expect.any(AbortSignal),
+    ),
   );
-  await user.click(within(nav).getByRole('button', { name: 'Appearance' }));
+  await user.click(within(nav).getByRole('button', { name: 'General' }));
   await user.click(within(nav).getByRole('button', { name: 'Editor' }));
   expect(
-    within(await screen.findByRole('radiogroup', { name: 'Line width' })).getByRole('radio', {
-      name: 'Wide',
+    within(await screen.findByRole('radiogroup', { name: 'Document font' })).getByRole('radio', {
+      name: 'Sans',
     }),
   ).toHaveProperty('checked', true);
   await user.click(within(nav).getByRole('button', { name: 'Agents' }));

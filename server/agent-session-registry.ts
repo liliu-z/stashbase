@@ -47,14 +47,6 @@ export function requestAgentProjectApproval(session: AttributedAgentSession, app
   return projectApprovals.get(session)?.request(approval, signal) ?? Promise.resolve({ allowed: false });
 }
 
-export function hasSensitiveReadSessionGrant(session: AttributedAgentSession, key: string): boolean {
-  return projectApprovals.get(session)?.hasSensitiveReadGrant(key) ?? false;
-}
-
-export function grantSensitiveReadSession(session: AttributedAgentSession, key: string): void {
-  projectApprovals.get(session)?.grantSensitiveRead(key);
-}
-
 export function captureAgentProjectApprovalTurn(session: AttributedAgentSession): AbortSignal | undefined {
   return projectApprovals.get(session)?.captureTurn();
 }

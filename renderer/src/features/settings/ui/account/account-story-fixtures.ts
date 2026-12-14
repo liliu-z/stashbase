@@ -1,6 +1,6 @@
 /** Controlled account and billing ports for the Settings stories. */
 import type { AccountPort, AgentRuntimePort } from '@/features/settings/application/ports';
-import type { ReferralPort } from '@/features/settings/application/referral-port';
+import type { ReferralPort } from '@/features/settings/application/ports';
 import type { BillingStatus } from '@/features/settings/domain/billing';
 import type { ReferralAccount } from '@/features/settings/domain/referrals';
 import { MONTHLY_CREDITS } from '@/test/fakes/credits';

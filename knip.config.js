@@ -9,7 +9,8 @@ export default {
       entry: [
         // dist/electron modules are required by path, so knip cannot follow them.
         ...Object.values(electronBoundaryEntries),
-        // Forked by speech/worker-client.ts and bundled separately by build-server.mjs.
+        // Forked by speech/worker-client.ts and docx.ts, bundled separately by build-server.mjs.
+        'server/docx-worker.ts',
         'server/speech/worker.ts',
         // electron-builder hooks and subprocess entries are loaded by filename.
         pkg.build.afterPack,
@@ -34,7 +35,7 @@ export default {
         'scripts/**/*.{mjs,cjs,ts}',
       ],
       ignoreDependencies: [
-        'opencode-ai', 'mammoth', 'pdfjs-dist', 'vite',
+        'opencode-ai', 'vite',
         // Loaded only for Windows packaging through createRequire(import.meta.url).
         '@vscode/ripgrep',
         // Smoke fixtures resolve these through the owning package/workspace.
@@ -45,7 +46,6 @@ export default {
     },
     renderer: {
       entry: [
-        'src/bug-report.tsx',
         'src/**/*.test.{ts,tsx}',
         'src/**/*.stories.tsx',
         'src/**/*.profile.tsx',

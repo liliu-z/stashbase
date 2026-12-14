@@ -1,8 +1,12 @@
+/**
+ * Coordinates periodic, focus, tree-revision, and Agent-driven refreshes for
+ * the open folder while pausing background polling if the folder scope is lost.
+ */
 import { useQueryClient } from '@tanstack/react-query';
 import { useCallback, useEffect, useRef } from 'react';
 
 import type { AgentFilesChanged } from '@/features/agent/public';
-import { refreshFolderListing } from '@/features/workspace/public';
+import { folderListingScopeLost, refreshFolderListing } from '@/features/workspace/public';
 import type { SourceReference } from '@/shared/domain/source-reference';
 import { usePageVisible } from '@/shared/runtime/use-page-visible';
 import { useRequestSignals } from '@/shared/runtime/use-request-signals';
@@ -84,20 +88,27 @@ export function useFolderRefresh({
     void refreshFolderListing(queryClient, folderPath, { cancelRefetch: false });
   }, [folderPath, queryClient]);
 
+  const pollExternalListing = useCallback(() => {
+    if (!folderPath || folderListingScopeLost(queryClient, folderPath)) return;
+    refreshExternalListing();
+  }, [folderPath, queryClient, refreshExternalListing]);
+
   useEffect(() => {
     const returned = visible && !previouslyVisible.current;
     previouslyVisible.current = visible;
     if (!folderPath || !visible) return;
     if (returned) refreshExternalListing();
-    const timer = setInterval(refreshExternalListing, 5_000);
+    const timer = setInterval(pollExternalListing, 5_000);
     return () => clearInterval(timer);
-  }, [folderPath, refreshExternalListing, visible]);
+  }, [folderPath, pollExternalListing, refreshExternalListing, visible]);
 
   const onFocus = useCallback(() => {
     const attempt = focusSync.current;
     if (!folderPath || !attempt) return;
     // Browsing disk changes must not wait for indexing or its availability.
+    const scopeLost = folderListingScopeLost(queryClient, folderPath);
     refreshExternalListing();
+    if (scopeLost) return;
     if (Date.now() - attempt.lastRefreshedAt < 5_000) return;
     attempt.lastRefreshedAt = Date.now();
     if (attempt.pending) return;

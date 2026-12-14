@@ -33,6 +33,7 @@ import {
   PDF_EXTENSIONS,
   PDF_EXTENSION_ALTERNATION,
   PLAIN_TEXT_EXTENSIONS,
+  SPREADSHEET_EXTENSIONS,
   STRUCTURED_DATA_EXTENSIONS,
   type DirectTextFormat,
   type KnownViewerFormat,
@@ -62,7 +63,7 @@ const DIRECT_TEXT_FORMATS: Array<{ exts: readonly string[]; format: FileFormat }
 
 /** Every note extension (no leading dot), e.g. `['md','markdown','html','htm']`.
  *  Single source for the alternation baked into the regexes below. */
-export const NOTE_EXTS: readonly string[] = NOTE_FORMATS.flatMap((f) => f.exts);
+const NOTE_EXTS: readonly string[] = NOTE_FORMATS.flatMap((f) => f.exts);
 
 /** Only formats that actually emitted sibling derived notes participate in
  * compatibility hiding. Current converted output lives in AppData. */
@@ -91,15 +92,6 @@ export function isNoteName(name: string): boolean {
  *  so old on-disk derived notes do not leak. */
 export function isDerivedNoteName(pathOrName: string): boolean {
   return DERIVED_NOTE_RE.test(pathOrName);
-}
-
-/** Split a derived-note relative path into `{ dir, source }` where
- *  `source` is the source file's relative path (dir + full basename, e.g.
- *  `sub/report.pdf`), or null if it isn't a derived note. The source is
- *  read straight from the name — no extension probing. */
-export function matchDerivedNote(rel: string): { dir: string; source: string } | null {
-  const m = rel.replace(/\\/g, '/').match(DERIVED_NOTE_RE);
-  return m ? { dir: m[1] ?? '', source: `${m[1] ?? ''}${m[2]}` } : null;
 }
 
 /** Split a (visible) note relative path into `{ dir, stem }` for deriving
@@ -138,6 +130,10 @@ export function isDocxFile(name: string): boolean {
   return DOCX_PATTERN.test(base) && !base.startsWith('~$') && !base.startsWith('.~');
 }
 
+export function isDelimitedTextFile(name: string): boolean {
+  return DELIMITED_TEXT_PATTERN.test(pathBasename(name));
+}
+
 /** True for an unstructured **convertible source** — files
  *  whose searchable text comes from an app-data derived note and are
  *  indexed under their own path. They are NOT directly index-readable
@@ -152,7 +148,7 @@ export function isConvertibleSource(name: string): boolean {
 
 const SEARCH_TYPE_EXTENSIONS: Record<SearchTypeCategory, readonly string[]> = {
   notes: [...NOTE_EXTS, ...PLAIN_TEXT_EXTENSIONS],
-  data: STRUCTURED_DATA_EXTENSIONS,
+  data: [...STRUCTURED_DATA_EXTENSIONS, ...DELIMITED_TEXT_EXTENSIONS, ...SPREADSHEET_EXTENSIONS],
   pdf: PDF_EXTENSIONS,
   image: IMAGE_SOURCE_EXTENSIONS,
   docx: DOCX_EXTENSIONS,
@@ -190,10 +186,6 @@ export type EditableTextFormat = FileFormat | 'csv';
 
 export function detectEditableTextFormat(name: string): EditableTextFormat | null {
   return detectFormat(name) ?? (DELIMITED_TEXT_PATTERN.test(name) ? 'csv' : null);
-}
-
-export function isDelimitedTextFile(name: string): boolean {
-  return DELIMITED_TEXT_PATTERN.test(name);
 }
 
 /** Like `detectFormat` but also recognises viewer-only formats.

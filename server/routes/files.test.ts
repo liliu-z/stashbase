@@ -15,7 +15,7 @@ import { telemetry } from '../telemetry.ts';
 import { createRendererOriginPolicy } from '../middleware/renderer-origin.ts';
 import { mount } from "./files.ts";
 import { getWorkspacePreferences, setWorkspacePreferences } from "../app-config.ts";
-import { mount as mountWorkspacePreferences } from "./workspace-preferences.ts";
+import { mount as mountWorkspacePreferences } from "./preferences.ts";
 
 test('folder-explicit workspace listings apply the saved hidden-file preference', async () => {
   const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'stashbase-listing-preference-'));

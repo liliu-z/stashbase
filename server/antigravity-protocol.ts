@@ -17,18 +17,12 @@ import {
   isProtectedProjectWriteTarget,
   isStashbaseWorkspaceEdit,
 } from './agent-file-permissions.ts';
-import { isReadOnlyShellSyntax, isSafeProjectReadOnlyCommand } from './agent-shell-policy.ts';
+import { isSafeProjectReadOnlyCommand } from './agent-shell-policy.ts';
+import { isRoutineWebUrl } from './default-agent-permissions.ts';
 import { resolveWritableUnderAsync } from './file-paths.ts';
 import { filesystemPath, realLandingPathAsync } from './filesystem-path.ts';
 
 export type JsonObject = Record<string, unknown>;
-
-/** The permission promises this adapter keeps. Auto is StashBase's own rule
- * set, applied in the approval hook: Antigravity's native Auto decides inside
- * the CLI, where it refuses StashBase's MCP tools and asks no one. Turbo
- * allows all tool calls in the hook while keeping protected project
- * directories unwritable. */
-export const ANTIGRAVITY_ACCESS_MODES = ['auto', 'turbo'] as const satisfies readonly AgentAccessMode[];
 
 export interface AntigravityLaunch {
   mode?: AgentAccessMode;
@@ -328,22 +322,11 @@ async function nativeFileDecision(toolPath: string, cwd: string): Promise<Antigr
   }
 }
 
-/** Syntactic read-only shell check shared with StashBase Agent. */
-export function isReadOnlyCommand(command: string): boolean {
-  return isReadOnlyShellSyntax(command);
-}
-
 /** A web search, or reading a public page whose address carries no query
  * that could take local text out with it. Browsing stays with the reader. */
 function isRoutineWebRead(web: ClassifiedTool['web']): boolean {
   if (web?.kind === 'search') return true;
-  if (web?.kind !== 'url' || !web.url) return false;
-  try {
-    const url = new URL(web.url);
-    return (url.protocol === 'https:' || url.protocol === 'http:') && !url.search && !url.username && !url.password;
-  } catch {
-    return false;
-  }
+  return web?.kind === 'url' && isRoutineWebUrl(web.url);
 }
 
 /** How a tool call reads in the transcript and on an approval card. Native

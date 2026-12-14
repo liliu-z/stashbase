@@ -96,13 +96,15 @@ test('sensitive project reads use exact, temporary approvals on the originating 
   socket.send(JSON.stringify({ t: 'turn-end', isError: false }));
   socket.send(JSON.stringify({ t: 'turn-start' }));
 
-  // Session grant remembers the approved sensitive file for this chat, and Turbo skips the prompt.
-  const sessionCard = cardFor();
-  const sessionRead = read(secret);
-  reply(await sessionCard, true, 'session');
-  assert.match(await (await sessionRead).text(), /fixture credential/);
-  assert.match(await (await read(secret)).text(), /fixture credential/, 'same sensitive path is remembered for this chat');
-  socket.emit('message', JSON.stringify({ t: 'set-mode', mode: 'auto' }));
+  // Sensitive reads are allow-once in Auto mode, and Turbo skips the prompt.
+  const onceCard = cardFor();
+  const onceRead = read(secret);
+  reply(await onceCard, true, 'session');
+  assert.match(await (await onceRead).text(), /fixture credential/);
+  const repeatCard = cardFor();
+  const repeatRead = read(secret);
+  reply(await repeatCard, false);
+  assert.equal((await repeatRead).status, 403, 'sensitive reads are never remembered across requests in Auto mode');
 
   turbo = true;
   assert.match(await (await read(secret)).text(), /fixture credential/, 'Turbo skips sensitive read prompts');

@@ -3,11 +3,11 @@ import { describe, expect, it, vi } from 'vite-plus/test';
 import type { HttpClient } from '@/platform/http/client';
 import { appearanceSurface } from '@/test/fakes/settings';
 
-import { createAppearanceAdapter } from './appearance-api';
+import { createAppearanceAdapter } from './general-api';
 
 const signal = new AbortController().signal;
 
-const SAVED = { ...appearanceSurface(), theme: 'dark' } as const;
+const SAVED = { ...appearanceSurface(), readingFont: 'sans' } as const;
 
 describe('appearance API', () => {
   it('reads the record through the appearance route', async () => {
@@ -19,10 +19,10 @@ describe('appearance API', () => {
   it('writes one row at a time and answers with the whole record', async () => {
     const request = vi.fn(async () => ({ body: SAVED, status: 200 }));
     const api = createAppearanceAdapter({ request });
-    await expect(api.update({ theme: 'dark' }, signal)).resolves.toEqual(SAVED);
+    await expect(api.update({ readingFont: 'sans' }, signal)).resolves.toEqual(SAVED);
     expect(request).toHaveBeenCalledWith(
       expect.objectContaining({
-        body: { theme: 'dark' },
+        body: { readingFont: 'sans' },
         method: 'PUT',
         path: '/api/appearance',
       }),

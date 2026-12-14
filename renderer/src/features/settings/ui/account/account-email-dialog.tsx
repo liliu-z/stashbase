@@ -1,5 +1,5 @@
 /** Shared modal chrome for sign-in and mailbox verification. */
-import { useEffect, useRef, type ComponentProps, type ReactNode } from 'react';
+import { useEffect, useRef, type ReactNode } from 'react';
 
 import { Button } from '@/components/ui/button';
 import {
@@ -9,10 +9,79 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
+import { InputField, InputGroup } from '@/components/ui/input-group';
 import type { FailureView } from '@/shared/domain/feature-error';
 import { FailureNotice } from '@/shared/ui/failure-notice';
 
-import { AccountEmailFields } from './account-email-fields';
+interface EmailAccessFieldsState {
+  readonly busy: boolean;
+  readonly sent: boolean;
+  readonly otp: string;
+  readonly remaining: number;
+  setOtp(value: string): void;
+  send(): void;
+}
+
+function AccountEmailFields({
+  email,
+  onEmailChange,
+  access,
+}: {
+  email: string;
+  onEmailChange?: ((email: string) => void) | undefined;
+  access: EmailAccessFieldsState;
+}) {
+  return (
+    <>
+      <InputGroup className="w-full">
+        <InputField
+          key="email"
+          label="Email"
+          resting="outline"
+          placeholder="you@example.com"
+          type="email"
+          autoComplete="email"
+          maxLength={320}
+          required
+          readOnly={!onEmailChange}
+          disabled={access.busy}
+          value={email}
+          onChange={onEmailChange ?? (() => undefined)}
+        />
+        {access.sent && (
+          <InputField
+            label="Six-digit code"
+            resting="outline"
+            placeholder="000000"
+            autoComplete="one-time-code"
+            inputMode="numeric"
+            pattern="[0-9]{6}"
+            maxLength={6}
+            required
+            value={access.otp}
+            onChange={access.setOtp}
+            disabled={access.busy}
+            action={
+              <Button
+                size="compact"
+                variant="tertiary"
+                disabled={access.busy || access.remaining > 0}
+                onClick={access.send}
+              >
+                {access.remaining > 0 ? `Resend in ${access.remaining}s` : 'Resend code'}
+              </Button>
+            }
+          />
+        )}
+      </InputGroup>
+      {access.sent && (
+        <p className="text-caption text-muted-foreground" role="status">
+          Check your inbox. The code expires in five minutes.
+        </p>
+      )}
+    </>
+  );
+}
 
 export function AccountEmailDialog({
   title,
@@ -30,7 +99,7 @@ export function AccountEmailDialog({
   description: string;
   email: string;
   onEmailChange?: ((value: string) => void) | undefined;
-  access: ComponentProps<typeof AccountEmailFields>['access'] & {
+  access: EmailAccessFieldsState & {
     verify(): void;
     failure: FailureView | null;
   };

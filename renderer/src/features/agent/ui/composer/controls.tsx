@@ -60,7 +60,6 @@ export function AgentComposerControls({
       />
       {readyAgent && readyAgent.abilities.modes.length > 0 && (
         <AgentPermissionMode
-          agent={readyAgent.id}
           disabled={busy || reconnecting}
           mode={state.accessMode}
           modes={readyAgent.abilities.modes}

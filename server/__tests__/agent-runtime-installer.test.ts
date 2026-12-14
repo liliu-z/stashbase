@@ -191,6 +191,14 @@ test('unanswered native sign-in checks retain check recovery instead of requesti
       assert.ok(failed.failure?.message.includes(message));
       assert.equal(fixture.configured(), 0);
     }
+
+    // A CLI terminated by a signal (e.g. SIGILL on an unsupported CPU) reports
+    // the signal name instead of a generic "exit unknown".
+    fs.writeFileSync(executable, '#!/bin/sh\nkill -TERM $$\n', { mode: 0o755 });
+    const signaledFixture = fakeDependencies({ resolveExecutable: () => executable, isAuthenticated: agentIsAuthenticated });
+    const signaled = await connect(new AgentBootstrapCoordinator(signaledFixture.dependencies), 'claude');
+    assert.equal(signaled.failure?.code, 'authentication-check-failed');
+    assert.match(signaled.failure?.message ?? '', /signal SIGTERM/);
   });
 
 test('installer failures retain stdout and network cause diagnostics', { skip: process.platform === 'win32' }, async (t) => {

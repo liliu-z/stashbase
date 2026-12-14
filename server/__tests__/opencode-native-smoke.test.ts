@@ -149,10 +149,9 @@ test('pinned bundled OpenCode completes one SDK session against a fake compatibl
   const gatewayModels: Array<{ profile: string | undefined; version: string | undefined }> = [];
   let nextTool: { name: string; arguments: string } | undefined;
   const queuedTools: Array<{ name: string; arguments: string }> = [];
-  const reviews: Array<Record<string, unknown>> = [];
   t.signal.addEventListener('abort', () => {
     if (!completed) {
-      console.error(`Native OpenCode smoke stopped during: ${stage} (gatewayRequests=${gatewayRequests.length}, reviews=${reviews.length})`);
+      console.error(`Native OpenCode smoke stopped during: ${stage} (gatewayRequests=${gatewayRequests.length})`);
       if (stage === 'project skill invocation') console.error(`Skill event types: ${skillEvents.slice(-12).join(', ')}`);
       if (runtimeOutput.trim()) console.error(`OpenCode output tail:\n${runtimeOutput.slice(-1500)}`);
       const logFile = path.join(runtimeRoot, 'data', 'opencode', 'log', 'opencode.log');
@@ -163,11 +162,6 @@ test('pinned bundled OpenCode completes one SDK session against a fake compatibl
       }
     }
   });
-  let delayedReview: Promise<void> | undefined;
-  let releaseReview: (() => void) | undefined;
-  let reviewDisconnected = false;
-  let finishReview: (() => void) | undefined;
-  t.after(() => releaseReview?.());
   let emptyResponses = 0;
   let contextRefusals = 0;
   let emptyAfterTool = false;
@@ -188,22 +182,11 @@ test('pinned bundled OpenCode completes one SDK session against a fake compatibl
       profile: request.headers['x-stashbase-agent-profile'] as string | undefined,
       version: request.headers['x-stashbase-agent-profile-version'] as string | undefined,
     });
-    const body = gatewayRequests.at(-1)!;
     if (contextRefusals > 0) {
       contextRefusals--;
       response.writeHead(413, { 'content-type': 'application/json' });
       response.end(JSON.stringify({ code: 'agent_context_too_large', message: 'The Agent request exceeds the model context limit.' }));
       return;
-    }
-    const reviewing = Array.isArray(body.messages) && body.messages.some((message) =>
-      message.role === 'system' && String(message.content).startsWith('Review one proposed action'));
-    if (reviewing) {
-      reviews.push(body);
-      if (delayedReview) {
-        response.on('close', () => { if (!response.writableEnded) reviewDisconnected = true; });
-        response.on('finish', () => finishReview?.());
-        await delayedReview;
-      }
     }
     const tool = nextTool ?? queuedTools.shift() ?? (gatewayRequests.length === 1
       ? { name: 'read', arguments: JSON.stringify({ filePath: externalFile }) }
@@ -243,7 +226,7 @@ test('pinned bundled OpenCode completes one SDK session against a fake compatibl
           tool_calls: [{
             index: 0, id: `smoke-tool-${gatewayRequests.length}`, type: 'function', function: tool,
           }],
-        } : { role: 'assistant', content: reviewing ? 'ALLOW' : empty ? '' : 'probe ok' },
+        } : { role: 'assistant', content: empty ? '' : 'probe ok' },
         finish_reason: null,
       }],
     })}\n\n`);
@@ -498,7 +481,6 @@ test('pinned bundled OpenCode completes one SDK session against a fake compatibl
     models: async () => SMOKE_PROFILES,
     client: async () => client,
     beginTurn: (turnId, selected) => broker.beginTurn('native-smoke', turnId, selected),
-    complete: (profile, messages, signal) => broker.complete('native-smoke', profile, messages, signal),
     endTurn: () => broker.endTurn('native-smoke'),
     onExit: () => () => {}, close: async () => {},
   });
@@ -553,16 +535,15 @@ test('pinned bundled OpenCode completes one SDK session against a fake compatibl
   const bashDescription = tools.find((entry) => entry.function.name === 'bash')?.function.description;
   assert.match(bashDescription ?? '', /stashbase_read_file.*stashbase_list_directory.*stashbase_search_project/);
 
-  stage = 'ordinary whole-file reads routed before native execution';
+  stage = 'ordinary read-only shell commands run without prompting';
   const fallbackStart = socket.events.length;
   const shellRead = process.platform === 'win32' ? 'Get-Content -LiteralPath mode-result.md' : 'cat mode-result.md';
   const ordinaryRead = { name: 'bash', arguments: JSON.stringify({ command: shellRead, description: 'Read draft' }) };
-  queuedTools.push(ordinaryRead, ordinaryRead);
+  queuedTools.push(ordinaryRead);
   await runPanelTurn(false, 'Read the project draft.');
   const fallbackActivity = socket.events.slice(fallbackStart) as Array<{ t: string; name?: string; isError?: boolean }>;
   assert.equal(fallbackActivity.filter(event => event.t === 'permission').length, 0);
-  assert.deepEqual(fallbackActivity.filter(event => event.t === 'tool').map(event => event.name), ['stashbase_read_file', 'stashbase_read_file']);
-  assert.equal(fallbackActivity.filter(event => event.t === 'tool-result' && !event.isError).length, 2);
+  assert.equal(fallbackActivity.filter(event => event.t === 'tool-result' && !event.isError).length, 1);
 
   stage = 'raw directory and search calls retain native results';
   const sourceFile = 'raw-source.ts';
@@ -598,7 +579,6 @@ test('pinned bundled OpenCode completes one SDK session against a fake compatibl
   const readOnlyStart = socket.events.length;
   nextTool = { name: 'bash', arguments: JSON.stringify({ command: 'pwd', description: 'Show the project directory' }) };
   await runPanelTurn(false, 'Show the project directory with pwd.');
-  assert.equal(reviews.length, 0, 'a plainly read-only command runs without a review call');
   const readOnlyEvents = socket.events.slice(readOnlyStart) as Array<{ t: string; content?: string; isError?: boolean }>;
   assert.equal(readOnlyEvents.filter(event => event.t === 'permission').length, 0);
   assert.ok(readOnlyEvents.some(event => event.t === 'tool-result' && !event.isError && event.content?.includes(temporaryRoot)));
@@ -652,35 +632,15 @@ test('pinned bundled OpenCode completes one SDK session against a fake compatibl
   await runPanelTurn(false, 'Move the outline to the final file.');
   assert.equal(fs.readFileSync(final, 'utf8'), 'Move this fixture');
   assert.equal(socket.events.slice(moveStart).filter(event => event.t === 'permission').length, 1);
-  assert.equal(reviews.length, 0, 'project moves use the reader grant without hosted review');
 
-  stage = 'Auto public read review';
+  stage = 'Auto query-bearing web fetch prompts for approval';
   const autoStart = socket.events.length;
   const fixtureUrl = `http://127.0.0.1:${gatewayPort}/fixture-manual?section=1`;
   nextTool = { name: 'webfetch', arguments: JSON.stringify({ url: fixtureUrl, format: 'text' }) };
   await runPanelTurn(false, 'Read the fixture manual.');
-  assert.equal(reviews.length, 1, 'Auto must review the query-bearing URL through the hosted broker');
-  assert.equal(reviews[0].tools, undefined, 'the reviewer has no tools');
-  assert.match(JSON.stringify(reviews[0].messages), /Read the fixture manual/);
   const autoEvents = socket.events.slice(autoStart) as Array<{ t: string; content?: string; isError?: boolean }>;
-  assert.equal(autoEvents.filter(event => event.t === 'permission').length, 0);
+  assert.equal(autoEvents.filter(event => event.t === 'permission').length, 1);
   assert.ok(autoEvents.some(event => event.t === 'tool-result' && !event.isError && event.content?.includes('LOCAL_MANUAL_CONTENT')));
-
-  stage = 'Auto decision timeout with delayed accounting';
-  delayedReview = new Promise<void>(resolve => { releaseReview = resolve; });
-  const drained = new Promise<void>(resolve => { finishReview = resolve; });
-  const delayedStart = socket.events.length;
-  nextTool = { name: 'webfetch', arguments: JSON.stringify({ url: fixtureUrl, format: 'text' }) };
-  await runPanelTurn(false, 'Read the fixture manual again.');
-  assert.equal(socket.events.slice(delayedStart).filter(event => event.t === 'permission').length, 1,
-    'slow Auto review must fall back to manual approval');
-  await runPanelTurn();
-  releaseReview!();
-  await drained;
-  assert.equal(reviewDisconnected, false, 'manual fallback and the next turn must not abort an accepted review');
-  assert.equal(reviews.length, 2);
-  assert.equal(reviews[1].max_tokens, 256);
-  delayedReview = undefined;
 
   stage = 'external native writes and Turbo mode';
   const externalOutput = path.join(outside, 'draft.txt');

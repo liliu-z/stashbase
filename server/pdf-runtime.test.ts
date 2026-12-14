@@ -42,20 +42,12 @@ test('packaged PDF probes wait for an installed component without demanding a do
       const { PDF_SPEC } = await import('./server/pdf.ts');
       const host = await import('./server/python-host.ts');
       try {
-        const cost = await PDF_SPEC.classifyCost('/fixture.pdf', new AbortController().signal);
-        assert.equal(cost, ${installed ? 0 : 10});
         if (${installed}) {
           assert.equal(await PDF_SPEC.extractor.prepare(), ${JSON.stringify(`${manifest.version}:${manifest.sha256}`)});
           await PDF_SPEC.convert('/fixture.pdf');
-          assert.equal(launches.length, 2);
-          assert.equal(launches[0].cmd, launches[1].cmd);
+          assert.equal(launches.length, 1);
           assert.equal(launches[0].args[0], 'pdf');
-          assert.equal(launches[0].args[1], '--probe-text-layer');
-          assert.equal(launches[1].args[0], 'pdf');
-          assert.equal(launches[1].args[1], '/fixture.pdf');
-          const abort = AbortSignal.abort();
-          assert.equal(await PDF_SPEC.classifyCost('/fixture.pdf', abort), 10);
-          assert.equal(launches.length, 2);
+          assert.equal(launches[0].args[1], '/fixture.pdf');
           const { IMAGE_SPEC } = await import('./server/image.ts');
           const { errorDiagnostic } = await import('./server/error-diagnostics.ts');
           for (const code of [7, null]) {

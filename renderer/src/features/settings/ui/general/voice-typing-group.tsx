@@ -1,7 +1,7 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { Button } from '@/components/ui/button';
-import type { VoiceModelPort } from '@/features/settings/application/voice-model-port';
+import type { VoiceModelPort } from '@/features/settings/application/ports';
 import { useSettingsCommand } from '@/features/settings/hooks/use-settings-command';
 import { SettingsGroup, SettingsList, SettingsRow } from '@/features/settings/ui/rows';
 import { voiceModelQueryKey, type VoiceModelState } from '@/shared/domain/voice-typing';

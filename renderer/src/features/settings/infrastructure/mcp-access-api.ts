@@ -1,6 +1,6 @@
 import type { McpAccessPort } from '@/features/settings/application/ports';
 import { formatMcpConfig, type McpHttpAccess } from '@/features/settings/domain/mcp-access';
-import { settingsRequest } from '@/features/settings/infrastructure/settings-request';
+import { settingsRequest } from '@/features/settings/infrastructure/general-api';
 import { request } from '@/platform/http/classify';
 import type { HttpClient } from '@/platform/http/client';
 import {

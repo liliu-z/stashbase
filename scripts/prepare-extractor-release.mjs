@@ -43,13 +43,17 @@ switch (process.argv[2]) {
     break;
   }
   case 'publish': {
-    assertComponentRelease(await release(), version, { draft: true });
+    // GitHub can apply the publish edit and still answer with an error, so a
+    // rerun may find this set already published: verify it again, edit nothing.
+    const existing = await release();
+    const published = existing?.draft === false;
+    assertComponentRelease(existing, version, { draft: !published });
     await fs.mkdir(path.join(root, 'release.nosync'), { recursive: true });
     const directory = await fs.mkdtemp(path.join(root, 'release.nosync/component-verification-'));
     try {
       await download(directory, componentAssetNames(version));
       for (const [platform, arch] of extractorTargets) await verifyExtractorArchive(directory, version, platform, arch);
-      gh(['release', 'edit', tag, '--repo', repo, '--draft=false', '--prerelease', '--latest=false']);
+      if (!published) gh(['release', 'edit', tag, '--repo', repo, '--draft=false', '--prerelease', '--latest=false']);
     } finally { await fs.rm(directory, { recursive: true, force: true }); }
     break;
   }

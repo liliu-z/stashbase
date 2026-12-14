@@ -1,11 +1,11 @@
 import type { GalleryEntry } from '@/features/gallery/domain/entry';
 
-/** One published catalog of ready-made projects. */
+/** One published catalog of pluggable project modules. */
 export interface GalleryIndex {
-  readonly wikis: readonly GalleryEntry[];
+  readonly modules: readonly GalleryEntry[];
 }
 
-/** Project acquisition belongs to Workspace. */
+/** Project creation belongs to Workspace. */
 export interface GalleryPort {
   loadIndex(signal: AbortSignal): Promise<GalleryIndex | null>;
 }

@@ -1,4 +1,5 @@
 import { Readable } from 'node:stream';
+import { extractSseData, type HostedAgentRequestDiagnostic } from './hosted-agent-diagnostics.ts';
 
 const MAX_PREFIX_BYTES = 64 * 1024;
 export const INTERRUPTED_MODEL_RESPONSE = {
@@ -12,13 +13,17 @@ export const INTERRUPTED_MODEL_RESPONSE = {
 
 type Frame = { text: string; empty: boolean; interrupted?: boolean; outputText?: string };
 
-function inspectFrame(text: string, opaque = false): Frame {
-  const data = text.split(/\r?\n/).filter(line => line.startsWith('data:'))
-    .map(line => line.slice(5).trimStart()).join('\n').trim();
-  if (!data || data === '[DONE]') return { text, empty: true };
+function inspectFrame(text: string, opaque = false, diagnostic?: HostedAgentRequestDiagnostic): Frame {
+  const data = extractSseData(text);
+  if (!data) return { text, empty: true };
+  if (data === '[DONE]') {
+    diagnostic?.observeParsedFrame(data, undefined);
+    return { text, empty: true };
+  }
   if (opaque) return { text, empty: false };
   try {
     const payload = JSON.parse(data);
+    diagnostic?.observeParsedFrame(data, payload);
     const choices = Array.isArray(payload?.choices) ? payload.choices : [];
     const emptyDelta = (delta: Record<string, unknown>) => delta && typeof delta === 'object'
       && Object.entries(delta).every(([key, value]) => key === 'role'
@@ -38,39 +43,55 @@ function inspectFrame(text: string, opaque = false): Frame {
       && choices.every((choice: { delta: Record<string, unknown>; finish_reason?: string | null }) => choice
         && [undefined, null, 'stop', 'unknown'].includes(choice.finish_reason) && emptyDelta(choice.delta));
     return { text, empty: Boolean(empty) };
-  } catch { return { text, empty: false }; }
+  } catch {
+    diagnostic?.observeParsedFrame(data, 'malformed');
+    return { text, empty: false };
+  }
 }
 
 /** Bound inspection, not model output: oversized frames pass through opaquely.
  * Retain split CRLF delimiters and UTF-8 characters across transport chunks. */
-async function* frames(reader: ReadableStreamDefaultReader<Uint8Array>, signal: AbortSignal): AsyncGenerator<Frame> {
+async function* frames(
+  reader: ReadableStreamDefaultReader<Uint8Array>,
+  signal: AbortSignal,
+  diagnostic?: HostedAgentRequestDiagnostic,
+): AsyncGenerator<Frame> {
   const decoder = new TextDecoder();
   let pending = '';
   let opaque = false;
   while (true) {
     signal.throwIfAborted();
-    const next = await reader.read();
+    let next: Awaited<ReturnType<typeof reader.read>>;
+    try {
+      next = await reader.read();
+    } catch (error) {
+      if (!signal.aborted) diagnostic?.fail(error);
+      throw error;
+    }
     signal.throwIfAborted();
+    if (next.value) diagnostic?.observeBytes(next.value.byteLength);
     const text = decoder.decode(next.value, { stream: !next.done });
     for (let offset = 0; offset < text.length; offset += 4096) {
       pending += text.slice(offset, offset + 4096);
       let boundary: RegExpExecArray | null;
       while ((boundary = /\r?\n\r?\n/.exec(pending))) {
         const end = boundary.index + boundary[0].length;
-        yield inspectFrame(pending.slice(0, end), opaque);
+        yield inspectFrame(pending.slice(0, end), opaque, diagnostic);
         pending = pending.slice(end);
         opaque = false;
       }
       if (pending.length > MAX_PREFIX_BYTES) {
+        if (!opaque) diagnostic?.observeOversizedFrame();
         let cut = pending.length - 3;
         if (/[\uD800-\uDBFF]/.test(pending[cut - 1]!)) cut--;
-        yield inspectFrame(pending.slice(0, cut), true);
+        yield inspectFrame(pending.slice(0, cut), true, diagnostic);
         pending = pending.slice(cut);
         opaque = true;
       }
     }
     if (next.done) {
-      if (pending) yield inspectFrame(pending, opaque);
+      if (pending) yield inspectFrame(pending, opaque, diagnostic);
+      diagnostic?.finishStream(true);
       return;
     }
   }
@@ -81,10 +102,15 @@ async function* frames(reader: ReadableStreamDefaultReader<Uint8Array>, signal: 
 export async function modelStream(
   upstream: Response,
   signal: AbortSignal,
-  mapFrames?: (source: AsyncIterable<string>) => AsyncIterable<string>,
+  diagnostic?: HostedAgentRequestDiagnostic,
 ): Promise<Readable | 'empty' | 'interrupted'> {
-  if (!upstream.body) return 'empty';
-  if (!upstream.headers.get('content-type')?.includes('text/event-stream')) return Readable.fromWeb(upstream.body);
+  if (!upstream.body) {
+    diagnostic?.finishStream(true);
+    return 'empty';
+  }
+  if (!upstream.headers.get('content-type')?.includes('text/event-stream')) {
+    return Readable.fromWeb(upstream.body);
+  }
   const reader = upstream.body.getReader();
   const cancel = () => { void reader.cancel().catch(() => {}); };
   signal.addEventListener('abort', cancel, { once: true });
@@ -93,8 +119,9 @@ export async function modelStream(
     signal.removeEventListener('abort', cancel);
     await reader.cancel().catch(() => {});
     reader.releaseLock();
+    diagnostic?.finishStream(false);
   })();
-  const iterator = frames(reader, signal);
+  const iterator = frames(reader, signal, diagnostic);
   let handedOff = false;
   const prefix: string[] = [];
   let bytes = 0;
@@ -123,7 +150,7 @@ export async function modelStream(
             }
           } finally { await cleanup(); }
         })();
-        const stream = Readable.from(mapFrames ? mapFrames(output) : output);
+        const stream = Readable.from(output);
         stream.once('close', () => { void cleanup(); });
         handedOff = true;
         return stream;

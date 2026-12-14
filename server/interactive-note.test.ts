@@ -8,7 +8,7 @@ import express from 'express';
 import { registerProjectFolderAsync, runWithFolderRoot } from './folder.ts';
 import { createInteractiveNote } from './interactive-note.ts';
 import { mount } from './routes/files.ts';
-import { mountFileOperationReceipts } from './routes/file-operations.ts';
+import { mountFileOperationReceipts } from './routes/file-mutations.ts';
 import { mount as mountProjectFiles } from './routes/project-files.ts';
 import { mount as mountMcp } from './routes/mcp-http.ts';
 import { registerAttributedAgentSession, unregisterAttributedAgentSession } from './agent-session-registry.ts';

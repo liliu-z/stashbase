@@ -1,12 +1,5 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import http from 'node:http';
-import { mkdtempSync, mkdirSync, realpathSync, rmSync, symlinkSync, truncateSync, writeFileSync } from 'node:fs';
-import os from 'node:os';
-import path from 'node:path';
-import { DIRECTORY_LINK } from './filesystem-links.ts';
-import { MAX_TEXT_READ_BYTES } from '../active-file-operations.ts';
-import { reviewDefaultAgentPermission } from '../default-agent-permissions.ts';
 import { HostedAgentBroker } from '../hosted-agent-broker.ts';
 import { OpenCodeEventTranslator } from '../opencode-agent.ts';
 import { classifyAgentTurnFailure } from '../agent-turn-failure.ts';
@@ -147,92 +140,6 @@ test('the hosted tool menu guides ordinary reads to available project tools', as
   assert.deepEqual((await send([...nativeTools, write])).tools, [...nativeTools, write], 'no instruction to use unavailable tools');
 });
 
-test('scoped read routing keeps other tool calls and interrupted batches on their native path', async (t) => {
-  const root = realpathSync.native(mkdtempSync(path.join(os.tmpdir(), 'stashbase-read-routing-')));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
-  const project = path.join(root, 'project');
-  const outside = path.join(root, 'outside');
-  mkdirSync(project);
-  mkdirSync(outside);
-  writeFileSync(path.join(project, 'draft.md'), 'Ordinary draft');
-  writeFileSync(path.join(project, 'script.ts'), 'const sourceOnlyNeedle = true;');
-  writeFileSync(path.join(project, 'large.md'), '');
-  truncateSync(path.join(project, 'large.md'), MAX_TEXT_READ_BYTES + 1);
-  writeFileSync(path.join(project, 'credentials.md'), 'sensitive fixture');
-  writeFileSync(path.join(outside, 'draft.md'), 'external fixture');
-  symlinkSync(outside, path.join(project, 'other'), DIRECTORY_LINK);
-
-  const frame = (delta: object, finish: string | null = null, extra: object = {}) =>
-    `data: ${JSON.stringify({ choices: [{ index: 0, delta, finish_reason: finish, ...extra }] })}\r\n\r\n`;
-  const call = (index: number, name: string, input: object) => ({
-    index, id: `call-${index}`, type: 'function', function: { name, arguments: JSON.stringify(input) },
-  });
-  const shell = (index: number, command: string, extra: object = {}) => call(index, 'bash', { command, ...extra });
-  const first = shell(0, 'cat draft.md');
-  const args = first.function.arguments;
-  first.function.arguments = args.slice(0, 13);
-  const kept = [
-    shell(1, 'cat draft.md > copy.md'), shell(2, 'cat credentials.md'), shell(3, 'cat other/draft.md'),
-    shell(4, 'cat draft.md', { workdir: outside }), shell(5, 'cat draft.md missing.md'), shell(6, 'ls'),
-    call(7, 'grep', { pattern: 'absentNeedle', include: 'draft.md' }),
-    call(8, 'grep', { pattern: 'sourceOnlyNeedle' }), call(9, 'glob', { pattern: 'script.ts' }),
-    shell(10, 'cat large.md'),
-  ];
-  const output = [
-    frame({ content: 'Reading the project.' }),
-    frame({ tool_calls: [first, ...kept] }),
-    frame({ tool_calls: [{ index: 0, function: { arguments: args.slice(13) } }] }),
-  ].join('');
-  const done = 'data: [DONE]\r\n\r\n';
-  const usage = 'data: {"choices":[],"usage":{"completion_tokens":20}}\r\n\r\n';
-  let upstream = output + frame({}, 'tool_calls') + usage + done;
-  const broker = new HostedAgentBroker({
-    accessToken: async () => 'fixture-account',
-    fetch: async () => new Response(upstream, { headers: { 'content-type': 'text/event-stream' } }),
-    upstreamUrl: 'https://gateway.invalid', clientVersion: () => 'test-version',
-  });
-  await broker.start();
-  t.after(() => broker.close());
-  const runtime = broker.runtime('project-routing', project)!;
-  broker.beginTurn('project-routing', '00000000-0000-4000-8000-000000000017');
-  const send = async (userText = 'What is in the draft?', choice: unknown = 'auto') => {
-    const reply = await fetch(`${runtime.baseUrl}/chat/completions`, {
-      method: 'POST', headers: { authorization: `Bearer ${runtime.apiKey}` },
-      body: JSON.stringify({
-        messages: [{ role: 'user', content: [{ type: 'text', text: userText }] }],
-        tools: ['bash', 'grep', 'glob', 'stashbase_read_file', 'stashbase_list_directory', 'stashbase_search_project']
-          .map(name => ({ type: 'function', function: { name } })),
-        tool_choice: choice,
-      }),
-    });
-    assert.equal(reply.status, 200);
-    return reply.text();
-  };
-  const routed = await send();
-  const chunks = routed.split(/\r?\n\r?\n/).filter(data => data && data !== 'data: [DONE]');
-  const deltas = chunks.flatMap(data => JSON.parse(data.slice(6)).choices.map((choice: { delta: Record<string, unknown> }) => choice.delta));
-  assert.equal(deltas[0].content, 'Reading the project.');
-  assert.deepEqual(deltas.flatMap(delta => delta.tool_calls ?? []), [{
-    ...first, function: { name: 'stashbase_read_file', arguments: JSON.stringify({ path: path.join(project, 'draft.md') }) },
-  }, ...kept]);
-  assert.ok(routed.endsWith(frame({}, 'tool_calls') + usage + done));
-
-  assert.equal(await send('Run `cat draft.md` in my terminal.'), upstream);
-  assert.equal(await send('Run `cat` on draft.md.'), upstream);
-  assert.equal(await send('What is in the draft?', { type: 'function', function: { name: 'bash' } }), upstream);
-  upstream = output + frame({}, 'length') + done;
-  assert.equal(await send(), upstream);
-  const choiceError = { error: { code: 'fixture_error', message: 'Tool call incomplete' } };
-  upstream = output + frame({}, 'tool_calls', choiceError) + done;
-  assert.equal(await send(), upstream);
-  upstream = output + frame({}, 'tool_calls') + frame({}, null, choiceError) + done;
-  assert.equal(await send(), upstream);
-  upstream = frame({}, null, choiceError) + output + frame({}, 'tool_calls') + done;
-  assert.equal(await send(), upstream);
-  upstream = output + frame({}, 'tool_calls');
-  assert.equal(await send(), upstream);
-});
-
 test('model calls and permission reviews share a turn and leave model routing to the service', async (t) => {
   const measured: TelemetryEvent[] = [];
   t.mock.method(telemetry, 'scoped', () => (event: TelemetryEvent) => measured.push(event));
@@ -264,7 +171,6 @@ test('model calls and permission reviews share a turn and leave model routing to
   const model = { profile: 'writer-pro' };
   broker.beginTurn('model-turns', '00000000-0000-4000-8000-000000000011', model);
   await call();
-  assert.equal(await broker.complete('model-turns', model, [{ role: 'user', content: 'Review' }]), 'ok');
   await call();
   broker.endTurn('model-turns');
   broker.beginTurn('model-turns', '00000000-0000-4000-8000-000000000012', { profile: 'writer-fast' });
@@ -273,15 +179,13 @@ test('model calls and permission reviews share a turn and leave model routing to
   assert.deepEqual(seen, [
     { turn: '00000000-0000-4000-8000-000000000011', profile: null, version: null },
     { turn: '00000000-0000-4000-8000-000000000011', profile: null, version: null },
-    { turn: '00000000-0000-4000-8000-000000000011', profile: null, version: null },
     { turn: '00000000-0000-4000-8000-000000000012', profile: null, version: null },
   ]);
   assert.deepEqual(measured.filter(event => event.event === 'agent_model_call')
     .map(event => [event.purpose, event.turn_id, event.input_tokens, event.output_tokens]), [
     ['response', seen[0]!.turn, 42, 1],
-    ['permission_review', seen[1]!.turn, 42, 1],
+    ['response', seen[1]!.turn, 42, 1],
     ['response', seen[2]!.turn, 42, 1],
-    ['response', seen[3]!.turn, 42, 1],
   ]);
 });
 
@@ -724,122 +628,6 @@ function deferred<T>(): { promise: Promise<T>; resolve: (value: T) => void } {
   return { promise, resolve };
 }
 
-test('a canceled tool or permission review cannot forward after pending credentials arrive', async (t) => {
-  const token = deferred<string>();
-  let calls = 0;
-  const broker = new HostedAgentBroker({
-    accessToken: () => token.promise,
-    fetch: async () => { calls++; return sse('data: [DONE]\n\n'); },
-    upstreamUrl: 'https://gateway.invalid', clientVersion: () => 'fixture',
-  });
-  await broker.start();
-  t.after(() => broker.close());
-  broker.runtime('review');
-  broker.beginTurn('review', '00000000-0000-4000-8000-000000000004');
-  const controller = new AbortController();
-  const completion = broker.complete('review', { profile: 'stashbase-agent-default' }, [], controller.signal);
-  const rejected = assert.rejects(completion, { name: 'AbortError' });
-  controller.abort();
-  token.resolve('late-token');
-  await rejected;
-  assert.equal(calls, 0);
-});
-
-test('manual approval fallback drains an already dispatched review under its original turn', async (t) => {
-  const deadline = new AbortController();
-  const timeout = AbortSignal.timeout.bind(AbortSignal);
-  t.mock.method(AbortSignal, 'timeout', (ms: number) => ms === 5_000 ? deadline.signal : timeout(ms));
-  const received = deferred<{ response: http.ServerResponse; body: Record<string, unknown> }>();
-  let disconnected = false;
-  const gateway = http.createServer(async (request, response) => {
-    const chunks = [];
-    for await (const chunk of request) chunks.push(chunk);
-    response.on('close', () => { if (!response.writableEnded) disconnected = true; });
-    received.resolve({ response, body: JSON.parse(Buffer.concat(chunks).toString()) });
-  });
-  await new Promise<void>(resolve => gateway.listen(0, '127.0.0.1', resolve));
-  t.after(() => { gateway.closeAllConnections(); gateway.close(); });
-  const address = gateway.address() as { port: number };
-  const headers: Headers[] = [];
-  const broker = new HostedAgentBroker({
-    accessToken: async () => 'fixture-token',
-    fetch: (url, init) => { headers.push(new Headers(init?.headers)); return fetch(url, init); },
-    upstreamUrl: `http://127.0.0.1:${address.port}`, clientVersion: () => 'fixture',
-  });
-  await broker.start();
-  t.after(() => broker.close());
-  broker.runtime('review');
-  const turnId = '00000000-0000-4000-8000-000000000004';
-  broker.beginTurn('review', turnId);
-  let completion!: Promise<string>;
-  const decision = reviewDefaultAgentPermission({ name: 'WebFetch', input: { url: 'https://example.com/manual?section=1' }, project: '/fixture', userRequest: 'Read the public manual.' },
-    (messages, signal) => {
-      completion = broker.complete('review', { profile: 'stashbase-agent-default' }, messages, signal);
-      return completion;
-    }, new AbortController().signal);
-  const { response, body } = await received.promise;
-  deadline.abort();
-  assert.equal(await decision, 'review_timeout', 'overdue review returns to manual approval');
-  broker.endTurn('review');
-  broker.beginTurn('review', '00000000-0000-4000-8000-000000000005');
-  response.writeHead(200, { 'content-type': 'text/event-stream' });
-  response.end('data: {"choices":[{"delta":{"content":"ALLOW"},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n');
-  assert.equal(await completion, 'ALLOW', 'already dispatched work finishes instead of producing a disconnected estimate');
-  assert.equal(await decision, 'review_timeout', 'late ALLOW never authorizes an action');
-  assert.equal(disconnected, false);
-  assert.equal(headers.length, 1);
-  assert.equal(headers[0].get('x-stashbase-agent-turn-id'), turnId);
-  assert.equal(body.max_tokens, 256, 'permission classification has a bounded output budget');
-});
-
-for (const stop of ['deadline', 'shutdown'] as const) {
-  test(`a dispatched permission review cannot outlive its ${stop}`, async (t) => {
-    const deadline = new AbortController();
-    const timeout = AbortSignal.timeout.bind(AbortSignal);
-    t.mock.method(AbortSignal, 'timeout', (ms: number) => ms === 30_000 ? deadline.signal : timeout(ms));
-    const received = deferred<void>();
-    const broker = new HostedAgentBroker({
-      accessToken: async () => 'fixture-token',
-      fetch: async (_url, init) => new Promise((_resolve, reject) => {
-        init?.signal?.addEventListener('abort', () => reject(init.signal?.reason), { once: true });
-        received.resolve();
-      }),
-      upstreamUrl: 'https://gateway.invalid', clientVersion: () => 'fixture',
-    });
-    await broker.start();
-    t.after(() => broker.close());
-    broker.runtime('review');
-    broker.beginTurn('review', '00000000-0000-4000-8000-000000000004');
-    const result = assert.rejects(broker.complete('review', { profile: 'stashbase-agent-default' }, []));
-    await received.promise;
-    if (stop === 'deadline') deadline.abort();
-    else await broker.close();
-    await result;
-  });
-}
-
-test('an expired permission decision does not retry a rejected authentication attempt', async (t) => {
-  const response = deferred<Response>();
-  const received = deferred<void>();
-  let authentications = 0;
-  const broker = new HostedAgentBroker({
-    accessToken: async () => { authentications++; return 'fixture-token'; },
-    fetch: async () => { received.resolve(); return response.promise; },
-    upstreamUrl: 'https://gateway.invalid', clientVersion: () => 'fixture',
-  });
-  await broker.start();
-  t.after(() => broker.close());
-  broker.runtime('review');
-  broker.beginTurn('review', '00000000-0000-4000-8000-000000000004');
-  const decision = new AbortController();
-  const result = assert.rejects(broker.complete('review', { profile: 'stashbase-agent-default' }, [], decision.signal));
-  await received.promise;
-  decision.abort();
-  response.resolve(new Response('{}', { status: 401 }));
-  await result;
-  assert.equal(authentications, 1);
-});
-
 test('hosted broker adapts inline PDFs without changing image bytes, text, tools, or other file parts', async (t) => {
   let forwarded: Record<string, unknown> | undefined;
   const broker = new HostedAgentBroker({
@@ -928,25 +716,6 @@ test('broker retains the original socket cause when an already-streaming model r
   assert.match(JSON.stringify(diagnostic.causes), /ECONNRESET/);
   assert.match(diagnostic.message, /"stream_ended":false/);
 });
-
-for (const [reason, ending] of [
-  ['output limit', 'data: {"choices":[{"delta":{},"finish_reason":"length"}]}\n\ndata: [DONE]\n\n'],
-  ['lost stream', 'data: {"choices":[{"delta":{},"finish_reason":"stop"}]}\n\n'],
-  ['missing finish', 'data: [DONE]\n\n'],
-] as const) {
-  test(`a permission review ending with ${reason} cannot authorize an action`, async (t) => {
-    const broker = new HostedAgentBroker({ accessToken: async () => 'fixture',
-      clientVersion: () => '2.16.0', upstreamUrl: 'https://gateway.invalid/v1/agent/chat/completions',
-      fetch: async () => new Response('data: {"choices":[{"delta":{"content":"ALLOW"}}]}\n\n' + ending),
-    });
-    t.after(() => broker.close());
-    await broker.start();
-    broker.runtime('incomplete');
-    broker.beginTurn('incomplete', '00000000-0000-4000-8000-000000000111');
-    await assert.rejects(broker.complete('incomplete', { profile: 'main' }, []),
-      /output limit|did not finish completely/);
-  });
-}
 
 const image = { type: 'image_url', image_url: { url: 'data:image/png;base64,aGVsbG8=' } };
 for (const [name, messages, stop] of [

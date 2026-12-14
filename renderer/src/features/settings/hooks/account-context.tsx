@@ -11,9 +11,11 @@
  */
 'use client';
 
-import { createContext, useContext } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
+import { createContext, useCallback, useContext } from 'react';
 
 import type { AccountPort } from '@/features/settings/application/ports';
+import { settingsQueryKeys } from '@/features/settings/application/queries';
 import { type AccountViewModel } from '@/features/settings/hooks/use-account';
 
 export const AccountContext = createContext<AccountViewModel | null>(null);
@@ -35,4 +37,11 @@ export function useAccountPort(): AccountPort {
   const port = useContext(AccountPortContext);
   if (port === null) throw new Error('useAccountPort requires an AccountProvider above it');
   return port;
+}
+
+export function useRefreshAgentAllowance() {
+  const client = useQueryClient();
+  return useCallback(() => {
+    void client.invalidateQueries({ queryKey: settingsQueryKeys.agentAllowance });
+  }, [client]);
 }

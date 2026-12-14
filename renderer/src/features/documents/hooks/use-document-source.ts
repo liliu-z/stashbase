@@ -6,6 +6,7 @@ import type { DocumentRuntime } from '@/features/documents/application/document-
 import type { DocumentSourcePort } from '@/features/documents/application/ports';
 import { documentSourceQuery } from '@/features/documents/application/queries';
 import type { DocumentConflictResolution } from '@/features/documents/domain/document';
+import { isScopeLostError } from '@/shared/domain/feature-error';
 
 import { useDocumentRefresh } from './use-document-refresh';
 import { usePreparedRead } from './use-prepared-read';
@@ -23,7 +24,7 @@ export function useDocumentSource(
   const query = documentSourceQuery(api, runtime.scope);
   const prepared = usePreparedRead(query.queryKey);
   const source = useQuery({ ...query, refetchOnMount: !prepared });
-  useDocumentRefresh(active, source.refetch, prepared);
+  useDocumentRefresh(active && !isScopeLostError(source.error), source.refetch, prepared);
 
   const resolvingConflict =
     editor?.save.kind === 'conflict' && editor.save.conflict.resolving !== null;

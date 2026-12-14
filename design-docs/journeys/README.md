@@ -30,7 +30,7 @@ Entry and setup failures keep existing files and the unsent idea; recovery resum
 
 ### Flow
 
-Select or create a folder, or copy a project from the Gallery → enter → work → optionally
+Select or create a folder (optionally assembling one or more Gallery modules) → enter → work → optionally
 remove registration.
 
 ### Required Results
@@ -178,20 +178,8 @@ Rotation retires superseded credentials.
 
 ## J09: Prepare and hand off a bug report
 
-### Flow
-
-Open reporting from native Help → describe and review artifacts → prepare an
-approved snapshot → copy to Downloads → optionally open GitHub.
-
-### Required Results
-
-Preview is not selection. Preparation uses exactly approved inputs; the user completes
-submission. Reporting remains available when the main workspace is impaired.
-
-### Failure and Recovery
-
-An unsafe artifact does not discard the rest of the draft. Closing discards temporary
-work; completed Downloads copies remain available.
+**Retired.** The built-in bug-report review window and artifact staging flow were
+removed. Native **Help -> Report an Issue** opens the GitHub issue tracker directly.
 
 **Capabilities:** [Account and Settings](../capabilities/account-settings.md).
 
@@ -253,33 +241,38 @@ completeness, grounding, and link quality require real-agent evaluation.
 
 **Evidence:** [J12](../../code-review/journey-coverage.md#j12-build-wiki-pages).
 
-## J13: Download a ready-made Wiki from the Gallery
+## J13: Use a module from the Gallery
 
 ### Flow
 
-Browse Gallery → inspect its single cover and introduction → Make a copy → confirm
-the folder name and location → enter.
+Browse Gallery → inspect a module's single cover and introduction → Use in new project → confirm
+the folder name, location, and optional additional modules → enter.
 
 ### Required Results
 
-Browsing requires no project/account. A Gallery download counts once when a new
-local copy is successfully published and registered, before window entry. Retry,
-cancellation before publication, failed acquisition, opening an existing folder,
-and ordinary GitHub imports do not count. Another completed copy counts again.
-Reporting follows the usage-statistics preference and never blocks acquisition;
+Browsing requires no project/account. Gallery lists pluggable modules rather than
+monolithic per-profession project repositories. A module download counts once per
+selected module when a new local project is successfully assembled and registered,
+before window entry. Retry, cancellation before publication, failed acquisition,
+opening an existing folder, and creating a zero-module starter project do not count.
+Reporting follows the usage-statistics preference and never blocks creation;
 public totals describe received completions, not unique users or subsequent use.
-An unlisted template's pending report must not block reports for other templates.
-Project entries show one cover and an
-introduction, without a generating prompt or thumbnail strip. Make a copy asks for
-the folder name and location before downloading and never shows the repository URL. Use the current catalog
-entry and shared project-entry rules; a withdrawn
-entry cannot still be copied.
+An unlisted module's pending report must not block reports for other modules.
+Module entries show one cover and an introduction without a generating prompt or
+thumbnail strip. **Use in new project** opens the shared Create project dialog with
+that module pre-selected (allowing additional modules to be checked or unchecked)
+and downloads nothing until confirmed. Selected modules are laid out directly at the
+project root beside the shared starter context, linked via `@<dir>/AGENTS.md` from
+root `AGENTS.md`, and surfaced inside the unified root `README.md` Project Guide
+without writing hidden metadata files. Use the current catalog entry and shared
+project-entry rules; a withdrawn module cannot still be assembled.
 
 ### Failure and Recovery
 
-Keep usable offline catalog content and offer retry after loading, screenshot, or
-image failure. A registered copy survives failed entry and can be reopened without
-downloading again.
+Keep usable offline catalog content and offer retry after loading or cover image
+failure. Zero-module project creation remains available offline even when the Gallery
+index is unavailable. A registered project survives failed entry and can be reopened
+without downloading again.
 
 **Capabilities:** [Project Entry](../capabilities/project-entry.md).
 

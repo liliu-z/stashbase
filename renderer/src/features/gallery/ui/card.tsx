@@ -13,11 +13,8 @@ import { GalleryImage } from './image';
  * and a second target inside it would only invite a copy nobody has read about
  * yet. Taking a copy is a decision the entry page asks for.
  *
- * A shelf is scanned, so at rest each card shows the picture, its category as
- * a small line above its name, and nothing else — a wall of paragraphs is a
- * list, not a shelf. The category sits above the name rather than beside it,
- * so the name keeps the whole width and truncates only when it must, and every
- * card's band is the same height whatever the name's length. The band sits
+ * A shelf is scanned, so at rest each card shows the picture and its name,
+ * and nothing else — a wall of paragraphs is a list, not a shelf. The band sits
  * below the picture, not over it, because the cover is drawn to the frame's
  * 16:9 and shows the project's output edge to edge; the name is the band's job,
  * so the cover never carries it. The description is one pointer or one Tab
@@ -55,10 +52,9 @@ export function GalleryCard({
           />
         )}
       </span>
-      <span className="relative flex flex-col gap-1 bg-surface-3 px-4 py-3">
-        <span className="text-caption text-muted-foreground capitalize">{entry.category}</span>
+      <span className="relative flex flex-1 flex-col bg-surface-3 px-4 py-3">
         <span
-          className="-mt-0.5 block min-w-0 truncate text-body font-medium text-foreground"
+          className="line-clamp-2 min-w-0 text-body font-medium text-foreground"
           title={entry.name}
         >
           {entry.name}

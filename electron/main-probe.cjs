@@ -1,8 +1,33 @@
 const { randomUUID } = require('node:crypto');
 const fs = require('node:fs');
 const http = require('node:http');
+const net = require('node:net');
 const os = require('node:os');
 const path = require('node:path');
+
+/** Exit code emitted by `server/index.ts` on unrecoverable `EADDRINUSE` /
+ * `EACCES` bind failures. Must match `SERVER_PORT_BIND_EXIT_CODE` in
+ * `shared/port-arg.ts`. */
+const SERVER_PORT_BIND_EXIT_CODE = 48;
+
+/** Ask the OS for an unused IPv4 loopback port (also avoiding Windows
+ * excluded port ranges that reject fixed ports with EACCES). */
+function reserveAvailablePort(host = '127.0.0.1') {
+  return new Promise((resolve, reject) => {
+    const server = net.createServer();
+    server.unref();
+    server.once('error', reject);
+    server.listen(0, host, () => {
+      const address = server.address();
+      const port = typeof address === 'object' && address ? address.port : 0;
+      server.close((closeErr) => {
+        if (closeErr) reject(closeErr);
+        else if (!port) reject(new Error('Could not reserve an available local port.'));
+        else resolve(port);
+      });
+    });
+  });
+}
 
 /** Capture only the tail of Electron's own host log after a startup/crash
  * failure, including failures that happened before the host collector loaded. */
@@ -87,9 +112,12 @@ async function probeServerHealth(port, timeoutMs, expected) {
     transient: health.connected,
     ...evidence, probe_result: health.result };
   evidence.probe_http_status = health.statusCode;
+  const stashbase = health.statusCode === 200
+    && health.result !== 'invalid_json'
+    && Boolean(health.body && typeof health.body === 'object' && health.body.app === 'stashbase');
   const mismatch = serverHealthMismatch(health.body, expected);
   if (health.statusCode === 200 && health.result !== 'invalid_json' && !mismatch) {
-    return { compatible: true, occupied: true, transient: false,
+    return { compatible: true, occupied: true, transient: false, stashbase: true,
       ...evidence, probe_result: 'ready',
       ...(typeof health.body.instanceId === 'string'
         && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(health.body.instanceId)
@@ -103,7 +131,7 @@ async function probeServerHealth(port, timeoutMs, expected) {
   const result = health.statusCode !== 200 ? 'http_error'
     : health.result === 'invalid_json' ? 'invalid_json'
       : mismatch === 'ok' ? 'not_ready' : 'identity_mismatch';
-  return { compatible: false, occupied: true, transient: false,
+  return { compatible: false, occupied: true, transient: false, stashbase,
     ...evidence, probe_result: result, ...(mismatch && ['identity_mismatch', 'not_ready'].includes(result)
       ? { probe_mismatch: mismatch } : {}) };
 }
@@ -146,15 +174,26 @@ function createServerChildEnvironment({
   return environment;
 }
 
+function isStashBaseProbe(result) {
+  return Boolean(result?.compatible || result?.stashbase);
+}
+
 /** Resolve port ownership before launch, then wait for that launch alone.
  * A watch/shell wrapper may have a different PID from its listener, so the
- * health response carries a non-secret instance ID inherited by the server. */
+ * health response carries a non-secret instance ID inherited by the server.
+ * When `reserveFallbackPort` is supplied (no explicit `--port`), a foreign
+ * listener or bind failure on the preferred port falls back to an available
+ * loopback port instead of blocking startup. A live StashBase listener never
+ * triggers a competing fallback bind. */
 async function startServer({
   packaged,
   port,
   probe,
   spawn,
   probeOptions,
+  reserveFallbackPort,
+  maxFallbackAttempts = 3,
+  onPortSelected = () => {},
   onReady = () => {},
   onStage = () => {},
   timeoutMs = serverStartupTimeoutMs({ packaged }),
@@ -163,77 +202,126 @@ async function startServer({
   sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
 }) {
   onStage('arbitration');
-  let existing = await waitForStableServerProbe(probe, probeOptions);
-  if (existing.compatible && !packaged) { onReady(existing); return null; }
-  if (packaged && existing.compatible) {
+  let activePort = port;
+  let fallbackUsed = false;
+  const canFallback = typeof reserveFallbackPort === 'function';
+  const probeAt = (targetPort, instanceId, probeTimeoutMs) => (
+    probe(instanceId, probeTimeoutMs, targetPort)
+  );
+  let existing = await waitForStableServerProbe(() => probeAt(activePort), probeOptions);
+  if (existing.compatible && !packaged) {
+    onPortSelected(activePort, false);
+    onReady(existing, activePort);
+    return null;
+  }
+  if (packaged && isStashBaseProbe(existing)) {
     // A replacement launch can begin while the prior Electron instance is
-    // still waiting for its owned server to finish shutdown. Binding now
-    // would fail with EADDRINUSE: the old server has a live parent and must
-    // not be reclaimed as an orphan. Wait for the owner to release the port.
+    // still waiting for its owned server to finish shutdown (including across
+    // version updates whose install path changes). Binding now would fail with
+    // EADDRINUSE: the old server has a live parent and must not be reclaimed as
+    // an orphan. Wait for the owner to release the port.
     const deadline = now() + handoffTimeoutMs;
     while (existing.occupied && now() < deadline) {
       await sleep(Math.min(150, Math.max(0, deadline - now())));
-      existing = await probe();
+      existing = await probeAt(activePort);
     }
-    if (existing.occupied) {
+    if (existing.occupied && isStashBaseProbe(existing)) {
       throw new Error(
-        `Port ${port} is still held by a previous StashBase instance. `
+        `Port ${activePort} is still held by a previous StashBase instance. `
         + 'Quit that instance and reopen StashBase.',
       );
     }
   }
   if (existing.occupied && !existing.compatible && !existing.transient) {
-    throw new Error(
-      `Port ${port} is already in use by another local service, so this StashBase build cannot start its server.\n`
-      + `Quit the other StashBase/app using http://127.0.0.1:${port}, then reopen StashBase.`,
-    );
+    if (isStashBaseProbe(existing)) {
+      throw new Error(
+        `Port ${activePort} is already in use by another StashBase instance, so this StashBase build cannot start its server.\n`
+        + `Quit the other StashBase using http://127.0.0.1:${activePort}, then reopen StashBase.`,
+      );
+    }
+    if (canFallback) {
+      activePort = await reserveFallbackPort();
+      fallbackUsed = true;
+    } else {
+      throw new Error(
+        `Port ${activePort} is already in use by another local service, so this StashBase build cannot start its server.\n`
+        + `Quit the other StashBase/app using http://127.0.0.1:${activePort}, then reopen StashBase.`,
+      );
+    }
   }
   // A persistently unresponsive listener may be a wedged orphan. Let the
   // child arbitrate EADDRINUSE: it alone verifies the entry path and missing
   // parent before reclaiming, and leaves live or foreign listeners alone.
-  const instanceId = randomUUID();
-  onStage('spawn', { process_start_id: instanceId, host_instance_id: instanceId });
-  const child = spawn(instanceId);
-  onStage('waiting_ready');
-  let spawnError = null;
-  const onError = (error) => { spawnError = error; };
-  child.on('error', onError);
-  const startedAt = now();
-  const deadline = startedAt + timeoutMs;
-  let probeCount = 0;
-  let lastProbe = {};
-  try {
-    while (now() < deadline) {
-      const probeStartedAt = now();
-      // Port arbitration needs a quick answer, but an owned child may be
-      // contended while booting. Do not repeatedly abandon a healthy response
-      // at the arbitration budget; keep every probe inside the startup deadline.
-      const health = await probe(instanceId, Math.min(1000, Math.max(1, deadline - now())));
-      probeCount += 1;
-      lastProbe = {
-        probe_duration_ms: health.probe_duration_ms ?? Math.max(0, now() - probeStartedAt),
-        ...(health.probe_result ? { probe_result: health.probe_result } : {}),
-        ...(health.probe_http_status ? { probe_http_status: health.probe_http_status } : {}),
-        ...(health.probe_mismatch ? { probe_mismatch: health.probe_mismatch } : {}),
-      };
-      if (spawnError) throw new Error(`server spawn failed: ${spawnError.message}`);
-      if (child.exitCode != null || child.signalCode != null) {
-        const detail = child.exitCode != null
-          ? `server exited with code ${child.exitCode}`
-          : `server exited with signal ${child.signalCode}`;
-        throw new Error(`${detail} before reporting healthy on :${port}`);
+  let fallbackRetriesRemaining = canFallback ? Math.max(0, maxFallbackAttempts) : 0;
+  for (;;) {
+    onPortSelected(activePort, fallbackUsed);
+    const instanceId = randomUUID();
+    onStage('spawn', {
+      process_start_id: instanceId,
+      host_instance_id: instanceId,
+      ...(fallbackUsed ? { reason: 'port_fallback' } : {}),
+    });
+    const child = spawn(instanceId, activePort);
+    onStage('waiting_ready');
+    let spawnError = null;
+    const onError = (error) => { spawnError = error; };
+    child.on('error', onError);
+    const startedAt = now();
+    const deadline = startedAt + timeoutMs;
+    let probeCount = 0;
+    let lastProbe = {};
+    let bindRetry = false;
+    try {
+      while (now() < deadline) {
+        const probeStartedAt = now();
+        // Port arbitration needs a quick answer, but an owned child may be
+        // contended while booting. Do not repeatedly abandon a healthy response
+        // at the arbitration budget; keep every probe inside the startup deadline.
+        const health = await probeAt(activePort, instanceId, Math.min(1000, Math.max(1, deadline - now())));
+        probeCount += 1;
+        lastProbe = {
+          probe_duration_ms: health.probe_duration_ms ?? Math.max(0, now() - probeStartedAt),
+          ...(health.probe_result ? { probe_result: health.probe_result } : {}),
+          ...(health.probe_http_status ? { probe_http_status: health.probe_http_status } : {}),
+          ...(health.probe_mismatch ? { probe_mismatch: health.probe_mismatch } : {}),
+        };
+        if (spawnError) throw new Error(`server spawn failed: ${spawnError.message}`);
+        if (child.exitCode != null || child.signalCode != null) {
+          if (child.exitCode === SERVER_PORT_BIND_EXIT_CODE && canFallback && fallbackRetriesRemaining > 0) {
+            bindRetry = true;
+            break;
+          }
+          const detail = child.exitCode != null
+            ? `server exited with code ${child.exitCode}`
+            : `server exited with signal ${child.signalCode}`;
+          throw new Error(`${detail} before reporting healthy on :${activePort}`);
+        }
+        if (health.compatible) { onReady(health, activePort); return child; }
+        await sleep(Math.min(150, Math.max(0, deadline - now())));
       }
-      if (health.compatible) { onReady(health); return child; }
-      await sleep(Math.min(150, Math.max(0, deadline - now())));
+      if (!bindRetry) {
+        throw new Error(`server did not come up on :${activePort} within ${timeoutMs / 1000}s`);
+      }
+    } catch (error) {
+      throw Object.assign(error, { startupContext: {
+        process_start_id: instanceId, elapsed_ms: Math.max(0, now() - startedAt),
+        probe_count: probeCount, ...lastProbe,
+      } });
+    } finally {
+      child.removeListener('error', onError);
     }
-    throw new Error(`server did not come up on :${port} within ${timeoutMs / 1000}s`);
-  } catch (error) {
-    throw Object.assign(error, { startupContext: {
-      process_start_id: instanceId, elapsed_ms: Math.max(0, now() - startedAt),
-      probe_count: probeCount, ...lastProbe,
-    } });
-  } finally {
-    child.removeListener('error', onError);
+    if (!fallbackUsed) {
+      const current = await probeAt(port);
+      if (current?.occupied && isStashBaseProbe(current)) {
+        throw new Error(
+          `Port ${port} is still held by a previous StashBase instance. `
+          + 'Quit that instance and reopen StashBase.',
+        );
+      }
+    }
+    fallbackRetriesRemaining -= 1;
+    activePort = await reserveFallbackPort();
+    fallbackUsed = true;
   }
 }
 
@@ -300,10 +388,12 @@ function readDevelopmentExternalFileToken(homeDir = os.homedir()) {
 }
 
 module.exports = {
+  SERVER_PORT_BIND_EXIT_CODE,
   probeServerHealth,
   readDevelopmentExternalFileToken,
   requestJson,
   readServerLogTail,
+  reserveAvailablePort,
   createServerArguments,
   createServerSpawn,
   createServerChildEnvironment,

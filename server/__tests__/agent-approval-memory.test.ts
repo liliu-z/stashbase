@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { AgentApprovalGate } from '../agent-approval-gate.ts';
 import {
   commandSessionKey,
   externalDirectoryScope,
+  fileReadSessionKey,
   SessionApprovalMemory,
   webHostScope,
 } from '../agent-approval-memory.ts';
@@ -48,14 +50,46 @@ test('SessionApprovalMemory matches granted command families, directories, hosts
   assert.equal(memory.isAllowed({ kind: 'web-host', host: 'docs.python.org' }), true);
   assert.equal(memory.isAllowed({ kind: 'web-host', host: 'evil.example' }), false);
 
-  // Project moves and deletes stay distinct.
-  memory.grant({ kind: 'project-moves' });
-  assert.equal(memory.isAllowed({ kind: 'project-moves' }), true);
-  assert.equal(memory.isAllowed({ kind: 'project-deletes' }), false);
+  // Project moves and deletes share one destructive project bucket.
+  memory.grant({ kind: 'project-destructive' });
+  assert.equal(memory.isAllowed({ kind: 'project-destructive' }), true);
 
   // Clearing on mode switch revokes everything.
   memory.clear();
   assert.equal(memory.isAllowed(pytestB), false);
-  assert.equal(memory.isAllowed({ kind: 'project-moves' }), false);
+  assert.equal(memory.isAllowed({ kind: 'project-destructive' }), false);
   assert.equal(memory.isAllowed({ kind: 'web-host', host: 'docs.python.org' }), false);
+
+  // Sensitive paths are allow-once only and never produce a session memory key.
+  assert.equal(fileReadSessionKey('/project/.env', '/project', false), null);
+  assert.equal(fileReadSessionKey('/home/user/.ssh/id_rsa', '/project', false), null);
+});
+
+test('AgentApprovalGate settles each request once, honors AbortSignal, and drains matching cards on Turbo', () => {
+  const gate = new AgentApprovalGate<{ name: string; resolved: string[] }>();
+  const aborted: string[] = [];
+  const controller = new AbortController();
+  const a = { name: 'Bash', resolved: [] as string[] };
+  const q = { name: 'AskUserQuestion', resolved: [] as string[] };
+  const b = { name: 'Write', resolved: [] as string[] };
+
+  gate.grant({ kind: 'project-destructive' });
+  gate.add('a', a, { signal: controller.signal, onAbort: () => aborted.push('a') });
+  gate.add('q', q);
+  gate.add('b', b);
+
+  controller.abort();
+  assert.deepEqual(aborted, ['a']);
+  assert.equal(gate.take('a'), null);
+
+  const approved: string[] = [];
+  gate.switchToTurbo(
+    (entry) => approved.push(entry.name),
+    (entry) => entry.name !== 'AskUserQuestion',
+  );
+  assert.deepEqual(approved, ['Write']);
+  assert.equal(gate.isAllowed({ kind: 'project-destructive' }), false);
+  assert.equal(gate.size, 1);
+  assert.equal(gate.take('q')?.name, 'AskUserQuestion');
+  assert.equal(gate.size, 0);
 });

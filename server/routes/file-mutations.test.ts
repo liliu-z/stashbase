@@ -1,5 +1,5 @@
 import '../__tests__/isolated-home.ts';
-import { mountFileOperationReceipts } from './file-operations.ts';
+import { mountFileOperationReceipts } from './file-mutations.ts';
 import { withWindowContext } from '../http.ts';
 import assert from "node:assert/strict";
 import fs from "node:fs";

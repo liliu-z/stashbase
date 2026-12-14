@@ -26,8 +26,6 @@ import { readProjectFile } from './project-file-reader.ts';
 import { applyRenamePlanAsync, planRenameLinksAsync, type RenameEntry } from './links.ts';
 import { errorCode, logger } from './log.ts';
 import { noteTreeChanged } from './watcher.ts';
-import { isWriteDiagnosticActive, writeDiagnosticEvidence, writeDiagnosticStep } from './write-diagnostic-context.ts';
-import { writeDiagnosticTextMetrics } from './write-diagnostic-text.ts';
 import { fileChanged } from './text-file-transaction.ts';
 
 const log = logger('project-file-mutations');
@@ -38,10 +36,8 @@ export async function writeProjectFile(
   opts: { baseVersion?: string } = {},
 ): Promise<{ path: string; version?: string; indexWarning?: string; changed: boolean }> {
   const target = await normalizeProjectFilePath(rawPath);
-  writeDiagnosticStep('validation', 'validate_write_target_and_text', () => {
-    validateProjectWritableFolderRel(target.folderRel);
-    validateProjectTextMutation(content);
-  }, { content: writeDiagnosticTextMetrics(content) });
+  validateProjectWritableFolderRel(target.folderRel);
+  validateProjectTextMutation(content);
   return runWithFolderRoot(target.folderRoot, async () => {
     const result = await saveTextFileContent(target.folderRel, content, opts);
     return { path: target.abs, version: result.version, indexWarning: result.indexWarning, changed: result.changed };
@@ -55,61 +51,34 @@ export async function editProjectFile(
   opts: { replaceAll?: boolean; baseVersion?: string } = {},
 ): Promise<{ path: string; replacements: number; version?: string; indexWarning?: string; changed: boolean }> {
   const current = await readProjectFile(rawPath);
-  const { next, replacements } = writeDiagnosticStep('edit_match', 'match_edit_text', () => {
-    if (current.derived) {
-      throw routeError('edit_file cannot edit derived PDF, DOCX, XLSX or ODS text; create or edit a UTF-8 text source file instead', 415, 'UNSUPPORTED_FORMAT');
-    }
-    if (current.readOnly) {
-      throw routeError(
-        `edit_file cannot edit read-only ${current.encoding ?? 'non-UTF-8'} files; StashBase only edits UTF-8 text files`,
-        415,
-        'UNSUPPORTED_ENCODING',
-      );
-    }
-    if (opts.baseVersion !== undefined && opts.baseVersion !== current.version) {
-      throw fileChanged(current.version ?? null);
-    }
-    const count = oldText ? countOccurrences(current.content, oldText) : Number(current.content === '');
-    // These comparisons explain a refused literal edit; they never authorize a
-    // replacement or retain either string in the diagnostic attachment.
-    let normalizedCounts: Record<string, number> | null = null;
-    if (count === 0 && oldText && isWriteDiagnosticActive()) {
-      const normalizeLines = (text: string) => text.replace(/\r\n?/g, '\n');
-      const sourceNfc = current.content.normalize('NFC');
-      const needleNfc = oldText.normalize('NFC');
-      normalizedCounts = {
-        nfc: countOccurrences(sourceNfc, needleNfc),
-        line_endings: countOccurrences(normalizeLines(current.content), normalizeLines(oldText)),
-        nfc_and_line_endings: countOccurrences(normalizeLines(sourceNfc), normalizeLines(needleNfc)),
-      };
-    }
-    writeDiagnosticEvidence('edit_match_result', {
-      match_count: count,
-      replace_all: opts.replaceAll === true,
-      comparison: 'literal_utf16',
-      normalization_applied: 'none',
-      diagnostic_normalized_match_counts: normalizedCounts,
-      source: writeDiagnosticTextMetrics(current.content),
-      old_text: writeDiagnosticTextMetrics(oldText),
-      new_text: writeDiagnosticTextMetrics(newText),
-      read_version: current.version ?? null,
-      request_version: opts.baseVersion ?? null,
-    });
-    if (!oldText) {
-      if (count === 0) throw routeError('empty old_text only matches an empty file. Read the current file and copy the exact text to replace.', 409, 'EDIT_MISMATCH');
-      return { next: newText, replacements: 1 };
-    }
-    if (count === 0) {
-      throw routeError('old_text not found. Read the current file and copy a literal excerpt, including whitespace and line endings.', 409, 'EDIT_MISMATCH');
-    }
-    if (!opts.replaceAll && count > 1) {
-      throw routeError('old_text matched multiple times. Include surrounding text to match one occurrence. Set replace_all=true only to change every match.', 409, 'EDIT_AMBIGUOUS');
-    }
-    return {
-      next: opts.replaceAll ? current.content.split(oldText).join(newText) : current.content.replace(oldText, () => newText),
-      replacements: opts.replaceAll ? count : 1,
-    };
-  });
+  if (current.derived) {
+    throw routeError('edit_file cannot edit derived PDF, DOCX, XLSX or ODS text; create or edit a UTF-8 text source file instead', 415, 'UNSUPPORTED_FORMAT');
+  }
+  if (current.readOnly) {
+    throw routeError(
+      `edit_file cannot edit read-only ${current.encoding ?? 'non-UTF-8'} files; StashBase only edits UTF-8 text files`,
+      415,
+      'UNSUPPORTED_ENCODING',
+    );
+  }
+  if (opts.baseVersion !== undefined && opts.baseVersion !== current.version) {
+    throw fileChanged(current.version ?? null);
+  }
+  const count = oldText ? countOccurrences(current.content, oldText) : Number(current.content === '');
+  let next: string;
+  let replacements: number;
+  if (!oldText) {
+    if (count === 0) throw routeError('empty old_text only matches an empty file. Read the current file and copy the exact text to replace.', 409, 'EDIT_MISMATCH');
+    next = newText;
+    replacements = 1;
+  } else if (count === 0) {
+    throw routeError('old_text not found. Read the current file and copy a literal excerpt, including whitespace and line endings.', 409, 'EDIT_MISMATCH');
+  } else if (!opts.replaceAll && count > 1) {
+    throw routeError('old_text matched multiple times. Include surrounding text to match one occurrence. Set replace_all=true only to change every match.', 409, 'EDIT_AMBIGUOUS');
+  } else {
+    next = opts.replaceAll ? current.content.split(oldText).join(newText) : current.content.replace(oldText, () => newText);
+    replacements = opts.replaceAll ? count : 1;
+  }
   const written = await writeProjectFile(rawPath, next, { baseVersion: opts.baseVersion ?? current.version });
   return { ...written, replacements };
 }

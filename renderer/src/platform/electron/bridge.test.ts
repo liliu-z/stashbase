@@ -30,7 +30,6 @@ const windowLifecycle = {
   setAppearance: async () => undefined,
 };
 const textServices = {
-  listFonts: async () => ({ ok: true as const, families: [] }),
   spellcheckLanguages: async () => ({ ok: true as const, languages: [] }),
 };
 const runtime = { serverOrigin: 'http://127.0.0.1:8090' };

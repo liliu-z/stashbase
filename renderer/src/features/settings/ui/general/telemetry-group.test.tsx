@@ -3,7 +3,7 @@ import { act, cleanup, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, expect, it, vi } from 'vite-plus/test';
 
-import type { TelemetryPort } from '@/features/settings/application/telemetry-port';
+import type { TelemetryPort } from '@/features/settings/application/ports';
 import { withQueryClient } from '@/test/query';
 
 import { TelemetryGroup } from './telemetry-group';

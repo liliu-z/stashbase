@@ -46,7 +46,7 @@ export function appDependencies(overrides: Partial<AppDependencies> = {}): AppDe
       agentRuntimeApi: agentRuntimePort(),
       appearanceApi: appearancePort(),
       setAppearance: async () => undefined,
-      systemTextApi: { listFonts: async () => [], spellcheckLanguages: async () => [] },
+      systemTextApi: { spellcheckLanguages: async () => [] },
       telemetryApi: {
         load: async () => ({ enabled: true, available: false }),
         update: async (change) => ({

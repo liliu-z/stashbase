@@ -18,7 +18,9 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const {
+  SERVER_PORT_BIND_EXIT_CODE,
   readServerLogTail,
+  reserveAvailablePort,
   createServerArguments,
   createServerSpawn,
   createServerChildEnvironment,
@@ -27,12 +29,6 @@ const {
   requestJson,
   startServer,
 } = require('./main-probe.cjs');
-const { createBugReportService } = require('./bug-report-service.cjs');
-const { collectBugReportDiagnostics } = require('./bug-report-diagnostics.cjs');
-const { collectRedactedApplicationLog, readApplicationLogTail } = require('./bug-report-log.cjs');
-const { captureWindowScreenshot } = require('./bug-report-screenshot.cjs');
-const { createBugReportHandoff } = require('./bug-report-handoff.cjs');
-const { createBugReportReviewWindow } = require('./bug-report-review-window.cjs');
 const { createUpdateInstaller } = require('./update-install-strategy.cjs');
 const { createUpdateManager, createStoreVersionChecker } = require('./update-manager.cjs');
 const { createWindowLifecycleUpdateBarrier } = require('./update-window-barrier.cjs');
@@ -77,7 +73,9 @@ function parsePortArg(argv, fallback) {
   }
   return fallback;
 }
-const SERVER_PORT = parsePortArg(process.argv.slice(1), 8090);
+const DEFAULT_SERVER_PORT = 8090;
+const EXPLICIT_SERVER_PORT = parsePortArg(process.argv.slice(1), null);
+let SERVER_PORT = EXPLICIT_SERVER_PORT ?? DEFAULT_SERVER_PORT;
 
 function statIsFile(file) {
   try { return fs.statSync(file).isFile(); } catch { return false; }
@@ -110,9 +108,9 @@ function getServerLogPath() {
 
 function appendServerLogHint(message) {
   const logPath = getServerLogPath();
-  const tail = logPath ? readApplicationLogTail({ filePath: logPath, maxBytes: 5000 }) : null;
-  return tail?.text
-    ? `${message}\n\nRecent server log:\n${tail.text}`
+  const tail = logPath ? readServerLogTail(logPath, 5000) : null;
+  return tail
+    ? `${message}\n\nRecent server log:\n${tail}`
     : message;
 }
 
@@ -131,9 +129,12 @@ function stopSpawnedServer(proc) {
 // systems — pointing the renderer at 127.0.0.1 sidesteps the silent
 // "can't connect" race.
 const SERVER_HOST = '127.0.0.1';
-const SERVER_URL = `http://${SERVER_HOST}:${SERVER_PORT}`;
 const USE_DEV_VITE = !app.isPackaged && process.env.STASHBASE_DEV_VITE === '1';
-const RENDERER_ORIGIN = USE_DEV_VITE ? SERVER_URL : APP_ORIGIN;
+const ALLOW_PORT_FALLBACK = EXPLICIT_SERVER_PORT === null && !USE_DEV_VITE;
+function serverUrl() {
+  return `http://${SERVER_HOST}:${SERVER_PORT}`;
+}
+const RENDERER_ORIGIN = USE_DEV_VITE ? serverUrl() : APP_ORIGIN;
 const SERVER_PROTOCOL_VERSION = 1;
 const SERVER_SHUTDOWN_TOKEN = crypto.randomBytes(32).toString('hex');
 const OAUTH_RETURN_TOKEN = crypto.randomBytes(32).toString('hex');
@@ -158,26 +159,15 @@ process.on('uncaughtExceptionMonitor', (error) => nativeDiagnostics.record(error
 attachChildProcessDiagnostics(app, { appSessionId, hostInstanceId: () => hostInstanceId,
   record: (...args) => nativeDiagnostics.record(...args) });
 let serverProc = null;
+let readyServerProc = null;
 let serverStartPromise = null;
 let preparationStorageWarning = null;
 let authNetworkBridge = null;
 const mainWindows = new Set();
 let quitRequested = false;
-const bugReportReviewWindows = new Set();
-const bugReportReviewDraftBySender = new Map();
 const windowRegistry = createWindowRegistry({ platform: process.platform });
 const replacementWindowCapabilities = new WeakMap();
-let projectFolderDialogCapability = null;
-let projectLifecycleCapability = null;
-let workspaceSessionCapability = null;
-let windowLifecycleCapability = null;
-let externalNavigationCapability = null;
-let externalFilesCapability = null;
-let updatesCapability = null;
-let textServicesCapability = null;
-let speechCaptureCapability = null;
-let notificationsCapability = null;
-let scheduledTasksCapability = null;
+let mainWindowCapabilities = [];
 let replacementWindowLifecycle = null;
 let replacementAppearance = null;
 let replacementEditableContextMenu = null;
@@ -193,25 +183,13 @@ const reopenedProjectWindows = new WeakSet();
 let projectEntry = null;
 let replacementBoundaryInstalled = false;
 
-// The review page is the renderer's own `bug-report.html`. It loads from the
-// same origin the workspace does: the Vite dev origin while the development
-// server owns the renderer, `app://renderer` in every other launch.
-const BUG_REPORT_REVIEW_URL = USE_DEV_VITE
-  ? `${SERVER_URL}/bug-report.html`
-  : `${APP_URL}bug-report.html`;
-
-function isBugReportReviewFrameUrl(url) {
-  if (typeof url !== 'string') return false;
-  return isAllowedApplicationUrl(url, RENDERER_ORIGIN);
-}
-
 function installReplacementBoundary() {
   if (replacementBoundaryInstalled) return;
   installAppProtocol({
     protocol,
     net,
     rendererRoot: path.join(PROJECT_ROOT, 'dist', 'renderer'),
-    serverOrigin: SERVER_URL,
+    serverOrigin: serverUrl,
   });
   const boundary = require(path.join(
     PROJECT_ROOT,
@@ -255,13 +233,6 @@ function installReplacementBoundary() {
     'window',
     'lifecycle.cjs',
   ));
-  const bugReportReview = require(path.join(
-    PROJECT_ROOT,
-    'dist',
-    'electron',
-    'bug-report',
-    'review-ipc.cjs',
-  ));
   const windowAppearance = require(path.join(
     PROJECT_ROOT,
     'dist',
@@ -275,13 +246,6 @@ function installReplacementBoundary() {
     'electron',
     'text-services',
     'ipc.cjs',
-  ));
-  const { listSystemFonts } = require(path.join(
-    PROJECT_ROOT,
-    'dist',
-    'electron',
-    'text-services',
-    'system-fonts.cjs',
   ));
   replacementEditableContextMenu = require(path.join(
     PROJECT_ROOT,
@@ -303,12 +267,15 @@ function installReplacementBoundary() {
       desktop: process.env.XDG_CURRENT_DESKTOP || process.env.DESKTOP_SESSION || '',
       openExternal: (url) => shell.openExternal(url),
     });
-  notificationsCapability = notifications.NOTIFICATIONS_CAPABILITY;
-  const notificationService = notifications.registerNotifications({
-    BrowserWindow, ipcMain,
+  const ipcBoundary = {
+    BrowserWindow,
+    ipcMain,
     expectedOrigins: new Set([RENDERER_ORIGIN]),
     isLiveWindow: (win) => isLiveMainWindow(win),
     hasCapability: (win, capability) => replacementWindowCapabilities.get(win)?.has(capability) === true,
+  };
+  const notificationService = notifications.registerNotifications({
+    ...ipcBoundary,
     filePath: path.join(app.getPath('userData'), 'notifications.json'),
     supported: nativeNotifications.supported,
     settingsTarget: nativeNotifications.settingsTarget,
@@ -339,56 +306,33 @@ function installReplacementBoundary() {
     'scheduled-tasks',
     'scheduler.cjs',
   ));
-  projectFolderDialogCapability = boundary.PROJECT_FOLDER_DIALOG_CAPABILITY;
-  projectLifecycleCapability = lifecycle.PROJECT_LIFECYCLE_CAPABILITY;
-  workspaceSessionCapability = workspaceSession.WORKSPACE_SESSION_CAPABILITY;
-  windowLifecycleCapability = windowLifecycle.WINDOW_LIFECYCLE_CAPABILITY;
-  externalNavigationCapability = externalNavigation.EXTERNAL_NAVIGATION_CAPABILITY;
-  externalFilesCapability = externalFiles.EXTERNAL_FILES_CAPABILITY;
-  updatesCapability = updates.UPDATES_CAPABILITY;
-  textServicesCapability = textServices.TEXT_SERVICES_CAPABILITY;
   const speechCapture = require(path.join(PROJECT_ROOT, 'dist', 'electron', 'speech', 'ipc.cjs'));
-  speechCaptureCapability = speechCapture.SPEECH_CAPTURE_CAPABILITY;
+  mainWindowCapabilities = [
+    boundary.PROJECT_FOLDER_DIALOG_CAPABILITY,
+    lifecycle.PROJECT_LIFECYCLE_CAPABILITY,
+    workspaceSession.WORKSPACE_SESSION_CAPABILITY,
+    windowLifecycle.WINDOW_LIFECYCLE_CAPABILITY,
+    externalNavigation.EXTERNAL_NAVIGATION_CAPABILITY,
+    externalFiles.EXTERNAL_FILES_CAPABILITY,
+    updates.UPDATES_CAPABILITY,
+    textServices.TEXT_SERVICES_CAPABILITY,
+    speechCapture.SPEECH_CAPTURE_CAPABILITY,
+    notifications.NOTIFICATIONS_CAPABILITY,
+    scheduledTasks.SCHEDULED_TASKS_CAPABILITY,
+  ];
   speechCapture.registerSpeechCapture({
-    BrowserWindow, ipcMain,
-    expectedOrigins: new Set([RENDERER_ORIGIN]),
-    isLiveWindow: (win) => isLiveMainWindow(win),
-    hasCapability: (win, capability) => replacementWindowCapabilities.get(win)?.has(capability) === true,
+    ...ipcBoundary,
     authorize: authorizeApplicationMicrophone,
   });
-  scheduledTasksCapability = scheduledTasks.SCHEDULED_TASKS_CAPABILITY;
-  bugReportReview.registerBugReportReviewIpc({
-    ipcMain,
-    bugReports,
-    draftIdForSender: (senderWebContentsId) => (
-      bugReportReviewDraftBySender.get(senderWebContentsId) ?? null
-    ),
-    prepareApprovedReport: (snapshot) => bugReportHandoff.prepare(snapshot),
-    openPreparedReport: (snapshot) => bugReportHandoff.openGitHub(snapshot),
-    savePreparedReport: (snapshot) => bugReportHandoff.saveToDownloads(snapshot),
-    isReviewFrameUrl: (url) => isBugReportReviewFrameUrl(url),
-  });
   externalNavigation.registerExternalNavigation({
-    BrowserWindow,
-    ipcMain,
-    expectedOrigins: new Set([RENDERER_ORIGIN]),
-    isLiveWindow: (win) => isLiveMainWindow(win),
-    hasCapability: (win, capability) => (
-      replacementWindowCapabilities.get(win)?.has(capability) === true
-    ),
+    ...ipcBoundary,
     openExternal: (url) => shell.openExternal(url),
   });
   // A dropped file reaches the server only through main: preload reads the
   // path off the File, main stamps this window's identity, and the
   // process-private token keeps other local clients from granting reads.
   externalFiles.registerExternalFiles({
-    BrowserWindow,
-    ipcMain,
-    expectedOrigins: new Set([RENDERER_ORIGIN]),
-    isLiveWindow: (win) => isLiveMainWindow(win),
-    hasCapability: (win, capability) => (
-      replacementWindowCapabilities.get(win)?.has(capability) === true
-    ),
+    ...ipcBoundary,
     windowIdFor: (win) => windowRegistry.idForWindow(win) ?? null,
     register: async (windowId, filePath) => {
       const body = JSON.stringify({ path: filePath });
@@ -413,23 +357,11 @@ function installReplacementBoundary() {
     },
   });
   boundary.registerDialog({
-    BrowserWindow,
+    ...ipcBoundary,
     dialog,
-    ipcMain,
-    expectedOrigins: new Set([RENDERER_ORIGIN]),
-    isLiveWindow: (win) => isLiveMainWindow(win),
-    hasCapability: (win, capability) => (
-      replacementWindowCapabilities.get(win)?.has(capability) === true
-    ),
   });
   projectEntry = lifecycle.registerLifecycle({
-    BrowserWindow,
-    ipcMain,
-    expectedOrigins: new Set([RENDERER_ORIGIN]),
-    isLiveWindow: (win) => isLiveMainWindow(win),
-    hasCapability: (win, capability) => (
-      replacementWindowCapabilities.get(win)?.has(capability) === true
-    ),
+    ...ipcBoundary,
     liveWindows: () => [...mainWindows].filter((win) => isLiveMainWindow(win)),
     // A folder already showing somewhere is focused rather than opened twice,
     // which is the same rule the File menu and the protocol launch follow.
@@ -455,13 +387,7 @@ function installReplacementBoundary() {
       .filter((win) => isLiveMainWindow(win)),
   });
   workspaceSession.registerWorkspaceSession({
-    BrowserWindow,
-    ipcMain,
-    expectedOrigins: new Set([RENDERER_ORIGIN]),
-    isLiveWindow: (win) => isLiveMainWindow(win),
-    hasCapability: (win, capability) => (
-      replacementWindowCapabilities.get(win)?.has(capability) === true
-    ),
+    ...ipcBoundary,
     claimRestore: (win) => win === workspaceSessionRestoreWindow || reopenedProjectWindows.has(win),
     store: workspaceSession.createWorkspaceSessionStore({
       filePath: path.join(app.getPath('userData'), 'workspace-session.json'),
@@ -469,27 +395,14 @@ function installReplacementBoundary() {
   });
   replacementAppearance = windowAppearance.registerAppearance({
     allWindows: () => BrowserWindow.getAllWindows(),
-    BrowserWindow,
-    ipcMain,
+    ...ipcBoundary,
     nativeTheme,
     platform: process.platform,
     spellchecker: session.defaultSession,
-    expectedOrigins: new Set([RENDERER_ORIGIN]),
-    isLiveWindow: (win) => isLiveMainWindow(win),
-    hasCapability: (win, capability) => (
-      replacementWindowCapabilities.get(win)?.has(capability) === true
-    ),
     filePath: path.join(app.getPath('userData'), 'appearance.json'),
   });
   textServices.registerTextServices({
-    BrowserWindow,
-    ipcMain,
-    expectedOrigins: new Set([RENDERER_ORIGIN]),
-    isLiveWindow: (win) => isLiveMainWindow(win),
-    hasCapability: (win, capability) => (
-      replacementWindowCapabilities.get(win)?.has(capability) === true
-    ),
-    listFonts: () => listSystemFonts(process.platform),
+    ...ipcBoundary,
     spellcheckLanguages: () => session.defaultSession.availableSpellCheckerLanguages,
   });
   replacementWindowLifecycle = windowLifecycle.registerWindowLifecycle({
@@ -498,22 +411,10 @@ function installReplacementBoundary() {
       const windowId = windowRegistry.idForWindow(win);
       if (windowId) await requestWindowContextRelease(windowId);
     },
-    BrowserWindow,
-    ipcMain,
-    expectedOrigins: new Set([RENDERER_ORIGIN]),
-    isLiveWindow: (win) => isLiveMainWindow(win),
-    hasCapability: (win, capability) => (
-      replacementWindowCapabilities.get(win)?.has(capability) === true
-    ),
+    ...ipcBoundary,
   });
   replacementUpdates = updates.registerUpdatesIpc({
-    BrowserWindow,
-    ipcMain,
-    expectedOrigins: new Set([RENDERER_ORIGIN]),
-    isLiveWindow: (win) => isLiveMainWindow(win),
-    hasCapability: (win, capability) => (
-      replacementWindowCapabilities.get(win)?.has(capability) === true
-    ),
+    ...ipcBoundary,
     // The simulation channel is registered only here, so a packaged build has
     // no handler for it to reach at all.
     debugEnabled: !app.isPackaged,
@@ -523,18 +424,12 @@ function installReplacementBoundary() {
     setAutoCheck: writeAutoUpdatePreference,
   });
   replacementScheduledTasks = scheduledTasks.registerScheduledTasksIpc({
-    BrowserWindow,
-    ipcMain,
-    expectedOrigins: new Set([RENDERER_ORIGIN]),
-    isLiveWindow: (win) => isLiveMainWindow(win),
-    hasCapability: (win, capability) => (
-      replacementWindowCapabilities.get(win)?.has(capability) === true
-    ),
+    ...ipcBoundary,
     showsFolder: async (win, folder) => (await windowRegistry.windowsByFolder(folder)).includes(win),
     runNow: (win, folder, taskId) => scheduledTaskScheduler.runNow(folder, taskId, win),
   });
   scheduledTaskScheduler = createScheduledTaskScheduler({
-    server: createScheduleServer(SERVER_URL),
+    server: createScheduleServer(serverUrl),
     dispatch: dispatchScheduledRun,
     // An update install closes every window; nothing new starts meanwhile.
     paused: () => desktopUpdateWindows.isActive(),
@@ -637,7 +532,7 @@ async function openInitialWindows() {
 }
 
 async function readAutoUpdatePreference() {
-  const response = await fetch(`${SERVER_URL}/api/updates/preferences`);
+  const response = await fetch(`${serverUrl()}/api/updates/preferences`);
   if (!response.ok) throw new Error(`Update preferences returned HTTP ${response.status}`);
   const preferences = await response.json();
   return preferences?.autoCheck === true;
@@ -647,7 +542,7 @@ async function readAutoUpdatePreference() {
 // renderer on one transport and makes turning the preference on an atomic
 // write-then-refresh rather than two independent round trips.
 async function writeAutoUpdatePreference(enabled) {
-  const response = await fetch(`${SERVER_URL}/api/updates/preferences`, {
+  const response = await fetch(`${serverUrl()}/api/updates/preferences`, {
     method: 'PUT',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ autoCheck: enabled === true }),
@@ -692,31 +587,13 @@ const desktopUpdates = createUpdateManager({
   onDiagnostic: (error, context, severity) => nativeDiagnostics.record(error, 'app-update', { ...context, process: 'electron-main' }, severity),
   debugEnabled: !app.isPackaged,
 });
-const bugReports = createBugReportService({
-  captureScreenshot: async ({ webContentsId }) => {
-    const sourceWindow = [...mainWindows].find((win) => (
-      isLiveMainWindow(win) && win.webContents.id === webContentsId
-    ));
-    return sourceWindow ? captureWindowScreenshot(sourceWindow.webContents) : null;
-  },
-  collectDiagnostics: () => collectBugReportDiagnostics({ app }),
-  collectLog: () => {
-    const logPath = getServerLogPath();
-    return logPath ? collectRedactedApplicationLog({ filePath: logPath }) : null;
-  },
-});
-const bugReportHandoff = createBugReportHandoff({
-  baseTemporaryDirectory: path.join(app.getPath('temp'), 'stashbase', 'bug-reports'),
-  downloadsDirectory: async () => app.getPath('downloads'),
-  openExternal: (url) => shell.openExternal(url),
-});
 
 function localBin(name) {
   return path.join(PROJECT_ROOT, 'node_modules', '.bin', process.platform === 'win32' ? `${name}.cmd` : name);
 }
 
 /** Construct the owned server child; readiness and port arbitration live in main-probe. */
-function spawnServer(instanceId) {
+function spawnServer(instanceId, port = SERVER_PORT) {
   hostInstanceId = instanceId;
   const serverBin = app.isPackaged
     ? process.execPath
@@ -726,7 +603,7 @@ function spawnServer(instanceId) {
   // Electron's embedded Node runtime. `--port=N` is appended only when
   // overriding the default so the server's argv parser sees the standard
   // CLI flag (matches the `npm start -- --port=...` workflow).
-  const portArgs = SERVER_PORT === 8090 ? [] : [`--port=${SERVER_PORT}`];
+  const portArgs = port === DEFAULT_SERVER_PORT ? [] : [`--port=${port}`];
   const serverArgs = createServerArguments({
     entry: SERVER_ENTRY,
     portArgs,
@@ -765,6 +642,7 @@ function spawnServer(instanceId) {
         `--- StashBase server launch ${new Date().toISOString()} (pid=${process.pid}, packaged=${app.isPackaged}) ---\n`,
       );
       fs.writeSync(logFd, `server entry: ${SERVER_ENTRY}\n`);
+      fs.writeSync(logFd, `server port: ${port}\n`);
       fs.writeSync(logFd, `server cwd: ${serverCwd}\n`);
       if (app.isPackaged) {
         fs.writeSync(logFd, `resources: ${RESOURCES_ROOT}\n`);
@@ -824,18 +702,35 @@ function spawnServer(instanceId) {
   });
   const child = serverProc;
   child.on('exit', (code, signal) => {
+    const expectedPortRetry = !readyServerProc && ALLOW_PORT_FALLBACK && code === SERVER_PORT_BIND_EXIT_CODE;
     if (serverProc === child) authNetworkBridge?.cancelPending();
-    const unexpected = !quitRequested;
-    nativeDiagnostics.record({ message: unexpected ? 'Host process exited unexpectedly' : 'Host process exited', exitCode: code, signal,
-      ...(unexpected ? { stderr: readServerLogTail(getServerLogPath()) } : {}) }, 'host-lifecycle',
-      { process: 'host', stage: 'exit', reason: unexpected ? 'unexpected_exit' : 'app_shutdown', host_instance_id: instanceId,
-        app_session_id: appSessionId, ...(child.pid ? { pid: child.pid } : {}) }, unexpected ? 'error' : 'info');
-    if (serverProc === child) serverStartPromise = null;
+    if (!expectedPortRetry) {
+      const unexpected = !quitRequested;
+      nativeDiagnostics.record({ message: unexpected ? 'Host process exited unexpectedly' : 'Host process exited', exitCode: code, signal,
+        ...(unexpected ? { stderr: readServerLogTail(getServerLogPath()) } : {}) }, 'host-lifecycle',
+        { process: 'host', stage: 'exit', reason: unexpected ? 'unexpected_exit' : 'app_shutdown', host_instance_id: instanceId,
+          app_session_id: appSessionId, ...(child.pid ? { pid: child.pid } : {}) }, unexpected ? 'error' : 'info');
+    }
+    if (readyServerProc === child) {
+      readyServerProc = null;
+      serverStartPromise = null;
+    }
     if (code != null && code !== 0) {
       console.warn(`[electron] server exited with code ${code}`);
     }
   });
   return serverProc;
+}
+
+function syncRequestAuthorization() {
+  installRequestAuthorization({
+    rendererOrigins: new Set([RENDERER_ORIGIN]),
+    serverOrigin: serverUrl(),
+    session: session.defaultSession,
+    windowRegistrationForWebContentsId: (webContentsId) => (
+      windowRegistry.registrationForWebContentsId(webContentsId)
+    ),
+  });
 }
 
 async function startOrReuseServer() {
@@ -852,18 +747,37 @@ async function startOrReuseServer() {
     }
     const child = await startServer({
       packaged: app.isPackaged,
-      port: SERVER_PORT,
+      port: EXPLICIT_SERVER_PORT ?? DEFAULT_SERVER_PORT,
+      reserveFallbackPort: ALLOW_PORT_FALLBACK ? reserveAvailablePort : undefined,
+      onPortSelected: (selectedPort, fallbackUsed) => {
+        const changed = SERVER_PORT !== selectedPort;
+        SERVER_PORT = selectedPort;
+        if (fallbackUsed) {
+          console.log(`[electron] port ${DEFAULT_SERVER_PORT} is unavailable; starting server on ${serverUrl()}`);
+        }
+        if (changed && app.isReady()) syncRequestAuthorization();
+      },
       onStage: (stage, context) => attempt.stage(stage, context),
-      probe: (instanceId, timeoutMs = 300) => probeServer(SERVER_PORT, timeoutMs, instanceId),
+      probe: (instanceId, timeoutMs = 300, targetPort = SERVER_PORT) => (
+        probeServer(targetPort, timeoutMs, instanceId)
+      ),
       onReady: (health) => {
         hostInstanceId = health.instanceId;
         attempt.stage('ready', health.instanceId ? { host_instance_id: health.instanceId } : {});
         preparationStorageWarning = health.preparationStorageWarning ?? null;
       },
-      spawn: (instanceId) => { spawnedChild = spawnServer(instanceId); return spawnedChild; },
+      spawn: (instanceId, targetPort = SERVER_PORT) => {
+        spawnedChild = spawnServer(instanceId, targetPort);
+        return spawnedChild;
+      },
     });
+    if (child && child.exitCode == null && child.signalCode == null) {
+      readyServerProc = child;
+    } else if (child) {
+      serverStartPromise = null;
+    }
     attempt.success(!child);
-    if (!child) console.log(`[electron] reusing existing server at ${SERVER_URL}`);
+    if (!child) console.log(`[electron] reusing existing server at ${serverUrl()}`);
   } catch (err) {
     attempt.failed(err, err?.startupContext);
     stopSpawnedServer(spawnedChild);
@@ -925,14 +839,6 @@ function isLiveMainWindow(win) {
   return !!(win && mainWindows.has(win) && !win.isDestroyed());
 }
 
-function bugReportSourceForWindow(win) {
-  if (!isLiveMainWindow(win)) return null;
-  const windowId = windowRegistry.idForWindow(win);
-  const webContentsId = win.webContents?.id;
-  if (!windowId || !Number.isSafeInteger(webContentsId) || webContentsId <= 0) return null;
-  return { windowId, webContentsId };
-}
-
 async function showMainProcessMessage(win, options) {
   try {
     if (isLiveMainWindow(win)) await dialog.showMessageBox(win, options);
@@ -940,10 +846,6 @@ async function showMainProcessMessage(win, options) {
   } catch {
     // A native dialog is best effort and must not affect the caller's cleanup.
   }
-}
-
-async function showBugReportError(win, message) {
-  await showMainProcessMessage(win, { type: 'error', title: 'Report a Bug', message });
 }
 
 async function showUpdateInstallBlocked() {
@@ -960,69 +862,6 @@ async function showUpdateInstallBlocked() {
 // only a window created without it, which then follows the light default.
 function windowBackgroundColor() {
   return replacementAppearance?.backgroundColor() ?? '#fafafa';
-}
-
-async function openBugReportReview(win) {
-  const source = bugReportSourceForWindow(win);
-  if (!source) {
-    await showBugReportError(win, 'StashBase could not start a bug report for this window.');
-    return;
-  }
-  const created = await bugReports.createDraft(source);
-  if (!created.ok) {
-    await showBugReportError(win, 'StashBase could not start a bug report.');
-    return;
-  }
-
-  let review;
-  try {
-    review = createBugReportReviewWindow({
-      BrowserWindow,
-      backgroundColor: windowBackgroundColor(),
-      sourceWindow: isLiveMainWindow(win) ? win : null,
-      preloadPath: path.join(
-        PROJECT_ROOT,
-        'dist',
-        'electron',
-        'bug-report',
-        'review-window-preload.cjs',
-      ),
-      appUrl: BUG_REPORT_REVIEW_URL,
-      appOrigin: RENDERER_ORIGIN,
-    });
-  } catch {
-    bugReports.discardDraft(created.draft.id, source.webContentsId);
-    await showBugReportError(win, 'StashBase could not open the bug report review.');
-    return;
-  }
-
-  const reviewWindow = review.window;
-  const reviewWebContentsId = reviewWindow.webContents.id;
-  bugReportReviewWindows.add(reviewWindow);
-  bugReportReviewDraftBySender.set(reviewWebContentsId, created.draft.id);
-  reviewWindow.once('closed', () => {
-    bugReportReviewDraftBySender.delete(reviewWebContentsId);
-    bugReportReviewWindows.delete(reviewWindow);
-    bugReports.discardDraftsForReviewWindow(reviewWebContentsId);
-    if (mainWindows.size === 0 && bugReportReviewWindows.size === 0 && shouldQuitAfterLastWindow(process.platform, quitRequested)) {
-      app.quit();
-    }
-  });
-
-  const bound = bugReports.bindReviewWindow(created.draft.id, reviewWebContentsId);
-  if (!bound.ok) {
-    reviewWindow.destroy();
-    bugReports.discardDraft(created.draft.id, source.webContentsId);
-    await showBugReportError(win, 'StashBase could not authorize the bug report review.');
-    return;
-  }
-
-  try {
-    await review.loaded;
-  } catch {
-    if (!reviewWindow.isDestroyed()) reviewWindow.destroy();
-    await showBugReportError(win, 'StashBase could not load the bug report review.');
-  }
 }
 
 async function createWindow({ background = false, reopensProject = false } = {}) {
@@ -1066,7 +905,7 @@ async function createWindow({ background = false, reopensProject = false } = {})
       ...applicationWindowWebPreferences({
         preloadPath: path.join(PROJECT_ROOT, 'dist', 'electron', 'renderer', 'preload.cjs'),
         additionalArguments: [
-          `--stashbase-server-origin=${SERVER_URL}`,
+          `--stashbase-server-origin=${serverUrl()}`,
           ...(replacementAppearance?.windowArguments() ?? []),
         ],
       }),
@@ -1088,35 +927,8 @@ async function createWindow({ background = false, reopensProject = false } = {})
     record: (...args) => nativeDiagnostics.record(...args), quitting: () => quitRequested });
   mainWindows.add(win);
   windowRegistry.add(windowId, win);
-  if (
-    projectFolderDialogCapability &&
-    projectLifecycleCapability &&
-    workspaceSessionCapability &&
-    windowLifecycleCapability &&
-    externalNavigationCapability &&
-    externalFilesCapability &&
-    updatesCapability &&
-    textServicesCapability &&
-    speechCaptureCapability &&
-    notificationsCapability &&
-    scheduledTasksCapability
-  ) {
-    replacementWindowCapabilities.set(
-      win,
-      new Set([
-        projectFolderDialogCapability,
-        projectLifecycleCapability,
-        workspaceSessionCapability,
-        windowLifecycleCapability,
-        externalNavigationCapability,
-        externalFilesCapability,
-        updatesCapability,
-        textServicesCapability,
-        speechCaptureCapability,
-        notificationsCapability,
-        scheduledTasksCapability,
-      ]),
-    );
+  if (mainWindowCapabilities.length > 0) {
+    replacementWindowCapabilities.set(win, new Set(mainWindowCapabilities));
   }
   if (!background) lastMainWindow = win;
   replacementWindowLifecycle?.attach(win);
@@ -1134,7 +946,6 @@ async function createWindow({ background = false, reopensProject = false } = {})
   });
   win.on('closed', () => {
     rememberOpenProjects(win);
-    bugReports.discardUnreviewedDraftsForSource(webContentsId);
     mainWindows.delete(win);
     backgroundWindows.delete(win);
     windowRegistry.remove(windowId);
@@ -1142,7 +953,7 @@ async function createWindow({ background = false, reopensProject = false } = {})
     if (lastMainWindow === win) {
       lastMainWindow = [...mainWindows].find((candidate) => isLiveMainWindow(candidate)) ?? null;
     }
-    if (mainWindows.size === 0 && bugReportReviewWindows.size === 0) {
+    if (mainWindows.size === 0) {
       if (shouldQuitAfterLastWindow(process.platform, quitRequested)) app.quit();
     } else if (!quitRequested && process.platform !== 'darwin'
       && [...mainWindows].every((candidate) => backgroundWindows.has(candidate))) {
@@ -1185,7 +996,7 @@ async function createWindow({ background = false, reopensProject = false } = {})
   // created for by claiming it over the project bridge, so dev and packaged
   // windows load the same document and there is one answer to "how does a
   // window learn its folder" rather than two.
-  win.loadURL(USE_DEV_VITE ? SERVER_URL : APP_URL);
+  win.loadURL(USE_DEV_VITE ? serverUrl() : APP_URL);
   // Claim the warning once across windows. Background scheduled work must
   // not steal focus; show it only when a reader opens or reveals a window.
   const showPreparationStorageWarning = () => {
@@ -1245,10 +1056,6 @@ function installApplicationMenu() {
       if (isLiveMainWindow(target)) target.close();
     },
     onOpenExternal: (url) => { void shell.openExternal(url); },
-    onReportBug: () => {
-      const target = BrowserWindow.getFocusedWindow();
-      void openBugReportReview(isLiveMainWindow(target) ? target : lastMainWindow);
-    },
     includeDeveloperTools: process.env.STASHBASE_DEV_VITE === '1',
   });
   Menu.setApplicationMenu(Menu.buildFromTemplate(template));
@@ -1344,19 +1151,7 @@ if (!hasSingleInstanceLock) {
     attachPowerDiagnostics(powerMonitor, { appSessionId, hostInstanceId: () => hostInstanceId,
       record: (...args) => nativeDiagnostics.record(...args) });
     installReplacementBoundary();
-    installRequestAuthorization({
-      rendererOrigins: new Set([RENDERER_ORIGIN]),
-      serverOrigin: SERVER_URL,
-      session: session.defaultSession,
-      windowRegistrationForWebContentsId: (webContentsId) => (
-        windowRegistry.registrationForWebContentsId(webContentsId)
-      ),
-    });
-    try {
-      await bugReportHandoff.initializeSession();
-    } catch {
-      console.warn('[electron] bug-report temporary session initialization failed');
-    }
+    syncRequestAuthorization();
     installApplicationMenu();
     await openInitialWindows();
     await desktopUpdates.start();

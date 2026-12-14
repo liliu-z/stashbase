@@ -1,6 +1,14 @@
 import type { FolderScopeWarning } from '@/features/workspace/application/ports';
 import type { FailureView } from '@/shared/domain/feature-error';
 
+export interface ProjectModuleOption {
+  readonly id: string;
+  readonly name: string;
+  readonly category: string;
+  readonly description: string;
+  readonly dir: string;
+}
+
 export interface GitHubImportView {
   /** Whether the dialog is creating a brand-new starter project or copying a
    *  Gallery entry. Both share the same folder-name and location confirmation. */
@@ -11,6 +19,8 @@ export interface GitHubImportView {
   location: string | null;
   /** The Gallery entry being copied, or null when creating a new project. */
   source: string | null;
+  /** Module IDs checked for assembly into the new project (0, 1, or many). */
+  selectedModules: readonly string[];
   nameIssue: string | null;
   failure: FailureView | null;
   canSubmit: boolean;
@@ -23,6 +33,7 @@ export interface GitHubImportView {
   cancel(): void;
   chooseLocation(): void;
   setFolderName(next: string): void;
+  toggleModule(id: string): void;
   submit(): void;
   openExisting(): void;
   startAnotherCopy(): void;
@@ -51,6 +62,7 @@ export interface ProjectEntry {
   pendingRequest: EntryRequest | null;
   folderWarningDialog: FolderWarningDialogView;
   create(): void;
+  createWithModules(moduleIds: readonly string[], suggestedName?: string): void;
   open(): void;
   openDropped(files: FileList | readonly File[]): void;
   select(path: string): void;

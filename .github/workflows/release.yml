@@ -192,7 +192,7 @@ jobs:
 
   publish-homebrew:
     needs: [prepare-draft, publish-release]
-    runs-on: macos-latest
+    runs-on: ubuntu-latest
     timeout-minutes: 10
     env:
       RELEASE_TAG: ${{ needs.prepare-draft.outputs.tag }}

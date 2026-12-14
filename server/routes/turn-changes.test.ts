@@ -44,7 +44,7 @@ test('a recorded turn answers its own project with the text from before it, as o
   const [{ default: express }, folder, routes, turnChanges, transaction, stateDb] = await Promise.all([
     import('express'),
     import('../folder.ts'),
-    import('./turn-changes.ts'),
+    import('./agent-sessions.ts'),
     import('../turn-changes.ts'),
     import('../text-file-transaction.ts'),
     import('../state-db.ts'),

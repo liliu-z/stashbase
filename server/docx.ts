@@ -10,73 +10,22 @@
  * 8 MiB search/read ceiling.
  */
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
-import { createRequire } from 'node:module';
 import path from 'node:path';
-import { pathToFileURL } from 'node:url';
 import { Worker } from 'node:worker_threads';
 import { isDocxFile } from './format.ts';
 import { derivedDir, derivedHtmlFor } from './derived-store.ts';
 import { TransientConversionError, type ConversionSpec } from './conversion.ts';
 import { logger } from './log.ts';
 import { hasNoExtractableText } from './indexable.ts';
-import { validatePreparedDocxText } from './prepared-validation.ts';
-import { docxSanitizePolicy } from '../shared/html-sanitization.ts';
+import { htmlToPlaintext } from './html.ts';
 
 const log = logger('docx');
 const DOCX_COMPLETE_MARKER = '<!-- stashbase-docx-conversion: complete -->';
 const DOCX_CONVERSION_TIMEOUT_MS = 60_000;
-const moduleRequire = createRequire(import.meta.url);
-const mammothModuleUrl = pathToFileURL(moduleRequire.resolve('mammoth')).href;
-const sanitizeHtmlModuleUrl = pathToFileURL(moduleRequire.resolve('sanitize-html')).href;
 
 type DocxWorkerMessage =
   | { ok: true; html: string; messages: string[] }
   | { ok: false; error: string };
-
-// An eval worker avoids shipping a second server entry point while still
-// giving the scheduler a process boundary it can terminate. Pass Mammoth's
-// resolved path explicitly so pnpm and packaged Electron layouts both work.
-const DOCX_WORKER_SOURCE = [
-  "void import('node:worker_threads').then(async ({ parentPort, workerData }) => {",
-  '  try {',
-  '    const mammothModule = await import(workerData.mammothModuleUrl);',
-  '    const sanitizeHtmlModule = await import(workerData.sanitizeHtmlModuleUrl);',
-  '    const mammoth = mammothModule.default || mammothModule;',
-  '    const sanitizeHtml = sanitizeHtmlModule.default || sanitizeHtmlModule;',
-  '    const input = typeof workerData.docxPath === "string" ? { path: workerData.docxPath } : { buffer: Buffer.from(workerData.docxPath) };',
-  '    const rich = async () => {',
-  '      const result = await mammoth.convertToHtml(input, { convertImage: () => Promise.resolve([]) });',
-  '      const html = sanitizeHtml(result.value, {',
-  '        ...workerData.sanitizePolicy,',
-  '        transformTags: {',
-  "          input: (_tagName, attributes) => ({ tagName: 'input', attribs: { type: 'checkbox', disabled: '', ...(Object.hasOwn(attributes, 'checked') ? { checked: '' } : {}) } }),",
-  "          img: (_tagName, attributes) => { const { src, ...safeAttributes } = attributes; if (src && !src.toLowerCase().startsWith('data:')) safeAttributes.src = src; return { tagName: 'img', attribs: safeAttributes }; },",
-  '        },',
-  '      });',
-  '      return { html, messages: result.messages.map((message) => message.message || String(message)) };',
-  '    };',
-  '    let prepared, richError;',
-  '    try {',
-  '      prepared = await rich();',
-  '    } catch (error) {',
-  "      if (['ENOENT', 'EACCES', 'EPERM'].includes(error?.code)) throw error;",
-  '      richError = error;',
-  '    }',
-  '    if (!prepared?.html.trim()) {',
-  '      const text = await mammoth.extractRawText(input).catch(() => null);',
-  '      if (text?.value.trim()) {',
-  "        const body = text.value.trim().replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');",
-  "        prepared = { html: '<p>' + body.split(/\\n{2,}/).join('</p><p>') + '</p>', messages: ['Rich DOCX conversion did not produce content; extracted plain text.'] };",
-  '      } else if (!prepared) {',
-  '        throw richError;',
-  '      }',
-  '    }',
-  '    parentPort.postMessage({ ok: true, ...prepared });',
-  '  } catch (error) {',
-  "    parentPort.postMessage({ ok: false, error: error && error.message ? error.message : String(error) });",
-  '  }',
-  '});',
-].join('\n');
 
 export function derivedHtmlPathForDocx(docxAbsPath: string): string {
   return derivedHtmlFor(docxAbsPath);
@@ -91,15 +40,14 @@ export function extractDocxInWorker(
   }
 
   return new Promise((resolve, reject) => {
-    const worker = new Worker(DOCX_WORKER_SOURCE, {
-      eval: true,
-      workerData: {
-        docxPath: docxAbsPath,
-        mammothModuleUrl,
-        sanitizeHtmlModuleUrl,
-        sanitizePolicy: docxSanitizePolicy(),
+    const built = import.meta.url.endsWith('.mjs');
+    const worker = new Worker(
+      new URL(built ? './docx-worker.mjs' : './docx-worker.ts', import.meta.url),
+      {
+        ...(built ? {} : { execArgv: ['--import', 'tsx'] }),
+        workerData: { docxPath: docxAbsPath },
       },
-    });
+    );
     let stopping = false;
 
     const cleanup = () => {
@@ -209,7 +157,7 @@ export const DOCX_SPEC: ConversionSpec = {
   derivedNote: derivedHtmlPathForDocx,
   completeMarker: { text: DOCX_COMPLETE_MARKER, tailBytes: 2048 },
   derivedReady: (_docxAbsPath, htmlPath) => !hasNoExtractableText(htmlPath),
-  validatePrepared: validatePreparedDocxText,
+  validatePrepared: async (bytes) => htmlToPlaintext(bytes.toString('utf8')).length > 0,
   interactive: true,
   convert: convertDocx,
   cleanupDerived: (docxAbsPath) => rmSync(derivedHtmlPathForDocx(docxAbsPath), { force: true }),

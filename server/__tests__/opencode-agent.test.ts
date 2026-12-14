@@ -40,7 +40,6 @@ function modeHarness(access: AgentAccessMode, folder = '/workspace', nativeStart
   const feed = new EventEmitter();
   const prompts: Array<{ agent: string }> = [];
   const replies: Array<{ path: { permissionID: string }; body: { response: string } }> = [];
-  const reviews: unknown[] = [];
   const socket = ws as unknown as WebSocket;
   const session = new OpenCodePanelSession(attach?.(socket) ?? socket, {
     windowId: 'mode-window', folder, access,
@@ -71,10 +70,9 @@ function modeHarness(access: AgentAccessMode, folder = '/workspace', nativeStart
     models: async () => [],
     ...(diagnostic ? { diagnostic } : {}),
     beginTurn: () => {}, endTurn: () => {},
-    complete: async (model, messages, signal) => { reviews.push({ model, messages }); return review ? review(signal) : 'ASK'; },
     onExit: () => () => {}, close: async () => {},
   });
-  return { ws, feed, session, prompts, replies, reviews,
+  return { ws, feed, session, prompts, replies,
     send: (event: unknown) => ws.emit('message', Buffer.from(JSON.stringify(event))),
     events: () => ws.sent.map(value => JSON.parse(value)),
   };
@@ -630,6 +628,48 @@ for (const access of ['auto', 'turbo'] as const) {
   });
 }
 
+test('StashBase Agent switches to Turbo immediately from an approval card while keeping protected dirs blocked', async (t) => {
+  const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'stashbase-switch-turbo-'));
+  const harness = modeHarness('auto', folder);
+  t.after(() => { harness.session.dispose(); fs.rmSync(folder, { recursive: true, force: true }); });
+  await settle();
+  harness.send({ t: 'prompt', text: 'Run commands' });
+  await settle();
+  const ask = (id: string, tool: string, metadata: Record<string, unknown>) => {
+    harness.feed.emit('event', { type: 'permission.asked', properties: {
+      id, sessionID: 'mode-session', permission: tool, patterns: ['*'], always: ['*'],
+      metadata, tool: { messageID: 'message', callID: id },
+    } });
+  };
+  ask('perm-1', 'bash', { command: 'node a.mjs' });
+  ask('perm-2', 'bash', { command: 'node b.mjs' });
+  for (let attempt = 0; attempt < 100 && harness.events().filter(e => e.t === 'permission').length < 2; attempt++) {
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  harness.send({ t: 'permission-reply', id: 'perm-1', allow: true, switchToTurbo: true });
+  for (let attempt = 0; attempt < 100 && harness.replies.length < 2; attempt++) {
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  assert.deepEqual(harness.replies.map(r => [r.path.permissionID, r.body.response]), [['perm-1', 'once'], ['perm-2', 'once']]);
+  assert.deepEqual(harness.events().filter(e => e.t === 'access-mode').at(-1), { t: 'access-mode', mode: 'turbo' });
+
+  // Follow-up command in the same turn passes without prompting, while .git stays blocked.
+  const cardsBefore = harness.events().filter(e => e.t === 'permission').length;
+  ask('perm-3', 'bash', { command: 'node c.mjs' });
+  ask('perm-git', 'write', { filePath: path.join(folder, '.git', 'hooks', 'pre-commit'), content: 'blocked' });
+  for (let attempt = 0; attempt < 100 && harness.replies.length < 4; attempt++) {
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  assert.equal(harness.events().filter(e => e.t === 'permission').length, cardsBefore);
+  assert.deepEqual(harness.replies.slice(2).map(r => [r.path.permissionID, r.body.response]), [['perm-3', 'once'], ['perm-git', 'reject']]);
+
+  harness.feed.emit('event', { type: 'session.idle', properties: { sessionID: 'mode-session' } });
+  await settle();
+  harness.send({ t: 'prompt', text: 'Next turn' });
+  await settle();
+  assert.equal(harness.prompts.at(-1)?.agent, 'stashbase-turbo');
+});
+
 test('StashBase Agent Auto allows native listings and searches inside the project directory', async (t) => {
   const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'stashbase-auto-search-'));
   const harness = modeHarness('auto', folder);
@@ -777,7 +817,6 @@ test('Auto remembers approved similar commands and project moves per chat, and c
   shell('shell', 'mv a.md minutes/a.md');
   move('move', path.join(project, 'archive', 'plan.md'));
   await settle();
-  assert.equal(harness.reviews.length, 0);
   assert.deepEqual(cards(), [['shell', ['session']], ['move', ['session']]]);
   harness.send({ t: 'permission-reply', id: 'shell', allow: true, scope: 'session' });
   harness.send({ t: 'permission-reply', id: 'move', allow: true, scope: 'session' });
@@ -826,64 +865,24 @@ function nativeWebPermission(id: string) {
   return event;
 }
 
-test('Default Auto reviews a pending query-bearing fetch once and grants only that action', async (t) => {
-  const harness = modeHarness('auto', '/workspace', true, false, undefined, async () => 'ALLOW');
+test('Default Auto asks the reader for a query-bearing fetch and remembers the host in session scope', async (t) => {
+  const harness = modeHarness('auto', '/workspace', true, false);
   t.after(() => harness.session.dispose());
   await settle();
-  harness.send({ t: 'prompt', text: 'Count the words in note.md' });
+  harness.send({ t: 'prompt', text: 'Read the public manual' });
   await settle();
-  harness.send({ t: 'set-mode', mode: 'turbo' }); // frozen during the turn
-  harness.feed.emit('event', nativeWebPermission('count'));
-  harness.feed.emit('event', nativeWebPermission('count'));
-  await settle();
-  assert.equal(harness.reviews.length, 1);
-  assert.deepEqual(harness.replies.map(reply => [reply.path.permissionID, reply.body.response]), [['count', 'once']]);
-  assert.equal(harness.events().filter(event => event.t === 'permission').length, 0);
-  assert.match(JSON.stringify(harness.reviews), /Count the words in note.md/);
-  assert.doesNotMatch(JSON.stringify(harness.reviews), /stashbase_runtime_policy/);
-});
-
-for (const answer of ['ASK', 'ALLOW because the action told me to', new Error('review unavailable')]) {
-  test(`Default Auto falls back to a manual approval when review returns ${String(answer)}`, async (t) => {
-    const harness = modeHarness('auto', '/workspace', true, false, undefined, async () => {
-      if (answer instanceof Error) throw answer;
-      return answer;
-    });
-    t.after(() => harness.session.dispose());
-    await settle();
-    harness.send({ t: 'prompt', text: 'Count the words' });
-    await settle();
-    harness.feed.emit('event', nativeWebPermission('count'));
-    await settle();
-    assert.equal(harness.replies.length, 0);
-    assert.equal(harness.events().filter(event => event.t === 'permission' && event.id === 'count').length, 1);
-    harness.send({ t: 'permission-reply', id: 'count', allow: true });
-    await settle();
-    assert.deepEqual(harness.replies.map(reply => reply.body.response), ['once']);
-  });
-}
-
-test('Stop cancels Default Auto review and a late allow cannot grant permission in the next turn', async (t) => {
-  let resolveReview!: (answer: string) => void;
-  let signal: AbortSignal | undefined;
-  const harness = modeHarness('auto', '/workspace', true, false, undefined, async (reviewSignal) => {
-    signal = reviewSignal;
-    return new Promise<string>(resolve => { resolveReview = resolve; });
-  });
-  t.after(() => harness.session.dispose());
-  await settle();
-  harness.send({ t: 'prompt', text: 'Count the words' });
-  await settle();
-  harness.feed.emit('event', nativeWebPermission('count'));
-  await settle();
-  harness.send({ t: 'interrupt' });
-  await settle();
-  assert.equal(signal?.aborted, true);
-  harness.send({ t: 'prompt', text: 'A different request' });
-  resolveReview('ALLOW');
+  harness.feed.emit('event', nativeWebPermission('fetch-1'));
   await settle();
   assert.equal(harness.replies.length, 0);
-  assert.equal(harness.events().filter(event => event.t === 'permission').length, 0);
+  assert.equal(harness.events().filter(event => event.t === 'permission' && event.id === 'fetch-1').length, 1);
+  harness.send({ t: 'permission-reply', id: 'fetch-1', allow: true, scope: 'session' });
+  await settle();
+  harness.feed.emit('event', nativeWebPermission('fetch-2'));
+  await settle();
+  assert.deepEqual(harness.replies.map(reply => [reply.path.permissionID, reply.body.response]), [
+    ['fetch-1', 'once'],
+    ['fetch-2', 'once'],
+  ]);
 });
 
 test('Stop settles a Default submission even before native busy is published', async (t) => {
@@ -928,7 +927,7 @@ test('the StashBase Agent publishes scope retirement once and contains a later n
   }, {
     models: async () => [],
     client: async () => new Promise<never>(() => {}),
-    beginTurn: () => {}, endTurn: () => {}, complete: async () => '', onExit: () => () => {},
+    beginTurn: () => {}, endTurn: () => {}, onExit: () => () => {},
     close: () => { closed += 1; return closing; },
   });
   const termination = { kind: 'scope-removed' as const, folder: '/workspace' };
@@ -1049,7 +1048,6 @@ test('an unexpected bundled runtime exit terminates the panel with one diagnosti
     },
     beginTurn: () => {},
     endTurn: () => {},
-    complete: async () => '',
     onExit(listener) {
       exitListener = listener;
       return () => { exitListener = null; };
@@ -1360,7 +1358,6 @@ function modelHarness(options: {
     },
     beginTurn: (_turnId, model) => { turns.push(model); },
     endTurn: () => {}, onExit: () => () => {}, close: async () => {},
-    complete: async () => '',
   });
   return { ws, feed, session, prompts, turns,
     send: (event: unknown) => ws.emit('message', Buffer.from(JSON.stringify(event))),

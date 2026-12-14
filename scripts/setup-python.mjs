@@ -90,8 +90,8 @@ if (WITH_EXTRACT) {
   const probeExtract = `
 import sys
 try:
-    import pymupdf4llm, rapidocr_onnxruntime
-    print('[setup:python] ok: pymupdf4llm, rapidocr_onnxruntime')
+    import pymupdf, rapidocr_onnxruntime
+    print('[setup:python] ok: pymupdf, rapidocr_onnxruntime')
 except Exception as e:
     print(f'[setup:python] extraction import probe failed: {e}', file=sys.stderr)
     sys.exit(1)

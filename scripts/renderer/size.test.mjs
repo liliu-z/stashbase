@@ -43,12 +43,13 @@ test('an oversized file without an exemption fails against the shared limit', (c
 
 test('an exempt file is held to its own ceiling', (context) => {
   const root = fixture(context);
-  write(root, 'app/shell.tsx', 545);
-  assert.deepEqual(findRendererSizeViolations(root, new Map([['app/shell.tsx', 545]])), []);
+  const ceiling = LIMIT + 145;
+  write(root, 'app/shell.tsx', ceiling);
+  assert.deepEqual(findRendererSizeViolations(root, new Map([['app/shell.tsx', ceiling]])), []);
 
-  write(root, 'app/shell.tsx', 546);
-  assert.deepEqual(findRendererSizeViolations(root, new Map([['app/shell.tsx', 545]])), [
-    'app/shell.tsx: 546 lines, over its ceiling of 545',
+  write(root, 'app/shell.tsx', ceiling + 1);
+  assert.deepEqual(findRendererSizeViolations(root, new Map([['app/shell.tsx', ceiling]])), [
+    `app/shell.tsx: ${ceiling + 1} lines, over its ceiling of ${ceiling}`,
   ]);
 });
 
@@ -60,8 +61,8 @@ test('the allowlist only shrinks: a recovered or deleted entry fails', (context)
     findRendererSizeViolations(
       root,
       new Map([
-        ['app/shell.tsx', 545],
-        ['app/retired.tsx', 500],
+        ['app/shell.tsx', LIMIT + 145],
+        ['app/retired.tsx', LIMIT + 100],
       ]),
     ),
     [

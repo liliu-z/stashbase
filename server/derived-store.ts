@@ -12,8 +12,7 @@
  * rename re-converts (rare); content-addressing would need a separate
  * path→hash index just to support deletion.
  */
-import { blake3 } from '@noble/hashes/blake3.js';
-import { bytesToHex } from '@noble/hashes/utils.js';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { appDataRoot } from './local-data.ts';
@@ -49,11 +48,10 @@ export function derivedDir(): string {
 }
 
 function derivedKey(sourceAbs: string): string {
-  // Preserve the canonical source spelling in the durable cache key so an
-  // upgrade does not invalidate existing Windows derived artifacts. External
+  // Preserve the canonical source spelling in the durable cache key. External
   // paths are canonicalized before this seam; comparison-only state uses
   // `filesystemPath.identity()` elsewhere.
-  return bytesToHex(blake3(new TextEncoder().encode(filesystemPath.absolute(sourceAbs)))).slice(0, 32);
+  return crypto.createHash('sha256').update(filesystemPath.absolute(sourceAbs)).digest('hex').slice(0, 32);
 }
 
 function manifestPath(): string {

@@ -60,6 +60,13 @@ export function isFeatureError<Extra extends string = never>(
   return error instanceof FeatureError && (name === undefined || error.name === name);
 }
 
+/** True when a query or action failed because the window's active folder scope
+ *  is no longer available (404/410/412). Background polls pause until the
+ *  reader recovers the folder or switches projects. */
+export function isScopeLostError(error: unknown): boolean {
+  return isFeatureError(error) && error.kind === 'scope-lost';
+}
+
 /** `input` is the reader's own request coming back and is theirs to fix;
  *  `capability` is StashBase not being able to answer at all. */
 type FailureTone = 'input' | 'capability';

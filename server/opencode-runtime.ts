@@ -32,7 +32,6 @@ import {
   hostedAgentRuntime,
   hostedAgentDiagnostic,
   beginHostedAgentTurn,
-  completeHostedAgentModel,
   endHostedAgentTurn,
   releaseHostedAgentChannel,
   startHostedAgentBroker,
@@ -569,13 +568,6 @@ export interface OpenCodeSessionRuntime {
   models(): Promise<readonly HostedAgentProfile[]>;
   client(directory: string): Promise<OpencodeClient>;
   beginTurn(turnId: string, model?: HostedAgentTurnModel): void;
-  /** One call on the main Agent's own profile inside the running turn (the
-   * Auto permission review); answers its text. */
-  complete(
-    model: HostedAgentTurnModel,
-    messages: ReadonlyArray<{ role: 'system' | 'user'; content: string }>,
-    signal?: AbortSignal,
-  ): Promise<string>;
   endTurn(): void;
   diagnostic?(): unknown;
   onExit(listener: (error: Error) => void): () => void;
@@ -692,7 +684,6 @@ export function createOpenCodeSessionRuntime(context: OpenCodeContext): OpenCode
       return client;
     },
     beginTurn: (turnId, model) => beginHostedAgentTurn(attributionId, turnId, model),
-    complete: (model, messages, signal) => completeHostedAgentModel(attributionId, model, messages, signal),
     endTurn: () => {
       endHostedAgentTurn(attributionId);
       // Avoid competing with the first reply. Disposal closes the owner in
