@@ -1,22 +1,28 @@
-# StashBase Pre-Release Draft
+# Maple Studio — Q3 2026 Quarterly Review (Draft)
 
-This document exercises editing, Mermaid rendering, keyword search, Agent edits, and Turn Changes review.
+> Working draft for Maple Studio's Q3 board update. Source materials live in `sources/`, `notes.html`, and `assets/chart.png`. Diagnostic marker: `alpha-keyword`.
 
-## Background
+## Executive Summary (To Be Completed)
 
-This refactor unified file mutation locking, multi-window project switching, combined project search, and headless scheduled runs. Search marker: `alpha-keyword`.
+- **Active Users (Q3 2026):** _[TODO: pull latest figure from Q3 report & metrics]_
+- **QoQ Growth:** _[TODO: verify percentage against Q2 baseline]_
+- **Largest Customer:** _[TODO: confirm account name and seat count from interview & roadmap]_
+- **Source Citations:** _[TODO: cite the supporting project files]_
 
-Select this paragraph to test **Ask Agent**: please tighten these two sentences into a single crisp summary sentence.
+## Product & Customer Highlights
 
-## Architecture Sketch
+Select this paragraph to test **Ask Agent**: Maple Studio saw stronger team adoption in Q3 because customers kept drafts, interview notes, PDFs, and spreadsheets together inside one local workspace instead of scattering them across folders. Please tighten this into one crisp executive sentence.
+
+## Revenue & Workspace Flow
 
 ```mermaid
 flowchart LR
-    User["User (Files / Documents / Chat)"] --> Ops["Shared File & Search Capabilities"]
-    Agent["Agent (MCP / Scheduled Tasks)"] --> Ops
-    Ops --> FS["Local Project Folder"]
+    Sources["Reports, Interviews & Spreadsheets"] --> Review["Maple Studio Q3 Review"]
+    Review --> Board["Board Update"]
+    Review --> Account["Aurora Renewal Plan"]
 ```
 
-## Section To Expand
+## Open Questions
 
-- Ask the Agent to add three concise pre-release checks here.
+1. Confirm whether the Q4 onboarding checklist needs additional enterprise migration templates.
+2. Reconcile Q3 metrics against the archived Q2 baseline in [archive/draft.md](./archive/draft.md) without copying outdated Q2 numbers forward.

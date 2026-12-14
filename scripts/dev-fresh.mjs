@@ -86,9 +86,10 @@ env.STASHBASE_APP_ROOT = root;
 env.STASHBASE_FOLDER_HOME = workspace;
 
 console.log(`\n[dev:fresh] Isolated profile: ${profile}`);
-console.log(`[dev:fresh] Mode: ${values.keep ? "keep existing state" : "clean factory reset (all Agents uninstalled/signed out, speech model absent)"}`);
+console.log(`[dev:fresh] Mode: ${values.keep ? "keep existing state (tests relaunch, login reuse, and session/window restore)" : "clean factory reset (fresh account/Agent state, empty Recent list, speech model absent)"}`);
 console.log(`[dev:fresh] Ready test fixtures: ${workspace}`);
-console.log(`[dev:fresh] Tip: drag project-a / project-b onto Welcome, or run: open "${workspace}"`);
+console.log(`[dev:fresh] Projects: project-a (Maple Studio), project-b (Cedar Labs), plus drop-files/`);
+console.log(`[dev:fresh] Tip: open project-a / project-b from Welcome, or run: open "${workspace}"`);
 console.log(`[dev:fresh] Relaunch without wiping: pnpm dev:fresh -- --keep\n`);
 
 await runForwardedChild(

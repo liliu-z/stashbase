@@ -30,3 +30,5 @@ fi
 printf 'stashbase-manual-test-workspace\n' > "$TARGET_DIR/$SENTINEL"
 
 echo "Prepared clean manual test workspace at: $TARGET_DIR"
+echo "Note: reset.sh resets fixture files only (reuses your existing dev logins and registered projects)."
+echo "For a clean factory profile (fresh Onboarding / empty Recent list), run: pnpm dev:fresh"

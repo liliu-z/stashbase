@@ -1,6 +1,15 @@
-# Test Project B
+# Cedar Labs — Project Overview
 
-Seeing this file confirms sidebar project switching opened **Project B** directly (instead of falling back to Welcome).
+Seeing this file confirms you opened **Cedar Labs** (`project-b`) directly.
 
-- Switch verification marker: `project-b-marker`
-- Permission isolation check: switching Auto / Turbo in Project A must not change this project's setting.
+## Company Facts
+
+- **Company Name:** Cedar Labs
+- **Active Users:** 8,760
+- **QoQ Growth:** 12%
+- **Largest Customer:** Summit (1,150 enterprise seats)
+
+## Workspace References
+
+- Project switch marker: `project-b-marker`
+- Primary files: [`draft.md`](./draft.md) and [`sources/metrics.csv`](./sources/metrics.csv).

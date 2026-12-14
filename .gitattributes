@@ -9,3 +9,7 @@
 *.ico binary
 *.icns binary
 *.pdf binary
+*.xlsx binary
+*.docx binary
+# Encoding/line-ending manual test fixture (must preserve UTF-8 BOM + CRLF).
+scripts/fixtures/manual-test/template/project-a/notes.html -text

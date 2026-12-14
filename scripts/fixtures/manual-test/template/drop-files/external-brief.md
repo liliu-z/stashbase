@@ -1,7 +1,9 @@
-# External Reference Brief
+# External Analyst Brief (Drop Fixture)
 
-External file kept outside `project-a/` to test the three drag-and-drop rules:
+This file lives outside `project-a` and `project-b` for testing StashBase's three drag-and-drop rules:
 
-1. Drop onto **Documents editor**: opens for reading without attaching to Chat.
-2. Drop onto **Chat / Composer**: attaches as Chat context.
-3. Drop onto **Files tree**: copies into the project folder.
+- Drop onto **Files** sidebar → copies into the project folder.
+- Drop onto **Documents** editor → opens directly without attaching to Chat.
+- Drop onto **Chat** composer → attaches as conversation context without copying into the project folder.
+
+Marker: `external-brief-token`.
