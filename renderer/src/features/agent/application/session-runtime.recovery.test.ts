@@ -254,6 +254,28 @@ describe('conversation recovery and pending work', () => {
     expect(prompts().at(-1)).toMatchObject({ text: 'Depends on first' });
   });
 
+  it('holds automatic queue advancement while editing a queued row and sends the updated text afterward', async () => {
+    const { session, emit, sent } = live();
+    const prompts = () => sent.filter((command) => command.kind === 'prompt');
+    await session.sendPrompt('First');
+    session.setQueue([
+      { id: 'q1', text: 'Original second' },
+      { id: 'q2', text: 'Third' },
+    ]);
+    session.setQueueEditing(true);
+
+    // Turn finishes while the user is editing q1 in place: do not send stale text yet.
+    emit({ kind: 'turn-ended', isError: false });
+    await Promise.resolve();
+    expect(prompts()).toHaveLength(1);
+
+    expect(session.editQueued('q1', 'Edited second')).toBe(true);
+    session.setQueueEditing(false);
+    await vi.waitFor(() => expect(prompts()).toHaveLength(2));
+    expect(prompts()[1]).toMatchObject({ text: 'Edited second' });
+    expect(session.store.getState().queuedPrompts.map((item) => item.text)).toEqual(['Third']);
+  });
+
   it('steers a queued message without touching or bleeding the active composer draft and attachments', async () => {
     const { session, sent } = live();
     await session.sendPrompt('First');

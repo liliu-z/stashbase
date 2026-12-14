@@ -48,7 +48,11 @@ export interface AgentSessionRuntime {
   steerQueued(id: string): Promise<boolean>;
   confirmOutcome(): void;
   changeAgent(agent: AgentId): boolean;
-  editQueued(id: string): boolean;
+  /** Updates a queued prompt's text in place without changing its queue position
+   *  or disturbing the active composer draft. */
+  editQueued(id: string, text: string): boolean;
+  /** Holds automatic queue advancement while a queued row is being edited in place. */
+  setQueueEditing(editing: boolean): void;
   /** Answers one pending request. `decision` adds what a reader can say
    *  beyond allow or deny: remember the approval, or the replies to a
    *  clarifying question. */

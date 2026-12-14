@@ -1,18 +1,20 @@
 /**
- * Stacked card directly above the composer showing queued follow-up messages:
- * header with count badge, status hint, and collapse toggle; each row offers
- * Send now (→), Edit (✎), and Delete (🗑), plus drag/keyboard reordering.
+ * Paper card stacked above the composer showing queued follow-up messages:
+ * quiet header with count and collapse toggle; each row offers Send now (→),
+ * inline Edit (✎) preserving queue order, and Delete (🗑), plus drag/keyboard
+ * reordering.
  */
 import { AnimatePresence, Reorder } from 'framer-motion';
 import {
   ArrowRight,
+  Check,
   ChevronDown,
-  ChevronUp,
   Image as ImageIcon,
   Pencil,
   Trash2,
+  X,
 } from 'lucide-react';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 import type { QueuedMessage } from '@/components/ui/input-message';
 import { Tooltip } from '@/components/ui/tooltip';
@@ -24,34 +26,32 @@ import { cn } from '@/lib/utils';
 
 export interface QueuedMessagesCardProps {
   items: readonly QueuedMessage[];
-  paused: boolean;
   /** Whether a specific queued row can be sent immediately right now. */
   canSendNow: (item: QueuedMessage) => boolean;
-  /** Explicit Resume control when the queue is paused and ready to continue. */
-  canResume?: boolean;
-  onResume?: () => void;
   onSendNow: (item: QueuedMessage) => void;
-  onEdit: (item: QueuedMessage) => void;
+  /** Updates a queued message's text in place without disturbing queue order. */
+  onEdit: (item: QueuedMessage, nextText: string) => void;
+  onEditingChange?: (editing: boolean) => void;
   onRemove: (item: QueuedMessage) => void;
   onReorder: (next: QueuedMessage[]) => void;
 }
 
-const ACTION_BUTTON = cn(
+const ICON_BUTTON = cn(
   'flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-md',
-  'text-muted-foreground transition-colors duration-fast',
+  'text-muted-foreground/70 transition-colors duration-fast',
   'hover:bg-hover hover:text-foreground disabled:pointer-events-none disabled:opacity-35',
   'outline-none',
   FOCUS_RING,
 );
 
+const ROW_ACTION_BUTTON = cn(ICON_BUTTON, 'group-hover/qrow:text-muted-foreground');
+
 export function QueuedMessagesCard({
   items,
-  paused,
   canSendNow,
-  canResume = false,
-  onResume,
   onSendNow,
   onEdit,
+  onEditingChange,
   onRemove,
   onReorder,
 }: QueuedMessagesCardProps) {
@@ -59,8 +59,54 @@ export function QueuedMessagesCard({
   const enter = useMotionTier(spring.fast);
   const leave = useMotionTier(spring.fast.exit);
   const [collapsed, setCollapsed] = useState(false);
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [draftText, setDraftText] = useState('');
+  const editorRef = useRef<HTMLTextAreaElement | null>(null);
+  const onEditingChangeRef = useRef(onEditingChange);
+  onEditingChangeRef.current = onEditingChange;
+
+  const activeEditingId =
+    editingId !== null && items.some((item) => item.id === editingId) ? editingId : null;
+
+  useEffect(() => {
+    if (editingId !== null && activeEditingId === null) setEditingId(null);
+  }, [activeEditingId, editingId]);
+
+  useEffect(() => {
+    onEditingChangeRef.current?.(activeEditingId !== null);
+    return () => {
+      onEditingChangeRef.current?.(false);
+    };
+  }, [activeEditingId]);
+
+  useEffect(() => {
+    if (!activeEditingId) return;
+    const node = editorRef.current;
+    if (!node) return;
+    node.focus();
+    node.setSelectionRange(node.value.length, node.value.length);
+  }, [activeEditingId]);
 
   if (items.length === 0) return null;
+
+  const beginEdit = (item: QueuedMessage) => {
+    setCollapsed(false);
+    setEditingId(item.id);
+    setDraftText(item.text);
+  };
+
+  const cancelEdit = () => {
+    setEditingId(null);
+    setDraftText('');
+  };
+
+  const commitEdit = (item: QueuedMessage) => {
+    const trimmed = draftText.trim();
+    if (trimmed.length === 0 && item.files.length === 0) return;
+    if (trimmed !== item.text) onEdit(item, trimmed);
+    setEditingId(null);
+    setDraftText('');
+  };
 
   const move = (item: QueuedMessage, direction: -1 | 1) => {
     const from = items.findIndex((entry) => entry.id === item.id);
@@ -75,59 +121,47 @@ export function QueuedMessagesCard({
   };
 
   return (
+    // Paper like every non-composer card set in the chat: a light hairline
+    // and no fill of its own, so the elevated composer stays the focal point.
     <section
       aria-label="Queued messages"
-      className={cn(
-        'flex flex-col border border-border/50 bg-surface-3 shadow-surface-3',
-        shape.card,
-      )}
+      className={cn('flex flex-col border border-border/50', shape.panel)}
     >
-      <div className="flex items-center justify-between gap-2 px-3.5 py-2">
-        <div className="flex min-w-0 items-center gap-2">
-          <span className="shrink-0 text-ui-13 font-medium text-foreground">Queued Messages</span>
-          <span className="inline-flex h-5 min-w-5 shrink-0 items-center justify-center rounded-full bg-hover px-1.5 text-ui-11 font-medium text-foreground/85 tabular-nums">
-            {items.length}
-          </span>
-          <span className="truncate text-ui-12 text-muted-foreground">
-            {paused ? 'Paused' : 'Sends after agent finishes working'}
-          </span>
+      <div
+        className={cn(
+          'flex items-center justify-between gap-2 px-3',
+          collapsed ? 'py-1.5' : 'pt-2 pb-1',
+        )}
+      >
+        <div className="flex min-w-0 items-center gap-1.5 text-caption text-muted-foreground">
+          <span className="shrink-0">Queued</span>
+          <span className="shrink-0 text-muted-foreground/70 tabular-nums">{items.length}</span>
         </div>
-        <div className="flex shrink-0 items-center gap-1">
-          {paused && onResume && (
-            <button
-              className={cn(
-                'cursor-pointer rounded-md px-2 py-0.5 text-ui-12 font-medium text-foreground transition-colors duration-fast',
-                'hover:bg-hover disabled:pointer-events-none disabled:opacity-40',
-                'outline-none',
-                FOCUS_RING,
-              )}
-              disabled={!canResume}
-              onClick={onResume}
-              type="button"
-            >
-              Resume
-            </button>
-          )}
-          <button
-            aria-expanded={!collapsed}
-            aria-label={collapsed ? 'Expand queued messages' : 'Collapse queued messages'}
-            className={ACTION_BUTTON}
-            onClick={() => setCollapsed((current) => !current)}
-            type="button"
-          >
-            {collapsed ? (
-              <ChevronUp aria-hidden className="size-4" strokeWidth={1.75} />
-            ) : (
-              <ChevronDown aria-hidden className="size-4" strokeWidth={1.75} />
+        <button
+          aria-expanded={!collapsed}
+          aria-label={collapsed ? 'Expand queued messages' : 'Collapse queued messages'}
+          className={ICON_BUTTON}
+          onClick={() => {
+            if (!collapsed && activeEditingId) cancelEdit();
+            setCollapsed((current) => !current);
+          }}
+          type="button"
+        >
+          <ChevronDown
+            aria-hidden
+            className={cn(
+              'size-3.5 transition-transform duration-fast',
+              collapsed && '-rotate-180',
             )}
-          </button>
-        </div>
+            strokeWidth={1.6}
+          />
+        </button>
       </div>
 
       {!collapsed && (
         <Reorder.Group
           axis="y"
-          className="m-0 flex list-none flex-col gap-0.5 px-2 pb-2"
+          className="m-0 flex list-none flex-col gap-0.5 px-1.5 pb-1.5"
           data-im-queue
           onReorder={onReorder}
           values={[...items]}
@@ -135,27 +169,38 @@ export function QueuedMessagesCard({
           <AnimatePresence initial={false}>
             {items.map((item, index) => {
               const fileCount = item.files.length;
-              const label = item.text || `${fileCount} attachment${fileCount === 1 ? '' : 's'}`;
+              const hasText = item.text.length > 0;
+              const label = hasText
+                ? item.text
+                : `${fileCount} attachment${fileCount === 1 ? '' : 's'}`;
               const sendEnabled = canSendNow(item);
+              const isEditing = activeEditingId === item.id;
+              const canSave = draftText.trim().length > 0 || fileCount > 0;
               return (
                 <Reorder.Item
                   animate={{ opacity: 1, scale: 1 }}
                   aria-label={`Queued message ${index + 1} of ${items.length}: ${label}`}
                   className={cn(
-                    'flex min-h-8 cursor-grab items-center gap-2 px-2 py-1 text-ui-13 text-foreground/90 outline-none select-none active:cursor-grabbing',
-                    'hover:bg-hover/50',
+                    'group/qrow flex min-h-7 items-center gap-2 px-1.5 py-1 text-ui-13 outline-none',
+                    isEditing
+                      ? 'bg-hover/40 select-text'
+                      : 'cursor-grab select-none hover:bg-hover/60 active:cursor-grabbing',
                     shape.item,
                     FOCUS_RING,
                   )}
+                  dragListener={!isEditing}
                   exit={{ opacity: 0, scale: 0.97, transition: leave }}
                   initial={{ opacity: 0, scale: 0.97 }}
                   key={item.id}
                   layout
-                  onDoubleClick={() => onEdit(item)}
+                  onDoubleClick={() => {
+                    if (!isEditing) beginEdit(item);
+                  }}
                   onKeyDown={(event) => {
+                    if (isEditing) return;
                     if (event.key === 'Enter' || event.key === 'F2') {
                       event.preventDefault();
-                      onEdit(item);
+                      beginEdit(item);
                     } else if (event.key === 'Delete' || event.key === 'Backspace') {
                       event.preventDefault();
                       onRemove(item);
@@ -167,64 +212,134 @@ export function QueuedMessagesCard({
                       move(item, event.key === 'ArrowUp' ? -1 : 1);
                     }
                   }}
-                  tabIndex={0}
+                  tabIndex={isEditing ? -1 : 0}
                   transition={enter}
                   value={item}
                 >
                   {fileCount > 0 && (
                     <span className="flex shrink-0 items-center gap-0.5 text-muted-foreground">
-                      <ImageIcon aria-hidden className="size-3.5" strokeWidth={1.75} />
-                      {item.text && <span className="text-ui-11 tabular-nums">{fileCount}</span>}
+                      <ImageIcon aria-hidden className="size-3.5" strokeWidth={1.6} />
+                      {hasText && <span className="text-ui-11 tabular-nums">{fileCount}</span>}
                     </span>
                   )}
-                  <span className="min-w-0 flex-1 truncate">{label}</span>
+                  {isEditing ? (
+                    <textarea
+                      aria-label={`Edit queued message ${index + 1}`}
+                      className={cn(
+                        'max-h-28 min-h-6 min-w-0 flex-1 resize-none border border-border/70 bg-surface-3 px-2 py-0.5 text-ui-13 leading-snug text-foreground transition-colors duration-fast outline-none focus:border-foreground/30 focus:outline-none focus-visible:outline-none',
+                        shape.item,
+                      )}
+                      onChange={(event) => setDraftText(event.target.value)}
+                      onKeyDown={(event) => {
+                        event.stopPropagation();
+                        if (event.key === 'Escape') {
+                          event.preventDefault();
+                          cancelEdit();
+                        } else if (
+                          event.key === 'Enter' &&
+                          !event.shiftKey &&
+                          !event.nativeEvent.isComposing
+                        ) {
+                          event.preventDefault();
+                          commitEdit(item);
+                        }
+                      }}
+                      onPointerDown={(event) => event.stopPropagation()}
+                      ref={editorRef}
+                      rows={Math.min(4, Math.max(1, draftText.split('\n').length))}
+                      value={draftText}
+                    />
+                  ) : (
+                    <span
+                      className={cn(
+                        'min-w-0 flex-1 truncate',
+                        hasText ? 'text-foreground' : 'text-muted-foreground',
+                      )}
+                    >
+                      {label}
+                    </span>
+                  )}
                   <div
                     className="flex shrink-0 items-center gap-0.5"
                     onPointerDown={(event) => event.stopPropagation()}
                   >
-                    <Tooltip
-                      content={sendEnabled ? 'Send now' : 'Sends after agent finishes working'}
-                      side="top"
-                    >
-                      <button
-                        aria-label={`Send queued message now: ${label}`}
-                        className={ACTION_BUTTON}
-                        disabled={!sendEnabled}
-                        onClick={(event) => {
-                          event.stopPropagation();
-                          onSendNow(item);
-                        }}
-                        type="button"
-                      >
-                        <ArrowRight aria-hidden className="size-3.5" strokeWidth={1.75} />
-                      </button>
-                    </Tooltip>
-                    <Tooltip content="Edit" side="top">
-                      <button
-                        aria-label={`Edit queued message: ${label}`}
-                        className={ACTION_BUTTON}
-                        onClick={(event) => {
-                          event.stopPropagation();
-                          onEdit(item);
-                        }}
-                        type="button"
-                      >
-                        <Pencil aria-hidden className="size-3.5" strokeWidth={1.75} />
-                      </button>
-                    </Tooltip>
-                    <Tooltip content="Delete" side="top">
-                      <button
-                        aria-label={`Remove queued message: ${label}`}
-                        className={ACTION_BUTTON}
-                        onClick={(event) => {
-                          event.stopPropagation();
-                          onRemove(item);
-                        }}
-                        type="button"
-                      >
-                        <Trash2 aria-hidden className="size-3.5" strokeWidth={1.75} />
-                      </button>
-                    </Tooltip>
+                    {isEditing ? (
+                      <>
+                        <Tooltip content="Save (Enter)" side="top">
+                          <button
+                            aria-label="Save queued message"
+                            className={ICON_BUTTON}
+                            disabled={!canSave}
+                            onClick={(event) => {
+                              event.stopPropagation();
+                              commitEdit(item);
+                            }}
+                            type="button"
+                          >
+                            <Check aria-hidden className="size-3.5" strokeWidth={1.8} />
+                          </button>
+                        </Tooltip>
+                        <Tooltip content="Cancel (Esc)" side="top">
+                          <button
+                            aria-label="Cancel editing queued message"
+                            className={ICON_BUTTON}
+                            onClick={(event) => {
+                              event.stopPropagation();
+                              cancelEdit();
+                            }}
+                            type="button"
+                          >
+                            <X aria-hidden className="size-3.5" strokeWidth={1.8} />
+                          </button>
+                        </Tooltip>
+                      </>
+                    ) : (
+                      <>
+                        <Tooltip
+                          content={sendEnabled ? 'Send now' : 'Sends after agent finishes working'}
+                          side="top"
+                        >
+                          <button
+                            aria-label={`Send queued message now: ${label}`}
+                            className={ROW_ACTION_BUTTON}
+                            disabled={!sendEnabled}
+                            onClick={(event) => {
+                              event.stopPropagation();
+                              onSendNow(item);
+                            }}
+                            type="button"
+                          >
+                            <ArrowRight aria-hidden className="size-3.5" strokeWidth={1.6} />
+                          </button>
+                        </Tooltip>
+                        <Tooltip content="Edit" side="top">
+                          <button
+                            aria-label={`Edit queued message: ${label}`}
+                            className={ROW_ACTION_BUTTON}
+                            onClick={(event) => {
+                              event.stopPropagation();
+                              beginEdit(item);
+                            }}
+                            type="button"
+                          >
+                            <Pencil aria-hidden className="size-3.5" strokeWidth={1.6} />
+                          </button>
+                        </Tooltip>
+                        <Tooltip content="Delete" side="top">
+                          <button
+                            aria-label={`Remove queued message: ${label}`}
+                            className={ROW_ACTION_BUTTON}
+                            onClick={(event) => {
+                              event.stopPropagation();
+                              onRemove(item);
+                            }}
+                            type="button"
+                          >
+                            <Trash2 aria-hidden className="size-3.5" strokeWidth={1.6} />
+                          </button>
+                        </Tooltip>
+                      </>
+                    )}
                   </div>
                 </Reorder.Item>
               );

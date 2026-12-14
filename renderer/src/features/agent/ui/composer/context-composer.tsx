@@ -125,7 +125,6 @@ export function AgentContextComposer({
     contextIssue,
     delivery,
     draft,
-    queuePaused,
     queuedPrompts,
     scope,
     skill,
@@ -138,7 +137,6 @@ export function AgentContextComposer({
       contextIssue: state.contextIssue,
       delivery: state.delivery,
       draft: state.draft,
-      queuePaused: state.queuePaused,
       queuedPrompts: state.queuedPrompts,
       scope: state.scope,
       skill: state.skill,
@@ -309,22 +307,17 @@ export function AgentContextComposer({
     }
     void session.sendQueued(item.id);
   };
-  const canResumeQueue =
-    status !== 'streaming' && connectionKind === 'live' && delivery !== 'unknown';
-
   return (
     <div className="flex flex-col gap-2">
       {!locked && queue.length > 0 && (
         <QueuedMessagesCard
-          canResume={canResumeQueue}
           canSendNow={canSendQueuedNow}
           items={queue}
-          onEdit={(item) => void session.editQueued(item.id)}
+          onEdit={(item, text) => void session.editQueued(item.id, text)}
+          onEditingChange={session.setQueueEditing}
           onRemove={(item) => onQueueChange(queue.filter((queued) => queued.id !== item.id))}
           onReorder={onQueueChange}
-          onResume={() => void session.continueQueue()}
           onSendNow={sendQueuedNow}
-          paused={queuePaused}
         />
       )}
       <div
@@ -371,7 +364,6 @@ export function AgentContextComposer({
           className="bg-transparent shadow-none!"
           files={uploads}
           onFilesChange={syncUploads}
-          onEditQueued={session.editQueued}
           editor={mentionEditorSlot({
             chipPaths,
             appendSnapshot: voiceState.insertion,

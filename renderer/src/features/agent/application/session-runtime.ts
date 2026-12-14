@@ -240,7 +240,8 @@ export function createAgentSessionRuntime({
       state().draftLocked ? Promise.resolve(false) : dispatcher.steerQueued(queuedId),
     confirmOutcome: controls.confirmOutcome,
     changeAgent: (nextAgent) => !state().draftLocked && controls.changeAgent(nextAgent),
-    editQueued: (queuedId) => !state().draftLocked && controls.editQueued(queuedId),
+    editQueued: (queuedId, text) => !state().draftLocked && controls.editQueued(queuedId, text),
+    setQueueEditing: controls.setQueueEditing,
     replyPermission: controls.replyPermission,
     rename(nextTitle) {
       if (!disposed) transition({ title: nextTitle, kind: 'rename' });

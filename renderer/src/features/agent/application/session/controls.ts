@@ -53,6 +53,7 @@ export function createSessionControls({
    *  the current turn and dispatch that specific queued message as soon as
    *  cancellation settles — leaving ordinary Stop pausing the queue intact. */
   let pendingSendQueuedId: string | null = null;
+  let editingQueued = false;
   const requestInterrupt = (): boolean => {
     const current = state();
     if (
@@ -271,8 +272,19 @@ export function createSessionControls({
           return;
         }
       }
+      if (editingQueued) return;
       if (delivery === 'completed' && !queuePaused)
         queueMicrotask(() => void session().continueQueue());
+    },
+    setQueueEditing(editing: boolean) {
+      if (editingQueued === editing) return;
+      editingQueued = editing;
+      if (!editing && !disposed() && !agentSessionIsBusy(state())) {
+        const { delivery, queuePaused, queuedPrompts } = state();
+        if (delivery === 'completed' && !queuePaused && queuedPrompts.length > 0) {
+          queueMicrotask(() => void session().continueQueue());
+        }
+      }
     },
     interrupt() {
       pendingSendQueuedId = null;
@@ -337,24 +349,18 @@ export function createSessionControls({
       }
       return true;
     },
-    editQueued(id: string) {
+    editQueued(id: string, text: string) {
+      if (disposed()) return false;
       const current = state();
-      const prompt = current.queuedPrompts.find((item) => item.id === id);
-      if (!prompt || current.delivery === 'preparing') return false;
-      if (current.draft || current.context.length || current.skill) {
-        transition({
-          kind: 'set-context-issue',
-          message: 'Keep or send your current draft before editing a queued message.',
-        });
-        return false;
-      }
-      transition({ kind: 'set-draft', draft: prompt.text });
-      transition({ kind: 'set-context', context: prompt.context });
-      transition({ kind: 'set-skill', skill: prompt.skill });
-      transition({
-        kind: 'set-queue',
-        queue: current.queuedPrompts.filter((item) => item.id !== id),
-      });
+      const index = current.queuedPrompts.findIndex((item) => item.id === id);
+      const prompt = index === -1 ? undefined : current.queuedPrompts[index];
+      if (!prompt) return false;
+      const nextText = text.trim();
+      if (nextText.length === 0 && prompt.context.length === 0 && !prompt.skill) return false;
+      if (nextText === prompt.text) return true;
+      const nextQueue = [...current.queuedPrompts];
+      nextQueue[index] = { ...prompt, text: nextText };
+      transition({ kind: 'set-queue', queue: nextQueue });
       return true;
     },
   };

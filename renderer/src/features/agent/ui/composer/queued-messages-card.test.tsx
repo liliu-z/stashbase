@@ -12,9 +12,10 @@ describe('QueuedMessagesCard', () => {
     { files: [], id: 'q-2', text: '顺便推一下' },
   ];
 
-  it('shows count badge, status hint, collapse toggle, and Send now / Edit / Delete actions', async () => {
+  it('shows quiet count header, collapse toggle, and Send now / inline Edit / Delete actions without Pause or Resume chrome', async () => {
     const onSendNow = vi.fn();
     const onEdit = vi.fn();
+    const onEditingChange = vi.fn();
     const onRemove = vi.fn();
     const onReorder = vi.fn();
 
@@ -23,16 +24,17 @@ describe('QueuedMessagesCard', () => {
         canSendNow={() => true}
         items={items}
         onEdit={onEdit}
+        onEditingChange={onEditingChange}
         onRemove={onRemove}
         onReorder={onReorder}
         onSendNow={onSendNow}
-        paused={false}
       />,
     );
 
-    expect(screen.getByText('Queued Messages')).not.toBeNull();
+    expect(screen.getByText('Queued')).not.toBeNull();
     expect(screen.getByText('2')).not.toBeNull();
-    expect(screen.getByText('Sends after agent finishes working')).not.toBeNull();
+    expect(screen.queryByText('Paused')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Resume' })).toBeNull();
     expect(screen.getByText('提交了吗')).not.toBeNull();
 
     await userEvent.click(
@@ -41,7 +43,12 @@ describe('QueuedMessagesCard', () => {
     expect(onSendNow).toHaveBeenCalledWith(items[0]);
 
     await userEvent.click(screen.getByRole('button', { name: 'Edit queued message: 提交了吗' }));
-    expect(onEdit).toHaveBeenCalledWith(items[0]);
+    expect(onEditingChange).toHaveBeenLastCalledWith(true);
+    const input = screen.getByRole('textbox', { name: 'Edit queued message 1' });
+    await userEvent.clear(input);
+    await userEvent.type(input, '先检查再提交{Enter}');
+    expect(onEdit).toHaveBeenCalledWith(items[0], '先检查再提交');
+    expect(onEditingChange).toHaveBeenLastCalledWith(false);
 
     await userEvent.click(screen.getByRole('button', { name: 'Remove queued message: 提交了吗' }));
     expect(onRemove).toHaveBeenCalledWith(items[0]);
@@ -49,30 +56,31 @@ describe('QueuedMessagesCard', () => {
     // Collapse hides rows while keeping the header and count visible.
     await userEvent.click(screen.getByRole('button', { name: 'Collapse queued messages' }));
     expect(screen.queryByText('提交了吗')).toBeNull();
-    expect(screen.getByText('Queued Messages')).not.toBeNull();
+    expect(screen.getByText('Queued')).not.toBeNull();
 
     await userEvent.click(screen.getByRole('button', { name: 'Expand queued messages' }));
     expect(screen.getByText('提交了吗')).not.toBeNull();
   });
 
-  it('shows Paused status and a Resume button when queue is paused after Stop or failure', async () => {
-    const onResume = vi.fn();
+  it('cancels inline editing on Escape without calling onEdit', async () => {
+    const onEdit = vi.fn();
     render(
       <QueuedMessagesCard
-        canResume
         canSendNow={() => true}
-        items={items.slice(0, 1)}
-        onEdit={vi.fn()}
+        items={items}
+        onEdit={onEdit}
         onRemove={vi.fn()}
         onReorder={vi.fn()}
-        onResume={onResume}
         onSendNow={vi.fn()}
-        paused
       />,
     );
 
-    expect(screen.getByText('Paused')).not.toBeNull();
-    await userEvent.click(screen.getByRole('button', { name: 'Resume' }));
-    expect(onResume).toHaveBeenCalledOnce();
+    await userEvent.click(screen.getByRole('button', { name: 'Edit queued message: 提交了吗' }));
+    const input = screen.getByRole('textbox', { name: 'Edit queued message 1' });
+    await userEvent.type(input, ' 改一半{Escape}');
+
+    expect(onEdit).not.toHaveBeenCalled();
+    expect(screen.queryByRole('textbox', { name: 'Edit queued message 1' })).toBeNull();
+    expect(screen.getByText('提交了吗')).not.toBeNull();
   });
 });
