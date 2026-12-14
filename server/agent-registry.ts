@@ -9,10 +9,11 @@ import type {
   AgentId,
   AgentRuntimeDescriptor,
   AgentRuntimeState,
-} from './agent-contract-types.ts';
+} from './agent-contract.ts';
 import { ensureAgentMcp } from './agent-mcp.ts';
 import { rememberedCatalogFor } from './agent-model-catalog.ts';
-import { agentBootstrapStatus, agentSupportsInAppUpdate } from './agent-runtime-installer.ts';
+import { agentSupportsInAppUpdate } from './agent-bootstrap-coordinator.ts';
+import { agentBootstrapStatus } from './agent-runtime-installer.ts';
 import { agentReleases } from './agent-runtime-releases.ts';
 import { openAgentSocket } from './agent-socket-continuity.ts';
 import { claudeUpgradeOffer } from './claude-model-catalog.ts';

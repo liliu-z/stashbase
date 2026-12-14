@@ -6,7 +6,7 @@ import path from 'node:path';
 import test from 'node:test';
 import express from 'express';
 import { BUILT_IN_AGENT_ADAPTERS } from './agent-adapters.ts';
-import { registerAgentAdapter } from './agent-contract.ts';
+import { registerAgentAdapter } from './agent-registry.ts';
 import { markFailed, readAll } from './conversion-status.ts';
 import { derivedNoteFor, registerDerivedSource } from './derived-store.ts';
 import { beginProjectFolderRemovalAsync, registerProjectFolderAsync } from './folder.ts';

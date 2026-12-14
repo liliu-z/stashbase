@@ -13,7 +13,7 @@ import path from 'node:path';
 import { probeAgentCommand } from './agent-probe.ts';
 import { agentCliEnv, commandDir } from './agent-cli.ts';
 import { agentCliLaunch } from './agent-cli-launch.ts';
-import type { AgentLoginOptions } from './agent-runtime-installer.ts';
+import type { AgentLoginOptions } from './agent-bootstrap-coordinator.ts';
 import { terminateExtractorTree, waitForExtractorTree } from './extractor-process.ts';
 import { AgentAccountRefusedError, AgentBrowserSignInUnsupportedError, AgentConfigurationError, loginOutputDetail, redactLoginOutput } from './agent-setup-diagnostic.ts';
 

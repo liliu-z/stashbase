@@ -13,7 +13,7 @@ import { codexAccessOptions } from '../codex-approval.ts';
 import { isStashbaseWorkspaceEdit, isWorkspaceFileChange } from '../agent-file-permissions.ts';
 import { permanentlyDeleteCodexThread } from '../codex-history.ts';
 import { CodexRpcPeer } from '../codex-rpc-transport.ts';
-import { runtimeDescriptorFor } from '../agent-contract.ts';
+import { runtimeDescriptorFor } from '../agent-registry.ts';
 import { BUILT_IN_AGENT_ADAPTERS } from '../agent-adapters.ts';
 import { CodexSession } from '../codex-session-runtime.ts';
 import { composeAgentRuntimeInstructions } from '../agent-runtime-instructions.ts';

@@ -39,7 +39,7 @@ import { clearRecordsUnder } from '../conversion-status.ts';
 import { cancelConversionsUnderAndWait } from '../conversion.ts';
 import { noteTreeChanged } from '../watcher.ts';
 import { deleteDerivedUnderFolder } from '../derived-store.ts';
-import { stopAgentRuntimesForFolder } from '../agent-contract.ts';
+import { stopAgentRuntimesForFolder } from '../agent-registry.ts';
 import {
   projectCreateRequestSchema,
   projectInspectFolderRequestSchema,

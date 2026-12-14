@@ -12,7 +12,8 @@ import {
   turnChangeRequestSchema,
   turnChangeResponseSchema,
 } from '../../shared/protocols/http/turn-changes.ts';
-import { agentAdapter, resolveAgentSessionScope } from '../agent-contract.ts';
+import { resolveAgentSessionScope } from '../agent-contract.ts';
+import { agentAdapter } from '../agent-registry.ts';
 import { AGENT_SESSION_ID_HEADER, attributedAgentSession } from '../agent-session-registry.ts';
 import { antigravitySessionForHook } from '../antigravity-session-runtime.ts';
 import { filesystemPath } from '../filesystem-path.ts';

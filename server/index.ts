@@ -28,15 +28,17 @@ import { createWebSocketUpgradeHandler, type WebSocketUpgrade } from './websocke
 import { reattachAgentSocket } from './agent-socket-continuity.ts';
 import { agentReattachSchema } from '../shared/protocols/websocket/agent-session.ts';
 import {
-  attachAgentRuntime,
   isAgentAccessMode,
   parseAgentEffort,
-  registerAgentAdapter,
   resolveAgentSessionScope,
-  stopAgentRuntime,
   type AgentAccessMode,
   type AgentConnectionOptions,
 } from './agent-contract.ts';
+import {
+  attachAgentRuntime,
+  registerAgentAdapter,
+  stopAgentRuntime,
+} from './agent-registry.ts';
 import { onClose, ensureFolderHome, registeredFolderRoots } from './folder.ts';
 import { reclaimStaleServerPort } from './stale-lock.ts';
 import { startParentWatchdog } from './parent-watchdog.ts';

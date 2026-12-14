@@ -20,67 +20,18 @@ import {
 import { NATIVE_AGENT_IDS, NATIVE_AGENTS, nativeAgentCliSpec } from './native-agents.ts';
 import {
   AgentBootstrapCoordinator,
-  AgentSetupBusyError,
   agentSupportsInAppUpdate,
   resolveNativeExecutable,
-  type AgentBootstrapDependencies,
-  type AgentBootstrapFailureCode,
-  type AgentBootstrapFailureStage,
-  type AgentBootstrapManualRecovery,
   type AgentBootstrapStatus,
-  type AgentLoginOptions,
 } from './agent-bootstrap-coordinator.ts';
 import {
   agentIsAuthenticated,
-  agentSignInUrl,
   loginToAgent,
-  type AgentLoginLimits,
 } from './agent-auth-flow.ts';
 import {
-  CLAUDE_PS1_BOOTSTRAP,
-  CODEX_PS1_BOOTSTRAP,
-  agentPowerShellInstallerScript,
-  fetchBoundedText,
-  installClaude,
-  installCodex,
   installNativeRuntime,
-  resolveClaudeInstallerShell,
-  resolveCodexInstallerShell,
-  updateAntigravity,
   verifyAgentExecutable,
-  windowsUserPathRepairScript,
-  type AgentInstallDependencies,
-  type CodexInstallerShell,
 } from './agent-install-scripts.ts';
-
-export {
-  AgentBootstrapCoordinator,
-  AgentSetupBusyError,
-  CLAUDE_PS1_BOOTSTRAP,
-  CODEX_PS1_BOOTSTRAP,
-  agentIsAuthenticated,
-  agentPowerShellInstallerScript,
-  agentSignInUrl,
-  agentSupportsInAppUpdate,
-  fetchBoundedText,
-  installClaude,
-  installCodex,
-  loginToAgent,
-  resolveClaudeInstallerShell,
-  resolveCodexInstallerShell,
-  updateAntigravity,
-  verifyAgentExecutable,
-  windowsUserPathRepairScript,
-  type AgentBootstrapDependencies,
-  type AgentBootstrapFailureCode,
-  type AgentBootstrapFailureStage,
-  type AgentBootstrapManualRecovery,
-  type AgentBootstrapStatus,
-  type AgentInstallDependencies,
-  type AgentLoginLimits,
-  type AgentLoginOptions,
-  type CodexInstallerShell,
-};
 
 function agentLabel(id: NativeAgentId): string {
   return NATIVE_AGENTS[id].label;

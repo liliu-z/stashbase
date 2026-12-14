@@ -7,7 +7,8 @@ import path from 'node:path';
 import test from 'node:test';
 import express from 'express';
 import type { WebSocket } from 'ws';
-import { registerAgentAdapter, type AgentHistoryActions } from '../agent-contract.ts';
+import type { AgentHistoryActions } from '../agent-contract.ts';
+import { registerAgentAdapter } from '../agent-registry.ts';
 import * as claudeHistory from '../claude-history.ts';
 import * as sharedRoutes from '../routes/agent-sessions.ts';
 

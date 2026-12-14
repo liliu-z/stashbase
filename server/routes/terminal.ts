@@ -4,7 +4,9 @@
  * the CLIs themselves run via structured agent bridges, not a PTY.
  */
 import express from 'express';
-import { discoverAgentRuntimes, type AgentRuntimeDescriptor } from '../agent-contract.ts';
+import type { AgentRuntimeDescriptor } from '../agent-contract.ts';
+import { discoverAgentRuntimes } from '../agent-registry.ts';
+import { agentSupportsInAppUpdate } from '../agent-bootstrap-coordinator.ts';
 import { ensureAgentModelCatalog, isAgentModelCatalogLoading, rememberedCatalogFor } from '../agent-model-catalog.ts';
 import { sendError } from '../http.ts';
 import {
@@ -13,7 +15,6 @@ import {
   type NativeAgentId,
 } from '../agent-runtime-paths.ts';
 import {
-  agentSupportsInAppUpdate,
   beginAgentBootstrap,
   loginAgentBootstrap,
   recheckAgentBootstrap,

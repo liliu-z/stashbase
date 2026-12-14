@@ -9,15 +9,17 @@ import { BUILT_IN_AGENT_ADAPTERS } from '../agent-adapters.ts';
 import { agentCliVersion } from '../agent-cli.ts';
 import { liveSessionSet } from '../agent-session-registry.ts';
 import {
-  attachAgentRuntime,
-  discoverAgentRuntimes,
   parseAgentEffort,
-  registerAgentAdapter,
   resolveAgentSessionFolder,
   resolveAgentSessionScope,
   resolveSessionBinding,
-  runtimeDescriptorFor,
 } from '../agent-contract.ts';
+import {
+  attachAgentRuntime,
+  discoverAgentRuntimes,
+  registerAgentAdapter,
+  runtimeDescriptorFor,
+} from '../agent-registry.ts';
 import { smokeNativeAgentCli } from '../agent-native-smoke.ts';
 import { mount as mountTerminalRoutes, primesModelCatalog } from '../routes/terminal.ts';
 

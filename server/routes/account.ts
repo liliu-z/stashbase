@@ -47,7 +47,7 @@ import { errorMessage, logger } from '../log.ts';
 import { oauthResultPage } from '../oauth-result-page.ts';
 import { processPrivateTokenMatches } from '../process-private-token.ts';
 import { currentWindowId } from '../folder.ts';
-import { stopAgentRuntime } from '../agent-contract.ts';
+import { stopAgentRuntime } from '../agent-registry.ts';
 import { stopOpenCodeRuntime } from '../opencode-runtime.ts';
 
 const PUBLIC_HOSTED_CODES = new Set([

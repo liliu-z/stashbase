@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { agentExecutableFor, type AgentId } from '../agent-contract.ts';
+import type { AgentId } from '../agent-contract.ts';
+import { agentExecutableFor } from '../agent-registry.ts';
 import { smokeNativeAgentProtocol } from '../agent-native-smoke.ts';
 
 for (const id of ['claude', 'codex'] as const satisfies readonly AgentId[]) {

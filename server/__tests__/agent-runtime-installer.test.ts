@@ -9,22 +9,28 @@ import { AgentAuthenticationRequiredError } from '../agent-setup-diagnostic.ts';
 import {
   AgentBootstrapCoordinator,
   AgentSetupBusyError,
+  agentSupportsInAppUpdate,
+  type AgentBootstrapDependencies,
+} from '../agent-bootstrap-coordinator.ts';
+import {
   agentIsAuthenticated,
-  agentPowerShellInstallerScript,
   agentSignInUrl,
+  loginToAgent,
+} from '../agent-auth-flow.ts';
+import {
+  agentPowerShellInstallerScript,
   CLAUDE_PS1_BOOTSTRAP,
   CODEX_PS1_BOOTSTRAP,
   installClaude,
   installCodex,
-  loginToAgent,
   resolveClaudeInstallerShell,
   resolveCodexInstallerShell,
   verifyAgentExecutable,
   windowsUserPathRepairScript,
+} from '../agent-install-scripts.ts';
+import {
   agentBootstrapCoordinator,
-  agentSupportsInAppUpdate,
   updateAgentBootstrap,
-  type AgentBootstrapDependencies,
 } from '../agent-runtime-installer.ts';
 import {
   consumeAgentSetupFailure,
