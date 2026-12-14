@@ -853,3 +853,85 @@ test('Antigravity records a stopped notice and cancelled tool in history when a 
     ],
   );
 });
+
+test('Antigravity records cancelled in-flight tools and a stopped notice when closed mid-turn', async (t) => {
+  const h = harness(t);
+  h.session.begin();
+  await until(() => h.ws.events('ready').length === 1, 'ready');
+  const proc = await startTurn(h, 'Check git log', 'conv-dispose');
+  proc.emitEvent({
+    event: 'step_update',
+    step_update: {
+      conversation_id: 'conv-dispose',
+      step_index: 1,
+      state: 'DONE',
+      step_type: 'tool',
+      tool_info: { name: 'run_command', parameters: { CommandLine: 'git log -n 1' }, output: 'abc123' },
+    },
+  });
+  proc.emitEvent({
+    event: 'step_update',
+    step_update: {
+      conversation_id: 'conv-dispose',
+      step_index: 2,
+      state: 'ACTIVE',
+      step_type: 'tool',
+      tool_info: { name: 'view_file', parameters: { path: 'notes.md' } },
+    },
+  });
+  await until(() => h.ws.events('tool').length === 2, 'two tools started');
+  h.session.dispose();
+
+  const actions = h.history.actions();
+  for (let attempt = 0; attempt < 40 && (await actions.list(h.folder)).length === 0; attempt++) {
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  const replayed = await actions.messages('conv-dispose', h.folder) as Array<{ kind: string; status?: string; text?: string }>;
+  assert.deepEqual(
+    replayed.map((block) => [block.kind, block.status ?? block.text]),
+    [
+      ['user', 'Check git log'],
+      ['tool', 'done'],
+      ['tool', 'cancelled'],
+      ['notice', 'Stopped before finishing.'],
+    ],
+  );
+});
+
+test('Antigravity history replay appends a stopped notice for incomplete turns without duplicating existing notices', async (t) => {
+  const h = harness(t);
+  const actions = h.history.actions();
+
+  // Turn 1 stopped right after a completed tool; turn 2 completed; turn 3 stopped after partial text + tool; turn 4 already carries a notice.
+  await h.history.appendTurn('conv-replay-stopped', h.folder, [
+    { kind: 'user', id: 'u1', text: 'Did he use it again?' },
+    { kind: 'tool', id: 't1', name: 'Bash', input: { command: 'rg foo' }, status: 'done', result: 'ok' },
+    { kind: 'user', id: 'u2', text: 'Next question' },
+    { kind: 'assistant', id: 'a2', text: 'Completed answer.' },
+    { kind: 'user', id: 'u3', text: 'Check logs' },
+    { kind: 'assistant', id: 'a3', text: 'Let me check.' },
+    { kind: 'tool', id: 't3', name: 'Bash', input: { command: 'ls' }, status: 'done' },
+    { kind: 'user', id: 'u4', text: 'Explicit stop' },
+    { kind: 'tool', id: 't4', name: 'Bash', input: { command: 'pwd' }, status: 'cancelled' },
+    { kind: 'notice', id: 'n4', text: 'Stopped.' },
+  ]);
+
+  const replayed = await actions.messages('conv-replay-stopped', h.folder) as Array<{ kind: string; status?: string; text?: string }>;
+  assert.deepEqual(
+    replayed.map((block) => [block.kind, block.status ?? block.text]),
+    [
+      ['user', 'Did he use it again?'],
+      ['tool', 'done'],
+      ['notice', 'Stopped before finishing.'],
+      ['user', 'Next question'],
+      ['assistant', 'Completed answer.'],
+      ['user', 'Check logs'],
+      ['assistant', 'Let me check.'],
+      ['tool', 'done'],
+      ['notice', 'Stopped before finishing.'],
+      ['user', 'Explicit stop'],
+      ['tool', 'cancelled'],
+      ['notice', 'Stopped.'],
+    ],
+  );
+});

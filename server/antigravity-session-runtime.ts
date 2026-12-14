@@ -623,17 +623,21 @@ export class AntigravitySession extends AgentSessionBase {
     this.denyPendingApprovals('The turn ended.');
     if (turn) {
       if (notice) {
-        for (const tool of turn.tools.values()) {
-          if (tool.done) continue;
-          tool.done = true;
-          turn.blocks.push({ kind: 'tool', id: tool.id, name: tool.name, input: tool.input, status: 'cancelled' });
-        }
-        this.recordTurn(turn, notice);
+        this.recordStoppedTurn(turn, notice);
       } else {
         this.recordTurn(turn);
       }
     }
     this.send({ t: 'turn-end', isError });
+  }
+
+  private recordStoppedTurn(turn: TurnState, notice: string): void {
+    for (const tool of turn.tools.values()) {
+      if (tool.done) continue;
+      tool.done = true;
+      turn.blocks.push({ kind: 'tool', id: tool.id, name: tool.name, input: tool.input, status: 'cancelled' });
+    }
+    this.recordTurn(turn, notice);
   }
 
   private flushAssistantText(): void {
@@ -850,9 +854,16 @@ export class AntigravitySession extends AgentSessionBase {
 
   dispose(termination?: AgentSessionTermination): void {
     if (!this.beginSessionDispose(termination)) return;
-    if (this.busy && this.turn) this.recordTurn(this.turn);
+    const interruptRequested = this.interruptRequested;
+    if (this.busy && this.turn) {
+      this.recordStoppedTurn(
+        this.turn,
+        interruptRequested ? 'Stopped.' : 'Stopped before finishing.',
+      );
+    }
     this.busy = false;
     this.turn = null;
+    this.interruptRequested = false;
     this.subagentConversations.clear();
     if (this.interruptTimer) { clearTimeout(this.interruptTimer); this.interruptTimer = null; }
     antigravitySessions.delete(this.attributionId);

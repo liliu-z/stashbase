@@ -250,6 +250,7 @@ export function transcriptToBlocks(
           turnToolPendingReply = false;
         } else if (b.type === 'thinking' && typeof b.thinking === 'string' && b.thinking.trim()) {
           blocks.push({ kind: 'thinking', id: id(), text: b.thinking });
+          turnToolPendingReply = true;
         } else if (b.type === 'tool_use') {
           const toolUseId = String(b.id);
           const tool: Extract<WireBlock, { kind: 'tool' }> = {

@@ -138,11 +138,13 @@ export function sessionMessagesToBlocks(
     const { info, parts } = messages[index]!;
     const current = blocksForMessage(info, parts);
     blocks.push(...current);
-    if (info.role !== 'assistant' || info.summary || info.finish !== 'tool-calls') continue;
+    const orphanedUser = info.role === 'user' && current.length > 0;
+    const orphanedTools = info.role === 'assistant' && !info.summary && info.finish === 'tool-calls';
+    if (!orphanedUser && !orphanedTools) continue;
     if (current.some((block) => block.kind === 'notice')) continue;
-    // If a turn ended right after tool calls (no subsequent non-summary
-    // assistant step before the next user message or end of history), it
-    // disconnected or stopped before producing a final reply.
+    // If a turn ended right after a user prompt or tool calls (no subsequent
+    // non-summary assistant step before the next user message or end of
+    // history), it disconnected or stopped before producing a final reply.
     let nextStep: Message | undefined;
     for (let lookahead = index + 1; lookahead < messages.length; lookahead++) {
       const candidate = messages[lookahead]!.info;

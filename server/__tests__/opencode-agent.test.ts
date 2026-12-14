@@ -1749,4 +1749,15 @@ test('OpenCode history replay marks aborted, errored, and orphaned tool-call tur
   assert.deepEqual(orphaned.map(b => b.kind), ['user', 'tool', 'tool', 'notice']);
   const trailing = orphaned.at(-1);
   assert.equal(trailing?.kind === 'notice' ? trailing.text : undefined, 'Stopped before finishing.');
+
+  const orphanedUser = sessionMessagesToBlocks([
+    { info: { id: 'u2', sessionID: 's1', role: 'user' } as never, parts: [{ id: 't1', sessionID: 's1', messageID: 'u2', type: 'text', text: 'Stopped before reply' } as never] },
+  ]);
+  assert.deepEqual(
+    orphanedUser.map((b) => [b.kind, b.kind === 'user' || b.kind === 'notice' ? b.text : undefined]),
+    [
+      ['user', 'Stopped before reply'],
+      ['notice', 'Stopped before finishing.'],
+    ],
+  );
 });

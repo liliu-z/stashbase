@@ -548,13 +548,15 @@ test('Codex history replay appends a stopped notice for interrupted, failed, and
   );
 });
 
-test('Claude history replay cancels unanswered tools and marks tool-only interrupted turns as stopped', () => {
+test('Claude history replay cancels unanswered tools and marks tool-only or thinking-only interrupted turns as stopped', () => {
   const blocks = transcriptToBlocks([
     { type: 'user', uuid: 'u1', message: { content: 'Read and summarize' } },
     { type: 'assistant', uuid: 'a1', message: { content: [{ type: 'tool_use', id: 't1', name: 'Read', input: { file_path: 'a.md' } }] } },
     { type: 'user', uuid: 'u2', message: { content: 'Second prompt' } },
     { type: 'assistant', uuid: 'a2', message: { content: [{ type: 'tool_use', id: 't2', name: 'Read', input: { file_path: 'b.md' } }] } },
     { type: 'user', uuid: 'r2', message: { content: [{ type: 'tool_result', tool_use_id: 't2', content: 'content' }] } },
+    { type: 'user', uuid: 'u3', message: { content: 'Third prompt' } },
+    { type: 'assistant', uuid: 'a3', message: { content: [{ type: 'thinking', thinking: 'Planning next step' }] } },
   ]);
   assert.deepEqual(
     blocks.map((block) => [block.kind, block.kind === 'tool' ? block.status : block.text]),
@@ -564,6 +566,9 @@ test('Claude history replay cancels unanswered tools and marks tool-only interru
       ['notice', 'Stopped before finishing.'],
       ['user', 'Second prompt'],
       ['tool', 'done'],
+      ['notice', 'Stopped before finishing.'],
+      ['user', 'Third prompt'],
+      ['thinking', 'Planning next step'],
       ['notice', 'Stopped before finishing.'],
     ],
   );
