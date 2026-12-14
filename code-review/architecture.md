@@ -30,6 +30,38 @@ only Python processes are on-demand extractors. Generation replacement waits for
 retire; late callbacks cannot mutate replacement state. Cleanup attempts every
 owner independently, even when one fails.
 
+Cross-layer boundaries are enforced mechanically: `dependency-cruiser.config.cjs`
+guards `renderer/src` (`pnpm check:renderer-architecture`) and
+`dependency-cruiser.host.config.cjs` guards `shared/`, `electron/`, `server/`,
+and `mcp/` (`pnpm check:host-architecture`). Host checks ensure `shared/` stays
+I/O-free, `electron/` communicates with `server/` over local HTTP without
+cross-layer imports, domain/leaf server modules never import HTTP route handlers,
+the MCP protocol factory (`mcp/project-server.ts`) depends only on `shared/` and
+`server/project-operations/`, direct keyword retrieval (`server/retrieval/`) never
+imports the conversion scheduler (`server/conversion.ts`) or HTML preview chrome
+injector (`server/html.ts`) — using `server/source-walk.ts` and
+`server/html-plaintext.ts` instead — the Agent control plane
+(`agent-bootstrap-coordinator.ts`, `agent-auth-flow.ts`,
+`agent-install-scripts.ts` → `agent-runtime-installer.ts`) and contract/registry
+split (`agent-contract-types.ts` → `agent-registry.ts`) stay directional, and the
+entire host module graph remains globally acyclic.
+In-process filesystem mutations (text saves, file moves/deletes, folder
+create/move/delete, and staged import publication) share one canonical path/subtree
+coordinator (`server/project-path-lock.ts`). Explicit folder execution
+(`runWithFolderRoot`) uses a dedicated `AsyncLocalStorage` separate from window
+bindings, and temporarily unavailable projects stay bound (`unavailable: true`) so
+unsaved drafts are never discarded without an explicit save barrier. Scheduled
+task state transitions are monotonic (`running` → `sent` → `completed | failed`,
+accepting settlement ahead of dispatch ack), unattended runs prefer `turbo` mode,
+and `server/scheduled-run-executor.ts` provides a thin headless Node runner.
+File-format capabilities derive from one cross-process table
+(`FILE_FORMAT_REGISTRY` in `shared/file-formats.ts`), Electron main desktop
+lifecycle state (`running`, update barrier, quit requested, quitting) flows through
+`electron/app-lifecycle-gate.cjs` beside `electron/server-host.cjs` and
+`electron/deep-links.cjs`, and Settings/Chat share pure catalog wire parsing
+(`renderer/src/platform/http/agent-catalog-wire.ts`) while keeping separate
+domain models and lifecycles.
+
 ## Shared Capability Owners
 
 Use this table to start horizontal review, then follow callers in code. These
@@ -204,10 +236,10 @@ preview, content editing, and rename/delete are separate permissions.
 - Conflict preserves both dirty and disk text until Use disk version, Keep my
   version, or Merge. Never automatically retry without the base version. Merge
   drafts require explicit completion; competing decisions serialize.
-- After publication, save waits for projection acceptance, not embeddings.
-  Index failure is a save warning, not rollback. Identical saves retry projection
-  maintenance. Empty/excluded/unreadable current text cannot expose an old result
-  merely because deleting its index row failed.
+- Keyword search reads saved files directly with no index or background
+  projection. After publication, a save only checks `savedFileSearchWarning` to
+  warn when a searchable file exceeds the direct-search byte ceiling. Empty,
+  excluded, or unreadable current text is never exposed from stale state.
 - Preserve supported source conventions and untouched JSON lexemes/whitespace.
   Structured edits splice source ranges; replacements treat dollar sequences
   literally. Invalid UTF-8 is never rewritten lossily; older non-UTF-8 HTML and
@@ -1378,7 +1410,7 @@ data migration is not required by [maintenance policy](../MAINTENANCE.md#previou
   the one 401 refresh and account-state ownership remain in Node; a required
   native transport cannot fall back to direct Node fetch.
   Its separate usage route forwards analytics batches only to the ingestion URL
-  derived from `server/telemetry-destination.json`; it refuses that route when the
+  derived from `shared/telemetry-destination.json`; it refuses that route when the
   destination is unset and never accepts a caller-supplied host. A separate
   Gallery route accepts only template/operation IDs and posts to the fixed
   hosted download counter without account headers.
@@ -2242,10 +2274,10 @@ before committing. Release-specific evidence stays in the [Release Runbook](rele
 
 | Boundary | Primary owners | Focused commands |
 |---|---|---|
-| Window/process lifetime, trust, updates | `electron/main.cjs`, `electron/window/lifecycle.ts`, `electron/renderer/requests.cjs`, `electron/update-window-barrier.cjs` | `pnpm test:electron`, `pnpm test:electron:smoke`, `pnpm test:updates` |
-| Project paths, source transactions, import/recovery | `server/folder.ts`, `server/filesystem-path.ts`, `server/text-file-transaction.ts`, `server/project-file-mutations.ts` | `pnpm test:server` |
-| Preparation, discovery, retrieval | `server/conversion-scheduler.ts`, `server/sync.ts`, `server/state.ts`, `server/retrieval/grep.ts` | `pnpm test:server`, `pnpm test:python` |
-| Agent processes and protocol | `server/agent-contract.ts`, `server/agent-runtime-installer.ts`, `server/agent-adapters.ts` | `pnpm test:server`, `pnpm test:agent:native`, `pnpm test:opencode:native`, `pnpm test:protocols` |
+| Window/process lifetime, trust, updates | `electron/main.cjs`, `electron/app-lifecycle-gate.cjs`, `electron/server-host.cjs`, `electron/window/lifecycle.ts`, `electron/renderer/requests.cjs`, `electron/update-window-barrier.cjs` | `pnpm test:electron`, `pnpm test:electron:smoke`, `pnpm test:updates`, `pnpm check:host-architecture` |
+| Project paths, source transactions, import/recovery | `server/folder.ts`, `server/filesystem-path.ts`, `server/text-file-transaction.ts`, `server/project-file-mutations.ts`, `server/import-publication.ts` | `pnpm test:server`, `pnpm check:host-architecture` |
+| Preparation, discovery, retrieval | `shared/file-formats.ts`, `server/format.ts`, `server/conversion-scheduler.ts`, `server/sync.ts`, `server/state.ts`, `server/retrieval/grep.ts` | `pnpm test:server`, `pnpm test:python`, `pnpm check:host-architecture` |
+| Agent processes and protocol | `server/agent-contract.ts`, `server/agent-bootstrap-coordinator.ts`, `server/agent-auth-flow.ts`, `server/agent-install-scripts.ts`, `server/agent-runtime-installer.ts`, `server/agent-adapters.ts` | `pnpm test:server`, `pnpm test:agent:native`, `pnpm test:opencode:native`, `pnpm test:protocols`, `pnpm check:host-architecture` |
 | Settings/account/MCP | `server/app-config.ts`, `server/hosted-account.ts`, `server/mcp-http-settings.ts`, `server/project-operations/index.ts` | `pnpm test:server` |
 | Renderer ownership and mechanics | `renderer/src/app/dependencies.ts`, `renderer/renderer-architecture.json`, `scripts/renderer/check-web.mjs` | Focused `pnpm test:renderer <path>`; Story checks `pnpm test:renderer:a11y`; complete `pnpm check:web`; wire changes add `pnpm test:protocols` |
 | Gallery | `server/routes/gallery.ts` | `pnpm test:electron`, `pnpm test:electron:smoke`, `pnpm test:server`, focused renderer tests |

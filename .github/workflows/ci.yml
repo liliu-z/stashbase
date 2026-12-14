@@ -76,9 +76,9 @@ jobs:
         if: ${{ !cancelled() && steps.toolchain.outcome == 'success' && runner.os != 'Linux' }}
         run: pnpm build:web
 
-      - name: Check documentation and icons
+      - name: Check documentation, host architecture, and icons
         if: ${{ !cancelled() && steps.dependencies.outcome == 'success' && runner.os == 'Linux' }}
-        run: pnpm test:docs && pnpm test:icons
+        run: pnpm test:docs && pnpm check:host-architecture && pnpm test:icons
 
       - name: Test renderer packaging input
         if: ${{ !cancelled() && steps.dependencies.outcome == 'success' }}
