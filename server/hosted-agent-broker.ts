@@ -21,11 +21,12 @@ import { DEFAULT_HOSTED_AGENT_PROFILE } from './hosted-agent-models.ts';
 import { logger } from './log.ts';
 import { HostedAgentRequestDiagnostic } from './hosted-agent-diagnostics.ts';
 import { telemetry } from './telemetry.ts';
-import { modelStream, INTERRUPTED_MODEL_RESPONSE } from './hosted-agent-stream.ts';
+import { modelStream, INTERRUPTED_MODEL_RESPONSE, DEFAULT_STREAM_IDLE_TIMEOUT_MS } from './hosted-agent-stream.ts';
 
 const log = logger('hosted-agent-broker');
 const MAX_BODY_BYTES = 16 * 1024 * 1024;
 const UPLOAD_LIMIT_CODE = 'agent_request_size_limit';
+export const DEFAULT_RESPONSE_TIMEOUT_MS = 60_000;
 const GATEWAY_UNAVAILABLE = 'The StashBase Agent is temporarily unavailable. Try again in a few minutes, or switch to another agent.';
 const AGENT_GATEWAY_PATH = '/v1/agent/chat/completions';
 const UUID_PATTERN = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
@@ -75,6 +76,16 @@ export interface HostedAgentBrokerDependencies {
   fetch(input: string | URL | Request, init?: RequestInit): Promise<Response>;
   upstreamUrl: string;
   clientVersion(): string;
+  responseTimeoutMs?: number;
+  streamIdleTimeoutMs?: number;
+}
+
+class UpstreamResponseTimeoutError extends Error {
+  readonly status = 504;
+  readonly code = 'ETIMEDOUT';
+  constructor(readonly timeoutMs: number) {
+    super(`The agent model response timed out after ${Math.round(timeoutMs / 1000)} seconds.`);
+  }
 }
 
 function writeJson(response: http.ServerResponse, status: number, value: unknown, headers: Record<string, string> = {}): void {
@@ -247,7 +258,12 @@ export class HostedAgentBroker {
               message: error instanceof Error ? error.message : String(error),
               type: 'stashbase_broker_error',
               code: error instanceof RequestSizeLimitError
-                ? UPLOAD_LIMIT_CODE : status === 401 ? 'authentication_required' : 'broker_error',
+                ? UPLOAD_LIMIT_CODE
+                : status === 401
+                  ? 'authentication_required'
+                  : status === 504
+                    ? 'gateway_timeout'
+                    : 'broker_error',
             },
           });
         });
@@ -404,26 +420,44 @@ export class HostedAgentBroker {
       signal.throwIfAborted();
       let idempotencyKey = crypto.randomUUID();
 
+      const responseTimeoutMs = this.dependencies.responseTimeoutMs ?? DEFAULT_RESPONSE_TIMEOUT_MS;
+      const streamIdleTimeoutMs = this.dependencies.streamIdleTimeoutMs ?? DEFAULT_STREAM_IDLE_TIMEOUT_MS;
+
       const call = async (forceRefresh: boolean) => {
         signal.throwIfAborted();
         diagnostic = new HostedAgentRequestDiagnostic(idempotencyKey, ++attempt, { profile: model.profile, turnId });
         channel.diagnostic = diagnostic;
         const token = await this.dependencies.accessToken({ forceRefresh });
         signal.throwIfAborted();
-        const upstream = await this.dependencies.fetch(this.dependencies.upstreamUrl, {
-          method: 'POST',
-          headers: this.gatewayHeaders(token, {
-            accept: request.headers.accept ?? 'text/event-stream, application/json',
-            idempotencyKey, turnId,
-          }),
-          body,
-          signal,
-        });
+        const requestAbort = new AbortController();
+        let timedOut = false;
+        const timer = responseTimeoutMs > 0 ? setTimeout(() => {
+          timedOut = true;
+          requestAbort.abort(new UpstreamResponseTimeoutError(responseTimeoutMs));
+        }, responseTimeoutMs) : undefined;
+        timer?.unref?.();
+        let upstream: Response;
+        try {
+          upstream = await this.dependencies.fetch(this.dependencies.upstreamUrl, {
+            method: 'POST',
+            headers: this.gatewayHeaders(token, {
+              accept: request.headers.accept ?? 'text/event-stream, application/json',
+              idempotencyKey, turnId,
+            }),
+            body,
+            signal: timer ? AbortSignal.any([signal, requestAbort.signal]) : signal,
+          });
+        } catch (error) {
+          if (timedOut && !signal.aborted) throw new UpstreamResponseTimeoutError(responseTimeoutMs);
+          throw error;
+        } finally {
+          clearTimeout(timer);
+        }
         if (upstream.ok && upstream.headers.get('content-type')?.includes('text/event-stream')) {
           diagnostic.beginResponse(upstream);
           return upstream;
         }
-        return diagnostic.response(upstream);
+        return diagnostic.response(upstream, { signal, idleTimeoutMs: streamIdleTimeoutMs });
       };
 
       const authenticatedCall = async () => {
@@ -453,7 +487,7 @@ export class HostedAgentBroker {
       let stream: Readable | 'empty' | 'interrupted' = 'empty';
       let interrupted = false;
       if (upstream.ok) {
-        stream = await modelStream(upstream, signal, diagnostic);
+        stream = await modelStream(upstream, signal, diagnostic, { idleTimeoutMs: streamIdleTimeoutMs });
         interrupted = stream === 'interrupted';
         if (typeof stream === 'string' && !retriedOutage) {
           // A fresh model attempt has its own accounting identity, but keeps
@@ -461,7 +495,7 @@ export class HostedAgentBroker {
           log.warn(`${stream} model response; retrying the current model call once`);
           idempotencyKey = crypto.randomUUID();
           upstream = await authenticatedCall();
-          if (upstream.ok) stream = await modelStream(upstream, signal, diagnostic);
+          if (upstream.ok) stream = await modelStream(upstream, signal, diagnostic, { idleTimeoutMs: streamIdleTimeoutMs });
           interrupted ||= stream === 'interrupted';
         }
       }

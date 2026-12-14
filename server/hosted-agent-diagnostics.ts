@@ -115,17 +115,50 @@ export class HostedAgentRequestDiagnostic {
     this.finish();
   }
 
-  response(response: Response): Response {
+  response(response: Response, options?: { signal?: AbortSignal; idleTimeoutMs?: number }): Response {
     const sse = this.beginResponse(response);
     if (!response.body) { this.finishStream(true); return response; }
     const reader = response.body.getReader();
+    const signal = options?.signal;
+    const idleTimeoutMs = options?.idleTimeoutMs;
     let released = false;
     let cancelled = false;
     const release = () => { if (!released) { released = true; reader.releaseLock(); } };
+    type StreamReadResult = Awaited<ReturnType<typeof reader.read>>;
+    const readNext = async (): Promise<StreamReadResult> => {
+      signal?.throwIfAborted();
+      if (!idleTimeoutMs || idleTimeoutMs <= 0) return reader.read();
+      return new Promise<StreamReadResult>((resolve, reject) => {
+        let settled = false;
+        const finish = (complete: () => void) => {
+          if (settled) return;
+          settled = true;
+          clearTimeout(timer);
+          signal?.removeEventListener('abort', onAbort);
+          complete();
+        };
+        const onAbort = () => finish(() => reject(signal?.reason ?? new Error('The request was aborted.')));
+        const timer = setTimeout(() => {
+          finish(() => {
+            void reader.cancel('response body idle timeout').catch(() => {});
+            reject(Object.assign(
+              new Error(`The agent model response body timed out after ${Math.round(idleTimeoutMs / 1000)} seconds without data.`),
+              { status: 504, code: 'ETIMEDOUT' },
+            ));
+          });
+        }, idleTimeoutMs);
+        timer.unref?.();
+        signal?.addEventListener('abort', onAbort, { once: true });
+        reader.read().then(
+          (result) => finish(() => resolve(result)),
+          (error) => finish(() => reject(error)),
+        );
+      });
+    };
     return new Response(new ReadableStream<Uint8Array>({
       pull: async (controller) => {
         try {
-          const chunk = await reader.read();
+          const chunk = await readNext();
           if (cancelled) return;
           if (chunk.done) {
             if (sse) this.observe(this.decoder.decode() + '\n\n');

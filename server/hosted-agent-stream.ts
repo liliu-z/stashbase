@@ -2,6 +2,50 @@ import { Readable } from 'node:stream';
 import { extractSseData, type HostedAgentRequestDiagnostic } from './hosted-agent-diagnostics.ts';
 
 const MAX_PREFIX_BYTES = 64 * 1024;
+export const DEFAULT_STREAM_IDLE_TIMEOUT_MS = 45_000;
+
+export class StreamIdleTimeoutError extends Error {
+  readonly status = 504;
+  readonly code = 'ETIMEDOUT';
+  constructor(readonly idleTimeoutMs: number) {
+    super(`The agent model stream timed out after ${Math.round(idleTimeoutMs / 1000)} seconds without data.`);
+  }
+}
+
+type StreamReadResult = Awaited<ReturnType<ReadableStreamDefaultReader<Uint8Array>['read']>>;
+
+export async function readChunkWithIdleTimeout(
+  reader: ReadableStreamDefaultReader<Uint8Array>,
+  signal: AbortSignal,
+  idleTimeoutMs?: number,
+): Promise<StreamReadResult> {
+  signal.throwIfAborted();
+  if (!idleTimeoutMs || idleTimeoutMs <= 0) return reader.read();
+  return new Promise<StreamReadResult>((resolve, reject) => {
+    let settled = false;
+    const finish = (complete: () => void) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      signal.removeEventListener('abort', onAbort);
+      complete();
+    };
+    const onAbort = () => finish(() => reject(signal.reason ?? new Error('The request was aborted.')));
+    const timer = setTimeout(() => {
+      finish(() => {
+        void reader.cancel('stream idle timeout').catch(() => {});
+        reject(new StreamIdleTimeoutError(idleTimeoutMs));
+      });
+    }, idleTimeoutMs);
+    timer.unref?.();
+    signal.addEventListener('abort', onAbort, { once: true });
+    reader.read().then(
+      (result) => finish(() => resolve(result)),
+      (error) => finish(() => reject(error)),
+    );
+  });
+}
+
 export const INTERRUPTED_MODEL_RESPONSE = {
   // OpenCode retries unknown SSE errors whose serialized data contains
   // "unavailable"/"exhausted", calling them "Provider is overloaded". This
@@ -55,6 +99,7 @@ async function* frames(
   reader: ReadableStreamDefaultReader<Uint8Array>,
   signal: AbortSignal,
   diagnostic?: HostedAgentRequestDiagnostic,
+  idleTimeoutMs?: number,
 ): AsyncGenerator<Frame> {
   const decoder = new TextDecoder();
   let pending = '';
@@ -63,7 +108,7 @@ async function* frames(
     signal.throwIfAborted();
     let next: Awaited<ReturnType<typeof reader.read>>;
     try {
-      next = await reader.read();
+      next = await readChunkWithIdleTimeout(reader, signal, idleTimeoutMs);
     } catch (error) {
       if (!signal.aborted) diagnostic?.fail(error);
       throw error;
@@ -103,13 +148,34 @@ export async function modelStream(
   upstream: Response,
   signal: AbortSignal,
   diagnostic?: HostedAgentRequestDiagnostic,
+  options?: { idleTimeoutMs?: number },
 ): Promise<Readable | 'empty' | 'interrupted'> {
+  const idleTimeoutMs = options?.idleTimeoutMs;
   if (!upstream.body) {
     diagnostic?.finishStream(true);
     return 'empty';
   }
   if (!upstream.headers.get('content-type')?.includes('text/event-stream')) {
-    return Readable.fromWeb(upstream.body);
+    if (!idleTimeoutMs || idleTimeoutMs <= 0) return Readable.fromWeb(upstream.body);
+    const reader = upstream.body.getReader();
+    const cancel = () => { void reader.cancel().catch(() => {}); };
+    signal.addEventListener('abort', cancel, { once: true });
+    const cleanup = () => {
+      signal.removeEventListener('abort', cancel);
+      void reader.cancel().catch(() => {});
+      reader.releaseLock();
+    };
+    const stream = Readable.from((async function* () {
+      try {
+        while (true) {
+          const next = await readChunkWithIdleTimeout(reader, signal, idleTimeoutMs);
+          if (next.done) return;
+          yield next.value;
+        }
+      } finally { cleanup(); }
+    })());
+    stream.once('close', cleanup);
+    return stream;
   }
   const reader = upstream.body.getReader();
   const cancel = () => { void reader.cancel().catch(() => {}); };
@@ -121,7 +187,7 @@ export async function modelStream(
     reader.releaseLock();
     diagnostic?.finishStream(false);
   })();
-  const iterator = frames(reader, signal, diagnostic);
+  const iterator = frames(reader, signal, diagnostic, idleTimeoutMs);
   let handedOff = false;
   const prefix: string[] = [];
   let bytes = 0;
@@ -144,7 +210,18 @@ export async function modelStream(
                 return;
               }
               yield current.text;
-              const next = await iterator.next();
+              let next: IteratorResult<Frame>;
+              try {
+                next = await iterator.next();
+              } catch (error) {
+                // Once model output has started reaching OpenCode, a mid-stream
+                // disconnect or idle timeout must end cleanly with our terminal
+                // envelope rather than dropping the socket and triggering an
+                // automatic retry that could duplicate work.
+                if (signal.aborted) throw error;
+                yield `data: ${JSON.stringify({ error: INTERRUPTED_MODEL_RESPONSE })}\n\n`;
+                return;
+              }
               if (next.done) return;
               current = next.value;
             }

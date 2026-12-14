@@ -689,7 +689,7 @@ for (const [label, suffix, expected] of [
   });
 }
 
-test('broker retains the original socket cause when an already-streaming model response fails', async (t) => {
+test('broker retains the original socket cause and closes cleanly with a terminal interruption when an already-streaming model response fails', async (t) => {
   let controller: ReadableStreamDefaultController<Uint8Array>;
   const broker = new HostedAgentBroker({
     accessToken: async () => 'fixture',
@@ -708,13 +708,135 @@ test('broker retains the original socket cause when an already-streaming model r
   while (!controller!) await new Promise(resolve => setImmediate(resolve));
   controller.enqueue(new TextEncoder().encode('data: {"choices":[{"delta":{"content":"partial"}}]}\n\n'));
   const response = await pending;
-  const reading = assert.rejects(response.text());
+  const reading = response.text();
   controller.error(Object.assign(new Error('upstream socket reset'), { code: 'ECONNRESET' }));
-  await reading;
+  const text = await reading;
+  assert.match(text, /"content":"partial"/);
+  assert.match(text, /agent_response_interrupted/);
   const diagnostic = broker.diagnostic('broken-stream')!;
   assert.equal(diagnostic.request_id, 'broken-stream-42');
   assert.match(JSON.stringify(diagnostic.causes), /ECONNRESET/);
   assert.match(diagnostic.message, /"stream_ended":false/);
+});
+
+test('broker times out stalled initial responses as a retryable 504 without duplicate retries', async (t) => {
+  let calls = 0;
+  let aborted = false;
+  const broker = new HostedAgentBroker({
+    accessToken: async () => 'fixture-token',
+    fetch: async (_url, init) => {
+      calls++;
+      return new Promise<Response>((_resolve, reject) => {
+        init?.signal?.addEventListener('abort', () => {
+          aborted = true;
+          reject(new Error('aborted'));
+        }, { once: true });
+      });
+    },
+    upstreamUrl: 'https://gateway.invalid',
+    clientVersion: () => 'fixture',
+    responseTimeoutMs: 40,
+  });
+  await broker.start();
+  t.after(() => broker.close());
+  const runtime = broker.runtime('header-timeout')!;
+  broker.beginTurn('header-timeout', '00000000-0000-4000-8000-000000000021');
+  const response = await fetch(`${runtime.baseUrl}/chat/completions`, {
+    method: 'POST',
+    headers: { authorization: `Bearer ${runtime.apiKey}` },
+    body: '{}',
+  });
+  assert.equal(response.status, 504);
+  const payload = await response.json() as { error: { code: string; message: string } };
+  assert.equal(payload.error.code, 'gateway_timeout');
+  assert.match(payload.error.message, /timed out/i);
+  assert.equal(calls, 1);
+  assert.equal(aborted, true);
+  assert.match(JSON.stringify(broker.diagnostic('header-timeout')?.causes), /ETIMEDOUT/);
+});
+
+test('broker times out stalled pre-output streams as 504 while heartbeats keep slow streams alive', async (t) => {
+  let calls = 0;
+  let cancelled = false;
+  const broker = new HostedAgentBroker({
+    accessToken: async () => 'fixture-token',
+    fetch: async () => {
+      calls++;
+      if (calls === 1) {
+        // Stalls silently after one heartbeat before producing output.
+        return new Response(new ReadableStream<Uint8Array>({
+          start(controller) {
+            controller.enqueue(new TextEncoder().encode(': heartbeat\n\n'));
+          },
+          cancel() { cancelled = true; },
+        }), { headers: { 'content-type': 'text/event-stream' } });
+      }
+      // Sends heartbeats faster than the idle timeout, then replies.
+      return new Response(new ReadableStream<Uint8Array>({
+        async start(controller) {
+          for (let i = 0; i < 4; i++) {
+            controller.enqueue(new TextEncoder().encode(': heartbeat\n\n'));
+            await new Promise(resolve => setTimeout(resolve, 25));
+          }
+          controller.enqueue(new TextEncoder().encode('data: {"choices":[{"delta":{"content":"still alive"}}]}\n\ndata: [DONE]\n\n'));
+          controller.close();
+        },
+      }), { headers: { 'content-type': 'text/event-stream' } });
+    },
+    upstreamUrl: 'https://gateway.invalid',
+    clientVersion: () => 'fixture',
+    streamIdleTimeoutMs: 60,
+  });
+  await broker.start();
+  t.after(() => broker.close());
+  const runtime = broker.runtime('pre-output-idle')!;
+  broker.beginTurn('pre-output-idle', '00000000-0000-4000-8000-000000000022');
+  const stalled = await fetch(`${runtime.baseUrl}/chat/completions`, {
+    method: 'POST',
+    headers: { authorization: `Bearer ${runtime.apiKey}` },
+    body: '{}',
+  });
+  assert.equal(stalled.status, 504);
+  assert.equal(cancelled, true);
+
+  const alive = await fetch(`${runtime.baseUrl}/chat/completions`, {
+    method: 'POST',
+    headers: { authorization: `Bearer ${runtime.apiKey}` },
+    body: '{}',
+  });
+  assert.equal(alive.status, 200);
+  assert.match(await alive.text(), /still alive/);
+});
+
+test('broker ends a stalled post-output stream with a terminal interruption instead of hanging or dropping raw', async (t) => {
+  let cancelled = false;
+  const broker = new HostedAgentBroker({
+    accessToken: async () => 'fixture-token',
+    fetch: async () => new Response(new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode('data: {"choices":[{"delta":{"content":"First half"}}]}\n\n'));
+      },
+      cancel() { cancelled = true; },
+    }), { headers: { 'content-type': 'text/event-stream' } }),
+    upstreamUrl: 'https://gateway.invalid',
+    clientVersion: () => 'fixture',
+    streamIdleTimeoutMs: 50,
+  });
+  await broker.start();
+  t.after(() => broker.close());
+  const runtime = broker.runtime('post-output-idle')!;
+  broker.beginTurn('post-output-idle', '00000000-0000-4000-8000-000000000023');
+  const response = await fetch(`${runtime.baseUrl}/chat/completions`, {
+    method: 'POST',
+    headers: { authorization: `Bearer ${runtime.apiKey}` },
+    body: '{}',
+  });
+  assert.equal(response.status, 200);
+  const text = await response.text();
+  assert.match(text, /First half/);
+  assert.match(text, /agent_response_interrupted/);
+  assert.equal(cancelled, true);
+  assert.match(JSON.stringify(broker.diagnostic('post-output-idle')?.causes), /ETIMEDOUT/);
 });
 
 const image = { type: 'image_url', image_url: { url: 'data:image/png;base64,aGVsbG8=' } };

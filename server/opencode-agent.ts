@@ -383,6 +383,7 @@ export class OpenCodePanelSession extends AgentSessionBase {
           this.approvals.clear();
           this.waitingToolPermissions.clear();
           this.externalReadTargets.clear();
+          this.runtime.endTurn();
           if (this.attachmentPreparation) await this.attachmentPreparation.catch(() => undefined);
           if (this.promptDispatch) await this.promptDispatch.catch(() => undefined);
           await this.client.session.abort({ ...DATA_REQUEST, path: { id: this.sessionId } });
