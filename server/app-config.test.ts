@@ -147,11 +147,11 @@ test('retired folder metadata does not escape project APIs or survive a membersh
       const folder = await import('./server/folder.ts');
       const project = await import('./server/project-info.ts');
       assert.deepEqual(folder.getRecentFolders(), [{
-        path: ${JSON.stringify(expectedMember)},
+        path: ${JSON.stringify(member)},
         openedAt: ${JSON.stringify(openedAt)},
       }]);
       assert.deepEqual(await folder.getRecentFoldersAsync(), [{
-        path: ${JSON.stringify(expectedMember)},
+        path: ${JSON.stringify(member)},
         openedAt: ${JSON.stringify(openedAt)},
       }]);
       assert.deepEqual(Object.keys(project.getProjectInfo().folders[0]).sort(), ['name', 'path']);
