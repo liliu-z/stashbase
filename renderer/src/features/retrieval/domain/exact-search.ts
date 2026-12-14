@@ -33,7 +33,7 @@ export interface ExactSearchRequest {
   readonly wholeWord: boolean;
 }
 
-export interface SearchNavigationIntent {
+export interface ExactSearchNavigationIntent {
   readonly source: SourceReference;
   readonly target: {
     readonly caseSensitive: boolean;
@@ -47,6 +47,13 @@ export interface SearchNavigationIntent {
   };
   readonly type: 'open-search-source';
 }
+
+export interface FileSearchNavigationIntent {
+  readonly source: SourceReference;
+  readonly type: 'open-search-file';
+}
+
+export type SearchNavigationIntent = ExactSearchNavigationIntent | FileSearchNavigationIntent;
 
 export interface ExactSearchOccurrence {
   readonly file: ExactSearchFile;
@@ -93,7 +100,7 @@ export function exactSearchOccurrences(file: ExactSearchFile): ExactSearchOccurr
 export function exactSearchNavigationIntent(
   occurrence: ExactSearchOccurrence,
   request: ExactSearchRequest,
-): SearchNavigationIntent {
+): ExactSearchNavigationIntent {
   return {
     source: occurrence.file.source,
     target: {
@@ -144,4 +151,40 @@ export function exactSearchSegments(
     segments.push({ highlighted: false, offset: cursor, text: text.slice(cursor) });
   }
   return segments.length > 0 ? segments : [{ highlighted: false, offset: 0, text }];
+}
+
+const DEFAULT_FILE_MATCH_LIMIT = 20;
+
+/** Substring-matches visible project files by filename and path without any
+ *  search index. Basename prefix hits rank ahead of basename substring hits,
+ *  which rank ahead of parent-path hits. */
+export function matchProjectFiles(
+  files: readonly SourceReference[],
+  folderPath: string,
+  query: string,
+  limit = DEFAULT_FILE_MATCH_LIMIT,
+): SourceReference[] {
+  const needle = query.trim().toLowerCase();
+  if (!needle) return [];
+  const scored: Array<{ basename: string; rank: number; source: SourceReference }> = [];
+  for (const source of files) {
+    if (source.folderPath !== folderPath) continue;
+    const slash = source.path.lastIndexOf('/');
+    const basename = slash === -1 ? source.path : source.path.slice(slash + 1);
+    const lowerBase = basename.toLowerCase();
+    const lowerPath = source.path.toLowerCase();
+    let rank = -1;
+    if (lowerBase.startsWith(needle)) rank = 0;
+    else if (lowerBase.includes(needle)) rank = 1;
+    else if (lowerPath.includes(needle)) rank = 2;
+    if (rank === -1) continue;
+    scored.push({ basename, rank, source });
+  }
+  scored.sort(
+    (left, right) =>
+      left.rank - right.rank ||
+      left.basename.localeCompare(right.basename, undefined, { sensitivity: 'base' }) ||
+      left.source.path.localeCompare(right.source.path, undefined, { sensitivity: 'base' }),
+  );
+  return scored.slice(0, limit).map((entry) => entry.source);
 }

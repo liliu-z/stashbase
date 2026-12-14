@@ -72,7 +72,7 @@ or missing preparation it suggests Reprocess or reading the original.
 
 | Caller or mode | Required behavior |
 |---|---|
-| By keyword | The only search mode. Works without an account, setup, or a search index. It reads current files at search time: a saved edit is found at once, and a prepared file is found as soon as its preparation completes. |
+| By keyword | The only search mode. Works without an account, setup, or a search index. Project Search returns matching visible project filenames (**Files**) alongside direct keyword matches inside current file contents (**Content**): a saved edit is found at once, and a prepared file is found as soon as its preparation completes. `Cmd+P` Quick Open and `Cmd+F` Find in document remain available. |
 | Agent context | Always bound to the conversation's project. |
 | External MCP | Select one authorized registered project explicitly. |
 | Tool search without an explicit mode | Keyword search. A request for the retired `semantic` mode gets a clear error naming keyword search; it is never silently changed. |

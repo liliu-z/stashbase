@@ -39,6 +39,7 @@ const result: ExactSearchResult = {
 afterEach(cleanup);
 
 interface RenderOptions {
+  files?: ProjectSearchProps['files'];
   indexWarning?: string;
   decisions?: IndexDecisionPort;
   onNavigate?: ProjectSearchProps['onNavigate'];
@@ -58,6 +59,7 @@ function renderSearch(api: ExactSearchPort, options: RenderOptions = {}) {
         activeFolderPath="/project/research"
         decisionApi={decisions}
         exactApi={api}
+        {...(options.files ? { files: options.files } : {})}
         focusRevision={focusRevision}
         indexWarning={options.indexWarning ?? null}
         onNavigate={onNavigate}
@@ -308,6 +310,64 @@ describe('Library Search', () => {
         '/project/research',
         expect.any(AbortSignal),
       ),
+    );
+  });
+
+  it('finds matching filenames even when file contents have zero keyword hits', async () => {
+    const exactApi = exactSearchApi({
+      search: vi.fn(async () => ({ files: [], totalMatches: 0, truncated: false })),
+    });
+    const rendered = renderSearch(exactApi, {
+      files: [
+        { folderPath: '/project/research', path: '开题报告.md' },
+        { folderPath: '/project/research', path: 'refs/开题报告参考资料.pdf' },
+        { folderPath: '/project/other', path: '开题报告-other.md' },
+      ],
+    });
+    const user = userEvent.setup();
+    const input = screen.getByRole('combobox', { name: 'Search current workspace' });
+
+    await user.type(input, '开题报告');
+    expect(await screen.findByRole('option', { name: '开题报告.md' })).not.toBeNull();
+    expect(screen.getByRole('option', { name: '开题报告参考资料.pdf, refs' })).not.toBeNull();
+    expect(screen.queryByRole('option', { name: /开题报告-other/u })).toBeNull();
+    await waitFor(() => expect(exactApi.search).toHaveBeenCalled());
+    expect(screen.queryByText('No exact matches.')).toBeNull();
+
+    await user.keyboard('{Enter}');
+    await waitFor(() =>
+      expect(rendered.onNavigate).toHaveBeenCalledWith({
+        source: { folderPath: '/project/research', path: '开题报告.md' },
+        type: 'open-search-file',
+      }),
+    );
+  });
+
+  it('shows Files and Content groups together with continuous keyboard navigation', async () => {
+    const exactApi = exactSearchApi({ search: vi.fn(async () => result) });
+    const rendered = renderSearch(exactApi, {
+      files: [{ folderPath: '/project/research', path: 'notes/answer.md' }],
+    });
+    const user = userEvent.setup();
+    const input = screen.getByRole('combobox', { name: 'Search current workspace' });
+
+    await user.type(input, 'answer');
+    expect(await screen.findByRole('group', { name: /Files/u })).not.toBeNull();
+    expect(await screen.findByRole('group', { name: /Content/u })).not.toBeNull();
+
+    await user.keyboard('{ArrowDown}{Enter}');
+    await waitFor(() =>
+      expect(rendered.onNavigate).toHaveBeenCalledWith({
+        source: { folderPath: '/project/research', path: 'notes/answer.md' },
+        target: {
+          caseSensitive: false,
+          line: 7,
+          occurrenceIndex: 0,
+          query: 'answer',
+          wholeWord: false,
+        },
+        type: 'open-search-source',
+      }),
     );
   });
 });

@@ -7,7 +7,7 @@
  * navigator itself only decides which of them is on screen.
  */
 import { Store } from 'lucide-react';
-import { useId, useState, type ReactNode } from 'react';
+import { useId, useMemo, useState, type ReactNode } from 'react';
 
 import type { SettingsCommand } from '@/app/composition/commands/use-workspace-commands';
 import type { SidebarNavigatorState } from '@/app/composition/commands/use-workspace-commands';
@@ -36,6 +36,8 @@ import {
   FileImport,
   FileTree,
   ProjectSidebar,
+  fileIsRestricted,
+  useFiles,
   type ActiveProjectFolder,
   type ProjectEntry,
   type FileTreeRowMarker,
@@ -99,6 +101,16 @@ export function WorkspaceSidebar({
   workspace,
 }: WorkspaceSidebarProps) {
   const dependencies = useDependencies();
+  const projectFiles = useFiles(workspace, dependencies.workspace.adapters.files);
+  const searchableFiles = useMemo<readonly SourceReference[]>(
+    () =>
+      activeFolder
+        ? (projectFiles.data?.files ?? [])
+            .filter((file) => !fileIsRestricted(file))
+            .map((file) => ({ folderPath: activeFolder.path, path: file.path }))
+        : [],
+    [activeFolder, projectFiles.data?.files],
+  );
   // The collapsed column stays mounted off screen, so the arrows leave the
   // band as the titlebar takes them up: one pair is on offer at a time.
   const { isMobile, open } = useSidebar();
@@ -259,6 +271,7 @@ export function WorkspaceSidebar({
                   activeFolderPath={activeFolder.path}
                   decisionApi={dependencies.retrieval.decisionApi}
                   exactApi={dependencies.retrieval.exactSearchApi}
+                  files={searchableFiles}
                   focusRevision={sidebar.focusRevision}
                   indexWarning={folder.search.indexWarning}
                   onNavigate={sources.navigateToMatch}

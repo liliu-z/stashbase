@@ -102,7 +102,7 @@ export function useDocumentSources(
       if (!workspace || !documents) return false;
       const opened = await openDocument(workspace, documents, intent.source, {
         preview: true,
-        search: intent.target,
+        ...(intent.type === 'open-search-source' ? { search: intent.target } : {}),
       });
       return opened !== null;
     },

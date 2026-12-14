@@ -1,14 +1,18 @@
 /**
- * The workspace keyword search surface.
+ * The workspace keyword search surface. Searches visible project filenames
+ * alongside direct keyword grep across file contents.
  */
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 
-import { CommandList } from '@/components/ui/command-menu';
+import { CommandItem, CommandList } from '@/components/ui/command-menu';
 import { InputField, InputGroup } from '@/components/ui/input-group';
 import { retrievalFailure } from '@/features/retrieval/application/failure-messages';
 import type { ExactSearchPort, IndexDecisionPort } from '@/features/retrieval/application/ports';
 import { retrievalQueryKeys } from '@/features/retrieval/application/queries';
-import type { SearchNavigationIntent } from '@/features/retrieval/domain/exact-search';
+import {
+  matchProjectFiles,
+  type SearchNavigationIntent,
+} from '@/features/retrieval/domain/exact-search';
 import {
   indexWarningNotice,
   preparationReadinessLine,
@@ -20,19 +24,25 @@ import {
   IndexWarningNotice,
   PreparationReadinessNotice,
 } from '@/features/retrieval/ui/readiness-notices';
+import type { SourceReference } from '@/shared/domain/source-reference';
 import { listNavigationTarget } from '@/shared/utils/list-cursor';
 
 import { EXACT_DELAY_MS, exactSearchLane, type SearchRowsView } from './exact-backend';
+import { rowLabel, SourceName } from './row';
 import { FooterNote, SearchFailure, StatusLine } from './status-line';
 
 const RESULT_PAGE_SIZE = 6;
 const INPUT_LABEL = 'Search current workspace';
+const NO_FILES: readonly SourceReference[] = [];
 
 export interface SearchSurfaceProps {
   active: boolean;
   decisionApi: IndexDecisionPort;
   delayMs?: number;
   exactApi: ExactSearchPort;
+  /** Visible files in the active project, used for instant filename matches
+   *  alongside keyword content search. */
+  files?: readonly SourceReference[];
   focusRevision: number;
   folderPath: string;
   indexWarning: string | null;
@@ -47,6 +57,7 @@ export function SearchSurface({
   decisionApi,
   delayMs = EXACT_DELAY_MS,
   exactApi,
+  files = NO_FILES,
   focusRevision,
   folderPath,
   indexWarning,
@@ -59,8 +70,15 @@ export function SearchSurface({
   const [navigationFailure, setNavigationFailure] = useState(false);
   const inputGroup = useRef<HTMLDivElement | null>(null);
   const resultsId = useId();
+  const filesGroupId = useId();
+  const contentGroupId = useId();
   const trimmedQuery = query.trim();
   const decisions = useIndexDecisions(decisionApi, folderPath);
+
+  const fileHits = useMemo(
+    () => (trimmedQuery ? matchProjectFiles(files, folderPath, trimmedQuery) : []),
+    [files, folderPath, trimmedQuery],
+  );
 
   const lane = useMemo(() => {
     if (!trimmedQuery) return null;
@@ -73,8 +91,10 @@ export function SearchSurface({
   });
 
   const rows = lane === null ? null : (run.data ?? null);
-  const count = rows?.count ?? 0;
   const searching = lane !== null && (run.isSettling || run.isFetching);
+  const contentCount = !searching && rows ? rows.count : 0;
+  const fileCount = fileHits.length;
+  const count = fileCount + contentCount;
   const notice = indexWarningNotice(indexWarning);
   const preparationLine = preparationReadinessLine(preparation, readyCount);
 
@@ -97,19 +117,24 @@ export function SearchSurface({
   };
 
   const open = (index: number) => {
-    const intent = rows?.intent(index) ?? null;
+    if (index < fileCount) {
+      const source = fileHits[index];
+      if (source) void navigate({ source, type: 'open-search-file' });
+      return;
+    }
+    const intent = rows?.intent(index - fileCount) ?? null;
     if (intent) void navigate(intent);
   };
 
-  const view: SearchRowsView = {
-    activeIndex,
-    onOpen: open,
-    rowId: (index) => `${resultsId}-${index}`,
+  const contentView: SearchRowsView = {
+    activeIndex: activeIndex - fileCount,
+    onOpen: (index) => open(fileCount + index),
+    rowId: (index) => `${resultsId}-${fileCount + index}`,
   };
 
   const onInputKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
     if (event.nativeEvent.isComposing) return;
-    if (event.key === 'Enter' && run.isSettling) {
+    if (event.key === 'Enter' && run.isSettling && fileCount === 0) {
       event.preventDefault();
       run.submit();
       return;
@@ -170,7 +195,7 @@ export function SearchSurface({
 
       {preparationLine && <PreparationReadinessNotice line={preparationLine} />}
 
-      {lane && searching && <StatusLine>Searching…</StatusLine>}
+      {lane && searching && fileCount === 0 && <StatusLine>Searching…</StatusLine>}
 
       {lane && !searching && run.isError && (
         <SearchFailure message={retrievalFailure(run.error).message} onRetry={run.refetch} />
@@ -180,7 +205,7 @@ export function SearchSurface({
         <StatusLine>No exact matches.</StatusLine>
       )}
 
-      {rows && !searching && count > 0 && (
+      {count > 0 && (
         <CommandList
           activeIndex={activeIndex}
           aria-label="Keyword search results"
@@ -188,7 +213,43 @@ export function SearchSurface({
           id={resultsId}
           onActiveIndexChange={setActiveIndex}
         >
-          {rows.render(view)}
+          {fileCount > 0 && (
+            <div aria-labelledby={filesGroupId} role="group">
+              <div
+                className="flex items-center justify-between px-3 pt-2 pb-1 text-ui-10 font-medium tracking-wide text-muted-foreground uppercase"
+                id={filesGroupId}
+              >
+                <span>Files</span>
+                <span className="tabular-nums">{fileCount}</span>
+              </div>
+              {fileHits.map((source, index) => (
+                <CommandItem
+                  aria-label={rowLabel(source.path)}
+                  className="h-auto min-h-8 py-1.5"
+                  id={`${resultsId}-${index}`}
+                  key={`${source.folderPath}\u0000${source.path}`}
+                  onClick={() => open(index)}
+                >
+                  <SourceName path={source.path} />
+                </CommandItem>
+              ))}
+            </div>
+          )}
+          {contentCount > 0 && rows && (
+            <div aria-labelledby={contentGroupId} role="group">
+              {fileCount > 0 && (
+                <div
+                  className="flex items-center justify-between px-3 pt-3 pb-1 text-ui-10 font-medium tracking-wide text-muted-foreground uppercase"
+                  id={contentGroupId}
+                >
+                  <span>Content</span>
+                  <span className="tabular-nums">{contentCount}</span>
+                </div>
+              )}
+              {rows.render(contentView)}
+            </div>
+          )}
+          {lane && searching && fileCount > 0 && <StatusLine>Searching content…</StatusLine>}
         </CommandList>
       )}
 

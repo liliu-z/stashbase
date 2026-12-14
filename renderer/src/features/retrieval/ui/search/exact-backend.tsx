@@ -11,10 +11,10 @@ import {
   exactSearchOccurrences,
   exactSearchSegments,
   type ExactSearchMatch,
+  type ExactSearchNavigationIntent,
   type ExactSearchOccurrence,
   type ExactSearchRequest,
   type ExactSearchResult,
-  type SearchNavigationIntent,
 } from '@/features/retrieval/domain/exact-search';
 import type { DebouncedLane } from '@/features/retrieval/hooks/use-debounced-query';
 
@@ -30,7 +30,7 @@ export interface SearchRowsView {
 
 export interface SearchRows {
   readonly count: number;
-  readonly intent: (index: number) => SearchNavigationIntent | null;
+  readonly intent: (index: number) => ExactSearchNavigationIntent | null;
   readonly note: string | null;
   readonly render: (view: SearchRowsView) => ReactNode;
 }
