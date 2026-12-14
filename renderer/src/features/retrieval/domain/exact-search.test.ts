@@ -51,6 +51,48 @@ describe('exact search domain', () => {
     });
   });
 
+  it('tracks page-local occurrence indexes per PDF page alongside file-wide indexes', () => {
+    const pdfFile: ExactSearchFile = {
+      id: '/project/research\u0000papers/guide.pdf',
+      matches: [
+        { line: 4, ranges: [{ end: 13, start: 9 }], text: 'unpaged hit' },
+        { line: 10, pdfPage: 1, ranges: [{ end: 17, start: 4 }], text: 'the complete viva bank' },
+        {
+          line: 25,
+          pdfPage: 3,
+          ranges: [
+            { end: 13, start: 0 },
+            { end: 30, start: 17 },
+          ],
+          text: 'complete viva and complete viva',
+        },
+        { line: 80, pdfPage: 22, ranges: [{ end: 13, start: 0 }], text: 'complete viva section' },
+        { line: 92, pdfPage: 22, ranges: [{ end: 20, start: 7 }], text: 'second complete viva' },
+      ],
+      source: { folderPath: '/project/research', path: 'papers/guide.pdf' },
+      totalMatches: 6,
+    };
+
+    const occurrences = exactSearchOccurrences(pdfFile);
+    expect(occurrences).toHaveLength(6);
+
+    const request = {
+      caseSensitive: false,
+      folderPath: '/project/research',
+      query: 'complete viva',
+      wholeWord: false,
+    };
+    const intents = occurrences.map((item) => exactSearchNavigationIntent(item, request).target);
+    expect(intents.map((t) => [t.occurrenceIndex, t.pdfPage, t.pageOccurrenceIndex])).toEqual([
+      [0, undefined, undefined],
+      [1, 1, 0],
+      [2, 3, 0],
+      [3, 3, 1],
+      [4, 22, 0],
+      [5, 22, 1],
+    ]);
+  });
+
   it('builds safe highlighted evidence segments from overlapping ranges', () => {
     expect(
       exactSearchSegments('one answer here', [

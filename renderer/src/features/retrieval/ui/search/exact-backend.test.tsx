@@ -194,11 +194,43 @@ describe('exact search navigation intents', () => {
         caseSensitive: true,
         line: 12,
         occurrenceIndex: 0,
+        pageOccurrenceIndex: 0,
         pdfPage: 3,
         query: 'Alpha',
         wholeWord: false,
       },
       type: 'open-search-source',
+    });
+  });
+
+  it('tracks page-local occurrence indexes per PDF page across multi-page hits', async () => {
+    const { rows } = await fetchRows(
+      result({
+        files: [
+          file({
+            matches: [
+              match({ line: 2, pdfPage: 1, text: 'alpha on ocr cover' }),
+              match({ line: 15, pdfPage: 3, text: 'alpha in toc' }),
+              match({ line: 80, pdfPage: 22, text: 'alpha first body hit' }),
+              match({ line: 95, pdfPage: 22, text: 'alpha second body hit' }),
+            ],
+            source: { folderPath: FOLDER, path: 'docs/guide.pdf' },
+            totalMatches: 4,
+          }),
+        ],
+      }),
+      'alpha',
+    );
+
+    expect(rows.intent(2)?.target).toMatchObject({
+      occurrenceIndex: 2,
+      pageOccurrenceIndex: 0,
+      pdfPage: 22,
+    });
+    expect(rows.intent(3)?.target).toMatchObject({
+      occurrenceIndex: 3,
+      pageOccurrenceIndex: 1,
+      pdfPage: 22,
     });
   });
 

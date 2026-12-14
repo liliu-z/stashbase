@@ -19,11 +19,17 @@ export interface FindMatchInfo {
   total: number;
 }
 
+export interface LocateTargetResult extends FindMatchInfo {
+  /** True when the viewer opened the target destination (such as a valid PDF
+   *  page) even if no embedded text match was found to highlight/step. */
+  located?: boolean;
+}
+
 export interface DocumentFindController {
   /** Locate a quoted passage without changing the editor selection. */
   locatePassage?(quote: string): FindMatchInfo | Promise<FindMatchInfo>;
-  /** Jump directly to a structured search hit (e.g. a workbook sheet and row). */
-  locateTarget?(target: DocumentSearchTarget): FindMatchInfo | Promise<FindMatchInfo>;
+  /** Jump directly to a structured search hit (e.g. a workbook sheet or PDF page). */
+  locateTarget?(target: DocumentSearchTarget): LocateTargetResult | Promise<LocateTargetResult>;
   close(): void;
   next(): FindMatchInfo | Promise<FindMatchInfo>;
   previous(): FindMatchInfo | Promise<FindMatchInfo>;

@@ -20,6 +20,7 @@ import type {
   DocumentNavigationState,
   DocumentOutlineState,
   FindMatchInfo,
+  LocateTargetResult,
   SearchNotices,
 } from './navigation-contract';
 import { createOutlineCollapse } from './outline-collapse';
@@ -29,6 +30,7 @@ export type {
   DocumentNavigationRuntime,
   FindMatchInfo,
   FindOptions,
+  LocateTargetResult,
 } from './navigation-contract';
 
 export const SEARCH_NOTICES: Readonly<Record<DocumentSearchPurpose, SearchNotices>> = {
@@ -134,24 +136,29 @@ export function createDocumentNavigationRuntime(
       total: 0,
       wholeWord,
     });
-    const directLocate = pending.target.quoteFormat !== 'markdown' && !!controller.locateTarget;
-    const pendingMatch =
-      pending.target.quoteFormat === 'markdown' && controller.locatePassage
-        ? controller.locatePassage(query)
-        : controller.locateTarget
-          ? controller.locateTarget(pending.target)
-          : controller.setQuery(query, { caseSensitive, wholeWord });
+    const passageLocator =
+      pending.target.quoteFormat === 'markdown' ? controller.locatePassage : undefined;
+    const directLocate = !passageLocator && !!controller.locateTarget;
+    const pendingMatch = passageLocator
+      ? passageLocator.call(controller, query)
+      : controller.locateTarget
+        ? controller.locateTarget(pending.target)
+        : controller.setQuery(query, { caseSensitive, wholeWord });
     void Promise.resolve(pendingMatch)
-      .then(async (initial) => {
+      .then(async (initial: LocateTargetResult) => {
         if (disposed || sequence !== requestSequence || findController !== controller) return;
-        if (initial.total === 0 || (!directLocate && occurrenceIndex >= initial.total)) {
-          updateFind(initial);
+        const missed = directLocate
+          ? initial.located === false || (initial.located === undefined && initial.total === 0)
+          : initial.total === 0 || occurrenceIndex >= initial.total;
+        const matchInfo: FindMatchInfo = { current: initial.current, total: initial.total };
+        if (missed) {
+          updateFind(matchInfo);
           store.setState({ searchNotice: notices.missing });
           return;
         }
         store.setState({ searchNotice: null });
         if (directLocate) {
-          updateFind(initial);
+          updateFind(matchInfo);
           return;
         }
         let match = initial;

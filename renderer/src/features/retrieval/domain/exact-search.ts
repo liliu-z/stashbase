@@ -39,6 +39,7 @@ export interface SearchNavigationIntent {
     readonly caseSensitive: boolean;
     readonly line: number;
     readonly occurrenceIndex: number;
+    readonly pageOccurrenceIndex?: number;
     readonly pdfPage?: number;
     readonly query: string;
     readonly sheet?: string;
@@ -52,6 +53,7 @@ export interface ExactSearchOccurrence {
   readonly id: string;
   readonly match: ExactSearchMatch;
   readonly occurrenceIndex: number;
+  readonly pageOccurrenceIndex?: number;
   readonly range: ExactSearchRange;
 }
 
@@ -67,14 +69,24 @@ export function exactSearchFileId(source: SourceReference): string {
 
 export function exactSearchOccurrences(file: ExactSearchFile): ExactSearchOccurrence[] {
   let occurrenceIndex = 0;
+  const byPage = new Map<number, number>();
   return file.matches.flatMap((match, matchIndex) =>
-    match.ranges.map((range, rangeIndex) => ({
-      file,
-      id: `${file.id}\u0000${matchIndex}\u0000${rangeIndex}`,
-      match,
-      occurrenceIndex: occurrenceIndex++,
-      range,
-    })),
+    match.ranges.map((range, rangeIndex) => {
+      const page = match.pdfPage;
+      let pageOccurrenceIndex: number | undefined;
+      if (page !== undefined) {
+        pageOccurrenceIndex = byPage.get(page) ?? 0;
+        byPage.set(page, pageOccurrenceIndex + 1);
+      }
+      return {
+        file,
+        id: `${file.id}\u0000${matchIndex}\u0000${rangeIndex}`,
+        match,
+        occurrenceIndex: occurrenceIndex++,
+        ...(pageOccurrenceIndex === undefined ? {} : { pageOccurrenceIndex }),
+        range,
+      };
+    }),
   );
 }
 
@@ -88,6 +100,9 @@ export function exactSearchNavigationIntent(
       caseSensitive: request.caseSensitive,
       line: occurrence.match.line,
       occurrenceIndex: occurrence.occurrenceIndex,
+      ...(occurrence.pageOccurrenceIndex === undefined
+        ? {}
+        : { pageOccurrenceIndex: occurrence.pageOccurrenceIndex }),
       ...(occurrence.match.pdfPage === undefined ? {} : { pdfPage: occurrence.match.pdfPage }),
       ...(occurrence.match.sheet === undefined ? {} : { sheet: occurrence.match.sheet }),
       query: request.query,
