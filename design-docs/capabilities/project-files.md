@@ -17,8 +17,8 @@ editing capabilities remain explicit for each surface.
 | PDF | Source preview | Prepared Markdown | Read prepared text |
 | Image | Source preview | Prepared OCR text | Native attachments depend on runtime; MCP does not return image bytes |
 | DOCX | Sanitized preview with prepared fallback | Prepared HTML | Read prepared text |
-| CSV/TSV | Table, or source text editing up to 8 MiB | None | Read/write source |
-| XLSX | Read-only worksheet preview | None | Read worksheet tables through `read_file` |
+| CSV/TSV | Table, or source text editing up to 8 MiB | Delimited source text (`data` category) | Read/write source |
+| XLSX/ODS | Read-only worksheet preview | Visible worksheet cell text (`data` category) | Read worksheet tables through `read_file` |
 | Audio/video | Playback when supported, otherwise open externally | None | None |
 | Other UTF-8 text (code, configuration, dotfiles, extensionless files) | Bounded read-only text | None | Read/write source by exact path |
 | Other binary file | Explicit unavailable state | None | None through text tools |
@@ -207,7 +207,7 @@ from another project folder. Files under StashBase's own data (`~/.stashbase`
 and app data) do not open from a drop.
 
 - A file opens in place only when its preview needs nothing but the file itself:
-  Markdown, plain text, JSON, CSV/TSV, PDF, images, XLSX, and other UTF-8 text. DOCX falls back
+  Markdown, plain text, JSON, CSV/TSV, PDF, images, XLSX/ODS, and other UTF-8 text. DOCX falls back
   to prepared output and HTML loads neighbouring resources, so both must be
   copied into the project; audio and video qualify but are not offered. Other
   binary files and folders are refused. One drop reports all its refusals in a

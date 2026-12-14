@@ -173,8 +173,14 @@ preview, content editing, and rename/delete are separate permissions.
   file can be `@`-mentioned or attached by path as the active file beside Chat.
 - CSV and TSV are editable text outside `detectFormat`, which stays the direct
   document-format test: `detectEditableTextFormat` admits them to the versioned text
-  read/save routes and external-file grants, while `grep.ts` searches them
-  directly under the `data` search category (bounded by `GREP_BUDGET.maxFileBytes`). `delimited-table.ts` owns the quoting
+  read/save routes and external-file grants, while `grep.ts` and `sync.ts` share
+  `isSearchableCandidateName` (`server/format.ts`) so tables and workbooks count in
+  folder discovery (`total`) and search directly under the `data` search category
+  (bounded by `GREP_BUDGET.maxFileBytes`, preserving `truncated` even when a
+  truncated prefix is whitespace-only) without entering automatic PDF/DOCX
+  preparation. Quick Open uses `isSearchableProjectFile` (`shared/file-formats.ts`)
+  so XLSX/ODS/CSV/TSV display as searchable while ordinary `generic` files and
+  Office lock files stay excluded. `delimited-table.ts` owns the quoting
   rules in one resumable byte-level record reader shared by the full-file scan
   (strict UTF-8, a checkpoint every 256 records, the widest record) and page reads
   that seek to the nearest checkpoint. Scans yield between 1 MiB chunks, stop at
@@ -188,7 +194,13 @@ preview, content editing, and rename/delete are separate permissions.
   Serialize in-process writes, stage, then recheck the expected version before
   publishing. The queue does not provide OS compare-and-swap against external writers.
 - A live editor value is save authority before a dirty badge renders. Navigation,
-  folder changes, and native context release cannot skip a fresh edit.
+  folder changes, and native context release cannot skip a fresh edit. Multi-tab
+  release settles open text editors and bound HTML JSON drafts in bounded passes
+  until all dirty documents converge and locks inputs before acknowledging window
+  close (with native `setEnabled(false)` during window teardown and explicit
+  cancellation/unlock on refusal, timeout, or revoked approval). Whole-file HTML/HTM
+  saves preserve UTF-8 BOM and dominant line endings through `preserveTextSourceFormat`,
+  matching other direct text files.
 - Conflict preserves both dirty and disk text until Use disk version, Keep my
   version, or Merge. Never automatically retry without the base version. Merge
   drafts require explicit completion; competing decisions serialize.
@@ -591,9 +603,11 @@ The updater re-enables the window and can be retried after the draft is resolved
   Settings both present them. Claude prints a page that redirects to its
   provider for a pasted code, and login stdin is not relayed, so it carries none.
   Only identical explicit actions share a flight, including the chosen
-  Antigravity sign-in option. A conflicting action receives
-  an HTTP 409 and never observes another operation as its own success. Startup
-  discovery may observe an existing flight without changing its intent.
+  Antigravity sign-in option. A conflicting action—including an explicit
+  `POST /api/terminal/clis/:id/check` while login, bootstrap, or update is in
+  flight—receives an HTTP 409 and never observes another operation as its own
+  success. Only background startup discovery (`source: 'startup'`) may observe
+  an existing flight without changing its intent.
   Chat follows an existing Antigravity sign-in without reopening the same
   enterprise flow when it succeeds. A failed attempt it observed is shown
   even if it ended before the next catalog read.
@@ -871,7 +885,11 @@ The updater re-enables the window and can be retried after the draft is resolved
   override store or live session migration exists. Antigravity is the exception:
   it exposes no history interface, so `server/antigravity-history.ts` records the
   conversations StashBase chats start, keyed by native conversation id and scoped
-  by project. Remove deletes only that record. History and WebSocket startup
+  by project. List/title reads stay tolerant, whereas write-before-append reads
+  strictly: only confirmed `ENOENT` initializes a new record; I/O failures, corrupt
+  JSON, or id/project mismatches preserve existing bytes on disk and surface the
+  failure so the session runtime retries the pending turn in order with block-id
+  deduplication. Remove deletes only that record. History and WebSocket startup
   require a registered project; no aggregate history endpoint is exposed.
   A missing Codex executable reports `412 AGENT_NOT_INSTALLED` at its process
   owner; history reads and mutations preserve that prerequisite instead of
@@ -1247,9 +1265,16 @@ across three owners; none keeps another's state.
   place the entry in the history with the same helper, so the list's pending entry
   and the recorded one never disagree in content or in place. A run that cannot start
   within the rule's on-time window is missed, never run late.
-- Claims are at most once. The server refuses an occurrence at or before the one last
-  claimed and a second run of a task still running in this process; a run left running
-  by an earlier process reads as failed. A lost answer never causes a second dispatch.
+- Claims are at most once. Before recording a claim, the server re-validates the
+  requested occurrence against the current task, switch, history, and clock using
+  `shared/scheduled-task-timing.ts`, rejecting rescheduled or expired occurrences
+  without occupying the new slot. Electron re-checks the five-minute window and
+  pause/quit/update-barrier eligibility before claim, after claim, and after window
+  handoff (covering both automatic and manual runs), settling any claimed-but-blocked
+  run as failed so it never stays `running` or dispatches late. The server refuses an
+  occurrence at or before the one last claimed and a second run of a task still
+  running in this process; a run left running by an earlier process reads as failed.
+  A lost answer never causes a second dispatch.
 - Each task keeps a bounded run history. A run moves forward only: main's report
   applies only to a run still starting, and the window's first-turn report only to a
   sent run, so a late or repeated report never rewrites an outcome. The first-turn
@@ -2191,7 +2216,7 @@ templates continue. Generic outages still defer the destination. Hosted storage 
 GET returns only current catalog IDs and aggregate counts. UI display is not
 implemented in this change. Catalog and cover addresses remain unchanged.
 
-Node proxies a validated whole module index (`modules[]`) and restricted covers (`server/gallery-catalog.ts`, `server/routes/gallery.ts`); the renderer never contacts arbitrary catalog hosts. Cover URLs resolve against the native-provided server origin, not the bundled `app://renderer` origin. The production image CSP permits that server’s `/api/gallery/image` proxy (and local dev `/api/gallery/local-cover/:id`) in addition to project `/asset/` previews and bundled/data/blob images; native main-frame request authorization still applies. Normalize URLs before exact host/path checks, refuse redirects, validate before caching, and fall back to the bundled snapshot on malformed/unreachable publications. In local development (`STASHBASE_LOCAL_MODULES_DIR` or `STASHBASE_DEV_VITE=1`), the catalog reads `modules/<id>/` and `modules/_base/` directly from disk. Module and base starter archives download through `server/module-archive.ts` with bounded gzip/tar streaming, symlink/hidden/traversal refusal, manifest validation (`shared/module-manifest.ts`), and packaging-file stripping (`module.json`, `base.json`, `cover.*`) before `server/project-starter.ts` assembles the project atomically (falling back to the built-in starter offline) with shared context, `@`-linked module agent guides, chained setup, unified root Project Guide Markdown, and disabled-by-default merged scheduled tasks. Gallery metadata never installs ongoing agent instructions by browsing alone.
+Node proxies a validated whole module index (`modules[]`) and restricted covers (`server/gallery-catalog.ts`, `server/routes/gallery.ts`); the renderer never contacts arbitrary catalog hosts. Cover URLs resolve against the native-provided server origin, not the bundled `app://renderer` origin. The production image CSP permits that server’s `/api/gallery/image` proxy (and local dev `/api/gallery/local-cover/:id`) in addition to project `/asset/` previews and bundled/data/blob images; native main-frame request authorization still applies. Normalize URLs before exact host/path checks, refuse redirects, validate before caching, and fall back to the bundled snapshot on malformed/unreachable publications. In local development (`STASHBASE_LOCAL_MODULES_DIR` or `STASHBASE_DEV_VITE=1`), the catalog reads `modules/<id>/` and `modules/_base/` directly from disk. Module and base starter archives download through `server/module-archive.ts` with bounded gzip/tar streaming, shared batch abort/settlement before staging cleanup, symlink/hidden/traversal refusal, manifest validation (`shared/module-manifest.ts`), and packaging-file stripping (`module.json`, `base.json`, `cover.*`) before `server/project-starter.ts` publishes files via the ownership-tracked publication/rollback ledger shared with `server/github-import.ts` (`server/import-publication.ts`), preserving externally added or modified files on failure and returning `CREATE_INCOMPLETE` with `retainedPath` (falling back to the built-in starter offline) with shared context, `@`-linked module agent guides, chained setup, unified root Project Guide Markdown, and disabled-by-default merged scheduled tasks. Gallery metadata never installs ongoing agent instructions by browsing alone.
 
 ## Validation
 

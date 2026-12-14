@@ -309,7 +309,10 @@ Host/services: `electron/project/dialog.ts`, `electron/project/preload.ts`, `ser
   `titlebar-account-controls.test.tsx`, `recent-projects.test.tsx`,
   `welcome.test.tsx`, `use-project-entry.test.ts`, `github-import-api.test.ts`,
   `server/project-starter.test.ts`, `app.test.tsx`, and `smoke.cjs` cover these
-  contracts; visual inspection of the live Welcome screen and newly created
+  contracts, including ownership-tracked rollback preserving concurrent external
+  additions/edits (`CREATE_INCOMPLETE` + `retainedPath`) and shared batch
+  cancellation draining sibling downloads and archive writes before staging
+  cleanup; visual inspection of the live Welcome screen and newly created
   starter `index.html` preview across window sizes and light/dark themes remains
   to be checked in the running app.
 
@@ -500,6 +503,13 @@ Host/services: `server/file-save.ts`, `server/text-file-transaction.ts`,
   that a listing never opens a source, so cloud-only files stay undownloaded.
   `server/routes/files.test.ts` verifies preference changes through folder-explicit
   workspace requests, including project isolation and refusal of unregistered roots.
+  `tabs-runtime.test.ts`, `electron/window/lifecycle.test.cjs`, and
+  `electron/window/preload.test.cjs` cover multi-tab convergence, input locking on
+  window close, and cancellation/unlock recovery; `project-file-mutations.test.ts`
+  covers HTML/HTM BOM and line-ending preservation; `quick-open.test.ts`,
+  `workspace-quick-open.test.tsx`, `server/retrieval/grep.test.ts`, and
+  `server/folder-sync.test.ts` cover XLSX/ODS/CSV/TSV searchability, discovery
+  counts, directory-walk abort propagation, and blank-prefix truncation.
   `pnpm test:server` covers strict durable preferences.
   `appearance-menu.test.tsx`, the Appearance domain/infrastructure/surface
   suites, `shared/protocols/http/appearance.test.ts`, and
@@ -1058,7 +1068,9 @@ stream-json process, `server/antigravity-protocol.ts` parses its events and
 owns the approval policy, `server/routes/agent-sessions.ts` answers the hook,
 and `server/antigravity-history.ts` records the conversations StashBase chats
 start. `antigravity-agent.test.ts` covers launch flags and instructions,
-streamed text and tool rows, the history record and its project scope, process
+streamed text and tool rows, the history record and its project scope (including
+strict pre-write reads preserving existing bytes on I/O, corrupt JSON, or scope
+mismatch and ordered idempotent turn retries), process
 reuse and restart on a model change, read/write/command decisions per mode,
 one-off and session-command answers, withdrawn and post-Stop approvals, Stop and resume, empty
 `SUCCESS`, a crash with `AGY_ERROR`, and the hook route's refusal of unknown
@@ -1650,8 +1662,11 @@ Host/services: `server/gallery-catalog.ts`, `server/routes/gallery.ts`, `server/
   untouched, at-most-once claims, enabled-time cutoff, bounded run history, forward-only
   run reports with their bounded reply excerpt, missed days recorded as one entry in
   its place in time (including across a clock change and below a later Run now), the
-  five-minute on-time window with no late runs, stale running runs, and removal.
-  Electron suites cover the due rule with its on-time window, one run per day, Run now, the run
+  five-minute on-time window with no late runs (including server-side re-validation
+  against rescheduled or expired occurrences), stale running runs, and removal.
+  Electron suites cover the due rule with its on-time window, pause/quit/update-barrier
+  gating across automatic and manual runs (settling claimed-but-blocked runs as failed),
+  one run per day, Run now, the run
   coordinator's late-subscriber pull and deadlines, preload de-duplication, and the
   no-focus window rule. Renderer suites drive a run through the real session runtime
   over a fake port (sent in the background with its title and file, its first-turn
