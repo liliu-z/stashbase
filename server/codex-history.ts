@@ -7,6 +7,7 @@ import { spawnCodexAppServerProcess } from './codex-app-server-process.ts';
 import { filesystemPath } from './filesystem-path.ts';
 import { errorMessage, logger } from './log.ts';
 import {
+  codexTurnStatus,
   httpError,
   objectValue,
   stringValue,
@@ -36,6 +37,7 @@ export type CodexSessionBlock =
   | { kind: 'user'; id: string; text: string; attachments?: CodexAttachment[]; at?: number }
   | { kind: 'assistant'; id: string; text: string; at?: number }
   | { kind: 'thinking'; id: string; text: string }
+  | { kind: 'notice'; id: string; text: string }
   | { kind: 'tool'; id: string; name: string; input: Record<string, unknown>; status: 'done' | 'error'; result?: string };
 
 /** A restored file attachment: a name-only document card, or — only for images
@@ -416,6 +418,19 @@ export function codexThreadToBlocks(thread: JsonObject, rolloutTools: RolloutToo
         const { afterAssistantMessages: _position, ...block } = tool;
         blocks.push(block);
       }
+    }
+    const status = codexTurnStatus(turnObject.status);
+    if (status === 'interrupted') {
+      blocks.push({ kind: 'notice', id: id(), text: 'Stopped.' });
+    } else if (status === 'failed') {
+      const message = stringValue(objectValue(turnObject.error).message).trim();
+      blocks.push({
+        kind: 'notice',
+        id: id(),
+        text: message ? `Stopped — ${message}` : 'Stopped before finishing.',
+      });
+    } else if (status === 'inProgress') {
+      blocks.push({ kind: 'notice', id: id(), text: 'Stopped before finishing.' });
     }
   }
   return blocks;

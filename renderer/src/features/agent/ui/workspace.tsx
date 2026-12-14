@@ -274,6 +274,7 @@ function ChatWorkspace({
               runtimeUpdate={selectedAgent.updatable ? runtimeUpdate : undefined}
               signedIn={signedIn}
               sourceFor={sourceFor}
+              stopped={state.delivery === 'stopped'}
               transientFile={active.fileForTransient}
             />
           )}

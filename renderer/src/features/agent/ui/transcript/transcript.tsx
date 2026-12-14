@@ -240,6 +240,7 @@ export const AgentTranscript = memo(function AgentTranscript({
   runtimeUpdate,
   signedIn,
   sourceFor,
+  stopped = false,
   transientFile,
 }: TranscriptDecisions & {
   activeTurn: boolean;
@@ -275,6 +276,8 @@ export const AgentTranscript = memo(function AgentTranscript({
   projectPathFor?: ((path: string) => string | null) | undefined;
   /** The workspace source behind a changed path, or null when it is not one. */
   sourceFor?: ((path: string) => SourceReference | null) | undefined;
+  /** The latest turn stopped before completing and carries no error card. */
+  stopped?: boolean | undefined;
   /** The File behind a sent upload, when this session still holds it. */
   transientFile?: ((path: string) => File | undefined) | undefined;
 }) {
@@ -318,6 +321,19 @@ export const AgentTranscript = memo(function AgentTranscript({
       : null;
   const tail = blocks.at(-1);
   const narrated = liveGroup !== null || (tail?.kind === 'tool' && tail.status === 'awaiting');
+  const lastTurn = turns.at(-1);
+  const lastTurnFinal = lastTurn?.finalId
+    ? blocks.find((block) => block.id === lastTurn.finalId)
+    : undefined;
+  const showStopped =
+    !activeTurn &&
+    stopped &&
+    lastTurn !== undefined &&
+    !lastTurn.completed &&
+    tail?.kind !== 'error' &&
+    tail?.kind !== 'notice' &&
+    (lastTurnFinal === undefined ||
+      (lastTurnFinal.kind === 'assistant' && lastTurnFinal.turnOutcome === 'stopped'));
   const renderGroup = (group: TranscriptGroup, suppressChangedFiles = false) =>
     group.kind === 'activity' ? (
       <AgentActivityGroup
@@ -391,8 +407,17 @@ export const AgentTranscript = memo(function AgentTranscript({
           key={`${retryStatus.attempt ?? 0}:${retryStatus.nextAt ?? 'static'}`}
           retry={retryStatus}
         />
+      ) : activeTurn && !narrated ? (
+        <ThinkingIndicator className="px-0" size="compact" />
       ) : (
-        activeTurn && !narrated && <ThinkingIndicator className="px-0" size="compact" />
+        showStopped && (
+          <p
+            className="border-l border-border pl-3 text-caption text-muted-foreground"
+            role="status"
+          >
+            Stopped
+          </p>
+        )
       )}
       {pending.map((prompt) => (
         <div className="flex min-w-0 flex-col opacity-60" key={prompt.id}>

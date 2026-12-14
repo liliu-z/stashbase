@@ -23,7 +23,8 @@ const log = logger('antigravity-history');
 export type AntigravityHistoryBlock =
   | { kind: 'user'; id: string; text: string; attachments?: RestoredAttachment[]; at?: number }
   | { kind: 'assistant'; id: string; text: string; at?: number }
-  | { kind: 'tool'; id: string; name: string; input: Record<string, unknown>; status: 'done' | 'error'; result?: string };
+  | { kind: 'notice'; id: string; text: string }
+  | { kind: 'tool'; id: string; name: string; input: Record<string, unknown>; status: 'done' | 'error' | 'cancelled'; result?: string };
 
 interface ConversationRecord {
   version: 1;

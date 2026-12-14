@@ -354,7 +354,7 @@ export class AntigravitySession extends AgentSessionBase {
     try {
       const proc = await this.ensureProcess();
       if (this.interruptRequested || this.closed) {
-        this.settleTurn(false);
+        this.settleTurn(false, 'Stopped.');
         return;
       }
       const text = this.instructionsSent
@@ -364,8 +364,9 @@ export class AntigravitySession extends AgentSessionBase {
       agentDiagnosticStage(this.ws, 'runtime_dispatched');
       proc.stdin.write(antigravityUserMessage(text));
     } catch (error) {
-      if (!this.closed) this.sendTurnError(errorMessage(error), error);
-      this.settleTurn(true);
+      const message = errorMessage(error);
+      if (!this.closed) this.sendTurnError(message, error);
+      this.settleTurn(true, `Stopped — ${message}`);
     }
   }
 
@@ -527,9 +528,10 @@ export class AntigravitySession extends AgentSessionBase {
     if (this.interruptRequested || result.status === 'CANCELED' || result.status === 'INTERRUPTED') {
       // A Stop the reader asked for is a normal end; one they did not ask for
       // still stopped the turn before its answer.
-      if (!this.interruptRequested) this.sendTurnError(result.error || 'Antigravity stopped the turn before it finished.');
       const requested = this.interruptRequested;
-      this.settleTurn(!requested);
+      const reason = result.error || 'Antigravity stopped the turn before it finished.';
+      if (!requested) this.sendTurnError(reason);
+      this.settleTurn(!requested, requested ? 'Stopped.' : `Stopped — ${reason}`);
       if (requested) this.retireProcess('interrupted');
       return;
     }
@@ -550,8 +552,9 @@ export class AntigravitySession extends AgentSessionBase {
       // The CLI can report success for a turn that produced nothing; that
       // turn did not answer the reader.
       if (!turn.streamedText && turn.tools.size === 0) {
-        this.sendTurnError(turn.stepError || 'Antigravity ended the turn without a response. Try sending it again.');
-        this.settleTurn(true);
+        const reason = turn.stepError || 'Antigravity ended the turn without a response. Try sending it again.';
+        this.sendTurnError(reason);
+        this.settleTurn(true, `Stopped — ${reason}`);
         return;
       }
       this.settleTurn(false);
@@ -560,7 +563,7 @@ export class AntigravitySession extends AgentSessionBase {
     const message = result.error || turn.stepError || antigravityErrorFromStderr(this.stderrTail)
       || `Antigravity ended the turn with status ${result.status}.`;
     this.sendTurnError(message);
-    this.settleTurn(true);
+    this.settleTurn(true, `Stopped — ${message}`);
   }
 
   private onProcessExit(proc: ChildProcessWithoutNullStreams, code: number | null, spawnError?: string): void {
@@ -573,7 +576,7 @@ export class AntigravitySession extends AgentSessionBase {
     this.denyPendingApprovals('The Antigravity process ended.');
     if (!this.busy || this.closed) return;
     if (this.interruptRequested) {
-      this.settleTurn(false);
+      this.settleTurn(false, 'Stopped.');
       return;
     }
     const message = spawnError
@@ -582,7 +585,7 @@ export class AntigravitySession extends AgentSessionBase {
       || lastLines(this.stderrTail)
       || `Antigravity exited unexpectedly (code ${code ?? 'unknown'}).`;
     this.sendTurnError(message);
-    this.settleTurn(true);
+    this.settleTurn(true, `Stopped — ${message}`);
   }
 
   private interrupt(): void {
@@ -607,10 +610,10 @@ export class AntigravitySession extends AgentSessionBase {
     if (!proc) return;
     try { proc.stdin.end(); } catch { /* already closed */ }
     this.retirement = retireAgentProcess(proc, reason).catch(() => {});
-    if (this.busy && this.interruptRequested) this.settleTurn(false);
+    if (this.busy && this.interruptRequested) this.settleTurn(false, 'Stopped.');
   }
 
-  private settleTurn(isError: boolean): void {
+  private settleTurn(isError: boolean, notice?: string): void {
     if (!this.busy) return;
     const turn = this.turn;
     this.busy = false;
@@ -618,7 +621,18 @@ export class AntigravitySession extends AgentSessionBase {
     this.interruptRequested = false;
     if (this.interruptTimer) { clearTimeout(this.interruptTimer); this.interruptTimer = null; }
     this.denyPendingApprovals('The turn ended.');
-    if (turn) this.recordTurn(turn);
+    if (turn) {
+      if (notice) {
+        for (const tool of turn.tools.values()) {
+          if (tool.done) continue;
+          tool.done = true;
+          turn.blocks.push({ kind: 'tool', id: tool.id, name: tool.name, input: tool.input, status: 'cancelled' });
+        }
+        this.recordTurn(turn, notice);
+      } else {
+        this.recordTurn(turn);
+      }
+    }
     this.send({ t: 'turn-end', isError });
   }
 
@@ -629,10 +643,13 @@ export class AntigravitySession extends AgentSessionBase {
     turn.assistantText = '';
   }
 
-  private recordTurn(turn: TurnState): void {
+  private recordTurn(turn: TurnState, notice?: string): void {
     if (turn.assistantText.trim()) {
       turn.blocks.push({ kind: 'assistant', id: `a${Date.now()}-${turn.blocks.length}`, text: turn.assistantText, at: Date.now() });
       turn.assistantText = '';
+    }
+    if (notice) {
+      turn.blocks.push({ kind: 'notice', id: `n${Date.now()}-${turn.blocks.length}`, text: notice });
     }
     const id = this.conversationId;
     const folder = this.cwd;

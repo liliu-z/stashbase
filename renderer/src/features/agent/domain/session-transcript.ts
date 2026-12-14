@@ -342,6 +342,27 @@ export function settlePendingTools(
   );
 }
 
+/** Marks the closing reply of the last turn with its outcome when a turn
+ *  settles without a wire timestamp (for example, confirming an interrupted
+ *  connection as stopped). */
+export function markClosingReplyOutcome(
+  transcript: readonly AgentTranscriptBlock[],
+  turnOutcome: 'completed' | 'failed' | 'stopped',
+): AgentTranscriptBlock[] {
+  let closing = -1;
+  for (let index = transcript.length - 1; index >= 0; index -= 1) {
+    const block = transcript[index];
+    if (block?.kind === 'user' && !block.followUp) break;
+    if (block?.kind !== 'assistant') continue;
+    if (block.turnOutcome === undefined) closing = index;
+    break;
+  }
+  if (closing < 0) return transcript as AgentTranscriptBlock[];
+  return transcript.map((block, index) =>
+    index === closing && block.kind === 'assistant' ? { ...block, turnOutcome } : block,
+  );
+}
+
 /** Stamps the reply that closes the turn just ended — the last assistant
  *  block after the last prompt — with when it settled. A reply that already
  *  carries a time, or a turn that produced no reply, leaves every block as it

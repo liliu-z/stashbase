@@ -366,4 +366,36 @@ describe('Agent workspace recovery', () => {
     expect(sent.filter((command) => command.kind === 'prompt')).toHaveLength(1);
     expect(screen.queryByRole('button', { name: 'Reconnect' })).toBeNull();
   });
+
+  it('settles pending tools and shows Stopped below tool calls after an interrupted connection returns', async () => {
+    const { port, listeners } = agentSessionPort();
+    const { runtime } = renderWorkspace(port);
+    await agentGateLifted();
+    const session = runtime.activeSession();
+    await act(async () => {
+      session.start();
+      listeners[0]?.onEvent({ kind: 'ready' });
+      await session.sendPrompt('Inspect the folder');
+      listeners[0]?.onEvent({ kind: 'turn-started' });
+      listeners[0]?.onEvent({
+        kind: 'tool-started',
+        id: 't1',
+        name: 'Read',
+        input: { path: 'notes.md' },
+      });
+      listeners[0]?.onClose();
+    });
+    expect(screen.getByText('Outcome unknown')).not.toBeNull();
+    expect(session.store.getState().transcript.find((block) => block.id === 't1')).toMatchObject({
+      status: 'cancelled',
+    });
+
+    await userEvent.click(screen.getByRole('button', { name: 'Reconnect and review' }));
+    act(() => listeners[1]?.onEvent({ kind: 'ready' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Reviewed, continue' }));
+
+    const log = screen.getByRole('log');
+    expect(within(log).getByRole('status').textContent).toBe('Stopped');
+    expect(within(log).queryByText(/Read notes\.md…/u)).toBeNull();
+  });
 });

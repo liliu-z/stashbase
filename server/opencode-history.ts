@@ -3,7 +3,7 @@ import type { SessionBlock, SessionInfo } from '../shared/agent-sessions.ts';
 import type { AgentHistoryActions } from './agent-contract.ts';
 import { historyImageAttachment, restoreHistoryAttachments } from './agent-history-attachments.ts';
 import { filesystemPath } from './filesystem-path.ts';
-import { normalizeOpenCodeToolName } from './opencode-event-translator.ts';
+import { nativeErrorMessage, normalizeOpenCodeToolName } from './opencode-event-translator.ts';
 import { openCodeClient } from './opencode-runtime.ts';
 import { isTransientAttachmentPath } from './transient-attachments.ts';
 
@@ -59,8 +59,24 @@ export function blocksForMessage(info: Message, parts: Part[]): SessionBlock[] {
   if (reasoning) blocks.push({ kind: 'thinking', id: `${info.id}:reasoning`, text: reasoning });
   const text = textOf(parts, 'text');
   if (text) blocks.push({ kind: 'assistant', id: `${info.id}:text`, text });
+  let hadIncompleteTool = false;
   for (const part of parts) {
-    if (part.type !== 'tool' || part.state.status === 'pending' || part.state.status === 'running') continue;
+    if (part.type !== 'tool') continue;
+    if (part.state.status === 'pending') {
+      hadIncompleteTool = true;
+      continue;
+    }
+    if (part.state.status === 'running') {
+      hadIncompleteTool = true;
+      blocks.push({
+        kind: 'tool',
+        id: part.callID,
+        name: normalizeOpenCodeToolName(part.tool),
+        input: part.state.input,
+        status: 'cancelled',
+      });
+      continue;
+    }
     blocks.push({
       kind: 'tool',
       id: part.callID,
@@ -71,6 +87,28 @@ export function blocksForMessage(info: Message, parts: Part[]): SessionBlock[] {
         : 'done',
       result: part.state.status === 'error' ? part.state.error : part.state.output,
     });
+  }
+  if (info.role === 'assistant') {
+    if (info.error) {
+      blocks.push({
+        kind: 'notice',
+        id: `${info.id}:stopped`,
+        text: info.error.name === 'MessageAbortedError'
+          ? 'Stopped.'
+          : `Stopped — ${nativeErrorMessage(info.error)}`,
+      });
+    } else if (
+      info.finish === 'unknown'
+      || info.finish === 'error'
+      || hadIncompleteTool
+      || (info.time !== undefined && info.time.completed === undefined)
+    ) {
+      blocks.push({
+        kind: 'notice',
+        id: `${info.id}:stopped`,
+        text: 'Stopped before finishing.',
+      });
+    }
   }
   return blocks;
 }
@@ -91,6 +129,44 @@ function blocksForDiffs(diffs: FileDiff[]): SessionBlock[] {
   }));
 }
 
+export function sessionMessagesToBlocks(
+  messages: ReadonlyArray<{ info: Message; parts: Part[] }>,
+  diffs: FileDiff[] = [],
+): SessionBlock[] {
+  const blocks: SessionBlock[] = [];
+  for (let index = 0; index < messages.length; index++) {
+    const { info, parts } = messages[index]!;
+    const current = blocksForMessage(info, parts);
+    blocks.push(...current);
+    if (info.role !== 'assistant' || info.summary || info.finish !== 'tool-calls') continue;
+    if (current.some((block) => block.kind === 'notice')) continue;
+    // If a turn ended right after tool calls (no subsequent non-summary
+    // assistant step before the next user message or end of history), it
+    // disconnected or stopped before producing a final reply.
+    let nextStep: Message | undefined;
+    for (let lookahead = index + 1; lookahead < messages.length; lookahead++) {
+      const candidate = messages[lookahead]!.info;
+      if (candidate.role === 'assistant' && candidate.summary) continue;
+      nextStep = candidate;
+      break;
+    }
+    if (!nextStep || nextStep.role === 'user') {
+      blocks.push({
+        kind: 'notice',
+        id: `${info.id}:stopped`,
+        text: 'Stopped before finishing.',
+      });
+    }
+  }
+  const diffBlocks = blocksForDiffs(diffs);
+  if (diffBlocks.length === 0) return blocks;
+  if (blocks.at(-1)?.kind === 'notice') {
+    const trailingNotice = blocks.pop()!;
+    return [...blocks, ...diffBlocks, trailingNotice];
+  }
+  return [...blocks, ...diffBlocks];
+}
+
 async function sessionBlocks(
   client: Awaited<ReturnType<typeof openCodeClient>>,
   id: string,
@@ -99,10 +175,7 @@ async function sessionBlocks(
     client.session.messages({ ...DATA_REQUEST, path: { id } }),
     client.session.diff({ ...DATA_REQUEST, path: { id } }),
   ]);
-  return [
-    ...messages.data.flatMap((message) => blocksForMessage(message.info, message.parts)),
-    ...blocksForDiffs(diffs.data),
-  ];
+  return sessionMessagesToBlocks(messages.data, diffs.data);
 }
 
 async function clientFor(folder: string, retryStartup = false) {

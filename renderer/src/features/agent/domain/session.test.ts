@@ -501,4 +501,48 @@ describe('Agent session domain', () => {
     });
     expect(agentTurnRetry(streaming.connection)).toBe(null);
   });
+
+  it('settles running tools on reconnect and marks partial replies stopped when an uncertain turn is confirmed', () => {
+    const live = transitionAgentSession(
+      createAgentSessionState({
+        agent: 'stashbase',
+        id: 'chat-drop',
+        scope: { kind: 'folder', path: '/project/Research' },
+      }),
+      { kind: 'ready' },
+    );
+    const active = transitionAgentSession(live, {
+      at: 1,
+      context: [],
+      id: 'u1',
+      kind: 'submit-prompt',
+      text: 'Check notes',
+    });
+    const withTool = transitionAgentSession(active, {
+      id: 't1',
+      input: { path: 'notes.md' },
+      kind: 'tool-started',
+      name: 'Read',
+    });
+    const withPartialReply = transitionAgentSession(withTool, {
+      delta: 'Partial',
+      id: 'a1',
+      kind: 'append-text',
+    });
+    const reconnecting = transitionAgentSession(withPartialReply, {
+      attempt: 1,
+      kind: 'schedule-reconnect',
+    });
+    expect(reconnecting.delivery).toBe('unknown');
+    expect(reconnecting.transcript.find((block) => block.id === 't1')).toMatchObject({
+      status: 'cancelled',
+    });
+
+    const reconnected = transitionAgentSession(reconnecting, { kind: 'ready' });
+    const confirmed = transitionAgentSession(reconnected, { kind: 'delivery', value: 'stopped' });
+    expect(confirmed.delivery).toBe('stopped');
+    expect(confirmed.transcript.find((block) => block.id === 'a1')).toMatchObject({
+      turnOutcome: 'stopped',
+    });
+  });
 });

@@ -819,3 +819,37 @@ test('antigravity history preserves existing bytes on transient read errors, cor
   const listed = await store.actions().list(folderA) as Array<{ id: string }>;
   assert.equal(listed.some((row) => row.id === 'conv-safe'), true);
 });
+
+test('Antigravity records a stopped notice and cancelled tool in history when a turn is interrupted', async (t) => {
+  const h = harness(t);
+  h.session.begin();
+  await until(() => h.ws.events('ready').length === 1, 'ready');
+  const proc = await startTurn(h, 'Read notes', 'conv-stop');
+  proc.emitEvent({
+    event: 'step_update',
+    step_update: {
+      conversation_id: 'conv-stop',
+      step_index: 1,
+      state: 'ACTIVE',
+      step_type: 'tool',
+      tool_info: { name: 'view_file', parameters: { path: 'notes.md' } },
+    },
+  });
+  await until(() => h.ws.events('tool').length === 1, 'tool started');
+  h.ws.client({ t: 'interrupt' });
+  proc.emitEvent({ event: 'result', result: { conversation_id: 'conv-stop', status: 'CANCELED' } });
+  await until(() => h.ws.events('turn-end').length === 1, 'turn settled');
+  const actions = h.history.actions();
+  for (let attempt = 0; attempt < 40 && (await actions.list(h.folder)).length === 0; attempt++) {
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  const replayed = await actions.messages('conv-stop', h.folder) as Array<{ kind: string; status?: string; text?: string }>;
+  assert.deepEqual(
+    replayed.map((block) => [block.kind, block.status ?? block.text]),
+    [
+      ['user', 'Read notes'],
+      ['tool', 'cancelled'],
+      ['notice', 'Stopped.'],
+    ],
+  );
+});

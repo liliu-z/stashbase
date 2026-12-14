@@ -80,6 +80,14 @@ const agentSessionThinkingBlockSchema = z
   })
   .strict();
 
+const agentSessionNoticeBlockSchema = z
+  .object({
+    kind: z.literal("notice"),
+    id: boundedText(512),
+    text: boundedText(4_194_304),
+  })
+  .strict();
+
 const agentSessionToolBlockSchema = z
   .object({
     kind: z.literal("tool"),
@@ -95,6 +103,7 @@ const agentSessionBlockSchema = z.discriminatedUnion("kind", [
   agentSessionUserBlockSchema,
   agentSessionAssistantBlockSchema,
   agentSessionThinkingBlockSchema,
+  agentSessionNoticeBlockSchema,
   agentSessionToolBlockSchema,
 ]);
 

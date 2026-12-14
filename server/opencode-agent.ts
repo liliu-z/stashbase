@@ -60,6 +60,7 @@ export {
   blocksForMessage,
   openCodeHistoryActions,
   openCodeSessionHasContent,
+  sessionMessagesToBlocks,
 } from './opencode-history.ts';
 
 const log = logger('opencode-agent');

@@ -13,6 +13,7 @@ import {
   OpenCodeEventTranslator,
   OpenCodePanelSession,
   openCodeSessionHasContent,
+  sessionMessagesToBlocks,
 } from '../opencode-agent.ts';
 import { buildOpenCodeConfig, safeOpenCodeInheritedEnvironment, type OpenCodeSessionRuntime } from '../opencode-runtime.ts';
 import { composeAgentRuntimeInstructions } from '../agent-runtime-instructions.ts';
@@ -1690,4 +1691,62 @@ test('unknown model completion retains native finish evidence and the upstream s
   assert.match(JSON.stringify(failure.diagnostic), /gateway-request-42/);
   assert.match(JSON.stringify(failure.diagnostic), /UND_ERR_SOCKET/);
   assert.doesNotMatch(JSON.stringify(failure.diagnostic), /PRIVATE PROMPT/);
+});
+
+test('OpenCode history replay marks aborted, errored, and orphaned tool-call turns as stopped', () => {
+  const aborted = blocksForMessage(
+    {
+      id: 'm-abort',
+      sessionID: 's1',
+      role: 'assistant',
+      error: { name: 'MessageAbortedError', data: { message: 'Aborted' } },
+      time: { created: 1, completed: 2 },
+    } as never,
+    [{
+      id: 'p1', sessionID: 's1', messageID: 'm-abort', type: 'tool', callID: 'c1', tool: 'read',
+      state: { status: 'completed', input: { filePath: 'a.md' }, output: 'hello', title: 'Read', metadata: {}, time: { start: 1, end: 2 } },
+    }] as never,
+  );
+  assert.deepEqual(aborted.map(b => [b.kind, b.kind === 'notice' ? b.text : b.kind === 'tool' ? b.status : undefined]), [
+    ['tool', 'done'],
+    ['notice', 'Stopped.'],
+  ]);
+
+  const interrupted = blocksForMessage(
+    {
+      id: 'm-drop',
+      sessionID: 's1',
+      role: 'assistant',
+      error: {
+        name: 'UnknownError',
+        data: { message: JSON.stringify({ code: 'agent_response_interrupted', message: 'raw' }) },
+      },
+      time: { created: 1, completed: 2 },
+    } as never,
+    [{
+      id: 'p2', sessionID: 's1', messageID: 'm-drop', type: 'tool', callID: 'c2', tool: 'read',
+      state: { status: 'running', input: { filePath: 'b.md' }, time: { start: 1 } },
+    }] as never,
+  );
+  assert.equal(interrupted[0]?.kind, 'tool');
+  assert.equal(interrupted[0]?.kind === 'tool' && interrupted[0].status, 'cancelled');
+  assert.equal(interrupted[1]?.kind, 'notice');
+  assert.match(interrupted[1]?.kind === 'notice' ? interrupted[1].text : '', /^Stopped — The agent model response was interrupted\./u);
+
+  const orphaned = sessionMessagesToBlocks(
+    [
+      { info: { id: 'u1', sessionID: 's1', role: 'user' } as never, parts: [{ id: 't0', sessionID: 's1', messageID: 'u1', type: 'text', text: 'Check files' } as never] },
+      {
+        info: { id: 'a1', sessionID: 's1', role: 'assistant', finish: 'tool-calls', time: { created: 1, completed: 2 } } as never,
+        parts: [{
+          id: 'p3', sessionID: 's1', messageID: 'a1', type: 'tool', callID: 'c3', tool: 'read',
+          state: { status: 'completed', input: { filePath: 'c.md' }, output: 'ok', title: 'Read', metadata: {}, time: { start: 1, end: 2 } },
+        } as never],
+      },
+    ],
+    [{ file: 'c.md', before: 'old', after: 'new', additions: 1, deletions: 1 }],
+  );
+  assert.deepEqual(orphaned.map(b => b.kind), ['user', 'tool', 'tool', 'notice']);
+  const trailing = orphaned.at(-1);
+  assert.equal(trailing?.kind === 'notice' ? trailing.text : undefined, 'Stopped before finishing.');
 });

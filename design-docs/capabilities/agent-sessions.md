@@ -189,10 +189,12 @@ contract without taking window focus or opening interactive access dialogs.
   error downgrades to a notice only when the current turn explicitly confirmed a
   complete main reply with no unfinished work.
 - **Uncertain outcomes & reuse:** reconnect to inspect uncertain outcomes before
-  continuing. **Retry** resends the exact retained submission after rechecking
-  context; **Reuse message** prepares a new turn without truncating history or
-  overwriting another draft (expired attachment bytes cannot be restored from
-  history).
+  continuing. Reconnecting settles in-flight tools from the dropped turn, and
+  stopped or interrupted turns keep a visible stopped indicator below their
+  previous tool calls both live and when replayed from history. **Retry**
+  resends the exact retained submission after rechecking context; **Reuse
+  message** prepares a new turn without truncating history or overwriting
+  another draft (expired attachment bytes cannot be restored from history).
 
 ## Related Journeys
 
