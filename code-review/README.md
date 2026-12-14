@@ -111,6 +111,21 @@ entries apply the same rules.
    implementation separately from target consolidation.
 4. Test shared rules at the owner; use entry tests only for caller-specific risks.
 
+### UI Consistency Review
+
+When reviewing cross-surface UI or auditing Storybook states, compare surfaces
+that represent the **same concept side by side** (for example, all sign-in
+entries, all failure/recovery surfaces, or every Turbo permission surface)
+across five dimensions:
+
+| Dimension | What to check |
+|---|---|
+| **Same action** | Do different entries for the same action match in label, scope, and persistence? |
+| **Same information** | Is the same status, result, or heading repeated across sibling or nested containers? |
+| **Same hierarchy** | Do peer buttons, menus, and settings rows follow the same visual weight and layout rules? |
+| **State transitions** | Across idle → loading → failure → recovery, does stale guidance from a prior stage remain? |
+| **User decisions** | When the next step is unambiguous or sequential, are equal-weight actions still competing? |
+
 ### Necessity Review
 
 Periodically invert the route: inventory active UI entries, native commands,
