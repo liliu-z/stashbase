@@ -86,6 +86,12 @@ Recover without restarting the app or repeating a completed write.
   app), Windows (NSIS), and Linux (AppImage, plus deb when shipped, recording
   the expected administrator prompt). Record the observed N and N+1 versions
   plus installed asset names.
+- [ ] **Windows Store channel.** On a Store-installed copy, verify the Store
+  update path independently of NSIS. Launch from Start after updating, check
+  the installed version and reopen a saved draft. Record the channel.
+- [ ] **Desktop CLI discovery.** Launch from Finder, Start or the Linux app
+  menu with the terminal closed. Check the configured Agent can reconnect
+  when the shell adds paths that the desktop session does not inherit.
 
 ## Packaged & OS-integration checks
 

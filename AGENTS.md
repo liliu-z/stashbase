@@ -34,6 +34,7 @@ Read only the next layer needed for the task—never preload unrelated docs.
 | Audit a journey or capability | [Review Guide](code-review/README.md#intent-first-review) → [Journey Coverage](code-review/journey-coverage.md#traceability-map) → linked design & boundary sections |
 | Discuss a design or feature | [Overview](design-docs/overview.md) → [journeys](design-docs/journeys/README.md) → [capabilities](design-docs/README.md#horizontal-designs-capabilities) → [boundaries](code-review/architecture.md) → code |
 | Diagnose or fix a bug | Locate affected module/boundary → reproduce → trace state owner → fix and verify at the lowest realistic layer |
+| Add or change a file format, core workflow, or runtime dependency | [Product acceptance](#product-acceptance) → extend the affected [scenario](scripts/fixtures/manual-test/SCENARIOS.md) and its existing checks |
 | Run a release rehearsal or simulate a real user | [Test plan](scripts/fixtures/manual-test/PLAYBOOK.md) → one AI writing run and a local counterexample → only triggered scenarios. Track [human first-use and package checks](release-checklists/ui-sanity.md) separately. |
 | Measure or improve performance | Run matching scenario in [scripts/profiling](scripts/profiling/README.md) before and after; report compared ranges |
 | Simplify code or audit infrastructure | Start from [Engineering Boundaries](code-review/architecture.md); trace real callers before deleting |
@@ -49,6 +50,23 @@ Read only the next layer needed for the task—never preload unrelated docs.
 
 Full module map, Four Review Layers, exploratory matrix, and output format live in [Review Guide](code-review/README.md).
 
+## Product Acceptance
+
+For each new file format or core user capability, add or reuse **a realistic sample, a user task, and an automated check of the expected outcome**. Share [Noor's fixtures](scripts/fixtures/manual-test/template/) between manual runs and CI. Work on disposable copies. Keep expected answers outside the project and the prompt.
+
+- **Verify the source and the result.** Exercise supported actions through the product and Agent tools. Check exact locations, returned content, persisted changes and anything that must stay hidden. For example, both CSV and Excel contain `MS-2609-B`. Require a hit in `sources/data.xlsx` on Fees row 3, follow that hit with `read_file`, and verify the saved €1,400 subtotal in D4. Check that `VOID-ALDER-77` stays out of preview, search and tool output. A correct total alone could come from the CSV.
+- **Prove the check catches the bug.** For a packaging regression, run the same scenario against a known-bad package and the fixed candidate. Record the failing step and any unverified targets.
+
+Extend existing checks at the layer that can expose the failure. See the [Release Runbook](code-review/release-pipeline.md) for current coverage.
+
+| When | Required evidence |
+|---|---|
+| PR | Extend package-input checks for dynamic imports, workers, executables and native dependencies. Prefer static imports and explicit worker entries. Verify how each external dependency reaches the target package. |
+| Before publication | Require the same core workflows to pass on packaged Windows, Linux, macOS Intel and macOS Apple Silicon builds. Place the entire packaged app outside the checkout and run it with a clean profile and no fallback to development dependencies. Use deterministic Agent tool calls, real parsers and a fixed audio sample with the real speech model. Verify saved edits after restart. |
+| Platform-specific changes or reports | Target the affected OS and boundary, including path, case, locking, encoding, native loading, desktop PATH or upgrade behavior. |
+
+Keep real-provider requests within the [test plan](scripts/fixtures/manual-test/PLAYBOOK.md) budget. Report human checks for installation, login, provider connections, microphone capture and visual fidelity separately. A server response alone cannot verify page layout or comment placement.
+
 ## Development Rules and Environment Traps
 
 - **Cross-cutting invariants:** sync and conversion are folder-explicit; hidden derived notes never surface; search reads files directly with no index; credentials live only in Settings, never env.
@@ -60,6 +78,6 @@ Full module map, Four Review Layers, exploratory matrix, and output format live 
 ## Validation, Commits, and Releases
 
 - **Validation:** during implementation, run the smallest check that exercises the changed user outcome. Before finishing, run `pnpm check` once plus focused checks for changed boundaries (renderer formatting/lint + affected tests; `pnpm check:web` only for renderer architecture/toolchain changes; focused Electron checks + fresh built smoke for Electron/process changes; `pnpm test:docs` for doc changes). Reserve `pnpm check:all` for CI parity or broad infrastructure changes. See [Testing](CONTRIBUTING.md#testing) for focused suites, isolated discovery rules, and real-provider J01 onboarding (`pnpm verify:onboarding`).
-- **Tests:** prefer extending existing core or owner workflows over adding one-off regression files; reserve permanent tests for high-consequence invariants (data loss, source conflicts, project isolation, permissions, cancellation, duplicate execution).
+- **Tests:** extend existing workflows for [product acceptance](#product-acceptance). Add focused unit tests for high-consequence invariants such as data loss, source conflicts, project isolation, permissions, cancellation and duplicate execution. Avoid repeating the same assertion at every layer.
 - **Commits:** leave work uncommitted until the user asks to commit. Group changes into focused thematic commits (`fix(scope): …`, `feat(scope): …`, `refactor(scope): …`, `docs(scope): …`, `chore: …`), splitting mixed hunks when needed. Do not push unless asked.
 - **Releases:** when asked to release or package, follow [Release Runbook](code-review/release-pipeline.md) in full. Ask only for the patch/minor/major choice; make the version bump the final commit and push `main` once. Packaging is release-only; outputs belong in `release.nosync/` and are never committed.

@@ -55,6 +55,12 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
+      - name: Reuse the pinned speech model for packaged acceptance
+        uses: actions/cache@v6
+        with:
+          path: profiling.nosync/speech-model
+          key: speech-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('server/speech/model-manifest.ts') }}
+
       - name: Download the verified PDF/OCR component
         env:
           GH_TOKEN: ${{ github.token }}
@@ -105,7 +111,7 @@ jobs:
             exit 1
           }
 
-      - name: Smoke packaged Windows server
+      - name: Verify packaged Windows workflows
         run: node scripts/smoke-packaged-server.mjs
 
       - name: Package Microsoft Store submission

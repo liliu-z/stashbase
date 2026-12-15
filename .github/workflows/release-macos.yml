@@ -87,12 +87,18 @@ jobs:
           chmod 600 "$key_path"
           echo "APPLE_API_KEY=$key_path" >> "$GITHUB_ENV"
 
+      - name: Reuse the pinned speech model for packaged acceptance
+        uses: actions/cache@v6
+        with:
+          path: profiling.nosync/speech-model
+          key: speech-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('server/speech/model-manifest.ts') }}
+
       - name: Download the verified PDF/OCR component
         env:
           GH_TOKEN: ${{ github.token }}
         run: node scripts/prepare-extractor-release.mjs download
 
-      - name: Build and verify macOS assets
+      - name: Build and verify packaged macOS workflows
         env:
           STASHBASE_SKIP_COMPONENT_DOWNLOAD: '1'
           APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}

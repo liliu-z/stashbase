@@ -1,3 +1,6 @@
+import assert from 'node:assert/strict';
+import { once } from 'node:events';
+import { acceptProject, copySources, installSpeechFixture } from './packaging/product-acceptance.mjs';
 import { createExtractorRuntime } from '../server/extractor-runtime.ts';
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
@@ -117,7 +120,7 @@ function requestJson(port, requestPath, timeoutMs, options = {}) {
         let body = '';
         res.setEncoding('utf8');
         res.on('data', (chunk) => {
-          if (body.length < 8192) body += chunk;
+          if (body.length < 2_000_000) body += chunk;
         });
         res.on('end', () => {
           try {
@@ -205,8 +208,8 @@ async function requestOk(port, timeoutMs) {
   return res.ok && res.statusCode === 200 && res.body?.app === 'stashbase' && res.body?.ok === true;
 }
 
-async function requestApi(port, method, requestPath, body) {
-  const res = await requestJson(port, requestPath, 5_000, {
+async function requestApi(port, method, requestPath, body, timeout = 15_000) {
+  const res = await requestJson(port, requestPath, timeout, {
     method,
     body,
     headers: { 'x-stashbase-window-id': 'packaged-smoke' },
@@ -259,7 +262,7 @@ async function checkPdfResources(port) {
 async function waitForServer(port, child, output) {
   const deadline = Date.now() + 10_000;
   while (Date.now() < deadline) {
-    if (child.exitCode != null) break;
+    if (child.exitCode != null || child.signalCode != null) break;
     if (await requestOk(port, 250)) return;
     await sleep(150);
   }
@@ -333,7 +336,7 @@ async function assertPackagedUserFlow(port, home) {
   fs.writeFileSync(path.join(folderRoot, '项目 A', '测试 file.md'), '# Nested Note\n\nkeyword-two nested\n', 'utf8');
   fs.writeFileSync(path.join(folderRoot, 'page with space.html'), '<h1>HTML Test</h1> keyword-one', 'utf8');
   fs.writeFileSync(path.join(folderRoot, '项目 A', '子目录', 'deep.md'), '# Deep\n\nkeyword-three\n', 'utf8');
-  writeDocxFixture(path.join(folderRoot, 'report smoke.docx'));
+  copySources(folderRoot, 'project-a');
 
   const opened = await requestApi(port, 'POST', '/api/projects/open', { path: folderRoot });
   if (opened?.current?.name !== 'StashBase Demo') {
@@ -343,7 +346,7 @@ async function assertPackagedUserFlow(port, home) {
   const listing = await requestApi(port, 'GET', '/api/files');
   const files = (listing?.files ?? []).map((file) => file.name).sort();
   const folders = (listing?.folders ?? []).map((folder) => folder.path).sort();
-  const expectedFiles = ['README Windows.md', 'page with space.html', 'report smoke.docx', '项目 A/测试 file.md', '项目 A/子目录/deep.md'];
+  const expectedFiles = ['README Windows.md', 'page with space.html', 'sources/interview.docx', '项目 A/测试 file.md', '项目 A/子目录/deep.md'];
   for (const expected of expectedFiles) {
     if (!files.includes(expected)) throw new Error(`file listing missing ${expected}: ${JSON.stringify(listing)}`);
   }
@@ -357,8 +360,8 @@ async function assertPackagedUserFlow(port, home) {
   const html = await requestApi(port, 'GET', `/api/files/${encodePath('page with space.html')}`);
   if (html?.format !== 'html') throw new Error(`HTML file read failed: ${JSON.stringify(html)}`);
 
-  await requestApi(port, 'POST', '/api/files/prepare', { path: 'report smoke.docx' });
-  const derivedUrl = `/asset-derived/__window/packaged-smoke/${encodePath('report smoke.docx')}`;
+  await requestApi(port, 'POST', '/api/files/prepare', { path: 'sources/interview.docx' });
+  const derivedUrl = `/asset-derived/__window/packaged-smoke/${encodePath('sources/interview.docx')}`;
   const docxDeadline = Date.now() + 20_000;
   let docxPreview = null;
   while (Date.now() < docxDeadline) {
@@ -373,7 +376,7 @@ async function assertPackagedUserFlow(port, home) {
     const conversionStatus = await requestApi(port, 'GET', '/api/index-status');
     throw new Error(`packaged DOCX conversion did not finish: ${JSON.stringify(conversionStatus)}`);
   }
-  if (!/Hello StashBase DOCX smoke/.test(docxPreview.body)) {
+  if (!/docx-searchable-token/.test(docxPreview.body)) {
     throw new Error(`packaged DOCX preview lost fixture content: ${docxPreview.body.slice(0, 1_000)}`);
   }
   if (!/stashbase-docx-conversion: complete/.test(docxPreview.body)) {
@@ -383,7 +386,6 @@ async function assertPackagedUserFlow(port, home) {
     throw new Error('packaged DOCX preview contains an inline event handler');
   }
   console.log('[smoke] packaged DOCX worker converted a fixture from app.asar');
-
 
   await requestApi(port, 'POST', '/api/folders', { path: 'New Folder' });
   const created = await requestApi(port, 'POST', '/api/files', {
@@ -398,7 +400,6 @@ async function assertPackagedUserFlow(port, home) {
   const renamed = await requestApi(port, 'PATCH', `/api/files/${encodePath(created.name)}`, {
     new_name: 'renamed windows.md',
     cascade: false,
-    async_index: true,
   });
   if (renamed?.name !== 'New Folder/renamed windows.md') {
     throw new Error(`basename rename did not preserve parent folder: ${JSON.stringify(renamed)}`);
@@ -407,7 +408,6 @@ async function assertPackagedUserFlow(port, home) {
   const moved = await requestApi(port, 'PATCH', `/api/files/${encodePath(renamed.name)}`, {
     new_name: '项目 A/moved windows.md',
     cascade: false,
-    async_index: true,
   });
   if (moved?.name !== '项目 A/moved windows.md') {
     throw new Error(`full-path move returned unexpected name: ${JSON.stringify(moved)}`);
@@ -420,14 +420,9 @@ async function assertPackagedUserFlow(port, home) {
     folder: folderRoot,
     query: 'keyword-one',
   });
-  if ((keyword?.totalMatches ?? 0) < 2) throw new Error(`keyword search missed fixture content: ${JSON.stringify(keyword)}`);
+  assert.deepEqual(keyword.files.map(file => file.path).sort(), ['README Windows.md', 'page with space.html']);
 
-  const status = await requestApi(port, 'GET', '/api/index-status');
-  if (typeof status?.treeVersion !== 'number') throw new Error(`index status missing treeVersion: ${JSON.stringify(status)}`);
-
-  const sync = await requestApi(port, 'POST', '/api/sync');
-  if (!sync || !Array.isArray(sync.failed)) throw new Error(`sync returned unexpected payload: ${JSON.stringify(sync)}`);
-
+  // An in-app move must be discoverable immediately, before any external sync.
   const movedSearch = await requestApi(port, 'POST', '/api/project/keyword-search', {
     folder: folderRoot,
     query: 'keyword-four',
@@ -442,72 +437,24 @@ async function assertPackagedUserFlow(port, home) {
     folder: folderRoot,
     query: 'keyword-four',
   });
-  if ((deletedSearch?.totalMatches ?? 0) !== 0) {
-    throw new Error(`keyword search still returned deleted file: ${JSON.stringify(deletedSearch)}`);
-  }
+  assert.equal(deletedSearch.totalMatches, 0, 'A deleted note still appears in search');
+
+  // Exercise the explicit refresh a returning window uses after an external edit.
+  const query = new URLSearchParams({ folder: folderRoot });
+  const statusPath = '/api/index-status?' + query;
+  const before = await requestApi(port, 'GET', statusPath);
+  fs.writeFileSync(path.join(folderRoot, 'README Windows.md'), '# Edited outside StashBase\n', 'utf8');
+  const sync = await requestApi(port, 'POST', '/api/sync?' + query + '&fresh=true');
+  assert.ok(!sync.cancelled, 'External refresh was cancelled');
+  const after = await requestApi(port, 'GET', statusPath);
+  assert.ok(after.treeVersion > before.treeVersion, 'External refresh did not notify the file tree');
+  const refreshed = await requestApi(port, 'POST', '/api/project/keyword-search', {
+    folder: folderRoot, query: 'keyword-one',
+  });
+  assert.deepEqual(refreshed.files.map(file => file.path), ['page with space.html']);
   await requestApi(port, 'DELETE', `/api/folders/${encodePath('New Folder')}`);
   console.log('[smoke] packaged user file flow passed');
   return folderRoot;
-}
-
-function writeDocxFixture(file) {
-  const docxBase64 = [
-    'UEsDBBQAAAAIAKaK8VzXeYTq8QAAALgBAAATAAAAW0NvbnRlbnRfVHlwZXNdLnhtbH2QzU7DMBCE730Ky9cqccoBIZSkB36OwKE8wMreJFb9J69b2rdn00KREOVozXwz62nXB+/EHjPZGDq5qhspMOhobBg7+b55ru6koALBgIsBO3lEkut+0W6OCUkwHKiTUynpXinSE3qgOiYMrAwxeyj8zKNKoLcworppmlulYygYSlXmDNkvhGgfcYCdK+LpwMr5loyOpHg4e+e6TkJKzmoorKt9ML+Kqq+SmsmThyabaMkGqa6VzOL1jh/0lSfK1qB4g1xewLNRfcRslIl65xmu/0/649o4DFbjhZ/TUo4aiXh77+qL4sGG71+06jR8/wlQSwMEFAAAAAgAporxXCAbhuqyAAAALgEAAAsAAABfcmVscy8ucmVsc43Puw6CMBQG4J2naM4uBQdjDIXFmLAafICmPZRGeklbL7y9HRzEODie23fyN93TzOSOIWpnGdRlBQStcFJbxeAynDZ7IDFxK/nsLDJYMELXFs0ZZ57yTZy0jyQjNjKYUvIHSqOY0PBYOo82T0YXDE+5DIp6Lq5cId1W1Y6GTwPagpAVS3rJIPSyBjIsHv/h3ThqgUcnbgZt+vHlayPLPChMDB4uSCrf7TKzQHNKuorZvgBQSwMEFAAAAAgAporxXBosGbe8AAAA8wAAABEAAAB3b3JkL2RvY3VtZW50LnhtbDWOQWvDMAyF7/kVwvfV6Q5jhMSFtozdNlgHu3q22oTaUrC8Zf33tQO7fNLTQ0/qd38xwC8mmZgGtd20CpAc+4kug/o8vTw8K5BsydvAhIO6oaidafql8+x+IlKGkkDSLYMac547rcWNGK1seEYq3plTtLnIdNELJz8ndihSDsSgH9v2SUc7kTINQEn9Zn8zpc4VqSKbVwyB4SNbGfdWEI5vhy+QyFfsdfUr08p1S9Dl96TXwRrX1O7/XXMHUEsBAhQDFAAAAAgAporxXNd5hOrxAAAAuAEAABMAAAAAAAAAAAAAAIABAAAAAFtDb250ZW50X1R5cGVzXS54bWxQSwECFAMUAAAACACmivFcIBuG6rIAAAAuAQAACwAAAAAAAAAAAAAAgAEiAQAAX3JlbHMvLnJlbHNQSwECFAMUAAAACACmivFcGiwZt7wAAADzAAAAEQAAAAAAAAAAAAAAgAH9AQAAd29yZC9kb2N1bWVudC54bWxQSwUGAAAAAAMAAwC5AAAA6AIAAAAA',
-  ].join('');
-  fs.writeFileSync(file, Buffer.from(docxBase64, 'base64'));
-}
-
-function writeTinyPdf(file) {
-  const objects = [
-    '1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n',
-    '2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n',
-    '3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 144] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>\nendobj\n',
-    '4 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>\nendobj\n',
-    '5 0 obj\n<< /Length 51 >>\nstream\nBT /F1 18 Tf 40 80 Td (Hello StashBase PDF smoke) Tj ET\nendstream\nendobj\n',
-  ];
-  let body = '%PDF-1.4\n';
-  const offsets = [0];
-  for (const obj of objects) {
-    offsets.push(Buffer.byteLength(body, 'utf8'));
-    body += obj;
-  }
-  const xref = Buffer.byteLength(body, 'utf8');
-  body += `xref\n0 ${objects.length + 1}\n`;
-  body += '0000000000 65535 f \n';
-  for (const offset of offsets.slice(1)) {
-    body += `${String(offset).padStart(10, '0')} 00000 n \n`;
-  }
-  body += `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`;
-  fs.writeFileSync(file, body);
-}
-
-
-function writeOcrFixture(file) {
-  const pngBase64 = [
-    'iVBORw0KGgoAAAANSUhEUgAAAaQAAAB4CAIAAAAypRGCAAAFZElEQVR4nO3aPUjVaxzA8WMGoothZabgUENTHdKh',
-    'zMp8O0vQEOVYELQENZUtQaNI0NbQC0eaapCigpBTBEVWNEQ4BY4GkVHWkOYh/F8uh3sQz1G73rduv89n+r+c5/k/',
-    'zxG+/qUqkiRJAfzqVv3XCwD4N4gdEILYASGIHRCC2AEhiB0QgtgBIYgdEILYASGIHRCC2AEhiB0QgtgBIYgdEILY',
-    'ASGIHRCC2AEhiB0QgtgBIYgdEILYASGIHRCC2AEhiB0QgtgBIYgdEILYASGIHRCC2AEhiB0QgtgBIYgdEILYASGI',
-    'HRCC2AEhiB0QgtgBIYgdEILYASGIHRCC2AEhiB0QgtgBIfydsVuzZk3Z05qamn1/uHjxYukny14ZGhpqbW1ta2tr',
-    'bW29fv36/FuvXr3KZDKdnZ29vb0TExO3b98uTL569erCwfDwcCqVunbtWlVV1fv378uOWnbBHR0d27dvv3fvXuHi',
-    'srOVbnOJjVy9erWlpaWjo2P//v2F4fOf29LS8vjx4xX9EIBFJH+f2trasqcLrv/IlZGRkfb29qmpqSRJpqam2tvb',
-    'Hzx4ULybTqcnJiaSJBkeHu7r61tskgMHDpw+fTqbzS42atkFv379urm5eWWzLbGRXC7X2dk5PT2dJMn9+/e7uroW',
-    'PHdsbGzr1q3lvmNghX7S2HV3dz979qx4Ojo62tPTUzzduHHj+Ph4kiT5fP7JkydlJ/n69Wt3d/ebN28OHjy42Khl',
-    'Fzw3N7dp06aVzbbERjKZzPPnz4sXjx8/ns/nFzy3rq6udDbgV4tdY2PjzMxM8XRmZqaxsbF4OjQ01NDQcOzYsUeP',
-    'Hi02ya1bty5cuJAkSUtLy+zsbNlRyy744cOHd+/eXdlsS2ykqanp27dvpR8uzjAyMnLo0KHSDwA/Reyqq6s75qmu',
-    'ri69XnjN+bOxm56ebmpqmv+BT58+ZbPZbdu2nT9/vuwkR48eTafTO3bsaGhoyOVyZUctveCdO3dWVlb29vauYLbi',
-    '21zZjTQ0NJSNXWGGXbt21dXVvXv37k9+/cD/8M2up6dndHS0ePr06dNMJlM4npycLN6anJzcsGFD6STfv39va2sr',
-    'HI+MjJw6darsqGUXPDY2Vltbu7LZltjI3r17X7x4UbgyNzd35MiRBc8dHBwcGBgonQ1YsZ/0v56cOXOmv7//y5cv',
-    'qVTq8+fPZ8+e7e/vL9yqqKjo6+sr/Avmx48fm5ubS4ePjo6m0+nC8Z49e3K53I+MKrV27drNmzf/ldnKbuTEiRPn',
-    'zp2bnZ1NpVI3b94sHMzX29v78uXLH/62gOWtTv3z8vn8vn37CsdtbW0DAwP5fH737t2FK+3t7YODg6VX3r5929nZ',
-    'WVVVlc/nT5482d3dXbi7bt26K1euHD58uLq6urKyMpvNlj7xzp07XV1dheOampr6+voPHz4sO2rBglet+v03weXL',
-    'l2/cuPEjs5VuM5VKZTKZshsZHx9vbW1dv359fX39pUuXFixgy5YtY2Njc3NzhTUAf13F73/KAvzqvDgAIYgdEILY',
-    'ASGIHRCC2AEhiB0QgtgBIYgdEILYASGIHRCC2AEhiB0QgtgBIYgdEILYASGIHRCC2AEhiB0QgtgBIYgdEILYASGI',
-    'HRCC2AEhiB0QgtgBIYgdEILYASGIHRCC2AEhiB0QgtgBIYgdEILYASGIHRCC2AEhiB0QgtgBIYgdEILYASGIHRCC',
-    '2AEhiB0QgtgBIYgdEILYASGIHRCC2AEhiB0QgtgBIYgdEILYASGIHRCC2AEhiB0QgtgBIYgdEILYASGIHRCC2AEh',
-    'iB0QgtgBIYgdEILYASGIHRCC2AEhiB0QgtgBqQh+A8MOtcYv3HXOAAAAAElFTkSuQmCC',
-  ].join('');
-  fs.writeFileSync(file, Buffer.from(pngBase64, 'base64'));
 }
 
 function runProcess(command, commandArgs, options = {}) {
@@ -598,8 +545,16 @@ async function smokePackagedOpenCode(openCodeBin) {
   const child = spawn(openCodeBin, [
     'serve', '--hostname=127.0.0.1', `--port=${serverPort}`, '--pure', '--log-level=WARN',
   ], {
+    cwd: temporaryRoot,
     env: {
       ...process.env,
+      // The only provider is the loopback fixture. Keep the runtime away
+      // from the checkout, external catalogs, skills and user credentials.
+      OPENCODE_DISABLE_AUTOUPDATE: 'true',
+      OPENCODE_DISABLE_MODELS_FETCH: 'true',
+      OPENCODE_DISABLE_EXTERNAL_SKILLS: 'true',
+      OPENCODE_DISABLE_LSP_DOWNLOAD: 'true',
+      OPENCODE_DISABLE_PROJECT_CONFIG: 'true',
       HOME: temporaryRoot,
       USERPROFILE: temporaryRoot,
       OPENCODE_CONFIG_CONTENT: JSON.stringify(config),
@@ -679,215 +634,213 @@ async function smokeElectronMainDependencies(electronBin, appRoot, resourcesPath
   );
   if (probe.code !== 0) {
     throw new Error(
-      `packaged Electron main dependency load failed: exit=${probe.code}\n${probe.output.slice(-4_000)}`,
+      `packaged Electron main dependency load failed: exit=${probe.code ?? probe.signal}\n${probe.output.slice(-4_000)}`,
     );
   }
   console.log('[smoke] packaged Electron main dependencies load from app.asar');
 }
 
-async function smokeOcrExtractor(extractBin) {
-  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'stashbase-smoke-ocr-'));
-  try {
-    const image = path.join(tmp, 'smoke.png');
-    const out = path.join(tmp, '.smoke.md');
-    writeOcrFixture(image);
-    const probe = await runProcess(extractBin, ['ocr', image, out], { timeoutMs: 120_000 });
-    if (probe.code !== 0) {
-      throw new Error(`ocr extractor failed: exit=${probe.code}\n${probe.output.slice(-4_000)}`);
-    }
-    const note = fs.readFileSync(out, 'utf8').replace(/\s+/g, '');
-    if (!/HELLOSTASHBASEOCR/i.test(note)) {
-      throw new Error(`ocr extractor did not preserve expected text\n${note.slice(0, 1_000)}`);
-    }
-    console.log('[smoke] python OCR extractor converted a fixture');
-  } finally {
-    fs.rmSync(tmp, { recursive: true, force: true });
+async function smoke(appPath, home) {
+  const layout = packagedLayout(appPath);
+  const { resourcesPath, appRoot, electronBin } = layout;
+  const fuseWire = await getCurrentFuseWire(electronBin);
+  for (const [name, option] of [
+    ['runAsNode', FuseV1Options.RunAsNode],
+    ['enableNodeOptionsEnvironmentVariable', FuseV1Options.EnableNodeOptionsEnvironmentVariable],
+    ['enableNodeCliInspectArguments', FuseV1Options.EnableNodeCliInspectArguments],
+  ]) {
+    const expected = pkg.build.electronFuses[name] ? 49 : 48; // fuse wire uses ASCII '1' / '0'
+    if (fuseWire[option] !== expected) throw new Error(`Packaged Electron fuse ${name} does not match build policy`);
   }
-}
+  console.log('[smoke] packaged Electron fuse policy verified');
+  const serverEntry = path.join(appRoot, 'dist', 'server', 'index.mjs');
+  if (fs.existsSync(findSidecarExecutable(resourcesPath, 'stashbase-daemon'))) throw new Error('Installer still includes the retired index daemon');
+  const bundledExtractBin = findSidecarExecutable(resourcesPath, 'stashbase-extract');
+  if (fs.existsSync(bundledExtractBin)) throw new Error('Base installer unexpectedly includes the downloadable extractor');
+  const openCodeBin = findPackagedOpenCode(resourcesPath);
+  const ripgrepBin = process.platform === 'win32' ? path.join(resourcesPath, 'opencode', 'rg.exe') : null;
+  assertFile(electronBin, 'packaged Electron binary');
+  assertFile(appRoot, 'app.asar');
+  assertFile(openCodeBin, 'packaged OpenCode binary');
+  if (ripgrepBin) assertFile(ripgrepBin, 'packaged Windows ripgrep binary');
+  assertFile(path.join(resourcesPath, 'python', 'extractor-runtime.json'), 'pinned extractor component manifest');
 
-async function smokePdfExtractor(extractBin) {
-  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'stashbase-smoke-pdf-'));
-  try {
-    const pdf = path.join(tmp, 'smoke.pdf');
-    const out = path.join(tmp, '.smoke.md');
-    writeTinyPdf(pdf);
-    const probe = await runProcess(extractBin, ['pdf', pdf, out], { timeoutMs: 120_000 });
-    if (probe.code !== 0) {
-      throw new Error(`pdf extractor failed: exit=${probe.code}\n${probe.output.slice(-4_000)}`);
-    }
-    const note = fs.readFileSync(out, 'utf8');
-    if (!/Hello\s+StashBase\s+PDF\s+smoke/i.test(note)) {
-      throw new Error(`pdf extractor did not preserve expected text\n${note.slice(0, 1_000)}`);
-    }
-    console.log('[smoke] python PDF extractor converted a fixture');
-  } finally {
-    fs.rmSync(tmp, { recursive: true, force: true });
+  await smokeElectronMainDependencies(electronBin, appRoot, resourcesPath);
+  const openCodeProbe = await runProcess(openCodeBin, ['--version'], { timeoutMs: 10_000 });
+  if (openCodeProbe.code !== 0 || openCodeProbe.output.trim() !== '1.18.19') {
+    throw new Error(`unexpected packaged OpenCode version: exit=${openCodeProbe.code} output=${openCodeProbe.output.trim()}`);
   }
-}
-
-
-const appPath = findPackagedApp();
-const layout = packagedLayout(appPath);
-const { resourcesPath, appRoot, electronBin } = layout;
-const fuseWire = await getCurrentFuseWire(electronBin);
-for (const [name, option] of [
-  ['runAsNode', FuseV1Options.RunAsNode],
-  ['enableNodeOptionsEnvironmentVariable', FuseV1Options.EnableNodeOptionsEnvironmentVariable],
-  ['enableNodeCliInspectArguments', FuseV1Options.EnableNodeCliInspectArguments],
-]) {
-  const expected = pkg.build.electronFuses[name] ? 49 : 48; // fuse wire uses ASCII '1' / '0'
-  if (fuseWire[option] !== expected) throw new Error(`Packaged Electron fuse ${name} does not match build policy`);
-}
-console.log('[smoke] packaged Electron fuse policy verified');
-const serverEntry = path.join(appRoot, 'dist', 'server', 'index.mjs');
-if (fs.existsSync(findSidecarExecutable(resourcesPath, 'stashbase-daemon'))) throw new Error('Installer still includes the retired index daemon');
-const bundledExtractBin = findSidecarExecutable(resourcesPath, 'stashbase-extract');
-if (fs.existsSync(bundledExtractBin)) throw new Error('Base installer unexpectedly includes the downloadable extractor');
-const openCodeBin = findPackagedOpenCode(resourcesPath);
-const ripgrepBin = process.platform === 'win32' ? path.join(resourcesPath, 'opencode', 'rg.exe') : null;
-assertFile(electronBin, 'packaged Electron binary');
-assertFile(appRoot, 'app.asar');
-assertFile(openCodeBin, 'packaged OpenCode binary');
-if (ripgrepBin) assertFile(ripgrepBin, 'packaged Windows ripgrep binary');
-assertFile(path.join(resourcesPath, 'python', 'extractor-runtime.json'), 'pinned extractor component manifest');
-
-await smokeElectronMainDependencies(electronBin, appRoot, resourcesPath);
-const openCodeProbe = await runProcess(openCodeBin, ['--version'], { timeoutMs: 10_000 });
-if (openCodeProbe.code !== 0 || openCodeProbe.output.trim() !== '1.18.19') {
-  throw new Error(`unexpected packaged OpenCode version: exit=${openCodeProbe.code} output=${openCodeProbe.output.trim()}`);
-}
-console.log('[smoke] packaged OpenCode binary is executable and pinned to 1.18.19');
-if (ripgrepBin) {
-  const ripgrepProbe = await runProcess(ripgrepBin, ['--version'], { timeoutMs: 10_000 });
-  if (ripgrepProbe.code !== 0 || !/^ripgrep \d+/m.test(ripgrepProbe.output)) {
-    throw new Error(`unexpected packaged ripgrep binary: exit=${ripgrepProbe.code} output=${ripgrepProbe.output.trim()}`);
+  console.log('[smoke] packaged OpenCode binary is executable and pinned to 1.18.19');
+  if (ripgrepBin) {
+    const ripgrepProbe = await runProcess(ripgrepBin, ['--version'], { timeoutMs: 10_000 });
+    if (ripgrepProbe.code !== 0 || !/^ripgrep \d+/m.test(ripgrepProbe.output)) {
+      throw new Error(`unexpected packaged ripgrep binary: exit=${ripgrepProbe.code} output=${ripgrepProbe.output.trim()}`);
+    }
+    console.log('[smoke] packaged Windows ripgrep binary is executable');
   }
-  console.log('[smoke] packaged Windows ripgrep binary is executable');
-}
-await smokePackagedOpenCode(openCodeBin);
-{
-  const componentHome = fs.mkdtempSync(path.join(os.tmpdir(), 'stashbase-extractor-smoke-'));
-  const manifest = JSON.parse(fs.readFileSync(path.join(resourcesPath, 'python', 'extractor-runtime.json'), 'utf8'));
-  const archive = path.join(releaseDir, manifest.asset);
-  assertFile(archive, 'release extractor component');
-  const fixtureServer = http.createServer((_req, res) => {
-    res.writeHead(200, { 'Content-Length': fs.statSync(archive).size });
-    fs.createReadStream(archive).pipe(res);
-  });
-  await new Promise((resolve) => fixtureServer.listen(0, '127.0.0.1', resolve));
-  try {
-    const runtime = createExtractorRuntime({
-      root: componentHome, manifest: async () => manifest,
-      fetch: (_url, options) => fetch(`http://127.0.0.1:${fixtureServer.address().port}/component`, options),
+  await smokePackagedOpenCode(openCodeBin);
+  {
+    const componentHome = path.join(home, 'data', 'ext');
+    const manifest = JSON.parse(fs.readFileSync(path.join(resourcesPath, 'python', 'extractor-runtime.json'), 'utf8'));
+    const archive = path.join(releaseDir, manifest.asset);
+    assertFile(archive, 'release extractor component');
+    const fixtureServer = http.createServer((_req, res) => {
+      res.writeHead(200, { 'Content-Length': fs.statSync(archive).size });
+      fs.createReadStream(archive).pipe(res);
     });
-    const extractBin = await runtime.ensure(AbortSignal.timeout(120_000));
-    await smokePdfExtractor(extractBin);
-    await smokeOcrExtractor(extractBin);
-    const offline = createExtractorRuntime({ root: componentHome, manifest: async () => manifest, fetch: async () => { throw new Error('offline'); } });
-    if (await offline.ensure() !== extractBin) throw new Error('Installed component was not reused offline');
-    console.log('[smoke] downloaded, verified, installed and reused the independent PDF/OCR component');
-  } finally {
-    fixtureServer.closeAllConnections();
-    await new Promise((resolve) => fixtureServer.close(resolve));
-    fs.rmSync(componentHome, { recursive: true, force: true });
+    await new Promise((resolve) => fixtureServer.listen(0, '127.0.0.1', resolve));
+    try {
+      const runtime = createExtractorRuntime({
+        root: componentHome, manifest: async () => manifest,
+        fetch: (_url, options) => fetch(`http://127.0.0.1:${fixtureServer.address().port}/component`, options),
+      });
+      const extractBin = await runtime.ensure(AbortSignal.timeout(120_000));
+      const offline = createExtractorRuntime({ root: componentHome, manifest: async () => manifest, fetch: async () => { throw new Error('offline'); } });
+      if (await offline.ensure() !== extractBin) throw new Error('Installed component was not reused offline');
+      console.log('[smoke] downloaded, verified, installed and reused the independent PDF/OCR component');
+    } finally {
+      fixtureServer.closeAllConnections();
+      await new Promise((resolve) => fixtureServer.close(resolve));
+    }
   }
+
+  const port = Number(argValue('--port')) || 18_000 + Math.floor(Math.random() * 20_000);
+  const folderHome = path.join(home, 'folders');
+  const localDataRoot = path.join(home, 'data');
+  const appData = path.join(home, 'AppData', 'Roaming');
+  const localAppData = path.join(home, 'AppData', 'Local');
+
+  console.log(`[smoke] app ${path.relative(root, appPath)}`);
+  console.log(`[smoke] server ${serverEntry}`);
+  console.log(`[smoke] port ${port}`);
+
+  const api = (method, url, body, timeout) => requestApi(port, method, url, body, timeout);
+  async function withServer(run) {
+    const output = [];
+    const child = spawn(electronBin, [serverEntry, `--port=${port}`], {
+      cwd: resourcesPath,
+      env: {
+        ...process.env,
+        ELECTRON_RUN_AS_NODE: '1',
+        HOME: home,
+        USERPROFILE: home,
+        HOMEDRIVE: path.parse(home).root.replace(/[\\/]$/, ''),
+        HOMEPATH: home.slice(path.parse(home).root.length - (path.parse(home).root.endsWith(path.sep) ? 1 : 0)),
+        APPDATA: appData,
+        LOCALAPPDATA: localAppData,
+        STASHBASE_FOLDER_HOME: folderHome,
+        STASHBASE_LOCAL_DATA_ROOT: localDataRoot,
+        STASHBASE_APP_ROOT: appRoot,
+        STASHBASE_RESOURCES_PATH: resourcesPath,
+        STASHBASE_PACKAGED: '1',
+        STASHBASE_TELEMETRY_DISABLED: '1',
+      },
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+
+    child.stdout.on('data', (chunk) => output.push(chunk.toString()));
+    child.stderr.on('data', (chunk) => output.push(chunk.toString()));
+
+    try {
+      await waitForServer(port, child, output);
+      await assertPackagedHealth(port, {
+        app: 'stashbase',
+        ok: true,
+        protocolVersion: 1,
+        appRoot,
+        resourcesPath,
+      });
+      console.log('[smoke] packaged server responded');
+      return await run();
+    } finally {
+      if (child.exitCode == null && child.signalCode == null) {
+        const exited = once(child, 'exit');
+        const force = setTimeout(() => child.kill('SIGKILL'), 5_000);
+        try {
+          child.kill('SIGTERM');
+          await exited;
+        } finally { clearTimeout(force); }
+      }
+    }
+  }
+  const draft = await withServer(async () => {
+    await checkPdfResources(port);
+    const telemetry = await requestApi(port, 'GET', '/api/telemetry');
+    if (telemetry.available !== false) throw new Error('Packaged smoke must disable telemetry before exercising user flows');
+    await assertPackagedRendererWorkers(port);
+    const smokeFolderRoot = await assertPackagedUserFlow(port, home);
+    const mcpStatus = await requestApi(port, 'GET', '/api/mcp/status');
+    const mcpConfig = mcpStatus.config?.mcpServers?.stashbase;
+    assertFile(mcpConfig?.command, 'packaged stdio MCP launcher');
+    const transport = new StdioClientTransport({
+      command: mcpConfig.command,
+      args: mcpConfig.args ?? [],
+      cwd: home,
+      env: {
+        HOME: home, USERPROFILE: home, APPDATA: appData, LOCALAPPDATA: localAppData,
+        HOMEDRIVE: path.parse(home).root.replace(/[\\/]$/, ''),
+        HOMEPATH: home.slice(path.parse(home).root.length - (path.parse(home).root.endsWith(path.sep) ? 1 : 0)),
+        PATH: process.env.PATH ?? '', ...(process.env.SystemRoot ? { SystemRoot: process.env.SystemRoot } : {}),
+        STASHBASE_TELEMETRY_DISABLED: '1',
+      },
+      stderr: 'inherit',
+    });
+    const mcp = new Client({ name: 'packaged-smoke', version: '1.0.0' });
+    try {
+      await mcp.connect(transport, { timeout: 10_000 });
+      const projects = await mcp.callTool({ name: 'list_projects', arguments: {} }, undefined, { timeout: 10_000 });
+      if (projects.isError || !JSON.stringify(projects.content).includes('StashBase Demo')) {
+        throw new Error(`Packaged stdio MCP could not read the host project: ${JSON.stringify(projects)}`);
+      }
+      return await acceptProject({
+        api, mcp, folder: smokeFolderRoot,
+        async checkAsset(name) {
+          const asset = await requestBytes(port, '/asset/__window/packaged-smoke/' + encodePath(name), 10_000);
+          assert.equal(asset.statusCode, 200, name);
+          assert.deepEqual(asset.body, fs.readFileSync(path.join(smokeFolderRoot, name)));
+        },
+      });
+    } finally {
+      await mcp.close();
+      await transport.close();
+    }
+  });
+  await withServer(async () => {
+    await api('POST', '/api/projects/open', { path: draft.folder });
+    const read = await api('GET', '/api/files/' + encodePath(draft.name));
+    assert.equal(read.content, draft.saved);
+    console.log('[acceptance] PASS saved Markdown reopened after server restart');
+  });
+  if (draft.failures.length) throw new Error('Packaged acceptance failed: ' + draft.failures.join(', '));
 }
 
-const port = Number(argValue('--port')) || 18_000 + Math.floor(Math.random() * 20_000);
-const home = fs.mkdtempSync(path.join(os.tmpdir(), 'stashbase-smoke-home-'));
-const folderHome = path.join(home, 'folders');
-const localDataRoot = path.join(home, 'data');
-const appData = path.join(home, 'AppData', 'Roaming');
-const localAppData = path.join(home, 'AppData', 'Local');
-const output = [];
-
-console.log(`[smoke] app ${path.relative(root, appPath)}`);
-console.log(`[smoke] server ${serverEntry}`);
-console.log(`[smoke] port ${port}`);
-
-const child = spawn(electronBin, [serverEntry, `--port=${port}`], {
-  cwd: resourcesPath,
-  env: {
-    ...process.env,
-    ELECTRON_RUN_AS_NODE: '1',
-    HOME: home,
-    USERPROFILE: home,
-    HOMEDRIVE: path.parse(home).root.replace(/[\\/]$/, ''),
-    HOMEPATH: home.slice(path.parse(home).root.length - (path.parse(home).root.endsWith(path.sep) ? 1 : 0)),
-    APPDATA: appData,
-    LOCALAPPDATA: localAppData,
-    STASHBASE_FOLDER_HOME: folderHome,
-    STASHBASE_LOCAL_DATA_ROOT: localDataRoot,
-    STASHBASE_APP_ROOT: appRoot,
-    STASHBASE_RESOURCES_PATH: resourcesPath,
-    STASHBASE_PACKAGED: '1',
-    STASHBASE_TELEMETRY_DISABLED: '1',
-  },
-  stdio: ['ignore', 'pipe', 'pipe'],
-});
-
-child.stdout.on('data', (chunk) => output.push(chunk.toString()));
-child.stderr.on('data', (chunk) => output.push(chunk.toString()));
-
+// Node resolves relative to the entry point, even when cwd is elsewhere.
+// Preserve framework links without leaving a link back into the checkout.
+const sandbox = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'sb-')));
 try {
-  await waitForServer(port, child, output);
-  await assertPackagedHealth(port, {
-    app: 'stashbase',
-    ok: true,
-    protocolVersion: 1,
-    appRoot,
-    resourcesPath,
-  });
-  console.log('[smoke] packaged server responded');
-  await checkPdfResources(port);
-  const telemetry = await requestApi(port, 'GET', '/api/telemetry');
-  if (telemetry.available !== false) throw new Error('Packaged smoke must disable telemetry before exercising user flows');
-  await assertPackagedRendererWorkers(port);
-  const smokeFolderRoot = await assertPackagedUserFlow(port, home);
-  const mcpStatus = await requestApi(port, 'GET', '/api/mcp/status');
-  const mcpConfig = mcpStatus.config?.mcpServers?.stashbase;
-  assertFile(mcpConfig?.command, 'packaged stdio MCP launcher');
-  const transport = new StdioClientTransport({
-    command: mcpConfig.command,
-    args: mcpConfig.args ?? [],
-    cwd: home,
-    env: {
-      HOME: home, USERPROFILE: home, APPDATA: appData, LOCALAPPDATA: localAppData,
-      HOMEDRIVE: path.parse(home).root.replace(/[\\/]$/, ''),
-      HOMEPATH: home.slice(path.parse(home).root.length - (path.parse(home).root.endsWith(path.sep) ? 1 : 0)),
-      PATH: process.env.PATH ?? '', ...(process.env.SystemRoot ? { SystemRoot: process.env.SystemRoot } : {}),
-      STASHBASE_TELEMETRY_DISABLED: '1',
-    },
-    stderr: 'inherit',
-  });
-  const mcp = new Client({ name: 'packaged-smoke', version: '1.0.0' });
-  try {
-    await mcp.connect(transport, { timeout: 10_000 });
-    const projects = await mcp.callTool({ name: 'list_projects', arguments: {} }, undefined, { timeout: 10_000 });
-    if (projects.isError || !JSON.stringify(projects.content).includes('StashBase Demo')) {
-      throw new Error(`Packaged stdio MCP could not read the host project: ${JSON.stringify(projects)}`);
-    }
-    const mcpSearch = await mcp.callTool(
-      { name: 'search_project', arguments: { query: 'keyword-one', folder: smokeFolderRoot, mode: 'keyword' } },
-      undefined,
-      { timeout: 10_000 },
-    );
-    const mcpSearchText = JSON.stringify(mcpSearch.content);
-    if (mcpSearch.isError || !mcpSearchText.includes('README Windows.md') || !mcpSearchText.includes('page with space.html')) {
-      throw new Error(`Packaged stdio MCP search_project missed fixture hits: ${JSON.stringify(mcpSearch)}`);
-    }
-    console.log('[smoke] packaged stdio MCP launcher initialized, read, and searched the host project');
-  } finally {
-    await mcp.close();
-    await transport.close();
+  const source = findPackagedApp();
+  const app = path.join(sandbox, path.basename(source));
+  const home = path.join(sandbox, 'home');
+  if (sandbox.startsWith(fs.realpathSync(root) + path.sep)) throw new Error('Set the temp directory outside the checkout');
+  fs.cpSync(source, app, { recursive: true, verbatimSymlinks: true, mode: fs.constants.COPYFILE_FICLONE });
+  await installSpeechFixture(root, home, args);
+  // Only the harness needs access to CI tooling and the pinned model cache.
+  // Do not forward provider credentials, developer overrides or signing keys.
+  for (const key of Object.keys(process.env)) {
+    if (!/^(PATH|SYSTEMROOT|WINDIR|PATHEXT|COMSPEC|SYSTEMDRIVE|TEMP|TMP|TMPDIR|LANG|LC_ALL|NUMBER_OF_PROCESSORS|PROCESSOR_ARCHITECTURE)$/i.test(key))
+      delete process.env[key];
   }
+  process.env.STASHBASE_TELEMETRY_DISABLED = '1';
+  process.env.NO_PROXY = '127.0.0.1,localhost,::1';
+  process.env.HTTP_PROXY = process.env.HTTPS_PROXY = 'http://127.0.0.1:1';
+  process.env.PATH = (process.env.PATH ?? '').split(path.delimiter)
+    .filter(dir => path.isAbsolute(dir) && !dir.includes('node_modules') && !dir.startsWith(root)).join(path.delimiter);
+  process.env.HOME = process.env.USERPROFILE = home;
+  process.env.APPDATA = path.join(home, 'AppData', 'Roaming');
+  process.env.LOCALAPPDATA = path.join(home, 'AppData', 'Local');
+  process.chdir(sandbox);
+  await smoke(app, home);
 } finally {
-  if (child.exitCode == null) child.kill('SIGTERM');
-  await Promise.race([
-    new Promise((resolve) => child.once('exit', resolve)),
-    sleep(2_000).then(() => {
-      if (child.exitCode == null) child.kill('SIGKILL');
-    }),
-  ]);
-  fs.rmSync(home, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+  process.chdir(root);
+  fs.rmSync(sandbox, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
 }

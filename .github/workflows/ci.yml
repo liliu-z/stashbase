@@ -19,7 +19,6 @@ concurrency:
 jobs:
   source-build:
     name: Source build (${{ matrix.os }})
-    # The source audit and real-model CPU verification share this job's budget.
     timeout-minutes: 45
     runs-on: ${{ matrix.os }}
     strategy:
@@ -80,7 +79,7 @@ jobs:
         if: ${{ !cancelled() && steps.dependencies.outcome == 'success' && runner.os == 'Linux' }}
         run: pnpm test:docs && pnpm check:host-architecture && pnpm test:icons
 
-      - name: Test renderer packaging input
+      - name: Check runtime dependencies and packaging inputs
         if: ${{ !cancelled() && steps.dependencies.outcome == 'success' }}
         run: pnpm test:package-inputs
 
@@ -135,7 +134,7 @@ jobs:
       - name: Build server + MCP
         id: services
         if: ${{ !cancelled() && steps.python.outcome == 'success' }}
-        run: pnpm build:services
+        run: pnpm build:services && node scripts/packaging/check-built-workers.mjs
 
       - name: Smoke real Electron app lifecycle (Linux)
         if: ${{ !cancelled() && steps.services.outcome == 'success' && steps.electron.outcome == 'success' && steps.renderer-linux.outcome == 'success' && runner.os == 'Linux' }}
