@@ -1,6 +1,7 @@
 /** The agent feature's ports: the services a conversation, its catalog,
  *  and context reach through, each implemented in
  *  `infrastructure/`. */
+
 import type {
   AgentContextExtra,
   AgentHistoryExtra,
@@ -9,6 +10,7 @@ import type { AgentAccessMode } from '@/features/agent/domain/access';
 import type { AgentCatalog } from '@/features/agent/domain/agent-catalog';
 import type { AgentHistoryEntry } from '@/features/agent/domain/conversation-history';
 import type { ResolvedContextFile as ResolvedContextText } from '@/features/agent/domain/prompt-context';
+import type { ProjectShortcuts, ShortcutDraft } from '@/features/agent/domain/prompt-shortcuts';
 import type {
   ProjectSchedule,
   ScheduledRunOutcome,
@@ -140,6 +142,23 @@ export interface AgentPreferencesPort {
     signal: AbortSignal,
     change?: { model?: string | null; effort?: string | null; accessMode?: AgentAccessMode },
   ): Promise<void>;
+}
+
+export const ShortcutsError = featureErrorClass<'conflict' | 'invalid-shortcut'>('ShortcutsError');
+export interface ShortcutsPort {
+  read(folder: string, signal: AbortSignal): Promise<ProjectShortcuts>;
+  save(
+    folder: string,
+    baseVersion: string | null,
+    shortcut: ShortcutDraft,
+    signal: AbortSignal,
+  ): Promise<ProjectShortcuts>;
+  remove(
+    folder: string,
+    baseVersion: string | null,
+    shortcutId: string,
+    signal: AbortSignal,
+  ): Promise<ProjectShortcuts>;
 }
 
 /** `conflict`: the task file changed since it was read. `invalid-file`: the

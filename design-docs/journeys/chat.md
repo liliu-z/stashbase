@@ -130,3 +130,15 @@ before considering another send. Retry and Reuse follow
 [J10](README.md#j10-turn-a-local-project-into-durable-agent-assisted-work).
 [Account and Settings](../capabilities/account-settings.md) owns access policy;
 [J06 evidence](../../code-review/journey-coverage.md#j06-agent) records runtime limits.
+
+## Project prompt shortcuts
+
+In Chat and Documents, an empty conversation shows the project's usable shortcuts.
+The lightning button beside attachments opens the full list, including entry errors.
+Choose a label to insert plain text at the caret or after the selection. This keeps
+the draft, attached context and armed skill intact. Undo removes the insertion.
+Sending remains a separate action.
+
+Use the pencil to edit or delete a shortcut. A blank prompt follows the label.
+If the project file changes during editing, the form keeps the unsaved input for
+review. Open the current version before making a new change.

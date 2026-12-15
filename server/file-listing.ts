@@ -1,3 +1,4 @@
+import { SHORTCUTS_FILE_NAME } from '../shared/protocols/http/prompt-shortcuts.ts';
 import { SCHEDULE_FILE_NAME } from '../shared/protocols/http/scheduled-tasks.ts';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -109,9 +110,8 @@ function workspaceDirectoryEntries(entries: fs.Dirent[], opts: FolderListingOpti
     }
     if (entry.isFile() && isOsJunkFile(entry.name)) return false;
     if (entry.isDirectory() && isOsSystemDir(entry.name)) return false;
-    // The task list is the reader's view of this file; it joins the tree
-    // only with the other hidden files.
-    if (entry.isFile() && entry.name === SCHEDULE_FILE_NAME && !opts.showHidden) return false;
+    // These files have dedicated controls in Chat. Show them with hidden files.
+    if (entry.isFile() && (entry.name === SCHEDULE_FILE_NAME || entry.name === SHORTCUTS_FILE_NAME) && !opts.showHidden) return false;
     if (entry.isFile() && entry.name.startsWith('.')) {
       // Dot-notes are part of the established hidden-note namespace. Keep
       // them out even when they are user-owned; ordinary dotfiles such as

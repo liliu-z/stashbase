@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import { detectFormat } from './format.ts';
+import { SHORTCUTS_FILE_NAME } from '../shared/protocols/http/prompt-shortcuts.ts';
 import { SCHEDULE_FILE_NAME } from '../shared/protocols/http/scheduled-tasks.ts';
 import { htmlToPlaintext } from './html-plaintext.ts';
 import { decodeDirectTextBytes } from './text-decoding.ts';
@@ -126,9 +127,10 @@ function isGeneratedPdfBatchCacheDir(seg: string): boolean {
 const EXCLUDED_BASENAMES = new Set<string>([
   'file-metadata.md',
   'folder-metadata.md',
-  // Scheduled-task configuration, not writing material. Reconcile already
+  // Project automation and shortcut configuration, not writing material. Reconcile already
   // skips dot-files; this keeps a save from indexing it either.
   SCHEDULE_FILE_NAME,
+  SHORTCUTS_FILE_NAME,
 ]);
 
 export function shouldIndexFilePath(relPath: string): boolean {

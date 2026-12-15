@@ -18,6 +18,7 @@ import {
   defaultKeymap,
   history,
   historyKeymap,
+  isolateHistory,
   insertNewline,
   invertedEffects,
 } from '@codemirror/commands';
@@ -40,6 +41,7 @@ import {
 import type { MentionListboxBinding } from './mention-listbox';
 import {
   addMention,
+  insertLiteral,
   MENTION,
   mentionField,
   mentionPaths,
@@ -56,6 +58,7 @@ export { chipRuns, serialize };
 
 export interface MentionEditorHandle {
   focus(): void;
+  insertText(text: string): void;
   /** Turn the open `@` query, or the caret, into a chip for `path`. */
   insertMention(path: string): void;
   /** Drop the open `/` query and put the skill token at the document head. */
@@ -134,6 +137,31 @@ export const MentionEditor = forwardRef<MentionEditorHandle, MentionEditorProps>
 
     useImperativeHandle(ref, () => ({
       focus: () => viewRef.current?.focus(),
+      insertText: (text) => {
+        const view = viewRef.current;
+        if (!view || ctxRef.current.disabled || !text.trim()) return;
+        const { doc, selection } = view.state;
+        // The leading skill and its separator are outside the serialized draft.
+        const marker = skillMarker(view.state);
+        const start = marker
+          ? marker.to + Number(doc.sliceString(marker.to, marker.to + 1) === ' ')
+          : 0;
+        const from = Math.max(start, selection.main.to);
+        const before = doc.sliceString(Math.max(0, from - 1), from);
+        const after = doc.sliceString(from, from + 1);
+        const lead = /\S$/u.test(before) && /^\S/u.test(text) ? ' ' : '';
+        const tail = /\S$/u.test(text) && /^[^\s.,!?;:)]/u.test(after) ? ' ' : '';
+        const insert = view.state.toText(lead + text + tail);
+        view.dispatch({
+          changes: { from, insert },
+          selection: { anchor: from + insert.length },
+          scrollIntoView: true,
+          effects: insertLiteral.of({ from, text: insert.toString() }),
+          annotations: isolateHistory.of('full'),
+          userEvent: 'input.paste',
+        });
+        view.focus();
+      },
       insertMention: (path) => {
         const view = viewRef.current;
         if (!view || ctxRef.current.disabled) return;

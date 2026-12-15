@@ -265,10 +265,29 @@ test('real host keyword search preserves isolation, query semantics, mutations, 
   // Re-sync Alpha after SubProject is registered so nested ownership is respected.
   await apiOk(host.origin, 'POST', `/api/sync?${new URLSearchParams({ folder: alpha, fresh: 'true' })}`);
 
+  // Shortcuts remain editable project files but must never leak into search.
+  const endpoint = '/api/prompt-shortcuts';
+  const draft = { folderPath: alpha, baseVersion: null, shortcut: { label: 'ISOLATION_BEACON_42' } };
+  const unregistered = path.join(alpha, 'not-registered');
+  fs.mkdirSync(unregistered);
+  assert.equal((await api(host.origin, 'GET', endpoint + '?folder=' + encodeURIComponent(unregistered))).status, 404);
+  assert.equal((await api(host.origin, 'PUT', endpoint, { ...draft, folderPath: unregistered })).status, 404);
+  assert.equal(fs.existsSync(path.join(unregistered, '.shortcuts.json')), false);
+  assert.equal((await api(host.origin, 'PUT', endpoint, {
+    ...draft, shortcut: { ...draft.shortcut, files: ['own.md'] },
+  })).status, 400);
+  const saved = await apiOk<{ version: string }>(host.origin, 'PUT', endpoint, draft);
+  assert.equal((await api(host.origin, 'PUT', endpoint, draft)).status, 409);
+  const other = await apiOk<{ shortcuts: unknown[] }>(host.origin, 'GET', endpoint + '?folder=' + encodeURIComponent(beta));
+  assert.deepEqual(other.shortcuts, []);
+
   const alphaHits = await keywordSearch(host.origin, alpha, 'ISOLATION_BEACON_42');
   assert.deepEqual(hitPaths(alphaHits), ['own.md'], 'Alpha search must exclude Beta, nested SubProject, hidden dirs, and outside symlinks');
   assert.deepEqual(hitPaths(await keywordSearch(host.origin, alpha, 'beta_only_marker')), []);
   assert.deepEqual(hitPaths(await keywordSearch(host.origin, alpha, 'hidden_dir_leak')), []);
+  await apiOk(host.origin, 'DELETE', endpoint, {
+    folderPath: alpha, baseVersion: saved.version, shortcutId: 'isolation-beacon-42',
+  });
   if (hasOutsideSymlink) {
     assert.deepEqual(hitPaths(await keywordSearch(host.origin, alpha, 'outside_symlink_leak')), []);
   }
@@ -499,6 +518,15 @@ test('real host keyword search preserves isolation, query semantics, mutations, 
     const text = content.find((entry) => entry.type === 'text')?.text ?? '';
     return JSON.parse(text) as T;
   };
+
+  const shortcutPath = path.join(lab, '.shortcuts.json');
+  const content = JSON.stringify({ shortcuts: [{ label: 'MCP draft' }] });
+  const write = await mcpClient.callTool({ name: 'write_file', arguments: { path: shortcutPath, content } });
+  assert.notEqual(write.isError, true, JSON.stringify(write));
+  const read = parseMcpJson<{ content: string }>(await mcpClient.callTool({
+    name: 'read_file', arguments: { path: shortcutPath },
+  }));
+  assert.equal(read.content, content);
 
   // Type-filtered PDF search over real MCP -> returns pdfPage: 2.
   const mcpPdf = parseMcpJson<ProjectSearchResponse>(await mcpClient.callTool({

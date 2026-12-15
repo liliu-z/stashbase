@@ -207,3 +207,29 @@ contract without taking window focus or opening interactive access dialogs.
 [Agent boundary](../../code-review/architecture.md#agent-sessions-and-permissions)
 owns runtime integration and permissions; [Project Files](project-files.md) owns
 file results, and [Project Context](project-context.md) owns source evidence.
+
+## Project prompt shortcuts
+
+The project root may contain `.shortcuts.json`, hidden by default in Files and
+excluded from keyword search. Authorized file tools can read and edit it.
+
+```json
+{"shortcuts":[{"id":"post-ideas","label":"Post ideas","prompt":"What should I post?"},{"label":"Set me up"}]}
+```
+
+Use up to 30 shortcuts, with labels up to 80 characters and optional plain-text
+prompts up to 32,000 characters. Omitted prompts follow the current label. IDs
+follow scheduled task syntax. Missing IDs derive from labels with numeric suffixes
+for collisions. Reads never persist generated IDs. Editing persists the selected
+ID and retains unknown fields. Missing or blank files are empty. Invalid entries
+are reported individually. Unreadable or malformed files block changes.
+
+Module defaults are written only when creating a project. Opening an existing
+project never seeds or restores shortcuts, even if the file is missing. Use
+**Add shortcut** to opt in or create the file explicitly.
+
+The renderer reads the active project's versioned list on opening Shortcuts
+and while showing an empty chat. Visible lists refresh every three seconds.
+Closing the project or hiding the chat pane stops refreshes even if the session
+remains mounted. A reopened project gets a new query scope.
+Each change checks the original file version before writing.

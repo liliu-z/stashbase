@@ -1,0 +1,240 @@
+import { focusManager } from '@tanstack/react-query';
+import { act, render, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { afterEach, it, expect, vi } from 'vite-plus/test';
+
+import { ShortcutsError } from '@/features/agent/application/ports';
+import { withQueryClient, queryWrapper, createTestQueryClient } from '@/test/query';
+
+import { ShortcutButton, ShortcutGrid } from './prompt-shortcuts';
+
+afterEach(() => {
+  cleanup();
+  focusManager.setFocused(undefined);
+  vi.useRealTimers();
+});
+async function tick(ms: number) {
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(ms);
+  });
+}
+
+function setup() {
+  const port = {
+    read: vi.fn(async (folder: string) => ({
+      version: 'initial',
+      problem: null,
+      shortcuts: [{ id: 'one', label: folder, prompt: 'Write', usesLabel: false, problem: null }],
+    })),
+    save: vi.fn(),
+    remove: vi.fn(),
+  };
+  return { port, generation: 1, folder: 'First', disabled: false, insert: vi.fn() };
+}
+
+it('isolates the grid by project and inserts only on click', async () => {
+  const props = setup();
+  const { rerender } = render(<ShortcutGrid {...props} />, {
+    wrapper: queryWrapper(createTestQueryClient()),
+  });
+  fireEvent.click(await screen.findByRole('button', { name: 'First' }));
+  expect(props.insert).toHaveBeenCalledWith('Write');
+  rerender(<ShortcutGrid {...props} folder="Second" />);
+  expect(screen.queryByText('First')).toBeNull();
+  await screen.findByText('Second');
+  // Reopening the same path may now name a newly created project.
+  props.port.read.mockResolvedValueOnce({ version: 'new', problem: null, shortcuts: [] });
+  rerender(<ShortcutGrid {...props} generation={3} />);
+  expect(screen.queryByText('First')).toBeNull();
+});
+
+it('loads on open, navigates with arrows and retains edits after conflict', async () => {
+  const props = setup();
+  const user = userEvent.setup();
+  props.port.save.mockRejectedValue(new ShortcutsError('conflict', 'Changed'));
+  withQueryClient(<ShortcutButton {...props} />);
+  expect(props.port.read).not.toHaveBeenCalled();
+  const trigger = screen.getByRole('button', { name: 'Shortcuts' });
+  await user.click(trigger);
+  const first = await screen.findByRole('button', { name: 'First' });
+  first.focus();
+  await user.keyboard('{ArrowDown}');
+  expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Add shortcut' }));
+  await user.keyboard('{ArrowUp}');
+  expect(document.activeElement).toBe(first);
+  await user.keyboard('{Escape}');
+  await waitFor(() => expect(screen.queryByText('First')).toBeNull());
+  await user.click(trigger);
+  await user.click(await screen.findByRole('button', { name: 'Edit First' }));
+  const label = await screen.findByLabelText('Label');
+  fireEvent.change(label, { target: { value: 'Edited' } });
+  await user.click(screen.getByRole('button', { name: 'Save' }));
+  await screen.findByText(/file changed/);
+  expect(screen.getByDisplayValue('Edited')).toBe(label);
+  expect(props.port.save).toHaveBeenCalledWith(
+    'First',
+    'initial',
+    { id: 'one', label: 'Edited', prompt: 'Write' },
+    expect.any(AbortSignal),
+  );
+});
+
+it('polls even an empty file and stops after leaving empty chat', async () => {
+  vi.useFakeTimers();
+  const props = setup();
+  props.port.read.mockResolvedValueOnce({ version: 'empty', problem: null, shortcuts: [] });
+  const { rerender } = render(<ShortcutGrid {...props} />, {
+    wrapper: queryWrapper(createTestQueryClient()),
+  });
+  await tick(3100);
+  expect(props.port.read).toHaveBeenCalledTimes(2);
+  expect(screen.getByText('First')).toBeTruthy();
+  focusManager.setFocused(false);
+  await tick(6100);
+  expect(props.port.read).toHaveBeenCalledTimes(2);
+  rerender(<ShortcutButton {...props} />);
+  focusManager.setFocused(true);
+  await tick(6100);
+  expect(props.port.read).toHaveBeenCalledTimes(2);
+});
+
+it('refreshes an active chat immediately on open and only polls while the popup is visible', async () => {
+  vi.useFakeTimers();
+  const props = setup();
+  withQueryClient(<ShortcutButton {...props} />);
+  const trigger = screen.getByRole('button', { name: 'Shortcuts' });
+  fireEvent.click(trigger);
+  await tick(10);
+  expect(props.port.read).toHaveBeenCalledTimes(1);
+  await tick(3100);
+  expect(props.port.read).toHaveBeenCalledTimes(2);
+  focusManager.setFocused(false);
+  await tick(6100);
+  expect(props.port.read).toHaveBeenCalledTimes(2);
+  focusManager.setFocused(true);
+  fireEvent.keyDown(screen.getByText('First'), { key: 'Escape' });
+  await tick(6100);
+  expect(props.port.read).toHaveBeenCalledTimes(2);
+  fireEvent.click(trigger);
+  await tick(10);
+  expect(props.port.read).toHaveBeenCalledTimes(3);
+});
+
+it('stops polling a lost scope and removes its suggestions', async () => {
+  vi.useFakeTimers();
+  const props = setup();
+  props.port.read.mockRejectedValueOnce(new ShortcutsError('scope-lost', 'Removed'));
+  withQueryClient(<ShortcutGrid {...props} />);
+  await tick(9100);
+  expect(props.port.read).toHaveBeenCalledTimes(1);
+  expect(screen.queryByText('First')).toBeNull();
+  focusManager.setFocused(false);
+  focusManager.setFocused(true);
+  await tick(6200);
+  expect(props.port.read).toHaveBeenCalledTimes(1);
+});
+
+it('updates the grid immediately after adding and deleting', async () => {
+  const props = setup();
+  const user = userEvent.setup();
+  props.port.read.mockResolvedValue({ version: 'empty', problem: null, shortcuts: [] });
+  const saved = {
+    version: 'saved',
+    problem: null,
+    shortcuts: [{ id: 'idea', label: 'Idea', prompt: 'Idea', usesLabel: true, problem: null }],
+  };
+  props.port.save.mockResolvedValue(saved);
+  props.port.remove.mockResolvedValue({ version: 'deleted', problem: null, shortcuts: [] });
+  withQueryClient(
+    <>
+      <ShortcutGrid {...props} />
+      <ShortcutButton {...props} />
+    </>,
+  );
+  const trigger = screen.getByRole('button', { name: 'Shortcuts' });
+  await user.click(trigger);
+  await user.click(await screen.findByRole('button', { name: 'Add shortcut' }));
+  await user.click(screen.getByRole('button', { name: 'Save' }));
+  expect(screen.getByRole('alert').textContent).toContain('label');
+  fireEvent.change(screen.getByLabelText('Label'), { target: { value: 'Idea' } });
+  await user.click(screen.getByRole('button', { name: 'Save' }));
+  await screen.findByRole('button', { name: 'Idea' });
+  props.port.read.mockResolvedValue(saved);
+  await user.click(trigger);
+  await user.click(await screen.findByRole('button', { name: 'Edit Idea' }));
+  expect((screen.getByLabelText('Prompt (optional)') as HTMLTextAreaElement).value).toBe('');
+  fireEvent.change(screen.getByLabelText('Label'), { target: { value: 'New idea' } });
+  const renamed = {
+    ...saved,
+    version: 'renamed',
+    shortcuts: [
+      { id: 'idea', label: 'New idea', prompt: 'New idea', usesLabel: true, problem: null },
+    ],
+  };
+  props.port.save.mockResolvedValue(renamed);
+  await user.click(screen.getByRole('button', { name: 'Save' }));
+  expect(props.port.save).toHaveBeenLastCalledWith(
+    'First',
+    'saved',
+    { id: 'idea', label: 'New idea', prompt: undefined },
+    expect.any(AbortSignal),
+  );
+  await user.click(await screen.findByRole('button', { name: 'New idea' }));
+  expect(props.insert).toHaveBeenCalledWith('New idea');
+  props.port.read.mockResolvedValue(renamed);
+  await user.click(trigger);
+  await user.click(await screen.findByRole('button', { name: 'Edit New idea' }));
+  const draft = screen.getByLabelText('Label');
+  await user.type(draft, ' draft');
+  const openDelete = async () => {
+    await user.click(
+      within(screen.getByRole('dialog', { name: 'Edit shortcut' })).getByRole('button', {
+        name: 'Delete',
+      }),
+    );
+    return within(await screen.findByRole('dialog', { name: 'Delete shortcut?' }));
+  };
+  const confirm = await openDelete();
+  expect(confirm.getByText('New idea')).toBeTruthy();
+  await waitFor(() =>
+    expect(document.activeElement).toBe(confirm.getByRole('button', { name: 'Cancel' })),
+  );
+  await user.click(confirm.getByRole('button', { name: 'Cancel' }));
+  expect(await screen.findByDisplayValue('New idea draft')).toBe(draft);
+  expect(props.port.remove).not.toHaveBeenCalled();
+  props.port.remove.mockRejectedValueOnce(new ShortcutsError('conflict', 'Changed'));
+  const retry = await openDelete();
+  await user.click(retry.getByRole('button', { name: 'Delete' }));
+  expect((await retry.findByRole('alert')).textContent).toContain('file changed');
+  await user.keyboard('{Escape}');
+  await screen.findByRole('dialog', { name: 'Edit shortcut' });
+  expect(screen.getByDisplayValue('New idea draft')).toBe(draft);
+  const final = await openDelete();
+  await user.click(final.getByRole('button', { name: 'Delete' }));
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  await waitFor(() => expect(screen.queryByText('New idea')).toBeNull());
+  expect(props.port.remove).toHaveBeenCalledWith(
+    'First',
+    'renamed',
+    'idea',
+    expect.any(AbortSignal),
+  );
+});
+
+it('closes the menu when locked and waits for an explicit reopen', async () => {
+  const props = setup();
+  const { rerender } = render(<ShortcutButton {...props} />, {
+    wrapper: queryWrapper(createTestQueryClient()),
+  });
+  const user = userEvent.setup();
+  const trigger = screen.getByRole('button', { name: 'Shortcuts' });
+  await user.click(trigger);
+  await screen.findByText('First');
+  rerender(<ShortcutButton {...props} disabled />);
+  await waitFor(() => expect(screen.queryByText('First')).toBeNull());
+  rerender(<ShortcutButton {...props} />);
+  expect(trigger.getAttribute('aria-expanded')).toBe('false');
+  await user.click(trigger);
+  await screen.findByText('First');
+  expect(props.port.read).toHaveBeenCalledTimes(2);
+});

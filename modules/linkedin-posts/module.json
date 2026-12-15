@@ -8,6 +8,7 @@
   "order": 1,
   "setup": "workflows/setup.md",
   "quickPrompts": [
+    "Set me up",
     "I have an idea: …",
     "What should I post?",
     "Write a LinkedIn post about …"

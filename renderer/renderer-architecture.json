@@ -71,6 +71,7 @@
     "shared/protocols/http/project.ts",
     "shared/protocols/http/referrals.ts",
     "shared/protocols/http/request-diagnostics.ts",
+    "shared/protocols/http/prompt-shortcuts.ts",
     "shared/protocols/http/scheduled-tasks.ts",
     "shared/protocols/http/mcp.ts",
     "shared/protocols/http/local-components.ts",

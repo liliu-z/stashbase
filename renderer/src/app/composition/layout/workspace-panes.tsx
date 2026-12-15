@@ -143,6 +143,15 @@ export function WorkspacePanes({
           catalog={dependencies.agent.catalog}
           accountSignedIn={account.account?.signedIn ?? false}
           header={mode === 'documents'}
+          shortcuts={
+            workspace && dependencies.agent.shortcuts && (mode !== 'documents' || chatPaneOpen)
+              ? {
+                  port: dependencies.agent.shortcuts,
+                  folder: workspace.scope.folder.path,
+                  generation: workspace.scope.generation,
+                }
+              : undefined
+          }
           scheduledTasks={dependencies.agent.scheduledTasks}
           onOpenAgentSettings={() => settings.openSettings('agents')}
           onOpenAppSettings={() => settings.openSettings('general')}

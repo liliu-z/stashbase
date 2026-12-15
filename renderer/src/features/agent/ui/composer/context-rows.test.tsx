@@ -43,6 +43,7 @@ function skill(query: string): MentionQuery {
 function setup(overrides: Partial<MentionRowsOptions> = {}) {
   const editor: MentionEditorHandle = {
     focus: vi.fn(),
+    insertText: vi.fn(),
     insertMention: vi.fn(),
     insertSkill: vi.fn(),
   };

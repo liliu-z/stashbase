@@ -10,6 +10,7 @@ import type { EditorView } from '@codemirror/view';
 
 import {
   addMention,
+  literalPrefixes,
   MENTION,
   mentionField,
   removeMention,
@@ -163,7 +164,8 @@ export function projectSkill(view: EditorView, skill: { label: string } | null) 
 
 /** Chip `@path` runs still sitting as plain text in the live document. */
 export function chipInPlace(view: EditorView, paths: readonly string[]) {
-  const runs = chipRuns(view.state.doc.toString(), paths);
+  const literal = view.state.field(literalPrefixes);
+  const runs = chipRuns(view.state.doc.toString(), paths).filter((run) => !literal.has(run.from));
   if (runs.length === 0) return;
   // Right to left, so earlier offsets survive each replacement; effect
   // positions are in the post-change document.
