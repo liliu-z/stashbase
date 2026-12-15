@@ -530,6 +530,50 @@ it('shows live retry countdown in place of Thinking and stays visible after acti
   }
 });
 
+it('transitions Thinking to an explicit slow-wait message after 20s without progress and resets on new output', () => {
+  vi.useFakeTimers();
+  try {
+    const { rerender } = render(
+      <AgentTranscript
+        activeTurn
+        blocks={[{ id: 'u1', kind: 'user', text: 'Summarize the report' }]}
+        onOpenExternal={vi.fn()}
+        onPermission={vi.fn(() => true)}
+        onRetry={vi.fn(() => true)}
+      />,
+    );
+    expect(screen.getByRole('status').textContent).toContain('Thinking');
+    act(() => {
+      vi.advanceTimersByTime(20_000);
+    });
+    expect(screen.getByRole('status').textContent).toContain(
+      'Still waiting for a response… You can stop and retry anytime.',
+    );
+
+    rerender(
+      <AgentTranscript
+        activeTurn
+        blocks={[
+          { id: 'u1', kind: 'user', text: 'Summarize the report' },
+          { id: 't1', input: { path: 'report.pdf' }, kind: 'tool', name: 'Read', status: 'done' },
+        ]}
+        onOpenExternal={vi.fn()}
+        onPermission={vi.fn(() => true)}
+        onRetry={vi.fn(() => true)}
+      />,
+    );
+    expect(screen.queryByRole('status')).toBeNull();
+    act(() => {
+      vi.advanceTimersByTime(20_000);
+    });
+    expect(screen.getByRole('status').textContent).toContain(
+      'Still waiting for a response… You can stop and retry anytime.',
+    );
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 it('shows a Stopped status line below tool calls for a stopped turn, without duplicating notices or completed replies', () => {
   const { rerender } = render(
     <AgentTranscript

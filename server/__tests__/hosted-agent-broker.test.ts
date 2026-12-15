@@ -906,3 +906,55 @@ test('the broker upload ceiling stops before dispatch and cannot trigger context
   assert.match(payload.error.message, /upload size limit.*shorten the request/);
   assert.equal(calls, 0);
 });
+
+test('heartbeat-only SSE streams hit the stall timeout without retrying indefinitely', async (t) => {
+  let calls = 0;
+  let interval: ReturnType<typeof setInterval> | undefined;
+  const broker = new HostedAgentBroker({
+    accessToken: async () => 'fixture-token',
+    fetch: async (_url, init) => {
+      calls++;
+      const encoder = new TextEncoder();
+      const stream = new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.enqueue(encoder.encode(': keepalive\n\n'));
+          interval = setInterval(() => {
+            try { controller.enqueue(encoder.encode(': keepalive\n\n')); } catch { /* closed */ }
+          }, 15);
+          init?.signal?.addEventListener('abort', () => {
+            if (interval) clearInterval(interval);
+            try { controller.close(); } catch { /* closed */ }
+          }, { once: true });
+        },
+        cancel() {
+          if (interval) clearInterval(interval);
+        },
+      });
+      return new Response(stream, {
+        status: 200,
+        headers: { 'content-type': 'text/event-stream; charset=utf-8' },
+      });
+    },
+    upstreamUrl: 'https://gateway.invalid',
+    clientVersion: () => 'fixture',
+    streamIdleTimeoutMs: 200,
+    streamStallTimeoutMs: 70,
+  });
+  await broker.start();
+  t.after(() => {
+    if (interval) clearInterval(interval);
+    return broker.close();
+  });
+  const runtime = broker.runtime('heartbeat-stall')!;
+  broker.beginTurn('heartbeat-stall', '00000000-0000-4000-8000-000000000021');
+  const response = await fetch(`${runtime.baseUrl}/chat/completions`, {
+    method: 'POST',
+    headers: { authorization: `Bearer ${runtime.apiKey}` },
+    body: JSON.stringify({ messages: [{ role: 'user', content: 'hello' }], stream: true }),
+  });
+  assert.equal(response.status, 422);
+  const payload = await response.json() as { error: { code: string; message: string } };
+  assert.equal(payload.error.code, 'agent_response_stalled');
+  assert.match(payload.error.message, /stopped responding/);
+  assert.equal(calls, 1);
+});

@@ -71,6 +71,45 @@ function formatRetryStatusLabel(retry: AgentTurnRetryStatus, now: number): strin
   return prefix ? `${prefix} ${action}` : action;
 }
 
+const SLOW_WAIT_THRESHOLD_MS = 20_000;
+
+function activeTurnProgressKey(blocks: readonly AgentTranscriptBlock[]): string {
+  const last = blocks.at(-1);
+  if (!last) return '0';
+  switch (last.kind) {
+    case 'assistant':
+    case 'thinking':
+      return `${blocks.length}:${last.id}:${last.text.length}`;
+    case 'tool':
+      return `${blocks.length}:${last.id}:${last.status}:${last.result?.length ?? 0}`;
+    default:
+      return `${blocks.length}:${last.id}:${last.kind}`;
+  }
+}
+
+function WaitingTurnIndicator({
+  progressKey,
+  showInitial,
+}: {
+  progressKey: string;
+  showInitial: boolean;
+}) {
+  const [slow, setSlow] = useState(false);
+  useEffect(() => {
+    setSlow(false);
+    const timer = setTimeout(() => setSlow(true), SLOW_WAIT_THRESHOLD_MS);
+    return () => clearTimeout(timer);
+  }, [progressKey]);
+  if (!showInitial && !slow) return null;
+  return (
+    <ThinkingIndicator
+      className="px-0"
+      {...(slow ? { label: 'Still waiting for a response… You can stop and retry anytime.' } : {})}
+      size="compact"
+    />
+  );
+}
+
 function RetryStatusIndicator({ retry }: { retry: AgentTurnRetryStatus }) {
   const [now, setNow] = useState(() => Date.now());
   const nextAt = retry.nextAt;
@@ -407,8 +446,8 @@ export const AgentTranscript = memo(function AgentTranscript({
           key={`${retryStatus.attempt ?? 0}:${retryStatus.nextAt ?? 'static'}`}
           retry={retryStatus}
         />
-      ) : activeTurn && !narrated ? (
-        <ThinkingIndicator className="px-0" size="compact" />
+      ) : activeTurn && !(tail?.kind === 'tool' && tail.status === 'awaiting') ? (
+        <WaitingTurnIndicator progressKey={activeTurnProgressKey(blocks)} showInitial={!narrated} />
       ) : (
         showStopped && (
           <p

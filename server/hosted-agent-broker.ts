@@ -21,7 +21,13 @@ import { DEFAULT_HOSTED_AGENT_PROFILE } from './hosted-agent-models.ts';
 import { logger } from './log.ts';
 import { HostedAgentRequestDiagnostic } from './hosted-agent-diagnostics.ts';
 import { telemetry } from './telemetry.ts';
-import { modelStream, INTERRUPTED_MODEL_RESPONSE, DEFAULT_STREAM_IDLE_TIMEOUT_MS } from './hosted-agent-stream.ts';
+import {
+  modelStream,
+  INTERRUPTED_MODEL_RESPONSE,
+  STALLED_MODEL_RESPONSE,
+  DEFAULT_STREAM_IDLE_TIMEOUT_MS,
+  DEFAULT_STREAM_STALL_TIMEOUT_MS,
+} from './hosted-agent-stream.ts';
 
 const log = logger('hosted-agent-broker');
 const MAX_BODY_BYTES = 16 * 1024 * 1024;
@@ -78,6 +84,7 @@ export interface HostedAgentBrokerDependencies {
   clientVersion(): string;
   responseTimeoutMs?: number;
   streamIdleTimeoutMs?: number;
+  streamStallTimeoutMs?: number;
 }
 
 class UpstreamResponseTimeoutError extends Error {
@@ -422,6 +429,7 @@ export class HostedAgentBroker {
 
       const responseTimeoutMs = this.dependencies.responseTimeoutMs ?? DEFAULT_RESPONSE_TIMEOUT_MS;
       const streamIdleTimeoutMs = this.dependencies.streamIdleTimeoutMs ?? DEFAULT_STREAM_IDLE_TIMEOUT_MS;
+      const streamStallTimeoutMs = this.dependencies.streamStallTimeoutMs ?? DEFAULT_STREAM_STALL_TIMEOUT_MS;
 
       const call = async (forceRefresh: boolean) => {
         signal.throwIfAborted();
@@ -484,19 +492,30 @@ export class HostedAgentBroker {
           outagePayload = undefined;
         }
       }
-      let stream: Readable | 'empty' | 'interrupted' = 'empty';
+      let stream: Readable | 'empty' | 'interrupted' | 'stalled' = 'empty';
       let interrupted = false;
+      let stalled = false;
       if (upstream.ok) {
-        stream = await modelStream(upstream, signal, diagnostic, { idleTimeoutMs: streamIdleTimeoutMs });
+        stream = await modelStream(upstream, signal, diagnostic, {
+          idleTimeoutMs: streamIdleTimeoutMs,
+          stallTimeoutMs: streamStallTimeoutMs,
+        });
         interrupted = stream === 'interrupted';
-        if (typeof stream === 'string' && !retriedOutage) {
+        stalled = stream === 'stalled';
+        if (typeof stream === 'string' && stream !== 'stalled' && !retriedOutage) {
           // A fresh model attempt has its own accounting identity, but keeps
           // this turn and the exact context (including completed tool results).
           log.warn(`${stream} model response; retrying the current model call once`);
           idempotencyKey = crypto.randomUUID();
           upstream = await authenticatedCall();
-          if (upstream.ok) stream = await modelStream(upstream, signal, diagnostic, { idleTimeoutMs: streamIdleTimeoutMs });
+          if (upstream.ok) {
+            stream = await modelStream(upstream, signal, diagnostic, {
+              idleTimeoutMs: streamIdleTimeoutMs,
+              stallTimeoutMs: streamStallTimeoutMs,
+            });
+          }
           interrupted ||= stream === 'interrupted';
+          stalled ||= stream === 'stalled';
         }
       }
       if (!upstream.ok) {
@@ -562,7 +581,7 @@ export class HostedAgentBroker {
       if (typeof stream === 'string') {
         // 422 prevents the native runtime from adding another retry loop
         // after our bounded recovery. Do not resend the whole user turn.
-        writeJson(response, 422, { error: interrupted ? INTERRUPTED_MODEL_RESPONSE : {
+        writeJson(response, 422, { error: stalled ? STALLED_MODEL_RESPONSE : interrupted ? INTERRUPTED_MODEL_RESPONSE : {
           message: retriedOutage
             ? 'The agent model returned an empty response. The task may be incomplete; completed file changes have been kept.'
             : 'The agent model returned an empty response twice. The task may be incomplete; completed file changes have been kept.',
