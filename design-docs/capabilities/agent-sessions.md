@@ -172,6 +172,19 @@ contract without taking window focus or opening interactive access dialogs.
   failed turn reconnects and resends that refused request; an outdated app opens
   General settings). Proactive runtime update offers appear in the model picker
   when background release checks detect a newer version.
+- **Try StashBase Agent:** native access prompts, account refusals and
+  exhausted provider plans can offer a one-off switch. Signed-out readers
+  see the free monthly credit offer. For signed-in readers, the offer and
+  the provider menu show the percentage of monthly credits left. When
+  only bonus credits remain, show the percentage of the current bonus
+  entitlement left. Label a positive balance below 1% as **<1%**.
+  Hide the offer for zero or unknown balances. Keep manual switching
+  available and show 0% only for a confirmed zero. Avoid the offer on transient
+  rate limits, network errors, uncertain outcomes and hosted failures.
+  Keep the preferred agent. Before the first send, switch in place. After
+  a refusal in a started chat, copy only that request and its references
+  into a new draft for review. Leave history, provider skills, queued work
+  and unrelated drafts with the original agent. Never send automatically.
 - **History & cleanup failures:** an uninstalled agent shows an installation
   prerequisite rather than empty history; failed history loads offer Retry and
   never wipe loaded chats. Cleanup failures never crash the app or mask a

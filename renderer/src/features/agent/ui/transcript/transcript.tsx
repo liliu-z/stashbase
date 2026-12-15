@@ -1,6 +1,6 @@
 /** Presents shaped conversation blocks in order, with day breaks and a quiet
  *  action row for settled prompts and replies. */
-import { Fragment, memo, useCallback, useEffect, useMemo, useState } from 'react';
+import { Fragment, memo, useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 
 import { Button } from '@/components/ui/button';
 import { ChatMessage } from '@/components/ui/chat-message';
@@ -47,6 +47,7 @@ export interface PendingFollowUp {
 }
 
 interface TranscriptDecisions {
+  alternative?: { blockId: string; content: ReactNode } | undefined;
   onPermission(
     toolUseId: string,
     permissionId: string,
@@ -132,6 +133,7 @@ const TranscriptBlock = memo(function TranscriptBlock({
   canSwitchToTurbo,
   closing,
   editable,
+  alternative,
   modelRefresh,
   now,
   onEditPrompt,
@@ -227,6 +229,7 @@ const TranscriptBlock = memo(function TranscriptBlock({
   if (block.kind === 'error') {
     return (
       <TurnFailure
+        alternative={alternative?.content}
         block={block}
         modelRefresh={modelRefresh}
         onContinueInNewChat={onContinueInNewChat}
@@ -257,6 +260,7 @@ const TranscriptBlock = memo(function TranscriptBlock({
 
 export const AgentTranscript = memo(function AgentTranscript({
   activeTurn,
+  alternative,
   blocks,
   canFoldProcess,
   canSwitchToTurbo,
@@ -393,6 +397,7 @@ export const AgentTranscript = memo(function AgentTranscript({
         <div className="flex min-w-0 flex-col" data-notification-block-id={group.id} tabIndex={-1}>
           <TranscriptBlock
             block={group}
+            alternative={group.id === alternative?.blockId ? alternative : undefined}
             canSwitchToTurbo={canSwitchToTurbo}
             closing={closing.has(group.id)}
             editable={group.id === editableId}

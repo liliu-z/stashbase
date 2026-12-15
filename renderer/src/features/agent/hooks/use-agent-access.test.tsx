@@ -53,6 +53,62 @@ it('cancelling access aborts sign-in and rejects its late completion without sen
   runtime.dispose();
 });
 
+it('copies just the chosen queued request after a sign-in timeout and retires the held send', async () => {
+  let id = 0;
+  const runtime = createAgentWorkspaceRuntime({
+    autostart: false,
+    createId: () => String(++id),
+    folderPath: '/project',
+    port: idleAgentSessionPort(),
+  });
+  await runtime.chooseAgent('codex');
+  const original = runtime.activeSession();
+  original.setQueue([
+    { id: 'first', text: 'Leave this queued' },
+    { id: 'selected', text: 'Check the proposal' },
+  ]);
+  original.setDraft('Another idea');
+  const send = vi.spyOn(original, 'sendPrompt');
+  const codex = { ...CODEX_AGENT, ready: false, needsSignIn: true };
+  const catalog = agentCatalogPort([codex], {
+    prepareAgent: async () => ({
+      agents: [
+        {
+          ...codex,
+          setupFailure: { stage: 'authentication', message: 'Codex sign-in timed out.' },
+        },
+      ],
+    }),
+  });
+  const hook = renderHook(() =>
+    useAgentAccess({
+      runtime,
+      agents: [codex, BUILT_IN_AGENT],
+      catalog,
+      onSignIn: vi.fn(),
+      onRefresh: vi.fn(),
+      onReady: vi.fn(async () => undefined),
+    }),
+  );
+  act(() => hook.result.current.send('Check the proposal', { queuedId: 'selected' }));
+  await act(async () => hook.result.current.confirm());
+  expect(hook.result.current.failure).toContain('timed out');
+  act(() => {
+    expect(hook.result.current.tryStashBase()).toBe(true);
+  });
+  await act(async () => hook.result.current.confirm());
+  expect(send).not.toHaveBeenCalled();
+  expect(runtime.activeSession().store.getState()).toMatchObject({
+    agent: 'stashbase',
+    draft: 'Check the proposal',
+    queuedPrompts: [],
+    transcript: [],
+  });
+  expect(original.store.getState().queuedPrompts).toHaveLength(2);
+  expect(original.store.getState().draft).toBe('Another idea');
+  runtime.dispose();
+});
+
 it('keeps the draft while StashBase Agent sign-in holds the send and while a native gate is open', async () => {
   const runtime = createAgentWorkspaceRuntime({
     autostart: false,

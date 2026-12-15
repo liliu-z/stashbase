@@ -1,7 +1,7 @@
 /** The first-send access gate: one question, the action that answers it, and
  *  the way out. */
 import { ChevronDown, ChevronRight, LoaderCircle } from 'lucide-react';
-import { useEffect, useId, useState } from 'react';
+import { useEffect, useId, useState, type ReactNode } from 'react';
 
 import { Button } from '@/components/ui/button';
 import {
@@ -152,6 +152,7 @@ export function AgentAccessDialog({
   failure,
   onConfirm,
   onCancel,
+  alternative,
   onOpenSignIn,
   onStopWaiting,
 }: {
@@ -165,6 +166,7 @@ export function AgentAccessDialog({
   failure: string | null;
   onConfirm(): void;
   onCancel(): void;
+  alternative?: ReactNode;
   onOpenSignIn(url: string): void;
   onStopWaiting?: () => void;
 }) {
@@ -261,6 +263,7 @@ export function AgentAccessDialog({
             {showFailureState ? 'Retry' : copy.action}
           </Button>
         </DialogFooter>
+        {!working && alternative}
       </DialogContent>
     </Dialog>
   );

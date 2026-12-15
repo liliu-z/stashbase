@@ -11,11 +11,12 @@
  */
 'use client';
 
-import { useQueryClient } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { createContext, useCallback, useContext } from 'react';
 
-import type { AccountPort } from '@/features/settings/application/ports';
-import { settingsQueryKeys } from '@/features/settings/application/queries';
+import type { AccountPort, AgentRuntimePort } from '@/features/settings/application/ports';
+import { agentAllowanceQuery, settingsQueryKeys } from '@/features/settings/application/queries';
+import { agentCreditBalance } from '@/features/settings/domain/agent-allowance';
 import { type AccountViewModel } from '@/features/settings/hooks/use-account';
 
 export const AccountContext = createContext<AccountViewModel | null>(null);
@@ -37,6 +38,20 @@ export function useAccountPort(): AccountPort {
   const port = useContext(AccountPortContext);
   if (port === null) throw new Error('useAccountPort requires an AccountProvider above it');
   return port;
+}
+
+/** Observe the account menu's snapshot without starting a second polling loop.
+ * A paid or bonus balance is usable too, but is not a promise of free credits. */
+export function useAgentCreditOffer(port: AgentRuntimePort) {
+  const { account } = useAccountView();
+  const { data, isError } = useQuery({
+    ...agentAllowanceQuery(port, account?.generation),
+    enabled: false,
+  });
+  if (!account) return null;
+  if (!account.signedIn)
+    return { kind: 'sign-in', label: 'Sign in for free monthly credits.' } as const;
+  return data && !isError ? agentCreditBalance(data) : null;
 }
 
 export function useRefreshAgentAllowance() {

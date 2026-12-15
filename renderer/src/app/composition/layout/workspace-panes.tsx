@@ -29,7 +29,12 @@ import {
   type NewTab,
 } from '@/features/documents/public';
 import { SourcePreparationStatus, type FolderIndexStatus } from '@/features/preparation/public';
-import { LocalComponentRecovery, AppearanceMenu, useAccountView } from '@/features/settings/public';
+import {
+  LocalComponentRecovery,
+  AppearanceMenu,
+  useAccountView,
+  useAgentCreditOffer,
+} from '@/features/settings/public';
 import type { WorkspaceRuntime, WorkspaceSessionController } from '@/features/workspace/public';
 import { isExternalSource } from '@/shared/domain/external-source';
 import type { SourceReference } from '@/shared/domain/source-reference';
@@ -95,6 +100,7 @@ export function WorkspacePanes({
     workspace,
   });
   const account = useAccountView();
+  const creditOffer = useAgentCreditOffer(dependencies.settings.agentRuntimeApi);
   // The transcript memoizes each message on these callbacks, so they change
   // only with what they close over, never with a streamed reply.
   const { locatePassage, open: openSource } = sources;
@@ -142,6 +148,7 @@ export function WorkspacePanes({
         <AgentWorkspace
           catalog={dependencies.agent.catalog}
           accountSignedIn={account.account?.signedIn ?? false}
+          creditOffer={creditOffer}
           header={mode === 'documents'}
           scheduledTasks={dependencies.agent.scheduledTasks}
           onOpenAgentSettings={() => settings.openSettings('agents')}

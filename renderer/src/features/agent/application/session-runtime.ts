@@ -23,6 +23,7 @@ import {
 import {
   attachmentFields,
   createContinuationDraft,
+  createFallbackDraft,
   createPromptLedger,
   promptTitleHint,
   queueWith,
@@ -268,6 +269,8 @@ export function createAgentSessionRuntime({
     editPrompt: (promptId) => !state().draftLocked && controls.editPrompt(promptId),
     continuationDraft: (errorBlockId) =>
       disposed ? null : createContinuationDraft(state(), errorBlockId, ledger, transientFiles),
+    fallbackDraft: (request) =>
+      disposed ? null : createFallbackDraft(state(), request, ledger, transientFiles),
     seedContinuation(draft) {
       if (disposed || !agentSessionIsBlank(state())) return false;
       for (const [path, file] of draft.uploads) transientFiles.set(path, file);

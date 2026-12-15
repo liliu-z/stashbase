@@ -7,15 +7,21 @@ import { Button } from '@/components/ui/button';
 import type { AgentCatalogPort } from '@/features/agent/application/ports';
 import type { AgentSessionRuntime } from '@/features/agent/application/session-runtime';
 import { honoredAccessMode } from '@/features/agent/domain/access';
-import { agentGate, undescribedAgent } from '@/features/agent/domain/agent-catalog';
+import {
+  agentGate,
+  DEFAULT_AGENT_ID,
+  undescribedAgent,
+} from '@/features/agent/domain/agent-catalog';
 import { fileContextItem } from '@/features/agent/domain/draft-context';
 import {
   agentSkills,
   agentTurnIsActive,
   agentTurnRetry,
   agentSessionIsBusy,
+  agentSessionIsUnstarted,
   agentComposerAccepts,
 } from '@/features/agent/domain/session';
+import { canTryStashBase, latestFallbackTurn } from '@/features/agent/domain/session-transcript';
 const EMPTY_CHAT_PROMPT = 'Brainstorm ideas from my notes';
 import { useAgentAccess } from '@/features/agent/hooks/use-agent-access';
 import { useAgentCatalog, type AgentCatalogView } from '@/features/agent/hooks/use-agent-catalog';
@@ -38,6 +44,7 @@ import { SourceImageLoader } from './composer/source-image-preview';
 import { connectionNotice } from './connection-notice';
 import { NewChatButton } from './new-chat-button';
 import { ScheduledTasksButton } from './scheduled/scheduled-tasks-button';
+import { StashBaseOffer } from './stashbase-offer';
 import { AgentTranscript } from './transcript/transcript';
 import { AgentUpgradeOfferCard } from './upgrade-offer';
 import { AgentReadinessNotice, AgentWorkStatus } from './work-status';
@@ -47,6 +54,7 @@ import type { AgentWorkspaceProps } from './workspace-lazy';
 function ChatWorkspace({
   catalog,
   catalogPort,
+  creditOffer,
   header = true,
   scheduledTasks,
   onOpenAgentSettings,
@@ -137,6 +145,38 @@ function ChatWorkspace({
   const projectPathFor = useProjectPathFor(state.scope);
   const composerRef = useRef<HTMLDivElement>(null);
   const composerShown = state.connection.kind !== 'retired' && state.connection.kind !== 'disposed';
+  const offer =
+    creditOffer &&
+    creditOffer.kind !== 'exhausted' &&
+    state.agent !== DEFAULT_AGENT_ID &&
+    composerShown &&
+    !busy &&
+    !state.draftLocked &&
+    state.delivery !== 'unknown' &&
+    !preferencesUnavailable
+      ? (primary: boolean, blockId?: string) => (
+          <StashBaseOffer
+            creditLabel={creditOffer.label}
+            primary={primary}
+            newChat={!agentSessionIsUnstarted(active.store.getState())}
+            onChoose={() => {
+              const switched = access.open
+                ? access.tryStashBase()
+                : runtime.tryStashBase(active, blockId ? { errorBlockId: blockId } : undefined);
+              if (switched && creditOffer.kind === 'sign-in') void onSignIn();
+            }}
+          />
+        )
+      : null;
+  const failed =
+    offer && state.delivery === 'failed' && !access.open
+      ? latestFallbackTurn(state.transcript)
+      : null;
+  const failedTurn = signedIn && failed?.failure === 'auth-expired' ? null : failed;
+  const connectionFailure =
+    state.connection.kind === 'closed' || state.connection.kind === 'failed'
+      ? state.connection.failure
+      : undefined;
   const editPrompt = useCallback(
     (blockId: string) => {
       if (!active.editPrompt(blockId)) return;
@@ -242,6 +282,14 @@ function ChatWorkspace({
           ) : (
             <AgentTranscript
               activeTurn={activeTurn}
+              alternative={
+                offer && failedTurn
+                  ? {
+                      blockId: failedTurn.id,
+                      content: offer(failedTurn.failure !== 'auth-expired', failedTurn.id),
+                    }
+                  : undefined
+              }
               blocks={state.transcript}
               canFoldProcess={isFollowing}
               canSwitchToTurbo={
@@ -283,6 +331,11 @@ function ChatWorkspace({
 
       <AgentWorkStatus
         session={active}
+        alternative={
+          !access.open && !failedTurn && canTryStashBase(connectionFailure)
+            ? offer?.(connectionFailure !== 'auth-expired')
+            : null
+        }
         onOpenSettings={onOpenAgentSettings}
         onUpdateApp={onOpenAppSettings}
         onRefresh={catalog.refresh}
@@ -337,6 +390,7 @@ function ChatWorkspace({
                   active={active}
                   busy={busy}
                   catalog={catalog}
+                  creditLabel={creditOffer?.kind === 'sign-in' ? undefined : creditOffer?.label}
                   preferencesUnavailable={preferencesUnavailable}
                   readyAgent={readyAgent}
                   reconnecting={reconnecting}
@@ -363,6 +417,10 @@ function ChatWorkspace({
       )}
       <AgentAccessDialog
         agent={access.agent}
+        alternative={
+          access.open &&
+          offer?.(access.accountRefused || Boolean(selectedAgent.setupFailure?.accountRefused))
+        }
         needsSignIn={access.needsSignIn}
         needsProviderReset={access.needsProviderReset}
         open={access.open}

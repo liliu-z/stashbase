@@ -22,6 +22,27 @@ export type AgentTurnFailureReason =
   | 'model-changed'
   | 'context-too-large';
 
+/** Only a provider refusal or exhausted plan warrants changing agents.
+ * A transient 429, loss of connectivity or pending sign-in does not. */
+export function canTryStashBase(failure: AgentTurnFailureReason | undefined): boolean {
+  return (
+    failure === 'auth-expired' ||
+    failure === 'quota' ||
+    failure === 'allowance-exhausted' ||
+    failure === 'access-restricted'
+  );
+}
+
+/** Only the latest refused submission with a live prompt ledger can move. */
+export function latestFallbackTurn(blocks: readonly AgentTranscriptBlock[]) {
+  const block = blocks.findLast((entry) => entry.kind === 'user' || entry.kind === 'error');
+  return block?.kind === 'error' &&
+    block.retryablePrompt !== undefined &&
+    canTryStashBase(block.failure)
+    ? block
+    : null;
+}
+
 /** Whether a failed turn may be sent again as it is: a transient failure, a
  *  runtime too old for its model once that runtime's update ran, or a hosted
  *  model choice once its list was refreshed. Anything else needs its repair

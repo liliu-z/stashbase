@@ -14,6 +14,7 @@
  *  the mark beside the heading, never a fill. While a recovery runs, its
  *  button keeps its name and the line above says what is being waited for. */
 import { CircleX } from 'lucide-react';
+import type { ReactNode } from 'react';
 
 import { Button } from '@/components/ui/button';
 import {
@@ -29,6 +30,7 @@ import { cn } from '@/lib/utils';
 export function TurnFailure({
   block,
   modelRefresh,
+  alternative,
   onContinueInNewChat,
   onSignIn,
   onUpdateApp,
@@ -37,6 +39,7 @@ export function TurnFailure({
   signedIn = false,
 }: {
   block: Extract<AgentTranscriptBlock, { kind: 'error' }>;
+  alternative?: ReactNode;
   modelRefresh?: AgentModelRefreshView | undefined;
   onContinueInNewChat?: ((errorBlockId: string) => boolean) | undefined;
   onSignIn?: (() => void) | undefined;
@@ -171,6 +174,7 @@ export function TurnFailure({
           Continue in a new chat
         </Button>
       )}
+      {alternative}
     </section>
   );
 }
