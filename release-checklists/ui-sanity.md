@@ -1,21 +1,17 @@
-# Packaged UI Release Sanity
+# Human release checklist
 
-Run this short pass against release-candidate packages after source CI and the
-platform packaging workflows succeed. It covers **installers, code signing,
-real N → N+1 upgrades, OS permissions, and native desktop integration** that no
-automated suite can fake.
+Start with the first-use checks below on every release. Test source onboarding
+early if needed, then use actual assets for package and updater evidence as
+soon as they are available. Report each stage separately.
 
-**Division of labor with manual testing:**
-- [`scripts/fixtures/manual-test/PLAYBOOK.md`](../scripts/fixtures/manual-test/PLAYBOOK.md)
-  owns product behavior, the P0 core writing loop, and change-driven feature
-  checks.
-- This file (`release-checklists/ui-sanity.md`) covers only packaged/native
-  release gates. Do not duplicate routine feature flows here.
+The [AI writing run](../scripts/fixtures/manual-test/PLAYBOOK.md) uses an
+existing connection. A human verifies the real first connection, login and
+OS experience here. No need to repeat the writing exercise.
 
 `Jxx` labels refer to the stable product flows in
 [`design-docs/journeys/README.md`](../design-docs/journeys/README.md).
 
-Record one result per package/platform:
+Record one result per package and platform.
 
 - Tag and commit SHA:
 - CI run URL (successful for the exact commit):
@@ -23,8 +19,8 @@ Record one result per package/platform:
 - Package/asset name and source:
 - Platform and OS version:
 - Tester and date:
-- Start/end time (target: 10–15 minutes):
-- Result: pass / fail / not applicable
+- Start/end time:
+- Result per check: pass / fail / blocked / not applicable
 - Evidence or issue links:
 - Notes and every not-applicable reason:
 
@@ -40,15 +36,47 @@ preferences report `available: false` before exercising flows. Reapply the
 override to each new process, including update verification. Never use
 production PostHog as the test event sink.
 
-## Packaged & OS-integration checks
+## P0 · First use and real connections · every release
 
-- [ ] **J01 · Install, signing & clean launch** — Install or unpack the release
+- [ ] **H1 · J01 · Clean install on each supported OS.** Use a clean OS
+  user or VM with no inherited provider login. Install or unpack the release
   asset through the platform's normal path. Confirm one window appears and
   quits cleanly with no orphan process/port. On macOS, confirm Gatekeeper
   accepts the downloaded Developer ID-signed, notarized app without a security
   override; preserve the automated `codesign`, `spctl`, and stapler results
   with the release evidence.
-- [ ] **J01 · Real N → N+1 upgrade** — Start from the previous published
+- [ ] **H2 · J01 · Start without an account.** Choose **Continue without
+  signing in**, open two disposable projects in turn, edit and search locally.
+  No second login prompt just for opening the next project.
+- [ ] **H3 · J01/J06 · Send before signing in.** In a new chat, select
+  StashBase Agent and type a short request. Attach a small sample and cancel
+  sign-in once. Verify text and attachment survive and nothing was sent.
+  Remove the attachment, click **Send** again and complete real sign-in.
+  Expect exactly one finished reply without another click. Reopen and
+  verify the account and conversation return. Count this
+  as the StashBase result below.
+- [ ] **H4 · J01/J06 · Verify each supported Agent.** From an empty test
+  project use Connect, install where required, finish real authorization and
+  send one short request, e.g. “Give me one title for a Friday review.”
+  Require visible output and a completed turn. Reopen to check login reuse.
+  Distribute providers across testers. Record the OS and any pre-existing
+  login separately. A Ready badge or a simulated provider cannot establish
+  first use. Missing credentials or quota leave that row blocked.
+
+| Agent | OS and runtime | Clean connect + first reply | Reopen | Evidence or blocker |
+|---|---|---|---|---|
+| StashBase Agent (H3) | | | | |
+| Claude | | | | |
+| Codex | | | | |
+| Antigravity | | | | |
+
+For source diagnosis use [Real Agent Onboarding](../CONTRIBUTING.md#real-agent-onboarding)
+and its interactive launcher. A fresh dev profile can still reuse browser or
+OS credentials. For changed connection flows also try the affected failure
+(cancelled browser, broken CLI, expired login or network loss on a test device).
+Recover without restarting the app or repeating a completed write.
+
+- [ ] **H5 · J01 · Real N → N+1 upgrade.** Start from the previous published
   version N on the ordinary stable channel and update to candidate N+1. Leave a
   harmless unsaved edit open and run **Check for updates** in
   **Settings → General**. Confirm background download finishes without
@@ -58,6 +86,9 @@ production PostHog as the test event sink.
   app), Windows (NSIS), and Linux (AppImage, plus deb when shipped, recording
   the expected administrator prompt). Record the observed N and N+1 versions
   plus installed asset names.
+
+## Packaged & OS-integration checks
+
 - [ ] **J02 · Native pickers & OS drag-and-drop** — Exercise the real native
   folder picker (cancel once without changing the registry, then open a
   disposable folder) and drag real OS files/folders onto supported drop targets.

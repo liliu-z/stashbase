@@ -34,6 +34,7 @@ Read only the next layer needed for the task—never preload unrelated docs.
 | Audit a journey or capability | [Review Guide](code-review/README.md#intent-first-review) → [Journey Coverage](code-review/journey-coverage.md#traceability-map) → linked design & boundary sections |
 | Discuss a design or feature | [Overview](design-docs/overview.md) → [journeys](design-docs/journeys/README.md) → [capabilities](design-docs/README.md#horizontal-designs-capabilities) → [boundaries](code-review/architecture.md) → code |
 | Diagnose or fix a bug | Locate affected module/boundary → reproduce → trace state owner → fix and verify at the lowest realistic layer |
+| Run a release rehearsal or simulate a real user | [Test plan](scripts/fixtures/manual-test/PLAYBOOK.md) → one AI writing run and a local counterexample → only triggered scenarios. Track [human first-use and package checks](release-checklists/ui-sanity.md) separately. |
 | Measure or improve performance | Run matching scenario in [scripts/profiling](scripts/profiling/README.md) before and after; report compared ranges |
 | Simplify code or audit infrastructure | Start from [Engineering Boundaries](code-review/architecture.md); trace real callers before deleting |
 

@@ -674,11 +674,12 @@ tagging and coordinated publication. Public application publication occurs only
 after all platform jobs and asset checks pass.
 Do not commit packaged artifacts; outputs belong under `release.nosync/`.
 
-After workflows finish, verify the release assets and tap update, then run the
-residual [Packaged UI Release Sanity](../release-checklists/ui-sanity.md) on
-applicable platforms. That checklist covers native, packaged, credentialed,
-clipboard, real-media, and N→N+1 updater seams; it does not repeat automated
-journeys.
+Use the [release test plan](../scripts/fixtures/manual-test/PLAYBOOK.md) on
+the candidate before the release push. After workflows finish, verify the
+release assets and tap update, then record the [human checks](../release-checklists/ui-sanity.md)
+for first use, provider connections, packages and N→N+1 updates. Keep pending
+human evidence visible in the handoff. Publication and verification have
+separate statuses.
 
 Search by meaning and its retrieval quality evaluation were retired
 (2026-12-10). Deterministic keyword search checks and packaged integration
@@ -710,6 +711,10 @@ choice:
 
 1. Inspect `git status` and `git log --oneline -10`; group pending work into
    focused commits on `main`. Complete the applicable pre-commit gates.
+   Run [Noor's writing loop](../scripts/fixtures/manual-test/PLAYBOOK.md)
+   once on the candidate product code, plus only the scenarios triggered by
+   the release diff or reported failures. Reuse this candidate's results across a version-only bump.
+   Record blocked checks and actual failures separately.
 2. Ask whether the `package.json` version bump is patch, minor, or major.
 3. Commit only the bump as `chore: bump to <version>`, as the final commit in
    the push. Do not create a release branch or push the same source first.
@@ -729,8 +734,9 @@ choice:
    `release.yml`, which refuses a tag that is no longer a draft.
 6. After Actions finish, verify the public app assets, all three update metadata
    files and generated sidecars, the separate four-platform component set pinned
-   by the application, and the tap update. Perform residual packaged UI sanity,
-   including N→N+1 updates before calling the update path verified.
+   by the application, and the tap update. Report the
+   [human checklist](../release-checklists/ui-sanity.md) per platform and
+   provider, including N→N+1 updates before calling the update path verified.
    Inspect **Release channels** and the `release/all-channels` commit status;
    Store pending is distinct from all channels complete. See
    [Store automation and channel completion](#store-automation-and-channel-completion)
