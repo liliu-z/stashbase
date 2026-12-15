@@ -177,7 +177,15 @@ app
       message: 'never shown',
       simulation: { enabled: false, value: 'off' },
     };
-    updates.registerUpdatesIpc({
+    const updatePort = {
+      check: async () => updateManagerState,
+      getState: () => updateManagerState,
+      openDownloadPage: async () => true,
+      primaryAction: async () => updateManagerState,
+      refreshPreference: async () => updateManagerState,
+      setUpdateSimulation: () => updateManagerState,
+    };
+    const updatesIpc = updates.registerUpdatesIpc({
       BrowserWindow,
       ipcMain,
       expectedOrigins: new Set([APP_ORIGIN]),
@@ -186,14 +194,7 @@ app
       // Packaged is what this smoke represents, so the simulation channel is
       // never registered here.
       debugEnabled: false,
-      manager: {
-        check: async () => updateManagerState,
-        getState: () => updateManagerState,
-        openDownloadPage: async () => true,
-        primaryAction: async () => updateManagerState,
-        refreshPreference: async () => updateManagerState,
-        setUpdateSimulation: () => updateManagerState,
-      },
+      manager: updatePort,
       setAutoCheck: async () => {},
       windows: () => authorizedWindows,
     });
@@ -487,6 +488,7 @@ app
     phase = 'two-window update barrier';
     await runUpdateInstallSmoke({
       windows: [window, peer], lifecycle: windowLifecycleService, isLiveWindow,
+      updatePort, publish: updatesIpc.publish,
     });
     authorizedWindows.delete(peer);
     peer.destroy();
