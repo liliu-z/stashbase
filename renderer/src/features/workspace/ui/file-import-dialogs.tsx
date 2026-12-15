@@ -1,5 +1,3 @@
-import { FolderOpen } from 'lucide-react';
-
 import { Button } from '@/components/ui/button';
 import {
   Dialog,
@@ -14,6 +12,8 @@ import type {
   ImportConflictDialogState,
   ImportWarningDialogState,
 } from '@/features/workspace/hooks/use-file-import';
+
+import { FolderWarningHeader } from './folder-scope-dialog';
 
 export function ImportConflictDialog({
   dialog,
@@ -121,13 +121,7 @@ export function ImportWarningDialog({
   return (
     <Dialog onOpenChange={(next) => !next && onCancel()} open={dialog.open}>
       <DialogContent initialFocus="panel">
-        <DialogHeader>
-          <span className="mb-1 flex size-8 items-center justify-center rounded-full bg-hover text-foreground">
-            <FolderOpen aria-hidden="true" className="size-4" strokeWidth={1.5} />
-          </span>
-          <DialogTitle>{title}</DialogTitle>
-          <DialogDescription>{description}</DialogDescription>
-        </DialogHeader>
+        <FolderWarningHeader description={description} title={title} />
         <DialogFooter>
           <Button onClick={onConfirm} type="button" variant="tertiary">
             Import anyway

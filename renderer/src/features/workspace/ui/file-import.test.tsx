@@ -87,7 +87,7 @@ it('imports desktop files and folders into the dropped folder with conflict conf
     conflicts: [
       { index: 0, kind: 'folder', name: 'incoming-pack', suggestedName: 'incoming-pack-2' },
     ],
-    warnings: [],
+    warnings: [{ kind: 'large-folder', name: 'incoming-pack', entryThreshold: 3000 }],
   }));
   const importLocalPaths = vi.fn<NonNullable<UploadPort['importLocalPaths']>>(async () => ({
     paths: ['docs/incoming-pack-2'],
@@ -118,8 +118,11 @@ it('imports desktop files and folders into the dropped folder with conflict conf
   const docs = await screen.findByRole('treeitem', { name: 'docs' });
   const user = userEvent.setup();
 
-  // Dropping a colliding folder asks once before copying.
+  // Confirming the size warning must not skip the name conflict or start a copy.
   fireDrag(docs, 'drop', desktopDrag([new File([], 'incoming-pack')]));
+  const proceed = await screen.findByRole('button', { name: 'Import anyway' });
+  expect(importLocalPaths).not.toHaveBeenCalled();
+  await user.click(proceed);
   expect(await screen.findByText('A folder named “incoming-pack” already exists.')).not.toBeNull();
   expect(importLocalPaths).not.toHaveBeenCalled();
   await user.click(screen.getByRole('button', { name: 'Import' }));
@@ -131,6 +134,7 @@ it('imports desktop files and folders into the dropped folder with conflict conf
       'docs',
     ),
   );
+  expect(importLocalPaths).toHaveBeenCalledTimes(1);
 
   // Dropping a colliding file and cancelling writes nothing.
   fireDrag(docs, 'drop', desktopDrag([new File(['v2'], 'existing.md')]));

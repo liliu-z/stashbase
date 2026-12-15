@@ -13,7 +13,10 @@ import type {
   UploadPort,
 } from '@/features/workspace/application/ports';
 import { refreshFolderListing, workspaceQueryKeys } from '@/features/workspace/application/queries';
-import type { WorkspaceRuntime } from '@/features/workspace/application/runtime';
+import type {
+  WorkspaceOperationScope,
+  WorkspaceRuntime,
+} from '@/features/workspace/application/runtime';
 import type { WorkspaceListing } from '@/features/workspace/domain/tree';
 import type { FailureView } from '@/shared/domain/feature-error';
 import { useRequestSignals } from '@/shared/runtime/use-request-signals';
@@ -30,21 +33,24 @@ import {
 
 export type { ImportConflictDialogState, ImportWarningDialogState };
 
-type PendingImportBatch =
-  | {
-      readonly kind: 'local';
-      readonly parentPath: string;
-      readonly sourcePaths: readonly string[];
-      readonly conflicts: readonly ImportConflict[];
-      readonly warnings: readonly LocalImportWarning[];
-    }
+type ImportSource =
+  | { readonly kind: 'local'; readonly sourcePaths: readonly string[] }
   | {
       readonly kind: 'upload';
-      readonly parentPath: string;
       readonly files: readonly UploadFile[];
       readonly topLevelEntries: readonly ImportPreflightEntry[];
-      readonly conflicts: readonly ImportConflict[];
     };
+
+type PendingImportBatch = ImportSource & {
+  readonly parentPath: string;
+  readonly conflicts: readonly ImportConflict[];
+};
+
+const uploadSource = (files: readonly File[]): ImportSource => ({
+  kind: 'upload',
+  files: files.map((file) => ({ blob: file, name: file.name })),
+  topLevelEntries: files.map((file) => ({ kind: 'file', name: file.name })),
+});
 
 /** The project lifetime owns an accepted import, including across mode changes. */
 export function useFileImport(
@@ -66,27 +72,48 @@ export function useFileImport(
   const [warningDialog, setWarningDialog] = useState<ImportWarningDialogState | null>(null);
   const [conflictDialog, setConflictDialog] = useState<ImportConflictDialogState | null>(null);
 
-  const startAbortableSignal = () => AbortSignal.any([runtime.signal, openSignal('import')]);
+  const reportFailure = (
+    captured: WorkspaceOperationScope,
+    error: unknown,
+    signal = runtime.signal,
+  ) => {
+    if (!signal.aborted) runtime.accept(captured, () => setFailure(fileImportFailure(error)));
+  };
 
-  const executeUploadBatch = async (files: readonly UploadFile[], parentPath: string) => {
-    if (running.current || files.length === 0 || runtime.signal.aborted) return;
+  const executeBatch = async (
+    batch:
+      | { kind: 'upload'; files: readonly UploadFile[] }
+      | { kind: 'local'; items: readonly LocalImportItemRequest[] },
+    parentPath: string,
+  ) => {
+    const entries = batch.kind === 'upload' ? batch.files : batch.items;
+    if (running.current || entries.length === 0 || runtime.signal.aborted) return;
     running.current = true;
     const captured = runtime.capture();
-    const signal = startAbortableSignal();
+    const signal = AbortSignal.any([runtime.signal, openSignal('import')]);
     setPending(true);
     setFailure(null);
     setNotice(null);
     setRefusedUploads([]);
     try {
-      const result = await api.upload(runtime.scope.folder.path, files, signal, parentPath);
-      runtime.accept(captured, () => {
-        setRefusedUploads(files.filter((_file, index) => result.refused.includes(index)));
-        setRefusedParentPath(parentPath);
-      });
-    } catch (error) {
-      if (!signal.aborted) {
-        runtime.accept(captured, () => setFailure(fileImportFailure(error)));
+      const folder = runtime.scope.folder.path;
+      if (batch.kind === 'upload') {
+        const result = await api.upload(folder, batch.files, signal, parentPath);
+        runtime.accept(captured, () => {
+          setRefusedUploads(batch.files.filter((_file, index) => result.refused.includes(index)));
+          setRefusedParentPath(parentPath);
+        });
+      } else if (api.importLocalPaths) {
+        const result = await api.importLocalPaths(folder, batch.items, signal, parentPath);
+        const count = result.skippedSymlinks;
+        if (count > 0) {
+          runtime.accept(captured, () => {
+            setNotice(`Skipped ${count} symbolic ${count === 1 ? 'link' : 'links'} during import.`);
+          });
+        }
       }
+    } catch (error) {
+      reportFailure(captured, error, signal);
     } finally {
       running.current = false;
       setPending(false);
@@ -97,55 +124,25 @@ export function useFileImport(
     }
   };
 
-  const executeLocalBatch = async (
-    items: readonly LocalImportItemRequest[],
-    parentPath: string,
-  ) => {
-    if (!api.importLocalPaths || running.current || items.length === 0 || runtime.signal.aborted) {
-      return;
-    }
-    running.current = true;
-    const captured = runtime.capture();
-    const signal = startAbortableSignal();
-    setPending(true);
-    setFailure(null);
-    setNotice(null);
-    setRefusedUploads([]);
-    try {
-      const result = await api.importLocalPaths(
-        runtime.scope.folder.path,
-        items,
-        signal,
-        parentPath,
+  const importBatch = (batch: PendingImportBatch, targetName?: string) => {
+    if (batch.kind === 'local') {
+      const items = batch.sourcePaths.map((sourcePath) =>
+        targetName ? { sourcePath, targetName } : { sourcePath },
       );
-      runtime.accept(captured, () => {
-        if (result.skippedSymlinks > 0) {
-          const count = result.skippedSymlinks;
-          setNotice(`Skipped ${count} symbolic ${count === 1 ? 'link' : 'links'} during import.`);
-        }
-      });
-    } catch (error) {
-      if (!signal.aborted) {
-        runtime.accept(captured, () => setFailure(fileImportFailure(error)));
-      }
-    } finally {
-      running.current = false;
-      setPending(false);
-      if (runtime.accept(captured, () => undefined)) {
-        latest.current.onFilesChanged?.();
-        await refreshFolderListing(client, runtime.scope.folder.path);
-      }
+      return executeBatch({ kind: 'local', items }, batch.parentPath);
     }
+    const first = batch.conflicts[0];
+    const files =
+      targetName && first ? renameUploadBatchSingle(batch.files, first, targetName) : batch.files;
+    return executeBatch({ kind: 'upload', files }, batch.parentPath);
   };
 
   const openConflictDialogFor = (batch: PendingImportBatch) => {
     const conflicts = batch.conflicts;
     const firstConflict = conflicts[0];
+    const entries = batch.kind === 'local' ? batch.sourcePaths : batch.topLevelEntries;
     const singleTopLevel =
-      firstConflict !== undefined &&
-      (batch.kind === 'local'
-        ? batch.sourcePaths.length === 1 && conflicts.length === 1
-        : batch.topLevelEntries.length === 1 && conflicts.length === 1);
+      firstConflict !== undefined && conflicts.length === 1 && entries.length === 1;
     setPendingBatch(batch);
     setWarningDialog(null);
     setConflictDialog({
@@ -157,24 +154,66 @@ export function useFileImport(
     });
   };
 
-  const proceedFromPreflight = async (batch: PendingImportBatch) => {
-    if (batch.kind === 'local' && batch.warnings.length > 0) {
-      setPendingBatch(batch);
-      setWarningDialog({ open: true, warnings: batch.warnings });
-      return;
-    }
+  const confirmOrImport = (batch: PendingImportBatch) => {
     if (batch.conflicts.length > 0) {
       openConflictDialogFor(batch);
       return;
     }
-    if (batch.kind === 'local') {
-      await executeLocalBatch(
-        batch.sourcePaths.map((sourcePath) => ({ sourcePath })),
-        batch.parentPath,
-      );
-    } else {
-      await executeUploadBatch(batch.files, batch.parentPath);
+    return importBatch(batch);
+  };
+
+  const preflight = async (source: ImportSource, parentPath: string) => {
+    const captured = runtime.capture();
+    const folder = runtime.scope.folder.path;
+    let conflicts: readonly ImportConflict[] = [];
+    let warnings: readonly LocalImportWarning[] = [];
+    try {
+      if (source.kind === 'local') {
+        if (!api.inspectLocalImport) return;
+        const inspected = await api.inspectLocalImport(
+          folder,
+          source.sourcePaths,
+          runtime.signal,
+          parentPath,
+        );
+        const blocked = inspected.blocked[0];
+        if (blocked) {
+          runtime.accept(captured, () => setFailure({ message: blocked.message, tone: 'input' }));
+          return;
+        }
+        conflicts = inspected.conflicts;
+        warnings = inspected.warnings;
+      } else if (api.preflightUpload) {
+        conflicts = await api.preflightUpload(
+          folder,
+          source.topLevelEntries,
+          runtime.signal,
+          parentPath,
+        );
+      }
+    } catch (error) {
+      reportFailure(captured, error);
+      return;
     }
+    if (!runtime.accept(captured, () => undefined)) return;
+    const batch = { ...source, conflicts, parentPath };
+    if (warnings.length > 0) {
+      setPendingBatch(batch);
+      setWarningDialog({ open: true, warnings });
+      return;
+    }
+    await confirmOrImport(batch);
+  };
+
+  // Use the same disk staging for desktop drops and picker selections.
+  const localSource = (files: readonly File[]): ImportSource | null => {
+    const resolvePath = api.pathForFile;
+    if (!resolvePath || !api.inspectLocalImport || !api.importLocalPaths || files.length === 0)
+      return null;
+    const sourcePaths = files.map((file) => resolvePath(file));
+    return sourcePaths.every((entry): entry is string => Boolean(entry))
+      ? { kind: 'local', sourcePaths }
+      : null;
   };
 
   /** Copies files from `<input type="file">` or direct callers into `parentPath`. */
@@ -182,81 +221,7 @@ export function useFileImport(
     if (running.current || files.length === 0 || runtime.signal.aborted) return;
     setFailure(null);
     setNotice(null);
-    const captured = runtime.capture();
-
-    // When running in Electron, resolve disk paths directly so large/many
-    // picked files benefit from the same local preflight and disk staging.
-    const resolvePath = api.pathForFile;
-    const localPaths =
-      resolvePath && api.inspectLocalImport && api.importLocalPaths
-        ? files.map((file) => resolvePath(file))
-        : null;
-    if (localPaths && localPaths.every((entry): entry is string => Boolean(entry))) {
-      await inspectAndStartLocalImport(localPaths, parentPath);
-      return;
-    }
-
-    const uploadFiles: UploadFile[] = files.map((file) => ({ blob: file, name: file.name }));
-    const entries: ImportPreflightEntry[] = files.map((file) => ({
-      kind: 'file',
-      name: file.name,
-    }));
-    let conflicts: readonly ImportConflict[] = [];
-    if (api.preflightUpload) {
-      try {
-        conflicts = await api.preflightUpload(
-          runtime.scope.folder.path,
-          entries,
-          runtime.signal,
-          parentPath,
-        );
-      } catch (error) {
-        if (!runtime.signal.aborted) {
-          runtime.accept(captured, () => setFailure(fileImportFailure(error)));
-        }
-        return;
-      }
-      if (!runtime.accept(captured, () => undefined)) return;
-    }
-    await proceedFromPreflight({
-      conflicts,
-      files: uploadFiles,
-      kind: 'upload',
-      parentPath,
-      topLevelEntries: entries,
-    });
-  };
-
-  const inspectAndStartLocalImport = async (sourcePaths: readonly string[], parentPath: string) => {
-    if (!api.inspectLocalImport || !api.importLocalPaths || sourcePaths.length === 0) return;
-    const captured = runtime.capture();
-    let inspected;
-    try {
-      inspected = await api.inspectLocalImport(
-        runtime.scope.folder.path,
-        sourcePaths,
-        runtime.signal,
-        parentPath,
-      );
-    } catch (error) {
-      if (!runtime.signal.aborted) {
-        runtime.accept(captured, () => setFailure(fileImportFailure(error)));
-      }
-      return;
-    }
-    if (!runtime.accept(captured, () => undefined)) return;
-    const firstBlocked = inspected.blocked[0];
-    if (firstBlocked) {
-      setFailure({ message: firstBlocked.message, tone: 'input' });
-      return;
-    }
-    await proceedFromPreflight({
-      conflicts: inspected.conflicts,
-      kind: 'local',
-      parentPath,
-      sourcePaths,
-      warnings: inspected.warnings,
-    });
+    await preflight(localSource(files) ?? uploadSource(files), parentPath);
   };
 
   /** Imports files and/or folders dropped onto Files. */
@@ -265,13 +230,9 @@ export function useFileImport(
     setFailure(null);
     setNotice(null);
     const droppedFiles = Array.from(dataTransfer.files);
-    const resolvePath = api.pathForFile;
-    const localPaths =
-      resolvePath && api.inspectLocalImport && api.importLocalPaths && droppedFiles.length > 0
-        ? droppedFiles.map((file) => resolvePath(file))
-        : null;
-    if (localPaths && localPaths.every((entry): entry is string => Boolean(entry))) {
-      await inspectAndStartLocalImport(localPaths, parentPath);
+    const local = localSource(droppedFiles);
+    if (local) {
+      await preflight(local, parentPath);
       return;
     }
 
@@ -306,9 +267,7 @@ export function useFileImport(
           }
         }
       } catch (error) {
-        if (!runtime.signal.aborted) {
-          runtime.accept(captured, () => setFailure(fileImportFailure(error)));
-        }
+        reportFailure(captured, error);
         return;
       }
       if (!runtime.accept(captured, () => undefined)) return;
@@ -321,35 +280,12 @@ export function useFileImport(
         }
         return;
       }
-      let conflicts: readonly ImportConflict[] = [];
-      if (api.preflightUpload) {
-        try {
-          conflicts = await api.preflightUpload(
-            runtime.scope.folder.path,
-            topLevelEntries,
-            runtime.signal,
-            parentPath,
-          );
-        } catch (error) {
-          if (!runtime.signal.aborted) {
-            runtime.accept(captured, () => setFailure(fileImportFailure(error)));
-          }
-          return;
-        }
-        if (!runtime.accept(captured, () => undefined)) return;
-      }
-      await proceedFromPreflight({
-        conflicts,
-        files: walked,
-        kind: 'upload',
-        parentPath,
-        topLevelEntries,
-      });
+      await preflight({ kind: 'upload', files: walked, topLevelEntries }, parentPath);
       return;
     }
 
     if (droppedFiles.length > 0) {
-      await importFiles(droppedFiles, parentPath);
+      await preflight(uploadSource(droppedFiles), parentPath);
     }
   };
 
@@ -360,17 +296,10 @@ export function useFileImport(
 
   const confirmWarning = () => {
     const batch = pendingBatch;
-    if (!batch || batch.kind !== 'local') return;
+    if (!batch) return;
     setWarningDialog(null);
-    if (batch.conflicts.length > 0) {
-      openConflictDialogFor(batch);
-      return;
-    }
     setPendingBatch(null);
-    void executeLocalBatch(
-      batch.sourcePaths.map((sourcePath) => ({ sourcePath })),
-      batch.parentPath,
-    );
+    void confirmOrImport(batch);
   };
 
   const cancelConflict = useCallback(() => {
@@ -411,32 +340,11 @@ export function useFileImport(
         setConflictDialog({ ...dialog, error: validationError });
         return;
       }
-      const targetName = dialog.customName.trim();
-      setConflictDialog(null);
-      setPendingBatch(null);
-      if (batch.kind === 'local') {
-        const sourcePath = batch.sourcePaths[0];
-        if (sourcePath) void executeLocalBatch([{ sourcePath, targetName }], batch.parentPath);
-      } else {
-        const firstConflict = dialog.conflicts[0];
-        if (firstConflict) {
-          const renamed = renameUploadBatchSingle(batch.files, firstConflict, targetName);
-          void executeUploadBatch(renamed, batch.parentPath);
-        }
-      }
-      return;
     }
 
     setConflictDialog(null);
     setPendingBatch(null);
-    if (batch.kind === 'local') {
-      void executeLocalBatch(
-        batch.sourcePaths.map((sourcePath) => ({ sourcePath })),
-        batch.parentPath,
-      );
-    } else {
-      void executeUploadBatch(batch.files, batch.parentPath);
-    }
+    void importBatch(batch, dialog.mode === 'single' ? dialog.customName.trim() : undefined);
   };
 
   const cancelImport = useCallback(() => {
@@ -445,7 +353,8 @@ export function useFileImport(
 
   const dismissNotice = useCallback(() => setNotice(null), []);
 
-  const retryRefused = () => executeUploadBatch(refusedUploads, refusedParentPath);
+  const retryRefused = () =>
+    executeBatch({ kind: 'upload', files: refusedUploads }, refusedParentPath);
   const refused = refusedUploads.map((item) =>
     item.blob instanceof File ? item.blob : new File([item.blob], item.name),
   );

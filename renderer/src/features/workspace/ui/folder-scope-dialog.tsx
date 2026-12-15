@@ -21,6 +21,24 @@ export interface FolderScopeDialogProps {
   homeDirectory: string;
 }
 
+export function FolderWarningHeader({
+  title,
+  description,
+}: {
+  title: string;
+  description: string;
+}) {
+  return (
+    <DialogHeader>
+      <span className="mb-1 flex size-8 items-center justify-center rounded-full bg-hover text-foreground">
+        <FolderOpen aria-hidden="true" className="size-4" strokeWidth={1.5} />
+      </span>
+      <DialogTitle>{title}</DialogTitle>
+      <DialogDescription>{description}</DialogDescription>
+    </DialogHeader>
+  );
+}
+
 function broadRootTitle(folderPath: string): string {
   const name = folderName(folderPath);
   if (!name || name === '/' || /^[A-Za-z]:\/?$/.test(name)) {
@@ -53,13 +71,7 @@ export function FolderScopeDialog({ dialog, homeDirectory }: FolderScopeDialogPr
   return (
     <Dialog onOpenChange={(next) => !next && !pending && cancel()} open={open}>
       <DialogContent closeDisabled={pending} initialFocus="panel">
-        <DialogHeader>
-          <span className="mb-1 flex size-8 items-center justify-center rounded-full bg-hover text-foreground">
-            <FolderOpen aria-hidden="true" className="size-4" strokeWidth={1.5} />
-          </span>
-          <DialogTitle>{title}</DialogTitle>
-          <DialogDescription>{description}</DialogDescription>
-        </DialogHeader>
+        <FolderWarningHeader description={description} title={title} />
         {displayPath && <PathChip path={displayPath} title={folderPath ?? undefined} />}
         {failure && (
           <p className="mt-3 text-caption text-destructive" role="alert">
