@@ -124,7 +124,7 @@ describe('useExternalFiles', () => {
     // rather than offering a copy of its own.
     expect(hook.result.current.notice?.message).toBe(
       '2 files cannot open here: report.docx, clip.mp3. To add them to the project, drop them on Files. ' +
-        'Folders cannot open here. To use a whole folder, open it as a project.',
+        'Folders cannot open here. Drop a folder on Files to copy it into this project, or open it as a project.',
     );
     expect(documents.openSources()).toEqual([]);
 

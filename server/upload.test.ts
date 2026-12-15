@@ -347,3 +347,139 @@ test('staged publication supports 255-byte filenames without ENAMETOOLONG', asyn
     fs.rmSync(root, { recursive: true, force: true });
   }
 });
+
+test('local import preflight classifies system/home hard blocks, personal buckets, self-copies, size warnings, and naming conflicts', async () => {
+  const { inspectLocalImportAsync, preflightImportEntriesAsync } = await import('./local-import.ts');
+  const { classifyBroadRootFolder } = await import('./project-folder-guard.ts');
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'stashbase-local-inspect-'));
+  const project = path.join(root, 'project');
+  const fakeHome = path.join(root, 'home');
+  const docsBucket = path.join(fakeHome, 'Documents');
+  const incoming = path.join(root, 'incoming-pack');
+  const largeDir = path.join(root, 'big-folder');
+  fs.mkdirSync(path.join(project, 'sub'), { recursive: true });
+  fs.writeFileSync(path.join(project, 'draft.md'), 'existing');
+  fs.mkdirSync(path.join(project, 'incoming-pack'), { recursive: true });
+  fs.mkdirSync(docsBucket, { recursive: true });
+  fs.mkdirSync(incoming, { recursive: true });
+  fs.writeFileSync(path.join(incoming, 'a.md'), 'hello');
+  fs.mkdirSync(largeDir, { recursive: true });
+  for (let i = 0; i < 6; i += 1) fs.writeFileSync(path.join(largeDir, `f-${i}.txt`), 'x');
+
+  try {
+    assert.equal(classifyBroadRootFolder(fakeHome, { homeDir: fakeHome, platform: 'darwin' }), 'system-or-home');
+    assert.equal(classifyBroadRootFolder(docsBucket, { homeDir: fakeHome, platform: 'darwin' }), 'personal-bucket');
+
+    const conflicts = await preflightImportEntriesAsync(project, '', [
+      { kind: 'file', name: 'draft.md' },
+      { kind: 'file', name: 'fresh.md' },
+      { kind: 'folder', name: 'incoming-pack' },
+    ]);
+    assert.deepEqual(conflicts, [
+      { index: 0, kind: 'file', name: 'draft.md', suggestedName: 'draft-2.md' },
+      { index: 2, kind: 'folder', name: 'incoming-pack', suggestedName: 'incoming-pack-2' },
+    ]);
+
+    const inspectBlocked = await inspectLocalImportAsync({
+      folderRoot: project,
+      parentPath: 'sub',
+      sourcePaths: [fakeHome, project, docsBucket, largeDir, incoming],
+      deps: { entryThreshold: 4, homeDir: () => fakeHome, platform: 'darwin' },
+    });
+    assert.deepEqual(inspectBlocked.blocked.map((b) => b.code), [
+      'SYSTEM_ROOT_FOLDER',
+      'SELF_CONTAINED_FOLDER',
+    ]);
+    assert.deepEqual(inspectBlocked.warnings.map((w) => w.kind), [
+      'personal-bucket',
+      'large-folder',
+    ]);
+    assert.deepEqual(inspectBlocked.conflicts, []);
+
+    const rootInspect = await inspectLocalImportAsync({
+      folderRoot: project,
+      parentPath: '',
+      sourcePaths: [incoming],
+      deps: { homeDir: () => fakeHome, platform: 'darwin' },
+    });
+    assert.deepEqual(rootInspect.conflicts, [
+      { index: 0, kind: 'folder', name: 'incoming-pack', suggestedName: 'incoming-pack-2' },
+    ]);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('local import copies mixed files and folders beyond 500 files, skips symlinks and .git/.DS_Store, respects custom names, and rolls back on failure or abort', async () => {
+  const { executeLocalImportAsync } = await import('./local-import.ts');
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'stashbase-local-exec-'));
+  const project = path.join(root, 'project');
+  const srcPack = path.join(root, 'pack');
+  const srcNote = path.join(root, 'draft.md');
+  const outsideTarget = path.join(root, 'secret.txt');
+  fs.mkdirSync(project, { recursive: true });
+  fs.writeFileSync(path.join(project, 'draft.md'), 'original draft');
+  fs.writeFileSync(srcNote, 'incoming draft');
+  fs.writeFileSync(outsideTarget, 'outside');
+
+  fs.mkdirSync(path.join(srcPack, 'nested'), { recursive: true });
+  fs.mkdirSync(path.join(srcPack, '.git'), { recursive: true });
+  fs.writeFileSync(path.join(srcPack, '.git', 'HEAD'), 'ref: refs/heads/main\n');
+  fs.writeFileSync(path.join(srcPack, '.DS_Store'), 'junk');
+  fs.symlinkSync(outsideTarget, path.join(srcPack, 'link.txt'));
+  for (let i = 0; i < 510; i += 1) {
+    fs.writeFileSync(path.join(srcPack, 'nested', `item-${i}.md`), `file ${i}`);
+  }
+
+  try {
+    const result = await executeLocalImportAsync({
+      folderRoot: project,
+      parentPath: '',
+      items: [
+        { sourcePath: srcNote, targetName: 'q3-incoming.md' },
+        { sourcePath: srcPack },
+      ],
+      signal: new AbortController().signal,
+    });
+    assert.equal(result.skippedSymlinks, 1);
+    assert.equal(fs.readFileSync(path.join(project, 'draft.md'), 'utf8'), 'original draft');
+    assert.equal(fs.readFileSync(path.join(project, 'q3-incoming.md'), 'utf8'), 'incoming draft');
+    assert.equal(fs.existsSync(path.join(project, 'pack', 'nested', 'item-509.md')), true);
+    assert.equal(fs.existsSync(path.join(project, 'pack', '.git')), false);
+    assert.equal(fs.existsSync(path.join(project, 'pack', '.DS_Store')), false);
+    assert.equal(fs.existsSync(path.join(project, 'pack', 'link.txt')), false);
+
+    // Oversize file failure rolls back earlier items in the same batch.
+    const batchDir = path.join(root, 'rollback-batch');
+    fs.mkdirSync(batchDir, { recursive: true });
+    fs.writeFileSync(path.join(batchDir, 'a-small.txt'), 'ok');
+    fs.writeFileSync(path.join(batchDir, 'z-huge.bin'), '0123456789abcdef');
+    await assert.rejects(
+      () =>
+        executeLocalImportAsync({
+          folderRoot: project,
+          parentPath: '',
+          items: [{ sourcePath: batchDir }],
+          signal: new AbortController().signal,
+          deps: { maxFileBytes: 8 },
+        }),
+      (err: unknown) => (err as { code?: string })?.code === 'LIMIT_FILE_SIZE',
+    );
+    assert.equal(fs.existsSync(path.join(project, 'rollback-batch')), false);
+
+    // Pre-aborted signal leaves zero artifacts on disk.
+    const aborted = new AbortController();
+    aborted.abort(new Error('user cancelled'));
+    await assert.rejects(() =>
+      executeLocalImportAsync({
+        folderRoot: project,
+        parentPath: '',
+        items: [{ sourcePath: srcNote, targetName: 'never-created.md' }],
+        signal: aborted.signal,
+      }),
+    );
+    assert.equal(fs.existsSync(path.join(project, 'never-created.md')), false);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});

@@ -154,7 +154,7 @@ export interface FilesPort {
   deleteEntry(folderPath: string, entry: WorkspaceEntry, signal: AbortSignal): Promise<void>;
 }
 
-interface UploadFile {
+export interface UploadFile {
   readonly blob: Blob;
   /** The file's own name. A name with separators is a dropped folder's
    *  layout, which lands beside existing folders rather than inside them. */
@@ -167,7 +167,78 @@ export interface UploadResult {
   readonly refused: readonly number[];
 }
 
+export interface ImportPreflightEntry {
+  readonly kind: 'file' | 'folder';
+  readonly name: string;
+}
+
+export interface ImportConflict {
+  readonly index: number;
+  readonly kind: 'file' | 'folder';
+  readonly name: string;
+  readonly suggestedName: string;
+}
+
+interface LocalImportBlockedItem {
+  readonly code:
+    | 'SELF_CONTAINED_FOLDER'
+    | 'SYSTEM_ROOT_FOLDER'
+    | 'UNSUPPORTED_ENTRY'
+    | 'MISSING_SOURCE';
+  readonly message: string;
+  readonly name: string;
+}
+
+export interface LocalImportWarning {
+  readonly entryThreshold?: number | undefined;
+  readonly kind: 'personal-bucket' | 'large-folder' | 'slow-folder';
+  readonly name: string;
+}
+
+export interface LocalImportInspectResult {
+  readonly blocked: readonly LocalImportBlockedItem[];
+  readonly conflicts: readonly ImportConflict[];
+  readonly warnings: readonly LocalImportWarning[];
+}
+
+export interface LocalImportItemRequest {
+  readonly sourcePath: string;
+  readonly targetName?: string | undefined;
+}
+
+export interface LocalImportResult {
+  readonly paths: readonly string[];
+  readonly skippedSymlinks: number;
+}
+
 export interface UploadPort {
+  /** Resolves an OS File from a desktop drop or picker to its disk path when
+   *  running inside Electron; returns null for scripted or browser-only Files. */
+  pathForFile?(file: File): string | null;
+  /** Checks whether incoming top-level names collide with existing entries in
+   *  `parentPath` before uploading. */
+  preflightUpload?(
+    folderPath: string,
+    entries: readonly ImportPreflightEntry[],
+    signal: AbortSignal,
+    parentPath: string,
+  ): Promise<readonly ImportConflict[]>;
+  /** Inspects desktop local paths for broad-root / large-folder guards,
+   *  self-containment, and naming collisions before copying. */
+  inspectLocalImport?(
+    folderPath: string,
+    sourcePaths: readonly string[],
+    signal: AbortSignal,
+    parentPath: string,
+  ): Promise<LocalImportInspectResult>;
+  /** Copies desktop local files and folders directly on disk with cancellation
+   *  and rollback support. */
+  importLocalPaths?(
+    folderPath: string,
+    items: readonly LocalImportItemRequest[],
+    signal: AbortSignal,
+    parentPath: string,
+  ): Promise<LocalImportResult>;
   /** Imports into one captured project, preserving successful partial
    *  results. Files land in `parentPath`, an existing folder of the project;
    *  the root when empty. */

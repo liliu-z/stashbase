@@ -96,10 +96,14 @@ function stripTrailingSlash(p: string): string {
   return p.replace(/\/+$/, '');
 }
 
-export function isBroadRootFolder(
+export type BroadRootKind = 'system-or-home' | 'personal-bucket' | null;
+
+/** Distinguishes OS/volume/home roots (hard-refused for recursive copies)
+ *  from top-level personal buckets like Documents/Downloads (advisory warning). */
+export function classifyBroadRootFolder(
   rawPath: string,
   options: { homeDir?: string; platform?: FilesystemPlatform } = {},
-): boolean {
+): BroadRootKind {
   const platform = options.platform ?? filesystemPath.platform;
   const fsPath = platform === filesystemPath.platform ? filesystemPath : createFilesystemPath({ platform });
   const abs = stripTrailingSlash(fsPath.absolute(rawPath));
@@ -110,32 +114,32 @@ export function isBroadRootFolder(
   const candidate = normalize(abs);
 
   if (platform === 'win32') {
-    if (/^[a-z]:\/$/i.test(candidate)) return true;
+    if (/^[a-z]:\/$/i.test(candidate)) return 'system-or-home';
     const driveMatch = /^([a-z]:)\/(.+)$/i.exec(candidate);
     if (driveMatch) {
       const suffix = driveMatch[2]!;
       if (WINDOWS_SYSTEM_ROOT_SUFFIXES.some((name) => name.toLowerCase() === suffix)) {
-        return true;
+        return 'system-or-home';
       }
     }
   } else {
-    if (candidate === '/') return true;
-    if (POSIX_SYSTEM_ROOTS.some((root) => normalize(root) === candidate)) return true;
+    if (candidate === '/') return 'system-or-home';
+    if (POSIX_SYSTEM_ROOTS.some((root) => normalize(root) === candidate)) return 'system-or-home';
     // Exact macOS external/network volume root: /Volumes/<volume>, never subfolders.
-    if (platform === 'darwin' && /^\/volumes\/[^/]+$/i.test(candidate)) return true;
+    if (platform === 'darwin' && /^\/volumes\/[^/]+$/i.test(candidate)) return 'system-or-home';
   }
 
   const rawHome = options.homeDir ?? os.homedir();
   if (rawHome && fsPath.isAbsolute(rawHome)) {
     const home = fsPath.absolute(rawHome);
     const normalizedHome = normalize(home);
-    if (normalizedHome === candidate) return true;
+    if (normalizedHome === candidate) return 'system-or-home';
     for (const bucket of HOME_BUCKET_NAMES) {
-      if (normalize(fsPath.join(home, bucket)) === candidate) return true;
+      if (normalize(fsPath.join(home, bucket)) === candidate) return 'personal-bucket';
     }
     if (platform === 'win32') {
       for (const bucket of WINDOWS_HOME_BUCKET_NAMES) {
-        if (normalize(fsPath.join(home, bucket)) === candidate) return true;
+        if (normalize(fsPath.join(home, bucket)) === candidate) return 'personal-bucket';
       }
       // Windows personal/org OneDrive roots (`OneDrive - Company`) and the
       // redirected top-level Desktop/Documents/Pictures buckets inside them.
@@ -143,20 +147,27 @@ export function isBroadRootFolder(
         const relative = candidate.slice(normalizedHome.length + 1);
         const segments = relative.split('/').filter(Boolean);
         if (segments.length >= 1 && /^onedrive(?:\s*-.*)?$/i.test(segments[0]!)) {
-          if (segments.length === 1) return true;
+          if (segments.length === 1) return 'personal-bucket';
           if (segments.length === 2 && WINDOWS_ONEDRIVE_PERSONAL_BUCKETS.has(segments[1]!)) {
-            return true;
+            return 'personal-bucket';
           }
         }
       }
     }
     if (platform === 'darwin') {
       const iCloudRoot = fsPath.join(home, 'Library/Mobile Documents/com~apple~CloudDocs');
-      if (normalize(iCloudRoot) === candidate) return true;
+      if (normalize(iCloudRoot) === candidate) return 'personal-bucket';
     }
   }
 
-  return false;
+  return null;
+}
+
+export function isBroadRootFolder(
+  rawPath: string,
+  options: { homeDir?: string; platform?: FilesystemPlatform } = {},
+): boolean {
+  return classifyBroadRootFolder(rawPath, options) !== null;
 }
 
 type FolderScopeInspectOutcome =
@@ -184,49 +195,23 @@ export interface ProjectFolderGuardDeps {
   timeoutMinEntries?: number;
 }
 
-export async function inspectProjectFolderEntry(
-  rawPath: string,
-  deps: ProjectFolderGuardDeps = {},
+export type FolderSizeProbeOutcome =
+  | { outcome: 'clear'; count: number }
+  | { outcome: 'large_folder'; count: number; entryThreshold?: number }
+  | { outcome: 'slow_folder'; count: number }
+  | { outcome: 'aborted'; count: number };
+
+/** Bounded-concurrency breadth-first probe shared by folder open and folder
+ *  import guards. Stops as soon as `entryThreshold` or `timeBudgetMs` is hit. */
+export async function inspectFolderTreeSize(
+  abs: string,
+  deps: Pick<
+    ProjectFolderGuardDeps,
+    'concurrency' | 'entryThreshold' | 'now' | 'timeBudgetMs' | 'timeoutMinEntries'
+  > = {},
   signal?: AbortSignal,
-): Promise<ProjectFolderInspectResult> {
+): Promise<FolderSizeProbeOutcome> {
   const now = deps.now ?? (() => performance.now());
-  const started = now();
-  const finishResult = (
-    outcome: FolderScopeInspectOutcome,
-    warning: ProjectFolderScopeWarning | null,
-  ): ProjectFolderInspectResult => ({
-    elapsedMs: Math.max(0, Math.round(now() - started)),
-    outcome,
-    warning,
-  });
-
-  if (signal?.aborted) return finishResult('failed_open', null);
-  let abs: string;
-  try {
-    abs = filesystemPath.absolute(rawPath);
-  } catch {
-    return finishResult('failed_open', null);
-  }
-
-  const isRegistered =
-    deps.isRegistered ?? (async (candidate) => (await exactConfiguredProjectRootAsync(candidate)) !== null);
-  if (await isRegistered(abs)) return finishResult('skipped_registered', null);
-  if (signal?.aborted) return finishResult('failed_open', null);
-
-  const stat = await fs.promises.stat(abs).catch(() => null);
-  if (!stat?.isDirectory()) return finishResult('failed_open', null);
-  if (signal?.aborted) return finishResult('failed_open', null);
-
-  const homeDir = deps.homeDir?.() ?? os.homedir();
-  const platform = deps.platform ?? filesystemPath.platform;
-  if (isBroadRootFolder(abs, { homeDir, platform })) {
-    return finishResult('broad_root', { kind: 'broad-root' });
-  }
-  const real = await fs.promises.realpath(abs).catch(() => null);
-  if (real && isBroadRootFolder(real, { homeDir, platform })) {
-    return finishResult('broad_root', { kind: 'broad-root' });
-  }
-
   const entryThreshold = deps.entryThreshold ?? LARGE_FOLDER_ENTRY_THRESHOLD;
   const timeBudgetMs = deps.timeBudgetMs ?? INSPECT_TIME_BUDGET_MS;
   const timeoutMinEntries = deps.timeoutMinEntries ?? INSPECT_TIMEOUT_MIN_ENTRIES;
@@ -345,14 +330,69 @@ export async function inspectProjectFolderEntry(
     pump();
   });
 
-  if (signal?.aborted) return finishResult('failed_open', null);
-  if (hitThreshold) {
-    return finishResult('large_folder', { entryThreshold, kind: 'large-folder' });
-  }
+  if (signal?.aborted) return { outcome: 'aborted', count };
+  if (hitThreshold) return { outcome: 'large_folder', count, entryThreshold };
   if (timedOut) {
     return count >= timeoutMinEntries
-      ? finishResult('large_folder', { kind: 'large-folder' })
-      : finishResult('slow_folder', { kind: 'slow-folder' });
+      ? { outcome: 'large_folder', count }
+      : { outcome: 'slow_folder', count };
+  }
+  return { outcome: 'clear', count };
+}
+
+export async function inspectProjectFolderEntry(
+  rawPath: string,
+  deps: ProjectFolderGuardDeps = {},
+  signal?: AbortSignal,
+): Promise<ProjectFolderInspectResult> {
+  const now = deps.now ?? (() => performance.now());
+  const started = now();
+  const finishResult = (
+    outcome: FolderScopeInspectOutcome,
+    warning: ProjectFolderScopeWarning | null,
+  ): ProjectFolderInspectResult => ({
+    elapsedMs: Math.max(0, Math.round(now() - started)),
+    outcome,
+    warning,
+  });
+
+  if (signal?.aborted) return finishResult('failed_open', null);
+  let abs: string;
+  try {
+    abs = filesystemPath.absolute(rawPath);
+  } catch {
+    return finishResult('failed_open', null);
+  }
+
+  const isRegistered =
+    deps.isRegistered ?? (async (candidate) => (await exactConfiguredProjectRootAsync(candidate)) !== null);
+  if (await isRegistered(abs)) return finishResult('skipped_registered', null);
+  if (signal?.aborted) return finishResult('failed_open', null);
+
+  const stat = await fs.promises.stat(abs).catch(() => null);
+  if (!stat?.isDirectory()) return finishResult('failed_open', null);
+  if (signal?.aborted) return finishResult('failed_open', null);
+
+  const homeDir = deps.homeDir?.() ?? os.homedir();
+  const platform = deps.platform ?? filesystemPath.platform;
+  if (isBroadRootFolder(abs, { homeDir, platform })) {
+    return finishResult('broad_root', { kind: 'broad-root' });
+  }
+  const real = await fs.promises.realpath(abs).catch(() => null);
+  if (real && isBroadRootFolder(real, { homeDir, platform })) {
+    return finishResult('broad_root', { kind: 'broad-root' });
+  }
+
+  const probe = await inspectFolderTreeSize(abs, deps, signal);
+  if (probe.outcome === 'aborted') return finishResult('failed_open', null);
+  if (probe.outcome === 'large_folder') {
+    return finishResult('large_folder', {
+      ...(probe.entryThreshold !== undefined ? { entryThreshold: probe.entryThreshold } : {}),
+      kind: 'large-folder',
+    });
+  }
+  if (probe.outcome === 'slow_folder') {
+    return finishResult('slow_folder', { kind: 'slow-folder' });
   }
   return finishResult('clear', null);
 }

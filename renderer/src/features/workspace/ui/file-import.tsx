@@ -1,4 +1,4 @@
-import { useRef, useState, type ReactNode } from 'react';
+import { useRef, type ReactNode } from 'react';
 
 import { Button } from '@/components/ui/button';
 import type { UploadPort } from '@/features/workspace/application/ports';
@@ -6,8 +6,10 @@ import type { WorkspaceRuntime } from '@/features/workspace/application/runtime'
 import { useFileImport } from '@/features/workspace/hooks/use-file-import';
 import { FailureLine, FailureNotice } from '@/shared/ui/failure-notice';
 
+import { ImportConflictDialog, ImportWarningDialog } from './file-import-dialogs';
+
 /** What the import offers the tree: the file picker, a drop of desktop files
- *  into one of the project's folders, and what the last of them refused. */
+ *  or folders into one of the project's folders, and what the last of them refused. */
 export interface FileImportAction {
   disabled: boolean;
   drop(dataTransfer: DataTransfer, parentPath: string): void;
@@ -17,8 +19,8 @@ export interface FileImportAction {
   run(): void;
 }
 
-/** Desktop files dropped on the Files column copy into the project, into the
- *  folder the tree resolves under the pointer. Chat owns its separate drops. */
+/** Desktop files and folders dropped on the Files column copy into the project,
+ *  into the folder the tree resolves under the pointer. Chat owns its separate drops. */
 export function FileImport({
   api,
   children,
@@ -30,26 +32,22 @@ export function FileImport({
   onFilesChanged?: (() => void) | undefined;
   runtime: WorkspaceRuntime;
 }) {
-  const [folderDropped, setFolderDropped] = useState(false);
   const input = useRef<HTMLInputElement>(null);
   const state = useFileImport(runtime, api, { onFilesChanged });
   const drop = (dataTransfer: DataTransfer, parentPath: string) => {
-    const hasFolder = Array.from(dataTransfer.items).some(
-      (item) => item.webkitGetAsEntry()?.isDirectory,
-    );
-    setFolderDropped(hasFolder);
-    if (!hasFolder) void state.importFiles(Array.from(dataTransfer.files), parentPath);
+    void state.importDrop(dataTransfer, parentPath);
   };
-  // A refusal of what the reader dropped or chose is said as one, in the
-  // input tone, rather than as a caption under the import's progress.
-  const refusals = (folderDropped || state.failure || state.refused.length > 0) && (
+  const refusals = (state.failure || state.refused.length > 0 || state.notice) && (
     <>
-      {folderDropped && (
-        <FailureLine className="px-2 pt-2" tone="input">
-          Choose files to import. To use a whole folder, open it as a project.
-        </FailureLine>
-      )}
       {state.failure && <FailureNotice className="px-2 pt-2" failure={state.failure} />}
+      {state.notice && (
+        <div className="flex items-center justify-between gap-2 px-2 pt-2 text-caption text-muted-foreground">
+          <span>{state.notice}</span>
+          <Button onClick={state.dismissNotice} size="compact" variant="ghost">
+            Dismiss
+          </Button>
+        </div>
+      )}
       {state.refused.length > 0 && (
         <>
           <FailureLine className="px-2 pt-2" tone="input">
@@ -78,14 +76,20 @@ export function FileImport({
           onChange={(event) => {
             const files = Array.from(event.currentTarget.files ?? []);
             event.currentTarget.value = '';
-            setFolderDropped(false);
             void state.importFiles(files);
           }}
           ref={input}
           type="file"
         />
         <div aria-live="polite" className="text-caption text-muted-foreground">
-          {state.pending && <p>Importing…</p>}
+          {state.pending && (
+            <div className="flex items-center justify-between gap-2 py-1">
+              <span>Importing…</span>
+              <Button onClick={state.cancelImport} size="compact" variant="ghost">
+                Cancel
+              </Button>
+            </div>
+          )}
         </div>
       </div>
       {children({
@@ -94,6 +98,17 @@ export function FileImport({
         refusals,
         run: () => input.current?.click(),
       })}
+      <ImportWarningDialog
+        dialog={state.warningDialog}
+        onCancel={state.cancelWarning}
+        onConfirm={state.confirmWarning}
+      />
+      <ImportConflictDialog
+        dialog={state.conflictDialog}
+        onCancel={state.cancelConflict}
+        onConfirm={state.confirmConflict}
+        onNameChange={state.updateConflictName}
+      />
     </div>
   );
 }

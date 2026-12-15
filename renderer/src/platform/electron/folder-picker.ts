@@ -9,6 +9,7 @@ import {
 
 export interface ProjectBridge {
   chooseFolder(request?: Partial<ProjectFolderDialogRequest>): Promise<ProjectFolderDialogResponse>;
+  pathForFile?(file: File): string | null;
   resolveDroppedFolder(file: File): Promise<ProjectDroppedFolderResponse>;
 }
 

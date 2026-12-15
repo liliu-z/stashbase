@@ -45,6 +45,7 @@ export function createWorkspaceAdapters({
   serverOrigin,
   workspaceSession,
 }: WorkspaceAdapterOptions): WorkspaceAdapters {
+  const pathForFile = project.pathForFile;
   return {
     createProject: createProjectCreationAdapter(http),
     files: createFilesAdapter(http),
@@ -52,6 +53,11 @@ export function createWorkspaceAdapters({
     preferences: createWorkspacePreferencesAdapter(http),
     lifecycle: createProjectLifecycleAdapter(project, http.reportError),
     session: createWorkspaceSessionAdapter(workspaceSession, http.reportError),
-    upload: createUploadAdapter(serverOrigin, fetch, http.reportError),
+    upload: createUploadAdapter(
+      serverOrigin,
+      fetch,
+      http.reportError,
+      pathForFile ? (file) => pathForFile(file) : undefined,
+    ),
   };
 }

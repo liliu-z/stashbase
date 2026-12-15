@@ -365,6 +365,7 @@ app
         'onFolderRemoved',
         'onPrepareFolderRemoval',
         'openFolderWindow',
+        'pathForFile',
         'prepareFolderRemoval',
         'resolveDroppedFolder',
         'setActiveFolder',
