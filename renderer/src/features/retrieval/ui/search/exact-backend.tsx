@@ -89,15 +89,22 @@ function exactRows(
 ): SearchRows {
   const groups = groupOccurrences(result, folderPath);
   const occurrences = groups.flatMap((group) => group.occurrences);
+  // The host also signals truncation when a workbook or file was only partly read.
+  let note = null;
+  // Never display totals from a result that included another workspace.
+  if (result.truncated && groups.length === result.files.length) {
+    note =
+      result.totalMatches > occurrences.length
+        ? `Showing the first results from ${result.totalMatches.toLocaleString()} matches.`
+        : 'Search incomplete. Some files or rows may not have been searched.';
+  }
   return {
     count: occurrences.length,
     intent: (index) => {
       const occurrence = occurrences[index];
       return occurrence ? exactSearchNavigationIntent(occurrence, request) : null;
     },
-    note: result.truncated
-      ? `Showing the first results from ${result.totalMatches.toLocaleString()} matches.`
-      : null,
+    note,
     render: (view) =>
       groups.map((group) => {
         const first = group.occurrences[0];

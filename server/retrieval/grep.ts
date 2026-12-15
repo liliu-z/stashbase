@@ -433,7 +433,8 @@ async function searchableText(
     try {
       text = decodeDirectTextBytes(candidate.relative, slice);
     } catch {
-      return null;
+      // Count the bytes we scanned and warn that this table could not be searched.
+      return { text: null, cut: true, used: bytes.length };
     }
     const hasText = HAS_TEXT.test(text);
     if (!hasText && !cut) return null;

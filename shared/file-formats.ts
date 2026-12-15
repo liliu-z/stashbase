@@ -10,6 +10,7 @@ export const HTML_NOTE_EXTENSIONS = ['html', 'htm'] as const;
 export const NOTE_EXTENSIONS = [...MARKDOWN_NOTE_EXTENSIONS, ...HTML_NOTE_EXTENSIONS] as const;
 export const STRUCTURED_DATA_EXTENSIONS = ['json'] as const;
 export const PLAIN_TEXT_EXTENSIONS = ['txt'] as const;
+export const SUBTITLE_EXTENSIONS = ['srt', 'vtt'] as const;
 /** Delimited tables. Editable as text, previewed as a table, and searchable
  *  directly by keyword; they stay out of automatic Chat context unless attached. */
 export const DELIMITED_TEXT_EXTENSIONS = ['csv', 'tsv'] as const;
@@ -65,6 +66,7 @@ export const LEGACY_DERIVED_SOURCE_EXTENSIONS = [
 
 export const VIEWABLE_FILE_EXTENSIONS = [
   ...DIRECT_TEXT_EXTENSIONS,
+  ...SUBTITLE_EXTENSIONS,
   ...DELIMITED_TEXT_EXTENSIONS,
   ...CONVERTIBLE_SOURCE_EXTENSIONS,
   ...AUDIO_SOURCE_EXTENSIONS,
@@ -140,6 +142,7 @@ export interface FileFormatCapability {
     | 'html'
     | 'json'
     | 'plain-text'
+    | 'subtitle'
     | 'delimited'
     | 'spreadsheet'
     | 'pdf'
@@ -218,6 +221,21 @@ export const FILE_FORMAT_REGISTRY = [
     viewerFormat: 'txt',
     directTextFormat: 'txt',
     editableInDocuments: true,
+    isNote: false,
+    searchKind: 'direct',
+    searchCategory: 'notes',
+    preparation: 'none',
+    excludeOfficeLocks: false,
+    externalPreview: true,
+  },
+  {
+    // Search the UTF-8 source by line so timestamps and cue text keep their
+    // positions in the read-only preview and read_file.
+    id: 'subtitle',
+    extensions: SUBTITLE_EXTENSIONS,
+    viewerFormat: 'generic',
+    directTextFormat: null,
+    editableInDocuments: false,
     isNote: false,
     searchKind: 'direct',
     searchCategory: 'notes',
@@ -351,7 +369,7 @@ export function isSpreadsheetPath(filePath: string): boolean {
 
 /** True when keyword search can inspect a visible project file — derived from
  *  the shared capability registry. Keeps ordinary `generic` files and Office
- *  lock files excluded while admitting `.xlsx`/`.ods` workbooks. */
+ *  lock files excluded while admitting workbooks and subtitles. */
 export function isSearchableProjectFile(
   filePath: string,
   format: ViewerFormat = viewerFormatOfPath(filePath),

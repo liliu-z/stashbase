@@ -50,6 +50,7 @@ interface ProjectSearchHit {
   path: string;
   content: string;
   line?: number;
+  startLine: number;
   pdfPage?: number;
 }
 
@@ -343,6 +344,8 @@ test('real host keyword search preserves isolation, query semantics, mutations, 
   fs.writeFileSync(path.join(lab, 'notes', 'whitespace.txt'), '   \n\t  \n');
   fs.writeFileSync(path.join(lab, 'notes', 'undecodable.txt'), Buffer.from([0x6e, 0x65, 0x81, 0x64, 0x6c, 0x65]));
   fs.writeFileSync(path.join(lab, 'notes', 'clip.wav'), 'RIFF....WAVEfmt media_should_not_index');
+  fs.writeFileSync(path.join(lab, 'notes', 'clip.SRT'), '\uFEFF1\r\n00:00:01,000 --> 00:00:03,000\r\nZoë confirms the renewal\r\n');
+  fs.writeFileSync(path.join(lab, 'notes', 'clip.vtt'), 'WEBVTT\n\n00:00:01.000 --> 00:00:03.000\n<v Noor>Zoë confirms the renewal\n');
 
   // Pre-prepared multi-page PDF with page markers.
   seedPreparedPdf(
@@ -499,6 +502,23 @@ test('real host keyword search preserves isolation, query semantics, mutations, 
     const text = content.find((entry) => entry.type === 'text')?.text ?? '';
     return JSON.parse(text) as T;
   };
+
+  // Both searches point to the same raw subtitle lines, including cue headers in the offset.
+  const query = 'Zoë confirms the renewal';
+  const subtitles = await keywordSearch(host.origin, lab, query);
+  assert.deepEqual(hitPaths(subtitles), ['notes/clip.SRT', 'notes/clip.vtt']);
+  const cues = parseMcpJson<ProjectSearchResponse>(await mcpClient.callTool({
+    name: 'search_project', arguments: { query, folder: lab, types: ['notes'] },
+  }));
+  assert.equal(cues.hits.length, 2);
+  for (const hit of cues.hits) {
+    const match = subtitles.files.find((file) => file.path === hit.path)?.matches[0];
+    assert.equal(hit.startLine, match?.line);
+    const cue = parseMcpJson<{ content: string }>(await mcpClient.callTool({
+      name: 'read_file', arguments: { path: hit.fileName, offset: hit.startLine, limit: 1 },
+    }));
+    assert.ok(cue.content.includes(query));
+  }
 
   // Type-filtered PDF search over real MCP -> returns pdfPage: 2.
   const mcpPdf = parseMcpJson<ProjectSearchResponse>(await mcpClient.callTool({

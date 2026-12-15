@@ -403,6 +403,7 @@ const BUILTIN_TOOLS = [
         'Content search is exact literal (keyword) matching over the project\'s current files and prepared text, ' +
         'so query with the words, names, identifiers, error codes, or phrases you expect in the text; matching filenames ' +
         'appear in `file_matches` even when file contents do not contain the query. ' +
+        'If `truncated` is true, some files, rows or matches may be missing. An empty result then cannot rule out a match. ' +
         'It needs no setup. `mode` may be omitted; the only mode is `keyword`. ' +
         'Every request searches one Folder. A Folder Chat may omit `folder` to use its bound Folder; ' +
         'External clients must pass an absolute root from `list_projects` as `folder`. ' +

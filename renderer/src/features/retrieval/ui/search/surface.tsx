@@ -228,7 +228,9 @@ export function SearchSurface({
       )}
 
       {lane && !searching && run.isSuccess && count === 0 && (
-        <StatusLine>No exact matches.</StatusLine>
+        <StatusLine>
+          {rows?.note ? 'No matches in the content searched.' : 'No exact matches.'}
+        </StatusLine>
       )}
 
       {count > 0 && (

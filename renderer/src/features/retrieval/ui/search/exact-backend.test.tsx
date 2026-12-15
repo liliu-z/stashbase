@@ -87,12 +87,15 @@ describe('exact search lane', () => {
     expect(lower.key).not.toEqual(upper.key);
   });
 
-  it('says how many matches were left out only when the daemon truncated', async () => {
+  it('distinguishes hidden matches from incomplete search coverage', async () => {
     const plain = await fetchRows(result());
     expect(plain.rows.note).toBeNull();
 
     const cut = await fetchRows(result({ totalMatches: 12_500, truncated: true }));
     expect(cut.rows.note).toBe('Showing the first results from 12,500 matches.');
+
+    const partial = await fetchRows(result({ files: [], totalMatches: 0, truncated: true }));
+    expect(partial.rows.note).toContain('Search incomplete');
   });
 
   it('keeps an answer about another folder away from the reader', async () => {
