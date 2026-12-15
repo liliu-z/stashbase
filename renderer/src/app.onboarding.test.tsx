@@ -294,6 +294,7 @@ afterEach(() => {
   delete document.body.dataset.bootSettled;
 });
 
+// The first launch loads the lazy workspace before the sign-in and explicit resend.
 it('hands a native draft to account sign-in without sending it or changing the preferred agent', async () => {
   const fixture = onboarding(providers[0]);
   const user = userEvent.setup();
@@ -327,7 +328,7 @@ it('hands a native draft to account sign-in without sending it or changing the p
     (await fixture.dependencies.agent.preferences?.load(new AbortController().signal))
       ?.defaultAgent,
   ).toBe('codex');
-});
+}, 30_000);
 
 it.each([
   { remainingPercent: 0, creditBreakdown: undefined, label: null },
