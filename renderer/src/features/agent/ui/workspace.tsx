@@ -205,7 +205,7 @@ function ChatWorkspace({
     [active],
   );
   const logRef = useRef<HTMLDivElement>(null);
-  const { followLatest, isFollowing, pauseFollowing } = useStickToBottom(logRef, activeId);
+  const { followLatest, isFollowing, pauseFollowing } = useStickToBottom(logRef, activeId, !empty);
   // Sending returns a reader who scrolled up to the end, where the message lands.
   const send = (text: string, options?: { queuedId?: string }) => {
     followLatest();

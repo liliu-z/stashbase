@@ -128,6 +128,12 @@ HTTP, Agent, and MCP share one versioned file authority (`server/text-file-trans
   - Claude's `PreToolUse` hook denies native Edit/Write inside the bound project (realpath-checked); Antigravity runs every tool call through its host-authenticated `PreToolUse` hook (admitting verified subagent lineage with isolated tool IDs, enforcing mode/path rules, and scoping `session-commands` grants to that live session/mode only); StashBase Agent's Auto mode uses host-owned permission review with bounded 5 s decision timeout falling back to manual approval.
 - **Notifications & desktop activity (`electron/notifications/center.ts`, `electron/notifications/native.ts`):** main owns background-only notification delivery, coalescing, and per-window activity snapshots; renderer never branches on OS or passes arbitrary URLs/commands/approvals through notification IPC. Clicks re-validate live targets before focusing.
 
+### Project prompt shortcuts
+
+- **Project file (`server/routes/prompt-shortcuts.ts`, `server/prompt-shortcuts.ts`):** resolve the exact registered root through `server/routes/project-root.ts`. The root `.shortcuts.json` stays hidden by default in Files and excluded from keyword search. Authorized file tools can still edit it. Reads never rewrite it. Mutations check the original version (or absence) and preserve unrelated entries and unknown fields.
+- **Renderer (`renderer/src/features/agent/hooks/use-prompt-shortcuts.ts`):** the grid and popover share a folder-and-generation query. Refresh on open and poll only while a surface is visible and the scope is valid. Cancel older reads before publishing a write result. Conflicts preserve the draft for review.
+- **Composer:** insert literal text as one undoable edit without sending, converting mention or skill prefixes, or replacing selected text. The empty chat starts at the first shortcuts. Follow the latest output only once the conversation starts.
+
 ## Scheduled Tasks
 
 Node is the single writer for claiming and recording scheduled runs; Electron owns only the clock and lifecycle gating.
@@ -194,6 +200,8 @@ Node is the single writer for claiming and recording scheduled runs; Electron ow
 The former built-in bug-report review window and redaction/handoff pipeline are retired (`J09`). Native **Help -> Report an Issue** (`electron/multi-window.cjs`) opens the GitHub issue tracker directly (`shared/links.json`). Client-side render error logs remain sanitized by `server/client-error.ts` without collecting project files, transcripts, or credentials.
 
 ### Gallery
+
+- New project assembly merges module `shortcuts` in selection order, falling back to `quickPrompts` only when omitted. An explicit empty list opts out. Publish the [project shortcut file](#project-prompt-shortcuts) exclusively through the creation ledger. Opening a project never seeds or restores defaults.
 
 - Node proxies the validated module catalog (`modules[]`) and restricted cover images (`server/gallery-catalog.ts`, `server/routes/gallery.ts`); renderer never contacts arbitrary catalog hosts. Validate URLs, refuse redirects, verify before caching, and fall back to the bundled snapshot offline.
 - Module/base archives stream through `server/module-archive.ts` (bounded gzip/tar, manifest validation via `shared/module-manifest.ts`, symlink/hidden/traversal refusal, packaging-file stripping) and publish via `server/project-starter.ts` + `server/import-publication.ts` (preserving concurrent external files on failure). Browsing metadata never installs agent instructions.

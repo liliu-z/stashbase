@@ -4,9 +4,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test'
 
 import { useStickToBottom } from './use-stick-to-bottom';
 
-function Log({ conversation }: { conversation: string }) {
+function Log({ conversation, empty = false }: { conversation: string; empty?: boolean }) {
   const ref = useRef<HTMLDivElement>(null);
-  const { followLatest, pauseFollowing } = useStickToBottom(ref, conversation);
+  const { followLatest, pauseFollowing } = useStickToBottom(ref, conversation, !empty);
   return (
     <>
       <div data-testid="log" ref={ref}>
@@ -26,6 +26,7 @@ let resize: () => void = () => undefined;
 let now = 0;
 
 beforeEach(() => {
+  resize = () => undefined;
   vi.stubGlobal(
     'ResizeObserver',
     class {
@@ -76,6 +77,23 @@ function scroller(element: HTMLElement, initial: number) {
 }
 
 describe('useStickToBottom', () => {
+  it('leaves a growing shortcut list at the start and follows the first turn', () => {
+    const view = render(<Log conversation="a" empty />);
+    const log = view.getByTestId('log');
+    const content = scroller(log, 200);
+    content.grow(1200);
+    expect(log.scrollTop).toBe(0);
+    content.drag(200);
+    content.grow(1300);
+    expect(log.scrollTop).toBe(200);
+    view.rerender(<Log conversation="a" />);
+    expect(log.scrollTop).toBe(1000);
+    content.grow(1500);
+    expect(log.scrollTop).toBe(1200);
+    view.rerender(<Log conversation="b" empty />);
+    expect(log.scrollTop).toBe(0);
+  });
+
   it('keeps newly expanded process messages in place until the reader sends or follows again', () => {
     const view = render(<Log conversation="a" />);
     const log = view.getByTestId('log');

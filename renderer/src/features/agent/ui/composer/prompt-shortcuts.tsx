@@ -266,7 +266,7 @@ function ShortcutDialog({
                 type="button"
                 variant="secondary"
                 leadingIcon={Trash2}
-                className="mr-auto text-destructive hover:text-destructive"
+                className="mr-auto text-destructive destructive-on-accent hover:text-destructive"
                 disabled={saving || disabled}
                 onClick={() => {
                   setError('');
@@ -297,6 +297,7 @@ function ShortcutDialog({
               </>
             }
             confirmLabel="Delete"
+            confirmClassName="destructive-on-accent"
             pending={saving && deleting}
             failure={error}
             onCancel={() => setDeleting(false)}

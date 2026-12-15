@@ -64,6 +64,7 @@ For horizontal review across callers, follow a capability's
 **Status:** Release-dependent.
 
 - **Verification:** `pnpm test:renderer`, `pnpm test:server`, `pnpm test:electron`, `pnpm test:electron:smoke`. Covers Welcome/switcher entry, folder drop, broad/large/slow folder scope inspection, starter creation and ownership-tracked rollback, multi-window claim/restore, root landing page (`index.html`/`README.md`), visibility-scoped external refresh, file import, and project retirement.
+- **Project shortcuts:** `server/keyword-search-e2e.test.ts` checks registered-root isolation, hidden listing, search exclusion and authorized MCP access. See [J06](#j06-agent) for editing and [J13](#j13-gallery-download) for initial defaults.
 - **Release Check:** Real OS folder picker, Finder/Explorer drag-and-drop, Show in Finder/Explorer across macOS/Windows/Linux, and update-barrier window-restore preservation.
 - **Gap:** No cross-platform atomic no-replace directory publication primitive; rollback preserves concurrent external additions/edits via `CREATE_INCOMPLETE` (`retainedPath`). See [Import Publication](architecture.md#import-publication).
 
@@ -119,6 +120,7 @@ For horizontal review across callers, follow a capability's
 **Status:** Release-dependent.
 
 - **Verification:** `pnpm check`, `pnpm test:server`, `pnpm test:renderer`, `pnpm test:opencode:native`, `pnpm test:speech:native`, `pnpm verify:onboarding`. Covers project-scoped sessions, queued sends and mid-turn follow-ups, Stop/cancel/reconnect continuity, permission scopes (including clarifying questions and Antigravity hooks/subagents), current-document and passage context/highlights, local voice typing, and bundled OpenCode gateway turns.
+- **[Project shortcuts](architecture.md#project-prompt-shortcuts):** `renderer/src/features/agent/ui/composer/prompt-shortcuts.tsx` and `mention-editor.tsx` own shortcut actions and insertion. `server/prompt-shortcuts.test.ts` covers versioned persistence. Run `pnpm test:renderer prompt-shortcuts mention-editor use-stick-to-bottom` for polling, conflict recovery, confirmation, literal insertion, undo and scroll behavior. Run `pnpm test:renderer:a11y -t prompt-shortcuts` for structural accessibility. Verify contrast and long collections in the built app.
 - **Release Check:** Signed bundled OpenCode + hosted OpenQuill turn/credits, live Claude/Codex/Antigravity CLI installation and OAuth sign-in across OSes (including Windows Antigravity hook launcher), and packaged OS microphone permissions for voice typing.
 - **Gap:** Manual-code OAuth in Antigravity remains blocked on POSIX (hidden login terminal does not relay stdin); live provider subagent/image-generation hooks and real-provider writing quality remain outside automated checks.
 
@@ -206,6 +208,7 @@ For horizontal review across callers, follow a capability's
 **Status:** Release-dependent.
 
 - **Verification:** `pnpm test:protocols`, `pnpm test:renderer`, `pnpm test:server`, `pnpm check:modules`, `pnpm test:electron:smoke`. Covers composable `modules[]` index/fallback, cover proxy & CSP, 0/1/N module selection in **Create a project**, streaming tar/gzip validation, packaging-file stripping, `@`-linked guides, schedule merging, destination conflicts, and ownership-tracked rollback. Legacy `/api/github/import` was removed on 2026-12-14.
+- **Shortcut defaults:** `server/project-starter.test.ts` verifies ordered shortcut assembly and generated IDs alongside schedules. `scripts/modules/modules.test.ts` checks module packaging and archive staging. Existing projects retain their own collections.
 - **Release Check:** Live Cloudflare R2 index/archive publication (`.github/workflows/modules-publish.yml`), CDN cover loading, and packaged project creation across platforms.
 
 ## J14: Scheduled tasks
