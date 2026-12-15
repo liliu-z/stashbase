@@ -3,6 +3,17 @@ name: Prepare native component cache
 on:
   push:
     branches: [main]
+    # Only prewarm when the unsigned Python bundle's cache inputs change.
+    # A cache miss at release time still performs the full native build.
+    paths:
+      - 'python/*.py'
+      - 'python/*requirements*.txt'
+      - 'python/constraints.txt'
+      - 'scripts/build-python-sidecar.mjs'
+      - 'scripts/setup-python.mjs'
+      - 'scripts/lock-python.mjs'
+      - '.github/actions/prepare-native-components/action.yml'
+      - '.github/workflows/native-components.yml'
   workflow_dispatch:
 
 permissions:

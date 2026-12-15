@@ -16,9 +16,13 @@ const restore = (id) => steps.find((step) => step.id === id);
 // Evaluate the file inputs in the actual workflow key, then mutate one input.
 // This catches stale component reuse when runtime/build inputs change without
 // coupling the test to one literal cache key or application version.
-function fingerprint(id, overrides = {}) {
+function cacheInputs(id) {
   const expression = restore(id).with.key.match(/hashFiles\((.*?)\)/)[1];
-  const patterns = [...expression.matchAll(/'([^']+)'/g)].map((match) => match[1]);
+  return [...expression.matchAll(/'([^']+)'/g)].map((match) => match[1]);
+}
+
+function fingerprint(id, overrides = {}) {
+  const patterns = cacheInputs(id);
   const files = [...new Set(patterns.flatMap(match))].sort();
   // An override that names a file no pattern reached would silently prove
   // nothing, so say which pattern set is missing it rather than failing later
@@ -65,6 +69,10 @@ test('native reuse invalidates on source/build changes but survives an app versi
 test('shared caches are populated on main before signing and reused by every release platform', () => {
   const warm = parse(read('.github/workflows/native-components.yml'));
   assert.deepEqual(warm.on.push.branches, ['main']);
+  assert.deepEqual(new Set(warm.on.push.paths), new Set([
+    ...cacheInputs('python-cache'), '.github/workflows/native-components.yml',
+  ]));
+  assert.ok(Object.hasOwn(warm.on, 'workflow_dispatch'));
   assert.equal(warm.jobs.prepare.if, "github.ref == 'refs/heads/main'");
   for (const step of steps.filter((step) => step.uses?.startsWith('actions/cache/save@'))) {
     assert.match(step.if, /github.ref == 'refs\/heads\/main'/);

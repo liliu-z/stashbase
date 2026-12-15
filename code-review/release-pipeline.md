@@ -113,6 +113,10 @@ or asset uploads; source runs on the same ref are also serialized.
   coverage, structural Story accessibility, typecheck, production build, and
   catalog build. Every gate runs to completion and reports failures. Keep its
   commands in the runner, not duplicated as extra CI steps.
+- Linux checks test inventory and the release gate once. Each Mac checks the
+  signing contract and native Mach-O architecture. Windows checks optional
+  signing and MSIX staging. These contracts depend only on the JS dependencies.
+  Each platform keeps its packaging-input and desktop update tests.
 - After dependency installation succeeds, documentation, package-input and inventory
   checks and Python setup continue after earlier test failures. Once Python setup
   succeeds, host checks continue too, so a broken documentation link cannot hide
@@ -125,6 +129,12 @@ or asset uploads; source runs on the same ref are also serialized.
   build-once rule; standalone smoke builds its own prerequisites.
   Daily local `pnpm check` is the smaller J01 core gate described in
   [Testing](../CONTRIBUTING.md#testing), not a replacement for source CI.
+- The two-window Electron smoke invokes update actions through the authorized
+  preload and IPC. All platforms verify save, recovery and replacement downloads.
+  The Mac runner checks Squirrel's delayed handoff, Windows exercises the NSIS
+  argument builder with process launch intercepted, and Linux checks AppImage
+  relaunch. The update strategy suite covers deb shutdown ordering. Actual
+  installed updates remain a separate N-to-N+1 check.
 - The native OpenCode smoke reports the active operation when interrupted.
   Its fixture aborts SSE readers and disposes the panel before stopping the
   broker/process, bounds graceful process termination, and closes gateway
@@ -312,8 +322,9 @@ manifest, and run the existing real PDF/OCR plus offline-reuse packaged smoke.
 They do not sign, rebuild or re-upload an unchanged extractor. The runtime keeps
 using the same installed component across app updates that pin the same manifest.
 
-`native-components.yml` prepares unsigned Python bundles on
-each push to `main`, independently of source CI. It produces no installer and
+`native-components.yml` prepares unsigned Python bundles on pushes to `main`
+that change the cache inputs or the warm-up workflow. It can also run manually.
+Release jobs still rebuild on a miss. The workflow produces no installer and
 uses no signing credentials. The shared `prepare-native-components` action is
 also used by the component publication workflow; app release jobs ship no
 Python and do not run it. GitHub release tags can restore the default branch's

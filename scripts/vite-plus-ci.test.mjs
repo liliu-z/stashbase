@@ -127,7 +127,9 @@ test('source validation builds each target once and reuses it for Electron smoke
   const commands = platforms.map((os) => [os, steps.filter((step) => {
     if (!step.if) return true;
     if (step.if === hostCheckCondition || step.if === dependencyCheckCondition) return true;
-    if (step.if === "${{ !cancelled() && steps.dependencies.outcome == 'success' && runner.os == 'Linux' }}") return os === 'Linux';
+    for (const target of platforms) {
+      if (step.if === `\${{ !cancelled() && steps.dependencies.outcome == 'success' && runner.os == '${target}' }}`) return os === target;
+    }
     if (step.if === "${{ !cancelled() && steps.toolchain.outcome == 'success' && runner.os != 'Linux' }}") return os !== 'Linux';
     if (step.if === `${smokeConditionPrefix}steps.renderer-linux.outcome == 'success' && runner.os == 'Linux' }}`) return os === 'Linux';
     if (step.if === `${smokeConditionPrefix}steps.renderer-native.outcome == 'success' && runner.os != 'Linux' }}`) return os !== 'Linux';
@@ -148,6 +150,15 @@ test('source validation builds each target once and reuses it for Electron smoke
       assert.equal(calls.filter((call) => call === name).length, complete ? 1 : 0, `${platform}: ${name}`);
     }
     assert.equal(calls.includes('test:renderer'), !complete, `${platform}: renderer behavior remains covered`);
+    for (const [name, target] of [
+      ['test:release-gate', 'Linux'], ['test:inventory', 'Linux'],
+      ['test:macos-signing', 'macOS'], ['test:windows-signing', 'Windows'],
+    ]) {
+      assert.equal(calls.includes(name), platform === 'local' || platform === target, `${platform}: ${name}`);
+    }
+    for (const name of ['test:updates', 'test:package-inputs', 'test:server', 'test:opencode:native']) {
+      assert.ok(calls.includes(name), `${platform}: ${name}`);
+    }
   }
 });
 
