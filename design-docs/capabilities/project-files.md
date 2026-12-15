@@ -34,9 +34,9 @@ owns preparation.
   retaining source undo history; empty, invalid, or oversized JSON opens in
   Source with the reason.
 - **PDF & images:** PDF keeps zoomed page geometry and selectable text with
-  bounded raster resolution; keyword search jumps to the page and occurrence
-  overriding saved scroll position. Images fit the pane initially and support
-  zoom/scroll.
+  bounded raster resolution; keyword search and document/chat `#:~:text=`
+  citation links jump to the matching page and passage overriding saved scroll
+  position. Images fit the pane initially and support zoom/scroll.
 
 ## Shared Rules and Differences
 
@@ -65,10 +65,15 @@ owns preparation.
   Files lists metadata only (never downloading cloud-only placeholders). While
   visible, the tree polls periodically and refreshes on focus/visibility without
   disturbing open documents.
-- **Import vs attachment:** importing into Files creates project copies
-  (no-clobber naming, partial retry for refused files, rejecting dropped
-  folders). Chat attachments stay temporary context and never become project
-  files automatically.
+- **Import vs attachment:** importing into Files accepts files, folders, and
+  mixed drops (preserving hierarchy on desktop via local disk staging with
+  cancellation and rollback, skipping symlinks / `.git` / `.DS_Store`, refusing
+  system/home/self-contained folders, and confirming broad personal or large
+  folders >3,000 items). Non-colliding imports proceed directly; colliding
+  names prompt once (editable new name for a single item, or **Keep both** /
+  **Cancel** for a batch) with atomic no-clobber publication. Chat attachments
+  stay temporary context (files only) and never become project files
+  automatically.
 
 ## HTML Forms
 
