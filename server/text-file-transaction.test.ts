@@ -1,5 +1,7 @@
 import './__tests__/isolated-home.ts';
 import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -169,9 +171,44 @@ test('an absent-version save creates a sibling but never replaces a concurrently
   });
 });
 
+test('a blocked save preserves the original and succeeds once access returns', {
+  skip: process.getuid?.() === 0 && 'root bypasses directory permissions',
+}, async () => {
+  const root = folder();
+  const target = path.join(root, 'Client draft.md');
+  fs.writeFileSync(target, 'original');
+  const save = () => runWithFolderRoot(root, () =>
+    saveFileContent('Client draft.md', 'revision', { baseVersion: textVersion('original') }));
+  if (process.platform === 'win32') {
+    // A Windows editor can allow reads while denying file replacement.
+    const lock = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command',
+      "$ErrorActionPreference='Stop'; $f=[IO.File]::Open($env:SB_LOCK_FIXTURE,'Open','Read','Read'); " +
+      "try { [Console]::WriteLine('locked'); [Console]::ReadLine() | Out-Null } finally { $f.Dispose() }",
+    ], { env: { ...process.env, SB_LOCK_FIXTURE: target }, windowsHide: true, timeout: 20_000 });
+    const exited = once(lock, 'exit');
+    try {
+      const [ready] = await once(lock.stdout, 'data', { signal: AbortSignal.timeout(10_000) });
+      assert.match(String(ready), /locked/);
+      await assert.rejects(save());
+    } finally {
+      lock.stdin.end('\n');
+      assert.equal((await exited)[0], 0);
+    }
+  } else {
+    // Atomic replacement needs write access to the parent, even for writable files.
+    fs.chmodSync(root, 0o555);
+    try { await assert.rejects(save()); }
+    finally { fs.chmodSync(root, 0o755); }
+  }
+  assert.deepEqual(fs.readdirSync(root), ['Client draft.md']);
+  assert.equal(fs.readFileSync(target, 'utf8'), 'original');
+  await save();
+  assert.equal(fs.readFileSync(target, 'utf8'), 'revision');
+});
+
 test('a 255-byte filename completes create, read, edit, save, agent write, and reopen without ENAMETOOLONG', async () => {
   const root = folder();
-  const maxName = `${'a'.repeat(252)}.md`;
+  const maxName = '合同 #1 ' + 'a'.repeat(242) + '.md';
   assert.equal(Buffer.byteLength(maxName, 'utf8'), 255);
   await runWithFolderRoot(root, async () => {
     assert.equal(await createTextExclusiveAsync(maxName, '# Initial\n'), true);

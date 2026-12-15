@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { requireCurrentFolder } from './folder.ts';
@@ -126,13 +127,15 @@ export async function isSameExistingPathAsync(oldRel: string, newRel: string): P
 
 async function uniqueRenameHopAsync(target: string): Promise<string> {
   const dir = path.dirname(target);
-  const base = path.basename(target);
-  for (let i = 0; i < 100; i += 1) {
-    const candidate = path.join(dir, `.${base}.stashbase-rename-${process.pid}-${Date.now()}-${i}`);
+  // A full-length leaf has no room for a suffix. Concurrent renames in
+  // the same directory must also get independent temporary names.
+  for (let i = 0; i < 5; i += 1) {
+    const candidate = path.join(dir, '.stashbase-rename-' + randomUUID());
     try {
-      await fs.promises.access(candidate);
-    } catch {
-      return candidate;
+      await fs.promises.lstat(candidate);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return candidate;
+      throw error;
     }
   }
   throw new Error('could not reserve temporary rename path');

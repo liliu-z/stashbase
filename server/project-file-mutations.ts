@@ -127,7 +127,7 @@ export async function moveProjectFile(
 ): Promise<{ path: string; oldPath: string; linksUpdated: number; linksSkipped?: string[]; indexWarning?: string }> {
   const [oldTarget, newTarget] = await Promise.all([
     normalizeProjectFilePath(rawPath),
-    normalizeProjectFilePath(rawNewPath),
+    normalizeProjectFilePath(rawNewPath, 'move-target'),
   ]);
   if (!(await filesystemPath.equalAsync(oldTarget.folderRoot, newTarget.folderRoot))) {
     throw routeError('move_file currently supports moves within the same folder only', 400);

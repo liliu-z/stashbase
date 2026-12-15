@@ -293,9 +293,13 @@ $$`;
   assert.equal(fs.existsSync(source), false);
   assert.equal(fs.readFileSync(target, 'utf8'), 'version three');
 
-  const deleted = await callTool(base, token, 'delete_file', { path: target });
+  const lower = path.join(root, 'Archive', 'note.md');
+  await callTool(base, token, 'move_file', { path: target, new_path: lower });
+  assert.deepEqual(fs.readdirSync(path.dirname(lower)).filter(name => name.toLowerCase() === 'note.md'), ['note.md']);
+  assert.equal(fs.readFileSync(lower, 'utf8'), 'version three');
+  const deleted = await callTool(base, token, 'delete_file', { path: lower });
   assert.equal(deleted.alreadyGone, false);
-  assert.equal(fs.existsSync(target), false);
+  assert.equal(fs.existsSync(lower), false);
 
   const jsonSource = path.join(root, 'Data', 'config.JSON');
   const jsonTarget = path.join(root, 'Archive', 'config.JSON');

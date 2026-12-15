@@ -325,6 +325,10 @@ type BundleRename = { kind: 'folder'; old: string; new: string };
 async function statEntryAsync(absPath: string): Promise<fs.Stats | null> {
   try { return await fs.promises.lstat(absPath); }
   catch (error) {
+    // A valid note can have a stem too long for the optional "_files"
+    // sibling. Only existence probes treat an impossible leaf as absent.
+    // Actual renames still fail if a real bundle cannot move to that name.
+    if (errorCode(error) === 'ENAMETOOLONG' && Buffer.byteLength(path.basename(absPath)) > 255) return null;
     if (errorCode(error) === 'ENOENT') return null;
     throw error;
   }
