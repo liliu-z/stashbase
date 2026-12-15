@@ -526,14 +526,22 @@ test('focus cannot restart a check after availability was announced but the requ
   manager.dispose();
 });
 
-test('updater reports the original error and stage once across emit and rejection', async () => {
+test('a background check that emits and rejects reports one failed check, then retries on schedule', async () => {
   const reported = [];
-  const { manager, updater } = harness({ onDiagnostic: (error, context) => reported.push({ error, context }) });
-  const failure = Object.assign(new Error('Checksum mismatch for downloaded update'), { code: 'ERR_SHA512' });
+  const { manager, updater, scheduled, states } = harness({ onDiagnostic: (error, context) => reported.push({ error, context }) });
+  const failure = new Error('net::ERR_NETWORK_CHANGED');
   updater.checkForUpdates = async () => { updater.emit('error', failure); throw failure; };
-  await manager.check();
+  await manager.start();
+  await manager.checkOnActivity();
   assert.deepEqual(reported, [{ error: failure, context: { stage: 'checking', target_version: undefined } }]);
-  assert.equal(manager.getState().phase, 'error');
+  assert.deepEqual(states.map(s => s.phase), ['idle', 'checking', 'check-failed']);
+  assert.equal(scheduled.at(-1).delay, 15 * 60_000);
+  updater.checkForUpdates = async () => updater.emit('update-not-available');
+  scheduled.pop().fn();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(manager.getState().phase, 'current');
+  assert.equal(updater.downloads, 0);
+  assert.equal(updater.installs, 0);
   manager.dispose();
 });
 

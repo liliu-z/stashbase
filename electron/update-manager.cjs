@@ -265,6 +265,10 @@ function createUpdateManager(options) {
       });
       return;
     }
+    if (stage === 'checking') {
+      publish({ phase: 'check-failed', message: errorMessage(error), availableVersion: undefined, percent: undefined });
+      return;
+    }
     if (state.phase === 'installing') {
       installAttempt = null;
       restartPromise = null;
@@ -399,7 +403,9 @@ function createUpdateManager(options) {
         // ends here; the download reports through its own phases.
         void download();
       } catch (error) {
-        onError(error);
+        // electron-updater can emit the error before rejecting the check.
+        // Do not turn that settled check into a second, generic update failure.
+        if (state.phase !== 'check-failed') onError(error);
       } finally {
         if (checking === work) {
           checking = null;

@@ -72,6 +72,12 @@ const UPDATE_OFFERS: { readonly [Phase in UpdatePhaseName]: UpdateOfferFor<Phase
     progress: true,
     sentence: () => 'Checking for updates…',
   },
+  'check-failed': {
+    action: { kind: 'check', label: 'Retry' },
+    announce: false,
+    progress: false,
+    sentence: () => 'Could not check for updates.',
+  },
   current: {
     action: null,
     announce: false,
@@ -114,9 +120,7 @@ const UPDATE_OFFERS: { readonly [Phase in UpdatePhaseName]: UpdateOfferFor<Phase
     progress: false,
     sentence: () => 'Installing the update. StashBase will restart.',
   },
-  // Deliberately generic. Main publishes this same phase for a check that
-  // failed and for an install that failed, and the snapshot carries no
-  // installer sentence, so anything more specific would be a guess.
+  // A download or installation failure still needs the reader's attention.
   error: {
     action: { kind: 'check', label: 'Retry' },
     announce: true,
@@ -149,6 +153,8 @@ export function updateOffer(status: UpdateStatus): UpdateOffer {
       return resolved(UPDATE_OFFERS.idle, status);
     case 'checking':
       return resolved(UPDATE_OFFERS.checking, status);
+    case 'check-failed':
+      return resolved(UPDATE_OFFERS['check-failed'], status);
     case 'current':
       return resolved(UPDATE_OFFERS.current, status);
     case 'available':

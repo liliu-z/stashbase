@@ -88,6 +88,7 @@ function describePhase(state: ManagerState): UpdatesSnapshot | null {
     case 'store':
     case 'idle':
     case 'checking':
+    case 'check-failed':
     case 'current':
     case 'error':
       return { ...shared, phase: state.phase };

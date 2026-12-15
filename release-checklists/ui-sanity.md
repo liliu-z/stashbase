@@ -85,7 +85,9 @@ Recover without restarting the app or repeating a completed write.
   version, and exactly one running instance. Exercise macOS (installed DMG
   app), Windows (NSIS), and Linux (AppImage, plus deb when shipped, recording
   the expected administrator prompt). Record the observed N and N+1 versions
-  plus installed asset names.
+  plus installed asset names. With no update pending on N+1, go offline on a
+  test device and let a scheduled check fail. Verify the sidebar stays quiet,
+  then reconnect and use **Retry** in Settings without relaunching the app.
 - [ ] **Windows Store channel.** On a Store-installed copy, verify the Store
   update path independently of NSIS. Launch from Start after updating, check
   the installed version and reopen a saved draft. Record the channel.

@@ -106,7 +106,11 @@ development simulators use a separate dev-only entry.
 - **Application updates:** direct builds check automatically (15-minute cadence
   with 5-minute foreground/wake throttle, plus manual Check at any time),
   download in the background, and announce **Restart to update** only when
-  ready—never auto-relaunching. Background checks over a ready download stay
+  ready—never auto-relaunching. If a check fails before an update is found,
+  Settings offers **Retry** and automatic checks continue on schedule. The
+  sidebar only shows that failure to a reader who retried there. Download
+  and installation failures still appear in the sidebar.
+  Background checks over a ready download stay
   quiet so the offer stays clickable (clicking joins the in-flight check rather
   than dropping the request), while an action triggered from the notice keeps
   checking/download/install progress visible in place. Restart rechecks for a
