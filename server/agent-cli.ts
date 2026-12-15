@@ -65,7 +65,8 @@ export function agentCliSearchDirs(
       localAppData ? join(localAppData, 'npm') : '',
     ]);
   }
-  return unique([...dirs, '/opt/homebrew/bin', '/usr/local/bin', '/usr/bin', '/bin']);
+  if (platform === 'darwin') dirs.push('/opt/homebrew/bin');
+  return unique([...dirs, '/usr/local/bin', '/usr/bin', '/bin']);
 }
 
 export function agentCliPath(extraDirs: string[] = [], basePath = process.env.PATH ?? ''): string {
@@ -176,6 +177,18 @@ export function resolveAgentCli(spec: AgentCliSpec, warn?: (message: string) => 
   return resolveSystemAgentCli(spec, warn);
 }
 
+function loginShell(): string {
+  if (process.env.SHELL) return process.env.SHELL;
+  // Desktop launches can omit SHELL. Prefer the account's configured shell.
+  try {
+    const { shell } = os.userInfo();
+    if (shell) return shell;
+  } catch {
+    // The user database can be unavailable in minimal Linux environments.
+  }
+  return process.platform === 'darwin' ? '/bin/zsh' : '/bin/sh';
+}
+
 /** Readiness can discover version-manager installations without blocking HTTP. */
 export async function resolveAgentCliWithLoginShell(
   spec: AgentCliSpec,
@@ -192,7 +205,7 @@ export async function resolveAgentCliWithLoginShell(
     let executable: string | null = null;
     try {
       const result = await probeAgentCommand(
-        process.env.SHELL || '/bin/zsh', ['-l', '-i', '-c', `command -v ${spec.name}`],
+        loginShell(), ['-l', '-i', '-c', `command -v ${spec.name}`],
         { env: agentCliEnv(), timeoutMs: 5_000, signal },
       );
       if (result.status === 0) {

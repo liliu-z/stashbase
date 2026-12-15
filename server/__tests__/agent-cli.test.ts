@@ -5,6 +5,7 @@ import path from 'node:path';
 import test from 'node:test';
 import {
   agentCliEnv,
+  agentCliSearchDirs,
   agentCliExecutableCandidates,
   agentCliVersion,
   isWindowsLaunchableAgentCliPath,
@@ -119,6 +120,34 @@ test('Windows agent CLI discovery prefers launchable shims over extensionless np
 
 test('non-Windows agent CLI discovery keeps bare command lookup', () => {
   assert.deepEqual(agentCliExecutableCandidates('codex', 'darwin'), ['codex']);
+  assert.ok(agentCliSearchDirs('darwin', {}, '/Users/test').includes('/opt/homebrew/bin'));
+  assert.ok(!agentCliSearchDirs('linux', {}, '/home/test').includes('/opt/homebrew/bin'));
+});
+
+test('desktop discovery without SHELL consults the login shell for version-managed CLIs', {
+  skip: process.platform === 'win32',
+}, async (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'stashbase-login-shell-'));
+  const shell = path.join(root, 'login-shell');
+  const executable = path.join(root, 'version-managed-cli');
+  const name = `stashbase-lookup-${process.pid}`;
+  const original = { SHELL: process.env.SHELL, STASHBASE_ISOLATED_AGENTS: process.env.STASHBASE_ISOLATED_AGENTS };
+  t.after(() => {
+    for (const [key, value] of Object.entries(original)) {
+      if (value === undefined) delete process.env[key]; else process.env[key] = value;
+    }
+    fs.rmSync(root, { recursive: true, force: true });
+  });
+  delete process.env.SHELL;
+  delete process.env.STASHBASE_ISOLATED_AGENTS;
+  fs.writeFileSync(executable, '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+  fs.writeFileSync(shell, `#!/bin/sh
+[ "$4" = "command -v ${name}" ] || exit 1
+echo "\${0%/*}/version-managed-cli"
+`, { mode: 0o755 });
+  const account = os.userInfo();
+  t.mock.method(os, 'userInfo', () => ({ ...account, shell }));
+  assert.equal(await resolveAgentCliWithLoginShell({ name, envNames: [], logLabel: 'Fixture' }), executable);
 });
 
 test('agent CLI version parsing reads the release number out of either provider format', () => {
