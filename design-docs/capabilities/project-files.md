@@ -115,11 +115,14 @@ owns preparation.
   files up to 512 MiB read-only as tables, supports **Table / Source** text
   editing up to 8 MiB preserving unchanged-line endings, explains non-UTF-8
   encoding remedies, and participates in `data` keyword search.
-- **XLSX / ODS:** read-only multi-sheet preview displaying saved formula results
-  (no recalculation) with explicit cell/row/size bounds; `read_file` returns
-  derived Markdown tables from the same bounded parse, and `data` keyword search
-  jumps directly to the matching sheet and row. A truncated workbook or
-  undecodable CSV/TSV leaves search incomplete even with zero matches.
+- **XLSX / ODS:** scroll visible worksheets on demand. Show saved formula
+  results without recalculation and keep hidden worksheets out of all reads.
+  Initial previews include up to 1,000 rows and 64 columns on the first 20
+  visible sheets. Search and Find can reach later cells. Workbook hits identify
+  the sheet, row and column. Agent hits include an A1 `range` for `read_file`
+  with `sheet`, independently of Markdown line windows. Read at most 1,000 rows
+  by 64 columns per request. Report incomplete searches even on zero matches
+  when a parser or search budget stops the scan.
 - **Selection:** cell/row/column selection supports TSV **Copy** and **Ask
   agent** passage binding (refusing oversized selections rather than truncating).
 

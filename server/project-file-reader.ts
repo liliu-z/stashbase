@@ -1,4 +1,4 @@
-import { parseProjectFileLineBound } from '../shared/project-files.ts';
+import type { ProjectReadWindow } from '../shared/project-files.ts';
 import { readTextSnapshotAsync } from './text-file-transaction.ts';
 import path from 'node:path';
 import { derivedBatchesFor, derivedHtmlFor, derivedNoteFor } from './derived-store.ts';
@@ -16,7 +16,7 @@ import { currentPreparedTextPathAsync, preparedTextCandidatePath } from './conve
 import { isConversionPending, isConversionTextUnavailable } from './conversion.ts';
 import { stoppedConversion } from './conversion-status.ts';
 import { isCloudPlaceholderName } from './indexable.ts';
-import { isSpreadsheetFile, spreadsheetAgentText, spreadsheetFilePreview } from './spreadsheet-preview.ts';
+import { isSpreadsheetFile, spreadsheetAgentText, spreadsheetFilePreview, spreadsheetPage } from './spreadsheet-preview.ts';
 import {
   normalizeProjectFilePath,
   routeError,
@@ -31,7 +31,7 @@ export interface ProjectFileRead {
   version?: string;
   sourceFormat?: string;
   derived?: boolean;
-  /** Present only when `content` is a line window rather than the whole file. */
+  /** Present for a Markdown line window or an explicit worksheet range. */
   partial?: true;
   totalLines?: number;
   /** Offset to pass back for the next window; absent once the window ends the file. */
@@ -40,14 +40,6 @@ export interface ProjectFileRead {
   encoding?: string;
   readOnly?: true;
 }
-
-/** A 1-based line window over an already-read file. */
-export interface ProjectFileLineRange {
-  offset?: number;
-  limit?: number;
-}
-
-export { parseProjectFileLineBound };
 
 export async function agentContextFile(rawPath: unknown): Promise<AgentContextFile> {
   const target = await normalizeProjectFilePath(rawPath);
@@ -110,9 +102,15 @@ export async function agentContextFile(rawPath: unknown): Promise<AgentContextFi
 
 export async function readProjectFile(
   rawPath: unknown,
-  range?: ProjectFileLineRange,
+  range?: ProjectReadWindow,
+  signal?: AbortSignal,
 ): Promise<ProjectFileRead> {
-  return applyLineRange(await readWholeProjectFile(rawPath), range);
+  signal?.throwIfAborted();
+  const page = range?.sheet != null && range.range != null ? spreadsheetPage(range.sheet, range.range) : undefined;
+  const read = await readWholeProjectFile(rawPath, page, signal);
+  if (!page) return applyLineRange(read, range);
+  const { version: _version, ...partial } = read;
+  return { ...partial, partial: true, readOnly: true };
 }
 
 /** Narrow an already-read file to a 1-based line window. Reading stays whole-file
@@ -122,7 +120,7 @@ export async function readProjectFile(
  * off disk, which costs TXT its whole-file UTF-8 validation. */
 export function applyLineRange(
   read: ProjectFileRead,
-  range?: ProjectFileLineRange,
+  range?: ProjectReadWindow,
 ): ProjectFileRead {
   if (range == null) return read;
   const offset = Math.max(1, Math.trunc(range?.offset ?? 1));
@@ -156,9 +154,10 @@ export function applyLineRange(
   };
 }
 
-async function readWholeProjectFile(rawPath: unknown): Promise<ProjectFileRead> {
+async function readWholeProjectFile(rawPath: unknown, page?: ReturnType<typeof spreadsheetPage>, signal?: AbortSignal): Promise<ProjectFileRead> {
   const target = await normalizeProjectFilePath(rawPath);
   await confirmSensitiveProjectRead(target.abs);
+  if (page && !isSpreadsheetFile(target.folderRel)) throw routeError('A1 ranges require an XLSX or ODS workbook.', 400);
   return runWithFolderRoot(target.folderRoot, async () => {
     const format = detectFormat(target.folderRel);
     if (!format) {
@@ -172,7 +171,7 @@ async function readWholeProjectFile(rawPath: unknown): Promise<ProjectFileRead> 
       if (viewerFormat === 'image') {
         throw routeError(`read_file returns text only; read this image directly at ${target.abs} with native tools if supported.`, 415, 'UNSUPPORTED_FORMAT');
       }
-      if (isSpreadsheetFile(target.folderRel)) return readSpreadsheetFile(target.abs, target.folderRel);
+      if (isSpreadsheetFile(target.folderRel)) return readSpreadsheetFile(target.abs, target.folderRel, page, signal);
       if (isKnownBinaryFile(target.folderRel)) {
         throw routeError(`read_file returns text only; read this binary file directly at ${target.abs} with native tools if supported.`, 415, 'UNSUPPORTED_FORMAT');
       }
@@ -195,11 +194,12 @@ async function readWholeProjectFile(rawPath: unknown): Promise<ProjectFileRead> 
 
 /** The workbook through the same parse the preview uses, as Markdown with
  *  sheet names, column letters and row numbers. The source stays untouched. */
-async function readSpreadsheetFile(sourceAbs: string, folderRel: string): Promise<ProjectFileRead> {
+async function readSpreadsheetFile(sourceAbs: string, folderRel: string, page?: ReturnType<typeof spreadsheetPage>, signal?: AbortSignal): Promise<ProjectFileRead> {
   if (!(await pathExistsAsync(folderRel))) throw routeError('not found', 404, 'FILE_NOT_FOUND');
-  const preview = await spreadsheetFilePreview(await readFileBytesBoundedAsync(sourceAbs), folderRel);
+  const preview = await spreadsheetFilePreview(await readFileBytesBoundedAsync(sourceAbs), folderRel, signal, page);
   if (preview.kind !== 'spreadsheet') {
     const detail = preview.kind === 'invalid-spreadsheet' && preview.message ? preview.message : 'This workbook could not be read.';
+    if (page) throw routeError(detail, 422, 'UNSUPPORTED_FORMAT');
     throw routeError(`${detail} Read the original file directly at ${sourceAbs} with native tools if supported.`, 422, 'UNSUPPORTED_FORMAT');
   }
   const sourceFormat = /\.ods$/i.test(folderRel) ? 'ods' : 'xlsx';

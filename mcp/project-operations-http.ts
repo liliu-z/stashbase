@@ -73,6 +73,7 @@ export function createHttpProjectOperations(
     }),
     read: (path, range, signal) => json(
       `${webBase}/api/project/file?${pathQuery(path)}`
+        + (range?.sheet != null && range.range != null ? '&' + new URLSearchParams({ sheet: range.sheet, range: range.range }) : '')
         + (range?.offset != null ? `&offset=${range.offset}` : '')
         + (range?.limit != null ? `&limit=${range.limit}` : ''),
       { headers: headers(), signal },

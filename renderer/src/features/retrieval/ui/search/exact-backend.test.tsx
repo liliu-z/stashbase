@@ -237,12 +237,12 @@ describe('exact search navigation intents', () => {
     });
   });
 
-  it('carries worksheet location and renders Sheet · Row for spreadsheet matches', async () => {
+  it('shows the worksheet and A1 address and passes the same cell to the grid', async () => {
     const { rows } = await fetchRows(
       result({
         files: [
           file({
-            matches: [match({ line: 4, sheet: 'Notes', text: 'Second sheet' })],
+            matches: [match({ line: 1001, column: 65, sheet: 'Notes', text: 'Second sheet' })],
             source: { folderPath: FOLDER, path: 'data/model.xlsx' },
           }),
         ],
@@ -252,12 +252,13 @@ describe('exact search navigation intents', () => {
 
     renderRows(rows);
 
-    expect(screen.getByText('Notes · Row 4')).not.toBeNull();
+    expect(screen.getByText('Notes · BM1001')).not.toBeNull();
     expect(rows.intent(0)).toEqual({
       source: { folderPath: FOLDER, path: 'data/model.xlsx' },
       target: {
         caseSensitive: true,
-        line: 4,
+        line: 1001,
+        column: 65,
         occurrenceIndex: 0,
         query: 'Second',
         sheet: 'Notes',

@@ -7,7 +7,8 @@ import { withAgentProjectScope } from '../project-request-scope.ts';
  */
 import express from 'express';
 import { sendError } from '../http.ts';
-import { agentContextFile, parseProjectFileLineBound } from '../project-file-reader.ts';
+import { parseProjectReadWindow } from '../../shared/project-files.ts';
+import { agentContextFile } from '../project-file-reader.ts';
 import { AGENT_SESSION_ID_HEADER } from '../agent-session-registry.ts';
 import { createProjectOperations, type ProjectOperations } from '../project-operations/index.ts';
 import {
@@ -155,15 +156,19 @@ export function mount(app: express.Express, operations: ProjectOperations = crea
   });
 
   app.get('/api/project/file', async (req, res) => {
+    const controller = new AbortController();
+    const cancel = () => { if (!res.writableEnded) controller.abort(); };
+    res.once('close', cancel);
     try {
-      const offset = parseProjectFileLineBound(req.query.offset, 'offset');
-      const limit = parseProjectFileLineBound(req.query.limit, 'limit');
       res.json(await operations.read(
         req.query.path,
-        offset == null && limit == null ? undefined : { offset, limit },
+        parseProjectReadWindow(req.query),
+        controller.signal,
       ));
     } catch (err: unknown) {
-      sendError(res, err);
+      if (!controller.signal.aborted) sendError(res, err);
+    } finally {
+      res.off('close', cancel);
     }
   });
 

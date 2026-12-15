@@ -27,6 +27,7 @@ export interface DocumentSearchTarget extends FindOptions {
   quoteFormat?: 'markdown';
   /** Worksheet name when a search hit lives inside an XLSX/ODS workbook. */
   sheet?: string;
+  column?: number;
 }
 
 /** A cited passage: its first occurrence, found as the reader would type it. */

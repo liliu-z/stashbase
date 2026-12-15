@@ -10,7 +10,8 @@ import {
   routeError,
 } from '../project-file-access.ts';
 import { listProjectDirectory } from '../project-directory.ts';
-import { readProjectFile, type ProjectFileLineRange } from '../project-file-reader.ts';
+import type { ProjectReadWindow } from '../../shared/project-files.ts';
+import { readProjectFile } from '../project-file-reader.ts';
 import {
   deleteProjectFile,
   editProjectFile,
@@ -64,7 +65,7 @@ export interface ProjectOperations {
   createProject(input: { name: unknown; location?: unknown }): Promise<unknown>;
   createInteractiveNote(input: { path: unknown; name?: unknown }): Promise<unknown>;
   listDirectory(path?: unknown, signal?: AbortSignal): Promise<unknown>;
-  read(path: unknown, range?: ProjectFileLineRange, signal?: AbortSignal): Promise<unknown>;
+  read(path: unknown, range?: ProjectReadWindow, signal?: AbortSignal): Promise<unknown>;
   write(input: { path: unknown; content: unknown; baseVersion?: string; overwrite?: boolean }): Promise<unknown>;
   edit(input: { path: unknown; oldText: unknown; newText: unknown; replaceAll?: boolean; baseVersion?: string }): Promise<unknown>;
   move(input: { path: unknown; newPath: unknown; cascade?: boolean }): Promise<unknown>;
@@ -225,7 +226,7 @@ export function createProjectOperations(
     createProject: (input) => asProjectOperation(() => deps.createProject(input)),
 
     listDirectory: (path) => fileOperation('list', () => deps.listDirectory(path)),
-    read: (path, range) => fileOperation('read', () => deps.read(path, range)),
+    read: (path, range, signal) => fileOperation('read', () => deps.read(path, range, signal)),
     createInteractiveNote: (input) => asProjectOperation(() => deps.createInteractiveNote(input)),
     write: ({ path, content, baseVersion, overwrite }) => fileOperation('write', () => {
       if (typeof content !== 'string') throw routeError('content (string) required', 400, 'INVALID_ARGUMENTS');

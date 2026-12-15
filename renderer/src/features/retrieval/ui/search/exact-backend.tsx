@@ -1,6 +1,7 @@
 /**
  * Keyword search request and occurrence row rendering.
  */
+
 import type { ReactNode } from 'react';
 
 import { CommandItem } from '@/components/ui/command-menu';
@@ -17,6 +18,7 @@ import {
   type ExactSearchResult,
 } from '@/features/retrieval/domain/exact-search';
 import type { DebouncedLane } from '@/features/retrieval/hooks/use-debounced-query';
+import { columnLabel } from '@/shared/domain/spreadsheet';
 
 import { rowLabel, SourceName } from './row';
 
@@ -43,7 +45,10 @@ interface ExactGroup {
 }
 
 function matchLocation(match: ExactSearchMatch): string {
-  if (match.sheet) return `${match.sheet} · Row ${match.line}`;
+  if (match.sheet) {
+    const address = match.column ? columnLabel(match.column - 1) + match.line : `Row ${match.line}`;
+    return `${match.sheet} · ${address}`;
+  }
   if (match.pdfPage) return `Page ${match.pdfPage}`;
   return `Line ${match.line}`;
 }

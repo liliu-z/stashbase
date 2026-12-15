@@ -26,7 +26,7 @@ export interface TableActionsOptions {
   onAskAgent?: ((text: string) => void) | undefined;
   range: TableRange | null;
   /** Rows `top`…`bottom`, inclusive, read wherever they are. */
-  readRows(top: number, bottom: number, signal: AbortSignal): Promise<TableRows>;
+  readRows(top: number, bottom: number, signal: AbortSignal, range: TableRange): Promise<TableRows>;
 }
 
 interface TableNotice {
@@ -85,7 +85,7 @@ export function useTableActions({
       return;
     }
     await run('copy', async (signal) => {
-      const rows = await readRows(range.top, range.bottom, signal);
+      const rows = await readRows(range.top, range.bottom, signal, range);
       if (signal.aborted) return;
       try {
         await writeToClipboard(tableTsv(block(range, rows)));
@@ -116,7 +116,7 @@ export function useTableActions({
       return;
     }
     await run('ask', async (signal) => {
-      const rows = await readRows(range.top, range.bottom, signal);
+      const rows = await readRows(range.top, range.bottom, signal, range);
       if (signal.aborted) return;
       const text = describe(range, block(range, rows));
       if (!selectionFitsPassage(text)) {

@@ -122,6 +122,27 @@ export async function acceptProject({ api, mcp, folder, checkAsset }) {
     const full = await tool('read_file', { path: path.join(folder, xlsx) });
     assert.ok(full.content.includes(receipt) && !full.content.includes(hidden));
   });
+  await check('Late worksheet cells in XLSX and ODS', async () => {
+    const hours = 'sources/annual-hours.xlsx';
+    for (const [file, sheet, query, line, column, range] of [
+      [hours, 'Time log', 'NL-SEP-FINAL', 1001, 2, 'B1001'],
+      [hours, 'Time log', 'OK-SEP-742', 1001, 65, 'BM1001'],
+      [hours, '2026-09', 'CLOSE-0926', 2, 4, 'D2'],
+      [ods, 'Archive', 'Utrecht to Leiden', 1001, 2, 'B1001'],
+      [ods, 'Archive', 'LEI-8842', 1001, 65, 'BM1001'],
+    ]) {
+      const result = (await search(query)).files.find(f => normalize(f.path) === file);
+      assert.ok(result?.matches.some(m => m.sheet === sheet && m.line === line && m.column === column), query);
+      const hit = (await agentSearch(query)).hits.find(h => normalize(h.path) === file);
+      assert.deepEqual([hit?.sheet, hit?.sheetRow, hit?.range], [sheet, line, range]);
+      const read = await tool('read_file', { path: hit.fileName, sheet: hit.sheet, range: hit.range });
+      assert.ok(read.partial && read.content.includes(query), query);
+    }
+    const payment = await tool('read_file', { path: path.join(folder, hours), sheet: 'Time log', range: 'B1001:G1001' });
+    assert.match(payment.content, /NL-SEP-FINAL.*€280\.00/u);
+    assert.equal((await search('VOID-SEP-729')).files.length, 0);
+    assert.equal((await agentSearch('VOID-SEP-729')).hits.length, 0);
+  });
   await check('ODS rail reimbursement', async () => {
     const preview = await api('GET', '/api/file-preview/' + ods);
     assert.equal(preview.kind, 'spreadsheet', preview.message);

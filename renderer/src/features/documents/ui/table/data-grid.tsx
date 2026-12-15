@@ -6,6 +6,7 @@
  * letters. The reader selects cells, rows, or columns with the pointer or the
  * keyboard, copies them, and can hand them to the Agent.
  */
+
 import {
   useEffect,
   useId,
@@ -17,13 +18,13 @@ import {
 } from 'react';
 
 import {
-  columnLabel,
   looksNumeric,
   rangeContains,
   type TableOrigin,
   type TableRange,
 } from '@/features/documents/domain/table';
 import { cn } from '@/lib/utils';
+import { columnLabel } from '@/shared/domain/spreadsheet';
 
 import { ROW_HEIGHT, rowHeaderWidth, scrollToCell, verticalScale, visibleWindow } from './geometry';
 import { TableFooter } from './table-footer';
@@ -38,13 +39,14 @@ export interface DataGridProps {
   /** Optional cell to select and scroll into view (e.g. from search navigation). */
   focusCell?: { column: number; nonce: number; row: number } | null | undefined;
   formula?: ((row: number, column: number) => string | undefined) | undefined;
+  pagedColumns?: boolean;
   /** The first row names the columns and stays in view. */
   header?: boolean | undefined;
   label: string;
   onAskAgent?: ((text: string) => void) | undefined;
-  onVisibleRows?: ((first: number, last: number) => void) | undefined;
+  onVisibleRows?: ((first: number, last: number, left: number, right: number) => void) | undefined;
   origin: TableOrigin;
-  readRows(top: number, bottom: number, signal: AbortSignal): Promise<TableRows>;
+  readRows(top: number, bottom: number, signal: AbortSignal, range: TableRange): Promise<TableRows>;
   /** A row's values, or undefined while its page is loading. */
   row(index: number): readonly string[] | undefined;
   rowCount: number;
@@ -52,6 +54,13 @@ export interface DataGridProps {
   sample: TableRows;
   /** What the footer says while nothing is selected. */
   status: ReactNode;
+}
+
+function hasCells(row: readonly string[], range: TableRange) {
+  for (let column = range.left; column <= range.right; column++) {
+    if (row[column] === undefined) return false;
+  }
+  return true;
 }
 
 const headerCell =
@@ -98,8 +107,9 @@ export function DataGrid(props: DataGridProps) {
   const { onVisibleRows } = props;
 
   useEffect(() => {
-    if (view.rows.last >= view.rows.first) onVisibleRows?.(view.rows.first, view.rows.last);
-  }, [onVisibleRows, view.rows.first, view.rows.last]);
+    if (view.rows.last >= view.rows.first)
+      onVisibleRows?.(view.rows.first, view.rows.last, view.columns.first, view.columns.last);
+  }, [onVisibleRows, view.rows.first, view.rows.last, view.columns.first, view.columns.last]);
 
   useEffect(() => {
     const scroller = scrollerRef.current;
@@ -187,7 +197,7 @@ export function DataGrid(props: DataGridProps) {
     const rows: (readonly string[])[] = [];
     for (let index = range.top; index <= range.bottom; index += 1) {
       const values = row(index);
-      if (!values) {
+      if (!values || (props.pagedColumns && !hasCells(values, range))) {
         void actions.copy();
         return;
       }
