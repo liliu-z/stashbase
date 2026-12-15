@@ -1,5 +1,11 @@
+/** Fetch one version of a Word file and give its bytes to a disposable worker.
+ * Keep the same cancellation and timeout budget for both preview paths. */
 import { DOCX_PREVIEW_MESSAGES } from '@/features/documents/application/failure-messages';
-import { DocxPreviewError, type DocxPreviewPort } from '@/features/documents/application/ports';
+import {
+  DocxPreviewError,
+  type DocxPreview,
+  type DocxPreviewPort,
+} from '@/features/documents/application/ports';
 import type { ErrorReporter } from '@/platform/error-reporting';
 
 const DIRECT_PREVIEW_TIMEOUT_MS = 20_000;
@@ -31,17 +37,17 @@ function convert(
   worker: DocxWorkerClient,
   arrayBuffer: ArrayBuffer,
   signal: AbortSignal,
-): Promise<string> {
+): Promise<DocxPreview> {
   return new Promise((resolve, reject) => {
     let settled = false;
-    const finish = (result: { error: unknown } | { html: string }) => {
+    const finish = (result: { error: unknown } | DocxPreview) => {
       if (settled) return;
       settled = true;
       signal.removeEventListener('abort', abort);
       worker.removeEventListener('message', receive);
       worker.removeEventListener('error', fail);
       worker.terminate();
-      if ('html' in result) resolve(result.html);
+      if ('html' in result) resolve(result);
       else reject(result.error);
     };
     const abort = () =>
@@ -54,7 +60,8 @@ function convert(
         (message as Record<string, unknown>).ok === true &&
         typeof (message as Record<string, unknown>).html === 'string'
       ) {
-        finish({ html: (message as { html: string }).html });
+        const { html, css } = message as DocxPreview;
+        finish(typeof css === 'string' ? { html, css } : { html });
         return;
       }
       // The converter's own diagnostic names a DOCX feature it choked on, so
@@ -124,8 +131,7 @@ export function createDocxPreviewAdapter({
           worker.terminate();
           throw controller.signal.reason;
         }
-        const html = await convert(worker, arrayBuffer, controller.signal);
-        return { html };
+        return await convert(worker, arrayBuffer, controller.signal);
       } catch (error) {
         if (signal.aborted) throw signal.reason ?? error;
         reportError?.(error, 'docx-preview');

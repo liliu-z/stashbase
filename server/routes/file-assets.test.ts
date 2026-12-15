@@ -6,7 +6,7 @@ import path from 'node:path';
 import test from 'node:test';
 import express from 'express';
 import { runWithFolderRoot } from '../folder.ts';
-import { derivedHtmlPathForDocx } from '../docx.ts';
+import { DOCX_COMPLETE_MARKER, derivedHtmlPathForDocx } from '../docx.ts';
 import { mountFileAssetRoutes } from './file-assets.ts';
 import { closeStateDb } from '../state-db.ts';
 
@@ -64,11 +64,13 @@ test('DOCX fallback serves only current, complete, nonempty prepared HTML', asyn
   fs.writeFileSync(source, 'DOCX source fixture');
   const derived = derivedHtmlPathForDocx(source);
   fs.mkdirSync(path.dirname(derived), { recursive: true });
-  const marker = '<!-- stashbase-docx-conversion: complete -->';
+  const marker = DOCX_COMPLETE_MARKER;
   fs.writeFileSync(derived, `<p>old preview</p>${marker}`);
   fs.utimesSync(derived, new Date(0), new Date(0));
   assert.equal((await fetch(`${origin}/asset-derived/document.docx`)).status, 409);
   fs.writeFileSync(derived, '<p>partial preview</p>');
+  assert.equal((await fetch(`${origin}/asset-derived/document.docx`)).status, 409);
+  fs.writeFileSync(derived, '<p>before comment support</p><!-- stashbase-docx-conversion: complete -->');
   assert.equal((await fetch(`${origin}/asset-derived/document.docx`)).status, 409);
   fs.writeFileSync(derived, marker);
   assert.equal((await fetch(`${origin}/asset-derived/document.docx`)).status, 409);

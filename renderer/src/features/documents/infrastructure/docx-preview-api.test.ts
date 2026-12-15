@@ -51,8 +51,9 @@ describe('DOCX preview API', () => {
     expect(Array.from(new Uint8Array(message.arrayBuffer))).toEqual(Array.from(bytes));
     expect(transfer).toEqual([message.arrayBuffer]);
 
-    worker.dispatchMessage({ html: '<h1>Report</h1>', ok: true });
-    await expect(result).resolves.toEqual({ html: '<h1>Report</h1>' });
+    const pages = { html: '<section>Report</section>', css: 'section{width:612pt}' };
+    worker.dispatchMessage({ ...pages, ok: true });
+    await expect(result).resolves.toEqual(pages);
     expect(worker.terminate).toHaveBeenCalledOnce();
   });
 

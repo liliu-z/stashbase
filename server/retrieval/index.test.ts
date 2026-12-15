@@ -187,6 +187,7 @@ test('keyword retrieval rejects deleted, cancelled, failed, stale, and incomplet
       os.homedir = () => process.env.HOME;
       const { createRetrieval } = await import('./server/retrieval/index.ts');
       const { preparedTextCandidatePath } = await import('./server/conversion-dispatch.ts');
+      const { DOCX_COMPLETE_MARKER } = await import('./server/docx.ts');
       const { markCancelled, markFailed, clearRecord } = await import('./server/conversion-status.ts');
       const { closeStateDb } = await import('./server/state-db.ts');
       const { filesystemPath } = await import('./server/filesystem-path.ts');
@@ -210,7 +211,7 @@ test('keyword retrieval rejects deleted, cancelled, failed, stale, and incomplet
         for (const [name, content] of [
           ['paper.pdf', 'needle<!-- stashbase-pdf-conversion: complete -->'],
           ['photo.png', 'needle<!-- stashbase-ocr-conversion: complete -->'],
-          ['draft.docx', '<p>needle</p><!-- stashbase-docx-conversion: complete -->'],
+          ['draft.docx', '<p>needle</p>' + DOCX_COMPLETE_MARKER],
         ]) {
           source = path.join(root, name);
           fs.writeFileSync(source, 'source');

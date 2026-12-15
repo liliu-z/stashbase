@@ -98,7 +98,8 @@ export interface DocumentAssetPort {
   load(source: SourceReference, signal: AbortSignal): Promise<DocumentAsset>;
 }
 
-interface DocxPreview {
+export interface DocxPreview {
+  css?: string;
   html: string;
 }
 

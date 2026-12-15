@@ -23,9 +23,18 @@ import { createMarkdownFindController } from '@/features/documents/ui/markdown/f
 import type { DocumentNavigationTarget } from '@/features/documents/ui/source/viewer';
 import { NoticeStrip } from '@/shared/ui/notice';
 
+import { DocxPages } from './pages';
+
 function documentHeadings(root: HTMLElement): DocumentHeading[] {
+  for (const paragraph of root.querySelectorAll('section.docx > article p[class]')) {
+    const level = /\bdocx_heading[-_]?([1-6])\b/iu.exec(paragraph.className)?.[1];
+    if (level) {
+      paragraph.setAttribute('role', 'heading');
+      paragraph.setAttribute('aria-level', level);
+    }
+  }
   const used = new Map<string, number>();
-  return Array.from(root.querySelectorAll<HTMLElement>('h1,h2,h3,h4,h5,h6')).map(
+  return Array.from(root.querySelectorAll<HTMLElement>('h1,h2,h3,h4,h5,h6,[role="heading"]')).map(
     (element, position) => {
       const base = headingSlug(element.textContent ?? '');
       const count = used.get(base) ?? 0;
@@ -34,7 +43,7 @@ function documentHeadings(root: HTMLElement): DocumentHeading[] {
       element.id = id;
       return {
         id,
-        level: Number(element.tagName.slice(1)) || 1,
+        level: Number(element.getAttribute('aria-level') ?? element.tagName.slice(1)) || 1,
         position,
         text: element.textContent?.trim() || 'Untitled section',
       };
@@ -44,6 +53,7 @@ function documentHeadings(root: HTMLElement): DocumentHeading[] {
 
 function DirectDocxDocument({
   active,
+  css,
   html,
   name,
   navigation,
@@ -52,6 +62,7 @@ function DirectDocxDocument({
   runtime,
 }: {
   active: boolean;
+  css: string | undefined;
   html: string;
   name: string;
   navigation: DocumentNavigationRuntime;
@@ -59,7 +70,8 @@ function DirectDocxDocument({
   onOpenExternal(href: string): Promise<boolean>;
   runtime: DocumentRuntime;
 }) {
-  const articleRef = useRef<HTMLElement | null>(null);
+  const [article, setArticle] = useState<HTMLElement | null>(null);
+  const viewerRef = useRef<HTMLDivElement>(null);
   const scrollerRef = useRef<HTMLDivElement | null>(null);
   // A link the host refuses to open says so, exactly as the HTML and Markdown
   // viewers do; a swallowed rejection left the click looking like it worked.
@@ -70,11 +82,16 @@ function DirectDocxDocument({
   );
 
   useEffect(() => {
-    const article = articleRef.current;
     const scroller = scrollerRef.current;
     if (!active || !article || !scroller) return;
     const headings = documentHeadings(article);
-    const find = createMarkdownFindController(article, scroller);
+    // Prepared text has no running header/footer. They remain available to
+    // in-document Find without shifting a project hit to a different page.
+    const find = createMarkdownFindController(
+      article,
+      scroller,
+      (range) => !range.startContainer.parentElement?.closest('header,footer'),
+    );
     const releaseFind = navigation.claimFind(runtime.scope.id, ownerRef.current, find);
     const releaseOutline = navigation.claimOutline(runtime.scope.id, ownerRef.current);
     navigation.publishOutline(
@@ -89,18 +106,17 @@ function DirectDocxDocument({
       releaseOutline();
       find.dispose();
     };
-  }, [active, html, navigation, runtime.scope.id]);
+  }, [active, article, html, navigation, runtime.scope.id]);
 
   useEffect(() => {
     if (!active || !pendingAnchor) return;
-    const target = articleRef.current?.querySelector<HTMLElement>(`#${CSS.escape(pendingAnchor)}`);
+    const target = article?.querySelector<HTMLElement>(`#${CSS.escape(pendingAnchor)}`);
     if (!target) return;
     target.scrollIntoView({ block: 'start' });
     navigation.consumeAnchor(runtime.scope.id, pendingAnchor);
-  }, [active, navigation, pendingAnchor, runtime.scope.id]);
+  }, [active, article, navigation, pendingAnchor, runtime.scope.id]);
 
   useEffect(() => {
-    const article = articleRef.current;
     if (!article) return;
     const route = (event: MouseEvent) => {
       const anchor = (event.target as Element | null)?.closest<HTMLAnchorElement>('a');
@@ -122,26 +138,37 @@ function DirectDocxDocument({
     };
     article.addEventListener('click', route);
     return () => article.removeEventListener('click', route);
-  }, [onNavigate, onOpenExternal, runtime.scope.source]);
+  }, [article, onNavigate, onOpenExternal, runtime.scope.source]);
 
   // The link notice floats over the pane, outside the scroller, so a reader
   // scrolled down still sees it.
   return (
-    <div className="relative flex min-h-0 flex-1 flex-col">
+    <div className="relative flex min-h-0 flex-1 flex-col" ref={viewerRef}>
       <LinkFailureNotice failed={linkFailed} onDismiss={() => setLinkFailed(false)} />
-      <div
-        className="relative min-h-0 flex-1 overflow-auto bg-surface-2 p-5 max-sm:p-0"
-        data-document-scroller
-        ref={scrollerRef}
-      >
-        {/* Off-screen prose blocks skip layout and paint, as in Markdown. */}
-        <article
-          aria-label={`${name} document content`}
-          className="overflow-wrap-anywhere mx-auto min-h-full max-w-[56rem] bg-white px-[clamp(1.5rem,6vw,5rem)] py-[clamp(2rem,5vw,4.5rem)] font-sans text-base leading-[1.6] text-neutral-800 shadow-surface-3 max-sm:shadow-none [&_a]:text-inherit [&_a]:underline [&_a]:decoration-neutral-400 [&_a]:underline-offset-[0.18em] [&_a:hover]:decoration-current [&_blockquote]:my-3 [&_blockquote]:ml-0 [&_blockquote]:border-l-[3px] [&_blockquote]:border-neutral-300 [&_blockquote]:pl-4 [&_blockquote]:text-neutral-600 [&_code]:font-mono [&_code]:text-[0.9em] [&_h1]:mt-[1.6em] [&_h1]:mb-[0.55em] [&_h1]:text-[2rem] [&_h1]:leading-tight [&_h1]:font-semibold [&_h1]:tracking-[-0.035em] [&_h2]:mt-[1.6em] [&_h2]:mb-[0.55em] [&_h2]:text-2xl [&_h2]:leading-tight [&_h2]:font-semibold [&_h2]:tracking-[-0.025em] [&_h3]:mt-[1.6em] [&_h3]:mb-[0.55em] [&_h3]:text-lg [&_h3]:leading-tight [&_h3]:font-semibold [&_h4]:mt-[1.6em] [&_h4]:mb-[0.55em] [&_h4]:text-lg [&_h4]:leading-tight [&_h4]:font-semibold [&_h5]:mt-[1.6em] [&_h5]:mb-[0.55em] [&_h5]:text-lg [&_h5]:leading-tight [&_h5]:font-semibold [&_h6]:mt-[1.6em] [&_h6]:mb-[0.55em] [&_h6]:text-lg [&_h6]:leading-tight [&_h6]:font-semibold [&_img]:h-auto [&_img]:max-w-full [&_ol]:my-3 [&_ol]:list-decimal [&_ol]:pl-6 [&_p]:my-3 [&_pre]:my-3 [&_pre]:overflow-auto [&_pre]:bg-neutral-100 [&_pre]:p-4 [&_table]:my-3 [&_table]:w-full [&_table]:border-collapse [&_td]:border [&_td]:border-neutral-300 [&_td]:p-2 [&_td]:text-left [&_td]:align-top [&_th]:border [&_th]:border-neutral-300 [&_th]:p-2 [&_th]:text-left [&_th]:align-top [&_ul]:my-3 [&_ul]:list-disc [&_ul]:pl-6 [&>*:first-child]:mt-0 [&>*:last-child]:mb-0 [&>:where(p,h1,h2,h3,h4,h5,h6,ul,ol,blockquote)]:[contain-intrinsic-size:auto_2lh] [&>:where(p,h1,h2,h3,h4,h5,h6,ul,ol,blockquote)]:[content-visibility:auto]"
-          dangerouslySetInnerHTML={{ __html: html }}
-          ref={articleRef}
+      {css !== undefined ? (
+        <DocxPages
+          css={css}
+          html={html}
+          name={name}
+          onContent={setArticle}
+          viewerRef={viewerRef}
+          scrollerRef={scrollerRef}
         />
-      </div>
+      ) : (
+        <div
+          className="relative min-h-0 flex-1 overflow-auto bg-surface-2 p-5 max-sm:p-0"
+          data-document-scroller
+          ref={scrollerRef}
+        >
+          {/* Off-screen prose blocks skip layout and paint, as in Markdown. */}
+          <article
+            aria-label={`${name} document content`}
+            className="overflow-wrap-anywhere mx-auto min-h-full max-w-[56rem] bg-white px-[clamp(1.5rem,6vw,5rem)] py-[clamp(2rem,5vw,4.5rem)] font-sans text-base leading-[1.6] text-neutral-800 shadow-surface-3 max-sm:shadow-none [&_a]:text-inherit [&_a]:underline [&_a]:decoration-neutral-400 [&_a]:underline-offset-[0.18em] [&_a:hover]:decoration-current [&_blockquote]:my-3 [&_blockquote]:ml-0 [&_blockquote]:border-l-[3px] [&_blockquote]:border-neutral-300 [&_blockquote]:pl-4 [&_blockquote]:text-neutral-600 [&_code]:font-mono [&_code]:text-[0.9em] [&_h1]:mt-[1.6em] [&_h1]:mb-[0.55em] [&_h1]:text-[2rem] [&_h1]:leading-tight [&_h1]:font-semibold [&_h1]:tracking-[-0.035em] [&_h2]:mt-[1.6em] [&_h2]:mb-[0.55em] [&_h2]:text-2xl [&_h2]:leading-tight [&_h2]:font-semibold [&_h2]:tracking-[-0.025em] [&_h3]:mt-[1.6em] [&_h3]:mb-[0.55em] [&_h3]:text-lg [&_h3]:leading-tight [&_h3]:font-semibold [&_h4]:mt-[1.6em] [&_h4]:mb-[0.55em] [&_h4]:text-lg [&_h4]:leading-tight [&_h4]:font-semibold [&_h5]:mt-[1.6em] [&_h5]:mb-[0.55em] [&_h5]:text-lg [&_h5]:leading-tight [&_h5]:font-semibold [&_h6]:mt-[1.6em] [&_h6]:mb-[0.55em] [&_h6]:text-lg [&_h6]:leading-tight [&_h6]:font-semibold [&_img]:h-auto [&_img]:max-w-full [&_ol]:my-3 [&_ol]:list-decimal [&_ol]:pl-6 [&_p]:my-3 [&_pre]:my-3 [&_pre]:overflow-auto [&_pre]:bg-neutral-100 [&_pre]:p-4 [&_table]:my-3 [&_table]:w-full [&_table]:border-collapse [&_td]:border [&_td]:border-neutral-300 [&_td]:p-2 [&_td]:text-left [&_td]:align-top [&_th]:border [&_th]:border-neutral-300 [&_th]:p-2 [&_th]:text-left [&_th]:align-top [&_ul]:my-3 [&_ul]:list-disc [&_ul]:pl-6 [&>*:first-child]:mt-0 [&>*:last-child]:mb-0 [&>:where(p,h1,h2,h3,h4,h5,h6,ul,ol,blockquote)]:[contain-intrinsic-size:auto_2lh] [&>:where(p,h1,h2,h3,h4,h5,h6,ul,ol,blockquote)]:[content-visibility:auto]"
+            dangerouslySetInnerHTML={{ __html: html }}
+            ref={setArticle}
+          />
+        </div>
+      )}
     </div>
   );
 }
@@ -205,6 +232,7 @@ export function DocxDocument({
   return (
     <DirectDocxDocument
       active={active}
+      css={preview.data.css}
       html={preview.data.html}
       name={name}
       navigation={navigation}

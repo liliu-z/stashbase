@@ -177,6 +177,7 @@ export interface DisposableDocumentFindController extends DocumentFindController
 export function createMarkdownFindController(
   root: HTMLElement,
   scroller: HTMLElement,
+  isSourceMatch?: (range: Range) => boolean,
 ): DisposableDocumentFindController {
   const document = root.ownerDocument;
   const window = document.defaultView;
@@ -184,6 +185,7 @@ export function createMarkdownFindController(
   let refreshQueued = false;
 
   const cursor = createFindMatchCursor<Range>({
+    isSourceMatch,
     collect(query, options) {
       const expression = findExpression(query, options);
       return expression ? collectMatches(document, root, expression) : [];
@@ -210,15 +212,11 @@ export function createMarkdownFindController(
   observer.observe(root, { characterData: true, childList: true, subtree: true });
 
   return {
-    close: cursor.close,
+    ...cursor,
     dispose() {
       disposed = true;
       observer.disconnect();
       cursor.close();
     },
-    next: cursor.next,
-    previous: cursor.previous,
-    restoreQuery: cursor.restoreQuery,
-    setQuery: cursor.setQuery,
   };
 }
