@@ -93,6 +93,11 @@ development simulators use a separate dev-only entry.
   already owned by another account cannot be linked (no auto-merge). Packaged
   apps return via `stashbase://`; source runs stay on the browser result page
   without stealing the installed app's protocol handler.
+- **Browser sign-in results:** Google sign-in and the return to the app use a
+  consistent card that shows the current step and destination. Only the app
+  can confirm desktop sign-in. If a packaged app does not open automatically,
+  the result page offers **Open StashBase**. Google connection results identify
+  the account action separately from signing in.
 - **Credits & reservations:** sidebar, Welcome titlebar, and Settings share one
   credit snapshot refreshed on menu open, focus, turn completion, and bounded
   polling. Temporary holds for active/unsettled calls are excluded from the

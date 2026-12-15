@@ -45,11 +45,12 @@ For horizontal review across callers, follow a capability's
 
 **Implementation:**
 - Renderer: `renderer/src/app/bootstrap/startup.tsx`, `renderer/src/app/composition/layout/workspace-titlebar.tsx`, `renderer/src/features/settings/ui/account/titlebar-account-controls.tsx`, `renderer/src/features/settings/hooks/account-context.tsx`, `renderer/src/features/workspace/ui/welcome.tsx`.
-- Host/services: `electron/main.cjs`, `electron/account/auth-network.ts`, `server/folder.ts`, `server/hosted-account.ts`, `server/hosted-auth-transport.ts`.
+- Host/services: `electron/main.cjs`, `electron/account/auth-network.ts`, `server/folder.ts`, `server/hosted-account.ts`, `server/hosted-auth-transport.ts`, `server/routes/account.ts`, `server/oauth-result-page.ts`.
 
 **Status:** Release-dependent.
 
 - **Verification:** `pnpm check`, `pnpm test:renderer`, `pnpm test:server`, `pnpm test:updates`, `pnpm test:electron`, `pnpm test:electron:smoke`, and `pnpm verify:onboarding --agent <id>`. Covers empty-home startup, first-paint appearance/spellcheck, Better Auth PKCE + email OTP + Chromium proxy relay, shared sign-in waiting/cancellation, agent readiness, and updater state/barriers.
+- **Browser sign-in results:** The API owns Google handoff and connection results. The desktop renders the local result after exchange. Local Chromium fixtures cover the handoff and result cards, narrow screens, dark mode, website return, and email entry after editing the destination. Live consent and packaged protocol activation remain release checks.
 - **Release Check:** Signed/notarized first launch, live Google/email sign-in and `stashbase://` OS protocol return, real N→N+1 update replacement, and macOS/Windows native font enumeration & spellcheck.
 
 ## J02: Folder
