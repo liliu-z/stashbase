@@ -76,5 +76,3 @@ module.exports = async function afterPack(context) {
   fs.rmSync(appPath, { recursive: true, force: true });
   fs.renameSync(cleanPath, appPath);
 };
-
-module.exports.assertVersionedFrameworkStructure = assertVersionedFrameworkStructure;

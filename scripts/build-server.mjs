@@ -1,5 +1,6 @@
 import * as esbuild from 'esbuild';
 import fs from 'node:fs';
+import { isBuiltin } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -10,9 +11,11 @@ const outDir = path.join(root, 'dist', 'server');
 fs.rmSync(outDir, { recursive: true, force: true });
 fs.mkdirSync(outDir, { recursive: true });
 
-await esbuild.build({
+const { metafile } = await esbuild.build({
+  metafile: true,
   entryPoints: {
     index: path.join(root, 'server', 'index.ts'),
+    'spreadsheet-worker': path.join(root, 'server', 'spreadsheet-worker.mjs'),
     'docx-worker': path.join(root, 'server', 'docx-worker.ts'),
     'speech-worker': path.join(root, 'server', 'speech', 'worker.ts'),
   },
@@ -41,4 +44,15 @@ await esbuild.build({
   logLevel: 'info',
 });
 
+// Validate the bundle we just produced, without compiling a second copy in CI.
+const { dependencies } = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
+// ws has a JS fallback for both optional accelerators.
+const optional = new Set(['bufferutil', 'utf-8-validate']);
+for (const [file, output] of Object.entries(metafile.outputs)) {
+  for (const item of output.imports) {
+    if (!item.external || isBuiltin(item.path) || optional.has(item.path)) continue;
+    const name = item.path.split('/').slice(0, item.path.startsWith('@') ? 2 : 1).join('/');
+    if (!Object.hasOwn(dependencies, name)) throw new Error(file + ' has undeclared runtime import: ' + item.path);
+  }
+}
 console.log('[build:server] done ->', outDir);
