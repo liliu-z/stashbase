@@ -229,3 +229,45 @@ test('renaming a referenced file updates structured files[] and exact @mentions 
     'Follow @rules.md and keep prose mentioning guide.md untouched.',
   );
 });
+
+test('renaming a scheduled task file rewrites @mentions beside ASCII/CJK punctuation and parentheses without touching longer names or emails', async () => {
+  const root = fs.mkdtempSync(path.join(scratch, 'project-'));
+  fs.writeFileSync(path.join(root, 'draft.md'), '# Draft\n');
+  fs.writeFileSync(
+    path.join(root, '.schedules.json'),
+    JSON.stringify({
+      version: 1,
+      tasks: [
+        {
+          id: 'punct',
+          name: 'Punctuation',
+          time: '08:00',
+          prompt: [
+            'Read @draft.md.',
+            'Read @draft.md, then edit.',
+            '审阅 @draft.md。',
+            'Review (@draft.md) and （@draft.md）.',
+            'Ignore @draft.md.bak, @draft.md-2, and user@draft.md.',
+          ].join(' '),
+          files: ['draft.md'],
+        },
+      ],
+    }, null, 2),
+  );
+  const plan = await runWithFolderRoot(root, () =>
+    planRenameLinksAsync([{ kind: 'file', old: 'draft.md', new: 'q3-draft.md' }]),
+  );
+  assert.deepEqual(plan.map((entry) => entry.fromName), ['.schedules.json']);
+  const updatedSchedule = JSON.parse(plan[0]!.newContent);
+  assert.deepEqual(updatedSchedule.tasks[0].files, ['q3-draft.md']);
+  assert.equal(
+    updatedSchedule.tasks[0].prompt,
+    [
+      'Read @q3-draft.md.',
+      'Read @q3-draft.md, then edit.',
+      '审阅 @q3-draft.md。',
+      'Review (@q3-draft.md) and （@q3-draft.md）.',
+      'Ignore @draft.md.bak, @draft.md-2, and user@draft.md.',
+    ].join(' '),
+  );
+});

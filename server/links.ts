@@ -35,6 +35,7 @@ import { fromMarkdown } from 'mdast-util-from-markdown';
 import { decodeHTMLAttribute } from 'entities';
 import { Parser } from 'htmlparser2';
 import { decodeString } from 'micromark-util-decode-string';
+import { replaceMentionTokens } from '../shared/mention-tokens.ts';
 import { detectFormat } from './format.ts';
 import { listFilesAsync } from './file-listing.ts';
 import { logger, errorMessage } from './log.ts';
@@ -436,10 +437,6 @@ export async function planRenameLinksAsync(renames: RenameEntry[], skipped: stri
   return out;
 }
 
-function escapeRegExp(value: string): string {
-  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-}
-
 /** Update structured `files[]` references (and exact `@path` mention tokens)
  *  inside `.schedules.json` when a referenced file or folder is moved/renamed.
  *  Preserves all unknown fields and leaves natural-language prose untouched. */
@@ -461,28 +458,43 @@ async function planScheduledTaskRenamesAsync(renames: RenameEntry[]): Promise<Pl
   const tasks = (parsed as { tasks?: unknown }).tasks;
   if (!Array.isArray(tasks)) return null;
 
+  const directFileRenames = new Map<string, string>();
+  for (const entry of renames) {
+    if (entry.kind === 'file' && entry.old !== entry.new) {
+      directFileRenames.set(entry.old, entry.new);
+    }
+  }
+
   let changes = 0;
   for (const task of tasks) {
     if (!task || typeof task !== 'object' || Array.isArray(task)) continue;
     const record = task as { files?: unknown; prompt?: unknown };
-    if (!Array.isArray(record.files)) continue;
-    const updatedFiles: unknown[] = [];
-    for (const entry of record.files) {
-      if (typeof entry !== 'string') {
-        updatedFiles.push(entry);
-        continue;
-      }
-      const next = applyRenameForward(entry, renames);
-      if (next !== entry) {
-        changes += 1;
-        if (typeof record.prompt === 'string') {
-          const mentionRe = new RegExp(`(^|\\s)@${escapeRegExp(entry)}(?=$|\\s)`, 'gu');
-          record.prompt = record.prompt.replace(mentionRe, (_m, lead: string) => `${lead}@${next}`);
+    const promptRenames = new Map(directFileRenames);
+    let taskFileChanged = false;
+    if (Array.isArray(record.files)) {
+      const updatedFiles: unknown[] = [];
+      for (const entry of record.files) {
+        if (typeof entry !== 'string') {
+          updatedFiles.push(entry);
+          continue;
         }
+        const next = applyRenameForward(entry, renames);
+        if (next !== entry) {
+          changes += 1;
+          taskFileChanged = true;
+          promptRenames.set(entry, next);
+        }
+        updatedFiles.push(next);
       }
-      updatedFiles.push(next);
+      record.files = updatedFiles;
     }
-    record.files = updatedFiles;
+    if (typeof record.prompt === 'string' && promptRenames.size > 0) {
+      const nextPrompt = replaceMentionTokens(record.prompt, promptRenames);
+      if (nextPrompt !== record.prompt) {
+        record.prompt = nextPrompt;
+        if (!taskFileChanged) changes += 1;
+      }
+    }
   }
   if (changes === 0) return null;
   return {

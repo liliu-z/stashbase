@@ -39,6 +39,7 @@ const contractBoundaries = [
 const contractVocabularies = new Map([
   ['shared/file-formats.ts', /^renderer\/src\/(?:shared|features\/[^/]+\/domain)\//],
   ['shared/file-match.ts', /^renderer\/src\/(?:shared|features\/[^/]+\/domain)\//],
+  ['shared/mention-tokens.ts', /^renderer\/src\/(?:shared|features\/[^/]+\/domain)\//],
 ]);
 
 function slash(relativePath) {

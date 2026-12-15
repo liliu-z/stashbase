@@ -227,6 +227,7 @@ describe('Agent context composer', () => {
     const { field, port, session } = renderComposer({ activeSource: notes });
 
     expect(screen.getByRole('button', { name: 'Remove notes.md' })).not.toBeNull();
+    expect(screen.getByText('Current document ·')).not.toBeNull();
     expect(session.store.getState().context).toEqual([]);
     expect(session.isBlank()).toBe(true);
     expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Send' }).disabled).toBe(true);

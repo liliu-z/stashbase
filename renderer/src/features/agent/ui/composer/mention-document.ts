@@ -8,6 +8,8 @@ import { isolateHistory } from '@codemirror/commands';
 import { Transaction, type StateEffect } from '@codemirror/state';
 import type { EditorView } from '@codemirror/view';
 
+import { findMentionTokenRuns } from '@/features/agent/domain/context';
+
 import {
   addMention,
   MENTION,
@@ -71,34 +73,12 @@ export function deleteMentionSelection(view: EditorView, backward: boolean) {
   return true;
 }
 
-function escapeRegExp(value: string): string {
-  return value.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&');
-}
-
 /** `@path` runs in plain text, for every known path, left to right. */
 export function chipRuns(
   text: string,
   paths: readonly string[],
 ): Array<{ from: number; path: string; to: number }> {
-  const runs: Array<{ from: number; path: string; to: number }> = [];
-  for (const path of paths) {
-    const pattern = new RegExp(`(^|\\s)@${escapeRegExp(path)}(?=$|\\s)`, 'gu');
-    let match: RegExpExecArray | null;
-    while ((match = pattern.exec(text))) {
-      const from = match.index + (match[1]?.length ?? 0);
-      runs.push({ from, path, to: from + 1 + path.length });
-    }
-  }
-  runs.sort((a, b) => a.from - b.from || b.to - a.to);
-  // Overlapping runs keep the earliest, longest one.
-  const kept: typeof runs = [];
-  let coveredTo = -1;
-  for (const run of runs) {
-    if (run.from < coveredTo) continue;
-    kept.push(run);
-    coveredTo = run.to;
-  }
-  return kept;
+  return findMentionTokenRuns(text, paths);
 }
 
 /** Replace the whole document with `text`, chipping the known paths. The

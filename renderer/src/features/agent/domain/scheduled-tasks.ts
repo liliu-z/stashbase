@@ -7,6 +7,7 @@
  * starts. The project's `.schedules.json` holds the tasks; the switch and the
  * run history belong to this computer.
  */
+import { hasMentionToken } from '@/contracts/mention-tokens';
 import type { AgentId } from '@/features/agent/domain/session';
 
 /** One run as the app recorded it. `running`: its chat is being started.
@@ -85,7 +86,7 @@ export function emptyTaskDraft(): ScheduledTaskDraft {
  *  file as the chip it is, even where the task file names it only in
  *  `files`. */
 function withMentions(prompt: string, files: readonly string[]): string {
-  const missing = files.filter((file) => !prompt.includes(`@${file}`));
+  const missing = files.filter((file) => !hasMentionToken(prompt, file));
   if (missing.length === 0) return prompt;
   const lead = prompt && !/\s$/u.test(prompt) ? ' ' : '';
   return `${prompt}${lead}${missing.map((file) => `@${file}`).join(' ')}`;

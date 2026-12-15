@@ -130,12 +130,16 @@ function SourceTile({
 /** A source known by its name rather than its look: the glyph and name in one
  *  line, state beside them. In a draft it carries its own remove. */
 function SourceChip({
+  isCurrentDocument = false,
   item,
   onRemove,
   onReprocess,
   reason,
   status = 'ready',
-}: SourceProps & { onRemove?: (() => void) | undefined }) {
+}: SourceProps & {
+  isCurrentDocument?: boolean;
+  onRemove?: (() => void) | undefined;
+}) {
   const shape = useShape();
   const name = contextItemName(item);
   const face = (
@@ -146,6 +150,9 @@ function SourceChip({
         path={item.source.path}
         size={14}
       />
+      {isCurrentDocument && (
+        <span className="shrink-0 text-muted-foreground">Current document ·</span>
+      )}
       <span className="min-w-0 truncate">{name}</span>
     </>
   );
@@ -153,11 +160,14 @@ function SourceChip({
     <div
       className={cn(
         CHIP_FRAME,
-        'max-w-64 gap-1.5 pl-2 text-foreground',
+        isCurrentDocument ? 'max-w-72' : 'max-w-64',
+        'gap-1.5 pl-2 text-foreground',
         onRemove ? 'pr-0' : 'pr-2.5',
         shape.bg,
       )}
-      title={reason ?? item.source.path}
+      title={
+        reason ?? (isCurrentDocument ? `Current document · ${item.source.path}` : item.source.path)
+      }
     >
       {item.format === 'image' && status !== 'stale' ? (
         <SourceImagePreview name={name} source={item.source}>
@@ -211,12 +221,14 @@ function RemoteTile({ item, size }: { item: TransientItem; size: number }) {
 /** The draft's tiles and passage chips, rendered inside the composer's preview row
  *  ahead of its file thumbnails with the thumbnails' own enter and exit. */
 export function DraftSourceTiles({
+  currentKey,
   onOpenSource,
   onRemove,
   onReprocess,
   size,
   validations,
 }: {
+  currentKey?: string | null | undefined;
   onOpenSource?: OpenSource | undefined;
   onRemove: (item: AgentContextItem) => void;
   onReprocess?: ((source: SourceReference) => void) | undefined;
@@ -227,6 +239,9 @@ export function DraftSourceTiles({
     <AnimatePresence initial={false} mode="popLayout">
       {validations.map((validation) => {
         const { item } = validation;
+        const isCurrentDocument = item.kind === 'source' && validation.key === currentKey;
+        const asSquareTile =
+          item.kind === 'source' && !isCurrentDocument && showsAsSquareTile(item);
         return (
           <motion.div
             animate={{ opacity: 1, scale: 1 }}
@@ -238,8 +253,9 @@ export function DraftSourceTiles({
             role="listitem"
             transition={spring.fast}
           >
-            {item.kind === 'source' && !showsAsSquareTile(item) ? (
+            {item.kind === 'source' && !asSquareTile ? (
               <SourceChip
+                isCurrentDocument={isCurrentDocument}
                 item={item}
                 onRemove={() => onRemove(item)}
                 onReprocess={onReprocess}
@@ -274,7 +290,7 @@ export function DraftSourceTiles({
               </div>
             )}
             {/* A chip carries its own remove; only a tile needs the badge. */}
-            {(item.kind === 'transient' || (item.kind === 'source' && showsAsSquareTile(item))) && (
+            {(item.kind === 'transient' || asSquareTile) && (
               <RemoveBadge name={contextItemName(item)} onRemove={() => onRemove(item)} />
             )}
           </motion.div>

@@ -396,6 +396,7 @@ export function AgentContextComposer({
             !locked && tileValidations.length > 0 ? (
               <div aria-label="Attached context" className="contents" role="list">
                 <DraftSourceTiles
+                  currentKey={currentItem ? contextItemKey(currentItem) : null}
                   onOpenSource={onOpenSource}
                   onRemove={removeTile}
                   onReprocess={onReprocess}

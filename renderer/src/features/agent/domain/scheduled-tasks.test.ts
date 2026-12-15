@@ -22,6 +22,8 @@ describe('scheduled task requests', () => {
       'Pull topics. @a.md @b.md',
     );
     expect(taskDraft(task('Use @a.md.', ['a.md'])).prompt).toBe('Use @a.md.');
+    expect(taskDraft(task('审阅（@a.md）。', ['a.md'])).prompt).toBe('审阅（@a.md）。');
+    expect(taskDraft(task('Use @a.md.bak.', ['a.md'])).prompt).toBe('Use @a.md.bak. @a.md');
   });
 
   it('quotes a time the file states badly instead of reading another time into it', () => {

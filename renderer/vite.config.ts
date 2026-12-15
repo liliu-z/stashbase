@@ -59,6 +59,10 @@ export default defineConfig({
         replacement: fileURLToPath(new URL('../shared/account.ts', import.meta.url)),
       },
       {
+        find: '@/contracts/mention-tokens',
+        replacement: fileURLToPath(new URL('../shared/mention-tokens.ts', import.meta.url)),
+      },
+      {
         find: '@/contracts/scheduled-task-timing',
         replacement: fileURLToPath(new URL('../shared/scheduled-task-timing.ts', import.meta.url)),
       },
