@@ -140,7 +140,7 @@ function setup(initial: ProjectSchedule = busy, overrides: Partial<ScheduledTask
             ? {
                 ...entry,
                 runs: entry.runs.map((item) =>
-                  item.runId === runId ? { ...item, reason: 'Stopped.', status: 'failed' } : item,
+                  item.runId === runId ? { ...item, reason: null, status: 'stopped' } : item,
                 ),
               }
             : entry,
@@ -221,6 +221,8 @@ describe('ScheduledTasksView', () => {
       'run-2',
       expect.any(AbortSignal),
     );
+    await waitFor(() => expect(within(brief).getByText('Stopped')).not.toBeNull());
+    expect(within(brief).queryByText('Failed')).toBeNull();
 
     await userEvent.click(within(brief).getByRole('button', { name: 'Open chat' }));
     expect(restore).toHaveBeenCalledWith(

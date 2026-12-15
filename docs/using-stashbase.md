@@ -179,13 +179,27 @@ index. It needs no account or API key and finds saved edits immediately.
 
 Search covers direct text in Markdown, UTF-8 plain text, HTML, JSON, CSV, and
 TSV files, searchable worksheet rows in XLSX and ODS workbooks, and prepared
-text from PDFs, DOCX files, and OCR'd images. Results point back to the visible
+text from PDFs, DOCX files, and OCR'd images. UTF-8 subtitle files (`.srt` and
+`.vtt`) are searchable by line, including timestamps. Results point back to the visible
 source file (with PDF page numbers and spreadsheet sheet/row locations when
 available). Some formats need preparation before their text can be searched;
 Search reports readiness, and failed preparation can be retried.
 
-Agents search the same way (matching both filenames and file contents in one
-pass), including prepared document text.
+Word documents open in a read-only page view that fits the pane. Use the zoom
+controls to inspect a table or image. The preview uses local fonts, page sizes,
+headers, footers, and page breaks saved in the file. Automatic pagination and
+complex layouts can differ from Word. If the page view cannot be built,
+StashBase tries a simpler reading view.
+
+Comment links jump to notes at the end of the document. You and your agent can
+search those comments after preparation. Project search skips running headers
+and footers. Use Find inside the page view to search them, and open the
+original in Word to review tracked changes or confirm the print layout.
+
+Agents search both filenames and file contents in one pass. If Search reports
+incomplete results, check the original files before ruling out a match. Large
+workbooks can exceed the row or column limits. For a CSV or TSV with an
+unsupported encoding, save a copy as UTF-8 and search that copy.
 
 Search by meaning is retired. If you saved an OpenAI or OpenRouter key for it
 in an earlier version, StashBase no longer uses or sends that key.

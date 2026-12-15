@@ -7,7 +7,7 @@ import * as XLSX from 'xlsx';
 import { odsContentFixture, odsSpreadsheetFixture, spreadsheetFixture, worksheetFixture, worksheetRows } from './__tests__/spreadsheet-fixtures.ts';
 import { clearCurrentFolder, openProjectFolder } from './folder.ts';
 import { readGenericFilePreview } from './generic-file-preview.ts';
-import { spreadsheetFilePreview } from './spreadsheet-preview.ts';
+import { spreadsheetFilePreview, spreadsheetSearchRows } from './spreadsheet-preview.ts';
 import { shouldIndexFilePath } from './indexable.ts';
 import { saveFileContent } from './file-save.ts';
 
@@ -47,12 +47,18 @@ test('opening XLSX previews formatted values and visible sheets without changing
 test('large sheet dimensions are reported while preview rows and columns stay bounded', async () => {
   const book = XLSX.utils.book_new();
   const sheet = XLSX.utils.aoa_to_sheet([['First']]);
-  sheet.CZ2001 = { t: 's', v: 'Beyond the preview' };
+  sheet.CZ2001 = { t: 'n', f: '3.5*80', v: 280 };
   sheet['!ref'] = 'A1:CZ2001';
   XLSX.utils.book_append_sheet(book, sheet, 'Large');
-  const preview = await spreadsheetFilePreview(XLSX.write(book, { type: 'buffer', bookType: 'xlsx' }), 'large.xlsx');
+  const bytes = XLSX.write(book, { type: 'buffer', bookType: 'xlsx' });
+  const preview = await spreadsheetFilePreview(bytes, 'large.xlsx');
   assert.equal(preview.kind, 'spreadsheet');
-  if (preview.kind !== 'spreadsheet') return;
+  assert.equal(preview.workbook.hasFormulas, true);
+  const page = await spreadsheetFilePreview(bytes, 'large.xlsx', undefined,
+    { sheet: 'Large', top: 2000, left: 103, rows: 1, columns: 1 });
+  assert.equal(page.kind, 'spreadsheet');
+  assert.deepEqual(page.workbook.sheets[0].rows, [['280']]);
+  assert.equal(page.workbook.sheets[0].formulas[0].formula, '=3.5*80');
   const result = preview.workbook.sheets[0];
   assert.equal(result.rowCount, 2001);
   assert.equal(result.columnCount, 104);
@@ -81,7 +87,7 @@ test('a dense sheet previews its first rows with its true extent, even under a w
   );
 });
 
-test('cells that start past the first thousand rows preview from there, and a sheet too wide is refused', async () => {
+test('late and densely populated wide sheets load in bounded windows', async () => {
   const late = await spreadsheetFilePreview(
     worksheetFixture(`<sheetData>${worksheetRows(3, 2, 1500)}</sheetData>`),
     'late.xlsx',
@@ -91,8 +97,15 @@ test('cells that start past the first thousand rows preview from there, and a sh
     assert.equal(late.workbook.sheets[0].firstRow, 1499);
     assert.deepEqual(late.workbook.sheets[0].rows, [['0', '1'], ['1', '2'], ['2', '3']]);
   }
-  const wide = await spreadsheetFilePreview(worksheetFixture(`<sheetData>${worksheetRows(1000, 600)}</sheetData>`), 'wide.xlsx');
-  assert.equal(wide.kind === 'invalid-spreadsheet' && wide.message, 'This workbook is too large to preview. Open it in a spreadsheet app.');
+  const bytes = worksheetFixture(`<sheetData>${worksheetRows(1000, 600)}</sheetData>`);
+  const wide = await spreadsheetFilePreview(bytes, 'wide.xlsx');
+  assert.equal(wide.kind, 'spreadsheet');
+  assert.equal(wide.workbook.sheets[0].columnCount, 600);
+  assert.equal(wide.workbook.sheets[0].rows[999].length, 64);
+  const last = await spreadsheetFilePreview(bytes, 'wide.xlsx', undefined,
+    { sheet: 'Data', top: 999, left: 598, rows: 1, columns: 2 });
+  assert.equal(last.kind, 'spreadsheet');
+  assert.deepEqual(last.workbook.sheets[0].rows, [['8', '9']]);
 });
 
 test('invalid and oversized archives fail visibly, and cancellation does not publish a preview', async () => {
@@ -184,7 +197,7 @@ test('the agent text states what a large sheet leaves out', async () => {
   const { spreadsheetAgentText } = await import('./spreadsheet-preview.ts');
   const book = XLSX.utils.book_new();
   const sheet = XLSX.utils.aoa_to_sheet([['First', 'a|b'], ['multi\nline', '']]);
-  sheet.CZ2001 = { t: 's', v: 'Beyond the preview' };
+  sheet.CZ2001 = { t: 'n', f: '3.5*80', v: 280 };
   sheet['!ref'] = 'A1:CZ2001';
   XLSX.utils.book_append_sheet(book, sheet, 'Large');
   const preview = await spreadsheetFilePreview(XLSX.write(book, { type: 'buffer', bookType: 'xlsx' }), 'large.xlsx');
@@ -283,4 +296,52 @@ test('ODS bounds reject repeat bombs, encryption, and non-spreadsheet ODF while 
     '<?xml version="1.0"?><office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0"><office:body><office:text><text:p xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0">Not a sheet</text:p></office:text></office:body></office:document-content>',
   ), 'letter.ods');
   assert.equal(odt.kind, 'invalid-spreadsheet');
+});
+
+test('ODS repeated empty rows preserve coordinates across search, Find and range reads', async () => {
+  const name = 'travel.ods';
+  const bytes = fs.readFileSync(path.join(import.meta.dirname, '../scripts/fixtures/manual-test/template/project-a/sources', name));
+  const options = { caseStrict: false, wholeWord: true };
+  const result = await spreadsheetSearchRows(bytes, name, 'LEI-8842', options, 5);
+  assert.equal(result.truncated, false);
+  assert.deepEqual(result.rows.map(m => [m.sheet, m.row, m.column, m.readLine]), [['Archive', 1001, 65, undefined]]);
+  const found = await spreadsheetFilePreview(bytes, name, undefined, { query: 'lei-8842', caseSensitive: false, wholeWord: true });
+  assert.equal(found.kind, 'spreadsheet');
+  assert.deepEqual(found.workbook.matches, [{ sheet: 'Archive', row: 1000, column: 64, text: '' }]);
+  const page = await spreadsheetFilePreview(bytes, name, undefined, { sheet: 'Archive', top: 999, left: 63, rows: 2, columns: 2 });
+  assert.equal(page.kind, 'spreadsheet');
+  assert.deepEqual(page.workbook.sheets[0].rows, [['', ''], ['', 'Archive reference LEI-8842']]);
+  assert.deepEqual(await spreadsheetSearchRows(bytes, name, 'absent', options, 5), { rows: [], truncated: false });
+  assert.equal((await spreadsheetSearchRows(bytes, name, 'Utrecht', options, 1)).truncated, true);
+  assert.deepEqual(await spreadsheetSearchRows(Buffer.from('invalid'), name, 'absent', options, 5), { rows: [], truncated: true });
+  const controller = new AbortController();
+  const running = spreadsheetSearchRows(bytes, name, 'absent', { ...options, signal: controller.signal }, 5);
+  await new Promise<void>(resolve => setImmediate(resolve));
+  controller.abort();
+  await assert.rejects(running, { name: 'AbortError' });
+});
+
+test('ODS visibility and repeated coordinates survive alternate XML quoting in every read path', async () => {
+  const zip = XLSX.CFB.read(odsSpreadsheetFixture(), { type: 'buffer' });
+  const content = zip.FileIndex[zip.FullPaths.findIndex((file: string) => file.endsWith('content.xml'))];
+  const original = Buffer.from(content.content).toString('utf8');
+  const options = { caseStrict: true, wholeWord: false };
+  const bytes = odsContentFixture(original
+    .replace('table:display="false"', "table:display = 'false'")
+    .replace('table:style-name="ta_hidden"', "table:style-name = 'ta_hidden'")
+    .replace('table:number-rows-repeated="3"', "table:number-rows-repeated = '1000'")
+    .replace('table:number-columns-repeated="2"', "table:number-columns-repeated = '64'"));
+  const preview = await spreadsheetFilePreview(bytes, 'expenses.ods');
+  assert.equal(preview.kind, 'spreadsheet');
+  assert.deepEqual(preview.workbook.sheets.map(s => s.name), ['Parts', 'Notes', 'Empty']);
+  assert.deepEqual(await spreadsheetSearchRows(bytes, 'expenses.ods', 'Secret', options, 5), { rows: [], truncated: false });
+  const hidden = await spreadsheetFilePreview(bytes, 'expenses.ods', undefined,
+    { sheet: 'Hidden', top: 0, left: 0, rows: 1, columns: 1 });
+  assert.equal(hidden.kind, 'invalid-spreadsheet');
+  const search = await spreadsheetSearchRows(bytes, 'expenses.ods', 'Rotterdam', options, 5);
+  assert.deepEqual(search.rows.map(m => [m.sheet, m.row, m.column]), [['Notes', 1001, 65]]);
+  const late = await spreadsheetFilePreview(bytes, 'expenses.ods', undefined,
+    { sheet: 'Notes', top: 1000, left: 64, rows: 1, columns: 1 });
+  assert.equal(late.kind, 'spreadsheet');
+  assert.match(late.workbook.sheets[0].rows[0][0], /Rotterdam/);
 });

@@ -11,7 +11,7 @@ import { App } from '@/app/shell';
 import { typeInto } from '@/test/dom';
 import { agentDefinition, agentSessionPort, CODEX_AGENT } from '@/test/fakes/agent';
 import { appDependencies } from '@/test/fakes/app';
-import { BONUS_ONLY_CREDITS } from '@/test/fakes/credits';
+import { BONUS_ONLY_CREDITS, MONTHLY_CREDITS } from '@/test/fakes/credits';
 import { IDLE_ALLOWANCE, SIGNED_IN_ACCOUNT, SIGNED_OUT_ACCOUNT } from '@/test/fakes/settings';
 import { projectRegistrySnapshot } from '@/test/fakes/workspace';
 
@@ -293,6 +293,114 @@ afterEach(() => {
   cleanup();
   delete document.body.dataset.bootSettled;
 });
+
+// The first launch loads the lazy workspace before the sign-in and explicit resend.
+it('hands a native draft to account sign-in without sending it or changing the preferred agent', async () => {
+  const fixture = onboarding(providers[0]);
+  const user = userEvent.setup();
+  fixture.mount();
+  await user.click(await screen.findByRole('button', { name: 'Open a project' }));
+  const composer = await screen.findByRole(
+    'textbox',
+    { name: 'Message' },
+    { timeout: COLD_SURFACE_TIMEOUT_MS },
+  );
+  await user.click(screen.getByRole('button', { name: 'Provider: StashBase Agent' }));
+  await user.click(await screen.findByRole('menuitemradio', { name: 'Codex' }));
+  const text = 'Review my proposal';
+  typeInto(composer, text);
+  await user.click(screen.getByRole('button', { name: 'Send' }));
+  const gate = within(await screen.findByRole('dialog', { name: 'Connect Codex' }));
+  expect(gate.getByText('Sign in for free monthly credits.')).not.toBeNull();
+  await user.click(gate.getByRole('button', { name: 'Try StashBase Agent' }));
+  const account = within(await screen.findByRole('dialog', { name: 'Sign in to StashBase' }));
+  await user.click(account.getByRole('button', { name: 'Continue with Google' }));
+  await act(async () => fixture.signIn());
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull(), { timeout: 5000 });
+  expect(screen.getByRole('textbox', { name: 'Message' }).textContent).toBe(text);
+  expect(fixture.dependencies.agent.catalog.prepareAgent).not.toHaveBeenCalled();
+  expect(fixture.dependencies.agent.session.connect).not.toHaveBeenCalled();
+  expect(fixture.prompts).toEqual([]);
+  await user.click(screen.getByRole('button', { name: 'Send' }));
+  await screen.findByText(`StashBase Agent reply: ${text}`, {}, { timeout: 5000 });
+  expect(fixture.prompts).toEqual([text]);
+  expect(
+    (await fixture.dependencies.agent.preferences?.load(new AbortController().signal))
+      ?.defaultAgent,
+  ).toBe('codex');
+}, 30_000);
+
+it.each([
+  { remainingPercent: 0, creditBreakdown: undefined, label: null },
+  {
+    remainingPercent: 0,
+    creditBreakdown: {
+      ...BONUS_ONLY_CREDITS,
+      bonus: {
+        ...BONUS_ONLY_CREDITS.bonus,
+        entitlementCredits: '2.000000000',
+        consumedCredits: '1.500000000',
+      },
+    },
+    label: '25% of bonus credits left',
+  },
+  {
+    remainingPercent: 91.71,
+    creditBreakdown: MONTHLY_CREDITS,
+    label: '92% of monthly credits left',
+  },
+  {
+    remainingPercent: 1,
+    creditBreakdown: {
+      ...MONTHLY_CREDITS,
+      agentAvailableCredits: '8.000000000',
+      base: {
+        ...MONTHLY_CREDITS.base,
+        availableCredits: '8.000000000',
+        consumedCredits: '992.000000000',
+      },
+    },
+    label: '<1% of monthly credits left',
+  },
+  { remainingPercent: 42, creditBreakdown: undefined, label: '42% of monthly credits left' },
+])(
+  'shows the same percentage in the switch offer and the provider menu ($label)',
+  async ({ remainingPercent, creditBreakdown, label }) => {
+    const fixture = onboarding(providers[0]);
+    fixture.signIn();
+    const allowance = vi.fn(async () => ({
+      ...IDLE_ALLOWANCE,
+      remainingPercent,
+      ...(creditBreakdown ? { creditBreakdown } : {}),
+    }));
+    fixture.dependencies.settings.agentRuntimeApi.getAllowance = allowance;
+    const user = userEvent.setup();
+    fixture.mount();
+    await user.click(await screen.findByRole('button', { name: 'Open a project' }));
+    const composer = await screen.findByRole(
+      'textbox',
+      { name: 'Message' },
+      { timeout: COLD_SURFACE_TIMEOUT_MS },
+    );
+    await waitFor(() => expect(allowance).toHaveBeenCalled());
+    await user.click(screen.getByRole('button', { name: 'Provider: StashBase Agent' }));
+    await user.click(await screen.findByRole('menuitemradio', { name: 'Claude' }));
+    typeInto(composer, 'Review my proposal');
+    await user.click(screen.getByRole('button', { name: 'Send' }));
+    const gate = within(await screen.findByRole('dialog', { name: 'Connect Claude' }));
+    expect(Boolean(gate.queryByRole('button', { name: 'Try StashBase Agent' }))).toBe(
+      label !== null,
+    );
+    expect(gate.queryByText(/credits? left$/u)?.textContent ?? null).toBe(label);
+    expect(gate.queryByText(/free monthly credits/i)).toBeNull();
+    await user.click(gate.getByRole('button', { name: 'Not now' }));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    await user.click(screen.getByRole('button', { name: 'Provider: Claude' }));
+    const option = await screen.findByRole('menuitemradio', { name: /^StashBase Agent/u });
+    expect(within(option).getByText(label ?? '0% of monthly credits left')).not.toBeNull();
+    expect(fixture.prompts).toEqual([]);
+  },
+);
 
 it.each(providers)(
   '$label: open an empty project, sign in, receive a reply, update if needed, and return',

@@ -3,8 +3,11 @@ import { extractSseData, type HostedAgentRequestDiagnostic } from './hosted-agen
 
 const MAX_PREFIX_BYTES = 64 * 1024;
 export const DEFAULT_STREAM_IDLE_TIMEOUT_MS = 45_000;
+/** Hard ceiling on a stream that keeps delivering empty keepalive/heartbeat
+ *  frames without producing any actual text, reasoning, or tool progress. */
+export const DEFAULT_STREAM_STALL_TIMEOUT_MS = 180_000;
 
-export class StreamIdleTimeoutError extends Error {
+class StreamIdleTimeoutError extends Error {
   readonly status = 504;
   readonly code = 'ETIMEDOUT';
   constructor(readonly idleTimeoutMs: number) {
@@ -12,9 +15,17 @@ export class StreamIdleTimeoutError extends Error {
   }
 }
 
+class StreamStallTimeoutError extends Error {
+  readonly status = 504;
+  readonly code = 'ETIMEDOUT';
+  constructor(readonly stallTimeoutMs: number) {
+    super(`The agent model stream stalled after ${Math.round(stallTimeoutMs / 1000)} seconds without output.`);
+  }
+}
+
 type StreamReadResult = Awaited<ReturnType<ReadableStreamDefaultReader<Uint8Array>['read']>>;
 
-export async function readChunkWithIdleTimeout(
+async function readChunkWithIdleTimeout(
   reader: ReadableStreamDefaultReader<Uint8Array>,
   signal: AbortSignal,
   idleTimeoutMs?: number,
@@ -52,6 +63,12 @@ export const INTERRUPTED_MODEL_RESPONSE = {
   // terminal envelope must not carry the gateway's retry-triggering code.
   code: 'agent_response_interrupted',
   message: 'The agent model response was interrupted. The task may be incomplete; completed file changes have been kept. Try again later.',
+  type: 'stashbase_hosted_error',
+};
+
+export const STALLED_MODEL_RESPONSE = {
+  code: 'agent_response_stalled',
+  message: 'The agent model stopped responding with new output. Completed file changes have been kept. You can retry when ready.',
   type: 'stashbase_hosted_error',
 };
 
@@ -100,18 +117,49 @@ async function* frames(
   signal: AbortSignal,
   diagnostic?: HostedAgentRequestDiagnostic,
   idleTimeoutMs?: number,
+  stallTimeoutMs?: number,
 ): AsyncGenerator<Frame> {
   const decoder = new TextDecoder();
   let pending = '';
   let opaque = false;
+  let lastProgressAt = Date.now();
+  const effectiveTimeout = () => {
+    const hasIdle = typeof idleTimeoutMs === 'number' && idleTimeoutMs > 0;
+    const hasStall = typeof stallTimeoutMs === 'number' && stallTimeoutMs > 0;
+    if (!hasStall) return hasIdle ? idleTimeoutMs : undefined;
+    const remainingStall = stallTimeoutMs - (Date.now() - lastProgressAt);
+    if (remainingStall <= 0) {
+      void reader.cancel('stream stall timeout').catch(() => {});
+      throw new StreamStallTimeoutError(stallTimeoutMs);
+    }
+    return hasIdle ? Math.min(idleTimeoutMs, remainingStall) : remainingStall;
+  };
+  const checkStallAfterFrame = (frame: Frame) => {
+    if (!frame.empty) {
+      lastProgressAt = Date.now();
+      return;
+    }
+    if (typeof stallTimeoutMs === 'number' && stallTimeoutMs > 0 && Date.now() - lastProgressAt >= stallTimeoutMs) {
+      void reader.cancel('stream stall timeout').catch(() => {});
+      throw new StreamStallTimeoutError(stallTimeoutMs);
+    }
+  };
   while (true) {
     signal.throwIfAborted();
     let next: Awaited<ReturnType<typeof reader.read>>;
     try {
-      next = await readChunkWithIdleTimeout(reader, signal, idleTimeoutMs);
+      const waitMs = effectiveTimeout();
+      next = await readChunkWithIdleTimeout(reader, signal, waitMs);
     } catch (error) {
-      if (!signal.aborted) diagnostic?.fail(error);
-      throw error;
+      const wrapped =
+        error instanceof StreamIdleTimeoutError
+        && typeof stallTimeoutMs === 'number'
+        && stallTimeoutMs > 0
+        && Date.now() - lastProgressAt >= stallTimeoutMs
+          ? new StreamStallTimeoutError(stallTimeoutMs)
+          : error;
+      if (!signal.aborted) diagnostic?.fail(wrapped);
+      throw wrapped;
     }
     signal.throwIfAborted();
     if (next.value) diagnostic?.observeBytes(next.value.byteLength);
@@ -121,7 +169,9 @@ async function* frames(
       let boundary: RegExpExecArray | null;
       while ((boundary = /\r?\n\r?\n/.exec(pending))) {
         const end = boundary.index + boundary[0].length;
-        yield inspectFrame(pending.slice(0, end), opaque, diagnostic);
+        const frame = inspectFrame(pending.slice(0, end), opaque, diagnostic);
+        checkStallAfterFrame(frame);
+        yield frame;
         pending = pending.slice(end);
         opaque = false;
       }
@@ -129,7 +179,9 @@ async function* frames(
         if (!opaque) diagnostic?.observeOversizedFrame();
         let cut = pending.length - 3;
         if (/[\uD800-\uDBFF]/.test(pending[cut - 1]!)) cut--;
-        yield inspectFrame(pending.slice(0, cut), true, diagnostic);
+        const frame = inspectFrame(pending.slice(0, cut), true, diagnostic);
+        checkStallAfterFrame(frame);
+        yield frame;
         pending = pending.slice(cut);
         opaque = true;
       }
@@ -148,9 +200,10 @@ export async function modelStream(
   upstream: Response,
   signal: AbortSignal,
   diagnostic?: HostedAgentRequestDiagnostic,
-  options?: { idleTimeoutMs?: number },
-): Promise<Readable | 'empty' | 'interrupted'> {
+  options?: { idleTimeoutMs?: number; stallTimeoutMs?: number },
+): Promise<Readable | 'empty' | 'interrupted' | 'stalled'> {
   const idleTimeoutMs = options?.idleTimeoutMs;
+  const stallTimeoutMs = options?.stallTimeoutMs;
   if (!upstream.body) {
     diagnostic?.finishStream(true);
     return 'empty';
@@ -187,13 +240,19 @@ export async function modelStream(
     reader.releaseLock();
     diagnostic?.finishStream(false);
   })();
-  const iterator = frames(reader, signal, diagnostic, idleTimeoutMs);
+  const iterator = frames(reader, signal, diagnostic, idleTimeoutMs, stallTimeoutMs);
   let handedOff = false;
   const prefix: string[] = [];
   let bytes = 0;
   try {
     while (true) {
-      const next = await iterator.next();
+      let next: IteratorResult<Frame>;
+      try {
+        next = await iterator.next();
+      } catch (error) {
+        if (error instanceof StreamStallTimeoutError && !signal.aborted) return 'stalled';
+        throw error;
+      }
       if (next.done) return 'empty';
       const frame = next.value;
       if (frame.interrupted && frame.empty) return 'interrupted';

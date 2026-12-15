@@ -1,6 +1,6 @@
 # Cedar Labs — Q3 2026 Quarterly Review (Draft)
 
-> Working Q3 draft for **Cedar Labs**.
+> Private notes for Sanne and Noor · Rotterdam · 2 October 2026
 
 ## Executive Summary
 
@@ -9,7 +9,8 @@
 - **QoQ Growth:** 12%
 - **Largest Customer:** Summit (1,150 enterprise seats)
 
-## Notes
+## Newsletter
 
-- Monthly figures are tracked in [sources/metrics.csv](./sources/metrics.csv).
-- Workspace verification marker: `cedar-draft-marker`.
+Sanne would like a two-sentence opening for the October issue. Check [publication permissions](./publication.json) before quoting from these notes.
+
+[Monthly figures](./sources/metrics.csv) · Editorial file `cedar-draft-marker`

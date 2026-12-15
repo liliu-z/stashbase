@@ -23,6 +23,7 @@ import type { BillingPlan, BillingStatus } from '@/features/settings/domain/bill
 import {
   hasPendingCatalogMetadata,
   parseRunningBootstrapWire,
+  runningBootstrapSignIn,
   type RunningBootstrapPhaseWire,
 } from '@/platform/http/agent-catalog-wire';
 import {
@@ -125,8 +126,7 @@ function toPreparation(wire: AgentBootstrapStatusWire | undefined): AgentPrepara
       kind: 'running',
       note: running.note,
       stage: runningStage(running.phase),
-      ...(running.signInUrl ? { signInUrl: running.signInUrl } : {}),
-      ...(running.signInAttempt ? { signInAttempt: running.signInAttempt } : {}),
+      ...runningBootstrapSignIn(running),
     };
   }
   return wire.phase === 'ready' ? { kind: 'ready' } : { kind: 'idle' };

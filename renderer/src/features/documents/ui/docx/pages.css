@@ -1,0 +1,61 @@
+/* Inside the document's shadow root. The app's theme and reset must not
+   change a white sheet's typography, margins, or table layout. */
+.word-pages {
+  color-scheme: light;
+  color: black;
+  font:
+    11pt/normal Calibri,
+    'Segoe UI',
+    Arial,
+    sans-serif;
+  letter-spacing: normal;
+  text-align: start;
+}
+
+.word-pages .docx-wrapper {
+  padding: 0;
+  gap: 16px;
+  background: transparent;
+}
+
+.word-pages .docx-wrapper > section.docx,
+.word-pages .docx-wrapper > aside {
+  box-sizing: border-box;
+  width: 612pt;
+  min-height: 792pt;
+  margin: 0;
+  padding: 72pt;
+  background: white;
+  box-shadow: 0 1px 5px rgb(0 0 0 / 14%);
+}
+
+.word-pages .docx-wrapper > aside {
+  min-height: 0;
+  padding-block: 32pt;
+}
+
+.word-note + .word-note {
+  margin-top: 1.5em;
+}
+
+.word-note p {
+  margin: 0.4em 0 0;
+}
+
+.word-pages a[href] {
+  color: #175b9e;
+  text-decoration: underline;
+}
+
+.word-pages a[id^='comment-ref-'] {
+  font-size: 0.75em;
+  vertical-align: super;
+}
+
+::highlight(stashbase-document-find) {
+  background: #fff3a6;
+}
+
+::highlight(stashbase-document-find-current) {
+  background: #ffbf61;
+}

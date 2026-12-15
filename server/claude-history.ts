@@ -174,20 +174,39 @@ type WireBlock =
   | { kind: 'user'; id: string; text: string; attachments?: RestoredAttachment[]; at?: number }
   | { kind: 'assistant'; id: string; text: string; at?: number }
   | { kind: 'thinking'; id: string; text: string }
-  | { kind: 'tool'; id: string; name: string; input: Record<string, unknown>; status: 'done' | 'error'; result?: string };
+  | { kind: 'notice'; id: string; text: string }
+  | { kind: 'tool'; id: string; name: string; input: Record<string, unknown>; status: 'done' | 'error' | 'cancelled'; result?: string };
 
 /** Walk a session's messages in order into panel blocks, stitching each
  *  `tool_result` (which arrives as a later user-role message) back onto
  *  its originating `tool_use` block by id — the same correlation the live
  *  WS path does, just replayed from disk. */
 export function transcriptToBlocks(
-  msgs: Array<{ type: string; uuid?: string; message: unknown }>,
+  msgs: Array<{ type: string; uuid?: string; followUp?: boolean; message: unknown }>,
   timeByUuid?: Map<string, number>,
 ): WireBlock[] {
   const blocks: WireBlock[] = [];
   const toolById = new Map<string, Extract<WireBlock, { kind: 'tool' }>>();
+  const answeredToolIds = new Set<string>();
+  let turnToolIds: string[] = [];
+  let turnToolPendingReply = false;
   let seq = 0;
   const id = () => `h${seq++}`;
+
+  const finalizeTurn = () => {
+    let hadUnansweredTool = false;
+    for (const toolUseId of turnToolIds) {
+      if (answeredToolIds.has(toolUseId)) continue;
+      hadUnansweredTool = true;
+      const tool = toolById.get(toolUseId);
+      if (tool) tool.status = 'cancelled';
+    }
+    if (hadUnansweredTool || turnToolPendingReply) {
+      blocks.push({ kind: 'notice', id: id(), text: 'Stopped before finishing.' });
+    }
+    turnToolIds = [];
+    turnToolPendingReply = false;
+  };
 
   for (const m of msgs) {
     const message = m.message as { role?: string; content?: unknown };
@@ -196,6 +215,7 @@ export function transcriptToBlocks(
 
     if (m.type === 'user') {
       if (typeof content === 'string') {
+        if (!m.followUp) finalizeTurn();
         appendUserBlock(blocks, id, content, at);
         continue;
       }
@@ -205,14 +225,20 @@ export function transcriptToBlocks(
           if (b.type === 'text' && typeof b.text === 'string') {
             texts.push(b.text);
           } else if (b.type === 'tool_result') {
-            const tool = toolById.get(String(b.tool_use_id));
+            const toolUseId = String(b.tool_use_id);
+            answeredToolIds.add(toolUseId);
+            const tool = toolById.get(toolUseId);
             if (tool) {
               tool.result = stringifyToolResult(b.content);
               if (b.is_error === true) tool.status = 'error';
             }
           }
         }
-        appendUserBlock(blocks, id, texts.join('\n').trim(), at);
+        const combined = texts.join('\n').trim();
+        if (combined) {
+          if (!m.followUp) finalizeTurn();
+          appendUserBlock(blocks, id, combined, at);
+        }
       }
       continue;
     }
@@ -221,9 +247,12 @@ export function transcriptToBlocks(
       for (const b of content as Array<Record<string, unknown>>) {
         if (b.type === 'text' && typeof b.text === 'string' && b.text.trim()) {
           blocks.push({ kind: 'assistant', id: id(), text: b.text, ...(at !== undefined ? { at } : {}) });
+          turnToolPendingReply = false;
         } else if (b.type === 'thinking' && typeof b.thinking === 'string' && b.thinking.trim()) {
           blocks.push({ kind: 'thinking', id: id(), text: b.thinking });
+          turnToolPendingReply = true;
         } else if (b.type === 'tool_use') {
+          const toolUseId = String(b.id);
           const tool: Extract<WireBlock, { kind: 'tool' }> = {
             kind: 'tool',
             id: id(),
@@ -231,12 +260,15 @@ export function transcriptToBlocks(
             input: (b.input as Record<string, unknown>) ?? {},
             status: 'done',
           };
-          toolById.set(String(b.id), tool);
+          toolById.set(toolUseId, tool);
+          turnToolIds.push(toolUseId);
+          turnToolPendingReply = true;
           blocks.push(tool);
         }
       }
     }
   }
+  finalizeTurn();
   return blocks;
 }
 
@@ -252,7 +284,7 @@ function appendUserBlock(blocks: WireBlock[], id: () => string, text: string, at
   });
 }
 
-type HistoryMessage = { type: string; uuid?: string; message: unknown };
+type HistoryMessage = { type: string; uuid?: string; followUp?: boolean; message: unknown };
 
 /** Claude records a follow-up it read mid-turn as a `queued_command`
  *  attachment, which the SDK's history reader leaves out. Each goes back as a
@@ -281,7 +313,7 @@ function withFollowUps(
     }
     if (!anchor) continue;
     const followUps = after.get(anchor) ?? [];
-    followUps.push({ type: 'user', uuid: entry.uuid, message: { role: 'user', content: attachment.prompt } });
+    followUps.push({ type: 'user', uuid: entry.uuid, followUp: true, message: { role: 'user', content: attachment.prompt } });
     after.set(anchor, followUps);
   }
   if (after.size === 0) return messages;

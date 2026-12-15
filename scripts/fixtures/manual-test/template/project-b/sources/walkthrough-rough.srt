@@ -1,0 +1,11 @@
+1
+00:00:01,000 --> 00:00:04,800
+Here is the Summit workspace we used in rehearsal.
+
+2
+00:00:08,000 --> 00:00:10,500
+Zoë shares her screen.
+
+3
+00:00:11,000 --> 00:00:15,000
+Open the customer list to see who joined this week.

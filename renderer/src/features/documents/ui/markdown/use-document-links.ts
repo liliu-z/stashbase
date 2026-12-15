@@ -2,12 +2,13 @@
 import { useEffect, useRef, useState, type RefObject } from 'react';
 
 import { resolveDocumentLink } from '@/features/documents/domain/link-target';
+import type { DocumentNavigationTarget } from '@/features/documents/ui/source/viewer';
 import type { SourceReference } from '@/shared/domain/source-reference';
 
 export function useDocumentLinks(
   hostRef: RefObject<HTMLElement | null>,
   source: SourceReference,
-  onNavigate: (target: { anchor?: string | undefined; source: SourceReference }) => void,
+  onNavigate: (target: DocumentNavigationTarget) => void,
   onOpenExternal: (href: string) => Promise<boolean>,
 ) {
   const current = useRef({ source, onNavigate, onOpenExternal });
@@ -24,8 +25,14 @@ export function useDocumentLinks(
       const target = resolveDocumentLink(anchor.getAttribute('href') ?? '', callbacks.source);
       if (target.kind === 'anchor') {
         callbacks.onNavigate({ anchor: target.id, source: callbacks.source });
+      } else if (target.kind === 'phrase') {
+        callbacks.onNavigate({ phrase: target.phrase, source: callbacks.source });
       } else if (target.kind === 'source') {
-        callbacks.onNavigate({ anchor: target.anchor, source: target.source });
+        callbacks.onNavigate({
+          anchor: target.anchor,
+          phrase: target.phrase,
+          source: target.source,
+        });
       } else if (target.kind === 'external') {
         setFailed(false);
         void callbacks

@@ -1,3 +1,7 @@
+/**
+ * Composer microphone controls for local voice typing, including on-demand
+ * offline dictation model download progress, pause/resume, and recording state.
+ */
 import { Popover } from '@base-ui/react/popover';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useReducedMotion } from 'framer-motion';

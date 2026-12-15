@@ -508,7 +508,12 @@ runs the real-model smoke and a 77-second production-service continuity check
 x64, fitting the whole-job budget on slow Intel CPU runners. The upload window
 pauses at 60 queued frames, forcing native progress before Stop even for the
 shorter fixture; the five-minute final-tail deadline is unchanged.
-This does not establish packaged DLL loading, signing, or OS microphone access.
+Apple Silicon uses Metal for the direct native check. Add `--cpu` locally to
+exercise both checks on CPU when the session has no Metal device. This leaves
+the default CI backend unchanged. The continuous scenario reports worker RSS
+as `null` if the OS restricts process sampling. Transcript, rollover and spool
+assertions still run. The packaged smoke separately transcribes the recording
+using the shipped libraries. Microphone permission and capture need a human check.
 
 `pnpm profile:speech --model <path> --soak-minutes 60` repeats short native sessions
 for at least an hour of equivalent sample audio and reports memory periodically.

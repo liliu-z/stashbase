@@ -30,10 +30,11 @@ import { useRef, type CSSProperties, type KeyboardEvent, type MouseEvent } from 
 import { Button } from '@/components/ui/button';
 import { caretOffsetAtPoint } from '@/components/ui/inline-input';
 import { SidebarMenuAction } from '@/components/ui/sidebar-menu-action';
-import type { ViewerFormat } from '@/features/workspace/domain/tree';
 import {
+  fileExcludedFromSearch,
   fileIsRestricted,
   folderIsRestricted,
+  treeFileFormat,
   type TreeRow,
   type WorkspaceEntry,
 } from '@/features/workspace/domain/tree';
@@ -49,7 +50,7 @@ import { writeTreeDrag } from './file-tree-drop';
 const TREE_ROOT_INSET = 8;
 const TREE_LEVEL_INDENT = 26;
 
-const FILE_ICONS: Record<ViewerFormat, LucideIcon> = {
+const FILE_ICONS: Record<ReturnType<typeof treeFileFormat>, LucideIcon> = {
   audio: FileAudio,
   csv: FileSpreadsheet,
   docx: FileText,
@@ -59,6 +60,8 @@ const FILE_ICONS: Record<ViewerFormat, LucideIcon> = {
   json: FileJson2,
   md: FileText,
   pdf: FileType2,
+  spreadsheet: FileSpreadsheet,
+  subtitle: FileText,
   txt: FileText,
 };
 
@@ -90,23 +93,6 @@ export function rowIsRestricted(row: TreeRow): boolean {
   return row.node.type === 'folder' ? folderIsRestricted(row.node) : fileIsRestricted(row.node);
 }
 
-/** A workbook carries format `'generic'` on the wire yet opens as a
- *  worksheet preview and participates in Search and automatic Chat context
- *  (excluding Office lock files). */
-function rowIsSpreadsheet(row: TreeRow): boolean {
-  return (
-    row.node.type === 'file' &&
-    row.node.format === 'generic' &&
-    /\.(?:xlsx|ods)$/i.test(row.node.path) &&
-    !row.node.name.startsWith('~$')
-  );
-}
-
-/** A file excluded from Search and automatic Chat context. */
-function rowIsGeneric(row: TreeRow): boolean {
-  return row.node.type === 'file' && row.node.format === 'generic' && !rowIsSpreadsheet(row);
-}
-
 /** The run of a name a rename should offer for replacement: the stem ahead
  *  of a file's extension, or the whole name of a folder. */
 export function nameSelection(row: TreeRow): { end: number; start: number } {
@@ -125,21 +111,22 @@ interface RowDescription {
  *  preparation state that needs the user. */
 function rowLabel(row: TreeRow, { marker, revealLabel }: RowDescription): string {
   if (rowIsRestricted(row)) return `${row.node.name}, restricted, ${revealLabel}`;
-  if (rowIsGeneric(row)) return `${row.node.name}, ${GENERIC_LABEL}`;
+  if (row.node.type === 'file' && fileExcludedFromSearch(row.node))
+    return `${row.node.name}, ${GENERIC_LABEL}`;
   return marker ? `${row.node.name}, ${marker.title}` : row.node.name;
 }
 
 /** What the row says on hover; the full path when it has nothing else to say. */
 function rowTitle(row: TreeRow, { marker, revealLabel }: RowDescription): string {
   if (rowIsRestricted(row)) return revealLabel;
-  if (rowIsGeneric(row)) return GENERIC_TITLE;
+  if (row.node.type === 'file' && fileExcludedFromSearch(row.node)) return GENERIC_TITLE;
   return marker?.title ?? row.node.path;
 }
 
 /** The leading icon: a folder's disclosure state, or the file's format. */
 export function rowIcon(row: TreeRow, expanded: boolean): LucideIcon {
   if (row.node.type !== 'folder') {
-    return rowIsSpreadsheet(row) ? FileSpreadsheet : FILE_ICONS[row.node.format];
+    return FILE_ICONS[treeFileFormat(row.node)];
   }
   if (rowIsRestricted(row)) return Folder;
   return expanded ? ChevronDown : ChevronRight;

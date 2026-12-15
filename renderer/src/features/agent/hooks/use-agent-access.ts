@@ -41,12 +41,13 @@ export function useAgentAccess({
 }) {
   // `access` spans a held send; `attempt` spans one answer to it, so stopping
   // an answer ends that lane and nothing more: the send stays held.
-  const requestSignal = useRequestSignals<'access' | 'attempt'>();
+  const requestSignal = useRequestSignals<'access' | 'attempt' | 'stop'>();
   const activeId = useStore(runtime.store, (state) => state.activeId);
   const [open, setOpen] = useState(false);
   const [working, setWorking] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
   const [failureResetProvider, setFailureResetProvider] = useState(false);
+  const [accountRefused, setAccountRefused] = useState(false);
   /** When the answer started, and the step the service reports it is on. */
   const [startedAt, setStartedAt] = useState<number | null>(null);
   const [preparation, setPreparation] = useState<AgentPreparation | null>(null);
@@ -85,7 +86,7 @@ export function useAgentAccess({
     updatePreparation(null);
     if (request?.busy && !request.stopping && activePreparation?.step === 'sign-in') {
       const signInAttemptId = activePreparation.signInAttempt?.id;
-      const stopSignal = new AbortController().signal;
+      const stopSignal = requestSignal('stop');
       const stopping = signInAttemptId
         ? catalogRef.current.prepareAgent(request.snapshot.agent, 'stop', stopSignal, {
             signInAttemptId,
@@ -138,6 +139,7 @@ export function useAgentAccess({
       signal: requestSignal('access'),
     };
     setAgent(snapshot.agent);
+    setAccountRefused(false);
     setFailure(null);
     setFailureResetProvider(false);
     // StashBase Agent skips the intermediate confirmation dialog and opens
@@ -164,7 +166,7 @@ export function useAgentAccess({
     const signal = AbortSignal.any([request.signal, request.session.signal, attempt]);
     try {
       // Persist the explicit choice, keeping cancellation active across the write.
-      const selected = await runtime.chooseAgent(chosen);
+      const selected = await runtime.chooseAgent(chosen, 'access');
       signal.throwIfAborted();
       if (!selected || runtime.activeSession() !== request.session)
         throw new Error('Your agent choice could not be applied.');
@@ -219,6 +221,7 @@ export function useAgentAccess({
       // a failure that closed it would leave the reader guessing whether
       // their message went anywhere.
       setFailure(agentAccessFailure(error));
+      setAccountRefused(error instanceof AgentSetupRefused && Boolean(error.setup?.accountRefused));
       setFailureResetProvider(
         error instanceof AgentSetupRefused && error.setup?.retryAction === 'reset-provider',
       );
@@ -270,6 +273,14 @@ export function useAgentAccess({
     failure,
     needsSignIn,
     needsProviderReset,
+    accountRefused,
+    tryStashBase() {
+      const request = pending.current;
+      if (!request || request.busy || request.stopping) return false;
+      const queuedId = request.options?.queuedId;
+      cancel();
+      return runtime.tryStashBase(request.session, queuedId ? { queuedId } : undefined);
+    },
     send,
     confirm,
     cancel,

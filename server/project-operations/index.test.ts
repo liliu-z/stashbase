@@ -240,3 +240,23 @@ test('directory listing requires a path instead of exposing a virtual global roo
   await assert.rejects(operations.listDirectory(), /path required/);
   await assert.rejects(operations.listDirectory(''), /path required/);
 });
+
+test('Project Operations maps ENAMETOOLONG to 400 PATH_TOO_LONG without leaking raw host paths', async () => {
+  const longPath = `/Users/example/secret/${'长'.repeat(256)}.md`;
+  const fsError = Object.assign(
+    new Error(`ENAMETOOLONG: name too long, open '${longPath}'`),
+    { code: 'ENAMETOOLONG' },
+  );
+  const operations = createProjectOperations({
+    write: async () => { throw fsError; },
+  });
+  await assert.rejects(
+    operations.write({ path: longPath, content: 'hello' }),
+    (error: unknown) =>
+      error instanceof ProjectOperationError &&
+      error.status === 400 &&
+      error.code === 'PATH_TOO_LONG' &&
+      error.message === 'file path is too long for this filesystem' &&
+      !error.message.includes('/Users/example/secret'),
+  );
+});

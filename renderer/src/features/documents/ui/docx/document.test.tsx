@@ -74,6 +74,56 @@ describe('DOCX document', () => {
     rendered.client.clear();
   });
 
+  it('fits Word pages, isolating styles and skipping repeated headers when locating a source hit', async () => {
+    const rendered = renderDocument(
+      docxPreviewApi({
+        load: async () => ({
+          css: 'p.docx_heading1 { color: teal }',
+          html: `<div class="docx-wrapper"><section class="docx">
+          <header><p>Maple</p></header>
+          <article><p class="docx_heading1">Maple proposal</p>
+          <a href="notes.md">Notes</a></article></section></div>`,
+        }),
+      }),
+    );
+    const host = await screen.findByRole('article', { name: 'report.docx document content' });
+    const root = host.shadowRoot;
+    const sheet = root?.querySelector('style'); // dom-contract: Word CSS belongs to the shadow tree
+    expect(sheet?.textContent).toContain('color: teal');
+    expect(host.querySelector('style')).toBeNull(); // dom-contract: no stylesheet in the light DOM
+    await waitFor(() =>
+      expect(rendered.navigation.store.getState().outline.headings).toEqual([
+        expect.objectContaining({ level: 1, text: 'Maple proposal' }),
+      ]),
+    );
+    rendered.navigation.requestSearch('tab-1', {
+      query: 'Maple',
+      caseSensitive: false,
+      wholeWord: false,
+      occurrenceIndex: 0,
+    });
+    await waitFor(() =>
+      expect(rendered.navigation.store.getState().find).toMatchObject({
+        current: 2,
+        total: 2,
+      }),
+    );
+    expect(rendered.navigation.store.getState().searchNotice).toBeNull();
+    root?.querySelector('a')?.click(); // dom-contract: dispatch from inside the shadow tree
+    expect(rendered.onNavigate).toHaveBeenCalledWith({
+      source: { folderPath: '/project', path: 'documents/notes.md' },
+    });
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: 'Zoom in' }));
+    const pages = root?.querySelector<HTMLElement>('.word-pages'); // dom-contract: zoom scales the whole paper
+    expect(pages?.style.zoom).toBe('1.2');
+    await user.click(screen.getByRole('button', { name: 'Fit to width' }));
+    expect(pages?.style.zoom).toBe('1');
+    rendered.runtime.dispose();
+    rendered.navigation.dispose();
+    rendered.client.clear();
+  });
+
   it('keeps source identity visible and uses the prepared sandbox after direct failure', async () => {
     const api = docxPreviewApi({
       load: vi.fn<DocxPreviewPort['load']>(async () => Promise.reject(new Error('broken'))),

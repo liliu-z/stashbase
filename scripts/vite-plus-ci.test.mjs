@@ -51,26 +51,17 @@ test('source and release renderer builds use the same pinned Vite+ setup', () =>
 test('source CI runs the renderer checks before the application matrix', () => {
   const workflow = readWorkflow('.github/workflows/ci.yml');
   const steps = workflow.jobs?.['source-build']?.steps ?? [];
-  const runs = steps
-    .map((step) => step.run)
-    .filter((run) => typeof run === 'string')
-    .join('\n');
-
-  // The renderer is one CI step by design, so the local command and the
-  // workflow cannot drift. Asserting the eight commands it replaced would put
-  // that drift back; the gate list below is what proves they still run.
-  for (const command of ['pnpm test:toolchain', 'pnpm check:web', 'pnpm test:package-inputs']) {
-    assert.match(runs, new RegExp(command.replaceAll(':', '\\:')), `source CI omits ${command}`);
+  // Labels are for humans. Check execution order without pinning their wording.
+  const gates = ['pnpm install --frozen-lockfile', 'pnpm test:toolchain', 'pnpm check:web', 'pnpm test:package-inputs'];
+  let previous = -1;
+  for (const command of gates) {
+    const index = steps.findIndex(step => step.run === command);
+    assert.ok(index > previous, 'Missing or out of order in source CI: ' + command);
+    previous = index;
   }
-
-  const stepIndex = (name) => steps.findIndex((step) => step.name === name);
-  assert.ok(
-    stepIndex('Install dependencies') < stepIndex('Verify Vite+ inventory') &&
-      stepIndex('Verify Vite+ inventory') < stepIndex('Check supported renderer') &&
-      stepIndex('Check supported renderer') < stepIndex('Test renderer packaging input') &&
-      stepIndex('Test renderer packaging input') < stepIndex('Install Python sidecar dependencies'),
-    'source CI must fail replacement gates before entering the broader application matrix',
-  );
+  assert.ok(previous < steps.findIndex(step => step.id === 'python'));
+  const build = steps.find(step => step.id === 'services');
+  assert.match(build.run, /pnpm build:services\s*&&\s*node scripts\/packaging\/check-built-workers\.mjs/u);
 });
 
 test('the one renderer CI step still covers every replacement check', () => {
@@ -127,7 +118,9 @@ test('source validation builds each target once and reuses it for Electron smoke
   const commands = platforms.map((os) => [os, steps.filter((step) => {
     if (!step.if) return true;
     if (step.if === hostCheckCondition || step.if === dependencyCheckCondition) return true;
-    if (step.if === "${{ !cancelled() && steps.dependencies.outcome == 'success' && runner.os == 'Linux' }}") return os === 'Linux';
+    for (const target of platforms) {
+      if (step.if === `\${{ !cancelled() && steps.dependencies.outcome == 'success' && runner.os == '${target}' }}`) return os === target;
+    }
     if (step.if === "${{ !cancelled() && steps.toolchain.outcome == 'success' && runner.os != 'Linux' }}") return os !== 'Linux';
     if (step.if === `${smokeConditionPrefix}steps.renderer-linux.outcome == 'success' && runner.os == 'Linux' }}`) return os === 'Linux';
     if (step.if === `${smokeConditionPrefix}steps.renderer-native.outcome == 'success' && runner.os != 'Linux' }}`) return os !== 'Linux';
@@ -148,6 +141,15 @@ test('source validation builds each target once and reuses it for Electron smoke
       assert.equal(calls.filter((call) => call === name).length, complete ? 1 : 0, `${platform}: ${name}`);
     }
     assert.equal(calls.includes('test:renderer'), !complete, `${platform}: renderer behavior remains covered`);
+    for (const [name, target] of [
+      ['test:release-gate', 'Linux'], ['test:inventory', 'Linux'],
+      ['test:macos-signing', 'macOS'], ['test:windows-signing', 'Windows'],
+    ]) {
+      assert.equal(calls.includes(name), platform === 'local' || platform === target, `${platform}: ${name}`);
+    }
+    for (const name of ['test:updates', 'test:package-inputs', 'test:server', 'test:opencode:native']) {
+      assert.ok(calls.includes(name), `${platform}: ${name}`);
+    }
   }
 });
 
@@ -166,12 +168,26 @@ test('host failures do not skip later checks or turn the source job green', () =
   }
 });
 
-test('Windows packaging verification stays in the release workflow', () => {
+test('all four packaged targets gate publication without rebuilding installers on PRs', () => {
   const source = readWorkflow('.github/workflows/ci.yml').jobs['source-build'].steps;
   assert.ok(source.every((step) => !step.uses?.startsWith('msys2/')));
   assert.doesNotMatch(source.map((step) => step.run ?? '').join('\n'), /dist:win|build:python-sidecar/);
-  const release = readWorkflow('.github/workflows/release-windows.yml').jobs['windows-installer'].steps;
-  const runs = release.map((step) => step.run ?? '').join('\n');
-  assert.match(runs, /pnpm dist:win/);
-  assert.match(runs, /smoke-packaged-server\.mjs/);
+  const jobs = readWorkflow('.github/workflows/release.yml').jobs;
+  for (const [platform, jobName] of [
+    ['windows', 'windows-installer'], ['linux', 'linux-packages'], ['macos', 'macos-dmg'],
+  ]) {
+    assert.ok(jobs['publish-release'].needs.includes(platform));
+    const file = jobs[platform].uses.replace(/^\.\//, '');
+    const job = readWorkflow(file).jobs[jobName];
+    const mac = platform === 'macos';
+    if (mac) assert.deepEqual(job.strategy.matrix.include.map(item => item.arch).sort(), ['arm64', 'x64']);
+    const entry = mac ? 'scripts/publish-github-release.mjs --dry-run' : 'scripts/smoke-packaged-server.mjs';
+    const gate = job.steps.find(step => step.run?.includes(entry));
+    assert.ok(gate && !gate.if && !gate['continue-on-error'], platform + ' must run packaged acceptance');
+    assert.doesNotMatch(gate.run, /--skip-smoke/);
+    if (!mac) {
+      const build = job.steps.find(step => step.run === (platform === 'windows' ? 'pnpm dist:win' : 'pnpm dist:linux'));
+      assert.ok(build && job.steps.indexOf(build) < job.steps.indexOf(gate));
+    }
+  }
 });

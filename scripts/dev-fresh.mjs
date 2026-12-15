@@ -72,7 +72,7 @@ for (const sub of ["home", "data", "config"]) {
 }
 if (!fs.existsSync(workspace) && fs.existsSync(fixtureTemplate)) {
   fs.cpSync(fixtureTemplate, workspace, { recursive: true });
-  for (const doc of ["PLAYBOOK.md", "PLAYBOOK.zh.md"]) {
+  for (const doc of ["PLAYBOOK.md", "PLAYBOOK.zh.md", "SCENARIOS.md", "SCENARIOS.zh.md"]) {
     const src = path.join(fixtureRoot, doc);
     if (fs.existsSync(src)) fs.copyFileSync(src, path.join(workspace, doc));
   }

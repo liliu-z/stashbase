@@ -1,6 +1,7 @@
 /**
  * Keyword search request and occurrence row rendering.
  */
+
 import type { ReactNode } from 'react';
 
 import { CommandItem } from '@/components/ui/command-menu';
@@ -17,6 +18,7 @@ import {
   type ExactSearchResult,
 } from '@/features/retrieval/domain/exact-search';
 import type { DebouncedLane } from '@/features/retrieval/hooks/use-debounced-query';
+import { columnLabel } from '@/shared/domain/spreadsheet';
 
 import { rowLabel, SourceName } from './row';
 
@@ -43,7 +45,10 @@ interface ExactGroup {
 }
 
 function matchLocation(match: ExactSearchMatch): string {
-  if (match.sheet) return `${match.sheet} · Row ${match.line}`;
+  if (match.sheet) {
+    const address = match.column ? columnLabel(match.column - 1) + match.line : `Row ${match.line}`;
+    return `${match.sheet} · ${address}`;
+  }
   if (match.pdfPage) return `Page ${match.pdfPage}`;
   return `Line ${match.line}`;
 }
@@ -89,15 +94,22 @@ function exactRows(
 ): SearchRows {
   const groups = groupOccurrences(result, folderPath);
   const occurrences = groups.flatMap((group) => group.occurrences);
+  // The host also signals truncation when a workbook or file was only partly read.
+  let note = null;
+  // Never display totals from a result that included another workspace.
+  if (result.truncated && groups.length === result.files.length) {
+    note =
+      result.totalMatches > occurrences.length
+        ? `Showing the first results from ${result.totalMatches.toLocaleString()} matches.`
+        : 'Search incomplete. Some files or rows may not have been searched.';
+  }
   return {
     count: occurrences.length,
     intent: (index) => {
       const occurrence = occurrences[index];
       return occurrence ? exactSearchNavigationIntent(occurrence, request) : null;
     },
-    note: result.truncated
-      ? `Showing the first results from ${result.totalMatches.toLocaleString()} matches.`
-      : null,
+    note,
     render: (view) =>
       groups.map((group) => {
         const first = group.occurrences[0];

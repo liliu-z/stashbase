@@ -9,6 +9,7 @@ import type { UpdatePhaseName, UpdateStatus } from './update-status';
  *  the domain fails to compile here until this fixture names it too. */
 const STATUS: { readonly [Phase in UpdatePhaseName]: Extract<UpdateStatus, { phase: Phase }> } = {
   available: { phase: 'available', version: '2.1.0' },
+  'check-failed': { phase: 'check-failed' },
   checking: { phase: 'checking' },
   current: { phase: 'current' },
   downloading: { percent: 42, phase: 'downloading', version: '2.1.0' },
@@ -87,10 +88,9 @@ describe('updateOffer', () => {
       kind: 'primary',
       label: 'Open Microsoft Store',
     });
-    // A failed check and a failed install reach the same phase, and asking
-    // again is the one recovery that fits both.
     expect(updateOffer(STATUS.error).action).toEqual({ kind: 'check', label: 'Retry' });
     expect(phasesWhere((status) => updateOffer(status).action !== null)).toEqual([
+      'check-failed',
       'error',
       'ready',
       'store',

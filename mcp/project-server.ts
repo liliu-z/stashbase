@@ -17,7 +17,7 @@ import {
   ListToolsRequestSchema,
 } from '@modelcontextprotocol/sdk/types.js';
 import type { ProjectOperations } from '../server/project-operations/index.ts';
-import { parseProjectFileLineBound } from '../shared/project-files.ts';
+import { parseProjectReadWindow } from '../shared/project-files.ts';
 import { createHttpProjectOperations } from './project-operations-http.ts';
 import {
   isRetiredSearchMode,
@@ -141,11 +141,9 @@ export function createProjectMcpServer(opts: ProjectMcpServerOptions): Server {
     }
 
     if (req.params.name === 'read_file') {
-      const offset = parseProjectFileLineBound(args.offset, 'offset');
-      const limit = parseProjectFileLineBound(args.limit, 'limit');
       const result = await operations.read(
         filePathArg(args),
-        offset == null && limit == null ? undefined : { offset, limit },
+        parseProjectReadWindow(args),
         signal,
       );
       return {
@@ -219,7 +217,9 @@ function withMcpErrors(operations: ProjectOperations): ProjectOperations {
           const code = typeof (error as { code?: unknown })?.code === 'string'
             ? (error as { code: string }).code
             : undefined;
-          throw new Error(code ? `${code}: ${error instanceof Error ? error.message : String(error)}` : error instanceof Error ? error.message : String(error));
+          const message = error instanceof Error ? error.message : String(error);
+          const alreadyPrefixed = code !== undefined && message.startsWith(`${code}:`);
+          throw new Error(code && !alreadyPrefixed ? `${code}: ${message}` : message);
         }
       };
     },
@@ -240,7 +240,7 @@ function annotateSearchHitsForMcp(hits: unknown[]): unknown[] {
     if (/\.(?:xlsx|ods)$/i.test(fileName)) {
       return {
         ...obj,
-        read_hint: 'Use read_file on this workbook path; StashBase returns Markdown tables of its visible worksheets. startLine aligns with read_file offset; sheet and sheetRow identify the worksheet row.',
+        read_hint: 'Use read_file with this path, sheet and range to retrieve the matched cell. Widen the A1 range for context. If present, startLine also aligns with the default Markdown preview.',
       };
     }
     return hit;
@@ -279,9 +279,10 @@ const BUILTIN_TOOLS = [
         'Read a file from StashBase by absolute path ' +
         '(for example `/Users/me/notes/topic/note.md`). Markdown, HTML, JSON, and UTF-8 plain text return source text, ' +
         'including source code, configuration, dotfiles and extensionless files. ' +
-        'PDFs and DOCX return current prepared text. XLSX workbooks return their visible worksheets as ' +
+        'PDFs and DOCX return current prepared text. XLSX and ODS workbooks preview visible worksheets as ' +
         'Markdown tables with sheet names, column letters and row numbers; formula cells show the result ' +
-        'saved in the file and are not recalculated, and any rows or columns left out are stated. Images are visible in ' +
+        'saved in the file and are not recalculated. For cells outside the preview, pass sheet and range together, ' +
+        'e.g. sheet "Fees", range "B1001:D1010". Read larger areas in batches. Images are visible in ' +
         '`list_directory` and searchable through OCR evidence, but are not returned as bytes. ' +
         'Files omitted from `list_directory`, including code and dotfiles, can be read by their exact path. ' +
         'Supported legacy HTML and TXT encodings return read-only text. Binary sources and unsupported encodings are refused. ' +
@@ -295,6 +296,8 @@ const BUILTIN_TOOLS = [
         properties: {
           path: { type: 'string', description: 'Absolute file path under one of your folders.' },
           file_path: { type: 'string', description: 'Alias for path; accepted for Claude Read-style calls.' },
+          sheet: { type: 'string', description: 'Exact visible worksheet name. Use with range only.' },
+          range: { type: 'string', description: 'A1 cell or rectangle, up to 1000 rows by 64 columns per request. Do not combine with offset or limit.' },
           offset: { type: 'integer', minimum: 1, description: 'Optional 1-based line to start at. Defaults to the first line.' },
           limit: { type: 'integer', minimum: 1, description: 'Optional maximum number of lines to return. Defaults to the rest of the file.' },
         },
@@ -401,6 +404,7 @@ const BUILTIN_TOOLS = [
         'Content search is exact literal (keyword) matching over the project\'s current files and prepared text, ' +
         'so query with the words, names, identifiers, error codes, or phrases you expect in the text; matching filenames ' +
         'appear in `file_matches` even when file contents do not contain the query. ' +
+        'If `truncated` is true, some files, rows or matches may be missing. An empty result then cannot rule out a match. ' +
         'It needs no setup. `mode` may be omitted; the only mode is `keyword`. ' +
         'Every request searches one Folder. A Folder Chat may omit `folder` to use its bound Folder; ' +
         'External clients must pass an absolute root from `list_projects` as `folder`. ' +
@@ -408,7 +412,7 @@ const BUILTIN_TOOLS = [
         'The response `folder` reports the effective root. For finer control, `path_prefix` restricts hits to sources ' +
         'starting with that prefix (e.g. "/Users/me/notes/transcripts/"). Each hit returns the absolute file path, ' +
         'the matching content, and optional heading and source line range. PDF hits include a `read_hint`; use `read_file` on the PDF path to get ' +
-        'extracted Markdown. Read full text documents with `read_file`.',
+        'extracted Markdown. For XLSX and ODS pass the returned sheet and range to read_file. Read full text documents with `read_file`.',
       inputSchema: {
         type: 'object',
         properties: {

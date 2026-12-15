@@ -1,7 +1,7 @@
 import { parentPort, workerData } from 'node:worker_threads';
 import mammoth from 'mammoth';
 import sanitizeHtml from 'sanitize-html';
-import { docxSanitizePolicy } from '../shared/html-sanitization.ts';
+import { DOCX_STYLE_MAP, docxSanitizePolicy } from '../shared/html-sanitization.ts';
 
 interface DocxWorkerInput {
   docxPath: string | Uint8Array;
@@ -18,7 +18,7 @@ async function run(): Promise<void> {
     const result = await mammoth.convertToHtml(
       input,
       // Omit embedded images so derived text HTML stays compact under the 8 MiB ceiling.
-      { convertImage: () => Promise.resolve([]) } as unknown as Parameters<typeof mammoth.convertToHtml>[1],
+      { styleMap: DOCX_STYLE_MAP, convertImage: () => Promise.resolve([]) } as unknown as Parameters<typeof mammoth.convertToHtml>[1],
     );
     const html = sanitizeHtml(result.value, {
       ...sanitizePolicy,

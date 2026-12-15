@@ -67,6 +67,15 @@ test('the delimiter is the one that splits records consistently, and TSV is alwa
     assert.equal(table.kind === 'table' && table.delimiter, ';');
     assert.deepEqual(await rows(target), [['Produkt', 'Preis', 'Notiz'], ['A', '1,50', 'x; y'], ['B', '2,00', 'z']]);
   })();
+  await withFile('sales.csv', 'Client001;120,45\r\nClient002;-1.234,56\r\n', async (target) => {
+    assert.deepEqual(await rows(target), [['Client001', '120,45'], ['Client002', '-1.234,56']]);
+  })();
+  await withFile('totals.csv', '120,45;130,20\n240,60;250,35\n', async (target) => {
+    assert.deepEqual(await rows(target), [['120,45', '130,20'], ['240,60', '250,35']]);
+  })();
+  await withFile('labels.csv', 'Client001,one;two\nClient002,three;four\n', async (target) => {
+    assert.deepEqual(await rows(target), [['Client001', 'one;two'], ['Client002', 'three;four']]);
+  })();
   await withFile('tabs.csv', 'a\tb, c\n1\t2, 3\n', async (target) => {
     assert.deepEqual(await rows(target), [['a', 'b, c'], ['1', '2, 3']]);
   })();

@@ -17,6 +17,7 @@ const value = (key, fallback) => { const at = args.indexOf(key); return at < 0 ?
 const runs = Number(value('--runs', '2'));
 const soakMinutes = Number(value('--soak-minutes', '0'));
 const offline = args.includes('--offline');
+const cpu = args.includes('--cpu');
 if (!Number.isInteger(runs) || runs < 1 || runs > 10 || !Number.isFinite(soakMinutes) || soakMinutes < 0 || soakMinutes > 1440) throw new Error('Invalid speech profiling duration or run count.');
 
 async function child(modelPath) {
@@ -29,7 +30,8 @@ async function child(modelPath) {
   const pcm = new Float32Array(bytes.length / 2);
   for (let i = 0; i < pcm.length; i++) pcm[i] = bytes.readInt16LE(i * 2) / 32768;
   const start = performance.now();
-  const model = await TranscribeModel.load(modelPath, { backend: process.platform === 'darwin' && process.arch === 'arm64' ? 'metal' : 'cpu' });
+  const backend = !cpu && process.platform === 'darwin' && process.arch === 'arm64' ? 'metal' : 'cpu';
+  const model = await TranscribeModel.load(modelPath, { backend });
   const loadMs = performance.now() - start;
   const memory = [];
   try {
@@ -86,6 +88,7 @@ else {
     ...(args.includes('--verify-continuous') ? [['--import', 'tsx', fileURLToPath(new URL('./speech-continuous.mjs', import.meta.url)), '--child', '--model', model, '--minutes', '1.25']] : []),
   ];
   for (const arguments_ of launches) {
+    if (cpu) arguments_.push('--cpu');
     const processChild = spawn(electron, arguments_, { cwd: root, env: environment, stdio: 'inherit', windowsHide: true });
     const code = await new Promise((resolve) => {
       processChild.once('error', (error) => { console.error(error.message); resolve(1); });

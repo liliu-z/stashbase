@@ -433,7 +433,8 @@ async function searchableText(
     try {
       text = decodeDirectTextBytes(candidate.relative, slice);
     } catch {
-      return null;
+      // Count the bytes we scanned and warn that this table could not be searched.
+      return { text: null, cut: true, used: bytes.length };
     }
     const hasText = HAS_TEXT.test(text);
     if (!hasText && !cut) return null;
@@ -510,7 +511,7 @@ export async function grepFolder(query: string, folderRoot: string, options: Exa
       }
       documentsSeen += 1;
       bytesRead += fileSize;
-      const projected = await spreadsheetSearchRows(fileBytes, candidate.relative, options.signal);
+      const projected = await spreadsheetSearchRows(fileBytes, candidate.relative, text, options, GREP_BUDGET.maxMatches - matchesSeen);
       options.signal?.throwIfAborted();
       truncated ||= projected.truncated;
       const fileMatches: KeywordHitFile['matches'] = [];
@@ -527,7 +528,7 @@ export async function grepFolder(query: string, folderRoot: string, options: Exa
         if (kept.length === 0) continue;
         matchesSeen += kept.length;
         fileCount += kept.length;
-        const matchEntry = { ...snippet(entry.row, entry.text, mergeRanges(kept)), sheet: entry.sheet };
+        const matchEntry = { ...snippet(entry.row, entry.text, mergeRanges(kept)), sheet: entry.sheet, column: entry.column };
         if (entry.readLine != null) readLineByMatch.set(matchEntry, entry.readLine);
         fileMatches.push(matchEntry);
       }

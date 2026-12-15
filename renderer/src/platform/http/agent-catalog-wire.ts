@@ -36,6 +36,16 @@ export function parseRunningBootstrapWire(
   };
 }
 
+/** Optional sign-in link and attempt metadata carried by a running bootstrap. */
+export function runningBootstrapSignIn(
+  running: RunningBootstrapWire,
+): Pick<RunningBootstrapWire, 'signInAttempt' | 'signInUrl'> {
+  return {
+    ...(running.signInUrl ? { signInUrl: running.signInUrl } : {}),
+    ...(running.signInAttempt ? { signInAttempt: running.signInAttempt } : {}),
+  };
+}
+
 /** True when any runtime entry in a catalog response is still resolving
  *  version or upgrade metadata in the background. */
 export function hasPendingCatalogMetadata(wire: AgentsResponseWire): boolean {

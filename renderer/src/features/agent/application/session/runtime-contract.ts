@@ -22,7 +22,7 @@ import type { CapturedScope } from '@/shared/runtime/scope-guard';
 
 import type { AgentSendResult, AgentSessionEnvironment } from './dispatch';
 import type { AgentFilesChanged } from './files-changed';
-import type { AgentContinuationDraft, QueueEntry } from './prompts';
+import type { AgentContinuationDraft, FallbackRequest, QueueEntry } from './prompts';
 
 /** What one session operation was started under. */
 type AgentSessionScope = CapturedScope<AgentScope>;
@@ -70,6 +70,7 @@ export interface AgentSessionRuntime {
    *  needs keeping, or when the block is not a prompt. */
   editPrompt(blockId: string): boolean;
   continuationDraft(errorBlockId: string): AgentContinuationDraft | null;
+  fallbackDraft(request?: FallbackRequest): AgentContinuationDraft | null;
   seedContinuation(draft: AgentContinuationDraft): boolean;
   addContext(item: AgentContextItem): void;
   removeContext(key: string): void;

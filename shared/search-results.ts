@@ -35,6 +35,8 @@ export interface SearchHit {
   sheet?: string;
   /** For hits inside an XLSX or ODS workbook: 1-based worksheet row number. */
   sheetRow?: number;
+  /** A1 range to pass to read_file together with sheet. */
+  range?: string;
   /** Kept for response compatibility; keyword hits carry 0. */
   score: number;
 }

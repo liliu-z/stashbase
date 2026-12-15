@@ -31,6 +31,13 @@ import {
 } from '../folder.ts';
 import { filesystemPath } from '../filesystem-path.ts';
 import { publishStagedImport, recoverInterruptedPublication } from '../import-publication.ts';
+import {
+  executeLocalImportAsync,
+  inspectLocalImportAsync,
+  preflightImportEntriesAsync,
+  type ImportPreflightEntry,
+  type LocalImportItemRequest,
+} from '../local-import.ts';
 import { queueConvertibleSource } from '../conversion-dispatch.ts';
 import { isRetrievalEligiblePath } from '../indexable.ts';
 import { noteTreeChanged } from '../watcher.ts';
@@ -83,6 +90,154 @@ async function resolveUploadFolder(explicitFolder: string): Promise<string> {
 
 export function mount(app: express.Express): void {
   cleanupStaleUploads();
+
+  app.post('/api/upload/preflight', async (req, res) => {
+    const body = (req.body ?? {}) as {
+      folder?: unknown;
+      dir?: unknown;
+      entries?: unknown;
+    };
+    const explicitFolder = typeof body.folder === 'string' && body.folder.trim() ? body.folder.trim() : '';
+    let folderAbs: string;
+    try {
+      folderAbs = await resolveUploadFolder(explicitFolder);
+    } catch (err) {
+      sendResolveFolderError(res, err);
+      return;
+    }
+    const dir = typeof body.dir === 'string' ? body.dir.trim() : '';
+    if (!Array.isArray(body.entries)) {
+      res.status(400).json({ error: 'entries must be an array' });
+      return;
+    }
+    const entries: ImportPreflightEntry[] = [];
+    for (const raw of body.entries) {
+      if (!raw || typeof raw !== 'object') {
+        res.status(400).json({ error: 'invalid preflight entry' });
+        return;
+      }
+      const record = raw as { kind?: unknown; name?: unknown };
+      if ((record.kind !== 'file' && record.kind !== 'folder') || typeof record.name !== 'string') {
+        res.status(400).json({ error: 'invalid preflight entry' });
+        return;
+      }
+      entries.push({ kind: record.kind, name: record.name });
+    }
+    try {
+      const conflicts = await preflightImportEntriesAsync(folderAbs, dir, entries);
+      res.json({ conflicts });
+    } catch (err: unknown) {
+      sendLocalImportError(res, err);
+    }
+  });
+
+  app.post('/api/upload/local-preflight', async (req, res) => {
+    const body = (req.body ?? {}) as {
+      folder?: unknown;
+      dir?: unknown;
+      sourcePaths?: unknown;
+    };
+    const explicitFolder = typeof body.folder === 'string' && body.folder.trim() ? body.folder.trim() : '';
+    let folderAbs: string;
+    try {
+      folderAbs = await resolveUploadFolder(explicitFolder);
+    } catch (err) {
+      sendResolveFolderError(res, err);
+      return;
+    }
+    const dir = typeof body.dir === 'string' ? body.dir.trim() : '';
+    if (!Array.isArray(body.sourcePaths) || !body.sourcePaths.every((p) => typeof p === 'string')) {
+      res.status(400).json({ error: 'sourcePaths must be a string array' });
+      return;
+    }
+    const controller = new AbortController();
+    const abort = () => controller.abort(new Error('preflight request closed'));
+    const abortOnClose = () => { if (!res.writableEnded) abort(); };
+    req.once('aborted', abort);
+    res.once('close', abortOnClose);
+    try {
+      const result = await inspectLocalImportAsync({
+        folderRoot: folderAbs,
+        parentPath: dir,
+        sourcePaths: body.sourcePaths,
+        signal: controller.signal,
+      });
+      res.json(result);
+    } catch (err: unknown) {
+      if (!controller.signal.aborted) sendLocalImportError(res, err);
+    } finally {
+      req.removeListener('aborted', abort);
+      res.removeListener('close', abortOnClose);
+    }
+  });
+
+  app.post('/api/upload/local-import', async (req, res) => {
+    const body = (req.body ?? {}) as {
+      folder?: unknown;
+      dir?: unknown;
+      items?: unknown;
+    };
+    const explicitFolder = typeof body.folder === 'string' && body.folder.trim() ? body.folder.trim() : '';
+    let folderAbs: string;
+    try {
+      folderAbs = await resolveUploadFolder(explicitFolder);
+    } catch (err) {
+      sendResolveFolderError(res, err);
+      return;
+    }
+    const dir = typeof body.dir === 'string' ? body.dir.trim() : '';
+    if (!Array.isArray(body.items)) {
+      res.status(400).json({ error: 'items must be an array' });
+      return;
+    }
+    const items: LocalImportItemRequest[] = [];
+    for (const raw of body.items) {
+      if (!raw || typeof raw !== 'object') {
+        res.status(400).json({ error: 'invalid import item' });
+        return;
+      }
+      const record = raw as { sourcePath?: unknown; targetName?: unknown };
+      if (typeof record.sourcePath !== 'string') {
+        res.status(400).json({ error: 'invalid import item' });
+        return;
+      }
+      if (record.targetName !== undefined && typeof record.targetName !== 'string') {
+        res.status(400).json({ error: 'invalid targetName' });
+        return;
+      }
+      items.push({
+        sourcePath: record.sourcePath,
+        ...(record.targetName !== undefined ? { targetName: record.targetName } : {}),
+      });
+    }
+    const controller = new AbortController();
+    const abort = () => controller.abort(new Error('upload request closed'));
+    const abortOnClose = () => { if (!res.writableEnded) abort(); };
+    req.once('aborted', abort);
+    res.once('close', abortOnClose);
+    try {
+      const result = await executeLocalImportAsync({
+        folderRoot: folderAbs,
+        parentPath: dir,
+        items,
+        signal: controller.signal,
+      });
+      res.json({
+        paths: result.paths,
+        skippedSymlinks: result.skippedSymlinks,
+      });
+      for (const { abs, rel } of result.toConvert) {
+        try { queueConvertibleSource(abs, rel, { urgency: 'interactive' }); }
+        catch (err: unknown) { log.warn(`local-import: conversion kickoff failed for ${rel}:`, err); }
+      }
+    } catch (err: unknown) {
+      if (!controller.signal.aborted) sendLocalImportError(res, err);
+    } finally {
+      req.removeListener('aborted', abort);
+      res.removeListener('close', abortOnClose);
+    }
+  });
+
   app.post('/api/upload', (req, res, next) => {
     uploadParser.array('files', 500)(req, res, (err: unknown) => {
       if (err) {
@@ -158,6 +313,29 @@ function processIsAlive(pid: number): boolean {
   } catch (err: unknown) {
     return (err as NodeJS.ErrnoException)?.code === 'EPERM';
   }
+}
+
+function sendResolveFolderError(res: express.Response, err: unknown): void {
+  const code = (err as { code?: unknown })?.code;
+  if (code === 'FOLDER_NOT_FOUND') {
+    res.status(404).json({ error: 'folder not found', code: 'FOLDER_NOT_FOUND' });
+    return;
+  }
+  if (code === 'NO_FOLDER') {
+    res.status(412).json({ error: 'no folder open', code: 'NO_FOLDER' });
+    return;
+  }
+  res.status(400).json({ error: errorMessage(err) });
+}
+
+function sendLocalImportError(res: express.Response, err: unknown): void {
+  const status = typeof (err as { status?: unknown })?.status === 'number'
+    ? (err as { status: number }).status
+    : 400;
+  const code = typeof (err as { code?: unknown })?.code === 'string'
+    ? (err as { code: string }).code
+    : undefined;
+  res.status(status).json({ error: errorMessage(err), ...(code ? { code } : {}) });
 }
 
 function sendUploadError(res: express.Response, err: unknown): void {

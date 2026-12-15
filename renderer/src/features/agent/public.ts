@@ -32,5 +32,6 @@ export { subscribeDesktopSessions, focusDesktopSession } from './application/des
 export { createScheduledTasksAdapter } from './infrastructure/scheduled-tasks-api';
 export { createShortcutsAdapter } from './infrastructure/prompt-shortcuts-api';
 export type { ShortcutsPort, ScheduledTasksPort } from './application/ports';
+export { refreshScheduledTasks } from './hooks/use-scheduled-tasks';
 
 export { useReferencedPassages } from './hooks/use-referenced-passages';

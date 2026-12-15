@@ -56,7 +56,9 @@ export function droppedFilesMessage(refused: readonly Refused[]): string {
     );
   }
   if (named('directory').length > 0) {
-    sentences.push('Folders cannot open here. To use a whole folder, open it as a project.');
+    sentences.push(
+      'Folders cannot open here. Drop a folder on Files to copy it into this project, or open it as a project.',
+    );
   }
   const failed = [...named('unavailable'), ...named('no-project')];
   if (failed.length === 1) sentences.push(`${failed[0]} could not be opened.`);

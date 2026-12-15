@@ -32,6 +32,7 @@ import {
   appendStreamingBlock,
   appendToolOutput,
   finishTool,
+  markClosingReplyOutcome,
   recordFileChange,
   recordTurnChanges,
   replyToolPermission,
@@ -85,28 +86,38 @@ export function transitionAgentSession(
   action: AgentSessionAction,
 ): AgentSessionState {
   switch (action.kind) {
-    case 'connect':
+    case 'connect': {
+      const wasActive = agentTurnIsActive(state.connection);
       return {
         ...state,
         ...returnSteers(state),
-        queuePaused: state.queuePaused || agentTurnIsActive(state.connection),
-        delivery: agentTurnIsActive(state.connection) ? 'unknown' : state.delivery,
+        queuePaused: state.queuePaused || wasActive,
+        delivery: wasActive ? 'unknown' : state.delivery,
         connection: { attempt: action.attempt, kind: 'connecting' },
+        transcript: wasActive
+          ? settlePendingTools(state.transcript, 'cancelled')
+          : state.transcript,
       };
-    case 'schedule-reconnect':
+    }
+    case 'schedule-reconnect': {
+      const wasActive = agentTurnIsActive(state.connection);
       return {
         ...state,
         preparingPrompt: null,
         ...restorePreparingDraft(state),
         ...returnSteers(state),
         queuePaused: true,
-        delivery: agentTurnIsActive(state.connection)
+        delivery: wasActive
           ? 'unknown'
           : state.delivery === 'preparing'
             ? 'failed'
             : state.delivery,
         connection: { attempt: action.attempt, kind: 'reconnecting' },
+        transcript: wasActive
+          ? settlePendingTools(state.transcript, 'cancelled')
+          : state.transcript,
       };
+    }
     case 'ready':
       return { ...state, connection: { kind: 'live', turn: null } };
     case 'schedule-reattach': {
@@ -131,6 +142,10 @@ export function transitionAgentSession(
         // A send that reached `delivery` is no longer holding a composer
         // snapshot; only the clear action may leave one available to restore.
         preparingDraft: null,
+        transcript:
+          state.delivery === 'unknown' && action.value === 'stopped'
+            ? markClosingReplyOutcome(settlePendingTools(state.transcript, 'cancelled'), 'stopped')
+            : state.transcript,
       };
     case 'pause-queue':
       return { ...state, queuePaused: action.paused };
@@ -369,7 +384,10 @@ export function transitionAgentSession(
               ? 'failed'
               : state.delivery,
         connection,
-        transcript: settlePendingTools(state.transcript, 'error'),
+        transcript: settlePendingTools(
+          state.transcript,
+          agentTurnIsActive(state.connection) ? 'cancelled' : 'error',
+        ),
       };
     }
     case 'begin-restore':

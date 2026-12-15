@@ -5,9 +5,11 @@ import {
   createAgentSessionRuntime,
   type AgentSessionRuntime,
 } from '@/features/agent/application/session-runtime';
+import { DEFAULT_AGENT_ID } from '@/features/agent/domain/agent-catalog';
 import type { AgentHistoryEntry } from '@/features/agent/domain/conversation-history';
 import {
   agentScopesEqual,
+  agentSessionIsBusy,
   agentSessionIsUnstarted,
   scopeForWindowFolder,
   UNTITLED_CHAT_TITLE,
@@ -37,6 +39,7 @@ type AgentWorkspaceScope = { readonly folderPath: string | null };
 
 interface MountedAgentSession {
   followsWindow: boolean;
+  temporaryAgent?: boolean;
   runtime: AgentSessionRuntime;
   unsubscribe(): void;
 }
@@ -154,13 +157,43 @@ export function createAgentWorkspaceRuntime({
     preferences: projectAgents.store,
     async loadPreferences() {
       if (!preferencesPort || !(await projectAgents.load()) || disposed) return;
-      for (const { runtime: session } of sessions.values()) {
-        projectAgents.apply(session);
+      for (const mounted of sessions.values()) {
+        if (!mounted.temporaryAgent) projectAgents.apply(mounted.runtime);
       }
     },
-    async chooseAgent(agent) {
+    tryStashBase(source, request) {
+      if (disposed || runtime.activeSession() !== source) return false;
+      const state = source.store.getState();
+      if (
+        state.agent === DEFAULT_AGENT_ID ||
+        state.draftLocked ||
+        agentSessionIsBusy(state) ||
+        state.delivery === 'unknown' ||
+        state.connection.kind === 'retired' ||
+        state.connection.kind === 'disposed'
+      )
+        return false;
+      let target = source;
+      if (!request && agentSessionIsUnstarted(state)) {
+        if (!source.changeAgent(DEFAULT_AGENT_ID)) return false;
+        projectAgents.seedRuntimeChoices(source);
+        source.requestComposerFocus();
+      } else {
+        const draft = source.fallbackDraft(request);
+        if (!draft) return false;
+        target = runtime.newChat(DEFAULT_AGENT_ID, state.scope);
+        if (!target.seedContinuation(draft)) return false;
+      }
+      const mounted = sessions.get(target.id);
+      if (mounted) mounted.temporaryAgent = true;
+      return true;
+    },
+    async chooseAgent(agent, reason) {
       const session = runtime.activeSession();
       const before = session.store.getState();
+      const mounted = sessions.get(session.id);
+      // Signing in to a one-off chat is not a new project preference.
+      if (reason === 'access' && mounted?.temporaryAgent && agent === before.agent) return true;
       if (!(await projectAgents.select(before.scope, agent)) || disposed) return false;
       const current = session.store.getState();
       if (
@@ -169,6 +202,7 @@ export function createAgentWorkspaceRuntime({
         !agentScopesEqual(current.scope, before.scope)
       )
         return false;
+      if (mounted) mounted.temporaryAgent = false;
       if (agent !== current.agent && !session.changeAgent(agent))
         runtime.newChat(agent, current.scope);
       else if (agent !== current.agent) projectAgents.seedRuntimeChoices(session);
@@ -253,6 +287,7 @@ export function createAgentWorkspaceRuntime({
           ? blank
           : mountSession(id, agent, nextScope, followsCurrentFolder);
       mounted.followsWindow = followsCurrentFolder;
+      mounted.temporaryAgent = false;
       projectAgents.seed(mounted.runtime);
       store.setState((state) => activateAgentTab(state, id), true);
       return mounted.runtime;

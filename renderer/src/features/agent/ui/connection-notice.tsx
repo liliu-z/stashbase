@@ -1,3 +1,7 @@
+/**
+ * Connection and runtime repair notices rendered above the composer when an
+ * agent session disconnects, fails, or requires authentication or an update.
+ */
 import { useEffect, useState } from 'react';
 
 import { Button } from '@/components/ui/button';

@@ -1,6 +1,6 @@
 /** Presents shaped conversation blocks in order, with day breaks and a quiet
  *  action row for settled prompts and replies. */
-import { Fragment, memo, useCallback, useEffect, useMemo, useState } from 'react';
+import { Fragment, memo, useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 
 import { Button } from '@/components/ui/button';
 import { ChatMessage } from '@/components/ui/chat-message';
@@ -47,6 +47,7 @@ export interface PendingFollowUp {
 }
 
 interface TranscriptDecisions {
+  alternative?: { blockId: string; content: ReactNode } | undefined;
   onPermission(
     toolUseId: string,
     permissionId: string,
@@ -71,6 +72,45 @@ function formatRetryStatusLabel(retry: AgentTurnRetryStatus, now: number): strin
   return prefix ? `${prefix} ${action}` : action;
 }
 
+const SLOW_WAIT_THRESHOLD_MS = 20_000;
+
+function activeTurnProgressKey(blocks: readonly AgentTranscriptBlock[]): string {
+  const last = blocks.at(-1);
+  if (!last) return '0';
+  switch (last.kind) {
+    case 'assistant':
+    case 'thinking':
+      return `${blocks.length}:${last.id}:${last.text.length}`;
+    case 'tool':
+      return `${blocks.length}:${last.id}:${last.status}:${last.result?.length ?? 0}`;
+    default:
+      return `${blocks.length}:${last.id}:${last.kind}`;
+  }
+}
+
+function WaitingTurnIndicator({
+  progressKey,
+  showInitial,
+}: {
+  progressKey: string;
+  showInitial: boolean;
+}) {
+  const [slow, setSlow] = useState(false);
+  useEffect(() => {
+    setSlow(false);
+    const timer = setTimeout(() => setSlow(true), SLOW_WAIT_THRESHOLD_MS);
+    return () => clearTimeout(timer);
+  }, [progressKey]);
+  if (!showInitial && !slow) return null;
+  return (
+    <ThinkingIndicator
+      className="px-0"
+      {...(slow ? { label: 'Still waiting for a response… You can stop and retry anytime.' } : {})}
+      size="compact"
+    />
+  );
+}
+
 function RetryStatusIndicator({ retry }: { retry: AgentTurnRetryStatus }) {
   const [now, setNow] = useState(() => Date.now());
   const nextAt = retry.nextAt;
@@ -93,6 +133,7 @@ const TranscriptBlock = memo(function TranscriptBlock({
   canSwitchToTurbo,
   closing,
   editable,
+  alternative,
   modelRefresh,
   now,
   onEditPrompt,
@@ -188,6 +229,7 @@ const TranscriptBlock = memo(function TranscriptBlock({
   if (block.kind === 'error') {
     return (
       <TurnFailure
+        alternative={alternative?.content}
         block={block}
         modelRefresh={modelRefresh}
         onContinueInNewChat={onContinueInNewChat}
@@ -218,6 +260,7 @@ const TranscriptBlock = memo(function TranscriptBlock({
 
 export const AgentTranscript = memo(function AgentTranscript({
   activeTurn,
+  alternative,
   blocks,
   canFoldProcess,
   canSwitchToTurbo,
@@ -240,6 +283,7 @@ export const AgentTranscript = memo(function AgentTranscript({
   runtimeUpdate,
   signedIn,
   sourceFor,
+  stopped = false,
   transientFile,
 }: TranscriptDecisions & {
   activeTurn: boolean;
@@ -275,6 +319,8 @@ export const AgentTranscript = memo(function AgentTranscript({
   projectPathFor?: ((path: string) => string | null) | undefined;
   /** The workspace source behind a changed path, or null when it is not one. */
   sourceFor?: ((path: string) => SourceReference | null) | undefined;
+  /** The latest turn stopped before completing and carries no error card. */
+  stopped?: boolean | undefined;
   /** The File behind a sent upload, when this session still holds it. */
   transientFile?: ((path: string) => File | undefined) | undefined;
 }) {
@@ -318,6 +364,19 @@ export const AgentTranscript = memo(function AgentTranscript({
       : null;
   const tail = blocks.at(-1);
   const narrated = liveGroup !== null || (tail?.kind === 'tool' && tail.status === 'awaiting');
+  const lastTurn = turns.at(-1);
+  const lastTurnFinal = lastTurn?.finalId
+    ? blocks.find((block) => block.id === lastTurn.finalId)
+    : undefined;
+  const showStopped =
+    !activeTurn &&
+    stopped &&
+    lastTurn !== undefined &&
+    !lastTurn.completed &&
+    tail?.kind !== 'error' &&
+    tail?.kind !== 'notice' &&
+    (lastTurnFinal === undefined ||
+      (lastTurnFinal.kind === 'assistant' && lastTurnFinal.turnOutcome === 'stopped'));
   const renderGroup = (group: TranscriptGroup, suppressChangedFiles = false) =>
     group.kind === 'activity' ? (
       <AgentActivityGroup
@@ -338,6 +397,7 @@ export const AgentTranscript = memo(function AgentTranscript({
         <div className="flex min-w-0 flex-col" data-notification-block-id={group.id} tabIndex={-1}>
           <TranscriptBlock
             block={group}
+            alternative={group.id === alternative?.blockId ? alternative : undefined}
             canSwitchToTurbo={canSwitchToTurbo}
             closing={closing.has(group.id)}
             editable={group.id === editableId}
@@ -391,8 +451,17 @@ export const AgentTranscript = memo(function AgentTranscript({
           key={`${retryStatus.attempt ?? 0}:${retryStatus.nextAt ?? 'static'}`}
           retry={retryStatus}
         />
+      ) : activeTurn && !(tail?.kind === 'tool' && tail.status === 'awaiting') ? (
+        <WaitingTurnIndicator progressKey={activeTurnProgressKey(blocks)} showInitial={!narrated} />
       ) : (
-        activeTurn && !narrated && <ThinkingIndicator className="px-0" size="compact" />
+        showStopped && (
+          <p
+            className="border-l border-border pl-3 text-caption text-muted-foreground"
+            role="status"
+          >
+            Stopped
+          </p>
+        )
       )}
       {pending.map((prompt) => (
         <div className="flex min-w-0 flex-col opacity-60" key={prompt.id}>

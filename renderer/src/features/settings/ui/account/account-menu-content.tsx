@@ -15,7 +15,11 @@ import { MenuItem } from '@/components/ui/menu-item';
 import type { AgentRuntimePort } from '@/features/settings/application/ports';
 import { agentAllowanceQuery } from '@/features/settings/application/queries';
 import type { HostedAccount } from '@/features/settings/domain/account';
-import { formatCredits } from '@/features/settings/domain/agent-allowance';
+import {
+  creditPercentLabel,
+  monthlyCreditPercent,
+  formatCredits,
+} from '@/features/settings/domain/agent-allowance';
 import type { AgentAllowance } from '@/features/settings/domain/agent-catalog';
 import { useAccountView } from '@/features/settings/hooks/account-context';
 import { ProgressBar } from '@/features/settings/ui/rows';
@@ -23,7 +27,6 @@ import type { IconComponentProps } from '@/lib/icon-context';
 import { useSize } from '@/lib/size-context';
 import { cn } from '@/lib/utils';
 import { useWindowFocus } from '@/shared/runtime/use-window-focus';
-import { clamp } from '@/shared/utils/clamp';
 
 import { AccountAvatar } from './account-avatar';
 
@@ -73,7 +76,7 @@ export function AccountMenuContent({
   side,
 }: AccountMenuContentProps) {
   const sizeClasses = useSize();
-  const percent = allowance ? clamp(Math.round(allowance.remainingPercent), 0, 100) : null;
+  const percent = allowance ? monthlyCreditPercent(allowance) : null;
   const bonus = allowance?.creditBreakdown?.bonus.availableCredits;
 
   return (
@@ -105,7 +108,7 @@ export function AccountMenuContent({
             Monthly base credits
           </span>
           <span className="text-muted-foreground">
-            {percent !== null ? `${percent}%` : creditsError ? 'Unavailable' : '…'}
+            {percent !== null ? creditPercentLabel(percent) : creditsError ? 'Unavailable' : '…'}
           </span>
         </span>
         {percent !== null && (
@@ -114,6 +117,7 @@ export function AccountMenuContent({
             aria-valuemax={100}
             aria-valuemin={0}
             aria-valuenow={percent}
+            aria-valuetext={creditPercentLabel(percent)}
             className="mt-1.5"
             role="meter"
           >

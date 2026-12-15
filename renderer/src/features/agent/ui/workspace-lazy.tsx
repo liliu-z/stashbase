@@ -17,6 +17,7 @@ import { SurfaceBoundary } from '@/shared/runtime/surface-boundary';
 export interface AgentWorkspaceProps {
   catalog: AgentCatalogPort;
   accountSignedIn?: boolean;
+  creditOffer?: { kind: 'sign-in' | 'available' | 'exhausted'; label: string } | null;
   /** Whether the pane draws its own name row with the conversation's actions
    *  (default true). False while the Chat has the whole card: the titlebar
    *  names the chat then, and the Chats panel beside it manages the history

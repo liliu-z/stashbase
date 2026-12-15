@@ -23,10 +23,12 @@ fi
 
 mkdir -p "$TARGET_DIR"
 cp -R "$SCRIPT_DIR/template/." "$TARGET_DIR/"
-cp "$SCRIPT_DIR/PLAYBOOK.md" "$TARGET_DIR/PLAYBOOK.md"
-if [ -f "$SCRIPT_DIR/PLAYBOOK.zh.md" ]; then
-  cp "$SCRIPT_DIR/PLAYBOOK.zh.md" "$TARGET_DIR/PLAYBOOK.zh.md"
-fi
+for guide in PLAYBOOK SCENARIOS; do
+  cp "$SCRIPT_DIR/$guide.md" "$TARGET_DIR/$guide.md"
+  if [ -f "$SCRIPT_DIR/$guide.zh.md" ]; then
+    cp "$SCRIPT_DIR/$guide.zh.md" "$TARGET_DIR/$guide.zh.md"
+  fi
+done
 printf 'stashbase-manual-test-workspace\n' > "$TARGET_DIR/$SENTINEL"
 
 echo "Prepared clean manual test workspace at: $TARGET_DIR"

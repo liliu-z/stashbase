@@ -20,7 +20,8 @@ import { hasNoExtractableText } from './indexable.ts';
 import { htmlToPlaintext } from './html-plaintext.ts';
 
 const log = logger('docx');
-const DOCX_COMPLETE_MARKER = '<!-- stashbase-docx-conversion: complete -->';
+// v1 output omitted review comments. Let normal discovery refresh those files.
+export const DOCX_COMPLETE_MARKER = '<!-- stashbase-docx-conversion: complete v2 -->';
 const DOCX_CONVERSION_TIMEOUT_MS = 60_000;
 
 type DocxWorkerMessage =

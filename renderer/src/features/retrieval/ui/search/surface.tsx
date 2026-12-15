@@ -94,6 +94,7 @@ export function SearchSurface({
     return exactSearchLane(exactApi, folderPath, trimmedQuery);
   }, [exactApi, folderPath, queryTooLong, trimmedQuery]);
   const run = useDebouncedQuery({
+    active,
     cancelKey: retrievalQueryKeys.all,
     delayMs,
     lane,
@@ -107,7 +108,14 @@ export function SearchSurface({
   const notice = indexWarningNotice(indexWarning);
   const preparationLine = preparationReadinessLine(preparation, readyCount);
 
-  useEffect(() => setActiveIndex(0), [folderPath, query, run.data]);
+  useEffect(() => {
+    setActiveIndex(0);
+    setNavigationFailure(false);
+  }, [folderPath, query, run.data]);
+
+  useEffect(() => {
+    if (searching) setNavigationFailure(false);
+  }, [searching]);
 
   useEffect(() => {
     if (!active) return;
@@ -220,7 +228,9 @@ export function SearchSurface({
       )}
 
       {lane && !searching && run.isSuccess && count === 0 && (
-        <StatusLine>No exact matches.</StatusLine>
+        <StatusLine>
+          {rows?.note ? 'No matches in the content searched.' : 'No exact matches.'}
+        </StatusLine>
       )}
 
       {count > 0 && (

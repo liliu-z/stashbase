@@ -11,6 +11,7 @@ import type { DocumentNavigationRuntime } from '@/features/documents/application
 import type { DocumentAsset } from '@/features/documents/application/ports';
 import { resolveDocumentLink } from '@/features/documents/domain/link-target';
 import { LinkFailureNotice } from '@/features/documents/ui/link-failure-notice';
+import type { DocumentNavigationTarget } from '@/features/documents/ui/source/viewer';
 import { cn } from '@/lib/utils';
 import type { SourceReference } from '@/shared/domain/source-reference';
 
@@ -56,7 +57,7 @@ export interface SandboxedHtmlFrameProps {
   active: boolean;
   name: string;
   navigation: DocumentNavigationRuntime;
-  onNavigate(target: { anchor?: string | undefined; source: SourceReference }): void;
+  onNavigate(target: DocumentNavigationTarget): void;
   onOpenExternal(href: string): Promise<boolean>;
   /** Called once a page loading behind another is ready to replace it. */
   onReady?: (() => void) | undefined;
@@ -156,8 +157,9 @@ export function SandboxedHtmlFrame({
       if (link.type === 'stashbase-nav') {
         const target = resolveDocumentLink(link.href, source);
         if (target.kind === 'anchor') onNavigate({ anchor: target.id, source });
+        else if (target.kind === 'phrase') onNavigate({ phrase: target.phrase, source });
         else if (target.kind === 'source') {
-          onNavigate({ anchor: target.anchor, source: target.source });
+          onNavigate({ anchor: target.anchor, phrase: target.phrase, source: target.source });
         }
         return;
       }

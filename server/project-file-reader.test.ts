@@ -7,7 +7,7 @@ import test from 'node:test';
 import { clearRecord, markCancelled, markFailed } from './conversion-status.ts';
 import { maybeConvert } from './conversion.ts';
 import { derivedNoteFor, registerDerivedSource } from './derived-store.ts';
-import { derivedHtmlPathForDocx } from './docx.ts';
+import { DOCX_COMPLETE_MARKER, derivedHtmlPathForDocx } from './docx.ts';
 import { registerProjectFolderAsync } from './folder.ts';
 import { agentContextFile, applyLineRange, readProjectFile } from './project-file-reader.ts';
 import { registerAttributedAgentSession, unregisterAttributedAgentSession } from './agent-session-registry.ts';
@@ -52,7 +52,7 @@ test('prepared reads expose only source identity and require current complete ou
       const derived = format === 'docx' ? derivedHtmlPathForDocx(source) : derivedNoteFor(source);
       fs.mkdirSync(path.dirname(derived), { recursive: true });
       fs.writeFileSync(derived, format === 'docx'
-        ? '<p>prepared document</p>\n<!-- stashbase-docx-conversion: complete -->'
+        ? `<p>prepared document</p>\n${DOCX_COMPLETE_MARKER}`
         : 'prepared document\n<!-- stashbase-pdf-conversion: complete -->');
       const completed = fs.readFileSync(derived, 'utf8');
       const context = await agentContextFile(source);

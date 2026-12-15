@@ -87,12 +87,15 @@ describe('exact search lane', () => {
     expect(lower.key).not.toEqual(upper.key);
   });
 
-  it('says how many matches were left out only when the daemon truncated', async () => {
+  it('distinguishes hidden matches from incomplete search coverage', async () => {
     const plain = await fetchRows(result());
     expect(plain.rows.note).toBeNull();
 
     const cut = await fetchRows(result({ totalMatches: 12_500, truncated: true }));
     expect(cut.rows.note).toBe('Showing the first results from 12,500 matches.');
+
+    const partial = await fetchRows(result({ files: [], totalMatches: 0, truncated: true }));
+    expect(partial.rows.note).toContain('Search incomplete');
   });
 
   it('keeps an answer about another folder away from the reader', async () => {
@@ -234,12 +237,12 @@ describe('exact search navigation intents', () => {
     });
   });
 
-  it('carries worksheet location and renders Sheet · Row for spreadsheet matches', async () => {
+  it('shows the worksheet and A1 address and passes the same cell to the grid', async () => {
     const { rows } = await fetchRows(
       result({
         files: [
           file({
-            matches: [match({ line: 4, sheet: 'Notes', text: 'Second sheet' })],
+            matches: [match({ line: 1001, column: 65, sheet: 'Notes', text: 'Second sheet' })],
             source: { folderPath: FOLDER, path: 'data/model.xlsx' },
           }),
         ],
@@ -249,12 +252,13 @@ describe('exact search navigation intents', () => {
 
     renderRows(rows);
 
-    expect(screen.getByText('Notes · Row 4')).not.toBeNull();
+    expect(screen.getByText('Notes · BM1001')).not.toBeNull();
     expect(rows.intent(0)).toEqual({
       source: { folderPath: FOLDER, path: 'data/model.xlsx' },
       target: {
         caseSensitive: true,
-        line: 4,
+        line: 1001,
+        column: 65,
         occurrenceIndex: 0,
         query: 'Second',
         sheet: 'Notes',

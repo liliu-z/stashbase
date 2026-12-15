@@ -14,6 +14,7 @@ import type {
   AgentFilesChanged,
   AgentSessionRuntime,
 } from '@/features/agent/application/session-runtime';
+import type { FallbackRequest } from '@/features/agent/application/session/prompts';
 import type { AgentUsageEvent } from '@/features/agent/application/session/usage';
 import type { VoiceTypingPorts } from '@/features/agent/application/speech-port';
 import type { AgentScopeEnvironment } from '@/features/agent/domain/context';
@@ -27,7 +28,9 @@ export interface AgentWorkspaceRuntime {
   readonly store: StoreApi<AgentWorkspaceState>;
   readonly preferences: ReturnType<typeof createProjectAgents>['store'];
   loadPreferences(): Promise<void>;
-  chooseAgent(agent: AgentId): Promise<boolean>;
+  chooseAgent(agent: AgentId, reason?: 'access'): Promise<boolean>;
+  /** Switch only this draft or seed a fresh chat for review. Never submit it. */
+  tryStashBase(source: AgentSessionRuntime, request?: FallbackRequest): boolean;
   activate(id: string): void;
   visit(direction: -1 | 1): void;
   activeSession(): AgentSessionRuntime;

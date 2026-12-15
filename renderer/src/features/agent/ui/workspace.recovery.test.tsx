@@ -15,6 +15,74 @@ import { registerWorkspaceCleanup, renderWorkspace } from './workspace.harness';
 registerWorkspaceCleanup();
 
 describe('Agent workspace recovery', () => {
+  it('copies only the refused request to a StashBase draft, keeping the original queue and preference', async () => {
+    const { port, listeners, sent } = agentSessionPort();
+    const context = agentContextPort();
+    const { runtime } = renderWorkspace(port, undefined, context);
+    await agentGateLifted();
+    const source = runtime.activeSession();
+    const attachment = new File(['image'], 'fees.png', { type: 'image/png' });
+    await act(async () => {
+      await runtime.chooseAgent('codex');
+      source.start();
+      const host = listeners[0];
+      host?.onEvent({ kind: 'ready' });
+      await source.sendPrompt('Private earlier request');
+      host?.onEvent({ kind: 'text', delta: 'Earlier reply' });
+      host?.onEvent({ kind: 'turn-ended', isError: false });
+      await source.attachFiles([attachment]);
+      await source.sendPrompt('Check the fees');
+      source.setQueue([{ id: 'later', text: 'Later request' }]);
+      source.setDraft('My next draft');
+      host?.onEvent({ kind: 'failed', failure: 'quota', message: 'Usage limit reached' });
+      host?.onEvent({ kind: 'turn-ended', isError: true });
+    });
+    const log = within(screen.getByRole('log'));
+    expect(await log.findByText('25% of monthly credits left')).not.toBeNull();
+    await userEvent.click(log.getByRole('button', { name: 'Try StashBase Agent' }));
+    const next = runtime.activeSession();
+    expect(next.id).not.toBe(source.id);
+    expect(next.store.getState()).toMatchObject({
+      agent: 'stashbase',
+      draft: 'Check the fees',
+      skill: null,
+      transcript: [],
+      queuedPrompts: [],
+      context: [{ kind: 'transient', path: '/tmp/attach/fees.png' }],
+    });
+    expect(next.fileForTransient('/tmp/attach/fees.png')).toBe(attachment);
+    expect(context.upload).toHaveBeenCalledOnce();
+    expect(runtime.preferredAgent(source.store.getState().scope)).toBe('codex');
+    expect(source.store.getState()).toMatchObject({
+      agent: 'codex',
+      draft: 'My next draft',
+      queuePaused: true,
+      queuedPrompts: [{ text: 'Later request' }],
+    });
+    expect(sent.filter((command) => command.kind === 'prompt')).toHaveLength(2);
+  });
+
+  it.each([
+    ['codex', 'rate-limit'],
+    ['claude', 'network'],
+    ['stashbase', 'allowance-exhausted'],
+  ] as const)('skips the alternative for %s with %s', async (agent, failure) => {
+    const { port, listeners } = agentSessionPort();
+    const { runtime } = renderWorkspace(port);
+    await agentGateLifted();
+    await act(async () => {
+      await runtime.chooseAgent(agent);
+      const source = runtime.activeSession();
+      source.start();
+      listeners[0]?.onEvent({ kind: 'ready' });
+      await source.sendPrompt('Check my notes');
+      listeners[0]?.onEvent({ kind: 'failed', failure, message: 'Controlled refusal' });
+      listeners[0]?.onEvent({ kind: 'turn-ended', isError: true });
+    });
+    expect(screen.getByText('Controlled refusal')).not.toBeNull();
+    expect(screen.queryByRole('button', { name: 'Try StashBase Agent' })).toBeNull();
+  });
+
   it('continues a size-limited chat with an editable draft and the original attachment', async () => {
     const { port, listeners, sent } = agentSessionPort();
     const context = agentContextPort();
@@ -131,6 +199,7 @@ describe('Agent workspace recovery', () => {
         });
         listeners[0]?.onClose();
       });
+      expect(await screen.findByRole('button', { name: 'Try StashBase Agent' })).not.toBeNull();
       await userEvent.click(await screen.findByRole('button', { name: 'Sign in' }));
       expect(within(screen.getByRole('log')).queryByText('Keep my first message')).toBeNull();
       expect(onOpenAgentSettings).toHaveBeenCalledOnce();
@@ -264,6 +333,7 @@ describe('Agent workspace recovery', () => {
     await waitFor(() =>
       expect(within(card).getByRole('button', { name: 'Sign in' })).not.toBeNull(),
     );
+    expect(within(card).getByRole('button', { name: 'Try StashBase Agent' })).not.toBeNull();
     // Closing Settings without signing in reads readiness again, and the
     // refusal it still reports keeps the card asking.
     setSettingsOpen(true);
@@ -276,6 +346,7 @@ describe('Agent workspace recovery', () => {
     modelQueryPending = true;
     setSettingsOpen(false);
     expect(await within(card).findByText(/^You are signed in again\./u)).not.toBeNull();
+    expect(within(card).queryByRole('button', { name: 'Try StashBase Agent' })).toBeNull();
     expect(within(card).queryByRole('button', { name: 'Sign in' })).toBeNull();
     expect(sent.filter((command) => command.kind === 'prompt')).toHaveLength(1);
   });
@@ -365,5 +436,37 @@ describe('Agent workspace recovery', () => {
     expect(session.store.getState().queuePaused).toBe(true);
     expect(sent.filter((command) => command.kind === 'prompt')).toHaveLength(1);
     expect(screen.queryByRole('button', { name: 'Reconnect' })).toBeNull();
+  });
+
+  it('settles pending tools and shows Stopped below tool calls after an interrupted connection returns', async () => {
+    const { port, listeners } = agentSessionPort();
+    const { runtime } = renderWorkspace(port);
+    await agentGateLifted();
+    const session = runtime.activeSession();
+    await act(async () => {
+      session.start();
+      listeners[0]?.onEvent({ kind: 'ready' });
+      await session.sendPrompt('Inspect the folder');
+      listeners[0]?.onEvent({ kind: 'turn-started' });
+      listeners[0]?.onEvent({
+        kind: 'tool-started',
+        id: 't1',
+        name: 'Read',
+        input: { path: 'notes.md' },
+      });
+      listeners[0]?.onClose();
+    });
+    expect(screen.getByText('Outcome unknown')).not.toBeNull();
+    expect(session.store.getState().transcript.find((block) => block.id === 't1')).toMatchObject({
+      status: 'cancelled',
+    });
+
+    await userEvent.click(screen.getByRole('button', { name: 'Reconnect and review' }));
+    act(() => listeners[1]?.onEvent({ kind: 'ready' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Reviewed, continue' }));
+
+    const log = screen.getByRole('log');
+    expect(within(log).getByRole('status').textContent).toBe('Stopped');
+    expect(within(log).queryByText(/Read notes\.md…/u)).toBeNull();
   });
 });

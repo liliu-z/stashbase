@@ -97,14 +97,17 @@ function resolveProjectAbs(raw: unknown): string {
   return filesystemPath.absolute(value);
 }
 
-export async function normalizeProjectFilePath(raw: unknown): Promise<ProjectPath> {
+export async function normalizeProjectFilePath(raw: unknown, intent: 'canonical' | 'move-target' = 'canonical'): Promise<ProjectPath> {
   const requestedAbs = resolveProjectAbs(raw);
   const folderRoot = await requireRegisteredRootForPath(requestedAbs);
   assertProjectPath(requestedAbs);
   const requestedRel = await filesystemPath.relativeAsync(folderRoot, requestedAbs);
-  const folderRel = requestedRel == null
-    ? null
-    : await filesystemPath.canonicalRelativeAsync(folderRoot, requestedRel);
+  // Canonicalizing the final component of a move would turn a case-only
+  // rename into a successful no-op on a case-insensitive volume.
+  const canonicalize = intent === 'move-target'
+    ? filesystemPath.canonicalCreatableRelativeAsync
+    : filesystemPath.canonicalRelativeAsync;
+  const folderRel = requestedRel == null ? null : await canonicalize(folderRoot, requestedRel);
   if (folderRel == null || folderRel === '') {
     throw routeError('path must include a file path, not just the folder root', 400, 'FILE_PATH_REQUIRED');
   }

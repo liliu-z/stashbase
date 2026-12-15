@@ -529,3 +529,98 @@ it('shows live retry countdown in place of Thinking and stays visible after acti
     vi.useRealTimers();
   }
 });
+
+it('transitions Thinking to an explicit slow-wait message after 20s without progress and resets on new output', () => {
+  vi.useFakeTimers();
+  try {
+    const { rerender } = render(
+      <AgentTranscript
+        activeTurn
+        blocks={[{ id: 'u1', kind: 'user', text: 'Summarize the report' }]}
+        onOpenExternal={vi.fn()}
+        onPermission={vi.fn(() => true)}
+        onRetry={vi.fn(() => true)}
+      />,
+    );
+    expect(screen.getByRole('status').textContent).toContain('Thinking');
+    act(() => {
+      vi.advanceTimersByTime(20_000);
+    });
+    expect(screen.getByRole('status').textContent).toContain(
+      'Still waiting for a response… You can stop and retry anytime.',
+    );
+
+    rerender(
+      <AgentTranscript
+        activeTurn
+        blocks={[
+          { id: 'u1', kind: 'user', text: 'Summarize the report' },
+          { id: 't1', input: { path: 'report.pdf' }, kind: 'tool', name: 'Read', status: 'done' },
+        ]}
+        onOpenExternal={vi.fn()}
+        onPermission={vi.fn(() => true)}
+        onRetry={vi.fn(() => true)}
+      />,
+    );
+    expect(screen.queryByRole('status')).toBeNull();
+    act(() => {
+      vi.advanceTimersByTime(20_000);
+    });
+    expect(screen.getByRole('status').textContent).toContain(
+      'Still waiting for a response… You can stop and retry anytime.',
+    );
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it('shows a Stopped status line below tool calls for a stopped turn, without duplicating notices or completed replies', () => {
+  const { rerender } = render(
+    <AgentTranscript
+      activeTurn={false}
+      blocks={[
+        { id: 'u1', kind: 'user', text: 'Check files' },
+        { id: 't1', input: { path: 'a.md' }, kind: 'tool', name: 'Read', status: 'done' },
+      ]}
+      onOpenExternal={vi.fn()}
+      onPermission={vi.fn(() => true)}
+      onRetry={vi.fn(() => true)}
+      stopped
+    />,
+  );
+  expect(screen.getByRole('status').textContent).toBe('Stopped');
+
+  // Replayed notice already states that the turn stopped: do not duplicate.
+  rerender(
+    <AgentTranscript
+      activeTurn={false}
+      blocks={[
+        { id: 'u1', kind: 'user', text: 'Check files' },
+        { id: 't1', input: { path: 'a.md' }, kind: 'tool', name: 'Read', status: 'done' },
+        { id: 'n1', kind: 'notice', text: 'Stopped before finishing.' },
+      ]}
+      onOpenExternal={vi.fn()}
+      onPermission={vi.fn(() => true)}
+      onRetry={vi.fn(() => true)}
+      stopped
+    />,
+  );
+  expect(screen.queryByRole('status')).toBeNull();
+  expect(screen.getByText('Stopped before finishing.')).not.toBeNull();
+
+  // A completed prior turn stays clean when a subsequent preparing send is cancelled.
+  rerender(
+    <AgentTranscript
+      activeTurn={false}
+      blocks={[
+        { id: 'u1', kind: 'user', text: 'Check files' },
+        { id: 'a1', kind: 'assistant', text: 'All done.', turnOutcome: 'completed' },
+      ]}
+      onOpenExternal={vi.fn()}
+      onPermission={vi.fn(() => true)}
+      onRetry={vi.fn(() => true)}
+      stopped
+    />,
+  );
+  expect(screen.queryByRole('status')).toBeNull();
+});

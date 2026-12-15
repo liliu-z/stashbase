@@ -22,6 +22,7 @@ const exactSearchMatchSchema = z
   .object({
     line: z.number().int().positive(),
     pdfPage: z.number().int().positive().optional(),
+    column: z.number().int().positive().optional(),
     sheet: z.string().min(1).max(256).optional(),
     ranges: z.array(exactSearchRangeSchema).max(256),
     text: z.string().max(16_384),

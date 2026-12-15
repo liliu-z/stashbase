@@ -1,5 +1,5 @@
-# Incoming Folder Pack — Note
+# September invitation reconciliation
 
-Part of the `incoming-pack/` subfolder fixture for testing directory drag-and-drop / nested folder copy and cancellation behavior.
+Noor, the two rows in the invitation export split the September total by recipient. The summary covers the same invitations. Please check that the figures reconcile before using either file.
 
-Marker: `drop-pack-note-token`.
+Iris · `drop-pack-note-token`

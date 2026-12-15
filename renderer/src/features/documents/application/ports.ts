@@ -12,7 +12,10 @@ import type {
   DocumentTextSaveResult,
   DocumentTextSource,
 } from '@/features/documents/domain/document';
-import type { GenericFilePreview } from '@/features/documents/domain/generic-preview';
+import type {
+  GenericFilePreview,
+  SpreadsheetView,
+} from '@/features/documents/domain/generic-preview';
 import type { DelimitedTablePage } from '@/features/documents/domain/table';
 import {
   featureErrorClass,
@@ -46,7 +49,11 @@ export interface DocumentSourcePort {
 }
 
 export interface GenericFilePreviewPort {
-  load(source: SourceReference, signal: AbortSignal): Promise<GenericFilePreview>;
+  load(
+    source: SourceReference,
+    signal: AbortSignal,
+    view?: SpreadsheetView,
+  ): Promise<GenericFilePreview>;
 }
 
 /** Why a dropped file did not open in place. */
@@ -98,7 +105,8 @@ export interface DocumentAssetPort {
   load(source: SourceReference, signal: AbortSignal): Promise<DocumentAsset>;
 }
 
-interface DocxPreview {
+export interface DocxPreview {
+  css?: string;
   html: string;
 }
 

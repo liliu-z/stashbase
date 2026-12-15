@@ -17,6 +17,8 @@ import type {
 export interface FindMatchSurface<TMatch> {
   /** Every match for `query` in the surface's live content, in reading order. */
   collect(query: string, options: FindOptions): TMatch[];
+  /** Some surfaces repeat content that project search does not count. */
+  isSourceMatch?: ((match: TMatch) => boolean) | undefined;
   /** Shows the whole match set, distinguishing the match under the cursor. */
   present?(matches: readonly TMatch[], active: TMatch | null): void;
   /** Brings the match under the cursor into view and selects it. */
@@ -63,7 +65,7 @@ export function createFindMatchCursor<TMatch>(surface: FindMatchSurface<TMatch>)
     return show(true);
   };
 
-  return {
+  const controller: FindMatchCursor = {
     close() {
       cursor = -1;
       matches = [];
@@ -87,4 +89,16 @@ export function createFindMatchCursor<TMatch>(surface: FindMatchSurface<TMatch>)
       return recompute(false, true);
     },
   };
+  const { isSourceMatch } = surface;
+  if (isSourceMatch) {
+    controller.locateTarget = (target) => {
+      query = target.query;
+      options = target;
+      matches = query ? surface.collect(query, options) : [];
+      let remaining = target.occurrenceIndex;
+      cursor = matches.findIndex((match) => isSourceMatch(match) && remaining-- === 0);
+      return { ...show(true), located: cursor >= 0 };
+    };
+  }
+  return controller;
 }

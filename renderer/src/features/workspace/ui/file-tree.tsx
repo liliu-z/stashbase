@@ -65,6 +65,9 @@ export interface FileTreeProps {
   api: FilesPort;
   /** Import from the menu, and desktop files dropped onto a folder. */
   importFiles?: FileImportAction | undefined;
+  /** Called after a create, rename, move, or delete succeeds so sibling
+   *  features can invalidate project-scoped caches. */
+  onFilesChanged?: (() => void) | undefined;
   /** Opens a source. A click browses, which opens a preview; a double click,
    *  and a file the tree just created, ask for a tab that stays. */
   onOpenSource?: ((source: SourceReference, options?: TreeOpenOptions) => void) | undefined;
@@ -94,6 +97,7 @@ export function FileTree({
   hiddenFiles,
   importFiles,
   onChooseAnotherFolder,
+  onFilesChanged,
   onOpenSource,
   onReprocess,
   onScopeLost,
@@ -108,6 +112,7 @@ export function FileTree({
   const reveal = useReveal(runtime, api);
   const clipboard = useTreeClipboard(runtime.scope.folder.path);
   const operations = useFileOperations(runtime, api, {
+    onFilesChanged,
     onOpenSource,
     mutateSources,
   });
@@ -140,6 +145,15 @@ export function FileTree({
   }, [files.error, onScopeLost, runtime]);
 
   useEffect(() => resetRoving(), [resetRoving, runtime.scope.generation]);
+
+  /** Folders already expanded on the previous render, so external files
+   *  returning to an already-open folder appear immediately without a
+   *  collapse/expand height animation race. */
+  const previouslyExpandedRef = useRef<Readonly<Record<string, true>>>({});
+  const previouslyExpanded = previouslyExpandedRef.current;
+  useEffect(() => {
+    previouslyExpandedRef.current = tree.expanded;
+  }, [tree.expanded]);
 
   const items = useMemo(() => treeItems(renderedRows, naming), [naming, renderedRows]);
   const nodes = useMemo(() => nestTreeItems(items), [items]);
@@ -290,7 +304,8 @@ export function FileTree({
             <AnimatePresence initial={false}>
               {node.children.length > 0 && (
                 <TreeGroup
-                  appear={!page.opened.includes(folder)}
+                  appear={!page.opened.includes(folder) && !previouslyExpanded[folder]}
+                  childCount={node.children.length}
                   key={folder}
                   onSettle={bumpLayout}
                   reduceMotion={reduceMotion}

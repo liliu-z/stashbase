@@ -10,6 +10,10 @@
 *.icns binary
 *.pdf binary
 *.xlsx binary
+*.ods binary
 *.docx binary
-# Encoding/line-ending manual test fixture (must preserve UTF-8 BOM + CRLF).
+*.pptx binary
+# Preserve original export line endings and any BOM in the manual fixtures.
 scripts/fixtures/manual-test/template/project-a/notes.html -text
+scripts/fixtures/manual-test/template/project-a/sources/fees-nl.csv -text whitespace=cr-at-eol
+scripts/fixtures/manual-test/template/project-b/sources/walkthrough-rough.srt -text whitespace=cr-at-eol

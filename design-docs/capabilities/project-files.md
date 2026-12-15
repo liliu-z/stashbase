@@ -12,11 +12,12 @@ access and editing capabilities explicit per surface.
 |---|---|---|---|
 | Markdown | Read/edit; new drafts use Markdown | Source text | Read/write source |
 | Plain text (`.txt`) | Read; edit valid UTF-8 | Decoded source text | Read; write valid UTF-8 |
+| Subtitles (`.srt`, `.vtt`) | Read-only text | UTF-8 source lines including timestamps (`notes` category) | Read/write UTF-8 source by exact path |
 | JSON | Read-only outline, or source text editing | Source text | Read/write source |
 | HTML | Preview; authored forms edit an associated JSON file | Extracted from decoded HTML in memory | Read raw HTML; write valid UTF-8 |
 | PDF | Source preview | Prepared Markdown | Read prepared text |
 | Image | Source preview | Prepared OCR text | Native attachments depend on runtime; MCP does not return image bytes |
-| DOCX | Sanitized preview with prepared fallback | Prepared HTML | Read prepared text |
+| DOCX | Local, sanitized page view with zoom and saved page breaks, then simplified and prepared fallbacks | Prepared HTML including referenced Word comments, excluding running headers and footers | Read prepared text |
 | CSV/TSV | Table, or source text editing up to 8 MiB | Delimited source text (`data` category) | Read/write source |
 | XLSX/ODS | Read-only worksheet preview | Visible worksheet cell text (`data` category) | Read worksheet tables through `read_file` |
 | Audio/video | Playback when supported, otherwise open externally | None | None |
@@ -34,9 +35,9 @@ owns preparation.
   retaining source undo history; empty, invalid, or oversized JSON opens in
   Source with the reason.
 - **PDF & images:** PDF keeps zoomed page geometry and selectable text with
-  bounded raster resolution; keyword search jumps to the page and occurrence
-  overriding saved scroll position. Images fit the pane initially and support
-  zoom/scroll.
+  bounded raster resolution; keyword search and document/chat `#:~:text=`
+  citation links jump to the matching page and passage overriding saved scroll
+  position. Images fit the pane initially and support zoom/scroll.
 
 ## Shared Rules and Differences
 
@@ -55,7 +56,8 @@ owns preparation.
   paths (`.git`, `.stashbase`, aliases) before cancelling preparation or
   mutating disk, serialize overlapping moves, and update Markdown/HTML links and
   companion folders safely (identifying skipped files; refusing shared/occupied
-  companion targets). Entry menus offer system file-manager reveal and full/relative
+  companion targets). A case-only rename keeps the requested filename on disk,
+  including when the source name is at the filesystem length limit. Entry menus offer system file-manager reveal and full/relative
   path copy.
 - **Visibility & external refresh:** project config directories (`.agents`,
   `.claude`, `.codex`, `.github`, `.vscode`) show by default even with hidden
@@ -65,10 +67,15 @@ owns preparation.
   Files lists metadata only (never downloading cloud-only placeholders). While
   visible, the tree polls periodically and refreshes on focus/visibility without
   disturbing open documents.
-- **Import vs attachment:** importing into Files creates project copies
-  (no-clobber naming, partial retry for refused files, rejecting dropped
-  folders). Chat attachments stay temporary context and never become project
-  files automatically.
+- **Import vs attachment:** importing into Files accepts files, folders, and
+  mixed drops (preserving hierarchy on desktop via local disk staging with
+  cancellation and rollback, skipping symlinks / `.git` / `.DS_Store`, refusing
+  system/home/self-contained folders, and confirming broad personal or large
+  folders >3,000 items). Non-colliding imports proceed directly; colliding
+  names prompt once (editable new name for a single item, or **Keep both** /
+  **Cancel** for a batch) with atomic no-clobber publication. Chat attachments
+  stay temporary context (files only) and never become project files
+  automatically.
 
 ## HTML Forms
 
@@ -102,14 +109,20 @@ owns preparation.
 
 - CSV, TSV, XLSX, and ODS open as virtualized tables with sticky headers and
   coordinates.
-- **CSV / TSV:** auto-detects delimiter (TSV is always tab), streams large UTF-8
+- **CSV / TSV:** auto-detects delimiter (TSV is always tab). When a comma and
+  semicolon split CSV rows equally consistently, decimal amounts such as
+  `120,45;130,20` favor the semicolon. Streams large UTF-8
   files up to 512 MiB read-only as tables, supports **Table / Source** text
   editing up to 8 MiB preserving unchanged-line endings, explains non-UTF-8
   encoding remedies, and participates in `data` keyword search.
-- **XLSX / ODS:** read-only multi-sheet preview displaying saved formula results
-  (no recalculation) with explicit cell/row/size bounds; `read_file` returns
-  derived Markdown tables from the same bounded parse, and `data` keyword search
-  jumps directly to the matching sheet and row.
+- **XLSX / ODS:** scroll visible worksheets on demand. Show saved formula
+  results without recalculation and keep hidden worksheets out of all reads.
+  Initial previews include up to 1,000 rows and 64 columns on the first 20
+  visible sheets. Search and Find can reach later cells. Workbook hits identify
+  the sheet, row and column. Agent hits include an A1 `range` for `read_file`
+  with `sheet`, independently of Markdown line windows. Read at most 1,000 rows
+  by 64 columns per request. Report incomplete searches even on zero matches
+  when a parser or search budget stops the scan.
 - **Selection:** cell/row/column selection supports TSV **Copy** and **Ask
   agent** passage binding (refusing oversized selections rather than truncating).
 

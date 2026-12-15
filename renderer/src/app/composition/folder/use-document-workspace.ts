@@ -1,6 +1,7 @@
 import { useQueryClient } from '@tanstack/react-query';
 import { useCallback, useEffect, useRef } from 'react';
 
+import { refreshScheduledTasks } from '@/features/agent/public';
 import {
   createDocumentQueryScope,
   prepareDocument,
@@ -9,12 +10,14 @@ import {
   type DocumentUsageEvent,
   type DocumentTabsRuntime,
 } from '@/features/documents/public';
+import { refreshFolderSearch } from '@/features/retrieval/public';
 import {
   fileIsRestricted,
   type WorkspaceListing,
   type WorkspaceRuntime,
   type WorkspaceSessionController,
 } from '@/features/workspace/public';
+import { SCHEDULE_FILE_NAME } from '@/protocols/http/scheduled-tasks';
 import { useScopedRuntime } from '@/shared/runtime/use-scoped-runtime';
 
 export function useDocumentWorkspace(
@@ -51,7 +54,19 @@ export function useDocumentWorkspace(
           }
         : {}),
       createId,
-      createQueries: (scope) => createDocumentQueryScope(queryClient, scope),
+      createQueries: (scope) => {
+        const base = createDocumentQueryScope(queryClient, scope);
+        return {
+          ...base,
+          replaceSource: (source) => {
+            base.replaceSource(source);
+            void refreshFolderSearch(queryClient, scope.source.folderPath);
+            if (scope.source.path === SCHEDULE_FILE_NAME) {
+              void refreshScheduledTasks(queryClient, scope.source.folderPath);
+            }
+          },
+        };
+      },
       folderPath: path,
       generation: generation ?? 0,
       restored: restoredFolder

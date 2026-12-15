@@ -6,6 +6,7 @@ import type { AgentRuntimeAction } from '@/features/settings/domain/agent-runtim
 import { useAccountView } from '@/features/settings/hooks/account-context';
 import { useAgentRuntimes } from '@/features/settings/hooks/use-agent-runtimes';
 import { useDefaultAccessMode } from '@/features/settings/hooks/use-default-access-mode';
+import { AccountSignInActions } from '@/features/settings/ui/account/account-row';
 import { PresetChoice } from '@/features/settings/ui/appearance/preset-choice';
 import {
   SettingsGroup,
@@ -131,22 +132,7 @@ export function AgentRuntimesPanel({
               runtime={stashbaseRuntime}
               trailOverride={
                 stashbaseNeedsSignIn ? (
-                  <div className="flex items-center gap-2">
-                    <Button
-                      disabled={account.busy || account.account === null}
-                      loading={account.signInPending}
-                      onClick={() => account.signIn('settings')}
-                      size="compact"
-                      variant="tertiary"
-                    >
-                      Sign in
-                    </Button>
-                    {account.canStopWaiting && (
-                      <Button onClick={account.stopWaiting} size="compact" variant="ghost">
-                        Cancel
-                      </Button>
-                    )}
-                  </div>
+                  <AccountSignInActions account={account} />
                 ) : (
                   <Button size="compact" variant="tertiary" onClick={onOpenAccount}>
                     Manage account

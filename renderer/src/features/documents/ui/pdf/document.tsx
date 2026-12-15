@@ -3,19 +3,15 @@
  * remembered on the document runtime, and Find is served by pdf.js text
  * content rather than the DOM.
  */
-import { Maximize2, Minus, Plus } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 
-import {
-  ViewerToolbar,
-  ViewerToolbarButton,
-  ViewerToolbarValue,
-} from '@/components/ui/viewer-toolbar';
+import { ViewerToolbar, ViewerToolbarValue } from '@/components/ui/viewer-toolbar';
 import type { DocumentRuntime } from '@/features/documents/application/document-runtime';
 import type { DocumentNavigationRuntime } from '@/features/documents/application/navigation-runtime';
 
 import './document.css';
 import type { DocumentAsset } from '@/features/documents/application/ports';
+import { DocumentZoom, MAX_SCALE, MIN_SCALE } from '@/features/documents/ui/document-zoom';
 import { AssetStatus } from '@/features/documents/ui/source/status';
 import { clamp } from '@/shared/utils/clamp';
 
@@ -24,8 +20,6 @@ import { openPdfDocument } from './loader';
 import { PdfPage } from './page';
 import { usePdfDocument } from './use-pdf-document';
 
-const MIN_SCALE = 0.5;
-const MAX_SCALE = 3;
 const FALLBACK_PAGE_SIZE = { height: 792, width: 612 };
 
 function PdfViewer({
@@ -233,11 +227,6 @@ function PdfViewer({
     }
     scrollToPage({ page });
   };
-  const zoomBy = (offset: number) => {
-    setFit(false);
-    setScale((value) => clamp(value + offset, MIN_SCALE, MAX_SCALE));
-  };
-
   return (
     <div className="relative flex min-h-0 flex-1 flex-col bg-surface-2" ref={viewerRef}>
       <ViewerToolbar autoHideWithin={viewerRef} label="PDF controls">
@@ -257,50 +246,18 @@ function PdfViewer({
           <span aria-label={`of ${document.numPages} pages`}>/ {document.numPages}</span>
         </div>
         <span aria-hidden="true" className="mx-1 h-4 w-px bg-border" />
-        <div aria-label="Zoom controls" className="flex items-center gap-0.5" role="group">
-          <ViewerToolbarButton
-            disabled={scale <= MIN_SCALE}
-            label="Zoom out"
-            onClick={() => zoomBy(-0.2)}
-          >
-            <Minus aria-hidden="true" />
-          </ViewerToolbarButton>
-          <ViewerToolbarValue
-            label="Zoom percentage"
-            max={MAX_SCALE * 100}
-            min={MIN_SCALE * 100}
-            onCommit={(value) => {
-              setFit(false);
-              setScale(clamp(value / 100, MIN_SCALE, MAX_SCALE));
-            }}
-            onSingleClick={() => {
-              setFit(false);
-              setScale(1);
-            }}
-            suffix="%"
-            title="Actual size; double-click to set zoom"
-            value={Math.round(scale * 100)}
-            widthClass="w-12"
-          />
-          <ViewerToolbarButton
-            disabled={scale >= MAX_SCALE}
-            label="Zoom in"
-            onClick={() => zoomBy(0.2)}
-          >
-            <Plus aria-hidden="true" />
-          </ViewerToolbarButton>
-          <ViewerToolbarButton
-            active={fit}
-            aria-pressed={fit}
-            label="Fit to width"
-            onClick={() => {
-              setFit(true);
-              setScale(fitScale());
-            }}
-          >
-            <Maximize2 aria-hidden="true" />
-          </ViewerToolbarButton>
-        </div>
+        <DocumentZoom
+          fit={fit}
+          onFit={() => {
+            setFit(true);
+            setScale(fitScale());
+          }}
+          onScale={(value) => {
+            setFit(false);
+            setScale(value);
+          }}
+          scale={scale}
+        />
       </ViewerToolbar>
       <div
         aria-label={`${name} pages`}

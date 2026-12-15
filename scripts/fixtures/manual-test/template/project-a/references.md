@@ -1,20 +1,27 @@
 # Maple Studio — Reference Index
 
-This file links to the active Q3 draft and supporting materials using dot-relative, bare-relative, and subfolder paths so file rename cascade can be verified end-to-end alongside the HTML `<a href="./draft.md">` link in `notes.html` and the parent-relative `../draft.md` link in `workflows/weekly-review.md`.
+Noor’s working notes for the Monday board meeting in Amsterdam.
 
-## Core Documents (Markdown Links)
+## Board pack
 
-- Active draft (dot-relative): [Maple Studio Q3 Draft](./draft.md)
-- Active draft (bare relative): [Q3 Quarterly Review](draft.md)
-- Prior quarter baseline (must stay untouched when renaming root `draft.md`): [Archived Q2 Draft](./archive/draft.md)
-- Weekly workflow prompt: [Weekly Review Workflow](workflows/weekly-review.md)
+- [Working copy for Bram](./draft.md)
+- [Copy for my final proofread](draft.md)
+- [Q2 board pack](./archive/draft.md)
+- [Friday review routine](workflows/weekly-review.md)
 
-## Source Materials
+## Source materials
 
-- [Q3 Business Report (PDF)](sources/report.pdf)
-- [Q3 Scanned Sign-Off Memo (OCR PDF)](sources/scanned.pdf)
-- [Aurora Customer Interview (DOCX)](sources/interview.docx)
-- [Q3 KPI & Roadmap Workbook (XLSX)](sources/data.xlsx)
-- [Monthly Metrics Table (CSV)](sources/metrics.csv)
-- [Customer Interview Notes (HTML)](notes.html)
-- [Active Users Growth Chart (PNG)](assets/chart.png)
+- [Business report](sources/report.pdf)
+- [Signed renewal memo](sources/scanned.pdf)
+- [Customer interview and annotated account review](sources/interview.docx)
+- [Metrics and account roadmap](sources/data.xlsx)
+- [Rail expenses for client visits](sources/travel.ods)
+- [Monthly active user export](sources/metrics.csv)
+- [Call notes](notes.html)
+- [Active user chart](assets/chart.png)
+
+## After the meeting
+
+Reconcile my September retainer and extra interview hours against the
+[Dutch payment export](sources/fees-nl.csv) and the Fees sheet in the
+[workbook](sources/data.xlsx). Keep my fees out of Bram’s board pack.

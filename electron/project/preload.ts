@@ -47,6 +47,7 @@ export interface ProjectPreload {
   chooseFolder(
     request?: Partial<ProjectFolderDialogRequest>,
   ): Promise<ProjectFolderDialogResponse>;
+  pathForFile(file: File): string | null;
   resolveDroppedFolder(file: File): Promise<ProjectDroppedFolderResponse>;
   onEnterFolder(handler: (request: ProjectEntryRequest) => Promise<string | null>): () => void;
   notifyFolderRemoved(folderPath: string): Promise<ProjectLifecycleResponse>;
@@ -203,6 +204,14 @@ export function createProjectPreload(
       }
       const parsedResponse = projectFolderDialogResponseSchema.safeParse(response);
       return parsedResponse.success ? parsedResponse.data : invalidResponse();
+    },
+    pathForFile(file: File) {
+      try {
+        const resolved = pathForFile(file);
+        return typeof resolved === 'string' && resolved.length > 0 ? resolved : null;
+      } catch {
+        return null;
+      }
     },
     async resolveDroppedFolder(file: File) {
       let folderPath = '';

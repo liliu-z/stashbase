@@ -6,12 +6,14 @@
  * chats list to the agent catalog, search to its retrieval ports — so the
  * navigator itself only decides which of them is on screen.
  */
+import { useQueryClient } from '@tanstack/react-query';
 import { Store } from 'lucide-react';
-import { useId, useMemo, useState, type ReactNode } from 'react';
+import { useCallback, useId, useMemo, useState, type ReactNode } from 'react';
 
 import type { SettingsCommand } from '@/app/composition/commands/use-workspace-commands';
 import type { SidebarNavigatorState } from '@/app/composition/commands/use-workspace-commands';
 import { useDependencies } from '@/app/composition/dependency-context';
+import { refreshFolder } from '@/app/composition/folder/refresh-folder';
 import type { DocumentSources } from '@/app/composition/folder/use-document-sources';
 import {
   Sidebar,
@@ -100,7 +102,17 @@ export function WorkspaceSidebar({
   sources,
   workspace,
 }: WorkspaceSidebarProps) {
+  const queryClient = useQueryClient();
   const dependencies = useDependencies();
+  const onFilesChanged = useCallback(() => {
+    if (!activeFolder) return;
+    refreshFolder(queryClient, activeFolder.path, {
+      listing: false,
+      scheduledTasks: true,
+      search: true,
+      status: false,
+    });
+  }, [activeFolder, queryClient]);
   const projectFiles = useFiles(workspace, dependencies.workspace.adapters.files);
   const searchableFiles = useMemo<readonly SourceReference[]>(
     () =>
@@ -241,6 +253,7 @@ export function WorkspaceSidebar({
                 <FileImport
                   api={dependencies.workspace.adapters.upload}
                   key={workspace.scope.generation}
+                  onFilesChanged={onFilesChanged}
                   runtime={workspace}
                 >
                   {(importFiles) => (
@@ -250,6 +263,7 @@ export function WorkspaceSidebar({
                       {...(folder.hiddenFiles ? { hiddenFiles: folder.hiddenFiles } : {})}
                       key={workspace.scope.generation}
                       onChooseAnotherFolder={onChooseAnotherFolder}
+                      onFilesChanged={onFilesChanged}
                       onOpenSource={sources.open}
                       onReprocess={onReprocess}
                       onScopeLost={sources.recoverLostScope}

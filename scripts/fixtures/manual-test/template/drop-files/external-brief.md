@@ -1,9 +1,9 @@
-# External Analyst Brief (Drop Fixture)
+# External Analyst Brief
 
-This file lives outside `project-a` and `project-b` for testing StashBase's three drag-and-drop rules:
+Noor,
 
-- Drop onto **Files** sidebar → copies into the project folder.
-- Drop onto **Documents** editor → opens directly without attaching to Chat.
-- Drop onto **Chat** composer → attaches as conversation context without copying into the project folder.
+The dashboard counts accepted invitations. Some people already had an account when they accepted, and some haven’t used their new workspace yet. We don’t have an account-level breakdown of monthly active users.
 
-Marker: `external-brief-token`.
+Please keep the supporting export with the internal board papers.
+
+Iris, Finance · Maple Studio · `external-brief-token`

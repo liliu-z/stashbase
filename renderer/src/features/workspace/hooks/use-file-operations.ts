@@ -48,6 +48,9 @@ export interface TreeOpenOptions {
 }
 
 export interface FileOperationsOptions {
+  /** Called after a tree mutation succeeds so sibling features (search,
+   *  scheduled tasks) can invalidate their project-scoped caches. */
+  onFilesChanged?: (() => void) | undefined;
   onOpenSource?: ((source: SourceReference, options?: TreeOpenOptions) => void) | undefined;
   /** Coordinates saves and retains tabs until the mutation is confirmed. */
   mutateSources?:
@@ -99,10 +102,10 @@ export function useFileOperations(
     (captured: WorkspaceOperationScope): boolean => runtime.accept(captured, () => undefined),
     [runtime],
   );
-  const refresh = useCallback(
-    () => refreshFolderListing(queryClient, folderPath),
-    [folderPath, queryClient],
-  );
+  const refresh = useCallback(() => {
+    latest.current.onFilesChanged?.();
+    return refreshFolderListing(queryClient, folderPath);
+  }, [folderPath, queryClient]);
   const openSource = useCallback(
     (path: string, how: TreeOpenOptions = { keep: true }) =>
       latest.current.onOpenSource?.({ folderPath, path }, how),

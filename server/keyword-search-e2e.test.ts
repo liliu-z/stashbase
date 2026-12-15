@@ -27,6 +27,8 @@ interface KeywordMatch {
   line: number;
   text: string;
   ranges: Array<[number, number]>;
+  sheet?: string;
+  column?: number;
   pdfPage?: number;
 }
 
@@ -50,6 +52,7 @@ interface ProjectSearchHit {
   path: string;
   content: string;
   line?: number;
+  startLine: number;
   pdfPage?: number;
 }
 
@@ -362,6 +365,8 @@ test('real host keyword search preserves isolation, query semantics, mutations, 
   fs.writeFileSync(path.join(lab, 'notes', 'whitespace.txt'), '   \n\t  \n');
   fs.writeFileSync(path.join(lab, 'notes', 'undecodable.txt'), Buffer.from([0x6e, 0x65, 0x81, 0x64, 0x6c, 0x65]));
   fs.writeFileSync(path.join(lab, 'notes', 'clip.wav'), 'RIFF....WAVEfmt media_should_not_index');
+  fs.writeFileSync(path.join(lab, 'notes', 'clip.SRT'), '\uFEFF1\r\n00:00:01,000 --> 00:00:03,000\r\nZoë confirms the renewal\r\n');
+  fs.writeFileSync(path.join(lab, 'notes', 'clip.vtt'), 'WEBVTT\n\n00:00:01.000 --> 00:00:03.000\n<v Noor>Zoë confirms the renewal\n');
 
   // Pre-prepared multi-page PDF with page markers.
   seedPreparedPdf(
@@ -527,6 +532,54 @@ test('real host keyword search preserves isolation, query semantics, mutations, 
     name: 'read_file', arguments: { path: shortcutPath },
   }));
   assert.equal(read.content, content);
+
+  // One late, wide entry must be recoverable by the same coordinates through
+  // the document viewport, project search and the stdio MCP HTTP adapter.
+  const workbook = 'annual-hours.xlsx';
+  const ledger = path.join(lab, workbook);
+  fs.copyFileSync(path.join(REPO_ROOT, 'scripts/fixtures/manual-test/template/project-a/sources', workbook), ledger);
+  const late = 'OK-SEP-742';
+  const row = (await keywordSearch(host.origin, lab, late)).files.find(file => file.path === workbook)?.matches[0];
+  assert.deepEqual([row?.sheet, row?.line, row?.column], ['Time log', 1001, 65]);
+  const view = JSON.stringify({ sheet: row!.sheet, top: row!.line - 1, left: row!.column! - 1, rows: 1, columns: 1 });
+  const viewport = await apiOk<{ workbook: { sheets: { rows: string[][] }[] } }>(
+    host.origin, 'GET', '/api/file-preview/' + workbook + '?' + new URLSearchParams({ folder: lab, view }),
+  );
+  assert.equal(viewport.workbook.sheets[0].rows[0][0], 'Approved by Bram · OK-SEP-742');
+  const results = parseMcpJson<{ hits: { fileName: string; sheet: string; range: string; startLine?: number }[] }>(
+    await mcpClient.callTool({ name: 'search_project', arguments: { query: late, folder: lab, types: ['data'] } }),
+  );
+  const [hit] = results.hits;
+  assert.deepEqual([hit.sheet, hit.range, hit.startLine], ['Time log', 'BM1001', undefined]);
+  const cells = (sheet: string, range: string) => mcpClient.callTool({
+    name: 'read_file', arguments: { path: hit.fileName, sheet, range },
+  });
+  assert.match(parseMcpJson<{ content: string }>(await cells(hit.sheet, hit.range)).content, /Approved by Bram · OK-SEP-742/);
+  const fee = parseMcpJson<{ content: string; version?: string; partial: boolean }>(await cells(hit.sheet, 'B1001:G1001'));
+  assert.match(fee.content, /NL-SEP-FINAL.*€280.00/);
+  assert.match(fee.content, /G1001 .*E1001\*F1001/);
+  assert.ok(fee.partial && !fee.version);
+  await assert.rejects(cells('Voided entries', 'BM1001'), /worksheet is not available/);
+  await assert.rejects(cells(hit.sheet, 'A1:BM1001'), /1000 rows by 64 columns/);
+  assert.deepEqual(hitPaths(await keywordSearch(host.origin, lab, 'VOID-SEP-729')), []);
+  assert.match(parseMcpJson<{ content: string }>(await cells('2026-09', 'D2')).content, /CLOSE-0926/);
+
+  // Both searches point to the same raw subtitle lines, including cue headers in the offset.
+  const query = 'Zoë confirms the renewal';
+  const subtitles = await keywordSearch(host.origin, lab, query);
+  assert.deepEqual(hitPaths(subtitles), ['notes/clip.SRT', 'notes/clip.vtt']);
+  const cues = parseMcpJson<ProjectSearchResponse>(await mcpClient.callTool({
+    name: 'search_project', arguments: { query, folder: lab, types: ['notes'] },
+  }));
+  assert.equal(cues.hits.length, 2);
+  for (const hit of cues.hits) {
+    const match = subtitles.files.find((file) => file.path === hit.path)?.matches[0];
+    assert.equal(hit.startLine, match?.line);
+    const cue = parseMcpJson<{ content: string }>(await mcpClient.callTool({
+      name: 'read_file', arguments: { path: hit.fileName, offset: hit.startLine, limit: 1 },
+    }));
+    assert.ok(cue.content.includes(query));
+  }
 
   // Type-filtered PDF search over real MCP -> returns pdfPage: 2.
   const mcpPdf = parseMcpJson<ProjectSearchResponse>(await mcpClient.callTool({

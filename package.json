@@ -1,7 +1,7 @@
 {
   "name": "stashbase",
   "desktopName": "stashbase.desktop",
-  "version": "2.21.2",
+  "version": "2.22.3",
   "packageManager": "pnpm@11.5.1",
   "description": "An open-source, local-first writing workspace. Write with Claude and Codex, drawing on your own sources and past work.",
   "author": {
@@ -125,7 +125,7 @@
     "test:electron:smoke:built": "node electron/renderer/smoke-runner.cjs",
     "test:electron:fuses": "node --test scripts/packaging/electron-fuses.test.mjs",
     "profile:default-session": "node --import tsx scripts/profiling/default-session.mjs",
-    "check:all": "pnpm test:toolchain && pnpm test:docs && pnpm test:inventory && pnpm check:host-architecture && pnpm test:python && pnpm test:release-gate && pnpm test:package-inputs && pnpm test:icons && pnpm test:macos-signing && pnpm test:windows-signing && pnpm test:updates && pnpm check:web && pnpm test:electron && pnpm test:server && pnpm test:opencode:native && pnpm typecheck:host && pnpm build:services && pnpm test:electron:smoke:built",
+    "check:all": "pnpm test:toolchain && pnpm test:docs && pnpm test:inventory && pnpm check:host-architecture && pnpm test:python && pnpm test:release-gate && pnpm test:package-inputs && pnpm test:icons && pnpm test:macos-signing && pnpm test:windows-signing && pnpm test:updates && pnpm check:web && pnpm test:electron && pnpm test:server && pnpm test:opencode:native && pnpm typecheck:host && pnpm build:services && node scripts/packaging/check-built-workers.mjs && pnpm test:electron:smoke:built",
     "test:core": "node --import tsx --import ./server/__tests__/isolated-home.ts --test server/project-open.test.ts server/text-file-transaction.test.ts server/project-path-lock.test.ts server/writing-workflow-j10.test.ts server/scheduled-run-executor.test.ts server/__tests__/agent-runtime-installer.test.ts server/__tests__/antigravity-setup.test.ts server/__tests__/agent-cli.test.ts && pnpm test:renderer src/app.onboarding.test.tsx src/features/agent/infrastructure/catalog-api.test.ts && pnpm test:opencode:native",
     "verify:onboarding": "node --import tsx scripts/verify-onboarding.mjs"
   },
@@ -142,7 +142,7 @@
     ],
     "artifactName": "${productName}-${version}-${os}-${arch}.${ext}",
     "icon": "build/icon",
-    "afterPack": "scripts/after-pack-macos.cjs",
+    "afterPack": "scripts/packaging/after-pack.mjs",
     "afterSign": "scripts/notarize-macos.cjs",
     "electronFuses": {
       "runAsNode": true,
@@ -173,6 +173,7 @@
       "!electron/**/*.test.cjs",
       "!electron/**/*smoke*.cjs",
       "!shared/**/*.test.ts",
+      "!node_modules/@transcribe-cpp/**",
       "!node_modules/@opencode-ai/sdk/**"
     ],
     "extraResources": [
@@ -192,11 +193,9 @@
     "asar": true,
     "asarUnpack": [
       "node_modules/transcribe-cpp/**/*",
-      "node_modules/@transcribe-cpp/**/*",
       "node_modules/koffi/**/*",
       "node_modules/@koromix/**/*",
       "node_modules/.pnpm/transcribe-cpp*/**/*",
-      "node_modules/.pnpm/@transcribe-cpp*/**/*",
       "node_modules/.pnpm/koffi*/**/*",
       "node_modules/.pnpm/@koromix*/**/*",
       "node_modules/@anthropic-ai/claude-agent-sdk*/**/*",

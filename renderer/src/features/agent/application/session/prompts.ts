@@ -6,6 +6,7 @@ import {
   type AgentQueuedPrompt,
   type AgentSessionState,
 } from '@/features/agent/domain/session';
+import { latestFallbackTurn } from '@/features/agent/domain/session-transcript';
 
 /** A prompt on its way out: what the user sees, and what goes on the wire. */
 export interface PendingPrompt {
@@ -97,14 +98,46 @@ export function createContinuationDraft(
   const text = recent.length
     ? `Current request\n${turn.display}\n\nSelected excerpts from the previous chat\n${recent.join('\n\n')}`
     : turn.display;
-  const context = turn.context ?? [];
+  return draftWithFiles(text, turn.context ?? [], turn.skill, transientFiles);
+}
+
+export type FallbackRequest = { queuedId: string } | { errorBlockId: string };
+
+/** A different provider gets only the visible request and its references.
+ * Never copy the wire prompt, native skill, earlier turns or queued work. */
+export function createFallbackDraft(
+  current: AgentSessionState,
+  request: FallbackRequest | undefined,
+  ledger: AgentPromptLedger,
+  transientFiles: ReadonlyMap<string, File>,
+): AgentContinuationDraft | null {
+  if (!request) return draftWithFiles(current.draft, current.context, null, transientFiles);
+  if ('queuedId' in request) {
+    const row = current.queuedPrompts.find((entry) => entry.id === request.queuedId);
+    return row ? draftWithFiles(row.text, row.context, null, transientFiles) : null;
+  }
+  if (
+    current.delivery !== 'failed' ||
+    latestFallbackTurn(current.transcript)?.id !== request.errorBlockId
+  )
+    return null;
+  const turn = ledger.turnFor(request.errorBlockId);
+  return turn ? draftWithFiles(turn.display, turn.context ?? [], null, transientFiles) : null;
+}
+
+function draftWithFiles(
+  text: string,
+  context: readonly AgentContextItem[],
+  skill: string | null,
+  transientFiles: ReadonlyMap<string, File>,
+): AgentContinuationDraft {
   const uploads = new Map<string, File>();
   for (const item of context) {
     if (item.kind !== 'transient') continue;
     const file = transientFiles.get(item.path);
     if (file) uploads.set(item.path, file);
   }
-  return { text, context, uploads, skill: turn.skill };
+  return { text, context, uploads, skill };
 }
 
 /** One queue row as the composer reports it: context and skill are absent

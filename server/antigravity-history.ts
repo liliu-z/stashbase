@@ -23,7 +23,8 @@ const log = logger('antigravity-history');
 export type AntigravityHistoryBlock =
   | { kind: 'user'; id: string; text: string; attachments?: RestoredAttachment[]; at?: number }
   | { kind: 'assistant'; id: string; text: string; at?: number }
-  | { kind: 'tool'; id: string; name: string; input: Record<string, unknown>; status: 'done' | 'error'; result?: string };
+  | { kind: 'notice'; id: string; text: string }
+  | { kind: 'tool'; id: string; name: string; input: Record<string, unknown>; status: 'done' | 'error' | 'cancelled'; result?: string };
 
 interface ConversationRecord {
   version: 1;
@@ -183,15 +184,48 @@ function bounded(block: AntigravityHistoryBlock): AntigravityHistoryBlock {
 
 /** The record keeps each prompt as sent; replay lifts its `Attached files:`
  * and `Selected passages:` blocks back into cards, as the other runtimes'
- * history does, so a preview link is minted at read time. */
+ * history does, so a preview link is minted at read time. Turns that stopped
+ * before producing a closing reply or notice (for example, a session closed
+ * mid-turn) surface an explicit stopped notice on replay. */
 function replayBlocks(blocks: readonly AntigravityHistoryBlock[]): AntigravityHistoryBlock[] {
-  return blocks.map((block) => {
-    if (block.kind !== 'user') return block;
-    const restored = restoreHistoryAttachments(block.text);
-    return restored.attachments.length
-      ? { ...block, text: restored.text, attachments: restored.attachments }
-      : block;
-  });
+  const out: AntigravityHistoryBlock[] = [];
+  const existingIds = new Set(blocks.map((block) => block.id));
+  let turnPendingReply = false;
+  let noticeSeq = 0;
+
+  const nextNoticeId = (): string => {
+    let candidate = `replay-stopped-${noticeSeq++}`;
+    while (existingIds.has(candidate)) candidate = `replay-stopped-${noticeSeq++}`;
+    existingIds.add(candidate);
+    return candidate;
+  };
+
+  const finalizeTurn = () => {
+    if (turnPendingReply) {
+      out.push({ kind: 'notice', id: nextNoticeId(), text: 'Stopped before finishing.' });
+    }
+    turnPendingReply = false;
+  };
+
+  for (const block of blocks) {
+    if (block.kind === 'user') {
+      finalizeTurn();
+      turnPendingReply = true;
+      const restored = restoreHistoryAttachments(block.text);
+      out.push(restored.attachments.length
+        ? { ...block, text: restored.text, attachments: restored.attachments }
+        : block);
+      continue;
+    }
+    out.push(block);
+    if (block.kind === 'tool') {
+      turnPendingReply = true;
+    } else if (block.kind === 'assistant' || block.kind === 'notice') {
+      turnPendingReply = false;
+    }
+  }
+  finalizeTurn();
+  return out;
 }
 
 /** Writes to one conversation apply in order; different conversations do

@@ -134,14 +134,20 @@ describe('useUpdateNotice', () => {
     expect(result.current.offer?.message).toBe('StashBase 1.6.0 is available in Microsoft Store.');
   });
 
-  it('asks again when the table names the action a check', async () => {
-    const updates = harness(accepted({ phase: 'error' }));
+  it('shows a failed Retry here without volunteering later automatic checks', async () => {
+    const updates = harness(accepted({ phase: 'error' }), accepted({ phase: 'check-failed' }));
     const { result } = renderHook(() => useUpdateNotice(updates.port));
     await waitFor(() => expect(result.current.offer?.actionLabel).toBe('Retry'));
 
     await act(async () => result.current.act());
     expect(updates.port.check).toHaveBeenCalledTimes(1);
     expect(updates.port.runPrimaryAction).not.toHaveBeenCalled();
+    expect(result.current.offer?.message).toBe('Could not check for updates.');
+    expect(result.current.offer?.actionLabel).toBe('Retry');
+    act(() => updates.push({ phase: 'checking' }));
+    expect(result.current.offer).toBeNull();
+    act(() => updates.push({ phase: 'check-failed' }));
+    expect(result.current.offer).toBeNull();
   });
 
   it('names a refused command and leaves the offer standing', async () => {

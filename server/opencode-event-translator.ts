@@ -48,7 +48,7 @@ export function providerErrorDiagnostic(error: unknown): unknown {
   };
 }
 
-function nativeErrorMessage(
+export function nativeErrorMessage(
   error: Extract<Event, { type: 'session.error' }>['properties']['error'] | ContextOverflowError,
 ): string {
   if (!error) return 'The agent turn failed.';

@@ -75,11 +75,15 @@ their actual capabilities through this common experience.
   restores the draft only if the composer is still empty; uncertain delivery
   forbids automatic resend.
 - The Documents agent pane attaches the active readable document as derived
-  context (removable until another document comes to front) and freezes it on
-  send/queue/steer; Chat mode and New tab add no current document. Explicit
-  drags from Files attach exact paths (including code/config) without indexing.
-  Workspace drops outside the composer open the file and transiently attach it
-  to the adjacent chat until its tab closes.
+  context (shown as `Current document · <name>` so it stays distinct from
+  explicit attachments, removable until another document comes to front) and
+  freezes it on send/queue/steer; Chat mode and New tab add no current
+  document. `@` file suggestions rank open documents, the active document's
+  directory, and project root ahead of deeper or archived copies, showing full
+  relative paths when names collide. Explicit drags from Files attach exact
+  paths (including code/config) without indexing. Workspace drops outside the
+  composer open the file in place and transiently attach it to the adjacent
+  chat while its tab is active.
 - **Ask agent** binds a Markdown or table selection as a **passage** chip (up to
   6,000 characters), closes the selection toolbar, and focuses the composer.
   Clicking a passage chip locates the unambiguous match in Documents; active
@@ -168,6 +172,19 @@ contract without taking window focus or opening interactive access dialogs.
   failed turn reconnects and resends that refused request; an outdated app opens
   General settings). Proactive runtime update offers appear in the model picker
   when background release checks detect a newer version.
+- **Try StashBase Agent:** native access prompts, account refusals and
+  exhausted provider plans can offer a one-off switch. Signed-out readers
+  see the free monthly credit offer. For signed-in readers, the offer and
+  the provider menu show the percentage of monthly credits left. When
+  only bonus credits remain, show the percentage of the current bonus
+  entitlement left. Label a positive balance below 1% as **<1%**.
+  Hide the offer for zero or unknown balances. Keep manual switching
+  available and show 0% only for a confirmed zero. Avoid the offer on transient
+  rate limits, network errors, uncertain outcomes and hosted failures.
+  Keep the preferred agent. Before the first send, switch in place. After
+  a refusal in a started chat, copy only that request and its references
+  into a new draft for review. Leave history, provider skills, queued work
+  and unrelated drafts with the original agent. Never send automatically.
 - **History & cleanup failures:** an uninstalled agent shows an installation
   prerequisite rather than empty history; failed history loads offer Retry and
   never wipe loaded chats. Cleanup failures never crash the app or mask a
@@ -178,21 +195,26 @@ contract without taking window focus or opening interactive access dialogs.
   attachments are never silently discarded, offering **Continue in a new chat**
   with editable excerpts (never auto-sending). Empty pre-output responses or
   pre-output stream drops retry without repeating completed file writes, and
-  hosted model requests enforce response-header and stream-idle timeouts (reset
-  on any data or heartbeat) so silent half-open connections fail into recovery
-  instead of hanging. Post-output stream drops or idle timeouts preserve
+  hosted model requests enforce response-header, stream-idle, and
+  no-output-progress stall timeouts (so heartbeat-only connections stop cleanly
+  with explicit Stop/Retry instead of hanging indefinitely or auto-retrying
+  completed writes). Post-output stream drops or idle timeouts preserve
   streamed text and fail visibly with a terminal interruption (never
-  auto-retrying after partial output). While a runtime backs off to retry
+  auto-retrying after partial output). While a turn waits silently past 20 s
+  without new content or tool progress, the live indicator surfaces an explicit
+  waiting notice; while a runtime backs off to retry
   (StashBase Agent, Claude, or Codex), the live turn indicator displays the
   temporary retry status and countdown without cluttering durable transcript
   history. Antigravity's known post-completion repeated stream-interruption
   error downgrades to a notice only when the current turn explicitly confirmed a
   complete main reply with no unfinished work.
 - **Uncertain outcomes & reuse:** reconnect to inspect uncertain outcomes before
-  continuing. **Retry** resends the exact retained submission after rechecking
-  context; **Reuse message** prepares a new turn without truncating history or
-  overwriting another draft (expired attachment bytes cannot be restored from
-  history).
+  continuing. Reconnecting settles in-flight tools from the dropped turn, and
+  stopped or interrupted turns keep a visible stopped indicator below their
+  previous tool calls both live and when replayed from history. **Retry**
+  resends the exact retained submission after rechecking context; **Reuse
+  message** prepares a new turn without truncating history or overwriting
+  another draft (expired attachment bytes cannot be restored from history).
 
 ## Related Journeys
 

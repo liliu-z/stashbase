@@ -13,7 +13,7 @@
  * or new blocks are serialized, each cached by node, which also keeps a save
  * from costing the length of the document.
  */
-import type { Node } from '@milkdown/kit/prose/model';
+import { Mark, type Node } from '@milkdown/kit/prose/model';
 
 /** The part of an mdast node this module reads. */
 export interface SourceNode {
@@ -37,6 +37,71 @@ export interface SourceSnapshot {
 const LISTS = new Set(['bullet_list', 'ordered_list']);
 /** Whitespace holding a blank line: a separator no block can run across. */
 const BLANK_SEPARATOR = /^[ \t]*\n[ \t]*\n\s*$/u;
+/** Presentation attributes Milkdown's diff or outline plugin may normalize
+ *  without altering the author's Markdown semantics. */
+const IGNORED_BLOCK_ATTRS: Readonly<Record<string, readonly string[]>> = {
+  bullet_list: ['spread'],
+  heading: ['id'],
+  list_item: ['spread'],
+  ordered_list: ['spread'],
+};
+
+/** Original Markdown slices for blocks parsed from an alternate source (such as
+ *  a turn review's pre-turn text), used so undoing a block restores its exact
+ *  spelling instead of Milkdown's normalized serializer output. */
+export interface SourceBlockFallback {
+  readonly blocks: ReadonlyArray<{ readonly node: Node; readonly text: string }>;
+}
+
+function sameAttrs(left: Node, right: Node): boolean {
+  const ignored = IGNORED_BLOCK_ATTRS[left.type.name];
+  const keys = new Set([...Object.keys(left.attrs), ...Object.keys(right.attrs)]);
+  for (const key of keys) {
+    if (ignored?.includes(key)) continue;
+    if (left.attrs[key] !== right.attrs[key]) return false;
+  }
+  return true;
+}
+
+function sameBlockContent(left: Node, right: Node): boolean {
+  if (left.type !== right.type) return false;
+  if (!sameAttrs(left, right)) return false;
+  if (!Mark.sameSet(left.marks, right.marks)) return false;
+  if (left.isText) return left.text === right.text;
+  if (left.childCount !== right.childCount) return false;
+  for (let i = 0; i < left.childCount; i += 1) {
+    if (!sameBlockContent(left.child(i), right.child(i))) return false;
+  }
+  return true;
+}
+
+/** Pairs top-level blocks of an alternate source with their exact slices. */
+export function mapFallbackBlocks(
+  source: string,
+  parsed: { root: SourceNode; definitions: SourceNode[] },
+  doc: Node,
+): SourceBlockFallback | null {
+  const snapshot = mapSourceBlocks(source, parsed, doc);
+  if (!snapshot) return null;
+  const blocks: Array<{ readonly node: Node; readonly text: string }> = [];
+  for (const [node, i] of snapshot.index.entries()) {
+    const text = snapshot.texts[i];
+    if (text !== undefined) blocks.push({ node, text });
+  }
+  return blocks.length > 0 ? { blocks } : null;
+}
+
+/** Returns the exact source slice when `node` matches a block in `fallback`. */
+export function matchFallbackBlock(
+  fallback: SourceBlockFallback | null,
+  node: Node,
+): string | undefined {
+  if (!fallback) return undefined;
+  for (const entry of fallback.blocks) {
+    if (sameBlockContent(node, entry.node)) return entry.text;
+  }
+  return undefined;
+}
 
 function sourceText(node: SourceNode): string {
   return (node.value ?? '') + (node.children ?? []).map(sourceText).join('');

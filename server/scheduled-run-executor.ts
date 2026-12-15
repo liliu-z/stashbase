@@ -59,7 +59,7 @@ export interface HeadlessScheduledRunRequest {
 }
 
 export interface HeadlessScheduledRunResult {
-  status: 'completed' | 'failed';
+  status: 'completed' | 'stopped' | 'failed';
   sessionId: string | null;
   summary: string | null;
   reason: string | null;
@@ -289,7 +289,12 @@ export function startHeadlessScheduledRun(
       finishStart(
         result.sessionId && result.status === 'completed'
           ? { status: 'sent', agent: request.agent, sessionId: result.sessionId }
-          : { status: 'failed', reason: result.reason ?? 'The agent did not start the chat in time.' },
+          : {
+              status: 'failed',
+              reason:
+                result.reason ??
+                (result.status === 'stopped' ? 'Stopped.' : 'The agent did not start the chat in time.'),
+            },
       );
       if (result.sessionId && adapter.history?.rename) {
         void adapter.history.rename(result.sessionId, request.title, request.folderPath).catch(() => {});
@@ -300,10 +305,10 @@ export function startHeadlessScheduledRun(
     const onAbort = (): void => {
       socket.receiveClient({ t: 'interrupt' });
       finalize({
-        status: 'failed',
+        status: 'stopped',
         sessionId,
         summary: summarizeReply(assistantText),
-        reason: 'Stopped.',
+        reason: null,
       });
     };
 

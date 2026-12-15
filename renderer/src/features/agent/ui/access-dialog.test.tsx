@@ -177,6 +177,7 @@ describe('first-send Agent access', () => {
     expect(dialog.getByRole('heading', { name: 'Couldn’t connect Codex' })).not.toBeNull();
     expect(dialog.queryByText('Installs and signs in via your browser.')).toBeNull();
     expect(failure.textContent).toContain('Installation failed.');
+    expect(dialog.getByRole('button', { name: 'Try StashBase Agent' })).not.toBeNull();
     expect(failure.textContent).toContain('Your message was kept.');
     expect(failure.textContent).not.toContain('Try again');
     expect(dialog.queryByText('Download failed (403) from chatgpt.com.')).toBeNull();
@@ -266,11 +267,13 @@ describe('first-send Agent access', () => {
     // Until the service has retired the login, another answer would join it.
     const signIn = dialog.getByRole<HTMLButtonElement>('button', { name: 'Sign in' });
     expect(signIn.disabled).toBe(true);
+    expect(dialog.queryByRole('button', { name: 'Try StashBase Agent' })).toBeNull();
     await userEvent.click(signIn);
     expect(prepareAgent.mock.calls.filter(([, action]) => action === 'login')).toHaveLength(1);
     retire();
     await waitFor(() => expect(signIn.disabled).toBe(false));
     // The gate is back at its question with the send still held.
+    expect(dialog.getByRole('button', { name: 'Try StashBase Agent' })).not.toBeNull();
     expect(dialog.queryByRole('status')).toBeNull();
     expect(dialog.getByRole('button', { name: 'Sign in' })).not.toBeNull();
     expect(port.connect).not.toHaveBeenCalled();

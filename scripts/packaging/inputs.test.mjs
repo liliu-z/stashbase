@@ -4,6 +4,7 @@ import path from 'node:path';
 import test from 'node:test';
 import os from 'node:os';
 import crypto from 'node:crypto';
+import { createRequire } from 'node:module';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
@@ -13,6 +14,22 @@ import { stageWindowsSpeechRuntime } from './speech-runtime.mjs';
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
 const packagedFiles = pkg.build?.files ?? [];
+
+test('packaging stages the native speech provider where the packaged binding can resolve it', async t => {
+  const resources = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'speech-resources-')));
+  t.after(() => fs.rmSync(resources, { recursive: true, force: true }));
+  const { stageSpeechProvider } = await import(pathToFileURL(path.resolve(root, pkg.build.afterPack)).href);
+  const provider = stageSpeechProvider(resources, process.platform, process.arch);
+  const binding = createRequire(path.join(resources, 'app.asar/node_modules/transcribe-cpp/dist/loader.js'));
+  const name = '@transcribe-cpp/' + path.basename(provider);
+  assert.equal(binding.resolve(name + '/package.json'), path.join(provider, 'package.json'));
+  assert.equal(binding(name + '/package.json').version, pkg.dependencies['transcribe-cpp']);
+  const contract = JSON.parse(fs.readFileSync(path.join(provider, 'contract.json'), 'utf8'));
+  assert.ok(contract.backends.includes(process.platform === 'darwin' && process.arch === 'arm64' ? 'metal' : 'cpu'));
+  for (const dep of ['transcribe-cpp', 'koffi', '@koromix']) {
+    assert.ok(pkg.build.asarUnpack.includes('node_modules/' + dep + '/**/*'), dep + ' requires real files');
+  }
+});
 
 function speechCrtFixture(directory) {
   fs.mkdirSync(directory, { recursive: true });

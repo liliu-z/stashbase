@@ -74,8 +74,13 @@ If the selected agent is unavailable, Send gates execution without losing the dr
   provider login: Connect Codex, Connect Claude, or Connect Antigravity when it
   may need installing, and Sign in when only its own sign-in is missing, such as
   an expired one. Not now drops only the held send; the draft stays, and a
-  sign-in or setup already started carries on. Another agent can be selected
-  from the draft.
+  browser sign-in wait started here is stopped. The draft can switch agents.
+  Before setup or after a failed attempt, **Try StashBase Agent** offers a
+  one-off alternative. Stopping a sign-in wait returns to the same choices.
+  Dismissing the dialog closes it without opening another. Choosing the
+  alternative cancels the held send, keeps the draft and its references,
+  and opens account sign-in only if needed. Even after sign-in the reader
+  reviews the draft and presses Send.
 
 The prompt is about the selected agent. Keep the request while access is
 prepared. Readiness may continue only this same submission once. Changing the

@@ -4,6 +4,7 @@ import type { AppConfigFile } from './app-config.ts';
 import type { AgentAdapter, AgentConnectionOptions } from './agent-contract.ts';
 import type { AgentRuntimeSocket } from './agent-socket-continuity.ts';
 import { createScheduledTaskStore } from './scheduled-tasks.ts';
+import { filesystemPath } from './filesystem-path.ts';
 import {
   buildScheduledPrompt,
   executeHeadlessScheduledRun,
@@ -73,7 +74,7 @@ test('headless scheduled executor runs in turbo mode, records summary, and renam
 
   assert.equal(received[0]?.access, 'turbo');
   assert.equal(received[0]?.folder, root);
-  assert.equal(receivedPrompt, 'Draft the daily brief.\n\nAttached files:\n- /projects/brief/notes.md');
+  assert.equal(receivedPrompt, `Draft the daily brief.\n\nAttached files:\n- ${filesystemPath.join(root, 'notes.md')}`);
   assert.deepEqual(result, {
     status: 'completed',
     sessionId: 'sess-99',
@@ -191,13 +192,13 @@ test('a sent run still blocks duplicate claims until it finishes or is stopped',
     refusal: 'running',
   });
 
-  // Stopping sends interrupt, settles the run as failed, and unlocks the task.
+  // Stopping sends interrupt, settles the run as stopped, and unlocks the task.
   controller.abort();
   const result = await completed;
-  assert.equal(result.status, 'failed');
-  assert.equal(result.reason, 'Stopped.');
+  assert.equal(result.status, 'stopped');
+  assert.equal(result.reason, null);
   assert.equal(clientMessages.some((msg) => msg.t === 'interrupt'), true);
-  assert.equal(store.states(root)('brief').runs[0]?.status, 'failed');
+  assert.equal(store.states(root)('brief').runs[0]?.status, 'stopped');
 
   const next = store.claim(root, 'brief', { trigger: 'manual' });
   assert.equal(next.ok, true);
@@ -224,5 +225,5 @@ test('buildScheduledPrompt formats derived PDF and spaced file references like o
   );
 
   const fileOnly = buildScheduledPrompt('/projects/work', '', ['workflows/daily.md']);
-  assert.equal(fileOnly, 'Follow the attached files.\n\nAttached files:\n- /projects/work/workflows/daily.md');
+  assert.equal(fileOnly, `Follow the attached files.\n\nAttached files:\n- ${filesystemPath.join('/projects/work', 'workflows/daily.md')}`);
 });

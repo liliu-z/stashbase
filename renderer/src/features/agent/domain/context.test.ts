@@ -138,6 +138,26 @@ describe('mention ranking', () => {
       ),
     ).toEqual(['docs/archive', 'docs/archive/agent-panel.md']);
   });
+
+  it('prefers the active directory and project root over archived duplicates with the same basename', () => {
+    const duplicateListing: AgentScopeListing = {
+      files: [
+        { format: 'md', path: 'archive/draft.md' },
+        { format: 'md', path: 'draft.md' },
+        { format: 'md', path: 'notes/draft.md' },
+        { format: 'md', path: 'notes/brief.md' },
+      ],
+      folders: ['archive', 'notes'],
+    };
+    expect(rankMentionSuggestions(duplicateListing, 'draft').map((s) => s.path)).toEqual([
+      'draft.md',
+      'notes/draft.md',
+      'archive/draft.md',
+    ]);
+    expect(
+      rankMentionSuggestions(duplicateListing, 'draft', [], 8, 'notes/brief.md').map((s) => s.path),
+    ).toEqual(['notes/draft.md', 'draft.md', 'archive/draft.md']);
+  });
 });
 
 describe('mention text editing', () => {

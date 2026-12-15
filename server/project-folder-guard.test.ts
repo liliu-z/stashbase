@@ -93,28 +93,24 @@ test('inspectProjectFolderEntry stops at entry threshold and ignores excluded ca
       await fs.writeFile(path.join(excluded, `dep-${i}.js`), '', 'utf8');
       await fs.writeFile(path.join(hidden, `obj-${i}`), '', 'utf8');
     }
-    for (let i = 0; i < 4; i += 1) {
+    for (let i = 0; i < 9; i += 1) {
       await fs.writeFile(path.join(project, `note-${i}.md`), '', 'utf8');
     }
 
-    // Excluded and hidden trees never trip the threshold for a small project.
-    const small = await inspectProjectFolderEntry(project, {
+    const inspect = () => inspectProjectFolderEntry(project, {
       entryThreshold: 10,
       homeDir: () => '/nonexistent-home',
       isRegistered: async () => false,
     });
-    assert.equal(small.warning, null);
-    assert.equal(small.outcome, 'clear');
+    // Only visible entries count. Exactly ten is fine, even with hidden caches.
+    await fs.mkdir(path.join(project, 'notes'));
+    const atLimit = await inspect();
+    assert.equal(atLimit.warning, null);
+    assert.equal(atLimit.outcome, 'clear');
 
-    // Exceeding the visible entry threshold reports large-folder with that threshold.
-    for (let i = 4; i < 12; i += 1) {
-      await fs.writeFile(path.join(project, `note-${i}.md`), '', 'utf8');
-    }
-    const large = await inspectProjectFolderEntry(project, {
-      entryThreshold: 10,
-      homeDir: () => '/nonexistent-home',
-      isRegistered: async () => false,
-    });
+    // A directory alone can cross the limit without adding another file.
+    await fs.mkdir(path.join(project, 'receipts'));
+    const large = await inspect();
     assert.deepEqual(large.warning, { entryThreshold: 10, kind: 'large-folder' });
     assert.equal(large.outcome, 'large_folder');
   });

@@ -1,3 +1,7 @@
+/**
+ * Domain types and matching/navigation helpers for direct keyword search
+ * across a single project's files and content.
+ */
 import { rankFilePaths } from '@/contracts/file-match';
 import type { SourceReference } from '@/shared/domain/source-reference';
 
@@ -13,6 +17,7 @@ export interface ExactSearchMatch {
   readonly line: number;
   readonly pdfPage?: number;
   readonly sheet?: string;
+  readonly column?: number;
   readonly ranges: readonly ExactSearchRange[];
   readonly text: string;
 }
@@ -47,6 +52,7 @@ export interface ExactSearchNavigationIntent {
     readonly pdfPage?: number;
     readonly query: string;
     readonly sheet?: string;
+    readonly column?: number;
     readonly wholeWord: boolean;
   };
   readonly type: 'open-search-source';
@@ -115,6 +121,7 @@ export function exactSearchNavigationIntent(
         ? {}
         : { pageOccurrenceIndex: occurrence.pageOccurrenceIndex }),
       ...(occurrence.match.pdfPage === undefined ? {} : { pdfPage: occurrence.match.pdfPage }),
+      ...(occurrence.match.column === undefined ? {} : { column: occurrence.match.column }),
       ...(occurrence.match.sheet === undefined ? {} : { sheet: occurrence.match.sheet }),
       query: request.query,
       wholeWord: request.wholeWord,

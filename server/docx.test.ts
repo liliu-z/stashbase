@@ -32,7 +32,7 @@ test('a DOCX with a stray field end still converts its text', async () => {
   assert.match(html, /Kept text/);
 });
 
-test('DOCX preparation omits embedded images so image-heavy documents stay compact and searchable', async () => {
+test('DOCX preparation includes referenced comments and omits embedded image bytes', async () => {
   const zip = XLSX.CFB.utils.cfb_new();
   XLSX.CFB.utils.cfb_add(zip, '/_rels/.rels', Buffer.from(
     '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' +
@@ -41,8 +41,13 @@ test('DOCX preparation omits embedded images so image-heavy documents stay compa
   ));
   XLSX.CFB.utils.cfb_add(zip, '/word/_rels/document.xml.rels', Buffer.from(
     '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' +
+      '<Relationship Id="rIdComments" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/comments" Target="comments.xml"/>' +
       '<Relationship Id="rIdImg" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/large.png"/>' +
       '</Relationships>',
+  ));
+  XLSX.CFB.utils.cfb_add(zip, '/word/comments.xml', Buffer.from(
+    '<w:comments xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">' +
+      '<w:comment w:id="0" w:initials="B"><w:p><w:r><w:t>Remove the customer name</w:t></w:r></w:p></w:comment></w:comments>',
   ));
   // Large embedded payload that would bloat AppData and exceed the 8 MiB text ceiling if base64-inlined.
   XLSX.CFB.utils.cfb_add(zip, '/word/media/large.png', Buffer.alloc(128 * 1024, 0x42));
@@ -57,11 +62,12 @@ test('DOCX preparation omits embedded images so image-heavy documents stay compa
       '<pic:pic><pic:nvPicPr><pic:cNvPr id="1" name="large.png"/><pic:cNvPicPr/></pic:nvPicPr>' +
       '<pic:blipFill><a:blip r:embed="rIdImg"/></pic:blipFill></pic:pic>' +
       '</a:graphicData></a:graphic></wp:inline></w:drawing></w:r>' +
-      '<w:r><w:t>after image</w:t></w:r></w:p></w:body></w:document>',
+      '<w:r><w:t>after image</w:t></w:r><w:r><w:commentReference w:id="0"/></w:r></w:p></w:body></w:document>',
   ));
   const { html } = await extractDocxInWorker(XLSX.CFB.write(zip, { fileType: 'zip', type: 'buffer' }) as Buffer);
   assert.match(html, /Before image/);
   assert.match(html, /after image/);
+  assert.match(html, /Comment .*Remove the customer name/s);
   assert.doesNotMatch(html, /data:image/i);
   assert.doesNotMatch(html, /<img\b/i);
   assert.ok(Buffer.byteLength(html, 'utf8') < 1024);

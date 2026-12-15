@@ -10,12 +10,14 @@ import { parseArguments, profilingDirectory, sourceRevision } from './harness.mj
 
 assert.ok(process.execArgv.some((arg) => arg.replaceAll('\\', '/').endsWith('/isolated-home.ts')), 'Use the isolated-home preload.');
 const [
+  { DOCX_COMPLETE_MARKER },
   { derivedHtmlFor, derivedNoteFor, registerDerivedSource },
   { registerProjectFolderAsync },
   { mount },
   { getFolderSourceCount },
   { closeStateDb },
 ] = await Promise.all([
+  import('../../server/docx.ts'),
   import('../../server/derived-store.ts'),
   import('../../server/folder.ts'),
   import('../../server/routes/indexing.ts'),
@@ -35,7 +37,7 @@ const formats = ['md', 'txt', 'html', 'pdf', 'docx', 'png'];
 const formatCounts = Object.fromEntries(formats.map((format) => [format, 0]));
 const markers = {
   pdf: '<!-- stashbase-pdf-conversion: complete -->',
-  docx: '<!-- stashbase-docx-conversion: complete -->',
+  docx: DOCX_COMPLETE_MARKER,
   png: '<!-- stashbase-ocr-conversion: complete -->',
 };
 

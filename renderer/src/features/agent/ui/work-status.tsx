@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { useEffect, type ReactNode } from 'react';
 import { useStore } from 'zustand';
 
 import { Button } from '@/components/ui/button';
@@ -16,12 +16,14 @@ import { RuntimeSignInRecovery } from './runtime-update-notes';
 /** Recovery actions for an uncertain or failed turn stay above the composer. */
 export function AgentWorkStatus({
   session,
+  alternative,
   onOpenSettings,
   onUpdateApp,
   onRefresh,
   runtimeUpdate,
 }: {
   session: AgentSessionRuntime;
+  alternative?: ReactNode;
   onOpenSettings(): void;
   onUpdateApp(): void;
   onRefresh(): void;
@@ -99,6 +101,9 @@ export function AgentWorkStatus({
           onUpdateApp={onUpdateApp}
           runtimeUpdate={runtimeUpdate}
         />
+      )}
+      {notice && alternative && (
+        <div className="mx-auto w-full max-w-[46rem] px-5 pb-2">{alternative}</div>
       )}
       {runtimeUpdate && <RuntimeSignInRecovery runtimeUpdate={runtimeUpdate} />}
     </>

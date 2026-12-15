@@ -92,8 +92,9 @@ apply, and the caller-owned directory is preserved.
 The [source workflow](../.github/workflows/ci.yml) owns job and stage deadlines
 across two parallel matrix jobs (`source-build` and `speech-native`):
 `source-build` covers the renderer/host audit, Python extractors, OpenCode
-verification, and Electron smoke; `speech-native` runs real-model CPU speech
-verification (`pnpm test:speech:native --download`) with a cached pinned model.
+verification, and Electron smoke; `speech-native` runs real-model speech
+verification with a cached pinned model via `pnpm test:speech:native --download`.
+The direct native check uses Metal on Apple Silicon and CPU elsewhere.
 Stage deadlines bound individual hangs. Release packaging has separate job
 limits. Workflow concurrency serializes publication without cancelling signing
 or asset uploads; source runs on the same ref are also serialized.
@@ -113,6 +114,17 @@ or asset uploads; source runs on the same ref are also serialized.
   coverage, structural Story accessibility, typecheck, production build, and
   catalog build. Every gate runs to completion and reports failures. Keep its
   commands in the runner, not duplicated as extra CI steps.
+- Linux checks test inventory and the release gate once. Each Mac checks the
+  signing contract and native Mach-O architecture. Windows checks optional
+  signing and MSIX staging. These contracts depend only on the JS dependencies.
+  Each platform keeps its packaging-input and desktop update tests.
+- PR builds verify emitted external imports against production dependencies.
+  After the service build, [check-built-workers.mjs](../scripts/packaging/check-built-workers.mjs)
+  checks known runtime lookups and worker entries, then parses Noor's workbook
+  with the emitted worker outside the checkout. Keep the SheetJS import
+  static inside the worker. New dynamic lookups need explicit packaging
+  evidence. The package-input suite stages the installed speech provider
+  on each runner and verifies resolution from the packaged binding's location.
 - After dependency installation succeeds, documentation, package-input and inventory
   checks and Python setup continue after earlier test failures. Once Python setup
   succeeds, host checks continue too, so a broken documentation link cannot hide
@@ -125,6 +137,12 @@ or asset uploads; source runs on the same ref are also serialized.
   build-once rule; standalone smoke builds its own prerequisites.
   Daily local `pnpm check` is the smaller J01 core gate described in
   [Testing](../CONTRIBUTING.md#testing), not a replacement for source CI.
+- The two-window Electron smoke invokes update actions through the authorized
+  preload and IPC. All platforms verify save, recovery and replacement downloads.
+  The Mac runner checks Squirrel's delayed handoff, Windows exercises the NSIS
+  argument builder with process launch intercepted, and Linux checks AppImage
+  relaunch. The update strategy suite covers deb shutdown ordering. Actual
+  installed updates remain a separate N-to-N+1 check.
 - The native OpenCode smoke reports the active operation when interrupted.
   Its fixture aborts SSE readers and disposes the panel before stopping the
   broker/process, bounds graceful process termination, and closes gateway
@@ -202,9 +220,14 @@ those diagnostics before enabling compilation or adopting that additional policy
 - Packaging validates the extractor component before assembling the app; it
   downloads the published component unless `STASHBASE_SKIP_COMPONENT_DOWNLOAD=1`
   says a release job already did.
-- Local voice typing ships the pinned `transcribe-cpp` binding, target native
-  package, and Koffi outside asar, plus the built speech worker and model license
-  notices. Model weights are excluded: they download on demand when the user
+- Local voice typing ships the pinned `transcribe-cpp` binding and Koffi
+  unpacked, plus the built speech worker and model notices. Before signing,
+  [after-pack.mjs](../scripts/packaging/after-pack.mjs) resolves the platform
+  provider from the binding's own dependency tree, checks the version and
+  native entry point and copies the full provider under
+  `resources/node_modules/@transcribe-cpp` beside `app.asar`. The unpack
+  patterns alone cannot ensure collection of optional native dependencies.
+  Model weights are excluded and download on demand when the user
   enables dictation from the composer microphone or
   **Settings → General → Voice typing** and are reused across updates. macOS
   requires the microphone usage description and audio-input entitlement. Windows
@@ -278,12 +301,28 @@ those diagnostics before enabling compilation or adopting that additional policy
   Intel OCR uses the last selected ONNX Runtime/OpenCV releases with x64 wheels;
   other platforms keep their existing dependency resolution. Intel OpenCode uses
   the baseline executable so build-runner AVX2 support cannot narrow customer CPUs.
-- Packaged smoke checks that the extractor is absent from the base installer,
-  installs the release archive through the production download/verification
-  owner using a local HTTP transport, exercises real PDF/OCR, and checks offline
-  reuse. It also starts the server, exercises DOCX, and explicitly loads the
-  Electron main-process dependency graph from app.asar before upload. Media
-  playback uses the source file; no speech model or transcoder is packaged.
+- On Windows, Linux and both Mac architectures, `pnpm smoke:packaged-server`
+  must pass before publication. It copies the packaged application outside
+  the checkout, starts its embedded Node host with a clean profile and limits
+  inherited environment variables. The test driver can use development
+  dependencies. Product behavior must come from the copied app.
+- The driver installs the verified release PDF/OCR archive into that profile
+  using loopback HTTP, checks offline reuse and exercises the shipped host
+  and stdio MCP launcher against disposable [Noor samples](../scripts/fixtures/manual-test/template/).
+  [Product acceptance](../scripts/packaging/product-acceptance.mjs) checks
+  Excel and Dutch CSV hits independently, the saved subtotal and hidden
+  sheet, ODS, Word comments and revisions, PDF page coordinates, OCR,
+  subtitles, file renames and Agent edits reopened after a host restart.
+  OpenCode uses a local model gateway. Tool assertions use deterministic
+  MCP calls, with no model account or real customer files.
+- The packaged voice job feeds a recorded PCM fixture through the production
+  API. The harness reuses the source CI model cache and downloads the pinned
+  model on a cache miss. For offline runs pass `--model /path/to/model.gguf`.
+  The host verifies the copy before inference. Real capture, page layout,
+  installer and upgrade behavior remain [human checks](../release-checklists/ui-sanity.md).
+  To reproduce a regression, run the same command with `--app` pointing at
+  the earlier app or unpacked directory. Keep the matching extractor archive
+  for each package in `release.nosync/` and compare the named failing steps.
 - The application icon is generated, never hand-edited. `build/icon.svg` is
   the only source; `pnpm build:icons` renders it through Electron's own
   Chromium into `build/icon.png`, the `build/icons/` set, `build/icon.ico`,
@@ -312,8 +351,9 @@ manifest, and run the existing real PDF/OCR plus offline-reuse packaged smoke.
 They do not sign, rebuild or re-upload an unchanged extractor. The runtime keeps
 using the same installed component across app updates that pin the same manifest.
 
-`native-components.yml` prepares unsigned Python bundles on
-each push to `main`, independently of source CI. It produces no installer and
+`native-components.yml` prepares unsigned Python bundles on pushes to `main`
+that change the cache inputs or the warm-up workflow. It can also run manually.
+Release jobs still rebuild on a miss. The workflow produces no installer and
 uses no signing credentials. The shared `prepare-native-components` action is
 also used by the component publication workflow; app release jobs ship no
 Python and do not run it. GitHub release tags can restore the default branch's
@@ -674,11 +714,12 @@ tagging and coordinated publication. Public application publication occurs only
 after all platform jobs and asset checks pass.
 Do not commit packaged artifacts; outputs belong under `release.nosync/`.
 
-After workflows finish, verify the release assets and tap update, then run the
-residual [Packaged UI Release Sanity](../release-checklists/ui-sanity.md) on
-applicable platforms. That checklist covers native, packaged, credentialed,
-clipboard, real-media, and N→N+1 updater seams; it does not repeat automated
-journeys.
+Use the [release test plan](../scripts/fixtures/manual-test/PLAYBOOK.md) on
+the candidate before the release push. After workflows finish, verify the
+release assets and tap update, then record the [human checks](../release-checklists/ui-sanity.md)
+for first use, provider connections, packages and N→N+1 updates. Keep pending
+human evidence visible in the handoff. Publication and verification have
+separate statuses.
 
 Search by meaning and its retrieval quality evaluation were retired
 (2026-12-10). Deterministic keyword search checks and packaged integration
@@ -710,6 +751,10 @@ choice:
 
 1. Inspect `git status` and `git log --oneline -10`; group pending work into
    focused commits on `main`. Complete the applicable pre-commit gates.
+   Run [Noor's writing loop](../scripts/fixtures/manual-test/PLAYBOOK.md)
+   once on the candidate product code, plus only the scenarios triggered by
+   the release diff or reported failures. Reuse this candidate's results across a version-only bump.
+   Record blocked checks and actual failures separately.
 2. Ask whether the `package.json` version bump is patch, minor, or major.
 3. Commit only the bump as `chore: bump to <version>`, as the final commit in
    the push. Do not create a release branch or push the same source first.
@@ -729,8 +774,9 @@ choice:
    `release.yml`, which refuses a tag that is no longer a draft.
 6. After Actions finish, verify the public app assets, all three update metadata
    files and generated sidecars, the separate four-platform component set pinned
-   by the application, and the tap update. Perform residual packaged UI sanity,
-   including N→N+1 updates before calling the update path verified.
+   by the application, and the tap update. Report the
+   [human checklist](../release-checklists/ui-sanity.md) per platform and
+   provider, including N→N+1 updates before calling the update path verified.
    Inspect **Release channels** and the `release/all-channels` commit status;
    Store pending is distinct from all channels complete. See
    [Store automation and channel completion](#store-automation-and-channel-completion)
@@ -820,6 +866,7 @@ pnpm test:macos-signing
 pnpm test:windows-signing
 pnpm test:updates
 pnpm typecheck
+pnpm build:services && node scripts/packaging/check-built-workers.mjs
 ```
 
 Exercise the reusable tag/CI gate against matching, missing, active, failed,

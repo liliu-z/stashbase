@@ -7,6 +7,7 @@
  * `topK` allocation, and bounded Agent/MCP queries allocate `topK` round-robin
  * across matching files so one high-frequency file cannot starve others.
  */
+import { spreadsheetColumnLabel } from '../spreadsheet-preview.ts';
 import type { KeywordHitFile, ProjectFileMatch, SearchHit } from '../../shared/search-results.ts';
 import type { SearchTypeCategory } from '../../shared/search-types.ts';
 import { filesystemPath } from '../filesystem-path.ts';
@@ -78,7 +79,8 @@ function toSearchHit(
     chunkIndex: index,
     content: match.text,
     heading: match.sheet ?? '',
-    startLine: readLine ?? match.line,
+    ...(match.sheet && !readLine ? {} : { startLine: readLine ?? match.line }),
+    ...(match.sheet && match.column ? { range: spreadsheetColumnLabel(match.column - 1) + match.line } : {}),
     ...(match.pdfPage == null ? {} : { pdfPage: match.pdfPage }),
     ...(match.sheet == null ? {} : { sheet: match.sheet, sheetRow: match.line }),
     score: 0,

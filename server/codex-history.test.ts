@@ -511,3 +511,65 @@ test('nativeTimesByUuid keeps only real, parseable native timestamps', () => {
   ]);
   assert.deepEqual([...times.entries()], [['u-1', Date.parse('2026-05-20T12:58:56.700Z')]]);
 });
+
+test('Codex history replay appends a stopped notice for interrupted, failed, and in-progress turns', () => {
+  const blocks = codexThreadToBlocks({
+    turns: [
+      {
+        id: 'turn-1',
+        status: 'interrupted',
+        items: [
+          { type: 'userMessage', content: [{ type: 'text', text: 'Inspect files' }] },
+          { type: 'commandExecution', id: 'cmd-1', command: 'ls', status: 'completed', aggregatedOutput: 'a.md' },
+        ],
+      },
+      {
+        id: 'turn-2',
+        status: 'failed',
+        error: { message: 'Stream disconnected' },
+        items: [
+          { type: 'userMessage', content: [{ type: 'text', text: 'Try again' }] },
+          { type: 'commandExecution', id: 'cmd-2', command: 'pwd', status: 'completed', aggregatedOutput: '/repo' },
+        ],
+      },
+      {
+        id: 'turn-3',
+        status: 'inProgress',
+        items: [
+          { type: 'userMessage', content: [{ type: 'text', text: 'Third try' }] },
+          { type: 'commandExecution', id: 'cmd-3', command: 'ls', status: 'completed', aggregatedOutput: 'a.md' },
+        ],
+      },
+    ],
+  });
+  assert.deepEqual(
+    blocks.filter((block) => block.kind === 'notice').map((block) => block.text),
+    ['Stopped.', 'Stopped — Stream disconnected', 'Stopped before finishing.'],
+  );
+});
+
+test('Claude history replay cancels unanswered tools and marks tool-only or thinking-only interrupted turns as stopped', () => {
+  const blocks = transcriptToBlocks([
+    { type: 'user', uuid: 'u1', message: { content: 'Read and summarize' } },
+    { type: 'assistant', uuid: 'a1', message: { content: [{ type: 'tool_use', id: 't1', name: 'Read', input: { file_path: 'a.md' } }] } },
+    { type: 'user', uuid: 'u2', message: { content: 'Second prompt' } },
+    { type: 'assistant', uuid: 'a2', message: { content: [{ type: 'tool_use', id: 't2', name: 'Read', input: { file_path: 'b.md' } }] } },
+    { type: 'user', uuid: 'r2', message: { content: [{ type: 'tool_result', tool_use_id: 't2', content: 'content' }] } },
+    { type: 'user', uuid: 'u3', message: { content: 'Third prompt' } },
+    { type: 'assistant', uuid: 'a3', message: { content: [{ type: 'thinking', thinking: 'Planning next step' }] } },
+  ]);
+  assert.deepEqual(
+    blocks.map((block) => [block.kind, block.kind === 'tool' ? block.status : block.text]),
+    [
+      ['user', 'Read and summarize'],
+      ['tool', 'cancelled'],
+      ['notice', 'Stopped before finishing.'],
+      ['user', 'Second prompt'],
+      ['tool', 'done'],
+      ['notice', 'Stopped before finishing.'],
+      ['user', 'Third prompt'],
+      ['thinking', 'Planning next step'],
+      ['notice', 'Stopped before finishing.'],
+    ],
+  );
+});

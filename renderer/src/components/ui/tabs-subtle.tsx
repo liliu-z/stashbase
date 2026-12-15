@@ -26,9 +26,8 @@ import {
 
 import { useProximityRow } from '@/components/internal/proximity-row';
 import {
-  TabsStripCollapsingLabel,
+  CollapsingTabContent,
   TabsStripIndicators,
-  TabsStripLabel,
   useTabsStrip,
 } from '@/components/internal/tabs-strip';
 import type { IconComponent } from '@/lib/icon-context';
@@ -265,21 +264,13 @@ const TabsSubtleItem = forwardRef<HTMLButtonElement, TabsSubtleItemProps>(
         )}
         {...props}
       >
-        {Icon && (
-          <Icon
-            size={sizeClasses.icon}
-            strokeWidth={isActive ? 2 : 1.5}
-            className={cn(
-              'shrink-0 transition-[color,stroke-width] duration-fast',
-              isActive ? 'text-foreground' : 'text-muted-foreground',
-            )}
-          />
-        )}
-        {collapseLabel ? (
-          <TabsStripCollapsingLabel isActive={isActive} label={label} show={showLabel} />
-        ) : (
-          <TabsStripLabel label={label} isActive={isActive} />
-        )}
+        <CollapsingTabContent
+          collapseLabel={collapseLabel}
+          icon={Icon}
+          isActive={isActive}
+          label={label}
+          showLabel={showLabel}
+        />
       </Tabs.Tab>
     );
   },

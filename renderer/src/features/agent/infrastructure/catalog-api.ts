@@ -21,6 +21,7 @@ import { toModel } from '@/features/agent/infrastructure/model-wire';
 import {
   hasPendingCatalogMetadata,
   parseRunningBootstrapWire,
+  runningBootstrapSignIn,
   type RunningBootstrapPhaseWire,
 } from '@/platform/http/agent-catalog-wire';
 import type { HttpClient } from '@/platform/http/client';
@@ -76,8 +77,7 @@ function toPreparation(wire: AgentWire['bootstrap']): AgentPreparation | undefin
   return {
     step: PREPARATION_STEPS[running.phase],
     ...(running.note ? { note: running.note } : {}),
-    ...(running.signInUrl ? { signInUrl: running.signInUrl } : {}),
-    ...(running.signInAttempt ? { signInAttempt: running.signInAttempt } : {}),
+    ...runningBootstrapSignIn(running),
   };
 }
 

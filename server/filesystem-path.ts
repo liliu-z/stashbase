@@ -88,6 +88,8 @@ export interface FilesystemPathModule {
   /** Restore real component spelling on case-insensitive filesystems. */
   canonicalRelative(root: string, relative: string): string;
   canonicalRelativeAsync(root: string, relative: string): Promise<string>;
+  /** Restore existing parent spelling while preserving the requested destination name. */
+  canonicalCreatableRelativeAsync(root: string, relative: string): Promise<string>;
   /** Resolve a folder-relative path and optionally enforce realpath safety. */
   resolveUnder(root: string, relative: string, options?: ResolveUnderOptions): string;
   /** Promise-based equivalent of `resolveUnder()` for staged migration of
@@ -555,6 +557,7 @@ export function createFilesystemPath(
     join,
     canonicalRelative,
     canonicalRelativeAsync,
+    canonicalCreatableRelativeAsync,
     resolveUnder,
     resolveUnderAsync,
   };

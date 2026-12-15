@@ -119,6 +119,26 @@ describe('mention suggestion rows', () => {
     expect(view().rows.map((row) => row.key)).toContain('folder:docs');
   });
 
+  it('shows full relative paths for duplicate basenames and leads with root over archive', () => {
+    const { open, view } = setup({
+      scoped: {
+        ...SCOPED,
+        listing: {
+          files: [
+            { format: 'md', path: 'archive/draft.md' },
+            { format: 'md', path: 'draft.md' },
+          ],
+          folders: ['archive'],
+        },
+      },
+    });
+    open(mention('draft'));
+    expect(view().rows.map((row) => ({ key: row.key, secondary: row.secondary }))).toEqual([
+      { key: 'file:draft.md', secondary: './draft.md' },
+      { key: 'file:archive/draft.md', secondary: 'archive/draft.md' },
+    ]);
+  });
+
   it('includes listed generic files for native fallback and excludes unlisted queries', () => {
     const { open, view } = setup();
     open(mention('archive'));

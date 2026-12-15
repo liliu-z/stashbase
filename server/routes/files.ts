@@ -3,6 +3,7 @@ import { errorCode } from '../log.ts';
 /** Active-folder file surface. This module owns note list/create/read/write
  * and reveal, then composes mutation, ordering, and asset subroutes. */
 import express from 'express';
+import { spreadsheetView } from '../spreadsheet-preview.ts';
 import {
   createTextExclusiveAsync,
   fileVersionAsync,
@@ -309,7 +310,7 @@ export function mount(
     res.once('close', cancel);
     void runWithExplicitReadFolder(req, res, async () => {
       try {
-        res.json(await readGenericFilePreview(name, controller.signal));
+        res.json(await readGenericFilePreview(name, controller.signal, spreadsheetView(req.query.view)));
       } catch (err: unknown) {
         if (!controller.signal.aborted) sendError(res, err);
       } finally {

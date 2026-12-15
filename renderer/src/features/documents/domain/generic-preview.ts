@@ -9,7 +9,18 @@ export interface SpreadsheetSheet {
   formulas: { row: number; column: number; formula: string }[];
 }
 
+export type SpreadsheetView =
+  | { sheet: string; top: number; left: number; rows: number; columns: number }
+  | { query: string; caseSensitive: boolean; wholeWord: boolean };
+
+export type LoadSpreadsheet = (
+  view: SpreadsheetView,
+  signal: AbortSignal,
+) => Promise<SpreadsheetPreview>;
+
 export interface SpreadsheetPreview {
+  matches?: { sheet: string; row: number; column: number }[] | undefined;
+  incomplete?: boolean | undefined;
   sheets: SpreadsheetSheet[];
   sheetCount: number;
   hasFormulas: boolean;

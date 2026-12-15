@@ -1,9 +1,11 @@
-# Weekly Review Workflow — Maple Studio
+# Friday review for Bram
 
-Use this instruction for scheduled task runs inside **Project A (Maple Studio)**.
+Every Friday I send Bram a short update before he finishes for the week. Draft three bullets here in chat.
 
-## Task Instructions
+1. Check the [board draft](../draft.md) against the [monthly export](../sources/metrics.csv). Give the latest active user count and the change from the previous month.
+2. Use the [business report](../sources/report.pdf) and [account workbook](../sources/data.xlsx) to check quarterly growth and the largest account’s seat count. Keep seats and active users separate.
+3. Flag one claim that still needs evidence or an open item in the draft. Tell me where to check it.
 
-1. Read [draft.md](../draft.md) and [metrics.csv](../sources/metrics.csv).
-2. Summarize Maple Studio's latest active user count (`1,240`), QoQ growth (`24%`), and largest customer (`Aurora`) in 3 concise bullet points.
-3. Highlight any remaining `TODO` items in `draft.md` without modifying files unless explicitly asked.
+Link the sources. Leave the files unchanged and keep the notes here for me to review.
+
+Noor

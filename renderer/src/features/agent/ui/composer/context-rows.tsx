@@ -64,7 +64,12 @@ function skillRow(entry: AgentSkill): MentionRow {
   };
 }
 
-function suggestionRow(suggestion: { kind: 'file' | 'folder'; path: string }): MentionRow {
+function suggestionRow(
+  suggestion: { kind: 'file' | 'folder'; path: string },
+  duplicateBasenames: ReadonlySet<string>,
+): MentionRow {
+  const base = basePathName(suggestion.path);
+  const isRoot = suggestion.path === base;
   return {
     icon:
       suggestion.kind === 'folder' ? (
@@ -73,8 +78,12 @@ function suggestionRow(suggestion: { kind: 'file' | 'folder'; path: string }): M
         <FileTypeIcon aria-hidden="true" className={ROW_ICON_CLASS} path={suggestion.path} />
       ),
     key: `${suggestion.kind}:${suggestion.path}`,
-    primary: basePathName(suggestion.path),
-    secondary: suggestion.path === basePathName(suggestion.path) ? undefined : suggestion.path,
+    primary: base,
+    secondary: isRoot
+      ? duplicateBasenames.has(base.toLowerCase())
+        ? `./${base}`
+        : undefined
+      : suggestion.path,
   };
 }
 
@@ -117,13 +126,25 @@ export function useMentionRows({
   const [query, setQuery] = useState<MentionQuery | null>(null);
   const [activeIndex, setActiveIndex] = useState(0);
 
+  const activePath =
+    scoped?.activeSource && scoped.activeSource.folderPath === scoped.folderPath
+      ? scoped.activeSource.path
+      : null;
   const suggestions = useMemo(
     () =>
       query?.kind === 'mention' && scoped
-        ? rankMentionSuggestions(scoped.listing, query.query, scoped.openPaths)
+        ? rankMentionSuggestions(scoped.listing, query.query, scoped.openPaths, 8, activePath)
         : [],
-    [query, scoped],
+    [activePath, query, scoped],
   );
+  const duplicateBasenames = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const suggestion of suggestions) {
+      const key = basePathName(suggestion.path).toLowerCase();
+      counts.set(key, (counts.get(key) ?? 0) + 1);
+    }
+    return new Set([...counts.entries()].filter(([, count]) => count > 1).map(([key]) => key));
+  }, [suggestions]);
   const skillMatches = useMemo(() => {
     if (query?.kind !== 'skill') return [];
     const needle = query.query.toLowerCase();
@@ -137,7 +158,9 @@ export function useMentionRows({
   }, [query, skillCatalog]);
 
   const rows =
-    query?.kind === 'skill' ? skillMatches.map(skillRow) : suggestions.map(suggestionRow);
+    query?.kind === 'skill'
+      ? skillMatches.map(skillRow)
+      : suggestions.map((suggestion) => suggestionRow(suggestion, duplicateBasenames));
   // A skill query stays open with no rows: the panel is what explains that
   // the folder advertises none, or that the runtime could not read them.
   const open = query !== null && (rows.length > 0 || query.kind === 'skill');

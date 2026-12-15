@@ -3,7 +3,9 @@
  * Rows and columns are zero-based here and shown in spreadsheet coordinates
  * (row 1, column A), which is also how a selection is named to the Agent.
  */
+
 import { PASSAGE_QUOTE_LIMIT } from '@/shared/domain/passage';
+import { columnLabel } from '@/shared/domain/spreadsheet';
 
 export type TableDelimiter = ',' | '\t' | ';' | '|';
 type TableEncoding = 'utf-16le' | 'utf-16be' | 'gb18030';
@@ -55,14 +57,6 @@ export const DELIMITER_NAMES: Readonly<Record<TableDelimiter, string>> = {
   ';': 'Semicolon-separated',
   '|': 'Pipe-separated',
 };
-
-export function columnLabel(column: number): string {
-  let label = '';
-  for (let value = column + 1; value > 0; value = Math.floor((value - 1) / 26)) {
-    label = String.fromCharCode(65 + ((value - 1) % 26)) + label;
-  }
-  return label;
-}
 
 export function cellLabel(cell: TableCell, origin: TableOrigin): string {
   return `${columnLabel(origin.firstColumn + cell.column)}${origin.firstRow + cell.row + 1}`;

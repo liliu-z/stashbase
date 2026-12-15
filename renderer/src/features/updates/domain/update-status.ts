@@ -10,6 +10,7 @@ export type UpdateStatus =
   | { readonly phase: 'store-available'; readonly version: string }
   | { readonly phase: 'idle' }
   | { readonly phase: 'checking' }
+  | { readonly phase: 'check-failed' }
   | { readonly phase: 'current' }
   | { readonly phase: 'available'; readonly version: string }
   | {

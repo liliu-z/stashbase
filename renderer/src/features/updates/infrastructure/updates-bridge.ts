@@ -31,6 +31,7 @@ function toStatus(snapshot: UpdatesSnapshot): UpdateStatus {
     case 'store':
     case 'idle':
     case 'checking':
+    case 'check-failed':
     case 'current':
     case 'error':
       return { phase: snapshot.phase };

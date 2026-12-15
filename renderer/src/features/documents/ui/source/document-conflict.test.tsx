@@ -80,4 +80,78 @@ describe('document save conflict', () => {
       expect.any(AbortSignal),
     );
   });
+
+  it('edits Markdown conflict markers in plain-text source mode instead of rich Markdown', async () => {
+    const api = sourceApi({
+      load: vi
+        .fn<DocumentSourcePort['load']>()
+        .mockResolvedValueOnce(textSource({ content: '# Draft\n\nbefore\n', format: 'md' }))
+        .mockResolvedValueOnce(
+          textSource({ content: '# Draft\n\nRemote9157\n', format: 'md', version: 'v2' }),
+        ),
+      save: vi
+        .fn<DocumentSourcePort['save']>()
+        .mockRejectedValueOnce(
+          new DocumentSaveError('conflict', 'changed', { currentVersion: 'v2' }),
+        )
+        .mockResolvedValue(
+          textSource({
+            content: '# Draft\n\nPreserve9157\n\nRemote9157\n',
+            format: 'md',
+            version: 'v3',
+          }),
+        ),
+    });
+    const { runtime } = renderSource(api, { folderPath: '/project/notes', path: 'draft.md' });
+    await waitFor(() =>
+      expect(
+        screen
+          .getByRole('document', { name: 'draft.md Markdown content' })
+          .getAttribute('data-markdown-state'),
+      ).toBe('ready'),
+    );
+
+    act(() => {
+      runtime.getDocument('tab-1')?.change('# Draft\n\nPreserve9157\n');
+    });
+    await act(async () => {
+      await runtime.getDocument('tab-1')?.save(api);
+    });
+
+    expect(await screen.findByRole('heading', { name: 'draft.md changed on disk' })).not.toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Merge' }));
+
+    // Conflict markers stay literal source text rather than Setext headings or nested blockquotes.
+    await screen.findByLabelText('draft.md source');
+    expect(screen.queryByRole('document', { name: 'draft.md Markdown content' })).toBeNull();
+    const mergeEditor = codeEditor('draft.md source');
+    const mergedText = mergeEditor.state.doc.toString();
+    expect(mergedText).toContain(
+      '<<<<<<< Editor Version\nPreserve9157\n=======\nRemote9157\n>>>>>>> Disk Version',
+    );
+
+    act(() =>
+      mergeEditor.dispatch({
+        changes: {
+          from: 0,
+          to: mergeEditor.state.doc.length,
+          insert: '# Draft\n\nPreserve9157\n\nRemote9157\n',
+        },
+      }),
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Finish merge' }));
+
+    await waitFor(() =>
+      expect(
+        screen
+          .getByRole('document', { name: 'draft.md Markdown content' })
+          .getAttribute('data-markdown-state'),
+      ).toBe('ready'),
+    );
+    expect(api.save).toHaveBeenLastCalledWith(
+      expect.anything(),
+      { baseVersion: 'v2', content: '# Draft\n\nPreserve9157\n\nRemote9157\n' },
+      expect.any(AbortSignal),
+    );
+  });
 });

@@ -179,22 +179,24 @@ test('immediate directory listing reports large files without reading their cont
   }
 });
 
-test('renameOnDiskAsync supports case-only file renames', async () => {
+test('renameOnDiskAsync supports case-only renames at the filename byte limit', async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'stashbase-case-rename-'));
+  const before = 'n' + 'a'.repeat(251) + '.md';
+  const after = 'N' + before.slice(1);
   try {
-    fs.writeFileSync(path.join(root, 'note.md'), 'hello');
+    fs.writeFileSync(path.join(root, before), 'hello');
 
     await runWithFolderRoot(root, async () => {
-      const targetExistsBeforeRename = fs.existsSync(path.join(root, 'Note.md'));
+      const targetExistsBeforeRename = fs.existsSync(path.join(root, after));
       if (targetExistsBeforeRename) {
-        assert.equal(await isSameExistingPathAsync('note.md', 'Note.md'), true);
+        assert.equal(await isSameExistingPathAsync(before, after), true);
       }
 
-      await renameOnDiskAsync('note.md', 'Note.md');
+      await renameOnDiskAsync(before, after);
     });
 
-    assert.deepEqual(fs.readdirSync(root), ['Note.md']);
-    assert.equal(fs.readFileSync(path.join(root, 'Note.md'), 'utf8'), 'hello');
+    assert.deepEqual(fs.readdirSync(root), [after]);
+    assert.equal(fs.readFileSync(path.join(root, after), 'utf8'), 'hello');
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }

@@ -22,6 +22,7 @@ function mapResult(result: ExactSearchResponseWire): ExactSearchResult {
         matches: file.matches.map((match) => ({
           line: match.line,
           ...(match.pdfPage === undefined ? {} : { pdfPage: match.pdfPage }),
+          ...(match.column === undefined ? {} : { column: match.column }),
           ...(match.sheet === undefined ? {} : { sheet: match.sheet }),
           ranges: match.ranges.map(([start, end]) => ({ end, start })),
           text: match.text,
