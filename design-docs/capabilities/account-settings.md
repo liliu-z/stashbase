@@ -102,7 +102,9 @@ development simulators use a separate dev-only entry.
   credit snapshot refreshed on menu open, focus, turn completion, and bounded
   polling. Temporary holds for active/unsettled calls are excluded from the
   available percentage and noted separately; unconfirmed fees refund
-  automatically after five minutes of uncertainty.
+  automatically after five minutes of uncertainty. The account menu, Agent settings
+  and chat switch offer display positive balances below one percent as `<1%`.
+  An exhausted balance displays as `0%`.
 - **External MCP:** rotating the token invalidates the old one; disabling Docker
   access closes active connections promptly without affecting local work.
 

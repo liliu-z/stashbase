@@ -1,12 +1,16 @@
-import { formatCredits, reservedCreditsDetail } from '@/features/settings/domain/agent-allowance';
+import {
+  creditPercentLabel,
+  monthlyCreditPercent,
+  formatCredits,
+  reservedCreditsDetail,
+} from '@/features/settings/domain/agent-allowance';
 import type { AgentAllowance } from '@/features/settings/domain/agent-catalog';
 import { accountDate } from '@/features/settings/domain/referrals';
 import { ProgressBar, SettingsRow } from '@/features/settings/ui/rows';
-import { clamp } from '@/shared/utils/clamp';
 
 export function AllowanceRow({ allowance }: { allowance: AgentAllowance }) {
   const { creditBreakdown } = allowance;
-  const percent = clamp(Math.round(allowance.remainingPercent), 0, 100);
+  const percent = monthlyCreditPercent(allowance);
   const windowEndsAt = creditBreakdown ? creditBreakdown.base.windowEndsAt : allowance.windowEndsAt;
   const refill = windowEndsAt
     ? `Refills ${accountDate(windowEndsAt)}`
@@ -18,13 +22,14 @@ export function AllowanceRow({ allowance }: { allowance: AgentAllowance }) {
     <SettingsRow
       as="li"
       title="Monthly base credits"
-      trail={<span className="text-body text-muted-foreground">{percent}%</span>}
+      trail={<span className="text-body text-muted-foreground">{creditPercentLabel(percent)}</span>}
     >
       <div
         aria-label="Monthly base credits remaining"
         aria-valuemax={100}
         aria-valuemin={0}
         aria-valuenow={percent}
+        aria-valuetext={creditPercentLabel(percent)}
         role="meter"
       >
         <ProgressBar value={percent} />
