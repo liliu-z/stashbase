@@ -59,7 +59,7 @@ export function FolderScopeDialog({ dialog, homeDirectory }: FolderScopeDialogPr
     : isSlowFolder
       ? 'This folder is slow to scan or very large'
       : threshold
-        ? `This folder has over ${threshold.toLocaleString('en-US')} files`
+        ? `This folder has over ${threshold.toLocaleString('en-US')} items`
         : 'Open a large folder as a project?';
 
   const description = isBroadRoot
