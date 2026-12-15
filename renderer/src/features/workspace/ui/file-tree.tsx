@@ -146,6 +146,15 @@ export function FileTree({
 
   useEffect(() => resetRoving(), [resetRoving, runtime.scope.generation]);
 
+  /** Folders already expanded on the previous render, so external files
+   *  returning to an already-open folder appear immediately without a
+   *  collapse/expand height animation race. */
+  const previouslyExpandedRef = useRef<Readonly<Record<string, true>>>({});
+  const previouslyExpanded = previouslyExpandedRef.current;
+  useEffect(() => {
+    previouslyExpandedRef.current = tree.expanded;
+  }, [tree.expanded]);
+
   const items = useMemo(() => treeItems(renderedRows, naming), [naming, renderedRows]);
   const nodes = useMemo(() => nestTreeItems(items), [items]);
   /** Bumped when a group finishes moving, so the proximity layer re-measures rows. */
@@ -295,7 +304,8 @@ export function FileTree({
             <AnimatePresence initial={false}>
               {node.children.length > 0 && (
                 <TreeGroup
-                  appear={!page.opened.includes(folder)}
+                  appear={!page.opened.includes(folder) && !previouslyExpanded[folder]}
+                  childCount={node.children.length}
                   key={folder}
                   onSettle={bumpLayout}
                   reduceMotion={reduceMotion}

@@ -7,7 +7,7 @@
  * on an animation having finished.
  */
 import { AnimatePresence, motion, useIsPresent } from 'framer-motion';
-import { useState, type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 
 import { DROP_TARGET } from '@/lib/local/drop-target';
 import { collapseTween, spring, tween } from '@/lib/springs';
@@ -16,6 +16,8 @@ import { cn } from '@/lib/utils';
 export interface TreeGroupProps {
   /** False for a group that stands at full height from its first frame. */
   appear: boolean;
+  /** Current number of rendered children so external additions clear clipping and re-measure. */
+  childCount?: number | undefined;
   children: ReactNode;
   onSettle(): void;
   reduceMotion: boolean;
@@ -33,9 +35,22 @@ export interface TreeGroupProps {
  * happening, which is the space closing; folding a branch and folding the
  * navigator's region are then the same gesture at two scales.
  */
-export function TreeGroup({ appear, children, onSettle, reduceMotion }: TreeGroupProps) {
+export function TreeGroup({
+  appear,
+  childCount,
+  children,
+  onSettle,
+  reduceMotion,
+}: TreeGroupProps) {
   const present = useIsPresent();
-  const [moving, setMoving] = useState(false);
+  const [moving, setMoving] = useState(appear && !reduceMotion);
+
+  useEffect(() => {
+    if (!present) return;
+    if (reduceMotion) setMoving(false);
+    onSettle();
+  }, [childCount, onSettle, present, reduceMotion]);
+
   return (
     <motion.div
       animate={{ height: 'auto' }}
@@ -47,12 +62,14 @@ export function TreeGroup({ appear, children, onSettle, reduceMotion }: TreeGrou
         transition: reduceMotion ? { duration: 0 } : collapseTween.moderate.exit,
       }}
       inert={!present}
-      initial={appear ? { height: 0 } : false}
+      initial={appear && !reduceMotion ? { height: 0 } : false}
       onAnimationComplete={() => {
         setMoving(false);
         onSettle();
       }}
-      onAnimationStart={() => setMoving(true)}
+      onAnimationStart={() => {
+        if (!reduceMotion) setMoving(true);
+      }}
       transition={reduceMotion ? { duration: 0 } : collapseTween.moderate}
     >
       {children}

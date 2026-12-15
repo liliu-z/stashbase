@@ -68,6 +68,7 @@ export function useFolderRefresh({
     lastRefreshedAt: number;
     pending: boolean;
   } | null>(null);
+  const trailingListingRefresh = useRef(false);
   const seenTreeVersion = useRef<{ folder: string | null; version: number | undefined }>({
     folder: null,
     version: undefined,
@@ -76,28 +77,43 @@ export function useFolderRefresh({
   useEffect(() => {
     const signal = openSignal('focus');
     focusSync.current = folderPath ? { signal, lastRefreshedAt: -Infinity, pending: false } : null;
+    trailingListingRefresh.current = false;
     return () => {
       focusSync.current = null;
+      trailingListingRefresh.current = false;
     };
   }, [folderPath, openSignal]);
 
-  const refreshExternalListing = useCallback(() => {
-    if (!folderPath) return;
-    // Focus and polling share a pending read. Mutation-driven invalidations
-    // still cancel older reads so a pre-mutation snapshot cannot win.
-    void refreshFolderListing(queryClient, folderPath, { cancelRefetch: false });
-  }, [folderPath, queryClient]);
+  const refreshExternalListing = useCallback(
+    (options: { followUpIfInFlight?: boolean } = {}) => {
+      if (!folderPath) return Promise.resolve();
+      // Focus and polling share a pending read so slow folders are never starved
+      // in an abort loop. When an explicit focus/visibility return arrives while
+      // an older poll is already reading disk, queue one follow-up read once it
+      // settles so files moved back right before focusing cannot be missed.
+      const wasFetching =
+        options.followUpIfInFlight === true &&
+        queryClient.isFetching({ queryKey: ['workspace', 'folder', folderPath, 'files'] }) > 0;
+      if (wasFetching) trailingListingRefresh.current = true;
+      return refreshFolderListing(queryClient, folderPath, { cancelRefetch: false }).then(() => {
+        if (!trailingListingRefresh.current) return;
+        trailingListingRefresh.current = false;
+        return refreshFolderListing(queryClient, folderPath, { cancelRefetch: false });
+      });
+    },
+    [folderPath, queryClient],
+  );
 
   const pollExternalListing = useCallback(() => {
     if (!folderPath || folderListingScopeLost(queryClient, folderPath)) return;
-    refreshExternalListing();
+    void refreshExternalListing();
   }, [folderPath, queryClient, refreshExternalListing]);
 
   useEffect(() => {
     const returned = visible && !previouslyVisible.current;
     previouslyVisible.current = visible;
     if (!folderPath || !visible) return;
-    if (returned) refreshExternalListing();
+    if (returned) void refreshExternalListing({ followUpIfInFlight: true });
     const timer = setInterval(pollExternalListing, 5_000);
     return () => clearInterval(timer);
   }, [folderPath, pollExternalListing, refreshExternalListing, visible]);
@@ -105,24 +121,34 @@ export function useFolderRefresh({
   const onFocus = useCallback(() => {
     const attempt = focusSync.current;
     if (!folderPath || !attempt) return;
+    const runSync = () => {
+      if (focusSync.current !== attempt) return;
+      if (folderListingScopeLost(queryClient, folderPath)) return;
+      if (Date.now() - attempt.lastRefreshedAt < 5_000) return;
+      attempt.lastRefreshedAt = Date.now();
+      if (attempt.pending) return;
+      attempt.pending = true;
+      void syncFolder(folderPath, attempt.signal).finally(() => {
+        attempt.pending = false;
+        if (focusSync.current !== attempt) return;
+        refreshFolder(queryClient, folderPath, {
+          listing: true,
+          scheduledTasks: true,
+          search: true,
+          status: true,
+        });
+      });
+    };
     // Browsing disk changes must not wait for indexing or its availability.
     const scopeLost = folderListingScopeLost(queryClient, folderPath);
-    refreshExternalListing();
-    if (scopeLost) return;
-    if (Date.now() - attempt.lastRefreshedAt < 5_000) return;
-    attempt.lastRefreshedAt = Date.now();
-    if (attempt.pending) return;
-    attempt.pending = true;
-    void syncFolder(folderPath, attempt.signal).finally(() => {
-      attempt.pending = false;
-      if (focusSync.current !== attempt) return;
-      refreshFolder(queryClient, folderPath, {
-        listing: true,
-        scheduledTasks: true,
-        search: true,
-        status: true,
-      });
-    });
+    const refreshed = refreshExternalListing({ followUpIfInFlight: true });
+    if (scopeLost) {
+      // If the folder returned to disk while focused back in, reconcile as soon
+      // as the refreshed listing confirms the scope is healthy again.
+      void refreshed.then(runSync);
+      return;
+    }
+    runSync();
   }, [folderPath, queryClient, refreshExternalListing, syncFolder]);
 
   useWindowFocus(onFocus, folderPath !== null);
