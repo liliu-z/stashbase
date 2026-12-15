@@ -15,6 +15,8 @@ import { createOpencodeClient, type Event as LegacyEvent } from '@opencode-ai/sd
 import type { EventPermissionAsked } from '@opencode-ai/sdk/v2/types';
 import { blocksForMessage, OpenCodeEventTranslator, OpenCodePanelSession } from '../opencode-agent.ts';
 import { ensureMcpLauncher } from '../agent-mcp.ts';
+import { agentProcessExitDiagnostic } from '../agent-process.ts';
+import { waitForOpenCodeServer } from '../opencode-startup.ts';
 import { filesystemPath } from '../filesystem-path.ts';
 import { HostedAgentBroker } from '../hosted-agent-broker.ts';
 import {
@@ -295,24 +297,19 @@ test('pinned bundled OpenCode completes one SDK session against a fake compatibl
   });
   ownedChild = child;
 
-  let startupOutput = '';
-  await new Promise<void>((resolve, reject) => {
-    const timeout = setTimeout(() => reject(new Error(startupOutput || 'OpenCode startup timed out')), 15_000);
-    const inspect = (chunk: Buffer) => {
-      const text = chunk.toString('utf8');
-      runtimeOutput = (runtimeOutput + text).slice(-4000);
-      startupOutput += text;
-      if (!startupOutput.includes('opencode server listening')) return;
-      clearTimeout(timeout);
-      resolve();
-    };
-    child.stdout.on('data', inspect);
-    child.stderr.on('data', inspect);
-    child.once('exit', (code) => reject(new Error(`OpenCode exited during startup (${code}): ${startupOutput}`)));
-  });
+  const recordOutput = (chunk: Buffer) => {
+    runtimeOutput = (runtimeOutput + chunk.toString('utf8')).slice(-4000);
+  };
+  child.stdout.on('data', recordOutput);
+  child.stderr.on('data', recordOutput);
+  // The cold Intel macOS runner can exceed the interactive startup budget.
+  // Keep the whole SDK exercise bounded and verify the actual listening address.
+  const intelMac = process.platform === 'darwin' && process.arch === 'x64';
+  const baseUrl = await waitForOpenCodeServer(child, serverPort, agentProcessExitDiagnostic(child),
+    intelMac ? { timeoutMs: 30_000 } : {});
 
   const client = createOpencodeClient({
-    baseUrl: `http://127.0.0.1:${serverPort}`,
+    baseUrl,
     directory: temporaryRoot,
     headers: { authorization: `Basic ${Buffer.from(`${username}:${password}`).toString('base64')}` },
     throwOnError: true,
@@ -327,7 +324,7 @@ test('pinned bundled OpenCode completes one SDK session against a fake compatibl
   assert.equal(
     mcpStatus?.status,
     'connected',
-    `${mcpStatus?.error ?? 'StashBase MCP did not connect'}\n${startupOutput}`.trim(),
+    `${mcpStatus?.error ?? 'StashBase MCP did not connect'}\n${runtimeOutput}`.trim(),
   );
   type PermissionRule = { permission: string; pattern: string; action: string };
   const agents = (await client.app.agents({ throwOnError: true })).data as unknown as Array<{

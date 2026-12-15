@@ -367,8 +367,8 @@ test('local import preflight classifies system/home hard blocks, personal bucket
   for (let i = 0; i < 6; i += 1) fs.writeFileSync(path.join(largeDir, `f-${i}.txt`), 'x');
 
   try {
-    assert.equal(classifyBroadRootFolder(fakeHome, { homeDir: fakeHome, platform: 'darwin' }), 'system-or-home');
-    assert.equal(classifyBroadRootFolder(docsBucket, { homeDir: fakeHome, platform: 'darwin' }), 'personal-bucket');
+    assert.equal(classifyBroadRootFolder(fakeHome, { homeDir: fakeHome }), 'system-or-home');
+    assert.equal(classifyBroadRootFolder(docsBucket, { homeDir: fakeHome }), 'personal-bucket');
 
     const conflicts = await preflightImportEntriesAsync(project, '', [
       { kind: 'file', name: 'draft.md' },
@@ -384,7 +384,7 @@ test('local import preflight classifies system/home hard blocks, personal bucket
       folderRoot: project,
       parentPath: 'sub',
       sourcePaths: [fakeHome, project, docsBucket, largeDir, incoming],
-      deps: { entryThreshold: 4, homeDir: () => fakeHome, platform: 'darwin' },
+      deps: { entryThreshold: 4, homeDir: () => fakeHome },
     });
     assert.deepEqual(inspectBlocked.blocked.map((b) => b.code), [
       'SYSTEM_ROOT_FOLDER',
@@ -400,7 +400,7 @@ test('local import preflight classifies system/home hard blocks, personal bucket
       folderRoot: project,
       parentPath: '',
       sourcePaths: [incoming],
-      deps: { homeDir: () => fakeHome, platform: 'darwin' },
+      deps: { homeDir: () => fakeHome },
     });
     assert.deepEqual(rootInspect.conflicts, [
       { index: 0, kind: 'folder', name: 'incoming-pack', suggestedName: 'incoming-pack-2' },
