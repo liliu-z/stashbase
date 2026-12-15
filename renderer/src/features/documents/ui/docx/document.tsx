@@ -20,7 +20,7 @@ import { headingSlug, type DocumentHeading } from '@/features/documents/domain/o
 import { SandboxedHtmlFrame } from '@/features/documents/ui/html/document';
 import { LinkFailureNotice } from '@/features/documents/ui/link-failure-notice';
 import { createMarkdownFindController } from '@/features/documents/ui/markdown/find-controller';
-import type { SourceReference } from '@/shared/domain/source-reference';
+import type { DocumentNavigationTarget } from '@/features/documents/ui/source/viewer';
 import { NoticeStrip } from '@/shared/ui/notice';
 
 function documentHeadings(root: HTMLElement): DocumentHeading[] {
@@ -55,7 +55,7 @@ function DirectDocxDocument({
   html: string;
   name: string;
   navigation: DocumentNavigationRuntime;
-  onNavigate(target: { anchor?: string | undefined; source: SourceReference }): void;
+  onNavigate(target: DocumentNavigationTarget): void;
   onOpenExternal(href: string): Promise<boolean>;
   runtime: DocumentRuntime;
 }) {
@@ -109,8 +109,10 @@ function DirectDocxDocument({
       const target = resolveDocumentLink(anchor.getAttribute('href') ?? '', runtime.scope.source);
       if (target.kind === 'anchor') {
         onNavigate({ anchor: target.id, source: runtime.scope.source });
+      } else if (target.kind === 'phrase') {
+        onNavigate({ phrase: target.phrase, source: runtime.scope.source });
       } else if (target.kind === 'source') {
-        onNavigate({ anchor: target.anchor, source: target.source });
+        onNavigate({ anchor: target.anchor, phrase: target.phrase, source: target.source });
       } else if (target.kind === 'external') {
         setLinkFailed(false);
         void onOpenExternal(target.href)
@@ -158,7 +160,7 @@ export function DocxDocument({
   api: DocxPreviewPort;
   name: string;
   navigation: DocumentNavigationRuntime;
-  onNavigate(target: { anchor?: string | undefined; source: SourceReference }): void;
+  onNavigate(target: DocumentNavigationTarget): void;
   onOpenExternal(href: string): Promise<boolean>;
   resource: DocxDocumentAsset;
   runtime: DocumentRuntime;

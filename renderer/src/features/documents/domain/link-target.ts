@@ -1,9 +1,11 @@
 import { isExternalSource } from '@/shared/domain/external-source';
 import type { SourceReference } from '@/shared/domain/source-reference';
+import { splitTextFragment } from '@/shared/domain/text-fragment';
 
 export type DocumentLinkTarget =
   | { kind: 'anchor'; id: string }
-  | { anchor?: string; kind: 'source'; source: SourceReference }
+  | { kind: 'phrase'; phrase: string }
+  | { anchor?: string; kind: 'source'; phrase?: string; source: SourceReference }
   | { href: string; kind: 'external' }
   | { kind: 'ignore' };
 
@@ -46,7 +48,9 @@ export function resolveDocumentLink(rawHref: string, owner: SourceReference): Do
   const raw = rawHref.trim();
   if (!raw) return { kind: 'ignore' };
   if (raw.startsWith('#')) {
-    const id = decodeFragment(raw.slice(1));
+    const { anchorFragment, phrase } = splitTextFragment(raw.slice(1));
+    if (phrase) return { kind: 'phrase', phrase };
+    const id = decodeFragment(anchorFragment);
     return id ? { id, kind: 'anchor' } : { kind: 'ignore' };
   }
 
@@ -93,9 +97,11 @@ export function resolveDocumentLink(rawHref: string, owner: SourceReference): Do
   }
   if (resolved.length === 0) return { kind: 'ignore' };
 
-  const anchor = decodeFragment(fragment);
+  const { anchorFragment, phrase } = splitTextFragment(fragment);
+  const anchor = decodeFragment(anchorFragment);
   return {
     ...(anchor ? { anchor } : {}),
+    ...(phrase ? { phrase } : {}),
     kind: 'source',
     source: { folderPath: owner.folderPath, path: resolved.join('/') },
   };

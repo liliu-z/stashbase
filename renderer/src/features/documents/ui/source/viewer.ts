@@ -31,6 +31,7 @@ export type PreparedOnOpenFormat = Extract<DocumentViewerFormat, 'docx'>;
 
 export interface DocumentNavigationTarget {
   anchor?: string | undefined;
+  phrase?: string | undefined;
   source: SourceReference;
 }
 
