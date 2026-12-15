@@ -6,8 +6,8 @@
 
 - **Company:** Maple Studio
 - **Active Users (Q2 2026):** 1,000
-- **QoQ Growth (Q2 2026):** 15%
-- **Largest Customer (Q2 2026):** Northwind (240 seats)
+- **QoQ Growth (Q2 2026):** 22%
+- **Largest Customer (Q2 2026):** Aurora (280 seats)
 
 ## Follow-up
 
