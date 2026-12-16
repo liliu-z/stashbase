@@ -100,7 +100,8 @@ export function parseShortcutsFile(content: string | null): ParsedShortcuts {
   let parsed: unknown;
 
   try {
-    parsed = JSON.parse(content);
+    // Editable source snapshots retain the UTF-8 BOM for round-trip saves.
+    parsed = JSON.parse(content.startsWith('\uFEFF') ? content.slice(1) : content);
   } catch {
     return {
       ...empty,

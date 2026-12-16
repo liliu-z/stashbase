@@ -126,3 +126,21 @@ test('allows editing at the 30-shortcut limit and rejects adding a 31st with SHO
     status: 400,
   });
 });
+
+test('UTF-8 BOM shortcut files can be read and edited without losing their BOM', async (t) => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'shortcut-bom-'));
+  t.after(() => fs.rm(root, { recursive: true, force: true }));
+  const file = path.join(root, '.shortcuts.json');
+  const original = '\uFEFF' + JSON.stringify({ meta: 'keep', shortcuts: [{ id: 'draft', label: 'Draft' }] });
+  await fs.writeFile(file, original);
+  const initial = await readProjectShortcuts(root);
+  assert.equal(initial.problem, null);
+  assert.equal(initial.shortcuts[0]?.label, 'Draft');
+  assert.equal(await fs.readFile(file, 'utf8'), original);
+  await changeShortcut(root, initial.version, { id: 'draft', label: 'Revised' });
+  const saved = await fs.readFile(file, 'utf8');
+  assert.ok(saved.startsWith('\uFEFF'));
+  assert.deepEqual(JSON.parse(saved.slice(1)), { meta: 'keep', shortcuts: [{ id: 'draft', label: 'Revised' }] });
+  assert.equal((await readProjectShortcuts(root)).shortcuts[0]?.label, 'Revised');
+  await assert.rejects(changeShortcut(root, initial.version, 'draft'), { code: 'FILE_CHANGED' });
+});
