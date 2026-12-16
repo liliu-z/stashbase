@@ -10,6 +10,8 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { SHORTCUTS_FILE_NAME, SHORTCUT_LIMITS, type ShortcutDraftWire } from '../shared/protocols/http/prompt-shortcuts.ts';
+import { shortcutIdFromLabel } from './prompt-shortcuts.ts';
 import {
   moduleDirIssue,
   type ModuleManifest,
@@ -262,6 +264,24 @@ function starterReadmeMd(projectName: string, modules: readonly ModuleManifest[]
 * **[workflows/setup.md](workflows/setup.md)**: The setup steps for "Set me up". Put reusable workflows in \`workflows/\`.
 `;
   return renderBaseTemplateText('README.md', raw, projectName, modules);
+}
+
+function buildMergedShortcutsJson(modules: readonly ModuleManifest[]): string | null {
+  const drafts = modules.flatMap<ShortcutDraftWire>(mod => mod.shortcuts ??
+    (mod.quickPrompts ?? []).map(prompt => ({
+      label: prompt.slice(0, SHORTCUT_LIMITS.label).trim(),
+      ...(prompt.length > SHORTCUT_LIMITS.label ? { prompt } : {}),
+    }))).slice(0, SHORTCUT_LIMITS.shortcuts);
+  if (!drafts.length) return null;
+  const reserved = new Set(drafts.flatMap(item => item.id ? [item.id] : []));
+  const used = new Set<string>();
+  const shortcuts = drafts.map(item => {
+    const id = item.id && !used.has(item.id) ? item.id : shortcutIdFromLabel(item.label, reserved);
+    used.add(id);
+    reserved.add(id);
+    return { ...item, id };
+  });
+  return JSON.stringify({ shortcuts }, null, 2) + '\n';
 }
 
 function buildMergedSchedulesJson(modules: readonly ModuleManifest[]): string | null {
@@ -558,6 +578,11 @@ export async function createStarterProject(
         await writePublishedFile(path.join(root.path, 'README.md'), starterReadmeMd(trimmed, manifests), root, [root], onReplaced);
         await writePublishedFile(path.join(contextDir.path, 'me.md'), STARTER_ME_MD, contextDir, [root, contextDir], onReplaced);
         await writePublishedFile(path.join(workflowsDir.path, 'setup.md'), starterSetupMd(manifests), workflowsDir, [root, workflowsDir], onReplaced);
+      }
+
+      const shortcutsJson = buildMergedShortcutsJson(manifests);
+      if (shortcutsJson) {
+        await writePublishedFile(path.join(root.path, SHORTCUTS_FILE_NAME), shortcutsJson, root, [root], onReplaced);
       }
 
       const schedulesJson = buildMergedSchedulesJson(manifests);

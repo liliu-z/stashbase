@@ -7,6 +7,7 @@
  * project assembler; neither `module.json` nor `cover.*` is written into the
  * user's created project folder.
  */
+import { shortcutDraftSchema, SHORTCUT_LIMITS } from './protocols/http/prompt-shortcuts';
 import { z } from 'zod';
 import { validateFolderName } from './folder-name';
 
@@ -132,6 +133,8 @@ export const moduleManifestSchema = z
     dashboard: safeRelPath.optional(),
     /** Optional module setup workflow relative to the module folder (e.g. `workflows/setup.md`). */
     setup: safeRelPath.optional(),
+    /** Omit to derive shortcuts from quickPrompts. An empty array opts out. */
+    shortcuts: z.array(shortcutDraftSchema).max(SHORTCUT_LIMITS.shortcuts).optional(),
     /** Short example prompts shown on the Project Guide card. */
     quickPrompts: z.array(line(160)).max(4).optional(),
     /** Optional scheduled tasks merged into root `.schedules.json` (always switched off). */

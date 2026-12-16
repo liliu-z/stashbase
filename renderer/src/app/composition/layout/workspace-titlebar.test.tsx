@@ -121,6 +121,39 @@ describe('workspace titlebar', () => {
 });
 
 describe('Chats mode', () => {
+  it('shares the shortcut controls and unsent draft between Documents and Chats', async () => {
+    const user = userEvent.setup();
+    const dependencies = appDependencies();
+    const read = vi.fn(async () => ({
+      version: 'v1',
+      problem: null,
+      shortcuts: [
+        { id: 'idea', label: 'Post ideas', prompt: 'Brainstorm', usesLabel: false, problem: null },
+      ],
+    }));
+    render(
+      <Providers>
+        <App
+          dependencies={{
+            ...dependencies,
+            agent: { ...dependencies.agent, shortcuts: { read, save: vi.fn(), remove: vi.fn() } },
+          }}
+        />
+      </Providers>,
+    );
+    const suggestion = await screen.findByRole('button', { name: 'Post ideas' }, SLOW);
+    await user.click(suggestion);
+    expect(screen.getByRole('textbox', { name: 'Message' }).textContent).toContain('Brainstorm');
+    await user.click(screen.getByRole('button', { name: 'Hide chat panel' }));
+    expect(screen.queryByRole('button', { name: 'Shortcuts' })).toBeNull();
+    await user.click(screen.getByRole('tab', { name: 'Chats' }));
+    await user.click(await screen.findByRole('button', { name: 'Shortcuts' }, SLOW));
+    await user.click(await screen.findByRole('button', { name: 'Edit Post ideas' }));
+    expect(screen.getByDisplayValue('Brainstorm')).toBeTruthy();
+    await user.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(screen.getByRole('textbox', { name: 'Message' }).textContent).toContain('Brainstorm');
+  });
+
   it('gives the chat the card: the titlebar names it, and the pane row, its actions, and the toggle leave', async () => {
     const user = userEvent.setup();
     render(

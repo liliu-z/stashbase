@@ -70,6 +70,7 @@ Because root `AGENTS.md` links each module with `@<dir>/AGENTS.md`, runtimes lik
   "authorUrl": "https://github.com/your-handle",
   "setup": "workflows/setup.md",
   "quickPrompts": [
+    "Set me up",
     "I have an idea: …",
     "What should I post?",
     "Write a LinkedIn post about …"
@@ -99,3 +100,13 @@ pnpm check:modules
 # Run StashBase locally pointing Gallery & Create Project at your local modules/
 STASHBASE_LOCAL_MODULES_DIR="$PWD/modules" pnpm dev
 ```
+
+### Prompt shortcuts
+
+Project creation merges the selected modules' `shortcuts` in selection order,
+up to 30 entries, into the new project's root `.shortcuts.json`. Keep hidden
+files out of module directories. Supply entries such as
+`{"label":"Post ideas","prompt":"What should I post?"}`. Both `id` and `prompt`
+are optional. A missing prompt follows the label. Omit `shortcuts` to use
+`quickPrompts` (long prompts keep their full text behind a shortened label).
+Use `"shortcuts":[]` to opt out.

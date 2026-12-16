@@ -30,7 +30,8 @@ export { observeAgentOutcomes } from './application/outcome-notifications';
 export { subscribeDesktopSessions, focusDesktopSession } from './application/desktop-sessions';
 
 export { createScheduledTasksAdapter } from './infrastructure/scheduled-tasks-api';
+export { createShortcutsAdapter } from './infrastructure/prompt-shortcuts-api';
+export type { ShortcutsPort, ScheduledTasksPort } from './application/ports';
 export { refreshScheduledTasks } from './hooks/use-scheduled-tasks';
-export type { ScheduledTasksPort } from './application/ports';
 
 export { useReferencedPassages } from './hooks/use-referenced-passages';

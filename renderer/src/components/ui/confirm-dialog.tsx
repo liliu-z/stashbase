@@ -27,6 +27,7 @@ import { cn } from '@/lib/utils';
 interface ConfirmDialogProps {
   /** What the confirm button says. Name the action, not "OK". */
   confirmLabel: string;
+  confirmClassName?: string;
   /** @default "Cancel" */
   cancelLabel?: string;
   /** What the action will do, in the reader's terms. */
@@ -53,6 +54,7 @@ interface ConfirmDialogProps {
 export function ConfirmDialog({
   cancelLabel = 'Cancel',
   confirmLabel,
+  confirmClassName,
   description,
   destructive = false,
   details,
@@ -100,7 +102,12 @@ export function ConfirmDialog({
           <Button disabled={pending} onClick={onCancel} variant="tertiary">
             {cancelLabel}
           </Button>
-          <Button {...confirmProps} loading={pending} onClick={onConfirm}>
+          <Button
+            {...confirmProps}
+            className={cn(confirmProps.className, confirmClassName)}
+            loading={pending}
+            onClick={onConfirm}
+          >
             {confirmLabel}
           </Button>
         </DialogFooter>

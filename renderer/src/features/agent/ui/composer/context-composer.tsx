@@ -47,7 +47,7 @@ import { useComposerUploads } from './use-composer-uploads';
 import { useCurrentSource } from './use-current-source';
 import { VoiceTypingControls, VoiceTypingMic } from './voice-typing-controls';
 
-const noVoice = createStore(() => IDLE_VOICE_STATE);
+export const noVoice = createStore(() => IDLE_VOICE_STATE);
 
 /** Native picker hint for an Agent that accepts transient local files. The
  * selected runtime decides what it can interpret after the file is attached;
@@ -55,6 +55,8 @@ const noVoice = createStore(() => IDLE_VOICE_STATE);
 const ATTACH_ACCEPT = '';
 
 export interface AgentContextComposerProps {
+  shortcutButton?: ReactNode;
+  messageRef?: React.RefObject<MentionEditorHandle | null>;
   attachments: boolean;
   environment: AgentScopeEnvironment | null;
   maxRows?: number;
@@ -94,6 +96,8 @@ function mentionEditorSlot(
 }
 
 export function AgentContextComposer({
+  shortcutButton,
+  messageRef,
   attachments,
   environment,
   maxRows = 6,
@@ -143,7 +147,8 @@ export function AgentContextComposer({
       skillCatalog: state.skillCatalog,
     })),
   );
-  const editorRef = useRef<MentionEditorHandle>(null);
+  const localRef = useRef<MentionEditorHandle>(null);
+  const editorRef = messageRef ?? localRef;
   const listboxId = useId();
 
   useComposerFocusRequest(session, editorRef);
@@ -372,7 +377,7 @@ export function AgentContextComposer({
             skillsEnabled: skills,
             statuses,
           })}
-          leftSlot={attachmentSlot(attachments)}
+          leftSlot={attachmentSlot(attachments, shortcutButton)}
           maxRows={maxRows}
           minRows={minRows}
           onQueueChange={(next) => {

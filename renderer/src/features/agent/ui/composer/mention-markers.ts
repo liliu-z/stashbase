@@ -4,7 +4,16 @@
  *  representation and the questions asked of it — what the document
  *  serializes to, which paths it carries, and which `@` or `/` query the
  *  caret currently sits in — and nothing about how a chip looks. */
-import { EditorState, RangeSet, RangeValue, StateEffect, StateField } from '@codemirror/state';
+import { invertedEffects } from '@codemirror/commands';
+import {
+  MapMode,
+  type ChangeDesc,
+  EditorState,
+  RangeSet,
+  RangeValue,
+  StateEffect,
+  StateField,
+} from '@codemirror/state';
 import { EditorView } from '@codemirror/view';
 
 import type { ContextStatus, MentionQuery } from '@/features/agent/domain/context';
@@ -49,6 +58,41 @@ export const removeMention = StateEffect.define<MentionEffect>({
   map: (value, changes) => ({ ...value, from: changes.mapPos(value.from, -1) }),
 });
 
+// Only the @ and / characters inserted by a shortcut are literal. Track their
+// offsets through edits so typing the very same path elsewhere still chips it.
+function mapPrefixes(prefixes: ReadonlySet<number>, changes: ChangeDesc) {
+  if (!prefixes.size || changes.empty) return prefixes;
+  const next = new Set<number>();
+  for (const pos of prefixes) {
+    const mapped = changes.mapPos(pos, 1, MapMode.TrackAfter);
+    if (mapped !== null) next.add(mapped);
+  }
+  return next;
+}
+const restorePrefixes = StateEffect.define<ReadonlySet<number>>({ map: mapPrefixes });
+export const insertLiteral = StateEffect.define<{ from: number; text: string }>();
+export const literalPrefixes = StateField.define<ReadonlySet<number>>({
+  create: () => new Set<number>(),
+  update(previous, tr) {
+    let next = mapPrefixes(previous, tr.changes);
+    for (const effect of tr.effects) {
+      if (effect.is(restorePrefixes)) next = effect.value;
+      if (effect.is(insertLiteral)) {
+        const added = new Set(next);
+        for (const match of effect.value.text.matchAll(/[@/]/gu))
+          added.add(effect.value.from + match.index);
+        next = added;
+      }
+    }
+    return next;
+  },
+  provide: (field) =>
+    invertedEffects.of((tr) => {
+      const before = tr.startState.field(field);
+      return tr.docChanged && before !== tr.state.field(field) ? [restorePrefixes.of(before)] : [];
+    }),
+});
+
 export const setStatuses = StateEffect.define<Readonly<Record<string, ContextStatus>>>();
 
 function keepMentionMarkers(mentions: RangeSet<Mention>, doc: EditorState['doc']) {
@@ -83,7 +127,10 @@ export const mentionField = StateField.define<RangeSet<Mention>>({
     }
     return mentions;
   },
-  provide: (field) => EditorView.atomicRanges.of((view) => view.state.field(field)),
+  provide: (field) => [
+    literalPrefixes,
+    EditorView.atomicRanges.of((view) => view.state.field(field)),
+  ],
 });
 
 export const statusField = StateField.define<Readonly<Record<string, ContextStatus>>>({
@@ -137,8 +184,10 @@ export function mentionQuery(state: EditorState, skillsEnabled = false): Mention
   const skill = match[2] === '/';
   if (skill && !skillsEnabled) return null;
   const query = match[3] ?? '';
+  const from = selection.head - query.length - 1;
+  if (state.field(literalPrefixes, false)?.has(from)) return null;
   return {
-    from: selection.head - query.length - 1,
+    from,
     kind: skill ? 'skill' : 'mention',
     query,
   };

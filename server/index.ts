@@ -69,6 +69,7 @@ import { createMcpHttpService } from './mcp-http-service.ts';
 import { runShutdownCleanup } from './shutdown-cleanup.ts';
 import { mount as mountAgentSessionsRoutes } from './routes/agent-sessions.ts';
 import { mount as mountAgentPreferencesRoutes } from './routes/agent-preferences.ts';
+import { mount as mountShortcuts } from './routes/prompt-shortcuts.ts';
 import { mount as mountScheduledTaskRoutes } from './routes/scheduled-tasks.ts';
 import { createRendererOriginPolicy } from './middleware/renderer-origin.ts';
 import { mount as mountAccountRoutes } from './routes/account.ts';
@@ -295,6 +296,7 @@ mountMcpRoutes(app, mcpHttpService);
 mcpHttpService.mountLoopback(app); // local POST /mcp; Docker listener is opt-in and MCP-only
 mountAgentSessionsRoutes(app); // shared contract history, turn changes, and Antigravity approval hook
 mountAgentPreferencesRoutes(app); // global + explicit member-folder Chat guidance
+mountShortcuts(app);
 mountScheduledTaskRoutes(app); // project task files, their switches and last runs
 
 // Renderer error sink. The root `ErrorBoundary` POSTs render-time

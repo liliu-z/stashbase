@@ -12,8 +12,7 @@ import {
   type ScheduledTaskDefinitionWire,
 } from '../../shared/protocols/http/scheduled-tasks.ts';
 import type { ScheduledRunOutcome } from '../../shared/protocols/electron/scheduled-tasks.ts';
-import { exactRegisteredFolderRootAsync } from '../folder.ts';
-import { filesystemPath } from '../filesystem-path.ts';
+import { projectRoot } from './project-root.ts';
 import { sendError } from '../http.ts';
 import { launchScheduledTaskInHost, runTitle, stopScheduledRun } from '../scheduled-run-executor.ts';
 import {
@@ -35,16 +34,6 @@ const CLAIM_REFUSALS = {
 
 function refusal(message: string, status: number, code: string): Error {
   return Object.assign(new Error(message), { code, status });
-}
-
-/** Every request names its project; only a registered one is accepted. */
-async function projectRoot(raw: unknown): Promise<string> {
-  if (typeof raw !== 'string' || !raw.trim() || !filesystemPath.isAbsolute(raw)) {
-    throw refusal('Project must be an absolute path.', 400, 'INVALID_PROJECT');
-  }
-  const root = await exactRegisteredFolderRootAsync(raw);
-  if (!root) throw refusal('Project is no longer registered.', 404, 'PROJECT_NOT_REGISTERED');
-  return root;
 }
 
 export type ScheduledRunLauncher = (input: {

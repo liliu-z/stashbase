@@ -38,8 +38,10 @@ import { dragCarriesSource, readSourceDrag } from '@/shared/utils/source-drag';
 import { AgentAccessDialog } from './access-dialog';
 import { ChatHeader } from './chat-header';
 import { ChatHistoryPopover } from './chats/history-popover';
-import { AgentContextComposer } from './composer/context-composer';
+import { AgentContextComposer, noVoice } from './composer/context-composer';
 import { AgentComposerControls } from './composer/controls';
+import type { MentionEditorHandle } from './composer/mention-editor';
+import { ShortcutButton, ShortcutGrid } from './composer/prompt-shortcuts';
 import { SourceImageLoader } from './composer/source-image-preview';
 import { connectionNotice } from './connection-notice';
 import { NewChatButton } from './new-chat-button';
@@ -56,6 +58,7 @@ function ChatWorkspace({
   catalogPort,
   creditOffer,
   header = true,
+  shortcuts,
   scheduledTasks,
   onOpenAgentSettings,
   onOpenAppSettings,
@@ -145,6 +148,21 @@ function ChatWorkspace({
   const projectPathFor = useProjectPathFor(state.scope);
   const composerRef = useRef<HTMLDivElement>(null);
   const composerShown = state.connection.kind !== 'retired' && state.connection.kind !== 'disposed';
+  const messageRef = useRef<MentionEditorHandle>(null);
+  const voiceLocked = useStore(active.voice?.store ?? noVoice, (voice) => voice.phase !== 'idle');
+  const chatVisible = useStore(
+    runtime.store,
+    (workspace) => workspace.surface !== 'scheduled-tasks',
+  );
+  const folder = state.scope.path;
+  const shortcutProps =
+    shortcuts && shortcuts.folder === folder && chatVisible && composerShown
+      ? {
+          ...shortcuts,
+          disabled: state.draftLocked || voiceLocked || Boolean(state.preparingPrompt),
+          insert: (text: string) => messageRef.current?.insertText(text),
+        }
+      : null;
   const offer =
     creditOffer &&
     creditOffer.kind !== 'exhausted' &&
@@ -187,7 +205,7 @@ function ChatWorkspace({
     [active],
   );
   const logRef = useRef<HTMLDivElement>(null);
-  const { followLatest, isFollowing, pauseFollowing } = useStickToBottom(logRef, activeId);
+  const { followLatest, isFollowing, pauseFollowing } = useStickToBottom(logRef, activeId, !empty);
   // Sending returns a reader who scrolled up to the end, where the message lands.
   const send = (text: string, options?: { queuedId?: string }) => {
     followLatest();
@@ -276,9 +294,12 @@ function ChatWorkspace({
           )}
         >
           {empty && !connectionNotice(state.connection) && state.connection.kind !== 'restoring' ? (
-            <h2 className="text-center text-ui-28 leading-none font-semibold tracking-[-0.03em] text-foreground max-sm:text-ui-24">
-              What’s on your mind?
-            </h2>
+            <>
+              <h2 className="text-center text-ui-28 leading-none font-semibold tracking-[-0.03em] text-foreground max-sm:text-ui-24">
+                What’s on your mind?
+              </h2>
+              {shortcutProps && <ShortcutGrid key={shortcutProps.generation} {...shortcutProps} />}
+            </>
           ) : (
             <AgentTranscript
               activeTurn={activeTurn}
@@ -362,6 +383,12 @@ function ChatWorkspace({
           <div className="pointer-events-none absolute inset-x-0 -top-8 h-8 bg-gradient-to-t from-surface-2 to-transparent" />
           <div className="@container relative mx-auto w-full max-w-[46rem]" ref={composerRef}>
             <AgentContextComposer
+              messageRef={messageRef}
+              shortcutButton={
+                shortcutProps && (
+                  <ShortcutButton key={shortcutProps.generation} {...shortcutProps} />
+                )
+              }
               onOpenSource={onOpenSource}
               attachments={selectedAgent.abilities.attachments}
               environment={scopeEnvironment}

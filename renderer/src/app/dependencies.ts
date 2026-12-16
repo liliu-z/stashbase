@@ -17,10 +17,12 @@ import {
   createAgentSessionAdapter,
   createSpeechAdapter,
   type VoiceTypingPorts,
+  createShortcutsAdapter,
   createScheduledTasksAdapter,
   type AgentCatalogPort,
   type AgentContextPort,
   type AgentSessionPort,
+  type ShortcutsPort,
   type ScheduledTasksPort,
 } from '@/features/agent/public';
 import { createDocumentAdapters, type DocumentAdapters } from '@/features/documents/public';
@@ -101,6 +103,7 @@ export interface AppDependencies {
     context: AgentContextPort;
     /** Default's optional model tools. */
     session: AgentSessionPort;
+    shortcuts?: ShortcutsPort;
     /** The project's scheduled tasks, for its task list. */
     scheduledTasks?: ScheduledTasksPort;
   };
@@ -174,6 +177,7 @@ export function createDependencies(): AppDependencies {
       preferences: createAgentPreferencesAdapter(http),
       context: createAgentContextAdapter(http, bridge.runtime.serverOrigin),
       session: createAgentSessionAdapter(http, bridge.runtime.serverOrigin),
+      shortcuts: createShortcutsAdapter(http),
       scheduledTasks: createScheduledTasksAdapter(http, bridge.scheduledTasks),
     },
     documents: {

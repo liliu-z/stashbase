@@ -122,8 +122,16 @@ test('createStarterProject assembles linkedin-posts at root with unified README.
     );
 
     assert.deepEqual(result.modules, ['linkedin-posts']);
+    const shortcuts = JSON.parse(await fs.readFile(path.join(result.path, '.shortcuts.json'), 'utf8'));
+    assert.deepEqual(shortcuts.shortcuts, [
+      { id: 'set-me-up', label: 'Set me up' },
+      { id: 'i-have-an-idea', label: 'I have an idea: …' },
+      { id: 'what-should-i-post', label: 'What should I post?' },
+      { id: 'write-a-linkedin-post-about', label: 'Write a LinkedIn post about …' },
+    ]);
     const rootEntries = (await fs.readdir(result.path)).sort();
     assert.deepEqual(rootEntries, [
+      '.shortcuts.json',
       'AGENTS.md',
       'CLAUDE.md',
       'README.md',
@@ -158,7 +166,7 @@ test('createStarterProject assembles linkedin-posts at root with unified README.
   });
 });
 
-test('createStarterProject merges schedules from multiple modules and rejects colliding module folders', async () => {
+test('createStarterProject merges schedules and shortcuts from multiple modules and rejects colliding module folders', async (t) => {
   await withTempDir(async (root) => {
     const home = path.join(root, 'StashBase');
     const makeFakeModule = async (stagingRoot: string, id: string, dir: string, withSchedule = false) => {
@@ -175,8 +183,10 @@ test('createStarterProject merges schedules from multiple modules and rejects co
           description: `Description for ${id}`,
           about: `About ${id}`,
           dir,
+          quickPrompts: ['Try this'],
           ...(withSchedule
             ? {
+                shortcuts: [{ label: 'Try this', prompt: 'Explicit' }],
                 schedules: [
                   {
                     id: 'digest',
@@ -203,6 +213,12 @@ test('createStarterProject merges schedules from multiple modules and rejects co
     assert.match(agents, /@alpha\/AGENTS\.md/);
     assert.match(agents, /@beta\/AGENTS\.md/);
 
+    assert.deepEqual(JSON.parse(await fs.readFile(path.join(created.path, '.shortcuts.json'), 'utf8')), {
+      shortcuts: [
+        { id: 'try-this', label: 'Try this', prompt: 'Explicit' },
+        { id: 'try-this-2', label: 'Try this' },
+      ],
+    });
     const schedulesRaw = JSON.parse(await fs.readFile(path.join(created.path, '.schedules.json'), 'utf8')) as {
       tasks: Array<{ id: string; files?: string[] }>;
     };
@@ -215,6 +231,21 @@ test('createStarterProject merges schedules from multiple modules and rejects co
         files: ['alpha/workflows/daily.md'],
       },
     ]);
+
+    // A sync service creates the shortcut file after the new directory is
+    // published but immediately before the starter's exclusive write.
+    const race = path.join(home, 'Race', '.shortcuts.json');
+    const write = fs.writeFile;
+    const hook = t.mock.method(fs, 'writeFile', async (...args: Parameters<typeof write>) => {
+      if (path.resolve(String(args[0])) === race) await write(race, 'external', { flag: 'wx' });
+      return write(...args);
+    });
+    await assert.rejects(
+      () => createStarterProject({ name: 'Race', modules: ['mod-a', 'mod-b'] }, multiDeps),
+      (err: unknown) => err instanceof StarterProjectError && err.code === 'CREATE_INCOMPLETE',
+    );
+    hook.mock.restore();
+    assert.equal(await fs.readFile(race, 'utf8'), 'external');
 
     // Colliding dir names fail closed before creating the project folder.
     const { deps: conflictDeps } = makeDeps(home, {
@@ -255,6 +286,7 @@ test('createStarterProject uses modules/_base when available and strips base.jso
     );
     const rootEntries = (await fs.readdir(result.path)).sort();
     assert.deepEqual(rootEntries, [
+      '.shortcuts.json',
       'AGENTS.md',
       'CLAUDE.md',
       'README.md',

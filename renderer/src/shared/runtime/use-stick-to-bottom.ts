@@ -51,11 +51,12 @@ function innerAreaScrolls(target: EventTarget | null, container: HTMLElement, up
  *  end. `followLatest` resumes following for the reader's own send: from far
  *  up it glides, including output landing meanwhile. `isFollowing` reads that
  *  same state, and `pauseFollowing` preserves a deliberately expanded section. */
-export function useStickToBottom(ref: RefObject<HTMLElement | null>, key: string) {
+export function useStickToBottom(ref: RefObject<HTMLElement | null>, key: string, enabled = true) {
   const away = useRef(false);
   // When the last glide began; output landing soon after continues it.
   const settling = useRef<number | null>(null);
   const followLatest = useCallback(() => {
+    if (!enabled) return;
     const element = ref.current;
     away.current = false;
     if (!element) return;
@@ -63,12 +64,18 @@ export function useStickToBottom(ref: RefObject<HTMLElement | null>, key: string
       settling.current = Date.now();
       glide(element);
     } else element.scrollTop = element.scrollHeight;
-  }, [ref]);
+  }, [enabled, ref]);
   useLayoutEffect(() => {
     const element = ref.current;
     if (!element) return;
     away.current = false;
     settling.current = null;
+    // A start screen can grow after its suggestions load. Leave its scroll
+    // position to the reader until the log has actual output to follow.
+    if (!enabled) {
+      element.scrollTop = 0;
+      return;
+    }
     element.scrollTop = element.scrollHeight;
     let lastTop = element.scrollTop;
     let lastHeight = element.scrollHeight;
@@ -173,7 +180,7 @@ export function useStickToBottom(ref: RefObject<HTMLElement | null>, key: string
       element.removeEventListener('scrollend', onScrollEnd);
       observer?.disconnect();
     };
-  }, [key, ref]);
+  }, [enabled, key, ref]);
   const isFollowing = useCallback(() => !away.current, []);
   const pauseFollowing = useCallback(() => {
     away.current = true;

@@ -523,6 +523,18 @@ html[data-reading-font='serif'] {
   --reading-code-scale: 0.8;
 }
 
+/* Opt in on secondary buttons only. Their accent fill gets lighter in dark
+   mode on hover and press, so the destructive label needs more contrast. */
+@utility destructive-on-accent {
+  --destructive: light-dark(#a91d1d, #ffbaba);
+  &:hover {
+    --destructive: light-dark(#a91d1d, #ffd0d0);
+  }
+  &:active {
+    --destructive: light-dark(#9d1919, #ffe6e6);
+  }
+}
+
 @utility text-display {
   font-size: var(--fs-display, 23px);
 }

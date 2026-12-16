@@ -1,7 +1,11 @@
 import type { ReactNode } from 'react';
 
 import { SURFACE_FAILED } from '@/features/agent/application/failure-messages';
-import type { AgentCatalogPort, ScheduledTasksPort } from '@/features/agent/application/ports';
+import type {
+  AgentCatalogPort,
+  ShortcutsPort,
+  ScheduledTasksPort,
+} from '@/features/agent/application/ports';
 import type { AgentWorkspaceRuntime } from '@/features/agent/application/workspace-runtime';
 import type { AgentScope } from '@/features/agent/domain/session';
 import type { LoadSourceImage } from '@/features/agent/ui/composer/source-image-preview';
@@ -19,6 +23,8 @@ export interface AgentWorkspaceProps {
    *  names the chat then, and the Chats panel beside it manages the history
    *  and New chat. */
   header?: boolean | undefined;
+  /** Absent while the project or chat pane is unavailable, even if the old session stays mounted. */
+  shortcuts?: { port: ShortcutsPort; folder: string; generation: number } | undefined;
   /** The project's scheduled tasks, shown in the chat's place on request. */
   scheduledTasks?: ScheduledTasksPort | undefined;
   /** Opens General settings, which own application updates. */
