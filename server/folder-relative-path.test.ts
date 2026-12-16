@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { normalizeFolderRelativePath } from './folder-relative-path.ts';
+import { validateFolderName } from '../shared/folder-name.ts';
 
 test('folder-relative paths share one separator and traversal policy', () => {
   assert.equal(normalizeFolderRelativePath('Folder\\nested//File.md'), 'Folder/nested/File.md');
@@ -74,4 +75,14 @@ test('writable paths on Windows refuse names Windows cannot store, with the reas
   );
   // Reading an existing path is not a write and is not checked.
   assert.equal(normalizeFolderRelativePath('CON.md', { platform: 'win32' }), 'CON.md');
+});
+
+test('portable project names and Windows writable paths reject device aliases', () => {
+  for (const name of ['CON', 'nul.txt', 'AUX', 'PRN', 'COM1', 'lpt9.md', 'COM¹', 'LPT².txt', 'com³']) {
+    assert.match(validateFolderName(name) ?? '', /reserved for a Windows device/);
+    assert.throws(() => normalizeFolderRelativePath(name, { writable: true, platform: 'win32' }), /reserved for a device/);
+  }
+  for (const name of ['Console', 'COM10', 'LPT0', 'COM4 project', 'Client Notes']) {
+    assert.equal(validateFolderName(name), null);
+  }
 });
