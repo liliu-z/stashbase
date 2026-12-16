@@ -75,9 +75,9 @@ their actual capabilities through this common experience.
   restores the draft only if the composer is still empty; uncertain delivery
   forbids automatic resend.
 - The Documents agent pane attaches the active readable document as derived
-  context (shown as `Current document · <name>` so it stays distinct from
-  explicit attachments, removable until another document comes to front) and
-  freezes it on send/queue/steer; Chat mode and New tab add no current
+  context (shown as a dashed `<name>` chip with a `Current document · <path>`
+  tooltip so it stays distinct from explicit attachments, removable until
+  another document comes to front) and freezes it on send/queue/steer; Chat mode and New tab add no current
   document. `@` file suggestions rank open documents, the active document's
   directory, and project root ahead of deeper or archived copies, showing full
   relative paths when names collide. Explicit drags from Files attach exact

@@ -139,7 +139,7 @@ before considering another send. Retry and Reuse follow
 ## Project prompt shortcuts
 
 In Chat and Documents, an empty conversation shows the project's usable shortcuts.
-The lightning button beside attachments opens the full list, including entry errors.
+The Shortcuts button beside attachments opens the full list, including entry errors.
 Choose a label to insert plain text at the caret or after the selection. This keeps
 the draft, attached context and armed skill intact. Undo removes the insertion.
 Sending remains a separate action.

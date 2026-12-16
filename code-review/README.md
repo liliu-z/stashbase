@@ -139,6 +139,16 @@ minimum supported widths, and verify five layout rules:
 - **Buttons and action rails:** retain usable space and never squish or clip.
 - **Size and length limits:** explain the limit and recovery step instead of reporting generic unavailability.
 
+For **Visual craft and kit fidelity** (especially on community PRs), compare
+every new surface against its nearest peer (`CreateProjectDialog`, the
+composer's Model popover, `ConfirmDialog`) and [Visual Style](../design-docs/visual-style.md).
+StashBase follows a quiet, Apple-like minimal aesthetic with generous continuous
+squircle corners:
+- **Floating panels and popovers:** match peer radii (`shape.card` for floating composer panels and dialogs, `shape.container` for compact menus) and soft `Elevated` shadows instead of small-radius or raw bordered boxes.
+- **Form fields and initial focus:** use `InputGroup` + `InputField` (`resting="outline"`) and matching outline textareas (`resize-none`) rather than bare `<input>`/`<textarea>` elements that draw a standing blue focus ring on dialog open or show native resize handles; route errors through `FailureLine` / `Field.Error`.
+- **Hover-revealed row actions:** gate keyboard reveal on `:focus-visible` (`group-has-[:focus-visible]`), never `focus-within`, so programmatic initial focus on popover open does not leave the first row's action icon stuck visible.
+- **Icon uniqueness and quiet copy:** check peer toolbars for icon collisions (such as reusing `Zap` beside Turbo), omit decorative external-link arrows (`↗`) on internal action pills, and suppress competing generic placeholders when contextual suggestions are shown.
+
 ### Necessity Review
 
 Periodically invert the route: inventory active UI entries, native commands,
