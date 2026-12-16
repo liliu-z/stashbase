@@ -107,7 +107,7 @@ export function removeMentionToken(text: string, targetPath: string): string {
     const run = runs[index]!;
     if (out[run.to] === ' ') {
       out = out.slice(0, run.from) + out.slice(run.to + 1);
-    } else if (run.from > 0 && /\s/u.test(out[run.from - 1]!)) {
+    } else if (run.from > 0 && out[run.from - 1] === ' ') {
       out = out.slice(0, run.from - 1) + out.slice(run.to);
     } else {
       out = out.slice(0, run.from) + out.slice(run.to);
