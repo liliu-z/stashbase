@@ -16,15 +16,17 @@ import type { EventPermissionAsked } from '@opencode-ai/sdk/v2/types';
 import { blocksForMessage, OpenCodeEventTranslator, OpenCodePanelSession } from '../opencode-agent.ts';
 import { ensureMcpLauncher } from '../agent-mcp.ts';
 import { agentProcessExitDiagnostic } from '../agent-process.ts';
-import { waitForOpenCodeServer } from '../opencode-startup.ts';
+import { openCodeStartTimeoutMs, waitForOpenCodeServer } from '../opencode-startup.ts';
 import { filesystemPath } from '../filesystem-path.ts';
 import { HostedAgentBroker } from '../hosted-agent-broker.ts';
 import {
   BUNDLED_OPENCODE_VERSION,
   buildOpenCodeConfig,
   bundledOpenCodeExecutable,
+  discardWarmOpenCodeForWindow,
   openCodeRuntimeEnvironment,
   createOpenCodeSessionRuntime,
+  prewarmOpenCodeForProject,
   stopOpenCodeRuntime,
   openCodeClient,
 } from '../opencode-runtime.ts';
@@ -1036,7 +1038,7 @@ test('prewarmed native chats retain attribution, refresh configuration and relea
   const timeout = globalThis.setTimeout;
   let forceTimeout = true;
   const forced = t.mock.method(globalThis, 'setTimeout', (fn: (...args: any[]) => void, ms?: number, ...args: any[]) => {
-    if (ms === 15_000 && forceTimeout) { forceTimeout = false; return timeout(fn, 1, ...args); }
+    if (ms === openCodeStartTimeoutMs() && forceTimeout) { forceTimeout = false; return timeout(fn, 1, ...args); }
     return timeout(fn, ms, ...args);
   });
   try {
@@ -1100,4 +1102,123 @@ test('prewarmed native chats retain attribution, refresh configuration and relea
     assert.deepEqual(stops.filter(event => event.attempt_id === failure.attempt_id).map(event => event.outcome),
       ['timeout', 'closed_after_timeout']);
   } finally { held.mock.restore(); releaseClose?.(); }
+});
+
+test('project entry prewarms StashBase Agent, respects non-StashBase preference, and retries timed-out chat startup', { timeout: 45_000 }, async (t) => {
+  const starts: Extract<TelemetryEvent, { event: 'agent_runtime_start_result' }>[] = [];
+  t.mock.method(telemetry, 'scoped', () => (input: TelemetryEvent) => {
+    const event = telemetryEventSchema.parse(input);
+    if (event.event === 'agent_runtime_start_result') starts.push(event);
+  });
+  const root = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'stashbase-entry-prewarm-')));
+  const previousConfig = readAppConfigStrict();
+  setHostedAccountSession({
+    userId: 'entry-prewarm-fixture', email: 'fixture@example.invalid', accessToken: 'fixture-only', sessionToken: 'fixture-only',
+    expiresAt: Math.floor(Date.now() / 1000) + 3600,
+  });
+  let catalogReads = 0;
+  let catalogEntered: (() => void) | undefined;
+  let catalogGate: Promise<void> | undefined;
+  const originalFetch = globalThis.fetch;
+  t.mock.method(globalThis, 'fetch', async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
+    const url = new URL(typeof input === 'string' ? input : input instanceof URL ? input.href : input.url);
+    if (url.pathname === '/v1/agent/models') {
+      catalogReads += 1;
+      catalogEntered?.();
+      if (catalogGate) await catalogGate;
+      return Response.json({ models: SMOKE_PROFILES });
+    }
+    assert.equal(url.hostname, '127.0.0.1', 'startup must not make model or other external requests');
+    return originalFetch(input, init);
+  });
+  t.after(async () => {
+    await stopOpenCodeRuntime();
+    writeAppConfigStrict(previousConfig);
+    fs.rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+  });
+
+  // 1. A project configured for another Agent never fetches profiles or spawns OpenCode on entry.
+  const context = { windowId: 'entry-prewarm-window', directory: root };
+  writeAppConfigStrict({
+    ...readAppConfigStrict(),
+    agentPreferences: [{ scope: root, agent: 'claude' }],
+  });
+  await prewarmOpenCodeForProject(context);
+  assert.equal(catalogReads, 0);
+  assert.equal(starts.length, 0);
+
+  // 2. Cancelling a window while entry prewarm is still reading the catalog spawns no stray spare.
+  writeAppConfigStrict({
+    ...readAppConfigStrict(),
+    agentPreferences: [{ scope: root, agent: 'stashbase' }],
+  });
+  let releaseCatalog!: () => void;
+  const entered = new Promise<void>(resolve => { catalogEntered = resolve; });
+  catalogGate = new Promise<void>(resolve => { releaseCatalog = resolve; });
+  const cancelledPrewarm = prewarmOpenCodeForProject(context);
+  await entered;
+  await discardWarmOpenCodeForWindow(context.windowId);
+  catalogEntered = undefined;
+  catalogGate = undefined;
+  releaseCatalog();
+  await cancelledPrewarm;
+  assert.equal(starts.length, 0);
+
+  // 3. Entering a StashBase Agent project warms one spare claimed by the very first chat.
+  await prewarmOpenCodeForProject(context);
+  const first = createOpenCodeSessionRuntime(context);
+  const firstClient = await first.client(root);
+  assert.equal((await firstClient.mcp.status({ throwOnError: true })).data.stashbase?.status, 'connected');
+  assert.equal((await firstClient.session.list({ throwOnError: true })).data.length, 0, 'entry prewarm must not create blank history');
+  assert.deepEqual(starts.map(event => [event.purpose, event.outcome]), [['prewarm', 'success']]);
+  await first.close();
+
+  // 4. A chat startup timeout retires the failed attempt and automatically retries once.
+  const beforeChatRetry = starts.length;
+  const timeout = globalThis.setTimeout;
+  let forceTimeout = true;
+  const forcedChat = t.mock.method(globalThis, 'setTimeout', (fn: (...args: any[]) => void, ms?: number, ...args: any[]) => {
+    if (ms === openCodeStartTimeoutMs() && forceTimeout) { forceTimeout = false; return timeout(fn, 1, ...args); }
+    return timeout(fn, ms, ...args);
+  });
+  const second = createOpenCodeSessionRuntime(context);
+  try {
+    const secondClient = await second.client(root);
+    assert.equal((await secondClient.mcp.status({ throwOnError: true })).data.stashbase?.status, 'connected');
+    const attempts = starts.slice(beforeChatRetry);
+    assert.deepEqual(attempts.map(event => [event.purpose, event.outcome]), [
+      ['chat', 'failed'],
+      ['chat', 'success'],
+    ]);
+    assert.equal(attempts[0].diagnostic?.code, 'OPENCODE_START_TIMEOUT');
+    assert.equal(attempts[1].retry_of, attempts[0].attempt_id);
+  } finally {
+    forcedChat.mock.restore();
+    await second.close();
+  }
+
+  // 5. Claiming a prewarmed spare whose startup times out falls back to a fresh chat startup.
+  const beforeSpareFallback = starts.length;
+  let forceSpareTimeout = true;
+  const forcedSpare = t.mock.method(globalThis, 'setTimeout', (fn: (...args: any[]) => void, ms?: number, ...args: any[]) => {
+    if (ms === openCodeStartTimeoutMs() && forceSpareTimeout) { forceSpareTimeout = false; return timeout(fn, 1, ...args); }
+    return timeout(fn, ms, ...args);
+  });
+  const third = await (async () => {
+    await prewarmOpenCodeForProject(context);
+    return createOpenCodeSessionRuntime(context);
+  })();
+  try {
+    const thirdClient = await third.client(root);
+    assert.equal((await thirdClient.mcp.status({ throwOnError: true })).data.stashbase?.status, 'connected');
+    const attempts = starts.slice(beforeSpareFallback);
+    assert.deepEqual(attempts.map(event => [event.purpose, event.outcome]), [
+      ['prewarm', 'failed'],
+      ['chat', 'success'],
+    ]);
+    assert.equal(attempts[0].diagnostic?.code, 'OPENCODE_START_TIMEOUT');
+  } finally {
+    forcedSpare.mock.restore();
+    await third.close();
+  }
 });

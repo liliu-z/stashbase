@@ -18,7 +18,12 @@ import {
 import { buildOpenCodeConfig, safeOpenCodeInheritedEnvironment, type OpenCodeSessionRuntime } from '../opencode-runtime.ts';
 import { composeAgentRuntimeInstructions } from '../agent-runtime-instructions.ts';
 import { agentProcessExitDiagnostic, ownAgentProcess, retireAgentProcess } from '../agent-process.ts';
-import { waitForOpenCodeServer, retryOpenCodeHistoryStartup, retireFailedOpenCode } from '../opencode-startup.ts';
+import {
+  openCodeStartTimeoutMs,
+  retireFailedOpenCode,
+  retryOpenCodeStartup,
+  waitForOpenCodeServer,
+} from '../opencode-startup.ts';
 import { PassThrough } from 'node:stream';
 import type { ChildProcessByStdio } from 'node:child_process';
 import type { Readable } from 'node:stream';
@@ -241,7 +246,13 @@ test('OpenCode readiness waits for the complete stdout address and removes liste
   }
 });
 
-test('history startup retry cannot overtake retirement of the failed real child', async (t) => {
+test('OpenCode startup timeout gives Windows extra cold-start headroom', () => {
+  assert.equal(openCodeStartTimeoutMs('win32'), 30_000);
+  assert.equal(openCodeStartTimeoutMs('darwin'), 15_000);
+  assert.equal(openCodeStartTimeoutMs('linux'), 15_000);
+});
+
+test('startup retry cannot overtake retirement of the failed real child', async (t) => {
   const child = ownAgentProcess(spawn(process.execPath, ['-e', `
     process.on('SIGTERM', () => setTimeout(() => process.exit(0), 50));
     process.stderr.write('fixture ready'); setInterval(() => {}, 1000);
@@ -251,7 +262,7 @@ test('history startup retry cannot overtake retirement of the failed real child'
   let closed = false;
   child.once('close', () => { closed = true; });
   const attempts: number[] = [];
-  const result = await retryOpenCodeHistoryStartup(async attempt => {
+  const result = await retryOpenCodeStartup(async attempt => {
     attempts.push(attempt);
     if (attempt === 0) {
       try { await waitForOpenCodeServer(child, 12345, agentProcessExitDiagnostic(child), { timeoutMs: 10 }); }
@@ -264,14 +275,14 @@ test('history startup retry cannot overtake retirement of the failed real child'
   assert.deepEqual(attempts, [0, 1]);
 });
 
-test('history startup retry is bounded and excludes cancellation, cleanup and prerequisite failures', async () => {
+test('startup retry is bounded and excludes cancellation, cleanup and prerequisite failures', async () => {
   for (const [code, cancelled, count] of [
     ['OPENCODE_START_TIMEOUT', false, 2], ['AGENT_PROCESS_EXIT', false, 2],
     ['OPENCODE_START_TIMEOUT', true, 1], ['OPENCODE_CLEANUP_FAILED', false, 1], ['ENOENT', false, 1],
   ] as const) {
     let attempts = 0;
     const error = Object.assign(new Error(code), { code });
-    await assert.rejects(retryOpenCodeHistoryStartup(async () => { attempts++; throw error; }, () => cancelled), error);
+    await assert.rejects(retryOpenCodeStartup(async () => { attempts++; throw error; }, () => cancelled), error);
     assert.equal(attempts, count);
   }
 });

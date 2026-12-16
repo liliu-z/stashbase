@@ -4,11 +4,16 @@ import { agentProcessExitDiagnostic, retireAgentProcess } from './agent-process.
 import { diagnosticText } from '../shared/protocols/diagnostics.ts';
 
 const OPEN_CODE_START_TIMEOUT_MS = 15_000;
+const OPEN_CODE_WINDOWS_START_TIMEOUT_MS = 30_000;
 type OpenCodeChild = ChildProcessByStdio<null, Readable, Readable>;
+
+export function openCodeStartTimeoutMs(platform: NodeJS.Platform = process.platform): number {
+  return platform === 'win32' ? OPEN_CODE_WINDOWS_START_TIMEOUT_MS : OPEN_CODE_START_TIMEOUT_MS;
+}
 
 /** Only startup failures are safe to retry. Cleanup failure fences the owner;
  * no native session operation or model request is replayed here. */
-export async function retryOpenCodeHistoryStartup<T>(
+export async function retryOpenCodeStartup<T>(
   start: (attempt: number) => Promise<T>,
   cancelled: () => boolean,
 ): Promise<T> {
@@ -42,7 +47,7 @@ export function waitForOpenCodeServer(
     let stderr = '';
     let outputSeen = false;
     let settled = false;
-    const timeoutMs = options.timeoutMs ?? OPEN_CODE_START_TIMEOUT_MS;
+    const timeoutMs = options.timeoutMs ?? openCodeStartTimeoutMs();
     const finish = (error?: Error, url?: string) => {
       if (settled) return;
       settled = true;

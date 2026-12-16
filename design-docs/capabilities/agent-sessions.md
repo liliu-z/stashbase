@@ -36,9 +36,10 @@ their actual capabilities through this common experience.
 - Setup acknowledgement is not readiness, and standalone setup never sends a
   draft. Only the still-current submission that explicitly requested access
   continues once setup succeeds; edits or cancellation reject late completion.
-- After a StashBase Agent turn, StashBase may prewarm one idle local runtime for
-  the next chat without creating a conversation, sending model calls, or
-  consuming credits.
+- When entering a project using StashBase Agent, selecting StashBase Agent for
+  the open project, or after a StashBase Agent turn, StashBase may prewarm one
+  idle local runtime for the next chat without creating a conversation, sending
+  model calls, or consuming credits.
 
 ## Voice Typing
 

@@ -6,9 +6,10 @@ import {
 } from '../../shared/protocols/http/agent-preferences.ts';
 import { isAgentAccessMode } from '../agent-contract.ts';
 import { readAppConfigStrict, writeAppConfigStrict, type AppConfigFile } from '../app-config.ts';
-import { exactRegisteredFolderRootAsync } from '../folder.ts';
+import { currentWindowId, exactRegisteredFolderRootAsync, getCurrentFolder } from '../folder.ts';
 import { filesystemPath } from '../filesystem-path.ts';
 import { sendError } from '../http.ts';
+import { prewarmOpenCodeForProject } from '../opencode-runtime.ts';
 
 function preferences(config: AppConfigFile) {
   const projects = (config.agentPreferences ?? []).map((entry) => {
@@ -75,6 +76,12 @@ export function mount(app: express.Express): void {
       config.lastSelectedModels = { ...snapshot.defaultModels, ...(model === undefined ? {} : { [agent]: model }) };
       config.lastSelectedEfforts = { ...snapshot.defaultEfforts, ...(effort === undefined ? {} : { [agent]: effort }) };
       writeAppConfigStrict(config);
+      if (selectingAgent && agent === 'stashbase') {
+        const currentFolder = getCurrentFolder();
+        if (currentFolder && filesystemPath.equal(currentFolder, scope)) {
+          void prewarmOpenCodeForProject({ windowId: currentWindowId(), directory: scope });
+        }
+      }
       res.json(updated);
     } catch (error) { sendError(res, error); }
   });

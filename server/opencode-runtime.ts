@@ -22,7 +22,7 @@ import {
 } from '@opencode-ai/sdk';
 import type { Config as NativeConfig } from '@opencode-ai/sdk/v2/types';
 import { PROJECT_APPROVAL_TIMEOUT_MS } from './agent-project-approval.ts';
-import { getHostedAccountSession } from './app-config.ts';
+import { getHostedAccountSession, readAppConfig } from './app-config.ts';
 import { ensureMcpLauncher } from './agent-mcp.ts';
 import { composeAgentRuntimeInstructions } from './agent-runtime-instructions.ts';
 import { agentCliPath } from './agent-cli.ts';
@@ -48,7 +48,7 @@ import { OpenCodeWarmSlot } from './opencode-warm-slot.ts';
 import { filesystemPath } from './filesystem-path.ts';
 import { telemetry } from './telemetry.ts';
 import { errorDiagnostic, type TelemetryEvent } from '../shared/protocols/http/telemetry.ts';
-import { waitForOpenCodeServer, retryOpenCodeHistoryStartup, retireFailedOpenCode } from './opencode-startup.ts';
+import { waitForOpenCodeServer, retryOpenCodeStartup, retireFailedOpenCode } from './opencode-startup.ts';
 
 const log = logger('opencode-runtime');
 export const BUNDLED_OPENCODE_VERSION = '1.18.19';
@@ -398,8 +398,12 @@ class OpenCodeRuntime {
     };
   }
 
-  async client(directory: string, retryHistoryStartup = false): Promise<OpencodeClient> {
-    const running = await this.start(directory, retryHistoryStartup);
+  isRunning(): boolean {
+    return Boolean(this.running && this.running.process.exitCode == null && this.running.process.signalCode == null);
+  }
+
+  async client(directory: string, retryStartup = false): Promise<OpencodeClient> {
+    const running = await this.start(directory, retryStartup);
     return createOpencodeClient({
       baseUrl: running.url,
       directory,
@@ -434,7 +438,7 @@ class OpenCodeRuntime {
     await starting?.catch(() => {});
   }
 
-  private async start(directory: string, retryHistoryStartup: boolean): Promise<RunningOpenCode> {
+  private async start(directory: string, retryStartup: boolean): Promise<RunningOpenCode> {
     if (this.closing) throw new Error('OpenCode startup was cancelled.');
     if (this.retirementFailure) throw this.retirementFailure;
     runtimes.add(this);
@@ -444,8 +448,8 @@ class OpenCodeRuntime {
     const firstAttemptId = crypto.randomUUID();
     const attempt = (index: number) => this.spawn(generation, directory,
       index === 0 ? firstAttemptId : crypto.randomUUID(), index === 0 ? undefined : firstAttemptId);
-    const starting = retryHistoryStartup && this.purpose === 'history'
-      ? retryOpenCodeHistoryStartup(attempt, () => generation !== this.generation)
+    const starting = retryStartup && (this.purpose === 'history' || this.purpose === 'chat')
+      ? retryOpenCodeStartup(attempt, () => generation !== this.generation)
       : attempt(0);
     this.starting = starting.finally(() => { this.starting = null; });
     return this.starting;
@@ -586,11 +590,38 @@ interface PreparedOpenCode {
   attributionId: string;
   profiles: readonly HostedAgentProfile[];
   runtime: OpenCodeRuntime;
-  ready: Promise<void>;
+  ready: Promise<boolean>;
   close(reason?: AgentStopReason): Promise<void>;
 }
 
+interface PendingPrewarm {
+  key: string;
+  windowId: string;
+  directory: string;
+  cancelled: boolean;
+  done: Promise<void>;
+}
+
 const warmSlot = new OpenCodeWarmSlot<PreparedOpenCode>();
+let pendingPrewarm: PendingPrewarm | null = null;
+
+function cancelPendingPrewarm(matches: (pending: PendingPrewarm) => boolean = () => true): void {
+  if (pendingPrewarm && matches(pendingPrewarm)) {
+    pendingPrewarm.cancelled = true;
+    pendingPrewarm = null;
+  }
+}
+
+function effectiveProjectAgent(directory: string): 'stashbase' | 'codex' | 'claude' | 'antigravity' {
+  const config = readAppConfig();
+  const projects = config.agentPreferences ?? [];
+  const projectEntry = projects.find((entry) => {
+    try { return filesystemPath.equal(entry.scope, directory); }
+    catch { return false; }
+  });
+  const defaultAgent = config.lastSelectedAgent ?? projects.at(-1)?.agent ?? 'stashbase';
+  return projectEntry?.agent ?? defaultAgent;
+}
 
 function startupKey(context: OpenCodeContext): string {
   return JSON.stringify([
@@ -601,11 +632,83 @@ function startupKey(context: OpenCodeContext): string {
   ]);
 }
 
+function startWarmSpare(
+  context: OpenCodeContext,
+  key: string,
+  profiles: readonly HostedAgentProfile[],
+): void {
+  if (!getHostedAccountSession() || !bundledOpenCodeExecutable()) return;
+  cancelPendingPrewarm();
+  if (warmSlot.refresh(key)) return;
+  const nextId = crypto.randomUUID();
+  const nextRuntime = new OpenCodeRuntime({
+    STASHBASE_WINDOW_ID: context.windowId, STASHBASE_AGENT_SESSION_ID: nextId,
+  }, true, nextId, () => profiles, 'prewarm');
+  const next: PreparedOpenCode = {
+    key, windowId: context.windowId, directory: context.directory,
+    attributionId: nextId, profiles, runtime: nextRuntime,
+    ready: Promise.resolve(false), close: (reason) => nextRuntime.close(reason),
+  };
+  warmSlot.put(next);
+  nextRuntime.onExit(() => warmSlot.discard(next));
+  const started = performance.now();
+  next.ready = nextRuntime.client(context.directory)
+    .then(async (client) => {
+      await client.mcp.status({ throwOnError: true });
+      log.debug('spare ready', { session_id: nextId, elapsed_ms: Math.round(performance.now() - started) });
+      return true;
+    })
+    .catch((error: unknown) => {
+      log.debug('spare startup failed', error);
+      warmSlot.discard(next);
+      return false;
+    });
+}
+
+/** Prewarm one idle OpenCode spare when entering a project (or selecting
+ * StashBase Agent for it) so cold-start latency is absorbed before first send. */
+export function prewarmOpenCodeForProject(context: OpenCodeContext): Promise<void> {
+  if (!getHostedAccountSession() || !bundledOpenCodeExecutable()) return Promise.resolve();
+  if (effectiveProjectAgent(context.directory) !== 'stashbase') {
+    cancelPendingPrewarm((entry) => entry.windowId === context.windowId);
+    return Promise.resolve();
+  }
+  const key = startupKey(context);
+  if (warmSlot.refresh(key)) return Promise.resolve();
+  if (pendingPrewarm && !pendingPrewarm.cancelled && pendingPrewarm.key === key) {
+    return pendingPrewarm.done;
+  }
+  cancelPendingPrewarm();
+  const pending: PendingPrewarm = {
+    key,
+    windowId: context.windowId,
+    directory: context.directory,
+    cancelled: false,
+    done: Promise.resolve(),
+  };
+  pendingPrewarm = pending;
+  pending.done = fetchHostedAgentProfiles()
+    .then((profiles) => {
+      if (pending.cancelled || pendingPrewarm !== pending) return;
+      pendingPrewarm = null;
+      if (!getHostedAccountSession() || !bundledOpenCodeExecutable()) return;
+      if (effectiveProjectAgent(context.directory) !== 'stashbase') return;
+      if (startupKey(context) !== key) return;
+      startWarmSpare(context, key, profiles);
+    })
+    .catch((error: unknown) => {
+      if (pendingPrewarm === pending) pendingPrewarm = null;
+      log.debug('project prewarm skipped; could not read the agent model list', error);
+    });
+  return pending.done;
+}
+
 /** Each chat owns a server and a private MCP/broker identity. A spare has
  * never run a session or a model request; only that unused server can move
  * to the next chat. Read the catalog afresh before accepting its config. */
 export function createOpenCodeSessionRuntime(context: OpenCodeContext): OpenCodeSessionRuntime {
   const key = startupKey(context);
+  cancelPendingPrewarm((entry) => entry.key === key);
   const prepared = warmSlot.take(key);
   const attributionId = prepared?.attributionId ?? crypto.randomUUID();
   let profiles: readonly HostedAgentProfile[] = [];
@@ -635,8 +738,17 @@ export function createOpenCodeSessionRuntime(context: OpenCodeContext): OpenCode
       if (closed) throw new Error('OpenCode startup was cancelled.');
       sessionRuntime = makeRuntime();
     } else if (prepared) {
-      // A failed spare is disposable: the explicit connection can retry cold.
-      await prepared.ready;
+      // A failed spare is disposable: retire it and let the chat runtime retry cold.
+      const ready = await prepared.ready;
+      if (closed) throw new Error('OpenCode startup was cancelled.');
+      if (!ready || !sessionRuntime.isRunning()) {
+        stopExitListener();
+        await sessionRuntime.close('startup_failed').catch((error: unknown) => {
+          log.warn('Could not close a failed spare agent runtime.', error);
+        });
+        if (closed) throw new Error('OpenCode startup was cancelled.');
+        sessionRuntime = makeRuntime();
+      }
     }
     log.debug('startup preparation', { session_id: attributionId, catalog_ms: catalogMs,
       elapsed_ms: Math.round(performance.now() - started), prewarmed: sessionRuntime === prepared?.runtime });
@@ -644,28 +756,8 @@ export function createOpenCodeSessionRuntime(context: OpenCodeContext): OpenCode
   })();
 
   function warmNext(): void {
-    if (closed || !getHostedAccountSession() || warmSlot.refresh(key)) return;
-    const nextId = crypto.randomUUID();
-    const nextRuntime = new OpenCodeRuntime({
-      STASHBASE_WINDOW_ID: context.windowId, STASHBASE_AGENT_SESSION_ID: nextId,
-    }, true, nextId, () => profiles, 'prewarm');
-    const next: PreparedOpenCode = {
-      key, windowId: context.windowId, directory: context.directory,
-      attributionId: nextId, profiles, runtime: nextRuntime,
-      ready: Promise.resolve(), close: (reason) => nextRuntime.close(reason),
-    };
-    warmSlot.put(next);
-    nextRuntime.onExit(() => warmSlot.discard(next));
-    const started = performance.now();
-    next.ready = nextRuntime.client(context.directory)
-      .then(async (client) => {
-        await client.mcp.status({ throwOnError: true });
-        log.debug('spare ready', { session_id: nextId, elapsed_ms: Math.round(performance.now() - started) });
-      })
-      .catch((error: unknown) => {
-        log.debug('spare startup failed', error);
-        warmSlot.discard(next);
-      });
+    if (closed) return;
+    startWarmSpare(context, key, profiles);
   }
 
   return {
@@ -675,8 +767,16 @@ export function createOpenCodeSessionRuntime(context: OpenCodeContext): OpenCode
       if (!filesystemPath.equal(directory, context.directory)) throw new Error('The OpenCode runtime belongs to another project.');
       await models();
       if (closed) throw new Error('OpenCode startup was cancelled.');
+      if (prepared && sessionRuntime === prepared.runtime && !sessionRuntime.isRunning()) {
+        stopExitListener();
+        await sessionRuntime.close('startup_failed').catch((error: unknown) => {
+          log.warn('Could not close an exited spare agent runtime.', error);
+        });
+        if (closed) throw new Error('OpenCode startup was cancelled.');
+        sessionRuntime = makeRuntime();
+      }
       const started = performance.now();
-      const client = await sessionRuntime.client(directory);
+      const client = await sessionRuntime.client(directory, true);
       if (closed) throw new Error('OpenCode startup was cancelled.');
       stopExitListener();
       stopExitListener = sessionRuntime.onExit(relayExit);
@@ -696,14 +796,19 @@ export function createOpenCodeSessionRuntime(context: OpenCodeContext): OpenCode
   };
 }
 
-export const discardWarmOpenCodeForWindow = (windowId?: string): Promise<void> =>
-  warmSlot.clear((entry) => !windowId || entry.windowId === windowId, 'window_closed');
-export const discardWarmOpenCodeForFolder = (directory: string): Promise<void> =>
-  warmSlot.clear((entry) => filesystemPath.equal(entry.directory, directory), 'scope_removed');
+export const discardWarmOpenCodeForWindow = (windowId?: string): Promise<void> => {
+  cancelPendingPrewarm((entry) => !windowId || entry.windowId === windowId);
+  return warmSlot.clear((entry) => !windowId || entry.windowId === windowId, 'window_closed');
+};
+export const discardWarmOpenCodeForFolder = (directory: string): Promise<void> => {
+  cancelPendingPrewarm((entry) => filesystemPath.equal(entry.directory, directory));
+  return warmSlot.clear((entry) => filesystemPath.equal(entry.directory, directory), 'scope_removed');
+};
 
 export const openCodeClient = (directory: string, retryStartup = false): Promise<OpencodeClient> => historyRuntime.client(directory, retryStartup);
 export const openCodeRuntimeAvailability = () => historyRuntime.availability();
 export async function stopOpenCodeRuntime(): Promise<void> {
+  cancelPendingPrewarm();
   // Every owner gets a cleanup attempt even if another runtime timed out.
   const results = await Promise.allSettled([
     warmSlot.clear(() => true, 'app_shutdown'),

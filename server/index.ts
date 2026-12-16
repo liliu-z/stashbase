@@ -39,7 +39,7 @@ import {
   registerAgentAdapter,
   stopAgentRuntime,
 } from './agent-registry.ts';
-import { onClose, ensureFolderHome, registeredFolderRoots } from './folder.ts';
+import { onClose, onSwitch, ensureFolderHome, registeredFolderRoots } from './folder.ts';
 import { reclaimStaleServerPort } from './stale-lock.ts';
 import { startParentWatchdog } from './parent-watchdog.ts';
 import { logger } from './log.ts';
@@ -78,7 +78,7 @@ import {
   connectInstalledAgentMcpOnStartup,
 } from './agent-runtime-installer.ts';
 import { createClientErrorHandler } from './client-error.ts';
-import { stopOpenCodeRuntime } from './opencode-runtime.ts';
+import { prewarmOpenCodeForProject, stopOpenCodeRuntime } from './opencode-runtime.ts';
 import { mount as mountSpeechRoutes } from './routes/speech.ts';
 import { closeSpeech, speechService, startSpeechPreparation } from './speech/index.ts';
 import { parsePortArg, SERVER_PORT_BIND_EXIT_CODE } from '../shared/port-arg.ts';
@@ -510,6 +510,9 @@ function resumeOf(req: import('node:http').IncomingMessage): string | undefined 
   }
 }
 
+onSwitch((newRoot, windowId) => {
+  void prewarmOpenCodeForProject({ windowId, directory: newRoot });
+});
 // Sessions stay with their project across navigation. Close, project removal,
 // and shutdown retire them through their owning runtime.
 onClose((_oldRoot, windowId) => {
