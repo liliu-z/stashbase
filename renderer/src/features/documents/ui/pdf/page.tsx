@@ -1,6 +1,6 @@
 /** Owns one nearby PDF page, its cancellable rendering and bounded raster storage. */
 import { TextLayer, type PDFDocumentProxy, type PDFPageProxy } from 'pdfjs-dist';
-import { useEffect, useRef, useState } from 'react';
+import { memo, useEffect, useRef, useState } from 'react';
 
 import { useErrorReporter } from '@/shared/runtime/error-reporting';
 
@@ -9,7 +9,7 @@ import { useErrorReporter } from '@/shared/runtime/error-reporting';
 const MAX_RASTER_PIXELS = 4 * 1024 * 1024;
 const MAX_RASTER_EDGE = 4096;
 
-export function PdfPage({
+export const PdfPage = memo(function PdfPage({
   document: pdf,
   pageNumber,
   placeholder,
@@ -168,4 +168,4 @@ export function PdfPage({
       )}
     </div>
   );
-}
+});

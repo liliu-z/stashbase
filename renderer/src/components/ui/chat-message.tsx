@@ -137,7 +137,7 @@ const ChatMessage = forwardRef<HTMLDivElement, ChatMessageProps>(
               !isTouch && [
                 'pointer-events-none opacity-0 transition-opacity duration-base',
                 'group-hover:pointer-events-auto group-hover:opacity-100',
-                'group-focus-within:pointer-events-auto group-focus-within:opacity-100',
+                'group-has-[:focus-visible]:pointer-events-auto group-has-[:focus-visible]:opacity-100',
               ],
             )}
           >

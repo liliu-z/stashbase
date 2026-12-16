@@ -27,24 +27,26 @@ export function ImageDocument({ name, resource }: { name: string; resource: Docu
   const viewportRef = useRef<HTMLDivElement>(null);
   const image = useImageScale(viewportRef, natural, resource.version);
 
+  const { zoomBy } = image;
   useEffect(() => {
     const viewport = viewportRef.current;
     if (!viewport) return;
     const zoom = (event: WheelEvent) => {
       if (!(event.ctrlKey || event.metaKey)) return;
       event.preventDefault();
-      image.zoomBy(event.deltaY < 0 ? 1.1 : 1 / 1.1);
+      zoomBy(event.deltaY < 0 ? 1.1 : 1 / 1.1);
     };
     viewport.addEventListener('wheel', zoom, { passive: false });
     return () => viewport.removeEventListener('wheel', zoom);
-  }, [image]);
+  }, [zoomBy]);
 
+  const containerRef = useRef<HTMLDivElement>(null);
   const dpr = globalThis.devicePixelRatio || 1;
   const width = natural ? Math.round((natural.width / dpr) * image.scale) : undefined;
 
   return (
-    <div className="relative flex min-h-0 flex-1 flex-col bg-surface-2">
-      <ViewerToolbar label="Image controls">
+    <div className="relative flex min-h-0 flex-1 flex-col bg-surface-2" ref={containerRef}>
+      <ViewerToolbar autoHideWithin={containerRef} label="Image controls">
         <ViewerToolbarButton label="Zoom out" onClick={() => image.zoomBy(1 / 1.2)}>
           <Minus aria-hidden="true" />
         </ViewerToolbarButton>

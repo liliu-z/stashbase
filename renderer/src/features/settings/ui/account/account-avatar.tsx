@@ -5,6 +5,8 @@
  *  provider's picture is never shown: one deliberate identity mark instead
  *  of a photo competing with a monochrome column. */
 import { accountInitials, type HostedAccount } from '@/features/settings/domain/account';
+import { useShape } from '@/lib/shape-context';
+import { cn } from '@/lib/utils';
 
 export function AccountAvatar({
   account,
@@ -14,10 +16,14 @@ export function AccountAvatar({
   /** Edge length in pixels. */
   size: number;
 }) {
+  const shape = useShape();
   return (
     <span
       aria-hidden="true"
-      className="inline-flex shrink-0 items-center justify-center rounded-full bg-accent leading-none font-medium text-accent-foreground select-none"
+      className={cn(
+        'inline-flex shrink-0 items-center justify-center bg-accent leading-none font-medium text-accent-foreground select-none',
+        shape.circle,
+      )}
       style={{ fontSize: Math.max(8, Math.round(size * 0.38)), height: size, width: size }}
     >
       {accountInitials(account)}

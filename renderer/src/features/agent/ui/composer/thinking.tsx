@@ -27,11 +27,13 @@ import { effortLabel, rankedLevels, ThinkingSlider } from './thinking-slider';
 
 export interface AgentThinkingControlProps {
   activeAgent: Agent;
-  state: ThinkingState &
-    Pick<AgentSessionState, 'transcript'> & {
-      /** Whether a turn is streaming; model and level are fixed for its run. */
-      activeTurn: boolean;
-    };
+  state: ThinkingState & {
+    /** Whether a turn is streaming; model and level are fixed for its run. */
+    activeTurn: boolean;
+    /** Whether the chat already has substantive conversation blocks. */
+    hasConversation?: boolean | undefined;
+    transcript?: AgentSessionState['transcript'] | undefined;
+  };
   onEffortChange(effort: string | null): void;
   onModelChange(model: string | null): void;
   /** Called when the trigger is pressed, so the catalog can be re-read. */
@@ -169,11 +171,12 @@ function ThinkingPanel({
         <div className="flex flex-wrap justify-center gap-1">
           {unranked.map((effort) => (
             <Button
+              active={choice.effort === effort}
               aria-pressed={choice.effort === effort}
               key={effort}
               onClick={() => onEffortChange(effort)}
               size="compact"
-              variant={choice.effort === effort ? 'secondary' : 'ghost'}
+              variant={choice.effort === effort ? 'tertiary' : 'ghost'}
             >
               {effortLabel(effort)}
             </Button>
@@ -201,7 +204,9 @@ export function AgentThinkingControl({
   // The cache note belongs to Claude; notices and startup errors are not content.
   const switchRereads =
     activeAgent.id === 'claude' &&
-    state.transcript.some((block) => block.kind !== 'notice' && block.kind !== 'error');
+    (state.hasConversation ??
+      state.transcript?.some((block) => block.kind !== 'notice' && block.kind !== 'error') ??
+      false);
   const choice = modelChoice(state);
   const [open, setOpen] = useState(false);
   const panel = useRef<HTMLDivElement>(null);

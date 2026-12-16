@@ -1,5 +1,12 @@
 /** Conversation surface. Reads session state and invokes runtime actions. */
-import { useCallback, useEffect, useRef, type DragEvent } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  type ComponentProps,
+  type DragEvent,
+} from 'react';
 import { useStore } from 'zustand';
 import { useShallow } from 'zustand/react/shallow';
 
@@ -14,6 +21,7 @@ import {
 } from '@/features/agent/domain/agent-catalog';
 import { fileContextItem } from '@/features/agent/domain/draft-context';
 import {
+  agentCanChangeAgent,
   agentSkills,
   agentTurnIsActive,
   agentTurnRetry,
@@ -53,6 +61,18 @@ import { AgentUpgradeOfferCard } from './upgrade-offer';
 import { AgentReadinessNotice, AgentWorkStatus } from './work-status';
 import type { AgentWorkspaceProps } from './workspace-lazy';
 
+/** Isolates the high-frequency streaming `transcript` subscription so token
+ *  deltas re-render only the transcript rather than the header and composer. */
+function LiveAgentTranscript({
+  session,
+  ...props
+}: Omit<ComponentProps<typeof AgentTranscript>, 'blocks'> & {
+  session: AgentSessionRuntime;
+}) {
+  const blocks = useStore(session.store, (state) => state.transcript);
+  return <AgentTranscript {...props} blocks={blocks} />;
+}
+
 /** Draft first; request account or native runtime access only on Send. */
 function ChatWorkspace({
   catalog,
@@ -83,9 +103,21 @@ function ChatWorkspace({
       agent: session.agent,
       accessMode: session.accessMode,
       activeModel: session.activeModel,
+      authRefusalId:
+        session.transcript.findLast(
+          (block) => block.kind === 'error' && block.failure === 'auth-expired',
+        )?.id ?? null,
+      busy: agentSessionIsBusy(session),
+      canChangeAgent: agentCanChangeAgent(session),
+      composerAccepts: agentComposerAccepts(session),
       connection: session.connection,
       delivery: session.delivery,
       draftLocked: Boolean(session.draftLocked),
+      fallbackTurn: latestFallbackTurn(session.transcript),
+      hasConversation: session.transcript.some(
+        (block) => block.kind !== 'notice' && block.kind !== 'error',
+      ),
+      hasTranscript: session.transcript.length > 0,
       preparingPrompt: session.preparingPrompt,
       queuePaused: session.queuePaused,
       effort: session.effort,
@@ -96,7 +128,6 @@ function ChatWorkspace({
       skill: session.skill,
       skillCatalog: session.skillCatalog,
       steers: session.steers,
-      transcript: session.transcript,
     })),
   );
   const gate = agentGate({
@@ -125,14 +156,14 @@ function ChatWorkspace({
   );
   const modelRefresh = useAgentModelRefresh(active, catalog.refresh);
   const signedIn = useAgentSignInRecovered(
-    state.transcript,
+    state.authRefusalId,
     catalog.agents.find((agent) => agent.id === state.agent)?.ready,
   );
   const activeTurn = agentTurnIsActive(state.connection);
-  const busy = agentSessionIsBusy(active.store.getState());
+  const busy = state.busy;
   const reconnecting = state.connection.kind === 'reconnecting';
   const armedSkill = agentSkills(state.skillCatalog).find((skill) => skill.id === state.skill);
-  const empty = state.transcript.length === 0 && !state.preparingPrompt;
+  const empty = !state.hasTranscript && !state.preparingPrompt;
   const honoredModes = readyAgent?.abilities.modes;
   useEffect(() => {
     if (!honoredModes || honoredModes.length === 0) return;
@@ -204,10 +235,7 @@ function ChatWorkspace({
           />
         )
       : null;
-  const failed =
-    offer && state.delivery === 'failed' && !access.open
-      ? latestFallbackTurn(state.transcript)
-      : null;
+  const failed = offer && state.delivery === 'failed' && !access.open ? state.fallbackTurn : null;
   const failedTurn = signedIn && failed?.failure === 'auth-expired' ? null : failed;
   const connectionFailure =
     state.connection.kind === 'closed' || state.connection.kind === 'failed'
@@ -224,15 +252,40 @@ function ChatWorkspace({
   );
   const logRef = useRef<HTMLDivElement>(null);
   const { followLatest, isFollowing, pauseFollowing } = useStickToBottom(logRef, activeId, !empty);
-  // Sending returns a reader who scrolled up to the end, where the message lands.
-  const send = (text: string, options?: { queuedId?: string }) => {
-    followLatest();
-    access.send(text, options);
-  };
-  const steer = (text: string) => {
-    followLatest();
-    active.steer(text);
-  };
+  const pending = useMemo(
+    () => (state.preparingPrompt ? [state.preparingPrompt, ...state.steers] : state.steers),
+    [state.preparingPrompt, state.steers],
+  );
+  const queuedItems = useMemo(
+    () =>
+      state.queuedPrompts.map(({ context, id, text }) => ({
+        files: context.flatMap((item) =>
+          item.kind === 'transient' ? (active.fileForTransient(item.path) ?? []) : [],
+        ),
+        id,
+        text,
+      })),
+    [active, state.queuedPrompts],
+  );
+  const handleQueueChange = useCallback(
+    (queue: { id: string; text: string }[]) =>
+      active.setQueue(queue.map(({ id, text }) => ({ id, text }))),
+    [active],
+  );
+  const send = useCallback(
+    (text: string, options?: { queuedId?: string }) => {
+      followLatest();
+      access.send(text, options);
+    },
+    [access, followLatest],
+  );
+  const steer = useCallback(
+    (text: string) => {
+      followLatest();
+      active.steer(text);
+    },
+    [active, followLatest],
+  );
   const focusBlockId = useAttentionFocus(runtime, activeId, logRef);
   const renaming = useRenameConversation(runtime);
   const onChatDragOver = (event: DragEvent<HTMLDivElement>) => {
@@ -319,7 +372,7 @@ function ChatWorkspace({
               {shortcutProps && <ShortcutGrid key={shortcutProps.generation} {...shortcutProps} />}
             </>
           ) : (
-            <AgentTranscript
+            <LiveAgentTranscript
               activeTurn={activeTurn}
               alternative={
                 offer && failedTurn
@@ -329,7 +382,6 @@ function ChatWorkspace({
                     }
                   : undefined
               }
-              blocks={state.transcript}
               canFoldProcess={isFollowing}
               canSwitchToTurbo={
                 state.accessMode !== 'turbo' &&
@@ -354,11 +406,10 @@ function ChatWorkspace({
               onUpdateApp={onOpenAppSettings}
               onReviewTurnChange={onReviewTurnChange}
               projectPathFor={projectPathFor}
-              pending={
-                state.preparingPrompt ? [state.preparingPrompt, ...state.steers] : state.steers
-              }
+              pending={pending}
               retryStatus={agentTurnRetry(state.connection)}
               runtimeUpdate={selectedAgent.updatable ? runtimeUpdate : undefined}
+              session={active}
               signedIn={signedIn}
               sourceFor={sourceFor}
               stopped={state.delivery === 'stopped'}
@@ -412,9 +463,7 @@ function ChatWorkspace({
               environment={scopeEnvironment}
               maxRows={6}
               minRows={3}
-              onQueueChange={(queue) =>
-                active.setQueue(queue.map(({ id, text }) => ({ id, text })))
-              }
+              onQueueChange={handleQueueChange}
               onRefreshSkills={active.refreshSkills}
               onReprocess={onReprocess}
               onSkillChange={active.setSkill}
@@ -423,13 +472,7 @@ function ChatWorkspace({
               onSteer={selectedAgent.abilities.steering ? steer : undefined}
               placeholder={armedSkill?.argumentHint ?? promptPlaceholder ?? 'Ask, write, or edit…'}
               placeholderIsPrompt={promptPlaceholder !== null}
-              queue={state.queuedPrompts.map(({ context, id, text }) => ({
-                files: context.flatMap((item) =>
-                  item.kind === 'transient' ? (active.fileForTransient(item.path) ?? []) : [],
-                ),
-                id,
-                text,
-              }))}
+              queue={queuedItems}
               rightSlot={
                 <AgentComposerControls
                   active={active}
@@ -451,7 +494,7 @@ function ChatWorkspace({
                 !runtimeUpdate.busy &&
                 !runtimeUpdate.signIn &&
                 !preferencesUnavailable &&
-                agentComposerAccepts(state)
+                state.composerAccepts
               }
               session={active}
               skills={readyAgent?.abilities.skills ?? false}

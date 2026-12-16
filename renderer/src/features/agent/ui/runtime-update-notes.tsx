@@ -3,6 +3,7 @@ import { useState } from 'react';
 import { Button } from '@/components/ui/button';
 import type { AgentRuntimeUpdateView } from '@/features/agent/hooks/use-agent-runtime-update';
 import { cn } from '@/lib/utils';
+import { FailureLine } from '@/shared/ui/failure-notice';
 
 /** Under an update action: the service's latest line while it runs, then why
  *  the last update did not finish. */
@@ -28,12 +29,9 @@ export function RuntimeUpdateNotes({
         </p>
       )}
       {runtimeUpdate.failure && (
-        <p
-          className="mt-1 text-caption wrap-anywhere whitespace-pre-wrap text-muted-foreground"
-          role="alert"
-        >
+        <FailureLine className="mt-1 whitespace-pre-wrap" tone="input">
           {runtimeUpdate.failure}
-        </p>
+        </FailureLine>
       )}
     </>
   );
@@ -64,7 +62,7 @@ export function RuntimeSignInRecovery({
               disabled={runtimeUpdate.busy}
               onClick={() => runtimeUpdate.update()}
               size="compact"
-              variant="primary"
+              variant="tertiary"
             >
               Continue after sign-in
             </Button>
@@ -80,7 +78,7 @@ export function RuntimeSignInRecovery({
                 signIn();
               }}
               size="compact"
-              variant="primary"
+              variant="tertiary"
             >
               Sign in
             </Button>

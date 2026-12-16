@@ -209,7 +209,7 @@ export interface LocalImportItemRequest {
   readonly overwrite?: boolean | undefined;
 }
 
-export interface UploadOptions {
+interface UploadOptions {
   /** Top-level entry names explicitly approved to replace existing disk targets. */
   readonly overwriteNames?: readonly string[] | undefined;
 }

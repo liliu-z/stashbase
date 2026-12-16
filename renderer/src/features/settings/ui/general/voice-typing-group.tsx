@@ -6,6 +6,7 @@ import { useSettingsCommand } from '@/features/settings/hooks/use-settings-comma
 import { SettingsGroup, SettingsList, SettingsRow } from '@/features/settings/ui/rows';
 import { voiceModelQueryKey, type VoiceModelState } from '@/shared/domain/voice-typing';
 import { FailureNotice } from '@/shared/ui/failure-notice';
+import { ProgressBar } from '@/shared/ui/progress-bar';
 
 function description(state: VoiceModelState | undefined): string {
   if (!state) return 'Checking availability…';
@@ -79,16 +80,12 @@ export function VoiceTypingGroup({ port }: { port: VoiceModelPort }) {
                 {query.isError ? 'Voice typing status could not be checked.' : description(state)}
               </span>
               {state?.phase === 'downloading' && (
-                <div
-                  aria-label="Voice model download"
-                  aria-valuemin={0}
-                  aria-valuemax={100}
-                  aria-valuenow={percent}
-                  role="progressbar"
-                  className="h-1 w-full overflow-hidden rounded-full bg-hover"
-                >
-                  <div className="h-full bg-foreground" style={{ width: `${percent}%` }} />
-                </div>
+                <ProgressBar
+                  className="h-1 w-full"
+                  label="Voice model download"
+                  live
+                  value={percent}
+                />
               )}
             </div>
           }

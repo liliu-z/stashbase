@@ -13,6 +13,7 @@ import {
 import { ChatMessageAction } from '@/components/ui/chat-message';
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog';
 import { ViewerToolbar, ViewerToolbarButton } from '@/components/ui/viewer-toolbar';
+import { focusRing } from '@/lib/focus-ring';
 import { useShape } from '@/lib/shape-context';
 import { useTouchPrimary } from '@/lib/use-touch-primary';
 import { cn } from '@/lib/utils';
@@ -107,9 +108,11 @@ export function MermaidFullscreenDialog({
           </ViewerToolbarButton>
           <button
             aria-label="Reset zoom"
-            className={cn(
-              'px-1.5 font-sans text-ui-12 leading-6 text-foreground tabular-nums transition-colors hover:bg-muted',
-              shape.item,
+            className={focusRing(
+              cn(
+                'px-1.5 font-sans text-ui-12 leading-6 text-foreground tabular-nums transition-colors outline-none hover:bg-muted',
+                shape.item,
+              ),
             )}
             onClick={modal.resetZoom}
             title="Reset zoom (100%)"
@@ -260,7 +263,7 @@ export function MermaidDiagram({
         {...markdownDataProps}
         className={cn(
           'group/code relative my-4 max-w-full overflow-auto border border-border bg-surface-1 p-3 break-words whitespace-pre-wrap',
-          shape.card,
+          shape.panel,
           className,
         )}
       >
@@ -268,7 +271,7 @@ export function MermaidDiagram({
           className={cn(
             'float-right -mr-[3px] ml-2 flex items-center gap-0.5',
             !isTouch &&
-              'pointer-events-none opacity-0 transition-opacity duration-base group-hover/code:pointer-events-auto group-hover/code:opacity-100 focus-within:pointer-events-auto focus-within:opacity-100',
+              'pointer-events-none opacity-0 transition-opacity duration-base group-hover/code:pointer-events-auto group-hover/code:opacity-100 has-[:focus-visible]:pointer-events-auto has-[:focus-visible]:opacity-100',
           )}
         >
           <ChatMessageAction icon={Eye} label="View diagram" onClick={() => setShowSource(false)} />
@@ -285,7 +288,7 @@ export function MermaidDiagram({
         {...markdownDataProps}
         className={cn(
           'group/code relative my-4 max-w-full border border-border bg-surface-1 p-3',
-          shape.card,
+          shape.panel,
           className,
         )}
         data-mermaid-fit={inline.fitToView ? 'true' : 'false'}
@@ -299,7 +302,7 @@ export function MermaidDiagram({
             'absolute top-2 right-2 z-10 flex items-center gap-0.5 border border-border/60 bg-surface-1/90 px-1 py-0.5 backdrop-blur-sm',
             shape.item,
             !keepToolbarVisible &&
-              'pointer-events-none opacity-0 transition-opacity duration-base group-hover/code:pointer-events-auto group-hover/code:opacity-100 focus-within:pointer-events-auto focus-within:opacity-100',
+              'pointer-events-none opacity-0 transition-opacity duration-base group-hover/code:pointer-events-auto group-hover/code:opacity-100 has-[:focus-visible]:pointer-events-auto has-[:focus-visible]:opacity-100',
           )}
         >
           <ChatMessageAction
@@ -309,9 +312,11 @@ export function MermaidDiagram({
           />
           <button
             aria-label="Reset zoom"
-            className={cn(
-              'px-1 font-sans text-ui-11 leading-5 text-muted-foreground tabular-nums transition-colors hover:bg-muted hover:text-foreground',
-              shape.item,
+            className={focusRing(
+              cn(
+                'px-1 font-sans text-ui-11 leading-5 text-muted-foreground tabular-nums transition-colors outline-none hover:bg-muted hover:text-foreground',
+                shape.item,
+              ),
             )}
             onClick={inline.resetZoom}
             title="Reset zoom (100%)"

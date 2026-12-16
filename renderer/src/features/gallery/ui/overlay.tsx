@@ -42,9 +42,10 @@ export function GalleryOverlay({
     <Dialog onOpenChange={(next) => !next && onClose()} open={open}>
       <DialogContent
         className="@container flex h-[min(86vh,46rem)] max-w-[min(94vw,80rem)] flex-col"
+        initialFocus="panel"
         width="wide"
       >
-        <DialogHeader className="shrink-0">
+        <DialogHeader className="shrink-0 pr-8">
           <DialogTitle>Templates</DialogTitle>
           <DialogDescription>Use one or more in a new project.</DialogDescription>
         </DialogHeader>

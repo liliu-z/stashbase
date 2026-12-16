@@ -29,6 +29,9 @@ export function DocumentReadingSurface({
 }) {
   const request = useStore(runtime.store, (state) => state.readingRequest);
   const root = useRef<HTMLDivElement>(null);
+  const onReadRef = useRef(onRead);
+  onReadRef.current = onRead;
+  const hasOnRead = Boolean(onRead);
   useLayoutEffect(() => {
     const host = root.current;
     if (!host || !active) return;
@@ -61,10 +64,12 @@ export function DocumentReadingSurface({
         host.ownerDocument.visibilityState === 'visible' &&
         host.ownerDocument.hasFocus()
       )
-        onRead?.();
+        onReadRef.current?.();
     };
     const releaseInput =
-      onInputActivity && onRead ? listenForFrameInput(host, onInputActivity, onRead) : undefined;
+      onInputActivity && hasOnRead
+        ? listenForFrameInput(host, onInputActivity, () => onReadRef.current?.())
+        : undefined;
     const observer = new MutationObserver(restore);
     const resize = new ResizeObserver(restore);
     observer.observe(host, { childList: true, subtree: true });
@@ -83,7 +88,7 @@ export function DocumentReadingSurface({
       host.removeEventListener('pointerdown', interact);
       host.removeEventListener('keydown', interact);
     };
-  }, [active, history, onInputActivity, onRead, request, runtime]);
+  }, [active, hasOnRead, history, onInputActivity, request, runtime]);
   return (
     <div className="flex min-h-0 flex-1 flex-col" ref={root}>
       {children}

@@ -2,7 +2,7 @@
 import type { AgentSessionRuntime } from '@/features/agent/application/session-runtime';
 import type { AgentWorkspaceRuntime } from '@/features/agent/application/workspace-runtime';
 import { offersRuntimeUpdate, type Agent } from '@/features/agent/domain/agent-catalog';
-import { agentCanChangeAgent, type AgentSessionState } from '@/features/agent/domain/session';
+import type { AgentSessionState } from '@/features/agent/domain/session';
 import type { AgentCatalogView } from '@/features/agent/hooks/use-agent-catalog';
 import type { AgentRuntimeUpdateView } from '@/features/agent/hooks/use-agent-runtime-update';
 
@@ -20,8 +20,10 @@ type ComposerControlSession = Pick<
   | 'effort'
   | 'model'
   | 'models'
-  | 'transcript'
->;
+> & {
+  canChangeAgent: boolean;
+  hasConversation: boolean;
+};
 
 export function AgentComposerControls({
   active,
@@ -59,7 +61,7 @@ export function AgentComposerControls({
         creditLabel={creditLabel}
         disabled={busy || reconnecting || runtimeUpdate.busy || preferencesUnavailable}
         onAgentChange={(agent) => void runtime.chooseAgent(agent)}
-        startsNewChat={!agentCanChangeAgent(state)}
+        startsNewChat={!state.canChangeAgent}
       />
       {readyAgent && readyAgent.abilities.modes.length > 0 && (
         <AgentPermissionMode

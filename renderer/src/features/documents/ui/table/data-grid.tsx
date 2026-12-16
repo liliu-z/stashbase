@@ -71,7 +71,14 @@ export function DataGrid(props: DataGridProps) {
   const id = useId();
   const scrollerRef = useRef<HTMLDivElement | null>(null);
   const draggingRef = useRef<'cells' | 'columns' | 'rows' | null>(null);
+  const pendingScrollRef = useRef<{ left: number; top: number } | null>(null);
+  const scrollRafRef = useRef<number | null>(null);
   const [scroll, setScroll] = useState({ left: 0, top: 0 });
+  useEffect(() => {
+    return () => {
+      if (scrollRafRef.current !== null) cancelAnimationFrame(scrollRafRef.current);
+    };
+  }, []);
   const [viewport, setViewport] = useState({ height: 600, width: 900 });
   const selection = useGridSelection(rowCount, columnCount);
   const actions = useTableActions({
@@ -309,7 +316,24 @@ export function DataGrid(props: DataGridProps) {
         }}
         onScroll={(event) => {
           const target = event.currentTarget;
-          setScroll({ left: target.scrollLeft, top: target.scrollTop });
+          const next = { left: target.scrollLeft, top: target.scrollTop };
+          if (scrollRafRef.current === null) {
+            pendingScrollRef.current = null;
+            setScroll((current) =>
+              current.left === next.left && current.top === next.top ? current : next,
+            );
+            scrollRafRef.current = requestAnimationFrame(() => {
+              scrollRafRef.current = null;
+              const trailing = pendingScrollRef.current;
+              pendingScrollRef.current = null;
+              if (!trailing) return;
+              setScroll((current) =>
+                current.left === trailing.left && current.top === trailing.top ? current : trailing,
+              );
+            });
+          } else {
+            pendingScrollRef.current = next;
+          }
         }}
         ref={scrollerRef}
         role="grid"

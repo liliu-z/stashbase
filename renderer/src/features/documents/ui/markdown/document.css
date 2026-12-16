@@ -115,7 +115,6 @@
   gap: 8px;
   padding: 4px 4px 4px 10px;
   background: color-mix(in oklab, var(--surface-3) 94%, transparent);
-  border: 1px solid var(--border);
   border-radius: var(--shape-input-radius, 8px);
   box-shadow: var(--shadow-4);
 }
@@ -334,9 +333,9 @@ html[data-focus-mode='on'] .markdown-crepe:focus-within .ProseMirror > :not(.is-
 }
 
 .markdown-crepe .stashbase-mermaid-block-preview:focus-visible {
-  outline: 2px solid var(--ring);
+  outline: 2px solid var(--focus-ring);
   outline-offset: 2px;
-  border-radius: var(--shape-card-radius, 12px);
+  border-radius: var(--radius-2xl, 20px);
 }
 
 .markdown-crepe .stashbase-mermaid-block-source {

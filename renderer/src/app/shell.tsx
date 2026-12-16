@@ -6,7 +6,7 @@
  * window belongs in a hook under `./composition`.
  */
 import { useQueryClient } from '@tanstack/react-query';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 
 import { askAbout, useAgentWorkspaceRuntime, VoiceReleaseBarrier } from '@/features/agent/public';
 import {
@@ -258,6 +258,10 @@ function WorkspaceWindow() {
     chrome.navigator.select('files');
     after();
   };
+  const showDocuments = useCallback(() => {
+    chrome.navigator.selectMode('documents');
+  }, [chrome.navigator]);
+  const agentProp = useMemo(() => ({ runtime }), [runtime]);
   const newDraft = () => openFilesPanel(() => workspace?.requestCreate('draft'));
   const revealFolder = (treeFolder: string) =>
     openFilesPanel(() => workspace?.revealPath(treeFolder));
@@ -345,7 +349,7 @@ function WorkspaceWindow() {
         panes={
           <WorkspacePanes
             chatPaneOpen={chatPaneOpen}
-            agent={{ runtime }}
+            agent={agentProp}
             documents={documents}
             workspace={workspace}
             mode={chrome.navigator.mode}
@@ -357,7 +361,7 @@ function WorkspaceWindow() {
             onReprocess={refresh.reprocess}
             onRevealFolder={revealFolder}
             onReviewTurnChange={revisions.reviewTurnChange}
-            onShowDocuments={() => chrome.navigator.selectMode('documents')}
+            onShowDocuments={showDocuments}
             session={session}
             settings={chrome.settings}
             sources={sources}

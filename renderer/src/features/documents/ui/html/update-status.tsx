@@ -6,6 +6,7 @@ import { Check, LoaderCircle } from 'lucide-react';
 import { useState } from 'react';
 
 import { fontWeights } from '@/lib/font-weight';
+import { useShape } from '@/lib/shape-context';
 import { cn } from '@/lib/utils';
 
 import type { PreviewStatus } from './preview-layers';
@@ -16,6 +17,7 @@ const LABEL: Record<PreviewStatus, string> = {
 };
 
 export function PreviewUpdateStatus({ status }: { status: PreviewStatus | null }) {
+  const shape = useShape();
   // Keep the last words while the pill fades out.
   const [last, setLast] = useState(status);
   if (status !== null && status !== last) setLast(status);
@@ -29,7 +31,8 @@ export function PreviewUpdateStatus({ status }: { status: PreviewStatus | null }
         <span
           aria-hidden={status === null || undefined}
           className={cn(
-            'flex items-center gap-1.5 rounded-full bg-foreground py-1.5 pr-3.5 pl-3 text-caption text-background shadow-md ring-1 ring-background/25 transition-[opacity,translate] duration-slow starting:-translate-y-1 starting:opacity-0',
+            'flex items-center gap-1.5 bg-foreground py-1.5 pr-3.5 pl-3 text-caption text-background shadow-surface-4 ring-1 ring-background/25 transition-[opacity,translate] duration-slow motion-reduce:transition-none starting:-translate-y-1 starting:opacity-0',
+            shape.circle,
             status === null && 'opacity-0',
           )}
           style={{ fontVariationSettings: fontWeights.medium }}
@@ -43,7 +46,7 @@ export function PreviewUpdateStatus({ status }: { status: PreviewStatus | null }
           ) : (
             <Check
               aria-hidden="true"
-              className="size-3.5 [&_path]:animate-[check-draw_var(--motion-slow)_ease-out_both] [&_path]:[stroke-dasharray:24]"
+              className="size-3.5 [&_path]:[stroke-dasharray:24] motion-safe:[&_path]:animate-[check-draw_var(--motion-slow)_ease-out_both]"
               strokeWidth={2}
             />
           )}

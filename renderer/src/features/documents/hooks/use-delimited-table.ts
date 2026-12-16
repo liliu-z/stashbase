@@ -3,7 +3,7 @@
  *  every other page belongs to one version, so a change on disk reads the
  *  pages in view again instead of mixing rows from two files. */
 import { useQueries, useQuery, useQueryClient, type UseQueryResult } from '@tanstack/react-query';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useStore } from 'zustand';
 
 import type { DocumentRuntime } from '@/features/documents/application/document-runtime';
@@ -73,6 +73,12 @@ export function useDelimitedTable(
     pages.map((page, index) => [page, results[index]?.data]),
   );
 
+  const loadedSignature = pages
+    .map((page, index) => `${page}:${results[index]?.dataUpdatedAt ?? 0}`)
+    .join(',');
+  const loadedRef = useRef(loaded);
+  loadedRef.current = loaded;
+
   // A page read after the file changed answers for a newer version than the
   // shape on screen; take the new shape first.
   const stale = results.some(
@@ -82,15 +88,17 @@ export function useDelimitedTable(
     if (stale) void refetch({ cancelRefetch: false });
   }, [refetch, stale]);
 
-  const rowFrom = (page: DelimitedTablePage | undefined, index: number) =>
-    page?.kind === 'table' && table && page.version === table.version
-      ? page.rows[index - page.start]
-      : undefined;
-
-  const row = (index: number) => {
-    const page = Math.floor(index / TABLE_PAGE_ROWS);
-    return rowFrom(page === 0 ? (table ?? undefined) : loaded.get(page), index);
-  };
+  const row = useMemo(() => {
+    const pagesByNumber = new Map(loadedRef.current);
+    void loadedSignature;
+    return (index: number) => {
+      const page = Math.floor(index / TABLE_PAGE_ROWS);
+      const source = page === 0 ? (table ?? undefined) : pagesByNumber.get(page);
+      return source?.kind === 'table' && table && source.version === table.version
+        ? source.rows[index - source.start]
+        : undefined;
+    };
+  }, [loadedSignature, table]);
 
   const onVisibleRows = useCallback((first: number, last: number) => {
     setVisible((current) =>
@@ -98,31 +106,36 @@ export function useDelimitedTable(
     );
   }, []);
 
-  const readRows = async (top: number, bottom: number, signal: AbortSignal) => {
-    if (!table) throw new DelimitedTableError('unavailable', 'The table is not loaded.');
-    const rows: string[][] = [];
-    for (
-      let page = Math.floor(top / TABLE_PAGE_ROWS);
-      page <= Math.floor(bottom / TABLE_PAGE_ROWS);
-      page += 1
-    ) {
+  const readRows = useCallback(
+    async (top: number, bottom: number, signal: AbortSignal) => {
+      if (!table) throw new DelimitedTableError('unavailable', 'The table is not loaded.');
+      const rows: string[][] = [];
+      for (
+        let page = Math.floor(top / TABLE_PAGE_ROWS);
+        page <= Math.floor(bottom / TABLE_PAGE_ROWS);
+        page += 1
+      ) {
+        signal.throwIfAborted();
+        const data =
+          page === 0
+            ? table
+            : await queryClient.fetchQuery(
+                delimitedTablePageQuery(api, scope, table.version, page),
+              );
+        if (data.kind !== 'table' || data.version !== table.version) {
+          void refetch({ cancelRefetch: false });
+          throw new DelimitedTableError('unavailable', 'The file changed while it was read.');
+        }
+        for (const [offset, values] of data.rows.entries()) {
+          const index = data.start + offset;
+          if (index >= top && index <= bottom) rows.push(values);
+        }
+      }
       signal.throwIfAborted();
-      const data =
-        page === 0
-          ? table
-          : await queryClient.fetchQuery(delimitedTablePageQuery(api, scope, table.version, page));
-      if (data.kind !== 'table' || data.version !== table.version) {
-        void refetch({ cancelRefetch: false });
-        throw new DelimitedTableError('unavailable', 'The file changed while it was read.');
-      }
-      for (const [offset, values] of data.rows.entries()) {
-        const index = data.start + offset;
-        if (index >= top && index <= bottom) rows.push(values);
-      }
-    }
-    signal.throwIfAborted();
-    return rows;
-  };
+      return rows;
+    },
+    [api, queryClient, refetch, scope, table],
+  );
 
   return { head, onVisibleRows, readRows, row };
 }

@@ -18,12 +18,7 @@ export function FramedColumn({
 }) {
   const shape = useShape();
   return (
-    <div
-      className={cn(
-        'flex min-w-0 flex-col overflow-hidden border border-border bg-surface-3 shadow-surface-2',
-        shape.panel,
-      )}
-    >
+    <div className={cn('flex min-w-0 flex-col overflow-hidden border border-border', shape.card)}>
       {header ?? (
         <div className="flex h-10 shrink-0 items-center justify-between gap-3 px-5 pt-2">
           <h2 className="text-caption font-medium text-muted-foreground">{title}</h2>

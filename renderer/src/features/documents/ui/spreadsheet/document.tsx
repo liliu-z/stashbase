@@ -1,9 +1,8 @@
 /** Read-only workbook values. Worksheet selection and a virtual table keep
  *  large previews usable while preserving the source's row/column coordinates,
  *  and a selection can go to the Agent with its sheet and range. */
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
-import { Button } from '@/components/ui/button';
 import { TabItem, TabPanel, Tabs, TabsList } from '@/components/ui/tabs';
 import type { DocumentNavigationRuntime } from '@/features/documents/application/navigation-runtime';
 import type {
@@ -20,6 +19,7 @@ import {
   tableSelectionText,
 } from '@/features/documents/domain/table';
 import { DataGrid } from '@/features/documents/ui/table/data-grid';
+import { NoticeStrip } from '@/shared/ui/notice';
 
 import { useSheetPages } from './use-sheet-pages';
 
@@ -273,6 +273,29 @@ function SheetGrid({
   const { formulas, row, readRows, onVisibleRows, status, retry } = useSheetPages(sheet, load);
   const sample = useMemo(() => sheet.rows.slice(0, 200), [sheet.rows]);
   const columns = sheet.rows[0]?.length ?? 0;
+  const origin = useMemo(
+    () => ({ firstColumn: sheet.firstColumn, firstRow: sheet.firstRow }),
+    [sheet.firstColumn, sheet.firstRow],
+  );
+  const describe = useCallback(
+    (
+      range: Parameters<typeof tableSelectionText>[0]['range'],
+      rows: readonly (readonly string[])[],
+    ) =>
+      tableSelectionText({
+        firstRow: sheet.rows[0],
+        formulas,
+        origin,
+        range,
+        rows,
+        sheet: sheet.name,
+      }),
+    [formulas, origin, sheet.name, sheet.rows],
+  );
+  const formula = useCallback(
+    (index: number, column: number) => formulas.get(formulaKey(index, column)),
+    [formulas],
+  );
   if (sheet.rowCount === 0 || sheet.columnCount === 0) {
     return (
       <p className="p-6 text-caption text-muted-foreground" role="status">
@@ -280,33 +303,20 @@ function SheetGrid({
       </p>
     );
   }
-  const origin = { firstColumn: sheet.firstColumn, firstRow: sheet.firstRow };
   const truncated = sheet.rows.length < sheet.rowCount || columns < sheet.columnCount;
 
   return (
     <>
       {status === 'failed' && (
-        <div className="flex shrink-0 items-center gap-2 px-4 py-1 text-caption" role="alert">
+        <NoticeStrip action={{ label: 'Retry', onAct: retry }} role="alert">
           Could not load these cells.
-          <Button size="compact" variant="tertiary" onClick={retry}>
-            Retry
-          </Button>
-        </div>
+        </NoticeStrip>
       )}
       <DataGrid
         columnCount={load ? sheet.columnCount : columns}
-        describe={(range, rows) =>
-          tableSelectionText({
-            firstRow: sheet.rows[0],
-            formulas,
-            origin,
-            range,
-            rows,
-            sheet: sheet.name,
-          })
-        }
+        describe={describe}
         focusCell={focusCell}
-        formula={(index, column) => formulas.get(formulaKey(index, column))}
+        formula={formula}
         label={sheet.name}
         onAskAgent={onAskAgent}
         origin={origin}

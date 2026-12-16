@@ -21,8 +21,8 @@ export function BrowserWait({
     <div className="flex flex-col gap-3">
       <div
         className={cn(
-          'flex flex-col items-center gap-2 border border-border bg-surface-3 px-4 py-5 text-center',
-          shape.input,
+          'flex flex-col items-center gap-2 border border-border px-4 py-5 text-center',
+          shape.panel,
         )}
       >
         <LoaderCircle

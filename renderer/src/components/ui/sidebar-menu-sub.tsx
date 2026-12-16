@@ -12,7 +12,7 @@ import { forwardRef, useContext, useId, type HTMLAttributes } from 'react';
 
 import { Collapse } from '@/components/internal/collapse';
 import { MenuScopeContext } from '@/components/ui/sidebar-menu-scope';
-import { mergeRefs } from '@/lib/merge-refs';
+import { useMergedRef } from '@/lib/merge-refs';
 import { useIsoLayoutEffect } from '@/lib/use-iso-layout-effect';
 import { useMeasuredSize } from '@/lib/use-measured-size';
 import { cn } from '@/lib/utils';
@@ -37,6 +37,7 @@ const SidebarMenuSub = forwardRef<HTMLUListElement, SidebarMenuSubProps>(
     }, [open, refreshVisibility]);
 
     const content = useMeasuredSize<HTMLUListElement>({ acceptZero: true });
+    const mergedRef = useMergedRef(content.ref, ref);
 
     return (
       <Collapse
@@ -51,7 +52,7 @@ const SidebarMenuSub = forwardRef<HTMLUListElement, SidebarMenuSubProps>(
         slot="sidebar-menu-sub-wrapper"
       >
         <ul
-          ref={mergeRefs(content.ref, ref)}
+          ref={mergedRef}
           data-sidebar="menu-sub"
           data-menu-level={levelId}
           data-state={open ? 'open' : 'closed'}

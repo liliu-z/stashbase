@@ -25,7 +25,15 @@ import {
   MoreHorizontal,
   TriangleAlert,
 } from 'lucide-react';
-import { useRef, type CSSProperties, type KeyboardEvent, type MouseEvent } from 'react';
+import {
+  memo,
+  useCallback,
+  useMemo,
+  useRef,
+  type CSSProperties,
+  type KeyboardEvent,
+  type MouseEvent,
+} from 'react';
 
 import { Button } from '@/components/ui/button';
 import { caretOffsetAtPoint } from '@/components/ui/inline-input';
@@ -160,7 +168,7 @@ export interface FileTreeRowProps {
   tabStop: boolean;
 }
 
-export function FileTreeRow({
+export const FileTreeRow = memo(function FileTreeRow({
   expanded,
   folderPath,
   index,
@@ -191,6 +199,21 @@ export function FileTreeRow({
   // Pressing the "…" closes an open menu as a press outside it before the
   // click lands, so the click needs to know the menu was this row's.
   const menuWasOpen = useRef(false);
+  const setButtonRef = useCallback(
+    (button: HTMLButtonElement | null) => {
+      element.current = button;
+      registerRow(row.node.path, button);
+    },
+    [registerRow, row.node.path],
+  );
+  const rowStyle = useMemo(
+    () =>
+      ({
+        ...(selected ? {} : { '--hover': 'transparent' }),
+        ...rowInset(row.depth),
+      }) as CSSProperties,
+    [row.depth, selected],
+  );
 
   // A click acts at once: a folder toggle is the tree's most frequent gesture
   // and must not wait out a double-click window. Only the first click of a
@@ -292,18 +315,10 @@ export function FileTreeRow({
           }
           onKeyDown(event, row, editable);
         }}
-        ref={(button) => {
-          element.current = button;
-          registerRow(row.node.path, button);
-        }}
+        ref={setButtonRef}
         role="treeitem"
         size="compact"
-        style={
-          {
-            ...(selected ? {} : { '--hover': 'transparent' }),
-            ...rowInset(row.depth),
-          } as CSSProperties
-        }
+        style={rowStyle}
         tabIndex={tabStop ? 0 : -1}
         title={rowTitle(row, { marker, revealLabel })}
         {...(trailingIcon === undefined ? {} : { trailingIcon })}
@@ -340,4 +355,4 @@ export function FileTreeRow({
       </SidebarMenuAction>
     </div>
   );
-}
+});

@@ -23,6 +23,7 @@ import { useShape } from '@/lib/shape-context';
 import { spring } from '@/lib/springs';
 import { useMotionTier } from '@/lib/use-motion-tier';
 import { cn } from '@/lib/utils';
+import { TextareaField } from '@/shared/ui/textarea-field';
 
 export interface QueuedMessagesCardProps {
   items: readonly QueuedMessage[];
@@ -221,12 +222,10 @@ export function QueuedMessagesCard({
                     </span>
                   )}
                   {isEditing ? (
-                    <textarea
+                    <TextareaField
                       aria-label={`Edit queued message ${index + 1}`}
-                      className={cn(
-                        'max-h-28 min-h-6 min-w-0 flex-1 resize-none border border-border/70 bg-surface-3 px-2 py-0.5 text-ui-13 leading-snug text-foreground transition-colors duration-fast outline-none focus:border-foreground/30 focus:outline-none focus-visible:outline-none',
-                        shape.item,
-                      )}
+                      className="max-h-28 min-h-6 px-2 py-0.5 text-ui-13 leading-snug"
+                      frameClassName="min-w-0 flex-1"
                       onChange={(event) => setDraftText(event.target.value)}
                       onKeyDown={(event) => {
                         event.stopPropagation();

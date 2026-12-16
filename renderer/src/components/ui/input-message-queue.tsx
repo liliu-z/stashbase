@@ -220,7 +220,8 @@ function QueuedRow({ item, index, total, isTouch, onEdit, onRemove, onMove }: Qu
           }}
           aria-label={`Remove queued message: ${label}`}
           className={cn(
-            'flex h-5 w-5 shrink-0 items-center justify-center rounded-full',
+            'flex h-5 w-5 shrink-0 items-center justify-center',
+            shape.circle,
             'text-muted-foreground hover:bg-hover hover:text-foreground',
             // Hover devices reveal × on row-hover; touch has no hover, so keep
             // it persistently visible there.

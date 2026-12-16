@@ -1,9 +1,6 @@
 /** The thinking level as a slider: the levels a model ranks from less
  *  thinking to more, and how each one reads. */
-import { Slider } from '@base-ui/react/slider';
-
-import { FOCUS_RING_FALLBACK } from '@/lib/focus-ring';
-import { cn } from '@/lib/utils';
+import { SteppedSlider } from '@/shared/ui/stepped-slider';
 
 export function effortLabel(effort: string): string {
   return effort
@@ -75,70 +72,29 @@ export function ThinkingSlider({
   const last = ranked.length - 1;
   const levelAt = (index: number) => ranked[Math.max(0, Math.min(last, index))];
   return (
-    <Slider.Root
+    <SteppedSlider
+      ariaLabel="Thinking"
+      getAriaValueText={(_formatted, value) => {
+        const level = levelAt(value);
+        if (!placed || level === undefined) return 'Default';
+        const description = effortDescription(level);
+        return description === undefined
+          ? effortLabel(level)
+          : `${effortLabel(level)}, ${description}`;
+      }}
       max={last}
       min={0}
-      // The pick lands on release, so a drag across four stops is one change.
       onValueChange={(value) => onMove(value)}
       onValueCommitted={(value) => {
         onMove(null);
         const next = levelAt(value);
         if (next !== undefined && next !== effort) onEffortChange(next);
       }}
-      step={1}
+      placed={placed}
+      stops={ranked}
+      thumbRadius={9}
+      trackHeight="md"
       value={placed ? position : 0}
-    >
-      {/* The control is the hit area, taller than the track it draws, and
-       *  pads it by the thumb's radius (`--thumb-r`) so the thumb's travel,
-       *  and the stops, sit inside the track's rounded ends. The slider
-       *  measures that padding out of its travel itself, which keeps the
-       *  thumb visible before any layout is read. */}
-      <Slider.Control className="relative flex h-6 w-full cursor-pointer touch-none items-center px-(--thumb-r) select-none [--thumb-r:9px]">
-        <span
-          aria-hidden="true"
-          className="pointer-events-none absolute inset-x-0 top-1/2 h-2.5 -translate-y-1/2 rounded-full bg-muted"
-        />
-        <Slider.Track className="relative h-2.5 w-full">
-          {/* One fill, pill-shaped at both ends: it reaches back over the
-           *  control's padding to the track's own end, so its left end is
-           *  the track's round end rather than a seam. */}
-          {placed && (
-            <Slider.Indicator className="-ml-(--thumb-r) box-content h-full rounded-full bg-foreground pl-(--thumb-r)" />
-          )}
-          {ranked.map((level, index) => (
-            <span
-              aria-hidden="true"
-              className={cn(
-                'pointer-events-none absolute top-1/2 size-1 -translate-x-1/2 -translate-y-1/2 rounded-full',
-                placed && index <= position ? 'bg-background/60' : 'bg-muted-foreground/45',
-              )}
-              key={level}
-              style={{ left: `${(index / last) * 100}%` }}
-            />
-          ))}
-          <Slider.Thumb
-            aria-label="Thinking"
-            className={cn(
-              'size-[calc(var(--thumb-r)*2)] rounded-full bg-card shadow-sm ring-1 ring-black/10 outline-none',
-              // The app's focus colour, on the hairline the thumb already
-              // draws: the focusable input is hidden inside it.
-              FOCUS_RING_FALLBACK,
-              'has-[:focus-visible]:ring-[color:var(--focus-ring,var(--focus-ring-fallback))]',
-              // Unplaced, the thumb waits out of sight until focus or a
-              // press puts it somewhere.
-              !placed && 'opacity-0 has-[:focus-visible]:opacity-100',
-            )}
-            getAriaValueText={(_formatted, value) => {
-              const level = levelAt(value);
-              if (!placed || level === undefined) return 'Default';
-              const description = effortDescription(level);
-              return description === undefined
-                ? effortLabel(level)
-                : `${effortLabel(level)}, ${description}`;
-            }}
-          />
-        </Slider.Track>
-      </Slider.Control>
-    </Slider.Root>
+    />
   );
 }

@@ -156,6 +156,7 @@ export function JsonDocument({
       </DocumentHeaderActions>
 
       <JsonTree
+        analysis={analysis}
         hidden={activePane !== 'tree'}
         onSessionChange={(patch) => runtime.setJsonSession(patch)}
         session={session}

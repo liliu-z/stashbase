@@ -5,7 +5,7 @@
 import { Popover } from '@base-ui/react/popover';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useReducedMotion } from 'framer-motion';
-import { Mic, Square } from 'lucide-react';
+import { LoaderCircle, Mic, Square } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { useStore } from 'zustand';
 
@@ -16,6 +16,8 @@ import type { VoiceTypingRuntime } from '@/features/agent/application/voice-typi
 import { useShape } from '@/lib/shape-context';
 import { cn } from '@/lib/utils';
 import { voiceModelQueryKey, type VoiceModelState } from '@/shared/domain/voice-typing';
+import { FailureLine } from '@/shared/ui/failure-notice';
+import { ProgressBar } from '@/shared/ui/progress-bar';
 
 function formatMb(bytes: number): number {
   return Math.max(1, Math.round(bytes / 1_000_000));
@@ -110,16 +112,14 @@ export function VoiceTypingMic({ voice }: { voice: VoiceTypingRuntime }) {
           <Popover.Trigger
             render={
               <Button aria-label="Dictate in English" size="icon-compact" variant="ghost">
-                <Mic />
+                {downloading ? (
+                  <LoaderCircle aria-hidden="true" className="motion-safe:animate-spin" />
+                ) : (
+                  <Mic />
+                )}
               </Button>
             }
           />
-          {downloading && (
-            <span
-              aria-hidden="true"
-              className="pointer-events-none absolute top-1 right-1 size-1.5 rounded-full bg-foreground"
-            />
-          )}
         </span>
       </Tooltip>
       <Popover.Portal>
@@ -157,18 +157,18 @@ export function VoiceTypingMic({ voice }: { voice: VoiceTypingRuntime }) {
               </p>
             </div>
             {state.phase === 'downloading' && (
-              <div
-                aria-label="Offline dictation download"
-                aria-valuemax={100}
-                aria-valuemin={0}
-                aria-valuenow={percent}
-                className="h-1 w-full overflow-hidden rounded-full bg-hover"
-                role="progressbar"
-              >
-                <div className="h-full bg-foreground" style={{ width: `${percent}%` }} />
-              </div>
+              <ProgressBar
+                className="h-1 w-full"
+                label="Offline dictation download"
+                live
+                value={percent}
+              />
             )}
-            {commandError && <p className="m-0 text-caption text-destructive">{commandError}</p>}
+            {commandError && (
+              <FailureLine className="m-0" tone="input">
+                {commandError}
+              </FailureLine>
+            )}
             <div className="flex items-center justify-end gap-2">
               {state.phase === 'missing' && (
                 <Button
@@ -206,6 +206,7 @@ export function VoiceTypingMic({ voice }: { voice: VoiceTypingRuntime }) {
                   loading={busy}
                   onClick={() => void runCommand('retry')}
                   size="compact"
+                  variant="tertiary"
                 >
                   Retry
                 </Button>

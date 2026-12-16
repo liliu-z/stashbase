@@ -6,7 +6,7 @@
  * exactly until a document comes in front of the reader, which is where
  * everything its page offers leads. It is never saved with the session.
  */
-import { useCallback, useState, useSyncExternalStore } from 'react';
+import { useCallback, useMemo, useState, useSyncExternalStore } from 'react';
 
 import type { DocumentTabsRuntime } from '@/features/documents/application/tabs-runtime';
 import type { SourceReference } from '@/shared/domain/source-reference';
@@ -55,5 +55,5 @@ export function useNewTab(runtime: DocumentTabsRuntime | null): NewTab {
     if (runtime) setOpened({ behind: activeTabId, request, runtime });
   }, [activeTabId, request, runtime]);
   const close = useCallback(() => setOpened(null), []);
-  return { add, close, open };
+  return useMemo(() => ({ add, close, open }), [add, close, open]);
 }

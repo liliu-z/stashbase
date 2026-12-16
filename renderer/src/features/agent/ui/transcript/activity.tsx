@@ -11,7 +11,7 @@ import {
   Terminal,
   Wrench,
 } from 'lucide-react';
-import { useEffect, useId, useRef, useState, type ComponentType } from 'react';
+import { memo, useEffect, useId, useRef, useState, type ComponentType } from 'react';
 
 import { Disclosure } from '@/components/ui/disclosure';
 import {
@@ -231,7 +231,7 @@ export function visibleActivitySteps(steps: AgentActivityStep[]): AgentActivityS
   return steps.filter((step) => step.kind !== 'tool' || step.status !== 'error');
 }
 
-export function AgentActivityGroup({
+export const AgentActivityGroup = memo(function AgentActivityGroup({
   focusToolId = null,
   live = false,
   onOpenSource,
@@ -308,4 +308,4 @@ export function AgentActivityGroup({
       )}
     </div>
   );
-}
+});

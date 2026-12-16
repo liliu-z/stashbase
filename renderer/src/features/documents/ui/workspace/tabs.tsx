@@ -9,6 +9,8 @@
  */
 import { Circle, FilePlus, X } from 'lucide-react';
 import {
+  memo,
+  useCallback,
   useLayoutEffect,
   useRef,
   type KeyboardEvent,
@@ -86,7 +88,7 @@ function tabLabel(name: string, dirty: boolean, preview: boolean): string {
   return preview ? `${name}, preview` : name;
 }
 
-function DocumentTab({
+const DocumentTab = memo(function DocumentTab({
   document,
   onClose,
   onContextMenu,
@@ -112,6 +114,10 @@ function DocumentTab({
   );
   const name = sourceName(source);
   const icon = documentViewerEntry(documentViewerFormat(source.path)).icon(source.path);
+  const setRef = useCallback(
+    (element: HTMLButtonElement | null) => register(value, element),
+    [register, value],
+  );
 
   return (
     <TabItem
@@ -137,13 +143,13 @@ function DocumentTab({
       onDragStart={(event) => writeSourceDrag(event.dataTransfer, source)}
       onKeyDown={(event) => onKeyDown(event, value)}
       onTrailingClick={() => onClose(value)}
-      ref={(element) => register(value, element)}
+      ref={setRef}
       title={`${isExternalSource(source) ? source.path : `${source.folderPath}/${source.path}`}${dirty ? ' · unsaved changes' : ''}`}
       trailingIcon={dirty ? UnsavedIndicator : X}
       value={value}
     />
   );
-}
+});
 
 export function DocumentTabs({
   className,

@@ -101,7 +101,7 @@ function ThinkingStep({
                 />
               ) : (
                 <div className="flex h-[14px] w-[14px] items-center justify-center">
-                  <div className="h-1.5 w-1.5 rounded-full bg-muted-foreground/60" />
+                  <div className={cn('h-1.5 w-1.5 bg-muted-foreground/60', shape.circle)} />
                 </div>
               )}
             </div>

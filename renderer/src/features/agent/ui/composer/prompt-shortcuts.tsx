@@ -36,6 +36,7 @@ import { focusRing } from '@/lib/focus-ring';
 import { useShape } from '@/lib/shape-context';
 import { cn } from '@/lib/utils';
 import { FailureLine } from '@/shared/ui/failure-notice';
+import { TextareaField } from '@/shared/ui/textarea-field';
 
 interface Props {
   port: ShortcutsPort;
@@ -61,8 +62,8 @@ export function ShortcutGrid({ port, folder, generation, disabled, insert }: Pro
           disabled={disabled}
           className={focusRing(
             cn(
-              shape.circle,
-              'max-w-full min-w-0 border border-border bg-surface-3 px-3.5 py-1.5 text-left text-caption wrap-anywhere text-foreground/85 transition-colors duration-fast hover:bg-hover hover:text-foreground enabled:cursor-pointer disabled:opacity-50',
+              shape.item,
+              'max-w-full min-w-0 border border-border px-3.5 py-1.5 text-left text-caption wrap-anywhere text-foreground/85 transition-colors duration-fast outline-none hover:bg-hover hover:text-foreground enabled:cursor-pointer disabled:opacity-50',
             ),
           )}
           onClick={() => insert(item.prompt)}
@@ -307,7 +308,6 @@ function ShortcutDialog({
   close(): void;
   change(version: string | null, draft: ShortcutDraft | string): Promise<void>;
 }) {
-  const shape = useShape();
   const { item, version } = edit;
   const ids = {
     label: useId(),
@@ -427,30 +427,22 @@ function ShortcutDialog({
             >
               Prompt (optional)
             </label>
-            <div
-              className={cn(
-                shape.input,
-                'bg-transparent ring-1 transition-all duration-fast focus-within:bg-card',
-                promptError ? 'ring-destructive/50' : 'ring-border',
-              )}
-            >
-              <textarea
-                ref={promptRef}
-                id={ids.prompt}
-                rows={4}
-                className="block w-full resize-none bg-transparent px-2.5 py-2 text-body text-foreground outline-none placeholder:text-muted-foreground/70"
-                placeholder="Use the current label"
-                value={prompt}
-                disabled={saving}
-                aria-invalid={Boolean(promptError)}
-                aria-describedby={promptError ? ids.promptError : undefined}
-                onChange={(event) => {
-                  setPrompt(event.target.value);
-                  if (fieldError?.field === 'prompt') setFieldError(null);
-                  if (submitError) setSubmitError('');
-                }}
-              />
-            </div>
+            <TextareaField
+              ref={promptRef}
+              aria-describedby={promptError ? ids.promptError : undefined}
+              className="px-2.5 placeholder:text-muted-foreground/70"
+              disabled={saving}
+              id={ids.prompt}
+              invalid={Boolean(promptError)}
+              onChange={(event) => {
+                setPrompt(event.target.value);
+                if (fieldError?.field === 'prompt') setFieldError(null);
+                if (submitError) setSubmitError('');
+              }}
+              placeholder="Use the current label"
+              rows={4}
+              value={prompt}
+            />
             {promptError && (
               <FailureLine className="m-0 pl-2.5" tone="input">
                 <span id={ids.promptError}>{promptError}</span>

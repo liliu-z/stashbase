@@ -6,7 +6,7 @@
  * Source. Row rendering lives in `tree-rows`, the projection in `tree-model`,
  * and the keyboard contract in `tree-keyboard`.
  */
-import { useMemo, useRef } from 'react';
+import { useCallback, useMemo, useRef } from 'react';
 
 import { ScrollArea } from '@/components/ui/scroll-area';
 import { Table, TableBody, TableHead, TableHeader, TableRow } from '@/components/ui/table';
@@ -15,6 +15,7 @@ import {
   analyzeJsonSource,
   formatJsonPath,
   type JsonSourceNode,
+  type JsonTreeAnalysis,
 } from '@/features/documents/domain/json-source';
 
 import { jsonTreeKeyCommand } from './tree-keyboard';
@@ -22,58 +23,90 @@ import { visibleJsonNodes, type VisibleJsonNode } from './tree-model';
 import { JsonValueRow } from './tree-rows';
 
 export interface JsonTreeProps {
+  /** Pre-parsed analysis from `JsonDocument`, avoiding a duplicate parse. */
+  analysis?: JsonTreeAnalysis | undefined;
   hidden?: boolean;
   onSessionChange(patch: Partial<JsonDocumentSession>): void;
   session: JsonDocumentSession;
   source: string;
 }
 
-export function JsonTree({ hidden = false, onSessionChange, session, source }: JsonTreeProps) {
-  const analysis = useMemo(() => analyzeJsonSource(source), [source]);
+export function JsonTree({
+  analysis: providedAnalysis,
+  hidden = false,
+  onSessionChange,
+  session,
+  source,
+}: JsonTreeProps) {
+  const parsedAnalysis = useMemo(
+    () => (providedAnalysis || hidden ? null : analyzeJsonSource(source)),
+    [hidden, providedAnalysis, source],
+  );
+  const analysis = providedAnalysis ?? parsedAnalysis;
   const selectedRef = useRef<HTMLTableRowElement | null>(null);
+  const expanded = useMemo(() => new Set(session.expandedPaths), [session.expandedPaths]);
+  const expandedRef = useRef(expanded);
+  expandedRef.current = expanded;
+  const onSessionChangeRef = useRef(onSessionChange);
+  onSessionChangeRef.current = onSessionChange;
 
-  if (!analysis.available) {
+  const visible = useMemo(
+    () => (!hidden && analysis?.available ? visibleJsonNodes(analysis.root, expanded) : []),
+    [analysis, expanded, hidden],
+  );
+  const visibleRef = useRef(visible);
+  visibleRef.current = visible;
+
+  // Only the reader's own keystrokes move focus; a selection made from
+  // elsewhere, such as Find, leaves focus where the reader is typing.
+  const selectNode = useCallback((node: JsonSourceNode, focus = false) => {
+    onSessionChangeRef.current({ selectedPath: formatJsonPath(node.path) });
+    if (focus) queueMicrotask(() => selectedRef.current?.focus({ preventScroll: true }));
+  }, []);
+  const toggleNode = useCallback((node: JsonSourceNode) => {
+    const path = formatJsonPath(node.path);
+    const next = new Set(expandedRef.current);
+    if (next.has(path)) next.delete(path);
+    else next.add(path);
+    onSessionChangeRef.current({ expandedPaths: [...next] });
+  }, []);
+  const onRowKeyDown = useCallback(
+    (key: string, item: VisibleJsonNode, preventDefault: () => void) => {
+      const command = jsonTreeKeyCommand(key, {
+        expanded: expandedRef.current,
+        item,
+        visible: visibleRef.current,
+      });
+      if (!command) return;
+      preventDefault();
+      if (command.kind === 'select') selectNode(command.node, true);
+      else if (command.kind === 'toggle') toggleNode(command.node);
+    },
+    [selectNode, toggleNode],
+  );
+
+  if (hidden) {
+    return <section aria-label="JSON outline" hidden />;
+  }
+
+  if (!analysis?.available) {
     return (
       <section
         aria-label="JSON outline"
         className="flex min-h-0 min-w-0 flex-1 items-center justify-center px-6 py-10 text-center"
-        hidden={hidden}
       >
         <p className="max-w-sm text-body text-muted-foreground" role="status">
-          {analysis.message}
+          {analysis?.message}
         </p>
       </section>
     );
   }
 
-  const expanded = new Set(session.expandedPaths);
-  const visible = visibleJsonNodes(analysis.root, expanded);
   const selectedIndex = Math.max(
     0,
     visible.findIndex(({ node }) => formatJsonPath(node.path) === session.selectedPath),
   );
   const selectedPath = formatJsonPath((visible[selectedIndex] ?? visible[0]).node.path);
-
-  // Only the reader's own keystrokes move focus; a selection made from
-  // elsewhere, such as Find, leaves focus where the reader is typing.
-  const selectNode = (node: JsonSourceNode, focus = false) => {
-    onSessionChange({ selectedPath: formatJsonPath(node.path) });
-    if (focus) queueMicrotask(() => selectedRef.current?.focus({ preventScroll: true }));
-  };
-  const toggleNode = (node: JsonSourceNode) => {
-    const path = formatJsonPath(node.path);
-    const next = new Set(expanded);
-    if (next.has(path)) next.delete(path);
-    else next.add(path);
-    onSessionChange({ expandedPaths: [...next] });
-  };
-  const onRowKeyDown = (key: string, item: VisibleJsonNode, preventDefault: () => void) => {
-    const command = jsonTreeKeyCommand(key, { expanded, item, visible });
-    if (!command) return;
-    preventDefault();
-    if (command.kind === 'select') selectNode(command.node, true);
-    else if (command.kind === 'toggle') toggleNode(command.node);
-  };
 
   return (
     <section

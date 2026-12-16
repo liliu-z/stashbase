@@ -26,9 +26,11 @@ import { FileThumbnail } from '@/components/ui/file-thumbnail';
 import { Tooltip } from '@/components/ui/tooltip';
 import { focusRing } from '@/lib/focus-ring';
 import { useIcon } from '@/lib/icon-context';
+import { useShape } from '@/lib/shape-context';
 import { spring } from '@/lib/springs';
 import { useMeasuredSize } from '@/lib/use-measured-size';
 import { useMotionTier } from '@/lib/use-motion-tier';
+import { cn } from '@/lib/utils';
 import { fileFingerprint } from '@/shared/utils/file-identity';
 
 /** The composer's default accept list when a consumer names none. */
@@ -313,6 +315,7 @@ interface FilePreviewTileProps {
  *  hover-revealed remove (×) button. */
 function FilePreviewTile({ file, onRemove, size }: FilePreviewTileProps) {
   const XIcon = useIcon('x');
+  const shape = useShape();
   const arrive = useMotionTier(spring.fast);
   const leave = useMotionTier(spring.fast.exit);
 
@@ -340,12 +343,11 @@ function FilePreviewTile({ file, onRemove, size }: FilePreviewTileProps) {
             onRemove();
           }}
           aria-label={`Remove ${file.name}`}
-          // Force the light-mode palette (dark circle + white X) regardless
-          // of theme — the close badge needs to read as a "delete affordance"
-          // over arbitrary image/PDF content, so it sits at a fixed contrast
-          // instead of flipping with the surrounding surface.
           className={focusRing(
-            'absolute top-1 right-1 flex h-5 w-5 cursor-pointer items-center justify-center rounded-full bg-neutral-900 text-white opacity-0 transition-opacity duration-fast outline-none group-hover/tile:opacity-100 focus-visible:opacity-100',
+            cn(
+              'absolute top-1 right-1 flex h-5 w-5 cursor-pointer items-center justify-center bg-foreground text-background opacity-0 transition-opacity duration-fast outline-none group-hover/tile:opacity-100 focus-visible:opacity-100',
+              shape.circle,
+            ),
           )}
         >
           <XIcon size={12} strokeWidth={2.5} />

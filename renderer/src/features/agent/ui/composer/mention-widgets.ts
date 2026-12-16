@@ -129,7 +129,7 @@ class MentionWidget extends WidgetType {
     if (this.status !== 'ready') {
       const dot = root.createElement('span');
       const alarming = this.status === 'stale' || this.status === 'failed';
-      dot.className = `size-1.5 shrink-0 rounded-full ${alarming ? 'bg-destructive' : 'bg-muted-foreground'}`;
+      dot.className = `size-1.5 shrink-0 ${shapeTokens.circle} ${alarming ? 'bg-destructive' : 'bg-muted-foreground'}`;
       dot.title = STATUS_WORD[this.status];
       dot.setAttribute('aria-hidden', 'true');
       chip.append(dot);

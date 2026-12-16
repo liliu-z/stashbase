@@ -1,6 +1,6 @@
 /** The first-send access gate: one question, the action that answers it, and
  *  the way out. */
-import { ChevronDown, ChevronRight, LoaderCircle } from 'lucide-react';
+import { ChevronRight, LoaderCircle } from 'lucide-react';
 import { useEffect, useId, useState, type ReactNode } from 'react';
 
 import { Button } from '@/components/ui/button';
@@ -12,6 +12,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
+import { Disclosure } from '@/components/ui/disclosure';
 import {
   agentLabel,
   DEFAULT_AGENT_ID,
@@ -19,6 +20,7 @@ import {
 } from '@/features/agent/domain/agent-catalog';
 import type { AgentId } from '@/features/agent/domain/session';
 import { durationLabel } from '@/features/agent/domain/time';
+import { focusRing } from '@/lib/focus-ring';
 import { useShape } from '@/lib/shape-context';
 import { cn } from '@/lib/utils';
 import { FailureLine } from '@/shared/ui/failure-notice';
@@ -96,8 +98,8 @@ function PreparationStatus({
   return (
     <div
       className={cn(
-        'flex flex-col gap-2 border border-border bg-surface-3 px-3.5 py-3 text-caption',
-        shape.input,
+        'flex flex-col gap-2 border border-border px-3.5 py-3 text-caption',
+        shape.panel,
       )}
     >
       <div className="flex items-start gap-2.5">
@@ -170,6 +172,7 @@ export function AgentAccessDialog({
   onOpenSignIn(url: string): void;
   onStopWaiting?: () => void;
 }) {
+  const shape = useShape();
   const copy = gateCopy(agent, needsSignIn, needsProviderReset);
   const label = agentLabel(agent);
   const detailsKey = `${open ? '1' : '0'}:${failure ?? ''}`;
@@ -227,28 +230,33 @@ export function AgentAccessDialog({
                 <button
                   aria-controls={detailsId}
                   aria-expanded={showDetails}
-                  className="flex cursor-pointer items-center gap-1 self-start text-caption text-muted-foreground hover:text-foreground"
+                  className={focusRing(
+                    cn(
+                      'flex cursor-pointer items-center gap-1 self-start text-caption text-muted-foreground outline-none hover:text-foreground',
+                      shape.item,
+                    ),
+                  )}
                   onClick={() => setShowDetails((current) => !current)}
                   type="button"
                 >
-                  {showDetails ? (
-                    <ChevronDown aria-hidden className="size-3.5" />
-                  ) : (
-                    <ChevronRight aria-hidden className="size-3.5" />
-                  )}
+                  <ChevronRight
+                    aria-hidden
+                    className={cn(
+                      'size-3.5 transition-transform duration-fast',
+                      showDetails && 'rotate-90',
+                    )}
+                  />
                   <span>{showDetails ? 'Hide details' : 'Show details'}</span>
                 </button>
-                {showDetails && (
-                  <div id={detailsId}>
-                    <FailureLine
-                      announce={false}
-                      className="wrap-anywhere whitespace-pre-wrap"
-                      tone="capability"
-                    >
-                      {parsedFailure.details}
-                    </FailureLine>
-                  </div>
-                )}
+                <Disclosure id={detailsId} open={showDetails}>
+                  <FailureLine
+                    announce={false}
+                    className="wrap-anywhere whitespace-pre-wrap"
+                    tone="capability"
+                  >
+                    {parsedFailure.details}
+                  </FailureLine>
+                </Disclosure>
               </>
             )}
           </div>

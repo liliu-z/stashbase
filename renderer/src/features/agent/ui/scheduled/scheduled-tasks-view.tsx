@@ -206,7 +206,7 @@ export function ScheduledTasksView({
                   leadingIcon={Plus}
                   onClick={() => edit({ taskId: null })}
                   size="compact"
-                  variant="secondary"
+                  variant="tertiary"
                 >
                   New task
                 </Button>

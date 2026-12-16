@@ -19,6 +19,7 @@ import {
 
 import { focusRing } from '@/lib/focus-ring';
 import { motionStyle } from '@/lib/local/motion-style';
+import { useShape } from '@/lib/shape-context';
 import { useSize, type SizeVariant } from '@/lib/size-context';
 import { spring } from '@/lib/springs';
 import { instant, useMotionTier } from '@/lib/use-motion-tier';
@@ -60,6 +61,7 @@ const Switch = forwardRef<HTMLDivElement, SwitchProps>(
     // are; the hover pill-extend and press squash scale with the thumb so the
     // compact switch keeps the same feel.
     const m = sizeClasses.switchGeometry;
+    const shape = useShape();
     const thumbTravel = m.trackWidth - m.thumbSize - THUMB_OFFSET * 2;
 
     const dragging = useRef(false);
@@ -228,7 +230,8 @@ const Switch = forwardRef<HTMLDivElement, SwitchProps>(
           disabled={disabled}
           tabIndex={0}
           className={cn(
-            'relative shrink-0 cursor-pointer rounded-full outline-none',
+            'relative shrink-0 cursor-pointer outline-none',
+            shape.circle,
             'transition-colors duration-fast',
             focusRing('focus-visible:ring-offset-2 focus-visible:ring-offset-background'),
           )}
@@ -260,7 +263,10 @@ const Switch = forwardRef<HTMLDivElement, SwitchProps>(
               return (
                 <motion.span
                   {...rest}
-                  className="absolute top-0 left-0 block rounded-full bg-white shadow-sm"
+                  className={cn(
+                    'absolute top-0 left-0 block bg-white shadow-surface-2',
+                    shape.circle,
+                  )}
                   initial={false}
                   style={{ ...motionStyle(baseStyle), x: motionX }}
                   animate={{

@@ -141,7 +141,10 @@ function exactRows(
                   key={occurrence.id}
                   onClick={() => view.onOpen(index)}
                 >
-                  <span className="mt-0.5 w-9 shrink-0 text-ui-10 text-muted-foreground tabular-nums">
+                  <span
+                    className="mt-0.5 max-w-24 min-w-9 shrink-0 truncate text-ui-10 text-muted-foreground tabular-nums"
+                    title={location}
+                  >
                     {location}
                   </span>
                   <span className="min-w-0 flex-1">

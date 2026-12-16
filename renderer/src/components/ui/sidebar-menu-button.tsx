@@ -22,7 +22,7 @@ import { MenuRowLabel, RowIcon } from '@/components/ui/sidebar-menu-label';
 import { useRowButton } from '@/components/ui/sidebar-menu-row';
 import { MenuScopeContext } from '@/components/ui/sidebar-menu-scope';
 import type { IconComponent } from '@/lib/icon-context';
-import { mergeRefs } from '@/lib/merge-refs';
+import { useMergedRef } from '@/lib/merge-refs';
 import { resolveSlotTemplate, slotElement } from '@/lib/slot-template';
 import { cn } from '@/lib/utils';
 
@@ -31,7 +31,7 @@ const sidebarMenuButtonVariants = cva(
   // rowGutterVars): --row-gutter at rest, --row-gutter-hover once
   // hover-revealed actions are showing. One rule per state instead of a class
   // per count/badge/reveal combination.
-  'peer/menu-button relative z-10 flex w-full cursor-pointer items-center gap-2 pr-[var(--row-gutter)] pl-2 text-left transition-[padding] duration-fast outline-none select-none group-focus-within/menu-item:pr-[var(--row-gutter-hover)] group-focus-within/menu-sub-item:pr-[var(--row-gutter-hover)] group-hover/menu-item:pr-[var(--row-gutter-hover)] group-hover/menu-sub-item:pr-[var(--row-gutter-hover)] group-has-[[data-sidebar=menu-action]:is([data-state=open],[data-popup-open],[aria-expanded=true])]/menu-item:pr-[var(--row-gutter-hover)] group-has-[[data-sidebar=menu-action]:is([data-state=open],[data-popup-open],[aria-expanded=true])]/menu-sub-item:pr-[var(--row-gutter-hover)]',
+  'peer/menu-button relative z-10 flex w-full cursor-pointer items-center gap-2 pr-[var(--row-gutter)] pl-2 text-left transition-[padding] duration-fast outline-none select-none group-hover/menu-item:pr-[var(--row-gutter-hover)] group-hover/menu-sub-item:pr-[var(--row-gutter-hover)] group-has-[:focus-visible]/menu-item:pr-[var(--row-gutter-hover)] group-has-[:focus-visible]/menu-sub-item:pr-[var(--row-gutter-hover)] group-has-[[data-sidebar=menu-action]:is([data-state=open],[data-popup-open],[aria-expanded=true])]/menu-item:pr-[var(--row-gutter-hover)] group-has-[[data-sidebar=menu-action]:is([data-state=open],[data-popup-open],[aria-expanded=true])]/menu-sub-item:pr-[var(--row-gutter-hover)]',
   {
     variants: {
       variant: {
@@ -84,6 +84,7 @@ const SidebarMenuButton = forwardRef<HTMLButtonElement, SidebarMenuButtonProps>(
   ) => {
     const scope = useContext(MenuScopeContext);
     const buttonRef = useRef<HTMLButtonElement | null>(null);
+    const mergedRef = useMergedRef(buttonRef, ref);
 
     const { item, itemShape, compact, iconSize, textClass, gutterVars } = useRowButton(
       buttonRef,
@@ -119,7 +120,7 @@ const SidebarMenuButton = forwardRef<HTMLButtonElement, SidebarMenuButtonProps>(
       template,
       'button',
       {
-        ref: mergeRefs(buttonRef, ref),
+        ref: mergedRef,
         type: template ? undefined : 'button',
         'data-sidebar': 'menu-button',
         'data-active': isActive ? 'true' : undefined,

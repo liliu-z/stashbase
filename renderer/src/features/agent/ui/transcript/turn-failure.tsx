@@ -26,6 +26,7 @@ import type { AgentRuntimeUpdateView } from '@/features/agent/hooks/use-agent-ru
 import { RuntimeUpdateNotes } from '@/features/agent/ui/runtime-update-notes';
 import { useShape } from '@/lib/shape-context';
 import { cn } from '@/lib/utils';
+import { FailureLine } from '@/shared/ui/failure-notice';
 
 export function TurnFailure({
   block,
@@ -145,12 +146,9 @@ export function TurnFailure({
             Refresh models
           </Button>
           {modelRefresh.failure && (
-            <p
-              className="mt-1 text-caption wrap-anywhere whitespace-pre-wrap text-muted-foreground"
-              role="alert"
-            >
+            <FailureLine className="mt-1 whitespace-pre-wrap" tone="capability">
               {modelRefresh.failure}
-            </p>
+            </FailureLine>
           )}
         </>
       )}

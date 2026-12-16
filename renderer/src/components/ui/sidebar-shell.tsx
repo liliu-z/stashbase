@@ -260,7 +260,7 @@ const SidebarShell = forwardRef<HTMLDivElement, SidebarShellProps>(
                 data-sidebar="sidebar"
                 className={cn(
                   'flex h-full min-h-0 w-full flex-col',
-                  shape.container,
+                  shape.card,
                   surfaceClasses(floatingLevel, 3),
                 )}
               >

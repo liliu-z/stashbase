@@ -14,11 +14,11 @@ export function MarkdownReviewBar({ onUndoAll, onKeepAll, pending }: MarkdownRev
       <span className="markdown-review-count" role="status">
         {pending === 1 ? '1 change from this turn' : `${pending} changes from this turn`}
       </span>
-      <Button onClick={onKeepAll} size="compact" variant="primary">
-        Keep all
-      </Button>
       <Button onClick={onUndoAll} size="compact" variant="tertiary">
         Undo all
+      </Button>
+      <Button onClick={onKeepAll} size="compact" variant="primary">
+        Keep all
       </Button>
     </div>
   );

@@ -142,7 +142,7 @@ export function AgentPermissionCard({
                     render={
                       <Button
                         aria-label="More allow options"
-                        className="border-primary-foreground/20 -ml-px rounded-l-none border-l px-1.5"
+                        className="-ml-px rounded-l-none border-l border-background/20 px-1.5"
                         size="compact"
                       >
                         <ChevronDown aria-hidden className="size-3.5" strokeWidth={1.75} />

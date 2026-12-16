@@ -9,7 +9,7 @@ import { cva, type VariantProps } from 'class-variance-authority';
 import { forwardRef, type HTMLAttributes } from 'react';
 
 import { FOCUS_RING } from '@/lib/focus-ring';
-import type { IconComponent } from '@/lib/icon-context';
+import { useIcon, type IconComponent } from '@/lib/icon-context';
 import { useShape } from '@/lib/shape-context';
 import { useSize } from '@/lib/size-context';
 import { cn } from '@/lib/utils';
@@ -64,6 +64,7 @@ const SelectTrigger = forwardRef<HTMLButtonElement, SelectTriggerProps>(
     // its own popup is a control whose menu rows do not line up with it, and
     // there is no reading of the design where that is what the caller meant.
     const sizeClasses = useSize();
+    const ChevronDown = useIcon('chevron-down');
     const compact = sizeClasses.variant === 'compact';
 
     // A combobox is not named by its own contents: the text inside the trigger
@@ -119,19 +120,12 @@ const SelectTrigger = forwardRef<HTMLButtonElement, SelectTriggerProps>(
             />
           </span>
 
-          <svg
-            width={sizeClasses.icon}
-            height={sizeClasses.icon}
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
+          <ChevronDown
+            aria-hidden="true"
+            size={sizeClasses.icon}
             strokeWidth={2}
-            strokeLinecap="round"
-            strokeLinejoin="round"
             className="shrink-0 text-muted-foreground transition-colors duration-fast group-hover:text-foreground"
-          >
-            <path d="M6 9l6 6 6-6" />
-          </svg>
+          />
         </SelectPrimitive.Trigger>
         {error && <span className={cn('pl-3 text-destructive', sizeClasses.caption)}>{error}</span>}
       </div>

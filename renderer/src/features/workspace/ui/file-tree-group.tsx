@@ -7,7 +7,7 @@
  * on an animation having finished.
  */
 import { AnimatePresence, motion, useIsPresent } from 'framer-motion';
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 
 import { DROP_TARGET } from '@/lib/local/drop-target';
 import { collapseTween, spring, tween } from '@/lib/springs';
@@ -44,13 +44,27 @@ export function TreeGroup({
 }: TreeGroupProps) {
   const present = useIsPresent();
   const [moving, setMoving] = useState(appear && !reduceMotion);
+  const settledRef = useRef({ childCount, present, reduceMotion });
 
   if (present && reduceMotion && moving) setMoving(false);
 
   useEffect(() => {
+    const prev = settledRef.current;
+    settledRef.current = { childCount, present, reduceMotion };
     if (!present) return;
+    // Skip the redundant initial mount settle when Framer Motion's entrance
+    // animation will settle via `onAnimationComplete`.
+    if (
+      appear &&
+      !reduceMotion &&
+      prev.childCount === childCount &&
+      prev.present === present &&
+      prev.reduceMotion === reduceMotion
+    ) {
+      return;
+    }
     onSettle();
-  }, [childCount, onSettle, present, reduceMotion]);
+  }, [appear, childCount, onSettle, present, reduceMotion]);
 
   return (
     <motion.div

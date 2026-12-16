@@ -1,5 +1,7 @@
+/** Connection, interrupted-turn recovery, and readiness notices above the composer. */
 import { useEffect, type ReactNode } from 'react';
 import { useStore } from 'zustand';
+import { useShallow } from 'zustand/react/shallow';
 
 import { Button } from '@/components/ui/button';
 import type { AgentSessionRuntime } from '@/features/agent/application/session-runtime';
@@ -29,35 +31,47 @@ export function AgentWorkStatus({
   onRefresh(): void;
   runtimeUpdate?: AgentRuntimeUpdateView | undefined;
 }) {
-  const state = useStore(session.store);
-  const authFailureId = state.transcript.findLast(
-    (block) => block.kind === 'error' && block.failure === 'auth-expired',
-  )?.id;
+  const { authFailureId, busy, connection, delivery, needsRepair } = useStore(
+    session.store,
+    useShallow((state) => {
+      const authErrorId = state.transcript.findLast(
+        (block) => block.kind === 'error' && block.failure === 'auth-expired',
+      )?.id;
+      const lastError = state.transcript.findLast((block) => block.kind === 'error');
+      const repairable = Boolean(
+        lastError?.kind === 'error' &&
+        lastError.failure &&
+        !['network', 'rate-limit', 'model-changed', 'auth-expired', 'app-outdated'].includes(
+          lastError.failure,
+        ),
+      );
+      return {
+        authFailureId: authErrorId,
+        busy: agentSessionIsBusy(state),
+        connection: state.connection,
+        delivery: state.delivery,
+        needsRepair: repairable,
+      };
+    }),
+  );
   const connectionNeedsSignIn =
-    (state.connection.kind === 'failed' || state.connection.kind === 'closed') &&
-    state.connection.failure === 'auth-expired';
+    (connection.kind === 'failed' || connection.kind === 'closed') &&
+    connection.failure === 'auth-expired';
   useEffect(() => {
     // The host invalidates readiness on a provider refusal. Read that answer
     // immediately so the next send goes through the existing sign-in gate.
     if (authFailureId || connectionNeedsSignIn) onRefresh();
   }, [authFailureId, connectionNeedsSignIn, onRefresh]);
-  const notice = connectionNotice(state.connection);
+  const notice = connectionNotice(connection);
   const interruption =
-    state.connection.kind === 'closed' || state.connection.kind === 'failed'
-      ? state.connection.message?.trim()
+    connection.kind === 'closed' || connection.kind === 'failed'
+      ? connection.message?.trim()
       : undefined;
-  const failure = state.transcript.findLast((block) => block.kind === 'error');
-  const needsRepair =
-    failure?.kind === 'error' &&
-    failure.failure &&
-    !['network', 'rate-limit', 'model-changed', 'auth-expired', 'app-outdated'].includes(
-      failure.failure,
-    );
-  const unknown = state.delivery === 'unknown';
-  const repair = needsRepair && state.delivery === 'failed';
+  const unknown = delivery === 'unknown';
+  const repair = needsRepair && delivery === 'failed';
   return (
     <>
-      {state.connection.kind === 'reconnecting' && state.connection.turn !== undefined && (
+      {connection.kind === 'reconnecting' && connection.turn !== undefined && (
         <div
           className="mx-auto w-full max-w-[46rem] px-5 pb-2 text-caption text-muted-foreground"
           role="status"
@@ -79,7 +93,7 @@ export function AgentWorkStatus({
               <Button size="compact" variant="tertiary" onClick={session.reconnect}>
                 Reconnect and review
               </Button>
-              {state.connection.kind === 'live' && !agentSessionIsBusy(state) && (
+              {connection.kind === 'live' && !busy && (
                 <Button size="compact" variant="tertiary" onClick={session.confirmOutcome}>
                   Reviewed, continue
                 </Button>
@@ -93,9 +107,9 @@ export function AgentWorkStatus({
           )}
         </div>
       )}
-      {notice && (!unknown || connectionNeedsRepair(state.connection)) && (
+      {notice && (!unknown || connectionNeedsRepair(connection)) && (
         <AgentConnectionNotice
-          connection={state.connection}
+          connection={connection}
           onReconnect={session.reconnect}
           onSignIn={onOpenSettings}
           onUpdateApp={onUpdateApp}

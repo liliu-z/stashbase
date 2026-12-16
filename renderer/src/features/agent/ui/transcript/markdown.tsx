@@ -1,6 +1,6 @@
 /** Render Agent Markdown with source citations, math, and independently copyable blocks. */
-import { memo, type ComponentProps } from 'react';
-import ReactMarkdown, { type Components } from 'react-markdown';
+import { createContext, memo, useContext, useMemo, type ComponentProps } from 'react';
+import ReactMarkdown, { type Components, type Options } from 'react-markdown';
 import rehypeKatex from 'rehype-katex';
 import remarkGfm from 'remark-gfm';
 
@@ -64,7 +64,7 @@ function CodeBlock({
         className={cn(
           'float-right -mr-[3px] ml-2 flex',
           !isTouch &&
-            'pointer-events-none opacity-0 transition-opacity duration-base group-hover/code:pointer-events-auto group-hover/code:opacity-100 focus-within:pointer-events-auto focus-within:opacity-100',
+            'pointer-events-none opacity-0 transition-opacity duration-base group-hover/code:pointer-events-auto group-hover/code:opacity-100 has-[:focus-visible]:pointer-events-auto has-[:focus-visible]:opacity-100',
         )}
       >
         <CopyAction
@@ -100,65 +100,83 @@ interface MarkdownLinks {
   sourceFor?: ((path: string) => SourceReference | null) | undefined;
 }
 
-function markdownComponents({
-  onOpenExternal,
-  onOpenSource,
-  sourceFor,
-}: MarkdownLinks): Components {
-  return {
-    a: ({ href = '', children, ...props }: ComponentProps<'a'>) => {
-      if (href.startsWith('#'))
-        return (
-          <a {...props} href={href}>
-            {children}
-          </a>
-        );
-      if (isHttpUrl(href)) {
-        return (
-          <a
-            {...props}
-            href={href}
-            onClick={
-              onOpenExternal
-                ? (event) => {
-                    event.preventDefault();
-                    onOpenExternal(href);
-                  }
-                : undefined
-            }
-            rel="noreferrer"
-            target="_blank"
-          >
-            {children}
-          </a>
-        );
-      }
-      const citation = parseCitationHref(href);
-      const path = citation?.path ?? '';
-      const source =
-        path && !/^[a-z][a-z0-9+.-]*:/iu.test(path) && !path.startsWith('//')
-          ? (sourceFor?.(path) ?? null)
-          : null;
-      if (!source || !onOpenSource) return <span>{children}</span>;
-      const phrase = citation?.phrase ?? null;
-      return (
-        <a
-          {...props}
-          href={href}
-          onClick={(event) => {
-            event.preventDefault();
-            onOpenSource(source, phrase);
-          }}
-          title={phrase ? `${path}: \u201c${phrase}\u201d` : props.title}
-        >
-          {children}
-        </a>
-      );
-    },
-    img: () => null,
-    pre: CodeBlock,
-  };
+const MarkdownLinksContext = createContext<MarkdownLinks>({});
+
+function MarkdownLink({ href = '', children, ...props }: ComponentProps<'a'>) {
+  const { onOpenExternal, onOpenSource, sourceFor } = useContext(MarkdownLinksContext);
+  if (href.startsWith('#')) {
+    return (
+      <a {...props} href={href}>
+        {children}
+      </a>
+    );
+  }
+  if (isHttpUrl(href)) {
+    return (
+      <a
+        {...props}
+        href={href}
+        onClick={
+          onOpenExternal
+            ? (event) => {
+                event.preventDefault();
+                onOpenExternal(href);
+              }
+            : undefined
+        }
+        rel="noreferrer"
+        target="_blank"
+      >
+        {children}
+      </a>
+    );
+  }
+  const citation = parseCitationHref(href);
+  const path = citation?.path ?? '';
+  const source =
+    path && !/^[a-z][a-z0-9+.-]*:/iu.test(path) && !path.startsWith('//')
+      ? (sourceFor?.(path) ?? null)
+      : null;
+  if (!source || !onOpenSource) return <span>{children}</span>;
+  const phrase = citation?.phrase ?? null;
+  return (
+    <a
+      {...props}
+      href={href}
+      onClick={(event) => {
+        event.preventDefault();
+        // Release focus from the chat transcript so document shortcuts like
+        // Cmd/Ctrl+F apply to the document this citation just opened.
+        event.currentTarget.blur();
+        onOpenSource(source, phrase);
+      }}
+      title={phrase ? `${path}: \u201c${phrase}\u201d` : props.title}
+    >
+      {children}
+    </a>
+  );
 }
+
+function HiddenMarkdownImage() {
+  return null;
+}
+
+const MARKDOWN_COMPONENTS: Components = {
+  a: MarkdownLink,
+  img: HiddenMarkdownImage,
+  pre: CodeBlock,
+};
+
+const REMARK_PLUGINS: NonNullable<Options['remarkPlugins']> = [
+  remarkGfm,
+  remarkMathSyntax,
+  remarkFileCitations,
+];
+
+const REHYPE_PLUGINS: NonNullable<Options['rehypePlugins']> = [
+  preserveMarkdownSource,
+  [rehypeKatex, { trust: false, strict: 'ignore', maxExpand: 1000, maxSize: 20 }],
+];
 
 export const AgentMarkdown = memo(function AgentMarkdown({
   markdown,
@@ -168,21 +186,24 @@ export const AgentMarkdown = memo(function AgentMarkdown({
 }: MarkdownLinks & {
   markdown: string;
 }) {
+  const links = useMemo(
+    () => ({ onOpenExternal, onOpenSource, sourceFor }),
+    [onOpenExternal, onOpenSource, sourceFor],
+  );
   return (
     <div
       className={MARKDOWN_PROSE_CLASS}
       onCopy={(event) => copyRenderedMathSource(event, markdown)}
     >
-      <ReactMarkdown
-        components={markdownComponents({ onOpenExternal, onOpenSource, sourceFor })}
-        remarkPlugins={[remarkGfm, remarkMathSyntax, remarkFileCitations]}
-        rehypePlugins={[
-          preserveMarkdownSource,
-          [rehypeKatex, { trust: false, strict: 'ignore', maxExpand: 1000, maxSize: 20 }],
-        ]}
-      >
-        {markdown}
-      </ReactMarkdown>
+      <MarkdownLinksContext value={links}>
+        <ReactMarkdown
+          components={MARKDOWN_COMPONENTS}
+          remarkPlugins={REMARK_PLUGINS}
+          rehypePlugins={REHYPE_PLUGINS}
+        >
+          {markdown}
+        </ReactMarkdown>
+      </MarkdownLinksContext>
     </div>
   );
 });

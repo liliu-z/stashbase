@@ -14,7 +14,7 @@
  * carries on in the window until it finishes or is stopped.
  */
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { settingsFailure } from '@/features/settings/application/failure-messages';
 import type { AccountPort } from '@/features/settings/application/ports';
@@ -323,64 +323,117 @@ export function useAccount(
   // the poll that follows it are a single wait as far as the reader is
   // concerned, and a button must not flicker back between them.
   const signInPending = startSignIn.busy || signInFlow !== null;
-
-  return {
-    account: account.data ?? null,
-    busy: signInPending || anyBusy(signOut),
-    failure:
-      (account.isError ? settingsFailure(account.error) : null) ??
-      signInError ??
-      firstCommandFailure(startSignIn, signOut),
-    loading: account.isFetching,
-    loadFailed: account.isError,
+  const busy = signInPending || anyBusy(signOut);
+  const failure =
+    (account.isError ? settingsFailure(account.error) : null) ??
+    signInError ??
+    firstCommandFailure(startSignIn, signOut);
+  const actionsRef = useRef({
+    account,
+    dismissSignInPrompt,
+    finishWaiters,
+    invalidateDependents,
+    leaveAccess,
     openExternal,
-    retryAccount: () => {
-      void account.refetch({ cancelRefetch: false });
-    },
+    resetSignInPrompt,
     signIn,
-    accessOpen,
-    accessEntry,
-    closeAccess: () => leaveAccess('dismissed'),
-    skipLaunchPrompt: () => leaveAccess('skipped'),
     signInWithGoogle,
-    emailSignedIn: (next) => {
-      setAccessOpen(false);
-      setAccessEntry(null);
-      // A recovery read may still describe the expired account. Retire it
-      // before publishing the new sign-in, even if its transport answers late.
-      void queryClient.cancelQueries({ queryKey: settingsQueryKeys.account, exact: true });
-      writeAccount(next);
-      broadcastAccountChange('identity');
-      invalidateDependents();
-      finishWaiters(true);
-    },
-    signInAndWait: (signal, entry = 'agent') => {
-      if (signal.aborted || !account.data || command.current === 'sign-out')
-        return Promise.resolve(false);
-      // Signed in elsewhere already, such as in another window or by a
-      // browser wait the reader left running.
-      if (account.data.signedIn) return Promise.resolve(true);
-      return new Promise<boolean>((resolve) => {
-        const finish = (success: boolean) => {
-          signal.removeEventListener('abort', abort);
-          waiters.current.delete(finish);
-          resolve(success);
-        };
-        const abort = () => finish(false);
-        waiters.current.add(finish);
-        signal.addEventListener('abort', abort, { once: true });
-        signIn(entry);
-      });
-    },
-    signInPending,
-    signInUrl: signInFlow !== null ? signInUrl : null,
-    canStopWaiting: signInPending,
+    signOut,
     stopWaiting,
-    resetSignInPrompt: () => resetSignInPrompt.run(),
-    signOut: () => {
-      if (command.current) return;
-      command.current = 'sign-out';
-      signOut.run();
-    },
+    writeAccount,
+  });
+  actionsRef.current = {
+    account,
+    dismissSignInPrompt,
+    finishWaiters,
+    invalidateDependents,
+    leaveAccess,
+    openExternal,
+    resetSignInPrompt,
+    signIn,
+    signInWithGoogle,
+    signOut,
+    stopWaiting,
+    writeAccount,
   };
+  const stableActions = useMemo(
+    () => ({
+      closeAccess: () => actionsRef.current.leaveAccess('dismissed'),
+      emailSignedIn: (next: HostedAccount) => {
+        setAccessOpen(false);
+        setAccessEntry(null);
+        // A recovery read may still describe the expired account. Retire it
+        // before publishing the new sign-in, even if its transport answers late.
+        void queryClient.cancelQueries({ queryKey: settingsQueryKeys.account, exact: true });
+        actionsRef.current.writeAccount(next);
+        broadcastAccountChange('identity');
+        actionsRef.current.invalidateDependents();
+        actionsRef.current.finishWaiters(true);
+      },
+      openExternal: (href: string) => actionsRef.current.openExternal(href),
+      resetSignInPrompt: () => actionsRef.current.resetSignInPrompt.run(),
+      retryAccount: () => {
+        void actionsRef.current.account.refetch({ cancelRefetch: false });
+      },
+      signIn: (entry?: AccountLoginEntry) => actionsRef.current.signIn(entry),
+      signInAndWait: (signal: AbortSignal, entry: AccountLoginEntry = 'agent') => {
+        const current = actionsRef.current.account.data;
+        if (signal.aborted || !current || command.current === 'sign-out')
+          return Promise.resolve(false);
+        // Signed in elsewhere already, such as in another window or by a
+        // browser wait the reader left running.
+        if (current.signedIn) return Promise.resolve(true);
+        return new Promise<boolean>((resolve) => {
+          const finish = (success: boolean) => {
+            signal.removeEventListener('abort', abort);
+            waiters.current.delete(finish);
+            resolve(success);
+          };
+          const abort = () => finish(false);
+          waiters.current.add(finish);
+          signal.addEventListener('abort', abort, { once: true });
+          actionsRef.current.signIn(entry);
+        });
+      },
+      signInWithGoogle: () => actionsRef.current.signInWithGoogle(),
+      signOut: () => {
+        if (command.current) return;
+        command.current = 'sign-out';
+        actionsRef.current.signOut.run();
+      },
+      skipLaunchPrompt: () => actionsRef.current.leaveAccess('skipped'),
+      stopWaiting: () => actionsRef.current.stopWaiting(),
+    }),
+    [queryClient],
+  );
+  const currentAccount = account.data ?? null;
+  const activeSignInUrl = signInFlow !== null ? signInUrl : null;
+
+  return useMemo(
+    () => ({
+      account: currentAccount,
+      busy,
+      failure,
+      loading: account.isFetching,
+      loadFailed: account.isError,
+      ...stableActions,
+      accessOpen,
+      accessEntry,
+      signInPending,
+      signInUrl: activeSignInUrl,
+      canStopWaiting: signInPending,
+    }),
+    [
+      accessEntry,
+      accessOpen,
+      account.isError,
+      account.isFetching,
+      activeSignInUrl,
+      busy,
+      currentAccount,
+      failure,
+      signInPending,
+      stableActions,
+    ],
+  );
 }

@@ -7,6 +7,8 @@ import { useState } from 'react';
 import { Button } from '@/components/ui/button';
 import type { AgentConnection } from '@/features/agent/domain/session';
 import type { AgentRuntimeUpdateView } from '@/features/agent/hooks/use-agent-runtime-update';
+import { useShape } from '@/lib/shape-context';
+import { cn } from '@/lib/utils';
 
 import { RuntimeUpdateNotes } from './runtime-update-notes';
 
@@ -62,6 +64,7 @@ export function AgentConnectionNotice({
   onUpdateApp(): void;
   runtimeUpdate?: AgentRuntimeUpdateView | undefined;
 }) {
+  const shape = useShape();
   const notice = connectionNotice(connection);
   const failure =
     connection.kind === 'closed' || connection.kind === 'failed' ? connection.failure : undefined;
@@ -99,7 +102,7 @@ export function AgentConnectionNotice({
             <div className="mt-2 flex items-center gap-2">
               {signInStarted ? (
                 <>
-                  <Button onClick={onReconnect} size="compact" variant="primary">
+                  <Button onClick={onReconnect} size="compact" variant="tertiary">
                     Reconnect
                   </Button>
                   <Button onClick={onSignIn} size="compact" variant="ghost">
@@ -114,7 +117,7 @@ export function AgentConnectionNotice({
                       onSignIn();
                     }}
                     size="compact"
-                    variant="primary"
+                    variant="tertiary"
                   >
                     Sign in
                   </Button>
@@ -160,7 +163,7 @@ export function AgentConnectionNotice({
     <div className="mx-auto flex w-full max-w-[46rem] shrink-0 items-start gap-2 px-5 pb-2 text-caption text-muted-foreground max-sm:px-4">
       <span
         aria-hidden="true"
-        className="mt-1.5 size-1.5 shrink-0 rounded-full bg-muted-foreground"
+        className={cn('mt-1.5 size-1.5 shrink-0 bg-muted-foreground', shape.circle)}
       />
       <span className="min-w-0 flex-1 wrap-anywhere">{notice.text}</span>
       {(connection.kind === 'closed' || connection.kind === 'failed') && (

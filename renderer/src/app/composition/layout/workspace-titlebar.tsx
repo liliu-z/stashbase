@@ -16,6 +16,7 @@ import {
   type DocumentTabsRuntime,
 } from '@/features/documents/public';
 import { useIcon } from '@/lib/icon-context';
+import { useShape } from '@/lib/shape-context';
 import { SizeProvider } from '@/lib/size-context';
 import { collapseTween, spring } from '@/lib/springs';
 import { cn } from '@/lib/utils';
@@ -80,6 +81,7 @@ export function WorkspaceTitlebar({
   welcomeActions?: ReactNode;
 }) {
   const PanelRight = useIcon('panel-right');
+  const shape = useShape();
   // The compact square, the one the sidebar's band draws its toggle and
   // arrows at, so the corner holds the same square in both sidebar states.
   const size = 'icon-compact' as const;
@@ -131,7 +133,10 @@ export function WorkspaceTitlebar({
                   {sidebarNotices && (
                     <span
                       aria-hidden="true"
-                      className="pointer-events-none absolute top-0.5 right-0.5 size-1.5 rounded-full bg-foreground ring-2 ring-background"
+                      className={cn(
+                        'pointer-events-none absolute top-0.5 right-0.5 size-1.5 bg-foreground ring-2 ring-surface-2',
+                        shape.circle,
+                      )}
                       data-testid="sidebar-notice-dot"
                     />
                   )}
@@ -192,8 +197,8 @@ export function WorkspaceTitlebar({
             // The cover's own edge, travelling the way the pane's seam does
             // and on the same step, so one edge appears to cross the whole
             // window rather than two surfaces agreeing to change at once.
-            // `bg-background` is the row's own ground: the cover has to be
-            // opaque or it would reveal the strip it is meant to hide.
+            // `bg-surface-2` matches the inset card's own ground: the cover has to
+            // be opaque or it would reveal the strip it is meant to hide.
             // The name reads from the left, where the strip it covers starts
             // and where the pane's own name row keeps its mark: the cover is
             // laid against the slot's padding box, so its own 8px carries the
@@ -201,7 +206,7 @@ export function WorkspaceTitlebar({
             // the same column in both layouts.
             <motion.div
               animate={{ clipPath: 'inset(0 0 0 0%)' }}
-              className="absolute inset-0 flex items-center bg-background pl-2"
+              className="absolute inset-0 flex items-center bg-surface-2 pl-2"
               exit={{ clipPath: 'inset(0 0 0 100%)' }}
               initial={{ clipPath: 'inset(0 0 0 100%)' }}
               key="chat"

@@ -13,12 +13,15 @@
  * confirmation, both of which sit outside this grammar.
  */
 
+import { ChevronRight } from 'lucide-react';
 import { Children, useId, type HTMLAttributes, type ReactNode } from 'react';
 
 import { Button } from '@/components/ui/button';
+import { focusRing } from '@/lib/focus-ring';
 import { useShape } from '@/lib/shape-context';
 import { cn } from '@/lib/utils';
-import { clamp } from '@/shared/utils/clamp';
+
+export { ProgressBar } from '@/shared/ui/progress-bar';
 
 export function SettingsPane({
   children,
@@ -217,6 +220,7 @@ export function StatusChip({
   children: ReactNode;
   tone?: 'on' | 'muted' | 'warn';
 }) {
+  const shape = useShape();
   return (
     <span
       className={cn(
@@ -228,33 +232,11 @@ export function StatusChip({
             : 'text-muted-foreground',
       )}
     >
-      {tone === 'warn' && <span aria-hidden="true" className="size-1.5 rounded-full bg-decision" />}
+      {tone === 'warn' && (
+        <span aria-hidden="true" className={cn('size-1.5 bg-decision', shape.circle)} />
+      )}
       {children}
     </span>
-  );
-}
-
-export function ProgressBar({
-  className,
-  live = false,
-  value,
-}: {
-  className?: string;
-  /** In-progress work takes the focus accent; a standing measure stays neutral. */
-  live?: boolean;
-  value: number;
-}) {
-  const percent = clamp(Math.round(value), 0, 100);
-  return (
-    <div className={cn('h-1.5 overflow-hidden rounded-full bg-active', className)}>
-      <div
-        className={cn(
-          'h-full rounded-full transition-[width] duration-slow ease-out',
-          live ? 'bg-[color:var(--focus-ring)]' : 'bg-foreground/70',
-        )}
-        style={{ width: `${percent}%` }}
-      />
-    </div>
   );
 }
 
@@ -269,12 +251,21 @@ export function Disclosure({
   children: ReactNode;
   summary: string;
 }) {
+  const shape = useShape();
   return (
     <details className="group/disclosure">
-      <summary className="flex cursor-pointer list-none items-center gap-2 px-0.5 py-1.5 text-caption font-semibold text-muted-foreground transition-colors duration-fast hover:text-foreground [&::-webkit-details-marker]:hidden">
-        <span
+      <summary
+        className={focusRing(
+          cn(
+            'flex cursor-pointer list-none items-center gap-1.5 px-0.5 py-1.5 text-caption font-semibold text-muted-foreground transition-colors duration-fast outline-none hover:text-foreground [&::-webkit-details-marker]:hidden',
+            shape.item,
+          ),
+        )}
+      >
+        <ChevronRight
           aria-hidden="true"
-          className="size-1.5 -rotate-45 border-r-[1.5px] border-b-[1.5px] border-current transition-transform duration-fast group-open/disclosure:rotate-45"
+          className="size-3.5 shrink-0 transition-transform duration-fast group-open/disclosure:rotate-90"
+          strokeWidth={1.75}
         />
         {summary}
         {badge}

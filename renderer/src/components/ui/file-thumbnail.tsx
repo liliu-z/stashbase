@@ -190,7 +190,10 @@ function FileThumbnail({ file, size, className }: FileThumbnailProps) {
         // `animate-spin` rotation reads as a moving arc.
         <div className="absolute inset-0 flex items-center justify-center">
           <div
-            className="h-6 w-6 animate-spin rounded-full border-2 border-border border-t-muted-foreground"
+            className={cn(
+              'h-6 w-6 animate-spin border-2 border-border border-t-muted-foreground',
+              shape.circle,
+            )}
             aria-label="Loading preview"
             role="status"
           />

@@ -121,8 +121,15 @@ export function AgentContextComposer({
 }: AgentContextComposerProps) {
   const shape = useShape();
   const voice = session.voice;
-  const voiceState = useStore(voice?.store ?? noVoice);
-  const locked = voiceState.phase !== 'idle';
+  const voiceState = useStore(
+    voice?.store ?? noVoice,
+    useShallow((voiceSnapshot) => ({
+      error: voiceSnapshot.error,
+      insertion: voiceSnapshot.insertion,
+      locked: voiceSnapshot.phase !== 'idle',
+    })),
+  );
+  const locked = voiceState.locked;
   const {
     connectionKind,
     context,

@@ -120,8 +120,8 @@ export function CreateProjectDialog({
               </div>
               <div
                 className={cn(
-                  'flex max-h-52 flex-col divide-y divide-border overflow-y-auto border border-border bg-surface-3',
-                  shape.input,
+                  'flex max-h-52 flex-col divide-y divide-border overflow-y-auto border border-border',
+                  shape.panel,
                 )}
               >
                 {modules.map((mod) => {
@@ -147,7 +147,7 @@ export function CreateProjectDialog({
                             shape.mark,
                             checked
                               ? 'border-foreground bg-foreground'
-                              : 'border-foreground/30 bg-surface-3 group-hover:border-foreground/50',
+                              : 'border-foreground/30 bg-transparent group-hover:border-foreground/50',
                             FOCUS_RING,
                           )}
                           disabled={request.inputLocked}

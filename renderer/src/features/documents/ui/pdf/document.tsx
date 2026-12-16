@@ -163,6 +163,9 @@ function PdfViewer({
     };
   }, [navigation, pdf.document, runtime.scope.id, scheduleScroll, suppressRestore]);
 
+  const currentPageRef = useRef(currentPage);
+  currentPageRef.current = currentPage;
+
   useEffect(() => {
     const scroller = scrollerRef.current;
     if (!scroller || !pdf.document) return;
@@ -178,7 +181,7 @@ function PdfViewer({
       programmaticScrollTop.current = null;
       const marker = scroller.scrollTop + Math.min(scroller.clientHeight * 0.35, 160);
       const pages = Array.from(scroller.querySelectorAll<HTMLElement>('[data-page]'));
-      let closest = currentPage;
+      let closest = currentPageRef.current;
       let distance = Number.POSITIVE_INFINITY;
       for (const page of pages) {
         const pageNumber = Number(page.dataset.page);
@@ -190,7 +193,8 @@ function PdfViewer({
           distance = nextDistance;
         }
       }
-      if (closest !== currentPage) {
+      if (closest !== currentPageRef.current) {
+        currentPageRef.current = closest;
         setCurrentPage(closest);
         runtime.setPdfPage(closest);
       }
@@ -206,7 +210,7 @@ function PdfViewer({
         frame.current = 0;
       }
     };
-  }, [currentPage, pdf.document, runtime]);
+  }, [pdf.document, runtime]);
 
   if (pdf.loading) return <AssetStatus name={name} />;
   if (!pdf.document || pdf.error) {

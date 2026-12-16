@@ -18,6 +18,7 @@ import { useEffect, useState, useSyncExternalStore } from 'react';
 import { createPortal } from 'react-dom';
 
 import { ChatMessageAction } from '@/components/ui/chat-message';
+import { focusRing } from '@/lib/focus-ring';
 import { useShape } from '@/lib/shape-context';
 import { cn } from '@/lib/utils';
 import { writeToClipboard } from '@/shared/ui/clipboard';
@@ -281,9 +282,11 @@ function DocumentMermaidFallback({ slot }: { slot: MermaidBlockSlot }) {
   if (isEmpty) {
     return slot.editable ? (
       <button
-        className={cn(
-          'my-3 flex w-full cursor-pointer items-center justify-center border border-dashed border-border bg-surface-1 px-4 py-6 text-caption text-muted-foreground transition-colors hover:bg-muted/50',
-          shape.card,
+        className={focusRing(
+          cn(
+            'my-3 flex w-full cursor-pointer items-center justify-center border border-dashed border-border bg-surface-1 px-4 py-6 text-caption text-muted-foreground transition-colors outline-none hover:bg-muted/50',
+            shape.panel,
+          ),
         )}
         onClick={slot.edit}
         type="button"
@@ -294,7 +297,7 @@ function DocumentMermaidFallback({ slot }: { slot: MermaidBlockSlot }) {
       <div
         className={cn(
           'my-3 flex items-center justify-center border border-dashed border-border bg-surface-1 px-4 py-6 text-caption text-muted-foreground',
-          shape.card,
+          shape.panel,
         )}
       >
         Empty Mermaid diagram
@@ -306,7 +309,7 @@ function DocumentMermaidFallback({ slot }: { slot: MermaidBlockSlot }) {
     <pre
       className={cn(
         'group/code relative my-3 max-w-full overflow-auto border border-border bg-surface-1 p-3 break-words whitespace-pre-wrap',
-        shape.card,
+        shape.panel,
       )}
     >
       <span className="float-right -mr-[3px] ml-2 flex items-center gap-0.5">

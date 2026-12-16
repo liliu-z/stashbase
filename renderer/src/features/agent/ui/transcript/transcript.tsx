@@ -336,7 +336,7 @@ export const AgentTranscript = memo(function AgentTranscript({
     },
     [onPermission],
   );
-  const visibleBlocks = blocks.slice(hiddenCount);
+  const visibleBlocks = useMemo(() => blocks.slice(hiddenCount), [blocks, hiddenCount]);
   const groups = useMemo(() => transcriptGroups(visibleBlocks), [visibleBlocks]);
   const turns = useMemo(() => transcriptTurns(groups), [groups]);
   const localDisclosureScope = useMemo(() => ({}), []);
@@ -377,51 +377,83 @@ export const AgentTranscript = memo(function AgentTranscript({
     tail?.kind !== 'notice' &&
     (lastTurnFinal === undefined ||
       (lastTurnFinal.kind === 'assistant' && lastTurnFinal.turnOutcome === 'stopped'));
-  const renderGroup = (group: TranscriptGroup, suppressChangedFiles = false) =>
-    group.kind === 'activity' ? (
-      <AgentActivityGroup
-        focusToolId={decidedToolId}
-        key={group.id}
-        live={activeTurn && group === liveGroup}
-        onOpenSource={onOpenSource}
-        projectPathFor={projectPathFor}
-        sourceFor={sourceFor}
-        steps={group.steps}
-        suppressChangedFiles={suppressChangedFiles}
-      />
-    ) : (
-      <Fragment key={group.id}>
-        {group.kind === 'user' && group.at !== undefined && dayBreaks.has(group.id) && (
-          <DayDivider at={group.at} now={now} />
-        )}
-        <div className="flex min-w-0 flex-col" data-notification-block-id={group.id} tabIndex={-1}>
-          <TranscriptBlock
-            block={group}
-            alternative={group.id === alternative?.blockId ? alternative : undefined}
-            canSwitchToTurbo={canSwitchToTurbo}
-            closing={closing.has(group.id)}
-            editable={group.id === editableId}
-            modelRefresh={modelRefresh}
-            now={now}
-            onEditPrompt={onEditPrompt}
-            onOpenExternal={onOpenExternal}
-            onOpenSource={onOpenSource}
-            onReviewTurnChange={onReviewTurnChange}
-            projectPathFor={projectPathFor}
-            sourceFor={sourceFor}
-            onPermission={decide}
-            onContinueInNewChat={onContinueInNewChat}
-            onRetry={onRetry}
-            onSignIn={onSignIn}
-            onUpdateApp={onUpdateApp}
-            promptAt={closing.get(group.id)}
-            runtimeUpdate={runtimeUpdate}
-            signedIn={signedIn}
-            transientFile={transientFile}
-          />
-        </div>
-      </Fragment>
-    );
+  const renderGroup = useCallback(
+    (group: TranscriptGroup, suppressChangedFiles = false) =>
+      group.kind === 'activity' ? (
+        <AgentActivityGroup
+          focusToolId={decidedToolId}
+          key={group.id}
+          live={activeTurn && group === liveGroup}
+          onOpenSource={onOpenSource}
+          projectPathFor={projectPathFor}
+          sourceFor={sourceFor}
+          steps={group.steps}
+          suppressChangedFiles={suppressChangedFiles}
+        />
+      ) : (
+        <Fragment key={group.id}>
+          {group.kind === 'user' && group.at !== undefined && dayBreaks.has(group.id) && (
+            <DayDivider at={group.at} now={now} />
+          )}
+          <div
+            className="flex min-w-0 flex-col"
+            data-notification-block-id={group.id}
+            tabIndex={-1}
+          >
+            <TranscriptBlock
+              block={group}
+              alternative={group.id === alternative?.blockId ? alternative : undefined}
+              canSwitchToTurbo={canSwitchToTurbo}
+              closing={closing.has(group.id)}
+              editable={group.id === editableId}
+              modelRefresh={modelRefresh}
+              now={now}
+              onEditPrompt={onEditPrompt}
+              onOpenExternal={onOpenExternal}
+              onOpenSource={onOpenSource}
+              onReviewTurnChange={onReviewTurnChange}
+              projectPathFor={projectPathFor}
+              sourceFor={sourceFor}
+              onPermission={decide}
+              onContinueInNewChat={onContinueInNewChat}
+              onRetry={onRetry}
+              onSignIn={onSignIn}
+              onUpdateApp={onUpdateApp}
+              promptAt={closing.get(group.id)}
+              runtimeUpdate={runtimeUpdate}
+              signedIn={signedIn}
+              transientFile={transientFile}
+            />
+          </div>
+        </Fragment>
+      ),
+    [
+      activeTurn,
+      alternative,
+      canSwitchToTurbo,
+      closing,
+      dayBreaks,
+      decide,
+      decidedToolId,
+      editableId,
+      liveGroup,
+      modelRefresh,
+      now,
+      onContinueInNewChat,
+      onEditPrompt,
+      onOpenExternal,
+      onOpenSource,
+      onRetry,
+      onReviewTurnChange,
+      onSignIn,
+      onUpdateApp,
+      projectPathFor,
+      runtimeUpdate,
+      signedIn,
+      sourceFor,
+      transientFile,
+    ],
+  );
   return (
     <>
       {hiddenCount > 0 && (
@@ -441,8 +473,9 @@ export const AgentTranscript = memo(function AgentTranscript({
             id={turn.id}
             key={turn.id}
             onToggle={onProcessToggle}
-            renderGroup={(group) => renderGroup(group, hasTurnChanges)}
+            renderGroup={renderGroup}
             scope={disclosureScope ?? localDisclosureScope}
+            suppressChangedFiles={hasTurnChanges}
           />
         );
       })}

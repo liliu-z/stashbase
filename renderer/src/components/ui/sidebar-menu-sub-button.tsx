@@ -19,7 +19,7 @@ import {
 import { MenuRowLabel, RowIcon } from '@/components/ui/sidebar-menu-label';
 import { useRowButton } from '@/components/ui/sidebar-menu-row';
 import type { IconComponent } from '@/lib/icon-context';
-import { mergeRefs } from '@/lib/merge-refs';
+import { useMergedRef } from '@/lib/merge-refs';
 import { resolveSlotTemplate, slotElement } from '@/lib/slot-template';
 import { cn } from '@/lib/utils';
 
@@ -39,6 +39,7 @@ interface SidebarMenuSubButtonProps extends AnchorHTMLAttributes<HTMLAnchorEleme
 const SidebarMenuSubButton = forwardRef<HTMLAnchorElement, SidebarMenuSubButtonProps>(
   ({ isActive = false, icon: Icon, label, render, className, children, ...props }, ref) => {
     const buttonRef = useRef<HTMLAnchorElement | null>(null);
+    const mergedRef = useMergedRef(buttonRef, ref);
     const { itemShape, compact, iconSize, textClass, gutterVars } = useRowButton(
       buttonRef,
       isActive,
@@ -49,14 +50,14 @@ const SidebarMenuSubButton = forwardRef<HTMLAnchorElement, SidebarMenuSubButtonP
       template,
       'a',
       {
-        ref: mergeRefs(buttonRef, ref),
+        ref: mergedRef,
         'data-sidebar': 'menu-sub-button',
         'data-active': isActive ? 'true' : undefined,
         'aria-current': isActive ? 'page' : undefined,
         tabIndex: isActive ? 0 : -1,
         className: cn(
           'relative z-10 flex w-full cursor-pointer items-center gap-2 pl-2 text-left outline-none select-none',
-          'pr-[var(--row-gutter)] transition-[padding] duration-fast group-focus-within/menu-sub-item:pr-[var(--row-gutter-hover)] group-hover/menu-sub-item:pr-[var(--row-gutter-hover)] group-has-[[data-sidebar=menu-action]:is([data-state=open],[data-popup-open],[aria-expanded=true])]/menu-sub-item:pr-[var(--row-gutter-hover)]',
+          'pr-[var(--row-gutter)] transition-[padding] duration-fast group-hover/menu-sub-item:pr-[var(--row-gutter-hover)] group-has-[:focus-visible]/menu-sub-item:pr-[var(--row-gutter-hover)] group-has-[[data-sidebar=menu-action]:is([data-state=open],[data-popup-open],[aria-expanded=true])]/menu-sub-item:pr-[var(--row-gutter-hover)]',
           compact ? 'h-6' : 'h-7',
           itemShape,
           className,

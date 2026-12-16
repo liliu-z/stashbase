@@ -3,15 +3,7 @@
  *  focused project folder without hard-blocking their choice. */
 import { FolderOpen } from 'lucide-react';
 
-import { Button } from '@/components/ui/button';
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from '@/components/ui/dialog';
+import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { displayFolderPath, folderName } from '@/features/workspace/domain/project';
 import type { FolderWarningDialogView } from '@/features/workspace/hooks/use-project-entry';
 import { PathChip } from '@/shared/ui/path-chip';
@@ -19,24 +11,6 @@ import { PathChip } from '@/shared/ui/path-chip';
 export interface FolderScopeDialogProps {
   dialog: FolderWarningDialogView;
   homeDirectory: string;
-}
-
-export function FolderWarningHeader({
-  title,
-  description,
-}: {
-  title: string;
-  description: string;
-}) {
-  return (
-    <DialogHeader>
-      <span className="mb-1 flex size-8 items-center justify-center rounded-full bg-hover text-foreground">
-        <FolderOpen aria-hidden="true" className="size-4" strokeWidth={1.5} />
-      </span>
-      <DialogTitle>{title}</DialogTitle>
-      <DialogDescription>{description}</DialogDescription>
-    </DialogHeader>
-  );
 }
 
 function broadRootTitle(folderPath: string): string {
@@ -69,24 +43,20 @@ export function FolderScopeDialog({ dialog, homeDirectory }: FolderScopeDialogPr
       : 'StashBase works best with one folder per project. Opening a very large folder can feel slow and mix unrelated context for your agent.';
 
   return (
-    <Dialog onOpenChange={(next) => !next && !pending && cancel()} open={open}>
-      <DialogContent closeDisabled={pending} initialFocus="panel">
-        <FolderWarningHeader description={description} title={title} />
-        {displayPath && <PathChip path={displayPath} title={folderPath ?? undefined} />}
-        {failure && (
-          <p className="mt-3 text-caption text-destructive" role="alert">
-            {failure}
-          </p>
-        )}
-        <DialogFooter>
-          <Button disabled={pending} loading={pending} onClick={openAnyway} variant="tertiary">
-            Open anyway
-          </Button>
-          <Button disabled={pending} onClick={chooseAnother} variant="primary">
-            Choose another folder
-          </Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
+    <ConfirmDialog
+      cancelLabel="Open anyway"
+      confirmLabel="Choose another folder"
+      description={description}
+      details={displayPath ? <PathChip path={displayPath} title={folderPath ?? undefined} /> : null}
+      failure={failure}
+      icon={FolderOpen}
+      onCancel={openAnyway}
+      onConfirm={chooseAnother}
+      onDismiss={cancel}
+      open={open}
+      pending={pending}
+      pendingTarget="cancel"
+      title={title}
+    />
   );
 }

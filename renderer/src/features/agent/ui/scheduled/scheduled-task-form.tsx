@@ -3,10 +3,11 @@
  * name, its daily time, the Agent that runs it and what to do. The task file
  * is never shown; this form is how a reader reads and changes it.
  */
-import { ChevronDown, ChevronRight } from 'lucide-react';
+import { ChevronRight } from 'lucide-react';
 import { useEffect, useId, useState } from 'react';
 
 import { Button } from '@/components/ui/button';
+import { Disclosure } from '@/components/ui/disclosure';
 import { Select, SelectContent, SelectItem, SelectTrigger } from '@/components/ui/select';
 import { AGENT_ORDER, agentLabel } from '@/features/agent/domain/agent-catalog';
 import type { AgentScopeEnvironment } from '@/features/agent/domain/context';
@@ -19,15 +20,20 @@ import {
   type ScheduledTaskDraft,
 } from '@/features/agent/domain/scheduled-tasks';
 import type { AgentId } from '@/features/agent/domain/session';
+import { FOCUS_RING_FALLBACK, FOCUS_RING_TINT, focusRing } from '@/lib/focus-ring';
 import { shapeTokens } from '@/lib/shape-context';
 import { cn } from '@/lib/utils';
 import type { FailureView } from '@/shared/domain/feature-error';
 import { FailureLine, FailureNotice } from '@/shared/ui/failure-notice';
-import { textFieldClass } from '@/shared/ui/text-field';
 
 import { ScheduledPromptField } from './scheduled-prompt-field';
 
-const LINE_CLASS = textFieldClass('bg-surface-3 text-body text-foreground', shapeTokens.panel);
+const OUTLINE_INPUT_CLASS = cn(
+  'block h-9 w-full bg-transparent px-3 text-body text-foreground ring-1 ring-border transition-all duration-fast outline-none placeholder:text-muted-foreground hover:ring-foreground/25 focus:bg-card focus:ring-1 disabled:opacity-50',
+  FOCUS_RING_FALLBACK,
+  FOCUS_RING_TINT,
+  shapeTokens.input,
+);
 const LABEL_CLASS = 'text-caption text-muted-foreground';
 const PROJECT_AGENT = 'project';
 
@@ -148,7 +154,7 @@ export function ScheduledTaskForm({
           <span className={LABEL_CLASS}>Every day at</span>
           <input
             aria-describedby={ids.note}
-            className={cn(LINE_CLASS, 'w-36')}
+            className={cn(OUTLINE_INPUT_CLASS, 'w-36')}
             disabled={saving}
             id={ids.time}
             onChange={(event) => setDraft({ ...draft, time: event.target.value })}
@@ -166,58 +172,63 @@ export function ScheduledTaskForm({
           <button
             aria-controls={ids.options}
             aria-expanded={showOptions}
-            className="flex cursor-pointer items-center gap-1 self-start text-caption text-muted-foreground hover:text-foreground"
+            className={focusRing(
+              cn(
+                'flex cursor-pointer items-center gap-1 self-start text-caption text-muted-foreground outline-none hover:text-foreground',
+                shapeTokens.item,
+              ),
+            )}
             onClick={() => setShowOptions((current) => !current)}
             type="button"
           >
-            {showOptions ? (
-              <ChevronDown aria-hidden className="size-3.5" />
-            ) : (
-              <ChevronRight aria-hidden className="size-3.5" />
-            )}
+            <ChevronRight
+              aria-hidden
+              className={cn(
+                'size-3.5 transition-transform duration-fast',
+                showOptions && 'rotate-90',
+              )}
+            />
             <span>More options</span>
           </button>
-          {showOptions && (
-            <div className="flex flex-col gap-3" id={ids.options}>
-              <label className="flex min-w-0 flex-col gap-1" htmlFor={ids.name}>
-                <span className={LABEL_CLASS}>Name</span>
-                <input
-                  className={LINE_CLASS}
-                  disabled={saving}
-                  id={ids.name}
-                  maxLength={120}
-                  onChange={(event) => setDraft({ ...draft, name: event.target.value })}
-                  placeholder={derivedTaskName(draft.prompt, draft.files) || 'Daily brief'}
-                  value={draft.name}
-                />
+          <Disclosure className="flex flex-col gap-3" id={ids.options} open={showOptions}>
+            <label className="flex min-w-0 flex-col gap-1" htmlFor={ids.name}>
+              <span className={LABEL_CLASS}>Name</span>
+              <input
+                className={OUTLINE_INPUT_CLASS}
+                disabled={saving}
+                id={ids.name}
+                maxLength={120}
+                onChange={(event) => setDraft({ ...draft, name: event.target.value })}
+                placeholder={derivedTaskName(draft.prompt, draft.files) || 'Daily brief'}
+                value={draft.name}
+              />
+            </label>
+            <div className="flex flex-col gap-1">
+              <label className={LABEL_CLASS} htmlFor={ids.agent}>
+                Agent
               </label>
-              <div className="flex flex-col gap-1">
-                <label className={LABEL_CLASS} htmlFor={ids.agent}>
-                  Agent
-                </label>
-                <Select
-                  disabled={saving}
-                  items={agentItems}
-                  onValueChange={(value) =>
-                    setDraft({
-                      ...draft,
-                      agent: value === PROJECT_AGENT ? null : (value as AgentId),
-                    })
-                  }
-                  value={draft.agent ?? PROJECT_AGENT}
-                >
-                  <SelectTrigger className="w-full sm:w-72" id={ids.agent} />
-                  <SelectContent>
-                    {agentItems.map((item) => (
-                      <SelectItem key={item.value} value={item.value}>
-                        {item.label}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
+              <Select
+                disabled={saving}
+                items={agentItems}
+                onValueChange={(value) =>
+                  setDraft({
+                    ...draft,
+                    agent: value === PROJECT_AGENT ? null : (value as AgentId),
+                  })
+                }
+                value={draft.agent ?? PROJECT_AGENT}
+              >
+                <SelectTrigger className="w-full sm:w-72" id={ids.agent} />
+                <SelectContent>
+                  {agentItems.map((item) => (
+                    <SelectItem key={item.value} value={item.value}>
+                      {item.label}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
             </div>
-          )}
+          </Disclosure>
         </div>
       </div>
       {missing && (

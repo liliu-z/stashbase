@@ -66,7 +66,7 @@ export function AppearanceMenu({ appearanceApi }: { appearanceApi: AppearancePor
             aria-label="Appearance"
             className={cn(
               'flex w-64 max-w-[calc(100vw-16px)] flex-col gap-4 p-4 outline-none',
-              shape.container,
+              shape.card,
             )}
             render={<Elevated offset={2} shadowLevel={3} />}
           >

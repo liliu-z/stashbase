@@ -43,7 +43,7 @@ const checks = [
       !['lib/shape-context.ts', 'lib/size-context.tsx', 'test/story-canvas.tsx'].includes(
         file.relative,
       ),
-    pattern: /\brounded-(?:none|sm|md|lg|xl|2xl|3xl|\[)/g,
+    pattern: /\brounded-(?:none|sm|md|lg|xl|2xl|3xl|full|\[)/g,
     // A structural radius is the exception the note names: a corner inherited
     // from a host, a radius being removed rather than chosen, a variant prefix
     // no class variable can carry, or a string built outside React where no
@@ -56,6 +56,17 @@ const checks = [
     rule: 'Themes use light-dark() tokens, never dark: classes',
     applies: (file) => isSource(file),
     pattern: /\bdark:[a-z]/g,
+  },
+  {
+    rule: 'Floating elevation uses Elevated or shadow-surface-*, and chrome colors use theme tokens',
+    applies: (file) => isSource(file) && file.relative !== 'test/story-canvas.tsx',
+    pattern: /\bshadow-(?:xs|sm|md|lg|xl|2xl)\b|\b(?:bg-neutral-900|ring-black\/)/g,
+  },
+  {
+    rule: 'Hover-revealed controls use has-[:focus-visible], never focus-within',
+    applies: (file) => isSource(file),
+    pattern: /\bgroup-focus-within:|focus-within:[^\s'"]*opacity-100/g,
+    exempt: (line) => /^\s*(?:\/\/|\*)/.test(line),
   },
   {
     rule: 'Motion durations are tokens (duration-fast/base/slow, tween.*), not literals',

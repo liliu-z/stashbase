@@ -97,11 +97,11 @@ export const DOCUMENT_ASSET_MESSAGES: Readonly<Record<DocumentAssetFailureKind, 
 };
 
 export const DOCX_PREVIEW_MESSAGES: Readonly<Record<DocxPreviewFailureKind, string>> = {
-  'invalid-response': 'Direct preview unavailable. Showing the prepared version when it is ready.',
-  'scope-lost': 'Direct preview unavailable. Showing the prepared version when it is ready.',
-  timeout: 'Direct preview took too long. Showing the prepared version when it is ready.',
-  unauthorized: 'Direct preview unavailable. Showing the prepared version when it is ready.',
-  unavailable: 'Direct preview unavailable. Showing the prepared version when it is ready.',
+  'invalid-response': 'Unable to render this Word document directly.',
+  'scope-lost': 'That project is no longer available in this window.',
+  timeout: 'Document preview took too long to render.',
+  unauthorized: 'This window can no longer open that document.',
+  unavailable: 'Unable to render this Word document directly.',
 };
 
 export const GENERIC_PREVIEW_MESSAGES: Readonly<Record<GenericFilePreviewFailureKind, string>> = {

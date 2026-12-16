@@ -154,11 +154,67 @@ export function SearchSurface({
     if (intent) void navigate(intent);
   };
 
-  const contentView: SearchRowsView = {
-    activeIndex: activeIndex - fileCount,
-    onOpen: (index) => open(fileCount + index),
-    rowId: (index) => `${resultsId}-${fileCount + index}`,
-  };
+  const openRef = useRef(open);
+  openRef.current = open;
+  const resultItems = useMemo(() => {
+    const openRow = (index: number) => openRef.current(index);
+    const contentView: SearchRowsView = {
+      activeIndex: -1,
+      onOpen: (index) => openRow(fileCount + index),
+      rowId: (index) => `${resultsId}-${fileCount + index}`,
+    };
+    return (
+      <>
+        {fileCount > 0 && (
+          <div aria-labelledby={filesGroupId} role="group">
+            <div
+              className="flex items-center justify-between px-3 pt-2 pb-1 text-ui-10 font-medium tracking-wide text-muted-foreground uppercase"
+              id={filesGroupId}
+            >
+              <span>Files</span>
+              <span className="tabular-nums">{fileCount}</span>
+            </div>
+            {fileHits.map((source, index) => (
+              <CommandItem
+                aria-label={rowLabel(source.path)}
+                className="h-auto min-h-8 py-1.5"
+                id={`${resultsId}-${index}`}
+                key={`${source.folderPath}\u0000${source.path}`}
+                onClick={() => openRow(index)}
+              >
+                <SourceName path={source.path} />
+              </CommandItem>
+            ))}
+          </div>
+        )}
+        {contentCount > 0 && rows && (
+          <div aria-labelledby={contentGroupId} role="group">
+            {fileCount > 0 && (
+              <div
+                className="flex items-center justify-between px-3 pt-3 pb-1 text-ui-10 font-medium tracking-wide text-muted-foreground uppercase"
+                id={contentGroupId}
+              >
+                <span>Content</span>
+                <span className="tabular-nums">{contentCount}</span>
+              </div>
+            )}
+            {rows.render(contentView)}
+          </div>
+        )}
+        {lane && searching && fileCount > 0 && <StatusLine>Searching content…</StatusLine>}
+      </>
+    );
+  }, [
+    contentCount,
+    contentGroupId,
+    fileCount,
+    fileHits,
+    filesGroupId,
+    lane,
+    resultsId,
+    rows,
+    searching,
+  ]);
 
   const onInputKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
     if (event.nativeEvent.isComposing) return;
@@ -258,43 +314,7 @@ export function SearchSurface({
           id={resultsId}
           onActiveIndexChange={setActiveIndex}
         >
-          {fileCount > 0 && (
-            <div aria-labelledby={filesGroupId} role="group">
-              <div
-                className="flex items-center justify-between px-3 pt-2 pb-1 text-ui-10 font-medium tracking-wide text-muted-foreground uppercase"
-                id={filesGroupId}
-              >
-                <span>Files</span>
-                <span className="tabular-nums">{fileCount}</span>
-              </div>
-              {fileHits.map((source, index) => (
-                <CommandItem
-                  aria-label={rowLabel(source.path)}
-                  className="h-auto min-h-8 py-1.5"
-                  id={`${resultsId}-${index}`}
-                  key={`${source.folderPath}\u0000${source.path}`}
-                  onClick={() => open(index)}
-                >
-                  <SourceName path={source.path} />
-                </CommandItem>
-              ))}
-            </div>
-          )}
-          {contentCount > 0 && rows && (
-            <div aria-labelledby={contentGroupId} role="group">
-              {fileCount > 0 && (
-                <div
-                  className="flex items-center justify-between px-3 pt-3 pb-1 text-ui-10 font-medium tracking-wide text-muted-foreground uppercase"
-                  id={contentGroupId}
-                >
-                  <span>Content</span>
-                  <span className="tabular-nums">{contentCount}</span>
-                </div>
-              )}
-              {rows.render(contentView)}
-            </div>
-          )}
-          {lane && searching && fileCount > 0 && <StatusLine>Searching content…</StatusLine>}
+          {resultItems}
         </CommandList>
       )}
 
