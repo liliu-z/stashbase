@@ -301,6 +301,9 @@ async function scanTable(target: string, name: string, signal: AbortSignal): Pro
         const read = (await handle.read(chunk, 0, chunk.length, offset)).bytesRead;
         if (!read) break;
         const bytes = chunk.subarray(0, read);
+        // The initial sample detects encoding signatures, but a later NUL
+        // is still binary data and must not reach an editable table.
+        if (bytes.includes(0)) return { kind: 'binary' };
         try {
           utf8.decode(bytes, { stream: true });
         } catch {

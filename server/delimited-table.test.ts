@@ -178,3 +178,15 @@ test('text that is not UTF-8 is named by its likely encoding instead of being de
     assert.deepEqual(await readDelimitedTable(target, 'binary.csv', 0, 10), { kind: 'binary', name: 'binary.csv' });
   })();
 });
+
+test('binary data beyond the delimiter sample is rejected before returning any table page', async () => {
+  const prefix = 'name,value\n' + 'client,123\n'.repeat(10_000);
+  assert.ok(Buffer.byteLength(prefix) > 64 * 1024);
+  const bytes = Buffer.concat([Buffer.from(prefix), Buffer.from('broken,\x00value\n')]);
+  await withFile('late-binary.csv', bytes, async (target) => {
+    assert.deepEqual(await readDelimitedTable(target, 'late-binary.csv', 0, 1), {
+      kind: 'binary', name: 'late-binary.csv',
+    });
+    assert.deepEqual(fs.readFileSync(target), bytes);
+  })();
+});
