@@ -1,4 +1,4 @@
-import { act, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor } from '@testing-library/react';
 import { expect, it, vi } from 'vite-plus/test';
 
 import { DocumentAssetError } from '@/features/documents/application/ports';
@@ -48,15 +48,33 @@ it('retains the HTML frame on unchanged or failed reads and reloads it for newer
 
   const after = { ...before, url: 'data:text/html,two', version: 'two' };
   vi.mocked(api.load).mockResolvedValue(after);
-  act(() => window.dispatchEvent(new Event('focus')));
-  // The replacement shows after its status has spun and the old page has faded.
-  await waitFor(
-    () => {
-      const refreshed = screen.getByTitle('archive.html HTML preview');
-      expect(refreshed).not.toBe(frame);
-      expect(refreshed.getAttribute('src')).toBe(after.url);
-      expect(refreshed.getAttribute('sandbox')).toBe('allow-scripts');
-    },
-    { timeout: 3_000 },
-  );
+  // The swap waits on the status spin and the fade; fake clocks keep a slow
+  // runner from timing out on them.
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  try {
+    await act(async () => {
+      window.dispatchEvent(new Event('focus'));
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    const replacement = screen
+      .getAllByTitle('archive.html HTML preview')
+      .find((candidate) => candidate !== frame);
+    if (!replacement) throw new Error('No replacement HTML frame.');
+    expect(replacement.getAttribute('src')).toBe(after.url);
+
+    // The replacement shows once loaded and its status has spun (600 ms), and
+    // the old page leaves after the fade (400 ms).
+    await act(async () => {
+      fireEvent.load(replacement);
+      await vi.advanceTimersByTimeAsync(600);
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(400);
+    });
+    const refreshed = screen.getByTitle('archive.html HTML preview');
+    expect(refreshed).toBe(replacement);
+    expect(refreshed.getAttribute('sandbox')).toBe('allow-scripts');
+  } finally {
+    vi.useRealTimers();
+  }
 });
