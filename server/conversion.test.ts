@@ -80,6 +80,7 @@ test('reconciliation attempts an updated managed extractor once and preserves ex
   const {
     cancelAllConversions,
     discoverCandidateSources,
+    getConversionCompletion,
     isConversionPending,
     maybeConvert,
     TransientConversionError,
@@ -142,7 +143,7 @@ test('reconciliation attempts an updated managed extractor once and preserves ex
   installed = true;
   transient = true;
   await discoverCandidateSources([source, cancelled], spec);
-  for (let count = 0; count < 20 && isConversionPending(source); count++) await tick();
+  await getConversionCompletion(source);
   assert.equal(isConversionPending(source), false);
   assert.equal(getConversionStatus(source)?.extractorVersion, 'fixture-v1', 'a known interruption preserves the earlier failure');
   assert.equal(getConversionStatus(source)?.attempts, 1);
@@ -152,7 +153,7 @@ test('reconciliation attempts an updated managed extractor once and preserves ex
     discoverCandidateSources([source, cancelled], spec),
     discoverCandidateSources([source, cancelled], spec),
   ]);
-  for (let count = 0; count < 20 && isConversionPending(source); count++) await tick();
+  await getConversionCompletion(source);
   assert.equal(isConversionPending(source), false);
   assert.equal(getConversionStatus(source)?.extractorVersion, version);
   assert.equal(getConversionStatus(cancelled)?.status, 'cancelled');
@@ -412,13 +413,14 @@ test('preparation completes once its derived text is written and is immediately 
 test('a full disk records its remedy, holds queued work, and resumes once there is room', async (t) => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'stashbase-disk-full-'));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
-  const { discoverCandidateSources, isConversionPending, maybeConvert } = await import('./conversion.ts');
+  const { discoverCandidateSources, getConversionCompletion, isConversionPending, maybeConvert } = await import('./conversion.ts');
   const { PREPARATION_DISK_FULL_ERROR } = await import('../shared/protocols/http/index-status.ts');
   const { clearRecord, stoppedConversion } = await import('./conversion-status.ts');
   let free = 0;
   t.mock.method(fs, 'statfsSync', () => ({ bavail: free, bsize: 1 }));
   const [first, queued] = ['first.pdf', 'queued.pdf'].map((name) => path.join(root, name));
-  for (const source of [first, queued]) fs.writeFileSync(source, 'source');
+  fs.writeFileSync(first, 'first disk-full source');
+  fs.writeFileSync(queued, 'queued disk-full source');
   t.after(() => { clearRecord(first); clearRecord(queued); });
   const ran: string[] = [];
   let prepared = 0;
@@ -450,7 +452,9 @@ test('a full disk records its remedy, holds queued work, and resumes once there 
 
   free = 2 * 1024 ** 3;
   await discoverCandidateSources([first, queued], spec);
-  for (let count = 0; count < 50 && (isConversionPending(first) || isConversionPending(queued)); count++) await tick();
+  await Promise.all([getConversionCompletion(first), getConversionCompletion(queued)]);
+  assert.equal(isConversionPending(first), false);
+  assert.equal(isConversionPending(queued), false);
   assert.deepEqual(ran.sort(), ['first.pdf', 'first.pdf', 'queued.pdf'], 'freed space needs no Reprocess per file');
   assert.equal(stoppedConversion(first), undefined);
   assert.equal(stoppedConversion(queued), undefined);

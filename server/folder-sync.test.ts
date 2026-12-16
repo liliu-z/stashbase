@@ -351,7 +351,7 @@ test('a child folder vanishing with its root stops before prepared-text cleanup'
   const readdir = fs.promises.readdir.bind(fs.promises);
   t.mock.method(fs.promises, 'readdir', async (candidate: string, ...args: unknown[]) => {
     // An unmounted drive takes the whole project with it.
-    if (candidate === child) fs.rmSync(root, { recursive: true });
+    if (path.resolve(String(candidate)) === path.resolve(child)) fs.rmSync(root, { recursive: true });
     return (readdir as Function)(candidate, ...args);
   });
   await assert.rejects(discoverFolderSources(root), { code: 'ENOENT' });
@@ -371,7 +371,7 @@ for (const [location, code] of [['root', 'EACCES'], ['root', 'EPERM'], ['child',
     t.after(() => deleteDerivedForSource(prepared));
     const readdir = fs.promises.readdir.bind(fs.promises);
     t.mock.method(fs.promises, 'readdir', async (candidate: string, ...args: unknown[]) => {
-      if (candidate === (location === 'root' ? root : child)) throw Object.assign(new Error('scan failed'), { code });
+      if (path.resolve(String(candidate)) === path.resolve(location === 'root' ? root : child)) throw Object.assign(new Error('scan failed'), { code });
       return (readdir as Function)(candidate, ...args);
     });
     await assert.rejects(discoverFolderSources(root), { code });
