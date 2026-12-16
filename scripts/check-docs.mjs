@@ -18,6 +18,12 @@ function repositoryFiles(pathspec) {
     .filter((file) => fs.existsSync(path.join(repoRoot, file)));
 }
 
+// Git and the checks below spell repository paths with '/'; path.relative uses
+// '\\' on Windows, which silently skipped the code-review/ checks there.
+function repoRelative(file) {
+  return path.relative(repoRoot, file).split(path.sep).join('/');
+}
+
 function headingAnchor(heading) {
   return heading
     .trim()
@@ -39,7 +45,7 @@ const anchors = new Map(files.map((file) => {
 }));
 
 for (const [source, markdown] of contents) {
-  const relativeSource = path.relative(repoRoot, source).split(path.sep).join('/');
+  const relativeSource = repoRelative(source);
   // Module payloads under `modules/<id>/` contain project-relative template links
   // validated by `pnpm check:modules`, not repository documentation links.
   if (/^modules\/[^/]+\//.test(relativeSource)) continue;
@@ -55,13 +61,13 @@ for (const [source, markdown] of contents) {
     const [rawPath, rawAnchor] = rawTarget.split('#', 2);
     const target = rawPath ? path.resolve(path.dirname(source), decodeURIComponent(rawPath)) : source;
     if (!fs.existsSync(target)) {
-      failures.push(`${path.relative(repoRoot, source)}: missing link target ${rawTarget}`);
+      failures.push(`${relativeSource}: missing link target ${rawTarget}`);
       continue;
     }
     if (rawAnchor && target.endsWith('.md')) {
       const expected = decodeURIComponent(rawAnchor).toLowerCase();
       if (!anchors.get(target)?.has(expected)) {
-        failures.push(`${path.relative(repoRoot, source)}: missing anchor #${rawAnchor} in ${path.relative(repoRoot, target)}`);
+        failures.push(`${relativeSource}: missing anchor #${rawAnchor} in ${repoRelative(target)}`);
       }
     }
   }
@@ -78,10 +84,10 @@ for (const [source, markdown] of contents) {
     const suffix = `/${referencedPath.replaceAll('\\', '/')}`;
     const exists = fs.existsSync(exact)
       || repoFiles.some((candidate) => candidate === referencedPath || candidate.endsWith(suffix));
-    const isReviewReference = path.relative(repoRoot, source).startsWith('code-review/');
+    const isReviewReference = relativeSource.startsWith('code-review/');
     const hasRepoPrefix = /^(?:\.github|code-review|design-docs|docs|electron|mcp|native|python|release-checklists|scripts|server|shared|renderer)\//.test(referencedPath);
     if (!exists && (isReviewReference || hasRepoPrefix)) {
-      failures.push(`${path.relative(repoRoot, source)}: missing referenced path ${referencedPath}`);
+      failures.push(`${relativeSource}: missing referenced path ${referencedPath}`);
     }
   }
 }
@@ -111,7 +117,7 @@ const forbidden = [
 ];
 for (const [file, markdown] of contents) {
   for (const legacy of forbidden) {
-    if (markdown.includes(legacy)) failures.push(`${path.relative(repoRoot, file)}: references retired path ${legacy}`);
+    if (markdown.includes(legacy)) failures.push(`${repoRelative(file)}: references retired path ${legacy}`);
   }
 }
 
@@ -142,10 +148,10 @@ for (const [name, headings] of Object.entries(reviewDocuments)) {
 }
 
 for (const [file, markdown] of contents) {
-  if (!path.relative(repoRoot, file).startsWith('code-review/')) continue;
+  if (!repoRelative(file).startsWith('code-review/')) continue;
   for (const match of markdown.matchAll(/\bpnpm\s+([a-z][a-z0-9:_-]*)/gi)) {
     if (!packageScripts[match[1]]) {
-      failures.push(`${path.relative(repoRoot, file)}: missing package script ${match[1]}`);
+      failures.push(`${repoRelative(file)}: missing package script ${match[1]}`);
     }
   }
 }
