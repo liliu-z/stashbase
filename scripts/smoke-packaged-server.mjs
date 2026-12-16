@@ -361,11 +361,13 @@ async function assertPackagedUserFlow(port, home) {
   if (html?.format !== 'html') throw new Error(`HTML file read failed: ${JSON.stringify(html)}`);
 
   await requestApi(port, 'POST', '/api/files/prepare', { path: 'sources/interview.docx' });
-  const docxReadUrl = `/api/project/file?path=${encodeURIComponent(path.join(workspace, 'sources/interview.docx'))}`;
+  const docxReadUrl = `/api/project/file?path=${encodeURIComponent(path.join(folderRoot, 'sources/interview.docx'))}`;
   const docxDeadline = Date.now() + 20_000;
   let docxRead = null;
   while (Date.now() < docxDeadline) {
-    docxRead = await requestText(port, docxReadUrl, 4_000);
+    docxRead = await requestText(port, docxReadUrl, 15_000, {
+      headers: { 'x-stashbase-window-id': 'packaged-smoke' },
+    });
     if (docxRead.ok && docxRead.statusCode === 200) break;
     if (docxRead.statusCode !== 409) {
       throw new Error(`packaged DOCX read failed: status=${docxRead.statusCode} body=${docxRead.body.slice(0, 1_000)}`);
