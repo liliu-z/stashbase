@@ -11,27 +11,37 @@
  * symlinks / `.git` / `.DS_Store`, honours cancellation, and rolls back created
  * entries on cancel or failure.
  */
+import { randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { pipeline } from 'node:stream/promises';
+import { cancelConversionAndWait, cancelConversionsUnderAndWait } from './conversion.ts';
+import { clearRecord, clearRecordsUnder } from './conversion-status.ts';
+import { deleteDerivedForSource, deleteDerivedUnderFolder } from './derived-store.ts';
 import { sanitizeFilename, resolveWritableUnderAsync } from './file-paths.ts';
 import { filesystemPath, type FilesystemPlatform } from './filesystem-path.ts';
 import { normalizeFolderRelativePath } from './folder-relative-path.ts';
 import { detectFormat, isConvertibleSource, isNoteName } from './format.ts';
 import {
+  commitStagedReplacements,
   createPublishedDirectory,
   publishStagedImport,
   rollbackPublishedEntry,
   type PublishedEntry,
+  type StagedReplacement,
 } from './import-publication.ts';
 import { isRetrievalEligiblePath } from './indexable.ts';
+import { logger } from './log.ts';
 import {
   classifyBroadRootFolder,
   inspectFolderTreeSize,
   type ProjectFolderGuardDeps,
 } from './project-folder-guard.ts';
+import { forgetFolderTurnChanges } from './turn-changes.ts';
 import { noteTreeChanged } from './watcher.ts';
+
+const log = logger('local-import');
 
 const MAX_LOCAL_IMPORT_FILE_BYTES = 8 * 1024 * 1024 * 1024;
 
@@ -45,6 +55,8 @@ export interface ImportPreflightEntry {
 export interface ImportConflict {
   index: number;
   kind: 'file' | 'folder';
+  existingKind?: 'file' | 'folder';
+  canOverwrite?: boolean;
   name: string;
   suggestedName: string;
 }
@@ -70,6 +82,7 @@ export interface LocalImportInspectResult {
 export interface LocalImportItemRequest {
   sourcePath: string;
   targetName?: string;
+  overwrite?: boolean;
 }
 
 export interface LocalImportExecuteResult {
@@ -94,15 +107,22 @@ function normalizeParentPrefix(parentPath: string): string {
   return `${cleaned}/`;
 }
 
-async function pathExistsInFolderAsync(folderRoot: string, relPath: string): Promise<boolean> {
+async function existingEntryKindInFolderAsync(
+  folderRoot: string,
+  relPath: string,
+): Promise<'file' | 'folder' | null> {
   try {
     normalizeFolderRelativePath(relPath, { label: 'upload path', writable: true, allowQuotes: true });
     const target = await filesystemPath.resolveUnderAsync(folderRoot, relPath, { access: 'existing' });
-    await fs.promises.lstat(target);
-    return true;
+    const stat = await fs.promises.lstat(target);
+    return stat.isDirectory() ? 'folder' : 'file';
   } catch {
-    return false;
+    return null;
   }
+}
+
+async function pathExistsInFolderAsync(folderRoot: string, relPath: string): Promise<boolean> {
+  return (await existingEntryKindInFolderAsync(folderRoot, relPath)) !== null;
 }
 
 /** Suggest a non-colliding sibling name (`draft-2.md` or `pack-2`) while
@@ -187,12 +207,13 @@ export async function preflightImportEntriesAsync(
     const isNote = entry.kind === 'file' && isNoteName(clean);
     const dot = clean.lastIndexOf('.');
     const origStem = dot > 0 ? clean.slice(0, dot) : clean;
-    const collides = reserved.has(clean.toLowerCase())
-      || (await exists(prefix + clean))
-      || (isNote && (
-        reserved.has(`${origStem}_files`.toLowerCase())
-        || (await exists(prefix + origStem + '_files'))
-      ));
+    const reservedCollision = reserved.has(clean.toLowerCase());
+    const existingKind = await existingEntryKindInFolderAsync(folderRoot, prefix + clean);
+    const bundleCollision = isNote && (
+      reserved.has(`${origStem}_files`.toLowerCase())
+      || (await exists(prefix + origStem + '_files'))
+    );
+    const collides = reservedCollision || existingKind !== null || bundleCollision;
 
     if (collides) {
       const suggestedName = await nextAvailableNameAsync(entry.kind, clean, prefix, reserved, exists);
@@ -202,7 +223,15 @@ export async function preflightImportEntriesAsync(
         const nextStem = sDot > 0 ? suggestedName.slice(0, sDot) : suggestedName;
         if (nextStem !== origStem) noteStemRenames.set(origStem, nextStem);
       }
-      conflicts.push({ index, kind: entry.kind, name: clean, suggestedName });
+      const canOverwrite = !reservedCollision && existingKind !== null && existingKind === entry.kind;
+      conflicts.push({
+        index,
+        kind: entry.kind,
+        ...(existingKind ? { existingKind } : {}),
+        canOverwrite,
+        name: clean,
+        suggestedName,
+      });
     } else {
       reserved.add(clean.toLowerCase());
     }
@@ -256,7 +285,7 @@ export async function inspectLocalImportAsync(input: {
 
   const blocked: LocalImportBlockedItem[] = [];
   const warnings: LocalImportWarning[] = [];
-  const validEntries: Array<{ originalIndex: number; entry: ImportPreflightEntry }> = [];
+  const validEntries: Array<{ originalIndex: number; sourceReal: string; entry: ImportPreflightEntry }> = [];
 
   for (let index = 0; index < sourcePaths.length; index += 1) {
     if (signal?.aborted) throw signal.reason ?? new Error('import inspection cancelled');
@@ -342,14 +371,17 @@ export async function inspectLocalImportAsync(input: {
 
       validEntries.push({
         originalIndex: index,
+        sourceReal,
         entry: { kind: 'folder', name: sanitizeFilename(displayName) },
       });
       continue;
     }
 
     if (stat.isFile()) {
+      const sourceReal = await fs.promises.realpath(rawPath).catch(() => rawPath);
       validEntries.push({
         originalIndex: index,
+        sourceReal,
         entry: { kind: 'file', name: sanitizeFilename(displayName) },
       });
       continue;
@@ -367,10 +399,27 @@ export async function inspectLocalImportAsync(input: {
     parentPath,
     validEntries.map((item) => item.entry),
   );
-  const conflicts = rawConflicts.map((conflict) => ({
-    ...conflict,
-    index: validEntries[conflict.index]!.originalIndex,
-  }));
+  const conflicts: ImportConflict[] = [];
+  for (const conflict of rawConflicts) {
+    const valid = validEntries[conflict.index]!;
+    let canOverwrite = conflict.canOverwrite;
+    if (canOverwrite) {
+      const destAbs = await filesystemPath
+        .resolveUnderAsync(folderRoot, prefix + conflict.name, { access: 'existing' })
+        .catch(() => null);
+      if (destAbs) {
+        const destReal = await fs.promises.realpath(destAbs).catch(() => destAbs);
+        if (isSameOrDescendantPath(valid.sourceReal, destReal, platform)) {
+          canOverwrite = false;
+        }
+      }
+    }
+    conflicts.push({
+      ...conflict,
+      canOverwrite,
+      index: valid.originalIndex,
+    });
+  }
 
   return { blocked, conflicts, warnings };
 }
@@ -455,6 +504,7 @@ export async function executeLocalImportAsync(input: {
   // Plan and re-verify hard safety gates before mutating disk.
   interface PlannedItem {
     kind: 'file' | 'folder';
+    overwrite: boolean;
     sourceReal: string;
     targetRel: string;
   }
@@ -463,13 +513,16 @@ export async function executeLocalImportAsync(input: {
   const exists = (rel: string) => pathExistsInFolderAsync(folderRoot, rel);
   const topLevelNoteStems = new Set<string>();
   const noteStemRenames = new Map<string, string>();
+  const noteStemOverwrites = new Set<string>();
 
-  // Pass 1: identify top-level notes so `<stem>_files` companion folders follow stem renames.
+  // Pass 1: identify top-level notes so `<stem>_files` companion folders follow stem renames
+  // or overwrites.
   const inspectedInputs: Array<{
     kind: 'file' | 'folder';
     sourceReal: string;
     baseName: string;
     explicitTargetName?: string;
+    overwrite: boolean;
   }> = [];
 
   for (const item of items) {
@@ -525,13 +578,29 @@ export async function executeLocalImportAsync(input: {
       kind,
       sourceReal,
       baseName,
+      overwrite: item.overwrite === true,
       ...(item.targetName !== undefined ? { explicitTargetName: validateExplicitTargetName(item.targetName) } : {}),
     });
   }
 
   for (const entry of inspectedInputs) {
     let finalName: string;
-    if (entry.explicitTargetName) {
+    let overwrite = false;
+    if (entry.overwrite) {
+      const desired = entry.explicitTargetName ?? entry.baseName;
+      if (reserved.has(desired.toLowerCase())) {
+        if (entry.explicitTargetName) {
+          throw Object.assign(new Error(`“${desired}” already exists in this folder.`), {
+            status: 409,
+            code: 'FILE_EXISTS',
+          });
+        }
+        finalName = await nextAvailableNameAsync(entry.kind, desired, prefix, reserved, exists);
+      } else {
+        finalName = desired;
+        overwrite = true;
+      }
+    } else if (entry.explicitTargetName) {
       const desired = entry.explicitTargetName;
       if (reserved.has(desired.toLowerCase()) || (await exists(prefix + desired))) {
         throw Object.assign(new Error(`“${desired}” already exists in this folder.`), {
@@ -542,7 +611,10 @@ export async function executeLocalImportAsync(input: {
       finalName = desired;
     } else if (entry.kind === 'folder') {
       const bundleMatch = /^(.+)_files$/u.exec(entry.baseName);
-      if (bundleMatch && noteStemRenames.has(bundleMatch[1]!)) {
+      if (bundleMatch && noteStemOverwrites.has(bundleMatch[1]!) && !reserved.has(entry.baseName.toLowerCase())) {
+        finalName = entry.baseName;
+        overwrite = true;
+      } else if (bundleMatch && noteStemRenames.has(bundleMatch[1]!)) {
         const paired = `${noteStemRenames.get(bundleMatch[1]!)!}_files`;
         finalName = (reserved.has(paired.toLowerCase()) || (await exists(prefix + paired)))
           ? await nextAvailableNameAsync('folder', paired, prefix, reserved, exists)
@@ -561,15 +633,56 @@ export async function executeLocalImportAsync(input: {
       const nextDot = finalName.lastIndexOf('.');
       const nextStem = nextDot > 0 ? finalName.slice(0, nextDot) : finalName;
       if (nextStem !== origStem) noteStemRenames.set(origStem, nextStem);
+      else if (overwrite) noteStemOverwrites.add(origStem);
     }
     planned.push({
       kind: entry.kind,
+      overwrite,
       sourceReal: entry.sourceReal,
       targetRel: prefix + finalName,
     });
   }
 
+  // Fail fast on kind mismatch or self-overwrite before staging any bytes.
+  for (const item of planned) {
+    if (!item.overwrite) continue;
+    const destAbs = await resolveWritableUnderAsync(folderRoot, item.targetRel, 'upload path');
+    const destStat = await fs.promises.lstat(destAbs).catch((err: unknown) => {
+      if ((err as NodeJS.ErrnoException)?.code === 'ENOENT') return null;
+      throw err;
+    });
+    if (!destStat) continue;
+    const targetName = path.basename(item.targetRel);
+    if (item.kind === 'file' && destStat.isDirectory()) {
+      throw Object.assign(new Error(`Cannot replace folder “${targetName}” with a file.`), {
+        status: 409,
+        code: 'KIND_MISMATCH',
+      });
+    }
+    if (item.kind === 'folder' && !destStat.isDirectory()) {
+      throw Object.assign(new Error(`Cannot replace file “${targetName}” with a folder.`), {
+        status: 409,
+        code: 'KIND_MISMATCH',
+      });
+    }
+    const destReal = await fs.promises.realpath(destAbs).catch(() => destAbs);
+    if (isSameOrDescendantPath(item.sourceReal, destReal, platform)) {
+      if (isSameOrDescendantPath(destReal, item.sourceReal, platform)) {
+        throw Object.assign(new Error(`Cannot replace “${targetName}” with itself.`), {
+          status: 400,
+          code: 'SELF_OVERWRITE',
+        });
+      }
+      throw Object.assign(new Error(`Cannot replace “${targetName}” with an item inside it.`), {
+        status: 400,
+        code: 'SELF_CONTAINED_FOLDER',
+      });
+    }
+  }
+
   const createdRoots: PublishedEntry[] = [];
+  const stagedTempPaths: string[] = [];
+  const stagedReplacements: StagedReplacement[] = [];
   const importedPaths: string[] = [];
   const toConvert: Array<{ abs: string; rel: string }> = [];
   let skippedSymlinks = 0;
@@ -600,10 +713,11 @@ export async function executeLocalImportAsync(input: {
       if (!cleanChild || cleanChild === '.' || cleanChild === '..') continue;
       const childSrc = path.join(srcDir, dirent.name);
       const childRel = `${destRelDir}/${cleanChild}`;
-      const childDest = await resolveWritableUnderAsync(folderRoot, childRel, 'upload path');
+      const finalChildDest = await resolveWritableUnderAsync(folderRoot, childRel, 'upload path');
+      const writeChildDest = path.join(destEntry.path, cleanChild);
       if (dirent.isDirectory()) {
         const createdDir = await createPublishedDirectory(
-          childDest,
+          writeChildDest,
           destEntry,
           ancestors,
           () => new Error('Import destination changed while copying.'),
@@ -612,7 +726,7 @@ export async function executeLocalImportAsync(input: {
       } else if (dirent.isFile()) {
         await copyFileIntoPublishedDirAsync({
           sourcePath: childSrc,
-          destinationPath: childDest,
+          destinationPath: writeChildDest,
           folderRoot,
           relativePath: childRel,
           parent: destEntry,
@@ -620,7 +734,7 @@ export async function executeLocalImportAsync(input: {
           maxFileBytes,
         });
         importedPaths.push(childRel);
-        trackConvertible(childDest, childRel);
+        trackConvertible(finalChildDest, childRel);
       }
     }
   };
@@ -628,7 +742,47 @@ export async function executeLocalImportAsync(input: {
   try {
     for (const item of planned) {
       if (signal.aborted) throw signal.reason ?? new Error('import cancelled');
-      if (item.kind === 'file') {
+      if (item.overwrite) {
+        const destAbs = await resolveWritableUnderAsync(folderRoot, item.targetRel, 'upload path');
+        if (item.kind === 'file') {
+          const stagedAbs = path.join(
+            path.dirname(destAbs),
+            `.sb-import-${process.pid}-${randomBytes(8).toString('hex')}.tmp`,
+          );
+          stagedTempPaths.push(stagedAbs);
+          await pipeline(
+            fs.createReadStream(item.sourceReal),
+            fs.createWriteStream(stagedAbs, { flags: 'wx' }),
+            { signal },
+          );
+          stagedReplacements.push({
+            kind: 'file',
+            relativePath: item.targetRel,
+            stagedPath: stagedAbs,
+          });
+          importedPaths.push(item.targetRel);
+          trackConvertible(destAbs, item.targetRel);
+        } else {
+          const stagedDirAbs = path.join(
+            path.dirname(destAbs),
+            `.sb-import-dir-${process.pid}-${randomBytes(8).toString('hex')}`,
+          );
+          stagedTempPaths.push(stagedDirAbs);
+          const stagedDir = await createPublishedDirectory(
+            stagedDirAbs,
+            undefined,
+            [],
+            () => new Error('Import destination changed while copying.'),
+          );
+          await copyDirectoryTree(item.sourceReal, stagedDir, item.targetRel, [stagedDir]);
+          stagedReplacements.push({
+            kind: 'folder',
+            relativePath: item.targetRel,
+            stagedPath: stagedDirAbs,
+          });
+          importedPaths.push(item.targetRel);
+        }
+      } else if (item.kind === 'file') {
         const published = await publishStagedImport({
           folderRoot,
           relativePath: item.targetRel,
@@ -652,7 +806,42 @@ export async function executeLocalImportAsync(input: {
         importedPaths.push(item.targetRel);
       }
     }
+
+    if (stagedReplacements.length > 0) {
+      const committed = await commitStagedReplacements({
+        folderRoot,
+        entries: stagedReplacements,
+        signal,
+        beforeReplace: async (entry) => {
+          if (!entry.existed) return;
+          if (entry.kind === 'folder') {
+            await cancelConversionsUnderAndWait(entry.targetAbs);
+          } else {
+            await cancelConversionAndWait(entry.targetAbs, 'file-operation');
+          }
+        },
+      });
+      for (const entry of committed) {
+        if (!entry.existed) continue;
+        if (entry.kind === 'folder') {
+          try { deleteDerivedUnderFolder(entry.targetAbs); }
+          catch (err: unknown) { log.warn(`local-import: derived cleanup failed for ${entry.relativePath}:`, err); }
+          try { clearRecordsUnder(entry.targetAbs); }
+          catch (err: unknown) { log.warn(`local-import: status cleanup failed for ${entry.relativePath}:`, err); }
+          forgetFolderTurnChanges(entry.targetAbs);
+        } else {
+          try { deleteDerivedForSource(entry.targetAbs); }
+          catch (err: unknown) { log.warn(`local-import: derived cleanup failed for ${entry.relativePath}:`, err); }
+          try { clearRecord(entry.targetAbs); }
+          catch (err: unknown) { log.warn(`local-import: status cleanup failed for ${entry.relativePath}:`, err); }
+        }
+      }
+    }
   } catch (err: unknown) {
+    for (let i = stagedTempPaths.length - 1; i >= 0; i -= 1) {
+      try { await fs.promises.rm(stagedTempPaths[i]!, { recursive: true, force: true }); }
+      catch { /* best-effort staging cleanup */ }
+    }
     for (let i = createdRoots.length - 1; i >= 0; i -= 1) {
       await rollbackPublishedEntry(createdRoots[i]!);
     }

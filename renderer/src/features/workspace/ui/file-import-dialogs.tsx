@@ -20,24 +20,31 @@ export function ImportConflictDialog({
   onCancel,
   onConfirm,
   onNameChange,
+  onReplace,
 }: {
   dialog: ImportConflictDialogState | null;
   onCancel: () => void;
   onConfirm: () => void;
   onNameChange: (name: string) => void;
+  onReplace: () => void;
 }) {
   if (!dialog) return null;
   const first = dialog.conflicts[0];
   if (!first) return null;
   const isSingle = dialog.mode === 'single';
+  const existingKind = first.existingKind ?? first.kind;
   const title = isSingle
-    ? `A ${first.kind} named “${first.name}” already exists.`
+    ? `A ${existingKind} named “${first.name}” already exists.`
     : dialog.conflicts.length === 1
       ? `“${first.name}” already exists in this folder.`
       : `${dialog.conflicts.length} items already exist in this folder.`;
   const description = isSingle
-    ? 'Import it with a different name?'
-    : 'Existing files and folders will stay unchanged. Conflicting items will be imported alongside them with a numbered suffix.';
+    ? dialog.canOverwrite
+      ? `Replace the existing ${existingKind}, or import it with a different name.`
+      : 'Import it with a different name?'
+    : dialog.canOverwrite
+      ? 'Replace conflicting items, or keep both by importing them with a numbered suffix.'
+      : 'Existing files and folders will stay unchanged. Conflicting items will be imported alongside them with a numbered suffix.';
 
   return (
     <Dialog onOpenChange={(next) => !next && onCancel()} open={dialog.open}>
@@ -79,6 +86,16 @@ export function ImportConflictDialog({
             <Button onClick={onCancel} type="button" variant="tertiary">
               Cancel
             </Button>
+            {dialog.canOverwrite && (
+              <Button
+                className="text-destructive destructive-on-accent hover:text-destructive"
+                onClick={onReplace}
+                type="button"
+                variant="secondary"
+              >
+                Replace
+              </Button>
+            )}
             <Button
               disabled={isSingle && (Boolean(dialog.error) || !dialog.customName.trim())}
               type="submit"

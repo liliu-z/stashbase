@@ -46,17 +46,31 @@ export const documentQueryKeys = {
 export function refreshDocumentSources(
   queryClient: QueryClient,
   sources: readonly SourceReference[],
+  folderPrefixes: readonly { readonly folderPath: string; readonly prefix: string }[] = [],
 ): void {
-  if (sources.length === 0) return;
+  if (sources.length === 0 && folderPrefixes.length === 0) return;
   const wanted = new Set(sources.map((source) => `${source.folderPath}\0${source.path}`));
+  const normalizedPrefixes = folderPrefixes
+    .map((entry) => ({
+      folderPath: entry.folderPath,
+      prefix: entry.prefix.replace(/^\/+|\/+$/gu, ''),
+    }))
+    .filter((entry) => entry.prefix.length > 0);
   void queryClient.invalidateQueries({
     predicate: (query) => {
       const [root, folderPath, path] = query.queryKey;
-      return (
-        root === documentQueryKeys.all[0] &&
-        typeof folderPath === 'string' &&
-        typeof path === 'string' &&
-        wanted.has(`${folderPath}\0${path}`)
+      if (
+        root !== documentQueryKeys.all[0] ||
+        typeof folderPath !== 'string' ||
+        typeof path !== 'string'
+      ) {
+        return false;
+      }
+      if (wanted.has(`${folderPath}\0${path}`)) return true;
+      return normalizedPrefixes.some(
+        (entry) =>
+          entry.folderPath === folderPath &&
+          (path === entry.prefix || path.startsWith(`${entry.prefix}/`)),
       );
     },
   });

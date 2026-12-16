@@ -132,4 +132,25 @@ describe('document source queries', () => {
       queryClient.getQueryState(['workspace', 'folder', '/project/notes', 'files'])?.isInvalidated,
     ).toBe(false);
   });
+
+  it('invalidates open documents inside replaced folder prefixes without touching sibling folders', () => {
+    const queryClient = createTestQueryClient();
+    const nested = {
+      ...scope,
+      id: 'tab-nested',
+      source: { folderPath: '/project/notes', path: 'pack/sub/doc.md' },
+    };
+    const sibling = {
+      ...scope,
+      id: 'tab-sibling',
+      source: { folderPath: '/project/notes', path: 'pack-2/doc.md' },
+    };
+    queryClient.setQueryData(documentQueryKeys.source(nested), { content: 'old', version: 'v1' });
+    queryClient.setQueryData(documentQueryKeys.source(sibling), { content: 'stay', version: 'v1' });
+
+    refreshDocumentSources(queryClient, [], [{ folderPath: '/project/notes', prefix: 'pack' }]);
+
+    expect(queryClient.getQueryState(documentQueryKeys.source(nested))?.isInvalidated).toBe(true);
+    expect(queryClient.getQueryState(documentQueryKeys.source(sibling))?.isInvalidated).toBe(false);
+  });
 });

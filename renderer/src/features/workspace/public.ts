@@ -43,3 +43,4 @@ export type { ProjectFolderPickerPort } from './application/ports';
 export { FilesError } from './application/ports';
 
 export { FileImport } from './ui/file-import';
+export type { FileImportChangeSummary } from './hooks/use-file-import';

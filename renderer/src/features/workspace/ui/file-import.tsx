@@ -3,7 +3,10 @@ import { useRef, type ReactNode } from 'react';
 import { Button } from '@/components/ui/button';
 import type { UploadPort } from '@/features/workspace/application/ports';
 import type { WorkspaceRuntime } from '@/features/workspace/application/runtime';
-import { useFileImport } from '@/features/workspace/hooks/use-file-import';
+import {
+  useFileImport,
+  type FileImportChangeSummary,
+} from '@/features/workspace/hooks/use-file-import';
 import { FailureLine, FailureNotice } from '@/shared/ui/failure-notice';
 
 import { ImportConflictDialog, ImportWarningDialog } from './file-import-dialogs';
@@ -29,7 +32,7 @@ export function FileImport({
 }: {
   api: UploadPort;
   children: (importAction: FileImportAction) => ReactNode;
-  onFilesChanged?: (() => void) | undefined;
+  onFilesChanged?: ((changed?: FileImportChangeSummary) => void) | undefined;
   runtime: WorkspaceRuntime;
 }) {
   const input = useRef<HTMLInputElement>(null);
@@ -108,6 +111,7 @@ export function FileImport({
         onCancel={state.cancelConflict}
         onConfirm={state.confirmConflict}
         onNameChange={state.updateConflictName}
+        onReplace={state.replaceConflict}
       />
     </div>
   );

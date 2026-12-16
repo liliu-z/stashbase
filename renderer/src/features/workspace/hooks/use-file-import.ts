@@ -31,6 +31,11 @@ import {
   type WebEntryLike,
 } from './file-import-helpers';
 
+export interface FileImportChangeSummary {
+  readonly overwrittenFolders?: readonly string[] | undefined;
+  readonly paths: readonly string[];
+}
+
 export type { ImportConflictDialogState, ImportWarningDialogState };
 
 type ImportSource =
@@ -56,7 +61,7 @@ const uploadSource = (files: readonly File[]): ImportSource => ({
 export function useFileImport(
   runtime: WorkspaceRuntime,
   api: UploadPort,
-  options: { onFilesChanged?: (() => void) | undefined } = {},
+  options: { onFilesChanged?: ((changed?: FileImportChangeSummary) => void) | undefined } = {},
 ) {
   const client = useQueryClient();
   const latest = useRef(options);
@@ -68,6 +73,7 @@ export function useFileImport(
   const [notice, setNotice] = useState<string | null>(null);
   const [refusedUploads, setRefusedUploads] = useState<readonly UploadFile[]>([]);
   const [refusedParentPath, setRefusedParentPath] = useState('');
+  const [refusedOverwriteNames, setRefusedOverwriteNames] = useState<readonly string[]>([]);
   const [pendingBatch, setPendingBatch] = useState<PendingImportBatch | null>(null);
   const [warningDialog, setWarningDialog] = useState<ImportWarningDialogState | null>(null);
   const [conflictDialog, setConflictDialog] = useState<ImportConflictDialogState | null>(null);
@@ -82,8 +88,17 @@ export function useFileImport(
 
   const executeBatch = async (
     batch:
-      | { kind: 'upload'; files: readonly UploadFile[] }
-      | { kind: 'local'; items: readonly LocalImportItemRequest[] },
+      | {
+          kind: 'upload';
+          files: readonly UploadFile[];
+          overwriteNames?: readonly string[];
+          overwrittenFolders?: readonly string[];
+        }
+      | {
+          kind: 'local';
+          items: readonly LocalImportItemRequest[];
+          overwrittenFolders?: readonly string[];
+        },
     parentPath: string,
   ) => {
     const entries = batch.kind === 'upload' ? batch.files : batch.items;
@@ -95,16 +110,32 @@ export function useFileImport(
     setFailure(null);
     setNotice(null);
     setRefusedUploads([]);
+    setRefusedOverwriteNames([]);
+    let importedPaths: readonly string[] = [];
     try {
       const folder = runtime.scope.folder.path;
       if (batch.kind === 'upload') {
-        const result = await api.upload(folder, batch.files, signal, parentPath);
+        const result = batch.overwriteNames?.length
+          ? await api.upload(folder, batch.files, signal, parentPath, {
+              overwriteNames: batch.overwriteNames,
+            })
+          : await api.upload(folder, batch.files, signal, parentPath);
+        importedPaths = result.paths;
+        const refusedFiles = batch.files.filter((_file, index) => result.refused.includes(index));
+        const refusedTopNames = new Set(
+          refusedFiles.map((file) => (file.name.split('/')[0] ?? file.name).toLowerCase()),
+        );
+        const nextRefusedOverwrites = (batch.overwriteNames ?? []).filter((name) =>
+          refusedTopNames.has(name.toLowerCase()),
+        );
         runtime.accept(captured, () => {
-          setRefusedUploads(batch.files.filter((_file, index) => result.refused.includes(index)));
+          setRefusedUploads(refusedFiles);
           setRefusedParentPath(parentPath);
+          setRefusedOverwriteNames(nextRefusedOverwrites);
         });
       } else if (api.importLocalPaths) {
         const result = await api.importLocalPaths(folder, batch.items, signal, parentPath);
+        importedPaths = result.paths;
         const count = result.skippedSymlinks;
         if (count > 0) {
           runtime.accept(captured, () => {
@@ -118,13 +149,43 @@ export function useFileImport(
       running.current = false;
       setPending(false);
       if (runtime.accept(captured, () => undefined)) {
-        latest.current.onFilesChanged?.();
+        const overwrittenFolders = batch.overwrittenFolders ?? [];
+        latest.current.onFilesChanged?.(
+          importedPaths.length > 0 || overwrittenFolders.length > 0
+            ? {
+                paths: importedPaths,
+                ...(overwrittenFolders.length > 0 ? { overwrittenFolders } : {}),
+              }
+            : undefined,
+        );
         await refreshFolderListing(client, runtime.scope.folder.path);
       }
     }
   };
 
-  const importBatch = (batch: PendingImportBatch, targetName?: string) => {
+  const importBatch = (
+    batch: PendingImportBatch,
+    resolution: { kind: 'rename'; targetName?: string } | { kind: 'replace' } = { kind: 'rename' },
+  ) => {
+    const prefix = batch.parentPath ? `${batch.parentPath}/` : '';
+    if (resolution.kind === 'replace') {
+      const overwrittenFolders = batch.conflicts
+        .filter((conflict) => conflict.kind === 'folder')
+        .map((conflict) => `${prefix}${conflict.name}`);
+      if (batch.kind === 'local') {
+        const conflictIndices = new Set(batch.conflicts.map((conflict) => conflict.index));
+        const items = batch.sourcePaths.map((sourcePath, index) =>
+          conflictIndices.has(index) ? { sourcePath, overwrite: true } : { sourcePath },
+        );
+        return executeBatch({ kind: 'local', items, overwrittenFolders }, batch.parentPath);
+      }
+      const overwriteNames = batch.conflicts.map((conflict) => conflict.name);
+      return executeBatch(
+        { kind: 'upload', files: batch.files, overwriteNames, overwrittenFolders },
+        batch.parentPath,
+      );
+    }
+    const targetName = resolution.targetName;
     if (batch.kind === 'local') {
       const items = batch.sourcePaths.map((sourcePath) =>
         targetName ? { sourcePath, targetName } : { sourcePath },
@@ -143,9 +204,15 @@ export function useFileImport(
     const entries = batch.kind === 'local' ? batch.sourcePaths : batch.topLevelEntries;
     const singleTopLevel =
       firstConflict !== undefined && conflicts.length === 1 && entries.length === 1;
+    const canOverwrite = conflicts.every(
+      (conflict) =>
+        conflict.canOverwrite !== false &&
+        (conflict.existingKind === undefined || conflict.existingKind === conflict.kind),
+    );
     setPendingBatch(batch);
     setWarningDialog(null);
     setConflictDialog({
+      canOverwrite,
       conflicts,
       customName: singleTopLevel ? firstConflict.suggestedName : '',
       error: null,
@@ -344,7 +411,21 @@ export function useFileImport(
 
     setConflictDialog(null);
     setPendingBatch(null);
-    void importBatch(batch, dialog.mode === 'single' ? dialog.customName.trim() : undefined);
+    void importBatch(
+      batch,
+      dialog.mode === 'single'
+        ? { kind: 'rename', targetName: dialog.customName.trim() }
+        : { kind: 'rename' },
+    );
+  };
+
+  const replaceConflict = () => {
+    const batch = pendingBatch;
+    const dialog = conflictDialog;
+    if (!batch || !dialog || !dialog.canOverwrite) return;
+    setConflictDialog(null);
+    setPendingBatch(null);
+    void importBatch(batch, { kind: 'replace' });
   };
 
   const cancelImport = useCallback(() => {
@@ -354,7 +435,14 @@ export function useFileImport(
   const dismissNotice = useCallback(() => setNotice(null), []);
 
   const retryRefused = () =>
-    executeBatch({ kind: 'upload', files: refusedUploads }, refusedParentPath);
+    executeBatch(
+      {
+        kind: 'upload',
+        files: refusedUploads,
+        ...(refusedOverwriteNames.length > 0 ? { overwriteNames: refusedOverwriteNames } : {}),
+      },
+      refusedParentPath,
+    );
   const refused = refusedUploads.map((item) =>
     item.blob instanceof File ? item.blob : new File([item.blob], item.name),
   );
@@ -373,6 +461,7 @@ export function useFileImport(
     notice,
     pending,
     refused,
+    replaceConflict,
     retryRefused,
     updateConflictName,
     warningDialog,

@@ -72,8 +72,11 @@ owns preparation.
   cancellation and rollback, skipping symlinks / `.git` / `.DS_Store`, refusing
   system/home/self-contained folders, and confirming broad personal or large
   folders >3,000 items). Non-colliding imports proceed directly; colliding
-  names prompt once (editable new name for a single item, or **Keep both** /
-  **Cancel** for a batch) with atomic no-clobber publication. Chat attachments
+  names prompt once (**Replace**, editable new name, or **Cancel** for a single
+  item; **Replace**, **Keep both**, or **Cancel** for a batch; kind mismatches
+  and self-overwrites offer rename/keep-both only) with atomic no-clobber
+  publication by default and staged atomic replacement on explicit overwrite.
+  Chat attachments
   stay temporary context (files only) and never become project files
   automatically.
 

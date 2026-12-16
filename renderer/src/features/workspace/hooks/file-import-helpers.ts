@@ -22,6 +22,7 @@ export interface WebEntryLike {
 }
 
 export interface ImportConflictDialogState {
+  readonly canOverwrite: boolean;
   readonly conflicts: readonly ImportConflict[];
   readonly customName: string;
   readonly error: string | null;

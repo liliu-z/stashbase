@@ -40,11 +40,25 @@ export async function publishStagedImport(input: {
   relativePath: string;
   stagedPath: string;
   signal: AbortSignal;
+  overwrite?: boolean;
+  beforeReplace?: (targetAbs: string) => Promise<void>;
 }): Promise<PublishedImport> {
   const target = await resolveWritableUnderAsync(input.folderRoot, input.relativePath, 'upload path');
   return withProjectPathLock([{ path: target, kind: 'entry' }], async () => {
     await fs.promises.mkdir(path.dirname(target), { recursive: true });
     await resolveWritableUnderAsync(input.folderRoot, input.relativePath, 'upload path');
+    if (input.overwrite) {
+      const existingBefore = await fs.promises.lstat(target).catch((err: unknown) => {
+        if ((err as NodeJS.ErrnoException)?.code === 'ENOENT') return null;
+        throw err;
+      });
+      if (existingBefore?.isDirectory()) {
+        throw Object.assign(
+          new Error(`Cannot replace folder “${path.basename(target)}” with a file.`),
+          { status: 409, code: 'KIND_MISMATCH' },
+        );
+      }
+    }
     const tmp = path.join(
       path.dirname(target),
       `${PUBLICATION_TEMPORARY_PREFIX}${process.pid}-${randomBytes(8).toString('hex')}.tmp`,
@@ -52,25 +66,162 @@ export async function publishStagedImport(input: {
     try {
       // The OS staging root can be on another device, so first finish the write
       // in a same-directory temporary file rather than relying on a cross-device
-      // rename. Publication below never replaces a destination created meanwhile.
+      // rename.
       await pipeline(
         fs.createReadStream(input.stagedPath),
         fs.createWriteStream(tmp, { flags: 'wx' }),
         { signal: input.signal },
       );
       if (input.signal.aborted) throw input.signal.reason ?? new Error('upload request closed');
-      // `rename` replaces an existing destination on POSIX. Collision planning
-      // happens before this potentially long copy, so another window/process can
-      // create the target in the meantime. A same-filesystem hard link is the
-      // preferred no-clobber primitive: it atomically exposes the completed inode
-      // and fails with EEXIST instead of destroying user bytes.
-      await publishNoClobber(tmp, target, input.stagedPath, input.signal);
-      try { await fs.promises.rm(tmp, { force: true }); } catch { /* hidden duplicate; target is safely published */ }
+      if (input.overwrite) {
+        const existing = await fs.promises.lstat(target).catch((err: unknown) => {
+          if ((err as NodeJS.ErrnoException)?.code === 'ENOENT') return null;
+          throw err;
+        });
+        if (existing?.isDirectory()) {
+          throw Object.assign(
+            new Error(`Cannot replace folder “${path.basename(target)}” with a file.`),
+            { status: 409, code: 'KIND_MISMATCH' },
+          );
+        }
+        if (existing) {
+          if (existing.isFile()) {
+            await fs.promises.chmod(tmp, existing.mode & 0o777);
+          }
+          await input.beforeReplace?.(target);
+        }
+        await fs.promises.rename(tmp, target);
+      } else {
+        // `rename` replaces an existing destination on POSIX. Collision planning
+        // happens before this potentially long copy, so another window/process can
+        // create the target in the meantime. A same-filesystem hard link is the
+        // preferred no-clobber primitive: it atomically exposes the completed inode
+        // and fails with EEXIST instead of destroying user bytes.
+        await publishNoClobber(tmp, target, input.stagedPath, input.signal);
+        try { await fs.promises.rm(tmp, { force: true }); } catch { /* hidden duplicate; target is safely published */ }
+      }
     } catch (err) {
       try { await fs.promises.rm(tmp, { force: true }); } catch { /* best-effort partial cleanup */ }
       throw err;
     }
     return { path: target };
+  });
+}
+
+export interface StagedReplacement {
+  kind: 'file' | 'folder';
+  relativePath: string;
+  stagedPath: string;
+}
+
+/** Atomically swap a batch of already-staged same-directory temporary files or
+ *  folders into their final project paths under a single sorted path lock.
+ *  If any swap fails, every prior swap in the batch is rolled back to its
+ *  original on-disk entry before rethrowing. */
+export async function commitStagedReplacements(input: {
+  folderRoot: string;
+  entries: readonly StagedReplacement[];
+  signal: AbortSignal;
+  beforeReplace?: (entry: StagedReplacement & { targetAbs: string; existed: boolean }) => Promise<void>;
+}): Promise<Array<StagedReplacement & { targetAbs: string; existed: boolean }>> {
+  if (input.entries.length === 0) return [];
+  const resolved = await Promise.all(
+    input.entries.map(async (entry) => ({
+      ...entry,
+      targetAbs: await resolveWritableUnderAsync(input.folderRoot, entry.relativePath, 'upload path'),
+    })),
+  );
+  const lockScopes = resolved.map((entry) => ({
+    path: entry.targetAbs,
+    kind: entry.kind === 'folder' ? ('subtree' as const) : ('entry' as const),
+  }));
+  return withProjectPathLock(lockScopes, async () => {
+    if (input.signal.aborted) throw input.signal.reason ?? new Error('import cancelled');
+    const verified: Array<StagedReplacement & { targetAbs: string; existing: fs.Stats | null }> = [];
+    for (const entry of resolved) {
+      await resolveWritableUnderAsync(input.folderRoot, entry.relativePath, 'upload path');
+      const existing = await fs.promises.lstat(entry.targetAbs).catch((err: unknown) => {
+        if ((err as NodeJS.ErrnoException)?.code === 'ENOENT') return null;
+        throw err;
+      });
+      if (entry.kind === 'file' && existing?.isDirectory()) {
+        throw Object.assign(
+          new Error(`Cannot replace folder “${path.basename(entry.targetAbs)}” with a file.`),
+          { status: 409, code: 'KIND_MISMATCH' },
+        );
+      }
+      if (entry.kind === 'folder' && existing && !existing.isDirectory()) {
+        throw Object.assign(
+          new Error(`Cannot replace file “${path.basename(entry.targetAbs)}” with a folder.`),
+          { status: 409, code: 'KIND_MISMATCH' },
+        );
+      }
+      verified.push({ ...entry, existing });
+    }
+    for (const entry of verified) {
+      if (input.signal.aborted) throw input.signal.reason ?? new Error('import cancelled');
+      await input.beforeReplace?.({
+        kind: entry.kind,
+        relativePath: entry.relativePath,
+        stagedPath: entry.stagedPath,
+        targetAbs: entry.targetAbs,
+        existed: entry.existing !== null,
+      });
+    }
+    const swapped: Array<{ targetAbs: string; backupAbs: string | null; stagedPath: string }> = [];
+    try {
+      for (const entry of verified) {
+        if (input.signal.aborted) throw input.signal.reason ?? new Error('import cancelled');
+        if (entry.kind === 'file' && entry.existing?.isFile()) {
+          await fs.promises.chmod(entry.stagedPath, entry.existing.mode & 0o777);
+        }
+        if (entry.existing) {
+          const backupAbs = path.join(
+            path.dirname(entry.targetAbs),
+            `${PUBLICATION_TEMPORARY_PREFIX}bak-${process.pid}-${randomBytes(8).toString('hex')}`,
+          );
+          await fs.promises.rename(entry.targetAbs, backupAbs);
+          try {
+            await fs.promises.rename(entry.stagedPath, entry.targetAbs);
+          } catch (err) {
+            try { await fs.promises.rename(backupAbs, entry.targetAbs); } catch { /* best-effort restore */ }
+            throw err;
+          }
+          swapped.push({ targetAbs: entry.targetAbs, backupAbs, stagedPath: entry.stagedPath });
+        } else {
+          await fs.promises.rename(entry.stagedPath, entry.targetAbs);
+          swapped.push({ targetAbs: entry.targetAbs, backupAbs: null, stagedPath: entry.stagedPath });
+        }
+      }
+    } catch (err) {
+      for (let i = swapped.length - 1; i >= 0; i -= 1) {
+        const entry = swapped[i]!;
+        try {
+          await fs.promises.rename(entry.targetAbs, entry.stagedPath);
+          if (entry.backupAbs) {
+            await fs.promises.rename(entry.backupAbs, entry.targetAbs);
+          }
+        } catch {
+          /* best-effort rollback; original failure remains authoritative */
+        }
+      }
+      throw err;
+    }
+    for (const entry of swapped) {
+      if (!entry.backupAbs) continue;
+      try {
+        await fs.promises.rm(entry.backupAbs, { recursive: true, force: true });
+      } catch {
+        /* best-effort backup cleanup after commit */
+      }
+    }
+    return verified.map((entry) => ({
+      kind: entry.kind,
+      relativePath: entry.relativePath,
+      stagedPath: entry.stagedPath,
+      targetAbs: entry.targetAbs,
+      existed: entry.existing !== null,
+    }));
   });
 }
 

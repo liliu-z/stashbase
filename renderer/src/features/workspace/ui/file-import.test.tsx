@@ -157,3 +157,129 @@ it('imports desktop files and folders into the dropped folder with conflict conf
   runtime.dispose();
   client.clear();
 });
+
+it('offers Replace alongside Rename/Keep both and hides Replace when overwriting is not allowed', async () => {
+  const runtime = createWorkspaceRuntime(workspaceRuntimeOptions());
+  const onFilesChanged = vi.fn();
+  const upload = vi.fn<UploadPort['upload']>(async () => ({
+    paths: ['docs/existing.md'],
+    refused: [],
+  }));
+  const pathForFile = vi.fn((file: File) =>
+    file.name === 'local-a.md' || file.name === 'local-fresh.md' ? `/external/${file.name}` : null,
+  );
+  const inspectLocalImport = vi.fn<NonNullable<UploadPort['inspectLocalImport']>>(async () => ({
+    blocked: [],
+    conflicts: [
+      {
+        canOverwrite: true,
+        existingKind: 'file',
+        index: 0,
+        kind: 'file',
+        name: 'local-a.md',
+        suggestedName: 'local-a-2.md',
+      },
+    ],
+    warnings: [],
+  }));
+  const importLocalPaths = vi.fn<NonNullable<UploadPort['importLocalPaths']>>(async () => ({
+    paths: ['docs/local-a.md', 'docs/local-fresh.md'],
+    skippedSymlinks: 0,
+  }));
+  const preflightUpload = vi.fn<NonNullable<UploadPort['preflightUpload']>>(async (_f, entries) => {
+    const first = entries[0];
+    if (first?.name === 'existing.md') {
+      return [
+        {
+          canOverwrite: true,
+          existingKind: 'file',
+          index: 0,
+          kind: 'file',
+          name: 'existing.md',
+          suggestedName: 'existing-2.md',
+        },
+      ];
+    }
+    if (first?.name === 'docs') {
+      return [
+        {
+          canOverwrite: false,
+          existingKind: 'folder',
+          index: 0,
+          kind: 'file',
+          name: 'docs',
+          suggestedName: 'docs-2',
+        },
+      ];
+    }
+    return [];
+  });
+  const { client } = withQueryClient(
+    <FileImport
+      api={{ importLocalPaths, inspectLocalImport, pathForFile, preflightUpload, upload }}
+      onFilesChanged={onFilesChanged}
+      runtime={runtime}
+    >
+      {(importFiles) => (
+        <FileTree
+          api={filesApi({
+            load: vi.fn(async () => listing([listingFile({ path: 'existing.md' })], ['docs'])),
+          })}
+          importFiles={importFiles}
+          revealLabel="Show in file manager"
+          runtime={runtime}
+        />
+      )}
+    </FileImport>,
+  );
+  const docs = await screen.findByRole('treeitem', { name: 'docs' });
+  const user = userEvent.setup();
+
+  // Single file conflict: Replace works independently of the rename input field.
+  const replacement = new File(['v2'], 'existing.md');
+  fireDrag(docs, 'drop', desktopDrag([replacement]));
+  expect(await screen.findByText('A file named “existing.md” already exists.')).not.toBeNull();
+  const replaceButton = screen.getByRole('button', { name: 'Replace' });
+  expect(replaceButton).not.toBeNull();
+  await user.click(replaceButton);
+  await waitFor(() =>
+    expect(upload).toHaveBeenCalledWith(
+      runtime.scope.folder.path,
+      [{ blob: replacement, name: 'existing.md' }],
+      expect.any(AbortSignal),
+      'docs',
+      { overwriteNames: ['existing.md'] },
+    ),
+  );
+  expect(onFilesChanged).toHaveBeenCalledWith({ paths: ['docs/existing.md'] });
+
+  // Batch local conflict: Replace marks only colliding indices with overwrite: true.
+  fireDrag(
+    docs,
+    'drop',
+    desktopDrag([new File(['a2'], 'local-a.md'), new File(['new'], 'local-fresh.md')]),
+  );
+  expect(await screen.findByText('“local-a.md” already exists in this folder.')).not.toBeNull();
+  expect(screen.getByRole('button', { name: 'Keep both' })).not.toBeNull();
+  await user.click(screen.getByRole('button', { name: 'Replace' }));
+  await waitFor(() =>
+    expect(importLocalPaths).toHaveBeenCalledWith(
+      runtime.scope.folder.path,
+      [
+        { overwrite: true, sourcePath: '/external/local-a.md' },
+        { sourcePath: '/external/local-fresh.md' },
+      ],
+      expect.any(AbortSignal),
+      'docs',
+    ),
+  );
+
+  // Kind mismatch (file colliding with existing folder): Replace is hidden.
+  fireDrag(docs, 'drop', desktopDrag([new File(['file'], 'docs')]));
+  expect(await screen.findByText('A folder named “docs” already exists.')).not.toBeNull();
+  expect(screen.queryByRole('button', { name: 'Replace' })).toBeNull();
+  await user.click(screen.getByRole('button', { name: 'Cancel' }));
+
+  runtime.dispose();
+  client.clear();
+});

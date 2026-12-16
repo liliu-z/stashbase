@@ -41,6 +41,7 @@ import {
   fileIsRestricted,
   useFiles,
   type ActiveProjectFolder,
+  type FileImportChangeSummary,
   type ProjectEntry,
   type FileTreeRowMarker,
   type WorkspaceRuntime,
@@ -110,15 +111,27 @@ export function WorkspaceSidebar({
 }: WorkspaceSidebarProps) {
   const queryClient = useQueryClient();
   const dependencies = useDependencies();
-  const onFilesChanged = useCallback(() => {
-    if (!activeFolder) return;
-    refreshFolder(queryClient, activeFolder.path, {
-      listing: false,
-      scheduledTasks: true,
-      search: true,
-      status: false,
-    });
-  }, [activeFolder, queryClient]);
+  const onFilesChanged = useCallback(
+    (changed?: FileImportChangeSummary) => {
+      if (!activeFolder) return;
+      const changedPaths = changed?.paths ?? [];
+      const documentsToRefresh = changedPaths.map((path) => ({
+        folderPath: activeFolder.path,
+        path,
+      }));
+      refreshFolder(queryClient, activeFolder.path, {
+        ...(documentsToRefresh.length > 0 ? { documents: documentsToRefresh } : {}),
+        ...(changed?.overwrittenFolders?.length
+          ? { documentPrefixes: changed.overwrittenFolders }
+          : {}),
+        listing: false,
+        scheduledTasks: true,
+        search: true,
+        status: changedPaths.length > 0,
+      });
+    },
+    [activeFolder, queryClient],
+  );
   const projectFiles = useFiles(workspace, dependencies.workspace.adapters.files);
   const searchableFiles = useMemo<readonly SourceReference[]>(
     () =>

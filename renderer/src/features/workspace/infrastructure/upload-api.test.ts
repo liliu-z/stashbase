@@ -74,4 +74,43 @@ describe('upload API', () => {
       createUploadAdapter('http://127.0.0.1:43123', fetchRequest).upload('/gone', [], signal, ''),
     ).rejects.toMatchObject({ kind: 'scope-lost', message: 'folder not found' });
   });
+
+  it('forwards explicit overwrite names on multipart upload and classifies KIND_MISMATCH as conflict', async () => {
+    const fetchRequest = vi
+      .fn(
+        async (_input: RequestInfo | URL, _init?: RequestInit) =>
+          new Response(JSON.stringify({ files: [{ file: 'existing.md' }] }), { status: 200 }),
+      )
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ files: [{ file: 'existing.md' }] }), { status: 200 }),
+      )
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            code: 'KIND_MISMATCH',
+            error: 'Cannot replace folder “pack” with a file.',
+          }),
+          { status: 409 },
+        ),
+      );
+    const api = createUploadAdapter('http://127.0.0.1:43123', fetchRequest);
+    await api.upload(
+      '/project/research',
+      [{ blob: new Blob(['v2']), name: 'existing.md' }],
+      signal,
+      'drafts',
+      { overwriteNames: ['existing.md', 'pack'] },
+    );
+    const form = fetchRequest.mock.calls[0]?.[1]?.body as FormData;
+    expect(form.getAll('overwrite')).toEqual(['existing.md', 'pack']);
+
+    await expect(
+      api.upload('/project/research', [{ blob: new Blob(['x']), name: 'pack' }], signal, '', {
+        overwriteNames: ['pack'],
+      }),
+    ).rejects.toMatchObject({
+      kind: 'conflict',
+      message: 'Cannot replace folder “pack” with a file.',
+    });
+  });
 });

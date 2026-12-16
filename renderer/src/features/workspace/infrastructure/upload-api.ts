@@ -47,7 +47,7 @@ function throwUploadStatusError(response: Response, body: ErrorResponseBody | nu
   const folderGone = body?.code === 'FOLDER_NOT_FOUND' || body?.code === 'NO_FOLDER';
   const kind = folderGone
     ? 'scope-lost'
-    : body?.code === 'FILE_EXISTS'
+    : body?.code === 'FILE_EXISTS' || body?.code === 'KIND_MISMATCH'
       ? 'conflict'
       : classifyResponse({ body, status: response.status });
   throw new FilesError(kind, typeof body?.error === 'string' ? body.error : 'The import failed.');
@@ -137,10 +137,13 @@ export function createUploadAdapter(
         skippedSymlinks: typeof body.skippedSymlinks === 'number' ? body.skippedSymlinks : 0,
       };
     },
-    async upload(folderPath, files, signal, parentPath) {
+    async upload(folderPath, files, signal, parentPath, options) {
       const form = new FormData();
       form.set('folder', folderPath);
       if (parentPath) form.set('dir', parentPath);
+      for (const name of options?.overwriteNames ?? []) {
+        form.append('overwrite', name);
+      }
       for (const file of files) {
         form.append('files', new File([file.blob], file.name, { type: file.blob.type }));
         form.append('paths', file.name);

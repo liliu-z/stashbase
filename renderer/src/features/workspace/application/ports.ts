@@ -175,6 +175,8 @@ export interface ImportPreflightEntry {
 export interface ImportConflict {
   readonly index: number;
   readonly kind: 'file' | 'folder';
+  readonly existingKind?: 'file' | 'folder' | undefined;
+  readonly canOverwrite?: boolean | undefined;
   readonly name: string;
   readonly suggestedName: string;
 }
@@ -204,6 +206,12 @@ export interface LocalImportInspectResult {
 export interface LocalImportItemRequest {
   readonly sourcePath: string;
   readonly targetName?: string | undefined;
+  readonly overwrite?: boolean | undefined;
+}
+
+export interface UploadOptions {
+  /** Top-level entry names explicitly approved to replace existing disk targets. */
+  readonly overwriteNames?: readonly string[] | undefined;
 }
 
 export interface LocalImportResult {
@@ -247,6 +255,7 @@ export interface UploadPort {
     files: readonly UploadFile[],
     signal: AbortSignal,
     parentPath: string,
+    options?: UploadOptions,
   ): Promise<UploadResult>;
 }
 

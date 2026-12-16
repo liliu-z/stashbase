@@ -67,7 +67,7 @@ HTTP, Agent, and MCP share one versioned file authority (`server/text-file-trans
 
 ### Import Publication
 
-- Uploads, desktop local file/folder imports (`server/local-import.ts`), and chat attachments stage to disk with streaming byte limits, broad/large/self-contained directory guards, cancellation rollback via `PublishedEntry`, and no-clobber publication; only published files become valid references.
+- Uploads, desktop local file/folder imports (`server/local-import.ts`), and chat attachments stage to disk with streaming byte limits, broad/large/self-contained directory guards, cancellation rollback via `PublishedEntry`, no-clobber publication by default, and staged atomic swap (`commitStagedReplacements`, cancelling preparation and cleaning derived state) when the user explicitly chooses Replace; only published files become valid references.
 - Project creation and Gallery module assembly (`server/project-starter.ts`, `server/module-archive.ts`, `server/import-publication.ts`) stage inside the chosen target directory (same volume), validate portable paths, refuse symlinks/hard links/special entries/collisions, drain sibling downloads/writes on abort before staging cleanup, and track owned filesystem identities in a publication ledger.
 - On failure or cancellation, rollback removes only still-owned unmodified entries—preserving concurrent external edits or additions and returning `CREATE_INCOMPLETE` with `retainedPath`. Never recursively delete an ambiguously owned directory.
 - Register a successful project before returning its path; a later window-open failure retries entry without re-downloading. Window-scoped mutation/import receipts recover lost HTTP responses without replaying unknown receipts.

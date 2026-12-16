@@ -374,10 +374,42 @@ test('local import preflight classifies system/home hard blocks, personal bucket
       { kind: 'file', name: 'draft.md' },
       { kind: 'file', name: 'fresh.md' },
       { kind: 'folder', name: 'incoming-pack' },
+      { kind: 'file', name: 'incoming-pack' },
+      { kind: 'folder', name: 'draft.md' },
     ]);
     assert.deepEqual(conflicts, [
-      { index: 0, kind: 'file', name: 'draft.md', suggestedName: 'draft-2.md' },
-      { index: 2, kind: 'folder', name: 'incoming-pack', suggestedName: 'incoming-pack-2' },
+      {
+        index: 0,
+        kind: 'file',
+        existingKind: 'file',
+        canOverwrite: true,
+        name: 'draft.md',
+        suggestedName: 'draft-2.md',
+      },
+      {
+        index: 2,
+        kind: 'folder',
+        existingKind: 'folder',
+        canOverwrite: true,
+        name: 'incoming-pack',
+        suggestedName: 'incoming-pack-2',
+      },
+      {
+        index: 3,
+        kind: 'file',
+        existingKind: 'folder',
+        canOverwrite: false,
+        name: 'incoming-pack',
+        suggestedName: 'incoming-pack-3',
+      },
+      {
+        index: 4,
+        kind: 'folder',
+        existingKind: 'file',
+        canOverwrite: false,
+        name: 'draft.md',
+        suggestedName: 'draft.md-2',
+      },
     ]);
 
     const inspectBlocked = await inspectLocalImportAsync({
@@ -403,7 +435,33 @@ test('local import preflight classifies system/home hard blocks, personal bucket
       deps: { homeDir: () => fakeHome },
     });
     assert.deepEqual(rootInspect.conflicts, [
-      { index: 0, kind: 'folder', name: 'incoming-pack', suggestedName: 'incoming-pack-2' },
+      {
+        index: 0,
+        kind: 'folder',
+        existingKind: 'folder',
+        canOverwrite: true,
+        name: 'incoming-pack',
+        suggestedName: 'incoming-pack-2',
+      },
+    ]);
+
+    // Dropping an existing file from inside the project back onto the same folder
+    // must keep rename available while refusing in-place self-overwrite.
+    const selfDrop = await inspectLocalImportAsync({
+      folderRoot: project,
+      parentPath: '',
+      sourcePaths: [path.join(project, 'draft.md')],
+      deps: { homeDir: () => fakeHome },
+    });
+    assert.deepEqual(selfDrop.conflicts, [
+      {
+        index: 0,
+        kind: 'file',
+        existingKind: 'file',
+        canOverwrite: false,
+        name: 'draft.md',
+        suggestedName: 'draft-2.md',
+      },
     ]);
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
@@ -482,4 +540,185 @@ test('local import copies mixed files and folders beyond 500 files, skips symlin
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }
+});
+
+test('local import overwrite replaces files, folders, and note bundles atomically, preserves originals on failure, and blocks kind mismatch or self-overwrite', async () => {
+  const { executeLocalImportAsync } = await import('./local-import.ts');
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'stashbase-local-overwrite-'));
+  const project = path.join(root, 'project');
+  const incoming = path.join(root, 'incoming');
+  fs.mkdirSync(path.join(project, 'pack'), { recursive: true });
+  fs.mkdirSync(path.join(project, 'article_files'), { recursive: true });
+  fs.writeFileSync(path.join(project, 'draft.md'), 'old draft');
+  fs.writeFileSync(path.join(project, 'pack', 'stale.md'), 'stale');
+  fs.writeFileSync(path.join(project, 'article.html'), '<p>old</p>');
+  fs.writeFileSync(path.join(project, 'article_files', 'old.png'), 'old-img');
+
+  fs.mkdirSync(path.join(incoming, 'pack', 'nested'), { recursive: true });
+  fs.mkdirSync(path.join(incoming, 'article_files'), { recursive: true });
+  fs.writeFileSync(path.join(incoming, 'draft.md'), 'new draft');
+  fs.writeFileSync(path.join(incoming, 'pack', 'nested', 'fresh.md'), 'fresh');
+  fs.writeFileSync(path.join(incoming, 'article.html'), '<p>new</p>');
+  fs.writeFileSync(path.join(incoming, 'article_files', 'new.png'), 'new-img');
+
+  try {
+    const result = await executeLocalImportAsync({
+      folderRoot: project,
+      parentPath: '',
+      items: [
+        { sourcePath: path.join(incoming, 'draft.md'), overwrite: true },
+        { sourcePath: path.join(incoming, 'pack'), overwrite: true },
+        { sourcePath: path.join(incoming, 'article.html'), overwrite: true },
+        { sourcePath: path.join(incoming, 'article_files') },
+      ],
+      signal: new AbortController().signal,
+    });
+    assert.equal(fs.readFileSync(path.join(project, 'draft.md'), 'utf8'), 'new draft');
+    assert.equal(fs.existsSync(path.join(project, 'pack', 'stale.md')), false);
+    assert.equal(fs.readFileSync(path.join(project, 'pack', 'nested', 'fresh.md'), 'utf8'), 'fresh');
+    assert.equal(fs.readFileSync(path.join(project, 'article.html'), 'utf8'), '<p>new</p>');
+    assert.equal(fs.existsSync(path.join(project, 'article_files', 'old.png')), false);
+    assert.equal(fs.readFileSync(path.join(project, 'article_files', 'new.png'), 'utf8'), 'new-img');
+    assert.ok(result.paths.includes('draft.md'));
+    assert.ok(result.paths.includes('pack'));
+
+    // Failing mid-staging must leave the existing target folder intact and clean staging dirs.
+    const oversizePack = path.join(root, 'oversize', 'pack');
+    fs.mkdirSync(oversizePack, { recursive: true });
+    fs.writeFileSync(path.join(oversizePack, 'too-big.bin'), '0123456789abcdef');
+    await assert.rejects(
+      () =>
+        executeLocalImportAsync({
+          folderRoot: project,
+          parentPath: '',
+          items: [{ sourcePath: oversizePack, overwrite: true }],
+          signal: new AbortController().signal,
+          deps: { maxFileBytes: 8 },
+        }),
+      (err: unknown) => (err as { code?: string })?.code === 'LIMIT_FILE_SIZE',
+    );
+    assert.equal(fs.readFileSync(path.join(project, 'pack', 'nested', 'fresh.md'), 'utf8'), 'fresh');
+    assert.equal(
+      fs.readdirSync(project).some((name) => name.startsWith('.sb-import-')),
+      false,
+    );
+
+    // Kind mismatch (file replacing folder or folder replacing file) is refused.
+    const fileNamedPack = path.join(root, 'file-mismatch', 'pack');
+    fs.mkdirSync(path.dirname(fileNamedPack), { recursive: true });
+    fs.writeFileSync(fileNamedPack, 'not a dir');
+    await assert.rejects(
+      () =>
+        executeLocalImportAsync({
+          folderRoot: project,
+          parentPath: '',
+          items: [{ sourcePath: fileNamedPack, overwrite: true }],
+          signal: new AbortController().signal,
+        }),
+      (err: unknown) => (err as { code?: string })?.code === 'KIND_MISMATCH',
+    );
+    assert.equal(fs.statSync(path.join(project, 'pack')).isDirectory(), true);
+
+    const dirNamedDraft = path.join(root, 'dir-mismatch', 'draft.md');
+    fs.mkdirSync(dirNamedDraft, { recursive: true });
+    await assert.rejects(
+      () =>
+        executeLocalImportAsync({
+          folderRoot: project,
+          parentPath: '',
+          items: [{ sourcePath: dirNamedDraft, overwrite: true }],
+          signal: new AbortController().signal,
+        }),
+      (err: unknown) => (err as { code?: string })?.code === 'KIND_MISMATCH',
+    );
+    assert.equal(fs.readFileSync(path.join(project, 'draft.md'), 'utf8'), 'new draft');
+
+    // Self-overwrite is refused without touching the file.
+    await assert.rejects(
+      () =>
+        executeLocalImportAsync({
+          folderRoot: project,
+          parentPath: '',
+          items: [{ sourcePath: path.join(project, 'draft.md'), overwrite: true }],
+          signal: new AbortController().signal,
+        }),
+      (err: unknown) => (err as { code?: string })?.code === 'SELF_OVERWRITE',
+    );
+    assert.equal(fs.readFileSync(path.join(project, 'draft.md'), 'utf8'), 'new draft');
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('multipart /api/upload replaces explicitly overwritten files and folders while keeping non-overwritten collisions renamed', async (t) => {
+  const testHome = fs.mkdtempSync(path.join(os.tmpdir(), 'stashbase-upload-overwrite-'));
+  const previous = new Map(['HOME', 'USERPROFILE', 'LOCALAPPDATA', 'STASHBASE_LOCAL_DATA_ROOT']
+    .map((name) => [name, process.env[name]]));
+  let server: HttpServer | undefined;
+  let closeStateDb: (() => void) | undefined;
+  t.after(async () => {
+    if (server?.listening) await new Promise<void>((resolve) => server?.close(() => resolve()));
+    closeStateDb?.();
+    for (const [name, value] of previous) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
+    fs.rmSync(testHome, { recursive: true, force: true });
+  });
+
+  process.env.HOME = testHome;
+  process.env.USERPROFILE = testHome;
+  process.env.LOCALAPPDATA = path.join(testHome, 'LocalAppData');
+  process.env.STASHBASE_LOCAL_DATA_ROOT = path.join(testHome, 'data');
+
+  const [{ default: express }, folder, upload, stateDb] = await Promise.all([
+    import('express'),
+    import('./folder.ts'),
+    import('./routes/upload.ts'),
+    import('./state-db.ts'),
+  ]);
+  closeStateDb = stateDb.closeStateDb;
+
+  const project = path.join(testHome, 'Library');
+  fs.mkdirSync(path.join(project, 'pack'), { recursive: true });
+  fs.writeFileSync(path.join(project, 'replace.md'), 'v1');
+  fs.writeFileSync(path.join(project, 'keep.md'), 'original');
+  fs.writeFileSync(path.join(project, 'pack', 'old.md'), 'old');
+  await folder.openProjectFolder(project);
+
+  const app = express();
+  upload.mount(app);
+  server = app.listen(0, '127.0.0.1');
+  await new Promise<void>((resolve, reject) => {
+    server?.once('listening', resolve);
+    server?.once('error', reject);
+  });
+  const address = server.address();
+  assert.ok(address && typeof address === 'object');
+
+  const body = new FormData();
+  body.set('folder', project);
+  body.append('overwrite', 'replace.md');
+  body.append('overwrite', 'pack');
+  body.append('files', new Blob(['v2']), 'replace.md');
+  body.append('paths', 'replace.md');
+  body.append('files', new Blob(['second']), 'keep.md');
+  body.append('paths', 'keep.md');
+  body.append('files', new Blob(['fresh']), 'pack/new.md');
+  body.append('paths', 'pack/new.md');
+
+  const response = await fetch(`http://127.0.0.1:${address.port}/api/upload`, { method: 'POST', body });
+  const rawBody = await response.text();
+  assert.equal(response.status, 200, rawBody);
+  const payload = JSON.parse(rawBody) as { files: Array<{ file: string; error?: string }> };
+  assert.deepEqual(payload.files, [
+    { file: 'replace.md' },
+    { file: 'keep-2.md' },
+    { file: 'pack/new.md' },
+  ]);
+  assert.equal(fs.readFileSync(path.join(project, 'replace.md'), 'utf8'), 'v2');
+  assert.equal(fs.readFileSync(path.join(project, 'keep.md'), 'utf8'), 'original');
+  assert.equal(fs.readFileSync(path.join(project, 'keep-2.md'), 'utf8'), 'second');
+  assert.equal(fs.existsSync(path.join(project, 'pack', 'old.md')), false);
+  assert.equal(fs.readFileSync(path.join(project, 'pack', 'new.md'), 'utf8'), 'fresh');
 });

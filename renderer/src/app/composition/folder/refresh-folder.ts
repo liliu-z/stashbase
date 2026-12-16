@@ -14,6 +14,8 @@ import type { SourceReference } from '@/shared/domain/source-reference';
 export interface FolderRefreshTargets {
   /** Reload the open documents behind these sources. */
   readonly documents?: readonly SourceReference[] | undefined;
+  /** Reload open documents located inside these folder-relative prefixes. */
+  readonly documentPrefixes?: readonly string[] | undefined;
   /** Re-read the folder's file listing. */
   readonly listing: boolean;
   /** Re-read the folder's scheduled tasks (for example after renames/deletes). */
@@ -40,5 +42,11 @@ export function refreshFolder(
   if (targets.status) void refreshFolderStatus(queryClient, folderPath);
   if (targets.search) void refreshFolderSearch(queryClient, folderPath);
   if (targets.scheduledTasks) void refreshScheduledTasks(queryClient, folderPath);
-  if (targets.documents) refreshDocumentSources(queryClient, targets.documents);
+  if (targets.documents || targets.documentPrefixes?.length) {
+    refreshDocumentSources(
+      queryClient,
+      targets.documents ?? [],
+      targets.documentPrefixes?.map((prefix) => ({ folderPath, prefix })),
+    );
+  }
 }
