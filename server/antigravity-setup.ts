@@ -81,10 +81,19 @@ export type AntigravityAuthState =
   | { state: 'configuration-error'; reason: string }
   | { state: 'unknown' };
 
-/** Classify one `agy --output-format json -p /usage` run. A refusal that
- * names missing sign-in is signed out; an eligibility refusal means the
- * account signed in but cannot be used; any other failure is not evidence
- * either way and stays a failed check. */
+/** Allow cold-start security scans (e.g. Windows Defender on a fresh binary)
+ * without spuriously falling back to blocking legacy probes. */
+const HELP_PROBE_TIMEOUT_MS = 15_000;
+/** Keep large JSON usage/help payloads intact instead of truncating opening braces. */
+const PROBE_MAX_OUTPUT_CHARS = 64 * 1024;
+/** Brief graceful exit window after ACP `authenticate` succeeds so the CLI can
+ * flush saved credentials before forced termination (`taskkill /F` on Windows). */
+const AUTH_EXIT_GRACE_MS = 1_500;
+
+/** Classify one `agy usage --output-format json` (or legacy `-p /usage`) run.
+ * Only an explicit JSON `status: "SUCCESS"` with exit 0 is positive evidence of
+ * sign-in; empty or non-JSON exit-0 output (such as an IDE launcher shim) stays
+ * `unknown` so setup never reports a false ready state. */
 export function antigravityAuthState(result: ProbeResult): AntigravityAuthState {
   const output = `${result.stdout}\n${result.stderr}`;
   const envelope = lastJsonObject(result.stdout);
@@ -97,22 +106,28 @@ export function antigravityAuthState(result: ProbeResult): AntigravityAuthState 
   if (result.status === 0 && status === 'SUCCESS') return { state: 'signed-in' };
   if (REFUSED.test(output)) return { state: 'refused', reason: providerSentence(error || output) };
   if (SIGNED_OUT.test(output)) return { state: 'signed-out' };
-  if (result.status !== 0) return { state: 'unknown' };
-  return status && status !== 'SUCCESS' ? { state: 'unknown' } : { state: 'signed-in' };
+  return { state: 'unknown' };
 }
 
 export async function antigravityIsAuthenticated(executable: string, signal?: AbortSignal): Promise<boolean> {
   const env = agentCliEnv({}, [commandDir(executable)]);
-  const help = await probeAgentCommand(executable, ['--help'], { env, signal, timeoutMs: 5000 }).catch(() => {
+  const help = await probeAgentCommand(executable, ['--help'], {
+    env, signal, timeoutMs: HELP_PROBE_TIMEOUT_MS, maxOutputChars: PROBE_MAX_OUTPUT_CHARS,
+  }).catch(() => {
     signal?.throwIfAborted();
     return undefined;
   });
+  const helpOutput = `${help?.stdout ?? ''}\n${help?.stderr ?? ''}`;
+  const hasUsage = /^\s+usage\s+\S/m.test(helpOutput);
+  const hasAcp = /^\s+acp\s+\S/m.test(helpOutput);
   // The standalone usage subcommand reports signed out without starting OAuth.
   // Older CLIs only have the read-only slash command in print mode.
-  const usage = /^\s+usage\s+\S/m.test(`${help?.stdout ?? ''}\n${help?.stderr ?? ''}`)
+  const usage = hasUsage
     ? ['usage', '--output-format', 'json']
     : ['--output-format', 'json', '-p', '/usage'];
-  const result = await probeAgentCommand(executable, usage, { env, signal, timeoutMs: 60_000 }).catch((error: unknown) => {
+  const result = await probeAgentCommand(executable, usage, {
+    env, signal, timeoutMs: 60_000, maxOutputChars: PROBE_MAX_OUTPUT_CHARS,
+  }).catch((error: unknown) => {
     signal?.throwIfAborted();
     if (error instanceof Error) {
       const stdout = 'stdout' in error && typeof error.stdout === 'string' ? error.stdout : '';
@@ -135,6 +150,11 @@ export async function antigravityIsAuthenticated(executable: string, signal?: Ab
       exitCode: result.status, stdout: redactLoginOutput(result.stdout), stderr: redactLoginOutput(result.stderr),
     });
   }
+  // A non-CLI launcher (such as an IDE `agy.cmd` shim on Windows) can exit 0
+  // without advertising `usage`/`acp` or returning a JSON status envelope.
+  if (result.status === 0 && !lastJsonObject(result.stdout) && help?.status === 0 && !hasUsage && !hasAcp) {
+    throw new AgentBrowserSignInUnsupportedError(BROWSER_SIGN_IN_UNSUPPORTED);
+  }
   const output = loginOutputDetail(`${result.stdout}\n${result.stderr}`);
   throw new Error(`Could not check Antigravity sign-in using ${executable} (exit ${result.status ?? 'unknown'}${output ? `: ${output}` : ''}).`);
 }
@@ -153,13 +173,17 @@ const BROWSER_SIGN_IN_UNSUPPORTED = 'Update Antigravity to use browser sign-in f
 
 export async function antigravityHasAcp(executable: string, signal: AbortSignal): Promise<boolean> {
   const env = agentCliEnv({}, [commandDir(executable)]);
-  const { status, stdout, stderr } = await probeAgentCommand(executable, ['--help'], { env, signal, timeoutMs: 5000 });
+  const { status, stdout, stderr } = await probeAgentCommand(executable, ['--help'], {
+    env, signal, timeoutMs: HELP_PROBE_TIMEOUT_MS, maxOutputChars: PROBE_MAX_OUTPUT_CHARS,
+  });
   return status === 0 && /^\s+acp\s+\S/m.test(`${stdout}\n${stderr}`);
 }
 
 async function antigravitySupportsAcpLogFile(executable: string, signal: AbortSignal): Promise<boolean> {
   const env = agentCliEnv({}, [commandDir(executable)]);
-  const help = await probeAgentCommand(executable, ['acp', '--help'], { env, signal, timeoutMs: 5000 }).catch(() => {
+  const help = await probeAgentCommand(executable, ['acp', '--help'], {
+    env, signal, timeoutMs: HELP_PROBE_TIMEOUT_MS, maxOutputChars: PROBE_MAX_OUTPUT_CHARS,
+  }).catch(() => {
     signal.throwIfAborted();
     return undefined;
   });
@@ -236,6 +260,7 @@ export async function loginToAntigravity(
   } catch (error) {
     bounded.throwIfAborted();
     if (error instanceof AgentConfigurationError ||
+        error instanceof AgentBrowserSignInUnsupportedError ||
         (error instanceof AgentAccountRefusedError && !options.enterprise)) throw error;
   }
 
@@ -341,9 +366,11 @@ export async function loginToAntigravity(
     if (bounded.aborted) onAbort();
     else request(1, 'initialize', { protocolVersion: 1, clientCapabilities: {} });
   });
+  let authenticated = false;
   try {
     await Promise.race([response, completion.then((error) => { throw error; })]);
     bounded.throwIfAborted();
+    authenticated = true;
     // ACP confirms authorization. The coordinator checks provider readiness
     // before it writes MCP configuration or releases a pending send.
   } catch (error) {
@@ -355,6 +382,18 @@ export async function loginToAntigravity(
     clearTimeout(handshake);
     clearTimeout(logPollTimer);
     if (onAbort) bounded.removeEventListener('abort', onAbort);
+    if (authenticated && !exited) {
+      try { child.stdin.end(); } catch { /* stdin already closed */ }
+      let graceTimer: ReturnType<typeof setTimeout> | undefined;
+      await Promise.race([
+        completion,
+        new Promise<void>((resolve) => {
+          graceTimer = setTimeout(resolve, AUTH_EXIT_GRACE_MS);
+          graceTimer.unref?.();
+        }),
+      ]);
+      clearTimeout(graceTimer);
+    }
     if (!exited) terminateExtractorTree(child);
     await completion;
     stdout.close();

@@ -121,6 +121,7 @@ export async function readAntigravityModelCatalog(timeoutMs = 60_000): Promise<{
   if (!executable) throw new Error('Antigravity CLI not found.');
   const run = (args: string[]) => probeAgentCommand(executable, args, {
     timeoutMs,
+    maxOutputChars: 64 * 1024,
     env: agentCliEnv({}, [commandDir(executable)]),
   });
   // Each `agy` run starts its own backend, so the two reads go side by side.

@@ -379,6 +379,7 @@ export class AgentBootstrapCoordinator {
         this.fail(id, action, 'authentication', 'authentication-check-failed', error, undefined, 'reset-provider');
         return false;
       }
+      if (error instanceof AgentBrowserSignInUnsupportedError) throw error;
       // Antigravity's check asks Google. Offer login for an unanswered check
       // only if its CLI actually runs; a broken launcher needs bootstrap just
       // like Claude and Codex, otherwise first-send would keep retrying login.

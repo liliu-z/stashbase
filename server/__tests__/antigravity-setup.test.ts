@@ -116,6 +116,11 @@ test('the sign-in check tells signed out, refused, and unknown apart', () => {
   assert.deepEqual(antigravityAuthState({ status: 0, stdout: '{"status":"ERROR","error":"Not signed in"}', stderr: '' }), { state: 'signed-out' });
   assert.deepEqual(antigravityAuthState({ status: 3, stdout: '', stderr: 'AGY_ERROR: {"short_error":"deadline exceeded"}' }), { state: 'unknown' });
   assert.deepEqual(antigravityAuthState({ status: 0, stdout: '{"status":"ERROR","error":"backend unavailable"}', stderr: '' }), { state: 'unknown' });
+  for (const ambiguous of [
+    { status: 0, stdout: '', stderr: '' },
+    { status: 0, stdout: 'Antigravity IDE 1.9.0\n', stderr: '' },
+    { status: 0, stdout: '{}', stderr: '' },
+  ]) assert.deepEqual(antigravityAuthState(ambiguous), { state: 'unknown' });
   // Recorded from agy 1.4.0 for a signed-in account outside the available regions.
   const refusal = 'Your current account is not eligible for Gemini Code Assist for individuals because it is not currently available in your location.';
   const chain = `/usage failed: retrieving quota summary: failed to retrieve user quota summary: PERMISSION_DENIED (code 403): ${refusal}`;
@@ -124,6 +129,108 @@ test('the sign-in check tells signed out, refused, and unknown apart', () => {
     stdout: JSON.stringify({ conversation_id: '', status: 'ERROR', response: '', error: chain }),
     stderr: `error: ${chain}`,
   }), { state: 'refused', reason: refusal });
+});
+
+test('exit-0 non-JSON launcher output never fakes Antigravity sign-in and routes IDE shims to Update', async (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'stashbase-agy-ide-shim-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const installedNative = path.join(root, 'native-installed');
+  const script = path.join(root, 'shim.cjs');
+  fs.writeFileSync(script, `
+const fs = require('node:fs');
+const args = process.argv.slice(2);
+if (args[0] === '--version') { console.log('1.9.0'); process.exit(0); }
+if (!fs.existsSync(${JSON.stringify(installedNative)})) {
+  if (args[0] === '--help') { console.log('Antigravity IDE launcher\\n  --new-window   Open a new window'); process.exit(0); }
+  // IDE launchers ignore unknown CLI flags and exit 0 with no JSON envelope.
+  process.exit(0);
+}
+if (args[0] === '--help') { console.log('Available subcommands:\\n  acp    Start the ACP server\\n  usage  Show account quota usage'); process.exit(0); }
+if (args[0] === 'usage') { console.error('Error: Please sign in to view account usage.'); process.exit(1); }
+process.exit(1);
+`);
+  const executable = path.join(root, process.platform === 'win32' ? 'agy.cmd' : 'agy');
+  fs.writeFileSync(executable, process.platform === 'win32'
+    ? `@"${process.execPath}" "${script}" %*\r\n`
+    : `#!/bin/sh\nexec '${process.execPath}' '${script}' "$@"\n`, { mode: 0o755 });
+  let configured = 0;
+  let installed = 0;
+  const coordinator = new AgentBootstrapCoordinator({
+    resolveExecutable: () => executable,
+    resolveNativeExecutable: () => executable,
+    installRuntime: async () => {
+      installed++;
+      fs.writeFileSync(installedNative, '');
+    },
+    verifyExecutable: (_id, selected, signal) => verifyAgentExecutable(selected, 'Antigravity', process.env, 5000, signal),
+    isAuthenticated: (_id, selected, signal) => antigravityIsAuthenticated(selected, signal),
+    login: (_id, selected, signal, options) => loginToAntigravity(selected, signal, options),
+    configureMcp: () => { configured++; },
+    consumeFailure: () => false,
+  });
+
+  coordinator.begin('antigravity');
+  const first = await coordinator.wait('antigravity');
+  assert.equal(first.phase, 'failed');
+  assert.equal(first.failure?.stage, 'authentication');
+  assert.equal(first.failure?.code, 'authentication-check-failed');
+  assert.equal(first.failure?.retryAction, 'update');
+  assert.equal(configured, 0, 'MCP must never be configured after a false exit-0 probe');
+
+  coordinator.update('antigravity');
+  const updated = await coordinator.wait('antigravity');
+  assert.equal(installed, 1);
+  assert.equal(updated.phase, 'failed');
+  assert.equal(updated.failure?.code, 'authentication-required');
+  assert.equal(updated.failure?.retryAction, 'login');
+  assert.equal(configured, 0);
+});
+
+test('large signed-in JSON envelopes survive probe capture while empty exit-0 CLI output fails closed', async (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'stashbase-agy-probe-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const modeFile = path.join(root, 'mode');
+  const script = path.join(root, 'probe.cjs');
+  fs.writeFileSync(script, `
+const fs = require('node:fs');
+const args = process.argv.slice(2);
+if (args[0] === '--help') { console.log('Available subcommands:\\n  acp    Start the ACP server\\n  usage  Show account quota usage'); process.exit(0); }
+const mode = fs.readFileSync(${JSON.stringify(modeFile)}, 'utf8').trim();
+if (mode === 'large') {
+  console.log(JSON.stringify({ status: 'SUCCESS', command: { name: 'usage' }, response: 'x'.repeat(5500) }));
+  process.exit(0);
+}
+if (mode === 'empty') {
+  process.exit(0);
+}
+`);
+  const executable = path.join(root, process.platform === 'win32' ? 'agy.cmd' : 'agy');
+  fs.writeFileSync(executable, process.platform === 'win32'
+    ? `@"${process.execPath}" "${script}" %*\r\n`
+    : `#!/bin/sh\nexec '${process.execPath}' '${script}' "$@"\n`, { mode: 0o755 });
+
+  fs.writeFileSync(modeFile, 'large');
+  assert.equal(await antigravityIsAuthenticated(executable), true);
+
+  fs.writeFileSync(modeFile, 'empty');
+  await assert.rejects(antigravityIsAuthenticated(executable), /Could not check Antigravity sign-in/);
+});
+
+test('Antigravity browser sign-in lets the ACP process exit cleanly on stdin EOF before forcing termination', async (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'stashbase-agy-grace-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const flushed = path.join(root, 'credentials-flushed');
+  const executable = browserSignInFixture(t, `
+    reply(request.id, {result:{}});
+    process.stdin.on('end', () => {
+      setTimeout(() => {
+        require('node:fs').writeFileSync(${JSON.stringify(flushed)}, 'ok');
+        process.exit(0);
+      }, 80);
+    });
+  `);
+  await loginToAntigravity(executable, new AbortController().signal, { reauthenticate: true });
+  assert.equal(fs.readFileSync(flushed, 'utf8'), 'ok');
 });
 
 test('a refused account fails setup as refused, not as a failed sign-in check', async () => {
