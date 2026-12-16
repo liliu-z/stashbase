@@ -8,7 +8,7 @@ import { spawn } from 'node:child_process';
 import type { NativeAgentId } from './agent-runtime-paths.ts';
 import { probeAgentCommand } from './agent-probe.ts';
 import { agentCliLaunch } from './agent-cli-launch.ts';
-import { AgentAuthenticationRequiredError, loginOutputDetail } from './agent-setup-diagnostic.ts';
+import { AgentAuthenticationRequiredError, loginOutputDetail, redactLoginOutput } from './agent-setup-diagnostic.ts';
 import { classifyAgentTurnFailure } from './agent-turn-failure.ts';
 import { agentCliEnv, commandDir } from './agent-cli.ts';
 import { NATIVE_AGENTS } from './native-agents.ts';
@@ -18,9 +18,121 @@ import type { AgentLoginOptions } from './agent-bootstrap-coordinator.ts';
 
 const AGENT_LOGIN_TIMEOUT_MS = 10 * 60_000;
 const AGENT_LOGIN_POLL_MS = 3_000;
+/** Keep large JSON auth status payloads intact instead of truncating opening braces. */
+const AUTH_PROBE_MAX_OUTPUT_CHARS = 64 * 1024;
+/** Brief graceful exit window once status confirms sign-in so the CLI can flush
+ * credentials and finish its browser response before forced termination. */
+const AUTH_EXIT_GRACE_MS = 1_500;
+
+const ANSI_ESCAPE = /\u001b\[[0-?]*[ -/]*[@-~]|\u001b\][^\u0007\u001b]*(?:\u0007|\u001b\\)/g;
+const CODEX_SIGNED_OUT = /\bnot logged in\b/i;
+const CODEX_SIGNED_IN_LINE = /^\s*(?:[✓✔•*>-]\s*)?logged in(?:\b|$)/im;
+const LOGIN_ABORTED_OR_FAILED =
+  /\b(?:(?:sign[- ]?in|login|authentication|oauth)\s+(?:was\s+)?(?:cancelled|canceled|aborted|failed|denied|rejected|error)|authentication_error|access_denied)\b/i;
+const ALREADY_SIGNED_IN = /\balready (?:logged|signed) in\b/i;
+
+export type NativeAgentAuthState =
+  | { state: 'signed-in' }
+  | { state: 'signed-out' }
+  | { state: 'auth-expired' }
+  | { state: 'unknown' };
+
+type AuthProbeResult = { status: number | null; stdout: string; stderr: string };
 
 function agentLabel(id: NativeAgentId): string {
   return NATIVE_AGENTS[id].label;
+}
+
+function stripAnsi(text: string): string {
+  return text.replace(ANSI_ESCAPE, '');
+}
+
+function parsePlainJsonObject(candidate: string): Record<string, unknown> | null {
+  if (!candidate.startsWith('{')) return null;
+  try {
+    const parsed: unknown = JSON.parse(candidate);
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+      return parsed as Record<string, unknown>;
+    }
+  } catch {
+    // Not a complete JSON object.
+  }
+  return null;
+}
+
+/** Extract the last JSON object from CLI output (single-line or pretty-printed),
+ * returning both the parsed object and any surrounding non-JSON diagnostic text. */
+function extractJsonObject(text: string): { object: Record<string, unknown>; rest: string } | null {
+  const trimmed = text.trim();
+  const whole = parsePlainJsonObject(trimmed);
+  if (whole) return { object: whole, rest: '' };
+
+  const lines = text.split(/\r?\n/);
+  for (let i = lines.length - 1; i >= 0; i--) {
+    const line = lines[i]!.trim();
+    const parsed = parsePlainJsonObject(line);
+    if (parsed) {
+      const rest = [...lines.slice(0, i), ...lines.slice(i + 1)].join('\n');
+      return { object: parsed, rest };
+    }
+  }
+
+  let end = -1;
+  for (let i = lines.length - 1; i >= 0; i--) {
+    const trimmedLine = lines[i]!.trim();
+    if (end === -1 && trimmedLine.endsWith('}')) end = i;
+    if (end !== -1 && trimmedLine.startsWith('{')) {
+      const block = lines.slice(i, end + 1).join('\n').trim();
+      const parsed = parsePlainJsonObject(block);
+      if (parsed) {
+        const rest = [...lines.slice(0, i), ...lines.slice(end + 1)].join('\n');
+        return { object: parsed, rest };
+      }
+    }
+  }
+  return null;
+}
+
+/** Classify one `claude auth status` or `codex login status` probe.
+ * Only explicit positive evidence with exit 0 counts as `signed-in`; empty,
+ * help, or non-CLI launcher exit-0 output stays `unknown` so setup never
+ * reports a false ready state. */
+export function nativeAgentAuthState(
+  id: Exclude<NativeAgentId, 'antigravity'>,
+  result: AuthProbeResult,
+): NativeAgentAuthState {
+  const stdoutClean = stripAnsi(result.stdout);
+  const stderrClean = stripAnsi(result.stderr);
+  if (id === 'claude') {
+    const stdoutExtracted = extractJsonObject(stdoutClean);
+    const stderrExtracted = stdoutExtracted ? null : extractJsonObject(stderrClean);
+    const extracted = stdoutExtracted ?? stderrExtracted;
+    const envelope = extracted?.object;
+    const loggedIn = typeof envelope?.loggedIn === 'boolean' ? envelope.loggedIn : undefined;
+    // Keep JSON metadata fields (such as file paths or account IDs) out of
+    // error-pattern matching so digits like `401` in a path never fake 401.
+    const errorField = typeof envelope?.error === 'string' ? envelope.error : '';
+    const diagnosticText = extracted
+      ? [
+          stdoutExtracted ? stdoutExtracted.rest : stdoutClean,
+          stderrExtracted ? stderrExtracted.rest : stderrClean,
+          errorField,
+        ].join('\n').replace(/\s+/g, ' ').trim()
+      : `${stdoutClean}\n${stderrClean}`.replace(/\s+/g, ' ').trim();
+    if (classifyAgentTurnFailure(diagnosticText) === 'auth-expired') return { state: 'auth-expired' };
+    if (result.status === 0 && loggedIn === true) return { state: 'signed-in' };
+    if (loggedIn === false) return { state: 'signed-out' };
+    return { state: 'unknown' };
+  }
+
+  const rawClean = `${stdoutClean}\n${stderrClean}`;
+  const normalized = rawClean.replace(/\s+/g, ' ').trim();
+  const signedOut = CODEX_SIGNED_OUT.test(normalized);
+  const authCheckText = signedOut ? normalized.replace(/\bnot logged in\b/gi, '') : normalized;
+  if (classifyAgentTurnFailure(authCheckText) === 'auth-expired') return { state: 'auth-expired' };
+  if (signedOut) return { state: 'signed-out' };
+  if (result.status === 0 && CODEX_SIGNED_IN_LINE.test(rawClean)) return { state: 'signed-in' };
+  return { state: 'unknown' };
 }
 
 /** Ask the selected CLI before declaring readiness; this never starts login. */
@@ -32,24 +144,24 @@ export async function agentIsAuthenticated(
     timeoutMs: 20_000,
     signal,
     env: agentCliEnv({}, [commandDir(executable)]),
+    maxOutputChars: AUTH_PROBE_MAX_OUTPUT_CHARS,
   });
-  const output = `${result.stdout}\n${result.stderr}`.replace(/\s+/g, ' ').trim();
-  if (result.status === 0) return true;
-  const signedOutMarker = id === 'claude' ? /"loggedIn"\s*:\s*false/g : /not logged in/gi;
-  const signedOut = result.status === 1 && signedOutMarker.test(output);
+  const auth = nativeAgentAuthState(id, result);
+  if (auth.state === 'signed-in') return true;
+  if (auth.state === 'signed-out') return false;
+  const output = loginOutputDetail(`${result.stdout}\n${result.stderr}`);
   const termination = result.status !== null
     ? `exit ${result.status}`
     : result.signal
       ? `signal ${result.signal}`
       : 'exit unknown';
-  const detail = `using ${executable} (${termination}${output ? `: ${output.slice(-800)}` : ''}).`;
+  const detail = `using ${executable} (${termination}${output ? `: ${output}` : ''}).`;
   // Read only completed probe output, never a launch/timeout error or the
   // executable path. The ordinary signed-out marker is not a refusal, but
   // cannot hide an explicit rejected credential elsewhere in the output.
-  if (classifyAgentTurnFailure(signedOut ? output.replace(signedOutMarker, '') : output) === 'auth-expired') {
+  if (auth.state === 'auth-expired') {
     throw new AgentAuthenticationRequiredError(`${agentLabel(id)} sign-in was rejected. Sign in again.\nStatus ${detail}`);
   }
-  if (signedOut) return false;
   throw new Error(`Could not check ${agentLabel(id)} sign-in ${detail}`);
 }
 
@@ -81,6 +193,21 @@ export interface AgentLoginLimits {
   isAuthenticated: (id: NativeAgentId, executable: string, signal: AbortSignal) => Promise<boolean>;
   pollMs: number;
   timeoutMs: number;
+  exitGraceMs: number;
+}
+
+/** Reject an exit-0 login run whose own output explicitly reports cancellation,
+ * rejection, or (during reauthentication) skipping login due to stale credentials. */
+function loginExitZeroRefusal(output: string, reauthenticate: boolean): string | null {
+  const clean = redactLoginOutput(output).replace(/\s+/g, ' ').trim();
+  if (!clean) return null;
+  if (reauthenticate && ALREADY_SIGNED_IN.test(clean)) {
+    return 'sign-in kept the previously rejected credentials instead of starting a new sign-in.';
+  }
+  if (LOGIN_ABORTED_OR_FAILED.test(clean)) {
+    return 'sign-in did not complete.';
+  }
+  return null;
 }
 
 /** Run the Agent's own browser-based login. The selected CLI opens the provider
@@ -153,7 +280,18 @@ export async function loginToAgent(
       if (exited || signal.aborted) return;
       if (await signedIn()) {
         confirmed = true;
-        terminateInstallerTree(child);
+        if (!exited) {
+          let graceTimer: ReturnType<typeof setTimeout> | undefined;
+          await Promise.race([
+            closed,
+            new Promise<void>((resolve) => {
+              graceTimer = setTimeout(resolve, overrides.exitGraceMs ?? AUTH_EXIT_GRACE_MS);
+              graceTimer.unref?.();
+            }),
+          ]);
+          clearTimeout(graceTimer);
+        }
+        if (!exited) terminateInstallerTree(child);
         return;
       }
     }
@@ -161,7 +299,16 @@ export async function loginToAgent(
   try {
     const [code] = await Promise.all([completion, poll().catch(() => {})]);
     if (signal.aborted) throw new Error(`${label} sign-in was cancelled.`);
-    if (confirmed || code === 0) return;
+    if (confirmed) return;
+    if (code === 0) {
+      const refusal = loginExitZeroRefusal(output, options.reauthenticate === true);
+      if (!refusal) return;
+      const detail = loginOutputDetail(output);
+      throw Object.assign(new Error(detail ? `${label} ${refusal}\nLast output: ${detail}` : `${label} ${refusal}`), {
+        exitCode: code,
+        stderr: detail,
+      });
+    }
     // The browser step may have finished although the CLI did not exit cleanly.
     if (!timedOut && watch && await signedIn()) return;
     const detail = loginOutputDetail(output);

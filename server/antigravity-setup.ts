@@ -3,7 +3,8 @@
  *
  * The read-only usage command checks the cached sign-in without a turn.
  * The CLI owns the browser OAuth request, loopback callback and credential
- * storage. StashBase starts that request through ACP without a terminal.
+ * storage. Modern Antigravity CLIs expose `agy login` for direct Google OAuth
+ * without a terminal; older CLIs and enterprise flows fall back to ACP.
  */
 import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
@@ -169,14 +170,29 @@ function providerSentence(text: string): string {
 
 const AUTHORIZATION_PREFIX = 'Open the following link to authenticate the ACP server: ';
 const LOG_BROWSER_PREFIX = 'Opening browser for Google sign-in: ';
+const ALREADY_SIGNED_IN = /\balready (?:logged|signed) in\b/i;
 const BROWSER_SIGN_IN_UNSUPPORTED = 'Update Antigravity to use browser sign-in from StashBase.';
 
-export async function antigravityHasAcp(executable: string, signal: AbortSignal): Promise<boolean> {
+async function antigravityCapabilities(
+  executable: string,
+  signal: AbortSignal,
+): Promise<{ hasLogin: boolean; hasLogout: boolean; hasAcp: boolean }> {
   const env = agentCliEnv({}, [commandDir(executable)]);
   const { status, stdout, stderr } = await probeAgentCommand(executable, ['--help'], {
     env, signal, timeoutMs: HELP_PROBE_TIMEOUT_MS, maxOutputChars: PROBE_MAX_OUTPUT_CHARS,
   });
-  return status === 0 && /^\s+acp\s+\S/m.test(`${stdout}\n${stderr}`);
+  if (status !== 0) return { hasLogin: false, hasLogout: false, hasAcp: false };
+  const output = `${stdout}\n${stderr}`;
+  return {
+    hasLogin: /^\s+login\s+\S/m.test(output),
+    hasLogout: /^\s+logout\s+\S/m.test(output),
+    hasAcp: /^\s+acp\s+\S/m.test(output),
+  };
+}
+
+export async function antigravityHasAcp(executable: string, signal: AbortSignal): Promise<boolean> {
+  const caps = await antigravityCapabilities(executable, signal);
+  return caps.hasLogin || caps.hasAcp;
 }
 
 async function antigravitySupportsAcpLogFile(executable: string, signal: AbortSignal): Promise<boolean> {
@@ -213,11 +229,17 @@ function validatedLoopbackOnboardingUrl(address: string): string | undefined {
   if (!url || url.protocol !== 'http:' || !url.port || !isLoopbackHost(url.hostname)) return undefined;
   if (url.username || url.password || url.hash) return undefined;
   if (url.pathname !== '/onboarding') return undefined;
+  // agy 1.5.32's local HTTP ACP onboarding server omits /connect-websocket,
+  // while its bundled web UI defaults to WebSocket with no HTTP fallback on http:.
+  if (url.searchParams.get('acpOnboarding') === '1' && !url.searchParams.has('useWebSocket')) {
+    url.searchParams.set('useWebSocket', 'false');
+    return url.toString();
+  }
   return address;
 }
 
-/** The CLI can print the loopback authorization page on stdio (older agy) or
- * log its local onboarding page to the ACP log file (agy 1.5.30+). */
+/** The CLI can print a direct Google OAuth URL (`agy login` or older `agy acp`)
+ * or log its local onboarding page to the ACP log file (agy 1.5.30+). */
 export function authorizationPage(line: string): string | undefined {
   if (line.startsWith(AUTHORIZATION_PREFIX)) {
     return validatedGoogleOAuthUrl(line.slice(AUTHORIZATION_PREFIX.length).trim());
@@ -226,6 +248,10 @@ export function authorizationPage(line: string): string | undefined {
   if (logIndex !== -1) {
     const address = line.slice(logIndex + LOG_BROWSER_PREFIX.length).trim();
     return validatedGoogleOAuthUrl(address) ?? validatedLoopbackOnboardingUrl(address);
+  }
+  const trimmed = line.trim();
+  if (trimmed.startsWith('https://accounts.google.com/')) {
+    return validatedGoogleOAuthUrl(trimmed);
   }
   return undefined;
 }
@@ -237,6 +263,65 @@ async function oauthMethod(settingsPath = antigravitySettingsPath()): Promise<'o
     return JSON.parse(settings.replace(/^\uFEFF/, '')).auth?.type === 'oauth-business' ? 'oauth-business' : 'oauth-personal';
   } catch {
     return 'oauth-personal';
+  }
+}
+
+async function runAgyLoginSubcommand(
+  executable: string,
+  bounded: AbortSignal,
+  signal: AbortSignal,
+  deadline: AbortSignal,
+  options: AgentLoginOptions,
+): Promise<{ page?: string; detail: string }> {
+  const env = agentCliEnv({}, [commandDir(executable)]);
+  const launch = agentCliLaunch(executable, ['login']);
+  const child = spawn(launch.command, launch.args, {
+    cwd: os.tmpdir(), env, detached: process.platform !== 'win32', windowsHide: true,
+    windowsVerbatimArguments: launch.windowsVerbatimArguments, stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  const stdout = readline.createInterface({ input: child.stdout });
+  const stderr = readline.createInterface({ input: child.stderr });
+  let exited = false;
+  let detail = '';
+  let page: string | undefined;
+  const capture = (line: string) => {
+    if (!page && !bounded.aborted) {
+      page = authorizationPage(line);
+      if (page) options.onSignInUrl?.(page);
+    }
+    detail = loginOutputDetail(`${detail} ${line}`);
+  };
+  stdout.on('line', capture);
+  stderr.on('line', capture);
+  options.onSignInStarted?.();
+
+  let onAbort: (() => void) | undefined;
+  const aborted = new Promise<never>((_, reject) => {
+    onAbort = () => reject(bounded.reason);
+    if (bounded.aborted) onAbort();
+    else bounded.addEventListener('abort', onAbort, { once: true });
+  });
+  const completion = waitForExtractorTree(child).finally(() => { exited = true; });
+
+  try {
+    const code = await Promise.race([completion, aborted]);
+    bounded.throwIfAborted();
+    if (code !== 0) {
+      const reason = `Antigravity browser sign-in failed (exit ${code ?? 'unknown'}).`;
+      throw new Error(detail ? `${reason}\n${detail}` : reason);
+    }
+    return { ...(page ? { page } : {}), detail };
+  } catch (error) {
+    if (signal.aborted) throw signal.reason;
+    if (deadline.aborted) throw new Error('Antigravity sign-in timed out. Retry to open a new browser authorization.');
+    const cause = loginOutputDetail(error instanceof Error ? error.message : String(error));
+    throw new Error(detail && !cause.includes(detail) ? `${cause}\n${detail}` : cause);
+  } finally {
+    if (onAbort) bounded.removeEventListener('abort', onAbort);
+    if (!exited) terminateExtractorTree(child);
+    await completion.catch(() => {});
+    stdout.close();
+    stderr.close();
   }
 }
 
@@ -264,11 +349,32 @@ export async function loginToAntigravity(
         (error instanceof AgentAccountRefusedError && !options.enterprise)) throw error;
   }
 
-  if (!await antigravityHasAcp(executable, bounded)) {
+  const caps = await antigravityCapabilities(executable, bounded);
+  if (!caps.hasLogin && !caps.hasAcp) {
+    throw new AgentBrowserSignInUnsupportedError(BROWSER_SIGN_IN_UNSUPPORTED);
+  }
+  const method = options.enterprise ? 'oauth-business' : await oauthMethod(limits.settingsPath);
+  bounded.throwIfAborted();
+
+  // Prefer the direct `agy login` browser OAuth flow for personal Google
+  // sign-in: it opens accounts.google.com directly with a loopback callback
+  // and avoids the ACP embedded onboarding webview SPA.
+  if (caps.hasLogin && method === 'oauth-personal') {
+    const first = await runAgyLoginSubcommand(executable, bounded, signal, deadline, options);
+    if (options.reauthenticate && !first.page && ALREADY_SIGNED_IN.test(first.detail) && caps.hasLogout) {
+      const env = agentCliEnv({}, [commandDir(executable)]);
+      await probeAgentCommand(executable, ['logout'], { env, signal: bounded, timeoutMs: HELP_PROBE_TIMEOUT_MS }).catch(() => {
+        bounded.throwIfAborted();
+      });
+      await runAgyLoginSubcommand(executable, bounded, signal, deadline, options);
+    }
+    return;
+  }
+
+  if (!caps.hasAcp) {
     throw new AgentBrowserSignInUnsupportedError(BROWSER_SIGN_IN_UNSUPPORTED);
   }
   const supportsLogFile = await antigravitySupportsAcpLogFile(executable, bounded);
-  const method = options.enterprise ? 'oauth-business' : await oauthMethod(limits.settingsPath);
   bounded.throwIfAborted();
   const logDir = supportsLogFile ? await fs.mkdtemp(path.join(os.tmpdir(), 'stashbase-agy-login-')) : undefined;
   const logFile = logDir ? path.join(logDir, 'acp.log') : undefined;

@@ -334,7 +334,11 @@ test('Antigravity requests provider-owned browser sign-in through ACP and checks
 test('Antigravity 1.5.30+ captures its loopback onboarding sign-in URL from the ACP log file and ignores untrusted hosts', async (t) => {
   assert.equal(
     authorizationPage('I1214 22:17:47.157765 84 manager.go:1201] Opening browser for Google sign-in: http://127.0.0.1:57855/onboarding?login=true&acpOnboarding=1'),
-    'http://127.0.0.1:57855/onboarding?login=true&acpOnboarding=1',
+    'http://127.0.0.1:57855/onboarding?login=true&acpOnboarding=1&useWebSocket=false',
+  );
+  assert.equal(
+    authorizationPage('I1214 22:17:47.157765 84 manager.go:1201] Opening browser for Google sign-in: http://127.0.0.1:57855/onboarding?login=true&acpOnboarding=1&useWebSocket=true'),
+    'http://127.0.0.1:57855/onboarding?login=true&acpOnboarding=1&useWebSocket=true',
   );
   assert.equal(
     authorizationPage('I1214 22:17:47.157765 84 manager.go:1201] Opening browser for Google sign-in: http://untrusted.example:57855/onboarding?login=true'),
@@ -373,7 +377,85 @@ require('node:readline').createInterface({input: process.stdin}).on('line', line
     reauthenticate: true,
     onSignInUrl: (url) => pages.push(url),
   }, { isAuthenticated: async () => false });
-  assert.deepEqual(pages, [onboardingUrl]);
+  assert.deepEqual(pages, [`${onboardingUrl}&useWebSocket=false`]);
+});
+
+test('modern Antigravity prefers direct `agy login` OAuth over ACP onboarding, supports cancel and reauth logout', async (t) => {
+  assert.equal(authorizationPage(`  ${googleSignInPage}  `), googleSignInPage);
+  assert.equal(authorizationPage('  https://untrusted.example/o/oauth2/auth?response_type=code&state=1&redirect_uri=http%3A%2F%2Flocalhost%3A1234%2Fcb  '), undefined);
+
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'stashbase-agy-direct-login-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const loggedOut = path.join(root, 'logged-out');
+  const modeFile = path.join(root, 'mode');
+  const script = path.join(root, 'fixture.cjs');
+  fs.writeFileSync(script, `
+const fs = require('node:fs');
+const args = process.argv.slice(2);
+if (args[0] === '--help') {
+  console.log('Available subcommands:\\n  acp     Start the ACP server\\n  login   Sign in to your account\\n  logout  Sign out and clear saved credentials');
+  process.exit(0);
+}
+if (args[0] === 'acp') {
+  console.error('ACP must not be used for personal sign-in when agy login is available');
+  process.exit(42);
+}
+if (args[0] === 'logout') {
+  fs.writeFileSync(${JSON.stringify(loggedOut)}, '1');
+  process.exit(0);
+}
+if (args[0] === 'login') {
+  const mode = fs.readFileSync(${JSON.stringify(modeFile)}, 'utf8').trim();
+  if (mode === 'reauth' && !fs.existsSync(${JSON.stringify(loggedOut)})) {
+    console.log('Already signed in as old@example.com.');
+    process.exit(0);
+  }
+  console.log('Opening your browser to sign in with Google...');
+  console.log('If the browser does not open automatically, visit:');
+  console.log('');
+  console.log('  ' + ${JSON.stringify(googleSignInPage)});
+  if (mode === 'wait') {
+    setInterval(() => {}, 1000);
+    return;
+  }
+  console.log('Waiting for sign-in to complete...');
+  process.exit(0);
+}
+process.exit(1);
+`);
+  const executable = path.join(root, process.platform === 'win32' ? 'agy.cmd' : 'agy');
+  fs.writeFileSync(executable, process.platform === 'win32'
+    ? `@"${process.execPath}" "${script}" %*\r\n`
+    : `#!/bin/sh\nexec '${process.execPath}' '${script}' "$@"\n`, { mode: 0o755 });
+
+  // 1. Direct sign-in succeeds without touching ACP and exposes the Google OAuth URL.
+  fs.writeFileSync(modeFile, 'direct');
+  const pages: string[] = [];
+  let started = 0;
+  await loginToAntigravity(executable, new AbortController().signal, {
+    onSignInStarted: () => { started++; },
+    onSignInUrl: (url) => pages.push(url),
+  }, { isAuthenticated: async () => false });
+  assert.equal(started, 1);
+  assert.deepEqual(pages, [googleSignInPage]);
+
+  // 2. Reauthenticate clears stale credentials via `agy logout` if `agy login` reports already signed in.
+  fs.writeFileSync(modeFile, 'reauth');
+  const reauthPages: string[] = [];
+  await loginToAntigravity(executable, new AbortController().signal, {
+    reauthenticate: true,
+    onSignInUrl: (url) => reauthPages.push(url),
+  }, { isAuthenticated: async () => false });
+  assert.equal(fs.existsSync(loggedOut), true);
+  assert.deepEqual(reauthPages, [googleSignInPage]);
+
+  // 3. Cancellation terminates the waiting `agy login` process cleanly.
+  fs.writeFileSync(modeFile, 'wait');
+  const cancel = new AbortController();
+  const reason = new Error('cancelled direct login');
+  await assert.rejects(loginToAntigravity(executable, cancel.signal, {
+    onSignInUrl: () => cancel.abort(reason),
+  }, { isAuthenticated: async () => false }), (err) => err === reason);
 });
 
 test('Antigravity stops an in-progress browser wait and keeps OAuth parameters out of failed diagnostics', async (t) => {

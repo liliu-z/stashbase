@@ -16,6 +16,7 @@ import {
   agentIsAuthenticated,
   agentSignInUrl,
   loginToAgent,
+  nativeAgentAuthState,
 } from '../agent-auth-flow.ts';
 import {
   agentPowerShellInstallerScript,
@@ -149,9 +150,10 @@ test('native credential rejection requires a new login even when a later status 
         const statusCommand = id === 'claude' ? 'auth status' : 'login status';
         const loginCommand = id === 'claude' ? 'auth login' : 'login ';
         const signedOut = mixedSignedOut ? (id === 'claude' ? '{"loggedIn":false}' : 'Not logged in') : '';
+        const signedIn = id === 'claude' ? `echo '{"loggedIn":true}'` : `echo 'Logged in using ChatGPT' >&2`;
         fs.writeFileSync(executable, `#!/bin/sh
 if [ "$1 $2" = '${statusCommand}' ]; then
-  if [ -f '${root}/cached-sign-in' ]; then echo '{"loggedIn":true}'; exit 0; fi
+  if [ -f '${root}/cached-sign-in' ]; then ${signedIn}; exit 0; fi
   echo '${signedOut}'
   echo 'API Error: 401 {"error":{"type":"authentication_error","message":"OAuth access token is invalid"}}' >&2
   exit 1
@@ -441,11 +443,14 @@ test('production first connection and update run installer scripts, select nativ
     t.mock.method(globalThis, 'fetch', async (url: string) => {
       requests.push(url);
       const id = url === 'https://claude.ai/install.sh' ? 'claude' : 'codex';
+      const statusCommand = id === 'claude' ? 'auth status' : 'login status';
+      const signedInLine = id === 'claude' ? `echo '{"loggedIn":true}'` : `echo 'Logged in using ChatGPT' >&2`;
       return new Response(`#!/bin/sh
 set -eu
 mkdir -p "$HOME/.local/bin"
 cat > "$HOME/.local/bin/${id}" <<'CLI'
 #!/bin/sh
+if [ "$1 $2" = '${statusCommand}' ]; then ${signedInLine}; exit 0; fi
 echo '9.9.9'
 CLI
 chmod +x "$HOME/.local/bin/${id}"
@@ -560,7 +565,7 @@ function fakeLoginCli(t: { after(fn: () => void): void }, login: string) {
   const executable = path.join(root, 'codex');
   fs.writeFileSync(executable, [
     '#!/bin/sh',
-    `if [ "$1 $2" = "login status" ]; then [ -f '${root}/signed-in' ] && exit 0; echo "Not logged in" >&2; exit 1; fi`,
+    `if [ "$1 $2" = "login status" ]; then if [ -f '${root}/signed-in' ]; then echo "Logged in using ChatGPT" >&2; exit 0; fi; echo "Not logged in" >&2; exit 1; fi`,
     `if [ "$1" = "login" ]; then touch '${root}/login-ran'; ${login}; fi`,
     'exit 9',
     '',
@@ -576,7 +581,7 @@ test('sign-in finishes when the CLI reads signed in although its login keeps wai
   { skip: process.platform === 'win32' }, async (t) => {
     const cli = fakeLoginCli(t, `touch "$(dirname "$0")/signed-in"; sleep 30`);
     const started = Date.now();
-    await loginToAgent('codex', cli.executable, new AbortController().signal, {}, { pollMs: 20 });
+    await loginToAgent('codex', cli.executable, new AbortController().signal, {}, { pollMs: 20, exitGraceMs: 40 });
     assert.ok(cli.loginRan());
     assert.ok(Date.now() - started < 10_000);
   });
@@ -1752,3 +1757,237 @@ test('successful installation is recorded separately from the following sign-in 
   assert.equal(result.failure_stage, 'authentication');
   assert.match(result.diagnostic.message, /installed.*not signed in/);
 });
+
+test('Claude and Codex auth classification requires explicit positive evidence on exit 0', () => {
+  // Claude: positive JSON evidence (including pretty-printed output, warnings, and paths containing 401).
+  assert.deepEqual(
+    nativeAgentAuthState('claude', {
+      status: 0,
+      stdout: JSON.stringify({
+        loggedIn: true,
+        authMethod: 'claude.ai',
+        projectsDirectory: '/Users/401/.claude/projects',
+      }, null, 2),
+      stderr: '',
+    }),
+    { state: 'signed-in' },
+  );
+  assert.deepEqual(
+    nativeAgentAuthState('claude', {
+      status: 0,
+      stdout: '(node:123) Warning: test\n{\n  "loggedIn": true,\n  "authMethod": "claude.ai"\n}\n',
+      stderr: '',
+    }),
+    { state: 'signed-in' },
+  );
+  // Signed-out must never become signed-in even on exit 0.
+  assert.deepEqual(
+    nativeAgentAuthState('claude', { status: 0, stdout: '{"loggedIn":false,"authMethod":"none"}', stderr: '' }),
+    { state: 'signed-out' },
+  );
+  assert.deepEqual(
+    nativeAgentAuthState('claude', { status: 1, stdout: '{"loggedIn":false,"authMethod":"none"}', stderr: '' }),
+    { state: 'signed-out' },
+  );
+  // Explicit 401 rejection beats exit 0 and signed-out markers.
+  assert.deepEqual(
+    nativeAgentAuthState('claude', {
+      status: 0,
+      stdout: '{"loggedIn":false}',
+      stderr: 'API Error: 401 authentication_error',
+    }),
+    { state: 'auth-expired' },
+  );
+  // Empty, non-JSON, help text, or missing boolean `loggedIn` fails closed even on exit 0.
+  for (const ambiguous of [
+    { status: 0, stdout: '', stderr: '' },
+    { status: 0, stdout: '{}', stderr: '' },
+    { status: 0, stdout: 'Claude Desktop 1.2.0\n', stderr: '' },
+    { status: 0, stdout: 'Usage: claude auth status\n', stderr: '' },
+    { status: 1, stdout: '{"loggedIn":true}', stderr: '' },
+  ]) {
+    assert.deepEqual(nativeAgentAuthState('claude', ambiguous), { state: 'unknown' });
+  }
+
+  // Codex: real CLI writes positive status to stderr (or stdout).
+  assert.deepEqual(
+    nativeAgentAuthState('codex', { status: 0, stdout: '', stderr: 'Logged in using ChatGPT\n' }),
+    { state: 'signed-in' },
+  );
+  assert.deepEqual(
+    nativeAgentAuthState('codex', { status: 0, stdout: '✓ Logged in using an API key\n', stderr: '' }),
+    { state: 'signed-in' },
+  );
+  // Signed-out must never become signed-in even on exit 0.
+  assert.deepEqual(
+    nativeAgentAuthState('codex', { status: 0, stdout: '', stderr: 'Not logged in\n' }),
+    { state: 'signed-out' },
+  );
+  assert.deepEqual(
+    nativeAgentAuthState('codex', { status: 1, stdout: '', stderr: 'Not logged in\n' }),
+    { state: 'signed-out' },
+  );
+  // Explicit 401 rejection beats exit 0.
+  assert.deepEqual(
+    nativeAgentAuthState('codex', {
+      status: 0,
+      stdout: 'Not logged in',
+      stderr: 'API Error: 401 unauthorized',
+    }),
+    { state: 'auth-expired' },
+  );
+  // Empty, help text mentioning "logged in" mid-sentence, desktop shims, or contradictory exit 1 fail closed.
+  for (const ambiguous of [
+    { status: 0, stdout: '', stderr: '' },
+    { status: 0, stdout: 'Codex Desktop 1.0.0\n', stderr: '' },
+    { status: 0, stdout: 'Usage: codex login\n  status  Show whether you are logged in\n', stderr: '' },
+    { status: 1, stdout: '', stderr: 'Logged in using ChatGPT\n' },
+  ]) {
+    assert.deepEqual(nativeAgentAuthState('codex', ambiguous), { state: 'unknown' });
+  }
+});
+
+test('exit-0 non-CLI launcher output never fakes Claude or Codex sign-in and never configures MCP',
+  { skip: process.platform === 'win32' }, async (t) => {
+    for (const id of ['claude', 'codex'] as const) {
+      const root = fs.mkdtempSync(path.join(os.tmpdir(), `stashbase-${id}-shim-`));
+      t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+      const executable = path.join(root, id);
+      // Simulates an IDE launcher / broken wrapper that exits 0 on all subcommands without auth output.
+      fs.writeFileSync(executable, `#!/bin/sh
+if [ "$1" = "--version" ]; then echo "1.0.0"; exit 0; fi
+echo "Usage: ${id} desktop launcher"
+exit 0
+`, { mode: 0o755 });
+      const fixture = fakeDependencies({
+        resolveExecutable: () => executable,
+        isAuthenticated: agentIsAuthenticated,
+        login: loginToAgent,
+      });
+      const coordinator = new AgentBootstrapCoordinator(fixture.dependencies);
+
+      const boot = await prepare(coordinator, id);
+      assert.equal(boot.phase, 'failed');
+      assert.equal(boot.failure?.stage, 'authentication');
+      assert.equal(boot.failure?.code, 'authentication-check-failed');
+      assert.equal(fixture.configured(), 0, `${id}: MCP must never be configured after a false exit-0 probe`);
+
+      coordinator.login(id);
+      const login = await coordinator.wait(id);
+      assert.equal(login.phase, 'failed');
+      assert.equal(login.failure?.stage, 'authentication');
+      assert.equal(login.failure?.code, 'authentication-check-failed');
+      assert.equal(fixture.configured(), 0, `${id}: login against a no-op exit-0 shim must never mark ready`);
+    }
+  });
+
+test('large Claude JSON status envelopes survive probe capture while empty exit-0 fails closed',
+  { skip: process.platform === 'win32' }, async (t) => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'stashbase-claude-large-status-'));
+    t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+    const modeFile = path.join(root, 'mode');
+    const script = path.join(root, 'claude.cjs');
+    fs.writeFileSync(script, `
+const fs = require('node:fs');
+const mode = fs.readFileSync(${JSON.stringify(modeFile)}, 'utf8').trim();
+if (mode === 'large') {
+  console.log(JSON.stringify({ loggedIn: true, authMethod: 'claude.ai', padding: 'x'.repeat(5500) }));
+  process.exit(0);
+}
+process.exit(0);
+`);
+    const executable = path.join(root, 'claude');
+    fs.writeFileSync(executable, `#!/bin/sh\nexec '${process.execPath}' '${script}' "$@"\n`, { mode: 0o755 });
+
+    fs.writeFileSync(modeFile, 'large');
+    assert.equal(await agentIsAuthenticated('claude', executable), true);
+
+    fs.writeFileSync(modeFile, 'empty');
+    await assert.rejects(agentIsAuthenticated('claude', executable), /Could not check Claude sign-in/);
+  });
+
+test('polling sign-in lets the CLI finish flushing credentials during its exit grace window',
+  { skip: process.platform === 'win32' }, async (t) => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'stashbase-login-grace-'));
+    t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+    const flushed = path.join(root, 'credentials-flushed');
+    const signedIn = path.join(root, 'signed-in');
+    const script = path.join(root, 'codex.cjs');
+    fs.writeFileSync(script, `
+const fs = require('node:fs');
+const args = process.argv.slice(2);
+if (args[0] === 'login' && args[1] === 'status') {
+  if (fs.existsSync(${JSON.stringify(signedIn)})) { console.error('Logged in using ChatGPT'); process.exit(0); }
+  console.error('Not logged in'); process.exit(1);
+}
+if (args[0] === 'login') {
+  fs.writeFileSync(${JSON.stringify(signedIn)}, '1');
+  setTimeout(() => {
+    fs.writeFileSync(${JSON.stringify(flushed)}, 'ok');
+    process.exit(0);
+  }, 80);
+}
+`);
+    const executable = path.join(root, 'codex');
+    fs.writeFileSync(executable, `#!/bin/sh\nexec '${process.execPath}' '${script}' "$@"\n`, { mode: 0o755 });
+
+    await loginToAgent('codex', executable, new AbortController().signal, {}, { pollMs: 20, exitGraceMs: 500 });
+    assert.equal(fs.readFileSync(flushed, 'utf8'), 'ok');
+  });
+
+test('reauthentication rejects exit-0 no-op/cancelled logins while admitting normal browser sign-in output',
+  { skip: process.platform === 'win32' }, async (t) => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'stashbase-reauth-exit0-'));
+    t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+    const modeFile = path.join(root, 'mode');
+    const executable = path.join(root, 'codex');
+    fs.writeFileSync(executable, `#!/bin/sh
+if [ "$1 $2" = "login status" ]; then echo "Logged in using ChatGPT" >&2; exit 0; fi
+if [ "$1" = "login" ]; then
+  mode=$(cat '${modeFile}')
+  if [ "$mode" = "already" ]; then echo "Already logged in as old@example.com"; exit 0; fi
+  if [ "$mode" = "cancelled" ]; then echo "Login was cancelled by user."; exit 0; fi
+  echo "Opening browser. Please sign in to continue..."
+  echo "https://auth.openai.com/oauth/authorize?state=abc-401-def&redirect_uri=http%3A%2F%2Flocalhost%3A1455%2Fcallback"
+  echo "Successfully logged in"
+  exit 0
+fi
+exit 9
+`, { mode: 0o755 });
+    const fixture = fakeDependencies({
+      resolveExecutable: () => executable,
+      isAuthenticated: agentIsAuthenticated,
+      login: loginToAgent,
+    });
+    const coordinator = new AgentBootstrapCoordinator(fixture.dependencies);
+    coordinator.requireSignIn('codex', 'HTTP 401: token revoked');
+
+    fs.writeFileSync(modeFile, 'already');
+    coordinator.login('codex');
+    const skipped = await coordinator.wait('codex');
+    assert.equal(skipped.phase, 'failed');
+    assert.match(skipped.failure?.message ?? '', /previously rejected credentials/i);
+    assert.equal(fixture.configured(), 0);
+
+    fs.writeFileSync(modeFile, 'cancelled');
+    coordinator.login('codex');
+    const cancelled = await coordinator.wait('codex');
+    assert.equal(cancelled.phase, 'failed');
+    assert.match(cancelled.failure?.message ?? '', /sign-in did not complete/i);
+    assert.equal(fixture.configured(), 0);
+
+    // Normal browser sign-in output with "Please sign in" and "401" in query params must succeed.
+    fs.writeFileSync(modeFile, 'success');
+    coordinator.login('codex');
+    const recovered = await coordinator.wait('codex');
+    assert.equal(recovered.phase, 'ready');
+    assert.equal(fixture.configured(), 1);
+  });
+
+test('non-zero login exit still succeeds when strict status confirms genuine sign-in',
+  { skip: process.platform === 'win32' }, async (t) => {
+    const cli = fakeLoginCli(t, `touch "$(dirname "$0")/signed-in"; echo "tty cleanup failed" >&2; exit 1`);
+    await loginToAgent('codex', cli.executable, new AbortController().signal, {}, { pollMs: 5_000 });
+    assert.ok(cli.loginRan());
+    assert.equal(await agentIsAuthenticated('codex', cli.executable), true);
+  });
