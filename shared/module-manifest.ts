@@ -148,6 +148,8 @@ export const baseTemplateManifestSchema = z
   .object({
     /** Optional empty directories created inside every new project. */
     emptyDirs: z.array(safeRelPath).max(20).optional(),
+    /** Shared workspace shortcuts seeded into every new project before module shortcuts. */
+    shortcuts: z.array(shortcutDraftSchema).max(SHORTCUT_LIMITS.shortcuts).optional(),
   })
   .strict();
 

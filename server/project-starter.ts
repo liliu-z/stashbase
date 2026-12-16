@@ -266,12 +266,35 @@ function starterReadmeMd(projectName: string, modules: readonly ModuleManifest[]
   return renderBaseTemplateText('README.md', raw, projectName, modules);
 }
 
-function buildMergedShortcutsJson(modules: readonly ModuleManifest[]): string | null {
-  const drafts = modules.flatMap<ShortcutDraftWire>(mod => mod.shortcuts ??
-    (mod.quickPrompts ?? []).map(prompt => ({
-      label: prompt.slice(0, SHORTCUT_LIMITS.label).trim(),
-      ...(prompt.length > SHORTCUT_LIMITS.label ? { prompt } : {}),
-    }))).slice(0, SHORTCUT_LIMITS.shortcuts);
+const DEFAULT_BASE_SHORTCUTS: readonly ShortcutDraftWire[] = [
+  { id: 'set-me-up', label: 'Set me up' },
+];
+
+function truncateShortcutLabel(prompt: string): string {
+  if (prompt.length <= SHORTCUT_LIMITS.label) return prompt.trim();
+  let end = SHORTCUT_LIMITS.label;
+  // Never split a UTF-16 surrogate pair at the label boundary.
+  const last = prompt.charCodeAt(end - 1);
+  if (last >= 0xd800 && last <= 0xdbff) end -= 1;
+  return prompt.slice(0, end).trim();
+}
+
+function buildMergedShortcutsJson(
+  baseShortcuts: readonly ShortcutDraftWire[],
+  modules: readonly ModuleManifest[],
+): string | null {
+  const moduleDrafts = modules.flatMap<ShortcutDraftWire>(
+    (mod) =>
+      mod.shortcuts ??
+      (mod.quickPrompts ?? []).map((prompt) => {
+        const label = truncateShortcutLabel(prompt);
+        return {
+          label,
+          ...(label !== prompt ? { prompt } : {}),
+        };
+      }),
+  );
+  const drafts = [...baseShortcuts, ...moduleDrafts].slice(0, SHORTCUT_LIMITS.shortcuts);
   if (!drafts.length) return null;
   const reserved = new Set(drafts.flatMap(item => item.id ? [item.id] : []));
   const used = new Set<string>();
@@ -580,7 +603,8 @@ export async function createStarterProject(
         await writePublishedFile(path.join(workflowsDir.path, 'setup.md'), starterSetupMd(manifests), workflowsDir, [root, workflowsDir], onReplaced);
       }
 
-      const shortcutsJson = buildMergedShortcutsJson(manifests);
+      const baseShortcuts = stagedBase?.manifest.shortcuts ?? DEFAULT_BASE_SHORTCUTS;
+      const shortcutsJson = buildMergedShortcutsJson(baseShortcuts, manifests);
       if (shortcutsJson) {
         await writePublishedFile(path.join(root.path, SHORTCUTS_FILE_NAME), shortcutsJson, root, [root], onReplaced);
       }

@@ -75,7 +75,18 @@ test('createStarterProject scaffolds a minimal universal project with README.md 
     assert.deepEqual(recorded.remembered, [filesystemPath.absolute(home)]);
 
     const entries = (await fs.readdir(expectedPath)).sort();
-    assert.deepEqual(entries, ['AGENTS.md', 'CLAUDE.md', 'README.md', 'context', 'workflows']);
+    assert.deepEqual(entries, [
+      '.shortcuts.json',
+      'AGENTS.md',
+      'CLAUDE.md',
+      'README.md',
+      'context',
+      'workflows',
+    ]);
+    assert.deepEqual(
+      JSON.parse(await fs.readFile(path.join(expectedPath, '.shortcuts.json'), 'utf8')),
+      { shortcuts: [{ id: 'set-me-up', label: 'Set me up' }] },
+    );
     assert.equal(entries.includes('index.html'), false);
     assert.equal(entries.includes('past-work'), false);
 
@@ -125,9 +136,13 @@ test('createStarterProject assembles linkedin-posts at root with unified README.
     const shortcuts = JSON.parse(await fs.readFile(path.join(result.path, '.shortcuts.json'), 'utf8'));
     assert.deepEqual(shortcuts.shortcuts, [
       { id: 'set-me-up', label: 'Set me up' },
-      { id: 'i-have-an-idea', label: 'I have an idea: …' },
-      { id: 'what-should-i-post', label: 'What should I post?' },
-      { id: 'write-a-linkedin-post-about', label: 'Write a LinkedIn post about …' },
+      { id: 'capture-idea', label: 'Capture idea', prompt: 'I have an idea: ' },
+      { id: 'post-ideas', label: 'Post ideas', prompt: 'What should I post?' },
+      {
+        id: 'draft-post',
+        label: 'Draft a post',
+        prompt: 'Write a LinkedIn post about ',
+      },
     ]);
     const rootEntries = (await fs.readdir(result.path)).sort();
     assert.deepEqual(rootEntries, [
@@ -183,7 +198,7 @@ test('createStarterProject merges schedules and shortcuts from multiple modules 
           description: `Description for ${id}`,
           about: `About ${id}`,
           dir,
-          quickPrompts: ['Try this'],
+          quickPrompts: ['Try this', `${'a'.repeat(79)}🚀 full prompt`],
           ...(withSchedule
             ? {
                 shortcuts: [{ label: 'Try this', prompt: 'Explicit' }],
@@ -213,12 +228,22 @@ test('createStarterProject merges schedules and shortcuts from multiple modules 
     assert.match(agents, /@alpha\/AGENTS\.md/);
     assert.match(agents, /@beta\/AGENTS\.md/);
 
-    assert.deepEqual(JSON.parse(await fs.readFile(path.join(created.path, '.shortcuts.json'), 'utf8')), {
+    const mergedShortcuts = JSON.parse(
+      await fs.readFile(path.join(created.path, '.shortcuts.json'), 'utf8'),
+    ) as { shortcuts: Array<{ id: string; label: string; prompt?: string }> };
+    assert.deepEqual(mergedShortcuts, {
       shortcuts: [
+        { id: 'set-me-up', label: 'Set me up' },
         { id: 'try-this', label: 'Try this', prompt: 'Explicit' },
         { id: 'try-this-2', label: 'Try this' },
+        {
+          id: 'a'.repeat(48),
+          label: 'a'.repeat(79),
+          prompt: `${'a'.repeat(79)}🚀 full prompt`,
+        },
       ],
     });
+    assert.doesNotMatch(mergedShortcuts.shortcuts[3]?.label ?? '', /[\uD800-\uDFFF]/);
     const schedulesRaw = JSON.parse(await fs.readFile(path.join(created.path, '.schedules.json'), 'utf8')) as {
       tasks: Array<{ id: string; files?: string[] }>;
     };

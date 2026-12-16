@@ -6,6 +6,23 @@
   "about": "Search, verify, and compare dense local files with exact citations and without editing your original documents.\n\n1. Add your files: drop PDFs, spreadsheets, Word docs, or photos anywhere in the project. Source files always stay read-only.\n\n2. Ask or compare: say \"Answer a question from these files with citations\" for a fast read-only lookup, or \"Compare these documents side by side\" for a structured comparison table.\n\n3. Save notes: say \"Summarize the key findings into research notes\" to save clean, cited Markdown briefs under research/notes/.",
   "dir": "research",
   "order": 4,
+  "shortcuts": [
+    {
+      "id": "ask-cited",
+      "label": "Ask with citations",
+      "prompt": "Answer a question from these files with citations"
+    },
+    {
+      "id": "compare-docs",
+      "label": "Compare documents",
+      "prompt": "Compare these documents side by side"
+    },
+    {
+      "id": "summarize-notes",
+      "label": "Summarize findings",
+      "prompt": "Summarize the key findings into research notes"
+    }
+  ],
   "quickPrompts": [
     "Answer a question from these files with citations",
     "Compare these documents side by side",

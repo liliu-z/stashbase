@@ -7,8 +7,24 @@
   "dir": "linkedin-posts",
   "order": 1,
   "setup": "workflows/setup.md",
+  "shortcuts": [
+    {
+      "id": "capture-idea",
+      "label": "Capture idea",
+      "prompt": "I have an idea: "
+    },
+    {
+      "id": "post-ideas",
+      "label": "Post ideas",
+      "prompt": "What should I post?"
+    },
+    {
+      "id": "draft-post",
+      "label": "Draft a post",
+      "prompt": "Write a LinkedIn post about "
+    }
+  ],
   "quickPrompts": [
-    "Set me up",
     "I have an idea: …",
     "What should I post?",
     "Write a LinkedIn post about …"

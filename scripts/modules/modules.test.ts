@@ -61,6 +61,7 @@ test('checkModulesDirectory validates the repository modules and packModules emi
     new AbortController().signal,
   );
   assert.deepEqual(stagedBase.manifest.emptyDirs ?? [], []);
+  assert.deepEqual(stagedBase.manifest.shortcuts, [{ id: 'set-me-up', label: 'Set me up' }]);
   const baseEntries = (await fs.readdir(stagedBase.stagedDir)).sort();
   assert.equal(baseEntries.includes('base.json'), false, 'base.json must be stripped after validation');
   assert.equal(baseEntries.includes('AGENTS.md'), true);

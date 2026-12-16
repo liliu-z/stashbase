@@ -6,6 +6,23 @@
   "about": "Turn raw tables, notes, and project files into consistent, verified reports without guessing missing numbers or drifting off-format across a batch.\n\n1. Share a template: drop a sample report into reports/templates/ (or describe the sections you need), and keep your raw inputs anywhere in the project.\n\n2. Approve one pilot: say \"Draft one pilot report for …\" to build a single report first, mark missing data as [MISSING], and confirm the layout before running the rest.\n\n3. Run and verify: say \"Run the batch and check for gaps\" to generate the remaining reports under reports/output/ with a check-summary.md listing sources and items to review.",
   "dir": "reports",
   "order": 3,
+  "shortcuts": [
+    {
+      "id": "pilot-report",
+      "label": "Draft pilot report",
+      "prompt": "Draft one pilot report for "
+    },
+    {
+      "id": "batch-check",
+      "label": "Run batch check",
+      "prompt": "Run the batch and check for gaps"
+    },
+    {
+      "id": "audit-drafts",
+      "label": "Audit draft reports",
+      "prompt": "Audit these draft reports against the source files"
+    }
+  ],
   "quickPrompts": [
     "Draft one pilot report for …",
     "Run the batch and check for gaps",
