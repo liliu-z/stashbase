@@ -76,3 +76,9 @@ test('a table keeps the line endings of rows its edit left alone', () => {
     '\uFEFFa\r\nb\nc',
   );
 });
+
+test('preserves lone CR when it is the dominant source line ending', () => {
+  assert.equal(preserveTextSourceFormat('one\rtwo\r', 'one\nchanged\nthree\n'), 'one\rchanged\rthree\r');
+  assert.equal(preserveTextSourceFormat('one\rtwo\rthree\n', 'one\nchanged\nthree\n'), 'one\rchanged\rthree\r');
+  assert.equal(preserveTextSourceFormat('one\r\ntwo\r\nthree\r', 'one\nchanged\nthree\n'), 'one\r\nchanged\r\nthree\r\n');
+});
