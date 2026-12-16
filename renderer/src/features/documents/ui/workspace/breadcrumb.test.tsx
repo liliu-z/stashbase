@@ -2,7 +2,10 @@ import { act, cleanup, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vite-plus/test';
 
-import { pending } from '@/features/documents/ui/source/document-source.harness';
+import {
+  pending,
+  preloadSourceViewers,
+} from '@/features/documents/ui/source/document-source.harness';
 import { externalSource } from '@/shared/domain/external-source';
 import { assetApi, docxPreviewApi, genericPreviewApi, tableApi } from '@/test/fakes/documents';
 import { withQueryClient } from '@/test/query';
@@ -12,6 +15,7 @@ import { createRuntime, loadedSourceApi } from './tabs.harness';
 import { DocumentWorkspace } from './workspace';
 
 afterEach(cleanup);
+preloadSourceViewers('markdown');
 
 function location() {
   return screen.getByRole('navigation', { name: 'Document location' });

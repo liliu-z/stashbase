@@ -12,7 +12,7 @@
  */
 import { EditorView } from '@codemirror/view';
 import { cleanup, screen } from '@testing-library/react';
-import { afterEach, vi } from 'vite-plus/test';
+import { afterEach, beforeAll, vi } from 'vite-plus/test';
 
 import type { DocumentSourcePort } from '@/features/documents/application/ports';
 import { createDocumentQueryScope } from '@/features/documents/application/queries';
@@ -31,14 +31,29 @@ export function pending(): () => Promise<never> {
 
 const runtimes: ReturnType<typeof createDocumentTabsRuntime>[] = [];
 
+const VIEWER_LOADERS = {
+  generic: () => import('./viewers/generic'),
+  image: () => import('./viewers/image'),
+  markdown: () => import('./viewers/markdown'),
+  'plain-text': () => import('./viewers/plain-text'),
+} as const;
+
+type PreloadableViewer = keyof typeof VIEWER_LOADERS;
+
+export function preloadSourceViewers(...preload: PreloadableViewer[]): void {
+  if (preload.length === 0) return;
+  beforeAll(async () => {
+    await Promise.all(preload.map((viewer) => VIEWER_LOADERS[viewer]()));
+  }, 60_000);
+}
+
 /**
- * Tear the workspace down after each test in the calling suite.
- *
- * Called rather than registered at import, so each suite states that it owns
- * the teardown. A runtime left running keeps its tabs and timers past the
- * test that made it.
+ * Tear the workspace down after each test in the calling suite, and optionally
+ * preload `React.lazy` viewer chunks in `beforeAll` so cold module transforms
+ * do not consume the per-test or `findBy*` timeouts under parallel load.
  */
-export function registerSourceCleanup(): void {
+export function registerSourceCleanup(...preload: PreloadableViewer[]): void {
+  preloadSourceViewers(...preload);
   afterEach(() => {
     vi.useRealTimers();
     cleanup();

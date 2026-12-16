@@ -17,7 +17,7 @@ import {
   renderSource,
 } from './document-source.harness';
 
-registerSourceCleanup();
+registerSourceCleanup('generic', 'image');
 
 describe('document viewer routing', () => {
   it('opens generic UTF-8 code in the shared read-only editor with Find', async () => {

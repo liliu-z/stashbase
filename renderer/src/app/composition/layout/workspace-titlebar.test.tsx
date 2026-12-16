@@ -10,7 +10,7 @@ import { projectApi, projectRegistrySnapshot, workspaceAdapters } from '@/test/f
 
 /** Waits that follow the project and runtime catalog settling: a slow CI
  *  runner under coverage needs more than the one-second default. */
-const SLOW = { timeout: 5_000 };
+const SLOW = { timeout: 15_000 };
 
 afterEach(cleanup);
 
@@ -69,7 +69,7 @@ describe('workspace titlebar', () => {
     // The slot starts on Welcome while the project is still loading, and the
     // word leaves through its exit fade rather than in the same frame.
     await waitFor(() => expect(screen.queryByText('Welcome')).toBeNull(), SLOW);
-  });
+  }, 20_000);
 
   it("takes the chat's name away with the hidden panel and brings it back with it", async () => {
     const user = userEvent.setup();
@@ -94,7 +94,7 @@ describe('workspace titlebar', () => {
     await user.click(show);
     expect(await screen.findByRole('heading', { name: chatName }, SLOW)).not.toBeNull();
     expect(screen.getByRole('button', { name: 'Hide chat panel' })).not.toBeNull();
-  });
+  }, 20_000);
 
   it('keeps New chat with the pane, so the corner holds the toggle alone while it is hidden', async () => {
     const user = userEvent.setup();
@@ -117,7 +117,7 @@ describe('workspace titlebar', () => {
 
     await user.click(screen.getByRole('button', { name: 'Show chat panel' }));
     expect(await screen.findByRole('button', { name: 'New chat' }, SLOW)).not.toBeNull();
-  });
+  }, 20_000);
 });
 
 describe('Chats mode', () => {
@@ -152,7 +152,7 @@ describe('Chats mode', () => {
     expect(screen.getByDisplayValue('Brainstorm')).toBeTruthy();
     await user.click(screen.getByRole('button', { name: 'Cancel' }));
     expect(screen.getByRole('textbox', { name: 'Message' }).textContent).toContain('Brainstorm');
-  });
+  }, 20_000);
 
   it('gives the chat the card: the titlebar names it, and the pane row, its actions, and the toggle leave', async () => {
     const user = userEvent.setup();
@@ -195,7 +195,7 @@ describe('Chats mode', () => {
     // then the one that names the chat.
     await waitFor(() => expect(screen.getAllByRole('heading', { name: chatName })).toHaveLength(1));
     expect(screen.getByRole('heading', { name: chatName }).closest('header')).toBeNull();
-  });
+  }, 20_000);
 
   it('marks the collapsed sidebar control while its foot holds a notice', async () => {
     const user = userEvent.setup();
