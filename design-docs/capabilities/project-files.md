@@ -149,11 +149,13 @@ owns preparation.
 
 ## Document-specific Diff
 
-- Agents apply requested edits directly through `edit_file` (existing files) and
-  `write_file` (new files; create-only without `baseVersion` or explicit
-  `overwrite: true`). Stale versions require a fresh read; ambiguous matches
-  fail visibly. There is no pending-proposal queue—wording previews stay in Chat
-  until the user asks to apply them.
+- Built-in Agents apply requested text edits directly through their native
+  Write/Edit tools (preserving paths and extensions; Markdown turn changes
+  surface in Turn Review). External MCP clients continue to use versioned
+  `edit_file` (existing files) and `write_file` (new files; create-only without
+  `baseVersion` or explicit `overwrite: true`), where stale versions require a
+  fresh read and ambiguous matches fail visibly. There is no pending-proposal
+  queue—wording previews stay in Chat until the user asks to apply them.
 - The Markdown selection toolbar offers a **Heading** menu (Text, H1–H3) and
   **Ask agent** (saving first and binding the Markdown passage to Chat).
 - **Markdown math:** supports `$$...$$`, `math`/`latex` fences, `\[ \]`/`\( \)`,

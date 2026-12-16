@@ -1,7 +1,12 @@
 import { setAgentProcessSnapshot, updateAgentDiagnosticContext, agentDiagnosticStage } from './error-reporting.ts';
 import { AgentSessionBase } from './agent-session-base.ts';
 import { agentTurnRetryEvent } from './agent-turn-failure.ts';
-import { isStashbaseWorkspaceEdit, isWorkspaceFileChange } from './agent-file-permissions.ts';
+import {
+  isProtectedProjectWriteTarget,
+  isStashbaseWorkspaceEdit,
+  isWorkspaceFileChange,
+  stashbaseMcpOutOfScopeReason,
+} from './agent-file-permissions.ts';
 import { AgentApprovalGate } from './agent-approval-gate.ts';
 import {
   commandSessionKey,
@@ -775,6 +780,39 @@ export class CodexSession extends AgentSessionBase {
       case 'mcpServer/elicitation/request': {
         const approval = mcpToolApprovalFromElicitation(params);
         if (approval) {
+          if (String(approval.input.server ?? '').toLowerCase() === 'stashbase') {
+            const tool = approval.input.tool;
+            const args = approval.input.arguments as Record<string, unknown> | undefined;
+            if (stashbaseMcpOutOfScopeReason(tool, args, this.activeCwd())) {
+              this.respond(id, { action: 'decline', content: null, _meta: null });
+              break;
+            }
+            if (tool === 'create_interactive_note' && typeof args?.path === 'string') {
+              void isProtectedProjectWriteTarget(args.path, this.activeCwd()).then((blocked) => {
+                if (this.closed) return;
+                if (blocked) {
+                  this.respond(id, { action: 'decline', content: null, _meta: null });
+                  return;
+                }
+                if (this.accessMode === 'turbo' || isStashbaseWorkspaceEdit(approval, this.activeCwd())) {
+                  this.respond(id, { action: 'accept', content: {}, _meta: null });
+                  return;
+                }
+                const approvalId = `codex-${String(id)}`;
+                this.approvals.add(approvalId, { requestId: id, method, params, sessionKey: null });
+                this.send({
+                  t: 'permission',
+                  id: approvalId,
+                  toolUseId: approval.toolUseId || approvalId,
+                  name: approval.name,
+                  title: approval.title,
+                  input: approval.input,
+                  approvalScopes: [],
+                });
+              });
+              break;
+            }
+          }
           if (this.accessMode === 'turbo' || isStashbaseWorkspaceEdit(approval, this.activeCwd())) {
             this.respond(id, { action: 'accept', content: {}, _meta: null });
             break;

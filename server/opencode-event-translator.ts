@@ -253,8 +253,13 @@ export class OpenCodeEventTranslator {
         const callId = 'permission' in permission ? permission.tool?.callID : permission.callID;
         const name = 'permission' in permission ? permission.permission : permission.type;
         const toolName = (callId && this.toolNames.get(callId)) || normalizeOpenCodeToolName(name);
-        const input = ((toolName.startsWith('stashbase_') || ['Read', 'Glob', 'Grep', 'List'].includes(toolName)) && callId && this.toolInputs.get(callId))
-          || (permission.metadata && typeof permission.metadata === 'object' ? permission.metadata : {});
+        const toolInput = callId ? this.toolInputs.get(callId) : undefined;
+        const metadata = permission.metadata && typeof permission.metadata === 'object' ? permission.metadata : {};
+        const input = (toolName.startsWith('stashbase_') || ['Read', 'Glob', 'Grep', 'List'].includes(toolName)) && toolInput
+          ? toolInput
+          : ['Write', 'Edit', 'MultiEdit'].includes(toolName) && toolInput
+            ? { ...metadata, ...toolInput }
+            : metadata;
         return [{
           t: 'permission',
           id: permission.id,

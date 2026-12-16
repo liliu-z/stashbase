@@ -1,4 +1,4 @@
-import { assertProjectPath, assertProjectScope } from './project-request-scope.ts';
+import { assertProjectPath, assertProjectScope, isAttributedAgentRequest } from './project-request-scope.ts';
 import { errorMessage } from './log.ts';
 import {
   exactRegisteredFolderRootAsync,
@@ -57,11 +57,25 @@ async function normalizeProjectPathPrefix(value: string): Promise<string> {
   const requestedAbs = resolveProjectAbs(value);
   const folderRoot = await registeredRootForAbsAsync(requestedAbs);
   if (!folderRoot) {
-    throw routeError('path_prefix must live under one of your folders', 400, 'PROJECT_PATH_OUTSIDE');
+    throw routeError(
+      isAttributedAgentRequest()
+        ? 'path_prefix is outside the current project; use native search tools for explicitly requested external paths'
+        : 'path_prefix must live under one of your folders',
+      400,
+      'PROJECT_PATH_OUTSIDE',
+    );
   }
   assertProjectPath(requestedAbs);
   const requestedRel = await filesystemPath.relativeAsync(folderRoot, requestedAbs);
-  if (requestedRel == null) throw routeError('path_prefix must live under one of your folders', 400, 'PROJECT_PATH_OUTSIDE');
+  if (requestedRel == null) {
+    throw routeError(
+      isAttributedAgentRequest()
+        ? 'path_prefix is outside the current project; use native search tools for explicitly requested external paths'
+        : 'path_prefix must live under one of your folders',
+      400,
+      'PROJECT_PATH_OUTSIDE',
+    );
+  }
   return filesystemPath.join(folderRoot, await filesystemPath.canonicalRelativeAsync(folderRoot, requestedRel));
 }
 
@@ -121,7 +135,13 @@ export async function normalizeProjectFilePath(raw: unknown, intent: 'canonical'
 async function requireRegisteredRootForPath(requestedAbs: string): Promise<string> {
   const folderRoot = await registeredRootForAbsAsync(requestedAbs);
   if (!folderRoot) {
-    throw routeError('path must live under one of your folders (call list_projects to list them)', 400, 'PROJECT_PATH_OUTSIDE');
+    throw routeError(
+      isAttributedAgentRequest()
+        ? 'path is outside the current project; use native file tools for explicitly requested external paths'
+        : 'path must live under one of your folders (call list_projects to list them)',
+      400,
+      'PROJECT_PATH_OUTSIDE',
+    );
   }
   return folderRoot;
 }
@@ -136,7 +156,15 @@ export async function normalizeProjectDirectoryPath(
   const folderRel = requestedRel == null
     ? null
     : await filesystemPath.canonicalRelativeAsync(folderRoot, requestedRel);
-  if (folderRel == null) throw routeError('path must live under one of your folders', 400, 'PROJECT_PATH_OUTSIDE');
+  if (folderRel == null) {
+    throw routeError(
+      isAttributedAgentRequest()
+        ? 'path is outside the current project; use native file tools for explicitly requested external paths'
+        : 'path must live under one of your folders',
+      400,
+      'PROJECT_PATH_OUTSIDE',
+    );
+  }
   return { abs: filesystemPath.join(folderRoot, folderRel), folderRoot, folderRel };
 }
 

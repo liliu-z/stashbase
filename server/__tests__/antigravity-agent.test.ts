@@ -131,7 +131,7 @@ test('a turn runs agy in stream-json mode with the chat\'s choices and records w
   assert.equal(proc.env.STASHBASE_AGENT_SESSION_ID, h.session.attributionId);
   const first = JSON.parse(proc.lines[0]!);
   assert.equal(first.event, 'user');
-  assert.match(first.message.content, /^<stashbase_session_instructions>[\s\S]*edit_file[\s\S]*<\/stashbase_session_instructions>\n\nOutline the essay$/);
+  assert.match(first.message.content, /^<stashbase_session_instructions>[\s\S]*search_project[\s\S]*create_interactive_note[\s\S]*<\/stashbase_session_instructions>\n\nOutline the essay$/);
   // agy's own system prompt casts it as a pair programmer; StashBase's role
   // leads what it reads first.
   assert.match(first.message.content, /^<stashbase_session_instructions>\nYou are an agent working in StashBase/);
@@ -257,10 +257,13 @@ test('the approval hook enforces Auto rules, protected directories, and Turbo mo
   assert.deepEqual(await review('view_file', { AbsolutePath: path.join(h.folder, 'a.md') }), { decision: 'allow' });
   assert.deepEqual(await review('read_file', { path: path.join(h.folder, 'a.md') }), { decision: 'allow' }, 'StashBase reads pass');
   assert.deepEqual(await review('grep_search', { SearchPath: h.folder, Query: 'notes' }), { decision: 'allow' }, 'project searches pass in Auto');
-  assert.deepEqual(await review('call_mcp_tool', { ServerName: 'stashbase', ToolName: 'edit_file', Arguments: { path: path.join(h.folder, 'a.md') } }), { decision: 'allow' });
-  assert.deepEqual(await review('mcp_stashbase_edit_file', { path: path.join(h.folder, 'a.md') }), { decision: 'allow' });
+  assert.equal((await review('call_mcp_tool', { ServerName: 'stashbase', ToolName: 'edit_file', Arguments: { path: path.join(h.folder, 'a.md') } })).decision, 'deny');
+  assert.equal((await review('mcp_stashbase_edit_file', { path: path.join(h.folder, 'a.md') })).decision, 'deny');
+  assert.equal((await review('mcp_stashbase_delete_file', { path: path.join(h.folder, '..', 'outside.md') })).decision, 'deny');
   assert.deepEqual(await review('mcp_stashbase_create_interactive_note', { path: h.folder, name: 'Notebook' }), { decision: 'allow' });
   assert.deepEqual(await review('replace_file_content', { TargetFile: path.join(h.folder, 'b.md') }), { decision: 'allow' });
+  assert.deepEqual(await review('replace_file_content', { TargetFile: path.join(h.folder, 'build', 'report.md') }), { decision: 'allow' });
+  assert.equal((await review('replace_file_content', { TargetFile: path.join(h.folder, '.git', 'config') })).decision, 'deny');
   assert.deepEqual(await review('search_web', { query: 'tide tables' }), { decision: 'allow' });
   assert.deepEqual(await review('read_url_content', { Url: 'https://example.com/tides' }), { decision: 'allow' });
   if (process.platform !== 'win32') {

@@ -64,12 +64,13 @@ their actual capabilities through this common experience.
 
 ### Context, Attachments, and Replies
 
-- Reads and searches default to the conversation's project; explicitly requested
-  external targets use native tools under runtime permissions without expanding
-  project MCP scope or turn review. Project text edits/creates use project file
-  tools (`edit_file` / `write_file`; Claude blocks in-project native writes in
-  every mode); authorized deletions prefer the project deletion tool with native
-  fallback only when unavailable or unsupported.
+- Reads and searches default to the conversation's project; built-in Agents use
+  native Write/Edit tools for text changes (in-project and explicitly requested
+  external targets under runtime permissions, without expanding project MCP
+  scope or turn review) and use StashBase MCP for `search_project`, `read_file`,
+  `create_interactive_note`, `move_file`, and `delete_file` (with native
+  deletion fallback when unavailable, unsupported, or external). External MCP
+  clients retain the full project tool set.
 - On Send, capture text, context, and choices and clear the composer into a
   pending user message until transport acceptance. Refusal or cancellation
   restores the draft only if the composer is still empty; uncertain delivery
@@ -149,9 +150,8 @@ their actual capabilities through this common experience.
     Turbo and remembers it for the project just like the composer picker).
     Clarifying questions (`AskUserQuestion`) always stay interactive.
   - **Turbo** runs tool calls without prompting (including sensitive reads),
-    while protected workspace directories (`.git`, `.stashbase`) stay unwritable,
-    Claude's in-project native-write redirect stays active, and clarifying
-    questions remain interactive.
+    while protected workspace directories (`.git`, `.hg`, `.stashbase`) stay
+    unwritable and clarifying questions remain interactive.
   - Approval resolution preserves transcript scroll position; Stop, mode change,
     or turn end cancels unanswered cards without rolling back completed edits.
   - Completed-turn process folding follows [Chat](../journeys/chat.md#flow) and

@@ -280,7 +280,7 @@ test('pinned bundled OpenCode completes one SDK session against a fake compatibl
       // particular, Windows must go through the generated `.cmd` wrapper
       // rather than a test-only Node/tsx command that bypasses its quoting.
       command: [ensureMcpLauncher(temporaryRoot)],
-      environment: { STASHBASE_WINDOW_ID: 'native-smoke' },
+      environment: { STASHBASE_WINDOW_ID: 'native-smoke', STASHBASE_AGENT_SESSION_ID: 'native-smoke-session' },
       enabled: true,
       timeout: 10_000,
     },
@@ -336,11 +336,12 @@ test('pinned bundled OpenCode completes one SDK session against a fake compatibl
     ?.permission.filter((rule) => (rule.permission === permission || rule.permission === '*') && rule.pattern === '*').at(-1)?.action;
   assert.equal(actionFor('stashbase-auto', 'bash'), 'ask');
   assert.equal(actionFor('stashbase-auto', 'edit'), 'ask');
-  assert.equal(actionFor('stashbase-auto', 'stashbase_edit_file'), 'ask');
-  assert.equal(actionFor('stashbase-auto', 'stashbase_write_file'), 'ask');
+  assert.equal(actionFor('stashbase-auto', 'stashbase_move_file'), 'ask');
+  assert.equal(actionFor('stashbase-auto', 'stashbase_delete_file'), 'ask');
+  assert.equal(actionFor('stashbase-auto', 'stashbase_create_interactive_note'), 'ask');
   assert.equal(actionFor('stashbase-auto', 'external_directory'), 'ask');
   assert.equal(actionFor('stashbase-turbo', 'bash'), 'allow');
-  assert.equal(actionFor('stashbase-turbo', 'stashbase_write_file'), 'allow');
+  assert.equal(actionFor('stashbase-turbo', 'stashbase_delete_file'), 'allow');
   assert.equal(actionFor('stashbase-turbo', 'edit'), 'ask');
   assert.equal(actionFor('stashbase-turbo', 'task'), 'deny');
   stage = 'external read';
@@ -491,10 +492,10 @@ test('pinned bundled OpenCode completes one SDK session against a fake compatibl
     await ended;
   };
   const firstPanelCall = gatewayRequests.length;
-  nextTool = { name: 'stashbase_write_file', arguments: JSON.stringify({ path: modeFile, content: 'Auto allowed' }) };
+  nextTool = { name: 'write', arguments: JSON.stringify({ filePath: modeFile, content: 'Auto allowed' }) };
   await runPanelTurn();
   assert.equal(fs.readFileSync(modeFile, 'utf8'), 'Auto allowed');
-  assert.equal(socket.events.filter(event => event.t === 'permission').length, 0, 'Auto should approve its scoped write automatically');
+  assert.equal(socket.events.filter(event => event.t === 'permission').length, 0, 'Auto should approve ordinary in-project native writes automatically');
 
   // The native SDK sends model metadata. The gateway chooses its own profile.
   stage = 'panel main model';
@@ -647,7 +648,11 @@ test('pinned bundled OpenCode completes one SDK session against a fake compatibl
   nextTool = { name: 'write', arguments: JSON.stringify({ filePath: externalOutput, content: 'Requested external draft' }) };
   await runPanelTurn(false, `Create ${externalOutput} with the requested draft.`);
   assert.equal(fs.readFileSync(externalOutput, 'utf8'), 'Requested external draft');
-  assert.ok(socket.events.slice(externalStart).some(event => event.t === 'permission'), 'Auto must ask for external native writes');
+  assert.equal(
+    socket.events.slice(externalStart).filter(event => event.t === 'permission').length,
+    1,
+    'Auto must ask once for an external native write',
+  );
   nextTool = { name: 'edit', arguments: JSON.stringify({ filePath: externalOutput, oldString: 'Requested', newString: 'Revised' }) };
   await runPanelTurn(false, `Revise ${externalOutput}.`);
   assert.equal(fs.readFileSync(externalOutput, 'utf8'), 'Revised external draft');
@@ -667,7 +672,7 @@ test('pinned bundled OpenCode completes one SDK session against a fake compatibl
   stage = 'empty response recovery';
   const recoveryStart = socket.events.length;
   const callsBeforeRecovery = gatewayRequests.length;
-  nextTool = { name: 'stashbase_write_file', arguments: JSON.stringify({ path: modeFile, content: 'Saved before empty response' }) };
+  nextTool = { name: 'write', arguments: JSON.stringify({ filePath: modeFile, content: 'Saved before empty response' }) };
   emptyAfterTool = true;
   await runPanelTurn();
   assert.equal(gatewayRequests.length - callsBeforeRecovery, 3, 'write, empty continuation, recovered continuation');
@@ -692,7 +697,7 @@ test('pinned bundled OpenCode completes one SDK session against a fake compatibl
   stage = 'hosted interruption after file write';
   const interruptedStart = socket.events.length;
   const callsBeforeInterruption = gatewayRequests.length;
-  nextTool = { name: 'stashbase_write_file', arguments: JSON.stringify({ path: modeFile, content: 'Saved before interruption' }) };
+  nextTool = { name: 'write', arguments: JSON.stringify({ filePath: modeFile, content: 'Saved before interruption' }) };
   interruptionsAfterTool = 2;
   await runPanelTurn(true);
   const interruptedEvents = socket.events.slice(interruptedStart) as Array<{ t: string; message?: string; isError?: boolean }>;
@@ -734,8 +739,11 @@ test('pinned bundled OpenCode completes one SDK session against a fake compatibl
     assert.ok(folderTools.includes(name), `folder profile omitted ${name}`);
   }
   assert.ok(!folderTools.includes('task'), 'Default must not expose native sub-agents');
-  for (const name of ['stashbase_read_file', 'stashbase_write_file']) {
+  for (const name of ['stashbase_read_file', 'stashbase_search_project', 'stashbase_create_interactive_note', 'stashbase_move_file', 'stashbase_delete_file']) {
     assert.ok(folderTools.includes(name), `folder profile omitted ${name}`);
+  }
+  for (const name of ['stashbase_write_file', 'stashbase_edit_file', 'stashbase_list_projects', 'stashbase_create_project', 'stashbase_list_directory']) {
+    assert.ok(!folderTools.includes(name), `folder profile must not expose ${name}`);
   }
 
   // Exercise the pinned binary and its provider serializer, not an SDK mock.

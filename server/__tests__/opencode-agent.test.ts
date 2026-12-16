@@ -789,10 +789,13 @@ for (const access of ['auto', 'turbo'] as const) {
     harness.send({ t: 'prompt', text: 'Work on my draft' });
     await settle();
     for (const [id, tool, input] of [
-      ['edit', 'stashbase_edit_file', { path: path.join(folder, 'note.md') }],
-      ['write', 'stashbase_write_file', { path: path.join(folder, 'new.md') }],
-      ['escape', 'stashbase_write_file', { path: path.join(folder, 'escape', 'new.md') }],
+      ['edit', 'edit', { filePath: path.join(folder, 'note.md'), oldString: 'old', newString: 'new' }],
+      ['write', 'write', { filePath: path.join(folder, 'build', 'new.md'), content: 'Draft' }],
+      ['interactive-note', 'stashbase_create_interactive_note', { path: folder, name: 'Notebook' }],
+      ['escape', 'write', { filePath: path.join(folder, 'escape', 'new.md'), content: 'External via link' }],
       ['protected', 'write', { filePath: path.join(folder, '.git', 'hooks', 'pre-commit'), content: 'blocked' }],
+      ['disabled-mcp', 'stashbase_write_file', { path: path.join(outside, 'blocked.md'), content: 'blocked' }],
+      ['outside-delete', 'stashbase_delete_file', { path: path.join(outside, 'blocked.md') }],
       ['external-write', 'write', { filePath: path.join(outside, 'new.txt'), content: 'External draft' }],
       ['external-edit', 'edit', { filePath: path.join(outside, 'draft.txt'), oldString: 'old', newString: 'new' }],
       ['delete', 'stashbase_delete_file', { path: path.join(folder, 'note.md') }],
@@ -809,7 +812,8 @@ for (const access of ['auto', 'turbo'] as const) {
       harness.feed.emit('event', permission);
       harness.feed.emit('event', permission);
       await settle();
-      const automatic = id === 'protected' || access === 'turbo' || id === 'edit' || id === 'write';
+      const denied = id === 'protected' || id === 'disabled-mcp' || id === 'outside-delete';
+      const automatic = denied || access === 'turbo' || id === 'edit' || id === 'write' || id === 'interactive-note';
       for (let attempt = 0; attempt < 100; attempt++) {
         const done = automatic
           ? harness.replies.some(reply => reply.path.permissionID === `permission-${id}`)
@@ -824,12 +828,12 @@ for (const access of ['auto', 'turbo'] as const) {
       }
       assert.deepEqual(
         harness.replies.filter(reply => reply.path.permissionID === `permission-${id}`).map(reply => reply.body.response),
-        [id === 'protected' ? 'reject' : 'once'],
+        [denied ? 'reject' : 'once'],
       );
     }
     harness.send({ t: 'permission-reply', id: 'unrequested', allow: true });
     await settle();
-    assert.equal(harness.replies.length, 8);
+    assert.equal(harness.replies.length, 11);
   });
 }
 
@@ -956,7 +960,7 @@ test('Default approvals wait for MCP arguments and Stop rejects late grants', as
   await settle();
   harness.send({ t: 'prompt', text: 'Edit the draft' });
   await settle();
-  const permission = (id: string, tool = 'stashbase_write_file') => ({
+  const permission = (id: string, tool = 'stashbase_create_interactive_note') => ({
     type: 'permission.asked', properties: {
       id, sessionID: 'mode-session', permission: tool, patterns: ['*'], always: ['*'], metadata: {},
       tool: { messageID: 'message', callID: id },
@@ -967,10 +971,12 @@ test('Default approvals wait for MCP arguments and Stop rejects late grants', as
   assert.equal(harness.replies.length, 0, 'a tool name alone grants no write');
   assert.equal(harness.events().filter(event => event.t === 'permission').length, 0);
   harness.feed.emit('event', { type: 'message.part.updated', properties: {
-    part: { id: 'early', sessionID: 'mode-session', messageID: 'message', type: 'tool', callID: 'early', tool: 'stashbase_write_file',
-      state: { status: 'running', input: { path: '/workspace/new.md' }, time: { start: 1 } } },
+    part: { id: 'early', sessionID: 'mode-session', messageID: 'message', type: 'tool', callID: 'early', tool: 'stashbase_create_interactive_note',
+      state: { status: 'running', input: { path: '/workspace', name: 'Notebook' }, time: { start: 1 } } },
   } });
-  await settle();
+  for (let attempt = 0; attempt < 100 && harness.replies.length === 0; attempt++) {
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
   assert.deepEqual(harness.replies.map(reply => reply.body.response), ['once']);
   harness.feed.emit('event', permission('command', 'bash'));
   await settle();
@@ -1034,10 +1040,10 @@ test('Auto remembers approved similar commands and project moves per chat, and c
   await settle();
   assert.deepEqual(replies(), [
     ['list', 'once'], ['shell', 'once'], ['move', 'once'], ['again', 'once'],
-    ['shell-again', 'once'], ['compound', 'once'],
+    ['outside', 'reject'], ['shell-again', 'once'], ['compound', 'once'],
   ]);
   assert.deepEqual(cards().slice(2), [
-    ['outside', undefined], ['unrelated', ['session']],
+    ['unrelated', ['session']],
   ]);
   harness.feed.emit('event', { type: 'session.idle', properties: { sessionID: 'mode-session' } });
   await settle();
@@ -1048,7 +1054,7 @@ test('Auto remembers approved similar commands and project moves per chat, and c
   move('after-mode', path.join(project, 'archive', 'later.md'));
   await settle();
   assert.deepEqual(cards().at(-1), ['after-mode', ['session']]);
-  assert.equal(replies().length, 6);
+  assert.equal(replies().length, 7);
   harness.send({ t: 'permission-reply', id: 'after-mode', allow: true, scope: 'session' });
   await settle();
   harness.feed.emit('event', { type: 'session.idle', properties: { sessionID: 'mode-session' } });
@@ -1200,9 +1206,12 @@ test('bundled OpenCode config disables sharing and updates while asking for ever
   assert.equal(config.permission?.external_directory, 'ask');
   assert.equal(config.agent?.['stashbase-auto']?.mode, 'primary');
   assert.equal(config.agent?.['stashbase-turbo']?.mode, 'primary');
-  assert.equal((config.permission as Record<string, unknown>).stashbase_write_file, 'ask');
+  assert.equal((config.permission as Record<string, unknown>).stashbase_write_file, undefined);
+  assert.equal((config.permission as Record<string, unknown>).stashbase_edit_file, undefined);
+  assert.equal((config.permission as Record<string, unknown>).stashbase_create_project, undefined);
+  assert.equal((config.permission as Record<string, unknown>).stashbase_move_file, 'ask');
   assert.equal((config.permission as Record<string, unknown>).stashbase_delete_file, 'ask');
-  assert.equal((config.permission as Record<string, unknown>).stashbase_create_project, 'ask');
+  assert.equal((config.permission as Record<string, unknown>).stashbase_create_interactive_note, 'ask');
   assert.deepEqual(config.mcp?.stashbase, {
     type: 'local', command: ['/private/stashbase-mcp'], enabled: true, timeout: PROJECT_APPROVAL_TIMEOUT_MS + 10_000,
   });

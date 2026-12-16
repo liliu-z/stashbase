@@ -22,9 +22,11 @@ import { liveSessionSet } from './agent-session-registry.ts';
 import { getCurrentFolder, normalizeWindowId, runWithWindowId } from './folder.ts';
 import { filesystemPath } from './filesystem-path.ts';
 import {
+  classifyProjectNativeWrite,
   isOrdinaryProjectRead,
   isProtectedProjectWriteTarget,
   isStashbaseWorkspaceEdit,
+  stashbaseMcpOutOfScopeReason,
 } from './agent-file-permissions.ts';
 import { AgentApprovalGate } from './agent-approval-gate.ts';
 import {
@@ -85,6 +87,7 @@ export class OpenCodePanelSession extends AgentSessionBase {
   private readonly seenPermissions = new Set<string>();
   private readonly waitingToolPermissions = new Map<string, Extract<AgentServerEvent, { t: 'permission' }>>();
   private readonly externalReadTargets = new Map<string, string>();
+  private readonly externalWriteTargets = new Map<string, string>();
   private readonly stopRuntimeExitListener: () => void;
   private readonly onMessage = (data: RawData) => { void this.handleMessage(data); };
   private readonly onClose = () => this.dispose();
@@ -132,6 +135,7 @@ export class OpenCodePanelSession extends AgentSessionBase {
     this.seenPermissions.clear();
     this.waitingToolPermissions.clear();
     this.externalReadTargets.clear();
+    this.externalWriteTargets.clear();
     this.preparingAttachments?.abort();
     this.permissionReview.abort();
     this.abort.abort();
@@ -442,35 +446,57 @@ export class OpenCodePanelSession extends AgentSessionBase {
     const operation = agentToolOperation(item.name, item.input);
     const observe = (decision: Parameters<typeof observeAgentPermission>[1]['decision']) =>
       observeAgentPermission(this.ws, { decision, permission_mode: this.access, tool_operation: operation });
-    const writeTarget = item.name === 'Edit' || item.name === 'Write' || item.name === 'MultiEdit'
-      ? (item.input.filePath ?? item.input.filepath ?? item.input.file_path ?? item.input.path)
-      : undefined;
-    if (writeTarget !== undefined) {
-      const owner = this.permissionReview;
-      if (await isProtectedProjectWriteTarget(writeTarget, this.cwd)) {
-        if (!owner.signal.aborted && this.permissionReview === owner && this.turnInFlight()) {
-          observe('policy_deny');
-          await this.replyPermission(item.id, false);
-        }
+    if (item.name.startsWith('stashbase_')) {
+      const tool = item.name.slice('stashbase_'.length);
+      if (stashbaseMcpOutOfScopeReason(tool, item.input, this.cwd)) {
+        observe('policy_deny');
+        await this.replyPermission(item.id, false);
         return;
       }
+      if (tool === 'create_interactive_note' && typeof item.input.path === 'string') {
+        const owner = this.permissionReview;
+        if (await isProtectedProjectWriteTarget(item.input.path, this.cwd)) {
+          if (!owner.signal.aborted && this.permissionReview === owner && this.turnInFlight()) {
+            observe('policy_deny');
+            await this.replyPermission(item.id, false);
+          }
+          return;
+        }
+        if (owner.signal.aborted || this.permissionReview !== owner || !this.turnInFlight()) return;
+      }
+    }
+    const isExternalPreflight = native?.permission === 'external_directory';
+    const isNativeWrite = item.name === 'Edit' || item.name === 'Write' || item.name === 'MultiEdit';
+    const writeTarget = isNativeWrite
+      ? ((isExternalPreflight ? native?.metadata?.filepath : undefined)
+          ?? item.input.filePath ?? item.input.filepath ?? item.input.file_path ?? item.input.path)
+      : undefined;
+    let nativeWriteDecision: 'allow' | 'ask' | 'deny' | null = null;
+    if (writeTarget !== undefined) {
+      const owner = this.permissionReview;
+      nativeWriteDecision = await classifyProjectNativeWrite(writeTarget, this.cwd);
       if (owner.signal.aborted || this.permissionReview !== owner || !this.turnInFlight()) return;
+      if (nativeWriteDecision === 'deny') {
+        observe('policy_deny');
+        await this.replyPermission(item.id, false);
+        return;
+      }
     }
     if (this.access === 'turbo') {
       observe('local_allow');
       await this.replyPermission(item.id, true);
       return;
     }
-    // Pinned OpenCode's Read checks external_directory and then asks for Read
-    // before accessing content. Leave the decision to that second gate when
-    // the preflight belongs to the same Read call and exact target.
-    const isExternalPreflight = native?.permission === 'external_directory';
-    if (isExternalPreflight && (item.name === 'Read' || item.name === 'List')) {
+    // Pinned OpenCode's Read and Write/Edit check external_directory and then
+    // ask for the tool permission before touching the file. Leave the decision
+    // to that second gate when the preflight belongs to the same call and exact
+    // target so external file access shows one approval card instead of two.
+    if (isExternalPreflight && (item.name === 'Read' || item.name === 'List' || isNativeWrite)) {
       const metadata = native.metadata ?? {};
       const actual = metadata.filepath;
-      const readPath = item.input.filePath;
-      if (item.name === 'Read' && native.tool?.callID && typeof readPath === 'string' && readPath && typeof actual === 'string') {
-        const requested = isAbsolute(readPath) ? readPath : resolve(this.cwd, readPath);
+      const requestedRaw = item.input.filePath ?? item.input.filepath ?? item.input.file_path ?? item.input.path;
+      if ((item.name === 'Read' || isNativeWrite) && native.tool?.callID && typeof requestedRaw === 'string' && requestedRaw && typeof actual === 'string') {
+        const requested = isAbsolute(requestedRaw) ? requestedRaw : resolve(this.cwd, requestedRaw);
         const owner = this.permissionReview;
         let samePath = process.platform === 'win32'
           ? requested.replaceAll('\\', '/') === actual.replaceAll('\\', '/')
@@ -482,12 +508,36 @@ export class OpenCodePanelSession extends AgentSessionBase {
         }
         if (owner.signal.aborted || this.permissionReview !== owner || this.closed || !this.turnInFlight()) return;
         if (samePath) {
-          this.externalReadTargets.set(item.toolUseId, actual);
+          if (isNativeWrite) {
+            this.externalWriteTargets.set(item.toolUseId, actual);
+          } else {
+            this.externalReadTargets.set(item.toolUseId, actual);
+          }
           await this.replyPermission(item.id, true);
           return;
         }
       }
       item = { ...item, input: metadata };
+    }
+    const externalWriteTarget = isNativeWrite && (native?.permission === 'edit' || native?.permission === 'write')
+      ? this.externalWriteTargets.get(item.toolUseId)
+      : undefined;
+    if (externalWriteTarget) {
+      this.externalWriteTargets.delete(item.toolUseId);
+      const owner = this.permissionReview;
+      if (await isProtectedProjectWriteTarget(externalWriteTarget, this.cwd)) {
+        if (!owner.signal.aborted && this.permissionReview === owner && this.turnInFlight()) {
+          observe('policy_deny');
+          await this.replyPermission(item.id, false);
+        }
+        return;
+      }
+      if (owner.signal.aborted || this.permissionReview !== owner || !this.turnInFlight()) return;
+      item = { ...item, input: { ...item.input, filePath: externalWriteTarget } };
+    } else if (isNativeWrite && !isExternalPreflight && nativeWriteDecision === 'allow') {
+      observe('local_allow');
+      await this.replyPermission(item.id, true);
+      return;
     }
     const externalReadTarget = native?.permission === 'read' && item.name === 'Read'
       ? this.externalReadTargets.get(item.toolUseId) : undefined;
@@ -562,6 +612,7 @@ export class OpenCodePanelSession extends AgentSessionBase {
     this.seenPermissions.clear();
     this.waitingToolPermissions.clear();
     this.externalReadTargets.clear();
+    this.externalWriteTargets.clear();
     const message = errorMessage(error);
     this.sendTurnError(message, error);
     this.runtime.endTurn();
@@ -596,7 +647,7 @@ function opencodeSessionApprovalKey(
     const isDir = item.name === 'List' || item.name === 'Glob' || item.name === 'Grep' || item.name === 'external_directory' && item.input.parentDir === raw;
     return fileReadSessionKey(raw, cwd, isDir);
   }
-  if (item.name === 'Edit' || item.name === 'Write') {
+  if (item.name === 'Edit' || item.name === 'Write' || item.name === 'MultiEdit') {
     return fileWriteSessionKey(item.input.filePath ?? item.input.filepath ?? item.input.file_path ?? item.input.path, cwd);
   }
   return { kind: 'tool', name: item.name };

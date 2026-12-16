@@ -175,7 +175,7 @@ export function spawnClaudeCodeProcess(options: SpawnOptions): SpawnedProcess {
 const LOW_RISK_TOOLS = new Set([
   'Read', 'Glob', 'Grep', 'LS', 'ToolSearch',
   'ListMcpResourcesTool',
-  ...['list_projects', 'list_directory', 'read_file', 'search_project']
+  ...['read_file', 'search_project']
     .map((name) => `mcp__stashbase__${name}`),
 ]);
 

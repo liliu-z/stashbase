@@ -45,9 +45,31 @@ export interface ProjectMcpServerOptions {
 const DEFAULT_TOP_K = 8;
 const MAX_TOP_K = 25;
 
+/** Built-in Agent chats run natively on the local workspace and use native
+ *  Write/Edit/List tools; keep their MCP surface limited to StashBase-specific
+ *  capabilities while external MCP clients keep the full project bridge. */
+const BUILTIN_AGENT_MCP_TOOL_NAMES = new Set([
+  'search_project',
+  'read_file',
+  'create_interactive_note',
+  'move_file',
+  'delete_file',
+]);
+
+function disallowedBuiltInToolError(name: string): string {
+  if (name === 'write_file' || name === 'edit_file') {
+    return 'StashBase MCP write_file and edit_file are not enabled in built-in chats; use your native Write or Edit tool instead.';
+  }
+  return `StashBase MCP ${name} is only available to external MCP clients; use your native tools instead.`;
+}
+
 export function createProjectMcpServer(opts: ProjectMcpServerOptions): Server {
   const { webBase, windowId, agentSessionId } = opts;
   const operations = withMcpErrors(opts.operations ?? createHttpProjectOperations(webBase, windowId, agentSessionId));
+  const isBuiltInAgent = Boolean(agentSessionId?.trim());
+  const visibleTools = isBuiltInAgent
+    ? BUILTIN_TOOLS.filter((tool) => BUILTIN_AGENT_MCP_TOOL_NAMES.has(tool.name))
+    : BUILTIN_TOOLS;
 
   function filePathArg(args: Record<string, unknown>): unknown {
     return typeof args.path === 'string' && args.path.trim()
@@ -63,12 +85,16 @@ export function createProjectMcpServer(opts: ProjectMcpServerOptions): Server {
   );
 
   server.setRequestHandler(ListToolsRequestSchema, async () => ({
-    tools: BUILTIN_TOOLS,
+    tools: visibleTools,
   }));
 
   server.setRequestHandler(CallToolRequestSchema, async (req, { signal }) => {
     const args = (req.params.arguments ?? {}) as Record<string, unknown>;
     const folder = typeof args.folder === 'string' && args.folder.trim() ? args.folder : undefined;
+
+    if (isBuiltInAgent && !BUILTIN_AGENT_MCP_TOOL_NAMES.has(req.params.name)) {
+      throw new Error(disallowedBuiltInToolError(req.params.name));
+    }
 
     if (req.params.name === 'list_projects') {
       const info = await operations.info();
@@ -333,10 +359,10 @@ const BUILTIN_TOOLS = [
         'Create a blank interactive HTML note in its own new directory beneath an existing project directory. ' +
         'Creates index.html and assets/note.json with title/body editing and automatic saving, and returns their absolute paths. ' +
         'An omitted name chooses a free Untitled name; an explicit existing name is refused without overwriting. ' +
-        'Read and customize the generated files with read_file/edit_file. Keep external resources under this note’s assets/ ' +
+        'Read and customize the generated files afterwards. Keep external resources under this note’s assets/ ' +
         'and reference them relatively; filenames, subdirectories and JSON structures are freely editable. ' +
         'HTML data uses stashbase.data.load("./assets/name.json"), update(value), and save(); update/save require user interaction. ' +
-        'Use write_file for ordinary Markdown text notes. This tool creates the blank starter, not a template catalog.',
+        'Use ordinary Markdown files for plain writing. This tool creates the blank starter, not a template catalog.',
       inputSchema: {
         type: 'object',
         properties: {

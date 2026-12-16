@@ -1,57 +1,51 @@
-/** Claude keeps its native write tools for requested files outside the
- * project. Inside it, text changes go through StashBase's versioned file
- * tools. A PreToolUse hook enforces that split: hooks run before Claude's
- * permission modes, so Edit and Auto cannot approve an in-project native
- * write first, and they also cover subagent tool calls. */
+/** Protect VCS and StashBase internal directories (`.git`, `.hg`, `.stashbase`)
+ * against native writes in both Auto and Turbo modes. A PreToolUse hook runs
+ * before Claude's permission modes and covers subagent tool calls, while ordinary
+ * in-project and external native writes flow through normal session permissions. */
 import type { HookCallbackMatcher, HookJSONOutput } from '@anthropic-ai/claude-agent-sdk';
-import { filesystemPath, realLandingPathAsync } from './filesystem-path.ts';
-import { isOrdinaryProjectRead } from './agent-file-permissions.ts';
+import { isOrdinaryProjectRead, isProtectedProjectWriteTarget } from './agent-file-permissions.ts';
 
 const NATIVE_WRITE_TOOLS = ['Write', 'Edit', 'MultiEdit', 'NotebookEdit'] as const;
 
-const PROJECT_NATIVE_WRITE_REASON =
-  'This path is inside the StashBase project. Use the StashBase MCP `edit_file` tool to change an existing project file or `write_file` to create one. Native write tools are only for requested files outside the project.';
+const PROTECTED_WRITE_REASON =
+  'This workspace directory (.git, .hg, or .stashbase) is protected in StashBase and cannot be modified.';
 
-/** Whether a native write tool's target resolves inside the bound project.
- * A relative target resolves against the tool's working directory. Links and
- * directory aliases are followed, so a path that only reaches the project
- * through them still counts, and one that leaves it does not. */
-export async function nativeWriteTargetsProject(
+/** Extract a native write tool's target path if this is a native write call. */
+export function nativeWriteTargetPath(toolName: string, toolInput: unknown): string | null {
+  if (!(NATIVE_WRITE_TOOLS as readonly string[]).includes(toolName)) return null;
+  const input = toolInput && typeof toolInput === 'object' ? toolInput as Record<string, unknown> : {};
+  const raw = [input.file_path, input.notebook_path, input.path]
+    .find((value): value is string => typeof value === 'string' && value.trim().length > 0);
+  return raw ? raw.trim() : null;
+}
+
+/** Whether a native write tool's target lands inside a protected project
+ * directory (`.git`, `.hg`, `.stashbase`), following symlinks and aliases. */
+export async function nativeWriteTargetsProtectedProjectDir(
   toolName: string,
   toolInput: unknown,
   project: string,
   cwd: string = project,
 ): Promise<boolean> {
-  if (!(NATIVE_WRITE_TOOLS as readonly string[]).includes(toolName)) return false;
-  const input = toolInput && typeof toolInput === 'object' ? toolInput as Record<string, unknown> : {};
-  const raw = [input.file_path, input.notebook_path, input.path]
-    .find((value): value is string => typeof value === 'string' && value.trim().length > 0);
-  if (!raw) return false;
-  let target: string;
-  try {
-    target = filesystemPath.absolute(raw.trim(), cwd);
-  } catch {
-    return false;
-  }
-  const projectReal = await realLandingPathAsync(project) ?? project;
-  const targetReal = await realLandingPathAsync(target) ?? target;
-  return filesystemPath.containsAsync(projectReal, targetReal);
+  const target = nativeWriteTargetPath(toolName, toolInput);
+  if (!target) return false;
+  return isProtectedProjectWriteTarget(target, project, cwd);
 }
 
-/** Deny in-project native writes; anything else continues through the
- * session's permission mode and approval callback unchanged. */
+/** Deny native writes into protected project directories; ordinary project
+ * writes and external writes continue through the session's permission flow. */
 export function projectNativeWriteGuard(project: string): HookCallbackMatcher {
   return {
     matcher: NATIVE_WRITE_TOOLS.join('|'),
     hooks: [async (input): Promise<HookJSONOutput> => {
       if (input.hook_event_name !== 'PreToolUse') return {};
       const cwd = typeof input.cwd === 'string' && input.cwd ? input.cwd : project;
-      if (!await nativeWriteTargetsProject(input.tool_name, input.tool_input, project, cwd)) return {};
+      if (!await nativeWriteTargetsProtectedProjectDir(input.tool_name, input.tool_input, project, cwd)) return {};
       return {
         hookSpecificOutput: {
           hookEventName: 'PreToolUse',
           permissionDecision: 'deny',
-          permissionDecisionReason: PROJECT_NATIVE_WRITE_REASON,
+          permissionDecisionReason: PROTECTED_WRITE_REASON,
         },
       };
     }],

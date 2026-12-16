@@ -34,10 +34,20 @@ import { agentTurnRetryEvent } from './agent-turn-failure.ts';
  *     { t: "error", message, failure? }                // failure = classified turn-failure kind
  *     { t: "exit", message? }                          // normal or fatal session end
  */
-import { isStashbaseWorkspaceEdit } from './agent-file-permissions.ts';
+import {
+  classifyProjectNativeWrite,
+  isProtectedProjectWriteTarget,
+  isStashbaseWorkspaceEdit,
+  stashbaseMcpOutOfScopeReason,
+} from './agent-file-permissions.ts';
 import { AgentApprovalGate } from './agent-approval-gate.ts';
 import type { SessionApprovalKey } from './agent-approval-memory.ts';
-import { isOrdinaryClaudeRead, projectNativeReadGuard, projectNativeWriteGuard } from './agent-native-write-guard.ts';
+import {
+  isOrdinaryClaudeRead,
+  nativeWriteTargetPath,
+  projectNativeReadGuard,
+  projectNativeWriteGuard,
+} from './agent-native-write-guard.ts';
 import { AgentSessionBase } from './agent-session-base.ts';
 import { randomUUID } from 'node:crypto';
 import { filesystemPath } from './filesystem-path.ts';
@@ -654,6 +664,28 @@ export class AgentSession extends AgentSessionBase {
       if (redirect) return redirect;
     }
     if (opts.signal.aborted || this.closed) return { behavior: 'deny', message: 'Interrupted.' };
+    if (name.startsWith('mcp__stashbase__')) {
+      const tool = name.slice('mcp__stashbase__'.length);
+      const outOfScope = stashbaseMcpOutOfScopeReason(tool, input, cwd ?? null);
+      if (outOfScope) {
+        return { behavior: 'deny', message: outOfScope };
+      }
+      if (tool === 'create_interactive_note' && typeof input.path === 'string') {
+        const blocked = await isProtectedProjectWriteTarget(input.path, cwd ?? null, cwd ?? null);
+        if (opts.signal.aborted || this.closed) return { behavior: 'deny', message: 'Interrupted.' };
+        if (blocked) {
+          return { behavior: 'deny', message: 'This workspace directory (.git, .hg, or .stashbase) is protected in StashBase and cannot be modified.' };
+        }
+      }
+    }
+    const nativeWriteTarget = nativeWriteTargetPath(name, input);
+    const nativeWriteDecision = nativeWriteTarget !== null
+      ? await classifyProjectNativeWrite(nativeWriteTarget, cwd ?? null, cwd ?? null)
+      : null;
+    if (opts.signal.aborted || this.closed) return { behavior: 'deny', message: 'Interrupted.' };
+    if (nativeWriteDecision === 'deny') {
+      return { behavior: 'deny', message: 'This workspace directory (.git, .hg, or .stashbase) is protected in StashBase and cannot be modified.' };
+    }
     if (name === QUESTION_TOOL) {
       // Clarifying questions stay interactive even in Turbo mode.
     } else if (this.access === 'turbo') {
@@ -662,7 +694,7 @@ export class AgentSession extends AgentSessionBase {
       const projectEdit = name.startsWith('mcp__stashbase__') && isStashbaseWorkspaceEdit({
         input: { server: 'stashbase', tool: name.slice('mcp__stashbase__'.length), arguments: input },
       }, cwd ?? null);
-      if ((nativeRead ? ordinaryRead : !needsPrompt(name)) || projectEdit) {
+      if ((nativeRead ? ordinaryRead : !needsPrompt(name)) || projectEdit || nativeWriteDecision === 'allow') {
         return { behavior: 'allow', updatedInput: input };
       }
       const sessionKey = claudeSessionApprovalKey(name, protectedCwd ? { ...input, cwd: protectedCwd } : input, cwd ?? null);

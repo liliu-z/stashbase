@@ -7,7 +7,7 @@ import test, { type TestContext } from 'node:test';
 import type { CanUseTool, HookCallbackMatcher, HookInput, Query } from '@anthropic-ai/claude-agent-sdk';
 import type { WebSocket } from 'ws';
 import { AgentSession } from './agent.ts';
-import { nativeWriteTargetsProject, projectNativeWriteGuard } from './agent-native-write-guard.ts';
+import { nativeWriteTargetsProtectedProjectDir, projectNativeWriteGuard } from './agent-native-write-guard.ts';
 import { DIRECTORY_LINK } from './__tests__/filesystem-links.ts';
 
 function fixture(t: TestContext): { project: string; outside: string } {
@@ -37,67 +37,59 @@ async function decide(guard: HookCallbackMatcher, input: HookInput): Promise<unk
   return guard.hooks[0]!(input, 'tool-1', { signal: new AbortController().signal });
 }
 
-test('native writes that resolve inside the project are routed to project file tools', async (t) => {
+test('native writes only block protected project directories (.git, .hg, .stashbase)', async (t) => {
   const { project, outside } = fixture(t);
-  const inside = (tool: string, input: Record<string, unknown>, cwd = project) =>
-    nativeWriteTargetsProject(tool, input, project, cwd);
+  const blocked = (tool: string, input: Record<string, unknown>, cwd = project) =>
+    nativeWriteTargetsProtectedProjectDir(tool, input, project, cwd);
 
-  assert.equal(await inside('Write', write(path.join(project, 'note.md'))), true);
-  assert.equal(await inside('Edit', { file_path: path.join(project, 'note.md'), old_string: 'a', new_string: 'b' }), true);
-  assert.equal(await inside('MultiEdit', { file_path: path.join(project, 'note.md'), edits: [] }), true);
-  assert.equal(await inside('NotebookEdit', { notebook_path: path.join(project, 'analysis.ipynb') }), true);
-  assert.equal(await inside('Write', write(path.join(project, 'drafts', 'new.md'))), true, 'a new file in an existing project directory');
-  assert.equal(await inside('Write', write(path.join(project, 'later', 'deeper', 'new.md'))), true, 'a new nested directory');
-  assert.equal(await inside('Write', write('note.md')), true, 'a relative path resolves against the tool cwd');
-  assert.equal(await inside('Write', write(path.join('..', 'project', 'drafts', 'x.md')), outside), true);
-  assert.equal(await inside('Write', write(fs.realpathSync.native(path.join(project, 'note.md')))), true, 'the canonical spelling of an aliased project');
+  // Ordinary project paths—including build/dist/target—remain writable via native tools.
+  assert.equal(await blocked('Write', write(path.join(project, 'note.md'))), false);
+  assert.equal(await blocked('Edit', { file_path: path.join(project, 'note.md'), old_string: 'a', new_string: 'b' }), false);
+  assert.equal(await blocked('MultiEdit', { file_path: path.join(project, 'note.md'), edits: [] }), false);
+  assert.equal(await blocked('NotebookEdit', { notebook_path: path.join(project, 'analysis.ipynb') }), false);
+  assert.equal(await blocked('Write', write(path.join(project, 'build', 'output.md'))), false);
+  assert.equal(await blocked('Write', write(path.join(project, 'dist', 'report.md'))), false);
+  assert.equal(await blocked('Write', write(path.join(project, 'target', 'notes.md'))), false);
+  assert.equal(await blocked('Write', write(path.join(outside, 'draft.txt'))), false);
+  assert.equal(await blocked('Read', { file_path: path.join(project, '.git', 'config') }), false, 'only write tools are checked');
+  assert.equal(await blocked('Write', {}), false);
 
-  assert.equal(await inside('Write', write(path.join(outside, 'draft.txt'))), false);
-  assert.equal(await inside('Write', write(path.join(outside, 'new', 'draft.txt'))), false);
-  assert.equal(await inside('Write', write('draft.txt'), outside), false);
-  assert.equal(await inside('Write', write(path.join('..', 'outside', 'draft.txt'))), false);
-  assert.equal(await inside('Write', write(`${project}-sibling${path.sep}draft.txt`)), false, 'a sibling sharing the name prefix');
-  assert.equal(await inside('Read', { file_path: path.join(project, 'note.md') }), false, 'only write tools are routed');
-  assert.equal(await inside('Write', {}), false);
-
-  const variant = project.replace(/project$/, 'PROJECT');
-  if (fs.existsSync(variant)) {
-    assert.equal(await inside('Write', write(path.join(variant, 'note.md'))), true, 'letter case on a case-insensitive volume');
-  }
+  // Protected directories are refused across write tools, relative paths, and case variants.
+  assert.equal(await blocked('Write', write(path.join(project, '.git', 'hooks', 'pre-commit'))), true);
+  assert.equal(await blocked('Edit', { file_path: path.join(project, '.git', 'config'), old_string: 'a', new_string: 'b' }), true);
+  assert.equal(await blocked('MultiEdit', { file_path: path.join(project, '.hg', 'hgrc'), edits: [] }), true);
+  assert.equal(await blocked('NotebookEdit', { notebook_path: path.join(project, '.stashbase', 'state.ipynb') }), true);
+  assert.equal(await blocked('Write', write(path.join(project, '.stashbase-rename-1', 'temp.md'))), true);
+  assert.equal(await blocked('Write', write(path.join('.GIT', 'config'))), true);
+  assert.equal(await blocked('Write', write(path.join('..', 'project', '.git', 'config')), outside), true);
 });
 
-test('links decide by where a native write would land', async (t) => {
+test('links decide protected-directory checks by where a native write would land', async (t) => {
   const { project, outside } = fixture(t);
-  const inside = (file: string) => nativeWriteTargetsProject('Write', write(file), project);
-  try { fs.symlinkSync(project, path.join(outside, 'into-project'), DIRECTORY_LINK); }
+  fs.mkdirSync(path.join(project, '.git', 'hooks'), { recursive: true });
+  const blocked = (file: string) => nativeWriteTargetsProtectedProjectDir('Write', write(file), project);
+  try { fs.symlinkSync(path.join(project, '.git'), path.join(project, 'git-alias'), DIRECTORY_LINK); }
   catch { t.skip('directory links unavailable'); return; }
   fs.symlinkSync(outside, path.join(project, 'escape'), DIRECTORY_LINK);
+  fs.symlinkSync(path.join(project, '.git'), path.join(outside, 'into-git'), DIRECTORY_LINK);
 
-  assert.equal(await inside(path.join(outside, 'into-project', 'note.md')), true);
-  assert.equal(await inside(path.join(outside, 'into-project', 'drafts', 'new.md')), true);
-  assert.equal(await inside(path.join(project, 'escape', 'draft.txt')), false, 'a requested external file keeps runtime permissions');
-  // Same-project guard through the link, not only through its spelling.
-  assert.equal(await nativeWriteTargetsProject('Write', write(path.join(project, 'note.md')), path.join(outside, 'into-project')), true);
-  if (process.platform === 'win32') return;
-  fs.symlinkSync(path.join(project, 'note.md'), path.join(outside, 'alias.md'));
-  fs.symlinkSync(path.join(project, 'drafts', 'later.md'), path.join(outside, 'pending.md'));
-  fs.symlinkSync(path.join(outside, 'loop-b'), path.join(outside, 'loop-a'));
-  fs.symlinkSync(path.join(outside, 'loop-a'), path.join(outside, 'loop-b'));
-  assert.equal(await inside(path.join(outside, 'alias.md')), true);
-  assert.equal(await inside(path.join(outside, 'pending.md')), true, 'a dangling link that would create a project file');
-  assert.equal(await inside(path.join(outside, 'loop-a')), false, 'a link cycle stays on the runtime path');
+  assert.equal(await blocked(path.join(project, 'git-alias', 'hooks', 'pre-commit')), true);
+  assert.equal(await blocked(path.join(outside, 'into-git', 'config')), true);
+  assert.equal(await blocked(path.join(project, 'escape', 'draft.txt')), false, 'external targets stay on normal runtime permissions');
 });
 
-test('the PreToolUse guard denies in-project native writes and leaves external ones to the runtime', async (t) => {
+test('the PreToolUse guard denies protected workspace writes and leaves ordinary and external writes to session permissions', async (t) => {
   const { project, outside } = fixture(t);
   const guard = projectNativeWriteGuard(project);
   assert.equal(guard.matcher, 'Write|Edit|MultiEdit|NotebookEdit');
 
-  const denied = await decide(guard, preToolUse('Write', write(path.join(project, 'drafts', 'new.md')), project)) as {
+  const denied = await decide(guard, preToolUse('Write', write(path.join(project, '.git', 'hooks', 'pre-commit')), project)) as {
     hookSpecificOutput?: { permissionDecision?: string; permissionDecisionReason?: string };
   };
   assert.equal(denied.hookSpecificOutput?.permissionDecision, 'deny');
-  assert.match(denied.hookSpecificOutput?.permissionDecisionReason ?? '', /`edit_file`.*`write_file`/);
+  assert.match(denied.hookSpecificOutput?.permissionDecisionReason ?? '', /\.git.*\.stashbase/);
+  assert.deepEqual(await decide(guard, preToolUse('Write', write(path.join(project, 'drafts', 'new.md')), project)), {});
+  assert.deepEqual(await decide(guard, preToolUse('Write', write(path.join(project, 'build', 'report.md')), project)), {});
   assert.deepEqual(await decide(guard, preToolUse('Write', write(path.join(outside, 'draft.txt')), project)), {});
   assert.deepEqual(await decide(guard, preToolUse('Write', write('draft.txt'), outside)), {}, 'relative to the tool cwd');
 });
@@ -138,7 +130,8 @@ test('Claude sessions install the guard for their bound project', async (t) => {
 
   const [guard, readGuard] = hooks?.PreToolUse ?? [];
   assert.ok(guard, 'Claude must receive the PreToolUse guard');
-  const result = await decide(guard, preToolUse('Write', write(path.join(project, 'note.md')), project)) as {
+  assert.deepEqual(await decide(guard, preToolUse('Write', write(path.join(project, 'note.md')), project)), {});
+  const result = await decide(guard, preToolUse('Write', write(path.join(project, '.git', 'config')), project)) as {
     hookSpecificOutput?: { permissionDecision?: string };
   };
   assert.equal(result.hookSpecificOutput?.permissionDecision, 'deny');
@@ -167,12 +160,13 @@ test('Claude sessions install the guard for their bound project', async (t) => {
   ws.emit('message', JSON.stringify({ t: 'permission-reply', id: card.id, allow: false }));
   assert.equal((await read).behavior, 'deny');
 
-  // Switching to Turbo bypasses the native read guard while keeping the write redirect.
+  // Switching to Turbo bypasses the native read guard while keeping protected directories blocked.
   ws.emit('message', JSON.stringify({ t: 'set-mode', mode: 'turbo' }));
   for (let i = 0; i < 10; i++) await new Promise((resolve) => setImmediate(resolve));
   assert.deepEqual(await decide(readGuard, preToolUse('Read', { file_path: path.join(project, '.env') }, project)), {});
   assert.deepEqual(await decide(readGuard, preToolUse('Read', { file_path: path.join(outside, 'draft.txt') }, project)), {});
-  const turboWrite = await decide(guard, preToolUse('Write', write(path.join(project, 'note.md')), project)) as {
+  assert.deepEqual(await decide(guard, preToolUse('Write', write(path.join(project, 'note.md')), project)), {});
+  const turboWrite = await decide(guard, preToolUse('Write', write(path.join(project, '.stashbase', 'state.json')), project)) as {
     hookSpecificOutput?: { permissionDecision?: string };
   };
   assert.equal(turboWrite.hookSpecificOutput?.permissionDecision, 'deny');

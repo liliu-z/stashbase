@@ -40,6 +40,11 @@ export function currentProjectDiagnosticScope(): { folder: string | null | undef
   return { folder, runtime, turn_id, runtime_version };
 }
 
+/** True when this request runs inside an attributed built-in Agent chat. */
+export function isAttributedAgentRequest(): boolean {
+  return Boolean(requestScope.getStore());
+}
+
 /** Explicit native grants never expand the StashBase MCP project boundary. */
 export async function confirmSensitiveProjectRead(target: string): Promise<void> {
   const scope = requestScope.getStore();
@@ -76,6 +81,10 @@ function assertScopeAllows(target: string, allows: (root: string, target: string
     throw new ProjectOperationError('Open a project before accessing its files.', 400, 'FOLDER_REQUIRED');
   }
   if (!allows(scope.folder, target)) {
-    throw new ProjectOperationError('Files must stay in the conversation project.', 403, 'PROJECT_SCOPE_MISMATCH');
+    throw new ProjectOperationError(
+      'This path is outside the conversation project. StashBase MCP tools stay scoped to the bound project; use native file tools for explicitly requested external paths.',
+      403,
+      'PROJECT_SCOPE_MISMATCH',
+    );
   }
 }

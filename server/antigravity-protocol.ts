@@ -13,14 +13,14 @@
  */
 import type { AgentAccessMode } from './agent-contract.ts';
 import {
+  classifyProjectNativeWrite,
   isOrdinaryProjectRead,
   isProtectedProjectWriteTarget,
   isStashbaseWorkspaceEdit,
+  stashbaseMcpOutOfScopeReason,
 } from './agent-file-permissions.ts';
 import { isSafeProjectReadOnlyCommand } from './agent-shell-policy.ts';
 import { isRoutineWebUrl } from './default-agent-permissions.ts';
-import { resolveWritableUnderAsync } from './file-paths.ts';
-import { filesystemPath, realLandingPathAsync } from './filesystem-path.ts';
 
 export type JsonObject = Record<string, unknown>;
 
@@ -165,8 +165,8 @@ const STASHBASE_TOOLS = new Set([
   'list_projects', 'list_directory', 'read_file', 'write_file', 'edit_file',
   'move_file', 'delete_file', 'search_project', 'create_project', 'create_interactive_note',
 ]);
-const STASHBASE_READ_TOOLS = new Set(['list_projects', 'list_directory', 'read_file', 'search_project']);
-const STASHBASE_WRITE_TOOLS = new Set(['write_file', 'edit_file', 'create_interactive_note']);
+const STASHBASE_READ_TOOLS = new Set(['read_file', 'search_project']);
+const STASHBASE_WRITE_TOOLS = new Set(['create_interactive_note']);
 
 /** Native tools that only read the filesystem, report progress, or end the
  * turn. Names as `agy` 1.4.0 lists them in its `init` event. */
@@ -267,6 +267,21 @@ export function antigravityToolDecision(
   tool: ClassifiedTool,
   cwd: string | null,
 ): AntigravityHookDecision | Promise<AntigravityHookDecision> {
+  if (tool.stashbase) {
+    if (stashbaseMcpOutOfScopeReason(tool.stashbase.tool, tool.stashbase.arguments, cwd)) {
+      return 'deny';
+    }
+    if (tool.stashbase.tool === 'create_interactive_note' && typeof tool.stashbase.arguments.path === 'string' && cwd) {
+      return isProtectedProjectWriteTarget(tool.stashbase.arguments.path, cwd).then((blocked) => {
+        if (blocked) return 'deny';
+        if (mode === 'turbo') return 'allow';
+        return isStashbaseWorkspaceEdit(
+          { input: { server: 'stashbase', tool: tool.stashbase?.tool, arguments: tool.stashbase?.arguments } },
+          cwd,
+        ) ? 'allow' : 'ask';
+      });
+    }
+  }
   if (mode === 'turbo') {
     if (tool.kind === 'file-write' && tool.path && cwd) {
       return isProtectedProjectWriteTarget(tool.path, cwd).then(blocked => blocked ? 'deny' : 'allow');
@@ -296,29 +311,10 @@ export function antigravityToolDecision(
       ) ? 'allow' : 'ask';
     case 'file-write': {
       if (!tool.path || !cwd) return 'ask';
-      return nativeFileDecision(tool.path, cwd);
+      return classifyProjectNativeWrite(tool.path, cwd);
     }
     default:
       return 'ask';
-  }
-}
-
-async function nativeFileDecision(toolPath: string, cwd: string): Promise<AntigravityHookDecision> {
-  try {
-    const target = filesystemPath.absolute(toolPath, cwd);
-    const relative = await filesystemPath.relativeAsync(cwd, target);
-    if (relative) {
-      await resolveWritableUnderAsync(cwd, relative, 'Antigravity write target');
-      return 'allow';
-    }
-    if (relative === null) {
-      const [project, landing] = await Promise.all([realLandingPathAsync(cwd), realLandingPathAsync(target)]);
-      const alias = project && landing ? await filesystemPath.relativeAsync(project, landing) : null;
-      if (alias) await resolveWritableUnderAsync(cwd, alias, 'Antigravity write target');
-    }
-    return 'ask';
-  } catch {
-    return 'deny';
   }
 }
 
@@ -347,6 +343,25 @@ export function antigravityToolDisplay(call: AntigravityToolCall): { name: strin
     const target = nativeTargetPath(call.args);
     const content = stringValue(call.args.CodeContent ?? call.args.codeContent ?? call.args.content);
     return { name: 'Write', input: { ...(target ? { file_path: target } : {}), content } };
+  }
+  if (name === 'replace_file_content') {
+    const target = nativeTargetPath(call.args);
+    const oldString = stringValue(call.args.TargetContent ?? call.args.targetContent ?? call.args.old_string);
+    const newString = stringValue(call.args.ReplacementContent ?? call.args.replacementContent ?? call.args.new_string);
+    return { name: 'Edit', input: { ...(target ? { file_path: target } : {}), old_string: oldString, new_string: newString } };
+  }
+  if (name === 'multi_replace_file_content') {
+    const target = nativeTargetPath(call.args);
+    const rawChunks = call.args.ReplacementChunks ?? call.args.replacementChunks ?? call.args.edits;
+    const edits = Array.isArray(rawChunks)
+      ? rawChunks
+          .filter((entry): entry is JsonObject => Boolean(entry && typeof entry === 'object' && !Array.isArray(entry)))
+          .map((chunk) => ({
+            old_string: stringValue(chunk.TargetContent ?? chunk.targetContent ?? chunk.old_string),
+            new_string: stringValue(chunk.ReplacementContent ?? chunk.replacementContent ?? chunk.new_string),
+          }))
+      : [];
+    return { name: 'MultiEdit', input: { ...(target ? { file_path: target } : {}), edits } };
   }
   const target = nativeTargetPath(call.args);
   return { name: call.name, input: target ? { ...call.args, file_path: target } : call.args };

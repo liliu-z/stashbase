@@ -22,6 +22,8 @@ import {
 import { composeAgentRuntimeInstructions } from '../agent-runtime-instructions.ts';
 import { agentBootstrapStatus } from '../agent-runtime-installer.ts';
 import { clearCurrentFolder, runWithWindowId, openProjectFolder, registerProjectFolderAsync } from '../folder.ts';
+import { clearRecord } from '../conversion-status.ts';
+import { cancelAllConversions } from '../conversion.ts';
 import { derivedNoteFor, registerDerivedSource } from '../derived-store.ts';
 import { claudeTranscriptEffort } from '../claude-history.ts';
 
@@ -329,6 +331,11 @@ test('Claude permission callback allows project writes in Auto, remembers per-ch
   fs.utimesSync(prepared, 100, 100);
   const nativeRead = () => canUseTool!('Read', { file_path: pdf }, { signal: new AbortController().signal, toolUseID: 'pdf' });
   assert.equal((await nativeRead()).behavior, 'allow', 'stale preparation must not redirect a native read');
+  // Settle the on-demand conversion queued by the stale read before staging fresh prepared output.
+  await cancelAllConversions();
+  clearRecord(pdf);
+  fs.mkdirSync(path.dirname(prepared), { recursive: true });
+  fs.writeFileSync(prepared, 'fresh text\n<!-- stashbase-pdf-conversion: complete -->');
   fs.utimesSync(prepared, 400, 400);
   const external = fs.mkdtempSync(path.join(os.tmpdir(), 'stashbase-external-read-'));
   t.after(() => fs.rmSync(external, { recursive: true, force: true }));
@@ -361,13 +368,35 @@ test('Claude permission callback allows project writes in Auto, remembers per-ch
     if (workbookRedirect.behavior === 'deny') assert.match(workbookRedirect.message, new RegExp(`worksheet tables ready for this ${label}`));
     assert.equal((await workbookRead()).behavior, 'allow', 'the workbook redirect is only a one-time hint');
   }
-  // Auto allows bounded project MCP writes without prompting.
+  // Auto allows ordinary in-project native writes and blank interactive note creation without prompting.
   const beforeEdit = permissionEvents().length;
-  for (const name of ['edit_file', 'write_file', 'create_interactive_note']) {
-    const result = await canUseTool(`mcp__stashbase__${name}`, { path: path.join(project, 'draft.md') }, {
+  for (const [name, input] of [
+    ['Write', { file_path: path.join(project, 'draft.md'), content: 'hello' }],
+    ['Edit', { file_path: path.join(project, 'build', 'report.md'), old_string: 'a', new_string: 'b' }],
+    ['MultiEdit', { file_path: path.join(project, 'draft.md'), edits: [] }],
+    ['NotebookEdit', { notebook_path: path.join(project, 'analysis.ipynb') }],
+    ['mcp__stashbase__create_interactive_note', { path: project, name: 'Notebook' }],
+  ] as const) {
+    const result = await canUseTool(name, { ...input }, {
       signal: new AbortController().signal, toolUseID: name,
     });
-    assert.equal(result.behavior, 'allow', 'Auto applies bounded MCP writes without another prompt');
+    assert.equal(result.behavior, 'allow', `Auto allows in-project ${name} without prompting`);
+  }
+  assert.equal(permissionEvents().length, beforeEdit);
+
+  // Protected project directories and disabled/out-of-scope built-in MCP calls are denied without showing a fake card.
+  for (const [name, input] of [
+    ['Write', { file_path: path.join(project, '.git', 'hooks', 'pre-commit'), content: 'blocked' }],
+    ['mcp__stashbase__edit_file', { path: path.join(project, 'draft.md') }],
+    ['mcp__stashbase__write_file', { path: externalPdf }],
+    ['mcp__stashbase__delete_file', { path: externalPdf }],
+    ['mcp__stashbase__move_file', { path: path.join(project, 'draft.md'), new_path: externalPdf }],
+    ['mcp__stashbase__create_interactive_note', { path: external }],
+  ] as const) {
+    const denied = await canUseTool(name, { ...input }, {
+      signal: new AbortController().signal, toolUseID: `deny-${name}`,
+    });
+    assert.equal(denied.behavior, 'deny', `${name} must be policy-denied without an approval card`);
   }
   assert.equal(permissionEvents().length, beforeEdit);
 
@@ -383,18 +412,10 @@ test('Claude permission callback allows project writes in Auto, remembers per-ch
   assert.equal((await canUseTool('Bash', { command: 'pytest tests/b.py' }, { signal: new AbortController().signal, toolUseID: 'bash-2' })).behavior, 'allow');
   assert.equal(permissionEvents().length, cardsAfterGrant);
 
-  const outsideEdit = canUseTool('mcp__stashbase__edit_file', { path: externalPdf }, {
-    signal: new AbortController().signal, toolUseID: 'outside-edit',
-  });
-  await settle();
-  const outsidePermission = permissionEvents().at(-1);
-  assert.equal(outsidePermission.toolUseId, 'outside-edit');
-  ws.emit('message', JSON.stringify({ t: 'permission-reply', id: outsidePermission.id, allow: false }));
-  assert.equal((await outsideEdit).behavior, 'deny');
   for (const name of ['Write', 'Edit', 'MultiEdit']) {
     const input = { file_path: path.join(external, 'requested.txt'), content: 'External draft' };
     const pending = canUseTool(name, input, { signal: new AbortController().signal, toolUseID: `external-${name}` });
-    await settle();
+    for (let attempt = 0; attempt < 100 && !permissionEvents().some(event => event.toolUseId === `external-${name}`); attempt++) await settle();
     const approval = permissionEvents().at(-1);
     assert.equal(approval.toolUseId, `external-${name}`, 'external native writes ask instead of receiving a project grant');
     const allow = name !== 'MultiEdit';
