@@ -12,6 +12,12 @@ export const preparationSourceRequestSchema = z
   })
   .strict();
 
+export const preparationFolderRequestSchema = z
+  .object({
+    folder: folderPathSchema,
+  })
+  .strict();
+
 export const preparationAcknowledgementSchema = z.object({ ok: z.literal(true) }).passthrough();
 
 export const preparationReprocessResponseSchema = z

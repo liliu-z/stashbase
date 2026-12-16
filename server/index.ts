@@ -53,6 +53,7 @@ import { mountInternalShutdownRoute } from './routes/internal-shutdown.ts';
 import { mount as mountProjectRoutes } from './routes/project.ts';
 import { mount as mountGalleryRoutes } from './routes/gallery.ts';
 import { mount as mountTelemetryRoutes } from './routes/telemetry.ts';
+import { flushAllPreparationWavesOnShutdown } from './preparation-diagnostics.ts';
 import { telemetry } from './telemetry.ts';
 import { httpErrorReporting, installHostErrorReporting, unhandledHttpError } from './error-reporting.ts';
 import { mount as mountPreferenceRoutes } from './routes/preferences.ts';
@@ -544,6 +545,7 @@ let shuttingDown = false;
 async function shutdown(reason: string): Promise<void> {
   if (shuttingDown) return;
   shuttingDown = true;
+  flushAllPreparationWavesOnShutdown();
   telemetry.close(reason === 'app_update' ? 'app_update' : reason === 'app_shutdown' ? 'app_shutdown' : 'host_shutdown');
   log.info(`shutdown: ${reason}`);
   // Stop accepting new connections immediately; in-flight ones drain.

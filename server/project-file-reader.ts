@@ -12,8 +12,17 @@ import {
   readFileBytesBoundedAsync,
   readUtf8FileBoundedAsync,
 } from './active-file-operations.ts';
-import { currentPreparedTextPathAsync, preparedTextCandidatePath } from './conversion-dispatch.ts';
-import { isConversionPending, isConversionTextUnavailable } from './conversion.ts';
+import {
+  currentPreparedTextPathAsync,
+  ensurePreparedOnDemand,
+  preparedTextCandidatePath,
+} from './conversion-dispatch.ts';
+import {
+  isActiveDerivedAtBudget,
+  isConversionPending,
+  isConversionTextUnavailable,
+  isPreparationDiskFull,
+} from './conversion.ts';
 import { stoppedConversion } from './conversion-status.ts';
 import { isCloudPlaceholderName } from './indexable.ts';
 import { isSpreadsheetFile, spreadsheetAgentText, spreadsheetFilePreview, spreadsheetPage } from './spreadsheet-preview.ts';
@@ -22,7 +31,10 @@ import {
   routeError,
   type AgentContextFile,
 } from './project-file-access.ts';
-import { confirmSensitiveProjectRead } from './project-request-scope.ts';
+import { confirmSensitiveProjectRead, projectFileOperationOrigin } from './project-request-scope.ts';
+import { classifyPreparedTextGap } from './preparation-diagnostics.ts';
+import { telemetry } from './telemetry.ts';
+import type { TelemetryEvent } from '../shared/protocols/http/telemetry.ts';
 
 export interface ProjectFileRead {
   path: string;
@@ -77,6 +89,16 @@ export async function agentContextFile(rawPath: unknown): Promise<AgentContextFi
     }
 
     if (!await currentPreparedTextPathAsync(target.abs)) {
+      const derivedCandidate = preparedTextCandidatePath(target.abs, target.folderRel);
+      const derivedExists = Boolean(derivedCandidate && await fileAbsoluteStatVersionAsync(derivedCandidate));
+      const { enqueued } = observePreparedTextUnavailable({
+        surface: 'agent_context',
+        sourceAbs: target.abs,
+        folderRoot: target.folderRoot,
+        sourceFormat,
+        derivedExists,
+        enqueueOnDemand: true,
+      });
       return {
         path: target.abs,
         folder: folderName,
@@ -84,7 +106,7 @@ export async function agentContextFile(rawPath: unknown): Promise<AgentContextFi
         kind: 'direct',
         sourceFormat,
         available: false,
-        reason: preparedTextUnavailable(target.abs, sourceFormat).message,
+        reason: preparedTextUnavailable(target.abs, sourceFormat, enqueued).message,
       };
     }
 
@@ -163,10 +185,10 @@ async function readWholeProjectFile(rawPath: unknown, page?: ReturnType<typeof s
     if (!format) {
       const viewerFormat = detectViewerFormat(target.folderRel);
       if (viewerFormat === 'pdf') {
-        return readSourceDerivedFile(target.abs, target.folderRel, 'pdf');
+        return readSourceDerivedFile(target.abs, target.folderRoot, target.folderRel, 'pdf');
       }
       if (viewerFormat === 'docx') {
-        return readSourceDerivedFile(target.abs, target.folderRel, 'docx');
+        return readSourceDerivedFile(target.abs, target.folderRoot, target.folderRel, 'docx');
       }
       if (viewerFormat === 'image') {
         throw routeError(`read_file returns text only; read this image directly at ${target.abs} with native tools if supported.`, 415, 'UNSUPPORTED_FORMAT');
@@ -213,11 +235,55 @@ async function readSpreadsheetFile(sourceAbs: string, folderRel: string, page?: 
   };
 }
 
+type UnavailableEvent = Extract<TelemetryEvent, { event: 'prepared_text_unavailable' }>;
+
+/** Classify why prepared text is missing, optionally enqueue on-demand
+ *  preparation without blocking the caller, and emit structured telemetry so
+ *  native-read fallbacks stay observable. */
+export function observePreparedTextUnavailable(input: {
+  surface: UnavailableEvent['surface'];
+  sourceAbs: string;
+  folderRoot: string;
+  sourceFormat: 'pdf' | 'docx';
+  derivedExists?: boolean;
+  enqueueOnDemand?: boolean;
+  origin?: UnavailableEvent['origin'];
+  runtime?: UnavailableEvent['runtime'];
+}): { enqueued: boolean } {
+  const stopped = stoppedConversion(input.sourceAbs);
+  const gap = classifyPreparedTextGap({
+    sourceAbs: input.sourceAbs,
+    folderRoot: input.folderRoot,
+    isConversionPending: isConversionPending(input.sourceAbs),
+    stopped,
+    diskFull: isPreparationDiskFull(),
+    activeDerivedAtBudget: isActiveDerivedAtBudget(),
+    derivedExists: input.derivedExists,
+  });
+  const enqueued = input.enqueueOnDemand === true
+    ? ensurePreparedOnDemand(input.sourceAbs, input.sourceAbs)
+    : false;
+  const ambient = input.origin ? { origin: input.origin, ...(input.runtime ? { runtime: input.runtime } : {}) } : projectFileOperationOrigin();
+  telemetry.capture({
+    event: 'prepared_text_unavailable',
+    surface: input.surface,
+    format: input.sourceFormat,
+    reason: gap.reason,
+    ...(gap.failureKind ? { failure_kind: gap.failureKind } : {}),
+    origin: ambient.origin,
+    ...(ambient.runtime ? { runtime: ambient.runtime } : {}),
+    folder_path: filesystemPath.absolute(input.folderRoot),
+    file_path: filesystemPath.absolute(input.sourceAbs),
+    enqueued_on_demand: enqueued,
+  });
+  return { enqueued };
+}
+
 /** Tells the agent whether the scheduler is doing work it can wait for. */
-function preparedTextUnavailable(sourceAbs: string, sourceFormat: 'pdf' | 'docx'): Error {
+function preparedTextUnavailable(sourceAbs: string, sourceFormat: 'pdf' | 'docx', enqueuedNow = false): Error {
   const kind = sourceFormat.toUpperCase();
   const stopped = stoppedConversion(sourceAbs);
-  if (stopped?.status !== 'cancelled' && isConversionPending(sourceAbs)) {
+  if (stopped?.status !== 'cancelled' && (enqueuedNow || isConversionPending(sourceAbs))) {
     return routeError(
       `Prepared text for this ${kind} is still being prepared; read the original file directly at ${sourceAbs} with native tools if supported.`,
       409,
@@ -264,23 +330,35 @@ function publicPreparationReason(sourceAbs: string, lastError?: string): string 
 
 async function readSourceDerivedFile(
   sourceAbs: string,
+  folderRoot: string,
   folderRel: string,
   sourceFormat: 'pdf' | 'docx',
 ): Promise<ProjectFileRead> {
   const version = await fileStatVersionAsync(folderRel);
   if (!version) throw routeError('not found', 404, 'FILE_NOT_FOUND');
+  const failUnavailable = (derivedExists: boolean): Error => {
+    const { enqueued } = observePreparedTextUnavailable({
+      surface: 'project_read',
+      sourceAbs,
+      folderRoot,
+      sourceFormat,
+      derivedExists,
+      enqueueOnDemand: true,
+    });
+    return preparedTextUnavailable(sourceAbs, sourceFormat, enqueued);
+  };
   const derivedAbs = preparedTextCandidatePath(sourceAbs, folderRel);
   const derivedVersion = derivedAbs ? await fileAbsoluteStatVersionAsync(derivedAbs) : null;
-  if (!derivedAbs || !derivedVersion) throw preparedTextUnavailable(sourceAbs, sourceFormat);
+  if (!derivedAbs || !derivedVersion) throw failUnavailable(false);
   let content: string;
   try {
     content = await readUtf8FileBoundedAsync(derivedAbs);
   } catch (err) {
     if ((err as { code?: unknown })?.code === 'FILE_TOO_LARGE') throw err;
-    throw preparedTextUnavailable(sourceAbs, sourceFormat);
+    throw failUnavailable(true);
   }
   if (await currentPreparedTextPathAsync(sourceAbs, folderRel) !== derivedAbs) {
-    throw preparedTextUnavailable(sourceAbs, sourceFormat);
+    throw failUnavailable(true);
   }
   // Reading and validating happen across filesystem awaits. The artifact and
   // source that validation certified must still be the ones this read observed.
@@ -290,7 +368,7 @@ async function readSourceDerivedFile(
   ]);
   if (!currentSource) throw routeError('not found', 404, 'FILE_NOT_FOUND');
   if (currentSource !== version || currentDerived !== derivedVersion || isConversionTextUnavailable(sourceAbs)) {
-    throw preparedTextUnavailable(sourceAbs, sourceFormat);
+    throw failUnavailable(Boolean(currentDerived));
   }
   return {
     path: sourceAbs,

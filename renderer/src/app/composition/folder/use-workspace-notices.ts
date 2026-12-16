@@ -28,21 +28,26 @@ export interface WorkspaceNoticePlacement {
  */
 export function useWorkspaceNotices({
   dismissPreparationFailure,
+  dismissPreparationPause,
   dismissRevisionFailure,
   dismissTabMenuFailure = () => undefined,
   hostFailure,
   preparationFailure,
+  preparationPauseMessage = null,
   preparationRequested = false,
   revisionFailures,
   tabMenuFailure = null,
 }: {
   dismissPreparationFailure: () => void;
+  dismissPreparationPause?: (() => void) | undefined;
   /** Drops one review notice by its sentence, which is what the cards key
    *  on. */
   dismissRevisionFailure: (message: string) => void;
   dismissTabMenuFailure?: (() => void) | undefined;
   hostFailure: string | null;
   preparationFailure: FailureView | null;
+  /** Edge-triggered resource notice (2 GB cache limit or < 1 GB free disk). */
+  preparationPauseMessage?: string | null | undefined;
   /** The failure answers a reprocess the reader asked for. */
   preparationRequested?: boolean;
   /** Reviews that were asked for and could not be shown. */
@@ -65,10 +70,25 @@ export function useWorkspaceNotices({
             },
           ]
         : [];
+    const pauseNotice: DismissibleNotice[] =
+      preparationPauseMessage && dismissPreparationPause
+        ? [
+            {
+              action: null,
+              dismissLabel: 'Dismiss preparation notice',
+              message: preparationPauseMessage,
+              onDismiss: dismissPreparationPause,
+              tone: 'capability',
+            },
+          ]
+        : [];
     return {
       // Preparation run on the reader's behalf reports from the corner; a
       // reprocess they asked for answers where they acted, floating.
-      corner: preparationRequested ? [] : preparation('Dismiss preparation notice'),
+      corner: [
+        ...(preparationRequested ? [] : preparation('Dismiss preparation notice')),
+        ...pauseNotice,
+      ],
       // A review that did not open is StashBase failing to show what was
       // offered, not the reader's own request refused.
       floating: [
@@ -108,10 +128,12 @@ export function useWorkspaceNotices({
     };
   }, [
     dismissPreparationFailure,
+    dismissPreparationPause,
     dismissRevisionFailure,
     dismissTabMenuFailure,
     hostFailure,
     preparationFailure,
+    preparationPauseMessage,
     preparationRequested,
     revisionFailures,
     tabMenuFailure,

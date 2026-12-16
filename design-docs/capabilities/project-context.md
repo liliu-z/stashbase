@@ -19,10 +19,19 @@ empty project and a conversation without references are valid.
   PDFs with missing text try local OCR without modifying the original; timed-out
   PDF batches retry once with the existing text layer, and failed rich DOCX
   conversion falls back to plain text. See the [format matrix](project-files.md#format-capability-matrix).
-- Preview and preparation are separate: background preparation prioritizes
-  interaction and never blocks browsing, editing, or conversation. Image OCR
-  adds search text only (image viewers show no preparation row); PDF and DOCX
-  viewers surface their preparation state.
+- Preview and preparation are separate: background preparation streams in gentle
+  200-file batches with automatic continuation while the project stays open,
+  prioritizes interaction, and never blocks browsing, editing, or conversation.
+  Unapproved folders with more than 1,000 unprepared PDF/DOCX sources ask before
+  queueing background work and persist the reader's choice (`Prepare all` vs
+  `Skip`, with a quiet `Prepare all` recovery action in Search). The derived
+  store caps at 2 GiB and evicts inactive projects only; if active projects
+  alone reach the ceiling or free disk space drops below 1 GiB, background
+  continuation pauses and surfaces an edge-triggered notice. Agent reads and
+  context probes that hit unready PDF/DOCX sources enqueue on-demand preparation
+  without blocking native fallback. Image OCR adds search text only (image
+  viewers show no preparation row); PDF and DOCX viewers surface their
+  preparation state.
 - Local PDF/OCR components download on first demand and work offline thereafter,
   reusing unchanged verified installations across app updates. Failed setup
   offers retry beside a waiting document or once on next launch; cancelled
@@ -61,7 +70,8 @@ unread on disk, and StashBase Agent credits never configure search.
   locator; missing results, invalid identity, or failures never broaden project
   scope.
 - Keep empty results distinct from failed or partial work; withhold stale
-  evidence and disclose bounded/truncated reads.
+  evidence and disclose bounded/truncated reads as well as unprepared PDF/DOCX
+  sources skipped during keyword search (`skippedUnpreparedCount`).
 - Concurrent folder reconciliations share one scan; Agent writes or explicit
   Reprocess require a scan starting after the request.
 - Unreadable child directories are skipped without stopping readable peers,

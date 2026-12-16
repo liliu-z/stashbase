@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { cancelAllConversions } from './conversion.ts';
 import { clearRecord, markCancelled, markFailed } from './conversion-status.ts';
 import { maybeConvert } from './conversion.ts';
 import { derivedNoteFor, registerDerivedSource } from './derived-store.ts';
@@ -69,7 +70,7 @@ test('prepared reads expose only source identity and require current complete ou
       assert.equal(window.partial, true);
       assert.equal(window.version, undefined);
 
-      const unavailable = async (code = 'CONVERSION_NOT_READY', message = /not ready; read the original file directly/) => {
+      const unavailable = async (code = 'CONVERSION_NOT_READY', message = /(?:not ready|still being prepared); read the original file directly/) => {
         assert.equal((await agentContextFile(source)).available, false);
         await assert.rejects(readProjectFile(source), { status: 409, code, message });
       };
@@ -97,6 +98,7 @@ test('prepared reads expose only source identity and require current complete ou
       assert.equal((await readProjectFile(source)).content, replacement);
       fs.writeFileSync(derived, 'partial output');
       await unavailable();
+      await cancelAllConversions();
       fs.writeFileSync(derived, completed);
       // A stopped conversion explains why and points the agent to read the original file directly.
       for (const [fail, reason] of [
@@ -115,6 +117,7 @@ test('prepared reads expose only source identity and require current complete ou
       const future = new Date(Date.now() + 10_000);
       fs.utimesSync(source, future, future);
       await unavailable();
+      await cancelAllConversions();
       let finish!: () => void;
       const paused = new Promise<void>((resolve) => { finish = resolve; });
       const preparation = maybeConvert(source, {

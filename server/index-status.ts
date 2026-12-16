@@ -4,6 +4,7 @@ import { clearRecord, listPreparationProblems, readProgress, type ConversionProg
 import { filesystemPath } from './filesystem-path.ts';
 import { getFsChangeCounter } from './watcher.ts';
 import { getFolderSourceCount, getIndexWarning } from './state.ts';
+import { getFolderPreparationPause } from './preparation-diagnostics.ts';
 import type { IndexStatus, PreparationFailure } from '../shared/index-status.ts';
 
 type SchedulerSnapshot = ReturnType<typeof getConversionSchedulerSnapshot>;
@@ -22,6 +23,7 @@ export function buildIndexStatus(folderRoot: string): IndexStatus {
     conversionRevision: schedulerSnapshot.revision,
     conversionVersions: conversionVersionsForFolder(curRoot, schedulerSnapshot),
     preparationFailures: preparationFailuresForFolder(curRoot),
+    preparationPause: getFolderPreparationPause(curRoot),
     treeVersion: getFsChangeCounter(),
     indexWarning: getIndexWarning(curRoot),
   };

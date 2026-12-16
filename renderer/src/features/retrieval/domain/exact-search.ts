@@ -31,6 +31,7 @@ export interface ExactSearchFile {
 
 export interface ExactSearchResult {
   readonly files: readonly ExactSearchFile[];
+  readonly skippedUnpreparedCount?: number;
   readonly totalMatches: number;
   readonly truncated: boolean;
 }

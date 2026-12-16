@@ -8,6 +8,8 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
+import { fileCapabilitiesForPath } from '../shared/file-formats.ts';
+import { isKnownBinaryFile } from './format.ts';
 import {
   createEventLoopYielder,
   isCloudPlaceholderName,
@@ -19,11 +21,81 @@ export interface UnreadableSourceDirectory {
   code: 'EACCES' | 'EPERM';
 }
 
+interface WalkFormatCounts {
+  direct_text: number;
+  delimited: number;
+  spreadsheet: number;
+  pdf: number;
+  docx: number;
+  image: number;
+  audio_video: number;
+  other_text: number;
+  other_binary: number;
+}
+
+export interface SourceWalkStats {
+  totalVisibleFiles: number;
+  byFormat: WalkFormatCounts;
+  excludedDirsSkipped: number;
+  sampleExcludedDirs: string[];
+  symlinkSkipped: number;
+  cloudPlaceholderSkipped: number;
+}
+
+export function createSourceWalkStats(): SourceWalkStats {
+  return {
+    totalVisibleFiles: 0,
+    byFormat: {
+      direct_text: 0,
+      delimited: 0,
+      spreadsheet: 0,
+      pdf: 0,
+      docx: 0,
+      image: 0,
+      audio_video: 0,
+      other_text: 0,
+      other_binary: 0,
+    },
+    excludedDirsSkipped: 0,
+    sampleExcludedDirs: [],
+    symlinkSkipped: 0,
+    cloudPlaceholderSkipped: 0,
+  };
+}
+
+function classifyVisibleFileFormat(name: string): keyof WalkFormatCounts {
+  const capability = fileCapabilitiesForPath(name);
+  if (capability) {
+    switch (capability.id) {
+      case 'markdown':
+      case 'html':
+      case 'json':
+      case 'plain-text':
+      case 'subtitle':
+        return 'direct_text';
+      case 'delimited':
+        return 'delimited';
+      case 'spreadsheet':
+        return 'spreadsheet';
+      case 'pdf':
+        return 'pdf';
+      case 'docx':
+        return 'docx';
+      case 'image':
+        return 'image';
+      case 'audio-video':
+        return 'audio_video';
+    }
+  }
+  return isKnownBinaryFile(name) ? 'other_binary' : 'other_text';
+}
+
 export interface DiscoveryWalkState {
   maybeYield: () => Promise<void> | undefined;
   onUnreadableDirectory?: (directory: UnreadableSourceDirectory) => void;
   root?: string;
   signal?: AbortSignal;
+  stats?: SourceWalkStats;
 }
 
 export async function walkSources(
@@ -59,19 +131,37 @@ export async function walkSources(
       await wait;
       state.signal?.throwIfAborted();
     }
-    if (isCloudPlaceholderName(e.name)) continue;
+    if (isCloudPlaceholderName(e.name)) {
+      if (state.stats) state.stats.cloudPlaceholderSkipped += 1;
+      continue;
+    }
     // Match the sidebar project-directory policy so opening a code checkout
     // never walks dependency caches or dot-directories.
     if (e.name.startsWith('.')) continue;
-    if (e.isDirectory() && isIndexExcludedDirName(e.name)) continue;
-    if (e.isDirectory() && e.name.endsWith('_files')) continue;
-    const full = path.join(dir, e.name);
     const rel = prefix ? `${prefix}/${e.name}` : e.name;
+    if (e.isSymbolicLink()) {
+      if (state.stats) state.stats.symlinkSkipped += 1;
+      continue;
+    }
+    if (e.isDirectory() && (isIndexExcludedDirName(e.name) || e.name.endsWith('_files'))) {
+      if (state.stats) {
+        state.stats.excludedDirsSkipped += 1;
+        if (state.stats.sampleExcludedDirs.length < 5) state.stats.sampleExcludedDirs.push(rel);
+      }
+      continue;
+    }
+    const full = path.join(dir, e.name);
     if (e.isDirectory()) await walkSources(full, rel, matches, fn, state);
-    else if (e.isFile() && matches(e.name)) {
-      const pending = fn(rel, full);
-      if (pending) await pending;
-      state.signal?.throwIfAborted();
+    else if (e.isFile()) {
+      if (state.stats) {
+        state.stats.totalVisibleFiles += 1;
+        state.stats.byFormat[classifyVisibleFileFormat(e.name)] += 1;
+      }
+      if (matches(e.name)) {
+        const pending = fn(rel, full);
+        if (pending) await pending;
+        state.signal?.throwIfAborted();
+      }
     }
   }
 }
@@ -84,6 +174,7 @@ export async function collectSourceCandidates(
   matches: (name: string) => boolean,
   onUnreadableDirectory?: (directory: UnreadableSourceDirectory) => void,
   signal?: AbortSignal,
+  stats?: SourceWalkStats,
 ): Promise<string[]> {
   signal?.throwIfAborted();
   const candidates: string[] = [];
@@ -91,6 +182,7 @@ export async function collectSourceCandidates(
     maybeYield: createEventLoopYielder(),
     onUnreadableDirectory,
     signal,
+    ...(stats ? { stats } : {}),
   });
   signal?.throwIfAborted();
   return candidates;

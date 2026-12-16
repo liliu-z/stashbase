@@ -5,7 +5,8 @@
  * that belongs to a feature belongs in that feature, and a rule about the
  * window belongs in a hook under `./composition`.
  */
-import { useEffect, useState } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
+import { useCallback, useEffect, useState } from 'react';
 
 import { askAbout, useAgentWorkspaceRuntime, VoiceReleaseBarrier } from '@/features/agent/public';
 import {
@@ -16,7 +17,11 @@ import {
   useRevisionPreview,
   type DocumentSelection,
 } from '@/features/documents/public';
-import { useFolderStatus } from '@/features/preparation/public';
+import {
+  LargeQueuePreparationDialog,
+  refreshFolderStatus,
+  useFolderStatus,
+} from '@/features/preparation/public';
 import { AccountProvider, TitlebarAccountControls } from '@/features/settings/public';
 import { UpdatePreview, useUpdateNotice, useUpdatePreview } from '@/features/updates/public';
 import {
@@ -115,7 +120,34 @@ function WorkspaceWindow() {
     listing?.showHiddenFiles ?? false,
     folderPath,
   );
-  const preparation = usePreparationCommands(dependencies.preparation.controlApi);
+  const queryClient = useQueryClient();
+  const onPolicySettled = useCallback(
+    (targetFolder: string) => refreshFolderStatus(queryClient, targetFolder),
+    [queryClient],
+  );
+  const preparation = usePreparationCommands(dependencies.preparation.controlApi, {
+    onPolicySettled,
+  });
+  const [dismissedPauseKey, setDismissedPauseKey] = useState<string | null>(null);
+  const activePause =
+    status && folderPath && status.folderPath === folderPath
+      ? (status.preparationPause ?? null)
+      : null;
+  const edgePauseKey =
+    status &&
+    activePause &&
+    (activePause.reason === 'cache_budget' || activePause.reason === 'disk_full')
+      ? `${status.folderPath}::${activePause.reason}`
+      : null;
+  if (folderPath && !edgePauseKey && dismissedPauseKey?.startsWith(`${folderPath}::`)) {
+    setDismissedPauseKey(null);
+  }
+  const preparationPauseMessage =
+    edgePauseKey && activePause && dismissedPauseKey !== edgePauseKey
+      ? activePause.reason === 'disk_full'
+        ? 'Paused document preparation: less than 1 GB of free space is left on the app data drive. Preparation resumes automatically once space is available.'
+        : `Document search cache reached 2 GB (${activePause.remainingCount.toLocaleString('en-US')} remaining files will be prepared on demand when opened).`
+      : null;
   const refresh = useFolderRefresh({
     folderPath,
     reprocessSource: preparation.reprocess,
@@ -145,10 +177,12 @@ function WorkspaceWindow() {
   });
 
   const chrome = useWorkspaceCommands({
+    dismissPreparationPause: edgePauseKey ? () => setDismissedPauseKey(edgePauseKey) : undefined,
     documents,
     hostFailure: sources.hostFailure,
     project,
     preparation,
+    preparationPauseMessage,
     revisions,
     session,
     tabMenu,
@@ -264,6 +298,17 @@ function WorkspaceWindow() {
               dialog={entry.folderWarningDialog}
               homeDirectory={project?.homeDirectory ?? ''}
             />
+            <LargeQueuePreparationDialog
+              onContinue={() => {
+                if (folderPath) void preparation.continuePreparation(folderPath);
+              }}
+              onSkip={() => {
+                if (folderPath) void preparation.deferPreparation(folderPath);
+              }}
+              open={activePause?.reason === 'large_queue'}
+              pending={preparation.policyPending}
+              remainingCount={activePause?.remainingCount ?? 0}
+            />
             <WorkspaceDialogs
               documents={documents}
               quickOpen={chrome.quickOpen}
@@ -339,8 +384,12 @@ function WorkspaceWindow() {
             notices={notices.corner}
             onBrowseGallery={gallery.browse}
             onChooseAnotherFolder={scopeUsage.chooseAnotherFolder}
+            onContinuePreparation={
+              folderPath ? () => void preparation.continuePreparation(folderPath) : undefined
+            }
             onReprocess={refresh.reprocess}
             onSlowLoadingNotice={scopeUsage.recordSlowLoadingNotice}
+            preparationPending={preparation.policyPending}
             projectEntry={entry}
             settings={chrome.settings}
             sources={sources}

@@ -15,6 +15,7 @@ import {
   preparationAcknowledgementSchema,
   preparationCancelResponseSchema,
   preparationFailureResponseSchema,
+  preparationFolderRequestSchema,
   preparationReprocessResponseSchema,
   preparationSourceRequestSchema,
 } from '@/protocols/http/preparation';
@@ -79,6 +80,26 @@ export function createPreparationControlAdapter(client: HttpClient): Preparation
         schema: preparationCancelResponseSchema,
       });
       return parsed.cancelled;
+    },
+    async continuePreparation(folderPath, signal) {
+      await request(client, {
+        ...control(
+          '/api/preparation/continue',
+          preparationFolderRequestSchema.parse({ folder: folderPath }),
+          signal,
+        ),
+        schema: preparationAcknowledgementSchema,
+      });
+    },
+    async deferPreparation(folderPath, signal) {
+      await request(client, {
+        ...control(
+          '/api/preparation/defer',
+          preparationFolderRequestSchema.parse({ folder: folderPath }),
+          signal,
+        ),
+        schema: preparationAcknowledgementSchema,
+      });
     },
     async sync(folderPath, signal, options) {
       const parsed = await request(client, {

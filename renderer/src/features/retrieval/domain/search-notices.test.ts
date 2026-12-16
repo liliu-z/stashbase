@@ -28,4 +28,38 @@ describe('preparation readiness line', () => {
     });
     expect(preparationReadinessLine({ cancelled: 0, failed: 0, pending: 0 }, 4)).toBeNull();
   });
+
+  it('surfaces pause states and a Prepare all recovery action when skipped', () => {
+    expect(
+      preparationReadinessLine({ cancelled: 0, failed: 0, pending: 0 }, 10, {
+        reason: 'on_demand_skipped',
+        remainingCount: 1420,
+      }),
+    ).toMatchObject({
+      actionLabel: 'Prepare all',
+      detail: '1,420 PDF and Word files are only prepared when opened.',
+      title: 'Background preparation skipped',
+      tone: 'progress',
+    });
+
+    expect(
+      preparationReadinessLine({ cancelled: 0, failed: 0, pending: 0 }, 10, {
+        reason: 'cache_budget',
+        remainingCount: 30,
+      }),
+    ).toMatchObject({
+      title: 'Document search cache limit reached',
+      tone: 'attention',
+    });
+
+    expect(
+      preparationReadinessLine({ cancelled: 0, failed: 0, pending: 0 }, 10, {
+        reason: 'disk_full',
+        remainingCount: 12,
+      }),
+    ).toMatchObject({
+      title: 'Paused preparation: low disk space',
+      tone: 'attention',
+    });
+  });
 });

@@ -7,9 +7,13 @@ import { useRequestSignals } from '@/shared/runtime/use-request-signals';
 
 /** One lane per call and per subject: a second reprocess of the same file
  *  replaces the first, while reprocessing a different file leaves it running. */
-type PreparationLane = `${'prepare' | 'reprocess' | 'sync' | 'fresh-sync'}:${string}`;
+type PreparationLane = `${'prepare' | 'reprocess' | 'sync' | 'fresh-sync' | 'policy'}:${string}`;
 
 export interface PreparationCommands {
+  /** Approves automatic background preparation for a large project. */
+  continuePreparation(folderPath: string): Promise<void>;
+  /** Skips automatic background preparation for a large project (on-demand only). */
+  deferPreparation(folderPath: string): Promise<void>;
   /** Clears the notice once the reader has seen it. */
   dismissFailure(): void;
   /** The last refusal, as the sentence and the tone its notice says it in,
@@ -18,6 +22,8 @@ export interface PreparationCommands {
   /** Whether that refusal answers a reprocess the reader asked for, rather
    *  than preparation run on their behalf; the two are placed differently. */
   failureRequested: boolean;
+  /** True while a folder-wide continue/defer decision is in flight. */
+  policyPending: boolean;
   /** Best-effort queueing for a document that was just opened. */
   prepare(source: SourceReference): void;
   /** Restarts preparation for one source. Never rejects; resolves once the
@@ -39,13 +45,46 @@ export interface PreparationCommands {
  * subject, aborted for every subject on unmount — and a refusal becomes one
  * sentence the shell can show.
  */
-export function usePreparationCommands(controlApi: PreparationControlPort): PreparationCommands {
+export function usePreparationCommands(
+  controlApi: PreparationControlPort,
+  hookOptions?: { onPolicySettled?: (folderPath: string) => Promise<void> | void },
+): PreparationCommands {
+  const onPolicySettled = hookOptions?.onPolicySettled;
   const openSignal = useRequestSignals<PreparationLane>();
   const [failure, setFailure] = useState<{ requested: boolean; view: FailureView } | null>(null);
+  const [policyPending, setPolicyPending] = useState(false);
 
   const report = useCallback((signal: AbortSignal, error: unknown, requested = false) => {
     if (!signal.aborted) setFailure({ requested, view: preparationFailure(error) });
   }, []);
+
+  const runPolicyAction = useCallback(
+    async (folderPath: string, action: (path: string, signal: AbortSignal) => Promise<void>) => {
+      const signal = openSignal(`policy:${folderPath}`);
+      setPolicyPending(true);
+      try {
+        await action(folderPath, signal);
+        if (!signal.aborted) await onPolicySettled?.(folderPath);
+      } catch (error: unknown) {
+        report(signal, error, true);
+      } finally {
+        if (!signal.aborted) setPolicyPending(false);
+      }
+    },
+    [onPolicySettled, openSignal, report],
+  );
+
+  const continuePreparation = useCallback(
+    (folderPath: string) =>
+      runPolicyAction(folderPath, (path, signal) => controlApi.continuePreparation(path, signal)),
+    [controlApi, runPolicyAction],
+  );
+
+  const deferPreparation = useCallback(
+    (folderPath: string) =>
+      runPolicyAction(folderPath, (path, signal) => controlApi.deferPreparation(path, signal)),
+    [controlApi, runPolicyAction],
+  );
 
   const prepare = useCallback(
     (source: SourceReference) => {
@@ -83,9 +122,12 @@ export function usePreparationCommands(controlApi: PreparationControlPort): Prep
   const dismissFailure = useCallback(() => setFailure(null), []);
 
   return {
+    continuePreparation,
+    deferPreparation,
     dismissFailure,
     failure: failure?.view ?? null,
     failureRequested: failure?.requested === true,
+    policyPending,
     prepare,
     reprocess,
     sync,

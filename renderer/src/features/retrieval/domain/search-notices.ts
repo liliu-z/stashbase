@@ -6,6 +6,8 @@
  * the daemon's own status shape.
  */
 
+import type { PreparationPause } from '@/shared/domain/folder-index-status';
+
 export type IndexNoticeAction = 'dismiss-warning' | 'retry-index';
 
 export interface IndexNotice {
@@ -32,6 +34,7 @@ export interface PreparationCounts {
 }
 
 export interface PreparationReadinessLine {
+  readonly actionLabel?: string;
   readonly detail: string;
   readonly title: string;
   readonly tone: 'attention' | 'progress';
@@ -41,11 +44,35 @@ function plural(count: number, noun: string): string {
   return `${count} ${count === 1 ? noun : `${noun}s`}`;
 }
 
-/** The Task 43 search line: only preparation. */
+/** The Task 43 search line: preparation progress, failures, and pause gates. */
 export function preparationReadinessLine(
   counts: PreparationCounts,
   readyCount: number,
+  pause: PreparationPause | null = null,
 ): PreparationReadinessLine | null {
+  if (pause?.reason === 'disk_full') {
+    return {
+      detail:
+        'Less than 1 GB free on the app data drive. Preparation resumes automatically once space is available.',
+      title: 'Paused preparation: low disk space',
+      tone: 'attention',
+    };
+  }
+  if (pause?.reason === 'cache_budget') {
+    return {
+      detail: `${pause.remainingCount.toLocaleString('en-US')} PDF and Word files are prepared on demand when opened (2 GB cache limit reached).`,
+      title: 'Document search cache limit reached',
+      tone: 'attention',
+    };
+  }
+  if (pause?.reason === 'on_demand_skipped' || pause?.reason === 'large_queue') {
+    return {
+      actionLabel: 'Prepare all',
+      detail: `${pause.remainingCount.toLocaleString('en-US')} PDF and Word files are only prepared when opened.`,
+      title: 'Background preparation skipped',
+      tone: 'progress',
+    };
+  }
   if (counts.failed > 0 || counts.cancelled > 0) {
     const parts = [
       counts.failed > 0 ? `${counts.failed} failed` : null,

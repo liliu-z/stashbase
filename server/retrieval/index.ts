@@ -12,7 +12,7 @@ import type { KeywordHitFile, ProjectFileMatch, SearchHit } from '../../shared/s
 import type { SearchTypeCategory } from '../../shared/search-types.ts';
 import { filesystemPath } from '../filesystem-path.ts';
 import { searchExtensionsForTypes } from '../format.ts';
-import { grepFolder, type ExactSearchOptions } from './grep.ts';
+import { grepFolder, type ExactSearchDiagnostics, type ExactSearchOptions } from './grep.ts';
 
 interface RetrievalQuery {
   query: string;
@@ -38,6 +38,8 @@ interface RetrievalResult {
   hits: SearchHit[];
   /** Visible project files whose filename or path matches the query. */
   fileMatches?: ProjectFileMatch[];
+  skippedUnpreparedCount?: number;
+  diagnostics?: ExactSearchDiagnostics;
   truncated: boolean;
 }
 
@@ -50,6 +52,8 @@ export interface RetrievalDependencies {
     files: KeywordHitFile[];
     fileMatches?: ProjectFileMatch[];
     readLineByMatch?: ReadonlyMap<KeywordHitFile['matches'][number], number>;
+    skippedUnpreparedCount?: number;
+    diagnostics?: ExactSearchDiagnostics;
     truncated: boolean;
   }>;
 }
@@ -164,6 +168,8 @@ export function createRetrieval(overrides: Partial<RetrievalDependencies> = {}):
         files: filteredFiles,
         hits,
         ...(filteredFileMatches && filteredFileMatches.length > 0 ? { fileMatches: filteredFileMatches } : {}),
+        ...(result.skippedUnpreparedCount ? { skippedUnpreparedCount: result.skippedUnpreparedCount } : {}),
+        ...(result.diagnostics ? { diagnostics: result.diagnostics } : {}),
         truncated,
       };
     },

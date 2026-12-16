@@ -10,7 +10,8 @@ import { currentPreparedTextPathAsync } from '../conversion-dispatch.ts';
 import { isConversionTextUnavailable } from '../conversion.ts';
 import { hasFailed } from '../conversion-status.ts';
 import { filesystemPath } from '../filesystem-path.ts';
-import { exactRegisteredFolderRootAsync, runWithFolderRoot, toSourcePath } from '../folder.ts';
+import { exactRegisteredFolderRootAsync, getCurrentFolder, runWithFolderRoot, toSourcePath } from '../folder.ts';
+import { observePreparedTextUnavailable } from '../project-file-reader.ts';
 import { sendError } from '../http.ts';
 import { decodeReadableTextBytes } from '../text-decoding.ts';
 
@@ -115,6 +116,18 @@ export function mountFileAssetRoutes(app: express.Express): void {
           let sourcePath: string | null = sourceAbs ? filesystemPath.absolute(sourceAbs) : null;
           if (!sourcePath) {
             try { sourcePath = toSourcePath(rel); } catch { /* no active folder context */ }
+          }
+          const folderRoot = scope.folderRoot ?? getCurrentFolder();
+          if (sourcePath && folderRoot) {
+            observePreparedTextUnavailable({
+              surface: 'docx_preview',
+              sourceAbs: sourcePath,
+              folderRoot,
+              sourceFormat: 'docx',
+              derivedExists: fs.existsSync(derivedHtmlPathForDocx(sourcePath)),
+              enqueueOnDemand: false,
+              origin: 'ui',
+            });
           }
           let failed = false;
           if (sourcePath) {

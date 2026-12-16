@@ -43,6 +43,7 @@ export const exactSearchResponseSchema = z
           .strict(),
       )
       .max(10_000),
+    skippedUnpreparedCount: z.number().int().nonnegative().optional(),
     totalMatches: z.number().int().nonnegative(),
     truncated: z.boolean(),
   })

@@ -31,6 +31,13 @@ interface FolderIndexWarning {
   readonly sentence: string;
 }
 
+export interface PreparationPause {
+  readonly activeBytes?: number;
+  readonly limitBytes?: number;
+  readonly reason: 'large_queue' | 'on_demand_skipped' | 'cache_budget' | 'disk_full';
+  readonly remainingCount: number;
+}
+
 export interface FolderIndexStatus {
   readonly conversionProgress: Readonly<Record<string, PreparationProgress>>;
   readonly conversionRevision: number;
@@ -40,6 +47,9 @@ export interface FolderIndexStatus {
   readonly indexWarning: FolderIndexWarning | null;
   readonly pendingConversions: readonly string[];
   readonly preparationFailures: readonly PreparationFailure[];
+  /** Present when automatic background preparation paused at a resource
+   *  boundary or was skipped by the user for this project. */
+  readonly preparationPause?: PreparationPause | null;
   /** Visible searchable sources found by the folder's last scan. */
   readonly total: number;
   readonly treeVersion: number;

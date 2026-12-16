@@ -58,6 +58,11 @@ import {
   registerDerivedSource,
   type DerivedBudgetResult,
 } from './derived-store.ts';
+import {
+  classifyPreparationFailureKind,
+  recordPreparationFileResult,
+  recordPreparationWaveEviction,
+} from './preparation-diagnostics.ts';
 import { PREPARATION_DISK_FULL_ERROR } from '../shared/protocols/http/index-status.ts';
 import { recordExtractorVersion } from './state-db.ts';
 import {
@@ -162,12 +167,42 @@ const DISK_FULL = /\bENOSPC\b|no space left on device|not enough space on the di
 const RESUME_FREE_BYTES = 1024 ** 3;
 const DERIVED_BUDGET_CHECK_BYTES = 4 * 1024 * 1024;
 const DERIVED_BUDGET_CHECK_INTERVAL_MS = 30_000;
-/** Set by a disk-full failure. Queued work then fails without running the
- *  extractor until the derived store's volume has room again. */
+/** Set by a disk-full failure or low-space precheck. Queued work then holds
+ *  until the derived store's volume has room again. */
 let diskFull = false;
 let bytesSinceBudgetCheck = 0;
 let lastBudgetCheckAt = 0;
 let activeDerivedAtBudget = false;
+let lastActiveDerivedBytes = 0;
+const folderDrainListeners = new Set<(folderRoot: string) => void>();
+
+export function onFolderConversionsDrained(listener: (folderRoot: string) => void): () => void {
+  folderDrainListeners.add(listener);
+  return () => { folderDrainListeners.delete(listener); };
+}
+
+export function isPreparationDiskFull(): boolean {
+  if (diskFull) diskFull = !roomOnDisk();
+  return diskFull;
+}
+
+export function hasLowDiskSpaceForBackground(): boolean {
+  if (diskFull) diskFull = !roomOnDisk();
+  return diskFull || !roomOnDisk();
+}
+
+export function isActiveDerivedAtBudget(): boolean {
+  return activeDerivedAtBudget;
+}
+
+export function getLastActiveDerivedBytes(): number {
+  return lastActiveDerivedBytes;
+}
+
+export function isFolderActive(folderRoot: string): boolean {
+  const target = filesystemPath.absolute(folderRoot);
+  return getActiveFolders().some(({ path: activeRoot }) => filesystemPath.equal(activeRoot, target));
+}
 
 function roomOnDisk(): boolean {
   try {
@@ -208,7 +243,7 @@ function derivedIsFresh(
 
 /** Async counterpart for reconcile/discovery loops so slow external volumes do
  *  not stall the shared Node event loop while checking thousands of candidates. */
-async function derivedIsFreshAsync(
+export async function derivedIsFreshAsync(
   spec: DerivedFreshnessSpec,
   absPath: string,
   known?: { sourceMtimeMs: number; derivedMtimeMs: number },
@@ -411,6 +446,39 @@ function preparedTextSizeError(noteAbs: string): string | null {
     : `extracted text could not be read: ${error}`;
 }
 
+function specFormat(spec: ConversionSpec): 'pdf' | 'docx' | 'image' {
+  if (spec.kind === 'docx_extract') return 'docx';
+  if (spec.kind === 'ocr_extract') return 'image';
+  return 'pdf';
+}
+
+function recordWaveOutcome(
+  sourcePath: string,
+  spec: ConversionSpec,
+  outcome: 'succeeded' | 'failed' | 'cancelled',
+  details: {
+    workMs: number;
+    sourceBytes?: number;
+    extractedBytes?: number;
+    extractorPrepareMs?: number;
+    lastError?: string;
+  },
+): void {
+  const folderRoot = registeredRootForAbs(sourcePath);
+  if (!folderRoot) return;
+  recordPreparationFileResult({
+    folderRoot,
+    sourceAbs: sourcePath,
+    format: specFormat(spec),
+    outcome,
+    workMs: details.workMs,
+    ...(details.sourceBytes !== undefined ? { sourceBytes: details.sourceBytes } : {}),
+    ...(details.extractedBytes !== undefined ? { extractedBytes: details.extractedBytes } : {}),
+    ...(details.extractorPrepareMs !== undefined ? { extractorPrepareMs: details.extractorPrepareMs } : {}),
+    ...(outcome === 'failed' ? { failureKind: classifyPreparationFailureKind(details.lastError) } : {}),
+  });
+}
+
 /** Execute one task after the scheduler grants its lane a slot. */
 async function executeConversion(
   absPath: string,
@@ -425,6 +493,7 @@ async function executeConversion(
   let retryClaimed = false;
   const startedWith = sourceSignature(absPath);
   const t0 = Date.now();
+  let extractorPrepareMs = 0;
   log.info(`${spec.kind}: running ${absPath} → ${path.basename(spec.derivedNote(absPath))} …`);
   const cleanupFailedOutput = () => {
     if (retryFromVersion !== undefined && !retryClaimed) return;
@@ -447,16 +516,26 @@ async function executeConversion(
     if (diskFull) diskFull = !roomOnDisk();
     if (diskFull) {
       if (!existsSync(absPath)) clearRecord(sourcePath);
-      else markFailed(sourcePath, PREPARATION_DISK_FULL_ERROR);
+      else {
+        markFailed(sourcePath, PREPARATION_DISK_FULL_ERROR);
+        recordWaveOutcome(sourcePath, spec, 'failed', { workMs: Date.now() - t0, lastError: PREPARATION_DISK_FULL_ERROR });
+      }
       return 'settled';
     }
     const unavailableMessage = retryFromVersion === undefined ? unavailableKinds.get(spec.kind) : undefined;
     if (unavailableMessage !== undefined) {
       if (!existsSync(absPath)) clearRecord(sourcePath);
-      else markFailed(sourcePath, unavailableMessage);
+      else {
+        markFailed(sourcePath, unavailableMessage);
+        recordWaveOutcome(sourcePath, spec, 'failed', { workMs: Date.now() - t0, lastError: unavailableMessage });
+      }
       return 'settled';
     }
-    if (spec.extractor) extractorVersion = await spec.extractor.prepare(signal, context.yieldLane);
+    if (spec.extractor) {
+      const prepareStartedAt = Date.now();
+      extractorVersion = await spec.extractor.prepare(signal, context.yieldLane);
+      extractorPrepareMs = Date.now() - prepareStartedAt;
+    }
     signal.throwIfAborted();
     const current = sourceSignature(absPath);
     if (!current) {
@@ -519,11 +598,14 @@ async function executeConversion(
     if (textSizeError) {
       cleanupFailedOutput();
       markFailed(sourcePath, textSizeError, extractorVersion);
+      recordWaveOutcome(sourcePath, spec, 'failed', { workMs: Date.now() - t0, extractorPrepareMs, lastError: textSizeError });
       return 'settled';
     }
     if (hasNoExtractableText(noteAbs)) {
+      const emptyError = 'extracted text is empty, so this file is not searchable';
       cleanupFailedOutput();
-      markFailed(sourcePath, 'extracted text is empty, so this file is not searchable', extractorVersion);
+      markFailed(sourcePath, emptyError, extractorVersion);
+      recordWaveOutcome(sourcePath, spec, 'failed', { workMs: Date.now() - t0, extractorPrepareMs, lastError: emptyError });
       return 'settled';
     }
     if (!derivedIsComplete(spec, absPath, noteAbs)) {
@@ -534,8 +616,16 @@ async function executeConversion(
       clearRecord(sourcePath);
       return 'rediscover';
     }
+    let extractedBytes = 0;
+    try { extractedBytes = fs.statSync(noteAbs).size; } catch { /* best effort */ }
     markDone(sourcePath);
     noteDerivedAccess(absPath);
+    recordWaveOutcome(sourcePath, spec, 'succeeded', {
+      workMs: Date.now() - t0,
+      sourceBytes: startedWith?.size,
+      extractedBytes,
+      extractorPrepareMs,
+    });
     maybeEnforceDerivedBudget(sourcePath, noteAbs);
     return 'settled';
   } catch (err: unknown) {
@@ -547,6 +637,7 @@ async function executeConversion(
     // scheduler's signal keeps its first reason, but the user's intent wins.
     if (signal.aborted && (signal.reason === 'user-request' || stoppedConversion(sourcePath)?.status === 'cancelled')) {
       cleanupFailedOutput();
+      recordWaveOutcome(sourcePath, spec, 'cancelled', { workMs: Date.now() - t0, extractorPrepareMs });
       return 'settled';
     }
     if (!existsSync(absPath)) {
@@ -586,7 +677,9 @@ async function executeConversion(
     // The raw stderr above stays in diagnostics; the user and Agent get the remedy.
     const full = isDiskFullError(error);
     if (full) diskFull = true;
-    markFailed(sourcePath, full ? PREPARATION_DISK_FULL_ERROR : error.message, extractorVersion);
+    const finalError = full ? PREPARATION_DISK_FULL_ERROR : error.message;
+    markFailed(sourcePath, finalError, extractorVersion);
+    recordWaveOutcome(sourcePath, spec, 'failed', { workMs: Date.now() - t0, extractorPrepareMs, lastError: finalError });
     return 'settled';
   } finally {
     clearConversionProgress(sourcePath);
@@ -614,12 +707,20 @@ function runConversion(
       rediscoverAfterFinish = outcome === 'rediscover';
     },
     onSettled: () => {
-      if (!rediscoverAfterFinish) return;
-      // Folder removal and source replacement both retire the old task first.
-      // Re-check membership and disk state before safely enqueueing the current
-      // source; delete/rename and permanently removed folders stay retired.
-      if (!existsSync(absPath) || registeredRootForAbs(sourcePath) == null) return;
-      maybeConvert(absPath, spec, { urgency: 'background', cost: spec.cost });
+      if (rediscoverAfterFinish) {
+        // Folder removal and source replacement both retire the old task first.
+        // Re-check membership and disk state before safely enqueueing the current
+        // source; delete/rename and permanently removed folders stay retired.
+        if (!existsSync(absPath) || registeredRootForAbs(sourcePath) == null) return;
+        maybeConvert(absPath, spec, { urgency: 'background', cost: spec.cost });
+        return;
+      }
+      const folderRoot = registeredRootForAbs(sourcePath);
+      if (folderRoot && getInFlightConversions(folderRoot).length === 0) {
+        for (const listener of folderDrainListeners) {
+          try { listener(folderRoot); } catch { /* listener errors never affect conversion */ }
+        }
+      }
     },
   });
   if (scheduled.created) {
@@ -759,6 +860,14 @@ async function discoverSource(
   queueConversion(abs);
 }
 
+export function queueBackgroundConversion(
+  absPath: string,
+  spec: ConversionSpec,
+  retryFromVersion?: string,
+): Promise<void> {
+  return runConversion(absPath, sourcePathOf(absPath), spec, 'background', spec.cost, retryFromVersion);
+}
+
 /** Folder-relative paths of every queued or running conversion. */
 export function enforceDerivedBudgetNow(extraProtected: readonly string[] = []): DerivedBudgetResult {
   const inFlight = scheduler.snapshot().tasks.map((task) => task.key);
@@ -768,7 +877,14 @@ export function enforceDerivedBudgetNow(extraProtected: readonly string[] = []):
   });
   bytesSinceBudgetCheck = 0;
   lastBudgetCheckAt = Date.now();
-  activeDerivedAtBudget = result.activeBytesAfter >= DEFAULT_DERIVED_MAX_BYTES;
+  lastActiveDerivedBytes = result.activeBytesAfter;
+  activeDerivedAtBudget = result.activeBytesAfter >= DEFAULT_DERIVED_MAX_BYTES
+    || (result.totalBytesAfter >= DEFAULT_DERIVED_MAX_BYTES && result.activeBytesAfter > 0);
+  if (result.evictedSources > 0) {
+    for (const { path: folderRoot } of getActiveFolders()) {
+      recordPreparationWaveEviction(folderRoot, result.evictedActiveSources, result.evictedInactiveSources);
+    }
+  }
   return result;
 }
 

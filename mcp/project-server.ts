@@ -124,6 +124,10 @@ export function createProjectMcpServer(opts: ProjectMcpServerOptions): Server {
             types: types ?? null,
             top_k: k,
             ...(searchResult.truncated ? { truncated: true } : {}),
+            ...(searchResult.skippedUnpreparedCount ? {
+              skipped_unprepared_count: searchResult.skippedUnpreparedCount,
+              notice: `${searchResult.skippedUnpreparedCount} PDF/DOCX file(s) in this scope are not prepared yet and were skipped by keyword search.`,
+            } : {}),
             ...(searchResult.fileMatches && searchResult.fileMatches.length > 0
               ? { file_matches: searchResult.fileMatches }
               : {}),

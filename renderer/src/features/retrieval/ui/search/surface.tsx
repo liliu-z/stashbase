@@ -32,6 +32,7 @@ import {
   IndexWarningNotice,
   PreparationReadinessNotice,
 } from '@/features/retrieval/ui/readiness-notices';
+import type { PreparationPause } from '@/shared/domain/folder-index-status';
 import type { SourceReference } from '@/shared/domain/source-reference';
 import { listNavigationTarget } from '@/shared/utils/list-cursor';
 
@@ -54,8 +55,11 @@ export interface SearchSurfaceProps {
   focusRevision: number;
   folderPath: string;
   indexWarning: string | null;
+  onContinuePreparation?: (() => void) | undefined;
   onNavigate(intent: SearchNavigationIntent): Promise<boolean>;
   preparation: PreparationCounts;
+  preparationPause?: PreparationPause | null | undefined;
+  preparationPending?: boolean | undefined;
   /** Visible sources already searchable, for the preparation line. */
   readyCount: number;
 }
@@ -69,8 +73,11 @@ export function SearchSurface({
   focusRevision,
   folderPath,
   indexWarning,
+  onContinuePreparation,
   onNavigate,
   preparation,
+  preparationPause = null,
+  preparationPending = false,
   readyCount,
 }: SearchSurfaceProps) {
   const [query, setQuery] = useState('');
@@ -106,7 +113,7 @@ export function SearchSurface({
   const fileCount = fileHits.length;
   const count = fileCount + contentCount;
   const notice = indexWarningNotice(indexWarning);
-  const preparationLine = preparationReadinessLine(preparation, readyCount);
+  const preparationLine = preparationReadinessLine(preparation, readyCount, preparationPause);
 
   const [prevReset, setPrevReset] = useState({ data: run.data, folderPath, query });
   if (
@@ -214,7 +221,13 @@ export function SearchSurface({
         />
       )}
 
-      {preparationLine && <PreparationReadinessNotice line={preparationLine} />}
+      {preparationLine && (
+        <PreparationReadinessNotice
+          line={preparationLine}
+          onAction={onContinuePreparation}
+          pendingAction={preparationPending}
+        />
+      )}
 
       {queryTooLong && <SearchFailure message={failureMessage('query-too-long')} />}
 

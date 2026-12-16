@@ -11,7 +11,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { rankFilePaths } from '../../shared/file-match.ts';
 import { collectSourceCandidates } from '../source-walk.ts';
-import { currentPreparedTextPathAsync } from '../conversion-dispatch.ts';
+import { classifyUnpreparedSource, currentPreparedTextPathAsync, preparedTextCandidatePath } from '../conversion-dispatch.ts';
 import { derivedNoteFor, existingDerivedFileNamesAsync } from '../derived-store.ts';
 import { filesystemPath } from '../filesystem-path.ts';
 import { registeredFolderRootsAsync } from '../folder.ts';
@@ -27,6 +27,7 @@ import {
 import { htmlToPlaintextWithLines } from '../html-plaintext.ts';
 import { createEventLoopYielder, isRetrievalEligiblePath, MAX_INDEXABLE_BYTES } from '../indexable.ts';
 import { spreadsheetSearchRows } from '../spreadsheet-preview.ts';
+import type { PreparedTextUnavailableReason } from '../../shared/protocols/http/telemetry.ts';
 import type { KeywordHitFile, ProjectFileMatch } from '../../shared/search-results.ts';
 import { decodeDirectTextBytes } from '../text-decoding.ts';
 
@@ -47,6 +48,21 @@ export interface ExactSearchOptions {
   signal?: AbortSignal;
 }
 
+export interface ExactSearchDiagnostics {
+  scannedFiles: number;
+  truncatedBy?: 'max_bytes' | 'max_documents' | 'max_matches' | 'max_file_bytes' | 'unreadable_dir';
+  skippedUnpreparedTotal: number;
+  skippedByReason: Partial<Record<PreparedTextUnavailableReason, number>>;
+  sampleSkippedPaths: Array<{ path: string; reason: PreparedTextUnavailableReason }>;
+  skippedOther: {
+    too_large: number;
+    decode_error: number;
+    empty_file: number;
+    un_ocred_images: number;
+    unsupported_files: number;
+  };
+}
+
 export interface ExactSearchResult {
   /** Folder-relative source paths, sorted. */
   files: KeywordHitFile[];
@@ -56,6 +72,11 @@ export interface ExactSearchResult {
    *  differs from `read_file` output (e.g. XLSX/ODS worksheet rows vs derived
    *  Markdown lines). Kept out of `files` so HTTP wire schemas stay strict. */
   readLineByMatch?: ReadonlyMap<KeywordHitFile['matches'][number], number>;
+  /** Number of auto-convertible PDF/DOCX sources skipped because prepared text
+   *  was not ready or unavailable. */
+  skippedUnpreparedCount?: number;
+  /** Structured skip/truncation counts for host telemetry (never serialized to wire). */
+  diagnostics?: ExactSearchDiagnostics;
   totalMatches: number;
   /** A budget was reached or a path could not be read. */
   truncated: boolean;
@@ -250,7 +271,14 @@ async function candidates(
   folderRoot: string,
   query: string,
   options: ExactSearchOptions,
-): Promise<{ list: Candidate[]; fileMatches?: ProjectFileMatch[]; unreadable: boolean }> {
+): Promise<{
+  list: Candidate[];
+  fileMatches?: ProjectFileMatch[];
+  unreadable: boolean;
+  derivedFiles: Set<string> | null;
+  unOcredImages: number;
+  unsupportedFiles: number;
+}> {
   options.signal?.throwIfAborted();
   const unreadableDirectories: string[] = [];
   const owner = filesystemPath.absolute(folderRoot);
@@ -281,10 +309,13 @@ async function candidates(
   });
   const list: Candidate[] = [];
   const fileMatchCandidates: ProjectFileMatch[] = [];
-  const derivedFiles = paths.some((absolute) => isImageFile(absolute))
+  const needsDerivedSnapshot = paths.some((absolute) => isConvertibleSource(absolute));
+  const derivedFiles = needsDerivedSnapshot
     ? await existingDerivedFileNamesAsync()
     : null;
   options.signal?.throwIfAborted();
+  let unOcredImages = 0;
+  let unsupportedFiles = 0;
   const maybeYield = createEventLoopYielder();
   for (const rawAbsolute of paths) {
     options.signal?.throwIfAborted();
@@ -306,11 +337,17 @@ async function candidates(
     }
     // Filename matching covers all visible project files; content search
     // reads only searchable, retrieval-eligible sources.
-    if (includeFileMatches && !isSearchableCandidateName(rawAbsolute)) continue;
+    if (includeFileMatches && !isSearchableCandidateName(rawAbsolute)) {
+      unsupportedFiles += 1;
+      continue;
+    }
     if (!isRetrievalEligiblePath(relative)) continue;
     // Standalone images are only OCR'd on demand; skip un-OCR'd images in O(1)
     // before stat calls so photo/asset drives never slow search.
-    if (isImageFile(rawAbsolute) && !derivedFiles?.has(path.basename(derivedNoteFor(rawAbsolute)))) continue;
+    if (isImageFile(rawAbsolute) && !derivedFiles?.has(path.basename(derivedNoteFor(rawAbsolute)))) {
+      unOcredImages += 1;
+      continue;
+    }
     const kind: Candidate['kind'] = isConvertibleSource(rawAbsolute)
       ? 'convertible'
       : isSpreadsheetFile(rawAbsolute)
@@ -325,7 +362,7 @@ async function candidates(
   const fileMatches = includeFileMatches
     ? rankFilePaths(fileMatchCandidates, (item) => item.path, query, { limit: options.fileMatchLimit ?? 20 })
     : undefined;
-  return { list, fileMatches, unreadable };
+  return { list, fileMatches, unreadable, derivedFiles, unOcredImages, unsupportedFiles };
 }
 
 interface ReadScratch {
@@ -379,6 +416,11 @@ type SearchableText = {
   sourceLines?: readonly number[];
 };
 
+type SearchableSkipKind = 'unprepared' | 'too_large' | 'decode_error' | 'empty_file';
+type SearchableOutcome =
+  | { kind: 'ok'; value: SearchableText }
+  | { kind: 'skip'; reason: SearchableSkipKind };
+
 const HAS_TEXT = /\S/u;
 
 /** Cut a projection to the bytes the budget still allows, as MFS's grep read did. */
@@ -386,71 +428,77 @@ function withinBudget(
   text: string,
   limit: number,
   sourceLines?: readonly number[],
-): SearchableText | null {
-  if (!HAS_TEXT.test(text)) return null;
+): SearchableOutcome {
+  if (!HAS_TEXT.test(text)) return { kind: 'skip', reason: 'empty_file' };
   const length = Buffer.byteLength(text, 'utf8');
-  if (length <= limit) return { text, cut: false, used: length, ...(sourceLines ? { sourceLines } : {}) };
+  if (length <= limit) return { kind: 'ok', value: { text, cut: false, used: length, ...(sourceLines ? { sourceLines } : {}) } };
   return {
-    text: trimPartialCharacter(Buffer.from(text, 'utf8').subarray(0, limit)).toString('utf8'),
-    cut: true,
-    used: limit,
-    ...(sourceLines ? { sourceLines } : {}),
+    kind: 'ok',
+    value: {
+      text: trimPartialCharacter(Buffer.from(text, 'utf8').subarray(0, limit)).toString('utf8'),
+      cut: true,
+      used: limit,
+      ...(sourceLines ? { sourceLines } : {}),
+    },
   };
 }
 
-/** The searchable text of one source, or null when MFS would not have
- * indexed it (unsupported, too large, undecodable, not prepared, empty). */
+/** The searchable text of one source, or a classified skip reason when MFS
+ * would not have indexed it (unsupported, too large, undecodable, not prepared, empty). */
 async function searchableText(
   candidate: Candidate,
   remaining: number,
   scratch: ReadScratch,
-): Promise<SearchableText | null> {
+): Promise<SearchableOutcome> {
   const limit = Math.min(GREP_BUDGET.maxFileBytes, remaining);
   if (candidate.kind === 'convertible') {
     const prepared = await currentPreparedTextPathAsync(candidate.absolute, candidate.absolute);
-    if (!prepared) return null;
+    if (!prepared) return { kind: 'skip', reason: 'unprepared' };
     if (/\.html?$/i.test(prepared)) {
       // DOCX: the projection is the body text of the prepared HTML, retaining
       // original prepared-HTML line numbers so read_file offsets match.
       const { bytes, size } = await readBounded(prepared, MAX_INDEXABLE_BYTES, scratch);
-      if (size === 0 || size > MAX_INDEXABLE_BYTES) return null;
+      if (size === 0) return { kind: 'skip', reason: 'empty_file' };
+      if (size > MAX_INDEXABLE_BYTES) return { kind: 'skip', reason: 'too_large' };
       const extracted = htmlToPlaintextWithLines(bytes.toString('utf8'));
       return withinBudget(extracted.text, limit, extracted.sourceLines);
     }
     // Prepared Markdown is the projection; read only what the budget allows.
     const { bytes, cut, size } = await readBounded(prepared, limit, scratch);
-    if (size === 0 || size > MAX_INDEXABLE_BYTES) return null;
+    if (size === 0) return { kind: 'skip', reason: 'empty_file' };
+    if (size > MAX_INDEXABLE_BYTES) return { kind: 'skip', reason: 'too_large' };
     const text = (cut ? trimPartialCharacter(bytes) : bytes).toString('utf8');
     const hasText = HAS_TEXT.test(text);
-    if (!hasText && !cut) return null;
-    return { text: hasText ? text : null, cut, used: bytes.length };
+    if (!hasText && !cut) return { kind: 'skip', reason: 'empty_file' };
+    return { kind: 'ok', value: { text: hasText ? text : null, cut, used: bytes.length } };
   }
   if (candidate.kind === 'delimited') {
     const { bytes, cut, size } = await readBounded(candidate.absolute, limit, scratch);
-    if (size === 0) return null;
+    if (size === 0) return { kind: 'skip', reason: 'empty_file' };
     const slice = cut ? trimPartialCharacter(bytes) : bytes;
     let text: string;
     try {
       text = decodeDirectTextBytes(candidate.relative, slice);
     } catch {
       // Count the bytes we scanned and warn that this table could not be searched.
-      return { text: null, cut: true, used: bytes.length };
+      return { kind: 'ok', value: { text: null, cut: true, used: bytes.length } };
     }
     const hasText = HAS_TEXT.test(text);
-    if (!hasText && !cut) return null;
-    return { text: hasText ? text : null, cut, used: bytes.length };
+    if (!hasText && !cut) return { kind: 'skip', reason: 'empty_file' };
+    return { kind: 'ok', value: { text: hasText ? text : null, cut, used: bytes.length } };
   }
   // Direct text: MFS limited the decoded text. Legacy UTF-16 and
   // Windows-1252 exports decode to between half and three times their size.
   const { bytes, size } = await readBounded(candidate.absolute, 2 * MAX_INDEXABLE_BYTES, scratch);
-  if (size === 0 || size > 2 * MAX_INDEXABLE_BYTES) return null;
+  if (size === 0) return { kind: 'skip', reason: 'empty_file' };
+  if (size > 2 * MAX_INDEXABLE_BYTES) return { kind: 'skip', reason: 'too_large' };
   let text: string;
   try {
     text = decodeDirectTextBytes(candidate.relative, bytes);
   } catch {
-    return null;
+    return { kind: 'skip', reason: 'decode_error' };
   }
-  if (Buffer.byteLength(text, 'utf8') > MAX_INDEXABLE_BYTES) return null;
+  if (Buffer.byteLength(text, 'utf8') > MAX_INDEXABLE_BYTES) return { kind: 'skip', reason: 'too_large' };
   if (detectFormat(candidate.relative) === 'html') {
     const extracted = htmlToPlaintextWithLines(text);
     return withinBudget(extracted.text, limit, extracted.sourceLines);
@@ -462,14 +510,25 @@ export async function grepFolder(query: string, folderRoot: string, options: Exa
   options.signal?.throwIfAborted();
   const text = query.trim();
   if (!text) return { files: [], totalMatches: 0, truncated: false };
-  const { list, fileMatches, unreadable } = await candidates(folderRoot, text, options);
+  const { list, fileMatches, unreadable, derivedFiles, unOcredImages, unsupportedFiles } = await candidates(folderRoot, text, options);
   options.signal?.throwIfAborted();
   const files: KeywordHitFile[] = [];
   const readLineByMatch = new Map<KeywordHitFile['matches'][number], number>();
   let truncated = unreadable;
+  let truncatedBy: ExactSearchDiagnostics['truncatedBy'] = unreadable ? 'unreadable_dir' : undefined;
   let bytesRead = 0;
   let matchesSeen = 0;
   let documentsSeen = 0;
+  const skippedByReason: Partial<Record<PreparedTextUnavailableReason, number>> = {};
+  const sampleSkippedPaths: Array<{ path: string; reason: PreparedTextUnavailableReason }> = [];
+  let skippedUnpreparedTotal = 0;
+  const skippedOther = {
+    too_large: 0,
+    decode_error: 0,
+    empty_file: 0,
+    un_ocred_images: unOcredImages,
+    unsupported_files: unsupportedFiles,
+  };
   const scratch: ReadScratch = { buffer: Buffer.allocUnsafe(0) };
   const maybeYield = createEventLoopYielder(8);
   for (const candidate of list) {
@@ -483,11 +542,13 @@ export async function grepFolder(query: string, folderRoot: string, options: Exa
     // so the result is reported as incomplete.
     if (bytesRead >= GREP_BUDGET.maxBytes) {
       truncated = true;
+      truncatedBy ??= 'max_bytes';
       break;
     }
     if (candidate.kind === 'spreadsheet') {
       if (documentsSeen >= GREP_BUDGET.maxDocuments) {
         truncated = true;
+        truncatedBy ??= 'max_documents';
         break;
       }
       const limit = Math.min(MAX_INDEXABLE_BYTES, GREP_BUDGET.maxBytes - bytesRead);
@@ -496,9 +557,14 @@ export async function grepFolder(query: string, folderRoot: string, options: Exa
       try {
         const read = await readBounded(candidate.absolute, limit, scratch);
         options.signal?.throwIfAborted();
-        if (read.size === 0) continue;
+        if (read.size === 0) {
+          skippedOther.empty_file += 1;
+          continue;
+        }
         if (read.cut) {
           truncated = true;
+          truncatedBy ??= 'max_file_bytes';
+          skippedOther.too_large += 1;
           continue;
         }
         fileBytes = Buffer.from(read.bytes);
@@ -506,24 +572,34 @@ export async function grepFolder(query: string, folderRoot: string, options: Exa
       } catch (error) {
         if (options.signal?.aborted) options.signal.throwIfAborted();
         const code = (error as NodeJS.ErrnoException).code;
-        if (code !== 'ENOENT' && code !== 'ENOTDIR') truncated = true;
+        if (code !== 'ENOENT' && code !== 'ENOTDIR') {
+          truncated = true;
+          truncatedBy ??= 'unreadable_dir';
+        }
         continue;
       }
       documentsSeen += 1;
       bytesRead += fileSize;
       const projected = await spreadsheetSearchRows(fileBytes, candidate.relative, text, options, GREP_BUDGET.maxMatches - matchesSeen);
       options.signal?.throwIfAborted();
-      truncated ||= projected.truncated;
+      if (projected.truncated) {
+        truncated = true;
+        truncatedBy ??= 'max_file_bytes';
+      }
       const fileMatches: KeywordHitFile['matches'] = [];
       let fileCount = 0;
       for (const entry of projected.rows) {
         const allowed = GREP_BUDGET.maxMatches - matchesSeen;
         if (allowed <= 0) {
           truncated = true;
+          truncatedBy ??= 'max_matches';
           break;
         }
         const found = literalMatches(entry.text, text, options, allowed + 1);
-        if (found.length > allowed) truncated = true;
+        if (found.length > allowed) {
+          truncated = true;
+          truncatedBy ??= 'max_matches';
+        }
         const kept = found.slice(0, allowed);
         if (kept.length === 0) continue;
         matchesSeen += kept.length;
@@ -535,34 +611,62 @@ export async function grepFolder(query: string, folderRoot: string, options: Exa
       if (fileCount > 0) files.push({ path: candidate.relative, matches: fileMatches, totalMatches: fileCount });
       if (matchesSeen >= GREP_BUDGET.maxMatches) {
         truncated = true;
+        truncatedBy ??= 'max_matches';
         break;
       }
       continue;
     }
-    let source: Awaited<ReturnType<typeof searchableText>>;
+    let outcome: SearchableOutcome;
     try {
-      source = await searchableText(candidate, GREP_BUDGET.maxBytes - bytesRead, scratch);
+      outcome = await searchableText(candidate, GREP_BUDGET.maxBytes - bytesRead, scratch);
       options.signal?.throwIfAborted();
     } catch (error) {
       if (options.signal?.aborted) options.signal.throwIfAborted();
       // A file removed since the listing is simply absent; any other read
       // failure leaves the result incomplete.
       const code = (error as NodeJS.ErrnoException).code;
-      if (code !== 'ENOENT' && code !== 'ENOTDIR') truncated = true;
+      if (code !== 'ENOENT' && code !== 'ENOTDIR') {
+        truncated = true;
+        truncatedBy ??= 'unreadable_dir';
+      }
       continue;
     }
-    if (!source) continue;
+    if (outcome.kind === 'skip') {
+      if (outcome.reason === 'unprepared') {
+        if (!isImageFile(candidate.absolute)) {
+          skippedUnpreparedTotal += 1;
+          const derivedCandidate = preparedTextCandidatePath(candidate.absolute, candidate.relative);
+          const derivedExists = Boolean(derivedCandidate && derivedFiles?.has(path.basename(derivedCandidate)));
+          const gap = classifyUnpreparedSource(candidate.absolute, folderRoot, derivedExists);
+          skippedByReason[gap.reason] = (skippedByReason[gap.reason] ?? 0) + 1;
+          if (sampleSkippedPaths.length < 5) {
+            sampleSkippedPaths.push({ path: candidate.relative, reason: gap.reason });
+          }
+        }
+      } else {
+        skippedOther[outcome.reason] += 1;
+      }
+      continue;
+    }
+    const source = outcome.value;
     if (documentsSeen >= GREP_BUDGET.maxDocuments) {
       truncated = true;
+      truncatedBy ??= 'max_documents';
       break;
     }
     documentsSeen += 1;
     bytesRead += source.used;
-    truncated ||= source.cut;
+    if (source.cut) {
+      truncated = true;
+      truncatedBy ??= 'max_file_bytes';
+    }
     if (source.text !== null) {
       const allowed = GREP_BUDGET.maxMatches - matchesSeen;
       const found = literalMatches(source.text, text, options, allowed + 1);
-      if (found.length > allowed) truncated = true;
+      if (found.length > allowed) {
+        truncated = true;
+        truncatedBy ??= 'max_matches';
+      }
       const kept = found.slice(0, allowed);
       matchesSeen += kept.length;
       if (kept.length > 0) {
@@ -577,15 +681,26 @@ export async function grepFolder(query: string, folderRoot: string, options: Exa
     }
     if (matchesSeen >= GREP_BUDGET.maxMatches) {
       truncated = true;
+      truncatedBy ??= 'max_matches';
       break;
     }
   }
   options.signal?.throwIfAborted();
   files.sort((left, right) => compareBytes(left.path, right.path));
+  const diagnostics: ExactSearchDiagnostics = {
+    scannedFiles: documentsSeen,
+    ...(truncatedBy ? { truncatedBy } : {}),
+    skippedUnpreparedTotal,
+    skippedByReason,
+    sampleSkippedPaths,
+    skippedOther,
+  };
   return {
     files,
     ...(fileMatches && fileMatches.length > 0 ? { fileMatches } : {}),
     ...(readLineByMatch.size > 0 ? { readLineByMatch } : {}),
+    ...(skippedUnpreparedTotal > 0 ? { skippedUnpreparedCount: skippedUnpreparedTotal } : {}),
+    diagnostics,
     totalMatches: files.reduce((sum, file) => sum + file.totalMatches, 0),
     truncated,
   };

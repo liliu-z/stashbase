@@ -31,6 +31,9 @@ function mapResult(result: ExactSearchResponseWire): ExactSearchResult {
         totalMatches: file.totalMatches,
       };
     }),
+    ...(result.skippedUnpreparedCount === undefined
+      ? {}
+      : { skippedUnpreparedCount: result.skippedUnpreparedCount }),
     totalMatches: result.totalMatches,
     truncated: result.truncated,
   };

@@ -34,6 +34,15 @@ const indexWarningSchema = z
   .object({ at: z.string().min(1).max(64), message: z.string().max(4096) })
   .strict();
 
+const preparationPauseSchema = z
+  .object({
+    activeBytes: countSchema.optional(),
+    limitBytes: countSchema.optional(),
+    reason: z.enum(['large_queue', 'on_demand_skipped', 'cache_budget', 'disk_full']),
+    remainingCount: countSchema,
+  })
+  .strict();
+
 /** `GET /api/index-status?folder=` — the folder-scoped search and
  *  preparation snapshot. Unknown extra fields are tolerated so a server that
  *  adds display-only counters does not invalidate an older renderer. */
@@ -56,6 +65,9 @@ export const indexStatusResponseSchema = z
     /** Persistent preparation failures; survive app restart (AppData
      *  `state.db`). Drive row markers, viewer banners, and Reprocess. */
     preparationFailures: z.array(preparationFailureSchema).max(100_000),
+    /** Present when automatic background preparation paused at a resource
+     *  boundary or was skipped by the user for this project. */
+    preparationPause: preparationPauseSchema.nullable().optional(),
     /** Visible searchable sources found by the folder's last reconcile. */
     total: countSchema,
     /** Bumped on every external fs event (after self-write filtering); the

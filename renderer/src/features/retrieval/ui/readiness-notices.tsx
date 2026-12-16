@@ -80,17 +80,36 @@ export function IndexWarningNotice({
 
 export interface PreparationReadinessNoticeProps {
   line: PreparationReadinessLine;
+  onAction?: (() => void) | undefined;
+  pendingAction?: boolean | undefined;
 }
 
 /** What preparation still owes search. Files that could not be prepared need
  *  the reader as a folder warning does, so they are said the same way; work
  *  still under way is a status. */
-export function PreparationReadinessNotice({ line }: PreparationReadinessNoticeProps) {
+export function PreparationReadinessNotice({
+  line,
+  onAction,
+  pendingAction = false,
+}: PreparationReadinessNoticeProps) {
   const voice = readinessVoice(line.tone === 'attention');
   return (
     <div className="mx-2 mb-2 px-3 py-1" role={voice.role}>
       <p className={cn('text-caption font-medium', voice.title)}>{line.title}</p>
       <p className="text-caption leading-relaxed text-muted-foreground">{line.detail}</p>
+      {line.actionLabel && onAction && (
+        <div className="pt-1.5">
+          <Button
+            disabled={pendingAction}
+            loading={pendingAction}
+            onClick={onAction}
+            size="compact"
+            variant="tertiary"
+          >
+            {line.actionLabel}
+          </Button>
+        </div>
+      )}
     </div>
   );
 }

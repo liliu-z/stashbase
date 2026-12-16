@@ -24,7 +24,9 @@ import {
   type AgentServerEvent,
   type AgentSkill,
 } from './agent-contract.ts';
-import { currentPreparedTextPathAsync } from './conversion-dispatch.ts';
+import { currentPreparedTextPathAsync, preparedTextCandidatePath } from './conversion-dispatch.ts';
+import { observePreparedTextUnavailable } from './project-file-reader.ts';
+import fs from 'node:fs';
 import { filesystemPath } from './filesystem-path.ts';
 import { registeredRootForAbs } from './folder.ts';
 import { detectViewerFormat } from './format.ts';
@@ -252,8 +254,22 @@ export async function nativeDerivedReadRedirect(
   const rel = filesystemPath.relative(folderRoot, abs);
   if (!rel) return null;
   const sourceFormat = agentReadableDerivedFormat(rel);
+  if (!sourceFormat) return null;
   // A workbook is parsed when read, so it has no prepared file to wait for.
-  if (!sourceFormat || (sourceFormat !== 'xlsx' && sourceFormat !== 'ods' && !await currentPreparedTextPathAsync(abs))) return null;
+  if (sourceFormat !== 'xlsx' && sourceFormat !== 'ods' && !await currentPreparedTextPathAsync(abs)) {
+    const derivedPath = preparedTextCandidatePath(abs, rel);
+    observePreparedTextUnavailable({
+      surface: 'native_redirect',
+      sourceAbs: abs,
+      folderRoot,
+      sourceFormat,
+      derivedExists: Boolean(derivedPath && fs.existsSync(derivedPath)),
+      enqueueOnDemand: true,
+      origin: 'agent',
+      runtime: 'claude',
+    });
+    return null;
+  }
   const key = filesystemPath.identity(abs);
   if (alreadyRedirected.has(key)) return null;
   alreadyRedirected.add(key);

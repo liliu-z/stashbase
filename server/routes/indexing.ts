@@ -10,12 +10,17 @@ import {
   isConversionPending,
   promoteConversion,
 } from '../conversion.ts';
-import { isConvertibleSource } from '../format.ts';
+import { isConvertibleSource, isDocxFile, isImageFile } from '../format.ts';
 import { clearRecord, stoppedConversion } from '../conversion-status.ts';
 import {
+  continueFolderPreparation,
+  currentPreparedTextPathAsync,
+  deferFolderPreparation,
   prepareConvertibleSource,
   reprocessConvertibleSource,
 } from '../conversion-dispatch.ts';
+import { getFolderPreparationPause } from '../preparation-diagnostics.ts';
+import { telemetry } from '../telemetry.ts';
 import {
   clearIndexWarning,
   syncFolderNow,
@@ -105,8 +110,24 @@ export async function reprocessFileInFolder(
     return 'conversion';
   }
 
+  const priorStopped = stoppedConversion(sourcePath);
+  const previousState = priorStopped?.status === 'failed'
+    ? 'failed'
+    : priorStopped?.status === 'cancelled'
+      ? 'cancelled'
+      : await currentPreparedTextPathAsync(abs, rel) ? 'ready' : 'unready';
+
   const reprocess = reprocessConvertibleSource(abs, rel);
   if (reprocess.status === 'queued') {
+    const format = isDocxFile(rel) ? 'docx' : isImageFile(rel) ? 'image' : 'pdf';
+    telemetry.capture({
+      event: 'preparation_user_action',
+      action: 'reprocess',
+      folder_path: folderRoot,
+      file_path: abs,
+      format,
+      previous_state: previousState,
+    });
     return 'conversion';
   }
   throw routeError('this file format cannot be prepared', 415);
@@ -198,6 +219,40 @@ export function mount(app: express.Express): void {
         : undefined;
       const mode = await reprocessFileInFolder(rel, targetFolder);
       res.json({ ok: true, mode });
+    } catch (err: unknown) {
+      sendError(res, err);
+    }
+  });
+
+  app.post('/api/preparation/continue', async (req, res) => {
+    try {
+      const { folderRoot } = await requireRequestFolder(parseFolderParam(req.body?.folder));
+      const priorRemaining = getFolderPreparationPause(folderRoot)?.remainingCount;
+      const summary = await continueFolderPreparation(folderRoot);
+      telemetry.capture({
+        event: 'preparation_user_action',
+        action: 'continue_large_queue',
+        folder_path: folderRoot,
+        ...(priorRemaining !== undefined ? { remaining_count: priorRemaining } : {}),
+      });
+      res.json({ ok: true, queued: summary.queuedNow });
+    } catch (err: unknown) {
+      sendError(res, err);
+    }
+  });
+
+  app.post('/api/preparation/defer', async (req, res) => {
+    try {
+      const { folderRoot } = await requireRequestFolder(parseFolderParam(req.body?.folder));
+      const priorRemaining = getFolderPreparationPause(folderRoot)?.remainingCount;
+      deferFolderPreparation(folderRoot);
+      telemetry.capture({
+        event: 'preparation_user_action',
+        action: 'defer_large_queue',
+        folder_path: folderRoot,
+        ...(priorRemaining !== undefined ? { remaining_count: priorRemaining } : {}),
+      });
+      res.json({ ok: true });
     } catch (err: unknown) {
       sendError(res, err);
     }

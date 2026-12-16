@@ -200,7 +200,7 @@ export async function runFolderSyncOperation(
   let phases: { inventory_ms: number; cleanup_ms: number; preparation_discovery_ms: number; sources: number } | undefined;
   try {
     if (!shouldContinue()) return cancelledResult();
-    const inventory = await discover(folderRoot, { shouldContinue });
+    const inventory = await discover(folderRoot, { shouldContinue, ...(opts.reason ? { reason: opts.reason } : {}) });
     phases = {
       sources: inventory.sources.length,
       inventory_ms: Math.round(inventory.inventoryMs),

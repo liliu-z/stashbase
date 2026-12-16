@@ -70,6 +70,10 @@ export interface WorkspaceSidebarProps {
   navigator: SidebarNavigatorState;
   /** Opens the Gallery over this window. The folder stays where it is. */
   onBrowseGallery(): void;
+  /** Approves full background preparation from the Search recovery banner. */
+  onContinuePreparation?: (() => void) | undefined;
+  /** True while a folder-wide preparation decision is in flight. */
+  preparationPending?: boolean | undefined;
   /** Called if the initial file listing stays slow long enough to show a
    *  switch-folder escape hatch. */
   onSlowLoadingNotice?: (() => void) | undefined;
@@ -95,8 +99,10 @@ export function WorkspaceSidebar({
   notices,
   onBrowseGallery,
   onChooseAnotherFolder,
+  onContinuePreparation,
   onReprocess,
   onSlowLoadingNotice,
+  preparationPending = false,
   projectEntry,
   settings,
   sources,
@@ -288,8 +294,11 @@ export function WorkspaceSidebar({
                   files={searchableFiles}
                   focusRevision={sidebar.focusRevision}
                   indexWarning={folder.search.indexWarning}
+                  onContinuePreparation={onContinuePreparation}
                   onNavigate={sources.navigateToMatch}
                   preparation={folder.search.counts}
+                  preparationPause={folder.search.pause}
+                  preparationPending={preparationPending}
                   readyCount={folder.search.readyCount}
                 />
               ),

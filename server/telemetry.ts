@@ -41,7 +41,8 @@ const RATE_LIMIT = 120;
 const OBSERVATIONS = new Set<TelemetryEvent['event']>(['application_error', 'application_warning', 'agent_turn_stage',
   'agent_runtime_start_result', 'agent_runtime_stop_result', 'agent_connection_closed',
   'agent_permission_result', 'agent_model_call', 'agent_request_size_refused', 'agent_setup_stage',
-  'agent_connection_reattached', 'native_lifecycle', 'http_request_lifecycle']);
+  'agent_connection_reattached', 'native_lifecycle', 'http_request_lifecycle',
+  'project_folder_inventory', 'preparation_wave_finished', 'project_search_observed', 'prepared_text_unavailable']);
 const rateBudget = (event: TelemetryEvent): 'observation' | 'outcome' | null =>
   event.event === 'app_opened' || event.event === 'app_active' || event.event === 'document_engaged'
     || (event.event === 'agent_turn_started' && Boolean(event.turn_id)) ? null
@@ -148,6 +149,22 @@ export function createTelemetry(options: {
     ...(value.fallback_error ? { fallback_error: errorDiagnostic(value.fallback_error) } : {}),
     ...(value.taskkill_stderr ? { taskkill_stderr: diagnosticText(value.taskkill_stderr) } : {}),
   });
+  const sanitizePathFields = (target: Record<string, unknown>) => {
+    for (const key of ['folder_path', 'file_path', 'path_prefix', 'slowest_file_path'] as const) {
+      if (typeof target[key] === 'string') target[key] = diagnosticText(target[key], 500);
+    }
+    if (Array.isArray(target.sample_excluded_dirs)) {
+      target.sample_excluded_dirs = target.sample_excluded_dirs.map((item) => typeof item === 'string' ? diagnosticText(item, 500) : item);
+    }
+    for (const key of ['sample_failed_paths', 'sample_skipped_paths'] as const) {
+      if (Array.isArray(target[key])) {
+        target[key] = (target[key] as Array<Record<string, unknown>>).map((item) =>
+          item && typeof item === 'object' && typeof item.path === 'string'
+            ? { ...item, path: diagnosticText(item.path, 500) }
+            : item);
+      }
+    }
+  };
   const outbound = (queued: QueuedUsage) => {
     const payload = usagePayload(queued);
     // Re-redact disk diagnostics too, even if a queue file was modified.
@@ -156,6 +173,7 @@ export function createTelemetry(options: {
     }
     if ('context' in payload.properties && payload.properties.context) payload.properties.context = sanitizeContext(payload.properties.context);
     if ('termination' in payload.properties && payload.properties.termination) payload.properties.termination = sanitizeTermination(payload.properties.termination);
+    sanitizePathFields(payload.properties as Record<string, unknown>);
     if (
       (payload.event === 'application_error' || payload.event === 'application_warning' || payload.event === 'native_lifecycle')
       && 'operation' in payload.properties
@@ -321,7 +339,7 @@ export function createTelemetry(options: {
   };
   const withScope = (input: TelemetryEvent, scope: DiagnosticScope = diagnosticScope.getStore() ?? {}): TelemetryEvent => {
     const scopedHostEvent =
-      ['application_error', 'application_warning', 'account_login_result', 'billing_checkout_result', 'billing_portal_result', 'project_entry_result', 'document_write_result', 'project_file_operation', 'agent_setup_result', 'agent_setup_stage', 'agent_runtime_start_result'].includes(input.event)
+      ['application_error', 'application_warning', 'account_login_result', 'billing_checkout_result', 'billing_portal_result', 'project_entry_result', 'document_write_result', 'project_file_operation', 'agent_setup_result', 'agent_setup_stage', 'agent_runtime_start_result', 'project_search_observed', 'prepared_text_unavailable', 'preparation_user_action'].includes(input.event)
       || (input.event === 'project_folder_scope' && input.stage === 'inspect');
     if (!scopedHostEvent) return input;
     return { ...scope, ...input, ...('context' in input || scope.context ? { context: { ...scope.context, ...('context' in input ? input.context : {}) } } : {}) } as TelemetryEvent;
@@ -376,6 +394,7 @@ export function createTelemetry(options: {
       if ('diagnostic' in event && event.diagnostic) event.diagnostic = errorDiagnostic(event.diagnostic);
       if ('context' in event && event.context) event.context = sanitizeContext(event.context);
       if (event.event === 'agent_runtime_stop_result' && event.termination) event.termination = sanitizeTermination(event.termination);
+      sanitizePathFields(event as Record<string, unknown>);
       if (event.event === 'application_error' || event.event === 'application_warning') {
         event.operation = diagnosticOperation(event.operation);
         if (!rollup && (!native || event.event === 'application_warning')) {

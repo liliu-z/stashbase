@@ -52,7 +52,13 @@ export interface ProjectOperations {
     /** Transport attribution, never model-controlled tool arguments. */
     agentSessionId?: string;
     windowId?: string;
-  }, signal?: AbortSignal): Promise<{ folder: string; hits: SearchHit[]; fileMatches?: ProjectFileMatch[]; truncated?: boolean }>;
+  }, signal?: AbortSignal): Promise<{
+    folder: string;
+    hits: SearchHit[];
+    fileMatches?: ProjectFileMatch[];
+    skippedUnpreparedCount?: number;
+    truncated?: boolean;
+  }>;
   /** Keyword search over one explicit or attributed Folder. */
   keywordSearch(input: {
     query: string;
@@ -60,7 +66,12 @@ export interface ProjectOperations {
     wholeWord?: boolean;
     folder?: string;
     pathPrefix?: string;
-  }, signal?: AbortSignal): Promise<{ files: ProjectKeywordFile[]; totalMatches: number; truncated: boolean }>;
+  }, signal?: AbortSignal): Promise<{
+    files: ProjectKeywordFile[];
+    skippedUnpreparedCount?: number;
+    totalMatches: number;
+    truncated: boolean;
+  }>;
   /** Explicitly create and register a project without changing any conversation. */
   createProject(input: { name: unknown; location?: unknown }): Promise<unknown>;
   createInteractiveNote(input: { path: unknown; name?: unknown }): Promise<unknown>;
@@ -132,6 +143,60 @@ export function createProjectOperations(
       throw error;
     }
   };
+  const recordSearchObservation = (input: {
+    origin: 'agent' | 'mcp' | 'ui' | 'http';
+    runtime?: Extract<TelemetryEvent, { event: 'project_search_observed' }>['runtime'];
+    turnId?: string;
+    folderRoot: string;
+    pathPrefix?: string;
+    elapsedMs: number;
+    matchedFiles: number;
+    totalMatches: number;
+    fileNameMatches: number;
+    truncated: boolean;
+    diagnostics?: Awaited<ReturnType<Retrieval['search']>>['diagnostics'];
+  }): void => {
+    const skippedTotal = input.diagnostics?.skippedUnpreparedTotal ?? 0;
+    if (input.totalMatches > 0 && skippedTotal === 0 && !input.truncated) return;
+    const other = input.diagnostics?.skippedOther;
+    const compactOther = other && (
+      other.too_large > 0 || other.decode_error > 0 || other.empty_file > 0
+      || other.un_ocred_images > 0 || other.unsupported_files > 0
+    )
+      ? {
+          ...(other.too_large > 0 ? { too_large: other.too_large } : {}),
+          ...(other.decode_error > 0 ? { decode_error: other.decode_error } : {}),
+          ...(other.empty_file > 0 ? { empty_file: other.empty_file } : {}),
+          ...(other.un_ocred_images > 0 ? { un_ocred_images: other.un_ocred_images } : {}),
+          ...(other.unsupported_files > 0 ? { unsupported_files: other.unsupported_files } : {}),
+        }
+      : undefined;
+    const byReason = input.diagnostics?.skippedByReason;
+    const hasReasons = byReason && Object.keys(byReason).length > 0;
+    const samples = input.diagnostics?.sampleSkippedPaths;
+    const relativePrefix = input.pathPrefix
+      ? filesystemPath.relative(input.folderRoot, input.pathPrefix) ?? undefined
+      : undefined;
+    deps.scopedTelemetry()({
+      event: 'project_search_observed',
+      origin: input.origin,
+      ...(input.runtime ? { runtime: input.runtime } : {}),
+      ...(input.turnId ? { turn_id: input.turnId } : {}),
+      folder_path: filesystemPath.absolute(input.folderRoot),
+      ...(relativePrefix ? { path_prefix: relativePrefix } : {}),
+      elapsed_ms: Math.max(0, Math.round(input.elapsedMs)),
+      scanned_files: input.diagnostics?.scannedFiles ?? 0,
+      matched_files: input.matchedFiles,
+      total_matches: input.totalMatches,
+      file_name_matches: input.fileNameMatches,
+      truncated: input.truncated,
+      ...(input.diagnostics?.truncatedBy ? { truncated_by: input.diagnostics.truncatedBy } : {}),
+      skipped_unprepared_total: skippedTotal,
+      ...(hasReasons ? { skipped_by_reason: byReason } : {}),
+      ...(compactOther ? { skipped_other: compactOther } : {}),
+      ...(samples && samples.length > 0 ? { sample_skipped_paths: samples } : {}),
+    });
+  };
   return {
     info: async () => deps.getProjectInfo(),
 
@@ -167,6 +232,7 @@ export function createProjectOperations(
           throw routeError('Search must stay in the conversation project.', 403, 'PROJECT_SCOPE_MISMATCH');
         }
         const excludePath = session ? isSensitiveAgentReadPath : undefined;
+        const startedAt = performance.now();
         const result = await deps.retrieval.search({
           query: trimmedQuery,
           topK,
@@ -185,10 +251,24 @@ export function createProjectOperations(
         const fileMatches = excludePath && result.fileMatches
           ? result.fileMatches.filter((match) => !excludePath(match.fileName))
           : result.fileMatches;
+        const origin = deps.fileOperationOrigin();
+        recordSearchObservation({
+          origin: origin.origin,
+          runtime: origin.runtime,
+          folderRoot: scope.folderRoot,
+          pathPrefix: scope.pathPrefix,
+          elapsedMs: performance.now() - startedAt,
+          matchedFiles: result.files.length,
+          totalMatches: hits.length,
+          fileNameMatches: fileMatches?.length ?? 0,
+          truncated: result.truncated,
+          diagnostics: result.diagnostics,
+        });
         return {
           folder: scope.folderRoot,
           hits,
           ...(fileMatches && fileMatches.length > 0 ? { fileMatches } : {}),
+          ...(result.skippedUnpreparedCount ? { skippedUnpreparedCount: result.skippedUnpreparedCount } : {}),
           ...(result.truncated ? { truncated: true } : {}),
         };
       }, undefined, signal);
@@ -206,6 +286,7 @@ export function createProjectOperations(
       }
       const scope = await deps.normalizeSearchScope(folder, pathPrefix);
       const excludePath = currentProjectDiagnosticScope().runtime ? isSensitiveAgentReadPath : undefined;
+      const startedAt = performance.now();
       const result = await deps.retrieval.search({
         query: trimmedQuery,
         folderRoot: scope.folderRoot,
@@ -216,9 +297,22 @@ export function createProjectOperations(
         ...(signal ? { signal } : {}),
       });
       const files = result.files.map((file) => ({ ...file, folder: scope.folderRoot }));
+      const totalMatches = files.reduce((total, file) => total + file.totalMatches, 0);
+      recordSearchObservation({
+        origin: 'ui',
+        folderRoot: scope.folderRoot,
+        pathPrefix: scope.pathPrefix,
+        elapsedMs: performance.now() - startedAt,
+        matchedFiles: files.length,
+        totalMatches,
+        fileNameMatches: 0,
+        truncated: result.truncated,
+        diagnostics: result.diagnostics,
+      });
       return {
         files,
-        totalMatches: files.reduce((total, file) => total + file.totalMatches, 0),
+        ...(result.skippedUnpreparedCount ? { skippedUnpreparedCount: result.skippedUnpreparedCount } : {}),
+        totalMatches,
         truncated: result.truncated,
       };
     },

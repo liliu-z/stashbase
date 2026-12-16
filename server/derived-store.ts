@@ -24,10 +24,10 @@ import { logger, errorMessage } from './log.ts';
 
 const log = logger('derived-store');
 
-/** Default total disk cap for `<appData>/derived.nosync/` (512 MiB).
- *  Holds thousands of extracted text-only PDFs/DOCX files while preventing
- *  large external drives from filling the system drive. */
-export const DEFAULT_DERIVED_MAX_BYTES = 512 * 1024 * 1024;
+/** Default total disk cap for `<appData>/derived.nosync/` (2 GiB).
+ *  Holds tens of thousands of extracted text-only PDFs/DOCX files while
+ *  preventing large external drives from filling the system drive. */
+export const DEFAULT_DERIVED_MAX_BYTES = 2 * 1024 * 1024 * 1024;
 const DEFAULT_DERIVED_TARGET_RATIO = 0.85;
 const DERIVED_ENTRY_RE = /^([0-9a-f]{32})(\.md|\.html|\.md\.batches|\.batches)$/i;
 
@@ -268,6 +268,8 @@ export interface DerivedBudgetResult {
   totalBytesAfter: number;
   activeBytesAfter: number;
   evictedSources: number;
+  evictedActiveSources: number;
+  evictedInactiveSources: number;
   freedBytes: number;
 }
 
@@ -323,9 +325,10 @@ function measureEntrySize(absPath: string): { bytes: number; mtimeMs: number } {
 
 /** Enforce a total byte budget on `<appData>/derived.nosync/`.
  *
- *  When usage exceeds `maxBytes`, evicts whole source groups in LRU order down
- *  to `targetBytes`, preferring closed/inactive projects before currently active
- *  folders and never touching `protectedSources` (in-flight or just-completed work). */
+ *  When usage exceeds `maxBytes`, evicts whole inactive/orphan source groups
+ *  in LRU order down to `targetBytes`. Currently active project folders and
+ *  `protectedSources` (in-flight or just-completed work) are never evicted so
+ *  an active project never enters an eviction/re-conversion thrash loop. */
 export function enforceDerivedStoreBudget(options: DerivedBudgetOptions = {}): DerivedBudgetResult {
   const maxBytes = options.maxBytes ?? DEFAULT_DERIVED_MAX_BYTES;
   const targetBytes = Math.min(maxBytes, options.targetBytes ?? Math.floor(maxBytes * DEFAULT_DERIVED_TARGET_RATIO));
@@ -334,7 +337,15 @@ export function enforceDerivedStoreBudget(options: DerivedBudgetOptions = {}): D
   try {
     dirents = fs.readdirSync(dir, { withFileTypes: true });
   } catch {
-    return { totalBytesBefore: 0, totalBytesAfter: 0, activeBytesAfter: 0, evictedSources: 0, freedBytes: 0 };
+    return {
+      totalBytesBefore: 0,
+      totalBytesAfter: 0,
+      activeBytesAfter: 0,
+      evictedSources: 0,
+      evictedActiveSources: 0,
+      evictedInactiveSources: 0,
+      freedBytes: 0,
+    };
   }
 
   const protectedKeys = new Set<string>();
@@ -377,16 +388,19 @@ export function enforceDerivedStoreBudget(options: DerivedBudgetOptions = {}): D
 
   const totalBytesBefore = totalBytes;
   let evictedSources = 0;
+  let evictedActiveSources = 0;
+  let evictedInactiveSources = 0;
   let manifestDirty = false;
 
   if (totalBytes > maxBytes) {
-    // LRU eviction of whole source groups (inactive folders first).
+    // LRU eviction of whole inactive/orphan source groups only. Active folders
+    // are never evicted; if active folders alone reach `maxBytes`, automatic
+    // background preparation pauses and notifies the user instead of thrashing.
     if (totalBytes > targetBytes) {
       const candidates = [...groups.values()]
-        .filter((group) => !group.protected && group.entries.length > 0)
+        .filter((group) => !group.protected && !group.isActive && group.entries.length > 0)
         .sort((a, b) => (
-          Number(a.isActive) - Number(b.isActive)
-          || a.lastUsedMs - b.lastUsedMs
+          a.lastUsedMs - b.lastUsedMs
           || a.key.localeCompare(b.key)
         ));
       for (const group of candidates) {
@@ -408,6 +422,8 @@ export function enforceDerivedStoreBudget(options: DerivedBudgetOptions = {}): D
         totalBytes -= groupFreed;
         if (!failed) {
           evictedSources += 1;
+          if (group.isActive) evictedActiveSources += 1;
+          else evictedInactiveSources += 1;
           lastUsedAt.delete(group.key);
           if (group.key in manifest) {
             delete manifest[group.key];
@@ -442,6 +458,52 @@ export function enforceDerivedStoreBudget(options: DerivedBudgetOptions = {}): D
     totalBytesAfter: totalBytes,
     activeBytesAfter,
     evictedSources,
+    evictedActiveSources,
+    evictedInactiveSources,
     freedBytes: totalBytesBefore - totalBytes,
   };
+}
+
+/** Measure total bytes stored in `<appData>/derived.nosync/` and optionally
+ *  the bytes attributed to one project folder via the manifest. */
+export function measureDerivedStoreBytes(folderAbs?: string): { totalBytes: number; folderBytes: number } {
+  const dir = derivedDir();
+  let dirents: fs.Dirent[];
+  try {
+    dirents = fs.readdirSync(dir, { withFileTypes: true });
+  } catch {
+    return { totalBytes: 0, folderBytes: 0 };
+  }
+  const manifest = folderAbs ? readManifest() : null;
+  const folderRoot = folderAbs ? filesystemPath.absolute(folderAbs) : null;
+  let totalBytes = 0;
+  let folderBytes = 0;
+  for (const dirent of dirents) {
+    const match = DERIVED_ENTRY_RE.exec(dirent.name);
+    if (!match) continue;
+    const key = match[1]!.toLowerCase();
+    const { bytes } = measureEntrySize(path.join(dir, dirent.name));
+    totalBytes += bytes;
+    if (manifest && folderRoot) {
+      const sourceAbs = manifest[key];
+      if (sourceAbs && filesystemPath.contains(folderRoot, filesystemPath.absolute(sourceAbs))) {
+        folderBytes += bytes;
+      }
+    }
+  }
+  return { totalBytes, folderBytes };
+}
+
+/** Available free bytes on the volume hosting `<appData>/derived.nosync/`. */
+export function derivedDiskFreeBytes(): number | undefined {
+  for (const candidate of [derivedDir(), appDataRoot()]) {
+    try {
+      const { bavail, bsize } = fs.statfsSync(candidate);
+      const bytes = bavail * bsize;
+      if (Number.isFinite(bytes) && bytes >= 0) return Math.floor(bytes);
+    } catch {
+      // Directory may not exist yet; try its parent app-data root.
+    }
+  }
+  return undefined;
 }

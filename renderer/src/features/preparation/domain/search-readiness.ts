@@ -7,7 +7,7 @@
  * about. Everything here is a fact; the sentences a reader sees are written
  * where they are shown.
  */
-import type { FolderIndexStatus } from '@/shared/domain/folder-index-status';
+import type { FolderIndexStatus, PreparationPause } from '@/shared/domain/folder-index-status';
 
 import { folderPreparationSummary, type FolderPreparationSummary } from './readiness';
 
@@ -16,6 +16,8 @@ export interface FolderSearchReadiness {
   readonly counts: FolderPreparationSummary;
   /** Reconciliation failures mean keyword search may be missing files. */
   readonly indexWarning: string | null;
+  /** Present when automatic background preparation paused or was skipped. */
+  readonly pause: PreparationPause | null;
   /** Visible sources already searchable. */
   readonly readyCount: number;
 }
@@ -26,10 +28,11 @@ export function folderSearchReadiness(
   status: FolderIndexStatus | null | undefined,
 ): FolderSearchReadiness {
   const counts = folderPreparationSummary(status);
-  if (!status) return { counts, indexWarning: null, readyCount: 0 };
+  if (!status) return { counts, indexWarning: null, pause: null, readyCount: 0 };
   return {
     counts,
     indexWarning: status.indexWarning?.sentence ?? null,
+    pause: status.preparationPause ?? null,
     readyCount: Math.max(0, status.total - counts.pending),
   };
 }

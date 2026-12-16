@@ -44,6 +44,18 @@ function mapIndexStatus(wire: IndexStatusResponseWire): FolderIndexStatus {
     preparationFailures: wire.preparationFailures.map((failure) =>
       failure.lastError === PREPARATION_DISK_FULL_ERROR ? { ...failure, diskFull: true } : failure,
     ),
+    preparationPause: wire.preparationPause
+      ? {
+          reason: wire.preparationPause.reason,
+          remainingCount: wire.preparationPause.remainingCount,
+          ...(wire.preparationPause.activeBytes === undefined
+            ? {}
+            : { activeBytes: wire.preparationPause.activeBytes }),
+          ...(wire.preparationPause.limitBytes === undefined
+            ? {}
+            : { limitBytes: wire.preparationPause.limitBytes }),
+        }
+      : null,
     total: wire.total,
     treeVersion: wire.treeVersion,
   };
