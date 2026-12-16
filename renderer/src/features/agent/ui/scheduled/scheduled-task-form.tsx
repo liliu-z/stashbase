@@ -98,19 +98,13 @@ export function ScheduledTaskForm({
     time: useId(),
   };
   const dirty = !sameDraft(draft, opened);
-  const latestKey = latest ? JSON.stringify(latest) : null;
 
   // The form follows the task file until the reader changes something; from
   // then on their edit stands, and the form says when the file moved under it.
-  useEffect(() => {
-    if (!latestKey) return;
-    const next = JSON.parse(latestKey) as ScheduledTaskDraft;
-    if (sameDraft(next, opened)) return;
-    if (!dirty) {
-      setOpened(next);
-      setDraft(next);
-    }
-  }, [dirty, latestKey, opened]);
+  if (latest && !dirty && !sameDraft(latest, opened)) {
+    setOpened(latest);
+    setDraft(latest);
+  }
   useEffect(() => {
     onDraftChange?.(dirty ? { draft, opened } : null);
   }, [dirty, draft, onDraftChange, opened]);

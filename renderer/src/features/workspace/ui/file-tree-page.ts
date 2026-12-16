@@ -9,7 +9,7 @@
  * row past the rendered page extends the page; a tree hidden behind another
  * panel has nothing to scroll and keeps it until it is laid out again.
  */
-import { useEffect, useLayoutEffect, useMemo, useState, type RefObject } from 'react';
+import { useLayoutEffect, useMemo, useState, type RefObject } from 'react';
 import { useStore } from 'zustand';
 
 import type { WorkspaceRuntime } from '@/features/workspace/application/runtime';
@@ -24,22 +24,24 @@ export function useTreePage(
   rows: readonly TreeRow[],
   treeElement: RefObject<HTMLElement | null>,
 ) {
+  const generation = runtime.scope.generation;
+  const [prevGeneration, setPrevGeneration] = useState(generation);
   const [limit, setLimit] = useState(TREE_PAGE_SIZE);
+  if (prevGeneration !== generation) {
+    setPrevGeneration(generation);
+    setLimit(TREE_PAGE_SIZE);
+  }
   /** Bumped when a row waiting behind another panel is laid out again. */
   const [laidOut, setLaidOut] = useState(0);
   const reveal = useStore(runtime.store, (state) => state.pendingReveal);
+  const revealIndex = reveal ? rows.findIndex((row) => row.node.path === reveal.path) : -1;
+  if (revealIndex >= limit) {
+    setLimit(Math.ceil((revealIndex + 1) / TREE_PAGE_SIZE) * TREE_PAGE_SIZE);
+  }
   const renderedRows = useMemo(() => rows.slice(0, limit), [limit, rows]);
 
-  useEffect(() => setLimit(TREE_PAGE_SIZE), [runtime.scope.generation]);
-
   useLayoutEffect(() => {
-    if (!reveal) return;
-    const index = rows.findIndex((row) => row.node.path === reveal.path);
-    if (index < 0) return;
-    if (index >= limit) {
-      setLimit(Math.ceil((index + 1) / TREE_PAGE_SIZE) * TREE_PAGE_SIZE);
-      return;
-    }
+    if (!reveal || revealIndex < 0 || revealIndex >= limit) return;
     const element = Array.from(
       treeElement.current?.querySelectorAll<HTMLElement>('[role="treeitem"]') ?? [],
     ).find((row) => row.dataset.path === reveal.path);
@@ -56,7 +58,7 @@ export function useTreePage(
     });
     observer.observe(element);
     return () => observer.disconnect();
-  }, [laidOut, limit, reveal, rows, runtime, treeElement]);
+  }, [laidOut, limit, reveal, revealIndex, runtime, treeElement]);
 
   return {
     /** How many rows the next page adds. */

@@ -55,6 +55,7 @@ export function useDebouncedQuery<Data>({
   const pending = useRef(lane);
   pending.current = lane;
   const nextKey = laneKey(lane);
+  if (nextKey === '' && settled !== null) setSettled(null);
   const settledKey = laneKey(settled);
 
   const cancelTimer = useCallback(() => {
@@ -76,10 +77,7 @@ export function useDebouncedQuery<Data>({
   useEffect(() => {
     cancelTimer();
     void queryClient.cancelQueries({ queryKey: cancelKey });
-    if (nextKey === '') {
-      setSettled(null);
-      return;
-    }
+    if (nextKey === '') return;
     timer.current = globalThis.setTimeout(() => {
       timer.current = null;
       setSettled(pending.current);

@@ -1,5 +1,5 @@
 /** Compose retained document sessions, navigation feedback, and the active viewer. */
-import { useEffect, useState, type ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
 import { useStore } from 'zustand';
 
 import type { DocumentUsageEvent } from '@/features/documents/application/document-runtime-contract';
@@ -115,23 +115,13 @@ export function DocumentWorkspace({
     tabs,
     activeTabId,
   );
-  useEffect(() => {
-    setRetention((current) => {
-      const ids = retainDocumentTabIds(
-        current.runtime === runtime ? current.ids : [],
-        tabs,
-        activeTabId,
-      );
-      if (
-        current.runtime === runtime &&
-        current.ids.length === ids.length &&
-        current.ids.every((id, index) => id === ids[index])
-      ) {
-        return current;
-      }
-      return { ids, runtime };
-    });
-  }, [activeTabId, runtime, tabs]);
+  if (
+    retention.runtime !== runtime ||
+    retention.ids.length !== retainedIds.length ||
+    retention.ids.some((id, index) => id !== retainedIds[index])
+  ) {
+    setRetention({ ids: retainedIds, runtime });
+  }
   if (tabs.length === 0 && !openFailure) return null;
   const activeIsRetained = activeTab ? retainedIds.includes(activeTab.id) : false;
   // A format that never claims a find controller shows no find bar at all.

@@ -2,7 +2,7 @@
  * Connection and runtime repair notices rendered above the composer when an
  * agent session disconnects, fails, or requires authentication or an update.
  */
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 
 import { Button } from '@/components/ui/button';
 import type { AgentConnection } from '@/features/agent/domain/session';
@@ -65,10 +65,13 @@ export function AgentConnectionNotice({
   const notice = connectionNotice(connection);
   const failure =
     connection.kind === 'closed' || connection.kind === 'failed' ? connection.failure : undefined;
+  const noticeKey = `${connection.kind}:${failure ?? ''}`;
+  const [prevNoticeKey, setPrevNoticeKey] = useState(noticeKey);
   const [signInStarted, setSignInStarted] = useState(false);
-  useEffect(() => {
+  if (prevNoticeKey !== noticeKey) {
+    setPrevNoticeKey(noticeKey);
     setSignInStarted(false);
-  }, [connection.kind, failure]);
+  }
   if (!notice) return null;
   if (connectionNeedsRepair(connection)) {
     const appOutdated = failure === 'app-outdated';

@@ -24,15 +24,24 @@ export function PdfPage({
   const rootRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const textRef = useRef<HTMLDivElement>(null);
-  const [nearViewport, setNearViewport] = useState(pageNumber <= 2);
-  const [failed, setFailed] = useState(false);
+  const [nearViewport, setNearViewport] = useState(
+    () => pageNumber <= 2 || typeof IntersectionObserver === 'undefined',
+  );
+  const [failedRender, setFailedRender] = useState<{
+    pageNumber: number;
+    pdf: PDFDocumentProxy;
+    scale: number;
+  } | null>(null);
+  const failed =
+    nearViewport &&
+    failedRender !== null &&
+    failedRender.pageNumber === pageNumber &&
+    failedRender.pdf === pdf &&
+    failedRender.scale === scale;
 
   useEffect(() => {
     const root = rootRef.current;
-    if (!root || typeof IntersectionObserver === 'undefined') {
-      setNearViewport(true);
-      return;
-    }
+    if (!root || typeof IntersectionObserver === 'undefined') return;
     const observer = new IntersectionObserver(
       ([entry]) => setNearViewport(entry?.isIntersecting ?? false),
       { rootMargin: '600px 0px' },
@@ -61,7 +70,6 @@ export function PdfPage({
     let page: PDFPageProxy | null = null;
     let renderTask: ReturnType<PDFPageProxy['render']> | null = null;
     let textLayer: TextLayer | null = null;
-    setFailed(false);
     void pdf
       .getPage(pageNumber)
       .then(async (loadedPage) => {
@@ -121,7 +129,7 @@ export function PdfPage({
       .catch((error: unknown) => {
         if (!cancelled && (error as { name?: string })?.name !== 'RenderingCancelledException') {
           reportError?.(error, 'pdf-preview');
-          setFailed(true);
+          setFailedRender({ pageNumber, pdf, scale });
         }
       })
       .finally(() => {

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type ReactNode } from 'react';
+import { useCallback, useState, type ReactNode } from 'react';
 
 import {
   GalleryOverlay,
@@ -28,17 +28,19 @@ export function useGalleryShop(
   activePath: string | null,
   onOpenExternal?: (href: string) => void,
 ): GalleryShopCommand {
+  const [prevActivePath, setPrevActivePath] = useState(activePath);
   const [open, setOpen] = useState(false);
   const [entryId, setEntryId] = useState<string | null>(null);
   const gallery = useGallery(port);
   const { refresh } = gallery;
   const entry = gallery.entries.find((candidate) => candidate.id === entryId) ?? null;
-  useEffect(() => {
+  if (prevActivePath !== activePath) {
+    setPrevActivePath(activePath);
     if (activePath) {
       setOpen(false);
       setEntryId(null);
     }
-  }, [activePath]);
+  }
   const handleUseModule = useCallback(
     (selected: GalleryEntry) => {
       onUseModule(selected);

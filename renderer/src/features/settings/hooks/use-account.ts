@@ -152,35 +152,44 @@ export function useAccount(
 
   // A flow that fails leaves the dialog, when it is open, saying why and
   // offering the choices again, so a send waiting on it keeps waiting.
-  useEffect(() => {
-    if (signInFlow && flow.isError) {
-      command.current = null;
-      setSignInFlow(null);
-      setSignInError(settingsFailure(flow.error));
-      return;
-    }
-    if (!signInFlow || !flow.data || flow.data.state === 'pending') return;
-    command.current = null;
+  const [lastSettledFlow, setLastSettledFlow] = useState<{
+    id: string;
+    succeeded: boolean;
+  } | null>(null);
+  const handledFlowRef = useRef<{ id: string; succeeded: boolean } | null>(null);
+  const settledFlow =
+    signInFlow !== null &&
+    (flow.isError || (flow.data !== undefined && flow.data.state !== 'pending'))
+      ? {
+          error: flow.isError
+            ? settingsFailure(flow.error)
+            : flow.data?.state === 'error'
+              ? { message: flow.data.error, tone: 'input' as const }
+              : null,
+          id: signInFlow,
+          succeeded: !flow.isError && flow.data?.state !== 'error',
+        }
+      : null;
+  if (settledFlow) {
     setSignInFlow(null);
-    if (flow.data.state === 'error') {
-      setSignInError({ message: flow.data.error, tone: 'input' });
-      return;
+    if (settledFlow.error) {
+      setSignInError(settledFlow.error);
+    } else {
+      setAccessOpen(false);
+      setAccessEntry(null);
     }
-    setAccessOpen(false);
-    setAccessEntry(null);
+    setLastSettledFlow({ id: settledFlow.id, succeeded: settledFlow.succeeded });
+  }
+  useEffect(() => {
+    if (!lastSettledFlow || handledFlowRef.current === lastSettledFlow) return;
+    handledFlowRef.current = lastSettledFlow;
+    command.current = null;
+    if (!lastSettledFlow.succeeded) return;
     broadcastAccountChange('identity');
     void queryClient.invalidateQueries({ queryKey: settingsQueryKeys.account });
     invalidateDependents();
     finishWaiters(true);
-  }, [
-    finishWaiters,
-    flow.data,
-    flow.error,
-    flow.isError,
-    invalidateDependents,
-    queryClient,
-    signInFlow,
-  ]);
+  }, [finishWaiters, invalidateDependents, lastSettledFlow, queryClient]);
 
   const startSignIn = useSettingsCommand(
     'startSignIn',

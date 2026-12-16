@@ -115,38 +115,44 @@ function FileThumbnail({ file, size, className }: FileThumbnailProps) {
   // fresh URL and updates state. The one-frame "before URL" state shows the
   // pending spinner rather than a fallback icon, so the transition is
   // visually clean.
-  const [imageUrl, setImageUrl] = useState<string | null>(null);
+  const [imagePreview, setImagePreview] = useState<{ file: File; url: string } | null>(null);
   const [failedImageUrl, setFailedImageUrl] = useState<string>();
+  const imageUrl = isImage && imagePreview?.file === file ? imagePreview.url : null;
   useEffect(() => {
-    if (!isImage) {
-      // Clear stale state if the `file` prop swaps type on the same mount —
-      // otherwise a revoked blob URL would keep winning over the new preview.
-      setImageUrl(null);
-      return;
-    }
+    if (!isImage) return;
+    let cancelled = false;
     const url = URL.createObjectURL(file);
-    setImageUrl(url);
-    return () => URL.revokeObjectURL(url);
+    queueMicrotask(() => {
+      if (!cancelled) setImagePreview({ file, url });
+    });
+    return () => {
+      cancelled = true;
+      URL.revokeObjectURL(url);
+    };
   }, [isImage, file]);
 
   // PDFs need async rendering — loading flash is unavoidable for the first
   // ~100–300ms while pdfjs loads. Falls back to the generic icon on error
   // (corrupt/password-protected file, bundled worker unavailable).
-  const [pdfUrl, setPdfUrl] = useState<string | null>(null);
-  const [pdfError, setPdfError] = useState(false);
+  const [pdfPreview, setPdfPreview] = useState<{
+    file: File;
+    size: number;
+    url: string | null;
+    error: boolean;
+  } | null>(null);
+  const currentPdf =
+    isPdf && pdfPreview?.file === file && pdfPreview.size === size ? pdfPreview : null;
+  const pdfUrl = currentPdf?.url ?? null;
+  const pdfError = currentPdf?.error ?? false;
   useEffect(() => {
-    setPdfError(false);
-    if (!isPdf) {
-      setPdfUrl(null);
-      return;
-    }
+    if (!isPdf) return;
     let cancelled = false;
     renderPdfFirstPage(file, size)
       .then((url) => {
-        if (!cancelled) setPdfUrl(url);
+        if (!cancelled) setPdfPreview({ file, size, url, error: false });
       })
       .catch(() => {
-        if (!cancelled) setPdfError(true);
+        if (!cancelled) setPdfPreview({ file, size, url: null, error: true });
       });
     return () => {
       cancelled = true;

@@ -108,14 +108,18 @@ export function SearchSurface({
   const notice = indexWarningNotice(indexWarning);
   const preparationLine = preparationReadinessLine(preparation, readyCount);
 
-  useEffect(() => {
+  const [prevReset, setPrevReset] = useState({ data: run.data, folderPath, query });
+  if (
+    prevReset.folderPath !== folderPath ||
+    prevReset.query !== query ||
+    prevReset.data !== run.data
+  ) {
+    setPrevReset({ data: run.data, folderPath, query });
     setActiveIndex(0);
     setNavigationFailure(false);
-  }, [folderPath, query, run.data]);
+  }
 
-  useEffect(() => {
-    if (searching) setNavigationFailure(false);
-  }, [searching]);
+  if (searching && navigationFailure) setNavigationFailure(false);
 
   useEffect(() => {
     if (!active) return;

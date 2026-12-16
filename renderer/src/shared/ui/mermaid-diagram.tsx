@@ -1,6 +1,14 @@
 /** Shared Mermaid diagram renderer with lazy loading, theme tracking, zoom/pan, and fullscreen preview. */
 import { Code2, Expand, Eye, Maximize2, Minus, PenLine, Plus } from 'lucide-react';
-import { type ReactNode, useEffect, useId, useMemo, useRef, useState } from 'react';
+import {
+  type ReactNode,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from 'react';
 
 import { ChatMessageAction } from '@/components/ui/chat-message';
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog';
@@ -15,24 +23,21 @@ const ZOOM_STEP = 1.25;
 const STREAM_DEBOUNCE_MS = 150;
 let renderSequence = 0;
 
+function subscribeDarkTheme(onChange: () => void): () => void {
+  if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return () => {};
+  const media = window.matchMedia('(prefers-color-scheme: dark)');
+  media.addEventListener('change', onChange);
+  return () => media.removeEventListener('change', onChange);
+}
+
+function getDarkThemeSnapshot(): boolean {
+  return typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+    ? window.matchMedia('(prefers-color-scheme: dark)').matches
+    : false;
+}
+
 function useIsDarkTheme(): boolean {
-  const [systemDark, setSystemDark] = useState<boolean>(() => {
-    if (typeof window !== 'undefined' && typeof window.matchMedia === 'function') {
-      return window.matchMedia('(prefers-color-scheme: dark)').matches;
-    }
-    return false;
-  });
-
-  useEffect(() => {
-    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
-    const media = window.matchMedia('(prefers-color-scheme: dark)');
-    setSystemDark(media.matches);
-    const onChange = (event: MediaQueryListEvent) => setSystemDark(event.matches);
-    media.addEventListener('change', onChange);
-    return () => media.removeEventListener('change', onChange);
-  }, []);
-
-  return systemDark;
+  return useSyncExternalStore(subscribeDarkTheme, getDarkThemeSnapshot, () => false);
 }
 
 function scaledContainerStyle(
@@ -201,12 +206,13 @@ export function MermaidDiagram({
     Object.entries(rest).filter(([key]) => key.startsWith('data-markdown-')),
   );
 
+  const trimmedSource = source.trim();
+  if (!trimmedSource && svg !== null) setSvg(null);
+
   useEffect(() => {
     let cancelled = false;
-    const trimmed = source.trim();
-    if (!trimmed) {
+    if (!trimmedSource) {
       hasRequestedRef.current = false;
-      setSvg(null);
       return;
     }
 
@@ -241,7 +247,7 @@ export function MermaidDiagram({
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [source, isDark, reactId]);
+  }, [source, trimmedSource, isDark, reactId]);
 
   if (!svg) return <>{fallback}</>;
 

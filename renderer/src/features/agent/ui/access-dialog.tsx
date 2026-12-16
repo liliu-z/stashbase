@@ -172,12 +172,15 @@ export function AgentAccessDialog({
 }) {
   const copy = gateCopy(agent, needsSignIn, needsProviderReset);
   const label = agentLabel(agent);
+  const detailsKey = `${open ? '1' : '0'}:${failure ?? ''}`;
+  const [prevDetailsKey, setPrevDetailsKey] = useState(detailsKey);
   const [showDetails, setShowDetails] = useState(false);
   const detailsId = useId();
 
-  useEffect(() => {
+  if (prevDetailsKey !== detailsKey) {
+    setPrevDetailsKey(detailsKey);
     setShowDetails(false);
-  }, [failure, open]);
+  }
 
   const parsedFailure = failure ? parseAccessFailure(failure) : null;
   const showFailureState = Boolean(parsedFailure && !working && !needsProviderReset);

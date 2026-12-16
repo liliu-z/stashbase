@@ -46,11 +46,15 @@ export function useTurnReview({
   turnChangesApi: DocumentAdapters['turnChanges'];
   workspace: WorkspaceRuntime | null;
 }): TurnReview {
+  const [prevScope, setPrevScope] = useState({ documents, workspace });
   const [failures, setFailures] = useState<readonly string[]>([]);
+  if (prevScope.documents !== documents || prevScope.workspace !== workspace) {
+    setPrevScope({ documents, workspace });
+    if (failures.length > 0) setFailures([]);
+  }
   const generation = useRef(0);
   useEffect(() => {
     generation.current += 1;
-    setFailures((current) => (current.length === 0 ? current : []));
     return () => {
       generation.current += 1;
     };

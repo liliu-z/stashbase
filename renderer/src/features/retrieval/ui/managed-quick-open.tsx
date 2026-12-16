@@ -69,7 +69,11 @@ export default function ManagedQuickOpen({
     return /mac/iu.test(platform) ? '⌘P' : 'Ctrl P';
   }, []);
 
-  useEffect(() => setActiveIndex(0), [query, sources]);
+  const [prevListKey, setPrevListKey] = useState({ query, sources });
+  if (prevListKey.query !== query || prevListKey.sources !== sources) {
+    setPrevListKey({ query, sources });
+    setActiveIndex(0);
+  }
   useEffect(() => searchField.current?.focus(), []);
 
   const accept = async (item: QuickOpenItem) => {

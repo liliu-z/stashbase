@@ -53,8 +53,12 @@ export function useAccountAccess(
     refetchInterval: (q) => (q.state.data?.state === 'pending' ? 1500 : false),
     retry: false,
   });
-  useEffect(() => {
-    if (!ticket || (!link.isError && (!link.data || link.data.state === 'pending'))) return;
+  const [lastSettledLink, setLastSettledLink] = useState<string | null>(null);
+  const refreshedLink = useRef<string | null>(null);
+  if (
+    ticket !== null &&
+    (link.isError || (link.data !== undefined && link.data.state !== 'pending'))
+  ) {
     setTicket(null);
     setLinkUrl(null);
     const succeeded = !link.isError && link.data?.state === 'complete';
@@ -65,8 +69,13 @@ export function useAccountAccess(
     }
     setSent(false);
     setOtp('');
+    setLastSettledLink(ticket);
+  }
+  useEffect(() => {
+    if (!lastSettledLink || refreshedLink.current === lastSettledLink) return;
+    refreshedLink.current = lastSettledLink;
     void refreshMethods();
-  }, [ticket, link.data, link.isError, refreshMethods]);
+  }, [lastSettledLink, refreshMethods]);
   useEffect(() => {
     if (remaining <= 0) return;
     const timer = setTimeout(() => setRemaining((value) => Math.max(0, value - 1)), 1000);

@@ -14,17 +14,18 @@ import { MAX_IMAGE_SCALE, MIN_IMAGE_SCALE } from '@/shared/utils/image-scale';
 import { useImageScale } from './use-image-scale';
 
 export function ImageDocument({ name, resource }: { name: string; resource: DocumentAsset }) {
+  const [prevVersion, setPrevVersion] = useState(resource.version);
   const [natural, setNatural] = useState<{ height: number; width: number } | null>(null);
   const [lightboxOpen, setLightboxOpen] = useState(false);
   const [loadFailed, setLoadFailed] = useState(false);
-  const viewportRef = useRef<HTMLDivElement>(null);
-  const image = useImageScale(viewportRef, natural, resource.version);
-
-  useEffect(() => {
+  if (prevVersion !== resource.version) {
+    setPrevVersion(resource.version);
     setNatural(null);
     setLoadFailed(false);
     setLightboxOpen(false);
-  }, [resource.version]);
+  }
+  const viewportRef = useRef<HTMLDivElement>(null);
+  const image = useImageScale(viewportRef, natural, resource.version);
 
   useEffect(() => {
     const viewport = viewportRef.current;

@@ -33,9 +33,13 @@ export function useSearchListKeys<Row>({
   pageSize,
   rows,
 }: SearchListKeysOptions<Row>) {
+  const [prevRows, setPrevRows] = useState(rows);
   const [activeIndex, setActiveIndex] = useState(0);
 
-  useEffect(() => setActiveIndex(0), [rows]);
+  if (prevRows !== rows) {
+    setPrevRows(rows);
+    setActiveIndex(0);
+  }
   useEffect(() => {
     if (!open) return;
     const frame = requestAnimationFrame(() => field.current?.focus());

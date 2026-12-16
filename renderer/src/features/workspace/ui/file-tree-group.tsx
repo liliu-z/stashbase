@@ -45,9 +45,10 @@ export function TreeGroup({
   const present = useIsPresent();
   const [moving, setMoving] = useState(appear && !reduceMotion);
 
+  if (present && reduceMotion && moving) setMoving(false);
+
   useEffect(() => {
     if (!present) return;
-    if (reduceMotion) setMoving(false);
     onSettle();
   }, [childCount, onSettle, present, reduceMotion]);
 

@@ -147,13 +147,18 @@ const TabsList = forwardRef<HTMLDivElement, TabsListProps>(
     const shape = useShape();
     const sizeClasses = useSize();
     const rootCtx = useContext(TabsRootContext);
-    const [optimisticIdx, setOptimisticIdx] = useState<number | null>(null);
-
     const registry = useDomOrderRegistry();
     // The selected tab marks itself, so the pill's resting place comes from
     // the tabs rather than from the list counting them.
     const markedIndex = useMarkedIndex(registry);
     const selectedIdx = markedIndex ?? -1;
+    const resolvedSelectedIdx = selectedIdx >= 0 ? selectedIdx : null;
+    const [prevSelectedIdx, setPrevSelectedIdx] = useState(resolvedSelectedIdx);
+    const [optimisticIdx, setOptimisticIdx] = useState<number | null>(resolvedSelectedIdx);
+    if (prevSelectedIdx !== resolvedSelectedIdx) {
+      setPrevSelectedIdx(resolvedSelectedIdx);
+      setOptimisticIdx(resolvedSelectedIdx);
+    }
 
     const strip = useTabsStrip('[role="tab"]', ref);
     const { hoveredIndex, registerItem, measureItems } = strip;
@@ -163,10 +168,6 @@ const TabsList = forwardRef<HTMLDivElement, TabsListProps>(
     useEffect(() => {
       measureItems();
     }, [measureItems]);
-
-    useEffect(() => {
-      setOptimisticIdx(selectedIdx >= 0 ? selectedIdx : null);
-    }, [selectedIdx]);
 
     const selectedValue = rootCtx?.selectedValue;
     const reportFirstValue = rootCtx?.reportFirstValue;

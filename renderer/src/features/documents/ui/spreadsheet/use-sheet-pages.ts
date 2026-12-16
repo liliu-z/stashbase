@@ -22,7 +22,11 @@ function covers(sheet: SpreadsheetSheet, view: Window) {
 export function useSheetPages(sheet: SpreadsheetSheet, load?: LoadSpreadsheet) {
   const [view, setView] = useState<Window | null>(null);
   const [pages, setPages] = useState<SpreadsheetSheet[]>([]);
-  const [status, setStatus] = useState<'loading' | 'failed' | null>(null);
+  const [settled, setSettled] = useState<{
+    fetchPages: (area: Window, signal: AbortSignal) => Promise<SpreadsheetSheet[]>;
+    outcome: 'done' | 'failed';
+    view: Window;
+  } | null>(null);
   const onVisibleRows = useCallback(
     (first: number, last: number, left: number, right: number) => {
       const next = { top: first, bottom: last, left, right };
@@ -89,21 +93,25 @@ export function useSheetPages(sheet: SpreadsheetSheet, load?: LoadSpreadsheet) {
     [load, sheet],
   );
 
+  const status: 'loading' | 'failed' | null = !view
+    ? null
+    : settled?.view === view && settled.fetchPages === fetchPages
+      ? settled.outcome === 'failed'
+        ? 'failed'
+        : null
+      : 'loading';
+
   useEffect(() => {
-    if (!view) {
-      setStatus(null);
-      return;
-    }
+    if (!view) return;
     const controller = new AbortController();
-    setStatus('loading');
     void fetchPages(view, controller.signal)
       .then((result) => {
         if (controller.signal.aborted) return;
         setPages(result);
-        setStatus(null);
+        setSettled({ fetchPages, outcome: 'done', view });
       })
       .catch(() => {
-        if (!controller.signal.aborted) setStatus('failed');
+        if (!controller.signal.aborted) setSettled({ fetchPages, outcome: 'failed', view });
       });
     return () => controller.abort();
   }, [view, fetchPages]);

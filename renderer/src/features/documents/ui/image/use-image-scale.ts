@@ -21,13 +21,15 @@ export function useImageScale(
   natural: { height: number; width: number } | null,
   resetKey: string,
 ) {
+  const [prevResetKey, setPrevResetKey] = useState(resetKey);
   const [mode, setMode] = useState<'actual' | 'fit'>('fit');
   const [scale, setScale] = useState(1);
 
-  useEffect(() => {
+  if (prevResetKey !== resetKey) {
+    setPrevResetKey(resetKey);
     setMode('fit');
     setScale(1);
-  }, [resetKey]);
+  }
 
   useEffect(() => {
     if (mode !== 'fit' || !natural) return;

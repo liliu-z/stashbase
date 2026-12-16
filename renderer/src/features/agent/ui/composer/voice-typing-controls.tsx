@@ -63,9 +63,7 @@ export function VoiceTypingMic({ voice }: { voice: VoiceTypingRuntime }) {
   const unsupported = state?.phase === 'unsupported';
   const downloading = state?.phase === 'downloading' || state?.phase === 'verifying';
 
-  useEffect(() => {
-    if (ready) setOpen(false);
-  }, [ready]);
+  if (ready && open) setOpen(false);
 
   const runCommand = async (action: 'stop' | 'resume' | 'retry') => {
     if (busy) return;

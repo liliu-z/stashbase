@@ -19,7 +19,7 @@
 'use client';
 
 import { AnimatePresence, motion } from 'framer-motion';
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useRef, useState, type ReactNode } from 'react';
 
 import { collapseTween } from '@/lib/springs';
 import { instant, useMotionTier } from '@/lib/use-motion-tier';
@@ -97,9 +97,7 @@ export function Collapse({
   const measured = height !== null;
 
   const [settled, setSettled] = useState(open);
-  useEffect(() => {
-    if (!open) setSettled(false);
-  }, [open]);
+  if (!open && settled) setSettled(false);
 
   // Tracked with a ref so a controlled `open` is covered too, and cleared once
   // the toggle's own animation lands. Under `retarget: "ease"` every change is

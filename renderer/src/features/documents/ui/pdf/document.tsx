@@ -46,9 +46,16 @@ function PdfViewer({
   const restoreSuppressed = useRef(false);
   const programmaticScrollTop = useRef<number | null>(null);
   const frame = useRef(0);
+  const [prevScope, setPrevScope] = useState({ runtime, url });
   const [scale, setScale] = useState(1);
   const [fit, setFit] = useState(true);
   const [currentPage, setCurrentPage] = useState(initialPage);
+  if (prevScope.runtime !== runtime || prevScope.url !== url) {
+    setPrevScope({ runtime, url });
+    setFit(true);
+    setScale(1);
+    setCurrentPage(runtime.store.getState().pdfPage);
+  }
 
   const pageSize = pdf.pageSize ?? FALLBACK_PAGE_SIZE;
   const fitScale = useCallback(() => {
@@ -58,10 +65,6 @@ function PdfViewer({
   }, [pageSize.width]);
 
   useEffect(() => {
-    setFit(true);
-    setScale(1);
-    const page = runtime.store.getState().pdfPage;
-    setCurrentPage(page);
     restoredUrl.current = null;
     restoreSuppressed.current = false;
     programmaticScrollTop.current = null;

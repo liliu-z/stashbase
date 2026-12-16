@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 
 import { Button } from '@/components/ui/button';
 import type { AgentRuntimeUpdateView } from '@/features/agent/hooks/use-agent-runtime-update';
@@ -47,9 +47,7 @@ export function RuntimeSignInRecovery({
 }) {
   const [signInStarted, setSignInStarted] = useState(false);
   const signIn = runtimeUpdate.signIn;
-  useEffect(() => {
-    if (!signIn) setSignInStarted(false);
-  }, [signIn]);
+  if (!signIn && signInStarted) setSignInStarted(false);
   if (!signIn) return null;
   return (
     <section className="mx-auto w-full max-w-[46rem] px-5 pb-2 text-caption text-muted-foreground">

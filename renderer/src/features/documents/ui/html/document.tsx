@@ -95,14 +95,18 @@ export function SandboxedHtmlFrame({
   activeRef.current = active;
   const loadedRef = useRef(false);
   const ownerRef = useRef(Symbol(tabId));
+  const [prevUrl, setPrevUrl] = useState(url);
   const [linkFailed, setLinkFailed] = useState(false);
+  if (prevUrl !== url) {
+    setPrevUrl(url);
+    setLinkFailed(false);
+  }
   const pendingAnchor = useStore(navigation.store, (state) =>
     state.pendingAnchor?.tabId === tabId ? state.pendingAnchor.id : null,
   );
 
   useEffect(() => {
     loadedRef.current = false;
-    setLinkFailed(false);
   }, [url]);
 
   useEffect(() => {

@@ -68,9 +68,7 @@ export function QueuedMessagesCard({
   const activeEditingId =
     editingId !== null && items.some((item) => item.id === editingId) ? editingId : null;
 
-  useEffect(() => {
-    if (editingId !== null && activeEditingId === null) setEditingId(null);
-  }, [activeEditingId, editingId]);
+  if (editingId !== null && activeEditingId === null) setEditingId(null);
 
   useEffect(() => {
     onEditingChangeRef.current?.(activeEditingId !== null);

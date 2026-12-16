@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 
 import type { AgentTranscriptBlock } from '@/features/agent/domain/session';
 
@@ -12,9 +12,8 @@ export function useTranscriptPage(blocks: AgentTranscriptBlock[], focusBlockId?:
     (block) => block.kind === 'tool' && block.status === 'awaiting' && block.permissionId,
   );
   const focusIndex = focusBlockId ? blocks.findIndex((block) => block.id === focusBlockId) : -1;
-  useEffect(() => {
-    if (focusIndex >= 0) setVisibleCount((count) => Math.max(count, blocks.length - focusIndex));
-  }, [focusIndex, blocks.length]);
+  const requiredVisible = focusIndex >= 0 ? blocks.length - focusIndex : 0;
+  if (requiredVisible > visibleCount) setVisibleCount(requiredVisible);
   let hiddenCount = Math.min(
     Math.max(0, blocks.length - visibleCount),
     pendingIndex < 0 ? blocks.length : pendingIndex,

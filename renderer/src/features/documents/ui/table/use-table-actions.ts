@@ -1,7 +1,7 @@
 /** Copy and Ask agent for a table selection. Both read the selected rows,
  *  which for a large CSV may not be loaded yet, so both are asynchronous and
  *  both refuse a selection too large to finish rather than cutting it short. */
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 
 import { TABLE_ACTION_MESSAGES } from '@/features/documents/application/failure-messages';
 import {
@@ -60,11 +60,13 @@ export function useTableActions({
   const [pending, setPending] = useState<'ask' | 'copy' | null>(null);
   const [notice, setNotice] = useState<TableNotice | null>(null);
   const rangeKey = range ? `${range.top}:${range.left}:${range.bottom}:${range.right}` : '';
+  const [prevRangeKey, setPrevRangeKey] = useState(rangeKey);
 
   // A notice answers one selection; choosing another retires it.
-  useEffect(() => {
+  if (prevRangeKey !== rangeKey) {
+    setPrevRangeKey(rangeKey);
     setNotice(null);
-  }, [rangeKey]);
+  }
 
   const run = async (lane: 'ask' | 'copy', work: (signal: AbortSignal) => Promise<void>) => {
     const signal = signalFor(lane);

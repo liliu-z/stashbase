@@ -184,8 +184,12 @@ const SidebarProvider = forwardRef<HTMLDivElement, SidebarProviderProps>(
 
     // Live width: the prop is the starting point, the rail's drag-resize
     // updates it at runtime.
+    const [prevWidthProp, setPrevWidthProp] = useState(widthProp);
     const [width, setInternalWidth] = useState(widthProp);
-    useEffect(() => setInternalWidth(widthProp), [widthProp]);
+    if (prevWidthProp !== widthProp) {
+      setPrevWidthProp(widthProp);
+      setInternalWidth(widthProp);
+    }
     const setWidth = useCallback(
       (nextWidth: string) => {
         setInternalWidth(nextWidth);
@@ -229,15 +233,17 @@ const SidebarProvider = forwardRef<HTMLDivElement, SidebarProviderProps>(
     // the mode) always dismisses the peek — including a PENDING intent
     // timer, or a hover armed just before the pin would fire setIsPeeking on
     // an open sidebar (the effect's deps never re-run for the late timer).
-    const [isPeeking, setIsPeeking] = useState(false);
+    const [peekingState, setIsPeeking] = useState(false);
+    const peekDisabled = open || peek === 'none';
+    if (peekDisabled && peekingState) setIsPeeking(false);
+    const isPeeking = !peekDisabled && peekingState;
     const peekTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
     useEffect(() => {
-      if (open || peek === 'none') {
+      if (peekDisabled) {
         if (peekTimerRef.current) clearTimeout(peekTimerRef.current);
         peekTimerRef.current = null;
-        setIsPeeking(false);
       }
-    }, [open, peek]);
+    }, [peekDisabled]);
     const cancelPeekTimer = useCallback(() => {
       if (peekTimerRef.current) clearTimeout(peekTimerRef.current);
       peekTimerRef.current = null;

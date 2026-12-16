@@ -6,7 +6,7 @@
  */
 import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { useEffect, useRef, useState } from 'react';
+import { useRef, useState } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vite-plus/test';
 
 import { createDocumentNavigationRuntime } from '@/features/documents/application/navigation-runtime';
@@ -69,27 +69,32 @@ function Surface({
   const navigation = useRef(createDocumentNavigationRuntime('tab-1')).current;
   const [state, setState] = useState(() => loaded(base));
 
-  useEffect(() => {
-    if (proposal === null) return;
-    setState((current) => {
-      const started = startDocumentRevision(
-        current,
-        {
-          ...review,
-          before: proposal,
-        },
-        current.editor?.value ?? '',
+  const [prevProposal, setPrevProposal] = useState<string | null>(null);
+  const [prevReconciled, setPrevReconciled] = useState<string | undefined>(undefined);
+  if (proposal !== prevProposal) {
+    setPrevProposal(proposal);
+    if (proposal !== null) {
+      setState((current) => {
+        const started = startDocumentRevision(
+          current,
+          {
+            ...review,
+            before: proposal,
+          },
+          current.editor?.value ?? '',
+        );
+        return started.kind === 'started' ? started.state : current;
+      });
+    }
+  }
+  if (reconciled !== prevReconciled) {
+    setPrevReconciled(reconciled);
+    if (reconciled !== undefined) {
+      setState((current) =>
+        reconcileDocumentSource(current, textSource({ content: reconciled, version: 'sha256:v2' })),
       );
-      return started.kind === 'started' ? started.state : current;
-    });
-  }, [proposal]);
-
-  useEffect(() => {
-    if (reconciled === undefined) return;
-    setState((current) =>
-      reconcileDocumentSource(current, textSource({ content: reconciled, version: 'sha256:v2' })),
-    );
-  }, [reconciled]);
+    }
+  }
 
   const editor = state.editor;
   return (
