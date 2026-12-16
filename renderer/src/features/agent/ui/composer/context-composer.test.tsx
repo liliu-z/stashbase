@@ -1,6 +1,7 @@
 import { undo } from '@codemirror/commands';
 import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { createRef } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vite-plus/test';
 
 import type { QueuedMessage } from '@/components/ui/input-message';
@@ -17,6 +18,7 @@ import { speechFixture } from '@/test/fakes/speech';
 import { createTestQueryClient, queryWrapper } from '@/test/query';
 
 import { AgentContextComposer } from './context-composer';
+import type { MentionEditorHandle } from './mention-editor';
 
 const SCOPE = { kind: 'folder', path: '/project/Research' } as const;
 
@@ -74,10 +76,12 @@ function renderComposer(
     onSkillChange: vi.fn(),
     onStop: vi.fn(),
   };
+  const messageRef = createRef<MentionEditorHandle>();
   const composer = (activeSource: SourceReference | null) => (
     <AgentContextComposer
       attachments
       environment={{ ...environment, activeSource }}
+      messageRef={messageRef}
       onSteer={overrides.steering ? session.steer : undefined}
       queue={session.store
         .getState()
@@ -95,7 +99,7 @@ function renderComposer(
   const showDocument = (activeSource: SourceReference | null) =>
     view.rerender(composer(activeSource));
   const field = screen.getByRole('textbox', { name: 'Message' });
-  return { field, port, session, showDocument, view, ...spies };
+  return { field, messageRef, port, session, showDocument, view, ...spies };
 }
 
 /** Puts the runtime in the live state a skill catalog arrives in. */
@@ -227,7 +231,7 @@ describe('Agent context composer', () => {
     const { field, port, session } = renderComposer({ activeSource: notes });
 
     expect(screen.getByRole('button', { name: 'Remove notes.md' })).not.toBeNull();
-    expect(screen.getByText('Current document ·')).not.toBeNull();
+    expect(screen.getByTitle('Current document · notes.md')).not.toBeNull();
     expect(session.store.getState().context).toEqual([]);
     expect(session.isBlank()).toBe(true);
     expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Send' }).disabled).toBe(true);
@@ -490,5 +494,23 @@ describe('Agent context composer', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Stop' }));
     expect(fixture.speech.modelCommand).toHaveBeenCalledWith('stop', expect.any(AbortSignal));
     expect(await screen.findByText('Offline dictation paused')).not.toBeNull();
+  });
+
+  it('keeps an attached file tile visible when a shortcut inserts literal @path text', async () => {
+    const notes = { folderPath: SCOPE.path, path: 'notes.md' };
+    const { field, messageRef, session } = renderComposer({ activeSource: notes });
+
+    expect(screen.getByRole('button', { name: 'Remove notes.md' })).not.toBeNull();
+    act(() => messageRef.current?.insertText('Review @notes.md carefully'));
+    expect(session.store.getState().draft).toBe('Review @notes.md carefully');
+    expect(field.querySelectorAll('[data-mention]')).toHaveLength(0); // dom-contract: CodeMirror widgets
+    expect(screen.getByRole('button', { name: 'Remove notes.md' })).not.toBeNull();
+
+    // Dismissing the tile removes the attached file without stripping literal shortcut text.
+    await userEvent.click(screen.getByRole('button', { name: 'Remove notes.md' }));
+    await waitFor(() =>
+      expect(screen.queryByRole('button', { name: 'Remove notes.md' })).toBeNull(),
+    );
+    expect(session.store.getState().draft).toBe('Review @notes.md carefully');
   });
 });

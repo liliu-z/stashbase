@@ -150,9 +150,6 @@ function SourceChip({
         path={item.source.path}
         size={14}
       />
-      {isCurrentDocument && (
-        <span className="shrink-0 text-muted-foreground">Current document ·</span>
-      )}
       <span className="min-w-0 truncate">{name}</span>
     </>
   );
@@ -160,8 +157,8 @@ function SourceChip({
     <div
       className={cn(
         CHIP_FRAME,
-        isCurrentDocument ? 'max-w-72' : 'max-w-64',
-        'gap-1.5 pl-2 text-foreground',
+        'max-w-64 gap-1.5 pl-2',
+        isCurrentDocument ? 'border-dashed border-border text-muted-foreground' : 'text-foreground',
         onRemove ? 'pr-0' : 'pr-2.5',
         shape.bg,
       )}

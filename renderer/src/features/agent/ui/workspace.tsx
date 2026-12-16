@@ -31,6 +31,7 @@ import { useAgentSignInRecovered } from '@/features/agent/hooks/use-agent-sign-i
 import { useAttentionFocus } from '@/features/agent/hooks/use-attention-focus';
 import { useChangedSource, useProjectPathFor } from '@/features/agent/hooks/use-changed-source';
 import { useRenameConversation } from '@/features/agent/hooks/use-conversation-history';
+import { usePromptShortcuts } from '@/features/agent/hooks/use-prompt-shortcuts';
 import { cn } from '@/lib/utils';
 import { useStickToBottom } from '@/shared/runtime/use-stick-to-bottom';
 import { dragCarriesSource, readSourceDrag } from '@/shared/utils/source-drag';
@@ -143,7 +144,6 @@ function ChatWorkspace({
   useEffect(() => {
     if (unstarted && rememberedModels?.length) active.seedModels(rememberedModels);
   }, [active, rememberedModels, unstarted]);
-  const promptPlaceholder = empty && armedSkill === undefined ? EMPTY_CHAT_PROMPT : null;
   const sourceFor = useChangedSource(runtime, state.scope);
   const projectPathFor = useProjectPathFor(state.scope);
   const composerRef = useRef<HTMLDivElement>(null);
@@ -163,6 +163,24 @@ function ChatWorkspace({
           insert: (text: string) => messageRef.current?.insertText(text),
         }
       : null;
+  const showEmptyShortcuts =
+    empty &&
+    !connectionNotice(state.connection) &&
+    state.connection.kind !== 'restoring' &&
+    shortcutProps !== null;
+  const { query: emptyShortcutsQuery } = usePromptShortcuts(
+    shortcutProps?.port ?? null,
+    shortcutProps?.folder ?? folder,
+    shortcutProps?.generation ?? 0,
+    showEmptyShortcuts,
+  );
+  const hasEmptyShortcuts = Boolean(
+    showEmptyShortcuts &&
+    !emptyShortcutsQuery.error &&
+    emptyShortcutsQuery.data?.shortcuts.some((item) => !item.problem),
+  );
+  const promptPlaceholder =
+    empty && armedSkill === undefined && !hasEmptyShortcuts ? EMPTY_CHAT_PROMPT : null;
   const offer =
     creditOffer &&
     creditOffer.kind !== 'exhausted' &&
@@ -403,7 +421,7 @@ function ChatWorkspace({
               onStop={active.interrupt}
               onSend={send}
               onSteer={selectedAgent.abilities.steering ? steer : undefined}
-              placeholder={armedSkill?.argumentHint ?? promptPlaceholder ?? 'Message your agent…'}
+              placeholder={armedSkill?.argumentHint ?? promptPlaceholder ?? 'Ask, write, or edit…'}
               placeholderIsPrompt={promptPlaceholder !== null}
               queue={state.queuedPrompts.map(({ context, id, text }) => ({
                 files: context.flatMap((item) =>

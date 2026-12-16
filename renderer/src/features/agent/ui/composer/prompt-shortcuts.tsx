@@ -1,21 +1,41 @@
-/** Empty-chat suggestions and the composer menu share one project query.
- * The dialog snapshots the version when opened so polling can never silently
- * rebase a pending edit onto another writer's changes. */
+/**
+ * Project prompt shortcuts: quiet suggestions beneath the empty-chat greeting
+ * and a compact composer menu for inserting, adding, editing, and deleting
+ * reusable prompts.
+ *
+ * Both surfaces share one project-scoped query. The edit dialog snapshots the
+ * file version when opened so background refreshes never silently rebase an
+ * unsaved edit onto another writer's changes.
+ */
 
 import { Popover } from '@base-ui/react/popover';
-import { ArrowUpRight, Pencil, Plus, Trash2, Zap } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { Bookmark, Pencil, Plus, Trash2 } from 'lucide-react';
+import { useId, useRef, useState } from 'react';
 
 import { Button } from '@/components/ui/button';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
-import { Dialog, DialogContent, DialogFooter, DialogTitle } from '@/components/ui/dialog';
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog';
 import { Elevated } from '@/components/ui/elevated';
+import { InputField, InputGroup } from '@/components/ui/input-group';
 import { Tooltip } from '@/components/ui/tooltip';
 import { ShortcutsError, type ShortcutsPort } from '@/features/agent/application/ports';
-import type { Shortcut, ShortcutDraft } from '@/features/agent/domain/prompt-shortcuts';
+import {
+  SHORTCUT_LIMITS,
+  type Shortcut,
+  type ShortcutDraft,
+} from '@/features/agent/domain/prompt-shortcuts';
 import { usePromptShortcuts } from '@/features/agent/hooks/use-prompt-shortcuts';
+import { focusRing } from '@/lib/focus-ring';
 import { useShape } from '@/lib/shape-context';
 import { cn } from '@/lib/utils';
+import { FailureLine } from '@/shared/ui/failure-notice';
 
 interface Props {
   port: ShortcutsPort;
@@ -25,21 +45,25 @@ interface Props {
   insert(text: string): void;
 }
 
+/** Centered suggestion pills beneath the empty-chat greeting. Keeps short
+ *  labels light and balanced above the composer across narrow and wide panes. */
 export function ShortcutGrid({ port, folder, generation, disabled, insert }: Props) {
   const shape = useShape();
   const { query } = usePromptShortcuts(port, folder, generation, true);
   const items = query.data?.shortcuts.filter((item) => !item.problem);
   if (query.error || !items?.length) return null;
   return (
-    <div className="mx-auto grid w-full max-w-md grid-cols-2 gap-2">
+    <div className="mx-auto mt-2 flex w-full max-w-[36rem] [flex-wrap:balance] flex-wrap justify-center gap-2">
       {items.map((item) => (
         <button
           type="button"
           key={item.id}
           disabled={disabled}
-          className={cn(
-            shape.panel,
-            'min-w-0 border border-border px-3 py-3 text-sm wrap-anywhere hover:bg-hover enabled:cursor-pointer disabled:opacity-50',
+          className={focusRing(
+            cn(
+              shape.circle,
+              'max-w-full min-w-0 border border-border bg-surface-3 px-3.5 py-1.5 text-left text-caption wrap-anywhere text-foreground/85 transition-colors duration-fast hover:bg-hover hover:text-foreground enabled:cursor-pointer disabled:opacity-50',
+            ),
           )}
           onClick={() => insert(item.prompt)}
         >
@@ -58,23 +82,30 @@ interface Edit {
 export function ShortcutButton({ port, folder, generation, disabled, insert }: Props) {
   const shape = useShape();
   const [open, setOpen] = useState(false);
-  useEffect(() => {
+  const [wasDisabled, setWasDisabled] = useState(disabled);
+  if (disabled !== wasDisabled) {
+    setWasDisabled(disabled);
     if (disabled) setOpen(false);
-  }, [disabled]);
+  }
+  const menuOpen = open && !disabled;
   const [edit, setEdit] = useState<Edit | null>(null);
   const inserting = useRef(false);
-  const { query, change } = usePromptShortcuts(port, folder, generation, open && !disabled);
+  const { query, change } = usePromptShortcuts(port, folder, generation, menuOpen);
   const data = query.data;
-  const problem = query.error ? 'Could not load shortcuts.' : data?.problem;
+  const loadFailure = query.error ? 'Could not load shortcuts.' : null;
+  const fileProblem = loadFailure ? null : (data?.problem ?? null);
+  const atLimit = (data?.shortcuts.length ?? 0) >= SHORTCUT_LIMITS.shortcuts;
+
   function start(item?: Shortcut) {
     if (!data) return;
     setEdit({ item, version: data.version });
     setOpen(false);
   }
+
   return (
     <>
       <Popover.Root
-        open={open && !disabled}
+        open={menuOpen}
         onOpenChange={(next) => {
           inserting.current = false;
           setOpen(next);
@@ -83,23 +114,37 @@ export function ShortcutButton({ port, folder, generation, disabled, insert }: P
         <Tooltip content="Shortcuts" side="top">
           <Popover.Trigger
             disabled={disabled}
-            render={<Button aria-label="Shortcuts" size="icon-compact" variant="ghost" />}
+            render={
+              <Button
+                active={menuOpen}
+                aria-label="Shortcuts"
+                size="icon-compact"
+                variant="ghost"
+              />
+            }
           >
-            <Zap />
+            <Bookmark />
           </Popover.Trigger>
         </Tooltip>
         <Popover.Portal>
-          <Popover.Positioner side="top" align="start" sideOffset={8} className="z-50">
+          <Popover.Positioner side="top" align="start" sideOffset={6} className="z-50 outline-none">
             <Popover.Popup
               aria-label="Shortcuts"
               finalFocus={() => !inserting.current}
               className={cn(
-                shape.container,
-                'max-h-[min(24rem,var(--available-height))] w-72 max-w-[calc(100vw-2rem)] overflow-y-auto p-2 text-sm',
+                shape.card,
+                'max-h-[min(24rem,var(--available-height))] w-72 max-w-[calc(100vw-2rem)] overflow-y-auto overscroll-contain p-2.5 text-body outline-none',
               )}
               render={<Elevated offset={2} shadowLevel={3} />}
               onKeyDown={(event) => {
-                if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return;
+                if (
+                  event.key !== 'ArrowUp' &&
+                  event.key !== 'ArrowDown' &&
+                  event.key !== 'Home' &&
+                  event.key !== 'End'
+                ) {
+                  return;
+                }
                 const rows = Array.from(
                   event.currentTarget.querySelectorAll<HTMLButtonElement>(
                     '[data-row]:not([disabled])',
@@ -107,58 +152,113 @@ export function ShortcutButton({ port, folder, generation, disabled, insert }: P
                 );
                 if (!rows.length) return;
                 event.preventDefault();
-                const current = rows.findIndex((row) => row === event.target);
+                if (event.key === 'Home') {
+                  rows[0]?.focus();
+                  return;
+                }
+                if (event.key === 'End') {
+                  rows[rows.length - 1]?.focus();
+                  return;
+                }
+                const targetRow =
+                  event.target instanceof Element
+                    ? event.target.closest('[data-shortcut-row]')?.querySelector('[data-row]')
+                    : null;
+                const current = rows.findIndex(
+                  (row) => row === event.target || (targetRow !== null && row === targetRow),
+                );
                 const next =
                   event.key === 'ArrowDown' ? current + 1 : current < 0 ? -1 : current - 1;
                 rows[(next + rows.length) % rows.length]?.focus();
               }}
             >
-              {problem ? (
-                <p role="alert">{problem}</p>
+              {loadFailure ? (
+                <FailureLine className="m-0 px-2.5 py-2" tone="capability">
+                  {loadFailure}
+                </FailureLine>
+              ) : fileProblem ? (
+                <FailureLine className="m-0 px-2.5 py-2" tone="input">
+                  {fileProblem}
+                </FailureLine>
               ) : !data ? (
-                <p>Loading shortcuts…</p>
+                <p className="m-0 px-2.5 py-2 text-caption text-muted-foreground" role="status">
+                  Loading shortcuts…
+                </p>
               ) : (
                 <>
-                  {data.shortcuts.map((item, index) => (
-                    <div key={item.id} className="group flex items-center gap-1">
-                      <button
-                        type="button"
-                        data-row
-                        disabled={!!item.problem || disabled}
-                        className="flex min-w-0 flex-1 items-center gap-1 px-2 py-2 text-left text-muted-foreground hover:text-foreground enabled:[&>span]:cursor-pointer enabled:[&>svg]:cursor-pointer"
-                        onClick={() => {
-                          inserting.current = true;
-                          setOpen(false);
-                          insert(item.prompt);
-                        }}
-                      >
-                        <span className="wrap-anywhere">
-                          {item.label || 'Shortcut ' + (index + 1)}
-                          {item.problem && <small className="block">{item.problem}</small>}
-                        </span>
-                        {!item.problem && <ArrowUpRight className="size-3 shrink-0" aria-hidden />}
-                      </button>
-                      <Button
-                        data-row={item.problem ? true : undefined}
-                        aria-label={'Edit ' + (item.label || 'shortcut ' + (index + 1))}
-                        size="icon-compact"
-                        variant="ghost"
-                        className="group-focus-within:opacity-100 group-hover:opacity-100 [@media(hover:hover)]:opacity-0"
-                        onClick={() => start(item)}
-                      >
-                        <Pencil />
-                      </Button>
+                  {data.shortcuts.length === 0 ? (
+                    <p className="m-0 px-2.5 py-2 text-caption text-muted-foreground">
+                      No shortcuts in this project yet.
+                    </p>
+                  ) : (
+                    <div className="flex flex-col gap-0.5">
+                      {data.shortcuts.map((item, index) => (
+                        <div
+                          key={item.id}
+                          data-shortcut-row
+                          className={cn(
+                            shape.bg,
+                            'group flex items-center gap-1 pr-1 transition-colors duration-fast hover:bg-hover',
+                          )}
+                        >
+                          <button
+                            type="button"
+                            data-row
+                            disabled={!!item.problem || disabled}
+                            className={focusRing(
+                              cn(
+                                shape.bg,
+                                'flex min-w-0 flex-1 items-center px-2.5 py-1.5 text-left text-body text-foreground enabled:cursor-pointer disabled:text-muted-foreground',
+                              ),
+                            )}
+                            onClick={() => {
+                              inserting.current = true;
+                              setOpen(false);
+                              insert(item.prompt);
+                            }}
+                          >
+                            <span className="min-w-0 flex-1 wrap-anywhere">
+                              {item.label || `Shortcut ${index + 1}`}
+                              {item.problem && (
+                                <small className="block text-caption text-destructive">
+                                  {item.problem}
+                                </small>
+                              )}
+                            </span>
+                          </button>
+                          <Button
+                            data-row={item.problem ? true : undefined}
+                            aria-label={`Edit ${item.label || `shortcut ${index + 1}`}`}
+                            size="icon-compact"
+                            variant="ghost"
+                            className="shrink-0 group-hover:opacity-100 group-has-[:focus-visible]:opacity-100 focus-visible:opacity-100 [@media(hover:hover)]:opacity-0"
+                            onClick={() => start(item)}
+                          >
+                            <Pencil />
+                          </Button>
+                        </div>
+                      ))}
                     </div>
-                  ))}
-                  <Button
-                    data-row
-                    leadingIcon={Plus}
-                    disabled={data.shortcuts.length >= 30}
-                    onClick={() => start()}
-                    variant="ghost"
-                  >
-                    Add shortcut
-                  </Button>
+                  )}
+                  <div className="mt-1.5 border-t border-border/60 pt-1.5">
+                    <Button
+                      data-row
+                      className="w-full justify-start"
+                      leadingIcon={Plus}
+                      disabled={atLimit}
+                      onClick={() => start()}
+                      size="compact"
+                      variant="ghost"
+                    >
+                      Add shortcut
+                    </Button>
+                    {atLimit && (
+                      <p className="m-0 px-2.5 pt-1 pb-0.5 text-caption text-muted-foreground">
+                        Maximum of {SHORTCUT_LIMITS.shortcuts} shortcuts reached. Delete one to add
+                        another.
+                      </p>
+                    )}
+                  </div>
                 </>
               )}
             </Popover.Popup>
@@ -177,6 +277,25 @@ export function ShortcutButton({ port, folder, generation, disabled, insert }: P
   );
 }
 
+interface FieldError {
+  field: 'label' | 'prompt';
+  message: string;
+}
+
+function writeFailureMessage(reason: unknown, remove: boolean): string {
+  if (reason instanceof ShortcutsError) {
+    if (reason.kind === 'conflict') {
+      return remove
+        ? 'The file changed before this shortcut could be deleted. Reopen Shortcuts to review the latest version.'
+        : 'The file changed. Copy your edits and reopen the shortcut to review the latest version.';
+    }
+    if (reason.kind === 'limit') {
+      return `This project already has ${SHORTCUT_LIMITS.shortcuts} shortcuts. Delete one before adding another.`;
+    }
+  }
+  return 'Could not update shortcuts. Check .shortcuts.json and try again.';
+}
+
 function ShortcutDialog({
   edit,
   disabled,
@@ -190,20 +309,57 @@ function ShortcutDialog({
 }) {
   const shape = useShape();
   const { item, version } = edit;
+  const ids = {
+    label: useId(),
+    prompt: useId(),
+    promptError: useId(),
+  };
+  const labelFieldRef = useRef<HTMLDivElement>(null);
+  const promptRef = useRef<HTMLTextAreaElement>(null);
   const [label, setLabel] = useState(item?.label ?? '');
   const [prompt, setPrompt] = useState(item?.usesLabel ? '' : (item?.prompt ?? ''));
   const [saving, setSaving] = useState(false);
-  const [error, setError] = useState('');
+  const [fieldError, setFieldError] = useState<FieldError | null>(null);
+  const [submitError, setSubmitError] = useState('');
+  const [deleteError, setDeleteError] = useState('');
   const [deleting, setDeleting] = useState(false);
-  useEffect(() => {
+  const [wasDisabled, setWasDisabled] = useState(disabled);
+  if (disabled !== wasDisabled) {
+    setWasDisabled(disabled);
     if (disabled && !saving) setDeleting(false);
-  }, [disabled, saving]);
+  }
+
+  const labelError = fieldError?.field === 'label' ? fieldError.message : undefined;
+  const promptError = fieldError?.field === 'prompt' ? fieldError.message : undefined;
+
   async function submit(remove: boolean) {
     if (saving || disabled) return;
-    if (!remove && (!label.trim() || label.trim().length > 80))
-      return setError('Enter a label of 1 to 80 characters.');
-    if (!remove && prompt.length > 32000)
-      return setError('Use at most 32,000 characters for the prompt.');
+    if (!remove) {
+      const trimmed = label.trim();
+      if (!trimmed || trimmed.length > SHORTCUT_LIMITS.label) {
+        setFieldError({
+          field: 'label',
+          message: `Enter a label of 1 to ${SHORTCUT_LIMITS.label} characters.`,
+        });
+        setSubmitError('');
+        labelFieldRef.current?.querySelector('input')?.focus();
+        return;
+      }
+      if (prompt.length > SHORTCUT_LIMITS.prompt) {
+        setFieldError({
+          field: 'prompt',
+          message: `Use at most ${SHORTCUT_LIMITS.prompt.toLocaleString('en-US')} characters for the prompt.`,
+        });
+        setSubmitError('');
+        promptRef.current?.focus();
+        return;
+      }
+      setFieldError(null);
+      setSubmitError('');
+    } else {
+      setDeleteError('');
+    }
+
     setSaving(true);
     try {
       await change(
@@ -214,14 +370,13 @@ function ShortcutDialog({
       );
       close();
     } catch (reason) {
-      setError(
-        reason instanceof ShortcutsError && reason.kind === 'conflict'
-          ? 'The file changed. Copy your edits and reopen the shortcut to review the latest version.'
-          : 'Could not update shortcuts. Check .shortcuts.json and try again.',
-      );
+      const message = writeFailureMessage(reason, remove);
+      if (remove) setDeleteError(message);
+      else setSubmitError(message);
       setSaving(false);
     }
   }
+
   return (
     <Dialog
       open
@@ -229,8 +384,13 @@ function ShortcutDialog({
         if (!next && !saving && !deleting) close();
       }}
     >
-      <DialogContent>
-        <DialogTitle>{item ? 'Edit shortcut' : 'Add shortcut'}</DialogTitle>
+      <DialogContent className="max-w-[440px]" closeDisabled={saving}>
+        <DialogHeader className="pr-8">
+          <DialogTitle>{item ? 'Edit shortcut' : 'Add shortcut'}</DialogTitle>
+          <DialogDescription>
+            Insert reusable instructions into any chat in this project.
+          </DialogDescription>
+        </DialogHeader>
         <form
           noValidate
           className="flex flex-col gap-4"
@@ -239,37 +399,79 @@ function ShortcutDialog({
             void submit(false);
           }}
         >
-          <label>
-            Label
-            <input
-              className={cn(shape.input, 'block w-full border p-2')}
+          <InputGroup className="w-full">
+            <InputField
+              ref={labelFieldRef}
+              id={ids.label}
+              autoComplete="off"
+              disabled={saving}
+              error={labelError}
+              label="Label"
+              placeholder="Summarize notes"
+              resting="outline"
               value={label}
-              disabled={saving}
-              onChange={(event) => setLabel(event.target.value)}
+              onChange={(next) => {
+                setLabel(next);
+                if (fieldError?.field === 'label') setFieldError(null);
+                if (submitError) setSubmitError('');
+              }}
             />
-          </label>
-          <label>
-            Prompt (optional)
-            <textarea
-              rows={5}
-              className={cn(shape.input, 'block w-full border p-2')}
-              placeholder="Use the current label"
-              value={prompt}
-              disabled={saving}
-              onChange={(event) => setPrompt(event.target.value)}
-            />
-          </label>
-          {error && !deleting && <p role="alert">{error}</p>}
-          <DialogFooter>
+          </InputGroup>
+          <div className={cn('flex flex-col gap-1', saving && 'pointer-events-none opacity-50')}>
+            <label
+              className={cn(
+                'pl-2.5 text-body',
+                promptError ? 'text-destructive' : 'text-muted-foreground',
+              )}
+              htmlFor={ids.prompt}
+            >
+              Prompt (optional)
+            </label>
+            <div
+              className={cn(
+                shape.input,
+                'bg-transparent ring-1 transition-all duration-fast focus-within:bg-card',
+                promptError ? 'ring-destructive/50' : 'ring-border',
+              )}
+            >
+              <textarea
+                ref={promptRef}
+                id={ids.prompt}
+                rows={4}
+                className="block w-full resize-none bg-transparent px-2.5 py-2 text-body text-foreground outline-none placeholder:text-muted-foreground/70"
+                placeholder="Use the current label"
+                value={prompt}
+                disabled={saving}
+                aria-invalid={Boolean(promptError)}
+                aria-describedby={promptError ? ids.promptError : undefined}
+                onChange={(event) => {
+                  setPrompt(event.target.value);
+                  if (fieldError?.field === 'prompt') setFieldError(null);
+                  if (submitError) setSubmitError('');
+                }}
+              />
+            </div>
+            {promptError && (
+              <FailureLine className="m-0 pl-2.5" tone="input">
+                <span id={ids.promptError}>{promptError}</span>
+              </FailureLine>
+            )}
+          </div>
+          {submitError && (
+            <FailureLine className="m-0 pl-2.5" tone="input">
+              {submitError}
+            </FailureLine>
+          )}
+          <DialogFooter className="mt-2">
             {item && (
               <Button
                 type="button"
-                variant="secondary"
+                variant="ghost"
                 leadingIcon={Trash2}
-                className="mr-auto text-destructive destructive-on-accent hover:text-destructive"
+                className="mr-auto text-destructive hover:text-destructive"
                 disabled={saving || disabled}
                 onClick={() => {
-                  setError('');
+                  setDeleteError('');
                   setDeleting(true);
                 }}
               >
@@ -279,7 +481,7 @@ function ShortcutDialog({
             <Button type="button" variant="ghost" disabled={saving} onClick={close}>
               Cancel
             </Button>
-            <Button type="submit" disabled={saving || disabled}>
+            <Button type="submit" disabled={saving || disabled} loading={saving && !deleting}>
               Save
             </Button>
           </DialogFooter>
@@ -297,10 +499,12 @@ function ShortcutDialog({
               </>
             }
             confirmLabel="Delete"
-            confirmClassName="destructive-on-accent"
             pending={saving && deleting}
-            failure={error}
-            onCancel={() => setDeleting(false)}
+            failure={deleteError || null}
+            onCancel={() => {
+              setDeleteError('');
+              setDeleting(false);
+            }}
             onConfirm={() => void submit(true)}
           />
         )}

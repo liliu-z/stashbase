@@ -66,7 +66,7 @@ it('loads on open, navigates with arrows and retains edits after conflict', asyn
   await waitFor(() => expect(screen.queryByText('First')).toBeNull());
   await user.click(trigger);
   await user.click(await screen.findByRole('button', { name: 'Edit First' }));
-  const label = await screen.findByLabelText('Label');
+  const label = await screen.findByRole('textbox', { name: 'Label' });
   fireEvent.change(label, { target: { value: 'Edited' } });
   await user.click(screen.getByRole('button', { name: 'Save' }));
   await screen.findByText(/file changed/);
@@ -155,15 +155,21 @@ it('updates the grid immediately after adding and deleting', async () => {
   await user.click(trigger);
   await user.click(await screen.findByRole('button', { name: 'Add shortcut' }));
   await user.click(screen.getByRole('button', { name: 'Save' }));
-  expect(screen.getByRole('alert').textContent).toContain('label');
-  fireEvent.change(screen.getByLabelText('Label'), { target: { value: 'Idea' } });
+  expect(screen.getByText(/Enter a label of 1 to 80 characters/u)).toBeTruthy();
+  const labelField = screen.getByRole('textbox', { name: 'Label' });
+  expect(labelField.getAttribute('aria-invalid')).toBe('true');
+  expect(document.activeElement).toBe(labelField);
+  fireEvent.change(labelField, { target: { value: 'Idea' } });
+  expect(labelField.getAttribute('aria-invalid')).not.toBe('true');
   await user.click(screen.getByRole('button', { name: 'Save' }));
   await screen.findByRole('button', { name: 'Idea' });
   props.port.read.mockResolvedValue(saved);
   await user.click(trigger);
   await user.click(await screen.findByRole('button', { name: 'Edit Idea' }));
   expect((screen.getByLabelText('Prompt (optional)') as HTMLTextAreaElement).value).toBe('');
-  fireEvent.change(screen.getByLabelText('Label'), { target: { value: 'New idea' } });
+  fireEvent.change(screen.getByRole('textbox', { name: 'Label' }), {
+    target: { value: 'New idea' },
+  });
   const renamed = {
     ...saved,
     version: 'renamed',
@@ -184,7 +190,7 @@ it('updates the grid immediately after adding and deleting', async () => {
   props.port.read.mockResolvedValue(renamed);
   await user.click(trigger);
   await user.click(await screen.findByRole('button', { name: 'Edit New idea' }));
-  const draft = screen.getByLabelText('Label');
+  const draft = screen.getByRole('textbox', { name: 'Label' });
   await user.type(draft, ' draft');
   const openDelete = async () => {
     await user.click(
@@ -205,9 +211,10 @@ it('updates the grid immediately after adding and deleting', async () => {
   props.port.remove.mockRejectedValueOnce(new ShortcutsError('conflict', 'Changed'));
   const retry = await openDelete();
   await user.click(retry.getByRole('button', { name: 'Delete' }));
-  expect((await retry.findByRole('alert')).textContent).toContain('file changed');
+  expect((await retry.findByRole('alert')).textContent).toContain('deleted');
   await user.keyboard('{Escape}');
-  await screen.findByRole('dialog', { name: 'Edit shortcut' });
+  const editDialog = await screen.findByRole('dialog', { name: 'Edit shortcut' });
+  expect(within(editDialog).queryByRole('alert')).toBeNull();
   expect(screen.getByDisplayValue('New idea draft')).toBe(draft);
   const final = await openDelete();
   await user.click(final.getByRole('button', { name: 'Delete' }));
@@ -237,4 +244,40 @@ it('closes the menu when locked and waits for an explicit reopen', async () => {
   await user.click(trigger);
   await screen.findByText('First');
   expect(props.port.read).toHaveBeenCalledTimes(2);
+});
+
+it('explains empty and full collections and advances arrow navigation from edit controls', async () => {
+  const props = setup();
+  const user = userEvent.setup();
+  props.port.read.mockResolvedValueOnce({ version: 'empty', problem: null, shortcuts: [] });
+  const { rerender } = render(<ShortcutButton {...props} />, {
+    wrapper: queryWrapper(createTestQueryClient()),
+  });
+  const trigger = screen.getByRole('button', { name: 'Shortcuts' });
+  await user.click(trigger);
+  expect(await screen.findByText('No shortcuts in this project yet.')).toBeTruthy();
+  await user.keyboard('{Escape}');
+
+  const full = Array.from({ length: 30 }, (_, index) => ({
+    id: `s-${index + 1}`,
+    label: `Prompt ${index + 1}`,
+    prompt: `Prompt ${index + 1}`,
+    usesLabel: true,
+    problem: null,
+  }));
+  props.port.read.mockResolvedValue({ version: 'full', problem: null, shortcuts: full });
+  rerender(<ShortcutButton {...props} generation={2} />);
+  await user.click(trigger);
+  expect(await screen.findByText(/Maximum of 30 shortcuts reached/u)).toBeTruthy();
+  expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Add shortcut' }).disabled).toBe(
+    true,
+  );
+  const editFirst = screen.getByRole('button', { name: 'Edit Prompt 1' });
+  editFirst.focus();
+  await user.keyboard('{ArrowDown}');
+  expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Prompt 2' }));
+  await user.keyboard('{End}');
+  expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Prompt 30' }));
+  await user.keyboard('{Home}');
+  expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Prompt 1' }));
 });
