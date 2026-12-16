@@ -144,7 +144,7 @@ const pdf = viewerEntry({
   find: true,
   icon: constantIcon(FileType2),
   outline: false,
-  services: ['assetApi', 'navigation', 'renderPreparation'],
+  services: ['assetApi', 'navigation', 'onOpenPrepared', 'renderPreparation'],
   status: assetStatus,
 });
 

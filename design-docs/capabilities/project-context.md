@@ -29,9 +29,11 @@ empty project and a conversation without references are valid.
   alone reach the ceiling or free disk space drops below 1 GiB, background
   continuation pauses and surfaces an edge-triggered notice. Agent reads and
   context probes that hit unready PDF/DOCX sources enqueue on-demand preparation
-  without blocking native fallback. Image OCR adds search text only (image
-  viewers show no preparation row); PDF and DOCX viewers surface their
-  preparation state.
+  without blocking native fallback. Internal extraction progress and failures stay
+  silent above PDF/DOCX previews, in the sidebar tree, and inside the Search
+  panel so reading and searching are not interrupted by extraction internals;
+  opening a previously failed PDF/DOCX silently retries extraction within a
+  bounded attempt cap and cooldown.
 - Local PDF/OCR components download on first demand and work offline thereafter,
   reusing unchanged verified installations across app updates. Failed setup
   offers retry beside a waiting document or once on next launch; cancelled

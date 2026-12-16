@@ -94,24 +94,15 @@ function exactRows(
 ): SearchRows {
   const groups = groupOccurrences(result, folderPath);
   const occurrences = groups.flatMap((group) => group.occurrences);
-  // The host also signals truncation when a workbook or file was only partly read,
-  // or when PDF/Word sources were skipped because text preparation is not ready.
-  const notes: string[] = [];
+  // The host also signals truncation when a workbook or file was only partly read.
+  let note = null;
   // Never display totals from a result that included another workspace.
   if (result.truncated && groups.length === result.files.length) {
-    notes.push(
+    note =
       result.totalMatches > occurrences.length
         ? `Showing the first results from ${result.totalMatches.toLocaleString()} matches.`
-        : 'Search incomplete. Some files or rows may not have been searched.',
-    );
+        : 'Search incomplete. Some files or rows may not have been searched.';
   }
-  const skipped = result.skippedUnpreparedCount ?? 0;
-  if (skipped > 0) {
-    notes.push(
-      `${skipped.toLocaleString('en-US')} PDF/Word ${skipped === 1 ? 'file was' : 'files were'} not included because text preparation is not ready yet.`,
-    );
-  }
-  const note = notes.length > 0 ? notes.join(' ') : null;
   return {
     count: occurrences.length,
     intent: (index) => {

@@ -32,6 +32,7 @@ import { collectSourceCandidates } from './source-walk.ts';
 import {
   clearRecord,
   failedExtractorVersion,
+  getFailedConversionRecord,
   isPendingOrFailed,
   stoppedConversion,
 } from './conversion-status.ts';
@@ -48,6 +49,7 @@ import { logger } from './log.ts';
 import { PDF_SPEC } from './pdf.ts';
 import {
   beginOrExtendPreparationWave,
+  classifyPreparationFailureKind,
   classifyPreparedTextGap,
   clearFolderPreparationPause,
   clearFolderSkippedPaths,
@@ -89,6 +91,14 @@ const DEFAULT_STREAM_CONTINUE_DELAY_MS = 1_500;
 /** Cap concurrent on-demand Agent read promotions so a runaway loop cannot
  *  flood the interactive lane. */
 const MAX_ON_DEMAND_CONCURRENT = 20;
+
+/** Silent retry guardrails when a reader opens a previously failed PDF/DOCX:
+ *  retry once immediately after an initial background failure, allow up to 3
+ *  total attempts with a cooldown, and skip deterministically unrecoverable
+ *  failures so damaged/encrypted files never thrash on tab switches. */
+export const MAX_OPEN_RETRY_ATTEMPTS = 3;
+export const OPEN_RETRY_COOLDOWN_MS = 5 * 60_000;
+const NON_RETRYABLE_OPEN_FAILURE_KINDS = new Set(['too_large', 'encrypted', 'disk_full']);
 
 /** Formats prepared automatically during folder discovery, uploads, and moves.
  *  DOCX runs before PDF so light conversions are not crowded out by batching.
@@ -255,15 +265,34 @@ export function reprocessConvertibleSource(
   return { status: 'queued' };
 }
 
-export function prepareConvertibleSource(sourceAbs: string, displayName = sourceAbs): boolean {
+export function prepareConvertibleSource(
+  sourceAbs: string,
+  displayName = sourceAbs,
+  nowMs = Date.now(),
+): boolean {
   const spec = findSpec(displayName);
   if (!spec?.interactive) return false;
   const sourcePath = filesystemPath.absolute(sourceAbs);
   const folderRoot = registeredRootForAbs(sourcePath);
-  if (folderRoot) beginOrExtendPreparationWave(folderRoot, { trigger: 'on_demand' });
-  if (!promoteConversion(sourcePath, 'interactive')) {
-    queue(spec, sourceAbs, { urgency: 'interactive' });
+  if (promoteConversion(sourcePath, 'interactive')) return true;
+
+  const failed = getFailedConversionRecord(sourcePath);
+  if (failed) {
+    if (isPreparationDiskFull()) return true;
+    const kind = classifyPreparationFailureKind(failed.lastError);
+    if (NON_RETRYABLE_OPEN_FAILURE_KINDS.has(kind)) return true;
+    if (failed.attempts >= MAX_OPEN_RETRY_ATTEMPTS) return true;
+    const lastAttemptMs = Date.parse(failed.lastAttemptAt);
+    if (failed.attempts >= 2 && Number.isFinite(lastAttemptMs) && nowMs - lastAttemptMs < OPEN_RETRY_COOLDOWN_MS) {
+      return true;
+    }
+    if (folderRoot) beginOrExtendPreparationWave(folderRoot, { trigger: 'on_demand' });
+    maybeConvert(sourceAbs, spec, { urgency: 'interactive', retryFailed: true });
+    return true;
   }
+
+  if (folderRoot) beginOrExtendPreparationWave(folderRoot, { trigger: 'on_demand' });
+  queue(spec, sourceAbs, { urgency: 'interactive' });
   return true;
 }
 

@@ -25,12 +25,6 @@ export type SourceReadiness =
 
 export type SourceReadinessKind = SourceReadiness['kind'];
 
-export type PreparedFormat = 'pdf' | 'docx';
-
-/** The explicit controls a source's state can offer. The server stays the
- *  authority: offering an action is not a promise that it will succeed. */
-export type PreparationAction = 'cancel' | 'reprocess';
-
 export interface FolderPreparationSummary {
   readonly cancelled: number;
   readonly failed: number;
@@ -109,111 +103,27 @@ export function preparationPollInterval(status: FolderIndexStatus | null | undef
   return status.pendingConversions.length > 0 ? POLL_BUSY_MS : POLL_IDLE_MS;
 }
 
-function progressCopy(progress: PreparationProgress | null, format: PreparedFormat): string {
-  if (!progress) return 'Waiting to prepare searchable text…';
-  switch (progress.phase) {
-    case 'queued':
-    case 'yielded':
-      return progress.tasksAhead > 0
-        ? 'Waiting for other file preparation to finish…'
-        : 'Waiting to prepare searchable text…';
-    case 'extracting':
-      if (format === 'pdf' && progress.currentPage !== undefined) {
-        return `Reading page ${progress.currentPage}…`;
-      }
-      return 'Preparing searchable text…';
-  }
-}
-
-const DISK_FULL_LINE =
-  'There is not enough disk space to prepare this file. Free up space, then Reprocess it.';
-
-/** One line for a viewer status row; null when nothing needs saying. */
-export function readinessStatusLine(
-  readiness: SourceReadiness,
-  format: PreparedFormat,
-): string | null {
-  switch (readiness.kind) {
-    case 'current':
-      return null;
-    case 'pending':
-      return progressCopy(readiness.progress, format);
-    case 'cancelled':
-      return 'Preparation was cancelled. Reprocess it when you want searchable text.';
-    case 'failed':
-      if (readiness.diskFull) return DISK_FULL_LINE;
-      switch (format) {
-        case 'pdf':
-          return 'This PDF is not searchable. Reprocess it to try again.';
-        case 'docx':
-          return 'The document is visible, but its searchable text is unavailable.';
-        default:
-          return exhausted(format);
-      }
-    default:
-      return exhausted(readiness);
-  }
-}
-
 export interface TreeMarker {
   readonly kind: 'cancelled' | 'failed';
   readonly title: string;
 }
 
-/** Tree rows mark only states that need the user; pending and current stay
- *  quiet, but they say so here rather than falling through a default. */
+/** Tree rows stay quiet about internal extraction failures so users are not
+ *  distracted by red error markers; only explicit user cancellation shows. */
 export function treeMarker(readiness: SourceReadiness): TreeMarker | null {
   switch (readiness.kind) {
-    case 'failed':
-      return {
-        kind: 'failed',
-        title: readiness.diskFull
-          ? 'Not enough disk space to prepare this file.'
-          : 'File preparation failed; this file may not be searchable.',
-      };
     case 'cancelled':
       return {
         kind: 'cancelled',
         title: 'File preparation was cancelled. Reprocess it when you want searchable text.',
       };
+    case 'failed':
     case 'current':
     case 'pending':
       return null;
     default:
       return exhausted(readiness);
   }
-}
-
-const NO_ACTIONS: ReadonlySet<PreparationAction> = new Set();
-const CANCEL_ONLY: ReadonlySet<PreparationAction> = new Set(['cancel']);
-const REPROCESS_ONLY: ReadonlySet<PreparationAction> = new Set(['reprocess']);
-
-/** One action set per readiness kind. Written as a total map so a new kind
- *  cannot inherit an empty set by accident: it has to be answered here. */
-const ACTIONS: Record<SourceReadinessKind, ReadonlySet<PreparationAction>> = {
-  cancelled: REPROCESS_ONLY,
-  current: NO_ACTIONS,
-  failed: REPROCESS_ONLY,
-  pending: CANCEL_ONLY,
-};
-
-/** Which explicit controls a source's state offers. */
-export function availableActions(readiness: SourceReadiness): ReadonlySet<PreparationAction> {
-  return ACTIONS[readiness.kind];
-}
-
-/** How loudly a state is said: `attention` is something the reader can act on,
- *  `quiet` is progress. Written as a total map for the same reason the action
- *  sets are — a new kind is answered here, not defaulted. */
-const TONES: Record<SourceReadinessKind, 'attention' | 'quiet'> = {
-  cancelled: 'quiet',
-  current: 'quiet',
-  failed: 'attention',
-  pending: 'quiet',
-};
-
-export function readinessTone(readiness: SourceReadiness): 'attention' | 'quiet' {
-  return TONES[readiness.kind];
 }
 
 /** The compiler proves this call cannot happen: a new variant fails to compile

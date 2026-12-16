@@ -740,7 +740,7 @@ function runConversion(
 export function maybeConvert(
   absPath: string,
   spec: ConversionSpec,
-  options: { urgency?: ConversionUrgency; cost?: number } = {},
+  options: { urgency?: ConversionUrgency; cost?: number; retryFailed?: boolean } = {},
 ): Promise<void> | null {
   if (options.urgency === 'interactive') unavailableKinds.delete(spec.kind);
   const sourcePath = sourcePathOf(absPath);
@@ -753,7 +753,9 @@ export function maybeConvert(
       options.cost ?? spec.cost,
     );
   }
-  if (isPendingOrFailed(sourcePath)) return null;
+  if (isPendingOrFailed(sourcePath)) {
+    if (!(options.retryFailed && stoppedConversion(sourcePath)?.status === 'failed')) return null;
+  }
   if (derivedIsFresh(spec, absPath)) {
     log.info(`${spec.kind}: skipped ${absPath} — derived note already present and current`);
     markDone(sourcePath);

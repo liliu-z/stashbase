@@ -63,6 +63,18 @@ export function stoppedConversion(sourcePath: string): { status: 'failed' | 'can
   return { status: entry.status, ...(entry.lastError ? { lastError: entry.lastError } : {}) };
 }
 
+export function getFailedConversionRecord(
+  sourcePath: string,
+): { attempts: number; lastAttemptAt: string; lastError?: string } | undefined {
+  const entry = getConversionStatus(sourcePath);
+  if (entry?.status !== 'failed') return undefined;
+  return {
+    attempts: entry.attempts,
+    lastAttemptAt: entry.lastAttemptAt,
+    ...(entry.lastError ? { lastError: entry.lastError } : {}),
+  };
+}
+
 export function markInFlight(sourcePath: string): void {
   const key = filesystemPath.identity(sourcePath);
   inFlight.add(key);

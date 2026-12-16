@@ -27,7 +27,7 @@ import type { SourceReference } from '@/shared/domain/source-reference';
 export type PreparationSlotFormat = Extract<DocumentViewerFormat, 'docx' | 'pdf'>;
 
 /** Formats whose preparation is promoted the moment a tab opens them. */
-export type PreparedOnOpenFormat = Extract<DocumentViewerFormat, 'docx'>;
+export type PreparedOnOpenFormat = Extract<DocumentViewerFormat, 'docx' | 'pdf'>;
 
 export interface DocumentNavigationTarget {
   anchor?: string | undefined;

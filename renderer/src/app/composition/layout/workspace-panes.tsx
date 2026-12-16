@@ -28,7 +28,7 @@ import {
   type DocumentTabsRuntime,
   type NewTab,
 } from '@/features/documents/public';
-import { SourcePreparationStatus, type FolderIndexStatus } from '@/features/preparation/public';
+import { type FolderIndexStatus } from '@/features/preparation/public';
 import {
   LocalComponentRecovery,
   AppearanceMenu,
@@ -199,7 +199,9 @@ export function WorkspacePanes({
                   referencedPassages={referencedPassages}
                   onNavigate={sources.navigate}
                   onOpenExternal={dependencies.documents.openExternal}
-                  onOpenPrepared={onPrepare}
+                  onOpenPrepared={(source) => {
+                    if (!isExternalSource(source)) onPrepare(source);
+                  }}
                   onReveal={(source, signal) =>
                     isExternalSource(source)
                       ? dependencies.documents.adapters.externalFiles.reveal(source, signal)
@@ -209,25 +211,15 @@ export function WorkspacePanes({
                           signal,
                         )
                   }
-                  // An external file is never prepared, so it has no status row.
+                  // Internal PDF/DOCX text extraction stays silent above the
+                  // document body; only local component download recovery renders here.
                   renderPreparation={(source, format) =>
-                    isExternalSource(source) ? null : (
-                      <>
-                        {format === 'pdf' &&
-                          status?.folderPath === source.folderPath &&
-                          status.pendingConversions.includes(source.path) && (
-                            <LocalComponentRecovery
-                              port={dependencies.settings.localComponentApi}
-                            />
-                          )}
-                        <SourcePreparationStatus
-                          controlApi={dependencies.preparation.controlApi}
-                          format={format}
-                          source={source}
-                          status={status}
-                        />
-                      </>
-                    )
+                    !isExternalSource(source) &&
+                    format === 'pdf' &&
+                    status?.folderPath === source.folderPath &&
+                    status.pendingConversions.includes(source.path) ? (
+                      <LocalComponentRecovery port={dependencies.settings.localComponentApi} />
+                    ) : null
                   }
                   renderReadingControl={() => (
                     <AppearanceMenu appearanceApi={dependencies.settings.appearanceApi} />

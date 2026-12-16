@@ -27,9 +27,14 @@ import {
   continueFolderPreparation,
   deferFolderPreparation,
   discoverConvertibleSources,
+  MAX_OPEN_RETRY_ATTEMPTS,
+  OPEN_RETRY_COOLDOWN_MS,
+  prepareConvertibleSource,
   resetConversionDispatchForTests,
   STREAM_BATCH_SIZE,
 } from './conversion-dispatch.ts';
+import { isConversionPending } from './conversion.ts';
+import { clearRecord, getFailedConversionRecord, markFailed } from './conversion-status.ts';
 import { grepFolder } from './retrieval/grep.ts';
 import { createTelemetry } from './telemetry.ts';
 import type { AppConfigFile } from './app-config.ts';
@@ -272,4 +277,35 @@ test('new preparation and search telemetry events validate and redact credential
   assert.ok(!queued.event.folder_path.includes('sk-secret123456789012'));
   assert.ok(queued.event.folder_path.includes('[credential]'));
   service.close('host_shutdown');
+});
+
+test('opening a failed PDF retries silently within bounded attempts and skips non-retryable failures', async (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'stashbase-open-retry-'));
+  const encrypted = path.join(root, 'locked.pdf');
+  const maxed = path.join(root, 'maxed.pdf');
+  const cooling = path.join(root, 'cooling.pdf');
+  for (const file of [encrypted, maxed, cooling]) fs.writeFileSync(file, '%PDF-1.4\n');
+  t.after(() => {
+    for (const file of [encrypted, maxed, cooling]) clearRecord(file);
+    fs.rmSync(root, { recursive: true, force: true });
+  });
+
+  // Encrypted PDF is not retried on open.
+  markFailed(encrypted, 'pdf_extract exit 1: password required / encrypted PDF');
+  assert.equal(prepareConvertibleSource(encrypted, encrypted), true);
+  assert.equal(isConversionPending(encrypted), false);
+
+  // A file that already hit MAX_OPEN_RETRY_ATTEMPTS is not retried again on open.
+  for (let i = 0; i < MAX_OPEN_RETRY_ATTEMPTS; i++) markFailed(maxed, 'pdf_extract exit 1: transient');
+  assert.equal(getFailedConversionRecord(maxed)?.attempts, MAX_OPEN_RETRY_ATTEMPTS);
+  assert.equal(prepareConvertibleSource(maxed, maxed), true);
+  assert.equal(isConversionPending(maxed), false);
+
+  // Attempt 2 within the cooldown window is not immediately retried again.
+  markFailed(cooling, 'pdf_extract exit 1: transient');
+  markFailed(cooling, 'pdf_extract exit 1: transient');
+  assert.equal(getFailedConversionRecord(cooling)?.attempts, 2);
+  const now = Date.parse(getFailedConversionRecord(cooling)!.lastAttemptAt);
+  assert.equal(prepareConvertibleSource(cooling, cooling, now + OPEN_RETRY_COOLDOWN_MS - 10_000), true);
+  assert.equal(isConversionPending(cooling), false);
 });
