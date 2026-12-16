@@ -600,5 +600,95 @@ $$`;
   const movedHiddenAudio = await projectMutations.moveProjectFile(hiddenAudioSource, hiddenAudioTarget);
   assert.equal(movedHiddenAudio.indexWarning, undefined);
   assert.equal(fs.existsSync(hiddenAudioTarget), true);
+
+  await t.test('edit_file matches multi-line LF excerpts against CRLF and CR files while preserving source line endings', async () => {
+    const crlfPath = path.join(root, 'Drafts', 'crlf-multiline.md');
+    fs.writeFileSync(crlfPath, '\uFEFF# Title\r\n\r\nalpha\r\nbeta\r\nalpha\r\nbeta\r\n', 'utf8');
+    const initial = await callTool<{ version: string }>(base, token, 'read_file', { path: crlfPath });
+    await assert.rejects(
+      callTool(base, token, 'edit_file', {
+        path: crlfPath,
+        old_text: 'alpha\nbeta',
+        new_text: 'ALPHA\nbeta',
+        baseVersion: initial.version,
+      }),
+      /EDIT_AMBIGUOUS/,
+    );
+    const replacedAll = await callTool<{ replacements: number; version: string }>(base, token, 'edit_file', {
+      path: crlfPath,
+      old_text: 'alpha\nbeta',
+      new_text: 'ALPHA\nbeta',
+      replace_all: true,
+      baseVersion: initial.version,
+    });
+    assert.equal(replacedAll.replacements, 2);
+    assert.equal(
+      fs.readFileSync(crlfPath, 'utf8'),
+      '\uFEFF# Title\r\n\r\nALPHA\r\nbeta\r\nALPHA\r\nbeta\r\n',
+    );
+    const single = await callTool<{ replacements: number }>(base, token, 'edit_file', {
+      path: crlfPath,
+      old_text: '# Title\n\nALPHA\nbeta',
+      new_text: '# Title\n\ngamma\ndelta',
+      baseVersion: replacedAll.version,
+    });
+    assert.equal(single.replacements, 1);
+    assert.equal(
+      fs.readFileSync(crlfPath, 'utf8'),
+      '\uFEFF# Title\r\n\r\ngamma\r\ndelta\r\nALPHA\r\nbeta\r\n',
+    );
+
+    const crPath = path.join(root, 'Drafts', 'cr-multiline.txt');
+    fs.writeFileSync(crPath, 'first\rsecond\rthird\r', 'utf8');
+    const crRead = await callTool<{ version: string }>(base, token, 'read_file', { path: crPath });
+    const crEdited = await callTool<{ replacements: number }>(base, token, 'edit_file', {
+      path: crPath,
+      old_text: 'first\nsecond',
+      new_text: 'FIRST\nsecond',
+      baseVersion: crRead.version,
+    });
+    assert.equal(crEdited.replacements, 1);
+    assert.equal(fs.readFileSync(crPath, 'utf8'), 'FIRST\rsecond\rthird\r');
+
+    const csvPath = path.join(root, 'Drafts', 'quoted-cell.csv');
+    fs.writeFileSync(csvPath, 'a,b\r\n"cell1\ncell2",1\r\n"other1\nother2",2\r\n', 'utf8');
+    const csvRead = await callTool<{ version: string }>(base, token, 'read_file', { path: csvPath });
+    const csvEdited = await callTool<{ replacements: number }>(base, token, 'edit_file', {
+      path: csvPath,
+      old_text: 'a,b\n"cell1\ncell2",1',
+      new_text: 'a,b\n"cell1\ncell2 edited",1',
+      baseVersion: csvRead.version,
+    });
+    assert.equal(csvEdited.replacements, 1);
+    assert.equal(
+      fs.readFileSync(csvPath, 'utf8'),
+      'a,b\r\n"cell1\ncell2 edited",1\r\n"other1\nother2",2\r\n',
+    );
+
+    const lfPath = path.join(root, 'Drafts', 'lf-multiline.md');
+    fs.writeFileSync(lfPath, 'one\ntwo\nthree\n', 'utf8');
+    const lfRead = await callTool<{ version: string }>(base, token, 'read_file', { path: lfPath });
+    const lfEdited = await callTool<{ replacements: number }>(base, token, 'edit_file', {
+      path: lfPath,
+      old_text: 'one\r\ntwo',
+      new_text: 'ONE\r\ntwo',
+      baseVersion: lfRead.version,
+    });
+    assert.equal(lfEdited.replacements, 1);
+    assert.equal(fs.readFileSync(lfPath, 'utf8'), 'ONE\ntwo\nthree\n');
+
+    const mixedPath = path.join(root, 'Drafts', 'mixed-literal-first.csv');
+    fs.writeFileSync(mixedPath, 'col\r\n"x\ny"\r\n"x\r\ny"\r\n', 'utf8');
+    const mixedRead = await callTool<{ version: string }>(base, token, 'read_file', { path: mixedPath });
+    const mixedEdited = await callTool<{ replacements: number }>(base, token, 'edit_file', {
+      path: mixedPath,
+      old_text: '"x\ny"',
+      new_text: '"x\nY"',
+      baseVersion: mixedRead.version,
+    });
+    assert.equal(mixedEdited.replacements, 1);
+    assert.equal(fs.readFileSync(mixedPath, 'utf8'), 'col\r\n"x\nY"\r\n"x\r\ny"\r\n');
+  });
+
   assert.equal(folder.getCurrentFolder(), null);
 });
