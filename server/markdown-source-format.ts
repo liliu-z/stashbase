@@ -16,7 +16,6 @@ export function preserveTextSourceFormat(
   const hasBom = previous.length === 0 ? next.startsWith('\uFEFF') : previous.startsWith('\uFEFF');
   const content = next.startsWith('\uFEFF') ? next.slice(1) : next;
   const lineEnding = dominantLineEnding(previous);
-  // A file of lone CRs has no dominant LF or CRLF, but its rows still keep theirs.
   const serialized = options.keepUnchangedLineEndings && /[\r\n]/.test(previous)
     ? restoreLineEndings(previous.startsWith('\uFEFF') ? previous.slice(1) : previous, content, lineEnding ?? '\r')
     : !lineEnding
@@ -25,10 +24,12 @@ export function preserveTextSourceFormat(
   return (hasBom ? '\uFEFF' : '') + serialized;
 }
 
-function dominantLineEnding(content: string): '\n' | '\r\n' | null {
+function dominantLineEnding(content: string): '\n' | '\r\n' | '\r' | null {
   const crlf = (content.match(/\r\n/g) ?? []).length;
   const lf = (content.match(/(?<!\r)\n/g) ?? []).length;
-  if (crlf === 0 && lf === 0) return null;
+  const cr = (content.match(/\r(?!\n)/g) ?? []).length;
+  if (crlf === 0 && lf === 0 && cr === 0) return null;
+  if (cr > crlf && cr > lf) return '\r';
   return crlf > lf ? '\r\n' : '\n';
 }
 
