@@ -1,6 +1,7 @@
 import { act, cleanup, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vite-plus/test';
+import { createStore, useStore } from 'zustand';
 
 import type { AgentTranscriptBlock } from '@/features/agent/domain/session';
 import { expectFocused } from '@/test/dom';
@@ -563,6 +564,61 @@ it('transitions Thinking to an explicit slow-wait message after 20s without prog
       />,
     );
     expect(screen.queryByRole('status')).toBeNull();
+    act(() => {
+      vi.advanceTimersByTime(20_000);
+    });
+    expect(screen.getByRole('status').textContent).toContain(
+      'Still waiting for a response… You can stop and retry anytime.',
+    );
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it('handles rapid streaming text deltas without exceeding React nested update depth', async () => {
+  vi.useFakeTimers();
+  try {
+    const store = createStore<{ blocks: AgentTranscriptBlock[] }>(() => ({
+      blocks: [
+        { id: 'u1', kind: 'user', text: 'Write a summary' },
+        { id: 'a1', kind: 'assistant', text: '' },
+      ],
+    }));
+    function StreamingTranscript() {
+      const blocks = useStore(store, (state) => state.blocks);
+      return (
+        <AgentTranscript
+          activeTurn
+          blocks={blocks}
+          onOpenExternal={vi.fn()}
+          onPermission={vi.fn(() => true)}
+          onRetry={vi.fn(() => true)}
+        />
+      );
+    }
+
+    render(<StreamingTranscript />);
+    act(() => {
+      vi.advanceTimersByTime(20_000);
+    });
+    expect(screen.getByRole('status').textContent).toContain(
+      'Still waiting for a response… You can stop and retry anytime.',
+    );
+
+    await act(async () => {
+      for (let i = 1; i <= 60; i += 1) {
+        store.setState({
+          blocks: [
+            { id: 'u1', kind: 'user', text: 'Write a summary' },
+            { id: 'a1', kind: 'assistant', text: 'x'.repeat(i) },
+          ],
+        });
+        await Promise.resolve();
+      }
+    });
+    expect(screen.getByText('x'.repeat(60))).not.toBeNull();
+    expect(screen.getByRole('status').textContent).toContain('Thinking');
+
     act(() => {
       vi.advanceTimersByTime(20_000);
     });

@@ -95,10 +95,10 @@ function WaitingTurnIndicator({
   progressKey: string;
   showInitial: boolean;
 }) {
-  const [slow, setSlow] = useState(false);
+  const [slowKey, setSlowKey] = useState<string | null>(null);
+  const slow = slowKey === progressKey;
   useEffect(() => {
-    setSlow(false);
-    const timer = setTimeout(() => setSlow(true), SLOW_WAIT_THRESHOLD_MS);
+    const timer = setTimeout(() => setSlowKey(progressKey), SLOW_WAIT_THRESHOLD_MS);
     return () => clearTimeout(timer);
   }, [progressKey]);
   if (!showInitial && !slow) return null;
