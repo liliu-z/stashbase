@@ -8,7 +8,10 @@ import {
 } from '../shared/protocols/http/prompt-shortcuts.ts';
 import { saveFileContent } from './file-save.ts';
 import { runWithFolderRoot } from './folder.ts';
+import { errorCode, logger } from './log.ts';
 import { fileChanged, readTextSnapshotAsync } from './text-file-transaction.ts';
+
+const log = logger('prompt-shortcuts');
 
 export interface ParsedShortcuts {
   problem: string | null;
@@ -145,7 +148,10 @@ export async function readProjectShortcuts(folderPath: string): Promise<ProjectS
     );
     const { shortcuts, problem } = parseShortcutsFile(snapshot?.content ?? null);
     return { folderPath, shortcuts, problem, version: snapshot?.version ?? null };
-  } catch {
+  } catch (error) {
+    if (errorCode(error) !== 'FOLDER_NOT_FOUND') {
+      log.warn(`could not read ${SHORTCUTS_FILE_NAME} in ${folderPath}:`, error);
+    }
     return { folderPath, shortcuts: [], problem: 'Could not read .shortcuts.json.', version: null };
   }
 }
@@ -167,7 +173,10 @@ export async function changeShortcut(
     if (typeof change === 'string') entries.splice(index, 1);
     else {
       if (!id && entries.length >= SHORTCUT_LIMITS.shortcuts)
-        throw Object.assign(new Error('Shortcut limit reached.'), { status: 400 });
+        throw Object.assign(new Error('Shortcut limit reached.'), {
+          status: 400,
+          code: 'SHORTCUT_LIMIT',
+        });
       const old = entries[index];
       const item = {
         ...(isRecord(old) ? old : {}),

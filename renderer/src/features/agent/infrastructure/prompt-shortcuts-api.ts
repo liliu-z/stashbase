@@ -14,10 +14,18 @@ export function createShortcutsAdapter(client: HttpClient): ShortcutsPort {
   ) {
     return request(client, {
       error: ShortcutsError,
-      failure: ({ response }) =>
-        response.status === 409
-          ? new ShortcutsError('conflict', 'The shortcut file changed.')
-          : null,
+      failure: ({ response, serverMessage }) => {
+        const parsed = agentRuntimeFailureSchema.safeParse(response.body);
+        const code = parsed.success ? parsed.data.code : undefined;
+        const cause = serverMessage ? { cause: new Error(serverMessage) } : undefined;
+        if (response.status === 409) {
+          return new ShortcutsError('conflict', 'The shortcut file changed.', cause);
+        }
+        if (response.status === 400 && code === 'SHORTCUT_LIMIT') {
+          return new ShortcutsError('limit', 'The project reached the shortcut limit.', cause);
+        }
+        return null;
+      },
       failureSchema: agentRuntimeFailureSchema,
       invalidRequest: 'invalid-shortcut',
       schema: projectShortcutsSchema,

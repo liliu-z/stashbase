@@ -1,3 +1,9 @@
+export const SHORTCUT_LIMITS = {
+  shortcuts: 30,
+  label: 80,
+  prompt: 32_000,
+} as const;
+
 export interface ShortcutDraft {
   id?: string | undefined;
   label: string;

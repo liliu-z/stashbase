@@ -107,3 +107,22 @@ test('an unreadable shortcut path cannot be replaced by a save', async (t) => {
   await assert.rejects(changeShortcut(root, null, { label: 'No' }));
   assert.ok((await fs.stat(file)).isDirectory());
 });
+
+test('allows editing at the 30-shortcut limit and rejects adding a 31st with SHORTCUT_LIMIT', async (t) => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'shortcut-limit-'));
+  t.after(() => fs.rm(root, { recursive: true, force: true }));
+  const file = path.join(root, '.shortcuts.json');
+  const full = Array.from({ length: 30 }, (_, index) => ({
+    id: `item-${index + 1}`,
+    label: `Item ${index + 1}`,
+  }));
+  await fs.writeFile(file, JSON.stringify({ shortcuts: full }));
+  const initial = await readProjectShortcuts(root);
+  await changeShortcut(root, initial.version, { id: 'item-30', label: 'Updated 30' });
+  const updated = await readProjectShortcuts(root);
+  assert.equal(updated.shortcuts[29]?.label, 'Updated 30');
+  await assert.rejects(changeShortcut(root, updated.version, { label: 'Item 31' }), {
+    code: 'SHORTCUT_LIMIT',
+    status: 400,
+  });
+});

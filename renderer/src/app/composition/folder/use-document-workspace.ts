@@ -1,7 +1,7 @@
 import { useQueryClient } from '@tanstack/react-query';
 import { useCallback, useEffect, useRef } from 'react';
 
-import { refreshScheduledTasks } from '@/features/agent/public';
+import { refreshPromptShortcuts, refreshScheduledTasks } from '@/features/agent/public';
 import {
   createDocumentQueryScope,
   prepareDocument,
@@ -17,6 +17,7 @@ import {
   type WorkspaceRuntime,
   type WorkspaceSessionController,
 } from '@/features/workspace/public';
+import { SHORTCUTS_FILE_NAME } from '@/protocols/http/prompt-shortcuts';
 import { SCHEDULE_FILE_NAME } from '@/protocols/http/scheduled-tasks';
 import { useScopedRuntime } from '@/shared/runtime/use-scoped-runtime';
 
@@ -63,6 +64,9 @@ export function useDocumentWorkspace(
             void refreshFolderSearch(queryClient, scope.source.folderPath);
             if (scope.source.path === SCHEDULE_FILE_NAME) {
               void refreshScheduledTasks(queryClient, scope.source.folderPath);
+            }
+            if (scope.source.path === SHORTCUTS_FILE_NAME) {
+              void refreshPromptShortcuts(queryClient, scope.source.folderPath);
             }
           },
         };

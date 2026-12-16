@@ -3,6 +3,7 @@ import {
   useId,
   useMemo,
   useRef,
+  useState,
   type ClipboardEvent,
   type DragEvent,
   type ReactNode,
@@ -22,7 +23,6 @@ import { IDLE_VOICE_STATE } from '@/features/agent/application/voice-typing';
 import {
   contextItemKey,
   removeMentionText,
-  segmentFileMentions,
   validateContext,
   type AgentContextItem,
   type AgentScopeEnvironment,
@@ -184,16 +184,8 @@ export function AgentContextComposer({
     }
     return next;
   }, [validations]);
-  const mentioned = useMemo(
-    () =>
-      new Set(
-        segmentFileMentions(draft).flatMap((segment) =>
-          segment.kind === 'mention' ? [segment.path] : [],
-        ),
-      ),
-    [draft],
-  );
-  const tileValidations = validations.filter((validation) => isDraftTile(validation, mentioned));
+  const [chippedPaths, setChippedPaths] = useState<ReadonlySet<string>>(() => new Set());
+  const tileValidations = validations.filter((validation) => isDraftTile(validation, chippedPaths));
 
   const { syncUploads, uploads } = useComposerUploads(session, context, queuedPrompts);
 
@@ -236,7 +228,9 @@ export function AgentContextComposer({
   const removeTile = (item: AgentContextItem) => {
     if (item.kind === 'source') currentSource.dismiss(item.source);
     session.removeContext(contextItemKey(item));
-    if (item.kind === 'source') session.setDraft(removeMentionText(draft, item.source.path));
+    if (item.kind === 'source' && chippedPaths.has(item.source.path)) {
+      session.setDraft(removeMentionText(draft, item.source.path));
+    }
   };
 
   const attachSource = (source: SourceReference) => {
@@ -369,6 +363,7 @@ export function AgentContextComposer({
             appendSnapshot: voiceState.insertion,
             listbox: panel.binding,
             onMentionAdded,
+            onMentionPathsChange: setChippedPaths,
             onMentionRemoved,
             onQueryChange: panel.onQueryChange,
             onSkillRemoved: () => onSkillChange(null),

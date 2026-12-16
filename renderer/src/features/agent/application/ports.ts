@@ -144,7 +144,9 @@ export interface AgentPreferencesPort {
   ): Promise<void>;
 }
 
-export const ShortcutsError = featureErrorClass<'conflict' | 'invalid-shortcut'>('ShortcutsError');
+export const ShortcutsError = featureErrorClass<'conflict' | 'invalid-shortcut' | 'limit'>(
+  'ShortcutsError',
+);
 export interface ShortcutsPort {
   read(folder: string, signal: AbortSignal): Promise<ProjectShortcuts>;
   save(
