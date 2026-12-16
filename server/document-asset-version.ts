@@ -1,6 +1,6 @@
 import crypto from 'node:crypto';
 import path from 'node:path';
-import sanitizeHtml from 'sanitize-html';
+import { Parser } from 'htmlparser2';
 import { fileStatVersionAsync, readFileBytesBoundedAsync, resolveAssetAsync } from './active-file-operations.ts';
 import { decodeReadableTextBytes } from './text-decoding.ts';
 
@@ -22,12 +22,13 @@ export async function documentAssetInfoAsync(name: string): Promise<{ version: s
   let base = documentUrl;
   let hasBase = false;
   const references: string[] = [];
-  // Reuse the installed HTML parser's callbacks; the sanitized output is
-  // discarded. Raw script text and comments must never become fake tags.
-  sanitizeHtml(html, {
-    allowedTags: [],
-    allowedAttributes: {},
-    onOpenTag(tag, attributes) {
+  // Like link maintenance, ignore inert template content. A base element
+  // inside a template does not establish the active document's base URL.
+  let templateDepth = 0;
+  const parser = new Parser({
+    onopentag(tag, attributes) {
+      if (tag === 'template') templateDepth++;
+      if (templateDepth > 0) return;
       if (tag === 'base' && attributes.href !== undefined && !hasBase) {
         hasBase = true;
         try { base = new URL(attributes.href, documentUrl); } catch { /* invalid base leaves the document URL */ }
@@ -37,7 +38,11 @@ export async function documentAssetInfoAsync(name: string): Promise<{ version: s
         references.push(attributes.href);
       }
     },
-  });
+    onclosetag(tag) {
+      if (tag === 'template') templateDepth--;
+    },
+  }, { decodeEntities: true });
+  parser.end(html);
   const dependencies = new Set<string>();
   for (const reference of references) {
     let url: URL;

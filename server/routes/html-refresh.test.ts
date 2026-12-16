@@ -127,3 +127,23 @@ test('HTML dependency checks honor base URLs, entities, and project containment'
   fs.writeFileSync(path.join(root, 'data&more.js'), 'two');
   assert.notEqual(await version(), before);
 });
+
+test('inert template bases and assets do not affect the active HTML preview version', async (t) => {
+  const { root, version } = await harness(t);
+  const board = path.join(root, 'seo_geo/board.html');
+  const live = path.join(root, 'seo_geo/data.js');
+  const inert = path.join(root, 'ignored.js');
+  fs.writeFileSync(inert, 'one');
+  fs.writeFileSync(board, '<template><template><base href="../"><script src="ignored.js"></script></template></template>'
+    + '<script src="data.js"></script>');
+  const before = await version();
+  fs.writeFileSync(inert, 'two');
+  assert.equal(await version(), before, 'inert template assets must not reload the frame');
+  fs.writeFileSync(live, 'window.DATA = "updated";');
+  assert.notEqual(await version(), before, 'the live script resolves against the actual document');
+  fs.writeFileSync(board, '<template><base href="../"></template><base href="../styles/">'
+    + '<link rel="stylesheet" href="shell.css">');
+  const withBase = await version();
+  fs.writeFileSync(path.join(root, 'styles/shell.css'), 'body { color: green; }');
+  assert.notEqual(await version(), withBase, 'the first active base still wins');
+});
