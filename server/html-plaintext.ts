@@ -208,19 +208,22 @@ export function htmlToPlaintext(html: string): string {
  *  full HTML 5 named-entity table) but covers what arxiv / Wikipedia
  *  exports and hand-written notes use in practice. */
 function decodeEntities(text: string): string {
-  return text
-    .replace(/&nbsp;/gi, ' ')
-    .replace(/&amp;/gi, '&')
-    .replace(/&lt;/gi, '<')
-    .replace(/&gt;/gi, '>')
-    .replace(/&quot;/gi, '"')
-    .replace(/&#39;|&apos;/gi, "'")
-    .replace(/&#(\d+);/g, (_m, n: string) => {
-      const code = Number(n);
-      return Number.isFinite(code) ? String.fromCodePoint(code) : '';
-    })
-    .replace(/&#x([0-9a-f]+);/gi, (_m, n: string) => {
-      const code = Number.parseInt(n, 16);
-      return Number.isFinite(code) ? String.fromCodePoint(code) : '';
-    });
+  // Decode source references once, not references introduced by another one.
+  return text.replace(/&(?:nbsp|amp|lt|gt|quot|apos|#(?:\d+|x[0-9a-f]+));/gi, (entity) => {
+    const name = entity.slice(1, -1).toLowerCase();
+    switch (name) {
+      case 'nbsp': return ' ';
+      case 'amp': return '&';
+      case 'lt': return '<';
+      case 'gt': return '>';
+      case 'quot': return '"';
+      case 'apos': return "'";
+      default: {
+        const code = name.startsWith('#x') ? Number.parseInt(name.slice(2), 16) : Number(name.slice(1));
+        // Invalid Unicode scalar values render as replacement characters in HTML.
+        if (!Number.isInteger(code) || code <= 0 || code > 0x10ffff || (code >= 0xd800 && code <= 0xdfff)) return '\uFFFD';
+        return String.fromCodePoint(code);
+      }
+    }
+  });
 }
