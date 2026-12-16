@@ -415,16 +415,11 @@ test('P3-12: searchable source discovery counts tables (CSV/TSV/XLSX/ODS) while 
   assert.deepEqual((await grepFolder('2469', folder, { caseStrict: false, wholeWord: false })).files.map((f) => f.path), ['model.xlsx']);
   assert.deepEqual((await grepFolder('Rotterdam', folder, { caseStrict: false, wholeWord: false })).files.map((f) => f.path), ['spareparts.ods']);
 
-  // An on-demand OCR'd image is counted just as search scans it.
-  const photoAbs = path.join(folder, 'photo.png');
-  registerDerivedSource(photoAbs);
-  fs.writeFileSync(derivedNoteFor(photoAbs), 'OCR text', 'utf8');
-  t.after(() => deleteDerivedForSource(photoAbs));
-  await syncFolderNow(folder, { fresh: true });
-  assert.equal(buildIndexStatus(folder).total, 4);
+  // Images are never prepared or counted as searchable sources.
+  assert.equal(buildIndexStatus(folder).total, 3);
 
   // Deleting a table updates the count on re-discovery.
   fs.rmSync(path.join(folder, 'clients.csv'));
   await syncFolderNow(folder, { fresh: true });
-  assert.equal(buildIndexStatus(folder).total, 3);
+  assert.equal(buildIndexStatus(folder).total, 2);
 });

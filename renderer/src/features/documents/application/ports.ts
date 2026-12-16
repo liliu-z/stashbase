@@ -87,7 +87,6 @@ interface SourceDocumentAsset {
 }
 
 export interface DocxDocumentAsset {
-  fallbackUrl: string;
   kind: 'docx';
   url: string;
   version: string;

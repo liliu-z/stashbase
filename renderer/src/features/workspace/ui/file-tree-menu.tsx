@@ -49,8 +49,7 @@ export type FileTreeMenuTarget =
     };
 
 /** The target a row, or the space below the rows, gives the menu. Marked files
- *  (failed or cancelled preparation) and standalone images (which run OCR on
- *  demand rather than during automatic discovery) offer Reprocess outside the
+ *  (failed or cancelled PDF/DOCX preparation) offer Reprocess outside the
  *  restricted set. */
 export function fileTreeMenuTarget(
   row: TreeRow | undefined,
@@ -59,8 +58,7 @@ export function fileTreeMenuTarget(
 ): FileTreeMenuTarget {
   if (!row) return { kind: 'space' };
   const restricted = rowIsRestricted(row);
-  const onDemandImage = row.node.type === 'file' && row.node.format === 'image';
-  const reprocessable = Boolean((marker || onDemandImage) && canReprocess && !restricted);
+  const reprocessable = Boolean(marker && canReprocess && !restricted);
   return { entry: entryOf(row), kind: 'entry', reprocessable, restricted };
 }
 

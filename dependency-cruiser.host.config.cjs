@@ -100,6 +100,18 @@ module.exports = {
       to: { path: '^server/', pathNot: '^server/project-operations/' },
     },
     {
+      name: 'agent-never-imports-preparation-or-retrieval-internals',
+      severity: 'error',
+      comment: 'Chat/Agent runtime modules stay decoupled from search and background preparation internals; reach files and search through shared contracts (`project-file-reader.ts`, `project-operations/`, MCP).',
+      from: {
+        path: '^server/(?:agent|claude|opencode|codex|antigravity)',
+        pathNot: '[.]test[.]ts$',
+      },
+      to: {
+        path: '^server/(?:conversion[.]ts$|conversion-dispatch[.]ts$|conversion-scheduler[.]ts$|conversion-status[.]ts$|derived-store[.]ts$|retrieval/)',
+      },
+    },
+    {
       name: 'no-circular-host',
       severity: 'error',
       comment: 'All L0 shared/, L1 electron/, and L2 server/mcp modules must form an acyclic dependency graph.',

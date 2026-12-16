@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
+import { cleanup, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vite-plus/test';
 
@@ -11,7 +11,6 @@ import { createTestQueryClient, withQueryClient } from '@/test/query';
 import { DocxDocument } from './document';
 
 const resource = {
-  fallbackUrl: 'data:text/html,prepared',
   kind: 'docx' as const,
   url: 'data:application/octet-stream,docx',
   version: 'one',
@@ -124,19 +123,16 @@ describe('DOCX document', () => {
     rendered.client.clear();
   });
 
-  it('keeps source identity visible and uses the prepared sandbox after direct failure', async () => {
+  it('keeps source identity visible and offers retry after direct preview failure', async () => {
     const api = docxPreviewApi({
       load: vi.fn<DocxPreviewPort['load']>(async () => Promise.reject(new Error('broken'))),
     });
     const rendered = renderDocument(api);
 
-    expect(await screen.findByText(/Direct preview unavailable/u)).not.toBeNull();
-    const frame = screen.getByTitle('report.docx HTML preview');
-    expect(frame.getAttribute('src')).toBe(resource.fallbackUrl);
-    expect(frame.getAttribute('sandbox')).toBe('allow-scripts');
+    expect(await screen.findByText(/Unable to render this Word document directly/u)).not.toBeNull();
+    expect(screen.queryByTitle('report.docx HTML preview')).toBeNull();
     await userEvent.setup().click(screen.getByRole('button', { name: 'Retry' }));
     expect(api.load).toHaveBeenCalledTimes(2);
-    fireEvent.load(frame);
     rendered.runtime.dispose();
     rendered.navigation.dispose();
     rendered.client.clear();

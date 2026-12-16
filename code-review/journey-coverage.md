@@ -90,7 +90,7 @@ For horizontal review across callers, follow a capability's
 - Renderer: `renderer/src/features/preparation/public.ts`.
 - Host/services: `server/conversion-dispatch.ts`, `server/conversion-scheduler.ts`, `server/extractor-runtime.ts`, `server/sync.ts`.
 
-**Status:** Release-dependent. Media preparation is retired ([removal record](../docs/history/media-transcription-removal.md)); direct media playback remains under J03.
+**Status:** Release-dependent. Media preparation ([removal record](../docs/history/media-transcription-removal.md)) and standalone image OCR are retired; direct media playback and image viewing remain under J03.
 
 - **Verification:** `pnpm test:server`, `pnpm test:python`, `pnpm test:package-inputs`. Covers PDF/DOCX/OCR extraction, freshness checkpoints, process-tree cancellation, managed extractor component install/retry/offline reuse, and unreadable-subdirectory preservation.
 - **Release Check:** Live optional-component download/notarization, frozen Windows sidecar extraction without console/focus theft, and real PDF/OCR/DOCX quality across platforms.
@@ -106,7 +106,7 @@ For horizontal review across callers, follow a capability's
 **Status:** Covered (source deterministic checks; search by meaning retired 2026-12-10).
 
 - **Verification:** `pnpm test:server`, `pnpm test:renderer`, and `pnpm profile:pdf-search`. Covers direct Node keyword grep (no index daemon), cross-inline-markup HTML/DOCX phrase matching, line/UTF-16 range alignment, PDF page-occurrence navigation, project/nested-project isolation, staleness/deleted-source filtering, budgets, and request abort.
-- **Release Check:** Packaged keyword search over prepared PDF/DOCX/image sources.
+- **Release Check:** Packaged keyword search over prepared PDF/DOCX sources.
 - **Gap:** Inline elements separated only by CSS read as one word; live external-drive unmount mid-scan is not exercised in automated tests.
 
 ## J06: Agent

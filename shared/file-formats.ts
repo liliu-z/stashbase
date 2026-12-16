@@ -52,7 +52,6 @@ export const AUDIO_SOURCE_EXTENSIONS = [
 
 export const CONVERTIBLE_SOURCE_EXTENSIONS = [
   ...PDF_EXTENSIONS,
-  ...IMAGE_SOURCE_EXTENSIONS,
   ...DOCX_EXTENSIONS,
 ] as const;
 
@@ -132,9 +131,9 @@ export type ViewerFormat = (typeof VIEWER_FORMATS)[number];
 /** The viewer format a file name's extension claims; an unclaimed name is
  *  `generic`. The server's listing reaches the same answer for every name it
  *  shows, so a tab and a tree row agree. */
-export type FormatPreparationMode = 'none' | 'auto' | 'on-demand';
+export type FormatPreparationMode = 'none' | 'auto';
 export type FormatSearchKind = 'none' | 'direct' | 'delimited' | 'spreadsheet' | 'convertible';
-export type FormatSearchCategory = 'notes' | 'data' | 'pdf' | 'image' | 'docx';
+export type FormatSearchCategory = 'notes' | 'data' | 'pdf' | 'docx';
 
 export interface FileFormatCapability {
   readonly id:
@@ -160,7 +159,7 @@ export interface FileFormatCapability {
   /** Keyword search participation and extraction strategy. */
   readonly searchKind: FormatSearchKind;
   readonly searchCategory: FormatSearchCategory | null;
-  /** AppData preparation cadence (`auto` = PDF/DOCX, `on-demand` = image OCR). */
+  /** AppData preparation cadence (`auto` = PDF/DOCX). */
   readonly preparation: FormatPreparationMode;
   /** Office temporary lock files (`~$...`, `.~...`) sharing this suffix are ignored. */
   readonly excludeOfficeLocks: boolean;
@@ -289,9 +288,9 @@ export const FILE_FORMAT_REGISTRY = [
     directTextFormat: null,
     editableInDocuments: false,
     isNote: false,
-    searchKind: 'convertible',
-    searchCategory: 'image',
-    preparation: 'on-demand',
+    searchKind: 'none',
+    searchCategory: null,
+    preparation: 'none',
     excludeOfficeLocks: false,
     externalPreview: true,
   },
@@ -357,8 +356,8 @@ export function viewerFormatOfPath(path: string): ViewerFormat {
 /** Search reaches these viewer formats directly or through prepared text. */
 export function isRetrievableViewerFormat(
   format: ViewerFormat,
-): format is Exclude<KnownViewerFormat, 'audio'> {
-  return format !== 'generic' && format !== 'audio';
+): format is Exclude<KnownViewerFormat, 'audio' | 'image'> {
+  return format !== 'generic' && format !== 'audio' && format !== 'image';
 }
 
 /** True for supported spreadsheet workbooks (`.xlsx`, `.ods`), excluding Office

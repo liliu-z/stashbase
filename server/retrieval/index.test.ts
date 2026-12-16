@@ -210,8 +210,7 @@ test('keyword retrieval rejects deleted, cancelled, failed, stale, and incomplet
         await expectCount(0, 'external deletion');
         for (const [name, content] of [
           ['paper.pdf', 'needle<!-- stashbase-pdf-conversion: complete -->'],
-          ['photo.png', 'needle<!-- stashbase-ocr-conversion: complete -->'],
-          ['draft.docx', '<p>needle</p>' + DOCX_COMPLETE_MARKER],
+          ['draft.docx', 'needle\\n\\n' + DOCX_COMPLETE_MARKER],
         ]) {
           source = path.join(root, name);
           fs.writeFileSync(source, 'source');
@@ -236,6 +235,10 @@ test('keyword retrieval rejects deleted, cancelled, failed, stale, and incomplet
           fs.rmSync(prepared);
           await expectCount(0, name + ' missing preparation');
         }
+        source = path.join(root, 'photo.png');
+        fs.writeFileSync(source, 'image fixture');
+        assert.equal(preparedTextCandidatePath(source), null);
+        await expectCount(0, 'standalone images are excluded from retrieval');
         source = path.join(root, 'clip.wav');
         fs.writeFileSync(source, 'audio fixture');
         assert.equal(preparedTextCandidatePath(source), null);

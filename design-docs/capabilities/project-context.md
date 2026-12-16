@@ -18,22 +18,28 @@ empty project and a conversation without references are valid.
   textless PDF) is a valid non-searchable result; an extraction failure is not.
   PDFs with missing text try local OCR without modifying the original; timed-out
   PDF batches retry once with the existing text layer, and failed rich DOCX
-  conversion falls back to plain text. See the [format matrix](project-files.md#format-capability-matrix).
-- Preview and preparation are separate: background preparation streams in gentle
-  200-file batches with automatic continuation while the project stays open,
-  prioritizes interaction, and never blocks browsing, editing, or conversation.
-  Unapproved folders with more than 1,000 unprepared PDF/DOCX sources ask before
-  queueing background work and persist the reader's choice (`Prepare all` vs
-  `Skip`, with a quiet `Prepare all` recovery action in Search). The derived
-  store caps at 2 GiB and evicts inactive projects only; if active projects
-  alone reach the ceiling or free disk space drops below 1 GiB, background
-  continuation pauses and surfaces an edge-triggered notice. Agent reads and
-  context probes that hit unready PDF/DOCX sources enqueue on-demand preparation
-  without blocking native fallback. Internal extraction progress and failures stay
-  silent above PDF/DOCX previews, in the sidebar tree, and inside the Search
-  panel so reading and searching are not interrupted by extraction internals;
-  opening a previously failed PDF/DOCX silently retries extraction within a
-  bounded attempt cap and cooldown.
+  conversion falls back to plain text. Every prepared artifact is plain Markdown
+  (`.md`) stored in AppData; standalone images are not prepared or OCR'd. See the
+  [format matrix](project-files.md#format-capability-matrix).
+- Preview and preparation are separate: previews always render the original
+  source file, while background preparation streams in gentle 100-file batches
+  (prioritizing DOCX and smaller PDFs ahead of large scanned PDFs) with automatic
+  continuation while the project stays open, prioritizes interaction, and never
+  blocks browsing, editing, or conversation. Unapproved folders with more than
+  1,000 unprepared PDF/DOCX sources ask before queueing background work and
+  persist the reader's choice (`Prepare all` vs `Skip`, with a quiet
+  `Prepare all` recovery action in Search). The derived store caps at 2 GiB,
+  backs extracted Markdown with content-addressed blobs so renames and moves
+  reuse prepared text without re-running OCR, and evicts inactive projects only;
+  if active projects alone reach the ceiling or free disk space drops below
+  1 GiB, background continuation pauses and surfaces an edge-triggered notice.
+  Agent `read_file` calls that hit unready PDF/DOCX sources check file size and
+  wait briefly (bounded timeout) for fast interactive extraction before falling
+  back to `CONVERSION_NOT_READY` and native file tools. Internal extraction
+  progress and failures stay silent above PDF/DOCX previews, in the sidebar tree,
+  and inside the Search panel so reading and searching are not interrupted by
+  extraction internals; opening a previously failed PDF/DOCX silently retries
+  extraction within a bounded attempt cap and cooldown.
 - Local PDF/OCR components download on first demand and work offline thereafter,
   reusing unchanged verified installations across app updates. Failed setup
   offers retry beside a waiting document or once on next launch; cancelled
@@ -58,7 +64,7 @@ missing preparation.
 
 | Caller or mode | Required behavior |
 |---|---|
-| By keyword | The sole search mode—no account, setup, or search index required. Project Search and Agent `search_project` share one filename matcher alongside direct keyword content matching (`Files` / `file_matches` + `Content` / `hits`). Saved edits and newly completed preparations are found immediately; HTML/DOCX line numbers map back to source lines read by `read_file`. Sensitive-path filtering precedes `topK` budgeting, and Agent results allocate `topK` round-robin across files. `Cmd+P` Quick Open and `Cmd+F` Find remain available. |
+| By keyword | The sole search mode—no account, setup, or search index required. Project Search and Agent `search_project` share one filename matcher alongside direct keyword content matching (`Files` / `file_matches` + `Content` / `hits`). Supports quoted exact phrases, same-document multi-term AND, PDF soft line-wrap matching, and per-file match quotas so one dense file cannot starve later folders. Saved edits and newly completed preparations are found immediately; HTML line numbers map back to source lines read by `read_file`, and prepared PDF/DOCX Markdown is searched directly. Sensitive-path filtering precedes `topK` budgeting, Agent results allocate `topK` round-robin across files, and MCP responses report `truncated_by` and sample skipped paths alongside `skipped_unprepared_count`. `Cmd+P` Quick Open and `Cmd+F` Find remain available. |
 | Agent context | Always bound to the conversation's project (the runtime supplies project scope automatically). |
 | External MCP | Selects one authorized registered project explicitly. |
 | Tool search without explicit mode | Uses keyword search. Requests for retired `semantic` mode return a clear error naming keyword search and never silently fall back. |

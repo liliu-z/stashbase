@@ -1,7 +1,6 @@
 /**
- * DOCX previews: the converted HTML is rendered as an article with a derived
- * heading outline and a Find controller, falling back to the prepared version
- * when direct conversion cannot run.
+ * DOCX previews: the source `.docx` is rendered directly on the client with a
+ * derived heading outline and a Find controller.
  */
 import { useQuery } from '@tanstack/react-query';
 import { useEffect, useRef, useState } from 'react';
@@ -17,7 +16,6 @@ import type { DocxDocumentAsset, DocxPreviewPort } from '@/features/documents/ap
 import { docxPreviewQuery } from '@/features/documents/application/queries';
 import { resolveDocumentLink } from '@/features/documents/domain/link-target';
 import { headingSlug, type DocumentHeading } from '@/features/documents/domain/outline';
-import { SandboxedHtmlFrame } from '@/features/documents/ui/html/document';
 import { LinkFailureNotice } from '@/features/documents/ui/link-failure-notice';
 import { createMarkdownFindController } from '@/features/documents/ui/markdown/find-controller';
 import type { DocumentNavigationTarget } from '@/features/documents/ui/source/viewer';
@@ -214,17 +212,9 @@ export function DocxDocument({
         <NoticeStrip action={{ label: 'Retry', onAct: () => void preview.refetch() }} role="alert">
           {documentFailure(preview.error, 'DocxPreviewError', DOCX_PREVIEW_MESSAGES).message}
         </NoticeStrip>
-        <SandboxedHtmlFrame
-          active={active}
-          name={name}
-          navigation={navigation}
-          onNavigate={onNavigate}
-          onOpenExternal={onOpenExternal}
-          source={runtime.scope.source}
-          tabId={runtime.scope.id}
-          trustedLinks
-          url={resource.fallbackUrl}
-        />
+        <div className="flex min-h-0 flex-1 items-center justify-center p-6 text-center text-caption text-muted-foreground">
+          Unable to render {name}. Try again or open it in another app.
+        </div>
       </div>
     );
   }

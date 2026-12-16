@@ -33,7 +33,7 @@ describe('document asset API', () => {
     });
   });
 
-  it('adds the prepared fallback only for DOCX assets', async () => {
+  it('returns the direct source asset for DOCX files without a derived HTML fallback', async () => {
     const client: HttpClient = {
       request: vi.fn(async () => ({
         body: null,
@@ -49,8 +49,6 @@ describe('document asset API', () => {
         new AbortController().signal,
       ),
     ).resolves.toEqual({
-      fallbackUrl:
-        'http://127.0.0.1:8090/asset-derived/__folder/%252Fproject/reports/summary.docx?v=v1',
       kind: 'docx',
       url: 'http://127.0.0.1:8090/asset/__folder/%252Fproject/reports/summary.docx?v=v1',
       version: 'v1',

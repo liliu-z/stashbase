@@ -16,8 +16,8 @@ access and editing capabilities explicit per surface.
 | JSON | Read-only outline, or source text editing | Source text | Read/write source |
 | HTML | Preview; authored forms edit an associated JSON file | Extracted from decoded HTML in memory | Read raw HTML; write valid UTF-8 |
 | PDF | Source preview | Prepared Markdown | Read prepared text |
-| Image | Source preview | Prepared OCR text | Native attachments depend on runtime; MCP does not return image bytes |
-| DOCX | Local, sanitized page view with zoom and saved page breaks, then simplified and prepared fallbacks | Prepared HTML including referenced Word comments, excluding running headers and footers | Read prepared text |
+| Image | Source preview | None | Native attachments depend on runtime; MCP does not return image bytes |
+| DOCX | Local, sanitized page view with zoom and saved page breaks, then simplified client fallback | Prepared Markdown including referenced Word comments, excluding running headers and footers | Read prepared Markdown |
 | CSV/TSV | Table, or source text editing up to 8 MiB | Delimited source text (`data` category) | Read/write source |
 | XLSX/ODS | Read-only worksheet preview | Visible worksheet cell text (`data` category) | Read worksheet tables through `read_file` |
 | Audio/video | Playback when supported, otherwise open externally | None | None |

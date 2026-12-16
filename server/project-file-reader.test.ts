@@ -4,11 +4,12 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import * as XLSX from 'xlsx';
 import { cancelAllConversions } from './conversion.ts';
 import { clearRecord, markCancelled, markFailed } from './conversion-status.ts';
 import { maybeConvert } from './conversion.ts';
 import { derivedNoteFor, registerDerivedSource } from './derived-store.ts';
-import { DOCX_COMPLETE_MARKER, derivedHtmlPathForDocx } from './docx.ts';
+import { DOCX_COMPLETE_MARKER } from './docx.ts';
 import { registerProjectFolderAsync } from './folder.ts';
 import { agentContextFile, applyLineRange, readProjectFile } from './project-file-reader.ts';
 import { registerAttributedAgentSession, unregisterAttributedAgentSession } from './agent-session-registry.ts';
@@ -50,10 +51,10 @@ test('prepared reads expose only source identity and require current complete ou
       fs.writeFileSync(source, 'source bytes');
       fs.utimesSync(source, 100, 100);
       registerDerivedSource(source);
-      const derived = format === 'docx' ? derivedHtmlPathForDocx(source) : derivedNoteFor(source);
+      const derived = derivedNoteFor(source);
       fs.mkdirSync(path.dirname(derived), { recursive: true });
       fs.writeFileSync(derived, format === 'docx'
-        ? `<p>prepared document</p>\n${DOCX_COMPLETE_MARKER}`
+        ? `prepared document\n\n${DOCX_COMPLETE_MARKER}`
         : 'prepared document\n<!-- stashbase-pdf-conversion: complete -->');
       const completed = fs.readFileSync(derived, 'utf8');
       const context = await agentContextFile(source);
@@ -97,8 +98,15 @@ test('prepared reads expose only source identity and require current complete ou
       }
       assert.equal((await readProjectFile(source)).content, replacement);
       fs.writeFileSync(derived, 'partial output');
-      await unavailable();
+      // Bounded on-demand wait attempts preparation on invalid fixture bytes and surfaces the failure cleanly.
+      assert.equal((await agentContextFile(source)).available, false);
+      await assert.rejects(readProjectFile(source), {
+        status: 409,
+        code: /CONVERSION_(?:NOT_READY|FAILED)/,
+        message: /read the original file directly/,
+      });
       await cancelAllConversions();
+      clearRecord(source);
       fs.writeFileSync(derived, completed);
       // A stopped conversion explains why and points the agent to read the original file directly.
       for (const [fail, reason] of [
@@ -116,8 +124,14 @@ test('prepared reads expose only source identity and require current complete ou
       assert.equal((await agentContextFile(source)).available, true);
       const future = new Date(Date.now() + 10_000);
       fs.utimesSync(source, future, future);
-      await unavailable();
+      assert.equal((await agentContextFile(source)).available, false);
+      await assert.rejects(readProjectFile(source), {
+        status: 409,
+        code: /CONVERSION_(?:NOT_READY|FAILED)/,
+        message: /read the original file directly/,
+      });
       await cancelAllConversions();
+      clearRecord(source);
       let finish!: () => void;
       const paused = new Promise<void>((resolve) => { finish = resolve; });
       const preparation = maybeConvert(source, {
@@ -235,4 +249,30 @@ test('an older non-UTF-8 export reads decoded and read-only; an old .doc says wh
   );
   assert.equal(crlfWindow.totalLines, 3);
   assert.equal(crlfWindow.content, 'b\r\nc');
+});
+
+test('read_file waits briefly for a small unprepared DOCX and returns extracted Markdown directly', async (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'stashbase-read-bounded-wait-'));
+  t.after(async () => {
+    await cancelAllConversions();
+    fs.rmSync(root, { recursive: true, force: true });
+  });
+  await registerProjectFolderAsync(root);
+  const zip = XLSX.CFB.utils.cfb_new();
+  XLSX.CFB.utils.cfb_add(zip, '/_rels/.rels', Buffer.from(
+    '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+      + '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/>'
+      + '</Relationships>',
+  ));
+  XLSX.CFB.utils.cfb_add(zip, '/word/document.xml', Buffer.from(
+    '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>'
+      + '<w:p><w:r><w:t>Immediate bounded wait result</w:t></w:r></w:p>'
+      + '</w:body></w:document>',
+  ));
+  const docxPath = path.join(root, 'quick.docx');
+  fs.writeFileSync(docxPath, XLSX.CFB.write(zip, { type: 'buffer', fileType: 'zip' }) as Buffer);
+
+  const read = await readProjectFile(docxPath);
+  assert.equal(read.format, 'docx-derived-md');
+  assert.match(read.content, /Immediate bounded wait result/);
 });

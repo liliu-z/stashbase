@@ -13,7 +13,6 @@
  * HTTP routes serving the window that opened it.
  */
 import fs from 'node:fs';
-import path from 'node:path';
 import { discoverConvertibleSources, isAutoConvertibleSource } from './conversion-dispatch.ts';
 import { cancelConversion, enforceDerivedBudgetNow } from './conversion.ts';
 import {
@@ -24,13 +23,11 @@ import {
 } from './source-walk.ts';
 import { logger } from './log.ts';
 import { createEventLoopYielder, isRetrievalEligiblePath } from './indexable.ts';
-import { isConvertibleSource, isImageFile, isSearchableCandidateName } from './format.ts';
+import { isConvertibleSource, isSearchableCandidateName } from './format.ts';
 import { clearRecord } from './conversion-status.ts';
 import {
   deleteDerivedForSource,
   derivedDiskFreeBytes,
-  derivedNoteFor,
-  existingDerivedFileNamesAsync,
   knownDerivedSourcesUnderFolder,
   measureDerivedStoreBytes,
 } from './derived-store.ts';
@@ -101,18 +98,12 @@ async function collectCurrentSources(root: string): Promise<{
     undefined,
     stats,
   );
-  const derivedFiles = candidates.some((sourcePath) => isImageFile(sourcePath))
-    ? await existingDerivedFileNamesAsync()
-    : null;
   const sources: string[] = [];
   const maybeYield = createEventLoopYielder();
   for (const sourcePath of candidates) {
     const wait = maybeYield();
     if (wait) await wait;
     if (nestedRoots.some((nested) => filesystemPath.contains(nested, sourcePath))) continue;
-    // Match search semantics: standalone images are only OCR'd on demand, so
-    // un-OCR'd images are not counted as searchable sources.
-    if (isImageFile(sourcePath) && !derivedFiles?.has(path.basename(derivedNoteFor(sourcePath)))) continue;
     const rel = await folderRelOfAsync(root, sourcePath);
     if (rel != null && isRetrievalEligiblePath(rel)) sources.push(sourcePath);
   }
@@ -124,7 +115,9 @@ function cleanupRemovedSource(sourcePath: string): void {
   if (!isConvertibleSource(sourcePath)) return;
   try { cancelConversion(sourcePath); } catch { /* best effort */ }
   try { clearRecord(sourcePath); } catch { /* best effort */ }
-  try { deleteDerivedForSource(sourcePath); } catch (err: unknown) {
+  // Preserve the content-addressed blob during reconcile so an external rename
+  // or folder move in Finder/Explorer restores extracted text without re-OCR.
+  try { deleteDerivedForSource(sourcePath, { purgeUnreferencedBlob: false }); } catch (err: unknown) {
     log.warn(`removed-source cleanup failed for ${sourcePath}:`, err);
   }
 }

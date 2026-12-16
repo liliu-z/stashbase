@@ -121,7 +121,7 @@ test('HTTP transport enforces the live Settings token and preserves the shared t
     const searchTool = listed.body.result.tools.find((tool: any) => tool.name === 'search_project');
     assert.deepEqual(
       searchTool.inputSchema.properties.types.items.enum,
-      ['notes', 'data', 'pdf', 'image', 'docx'],
+      ['notes', 'data', 'pdf', 'docx'],
     );
     assert.deepEqual(searchTool.inputSchema.properties.mode.enum, ['keyword']);
     assert.doesNotMatch(searchTool.description, /semantic|embedding/i);
@@ -280,14 +280,14 @@ test('HTTP transport enforces the live Settings token and preserves the shared t
       query: 'diagram',
       top_k: 4,
       folder: '/tmp',
-      types: ['image'],
+      types: ['pdf'],
       case_strict: true,
       whole_word: true,
     });
     const stdioPayload = JSON.parse(externalStdio.searched.result.content[0].text);
     assert.equal(stdioPayload.mode, 'keyword');
     assert.equal(stdioPayload.top_k, 4);
-    assert.deepEqual(stdioPayload.types, ['image']);
+    assert.deepEqual(stdioPayload.types, ['pdf']);
     // The stdio host searches by keyword and no longer forwards a mode.
     assert.equal('mode' in (stdioSearchBody ?? {}), false);
     assert.deepEqual(stdioReadQuery, { path: '/tmp/notes.md', offset: '2', limit: '1' });
@@ -427,7 +427,7 @@ async function runStdio(port: number, agentSessionId?: string): Promise<{
         query: 'diagram',
         mode: 'keyword',
         folder: '/tmp',
-        types: ['image'],
+        types: ['pdf'],
         case_strict: true,
         whole_word: true,
         top_k: 4,

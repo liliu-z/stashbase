@@ -350,7 +350,7 @@ test('server convertible membership follows the shared extension catalog', () =>
     assert.equal(detectViewerFormat(`document.${extension}`), 'pdf');
   }
   for (const extension of IMAGE_SOURCE_EXTENSIONS) {
-    assert.equal(isConvertibleSource(`image.${extension}`), true);
+    assert.equal(isConvertibleSource(`image.${extension}`), false);
     assert.equal(detectViewerFormat(`image.${extension}`), 'image');
   }
   for (const extension of DOCX_EXTENSIONS) {

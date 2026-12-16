@@ -5,7 +5,7 @@ import path from 'node:path';
 import type { FilePartInput } from '@opencode-ai/sdk';
 import { readSubmittedAttachment } from './transient-attachments.ts';
 import { extractDocxInWorker } from './docx.ts';
-import { htmlToPlaintext } from './html-plaintext.ts';
+import { detectViewerFormat } from './format.ts';
 import { rasterImageType } from './raster-image.ts';
 import { isSpreadsheetFile, spreadsheetAgentText, spreadsheetFilePreview } from './spreadsheet-preview.ts';
 
@@ -38,9 +38,10 @@ export async function prepareAgentAttachments(
     let content = bytes;
     if (!mime) {
       let text: string;
-      if (/\.docx$/i.test(filename)) {
+      const viewerFormat = detectViewerFormat(filename);
+      if (viewerFormat === 'docx') {
         const result = await extractDocxInWorker(bytes, signal);
-        text = `Extracted text from ${filename} (embedded images and page layout are not included):\n\n${htmlToPlaintext(result.html)}`;
+        text = `Extracted text from ${filename} (embedded images and page layout are not included):\n\n${result.markdown}`;
       } else if (isSpreadsheetFile(filename)) {
         const preview = await spreadsheetFilePreview(bytes, filename, signal);
         signal.throwIfAborted();
@@ -57,7 +58,7 @@ export async function prepareAgentAttachments(
         }
         try {
           text = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
-          if (/[\x00-\x08\x0e-\x1f]/u.test(text) || /\.(?:png|jpe?g|gif|webp|pdf)$/i.test(filename)) throw new Error('binary');
+          if (/[\x00-\x08\x0e-\x1f]/u.test(text) || viewerFormat === 'image' || viewerFormat === 'pdf' || /\.gif$/i.test(filename)) throw new Error('binary');
         } catch {
           throw new Error(`${filename}: The StashBase Agent supports UTF-8 text, PNG, JPEG, GIF, WebP, PDF, DOCX, XLSX, and ODS attachments.`);
         }

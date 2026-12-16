@@ -8,11 +8,7 @@ import { encodePathSegments } from '@/shared/utils/file-path';
 
 import { externalAssetPath, externalFileRoute } from './external-file-api';
 
-function assetPath(
-  prefix: '/asset' | '/asset-derived',
-  folderPath: string,
-  entryPath: string,
-): string {
+function assetPath(prefix: '/asset', folderPath: string, entryPath: string): string {
   const folder = encodeURIComponent(encodeURIComponent(folderPath));
   return `${prefix}/__folder/${folder}/${encodePathSegments(entryPath)}`;
 }
@@ -78,12 +74,7 @@ export function createDocumentAssetAdapter(
         return { kind: 'source', url: url.href, version, ...(encoding ? { encoding } : {}) };
       }
       if (format === 'audio') return { kind: 'media', url: url.href, version };
-      const fallbackUrl = new URL(
-        assetPath('/asset-derived', request.data.folderPath, request.data.path),
-        origin,
-      );
-      fallbackUrl.searchParams.set('v', version);
-      return { fallbackUrl: fallbackUrl.href, kind: 'docx', url: url.href, version };
+      return { kind: 'docx', url: url.href, version };
     },
   };
 }

@@ -14,6 +14,7 @@ import {
   currentDerivedTextPath,
   derivedIsFreshAsync,
   enforceDerivedBudgetNow,
+  getConversionCompletion,
   getInFlightConversions,
   getLastActiveDerivedBytes,
   hasLowDiskSpaceForBackground,
@@ -40,13 +41,12 @@ import {
   DEFAULT_DERIVED_MAX_BYTES,
   noteDerivedAccess,
 } from './derived-store.ts';
-import { DOCX_SPEC } from './docx.ts';
+import { DOCX_SPEC, estimateDocxCostFromBytes } from './docx.ts';
 import { filesystemPath } from './filesystem-path.ts';
 import { onClose, registeredRootForAbs } from './folder.ts';
-import { IMAGE_SPEC } from './image.ts';
 import { createEventLoopYielder } from './indexable.ts';
 import { logger } from './log.ts';
-import { PDF_SPEC } from './pdf.ts';
+import { estimatePdfCostFromBytes, PDF_SPEC } from './pdf.ts';
 import {
   beginOrExtendPreparationWave,
   classifyPreparationFailureKind,
@@ -76,9 +76,9 @@ export type ConvertibleReprocessResult =
   | { status: 'unsupported' }
   | { status: 'queued' };
 
-/** Gentle per-batch throttle: queue at most 200 files at a time, then stream
+/** Gentle per-batch throttle: queue at most 100 files at a time, then stream
  *  the next batch automatically once the folder's queue drains. */
-export const STREAM_BATCH_SIZE = 200;
+export const STREAM_BATCH_SIZE = 100;
 
 /** Ask the user before queueing automatic background preparation when an
  *  unapproved folder has more than this many unprepared PDF/DOCX sources. */
@@ -100,13 +100,10 @@ export const MAX_OPEN_RETRY_ATTEMPTS = 3;
 export const OPEN_RETRY_COOLDOWN_MS = 5 * 60_000;
 const NON_RETRYABLE_OPEN_FAILURE_KINDS = new Set(['too_large', 'encrypted', 'disk_full']);
 
-/** Formats prepared automatically during folder discovery, uploads, and moves.
- *  DOCX runs before PDF so light conversions are not crowded out by batching.
- *  Standalone images are excluded: opening photo- or asset-heavy folders must
- *  not burn CPU, block PDFs, or fill AppData with OCR notes. Explicit Reprocess
- *  still allows on-demand image OCR through `ALL_SPECS`. */
-const AUTO_SPECS: readonly ConversionSpec[] = [DOCX_SPEC, PDF_SPEC];
-const ALL_SPECS: readonly ConversionSpec[] = [DOCX_SPEC, PDF_SPEC, IMAGE_SPEC];
+/** Formats prepared into derived Markdown during folder discovery, uploads,
+ *  and moves. DOCX runs before PDF; within each format smaller files run ahead
+ *  of large/scanned documents. Standalone images are not prepared. */
+const CONVERSION_SPECS: readonly ConversionSpec[] = [DOCX_SPEC, PDF_SPEC];
 
 export interface DiscoverConvertibleOptions {
   batchSize?: number;
@@ -261,7 +258,7 @@ export function reprocessConvertibleSource(
   if (folderRoot) beginOrExtendPreparationWave(folderRoot, { trigger: 'reprocess' });
   clearRecord(filesystemPath.absolute(sourceAbs));
   (spec.cleanupBeforeConvert ?? spec.cleanupDerived)?.(sourceAbs);
-  queue(spec, sourceAbs, { ...options, urgency: 'interactive' });
+  maybeConvert(sourceAbs, spec, { urgency: options.urgency ?? 'interactive', bypassBlobCache: true });
   return { status: 'queued' };
 }
 
@@ -296,16 +293,23 @@ export function prepareConvertibleSource(
   return true;
 }
 
-/** Queue one unready PDF/DOCX in the background when an Agent read or context
- *  probe hits a missing prepared text layer. Never blocks the caller and never
- *  re-queues failed/cancelled files or floods the interactive lane. */
-export function ensurePreparedOnDemand(sourceAbs: string, displayName = sourceAbs): boolean {
+/** Request on-demand preparation for one unready PDF/DOCX when an Agent read
+ *  or context probe hits a missing prepared text layer. Promotes already-queued
+ *  work and returns the scheduler completion promise so `read_file` can wait
+ *  briefly for fast files without blocking forever or re-queueing failed work. */
+export function requestPreparedOnDemand(
+  sourceAbs: string,
+  displayName = sourceAbs,
+): { enqueued: boolean; completion: Promise<void> | null } {
   const spec = findAutoSpec(displayName);
-  if (!spec) return false;
+  if (!spec) return { enqueued: false, completion: null };
   const sourcePath = filesystemPath.absolute(sourceAbs);
-  if (isConversionPending(sourcePath)) return false;
-  if (stoppedConversion(sourcePath)) return false;
-  if (isPreparationDiskFull()) return false;
+  if (isConversionPending(sourcePath)) {
+    promoteConversion(sourcePath, 'interactive');
+    return { enqueued: false, completion: getConversionCompletion(sourcePath) };
+  }
+  if (stoppedConversion(sourcePath)) return { enqueued: false, completion: null };
+  if (isPreparationDiskFull()) return { enqueued: false, completion: null };
 
   const folderRoot = registeredRootForAbs(sourcePath);
   if (folderRoot) {
@@ -314,14 +318,21 @@ export function ensurePreparedOnDemand(sourceAbs: string, displayName = sourceAb
     for (const existing of [...tracked]) {
       if (!isConversionPending(existing)) tracked.delete(existing);
     }
-    if (tracked.size >= MAX_ON_DEMAND_CONCURRENT) return false;
+    if (tracked.size >= MAX_ON_DEMAND_CONCURRENT) return { enqueued: false, completion: null };
     tracked.add(sourcePath);
     onDemandInFlightByFolder.set(fKey, tracked);
     beginOrExtendPreparationWave(folderRoot, { trigger: 'on_demand' });
   }
 
-  queue(spec, sourceAbs, { urgency: 'interactive' });
-  return true;
+  const completion = maybeConvert(sourceAbs, spec, { urgency: 'interactive' });
+  return { enqueued: completion !== null, completion };
+}
+
+/** Queue one unready PDF/DOCX in the background when an Agent read or context
+ *  probe hits a missing prepared text layer. Never blocks the caller and never
+ *  re-queues failed/cancelled files or floods the interactive lane. */
+export function ensurePreparedOnDemand(sourceAbs: string, displayName = sourceAbs): boolean {
+  return requestPreparedOnDemand(sourceAbs, displayName).enqueued;
 }
 
 export async function discoverConvertibleSources(
@@ -342,7 +353,7 @@ export async function discoverConvertibleSources(
     ?? await collectSourceCandidates(absRoot, (candidate) => findAutoSpec(candidate) != null);
 
   const extractorVersions = new Map<ConversionSpec, string | undefined>();
-  for (const spec of AUTO_SPECS) {
+  for (const spec of CONVERSION_SPECS) {
     extractorVersions.set(spec, await spec.extractor?.version());
   }
 
@@ -352,12 +363,23 @@ export async function discoverConvertibleSources(
   let failedCount = 0;
   let cancelledCount = 0;
 
-  const needsConversion: Array<{ abs: string; spec: ConversionSpec; retryFromVersion?: string }> = [];
+  const needsConversion: Array<{ abs: string; spec: ConversionSpec; specRank: number; cost: number; retryFromVersion?: string }> = [];
   const maybeYield = createEventLoopYielder();
   const diskCurrentlyFull = hasLowDiskSpaceForBackground();
 
-  // Preserve DOCX-before-PDF priority while collecting exact pre-queue counts.
-  for (const spec of AUTO_SPECS) {
+  const estimateCostAsync = async (abs: string, spec: ConversionSpec): Promise<number> => {
+    try {
+      const stat = await fs.promises.stat(abs);
+      if (spec === DOCX_SPEC) return estimateDocxCostFromBytes(stat.size);
+      if (spec === PDF_SPEC) return estimatePdfCostFromBytes(stat.size);
+    } catch { /* fall back to spec default */ }
+    return spec.cost;
+  };
+
+  // Preserve DOCX-before-PDF priority and smaller-before-larger ordering so
+  // lightweight files finish before large scanned PDFs across streaming batches.
+  for (let specRank = 0; specRank < CONVERSION_SPECS.length; specRank += 1) {
+    const spec = CONVERSION_SPECS[specRank]!;
     const extractorVersion = extractorVersions.get(spec);
     for (const abs of candidates) {
       const wait = maybeYield();
@@ -377,11 +399,11 @@ export async function discoverConvertibleSources(
         }
         const previous = extractorVersion ? failedExtractorVersion(sourcePath, extractorVersion) : undefined;
         if (previous !== undefined) {
-          needsConversion.push({ abs, spec, retryFromVersion: previous });
+          needsConversion.push({ abs, spec, specRank, cost: await estimateCostAsync(abs, spec), retryFromVersion: previous });
           continue;
         }
         if (stopped?.status === 'failed' && stopped.lastError === PREPARATION_DISK_FULL_ERROR && !diskCurrentlyFull) {
-          needsConversion.push({ abs, spec });
+          needsConversion.push({ abs, spec, specRank, cost: await estimateCostAsync(abs, spec) });
           continue;
         }
         failedCount += 1;
@@ -391,9 +413,15 @@ export async function discoverConvertibleSources(
         readyCount += 1;
         continue;
       }
-      needsConversion.push({ abs, spec });
+      needsConversion.push({ abs, spec, specRank, cost: await estimateCostAsync(abs, spec) });
     }
   }
+
+  needsConversion.sort((left, right) => (
+    left.specRank - right.specRank
+    || left.cost - right.cost
+    || left.abs.localeCompare(right.abs)
+  ));
 
   const unpreparedEligible = needsConversion.length;
   clearFolderSkippedPaths(absRoot);
@@ -542,12 +570,16 @@ export async function discoverConvertibleSources(
   }
 
   const enqueue = opts.queueConversion
-    ?? ((abs: string, spec: ConversionSpec, retryFromVersion?: string) => {
+    ?? ((abs: string, spec: ConversionSpec, retryFromVersion?: string, cost?: number) => {
       log.info(`reconcile: queueing untracked ${spec.kind} source ${filesystemPath.absolute(abs)}`);
-      void queueBackgroundConversion(abs, spec, retryFromVersion);
+      void queueBackgroundConversion(abs, spec, retryFromVersion, cost);
     });
   for (const item of batch) {
-    enqueue(item.abs, item.spec, item.retryFromVersion);
+    if (opts.queueConversion) {
+      opts.queueConversion(item.abs, item.spec, item.retryFromVersion);
+    } else {
+      enqueue(item.abs, item.spec, item.retryFromVersion, item.cost);
+    }
   }
 
   return {
@@ -655,11 +687,11 @@ export function classifyUnpreparedSource(
 
 function findAutoSpec(candidate: string): ConversionSpec | null {
   if (fileCapabilitiesForPath(candidate)?.preparation !== 'auto') return null;
-  return AUTO_SPECS.find((spec) => spec.matches(candidate)) ?? null;
+  return CONVERSION_SPECS.find((spec) => spec.matches(candidate)) ?? null;
 }
 
 function findSpec(candidate: string): ConversionSpec | null {
-  return ALL_SPECS.find((spec) => spec.matches(candidate)) ?? null;
+  return CONVERSION_SPECS.find((spec) => spec.matches(candidate)) ?? null;
 }
 
 function queue(spec: ConversionSpec, sourceAbs: string, options: ConvertibleOptions): void {

@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { queueConvertibleSource } from './conversion-dispatch.ts';
 import { clearRecord } from './conversion-status.ts';
-import { deleteDerivedForSource } from './derived-store.ts';
+import { deleteDerivedForSource, migrateDerivedForMove } from './derived-store.ts';
 import { prepareFileOperation } from './file-operation-guard.ts';
 import { saveTextFileContent } from './file-save.ts';
 import {
@@ -197,21 +197,33 @@ export async function moveProjectFile(
       noteTreeChanged();
 
       // Search reads files directly, so a move updates nothing for ordinary
-      // text. Prepared PDF/image/DOCX text is keyed by source path and must be
-      // prepared again under the new path.
+      // Prepared PDF/DOCX text migrates with the file on in-project moves so
+      // extraction does not re-run; destinations outside retrieval scope drop it.
       let indexWarning: string | undefined;
       if (viewerOnly) {
         clearRecord(oldTarget.abs);
         clearRecord(newTarget.abs);
-        try { deleteDerivedForSource(oldTarget.abs); } catch (err: unknown) {
-          log.warn(`project move: old derived cleanup failed for ${oldTarget.abs}:`, err);
+        const eligibleDest = isRetrievalEligiblePath(newTarget.folderRel);
+        let migrated = false;
+        if (eligibleDest) {
+          try { migrated = migrateDerivedForMove(oldTarget.abs, newTarget.abs); } catch (err: unknown) {
+            log.warn(`project move: derived migration failed for ${oldTarget.abs}:`, err);
+          }
         }
-        try { deleteDerivedForSource(newTarget.abs); } catch (err: unknown) {
-          log.warn(`project move: stale target derived cleanup failed for ${newTarget.abs}:`, err);
+        if (!migrated) {
+          try { deleteDerivedForSource(oldTarget.abs); } catch (err: unknown) {
+            log.warn(`project move: old derived cleanup failed for ${oldTarget.abs}:`, err);
+          }
+          try { deleteDerivedForSource(newTarget.abs); } catch (err: unknown) {
+            log.warn(`project move: stale target derived cleanup failed for ${newTarget.abs}:`, err);
+          }
         }
-        if (isRetrievalEligiblePath(newTarget.folderRel)) {
+        if (eligibleDest) {
           try {
-            if (queueConvertibleSource(newTarget.abs, newTarget.folderRel)) {
+            // `queueConvertibleSource` is a no-op when the migrated note is
+            // already complete and fresh, and re-queues automatically if stale.
+            const queued = queueConvertibleSource(newTarget.abs, newTarget.folderRel);
+            if (queued && !migrated) {
               indexWarning = 'Searchable text is being regenerated in the background.';
             }
           } catch (err: unknown) {

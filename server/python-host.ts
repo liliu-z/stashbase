@@ -1,6 +1,6 @@
 /**
  * Shared resolution of the Python interpreter + sidecar scripts that the
- * Node side spawns (PDF extraction, image OCR). Extracted from `pdf.ts`
+ * Node side spawns (PDF extraction with scanned-page OCR). Extracted from `pdf.ts`
  * so `image.ts` and any future converter share one interpreter-discovery
  * path instead of each re-implementing the packaged-vs-dev venv probe.
  *

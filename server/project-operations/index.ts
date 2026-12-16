@@ -57,7 +57,9 @@ export interface ProjectOperations {
     hits: SearchHit[];
     fileMatches?: ProjectFileMatch[];
     skippedUnpreparedCount?: number;
+    sampleSkippedPaths?: Array<{ path: string; reason: string }>;
     truncated?: boolean;
+    truncatedBy?: string;
   }>;
   /** Keyword search over one explicit or attributed Folder. */
   keywordSearch(input: {
@@ -161,13 +163,12 @@ export function createProjectOperations(
     const other = input.diagnostics?.skippedOther;
     const compactOther = other && (
       other.too_large > 0 || other.decode_error > 0 || other.empty_file > 0
-      || other.un_ocred_images > 0 || other.unsupported_files > 0
+      || other.unsupported_files > 0
     )
       ? {
           ...(other.too_large > 0 ? { too_large: other.too_large } : {}),
           ...(other.decode_error > 0 ? { decode_error: other.decode_error } : {}),
           ...(other.empty_file > 0 ? { empty_file: other.empty_file } : {}),
-          ...(other.un_ocred_images > 0 ? { un_ocred_images: other.un_ocred_images } : {}),
           ...(other.unsupported_files > 0 ? { unsupported_files: other.unsupported_files } : {}),
         }
       : undefined;
@@ -264,12 +265,18 @@ export function createProjectOperations(
           truncated: result.truncated,
           diagnostics: result.diagnostics,
         });
+        const truncatedBy = result.truncated
+          ? (result.diagnostics?.truncatedBy ?? 'top_k')
+          : undefined;
+        const sampleSkippedPaths = result.diagnostics?.sampleSkippedPaths;
         return {
           folder: scope.folderRoot,
           hits,
           ...(fileMatches && fileMatches.length > 0 ? { fileMatches } : {}),
           ...(result.skippedUnpreparedCount ? { skippedUnpreparedCount: result.skippedUnpreparedCount } : {}),
+          ...(sampleSkippedPaths && sampleSkippedPaths.length > 0 ? { sampleSkippedPaths } : {}),
           ...(result.truncated ? { truncated: true } : {}),
+          ...(truncatedBy ? { truncatedBy } : {}),
         };
       }, undefined, signal);
     },

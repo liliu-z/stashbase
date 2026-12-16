@@ -9,7 +9,7 @@
  * Uses PyMuPDF (`fitz`) native text extraction per page, falling back to
  * local RapidOCR for scanned/image-only pages.
  */
-import { mkdirSync, rmSync } from 'node:fs';
+import { mkdirSync, rmSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { derivedNoteFor, derivedBatchesFor, derivedDir } from './derived-store.ts';
 import { managedConversionExtractor } from './python-host.ts';
@@ -19,7 +19,26 @@ import type { ConversionProgress } from './conversion-status.ts';
 import { logger } from './log.ts';
 
 const log = logger('pdf');
-const PDF_CONVERSION_COST = 10;
+const PDF_CONVERSION_COST = 10_000;
+/** PDFs at or above 5 MiB are typically image-heavy or large scanned documents;
+ *  push them into a deferred cost tier so lightweight/text PDFs finish first. */
+const LARGE_PDF_DEFER_BYTES = 5 * 1024 * 1024;
+const LARGE_PDF_COST_OFFSET = 1_000_000_000;
+
+export function estimatePdfCostFromBytes(bytes: number): number {
+  const kib = Math.max(1, Math.ceil(bytes / 1024));
+  return bytes >= LARGE_PDF_DEFER_BYTES
+    ? LARGE_PDF_COST_OFFSET + kib
+    : PDF_CONVERSION_COST + kib;
+}
+
+function estimatePdfCost(absPath: string): number {
+  try {
+    return estimatePdfCostFromBytes(statSync(absPath).size);
+  } catch {
+    return PDF_CONVERSION_COST;
+  }
+}
 
 interface ConvertResult {
   /** Absolute AppData path of the written derived Markdown. */
@@ -99,6 +118,7 @@ export const PDF_SPEC: ConversionSpec = {
   extractor: managedConversionExtractor,
   lane: 'heavy',
   cost: PDF_CONVERSION_COST,
+  estimateCost: estimatePdfCost,
   matches: (name) => /\.pdf$/i.test(name),
   derivedNote: (abs) => derivedNotePathForPdf(abs),
   completeMarker: { text: '<!-- stashbase-pdf-conversion: complete -->', tailBytes: 4096 },

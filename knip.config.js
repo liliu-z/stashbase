@@ -23,6 +23,7 @@ export default {
         // Loaded into a profiled host with --import by profiling/harness.mjs.
         'scripts/profiling/host-probe.mjs',
         'electron/**/*smoke*.cjs',
+        'electron/renderer/document-tabs-fixture.jsx',
         'electron/**/*.test.cjs',
         'server/**/*.test.ts',
         'shared/**/*.test.ts',
@@ -40,7 +41,7 @@ export default {
         // Loaded only for Windows packaging through createRequire(import.meta.url).
         '@vscode/ripgrep',
         // Smoke fixtures resolve these through the owning package/workspace.
-        '@fontsource-variable/inter', 'app-builder-lib',
+        '@fontsource-variable/inter', 'app-builder-lib', 'react-dom', 'zustand',
       ],
       // Host utilities, not npm dependencies.
       ignoreBinaries: ['uv', 'brew', 'pwsh.exe', 'mkfifo'],

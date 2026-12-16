@@ -14,7 +14,7 @@ test('DOCX preparation recovers escaped text when an embedded style map hides th
   const source = XLSX.CFB.write(zip, { type: 'buffer', fileType: 'zip' }) as Buffer;
 
   const result = await extractDocxInWorker(source);
-  assert.equal(result.html, '<p>Draft &lt;review&gt; &amp; notes</p><p>Second paragraph</p>');
+  assert.equal(result.markdown, 'Draft <review> & notes\n\nSecond paragraph');
   assert.match(result.messages[0] ?? '', /extracted plain text/);
 });
 
@@ -28,8 +28,8 @@ test('a DOCX with a stray field end still converts its text', async () => {
   XLSX.CFB.utils.cfb_add(zip, '/word/document.xml', Buffer.from('<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>'
     + '<w:p><w:r><w:fldChar w:fldCharType="end"/></w:r></w:p><w:p><w:r><w:t>Kept text</w:t></w:r></w:p>'
     + '</w:body></w:document>'));
-  const { html } = await extractDocxInWorker(XLSX.CFB.write(zip, { fileType: 'zip', type: 'buffer' }) as Buffer);
-  assert.match(html, /Kept text/);
+  const { markdown } = await extractDocxInWorker(XLSX.CFB.write(zip, { fileType: 'zip', type: 'buffer' }) as Buffer);
+  assert.match(markdown, /Kept text/);
 });
 
 test('DOCX preparation includes referenced comments and omits embedded image bytes', async () => {
@@ -64,11 +64,11 @@ test('DOCX preparation includes referenced comments and omits embedded image byt
       '</a:graphicData></a:graphic></wp:inline></w:drawing></w:r>' +
       '<w:r><w:t>after image</w:t></w:r><w:r><w:commentReference w:id="0"/></w:r></w:p></w:body></w:document>',
   ));
-  const { html } = await extractDocxInWorker(XLSX.CFB.write(zip, { fileType: 'zip', type: 'buffer' }) as Buffer);
-  assert.match(html, /Before image/);
-  assert.match(html, /after image/);
-  assert.match(html, /Comment .*Remove the customer name/s);
-  assert.doesNotMatch(html, /data:image/i);
-  assert.doesNotMatch(html, /<img\b/i);
-  assert.ok(Buffer.byteLength(html, 'utf8') < 1024);
+  const { markdown } = await extractDocxInWorker(XLSX.CFB.write(zip, { fileType: 'zip', type: 'buffer' }) as Buffer);
+  assert.match(markdown, /Before image/);
+  assert.match(markdown, /after image/);
+  assert.match(markdown, /Comment .*Remove the customer name/s);
+  assert.doesNotMatch(markdown, /data:image/i);
+  assert.doesNotMatch(markdown, /<img\b/i);
+  assert.ok(Buffer.byteLength(markdown, 'utf8') < 1024);
 });

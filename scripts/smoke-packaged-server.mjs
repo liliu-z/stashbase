@@ -361,28 +361,32 @@ async function assertPackagedUserFlow(port, home) {
   if (html?.format !== 'html') throw new Error(`HTML file read failed: ${JSON.stringify(html)}`);
 
   await requestApi(port, 'POST', '/api/files/prepare', { path: 'sources/interview.docx' });
-  const derivedUrl = `/asset-derived/__window/packaged-smoke/${encodePath('sources/interview.docx')}`;
+  const docxReadUrl = `/api/project/file?path=${encodeURIComponent(path.join(workspace, 'sources/interview.docx'))}`;
   const docxDeadline = Date.now() + 20_000;
-  let docxPreview = null;
+  let docxRead = null;
   while (Date.now() < docxDeadline) {
-    docxPreview = await requestText(port, derivedUrl, 2_000);
-    if (docxPreview.ok && docxPreview.statusCode === 200) break;
-    if (docxPreview.statusCode !== 409) {
-      throw new Error(`packaged DOCX preview failed: status=${docxPreview.statusCode} body=${docxPreview.body.slice(0, 1_000)}`);
+    docxRead = await requestText(port, docxReadUrl, 4_000);
+    if (docxRead.ok && docxRead.statusCode === 200) break;
+    if (docxRead.statusCode !== 409) {
+      throw new Error(`packaged DOCX read failed: status=${docxRead.statusCode} body=${docxRead.body.slice(0, 1_000)}`);
     }
     await sleep(100);
   }
-  if (!docxPreview?.ok || docxPreview.statusCode !== 200) {
+  if (!docxRead?.ok || docxRead.statusCode !== 200) {
     const conversionStatus = await requestApi(port, 'GET', '/api/index-status');
     throw new Error(`packaged DOCX conversion did not finish: ${JSON.stringify(conversionStatus)}`);
   }
-  if (!/docx-searchable-token/.test(docxPreview.body)) {
-    throw new Error(`packaged DOCX preview lost fixture content: ${docxPreview.body.slice(0, 1_000)}`);
+  const docxPayload = JSON.parse(docxRead.body);
+  if (docxPayload.format !== 'docx-derived-md') {
+    throw new Error(`packaged DOCX read returned unexpected format: ${JSON.stringify(docxPayload)}`);
   }
-  if (!/stashbase-docx-conversion: complete/.test(docxPreview.body)) {
-    throw new Error('packaged DOCX preview is missing the durable completion marker');
+  if (!/docx-searchable-token/.test(docxPayload.content ?? '')) {
+    throw new Error(`packaged DOCX read lost fixture content: ${String(docxPayload.content ?? '').slice(0, 1_000)}`);
   }
-  if (/\son[a-z]+\s*=/i.test(docxPreview.body)) {
+  if (!/stashbase-docx-conversion: complete/.test(docxPayload.content ?? '')) {
+    throw new Error('packaged DOCX read is missing the durable completion marker');
+  }
+  if (/\son[a-z]+\s*=/i.test(docxPayload.content ?? '')) {
     throw new Error('packaged DOCX preview contains an inline event handler');
   }
   console.log('[smoke] packaged DOCX worker converted a fixture from app.asar');

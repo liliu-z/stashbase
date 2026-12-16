@@ -200,7 +200,7 @@ describe('file tree', () => {
     );
   });
 
-  it('marks rows that need attention and offers Reprocess for marked files and standalone images', async () => {
+  it('marks rows that need attention and offers Reprocess only for marked files', async () => {
     const api = treeApi({
       ...RESEARCH_LISTING,
       files: [
@@ -247,15 +247,11 @@ describe('file tree', () => {
     fireEvent.contextMenu(cancelled, { clientX: 12, clientY: 12 });
     expect(screen.getByRole('menuitem', { name: 'Reprocess' })).not.toBeNull();
 
-    // Standalone images skip automatic OCR on discovery, so their menu still
-    // exposes Reprocess without a failure or cancellation marker.
+    // Standalone images stay original-preview + native Agent vision without
+    // preparation, so their menu does not expose Reprocess.
     const image = screen.getByRole('treeitem', { name: 'chart.png' });
     fireEvent.contextMenu(image, { clientX: 12, clientY: 12 });
-    await user.click(await screen.findByRole('menuitem', { name: 'Reprocess' }));
-    expect(onReprocess).toHaveBeenCalledWith({
-      folderPath: RESEARCH_FOLDER.path,
-      path: 'chart.png',
-    });
+    expect(screen.queryByRole('menuitem', { name: 'Reprocess' })).toBeNull();
 
     const markdown = screen.getByRole('treeitem', { name: 'notes.md' });
     fireEvent.contextMenu(markdown, { clientX: 12, clientY: 12 });

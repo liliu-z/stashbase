@@ -1,7 +1,8 @@
+import fs from 'node:fs';
 import type { ProjectReadWindow } from '../shared/project-files.ts';
 import { readTextSnapshotAsync } from './text-file-transaction.ts';
 import path from 'node:path';
-import { derivedBatchesFor, derivedHtmlFor, derivedNoteFor } from './derived-store.ts';
+import { derivedBatchesFor, derivedNoteFor } from './derived-store.ts';
 import { filesystemPath } from './filesystem-path.ts';
 import { runWithFolderRoot } from './folder.ts';
 import { detectFormat, detectViewerFormat, isKnownBinaryFile } from './format.ts';
@@ -16,6 +17,7 @@ import {
   currentPreparedTextPathAsync,
   ensurePreparedOnDemand,
   preparedTextCandidatePath,
+  requestPreparedOnDemand,
 } from './conversion-dispatch.ts';
 import {
   isActiveDerivedAtBudget,
@@ -185,10 +187,10 @@ async function readWholeProjectFile(rawPath: unknown, page?: ReturnType<typeof s
     if (!format) {
       const viewerFormat = detectViewerFormat(target.folderRel);
       if (viewerFormat === 'pdf') {
-        return readSourceDerivedFile(target.abs, target.folderRoot, target.folderRel, 'pdf');
+        return readSourceDerivedFile(target.abs, target.folderRoot, target.folderRel, 'pdf', signal);
       }
       if (viewerFormat === 'docx') {
-        return readSourceDerivedFile(target.abs, target.folderRoot, target.folderRel, 'docx');
+        return readSourceDerivedFile(target.abs, target.folderRoot, target.folderRel, 'docx', signal);
       }
       if (viewerFormat === 'image') {
         throw routeError(`read_file returns text only; read this image directly at ${target.abs} with native tools if supported.`, 415, 'UNSUPPORTED_FORMAT');
@@ -240,7 +242,7 @@ type UnavailableEvent = Extract<TelemetryEvent, { event: 'prepared_text_unavaila
 /** Classify why prepared text is missing, optionally enqueue on-demand
  *  preparation without blocking the caller, and emit structured telemetry so
  *  native-read fallbacks stay observable. */
-export function observePreparedTextUnavailable(input: {
+function observePreparedTextUnavailable(input: {
   surface: UnavailableEvent['surface'];
   sourceAbs: string;
   folderRoot: string;
@@ -279,6 +281,31 @@ export function observePreparedTextUnavailable(input: {
   return { enqueued };
 }
 
+/** Check whether a prepared Markdown file is currently ready for a native Read
+ *  redirect; when not ready, records structured telemetry and queues on-demand
+ *  preparation without leaking preparation internals into Chat runtimes. */
+export async function hasPreparedTextForNativeRead(input: {
+  sourceAbs: string;
+  folderRoot: string;
+  folderRel: string;
+  sourceFormat: 'pdf' | 'docx';
+  runtime: NonNullable<UnavailableEvent['runtime']>;
+}): Promise<boolean> {
+  if (await currentPreparedTextPathAsync(input.sourceAbs)) return true;
+  const derivedPath = preparedTextCandidatePath(input.sourceAbs, input.folderRel);
+  observePreparedTextUnavailable({
+    surface: 'native_redirect',
+    sourceAbs: input.sourceAbs,
+    folderRoot: input.folderRoot,
+    sourceFormat: input.sourceFormat,
+    derivedExists: Boolean(derivedPath && fs.existsSync(derivedPath)),
+    enqueueOnDemand: true,
+    origin: 'agent',
+    runtime: input.runtime,
+  });
+  return false;
+}
+
 /** Tells the agent whether the scheduler is doing work it can wait for. */
 function preparedTextUnavailable(sourceAbs: string, sourceFormat: 'pdf' | 'docx', enqueuedNow = false): Error {
   const kind = sourceFormat.toUpperCase();
@@ -313,7 +340,6 @@ function publicPreparationReason(sourceAbs: string, lastError?: string): string 
   if (!reason) return 'extraction failed';
   const artifacts = [
     derivedBatchesFor(sourceAbs),
-    derivedHtmlFor(sourceAbs),
     derivedNoteFor(sourceAbs),
   ];
   const paths = new Set([...artifacts, ...artifacts.map((artifact) => path.dirname(artifact))]);
@@ -328,37 +354,62 @@ function publicPreparationReason(sourceAbs: string, lastError?: string): string 
   return reason.slice(0, 160).replace(/\.$/, '');
 }
 
-async function readSourceDerivedFile(
+/** Size ceiling and wait ceiling for fast on-demand `read_file` preparation.
+ *  Files within this size bound wait briefly for interactive extraction before
+ *  falling back to 409 `CONVERSION_NOT_READY`; larger files return immediately
+ *  while keeping background preparation queued. */
+const READ_FILE_WAIT_MAX_BYTES: Record<'pdf' | 'docx', number> = {
+  docx: 15 * 1024 * 1024,
+  pdf: 10 * 1024 * 1024,
+};
+const READ_FILE_WAIT_TIMEOUT_MS = 4_000;
+
+async function waitForPreparationBounded(
+  completion: Promise<void>,
+  timeoutMs: number,
+  signal?: AbortSignal,
+): Promise<'completed' | 'timed-out'> {
+  signal?.throwIfAborted();
+  if (timeoutMs <= 0) return 'timed-out';
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let onAbort: (() => void) | undefined;
+  try {
+    return await new Promise<'completed' | 'timed-out'>((resolve, reject) => {
+      timer = setTimeout(() => resolve('timed-out'), timeoutMs);
+      timer.unref?.();
+      if (signal) {
+        onAbort = () => reject(signal.reason ?? Object.assign(new Error('Aborted'), { name: 'AbortError' }));
+        signal.addEventListener('abort', onAbort, { once: true });
+      }
+      completion.then(
+        () => resolve('completed'),
+        () => resolve('completed'),
+      );
+    });
+  } finally {
+    if (timer) clearTimeout(timer);
+    if (signal && onAbort) signal.removeEventListener('abort', onAbort);
+  }
+}
+
+async function readReadyDerivedMarkdown(
   sourceAbs: string,
-  folderRoot: string,
   folderRel: string,
   sourceFormat: 'pdf' | 'docx',
-): Promise<ProjectFileRead> {
-  const version = await fileStatVersionAsync(folderRel);
-  if (!version) throw routeError('not found', 404, 'FILE_NOT_FOUND');
-  const failUnavailable = (derivedExists: boolean): Error => {
-    const { enqueued } = observePreparedTextUnavailable({
-      surface: 'project_read',
-      sourceAbs,
-      folderRoot,
-      sourceFormat,
-      derivedExists,
-      enqueueOnDemand: true,
-    });
-    return preparedTextUnavailable(sourceAbs, sourceFormat, enqueued);
-  };
+  expectedVersion: string,
+): Promise<{ read: ProjectFileRead } | { derivedExists: boolean; raced?: boolean }> {
   const derivedAbs = preparedTextCandidatePath(sourceAbs, folderRel);
   const derivedVersion = derivedAbs ? await fileAbsoluteStatVersionAsync(derivedAbs) : null;
-  if (!derivedAbs || !derivedVersion) throw failUnavailable(false);
+  if (!derivedAbs || !derivedVersion) return { derivedExists: false };
   let content: string;
   try {
     content = await readUtf8FileBoundedAsync(derivedAbs);
   } catch (err) {
     if ((err as { code?: unknown })?.code === 'FILE_TOO_LARGE') throw err;
-    throw failUnavailable(true);
+    return { derivedExists: true };
   }
   if (await currentPreparedTextPathAsync(sourceAbs, folderRel) !== derivedAbs) {
-    throw failUnavailable(true);
+    return { derivedExists: true };
   }
   // Reading and validating happen across filesystem awaits. The artifact and
   // source that validation certified must still be the ones this read observed.
@@ -367,15 +418,85 @@ async function readSourceDerivedFile(
     fileAbsoluteStatVersionAsync(derivedAbs),
   ]);
   if (!currentSource) throw routeError('not found', 404, 'FILE_NOT_FOUND');
-  if (currentSource !== version || currentDerived !== derivedVersion || isConversionTextUnavailable(sourceAbs)) {
-    throw failUnavailable(Boolean(currentDerived));
+  if (currentSource !== expectedVersion || currentDerived !== derivedVersion) {
+    return { derivedExists: Boolean(currentDerived), raced: true };
+  }
+  if (isConversionTextUnavailable(sourceAbs)) {
+    return { derivedExists: Boolean(currentDerived) };
   }
   return {
-    path: sourceAbs,
-    format: sourceFormat === 'docx' ? 'docx-derived-html' : 'pdf-derived-md',
-    sourceFormat,
-    derived: true,
-    content,
-    version,
+    read: {
+      path: sourceAbs,
+      format: sourceFormat === 'docx' ? 'docx-derived-md' : 'pdf-derived-md',
+      sourceFormat,
+      derived: true,
+      content,
+      version: expectedVersion,
+    },
   };
+}
+
+async function readSourceDerivedFile(
+  sourceAbs: string,
+  folderRoot: string,
+  folderRel: string,
+  sourceFormat: 'pdf' | 'docx',
+  signal?: AbortSignal,
+): Promise<ProjectFileRead> {
+  signal?.throwIfAborted();
+  const version = await fileStatVersionAsync(folderRel);
+  if (!version) throw routeError('not found', 404, 'FILE_NOT_FOUND');
+
+  const initial = await readReadyDerivedMarkdown(sourceAbs, folderRel, sourceFormat, version);
+  if ('read' in initial) return initial.read;
+
+  let derivedExists = initial.derivedExists;
+  let enqueued = false;
+  let requested = false;
+  const maxBytes = READ_FILE_WAIT_MAX_BYTES[sourceFormat];
+  let sourceBytes: number | null = null;
+  try {
+    sourceBytes = (await fs.promises.stat(sourceAbs)).size;
+  } catch { /* handled by version check / fallback below */ }
+
+  if (
+    !initial.raced
+    && sourceBytes !== null
+    && sourceBytes <= maxBytes
+    && !stoppedConversion(sourceAbs)
+    && !isPreparationDiskFull()
+  ) {
+    const demand = requestPreparedOnDemand(sourceAbs, folderRel);
+    requested = true;
+    enqueued = demand.enqueued;
+    if (demand.completion) {
+      const outcome = await waitForPreparationBounded(demand.completion, READ_FILE_WAIT_TIMEOUT_MS, signal);
+      signal?.throwIfAborted();
+      if (outcome === 'completed') {
+        const refreshedVersion = await fileStatVersionAsync(folderRel);
+        if (!refreshedVersion) throw routeError('not found', 404, 'FILE_NOT_FOUND');
+        const retry = await readReadyDerivedMarkdown(sourceAbs, folderRel, sourceFormat, refreshedVersion);
+        if ('read' in retry) return retry.read;
+        derivedExists = retry.derivedExists;
+      }
+    } else {
+      // Background preparation may have finished right between the initial read
+      // and `requestPreparedOnDemand`; re-check once before returning 409.
+      const refreshedVersion = await fileStatVersionAsync(folderRel);
+      if (!refreshedVersion) throw routeError('not found', 404, 'FILE_NOT_FOUND');
+      const retry = await readReadyDerivedMarkdown(sourceAbs, folderRel, sourceFormat, refreshedVersion);
+      if ('read' in retry) return retry.read;
+      derivedExists = retry.derivedExists;
+    }
+  }
+
+  const observation = observePreparedTextUnavailable({
+    surface: 'project_read',
+    sourceAbs,
+    folderRoot,
+    sourceFormat,
+    derivedExists,
+    enqueueOnDemand: !requested,
+  });
+  throw preparedTextUnavailable(sourceAbs, sourceFormat, enqueued || observation.enqueued);
 }

@@ -18,6 +18,7 @@ import {
 } from '@modelcontextprotocol/sdk/types.js';
 import type { ProjectOperations } from '../server/project-operations/index.ts';
 import { parseProjectReadWindow } from '../shared/project-files.ts';
+import { isSpreadsheetPath, viewerFormatOfPath } from '../shared/file-formats.ts';
 import { createHttpProjectOperations } from './project-operations-http.ts';
 import {
   isRetiredSearchMode,
@@ -150,8 +151,12 @@ export function createProjectMcpServer(opts: ProjectMcpServerOptions): Server {
             types: types ?? null,
             top_k: k,
             ...(searchResult.truncated ? { truncated: true } : {}),
+            ...(searchResult.truncatedBy ? { truncated_by: searchResult.truncatedBy } : {}),
             ...(searchResult.skippedUnpreparedCount ? {
               skipped_unprepared_count: searchResult.skippedUnpreparedCount,
+              ...(searchResult.sampleSkippedPaths && searchResult.sampleSkippedPaths.length > 0
+                ? { sample_skipped_paths: searchResult.sampleSkippedPaths }
+                : {}),
               notice: `${searchResult.skippedUnpreparedCount} PDF/DOCX file(s) in this scope are not prepared yet and were skipped by keyword search.`,
             } : {}),
             ...(searchResult.fileMatches && searchResult.fileMatches.length > 0
@@ -261,13 +266,14 @@ function annotateSearchHitsForMcp(hits: unknown[]): unknown[] {
     if (!hit || typeof hit !== 'object' || Array.isArray(hit)) return hit;
     const obj = hit as Record<string, unknown>;
     const fileName = typeof obj.fileName === 'string' ? obj.fileName : '';
-    if (/\.pdf$/i.test(fileName)) {
+    const viewerFormat = viewerFormatOfPath(fileName);
+    if (viewerFormat === 'pdf' || viewerFormat === 'docx') {
       return {
         ...obj,
-        read_hint: 'Use read_file on this PDF path; StashBase returns extracted Markdown when conversion has completed.',
+        read_hint: `Use read_file on this ${viewerFormat.toUpperCase()} path; StashBase returns extracted Markdown when preparation has completed.`,
       };
     }
-    if (/\.(?:xlsx|ods)$/i.test(fileName)) {
+    if (isSpreadsheetPath(fileName)) {
       return {
         ...obj,
         read_hint: 'Use read_file with this path, sheet and range to retrieve the matched cell. Widen the A1 range for context. If present, startLine also aligns with the default Markdown preview.',
@@ -309,11 +315,11 @@ const BUILTIN_TOOLS = [
         'Read a file from StashBase by absolute path ' +
         '(for example `/Users/me/notes/topic/note.md`). Markdown, HTML, JSON, and UTF-8 plain text return source text, ' +
         'including source code, configuration, dotfiles and extensionless files. ' +
-        'PDFs and DOCX return current prepared text. XLSX and ODS workbooks preview visible worksheets as ' +
+        'PDFs and DOCX return extracted Markdown when ready (waiting briefly on small unready files). XLSX and ODS workbooks preview visible worksheets as ' +
         'Markdown tables with sheet names, column letters and row numbers; formula cells show the result ' +
         'saved in the file and are not recalculated. For cells outside the preview, pass sheet and range together, ' +
         'e.g. sheet "Fees", range "B1001:D1010". Read larger areas in batches. Images are visible in ' +
-        '`list_directory` and searchable through OCR evidence, but are not returned as bytes. ' +
+        '`list_directory` and remain original binary files (not returned as bytes; read directly with native vision tools if supported). ' +
         'Files omitted from `list_directory`, including code and dotfiles, can be read by their exact path. ' +
         'Supported legacy HTML and TXT encodings return read-only text. Binary sources and unsupported encodings are refused. ' +
         'Use `offset` and `limit` to read a long file one window at a time instead of ' +
@@ -400,8 +406,7 @@ const BUILTIN_TOOLS = [
       name: 'move_file',
       description:
         'Rename or move a file within the same folder. Keeps note attachment bundles together, ' +
-        'regenerates PDF/image searchable text when needed, optionally cascades Markdown/HTML links, ' +
-        'and replaces the old search index identity.',
+        'migrates prepared PDF/DOCX text when needed, and optionally cascades Markdown/HTML links.',
       inputSchema: {
         type: 'object',
         properties: {
@@ -418,7 +423,7 @@ const BUILTIN_TOOLS = [
         'Delete an ordinary project file by exact absolute path, regardless of extension or contents, ' +
         'including code, configuration, and binary files. Requires deletion authorization; ' +
         'directories and protected paths are refused. Also removes note bundles or ' +
-        'PDF/image derived artifacts owned by that file.',
+        'PDF/DOCX derived artifacts owned by that file.',
       inputSchema: {
         type: 'object',
         properties: {
@@ -430,7 +435,7 @@ const BUILTIN_TOOLS = [
     {
       name: 'search_project',
       description:
-        'Search one registered project by filename and content, including current prepared text for PDFs, DOCX, and images. ' +
+        'Search one registered project by filename and content, including current prepared Markdown for PDFs and DOCX, plus spreadsheets. ' +
         'Content search is exact literal (keyword) matching over the project\'s current files and prepared text, ' +
         'so query with the words, names, identifiers, error codes, or phrases you expect in the text; matching filenames ' +
         'appear in `file_matches` even when file contents do not contain the query. ' +
@@ -441,7 +446,7 @@ const BUILTIN_TOOLS = [
         'A bound Chat cannot override its project. Only external clients can select another registered project per request. ' +
         'The response `folder` reports the effective root. For finer control, `path_prefix` restricts hits to sources ' +
         'starting with that prefix (e.g. "/Users/me/notes/transcripts/"). Each hit returns the absolute file path, ' +
-        'the matching content, and optional heading and source line range. PDF hits include a `read_hint`; use `read_file` on the PDF path to get ' +
+        'the matching content, and optional heading and source line range. PDF and DOCX hits include a `read_hint`; use `read_file` on that path to get ' +
         'extracted Markdown. For XLSX and ODS pass the returned sheet and range to read_file. Read full text documents with `read_file`.',
       inputSchema: {
         type: 'object',
@@ -470,7 +475,7 @@ const BUILTIN_TOOLS = [
             type: 'array',
             description:
               'Optional source file categories. Omit for all types; combine categories to ' +
-              'search notes, PDFs, images, or DOCX files.',
+              'search notes, data tables, PDFs, or DOCX files.',
             items: { type: 'string', enum: [...SEARCH_TYPE_CATEGORIES] },
             uniqueItems: true,
           },

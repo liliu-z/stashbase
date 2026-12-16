@@ -2,17 +2,16 @@
  * Keyword search in Node, without an index.
  *
  * Searches direct text sources from disk (HTML flattened by
- * `htmlToPlaintext`) and the current, complete prepared text of PDF/image/DOCX
- * sources. Matching is literal, smart case, whole word decided after matching,
- * documents in folder-relative path order, with bounded work. Files are read
- * asynchronously and the event loop is yielded between files.
+ * `htmlToPlaintext`) and the current, complete prepared Markdown of PDF/DOCX
+ * sources. Supports quoted exact phrases, multi-term same-document AND,
+ * smart case, whole word, per-file match quotas, and bounded work.
  */
 import fs from 'node:fs';
 import path from 'node:path';
 import { rankFilePaths } from '../../shared/file-match.ts';
 import { collectSourceCandidates } from '../source-walk.ts';
 import { classifyUnpreparedSource, currentPreparedTextPathAsync, preparedTextCandidatePath } from '../conversion-dispatch.ts';
-import { derivedNoteFor, existingDerivedFileNamesAsync } from '../derived-store.ts';
+import { existingDerivedFileNamesAsync } from '../derived-store.ts';
 import { filesystemPath } from '../filesystem-path.ts';
 import { registeredFolderRootsAsync } from '../folder.ts';
 import {
@@ -20,13 +19,16 @@ import {
   isConvertibleSource,
   isDelimitedTextFile,
   isDerivedNoteName,
-  isImageFile,
   isSearchableCandidateName,
   isSpreadsheetFile,
 } from '../format.ts';
 import { htmlToPlaintextWithLines } from '../html-plaintext.ts';
 import { createEventLoopYielder, isRetrievalEligiblePath, MAX_INDEXABLE_BYTES } from '../indexable.ts';
-import { spreadsheetSearchRows } from '../spreadsheet-preview.ts';
+import {
+  cachedCompleteSpreadsheetByStat,
+  searchCachedSpreadsheetWorkbook,
+  spreadsheetSearchRows,
+} from '../spreadsheet-preview.ts';
 import type { PreparedTextUnavailableReason } from '../../shared/protocols/http/telemetry.ts';
 import type { KeywordHitFile, ProjectFileMatch } from '../../shared/search-results.ts';
 import { decodeDirectTextBytes } from '../text-decoding.ts';
@@ -58,7 +60,6 @@ export interface ExactSearchDiagnostics {
     too_large: number;
     decode_error: number;
     empty_file: number;
-    un_ocred_images: number;
     unsupported_files: number;
   };
 }
@@ -87,6 +88,9 @@ export const GREP_BUDGET = {
   maxBytes: 64 * 1024 * 1024,
   maxFileBytes: 5 * 1024 * 1024,
   maxMatches: 500,
+  /** Cap matches collected per single file so one dense file early in path
+   *  order cannot exhaust `maxMatches` and starve later folders. */
+  maxMatchesPerFile: 50,
 } as const;
 
 const SNIPPET_MAX_CHARS = 240;
@@ -108,6 +112,178 @@ function isWordCharacter(character: string | undefined): boolean {
 function escapeRegExp(text: string): string {
   // Only syntax characters may be escaped in a `u` pattern.
   return text.replace(/[\\^$.*+?()[\]{}|/]/g, '\\$&');
+}
+
+interface ParsedSearchQuery {
+  /** Original trimmed query (or unquoted single phrase when wrapped in quotes). */
+  exactPhrase: string;
+  /** True when the user explicitly quoted phrases (`"..."`). */
+  hasQuotes: boolean;
+  /** Distinct AND terms parsed from quoted phrases and whitespace-separated tokens. */
+  terms: string[];
+}
+
+/** Parse quoted phrases (`"exact phrase"`) and whitespace-separated AND terms.
+ *  A single unquoted token or a single quoted phrase has `terms.length === 1`. */
+function parseSearchQuery(raw: string): ParsedSearchQuery {
+  const trimmed = raw.trim();
+  const terms: string[] = [];
+  let hasQuotes = false;
+  const seen = new Set<string>();
+  const tokenPattern = /"([^"]+)"|(\S+)/gu;
+  for (const match of trimmed.matchAll(tokenPattern)) {
+    const quoted = match[1];
+    const bare = match[2];
+    if (quoted !== undefined) hasQuotes = true;
+    const value = (quoted ?? bare ?? '').trim();
+    if (!value) continue;
+    const key = value.toLowerCase();
+    if (!seen.has(key)) {
+      seen.add(key);
+      terms.push(value);
+    }
+  }
+  const exactPhrase = hasQuotes && terms.length === 1 ? terms[0]! : trimmed;
+  return {
+    exactPhrase,
+    hasQuotes,
+    terms: terms.length > 0 ? terms : [trimmed],
+  };
+}
+
+/** Match a literal phrase, optionally tolerating PDF soft line-wraps and
+ *  hyphenation (`foo-\nbar` / `foo\nbar`) across whitespace in the phrase. */
+function phraseMatches(
+  text: string,
+  phrase: string,
+  options: { caseStrict: boolean; wholeWord: boolean; softLineBreaks?: boolean },
+  limit: number,
+): Array<[number, number]> {
+  if (!options.softLineBreaks || !/\s/u.test(phrase)) {
+    return literalMatches(text, phrase, options, limit);
+  }
+  const parts = phrase.trim().split(/\s+/u).filter(Boolean).map(escapeRegExp);
+  if (parts.length <= 1) return literalMatches(text, phrase, options, limit);
+  const sensitive = options.caseStrict || UPPERCASE.test(phrase);
+  const pattern = new RegExp(parts.join('(?:-?\\r?\\n[ \\t]*|[ \\t]+)'), sensitive ? 'gu' : 'giu');
+  const found: Array<[number, number]> = [];
+  for (const match of text.matchAll(pattern)) {
+    const start = match.index;
+    const end = start + match[0].length;
+    if (options.wholeWord) {
+      const before = start > 0 ? String.fromCodePoint(text.codePointAt(previousCodePointIndex(text, start))!) : undefined;
+      const after = end < text.length ? String.fromCodePoint(text.codePointAt(end)!) : undefined;
+      if (isWordCharacter(before) || isWordCharacter(after)) continue;
+    }
+    found.push([start, end]);
+    if (found.length >= limit) break;
+  }
+  return found;
+}
+
+/** Find matches for a parsed query in one document:
+ *  - Single-term or exact-phrase match wins first (preserving single highlight spans).
+ *  - Multi-term queries fall back to same-document AND across all terms,
+ *    prioritizing lines where multiple terms co-occur. */
+function documentQueryMatches(
+  text: string,
+  parsed: ParsedSearchQuery,
+  options: { caseStrict: boolean; wholeWord: boolean; softLineBreaks?: boolean },
+  limit: number,
+): { ranges: Array<[number, number]>; more: boolean } {
+  if (parsed.terms.length <= 1) {
+    const found = phraseMatches(text, parsed.exactPhrase, options, limit + 1);
+    return { ranges: found.slice(0, limit), more: found.length > limit };
+  }
+  if (!parsed.hasQuotes) {
+    const exact = phraseMatches(text, parsed.exactPhrase, options, limit + 1);
+    if (exact.length > 0) {
+      return { ranges: exact.slice(0, limit), more: exact.length > limit };
+    }
+  }
+  // Multi-term AND: every term must occur at least once in this document.
+  const perTerm: Array<Array<[number, number]>> = [];
+  let anyMore = false;
+  for (const term of parsed.terms) {
+    const hits = phraseMatches(text, term, options, limit + 1);
+    if (hits.length === 0) return { ranges: [], more: false };
+    if (hits.length > limit) anyMore = true;
+    perTerm.push(hits.slice(0, limit));
+  }
+  // Rank lines that contain multiple distinct terms ahead of single-term lines.
+  const lineStarts: number[] = [0];
+  for (const br of text.matchAll(LINE_BREAK)) {
+    lineStarts.push(br.index + br[0].length);
+  }
+  const lineIndexOf = (offset: number): number => {
+    let lo = 0;
+    let hi = lineStarts.length - 1;
+    while (lo < hi) {
+      const mid = (lo + hi + 1) >> 1;
+      if (lineStarts[mid]! <= offset) lo = mid;
+      else hi = mid - 1;
+    }
+    return lo;
+  };
+  const lineTermSet = new Map<number, Set<number>>();
+  const lineRanges = new Map<number, Array<[number, number]>>();
+  perTerm.forEach((hits, termIdx) => {
+    for (const range of hits) {
+      const lineIdx = lineIndexOf(range[0]);
+      let termsOnLine = lineTermSet.get(lineIdx);
+      if (!termsOnLine) {
+        termsOnLine = new Set();
+        lineTermSet.set(lineIdx, termsOnLine);
+      }
+      termsOnLine.add(termIdx);
+      let list = lineRanges.get(lineIdx);
+      if (!list) {
+        list = [];
+        lineRanges.set(lineIdx, list);
+      }
+      list.push(range);
+    }
+  });
+  const orderedLines = [...lineRanges.keys()].sort((a, b) => (
+    (lineTermSet.get(b)?.size ?? 0) - (lineTermSet.get(a)?.size ?? 0) || a - b
+  ));
+  // Ensure at least one representative line per distinct term is included
+  // before filling remaining slots, so one high-frequency term never crowds out
+  // evidence for the other query terms in the same document.
+  const pickedLines: number[] = [];
+  const pickedSet = new Set<number>();
+  const coveredTerms = new Set<number>();
+  for (const lineIdx of orderedLines) {
+    const termsOnLine = lineTermSet.get(lineIdx);
+    if (!termsOnLine) continue;
+    let coversNew = false;
+    for (const t of termsOnLine) {
+      if (!coveredTerms.has(t)) coversNew = true;
+    }
+    if (coversNew) {
+      pickedLines.push(lineIdx);
+      pickedSet.add(lineIdx);
+      for (const t of termsOnLine) coveredTerms.add(t);
+      if (coveredTerms.size >= parsed.terms.length) break;
+    }
+  }
+  for (const lineIdx of orderedLines) {
+    if (!pickedSet.has(lineIdx)) pickedLines.push(lineIdx);
+  }
+  const selected: Array<[number, number]> = [];
+  for (const lineIdx of pickedLines) {
+    const mergedLine = mergeRanges(lineRanges.get(lineIdx) ?? []);
+    for (const range of mergedLine) {
+      if (selected.length >= limit) {
+        anyMore = true;
+        break;
+      }
+      selected.push(range);
+    }
+    if (selected.length >= limit) break;
+  }
+  selected.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  return { ranges: selected, more: anyMore };
 }
 
 /** Non-overlapping literal matches as UTF-16 [start, end) offsets. Whole-word
@@ -276,7 +452,6 @@ async function candidates(
   fileMatches?: ProjectFileMatch[];
   unreadable: boolean;
   derivedFiles: Set<string> | null;
-  unOcredImages: number;
   unsupportedFiles: number;
 }> {
   options.signal?.throwIfAborted();
@@ -314,7 +489,6 @@ async function candidates(
     ? await existingDerivedFileNamesAsync()
     : null;
   options.signal?.throwIfAborted();
-  let unOcredImages = 0;
   let unsupportedFiles = 0;
   const maybeYield = createEventLoopYielder();
   for (const rawAbsolute of paths) {
@@ -342,12 +516,6 @@ async function candidates(
       continue;
     }
     if (!isRetrievalEligiblePath(relative)) continue;
-    // Standalone images are only OCR'd on demand; skip un-OCR'd images in O(1)
-    // before stat calls so photo/asset drives never slow search.
-    if (isImageFile(rawAbsolute) && !derivedFiles?.has(path.basename(derivedNoteFor(rawAbsolute)))) {
-      unOcredImages += 1;
-      continue;
-    }
     const kind: Candidate['kind'] = isConvertibleSource(rawAbsolute)
       ? 'convertible'
       : isSpreadsheetFile(rawAbsolute)
@@ -362,7 +530,7 @@ async function candidates(
   const fileMatches = includeFileMatches
     ? rankFilePaths(fileMatchCandidates, (item) => item.path, query, { limit: options.fileMatchLimit ?? 20 })
     : undefined;
-  return { list, fileMatches, unreadable, derivedFiles, unOcredImages, unsupportedFiles };
+  return { list, fileMatches, unreadable, derivedFiles, unsupportedFiles };
 }
 
 interface ReadScratch {
@@ -454,16 +622,7 @@ async function searchableText(
   if (candidate.kind === 'convertible') {
     const prepared = await currentPreparedTextPathAsync(candidate.absolute, candidate.absolute);
     if (!prepared) return { kind: 'skip', reason: 'unprepared' };
-    if (/\.html?$/i.test(prepared)) {
-      // DOCX: the projection is the body text of the prepared HTML, retaining
-      // original prepared-HTML line numbers so read_file offsets match.
-      const { bytes, size } = await readBounded(prepared, MAX_INDEXABLE_BYTES, scratch);
-      if (size === 0) return { kind: 'skip', reason: 'empty_file' };
-      if (size > MAX_INDEXABLE_BYTES) return { kind: 'skip', reason: 'too_large' };
-      const extracted = htmlToPlaintextWithLines(bytes.toString('utf8'));
-      return withinBudget(extracted.text, limit, extracted.sourceLines);
-    }
-    // Prepared Markdown is the projection; read only what the budget allows.
+    // All prepared sources (PDF and DOCX) are stored as clean Markdown.
     const { bytes, cut, size } = await readBounded(prepared, limit, scratch);
     if (size === 0) return { kind: 'skip', reason: 'empty_file' };
     if (size > MAX_INDEXABLE_BYTES) return { kind: 'skip', reason: 'too_large' };
@@ -510,7 +669,8 @@ export async function grepFolder(query: string, folderRoot: string, options: Exa
   options.signal?.throwIfAborted();
   const text = query.trim();
   if (!text) return { files: [], totalMatches: 0, truncated: false };
-  const { list, fileMatches, unreadable, derivedFiles, unOcredImages, unsupportedFiles } = await candidates(folderRoot, text, options);
+  const parsedQuery = parseSearchQuery(text);
+  const { list, fileMatches, unreadable, derivedFiles, unsupportedFiles } = await candidates(folderRoot, text, options);
   options.signal?.throwIfAborted();
   const files: KeywordHitFile[] = [];
   const readLineByMatch = new Map<KeywordHitFile['matches'][number], number>();
@@ -526,7 +686,6 @@ export async function grepFolder(query: string, folderRoot: string, options: Exa
     too_large: 0,
     decode_error: 0,
     empty_file: 0,
-    un_ocred_images: unOcredImages,
     unsupported_files: unsupportedFiles,
   };
   const scratch: ReadScratch = { buffer: Buffer.allocUnsafe(0) };
@@ -552,23 +711,52 @@ export async function grepFolder(query: string, folderRoot: string, options: Exa
         break;
       }
       const limit = Math.min(MAX_INDEXABLE_BYTES, GREP_BUDGET.maxBytes - bytesRead);
-      let fileBytes: Buffer;
-      let fileSize: number;
+      const perFileLimit = Math.min(GREP_BUDGET.maxMatchesPerFile, GREP_BUDGET.maxMatches - matchesSeen);
+      let projected: { rows: Awaited<ReturnType<typeof spreadsheetSearchRows>>['rows']; truncated: boolean };
       try {
-        const read = await readBounded(candidate.absolute, limit, scratch);
+        const stat = await fs.promises.stat(candidate.absolute);
         options.signal?.throwIfAborted();
-        if (read.size === 0) {
+        if (stat.size === 0) {
           skippedOther.empty_file += 1;
           continue;
         }
-        if (read.cut) {
+        if (stat.size > limit) {
           truncated = true;
           truncatedBy ??= 'max_file_bytes';
           skippedOther.too_large += 1;
           continue;
         }
-        fileBytes = Buffer.from(read.bytes);
-        fileSize = read.size;
+        const statKey = `${candidate.absolute}:${stat.ino}:${stat.size}:${stat.mtimeMs}:${stat.ctimeMs}`;
+        const cached = cachedCompleteSpreadsheetByStat(statKey);
+        documentsSeen += 1;
+        bytesRead += stat.size;
+        if (cached) {
+          projected = searchCachedSpreadsheetWorkbook(
+            cached.workbook,
+            candidate.relative,
+            parsedQuery.exactPhrase,
+            options,
+            perFileLimit,
+            parsedQuery.hasQuotes ? undefined : parsedQuery.terms,
+          );
+        } else {
+          const read = await readBounded(candidate.absolute, limit, scratch);
+          options.signal?.throwIfAborted();
+          if (read.cut) {
+            truncated = true;
+            truncatedBy ??= 'max_file_bytes';
+            skippedOther.too_large += 1;
+            continue;
+          }
+          const fileBytes = Buffer.from(read.bytes);
+          projected = await spreadsheetSearchRows(
+            fileBytes,
+            candidate.relative,
+            parsedQuery.exactPhrase,
+            { ...options, statKey, terms: parsedQuery.hasQuotes ? undefined : parsedQuery.terms },
+            perFileLimit,
+          );
+        }
       } catch (error) {
         if (options.signal?.aborted) options.signal.throwIfAborted();
         const code = (error as NodeJS.ErrnoException).code;
@@ -578,29 +766,40 @@ export async function grepFolder(query: string, folderRoot: string, options: Exa
         }
         continue;
       }
-      documentsSeen += 1;
-      bytesRead += fileSize;
-      const projected = await spreadsheetSearchRows(fileBytes, candidate.relative, text, options, GREP_BUDGET.maxMatches - matchesSeen);
       options.signal?.throwIfAborted();
       if (projected.truncated) {
         truncated = true;
-        truncatedBy ??= 'max_file_bytes';
+        truncatedBy ??= projected.rows.length >= perFileLimit ? 'max_matches' : 'max_file_bytes';
       }
       const fileMatches: KeywordHitFile['matches'] = [];
       let fileCount = 0;
       for (const entry of projected.rows) {
-        const allowed = GREP_BUDGET.maxMatches - matchesSeen;
+        const allowed = Math.min(perFileLimit - fileCount, GREP_BUDGET.maxMatches - matchesSeen);
         if (allowed <= 0) {
           truncated = true;
           truncatedBy ??= 'max_matches';
           break;
         }
-        const found = literalMatches(entry.text, text, options, allowed + 1);
-        if (found.length > allowed) {
-          truncated = true;
-          truncatedBy ??= 'max_matches';
+        const exactFound = literalMatches(entry.text, parsedQuery.exactPhrase, options, allowed + 1);
+        let kept: Array<[number, number]>;
+        if (exactFound.length > 0) {
+          if (exactFound.length > allowed) {
+            truncated = true;
+            truncatedBy ??= 'max_matches';
+          }
+          kept = exactFound.slice(0, allowed);
+        } else {
+          const termRanges: Array<[number, number]> = [];
+          for (const term of parsedQuery.terms) {
+            termRanges.push(...literalMatches(entry.text, term, options, allowed));
+          }
+          const merged = mergeRanges(termRanges);
+          if (merged.length > allowed) {
+            truncated = true;
+            truncatedBy ??= 'max_matches';
+          }
+          kept = merged.slice(0, allowed);
         }
-        const kept = found.slice(0, allowed);
         if (kept.length === 0) continue;
         matchesSeen += kept.length;
         fileCount += kept.length;
@@ -633,15 +832,13 @@ export async function grepFolder(query: string, folderRoot: string, options: Exa
     }
     if (outcome.kind === 'skip') {
       if (outcome.reason === 'unprepared') {
-        if (!isImageFile(candidate.absolute)) {
-          skippedUnpreparedTotal += 1;
-          const derivedCandidate = preparedTextCandidatePath(candidate.absolute, candidate.relative);
-          const derivedExists = Boolean(derivedCandidate && derivedFiles?.has(path.basename(derivedCandidate)));
-          const gap = classifyUnpreparedSource(candidate.absolute, folderRoot, derivedExists);
-          skippedByReason[gap.reason] = (skippedByReason[gap.reason] ?? 0) + 1;
-          if (sampleSkippedPaths.length < 5) {
-            sampleSkippedPaths.push({ path: candidate.relative, reason: gap.reason });
-          }
+        skippedUnpreparedTotal += 1;
+        const derivedCandidate = preparedTextCandidatePath(candidate.absolute, candidate.relative);
+        const derivedExists = Boolean(derivedCandidate && derivedFiles?.has(path.basename(derivedCandidate)));
+        const gap = classifyUnpreparedSource(candidate.absolute, folderRoot, derivedExists);
+        skippedByReason[gap.reason] = (skippedByReason[gap.reason] ?? 0) + 1;
+        if (sampleSkippedPaths.length < 5) {
+          sampleSkippedPaths.push({ path: candidate.relative, reason: gap.reason });
         }
       } else {
         skippedOther[outcome.reason] += 1;
@@ -661,19 +858,24 @@ export async function grepFolder(query: string, folderRoot: string, options: Exa
       truncatedBy ??= 'max_file_bytes';
     }
     if (source.text !== null) {
-      const allowed = GREP_BUDGET.maxMatches - matchesSeen;
-      const found = literalMatches(source.text, text, options, allowed + 1);
-      if (found.length > allowed) {
+      const isPdf = candidate.kind === 'convertible' && /\.pdf$/i.test(candidate.relative);
+      const allowed = Math.min(GREP_BUDGET.maxMatchesPerFile, GREP_BUDGET.maxMatches - matchesSeen);
+      const { ranges: kept, more } = documentQueryMatches(
+        source.text,
+        parsedQuery,
+        { ...options, softLineBreaks: isPdf },
+        allowed,
+      );
+      if (more) {
         truncated = true;
         truncatedBy ??= 'max_matches';
       }
-      const kept = found.slice(0, allowed);
       matchesSeen += kept.length;
       if (kept.length > 0) {
         const { matches, count } = matchesByLine(
           source.text,
           mergeRanges(kept),
-          candidate.kind === 'convertible' && /\.pdf$/i.test(candidate.relative),
+          isPdf,
           source.sourceLines,
         );
         if (count > 0) files.push({ path: candidate.relative, matches, totalMatches: count });

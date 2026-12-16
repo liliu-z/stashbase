@@ -28,7 +28,6 @@ class FakeWorker {
 }
 
 const resource = {
-  fallbackUrl: 'http://127.0.0.1:8090/asset-derived/report.docx?v=one',
   kind: 'docx' as const,
   url: 'http://127.0.0.1:8090/asset/report.docx?v=one',
   version: 'one',

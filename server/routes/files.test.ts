@@ -297,14 +297,13 @@ test("folder-scoped browser assets load without a window header", async () => {
   }
 });
 
-test("folder-scoped DOCX fallback remains reachable without an active folder", async () => {
+test("retired /asset-derived route returns 404 even for folder-scoped DOCX paths", async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "stashbase-folder-docx-fallback-"));
   fs.writeFileSync(path.join(root, "viewer.docx"), Buffer.from("PK fixture", "utf8"));
   await openProjectFolder(root);
   clearCurrentFolder();
 
   const app = express();
-  app.use("/asset-derived", requireFolder);
   mount(app);
   const server = http.createServer(app);
   server.listen(0, "127.0.0.1");
@@ -320,13 +319,7 @@ test("folder-scoped DOCX fallback remains reachable without an active folder", a
     const response = await fetch(
       `http://127.0.0.1:${address.port}/asset-derived/__folder/${folderToken}/viewer.docx`,
     );
-    assert.equal(response.status, 409);
-    assert.match(await response.text(), /Preparing document preview/u);
-
-    const unscoped = await fetch(
-      `http://127.0.0.1:${address.port}/asset-derived/viewer.docx`,
-    );
-    assert.equal(unscoped.status, 412);
+    assert.equal(response.status, 404);
   } finally {
     await new Promise<void>((resolve) => server.close(() => resolve()));
     clearCurrentFolder();

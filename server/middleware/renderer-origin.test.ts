@@ -27,7 +27,7 @@ test('renderer origin policy allows the exact app origin and answers preflight',
     res.setHeader('x-stashbase-file-version', 'fixture-version');
     res.json({ ok: true });
   });
-  app.all(['/asset/font.woff2', '/asset-derived/document.html', '/pdfjs-assets/worker.mjs'], (_req, res) => res.send('resource'));
+  app.all(['/asset/font.woff2', '/pdfjs-assets/worker.mjs'], (_req, res) => res.send('resource'));
 
   let server: HttpServer | undefined = app.listen(0, '127.0.0.1');
   t.after(async () => {
@@ -82,7 +82,7 @@ test('renderer origin policy allows the exact app origin and answers preflight',
     error: 'cross-origin request rejected',
   });
 
-  for (const resource of ['/asset/font.woff2', '/asset-derived/document.html', '/pdfjs-assets/worker.mjs']) {
+  for (const resource of ['/asset/font.woff2', '/pdfjs-assets/worker.mjs']) {
     for (const method of ['GET', 'HEAD']) {
       const response = await fetch(baseUrl + resource, { method, headers: { Origin: 'null' } });
       assert.equal(response.status, 200);

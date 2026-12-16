@@ -11,7 +11,7 @@ import { HTTP_REQUEST_ID_HEADER, httpDiagnosticRoute, validHttpRequestId } from 
 import { shellOperation } from './default-agent-permissions.ts';
 
 /** One fixed feature name, never a dynamic route, query, body, or file path. */
-const FEATURES = new Set(['account', 'agents', 'agent', 'project', 'upload', 'asset', 'asset-derived', 'appearance', 'attach', 'files',
+const FEATURES = new Set(['account', 'agents', 'agent', 'project', 'upload', 'asset', 'appearance', 'attach', 'files',
   'folders', 'gallery', 'github', 'index-status', 'mcp', 'preparation', 'projects', 'search', 'sync', 'terminal',
   'keyword-search', 'local-components', 'turn-changes', 'updates', 'workspace-preferences', 'scheduled-tasks']);
 
@@ -27,7 +27,7 @@ export function httpErrorReporting(service = telemetry, options: { slowRequestMs
   // request. Telemetry also applies its shared observation admission budget.
   let observedRequests = 0;
   return (req, res, next) => {
-    const asset = /^\/(asset|asset-derived)\//.exec(req.path)?.[1];
+    const asset = /^\/(asset)\//.exec(req.path)?.[1];
     const feature = asset ?? req.path.split('/')[2] ?? '';
     if ((!asset && !req.path.startsWith('/api/')) || feature === 'telemetry' || feature === 'log') { next(); return; }
     const turnId = req.header('x-stashbase-agent-turn-id');

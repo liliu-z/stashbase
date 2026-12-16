@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { GREP_BUDGET, grepFolder, literalMatches } from './grep.ts';
+import { derivedNoteFor } from '../derived-store.ts';
 
 const plain = { caseStrict: false, wholeWord: false };
 
@@ -96,7 +97,7 @@ test('HTML search line numbers match read_file source line offsets', async (t) =
   assert.equal(slice.content.trim(), '<p>Key finding: <strong>revenue</strong> grew 24%.</p>');
 });
 
-test('scope and type filters apply before the match budget, and the budget stops in path order', async (t) => {
+test('scope and type filters apply before the match budget, and per-file caps prevent one file from starving later folders', async (t) => {
   const many = 'hit '.repeat(300);
   const root = project(t, {
     'a.md': many,
@@ -107,10 +108,14 @@ test('scope and type filters apply before the match budget, and the budget stops
     'node_modules/f.md': 'hit',
   });
   const all = await grepFolder('hit', root, plain);
-  // 300 from a.md, then b.md is cut at the 500-match budget; c.md is not read.
+  // Each dense file caps at maxMatchesPerFile (50), so c.md and sub/d.txt are still searched.
   assert.equal(all.truncated, true);
   assert.equal(GREP_BUDGET.maxMatches, 500);
-  assert.deepEqual(all.files.map((file) => [file.path, file.totalMatches]), [['a.md', 300], ['b.md', 200]]);
+  assert.equal(GREP_BUDGET.maxMatchesPerFile, 50);
+  assert.deepEqual(
+    all.files.map((file) => [file.path, file.totalMatches]),
+    [['a.md', 50], ['b.md', 50], ['c.md', 50], ['sub/d.txt', 1]],
+  );
 
   const scoped = await grepFolder('hit', root, { ...plain, pathPrefix: path.join(root, 'sub') });
   assert.deepEqual(scoped.files.map((file) => file.path), ['sub/d.txt']);
@@ -118,6 +123,37 @@ test('scope and type filters apply before the match budget, and the budget stops
   const typed = await grepFolder('hit', root, { ...plain, extensions: ['.txt'] });
   assert.deepEqual(typed.files.map((file) => file.path), ['sub/d.txt']);
   await assert.rejects(grepFolder('hit', root, { ...plain, pathPrefix: os.tmpdir() }), /outside the bound folder/);
+});
+
+test('multi-term AND matches co-occurring terms while quoted phrases require exact adjacency', async (t) => {
+  const root = project(t, {
+    'both.md': 'Contract review notes.\nThe penalty clause applies after 30 days.\n',
+    'exact.md': 'Contract penalty applies immediately.\n',
+    'only-one.md': 'Contract review notes only.\n',
+  });
+  const multi = await grepFolder('contract penalty', root, plain);
+  assert.deepEqual(multi.files.map((file) => file.path), ['both.md', 'exact.md']);
+  // Exact phrase match preserves a single highlight range covering the whole phrase.
+  const exactFile = multi.files.find((file) => file.path === 'exact.md');
+  assert.equal(exactFile?.matches[0]?.ranges.length, 1);
+  assert.deepEqual(exactFile?.matches[0]?.ranges[0], [0, 16]);
+
+  const quoted = await grepFolder('"contract penalty"', root, plain);
+  assert.deepEqual(quoted.files.map((file) => file.path), ['exact.md']);
+});
+
+test('PDF prepared Markdown tolerates soft line wraps and hyphenation in phrase search', async (t) => {
+  const root = project(t, { 'scan.pdf': '%PDF-1.4\n' });
+  const pdfAbs = path.join(root, 'scan.pdf');
+  fs.utimesSync(pdfAbs, 100, 100);
+  const derived = derivedNoteFor(pdfAbs);
+  fs.mkdirSync(path.dirname(derived), { recursive: true });
+  fs.writeFileSync(derived, '# Page 1\n\nquarterly\nrevenue forecast\n<!-- stashbase-pdf-conversion: complete -->\n');
+  t.after(() => fs.rmSync(derived, { force: true }));
+
+  const res = await grepFolder('"quarterly revenue"', root, plain);
+  assert.deepEqual(res.files.map((file) => file.path), ['scan.pdf']);
+  assert.equal(res.files[0]?.matches[0]?.pdfPage, 1);
 });
 
 test('newly written text is searchable at once, and an aborted search stops', async (t) => {

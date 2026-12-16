@@ -204,6 +204,10 @@ export class ConversionScheduler {
     return this.tasks.has(this.identity(key));
   }
 
+  getCompletion(key: string): Promise<void> | null {
+    return this.tasks.get(this.identity(key))?.completion ?? null;
+  }
+
   hasUnder(prefix: string): boolean {
     for (const task of this.tasks.values()) {
       if (this.paths.contains(prefix, task.key)) return true;

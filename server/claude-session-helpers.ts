@@ -24,9 +24,7 @@ import {
   type AgentServerEvent,
   type AgentSkill,
 } from './agent-contract.ts';
-import { currentPreparedTextPathAsync, preparedTextCandidatePath } from './conversion-dispatch.ts';
-import { observePreparedTextUnavailable } from './project-file-reader.ts';
-import fs from 'node:fs';
+import { hasPreparedTextForNativeRead } from './project-file-reader.ts';
 import { filesystemPath } from './filesystem-path.ts';
 import { registeredRootForAbs } from './folder.ts';
 import { detectViewerFormat } from './format.ts';
@@ -256,28 +254,25 @@ export async function nativeDerivedReadRedirect(
   const sourceFormat = agentReadableDerivedFormat(rel);
   if (!sourceFormat) return null;
   // A workbook is parsed when read, so it has no prepared file to wait for.
-  if (sourceFormat !== 'xlsx' && sourceFormat !== 'ods' && !await currentPreparedTextPathAsync(abs)) {
-    const derivedPath = preparedTextCandidatePath(abs, rel);
-    observePreparedTextUnavailable({
-      surface: 'native_redirect',
+  if (
+    sourceFormat !== 'xlsx'
+    && sourceFormat !== 'ods'
+    && !await hasPreparedTextForNativeRead({
       sourceAbs: abs,
       folderRoot,
+      folderRel: rel,
       sourceFormat,
-      derivedExists: Boolean(derivedPath && fs.existsSync(derivedPath)),
-      enqueueOnDemand: true,
-      origin: 'agent',
       runtime: 'claude',
-    });
+    })
+  ) {
     return null;
   }
   const key = filesystemPath.identity(abs);
   if (alreadyRedirected.has(key)) return null;
   alreadyRedirected.add(key);
-  const textKind = sourceFormat === 'docx'
-    ? 'derived HTML'
-    : sourceFormat === 'xlsx' || sourceFormat === 'ods'
-      ? 'worksheet tables'
-      : 'extracted Markdown';
+  const textKind = sourceFormat === 'xlsx' || sourceFormat === 'ods'
+    ? 'worksheet tables'
+    : 'extracted Markdown';
   return {
     behavior: 'deny',
     message: `StashBase has ${textKind} ready for this ${sourceFormat.toUpperCase()}. Use mcp__stashbase__read_file with {"path":"${abs}"} to read that agent-readable text. If read_file cannot read it or you specifically need the original source file, call native Read again.`,

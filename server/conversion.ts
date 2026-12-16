@@ -1,6 +1,6 @@
 /**
  * Shared "unstructured source → extracted structured text" plumbing for
- * PDFs (`pdf_extract.py`), images (`ocr_extract.py`), and DOCX (`mammoth`).
+ * PDFs (`pdf_extract.py`) and DOCX (`mammoth` → Markdown).
  * Each extracts the file's useful text into an AppData-derived representation
  * that becomes the text layer for search. PDFs/DOCX also use that layer
  * for Agent text reading. Materialized to disk — unlike HTML's in-memory transform
@@ -55,7 +55,9 @@ import {
   derivedDir,
   enforceDerivedStoreBudget,
   noteDerivedAccess,
+  publishDerivedBlobAsync,
   registerDerivedSource,
+  tryRestoreDerivedFromBlobAsync,
   type DerivedBudgetResult,
 } from './derived-store.ts';
 import {
@@ -97,6 +99,9 @@ export interface ConversionSpec {
   lane: ConversionLane;
   /** Initial relative cost within one urgency tier. Lower runs first. */
   cost: number;
+  /** Optional per-file cost estimator (e.g. from file size) so smaller files
+   *  run ahead of large ones within the same urgency tier. */
+  estimateCost?: (absPath: string) => number;
   /** Does this filename look like a convertible source? */
   matches: (name: string) => boolean;
   /** The AppData derived-note path for a source file. */
@@ -446,9 +451,8 @@ function preparedTextSizeError(noteAbs: string): string | null {
     : `extracted text could not be read: ${error}`;
 }
 
-function specFormat(spec: ConversionSpec): 'pdf' | 'docx' | 'image' {
+function specFormat(spec: ConversionSpec): 'pdf' | 'docx' {
   if (spec.kind === 'docx_extract') return 'docx';
-  if (spec.kind === 'ocr_extract') return 'image';
   return 'pdf';
 }
 
@@ -486,6 +490,7 @@ async function executeConversion(
   spec: ConversionSpec,
   context: ConversionRunContext,
   retryFromVersion?: string,
+  bypassBlobCache = false,
 ): Promise<ConversionOutcome> {
   const { signal } = context;
   markInFlight(sourcePath);
@@ -529,6 +534,31 @@ async function executeConversion(
         markFailed(sourcePath, unavailableMessage);
         recordWaveOutcome(sourcePath, spec, 'failed', { workMs: Date.now() - t0, lastError: unavailableMessage });
       }
+      return 'settled';
+    }
+    // Fast path: if an identical file was already extracted under another path
+    // (rename, folder move, or duplicate across projects), restore from the
+    // content-addressed blob cache without spawning the extractor.
+    const candidateNoteAbs = spec.derivedNote(absPath);
+    if (
+      !bypassBlobCache
+      && retryFromVersion === undefined
+      && await tryRestoreDerivedFromBlobAsync(absPath, candidateNoteAbs)
+      && derivedIsComplete(spec, absPath, candidateNoteAbs)
+      && !hasNoExtractableText(candidateNoteAbs)
+      && preparedTextSizeError(candidateNoteAbs) === null
+    ) {
+      let extractedBytes = 0;
+      try { extractedBytes = fs.statSync(candidateNoteAbs).size; } catch { /* best effort */ }
+      log.info(`${spec.kind}: restored from blob cache in ${Date.now() - t0}ms (${path.basename(candidateNoteAbs)})`);
+      markDone(sourcePath);
+      noteDerivedAccess(absPath);
+      recordWaveOutcome(sourcePath, spec, 'succeeded', {
+        workMs: Date.now() - t0,
+        sourceBytes: startedWith?.size,
+        extractedBytes,
+      });
+      maybeEnforceDerivedBudget(sourcePath, candidateNoteAbs);
       return 'settled';
     }
     if (spec.extractor) {
@@ -618,6 +648,7 @@ async function executeConversion(
     }
     let extractedBytes = 0;
     try { extractedBytes = fs.statSync(noteAbs).size; } catch { /* best effort */ }
+    await publishDerivedBlobAsync(absPath, noteAbs);
     markDone(sourcePath);
     noteDerivedAccess(absPath);
     recordWaveOutcome(sourcePath, spec, 'succeeded', {
@@ -694,6 +725,7 @@ function runConversion(
   urgency: ConversionUrgency,
   cost: number,
   retryFromVersion?: string,
+  bypassBlobCache = false,
 ): Promise<void> {
   registerDerivedSource(absPath);
   let rediscoverAfterFinish = false;
@@ -703,7 +735,7 @@ function runConversion(
     urgency,
     cost,
     run: async (context) => {
-      const outcome = await executeConversion(absPath, sourcePath, spec, context, retryFromVersion);
+      const outcome = await executeConversion(absPath, sourcePath, spec, context, retryFromVersion, bypassBlobCache);
       rediscoverAfterFinish = outcome === 'rediscover';
     },
     onSettled: () => {
@@ -712,7 +744,7 @@ function runConversion(
         // Re-check membership and disk state before safely enqueueing the current
         // source; delete/rename and permanently removed folders stay retired.
         if (!existsSync(absPath) || registeredRootForAbs(sourcePath) == null) return;
-        maybeConvert(absPath, spec, { urgency: 'background', cost: spec.cost });
+        maybeConvert(absPath, spec, { urgency: 'background', cost: estimateSpecCost(spec, absPath) });
         return;
       }
       const folderRoot = registeredRootForAbs(sourcePath);
@@ -740,7 +772,7 @@ function runConversion(
 export function maybeConvert(
   absPath: string,
   spec: ConversionSpec,
-  options: { urgency?: ConversionUrgency; cost?: number; retryFailed?: boolean } = {},
+  options: { urgency?: ConversionUrgency; cost?: number; retryFailed?: boolean; bypassBlobCache?: boolean } = {},
 ): Promise<void> | null {
   if (options.urgency === 'interactive') unavailableKinds.delete(spec.kind);
   const sourcePath = sourcePathOf(absPath);
@@ -750,7 +782,9 @@ export function maybeConvert(
       sourcePath,
       spec,
       options.urgency ?? 'background',
-      options.cost ?? spec.cost,
+      options.cost ?? estimateSpecCost(spec, absPath),
+      undefined,
+      options.bypassBlobCache === true,
     );
   }
   if (isPendingOrFailed(sourcePath)) {
@@ -770,7 +804,9 @@ export function maybeConvert(
     sourcePath,
     spec,
     options.urgency ?? 'background',
-    options.cost ?? spec.cost,
+    options.cost ?? estimateSpecCost(spec, absPath),
+    undefined,
+    options.bypassBlobCache === true,
   );
 }
 
@@ -818,10 +854,14 @@ export async function discoverCandidateSources(
   }
 }
 
+function estimateSpecCost(spec: ConversionSpec, absPath: string): number {
+  return spec.estimateCost ? spec.estimateCost(absPath) : spec.cost;
+}
+
 function defaultDiscoveryQueue(spec: ConversionSpec): (absPath: string, retryFromVersion?: string) => void {
   return (abs, retryFromVersion) => {
     const sourcePath = sourcePathOf(abs);
-    runConversion(abs, sourcePath, spec, 'background', spec.cost, retryFromVersion);
+    runConversion(abs, sourcePath, spec, 'background', estimateSpecCost(spec, abs), retryFromVersion);
   };
 }
 
@@ -866,8 +906,20 @@ export function queueBackgroundConversion(
   absPath: string,
   spec: ConversionSpec,
   retryFromVersion?: string,
+  cost?: number,
 ): Promise<void> {
-  return runConversion(absPath, sourcePathOf(absPath), spec, 'background', spec.cost, retryFromVersion);
+  return runConversion(
+    absPath,
+    sourcePathOf(absPath),
+    spec,
+    'background',
+    cost ?? estimateSpecCost(spec, absPath),
+    retryFromVersion,
+  );
+}
+
+export function getConversionCompletion(sourcePath: string): Promise<void> | null {
+  return scheduler.getCompletion(sourcePathOf(sourcePath));
 }
 
 /** Folder-relative paths of every queued or running conversion. */

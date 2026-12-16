@@ -220,7 +220,7 @@ export function beginOrExtendPreparationWave(
 export function recordPreparationFileResult(input: {
   folderRoot: string;
   sourceAbs: string;
-  format: 'pdf' | 'docx' | 'image';
+  format: 'pdf' | 'docx';
   outcome: 'succeeded' | 'failed' | 'cancelled';
   workMs: number;
   sourceBytes?: number;

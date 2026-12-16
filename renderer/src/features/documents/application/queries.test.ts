@@ -72,7 +72,6 @@ describe('document source queries', () => {
 
   it('keys DOCX conversion by the source version inside its document scope', async () => {
     const resource = {
-      fallbackUrl: 'http://127.0.0.1/asset-derived/report.docx?v=v2',
       kind: 'docx' as const,
       url: 'http://127.0.0.1/asset/report.docx?v=v2',
       version: 'v2',

@@ -6,7 +6,75 @@ import { spreadsheetPreviewSchema, spreadsheetViewSchema } from '../shared/proto
 import type { GenericFilePreview, SpreadsheetView } from '../shared/project-files.ts';
 
 type Workbook = Extract<GenericFilePreview, { kind: 'spreadsheet' }>['workbook'];
-const cache = new Map<string, Workbook>();
+interface CachedWorkbookEntry {
+  workbook: Workbook;
+  version: string;
+  estimatedBytes: number;
+  statKey?: string;
+}
+const MAX_WORKBOOK_CACHE_ENTRIES = 64;
+const MAX_WORKBOOK_CACHE_BYTES = 32 * 1024 * 1024;
+const cache = new Map<string, CachedWorkbookEntry>();
+const statKeyToVersion = new Map<string, string>();
+let cacheBytes = 0;
+
+function estimateWorkbookBytes(workbook: Workbook): number {
+  let total = 256;
+  for (const sheet of workbook.sheets) {
+    total += sheet.name.length * 2 + 128;
+    for (const row of sheet.rows) {
+      for (const cell of row) total += cell.length * 2 + 8;
+    }
+  }
+  return total;
+}
+
+function cacheGetByKey(version: string): CachedWorkbookEntry | undefined {
+  const hit = cache.get(version);
+  if (!hit) return undefined;
+  cache.delete(version);
+  cache.set(version, hit);
+  return hit;
+}
+
+function cachePut(version: string, workbook: Workbook, statKey?: string): void {
+  const existing = cache.get(version);
+  if (existing) {
+    cacheBytes -= existing.estimatedBytes;
+    if (existing.statKey && existing.statKey !== statKey) statKeyToVersion.delete(existing.statKey);
+    cache.delete(version);
+  }
+  const estimatedBytes = estimateWorkbookBytes(workbook);
+  const entry: CachedWorkbookEntry = { workbook, version, estimatedBytes, ...(statKey ? { statKey } : {}) };
+  cache.set(version, entry);
+  cacheBytes += estimatedBytes;
+  if (statKey) statKeyToVersion.set(statKey, version);
+  while (cache.size > MAX_WORKBOOK_CACHE_ENTRIES || (cacheBytes > MAX_WORKBOOK_CACHE_BYTES && cache.size > 1)) {
+    const oldestKey = cache.keys().next().value;
+    if (!oldestKey) break;
+    const removed = cache.get(oldestKey);
+    cache.delete(oldestKey);
+    if (removed) {
+      cacheBytes -= removed.estimatedBytes;
+      if (removed.statKey) statKeyToVersion.delete(removed.statKey);
+    }
+  }
+}
+
+/** Return a previously parsed complete workbook preview by `(path, mtimeMs, size)`
+ *  without re-reading the file or recomputing SHA-256 on repeated searches. */
+export function cachedCompleteSpreadsheetByStat(statKey: string): { workbook: Workbook; version: string } | null {
+  const version = statKeyToVersion.get(statKey);
+  if (!version) return null;
+  const hit = cacheGetByKey(version);
+  if (!hit) {
+    statKeyToVersion.delete(statKey);
+    return null;
+  }
+  const partial = hit.workbook.sheets.some((sheet) =>
+    sheet.rows.length < sheet.rowCount || (sheet.rows[0]?.length ?? 0) < sheet.columnCount);
+  return partial ? null : { workbook: hit.workbook, version: hit.version };
+}
 
 export function isSpreadsheetFile(name: string): boolean {
   return isSpreadsheetPath(name);
@@ -80,7 +148,13 @@ function cellPattern({ query, caseSensitive, wholeWord }: Extract<SpreadsheetVie
     caseSensitive || /\p{Uppercase}/u.test(query) ? 'u' : 'iu');
 }
 
-export async function spreadsheetFilePreview(bytes: Buffer, name: string, signal?: AbortSignal, view?: SpreadsheetView): Promise<GenericFilePreview> {
+export async function spreadsheetFilePreview(
+  bytes: Buffer,
+  name: string,
+  signal?: AbortSignal,
+  view?: SpreadsheetView,
+  statKey?: string,
+): Promise<GenericFilePreview> {
   signal?.throwIfAborted();
   if (bytes.subarray(0, COMPOUND_FILE.length).equals(COMPOUND_FILE)) {
     return {
@@ -96,15 +170,18 @@ export async function spreadsheetFilePreview(bytes: Buffer, name: string, signal
       const workbook = await parseWorkbook(bytes, signal, task);
       return { kind: 'spreadsheet', name, size: bytes.length, version, workbook };
     }
-    let workbook = cache.get(version);
-    if (workbook) {
-      cache.delete(version);
-      cache.set(version, workbook);
+    const cached = cacheGetByKey(version);
+    let workbook: Workbook;
+    if (cached) {
+      if (statKey) {
+        cached.statKey = statKey;
+        statKeyToVersion.set(statKey, version);
+      }
+      workbook = cached.workbook;
     } else {
       workbook = await parseWorkbook(bytes, signal);
       signal?.throwIfAborted();
-      if (cache.size >= 32) cache.delete(cache.keys().next().value!);
-      cache.set(version, workbook);
+      cachePut(version, workbook, statKey);
     }
     return { kind: 'spreadsheet', name, size: bytes.length, version, workbook };
   } catch (error) {
@@ -225,24 +302,19 @@ interface SpreadsheetSearchRow {
   text: string;
 }
 
-/** Reuse a complete preview for small books. Otherwise scan visible cells in
- * worker batches. Only matching cells cross the thread boundary. */
-export async function spreadsheetSearchRows(
-  bytes: Buffer,
+/** Search a cached complete workbook directly without re-reading disk bytes. */
+export function searchCachedSpreadsheetWorkbook(
+  workbook: Workbook,
   name: string,
   query: string,
-  options: { caseStrict: boolean; wholeWord: boolean; signal?: AbortSignal },
+  options: { caseStrict: boolean; wholeWord: boolean },
   limit: number,
-): Promise<{ rows: SpreadsheetSearchRow[]; truncated: boolean }> {
-  const { signal } = options;
-  const preview = await spreadsheetFilePreview(bytes, name, signal);
-  if (preview.kind !== 'spreadsheet') return { rows: [], truncated: true };
-  const { workbook } = preview;
-  const pattern = cellPattern({ query, caseSensitive: options.caseStrict, wholeWord: options.wholeWord });
+  terms?: readonly string[],
+): { rows: SpreadsheetSearchRow[]; truncated: boolean } {
+  const effectiveTerms = terms && terms.length > 0 ? terms : [query];
+  const exactPattern = cellPattern({ query, caseSensitive: options.caseStrict, wholeWord: options.wholeWord });
   const rows: SpreadsheetSearchRow[] = [];
   const sheets = new Map(workbook.sheets.map((sheet, index) => [sheet.name, { sheet, index }]));
-  // Most searches have no hit in the opening sample. Only format the Markdown
-  // when a hit actually needs a backwards-compatible line offset there.
   let rowLines: Map<string, number> | undefined;
   const lineFor = (index: number, row: number, column: number) => {
     const sheet = workbook.sheets[index];
@@ -251,33 +323,120 @@ export async function spreadsheetSearchRows(
     rowLines ??= renderSpreadsheetAgentMarkdown(path.basename(name), workbook).rowLines;
     return rowLines.get(`${index}:${row}`);
   };
-  const partial = workbook.sheets.some(sheet =>
-    sheet.rows.length < sheet.rowCount || (sheet.rows[0]?.length ?? 0) < sheet.columnCount);
-  if (partial) {
-    try {
-      const result = await parseWorkbook(bytes, signal, { find: { pattern, limit, locationsOnly: false } });
-      for (const match of result.matches ?? []) {
-        const source = sheets.get(match.sheet);
-        const row = match.row + 1;
-        const readLine = source && lineFor(source.index, row, match.column);
-        rows.push({ ...match, row, column: match.column + 1, readLine });
-      }
-      return { rows, truncated: result.incomplete ?? true };
-    } catch {
-      signal?.throwIfAborted();
-      return { rows, truncated: true };
-    }
-  }
   for (const { sheet, index } of sheets.values()) {
     for (const [r, cells] of sheet.rows.entries()) {
       for (const [c, cell] of cells.entries()) {
         const text = cell.replace(/\r\n|\r|\n/g, ' ').trim();
-        if (!text || !pattern.test(text)) continue;
+        if (!text || !exactPattern.test(text)) continue;
         if (rows.length >= limit) return { rows, truncated: true };
         const row = sheet.firstRow + r + 1;
         rows.push({ sheet: sheet.name, row, column: sheet.firstColumn + c + 1, text, readLine: lineFor(index, row, sheet.firstColumn + c) });
       }
     }
   }
+  if (rows.length > 0 || effectiveTerms.length <= 1) {
+    return { rows, truncated: false };
+  }
+  const patterns = effectiveTerms.map((term) =>
+    cellPattern({ query: term, caseSensitive: options.caseStrict, wholeWord: options.wholeWord }));
+  const seenTerms = new Set<number>();
+  const hitsByRow: Array<{ rowHitCount: number; entries: SpreadsheetSearchRow[] }> = [];
+  for (const { sheet, index } of sheets.values()) {
+    for (const [r, cells] of sheet.rows.entries()) {
+      const rowTerms = new Set<number>();
+      const rowEntries: SpreadsheetSearchRow[] = [];
+      for (const [c, cell] of cells.entries()) {
+        const text = cell.replace(/\r\n|\r|\n/g, ' ').trim();
+        if (!text) continue;
+        let matchedAny = false;
+        for (let t = 0; t < patterns.length; t += 1) {
+          if (patterns[t]!.test(text)) {
+            seenTerms.add(t);
+            rowTerms.add(t);
+            matchedAny = true;
+          }
+        }
+        if (matchedAny) {
+          const row = sheet.firstRow + r + 1;
+          rowEntries.push({ sheet: sheet.name, row, column: sheet.firstColumn + c + 1, text, readLine: lineFor(index, row, sheet.firstColumn + c) });
+        }
+      }
+      if (rowEntries.length > 0) hitsByRow.push({ rowHitCount: rowTerms.size, entries: rowEntries });
+    }
+  }
+  if (seenTerms.size < patterns.length) return { rows: [], truncated: false };
+  hitsByRow.sort((a, b) => b.rowHitCount - a.rowHitCount);
+  for (const group of hitsByRow) {
+    for (const entry of group.entries) {
+      if (rows.length >= limit) return { rows, truncated: true };
+      rows.push(entry);
+    }
+  }
   return { rows, truncated: false };
+}
+
+/** Reuse a complete preview for small books. Otherwise scan visible cells in
+ * worker batches. Only matching cells cross the thread boundary. */
+export async function spreadsheetSearchRows(
+  bytes: Buffer,
+  name: string,
+  query: string,
+  options: { caseStrict: boolean; wholeWord: boolean; signal?: AbortSignal; statKey?: string; terms?: readonly string[] },
+  limit: number,
+): Promise<{ rows: SpreadsheetSearchRow[]; truncated: boolean }> {
+  const { signal, statKey, terms } = options;
+  const preview = await spreadsheetFilePreview(bytes, name, signal, undefined, statKey);
+  if (preview.kind !== 'spreadsheet') return { rows: [], truncated: true };
+  const { workbook } = preview;
+  const partial = workbook.sheets.some(sheet =>
+    sheet.rows.length < sheet.rowCount || (sheet.rows[0]?.length ?? 0) < sheet.columnCount);
+  if (!partial) {
+    return searchCachedSpreadsheetWorkbook(workbook, name, query, options, limit, terms);
+  }
+  const pattern = cellPattern({ query, caseSensitive: options.caseStrict, wholeWord: options.wholeWord });
+  const rows: SpreadsheetSearchRow[] = [];
+  const sheets = new Map(workbook.sheets.map((sheet, index) => [sheet.name, { sheet, index }]));
+  let rowLines: Map<string, number> | undefined;
+  const lineFor = (index: number, row: number, column: number) => {
+    const sheet = workbook.sheets[index];
+    if (!sheet || row <= sheet.firstRow || row > sheet.firstRow + sheet.rows.length ||
+      column < sheet.firstColumn || column >= sheet.firstColumn + (sheet.rows[0]?.length ?? 0)) return;
+    rowLines ??= renderSpreadsheetAgentMarkdown(path.basename(name), workbook).rowLines;
+    return rowLines.get(`${index}:${row}`);
+  };
+  try {
+    const result = await parseWorkbook(bytes, signal, { find: { pattern, limit, locationsOnly: false } });
+    for (const match of result.matches ?? []) {
+      const source = sheets.get(match.sheet);
+      const row = match.row + 1;
+      const readLine = source && lineFor(source.index, row, match.column);
+      rows.push({ ...match, row, column: match.column + 1, readLine });
+    }
+    if (rows.length > 0 || !terms || terms.length <= 1) {
+      return { rows, truncated: result.incomplete ?? true };
+    }
+    const seenCells = new Set<string>();
+    let anyIncomplete = result.incomplete ?? true;
+    for (const term of terms) {
+      const termPattern = cellPattern({ query: term, caseSensitive: options.caseStrict, wholeWord: options.wholeWord });
+      const termRes = await parseWorkbook(bytes, signal, { find: { pattern: termPattern, limit, locationsOnly: false } });
+      if (termRes.incomplete ?? true) anyIncomplete = true;
+      const matches = termRes.matches ?? [];
+      if (matches.length === 0) return { rows: [], truncated: anyIncomplete };
+      for (const match of matches) {
+        const key = `${match.sheet}:${match.row}:${match.column}`;
+        if (seenCells.has(key)) continue;
+        seenCells.add(key);
+        if (rows.length >= limit) return { rows, truncated: true };
+        const source = sheets.get(match.sheet);
+        const row = match.row + 1;
+        const readLine = source && lineFor(source.index, row, match.column);
+        rows.push({ ...match, row, column: match.column + 1, readLine });
+      }
+    }
+    return { rows, truncated: anyIncomplete };
+  } catch {
+    signal?.throwIfAborted();
+    return { rows: [], truncated: true };
+  }
 }

@@ -74,7 +74,7 @@ test('app protocol attaches restrictive CSP to packaged asset responses', async 
   assert.match(csp, /connect-src 'self' http:\/\/127\.0\.0\.1:8090 ws:\/\/127\.0\.0\.1:8090/u);
   assert.equal(
     csp.split('; ').find((directive) => directive.startsWith('frame-src ')),
-    'frame-src http://127.0.0.1:8090/asset/ http://127.0.0.1:8090/asset-derived/',
+    'frame-src http://127.0.0.1:8090/asset/',
   );
   assert.equal(
     csp.split('; ').find((directive) => directive.startsWith('img-src ')),

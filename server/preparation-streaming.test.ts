@@ -76,7 +76,7 @@ test('derived store defaults to 2 GiB and never evicts currently active project 
 });
 
 test('large queue (> threshold) asks before queueing, persists Skip, and resumes on Continue', async (t) => {
-  assert.equal(STREAM_BATCH_SIZE, 200);
+  assert.equal(STREAM_BATCH_SIZE, 100);
   assert.equal(AUTO_PREPARE_PAUSE_THRESHOLD, 1_000);
 
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'stashbase-large-queue-'));
@@ -308,4 +308,31 @@ test('opening a failed PDF retries silently within bounded attempts and skips no
   const now = Date.parse(getFailedConversionRecord(cooling)!.lastAttemptAt);
   assert.equal(prepareConvertibleSource(cooling, cooling, now + OPEN_RETRY_COOLDOWN_MS - 10_000), true);
   assert.equal(isConversionPending(cooling), false);
+});
+
+test('discovery queues DOCX and small PDFs ahead of large scanned PDFs regardless of path order', async (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'stashbase-size-priority-'));
+  t.after(() => {
+    resetPreparationDiagnosticsForTests();
+    resetConversionDispatchForTests();
+    fs.rmSync(root, { recursive: true, force: true });
+  });
+
+  // Alphabetically first file is a 6 MiB large PDF; smaller PDF and DOCX come later alphabetically.
+  const largePdf = path.join(root, 'a-giant-scan.pdf');
+  const smallPdf = path.join(root, 'z-short-memo.pdf');
+  const docx = path.join(root, 'm-notes.docx');
+  fs.writeFileSync(largePdf, Buffer.alloc(6 * 1024 * 1024, 0x25));
+  fs.writeFileSync(smallPdf, '%PDF-1.4\nsmall\n');
+  fs.writeFileSync(docx, 'PK small docx');
+
+  const queued: string[] = [];
+  await discoverConvertibleSources(root, [largePdf, docx, smallPdf], {
+    batchSize: 2,
+    pauseThreshold: 100,
+    queueConversion: (abs) => queued.push(path.basename(abs)),
+  });
+
+  // Batch of 2 takes DOCX first and the small PDF second, deferring the 6 MiB scan to a later wave.
+  assert.deepEqual(queued, ['m-notes.docx', 'z-short-memo.pdf']);
 });

@@ -48,22 +48,19 @@ test('packaged PDF probes wait for an installed component without demanding a do
           assert.equal(launches.length, 1);
           assert.equal(launches[0].args[0], 'pdf');
           assert.equal(launches[0].args[1], '/fixture.pdf');
-          const { IMAGE_SPEC } = await import('./server/image.ts');
           const { errorDiagnostic } = await import('./server/error-diagnostics.ts');
           for (const code of [7, null]) {
             outcome = { code, signal: code === null ? 'SIGTERM' : null,
               stderr: ['native extraction failed token=private-token', 'frame 1', 'frame 2', 'frame 3', 'worker exit'].join(String.fromCharCode(10)) };
-            for (const [spec, file] of [[PDF_SPEC, '/fixture.pdf'], [IMAGE_SPEC, '/fixture.png']]) {
-              await assert.rejects(spec.convert(file), error => {
-                const diagnostic = errorDiagnostic(error);
-                assert.equal(diagnostic.exit_code, code ?? undefined);
-                assert.equal(diagnostic.signal, outcome.signal ?? undefined);
-                assert.match(diagnostic.stderr, /native extraction failed/);
-                assert.doesNotMatch(JSON.stringify(diagnostic), /private-token/);
-                assert.equal(error.name, spec === PDF_SPEC && code === null ? 'TransientConversionError' : 'Error');
-                return true;
-              });
-            }
+            await assert.rejects(PDF_SPEC.convert('/fixture.pdf'), error => {
+              const diagnostic = errorDiagnostic(error);
+              assert.equal(diagnostic.exit_code, code ?? undefined);
+              assert.equal(diagnostic.signal, outcome.signal ?? undefined);
+              assert.match(diagnostic.stderr, /native extraction failed/);
+              assert.doesNotMatch(JSON.stringify(diagnostic), /private-token/);
+              assert.equal(error.name, code === null ? 'TransientConversionError' : 'Error');
+              return true;
+            });
           }
           outcome = {
             code: 1,

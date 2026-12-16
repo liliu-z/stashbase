@@ -10,7 +10,7 @@ import {
   isConversionPending,
   promoteConversion,
 } from '../conversion.ts';
-import { isConvertibleSource, isDocxFile, isImageFile } from '../format.ts';
+import { isConvertibleSource, isDocxFile } from '../format.ts';
 import { clearRecord, stoppedConversion } from '../conversion-status.ts';
 import {
   continueFolderPreparation,
@@ -119,7 +119,7 @@ export async function reprocessFileInFolder(
 
   const reprocess = reprocessConvertibleSource(abs, rel);
   if (reprocess.status === 'queued') {
-    const format = isDocxFile(rel) ? 'docx' : isImageFile(rel) ? 'image' : 'pdf';
+    const format = isDocxFile(rel) ? 'docx' : 'pdf';
     telemetry.capture({
       event: 'preparation_user_action',
       action: 'reprocess',

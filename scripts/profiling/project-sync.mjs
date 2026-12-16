@@ -11,7 +11,7 @@ import { parseArguments, profilingDirectory, sourceRevision } from './harness.mj
 assert.ok(process.execArgv.some((arg) => arg.replaceAll('\\', '/').endsWith('/isolated-home.ts')), 'Use the isolated-home preload.');
 const [
   { DOCX_COMPLETE_MARKER },
-  { derivedHtmlFor, derivedNoteFor, registerDerivedSource },
+  { derivedNoteFor, registerDerivedSource },
   { registerProjectFolderAsync },
   { mount },
   { getFolderSourceCount },
@@ -33,12 +33,11 @@ const output = profilingDirectory('project-sync');
 const scratch = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'stashbase-project-sync-')));
 const root = path.join(scratch, 'Mixed Project');
 const filesPerSection = 40;
-const formats = ['md', 'txt', 'html', 'pdf', 'docx', 'png'];
+const formats = ['md', 'txt', 'html', 'pdf', 'docx'];
 const formatCounts = Object.fromEntries(formats.map((format) => [format, 0]));
 const markers = {
   pdf: '<!-- stashbase-pdf-conversion: complete -->',
   docx: DOCX_COMPLETE_MARKER,
-  png: '<!-- stashbase-ocr-conversion: complete -->',
 };
 
 function createFixture() {
@@ -57,9 +56,8 @@ function createFixture() {
     // original extensions and prepared AppData, without starting extractors.
     fs.writeFileSync(source, `Source fixture ${file}\n`);
     registerDerivedSource(source);
-    const derived = format === 'docx' ? derivedHtmlFor(source) : derivedNoteFor(source);
-    const prepared = format === 'docx' ? `<p>${body}</p>` : body;
-    fs.writeFileSync(derived, `${prepared}\n${markers[format]}\n`);
+    const derived = derivedNoteFor(source);
+    fs.writeFileSync(derived, `${body}\n${markers[format]}\n`);
   }
 }
 

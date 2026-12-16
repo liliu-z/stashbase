@@ -78,13 +78,6 @@ export function matchNoteStem(rel: string): { dir: string; stem: string } | null
 const AUDIO_PATTERN = new RegExp(`\\.(${AUDIO_SOURCE_EXTENSION_ALTERNATION})$`, 'i');
 const CONVERTIBLE_SOURCE_PATTERN = new RegExp(`\\.(${CONVERTIBLE_SOURCE_EXTENSION_ALTERNATION})$`, 'i');
 
-/** True for the image extensions the OCR pipeline handles. Used by the
- *  upload route to decide whether to spawn `ocr_extract.py`, and by the
- *  derived-note remap to probe for an image original. */
-export function isImageFile(name: string): boolean {
-  return fileCapabilitiesForPath(name)?.id === 'image';
-}
-
 export function isDocxFile(name: string): boolean {
   return fileCapabilitiesForPath(name)?.id === 'docx';
 }
@@ -98,8 +91,8 @@ export function isSpreadsheetFile(name: string): boolean {
 }
 
 /** Single source of truth for file names eligible for keyword search discovery
- *  (direct text, convertible PDF/DOCX/on-demand image, CSV/TSV, XLSX/ODS),
- *  derived directly from `FILE_FORMAT_REGISTRY`. */
+ *  (direct text, convertible PDF/DOCX, CSV/TSV, XLSX/ODS), derived directly
+ *  from `FILE_FORMAT_REGISTRY`. */
 export function isSearchableCandidateName(name: string): boolean {
   const capability = fileCapabilitiesForPath(name);
   return capability !== null && capability.searchKind !== 'none';
@@ -124,7 +117,6 @@ const SEARCH_TYPE_EXTENSIONS: Record<SearchTypeCategory, readonly string[]> = {
   notes: extensionsForSearchCategory('notes'),
   data: extensionsForSearchCategory('data'),
   pdf: extensionsForSearchCategory('pdf'),
-  image: extensionsForSearchCategory('image'),
   docx: extensionsForSearchCategory('docx'),
 };
 
@@ -170,9 +162,10 @@ export function detectViewerFormat(name: string): KnownViewerFormat | null {
 const BINARY_EXTENSIONS = new Set([
   '7z', 'a', 'apk', 'app', 'avif', 'bin', 'bmp', 'bz2', 'class',
   'db', 'dll', 'dmg', 'dylib', 'eot', 'exe', 'gif', 'gz', 'heic',
-  'ico', 'jar', 'lib', 'o', 'ods', 'otf', 'pdb', 'ppt', 'pptx', 'psd',
-  'pyc', 'rar', 'sqlite', 'sqlite3', 'tar', 'tif', 'tiff', 'ttf',
-  'wasm', 'woff', 'woff2', 'xls', 'xlsx', 'xz', 'zip',
+  'ico', 'jar', 'jpeg', 'jpg', 'lib', 'o', 'ods', 'otf', 'pdb', 'png',
+  'ppt', 'pptx', 'psd', 'pyc', 'rar', 'sqlite', 'sqlite3', 'tar',
+  'tif', 'tiff', 'ttf', 'wasm', 'webp', 'woff', 'woff2', 'xls',
+  'xlsx', 'xz', 'zip',
 ]);
 
 export function isKnownBinaryFile(name: string): boolean {

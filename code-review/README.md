@@ -32,8 +32,8 @@ diff inspection:
 
 | Layer | Core question | Primary method |
 |---|---|---|
-| **Product** | Is this capability needed, and is there a simpler user model? | Reason from the user task independently before reading existing design docs; challenge legacy assumptions directly. |
-| **Architecture** | Are multiple entries solving the same problem with duplicate rules? | Compare Human UI, Agent, MCP, and scheduled/background callers horizontally against one shared owner. |
+| **Product** | Is this capability needed, and is there a simpler user model? | Reason from the user task independently before reading existing design docs; verify [Core Principles](../AGENTS.md#core-principles-implementation--review) (Human × Agent parity, Extraction = Markdown / Preview = Original, quiet UI vs. explicit Agent signals). |
+| **Architecture** | Are pillars decoupled and owned cleanly? | Verify [Core Principles](../AGENTS.md#core-principles-implementation--review) (Chat · Files · Search decoupling, one-way layer authority, `shared/file-formats.ts`), and compare Human UI, Agent, MCP, and scheduled/background callers horizontally against one shared owner. |
 | **Scenario** | What happens when a user combines two independently working features? | Construct realistic multi-feature sequences and verify them in disposable environments. |
 | **Implementation** | Is the code correct, reliable, and maintainable? | Trace diff, state ownership, concurrency, permissions, cancellation, and recovery. |
 

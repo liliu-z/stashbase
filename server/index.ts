@@ -44,6 +44,7 @@ import { reclaimStaleServerPort } from './stale-lock.ts';
 import { startParentWatchdog } from './parent-watchdog.ts';
 import { logger } from './log.ts';
 import { cancelAllConversions } from './conversion.ts';
+import { flushDerivedManifestSync } from './derived-store.ts';
 import { checkPreparationStorage, closeStateDb } from './state-db.ts';
 import { requireFolder, withWindowContext } from './http.ts';
 import { mount as mountWindowContextRoutes } from './routes/window-context.ts';
@@ -237,8 +238,6 @@ if (!DEV_VITE) {
         req.path.startsWith('/api/') ||
         req.path === '/asset' ||
         req.path.startsWith('/asset/') ||
-        req.path === '/asset-derived' ||
-        req.path.startsWith('/asset-derived/') ||
         req.path === '/mcp'
       ) {
         return next();
@@ -273,7 +272,6 @@ app.use([
   '/api/interactive-notes',
   '/api/reveal',
   '/asset',
-  '/asset-derived',
 ], requireFolder);
 
 // ----- mount routes -------------------------------------------------------
@@ -568,7 +566,10 @@ async function shutdown(reason: string): Promise<void> {
         await closeExtractorRuntime();
         return cancelled;
       },
-      closeStateDb,
+      closeStateDb: () => {
+        flushDerivedManifestSync();
+        closeStateDb();
+      },
       onCancelled: (cancelled) => {
         if (cancelled.length) log.info(`shutdown: cancelled ${cancelled.length} conversion(s)`);
       },
