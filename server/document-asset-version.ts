@@ -39,7 +39,7 @@ export async function documentAssetInfoAsync(name: string): Promise<{ version: s
       }
     },
     onclosetag(tag) {
-      if (tag === 'template') templateDepth--;
+      if (tag === 'template' && templateDepth > 0) templateDepth--;
     },
   }, { decodeEntities: true });
   parser.end(html);

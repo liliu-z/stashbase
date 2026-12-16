@@ -141,7 +141,7 @@ test('inert template bases and assets do not affect the active HTML preview vers
   assert.equal(await version(), before, 'inert template assets must not reload the frame');
   fs.writeFileSync(live, 'window.DATA = "updated";');
   assert.notEqual(await version(), before, 'the live script resolves against the actual document');
-  fs.writeFileSync(board, '<template><base href="../"></template><base href="../styles/">'
+  fs.writeFileSync(board, '</template><template><base href="../"></template><base href="../styles/">'
     + '<link rel="stylesheet" href="shell.css">');
   const withBase = await version();
   fs.writeFileSync(path.join(root, 'styles/shell.css'), 'body { color: green; }');
