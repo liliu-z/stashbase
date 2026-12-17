@@ -9,13 +9,12 @@
  * share the normal save transaction and refuse newer source content.
  *
  * Scope:
- *   - Markdown `[text](url)` and `![alt](url)`.
+ *   - Markdown links and images, including their active reference definitions.
  *   - HTML anchor hrefs and static image, script and link resource URLs.
  *
  * Out of scope (left untouched):
  *   - CSS and JavaScript URL expressions, srcset, and external resources.
- *   - Reference-style markdown links (`[text][id]` + `[id]: url`).
- *     Possible follow-up; project-style docs rarely use this form.
+ *   - Unused and shadowed Markdown definitions.
  *   - External URLs, `mailto:`, fragment-only `#anchor`.
  *
  * Path semantics:
@@ -31,7 +30,7 @@
  *     non-ASCII names, stays as written.
  */
 import path from 'node:path';
-import { fromMarkdown } from 'mdast-util-from-markdown';
+import { fromMarkdown, type Handle, type Token } from 'mdast-util-from-markdown';
 import { decodeHTMLAttribute } from 'entities';
 import { Parser } from 'htmlparser2';
 import { decodeString } from 'micromark-util-decode-string';
@@ -75,7 +74,7 @@ export interface PlanEntry {
   newContent: string;
   /** Exact bytes used to prepare this rewrite. */
   baseVersion: string;
-  /** Number of `<a>` hrefs that changed. */
+  /** Number of destinations that changed, counting each shared definition once. */
   changes: number;
 }
 
@@ -88,9 +87,6 @@ interface LinkMatch {
   href: string;
   /** Destination after markup escapes/entities, before URL percent decoding. */
   target: string;
-  /** Full markup span, confirmed against CommonMark for Markdown links. */
-  markupStart: number;
-  markupEnd: number;
   /** How the destination was written, which decides how a rewrite encodes it. */
   style: LinkStyle;
   /** Browser-loaded URLs resolve against the HTML base, unlike app navigation. */
@@ -101,35 +97,46 @@ interface LinkMatch {
  *  `<`, `>` and line breaks are not. */
 type LinkStyle = 'md' | 'md-angle' | 'html';
 
-/** Match every `[text](url)` and `![alt](url)` and emit the URL span.
- *  The destination is either `<...>` (group 1) or a bare run that may hold
- *  one level of balanced parentheses, as CommonMark allows (group 2). The
- *  optional title may be `"..."`, `'...'` or `(...)` and is preserved by only
- *  capturing the URL portion. Nested brackets in the text part are tolerated
- *  one level deep — good enough for hand-written docs. */
-const MD_LINK =
-  /!?\[(?:[^\[\]]|\[[^\[\]]*\])*\]\([ \t]*(?:<([^<>\n]*)>|((?:[^\s()<]|\([^\s()]*\))(?:[^\s()]|\([^\s()]*\))*))(?:\s+(?:"[^"]*"|'[^']*'|\([^()]*\)))?[ \t]*\)/gd;
-
 function extractMdLinks(content: string): LinkMatch[] {
-  // CommonMark owns recognition: escaped prose and literal examples are
-  // not links. The matcher below only locates destinations in supported forms.
-  const targets = new Map<string, string>();
-  type MarkdownTree = ReturnType<typeof fromMarkdown>;
-  function collect(node: MarkdownTree | MarkdownTree['children'][number]): void {
-    if (node.type === 'link' || node.type === 'image') {
-      const start = node.position?.start.offset;
-      const end = node.position?.end.offset;
-      if (start !== undefined && end !== undefined) targets.set(`${start}:${end}`, node.url);
-    }
+  // mdast keeps the decoded URL and the whole node's position. Capture the
+  // narrower destination token while its owner is still on the parser stack.
+  const spans = new WeakMap<object, Token>();
+  const capture: Handle = function (token) {
+    const owner = this.stack.at(-1);
+    if (owner) spans.set(owner, token);
+  };
+  const tree = fromMarkdown(content, {
+    mdastExtensions: [{ exit: { resourceDestination: capture, definitionDestination: capture } }],
+  });
+
+  type MarkdownNode = typeof tree | (typeof tree.children)[number];
+  const destinations: Extract<MarkdownNode, { url: string }>[] = [];
+  const referenced = new Set<string>();
+  function collect(node: MarkdownNode): void {
+    // An image inside a link precedes the outer link's destination in source.
     if ('children' in node) {
       for (const child of node.children) collect(child);
     }
+    if (node.type === 'linkReference' || node.type === 'imageReference') referenced.add(node.identifier);
+    if (node.type === 'link' || node.type === 'image' || node.type === 'definition') destinations.push(node);
   }
-  collect(fromMarkdown(content));
-  return hrefMatches(content, MD_LINK, ['md-angle', 'md']).flatMap((match) => {
-    const target = targets.get(`${match.markupStart}:${match.markupEnd}`);
-    return target === undefined ? [] : [{ ...match, target }];
-  });
+  collect(tree);
+
+  // micromark skips a leading BOM when counting source offsets.
+  const bom = content.startsWith('\uFEFF') ? 1 : 0;
+  const links: LinkMatch[] = [];
+  for (const node of destinations) {
+    // Consume each referenced identifier at its first definition, even if
+    // that definition is empty or external. Later duplicates are inactive.
+    if (node.type === 'definition' && !referenced.delete(node.identifier)) continue;
+    const span = spans.get(node);
+    if (!span || !node.url) continue;
+    const angle = content[span.start.offset + bom] === '<';
+    const start = span.start.offset + bom + (angle ? 1 : 0);
+    const end = span.end.offset + bom - (angle ? 1 : 0);
+    links.push({ start, end, href: content.slice(start, end), target: node.url, style: angle ? 'md-angle' : 'md' });
+  }
+  return links;
 }
 
 /** HTML owns tag/attribute recognition, so comments, scripts, data-href and
@@ -161,7 +168,6 @@ function extractHtmlLinks(content: string): { links: LinkMatch[]; base?: string 
       const end = start + trimmed.length;
       links.push({
         start, end, href: trimmed, target: asset ? target.replace(/^[\t\n\f\r ]+|[\t\n\f\r ]+$/g, '') : target, style: 'html',
-        markupStart: parser.startIndex, markupEnd: parser.endIndex,
         ...(asset ? { asset: true as const } : {}),
       });
     },
@@ -193,24 +199,6 @@ function assetBaseDirectory(directory: string, base: string | undefined): string
   } catch {
     return null;
   }
-}
-
-/** Each listed capture group is one alternative form of the href; `d` gives
- *  its offsets, and the style at the same position records which form matched. */
-function hrefMatches(content: string, re: RegExp, styles: LinkStyle[]): LinkMatch[] {
-  const out: LinkMatch[] = [];
-  for (const m of content.matchAll(re)) {
-    styles.some((style, index) => {
-      const span = m.indices?.[index + 1];
-      if (!span) return false;
-      out.push({
-        start: span[0], end: span[1], href: m[index + 1], target: m[index + 1], style,
-        markupStart: m.index, markupEnd: m.index + m[0].length,
-      });
-      return true;
-    });
-  }
-  return out;
 }
 
 /** Percent-decode each `/`-separated segment the way the reader does. A
