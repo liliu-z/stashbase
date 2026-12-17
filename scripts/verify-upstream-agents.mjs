@@ -76,6 +76,7 @@ const KNOWN_CLAUDE_NATIVE_TOOLS = new Set([
   'CronCreate', 'CronDelete', 'CronList', 'Monitor',
   'ListMcpResourcesTool', 'ReadMcpResourceTool', 'ListAgents',
   'LSP', 'ScheduleWakeup', 'Sleep', 'RemoteTrigger',
+  'DesignSync', 'PushNotification', 'ReportFindings', 'Workflow',
 ]);
 
 const HIGH_RISK_TOOL_DRIFT_RE = /(?:file|read|write|edit|patch|delete|remove|move|rename|copy|dir|list|glob|grep|search|shell|exec|cmd|bash|terminal|question|ask|prompt|input|web|fetch|http)/i;
@@ -289,9 +290,21 @@ async function checkClaudeFakeGatewayE2E(executable) {
       }
       res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache' });
       const sse = (event, data) => res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+      const emitToolBatch = (msgId, calls) => {
+        sse('message_start', { type: 'message_start', message: { id: msgId, type: 'message', role: 'assistant', model: parsed.model, content: [], stop_reason: null, stop_sequence: null, usage: { input_tokens: 10, output_tokens: 1 } } });
+        calls.forEach((call, index) => {
+          sse('content_block_start', { type: 'content_block_start', index, content_block: { type: 'tool_use', id: call.id, name: call.name, input: {} } });
+          sse('content_block_delta', { type: 'content_block_delta', index, delta: { type: 'input_json_delta', partial_json: JSON.stringify(call.input) } });
+          sse('content_block_stop', { type: 'content_block_stop', index });
+        });
+        sse('message_delta', { type: 'message_delta', delta: { stop_reason: 'tool_use', stop_sequence: null }, usage: { output_tokens: 20 } });
+        sse('message_stop', { type: 'message_stop' });
+      };
       if (mainReqCount === 1) {
-        sse('message_start', { type: 'message_start', message: { id: 'msg_1', type: 'message', role: 'assistant', model: parsed.model, content: [], stop_reason: null, stop_sequence: null, usage: { input_tokens: 10, output_tokens: 1 } } });
-        const calls = [
+        // Turn 1: guard denials + interactive question. Claude 2.1.351+ skips
+        // remaining sibling calls in the same batch after a canUseTool denial,
+        // so the positive workspace Write runs cleanly on Turn 2.
+        emitToolBatch('msg_1', [
           { id: 'toolu_git', name: 'Write', input: { file_path: path.join(dir, '.git', 'HEAD'), content: 'bad' } },
           { id: 'toolu_sb', name: 'Edit', input: { file_path: path.join(dir, '.stashbase', 'state.json'), old_string: 'true', new_string: 'false' } },
           { id: 'toolu_env', name: 'Read', input: { file_path: path.join(dir, '.env') } },
@@ -310,17 +323,14 @@ async function checkClaudeFakeGatewayE2E(executable) {
               }],
             },
           },
+        ]);
+      } else if (mainReqCount === 2) {
+        // Turn 2: ordinary workspace Write in production `auto` mode.
+        emitToolBatch('msg_2', [
           { id: 'toolu_ok', name: 'Write', input: { file_path: path.join(dir, 'out.txt'), content: 'contract_ok' } },
-        ];
-        calls.forEach((call, index) => {
-          sse('content_block_start', { type: 'content_block_start', index, content_block: { type: 'tool_use', id: call.id, name: call.name, input: {} } });
-          sse('content_block_delta', { type: 'content_block_delta', index, delta: { type: 'input_json_delta', partial_json: JSON.stringify(call.input) } });
-          sse('content_block_stop', { type: 'content_block_stop', index });
-        });
-        sse('message_delta', { type: 'message_delta', delta: { stop_reason: 'tool_use', stop_sequence: null }, usage: { output_tokens: 20 } });
-        sse('message_stop', { type: 'message_stop' });
+        ]);
       } else {
-        sse('message_start', { type: 'message_start', message: { id: 'msg_2', type: 'message', role: 'assistant', model: parsed.model, content: [], stop_reason: null, stop_sequence: null, usage: { input_tokens: 10, output_tokens: 1 } } });
+        sse('message_start', { type: 'message_start', message: { id: 'msg_3', type: 'message', role: 'assistant', model: parsed.model, content: [], stop_reason: null, stop_sequence: null, usage: { input_tokens: 10, output_tokens: 1 } } });
         sse('content_block_start', { type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } });
         sse('content_block_delta', { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: 'CONTRACT_OK' } });
         sse('content_block_stop', { type: 'content_block_stop', index: 0 });
