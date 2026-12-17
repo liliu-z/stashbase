@@ -249,6 +249,16 @@ async function main() {
   if (!res.ok) {
     throw new Error(`Feishu webhook failed (${res.status}): ${body}`);
   }
+  let parsed = null;
+  try {
+    parsed = JSON.parse(body);
+  } catch {
+    // Non-JSON 2xx response; treat as accepted.
+  }
+  const apiCode = parsed?.code ?? parsed?.StatusCode;
+  if (typeof apiCode === 'number' && apiCode !== 0) {
+    throw new Error(`Feishu webhook rejected message (code=${apiCode}): ${body}`);
+  }
   console.log('Sent daily patrol to Feishu:', res.status, body);
   console.log('\n--- Preview ---\n' + text);
 }
