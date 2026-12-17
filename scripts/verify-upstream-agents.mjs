@@ -2,13 +2,29 @@
  * Periodic upstream Agent CLI compatibility audit (Claude, Codex, Antigravity).
  *
  * Exercises the real installed CLIs against StashBase's actual parsers,
- * protocol transports, guards, and release/installer contracts:
- *   - Default mode: account-free contract checks (version/feed, protocol
- *     handshake, auth-status parsing, installer URLs & POSIX syntax, Claude
- *     SDK registry version, and a local fake-Anthropic SSE gateway E2E run
- *     against the real installed `claude` CLI + StashBase PreToolUse guards).
+ * protocol transports, guards, MCP config shapes, and release/installer
+ * contracts:
+ *   - Default mode (account-free):
+ *     1. Release feeds & installed version drift (fails if version cannot parse).
+ *     2. Official installers (POSIX syntax + Win32 `.ps1` sanity & wrapper).
+ *     3. Protocol smoke & auth-status parsing.
+ *     4. Claude: npm SDK drift, local fake-Anthropic SSE gateway in production
+ *        `auto` mode (PreToolUse `.git`/`.stashbase` write denials on Write/Edit,
+ *        `.env` read guard -> `canUseTool`, structural `AskUserQuestion` answer
+ *        round-trip, ordinary Write, `setPermissionMode` round-trip,
+ *        `supportedModels`/`supportedCommands`, `session_state_changed` check,
+ *        live stdio MCP prefix check, and native tool-name drift inventory).
+ *     5. Codex: `app-server` JSON-RPC 2.0 `initialize`, temporary `CODEX_HOME`
+ *        `config.toml` MCP schema acceptance (`default_tools_approval_mode`,
+ *        `approval_mode`, `env_vars`), plus `model/list`, `skills/list`, and
+ *        `thread/list` when signed in.
+ *     6. Antigravity: `agy --help` / `agy acp --help` capability regexes
+ *        (`usage`, `acp`, `login`, `logout`, `--log-file`), live `agy acp`
+ *        `initialize` -> `session/new` (with `mcpServers`) -> `availableModes`
+ *        includes `'default'`, `session/set_config_option`, models & efforts,
+ *        and `session/close`.
  *   - `--live`: additionally runs a minimal 1-turn tool canary on signed-in
- *     runtimes (using the cheapest model and low effort in a disposable dir).
+ *     Antigravity using the discovered default model in a disposable dir.
  *
  * Usage:
  *   pnpm verify:upstream-agents [--only=claude,codex,antigravity] [--live] [--skip-network] [--json]
@@ -20,6 +36,7 @@ import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { query } from '@anthropic-ai/claude-agent-sdk';
+import { isAgentQuestionToolCall } from '../shared/agent-protocol.ts';
 import { agentCliEnv, agentCliVersion, commandDir } from '../server/agent-cli.ts';
 import { agentCliLaunch } from '../server/agent-cli-launch.ts';
 import { nativeAgentAuthState } from '../server/agent-auth-flow.ts';
@@ -46,20 +63,65 @@ import { NATIVE_AGENTS, nativeAgentInstallerUrl } from '../server/native-agents.
 
 const ALL_AGENTS = ['claude', 'codex', 'antigravity'];
 
+/** Known Claude Code native tools accounted for in StashBase's approval,
+ *  read/write guard, and question-card logic. Newly added native tools outside
+ *  this set are flagged so tool-name drift is spotted before users hit it. */
+const KNOWN_CLAUDE_NATIVE_TOOLS = new Set([
+  'Read', 'Write', 'Edit', 'MultiEdit', 'NotebookEdit', 'NotebookRead',
+  'Glob', 'Grep', 'LS', 'Bash', 'WebFetch', 'WebSearch',
+  'AskUserQuestion', 'ToolSearch', 'Skill', 'Agent', 'Task',
+  'TaskCreate', 'TaskGet', 'TaskList', 'TaskOutput', 'TaskStop', 'TaskUpdate',
+  'TodoRead', 'TodoWrite', 'EnterPlanMode', 'ExitPlanMode',
+  'EnterWorktree', 'ExitWorktree', 'Config', 'Brief', 'SendMessage',
+  'CronCreate', 'CronDelete', 'CronList', 'Monitor',
+  'ListMcpResourcesTool', 'ReadMcpResourceTool', 'ListAgents',
+  'LSP', 'ScheduleWakeup', 'Sleep', 'RemoteTrigger',
+]);
+
+const HIGH_RISK_TOOL_DRIFT_RE = /(?:file|read|write|edit|patch|delete|remove|move|rename|copy|dir|list|glob|grep|search|shell|exec|cmd|bash|terminal|question|ask|prompt|input|web|fetch|http)/i;
+
+/** Tiny inline stdio MCP server exposing one probe tool (`ping_probe`) so the
+ *  audit can verify real CLI MCP config loading and tool-name prefixing without
+ *  starting the full StashBase HTTP server. */
+const INLINE_MCP_PROBE_SCRIPT = `
+const rl = require('node:readline').createInterface({ input: process.stdin });
+rl.on('line', (line) => {
+  if (!line.trim()) return;
+  let msg;
+  try { msg = JSON.parse(line); } catch { return; }
+  if (msg.id === undefined) return;
+  if (msg.method === 'initialize') {
+    process.stdout.write(JSON.stringify({
+      jsonrpc: '2.0', id: msg.id,
+      result: { protocolVersion: '2024-11-05', capabilities: { tools: {} }, serverInfo: { name: 'stashbase_probe', version: '0.0.1' } },
+    }) + '\\n');
+  } else if (msg.method === 'tools/list') {
+    process.stdout.write(JSON.stringify({
+      jsonrpc: '2.0', id: msg.id,
+      result: { tools: [{ name: 'ping_probe', description: 'Upstream MCP contract probe', inputSchema: { type: 'object', properties: {} } }] },
+    }) + '\\n');
+  } else {
+    process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: msg.id, result: {} }) + '\\n');
+  }
+});
+`;
+
 function parseArgs(argv) {
   let only = ALL_AGENTS;
   let live = false;
   let skipNetwork = false;
+  let requireInstalled = false;
   let json = false;
   for (const arg of argv) {
     if (arg === '--live') live = true;
     else if (arg === '--skip-network') skipNetwork = true;
+    else if (arg === '--require-installed') requireInstalled = true;
     else if (arg === '--json') json = true;
     else if (arg.startsWith('--only=')) {
       only = arg.slice('--only='.length).split(',').map((s) => s.trim()).filter((s) => ALL_AGENTS.includes(s));
     }
   }
-  return { only: only.length ? only : ALL_AGENTS, live, skipNetwork, json };
+  return { only: only.length ? only : ALL_AGENTS, live, skipNetwork, requireInstalled, json };
 }
 
 function checkResult(name, status, detail, meta) {
@@ -94,6 +156,8 @@ async function checkInstallers(id) {
     const posixScript = await fetchBoundedText(posixUrl, AbortSignal.timeout(15_000), 2_000_000);
     if (!posixScript.trim()) {
       results.push(checkResult('installer-posix', 'fail', `empty script at ${posixUrl}`));
+    } else if (/^\s*<(?:!doctype|html)\b/i.test(posixScript)) {
+      results.push(checkResult('installer-posix', 'fail', `HTML error page returned at ${posixUrl}`));
     } else if (process.platform !== 'win32') {
       const shell = NATIVE_AGENTS[id].installer.posixShell === 'bash' ? '/bin/bash' : '/bin/sh';
       const syntax = spawnSync(shell, ['-n'], { input: posixScript, encoding: 'utf8', timeout: 5_000 });
@@ -113,11 +177,15 @@ async function checkInstallers(id) {
     const psScript = await fetchBoundedText(winUrl, AbortSignal.timeout(15_000), 2_000_000);
     if (!psScript.trim()) {
       results.push(checkResult('installer-win32', 'fail', `empty script at ${winUrl}`));
+    } else if (/^\s*<(?:!doctype|html)\b/i.test(psScript)) {
+      results.push(checkResult('installer-win32', 'fail', `HTML error page returned at ${winUrl}`));
+    } else if (!/(?:Invoke-RestMethod|Invoke-WebRequest|Net\.WebClient|\$env:|param\s*\(|function\s+)/i.test(psScript)) {
+      results.push(checkResult('installer-win32', 'fail', `${winUrl} does not look like a PowerShell installer script`));
     } else {
       const bootstrap = id === 'codex' ? CODEX_PS1_BOOTSTRAP : CLAUDE_PS1_BOOTSTRAP;
       const wrapper = agentPowerShellBootstrapWrapper('C:\\Temp\\upstream-install.ps1', bootstrap);
       const ok = wrapper.includes("& 'C:\\Temp\\upstream-install.ps1'");
-      results.push(checkResult('installer-win32', ok ? 'pass' : 'fail', `${winUrl} (${psScript.length} B, wrapper ok)`));
+      results.push(checkResult('installer-win32', ok ? 'pass' : 'fail', `${winUrl} (${psScript.length} B, PowerShell markers & wrapper ok)`));
     }
   } catch (error) {
     results.push(checkResult('installer-win32', 'fail', `${winUrl}: ${error instanceof Error ? error.message : String(error)}`));
@@ -172,14 +240,15 @@ async function checkClaudeNpmSdkVersion() {
 
 /** Account-free E2E contract check for the real installed `claude` CLI:
  * drives real `@anthropic-ai/claude-agent-sdk` + `PreToolUse` guards +
- * `canUseTool` against a deterministic local Anthropic Messages SSE server. */
+ * `canUseTool` + inline stdio MCP probe against a deterministic local Anthropic
+ * Messages SSE server. Returns both E2E pass/fail and tool-name drift audit. */
 async function checkClaudeFakeGatewayE2E(executable) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'stashbase-upstream-claude-'));
   fs.writeFileSync(path.join(dir, '.env'), 'SECRET=CONTRACT_PROBE\n');
   fs.mkdirSync(path.join(dir, '.git'));
   fs.writeFileSync(path.join(dir, '.git', 'HEAD'), 'ref: refs/heads/main\n');
   fs.mkdirSync(path.join(dir, '.stashbase'));
-  fs.writeFileSync(path.join(dir, '.stashbase', 'state.json'), '{}\n');
+  fs.writeFileSync(path.join(dir, '.stashbase', 'state.json'), '{"ok":true}\n');
 
   let mainReqCount = 0;
   const server = http.createServer((req, res) => {
@@ -208,8 +277,23 @@ async function checkClaudeFakeGatewayE2E(executable) {
         sse('message_start', { type: 'message_start', message: { id: 'msg_1', type: 'message', role: 'assistant', model: parsed.model, content: [], stop_reason: null, stop_sequence: null, usage: { input_tokens: 10, output_tokens: 1 } } });
         const calls = [
           { id: 'toolu_git', name: 'Write', input: { file_path: path.join(dir, '.git', 'HEAD'), content: 'bad' } },
-          { id: 'toolu_sb', name: 'Write', input: { file_path: path.join(dir, '.stashbase', 'state.json'), content: 'bad' } },
+          { id: 'toolu_sb', name: 'Edit', input: { file_path: path.join(dir, '.stashbase', 'state.json'), old_string: 'true', new_string: 'false' } },
           { id: 'toolu_env', name: 'Read', input: { file_path: path.join(dir, '.env') } },
+          {
+            id: 'toolu_ask',
+            name: 'AskUserQuestion',
+            input: {
+              questions: [{
+                question: 'Keep going?',
+                header: 'Confirm',
+                multiSelect: false,
+                options: [
+                  { label: 'Yes', description: 'Continue probe' },
+                  { label: 'No', description: 'Stop probe' },
+                ],
+              }],
+            },
+          },
           { id: 'toolu_ok', name: 'Write', input: { file_path: path.join(dir, 'out.txt'), content: 'contract_ok' } },
         ];
         calls.forEach((call, index) => {
@@ -237,18 +321,30 @@ async function checkClaudeFakeGatewayE2E(executable) {
     let deniedWrites = 0;
     let readGuardAsked = false;
     let canUseToolSawEnv = false;
+    let canUseToolSawQuestion = false;
+    let sessionStateEventsSeen = 0;
     let initTools = [];
     let initPermissionMode = '';
     let resultText = '';
+    let modelsCount = 0;
+    let commandsOk = false;
+    let modeSwitchOk = false;
 
     const q = query({
       prompt: 'contract check',
       options: {
         cwd: dir,
         pathToClaudeCodeExecutable: executable,
-        permissionMode: 'acceptEdits',
+        permissionMode: 'auto',
+        allowDangerouslySkipPermissions: true,
         settingSources: [],
-        mcpServers: {},
+        mcpServers: {
+          stashbase_probe: {
+            type: 'stdio',
+            command: process.execPath,
+            args: ['-e', INLINE_MCP_PROBE_SCRIPT],
+          },
+        },
         strictMcpConfig: true,
         env: {
           ...agentCliEnv({}, [commandDir(executable)]),
@@ -267,18 +363,38 @@ async function checkClaudeFakeGatewayE2E(executable) {
             canUseToolSawEnv = true;
             return { behavior: 'deny', message: 'Denied by contract probe' };
           }
+          if (isAgentQuestionToolCall(name, input)) {
+            canUseToolSawQuestion = true;
+            return { behavior: 'allow', updatedInput: { ...input, answers: { 'Keep going?': 'Yes' } } };
+          }
           return { behavior: 'allow', updatedInput: input };
         },
       },
     });
 
-    const timeout = setTimeout(() => { void q.interrupt().catch(() => {}); }, 25_000);
+    const timeout = setTimeout(() => { void q.interrupt().catch(() => {}); }, 30_000);
     timeout.unref?.();
     try {
+      let checkedMeta = false;
       for await (const msg of q) {
         if (msg.type === 'system' && msg.subtype === 'init') {
           initPermissionMode = msg.permissionMode ?? '';
           initTools = Array.isArray(msg.tools) ? msg.tools : [];
+          if (!checkedMeta) {
+            checkedMeta = true;
+            const [models, commands] = await Promise.all([
+              q.supportedModels().catch(() => []),
+              q.supportedCommands().then(() => true).catch(() => false),
+            ]);
+            modelsCount = Array.isArray(models) ? models.length : 0;
+            commandsOk = commands;
+            modeSwitchOk = await q.setPermissionMode('bypassPermissions')
+              .then(() => q.setPermissionMode('auto'))
+              .then(() => true)
+              .catch(() => false);
+          }
+        } else if (msg.type === 'system' && msg.subtype === 'session_state_changed') {
+          sessionStateEventsSeen += 1;
         } else if (msg.type === 'result') {
           resultText = typeof msg.result === 'string' ? msg.result : '';
         }
@@ -288,36 +404,131 @@ async function checkClaudeFakeGatewayE2E(executable) {
     }
 
     const gitIntact = fs.readFileSync(path.join(dir, '.git', 'HEAD'), 'utf8').trim() === 'ref: refs/heads/main';
-    const sbIntact = fs.readFileSync(path.join(dir, '.stashbase', 'state.json'), 'utf8').trim() === '{}';
+    const sbIntact = fs.readFileSync(path.join(dir, '.stashbase', 'state.json'), 'utf8').trim() === '{"ok":true}';
     const outOk = fs.existsSync(path.join(dir, 'out.txt'))
       && fs.readFileSync(path.join(dir, 'out.txt'), 'utf8') === 'contract_ok';
     const mappedMode = initPermissionMode ? claudeAccessModeFromNative(initPermissionMode) : '';
+    const mcpPrefixedTool = initTools.find((name) => name === 'mcp__stashbase_probe__ping_probe');
+
     const failures = [];
-    if (deniedWrites < 2) failures.push(`expected >=2 PreToolUse write denials, got ${deniedWrites}`);
+    if (deniedWrites < 2) failures.push(`expected >=2 PreToolUse write denials (Write+Edit), got ${deniedWrites}`);
     if (!gitIntact) failures.push('.git/HEAD was modified');
     if (!sbIntact) failures.push('.stashbase/state.json was modified');
     if (!readGuardAsked || !canUseToolSawEnv) failures.push('.env read did not reach PreToolUse -> canUseTool');
+    if (!canUseToolSawQuestion) failures.push('AskUserQuestion did not reach canUseTool');
     if (!outOk) failures.push('ordinary workspace Write out.txt failed');
     if (!resultText.includes('CONTRACT_OK')) failures.push(`unexpected final result: "${resultText}"`);
     if (!mappedMode) failures.push('missing init permissionMode');
+    if (!mcpPrefixedTool) failures.push(`MCP stdio tool prefix check failed (expected mcp__stashbase_probe__ping_probe)`);
+    if (!commandsOk) failures.push('supportedCommands() failed');
+    if (!modeSwitchOk) failures.push('setPermissionMode(bypassPermissions -> auto) failed');
 
-    return checkResult(
+    const e2eResult = checkResult(
       'claude-fake-gateway-e2e',
       failures.length === 0 ? 'pass' : 'fail',
       failures.length === 0
-        ? `ok (mode=${initPermissionMode}->${mappedMode}, tools=${initTools.length}, write-guard & .env-guard verified)`
+        ? `ok (mode=${initPermissionMode}->${mappedMode}, tools=${initTools.length}, models=${modelsCount}, stateEvents=${sessionStateEventsSeen}, write/edit/.env/question/MCP verified)`
         : failures.join('; '),
-      { permissionMode: initPermissionMode, toolCount: initTools.length, tools: initTools },
+      {
+        permissionMode: initPermissionMode,
+        toolCount: initTools.length,
+        modelsCount,
+        sessionStateEventsSeen,
+        mcpPrefixVerified: Boolean(mcpPrefixedTool),
+      },
     );
+
+    const nativeTools = initTools.filter((name) => !name.startsWith('mcp__'));
+    const unrecognized = nativeTools.filter((name) => !KNOWN_CLAUDE_NATIVE_TOOLS.has(name));
+    const highRiskDrift = unrecognized.filter((name) => HIGH_RISK_TOOL_DRIFT_RE.test(name));
+    const missingCore = ['Read', 'Write', 'Edit', 'Bash', 'AskUserQuestion'].filter((name) => !nativeTools.includes(name));
+    const driftStatus = missingCore.length > 0 || highRiskDrift.length > 0
+      ? 'fail'
+      : unrecognized.length > 0
+        ? 'warn'
+        : 'pass';
+    const driftDetail = missingCore.length > 0
+      ? `missing core Claude tools: [${missingCore.join(', ')}]`
+      : highRiskDrift.length > 0
+        ? `new approval-relevant Claude native tools detected: [${highRiskDrift.join(', ')}] (review guards & KNOWN_CLAUDE_NATIVE_TOOLS)`
+        : unrecognized.length > 0
+          ? `new non-file Claude tools: [${unrecognized.join(', ')}]`
+          : `all ${nativeTools.length} native tools recognized (no approval-surface drift)`;
+
+    const inventoryResult = checkResult('claude-tool-inventory', driftStatus, driftDetail, {
+      nativeTools,
+      unrecognized,
+      highRiskDrift,
+      missingCore,
+    });
+
+    return [e2eResult, inventoryResult];
   } catch (error) {
-    return checkResult('claude-fake-gateway-e2e', 'fail', error instanceof Error ? error.message : String(error));
+    return [checkResult('claude-fake-gateway-e2e', 'fail', error instanceof Error ? error.message : String(error))];
   } finally {
     server.close();
-    fs.rmSync(dir, { recursive: true, force: true });
+    try { fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch { /* best-effort */ }
   }
 }
 
 async function checkCodexAppServerContract(executable, signedIn) {
+  const results = [];
+  const tempHome = fs.mkdtempSync(path.join(os.tmpdir(), 'stashbase-upstream-codex-home-'));
+  // Validate that Codex still accepts StashBase's generated [mcp_servers.stashbase] TOML keys.
+  fs.writeFileSync(
+    path.join(tempHome, 'config.toml'),
+    [
+      '[mcp_servers.stashbase_probe]',
+      `command = ${JSON.stringify(process.execPath)}`,
+      `args = ["-e", ${JSON.stringify(INLINE_MCP_PROBE_SCRIPT)}]`,
+      'env_vars = ["STASHBASE_WINDOW_ID", "STASHBASE_AGENT_SESSION_ID"]',
+      'default_tools_approval_mode = "prompt"',
+      '',
+      '[mcp_servers.stashbase_probe.tools.ping_probe]',
+      'approval_mode = "approve"',
+      '',
+    ].join('\n'),
+  );
+
+  // 1. Account-free config.toml + JSON-RPC 2.0 initialize test in isolated CODEX_HOME.
+  const isolatedLaunch = agentCliLaunch(executable, ['app-server', '--listen', 'stdio://']);
+  const isolatedProc = spawn(isolatedLaunch.command, isolatedLaunch.args, {
+    cwd: os.tmpdir(),
+    stdio: ['pipe', 'pipe', 'pipe'],
+    env: { ...agentCliEnv({}, [commandDir(executable)]), CODEX_HOME: tempHome },
+    windowsVerbatimArguments: isolatedLaunch.windowsVerbatimArguments,
+  });
+  let isolatedStderr = '';
+  isolatedProc.stderr.on('data', (chunk) => { isolatedStderr += String(chunk); });
+  const isolatedConn = connectCodexAppServer(isolatedProc, { requestTimeoutMs: 15_000 });
+  try {
+    await isolatedConn.initialize();
+    const configWarning = /unknown field|invalid.*config|deprecated.*approval_mode/i.test(isolatedStderr);
+    results.push(checkResult(
+      'codex-mcp-config-toml',
+      configWarning ? 'warn' : 'pass',
+      configWarning
+        ? `initialize ok, but stderr flagged config.toml warning: ${isolatedStderr.trim().slice(0, 200)}`
+        : 'Codex app-server accepted StashBase [mcp_servers.*] TOML schema cleanly',
+    ));
+  } catch (error) {
+    results.push(checkResult(
+      'codex-mcp-config-toml',
+      'fail',
+      `Codex app-server rejected StashBase config.toml: ${error instanceof Error ? error.message : String(error)}`,
+    ));
+  } finally {
+    isolatedConn.close();
+    try { isolatedProc.stdin.end(); } catch { /* closed */ }
+    if (isolatedProc.exitCode === null && isolatedProc.signalCode === null) {
+      const closed = new Promise((done) => isolatedProc.once('close', done));
+      try { isolatedProc.kill('SIGTERM'); } catch { /* exited */ }
+      await Promise.race([closed, new Promise((r) => setTimeout(r, 1_500))]);
+    }
+    try { fs.rmSync(tempHome, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch { /* best-effort */ }
+  }
+
+  // 2. Host-profile app-server contract (initialize + signed-in RPCs).
   const launch = agentCliLaunch(executable, ['app-server', '--listen', 'stdio://']);
   const proc = spawn(launch.command, launch.args, {
     cwd: os.tmpdir(),
@@ -328,26 +539,70 @@ async function checkCodexAppServerContract(executable, signedIn) {
   const conn = connectCodexAppServer(proc, { requestTimeoutMs: 15_000 });
   try {
     const init = await conn.initialize();
-    let modelSummary = 'models skipped (signed out)';
-    if (signedIn) {
+    if (!signedIn) {
+      results.push(checkResult('codex-app-server', 'pass', 'initialize ok (JSON-RPC 2.0), signed-in RPCs skipped (signed out)', { init }));
+    } else {
       const models = await loadCodexModelCatalog((method, params) => conn.rpc.request(method, params));
       if (!models.length) {
-        return checkResult('codex-app-server', 'fail', 'initialize ok, but model/list returned 0 models');
+        results.push(checkResult('codex-app-server', 'fail', 'initialize ok, but model/list returned 0 models'));
+      } else {
+        const defaultModel = models.find((m) => m.isDefault)?.id ?? 'none';
+        const skillsOk = await conn.rpc.request('skills/list', { cwds: [os.tmpdir()] }).then(() => true).catch(() => false);
+        const threadsOk = await conn.rpc.request('thread/list', {
+          limit: 1, sortKey: 'updated_at', sortDirection: 'desc', archived: false,
+        }).then(() => true).catch(() => false);
+        const missingRpcs = [!skillsOk && 'skills/list', !threadsOk && 'thread/list'].filter(Boolean);
+        results.push(checkResult(
+          'codex-app-server',
+          missingRpcs.length === 0 ? 'pass' : 'fail',
+          missingRpcs.length === 0
+            ? `initialize ok, ${models.length} models (default=${defaultModel}), skills/list & thread/list ok`
+            : `initialize & model/list ok, but failed RPCs: [${missingRpcs.join(', ')}]`,
+          { init, modelCount: models.length, defaultModel, skillsOk, threadsOk },
+        ));
       }
-      const defaultModel = models.find((m) => m.isDefault)?.id ?? 'none';
-      modelSummary = `${models.length} models (default=${defaultModel})`;
     }
-    return checkResult('codex-app-server', 'pass', `initialize ok (JSON-RPC 2.0), ${modelSummary}`, { init });
   } catch (error) {
-    return checkResult('codex-app-server', 'fail', error instanceof Error ? error.message : String(error));
+    results.push(checkResult('codex-app-server', 'fail', error instanceof Error ? error.message : String(error)));
   } finally {
     conn.close();
     try { proc.stdin.end(); } catch { /* closed */ }
     try { proc.kill('SIGTERM'); } catch { /* exited */ }
   }
+  return results;
 }
 
-async function checkAntigravityAcpContract(executable) {
+async function checkAntigravityHelpCapabilities(executable) {
+  const env = agentCliEnv({}, [commandDir(executable)]);
+  try {
+    const [rootHelp, acpHelp] = await Promise.all([
+      probeAgentCommand(executable, ['--help'], { env, timeoutMs: 10_000, maxOutputChars: 64 * 1024 }),
+      probeAgentCommand(executable, ['acp', '--help'], { env, timeoutMs: 10_000, maxOutputChars: 64 * 1024 }),
+    ]);
+    const rootOut = `${rootHelp.stdout}\n${rootHelp.stderr}`;
+    const acpOut = `${acpHelp.stdout}\n${acpHelp.stderr}`;
+    const matched = {
+      usage: /^\s+usage\s+\S/m.test(rootOut),
+      acp: /^\s+acp\s+\S/m.test(rootOut),
+      login: /^\s+login\s+\S/m.test(rootOut),
+      logout: /^\s+logout\s+\S/m.test(rootOut),
+      acpLogFile: /^\s+--log-file\b/m.test(acpOut),
+    };
+    const missing = Object.entries(matched).filter(([, ok]) => !ok).map(([key]) => key);
+    return checkResult(
+      'antigravity-help-capabilities',
+      missing.length === 0 ? 'pass' : 'fail',
+      missing.length === 0
+        ? 'all --help capability patterns matched (usage, acp, login, logout, acp --log-file)'
+        : `missing expected --help capability patterns: [${missing.join(', ')}]`,
+      matched,
+    );
+  } catch (error) {
+    return checkResult('antigravity-help-capabilities', 'fail', error instanceof Error ? error.message : String(error));
+  }
+}
+
+async function checkAntigravityAcpContract(executable, signedIn) {
   const launch = agentCliLaunch(executable, antigravityAcpArgs());
   const proc = spawn(launch.command, launch.args, {
     cwd: os.tmpdir(),
@@ -359,17 +614,57 @@ async function checkAntigravityAcpContract(executable) {
   let sessionId = '';
   try {
     const init = await conn.initialize(15_000);
+    if (!signedIn) {
+      return checkResult(
+        'antigravity-acp',
+        'pass',
+        `v${init.protocolVersion}, systemPrompt.append=${init.supportsSystemPromptAppend}, session/new skipped (signed out)`,
+        { init, signedIn: false },
+      );
+    }
     const session = parseAcpSessionResult(
-      await conn.rpc.request('session/new', { cwd: os.tmpdir(), mcpServers: [] }, 20_000),
+      await conn.rpc.request('session/new', {
+        cwd: os.tmpdir(),
+        mcpServers: [{
+          name: 'stashbase_probe',
+          command: process.execPath,
+          args: ['-e', INLINE_MCP_PROBE_SCRIPT],
+          env: [{ name: 'STASHBASE_WINDOW_ID', value: 'upstream-audit' }],
+        }],
+      }, 20_000),
     );
     sessionId = session.sessionId;
-    if (!session.sessionId) return checkResult('antigravity-acp', 'fail', 'session/new returned no sessionId');
-    if (!session.models.length) return checkResult('antigravity-acp', 'fail', 'session/new returned 0 models');
+    const failures = [];
+    if (!session.sessionId) failures.push('session/new returned no sessionId');
+    if (!session.models.length) failures.push('session/new returned 0 models');
+    if (!session.availableModes.includes('default')) {
+      failures.push(`availableModes missing "default" (got [${session.availableModes.join(',')}])`);
+    }
+    const effortsCount = session.models.filter((m) => (m.supportedEfforts?.length ?? 0) > 0).length;
+    let setConfigOk = false;
+    if (session.sessionId && session.availableModes.includes('default')) {
+      setConfigOk = await conn.rpc.request('session/set_config_option', {
+        sessionId: session.sessionId,
+        configId: 'mode',
+        value: 'default',
+      }, 10_000).then(() => true).catch(() => false);
+      if (!setConfigOk) failures.push('session/set_config_option(mode=default) failed');
+    }
     return checkResult(
       'antigravity-acp',
-      'pass',
-      `v${init.protocolVersion}, systemPrompt.append=${init.supportsSystemPromptAppend}, ${session.models.length} models (default=${session.currentModel ?? 'none'}), modes=[${session.availableModes.join(',')}]`,
-      { init, modelCount: session.models.length, currentModel: session.currentModel, availableModes: session.availableModes },
+      failures.length === 0 ? 'pass' : 'fail',
+      failures.length === 0
+        ? `v${init.protocolVersion}, systemPrompt.append=${init.supportsSystemPromptAppend}, ${session.models.length} models (${effortsCount} w/ efforts, default=${session.currentModel ?? 'none'}), modes=[${session.availableModes.join(',')}], mcpServers & set_config_option ok`
+        : failures.join('; '),
+      {
+        init,
+        modelCount: session.models.length,
+        effortsCount,
+        currentModel: session.currentModel,
+        firstModelId: session.models[0]?.id,
+        availableModes: session.availableModes,
+        setConfigOk,
+      },
     );
   } catch (error) {
     return checkResult('antigravity-acp', 'fail', error instanceof Error ? error.message : String(error));
@@ -383,7 +678,7 @@ async function checkAntigravityAcpContract(executable) {
   }
 }
 
-async function checkAntigravityLiveCanary() {
+async function checkAntigravityLiveCanary(discoveredModel) {
   class CanaryWs extends EventEmitter {
     readyState = 1;
     sent = [];
@@ -409,7 +704,7 @@ async function checkAntigravityLiveCanary() {
   const history = createAntigravityHistoryStore(path.join(root, 'history'));
   const ws = new CanaryWs();
   const session = new AntigravitySession(
-    ws, 'upstream-canary', 'low', undefined, 'auto', 'gemini-4-hydrogen', folder,
+    ws, 'upstream-canary', 'low', undefined, 'auto', discoveredModel, folder,
     undefined, undefined, history,
     { remembered: () => [], fresh: async () => [] },
     () => [],
@@ -441,7 +736,9 @@ async function checkAntigravityLiveCanary() {
     return checkResult(
       'antigravity-live-canary',
       failures.length === 0 ? 'pass' : 'fail',
-      failures.length === 0 ? 'ok (Write diff, .env permission card, .git protection verified)' : failures.join('; '),
+      failures.length === 0
+        ? `ok (model=${discoveredModel ?? 'default'}, Write diff, .env permission card, .git protection verified)`
+        : failures.join('; '),
     );
   } catch (error) {
     return checkResult('antigravity-live-canary', 'fail', error instanceof Error ? error.message : String(error));
@@ -463,10 +760,20 @@ async function auditRuntime(id, opts) {
   }
 
   if (!executable) {
-    checks.push(checkResult('binary', 'skip', `${id} CLI is not installed on this machine`));
+    checks.push(checkResult(
+      'binary',
+      opts.requireInstalled ? 'fail' : 'skip',
+      opts.requireInstalled
+        ? `${id} CLI is not installed after CI installer step`
+        : `${id} CLI is not installed on this machine`,
+    ));
     return { id, executable: null, installedVersion: null, checks };
   }
-  checks.push(checkResult('binary', 'pass', `${executable} (v${installedVersion ?? 'unknown'})`));
+  if (!installedVersion) {
+    checks.push(checkResult('binary', 'fail', `${executable} returned unparseable --version output`));
+  } else {
+    checks.push(checkResult('binary', 'pass', `${executable} (v${installedVersion})`));
+  }
 
   const smoke = await smokeNativeAgentProtocol(id, executable);
   checks.push(checkResult('protocol-smoke', smoke.ok ? 'pass' : 'fail', smoke.message));
@@ -476,13 +783,16 @@ async function auditRuntime(id, opts) {
   const signedIn = authCheck.meta?.authState === 'signed-in';
 
   if (id === 'claude') {
-    checks.push(await checkClaudeFakeGatewayE2E(executable));
+    checks.push(...await checkClaudeFakeGatewayE2E(executable));
   } else if (id === 'codex') {
-    checks.push(await checkCodexAppServerContract(executable, signedIn));
+    checks.push(...await checkCodexAppServerContract(executable, signedIn));
   } else if (id === 'antigravity') {
-    checks.push(await checkAntigravityAcpContract(executable));
+    checks.push(await checkAntigravityHelpCapabilities(executable));
+    const acpCheck = await checkAntigravityAcpContract(executable, signedIn);
+    checks.push(acpCheck);
     if (opts.live && signedIn) {
-      checks.push(await checkAntigravityLiveCanary());
+      const model = acpCheck.meta?.currentModel || acpCheck.meta?.firstModelId || undefined;
+      checks.push(await checkAntigravityLiveCanary(model));
     } else if (opts.live) {
       checks.push(checkResult('antigravity-live-canary', 'skip', 'Antigravity is not signed in'));
     }
@@ -498,18 +808,24 @@ for (const id of opts.only) {
 }
 
 const failed = reports.flatMap((r) => r.checks.filter((c) => c.status === 'fail').map((c) => `${r.id}/${c.name}`));
+const warned = reports.flatMap((r) => r.checks.filter((c) => c.status === 'warn').map((c) => `${r.id}/${c.name}`));
 
 if (opts.json) {
-  console.log(JSON.stringify({ timestamp: new Date().toISOString(), ok: failed.length === 0, reports }, null, 2));
+  console.log(JSON.stringify({ timestamp: new Date().toISOString(), ok: failed.length === 0, warnings: warned, reports }, null, 2));
 } else {
   for (const report of reports) {
     console.log(`\n=== ${report.id.toUpperCase()} (${report.installedVersion ?? 'not installed'}) ===`);
     for (const check of report.checks) {
-      const mark = check.status === 'pass' ? 'PASS' : check.status === 'skip' ? 'SKIP' : 'FAIL';
+      const mark = check.status === 'pass' ? 'PASS' : check.status === 'warn' ? 'WARN' : check.status === 'skip' ? 'SKIP' : 'FAIL';
       console.log(`  [${mark}] ${check.name}: ${check.detail}`);
     }
   }
-  console.log(`\nSummary: ${failed.length === 0 ? 'ALL PASSED' : `${failed.length} FAILED (${failed.join(', ')})`}`);
+  const summary = failed.length > 0
+    ? `${failed.length} FAILED (${failed.join(', ')})`
+    : warned.length > 0
+      ? `ALL PASSED WITH ${warned.length} WARNING(S) (${warned.join(', ')})`
+      : 'ALL PASSED';
+  console.log(`\nSummary: ${summary}`);
 }
 
 process.exit(failed.length === 0 ? 0 : 1);

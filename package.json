@@ -129,7 +129,8 @@
     "check:all": "pnpm test:toolchain && pnpm test:docs && pnpm test:inventory && pnpm check:host-architecture && pnpm test:python && pnpm test:release-gate && pnpm test:package-inputs && pnpm test:icons && pnpm test:macos-signing && pnpm test:windows-signing && pnpm test:updates && pnpm check:web && pnpm test:electron && pnpm test:server && pnpm test:opencode:native && pnpm typecheck:host && pnpm build:services && node scripts/packaging/check-built-workers.mjs && pnpm test:electron:smoke:built",
     "test:core": "node --import tsx --import ./server/__tests__/isolated-home.ts --test server/project-open.test.ts server/text-file-transaction.test.ts server/project-path-lock.test.ts server/writing-workflow-j10.test.ts server/scheduled-run-executor.test.ts server/__tests__/agent-runtime-installer.test.ts server/__tests__/antigravity-setup.test.ts server/__tests__/agent-cli.test.ts && pnpm test:renderer src/app.onboarding.test.tsx src/features/agent/infrastructure/catalog-api.test.ts && pnpm test:opencode:native",
     "verify:onboarding": "node --import tsx scripts/verify-onboarding.mjs",
-    "verify:upstream-agents": "node --import tsx scripts/verify-upstream-agents.mjs"
+    "verify:upstream-agents": "node --import tsx scripts/verify-upstream-agents.mjs",
+    "verify:external-surfaces": "node --import tsx scripts/verify-external-surfaces.mjs"
   },
   "build": {
     "appId": "com.stashbase.app",
