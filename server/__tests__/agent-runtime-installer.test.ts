@@ -598,7 +598,7 @@ test('sign-in opens no browser for a CLI that is already signed in, unless the p
 
 test('a timed out sign-in offers the printed page and keeps its output without the attempt state',
   { skip: process.platform === 'win32' }, async (t) => {
-    const cli = fakeLoginCli(t, `echo 'If your browser did not open, visit: https://auth.example.com/oauth/authorize?state=secret-state'; sleep 30`);
+    const cli = fakeLoginCli(t, `echo 'If your browser did not open, visit: https://auth.example.com/oauth/authorize?redirect_uri=http%3A%2F%2Flocalhost%3A1%2Fcallback&state=secret-state'; sleep 30`);
     const urls: string[] = [];
     await assert.rejects(
       loginToAgent('codex', cli.executable, new AbortController().signal, {
@@ -611,20 +611,51 @@ test('a timed out sign-in offers the printed page and keeps its output without t
         return true;
       },
     );
-    assert.deepEqual(urls, ['https://auth.example.com/oauth/authorize?state=secret-state']);
+    assert.deepEqual(urls, ['https://auth.example.com/oauth/authorize?redirect_uri=http%3A%2F%2Flocalhost%3A1%2Fcallback&state=secret-state']);
   });
 
 test('only a printed page that finishes sign-in on this machine is offered, once it has fully arrived', () => {
-  // Shapes the real CLIs print (Claude 2.1.280, Codex 0.160.0), attempt state elided.
+  // Shapes the real CLIs print (Claude 2.1.280 and 2.1.351, Codex 0.160.0), attempt state elided.
   const claude = 'Opening browser to sign in…\nIf the browser didn\'t open, visit: https://claude.com/cai/oauth/authorize?code=true&client_id=c&response_type=code&redirect_uri=https%3A%2F%2Fplatform.claude.com%2Foauth%2Fcode%2Fcallback&state=s\nPaste code here if prompted > ';
   const codex = 'Starting local login server on http://localhost:1455.\nIf your browser did not open, navigate to this URL to authenticate:\n\nhttps://auth.openai.com/oauth/authorize?response_type=code&client_id=c&redirect_uri=http%3A%2F%2Flocalhost%3A1455%2Fauth%2Fcallback&state=s\n';
   assert.equal(agentSignInUrl(claude), undefined);
+  assert.equal(agentSignInUrl('If the browser didn\'t open, visit:\nhttps://claude.ai/oauth/authorize?opaque-attempt\nPaste code here if prompted > '), undefined);
   assert.equal(
     agentSignInUrl(codex),
     'https://auth.openai.com/oauth/authorize?response_type=code&client_id=c&redirect_uri=http%3A%2F%2Flocalhost%3A1455%2Fauth%2Fcallback&state=s',
   );
   assert.equal(agentSignInUrl(codex.slice(0, codex.indexOf('&redirect_uri'))), undefined);
 });
+
+test('Claude sign-in on Windows opens its page through a launcher that shows the browser window',
+  { skip: process.platform !== 'win32' }, async (t) => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'stashbase login & test-'));
+    const own = process.env.BROWSER;
+    t.after(() => {
+      if (own === undefined) delete process.env.BROWSER;
+      else process.env.BROWSER = own;
+      fs.rmSync(root, { recursive: true, force: true });
+    });
+    const executable = path.join(root, 'claude.cmd');
+    fs.writeFileSync(executable, [
+      '@echo off',
+      '>"%~dp0browser.txt" echo "%BROWSER%"',
+      'exit /b 0',
+      '',
+    ].join('\r\n'));
+    const browserSeenByLogin = async (id: 'claude' | 'codex') => {
+      await loginToAgent(id, executable, new AbortController().signal, {}, { isAuthenticated: async () => false });
+      return fs.readFileSync(path.join(root, 'browser.txt'), 'utf8').trim().slice(1, -1);
+    };
+    delete process.env.BROWSER;
+    const opener = await browserSeenByLogin('claude');
+    assert.equal(opener, path.join(os.homedir(), '.stashbase', 'bin', 'stashbase-open-browser.cmd'));
+    assert.match(fs.readFileSync(opener, 'utf8'), /^@start "" %\*\r\n$/);
+    // Codex already shows its window.
+    assert.equal(await browserSeenByLogin('codex'), '');
+    process.env.BROWSER = 'C:\\their own\\browser.exe';
+    assert.equal(await browserSeenByLogin('claude'), 'C:\\their own\\browser.exe');
+  });
 
 test('a provider refusal makes the next sign-in reauthenticate until the runtime is ready again', async () => {
   const requests: boolean[] = [];

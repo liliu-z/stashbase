@@ -103,7 +103,8 @@ how it ended when it ends without signing in, for example stopped in Settings,
 rather than opening another. For a browser that did not open, it also offers the
 provider page the runtime printed when that page finishes sign-in by itself, as
 Codex's does. Claude's printed page ends with a code to paste into its terminal,
-so Claude's wait offers none.
+so Claude's wait offers none, in whichever form Claude prints it. On Windows the
+provider page opens in a visible window even when no browser is running yet.
 Antigravity uses the [same sign-in instructions as Settings](../capabilities/account-settings.md#settings-organization),
 including the browser authorization, the page link when Antigravity provides it,
 and a Gemini Enterprise option that carries through setup to browser sign-in.

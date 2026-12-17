@@ -5,12 +5,15 @@
  * ever pass through StashBase.
  */
 import { spawn } from 'node:child_process';
+import os from 'node:os';
+import path from 'node:path';
 import type { NativeAgentId } from './agent-runtime-paths.ts';
 import { probeAgentCommand } from './agent-probe.ts';
 import { agentCliLaunch } from './agent-cli-launch.ts';
 import { AgentAuthenticationRequiredError, loginOutputDetail, redactLoginOutput } from './agent-setup-diagnostic.ts';
 import { classifyAgentTurnFailure } from './agent-turn-failure.ts';
 import { agentCliEnv, commandDir } from './agent-cli.ts';
+import { writeFileAtomic } from './atomic-write.ts';
 import { NATIVE_AGENTS } from './native-agents.ts';
 import { antigravityIsAuthenticated, loginToAntigravity } from './antigravity-setup.ts';
 import { terminateExtractorTree as terminateInstallerTree, waitForExtractorTree } from './extractor-process.ts';
@@ -170,7 +173,8 @@ export async function agentIsAuthenticated(
  * offered: one whose OAuth redirect stays on this machine, as Codex's does.
  * Claude prints a page that redirects to its provider and ends by showing a
  * code to paste into the CLI, and the login runs here without input, so that
- * page could never finish. */
+ * page could never finish. Newer versions print it as a short link that names
+ * no redirect, so a page that does not say where it returns is not offered. */
 export function agentSignInUrl(output: string): string | undefined {
   for (const [page] of output.matchAll(/https:\/\/[^\s"'<>]+(?=[\s"'<>])/g)) {
     if (redirectsToThisMachine(page)) return page;
@@ -180,13 +184,22 @@ export function agentSignInUrl(output: string): string | undefined {
 
 function redirectsToThisMachine(page: string): boolean {
   try {
-    const redirect = new URL(page).searchParams.get('redirect_uri');
-    if (redirect === null) return true;
-    const { hostname, protocol } = new URL(redirect);
+    const { hostname, protocol } = new URL(new URL(page).searchParams.get('redirect_uri') ?? '');
     return protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(hostname);
   } catch {
     return false;
   }
+}
+
+/** Claude opens its page on Windows through a hidden `rundll32`. A browser that
+ * is not running yet inherits that and starts with an invisible window, where
+ * every retry then lands too. Claude runs `BROWSER` instead when it is set, and
+ * `start` shows the window. A reader's own `BROWSER` still wins. */
+function claudeBrowserEnv(): NodeJS.ProcessEnv {
+  if (process.platform !== 'win32' || process.env.BROWSER) return {};
+  const opener = path.join(os.homedir(), '.stashbase', 'bin', 'stashbase-open-browser.cmd');
+  writeFileAtomic(opener, '@start "" %*\r\n');
+  return { BROWSER: opener };
 }
 
 export interface AgentLoginLimits {
@@ -242,7 +255,7 @@ export async function loginToAgent(
   signal.throwIfAborted();
   const launch = agentCliLaunch(executable, id === 'claude' ? ['auth', 'login'] : ['login']);
   const child = spawn(launch.command, launch.args, {
-    env: agentCliEnv({}, [commandDir(executable)]),
+    env: agentCliEnv(id === 'claude' ? claudeBrowserEnv() : {}, [commandDir(executable)]),
     detached: true,
     stdio: ['ignore', 'pipe', 'pipe'],
     windowsHide: true,

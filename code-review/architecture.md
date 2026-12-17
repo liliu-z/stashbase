@@ -110,6 +110,7 @@ HTTP, Agent, and MCP share one versioned file authority (`server/text-file-trans
 - **Runtime discovery, install & auth (`server/native-agents.ts`, `server/agent-bootstrap-coordinator.ts`, `server/agent-runtime-installer.ts`, `server/agent-cli-launch.ts`, `server/agent-auth-flow.ts`):**
   - Boot runs bounded async discovery/auth/MCP probes—never installs or opens login. Explicit install/update runs only official native installers (never uninstalls user CLIs or rewrites user PATH) and verifies discoverable executable output (`--version`).
   - Only identical explicit actions share an in-flight operation; conflicting explicit actions receive HTTP 409. Structured stage/code/retryAction drive UI recovery (renderer never parses error prose).
+  - On Windows, Claude's login gets a generated `BROWSER` launcher in `~/.stashbase/bin` unless the user set their own: its built-in opener is hidden, and a browser that is not yet running inherits that and stays invisible. Codex and Antigravity show their window themselves.
   - Live `auth-expired` refusals persist until an explicit successful sign-in clears them; earlier or cached status checks cannot clear a newer refusal.
   - Setup writes only the `stashbase` MCP/hook entries into provider config (respecting `CODEX_HOME` / `CLAUDE_CONFIG_DIR`, leaving malformed user config untouched); generated stdio launchers pin the generating host's port.
 - **Process lifetime & isolation (`server/agent-adapters.ts`, `server/opencode-runtime.ts`, `server/antigravity-session-runtime.ts`):**
