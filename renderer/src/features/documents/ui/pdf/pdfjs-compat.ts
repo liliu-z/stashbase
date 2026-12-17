@@ -1,1 +1,0 @@
-import '@/lib/pdfjs-compat';

@@ -9,9 +9,8 @@
  *
  * The sign-in dialog stays open through its own browser wait and shows it,
  * with the page again for a browser that did not open. A send waiting on the
- * account is held for as long as that dialog is open, whatever happens inside
- * it, and is let go only when the reader leaves it; the browser wait itself
- * carries on in the window until it finishes or is stopped.
+ * account is held for as long as that dialog is open; leaving the dialog or
+ * stopping the wait cancels the pending local OAuth flow as well.
  */
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -59,15 +58,15 @@ export interface AccountViewModel {
   readonly signInUrl: string | null;
   /** A browser flow is open and its local wait can be stopped. */
   readonly canStopWaiting: boolean;
-  /** Stops local polling; it does not revoke authorization in the browser. */
+  /** Stops local polling and cancels the pending local OAuth flow. */
   stopWaiting(): void;
   /** Opens the sign-in dialog, which shows the browser wait while one is
    *  open. */
   signIn(entry?: AccountLoginEntry): void;
   readonly accessOpen: boolean;
   readonly accessEntry: AccountLoginEntry | null;
-  /** The reader left the dialog. A send waiting on it is let go; a browser
-   *  wait carries on in the window. */
+  /** The reader left the dialog. Any waiting send is let go and any pending
+   *  browser sign-in flow is cancelled. */
   closeAccess(): void;
   /** Skips the cold-launch sign-in prompt ("Continue without signing in"). */
   skipLaunchPrompt(): void;

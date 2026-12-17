@@ -5,11 +5,11 @@
 
 'use client';
 
-import '@/lib/pdfjs-compat';
+import '@/lib/local/pdfjs-compat';
 import { useEffect, useState, type ReactNode } from 'react';
 
 import { FileTypeIcon } from '@/components/ui/file-type-icon';
-import pdfWorkerUrl from '@/lib/pdfjs-worker?worker&url';
+import pdfWorkerUrl from '@/lib/local/pdfjs-worker?worker&url';
 import { useShape } from '@/lib/shape-context';
 import { cn } from '@/lib/utils';
 import { isAttachmentImageName } from '@/shared/utils/attachment-image';

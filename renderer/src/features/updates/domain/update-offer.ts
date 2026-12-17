@@ -30,6 +30,11 @@ interface UpdateOfferFor<Phase extends UpdatePhaseName> {
   /** Whether this phase is active in-flight progress worth keeping visible
    *  in place after the reader triggers an update action from the notice. */
   readonly progress: boolean;
+  /** Whether this phase carries an accompanying notice/warning sentence that
+   *  needs a full strip rather than collapsing to a titlebar button alone. */
+  readonly detailRequired?:
+    | boolean
+    | ((status: Extract<UpdateStatus, { phase: Phase }>) => boolean);
   sentence(status: Extract<UpdateStatus, { phase: Phase }>): string;
 }
 
@@ -37,6 +42,7 @@ interface UpdateOfferFor<Phase extends UpdatePhaseName> {
 export interface UpdateOffer {
   readonly action: UpdateAction | null;
   readonly announce: boolean;
+  readonly detailRequired?: boolean;
   readonly progress: boolean;
   readonly sentence: string;
 }
@@ -108,6 +114,7 @@ const UPDATE_OFFERS: { readonly [Phase in UpdatePhaseName]: UpdateOfferFor<Phase
       label: status.checkFailed ? 'Install downloaded version' : 'Restart to update',
     }),
     announce: true,
+    detailRequired: (status) => status.checkFailed === true,
     progress: false,
     sentence: (status) =>
       status.checkFailed
@@ -133,9 +140,12 @@ function resolved<Phase extends UpdatePhaseName>(
   row: UpdateOfferFor<Phase>,
   status: Extract<UpdateStatus, { phase: Phase }>,
 ): UpdateOffer {
+  const detailRequired =
+    typeof row.detailRequired === 'function' ? row.detailRequired(status) : row.detailRequired;
   return {
     action: typeof row.action === 'function' ? row.action(status) : row.action,
     announce: row.announce,
+    ...(detailRequired ? { detailRequired: true } : {}),
     progress: row.progress,
     sentence: row.sentence(status),
   };

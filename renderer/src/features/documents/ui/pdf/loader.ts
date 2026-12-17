@@ -1,8 +1,9 @@
 import { getDocument, PDFWorker } from 'pdfjs-dist';
 
-import './pdfjs-compat';
+import '@/lib/local/pdfjs-compat';
+import PdfWorkerPort from '@/lib/local/pdfjs-worker?worker';
+
 import type { PdfLoadTask } from './use-pdf-document';
-import PdfWorkerPort from './worker?worker';
 
 export function openPdfDocument(url: string): PdfLoadTask {
   const port = new PdfWorkerPort();

@@ -154,6 +154,15 @@ describe('UpdateNotice', () => {
           message: 'Installing the update. StashBase will restart.',
         },
       },
+      {
+        failure: null,
+        offer: {
+          actionLabel: 'Install downloaded version',
+          detailRequired: true,
+          message:
+            'Could not check for a newer version. StashBase 2.0.0 is still ready to install.',
+        },
+      },
       { failure: UNREACHABLE, offer: READY },
     ];
     for (const parts of cases) {

@@ -114,7 +114,7 @@ export function WorkspaceTitlebar({
             {...FADE}
             className={cn(
               'pointer-events-none absolute inset-0 hidden items-center justify-center',
-              welcomeUpdate ? '@min-[52rem]:flex' : '@min-[38rem]:flex',
+              welcomeUpdate ? '@min-[58rem]:flex' : '@min-[38rem]:flex',
             )}
             key="welcome"
           >

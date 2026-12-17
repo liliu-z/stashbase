@@ -7,6 +7,7 @@ import {
   type DocxPreviewPort,
 } from '@/features/documents/application/ports';
 import type { ErrorReporter } from '@/platform/error-reporting';
+import { FeatureError } from '@/shared/domain/feature-error';
 
 const DIRECT_PREVIEW_TIMEOUT_MS = 20_000;
 
@@ -33,9 +34,9 @@ async function createDocxWorker(): Promise<DocxWorkerClient> {
   return new DocxPreviewWorker();
 }
 
-class DocxWorkerCrashError extends Error {
+class DocxWorkerCrashError extends FeatureError {
   constructor(message?: string) {
-    super(message || 'DOCX preview worker crashed');
+    super('DocxWorkerCrashError', 'unavailable', message || 'DOCX preview worker crashed');
   }
 }
 
@@ -109,9 +110,13 @@ function convert(
       return;
     }
     signal.addEventListener('abort', abort, { once: true });
-    worker.postMessage(fallbackOnly ? { arrayBuffer, fallbackOnly: true } : { arrayBuffer }, [
-      arrayBuffer,
-    ]);
+    try {
+      worker.postMessage(fallbackOnly ? { arrayBuffer, fallbackOnly: true } : { arrayBuffer }, [
+        arrayBuffer,
+      ]);
+    } catch (error) {
+      finish({ error });
+    }
   });
 }
 

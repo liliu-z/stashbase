@@ -67,13 +67,14 @@ export function usePdfDocument(url: string, load: PdfLoader): PdfDocumentState {
         const status = (error as { status?: unknown })?.status;
         const expected =
           name === 'PasswordException' || name === 'MissingPDFException' || status === 404;
-        reportError?.(
-          error,
-          'pdf-preview',
-          expected
-            ? { severity: 'warning', reason: typeof name === 'string' ? name : 'http_404' }
-            : undefined,
-        );
+        if (expected) {
+          reportError?.(error, 'pdf-preview', {
+            severity: 'warning',
+            reason: typeof name === 'string' ? name : 'http_404',
+          });
+        } else {
+          reportError?.(error, 'pdf-preview');
+        }
         // PDF.js says why in developer terms; the reader gets one sentence.
         setLoaded({
           load,

@@ -17,7 +17,8 @@ export function isTitlebarUpdateOffer(notice: UpdateNoticeViewModel): boolean {
     notice.failure === null &&
     notice.offer !== null &&
     notice.offer.actionLabel !== null &&
-    notice.offer.recovers !== true
+    notice.offer.recovers !== true &&
+    notice.offer.detailRequired !== true
   );
 }
 
