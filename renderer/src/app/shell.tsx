@@ -421,6 +421,7 @@ function WorkspaceWindow() {
                 />
               )
             }
+            welcomeUpdate={session.status.kind === 'restoring' ? undefined : notices.titlebarUpdate}
           />
         }
         welcome={

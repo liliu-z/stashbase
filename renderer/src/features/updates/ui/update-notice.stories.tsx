@@ -80,3 +80,14 @@ export const Refused: Story = {
     notice: refused({ message: 'StashBase could not reach the updater.', tone: 'capability' }),
   },
 };
+
+/** Compact update button shown beside Settings in the Welcome titlebar. */
+export const WelcomeTitlebarReady: Story = {
+  args: {
+    notice: offered({
+      actionLabel: 'Restart to update',
+      message: 'StashBase 1.5.0 is ready to install.',
+    }),
+    variant: 'titlebar',
+  },
+};

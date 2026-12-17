@@ -101,7 +101,7 @@ describe('workspace shell', () => {
     expect(container.textContent).not.toContain('Document');
   });
 
-  it('shows background update notices in the Welcome strip without reviving the sidebar', async () => {
+  it('places Restart to update beside Settings in the Welcome titlebar without a notice strip or sidebar', async () => {
     await act(async () => root.unmount());
     const readyUpdate = {
       autoCheckEnabled: true,
@@ -121,10 +121,49 @@ describe('workspace shell', () => {
     });
 
     const view = within(container);
-    await waitFor(() => {
-      expect(view.getByRole('status').textContent).toContain('1.5.0');
+    const updateButton = await waitFor(() =>
+      view.getByRole('button', { name: 'Restart to update' }),
+    );
+    const settingsButton = view.getByRole('button', { name: 'Settings' });
+    expect(updateButton.closest('header')).not.toBeNull();
+    expect(updateButton.getAttribute('aria-description')).toBe(
+      'StashBase 1.5.0 is ready to install.',
+    );
+    expect(
+      Boolean(
+        updateButton.compareDocumentPosition(settingsButton) & Node.DOCUMENT_POSITION_FOLLOWING,
+      ),
+    ).toBe(true);
+    expect(view.queryByRole('status')).toBeNull();
+    expect(container.querySelectorAll('[data-slot="sidebar"]')).toHaveLength(0); // dom-contract: sidebar primitive state
+  });
+
+  it('keeps update errors in the Welcome notice strip without reviving the sidebar', async () => {
+    await act(async () => root.unmount());
+    const failedUpdate = {
+      autoCheckEnabled: true,
+      currentVersion: '1.0.0',
+      status: { phase: 'error' as const },
+    };
+    await mount({
+      ...dependencies,
+      updates: {
+        check: vi.fn(async () => ({ ok: true as const, state: failedUpdate })),
+        openReleasePage: vi.fn(async () => ({ ok: true as const, state: failedUpdate })),
+        read: vi.fn(async () => ({ ok: true as const, state: failedUpdate })),
+        runPrimaryAction: vi.fn(async () => ({ ok: true as const, state: failedUpdate })),
+        setAutoCheck: vi.fn(async () => ({ ok: true as const, state: failedUpdate })),
+        subscribe: vi.fn(() => () => undefined),
+      },
     });
-    expect(view.getByRole('button', { name: 'Restart to update' })).not.toBeNull();
+
+    const view = within(container);
+    await waitFor(() => {
+      expect(view.getByRole('status').textContent).toContain(
+        'StashBase could not finish the update.',
+      );
+    });
+    expect(view.getByRole('button', { name: 'Retry' }).closest('header')).toBeNull();
     expect(container.querySelectorAll('[data-slot="sidebar"]')).toHaveLength(0); // dom-contract: sidebar primitive state
   });
 

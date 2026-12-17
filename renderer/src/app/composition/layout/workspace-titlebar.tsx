@@ -61,6 +61,7 @@ export function WorkspaceTitlebar({
   sidebarNotices,
   tabMenu,
   welcomeActions,
+  welcomeUpdate,
 }: {
   agent: AgentWorkspaceRuntime;
   chatPaneOpen: boolean;
@@ -79,6 +80,8 @@ export function WorkspaceTitlebar({
   tabMenu?: DocumentTabMenuActions | undefined;
   /** Compact Settings and Account controls shown on Welcome while no sidebar is mounted. */
   welcomeActions?: ReactNode;
+  /** Compact update action shown beside Settings on Welcome while no sidebar is mounted. */
+  welcomeUpdate?: ReactNode;
 }) {
   const PanelRight = useIcon('panel-right');
   const shape = useShape();
@@ -109,7 +112,10 @@ export function WorkspaceTitlebar({
         {!hasActiveFolder && (
           <motion.div
             {...FADE}
-            className="pointer-events-none absolute inset-0 hidden items-center justify-center @min-[38rem]:flex"
+            className={cn(
+              'pointer-events-none absolute inset-0 hidden items-center justify-center',
+              welcomeUpdate ? '@min-[52rem]:flex' : '@min-[38rem]:flex',
+            )}
             key="welcome"
           >
             <span className="truncate text-caption font-medium text-foreground">Welcome</span>
@@ -231,8 +237,9 @@ export function WorkspaceTitlebar({
             </Button>
           </Tooltip>
         </div>
-      ) : !hasActiveFolder && welcomeActions ? (
-        <div className="workspace-titlebar-controls flex shrink-0 items-center">
+      ) : !hasActiveFolder && (welcomeActions || welcomeUpdate) ? (
+        <div className="workspace-titlebar-controls flex shrink-0 items-center gap-1.5">
+          {welcomeUpdate}
           {welcomeActions}
         </div>
       ) : (

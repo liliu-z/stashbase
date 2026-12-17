@@ -10,7 +10,7 @@ import type {
 } from '@/features/updates/hooks/use-update-notice';
 import type { FailureView } from '@/shared/domain/feature-error';
 
-import { UpdateNotice } from './update-notice';
+import { isTitlebarUpdateOffer, UpdateNotice } from './update-notice';
 
 afterEach(cleanup);
 
@@ -115,5 +115,53 @@ describe('UpdateNotice', () => {
 
     expect(notice.act).toHaveBeenCalledOnce();
     expect(notice.dismiss).toHaveBeenCalledOnce();
+  });
+
+  it('renders a compact titlebar button for direct offers without a Dismiss control', async () => {
+    const notice: UpdateNoticeViewModel = {
+      act: vi.fn(),
+      dismiss: vi.fn(),
+      failure: null,
+      offer: READY,
+    };
+    expect(isTitlebarUpdateOffer(notice)).toBe(true);
+    render(<UpdateNotice notice={notice} variant="titlebar" />);
+
+    expect(screen.queryByRole('status')).toBeNull();
+    expect(controls()).toEqual(['Restart to update']);
+    const button = screen.getByRole('button', { name: 'Restart to update' });
+    expect(button.getAttribute('aria-description')).toBe(READY.message);
+
+    const user = userEvent.setup();
+    await user.click(button);
+    expect(notice.act).toHaveBeenCalledOnce();
+  });
+
+  it('keeps errors, refusals, and actionless progress out of the Welcome titlebar button', () => {
+    const cases: Pick<UpdateNoticeViewModel, 'failure' | 'offer'>[] = [
+      {
+        failure: null,
+        offer: {
+          actionLabel: 'Retry',
+          message: 'StashBase could not finish the update.',
+          recovers: true,
+        },
+      },
+      {
+        failure: null,
+        offer: {
+          actionLabel: null,
+          message: 'Installing the update. StashBase will restart.',
+        },
+      },
+      { failure: UNREACHABLE, offer: READY },
+    ];
+    for (const parts of cases) {
+      const notice: UpdateNoticeViewModel = { act: vi.fn(), dismiss: vi.fn(), ...parts };
+      expect(isTitlebarUpdateOffer(notice)).toBe(false);
+      const { unmount } = render(<UpdateNotice notice={notice} variant="titlebar" />);
+      expect(controls()).toEqual([]);
+      unmount();
+    }
   });
 });
