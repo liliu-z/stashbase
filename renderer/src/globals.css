@@ -639,10 +639,9 @@ html[data-reading-font='serif'] {
    new inconsistency rather than fewer. It is inert wherever the radius is 0,
    which is most elements.
 
-   Circles and capsules opt back out. `design-docs/visual-style.md` reserves
-   them for semantics that need them — a status dot, an avatar, a switch, a
-   badge — and a squircled circle is neither shape. The native scrollbar thumb
-   is the same case in plain CSS.
+   Circles and capsules opt back out — they are reserved for semantics that
+   need them (status dot, avatar, switch, badge), and a squircled circle is
+   neither shape. The native scrollbar thumb is the same case in plain CSS.
 
    Chromium 139+ only, which is what this application ships (Electron 39 runs
    Chromium 142). Elsewhere — Storybook in an older browser, the web build —

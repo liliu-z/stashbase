@@ -152,9 +152,8 @@ export function ComposerActions({
             variant="primary"
             size="icon-compact"
             // A circle in both modes. Send and Stop are the same control — the
-            // glyph swaps, the box does not — and a terminal action is one of
-            // the two semantics `design-docs/visual-style.md` lets a box become
-            // a circle for, so the shape is chosen rather than inherited.
+            // glyph swaps, the box does not — and a terminal action explicitly
+            // opts into the circular shape rather than inheriting a squircle.
             className={shape.circle}
             onClick={mode === 'stop' ? () => onStop?.() : onSend}
             disabled={mode === 'stop' ? disabled : !canSend}

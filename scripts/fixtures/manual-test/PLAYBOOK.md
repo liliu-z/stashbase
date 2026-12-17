@@ -2,8 +2,8 @@
 
 | Who | When | What to run |
 |---|---|---|
-| Packaged CI | Every release, all four targets | The packaged checks in `code-review/release-pipeline.md` use disposable copies of these sources and a fixed recording. Record its result separately from the real writing run. |
-| Human · P0 | Every release | Use `release-checklists/ui-sanity.md` in the repository. Check real installation, first login, each Agent connection, returning access and the installed update path. Record missing OS/provider evidence explicitly. |
+| Packaged CI | Every release, all four targets | The packaged checks in [RELEASE.md](../../../RELEASE.md) use disposable copies of these sources and a fixed recording. Record its result separately from the real writing run. |
+| Human · P0 | Every release | Use the [Human Release Checklist](../../../TESTING.md#human-release-checklist). Check real installation, first login, each Agent connection, returning access and the installed update path. Record missing OS/provider evidence explicitly. |
 | AI · P0 | Every release | Run Noor's Friday below on the candidate using an already connected StashBase Agent. Budget **one real request** plus one local counterexample. |
 | AI · targeted | Only with a reason | Use the routing table below. Open just the matching section of [SCENARIOS.md](SCENARIOS.md). Leave the rest out of the run. |
 
@@ -16,7 +16,7 @@ Each owner reports separately. An authenticated writing run cannot certify onboa
 - With an existing isolated login, `pnpm dev:fresh -- --keep` preserves that profile. Open the fresh samples above. Plain `pnpm dev:fresh` **deletes** `test/dev-fresh/` including its login and workspace. Reserve it for deliberate clean setup.
 - Start a new chat using only authorized samples. If access is unavailable, record the blocked step and continue local checks.
 
-## AI P0 · Friday at Utrecht Centraal · J10
+## AI P0 · Friday at Utrecht Centraal
 
 **Noor de Vries** is a self-employed communications consultant in Utrecht, the Netherlands. She works as a *zzp’er* (zelfstandige zonder personeel), a freelancer with no employees. Two Dutch tech founders each pay her a monthly retainer to interview customers, check the numbers and write in English. She keeps a separate local folder for each client.
 
@@ -62,7 +62,7 @@ Compare with the last shipped version, including shared callers. A reported fail
 | Drafts, permissions, approvals, streaming, queue or reconnect | [Conversation](SCENARIOS.md#conversation) |
 | Project scope, retrieval, model, prompt or writing quality | [Clients](SCENARIOS.md#clients) |
 | Scheduling, file references, unattended execution | [Schedules](SCENARIOS.md#schedules) |
-| Gallery, wiki, voice, external integrations or environment changes | [Occasional](SCENARIOS.md#occasional) |
+| Templates, wiki, voice, external integrations or environment changes | [Occasional](SCENARIOS.md#occasional) |
 
 At a milestone or on request, sample one neglected scenario. A change to that feature promotes its check into the current run. Human login and installed-package checks remain separate.
 

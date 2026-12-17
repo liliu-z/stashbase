@@ -1,29 +1,10 @@
 # Code Review
 
-Start from the task or diff, map it to the affected module, read only the hit L2
-boundaries, inspect the code, and verify behavior with targeted experiments.
-These four documents support review; they are not a second implementation manual.
-
-| Document | Read it for |
-|---|---|
-| This guide | Module routing, review layers, exploratory verification, and output format |
-| [Engineering Boundaries](architecture.md) | Cross-module ownership, invariants, renderer rules, and focused validation |
-| [Journey Coverage](journey-coverage.md) | Journey-to-code entry points, verification commands, and unresolved gaps |
-| [Release Runbook](release-pipeline.md) | CI, packaging, signing, updates, and publication (release work only) |
-
-## Module Navigation Map
-
-When starting from a PR or diff, map changed directories upward to their product
-module before reading L2 docs:
-
-| Module | Typical code areas | Journeys | Engineering boundaries | High-value exploration angles |
-|---|---|---|---|---|
-| **01 Agent Chat** | `renderer/src/features/agent/`, `server/speech/`, `mcp/`, agent/schedule server modules | `J06`, `J07`, `J08`, `J11`, `J14` | [Agent Sessions](architecture.md#agent-sessions-and-permissions), [Scheduled Tasks](architecture.md#scheduled-tasks), [Voice Typing](architecture.md#local-voice-typing) | Queued sends, Stop/cancel races, permission scopes, runtime differences, MCP parity |
-| **02 Documents** | `renderer/src/features/documents/`, file mutation & transaction modules | `J03`, `J07`, `J10` | [Source Transactions](architecture.md#source-transactions), [Draft Durability](architecture.md#draft-durability) | Unsaved drafts, save conflicts, undo, external edits, format limits |
-| **03 Preparation & Retrieval** | `renderer/src/features/preparation/`, `renderer/src/features/retrieval/`, `python/` | `J04`, `J05`, `J12` | [Preparation & Retrieval](architecture.md#preparation-and-retrieval) | File discovery, encoding/HTML/PDF edge cases, search-to-open line accuracy, staleness |
-| **04 Projects** | `renderer/src/features/workspace/`, `renderer/src/features/gallery/`, folder/starter modules | `J02`, `J13` | [Project Scope](architecture.md#project-scope-and-paths), [Import Publication](architecture.md#import-publication), [Gallery](architecture.md#gallery) | Project isolation, switching mid-flight, import rollback, symlink/path confinement |
-| **05 Account & Settings** | `renderer/src/features/settings/`, credential/account/telemetry modules | `J01`, `J09` | [Credentials & Access](architecture.md#credentials-and-external-access), [Usage Statistics](architecture.md#usage-statistics), [Bug Report](architecture.md#bug-report) | Auth recovery, config scope, secret redaction, offline/failed probes |
-| **06 Desktop & Infrastructure** | `electron/`, `renderer/src/app/`, `renderer/src/features/updates/`, `shared/`, `scripts/` | Cross-journey | [Runtime Ownership](architecture.md#runtime-ownership), [Native Lifecycle](architecture.md#native-lifecycle-and-updates), [Renderer Boundaries](architecture.md#renderer-boundaries) | Multi-window races, IPC authorization, shutdown cleanup, update handoff |
+Start from the task or diff, map it to the affected module in
+[ARCHITECTURE.md](ARCHITECTURE.md#module-navigation-map), read only the hit
+boundary sections, inspect the code, and verify behavior with targeted
+experiments. Architecture invariants live in [ARCHITECTURE.md](ARCHITECTURE.md);
+test commands live in [TESTING.md](TESTING.md).
 
 ## Four Review Layers
 
@@ -32,8 +13,8 @@ diff inspection:
 
 | Layer | Core question | Primary method |
 |---|---|---|
-| **Product** | Is this capability needed, and is there a simpler user model? | Reason from the user task independently before reading existing design docs; verify [Core Principles](../AGENTS.md#core-principles-implementation--review) (Human × Agent parity, Extraction = Markdown / Preview = Original, quiet UI vs. explicit Agent signals). |
-| **Architecture** | Are pillars decoupled and owned cleanly? | Verify [Core Principles](../AGENTS.md#core-principles-implementation--review) (Chat · Files · Search decoupling, one-way layer authority, `shared/file-formats.ts`), and compare Human UI, Agent, MCP, and scheduled/background callers horizontally against one shared owner. |
+| **Product** | Is this capability needed, and is there a simpler user model? | Reason from the user task independently; verify [Core Principles](AGENTS.md#core-principles-implementation--review) (Human × Agent parity, Extraction = Markdown / Preview = Original, quiet UI vs. explicit Agent signals). |
+| **Architecture** | Are pillars decoupled and owned cleanly? | Verify [Core Principles](AGENTS.md#core-principles-implementation--review) (Chat · Files · Search decoupling, one-way layer authority, `shared/file-formats.ts`), and compare Human UI, Agent, MCP, and scheduled/background callers horizontally against one shared owner. |
 | **Scenario** | What happens when a user combines two independently working features? | Construct realistic multi-feature sequences and verify them in disposable environments. |
 | **Implementation** | Is the code correct, reliable, and maintainable? | Trace diff, state ownership, concurrency, permissions, cancellation, and recovery. |
 
@@ -50,7 +31,7 @@ For **Scenario Review**, probe cross-feature interactions:
 Use this route for PRs, commits, branches, and dirty working trees:
 
 1. **Pin scope:** identify the comparison base and list all changed files (include uncommitted/new files for a working-tree review).
-2. **Route upward, then read narrowly:** use the Module Navigation Map and [Journey Coverage](journey-coverage.md#traceability-map) to read only the affected design intent and Engineering Boundaries sections.
+2. **Route upward, then read narrowly:** use the [Module Navigation Map](ARCHITECTURE.md#module-navigation-map) to read only the affected [ARCHITECTURE.md](ARCHITECTURE.md) sections.
 3. **Reason before reading PR tests:** before reading newly added test assertions, write down what must remain true and the strongest plausible ways a user could break the change. PR code and PR tests often share the same blind spots.
 4. **Trace callers and sibling surfaces:** inspect the diff through its state owner, error/cancellation paths, and focused tests. Apply Horizontal Review when a shared rule or owner changes.
 5. **Run risk-triggered exploratory verification:** for non-trivial behavior changes, execute the smallest realistic counterexample (skip for pure copy/docs/static-type edits).
@@ -90,21 +71,20 @@ rather than blocking the contributor's PR.
 
 ## Intent-first Review
 
-Use this route for journey reviews, architecture audits, or feature design. Pin
-the checkout, choose the affected [journey](../design-docs/journeys/README.md) or
-[capability](../design-docs/README.md#horizontal-designs-capabilities), and read
-only crossed sections.
+Use this route for workflow reviews, architecture audits, or feature design. Pin
+the checkout, choose the affected module or shared capability in
+[ARCHITECTURE.md](ARCHITECTURE.md#shared-capability-owners), and read only
+crossed sections.
 
 ### Vertical Review
 
-Follow a `Jxx` outcome from entry through state transitions, failure,
-cancellation, and recovery using [Journey Coverage](journey-coverage.md#traceability-map)
-and the shared capabilities it crosses. One working entry does not prove other
-entries apply the same rules.
+Follow a user outcome from entry through state transitions, failure,
+cancellation, and recovery across the shared capabilities it crosses. One
+working entry does not prove other entries apply the same rules.
 
 ### Horizontal Review
 
-1. Find the capability's [engineering owner](architecture.md#shared-capability-owners)
+1. Find the capability's [engineering owner](ARCHITECTURE.md#shared-capability-owners)
    and trace actual callers (UI, Agent, MCP, background/scheduled).
 2. Compare shared identity, state, permissions, publication, cancellation, and
    recovery rules; separate intentional caller differences from drift.
@@ -141,7 +121,8 @@ minimum supported widths, and verify five layout rules:
 
 For **Visual craft and kit fidelity** (especially on community PRs), compare
 every new surface against its nearest peer (`CreateProjectDialog`, the
-composer's Model popover, `ConfirmDialog`) and [Visual Style](../design-docs/visual-style.md).
+composer's Model popover, `ConfirmDialog`) and the design tokens in
+`renderer/src/globals.css`.
 StashBase follows a quiet, Apple-like minimal aesthetic with generous continuous
 squircle corners:
 - **Floating panels and popovers:** match peer radii (`shape.card` for floating composer panels and dialogs, `shape.container` for compact menus) and soft `Elevated` shadows instead of small-radius or raw bordered boxes.
@@ -156,7 +137,7 @@ HTTP/MCP surfaces, background owners, and tooling, then name the current user
 task or infrastructure obligation each serves. Existing callers, tests, or old
 design text alone do not justify keeping retired behavior; remove it across
 every owner (entry, protocol, state, persistence, tests, docs) under the
-[previous-version data policy](../MAINTENANCE.md#previous-version-data-policy).
+[previous-version data policy](AGENTS.md#engineering-discipline).
 
 ## Review Output Contract
 
@@ -180,6 +161,7 @@ unchanged files.
 **Even when no bugs are found**, report the strongest counterexample(s) actually
 exercised and what remains unproven—never end with a bare "looks good, tests pass."
 
-Product behavior belongs in Design Docs; local rationale beside code; lint rules
-in executable config; exact assertions in tests. [MAINTENANCE.md](../MAINTENANCE.md)
-owns doc policy; [AGENTS.md](../AGENTS.md) owns execution gates.
+Cross-module invariants belong in [ARCHITECTURE.md](ARCHITECTURE.md); test
+commands belong in [TESTING.md](TESTING.md); local rationale beside code; lint
+rules in executable config; exact assertions in tests. [AGENTS.md](AGENTS.md)
+owns core principles and execution gates.

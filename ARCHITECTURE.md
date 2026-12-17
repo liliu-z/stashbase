@@ -1,10 +1,25 @@
-# Engineering Boundaries
+# Architecture
 
-Read only the sections crossed by your change. Product intent lives in
-[Design Docs](../design-docs/README.md); primary code entry points and unresolved
-gaps live in [Journey Coverage](journey-coverage.md). Unlabelled bullets are
-required cross-module invariants. Single-module mechanics belong in code comments
-and tests.
+Single source of truth for runtime ownership, module mapping, and cross-module
+invariants (shared by development, debugging, and code review). Read only the
+sections crossed by your change. Product principles live in
+[AGENTS.md](AGENTS.md#core-principles-implementation--review); testing commands
+live in [TESTING.md](TESTING.md). Unlabelled bullets are required cross-module
+invariants. Single-module mechanics belong in code comments and tests.
+
+## Module Navigation Map
+
+Map a task or changed directory upward to its product module before reading
+detailed boundary sections:
+
+| Module | Typical code areas | Engineering boundaries | High-value verification angles |
+|---|---|---|---|
+| **01 Agent Chat** | `renderer/src/features/agent/`, `server/speech/`, `mcp/`, agent/schedule server modules | [Agent Sessions](#agent-sessions-and-permissions), [Scheduled Tasks](#scheduled-tasks), [Voice Typing](#local-voice-typing) | Queued sends, Stop/cancel races, permission scopes, runtime differences, MCP parity |
+| **02 Documents** | `renderer/src/features/documents/`, file mutation & transaction modules | [Source Transactions](#source-transactions), [Draft Durability](#draft-durability) | Unsaved drafts, save conflicts, undo, external edits, format limits |
+| **03 Preparation & Retrieval** | `renderer/src/features/preparation/`, `renderer/src/features/retrieval/`, `python/` | [Preparation & Retrieval](#preparation-and-retrieval) | File discovery, encoding/HTML/PDF edge cases, search-to-open line accuracy, staleness |
+| **04 Projects** | `renderer/src/features/workspace/`, `renderer/src/features/templates/`, folder/starter modules | [Project Scope](#project-scope-and-paths), [Import Publication](#import-publication), [Templates](#templates) | Project isolation, switching mid-flight, import rollback, symlink/path confinement |
+| **05 Account & Settings** | `renderer/src/features/settings/`, credential/account/telemetry modules | [Credentials & Access](#credentials-and-external-access), [Usage Statistics](#usage-statistics), [Bug Report](#bug-report) | Auth recovery, config scope, secret redaction, offline/failed probes |
+| **06 Desktop & Infrastructure** | `electron/`, `renderer/src/app/`, `renderer/src/features/updates/`, `shared/`, `scripts/` | [Runtime Ownership](#runtime-ownership), [Native Lifecycle](#native-lifecycle-and-updates), [Renderer Boundaries](#renderer-boundaries) | Multi-window races, IPC authorization, shutdown cleanup, update handoff |
 
 ## Runtime Ownership
 
@@ -36,12 +51,12 @@ Start horizontal review here, then trace actual callers in code.
 
 | Product capability | Engineering ownership and seams |
 |---|---|
-| [Project entry and lifetime](../design-docs/capabilities/project-entry.md) | Renderer coordinates entry; Electron serializes window selection/handoff; Node validates directory identity and membership. See [Project Scope](#project-scope-and-paths) and [Import Publication](#import-publication). |
-| [Project files](../design-docs/capabilities/project-files.md) | Renderer owns live drafts; Node owns versioned source transactions shared by HTTP, Agent, and MCP; Electron gates window release. See [Source Transactions](#source-transactions) and [Draft Durability](#draft-durability). |
-| [Agent sessions](../design-docs/capabilities/agent-sessions.md) | Renderer owns draft/queue/turn UI; Node owns session continuity, permissions, and adapter lifetime; native runtimes own execution. See [Agent Sessions](#agent-sessions-and-permissions). |
-| [Project context](../design-docs/capabilities/project-context.md) | Node discovers sources, schedules preparation, and runs direct keyword grep within one project scope. See [Preparation and Retrieval](#preparation-and-retrieval). |
-| [Account and settings](../design-docs/capabilities/account-settings.md) | Node owns atomic config, account sessions, and credentials; Electron provides the private Chromium auth/telemetry relay. See [Credentials and Access](#credentials-and-external-access) and [Native Lifecycle](#native-lifecycle-and-updates). |
-| [Scheduled tasks](../design-docs/capabilities/scheduled-tasks.md) | Electron owns the local-time clock and pause/quit gates; Node owns the project task file (.schedules.json), atomic claims, and headless `turbo` execution. See [Scheduled Tasks](#scheduled-tasks). |
+| Project entry and lifetime | Renderer coordinates entry; Electron serializes window selection/handoff; Node validates directory identity and membership. See [Project Scope](#project-scope-and-paths) and [Import Publication](#import-publication). |
+| Project files | Renderer owns live drafts; Node owns versioned source transactions shared by HTTP, Agent, and MCP; Electron gates window release. See [Source Transactions](#source-transactions) and [Draft Durability](#draft-durability). |
+| Agent sessions | Renderer owns draft/queue/turn UI; Node owns session continuity, permissions, and adapter lifetime; native runtimes own execution. See [Agent Sessions](#agent-sessions-and-permissions). |
+| Project context | Node discovers sources, schedules preparation, and runs direct keyword grep within one project scope. See [Preparation and Retrieval](#preparation-and-retrieval). |
+| Account and settings | Node owns atomic config, account sessions, and credentials; Electron provides the private Chromium auth/telemetry relay. See [Credentials and Access](#credentials-and-external-access) and [Native Lifecycle](#native-lifecycle-and-updates). |
+| Scheduled tasks | Electron owns the local-time clock and pause/quit gates; Node owns the project task file (.schedules.json), atomic claims, and headless `turbo` execution. See [Scheduled Tasks](#scheduled-tasks). |
 
 ## Project Scope and Paths
 
@@ -54,7 +69,7 @@ Start horizontal review here, then trace actual callers in code.
 
 ## Source Transactions
 
-HTTP, Agent, and MCP share one versioned file authority (`server/text-file-transaction.ts`, `server/file-save.ts`, `server/project-file-mutations.ts`, `server/project-path-lock.ts`). Format capabilities follow the [Format Capability Matrix](../design-docs/capabilities/project-files.md#format-capability-matrix); `shared/file-formats.ts` expresses UI/context hints while Host checks remain authoritative.
+HTTP, Agent, and MCP share one versioned file authority (`server/text-file-transaction.ts`, `server/file-save.ts`, `server/project-file-mutations.ts`, `server/project-path-lock.ts`). Format capabilities derive from `shared/file-formats.ts` (`FILE_FORMAT_REGISTRY`); `shared/file-formats.ts` expresses UI/context hints while Host checks remain authoritative.
 
 - **Versioned strict UTF-8 transactions:** read content and SHA-256 version from one bounded snapshot (hash complete bytes, never mtime). Serialize in-process writes per canonical path, validate the final serialized UTF-8 byte ceiling (8 MiB, including after CRLF preservation) before disk writes, stage in short target-independent sibling temp files (avoiding `ENAMETOOLONG` on 255-byte filenames), recheck `baseVersion`, and publish atomically while preserving file permissions, BOM, and dominant line endings (CSV preserves unchanged-line endings).
 - **Create-only guard & binary refusal:** `writeProjectFile` without `baseVersion` or explicit `overwrite: true` enforces `baseVersion: 'absent'` (`409 FILE_EXISTS`). Reject binary containers/control bytes before text replacement. Structured edits splice exact ranges and treat `$` sequences literally.
@@ -68,7 +83,7 @@ HTTP, Agent, and MCP share one versioned file authority (`server/text-file-trans
 ### Import Publication
 
 - Uploads, desktop local file/folder imports (`server/local-import.ts`), and chat attachments stage to disk with streaming byte limits, broad/large/self-contained directory guards, cancellation rollback via `PublishedEntry`, no-clobber publication by default, and staged atomic swap (`commitStagedReplacements`, cancelling preparation and cleaning derived state) when the user explicitly chooses Replace; only published files become valid references.
-- Project creation and Gallery module assembly (`server/project-starter.ts`, `server/module-archive.ts`, `server/import-publication.ts`) stage inside the chosen target directory (same volume), validate portable paths, refuse symlinks/hard links/special entries/collisions, drain sibling downloads/writes on abort before staging cleanup, and track owned filesystem identities in a publication ledger.
+- Project creation and Templates module assembly (`server/project-starter.ts`, `server/module-archive.ts`, `server/import-publication.ts`) stage inside the chosen target directory (same volume), validate portable paths, refuse symlinks/hard links/special entries/collisions, drain sibling downloads/writes on abort before staging cleanup, and track owned filesystem identities in a publication ledger.
 - On failure or cancellation, rollback removes only still-owned unmodified entries—preserving concurrent external edits or additions and returning `CREATE_INCOMPLETE` with `retainedPath`. Never recursively delete an ambiguously owned directory.
 - Register a successful project before returning its path; a later window-open failure retries entry without re-downloading. Window-scoped mutation/import receipts recover lost HTTP responses without replaying unknown receipts.
 
@@ -116,7 +131,7 @@ HTTP, Agent, and MCP share one versioned file authority (`server/text-file-trans
 - **Process lifetime & isolation (`server/agent-adapters.ts`, `server/opencode-runtime.ts`, `server/antigravity-session-runtime.ts`):**
   - Each active chat owns its native runtime process/thread; OpenQuill may prewarm one idle spare (2-minute TTL, exclusive claim, matching window/project/account/tools, retired on close/removal/shutdown).
   - Codex enforces one local native writer per thread across windows; replacement waits for verified process-tree exit.
-  - OpenCode runs with private home/config and upward discovery disabled so user-global/ancestor skills never leak into writing projects, while explicitly passing the project's `AGENTS.md` / `CLAUDE.md` / `CONTEXT.md`.
+  - OpenCode runs with private home/config and upward discovery disabled so user-global/ancestor skills never leak into writing projects, while explicitly passing the project's instruction file (AGENTS.md, CLAUDE.md, or CONTEXT.md).
   - Retirement awaits pipe closure and process-tree exit; generation guards reject late events; EOF or process death settles pending turns without auto-resending prompts.
 - **Preferences, context & queue ownership (`server/routes/agent-preferences.ts`, `server/agent-attachments.ts`, `server/agent-runtime-instructions.ts`):**
   - Explicit agent, model, effort, and access mode (`auto` | `turbo` / runtime modes) persist per project alongside user-wide `lastSelected*` defaults; readiness and history restore never overwrite preferences. Active turns freeze option changes.
@@ -156,7 +171,7 @@ Node is the single writer for claiming and recording scheduled runs; Electron ow
 - **Hosted auth & private Chromium relay (`server/hosted-account.ts`, `server/hosted-auth-transport.ts`, `electron/account/auth-network.ts`):**
   - Better Auth PKCE desktop transfer persists an opaque `sessionToken` and short-lived API JWT; single-flight refresh cannot borrow a newer session's token, and only confirmed 401/null revocation clears stored credentials (network/5xx errors preserve them).
   - Only packaged builds register the `stashbase://` return protocol; deep links carry no code/token/flow ID.
-  - Desktop auth, credit reads, usage batches, and gallery download counters route through Electron's in-memory system-proxy Chromium relay on an ephemeral loopback port protected by a per-launch capability (stripped before spawning tools). The relay forbids arbitrary hosts, redirects, cookies, and browser Origins, and never silently falls back to direct Node fetch.
+  - Desktop auth, credit reads, usage batches, and template download counters route through Electron's in-memory system-proxy Chromium relay on an ephemeral loopback port protected by a per-launch capability (stripped before spawning tools). The relay forbids arbitrary hosts, redirects, cookies, and browser Origins, and never silently falls back to direct Node fetch.
 - **Hosted model broker & billing (`server/hosted-agent-broker.ts`, `server/hosted-agent-models.ts`, `server/hosted-agent-stream.ts`):** OpenQuill receives a random session-local broker credential, never account tokens. Calls require an active turn, enforce bounded response-header (60 s), stream-idle (45 s), and no-output-progress stall (180 s, not reset by empty heartbeats) timeouts, retry at most once on empty pre-output SSE / transient 503 within bounds, end stalled pre-output streams with 422 `agent_response_stalled` and post-output stream drops or idle timeouts with the terminal `agent_response_interrupted` SSE envelope (preventing native auto-retry after partial output), map terminal upstream outages to 422 (preventing native retry loops), cap local OpenCode compaction at 200k tokens, and keep billing/quota authority on the API server (Checkout/Portal return verified Stripe URLs only).
 - **MCP HTTP & stdio (`server/routes/mcp-http.ts`, `server/mcp-http-service.ts`, `mcp/server.ts`):** shares `server/project-operations/index.ts`. HTTP checks the current Settings token on every POST (rotation invalidates old tokens), binds loopback by default (Docker opt-in exposes only the MCP listener), closes CORS, and closes active connections on disable. Bounded line-window reads omit file versions so partial reads cannot authorize whole-file overwrites.
 
@@ -179,7 +194,7 @@ Node is the single writer for claiming and recording scheduled runs; Electron ow
 ### Document and Window Trust
 
 - Windows are sandboxed and context-isolated with no Node integration, loading `app://renderer` (or Vite in dev). Main authorizes main-frame origin and per-window capability on every IPC call and stamps HTTP/socket identity itself. Microphone access requires a short-lived main-frame audio-only grant (`speech.capture`), revoked on end/close.
-- Production image CSP permits only server `/asset/`, `/api/agent/attachment-preview`, `/api/gallery/image` (plus dev local cover), and bundled/data/blob images; proxies verify file signatures, cap bytes, and serve `nosniff`.
+- Production image CSP permits only server `/asset/`, `/api/agent/attachment-preview`, `/api/templates/image` (plus dev local cover), and bundled/data/blob images; proxies verify file signatures, cap bytes, and serve `nosniff`.
 - **External files (`server/external-files.ts`):** dropped paths resolve in preload via `webUtils.getPathForFile`, register through the process-private internal route (refusing `~/.stashbase` and app data), and receive window-bound opaque grants for supported formats only. External grants never reach preparation, indexing, upload, MCP, or agent-context resolution (`external:` marker).
 - **Sandboxed HTML & interactive notes (`server/html.ts`, `server/html-data.ts`, `server/interactive-note.ts`):** local HTML runs in an opaque sandbox (no preload/same-origin/popups/top-navigation). Host serves authored HTML unchanged (preserving line numbers) and admits opaque `null` origin only for GET/HEAD of `/asset/` and `/pdfjs-assets/`. HTML form data bridges require user activation, confine explicit paths to `assets/`, and persist through ordinary versioned JSON transactions. Blank interactive notes claim an exclusive directory and never merge into existing directories. Executable source HTML / remote subresources remain a known trust limit, not approval to widen authority.
 
@@ -190,35 +205,20 @@ Node is the single writer for claiming and recording scheduled runs; Electron ow
 
 ## Native Lifecycle and Updates
 
-- **Server readiness & port arbitration (`electron/server-host.cjs`):** readiness requires verified spawned-instance identity (not just a listening port), with a 30 s startup budget (300 ms arbitration probe, 1 s owned-child probe). Packaged relaunches give a prior StashBase server a bounded shutdown window before binding; foreign default-port collisions fall back to an OS-assigned loopback port while keeping CSP, IPC, renderer origin, and MCP/hook launchers aligned. Packaged server and stdio MCP depend on `ELECTRON_RUN_AS_NODE=1` (see [Release Runbook](release-pipeline.md#native-packaging)).
+- **Server readiness & port arbitration (`electron/server-host.cjs`):** readiness requires verified spawned-instance identity (not just a listening port), with a 30 s startup budget (300 ms arbitration probe, 1 s owned-child probe). Packaged relaunches give a prior StashBase server a bounded shutdown window before binding; foreign default-port collisions fall back to an OS-assigned loopback port while keeping CSP, IPC, renderer origin, and MCP/hook launchers aligned. Packaged server and stdio MCP depend on `ELECTRON_RUN_AS_NODE=1` (see [RELEASE.md](RELEASE.md#native-packaging)).
 - **Window restore & close barriers (`electron/window-restore.cjs`, `electron/app-lifecycle-gate.cjs`, `electron/update-window-barrier.cjs`):** main records open projects (focused last) without rewriting on quit/update close, reopening them via the standard entry claim. Close awaits loaded renderer save approval (1 s host retirement attempt after save); confirmed renderer crash releases the barrier. Explicit quit cancels on save refusal.
 - **Updates (`electron/updates/`):** one main-process manager owns startup/periodic/focus-throttled checks, single-flight downloads with a 60 s response-idle deadline (`electron/updates/network-timeout.cjs`), and explicit restart-to-install (never auto-relaunching). Installing locks window input and new-window creation until every loaded window settles saves, rolling back cleanly on refusal. Microsoft Store (`process.windowsStore`) exposes Store-managed phases only, reading `/microsoft-store.json` without NSIS/electron-updater. Renderer never selects feed, path, or phase.
 
-## Bug Report and Gallery
+## Bug Report and Templates
 
 ### Bug Report
 
-The former built-in bug-report review window and redaction/handoff pipeline are retired (`J09`). Native **Help -> Report an Issue** (`electron/multi-window.cjs`) opens the GitHub issue tracker directly (`shared/links.json`). Client-side render error logs remain sanitized by `server/client-error.ts` without collecting project files, transcripts, or credentials.
+The former built-in bug-report review window and redaction/handoff pipeline are retired. Native **Help -> Report an Issue** (`electron/multi-window.cjs`) opens the GitHub issue tracker directly (`shared/links.json`). Client-side render error logs remain sanitized by `server/client-error.ts` without collecting project files, transcripts, or credentials.
 
-### Gallery
+### Templates
 
 - New project assembly merges shared `_base` shortcuts followed by module `shortcuts` in selection order, falling back to `quickPrompts` only when omitted. An explicit empty list opts out. Publish the [project shortcut file](#project-prompt-shortcuts) exclusively through the creation ledger. Opening a project never seeds or restores defaults.
 
-- Node proxies the validated [module catalog](https://assets.stashbase.ai/modules.json) and restricted cover images (`server/gallery-catalog.ts`, `server/routes/gallery.ts`). Production uses only `https://assets.stashbase.ai` for the catalog, covers, module archives and the shared base archive. An explicit `STASHBASE_GALLERY_INDEX_URL` for development or tests also permits archives from its own origin. Validate URLs, refuse redirects, verify before caching, and fall back to the bundled snapshot offline.
+- Node proxies the validated [module catalog](https://assets.stashbase.ai/modules.json) and restricted cover images (`server/template-catalog.ts`, `server/routes/templates.ts`). Production uses only `https://assets.stashbase.ai` for the catalog, covers, module archives and the shared base archive. An explicit `STASHBASE_TEMPLATES_INDEX_URL` for development or tests also permits archives from its own origin. Validate URLs, refuse redirects, verify before caching, and fall back to the bundled snapshot offline.
 - Module/base archives stream through `server/module-archive.ts` (bounded gzip/tar, manifest validation via `shared/module-manifest.ts`, symlink/hidden/traversal refusal, packaging-file stripping) and publish via `server/project-starter.ts` + `server/import-publication.ts` (preserving concurrent external files on failure). Browsing metadata never installs agent instructions.
-- Download attribution (`gallery_download_completed`) records after publication/registration succeeds and sends only template + operation IDs through the native relay to `/v1/gallery/downloads` (no analytics identity).
-
-## Validation
-
-`pnpm check` is the default local gate; `pnpm check:all` is the full source audit. Host tests and profiling run under `STASHBASE_ISOLATED_AGENTS=1` (`scripts/testing/environment.ts`), isolating `~/.stashbase` and host CLI discovery; real-provider onboarding uses `pnpm verify:onboarding` (`scripts/verify-onboarding.mjs`). See [Testing](../CONTRIBUTING.md#testing) for command details and [Release Runbook](release-pipeline.md) for packaged checks.
-
-| Boundary | Primary owners | Focused commands |
-|---|---|---|
-| Window/process lifetime, trust, updates | `electron/main.cjs`, `electron/app-lifecycle-gate.cjs`, `electron/server-host.cjs`, `electron/window/lifecycle.ts`, `electron/renderer/requests.cjs`, `electron/update-window-barrier.cjs` | `pnpm test:electron`, `pnpm test:electron:smoke`, `pnpm test:updates`, `pnpm check:host-architecture` |
-| Project paths, source transactions, import/recovery | `server/folder.ts`, `server/filesystem-path.ts`, `server/text-file-transaction.ts`, `server/project-file-mutations.ts`, `server/import-publication.ts` | `pnpm test:server`, `pnpm check:host-architecture` |
-| Preparation, discovery, retrieval | `shared/file-formats.ts`, `server/format.ts`, `server/conversion-scheduler.ts`, `server/sync.ts`, `server/state.ts`, `server/retrieval/grep.ts` | `pnpm test:server`, `pnpm test:python`, `pnpm check:host-architecture` |
-| Agent processes and protocol | `server/agent-contract.ts`, `server/agent-bootstrap-coordinator.ts`, `server/agent-auth-flow.ts`, `server/agent-install-scripts.ts`, `server/agent-runtime-installer.ts`, `server/agent-adapters.ts` | `pnpm test:server`, `pnpm test:agent:native`, `pnpm test:opencode:native`, `pnpm test:protocols`, `pnpm check:host-architecture` |
-| Settings/account/MCP | `server/app-config.ts`, `server/hosted-account.ts`, `server/mcp-http-settings.ts`, `server/project-operations/index.ts` | `pnpm test:server`, `pnpm test:mcp` |
-| Renderer ownership and mechanics | `renderer/src/app/dependencies.ts`, `renderer/renderer-architecture.json`, `scripts/renderer/check-web.mjs` | Focused `pnpm test:renderer <path>`; Stories `pnpm test:renderer:a11y`; full `pnpm check:web`; wire `pnpm test:protocols` |
-| Gallery | `server/gallery-catalog.ts`, `server/routes/gallery.ts`, `server/project-starter.ts` | `pnpm test:server`, `pnpm check:modules`, `pnpm test:electron:smoke`, focused renderer tests |
-| Scheduled tasks | `server/scheduled-tasks.ts`, `server/scheduled-run-executor.ts`, `electron/scheduled-tasks/scheduler.ts`, `electron/scheduled-tasks/ipc.ts` | `pnpm test:server`, `pnpm test:electron`, `pnpm test:renderer src/features/agent` |
+- Download attribution (`template_download_completed`) records after publication/registration succeeds and sends only template + operation IDs through the native relay to `/v1/templates/downloads` (no analytics identity).
