@@ -18,7 +18,8 @@ test('HTTP start requires the current explicit project and later calls remain bo
   await fs.mkdir(first);
   await fs.mkdir(second);
   const bytes = Buffer.from('verified model fixture');
-  const manifest = { sizeBytes: bytes.length, sha256: createHash('sha256').update(bytes).digest('hex'), url: 'https://model.invalid/model' };
+  const part = { sizeBytes: bytes.length, sha256: createHash('sha256').update(bytes).digest('hex'), url: 'https://model.invalid/model' };
+  const manifest = { sizeBytes: bytes.length, sha256: part.sha256, parts: [part] };
   const model = createSpeechModel({ root, manifest, paused: () => false, setPaused() {}, supported: true });
   await fs.writeFile(path.join(root, `${manifest.sha256}.gguf`), bytes);
   const service = createSpeechService({ root: path.join(root, 'audio'), modelPath: model.path,

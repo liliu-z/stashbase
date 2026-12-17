@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import type { Server as HttpServer } from 'node:http';
 import path from 'node:path';
 import test from 'node:test';
+import { allowedModuleArchiveUrl } from '../gallery-catalog.ts';
 import { mount, resetGalleryProxyCacheForTests } from './gallery.ts';
 
 async function listen(app: express.Express): Promise<{ server: HttpServer; port: number }> {
@@ -95,7 +96,23 @@ test('gallery index answers an error envelope when upstream fails', async (t) =>
   assert.ok(body.error.length > 0);
 });
 
-test('gallery image proxy refuses sources outside the gallery CDN prefixes', async (t) => {
+const retiredGallerySources = [
+  'https://cdn.jsdelivr.net/gh/0-bingwu-0/stashbase-gallery@main',
+  'https://cdn.jsdelivr.net/gh/liliu-z/stashbase@main',
+];
+
+test('gallery module and base archives only accept the production CDN by default', () => {
+  for (const name of ['linkedin-posts', '_base']) {
+    const path = `/modules/${name}-abc123.tar.gz`;
+    const published = `https://assets.stashbase.ai${path}`;
+    assert.equal(allowedModuleArchiveUrl(published), published);
+    for (const source of retiredGallerySources) {
+      assert.equal(allowedModuleArchiveUrl(source + path), null);
+    }
+  }
+});
+
+test('gallery image proxy refuses sources outside the gallery CDN', async (t) => {
   const proxyApp = express();
   mount(proxyApp);
   const proxy = await listen(proxyApp);
@@ -110,10 +127,9 @@ test('gallery image proxy refuses sources outside the gallery CDN prefixes', asy
     'file:///etc/passwd',
     'https://assets.stashbase.ai:8443/shot.png',
     'https://user:password@assets.stashbase.ai/shot.png',
-    'https://cdn.jsdelivr.net/gh/0-bingwu-0/stashbase-gallery@main/../../attacker/repo@main/x.png',
-    'https://cdn.jsdelivr.net/gh/0-bingwu-0/stashbase-gallery@main/%2e%2e%2f%2e%2e%2fattacker/repo/x.png',
-    'https://cdn.jsdelivr.net/gh/0-bingwu-0/stashbase-gallery@main/%252e%252e%252fother/x.png',
-    'https://cdn.jsdelivr.net/gh/other/repository@main/x.png',
+    'https://assets.stashbase.ai/covers/%2e%2e%2fother/x.png',
+    'https://assets.stashbase.ai/covers/%252e%252e%252fother/x.png',
+    ...retiredGallerySources.map((source) => `${source}/modules/linkedin-posts/cover.png`),
     '',
   ];
   for (const src of refused) {
@@ -142,16 +158,12 @@ test('gallery image proxy serves allowed assets but refuses upstream redirects',
     const pathname = new URL(String(input)).pathname.endsWith('/redirect') ? '/redirect' : '/image';
     return realFetch(`http://127.0.0.1:${upstream.port}${pathname}`, options);
   });
-  for (const source of [
-    'https://assets.stashbase.ai/covers/a.png',
-    'https://cdn.jsdelivr.net/gh/liliu-z/stashbase@main/modules/linkedin-posts/cover.png',
-  ]) {
-    const response = await realFetch(`http://127.0.0.1:${proxy.port}/api/gallery/image?src=${encodeURIComponent(source)}`);
-    assert.equal(response.status, 200);
-    assert.match(response.headers.get('content-type') ?? '', /^image\/png/);
-    assert.equal(response.headers.get('x-content-type-options'), 'nosniff');
-    assert.deepEqual(Buffer.from(await response.arrayBuffer()), image);
-  }
+  const source = 'https://assets.stashbase.ai/covers/a.png';
+  const cover = await realFetch(`http://127.0.0.1:${proxy.port}/api/gallery/image?src=${encodeURIComponent(source)}`);
+  assert.equal(cover.status, 200);
+  assert.match(cover.headers.get('content-type') ?? '', /^image\/png/);
+  assert.equal(cover.headers.get('x-content-type-options'), 'nosniff');
+  assert.deepEqual(Buffer.from(await cover.arrayBuffer()), image);
   const response = await realFetch(`http://127.0.0.1:${proxy.port}/api/gallery/image?src=${encodeURIComponent('https://assets.stashbase.ai/redirect')}`);
   assert.equal(response.status, 502);
   await response.json();

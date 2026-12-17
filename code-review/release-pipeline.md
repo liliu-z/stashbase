@@ -35,6 +35,65 @@ draft, calls all platform Adapters, verifies the complete update set, and only
 then makes the release public. A client must never observe a new latest version
 before its metadata and payloads coexist.
 
+### Pinned speech and spreadsheet assets
+
+The desktop downloads the voice model on demand from `assets.stashbase.ai`.
+The revision in `server/speech/model-manifest.ts` identifies the original
+[`handy-computer` GGUF](https://huggingface.co/handy-computer/parakeet-unified-en-0.6b-gguf/resolve/843b1b175ace04f5a89d379c79e2518c0d065b25/parakeet-unified-en-0.6b-Q8_0.gguf).
+Keep `assets/speech/LICENSE` and `NOTICE` alongside the GGUF in its revision
+directory. The build installs the original [SheetJS 0.20.3 tarball](https://cdn.sheetjs.com/xlsx-0.20.3/xlsx-0.20.3.tgz)
+from `vendor/npm/xlsx-0.20.3.tgz` on the same host.
+
+- Publish new versions to fresh keys in `stashbase-assets`. Check the original
+  digest before upload and the anonymous HTTPS response afterwards. Use
+  `Cache-Control: public, max-age=31536000, immutable, no-transform`.
+  This header alone does not establish a Cloudflare edge cache hit.
+- Keep the original GGUF for older clients. For each new revision, verify
+  its length and SHA-256, then split the raw bytes in order into 256 MiB
+  objects named `part-001.bin`, `part-002.bin` and so on in the same directory.
+  The last part may be shorter. Pin each object's URL, length and SHA-256 in
+  the manifest and preserve the whole-file digest. Upload with create-only
+  writes as `application/octet-stream` without content encoding. Verify each
+  public object against its source slice before shipping the client.
+- Check open-ended ranges on every part. Require 206 and an exact Content-Range
+  relative to that object. Run `pnpm test:speech:native --download` with an
+  empty fixture cache for a fresh install. Repeat with a partial download
+  ending inside a later part and verify that earlier objects are skipped.
+  To restore single-file delivery, use one manifest part with the original R2
+  GGUF URL, full length and full hash. Keep all published parts accessible.
+- Keep the tarball byte-for-byte intact. For a mirror move, confirm the
+  lockfile retains its SHA-512 and install with pnpm's `--frozen-lockfile` flag.
+  To roll back SheetJS, restore the upstream tarball URL in both the package
+  manifest and the lockfile with the same integrity pin.
+
+#### Edge caching for pinned assets
+
+Cloudflare's [default extensions](https://developers.cloudflare.com/cache/concepts/default-cache-behavior/)
+include `.bin` and `.gz` but omit `.tgz` and `.gguf`. A long origin TTL alone leaves
+those requests ineligible. The `stashbase.ai` zone uses a
+[Cache Rule](https://developers.cloudflare.com/cache/how-to/cache-rules/settings/)
+for SheetJS with this custom expression.
+
+```text
+(http.host eq "assets.stashbase.ai" and http.request.uri.path eq "/vendor/npm/xlsx-0.20.3.tgz")
+```
+
+Select **Eligible for cache**, set Edge TTL to follow the origin header and
+bypass when missing (`bypass_by_default`), and respect existing browser TTLs.
+Check for later conflicting rules in Cloudflare Trace. Keep the [Gallery index](https://assets.stashbase.ai/modules.json)
+and all other paths outside this rule. Update the path for new releases.
+
+The 731,357,568-byte model exceeds the [R2 edge cache limit](https://developers.cloudflare.com/cache/interaction-cloudflare-products/r2/)
+of 512 MB on Free, Pro and Business. [Range requests](https://developers.cloudflare.com/cache/reference/range-requests/)
+count the full object size. Each separate `.bin` object fits under this limit
+and uses default edge caching. The current parts contain 268,435,456,
+268,435,456 and 194,486,656 bytes respectively.
+
+Repeat anonymous GETs for the tarball and each part at the same location.
+Compare the data center suffix in `CF-Ray` and require `CF-Cache-Status: HIT`
+on a warm request. Recheck integrity and open-ended ranges after warming.
+To roll back the SheetJS cache change, disable only its exact-path rule.
+
 ### Installer Download CDN
 
 The reusable `download-mirror.yml` workflow runs after the coordinator publishes

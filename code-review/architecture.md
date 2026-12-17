@@ -100,7 +100,7 @@ HTTP, Agent, and MCP share one versioned file authority (`server/text-file-trans
 ## Local Voice Typing
 
 - Node (`server/speech/service.ts`, `server/speech/stream.ts`) owns one active recording across windows, bound to initiating window, project, and conversation. Subsequent chunk/finish/cancel calls require that window identity and job ID; navigation cannot redirect transcription into another draft.
-- The pinned offline GGUF model downloads on demand into app data (validated by size and SHA-256, published atomically); reads never trigger downloads.
+- The pinned GGUF downloads on demand into one contiguous partial file in app data. Reads never trigger downloads. The host translates whole-file progress into per-object HTTP ranges, verifies each part and the assembled model by size and SHA-256, then atomically publishes the original hash-named file. A failed part checksum keeps the verified prefix for Retry.
 - Native inference runs in a disposable `transcribe-cpp` child process with bounded 40 s buffered stream rollover and explicit memory/spool limits (no recording duration cap). Worker exit/timeout is a recoverable failure, never empty success.
 - Renderer platform code (`renderer/src/platform/audio`) owns audio-only capture; conversation runtime owns draft locking, Stop/Retry/Cancel, and one undoable append. Audio and transcript text never enter logs, analytics, or remote services. Active voice work participates in window-close barriers (refusing update installation immediately until resolved).
 
@@ -204,7 +204,7 @@ The former built-in bug-report review window and redaction/handoff pipeline are 
 
 - New project assembly merges shared `_base` shortcuts followed by module `shortcuts` in selection order, falling back to `quickPrompts` only when omitted. An explicit empty list opts out. Publish the [project shortcut file](#project-prompt-shortcuts) exclusively through the creation ledger. Opening a project never seeds or restores defaults.
 
-- Node proxies the validated module catalog (`modules[]`) and restricted cover images (`server/gallery-catalog.ts`, `server/routes/gallery.ts`); renderer never contacts arbitrary catalog hosts. Validate URLs, refuse redirects, verify before caching, and fall back to the bundled snapshot offline.
+- Node proxies the validated [module catalog](https://assets.stashbase.ai/modules.json) and restricted cover images (`server/gallery-catalog.ts`, `server/routes/gallery.ts`). Production uses only `https://assets.stashbase.ai` for the catalog, covers, module archives and the shared base archive. An explicit `STASHBASE_GALLERY_INDEX_URL` for development or tests also permits archives from its own origin. Validate URLs, refuse redirects, verify before caching, and fall back to the bundled snapshot offline.
 - Module/base archives stream through `server/module-archive.ts` (bounded gzip/tar, manifest validation via `shared/module-manifest.ts`, symlink/hidden/traversal refusal, packaging-file stripping) and publish via `server/project-starter.ts` + `server/import-publication.ts` (preserving concurrent external files on failure). Browsing metadata never installs agent instructions.
 - Download attribution (`gallery_download_completed`) records after publication/registration succeeds and sends only template + operation IDs through the native relay to `/v1/gallery/downloads` (no analytics identity).
 

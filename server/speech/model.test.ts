@@ -8,7 +8,8 @@ import test from 'node:test';
 import { createSpeechModel } from './model.ts';
 
 const bytes = Buffer.from('GGUF voice model fixture');
-const manifest = { sizeBytes: bytes.length, sha256: createHash('sha256').update(bytes).digest('hex'), url: 'https://model.example/pinned.gguf' };
+const part = { sizeBytes: bytes.length, sha256: createHash('sha256').update(bytes).digest('hex'), url: 'https://model.example/pinned.gguf' };
+const manifest = { sizeBytes: bytes.length, sha256: part.sha256, parts: [part] };
 async function until(predicate: () => boolean | Promise<boolean>) {
   for (let i = 0; i < 200; i++) { if (await predicate()) return; await delay(5); }
   assert.fail('Model operation did not settle');
@@ -92,4 +93,106 @@ test('a resumed response with an incorrect range cannot append or publish bytes'
   await until(() => model.status().phase === 'failed');
   assert.equal(model.path(), null);
   assert.deepEqual(await fs.readFile(path.join(root, `${manifest.sha256}.gguf.partial`)), bytes.subarray(0, 4));
+});
+
+const chunks = [bytes.subarray(0, 9), bytes.subarray(9, 18), bytes.subarray(18)];
+const splitManifest = {
+  ...manifest,
+  parts: chunks.map((chunk, i) => ({
+    url: `https://model.example/part-${i + 1}.bin`,
+    sizeBytes: chunk.length,
+    sha256: createHash('sha256').update(chunk).digest('hex'),
+  })),
+};
+
+async function splitFixture(t: test.TestContext, fetch: typeof globalThis.fetch, prefix = 0, sha256 = manifest.sha256) {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'speech-parts-'));
+  const partial = path.join(root, `${sha256}.gguf.partial`);
+  if (prefix) await fs.writeFile(partial, bytes.subarray(0, prefix));
+  const model = createSpeechModel({
+    root, manifest: { ...splitManifest, sha256 }, supported: true, paused: () => false, setPaused() {}, fetch,
+  });
+  t.after(async () => {
+    await model.close();
+    await fs.rm(root, { recursive: true, force: true });
+  });
+  await model.start();
+  return { model, partial };
+}
+
+test('an existing GGUF prefix resumes inside part two using local offsets, then requests the entire last part', async (t) => {
+  const calls: [string, string | null][] = [];
+  const { model } = await splitFixture(t, async (url, init) => {
+    const headers = new Headers(init?.headers);
+    assert.equal(headers.get('accept-encoding'), 'identity');
+    assert.equal(init?.redirect, 'error');
+    calls.push([String(url), headers.get('range')]);
+    if (calls.length === 1) return new Response(bytes.subarray(12, 18), {
+      status: 206, headers: { 'Content-Range': 'bytes 3-8/9', 'Content-Length': '6' },
+    });
+    return new Response(bytes.subarray(18));
+  }, 12);
+  await until(() => model.status().phase === 'ready');
+  assert.deepEqual(calls, [[splitManifest.parts[1]!.url, 'bytes=3-'], [splitManifest.parts[2]!.url, null]]);
+  assert.equal(model.status().downloadedBytes, bytes.length);
+  assert.deepEqual(await fs.readFile(model.path()!), bytes);
+});
+
+test('a truncated part is resumable and a 200 on retry restarts only that part', async (t) => {
+  const ranges: (string | null)[] = [];
+  const { model, partial } = await splitFixture(t, async (_url, init) => {
+    ranges.push(new Headers(init?.headers).get('range'));
+    if (ranges.length === 1) return new Response(bytes.subarray(9, 12));
+    return new Response(ranges.length === 2 ? bytes.subarray(9, 18) : bytes.subarray(18));
+  }, 9);
+  await until(() => model.status().phase === 'failed');
+  assert.deepEqual(await fs.readFile(partial), bytes.subarray(0, 12));
+  assert.equal(model.status().downloadedBytes, 12);
+  await model.command('retry');
+  await until(() => model.status().phase === 'ready');
+  assert.deepEqual(ranges, [null, 'bytes=3-', null]);
+  assert.deepEqual(await fs.readFile(model.path()!), bytes);
+});
+
+test('a bad part checksum preserves earlier parts and retry starts at the failed boundary', async (t) => {
+  const requested: string[] = [];
+  const { model, partial } = await splitFixture(t, async (url) => {
+    requested.push(String(url));
+    if (requested.length === 2) return new Response(Buffer.alloc(9));
+    return new Response(chunks[splitManifest.parts.findIndex((p) => p.url === url)]!);
+  });
+  await until(() => model.status().phase === 'failed');
+  assert.equal(model.path(), null);
+  assert.equal(model.status().downloadedBytes, 9);
+  assert.deepEqual(await fs.readFile(partial), chunks[0]);
+  await model.command('retry');
+  await until(() => model.status().phase === 'ready');
+  assert.deepEqual(requested, [0, 1, 1, 2].map((i) => splitManifest.parts[i]!.url));
+  assert.deepEqual(await fs.readFile(model.path()!), bytes);
+});
+
+test('invalid part responses cannot overwrite the saved prefix or advance to the next object', async (t) => {
+  for (const response of [
+    new Response(bytes.subarray(12), { status: 206, headers: { 'Content-Range': 'bytes 12-23/24' } }),
+    new Response(bytes.subarray(9), { headers: { 'Content-Length': '15' } }),
+    new Response(bytes.subarray(9, 18), { headers: { 'Content-Encoding': 'gzip' } }),
+    new Response(bytes.subarray(12), { status: 206, headers: { 'Content-Range': 'bytes 3-8/9' } }),
+  ]) {
+    let calls = 0;
+    const { model, partial } = await splitFixture(t, async () => { calls++; return response; }, 12);
+    await until(() => model.status().phase === 'failed');
+    assert.equal(calls, 1);
+    assert.equal(model.path(), null);
+    assert.deepEqual(await fs.readFile(partial), bytes.subarray(0, 12));
+  }
+});
+
+test('valid parts still require the full GGUF digest before publication', async (t) => {
+  const { model, partial } = await splitFixture(t, async () => {
+    throw new Error('a complete partial needs no network');
+  }, bytes.length, '0'.repeat(64));
+  await until(() => model.status().phase === 'failed');
+  assert.equal(model.path(), null);
+  assert.equal(model.status().downloadedBytes, 0);
+  await assert.rejects(fs.stat(partial), { code: 'ENOENT' });
 });

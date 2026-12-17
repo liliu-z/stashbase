@@ -5,21 +5,21 @@ import { createReadStream } from 'node:fs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import type { SpeechModelStatus } from '../../shared/protocols/http/speech.ts';
-import { SPEECH_MODEL, speechPlatformSupported } from './model-manifest.ts';
+import { SPEECH_MODEL, speechPlatformSupported, type SpeechModelManifest, type SpeechModelPart } from './model-manifest.ts';
 
 const RESERVE_BYTES = 256 * 1024 * 1024;
 interface ModelOptions {
   root: string;
   paused(): boolean;
   setPaused(value: boolean): void;
-  manifest?: { sizeBytes: number; sha256: string; url: string };
+  manifest?: SpeechModelManifest;
   fetch?: typeof fetch;
   supported?: boolean;
 }
 
-async function digest(file: string): Promise<string> {
+async function digest(file: string, start = 0, end?: number, signal?: AbortSignal): Promise<string> {
   const hash = createHash('sha256');
-  for await (const chunk of createReadStream(file)) hash.update(chunk);
+  for await (const chunk of createReadStream(file, { start, end, signal })) hash.update(chunk);
   return hash.digest('hex');
 }
 
@@ -63,70 +63,101 @@ export function createSpeechModel(options: ModelOptions) {
         status = { ...status, phase: 'ready', downloadedBytes: manifest.sizeBytes, error: null };
         return;
       }
-      const size = await readSize(partial);
-      if (size > manifest.sizeBytes) await fs.rm(partial);
-      status = { ...status, phase: options.paused() ? 'paused' : 'missing', downloadedBytes: Math.min(size, manifest.sizeBytes) };
+      let size = await readSize(partial);
+      if (size > manifest.sizeBytes) {
+        await fs.rm(partial);
+        size = 0;
+      }
+      status = { ...status, phase: options.paused() ? 'paused' : 'missing', downloadedBytes: size };
     } catch {
       status = { ...status, phase: 'failed', error: 'The voice model could not be checked. Retry preparation in Settings.' };
     }
   })();
+
+  // One contiguous partial file keeps existing downloads reusable across mirror changes.
+  // HTTP byte ranges are relative to the current object, progress is relative to the GGUF.
+  async function downloadPart(part: SpeechModelPart, start: number, offset: number, signal: AbortSignal) {
+    const localOffset = offset - start;
+    const controller = new AbortController();
+    const combined = AbortSignal.any([signal, controller.signal]);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const arm = () => {
+      clearTimeout(timer);
+      timer = setTimeout(() => controller.abort(new Error('Download stalled')), 30_000);
+      timer.unref();
+    };
+    let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
+    let file: Awaited<ReturnType<typeof fs.open>> | undefined;
+    try {
+      signal.throwIfAborted();
+      arm();
+      const response = await request(part.url, {
+        signal: combined, redirect: 'error',
+        headers: { 'Accept-Encoding': 'identity', ...(localOffset ? { Range: `bytes=${localOffset}-` } : {}) },
+      }).catch((cause: unknown) => { throw new Error('The voice model could not be downloaded. Check your connection and retry in Settings.', { cause }); });
+      if (!response.ok || !response.body) throw new Error('The voice model download failed. Check your connection and retry.');
+      reader = response.body.getReader();
+      const encoding = response.headers.get('content-encoding');
+      if (encoding && encoding !== 'identity') throw new Error('The voice model download returned encoded data.');
+      if (response.status === 206) {
+        if (response.headers.get('content-range') !== `bytes ${localOffset}-${part.sizeBytes - 1}/${part.sizeBytes}`)
+          throw new Error('The voice model download returned an invalid range. Retry preparation.');
+      } else if (response.status === 200) {
+        // A server ignoring Range may restart this part, never the preceding parts.
+        offset = start;
+      } else throw new Error('The voice model download returned an unexpected response.');
+      const end = start + part.sizeBytes;
+      const length = response.headers.get('content-length');
+      if (length !== null && Number(length) !== end - offset)
+        throw new Error('The voice model download returned an invalid size. Retry preparation.');
+      combined.throwIfAborted();
+      file = await fs.open(partial, 'a', 0o600);
+      if (localOffset && response.status === 200) await file.truncate(start);
+      status = { ...status, downloadedBytes: offset };
+      for (;;) {
+        const { done, value } = await reader.read();
+        combined.throwIfAborted();
+        if (done) break;
+        arm();
+        if (offset + value.byteLength > end) throw new Error('The voice model exceeds its expected size. Retry preparation.');
+        await file.writeFile(value);
+        offset += value.byteLength;
+        status = { ...status, downloadedBytes: offset };
+      }
+      if (offset !== end) throw new Error('The voice model download was interrupted. Retry preparation.');
+      await file.sync();
+    } finally {
+      clearTimeout(timer);
+      controller.abort();
+      await reader?.cancel().catch(() => {});
+      await file?.close();
+    }
+  }
 
   async function transfer(signal: AbortSignal): Promise<void> {
     let offset = await readSize(partial);
     const space = await fs.statfs(options.root);
     if (space.bavail * space.bsize < manifest.sizeBytes - offset + RESERVE_BYTES)
       throw new Error('Not enough free disk space for voice typing. Free some space and retry.');
-    if (offset < manifest.sizeBytes) {
-      const controller = new AbortController();
-      const abort = () => controller.abort(signal.reason);
-      signal.addEventListener('abort', abort, { once: true });
-      let timer: ReturnType<typeof setTimeout> | undefined;
-      const arm = () => {
-        clearTimeout(timer);
-        timer = setTimeout(() => controller.abort(new Error('Download stalled')), 30_000);
-        timer.unref();
-      };
-      let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
-      let file: Awaited<ReturnType<typeof fs.open>> | undefined;
-      try {
-        signal.throwIfAborted();
-        arm();
-        const response = await request(manifest.url, {
-          signal: controller.signal, redirect: 'follow',
-          ...(offset ? { headers: { Range: `bytes=${offset}-` } } : {}),
-        }).catch((cause: unknown) => { throw new Error('The voice model could not be downloaded. Check your connection and retry in Settings.', { cause }); });
-        if (!response.ok || !response.body) throw new Error('The voice model download failed. Check your connection and retry.');
-        if (response.status === 206) {
-          const range = response.headers.get('content-range');
-          if (range !== `bytes ${offset}-${manifest.sizeBytes - 1}/${manifest.sizeBytes}`)
-            throw new Error('The voice model download returned an invalid range. Retry preparation.');
-        } else if (response.status === 200) offset = 0;
-        else throw new Error('The voice model download returned an unexpected response.');
-        file = await fs.open(partial, offset ? 'a' : 'w', 0o600);
-        reader = response.body.getReader();
-        status = { ...status, phase: 'downloading', downloadedBytes: offset, error: null };
-        for (;;) {
-          const { done, value } = await reader.read();
-          if (done) break;
-          signal.throwIfAborted();
-          arm();
-          if (offset + value.byteLength > manifest.sizeBytes) throw new Error('The voice model exceeds its expected size. Retry preparation.');
-          await file.writeFile(value);
-          offset += value.byteLength;
-          status = { ...status, downloadedBytes: offset };
-        }
-        await file.sync();
-      } finally {
-        clearTimeout(timer);
-        controller.abort();
-        signal.removeEventListener('abort', abort);
-        await reader?.cancel().catch(() => {});
-        await file?.close();
+    let start = 0;
+    for (const part of manifest.parts) {
+      signal.throwIfAborted();
+      const end = start + part.sizeBytes;
+      if (offset < end) {
+        await downloadPart(part, start, offset, signal);
+        offset = end;
       }
+      if (await digest(partial, start, end - 1, signal) !== part.sha256) {
+        if (start) await fs.truncate(partial, start);
+        else await fs.rm(partial);
+        status = { ...status, downloadedBytes: start };
+        throw new Error('A voice model part failed verification. Retry preparation to download it again.');
+      }
+      start = end;
     }
     signal.throwIfAborted();
     status = { ...status, phase: 'verifying' };
-    if (offset !== manifest.sizeBytes || await digest(partial) !== manifest.sha256) {
+    if (offset !== manifest.sizeBytes || await digest(partial, 0, undefined, signal) !== manifest.sha256) {
       await fs.rm(partial, { force: true });
       status = { ...status, downloadedBytes: 0 };
       throw new Error('The voice model failed verification. Retry preparation to download a fresh copy.');

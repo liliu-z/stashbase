@@ -5,8 +5,7 @@
  * it cannot reach the gallery CDN directly. These routes are the sanctioned
  * path: the daemon fetches the published module index and curated covers, and
  * the renderer talks only to localhost. The image route validates the
- * normalized CDN origin and repository path and refuses redirects, rather than
- * acting as a general-purpose proxy.
+ * normalized asset origin and path and refuses redirects.
  */
 import express from 'express';
 import fs from 'node:fs';

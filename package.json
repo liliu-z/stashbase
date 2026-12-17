@@ -328,7 +328,7 @@
     "vite": "npm:@voidzero-dev/vite-plus-core@0.3.0",
     "vite-plus": "0.3.0",
     "ws": "^8.20.1",
-    "xlsx": "https://cdn.sheetjs.com/xlsx-0.20.3/xlsx-0.20.3.tgz",
+    "xlsx": "https://assets.stashbase.ai/vendor/npm/xlsx-0.20.3.tgz",
     "yaml": "^2.9.0",
     "zod": "3.25.76"
   }

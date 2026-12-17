@@ -1,7 +1,7 @@
 /**
  * Gallery module catalog loader and URL allowlist.
  *
- * Production fetches the published `gallery.json` from `assets.stashbase.ai`
+ * Production fetches the published `modules.json` from `assets.stashbase.ai`
  * (short-cached once validated as a whole). Local development and contributor
  * testing can point at a local `modules/` directory via
  * `STASHBASE_LOCAL_MODULES_DIR` (automatically active under `pnpm dev` when
@@ -25,7 +25,8 @@ import {
 /** The gallery's own CDN: an R2 bucket behind Cloudflare on our domain,
  *  published by the repository's `modules-publish.yml` workflow. Published as
  *  `modules.json` so older app builds reading `gallery.json` remain unaffected. */
-const GALLERY_INDEX_UPSTREAM = 'https://assets.stashbase.ai/modules.json';
+const GALLERY_CDN_ORIGIN = 'https://assets.stashbase.ai';
+const GALLERY_INDEX_UPSTREAM = `${GALLERY_CDN_ORIGIN}/modules.json`;
 const GALLERY_SOURCE_BASE = 'https://github.com/liliu-z/stashbase/tree/main/modules';
 const INDEX_TTL_MS = 2 * 60_000;
 
@@ -111,15 +112,14 @@ function loadLocalModulesIndex(localRoot: string): GalleryIndexWire {
 export function allowedGalleryCdnUrl(raw: string): string | null {
   try {
     const url = new URL(raw);
-    if (url.protocol !== 'https:' || url.username || url.password || url.port) return null;
+    if (url.protocol !== 'https:' || url.origin !== GALLERY_CDN_ORIGIN || url.username || url.password) return null;
     const pathname = decodeURIComponent(url.pathname);
     // Refuse encoded separators/traversal that a CDN might normalize again.
     if (/[\\%]/.test(pathname) || pathname.split('/').some((part) => part === '.' || part === '..')) return null;
-    if (url.origin === 'https://assets.stashbase.ai') return url.href;
-    if (url.origin === 'https://cdn.jsdelivr.net'
-      && /^\/gh\/(0-bingwu-0\/stashbase-gallery|liliu-z\/stashbase)@[^/]+\/.+/.test(pathname)) return url.href;
-  } catch { /* Invalid URLs never reach fetch. */ }
-  return null;
+    return url.href;
+  } catch {
+    return null;
+  }
 }
 
 /** Module archive URLs must stay on the gallery CDN (or the explicitly
