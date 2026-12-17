@@ -97,6 +97,7 @@ export interface AccountPort {
   signInStatus(flowId: string, signal: AbortSignal): Promise<HostedSignInStatus>;
   signOut(signal: AbortSignal): Promise<HostedAccount>;
   startSignIn(signal: AbortSignal, entry?: AccountLoginEntry): Promise<HostedSignIn>;
+  cancelSignIn(flowId: string): Promise<void>;
   sendEmail(
     email: string,
     signal: AbortSignal,

@@ -25,6 +25,7 @@ const port: AccountPort = {
   signInStatus: async () => ({ state: 'pending' }),
   signOut: async () => anonymous,
   startSignIn: async () => ({ flowId: 'google', url: 'https://accounts.google.com' }),
+  cancelSignIn: async () => {},
   sendEmail: async () => ({ flowId: 'email' }),
   verifyEmail: async () => person,
   cancelEmail: async () => {},

@@ -93,6 +93,7 @@ const nonNegInt = z.number().int().nonnegative();
 const formatCounts = z.object({ succeeded: nonNegInt, failed: nonNegInt }).strict();
 
 const accountLoginMethodSchema = z.enum(['google', 'email']);
+const accountLoginResultReasonSchema = z.enum(['user_cancelled', 'superseded', 'timeout']);
 const outcome = z.enum(['success', 'failed', 'cancelled', 'blocked']);
 const requestSize = {
   request_bytes: z.number().int().positive(),
@@ -198,6 +199,7 @@ export const telemetryEventSchema = z.discriminatedUnion('event', [
     event: z.literal('account_login_result'),
     ...correlation,
     outcome,
+    reason: accountLoginResultReasonSchema.optional(),
     method: accountLoginMethodSchema.optional(),
     entry: accountLoginEntrySchema.optional(),
   }).strict(),

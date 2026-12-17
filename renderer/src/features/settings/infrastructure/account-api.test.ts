@@ -80,6 +80,13 @@ describe('account API', () => {
       signal,
     });
     expect((await api.signInStatus('f1', signal)).state).toBe('complete');
+    await api.cancelSignIn('f1');
+    expect(request).toHaveBeenCalledWith({
+      body: { flowId: 'f1' },
+      method: 'POST',
+      path: '/api/account/oauth/cancel',
+      signal: expect.any(AbortSignal),
+    });
   });
 
   it('gives a failed sign-in a sentence even when the server sent none', async () => {

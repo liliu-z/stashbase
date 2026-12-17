@@ -69,6 +69,8 @@ async function main() {
     frictionRows,
     warningTopRows,
     scheduledRows,
+    accountLoginRows,
+    agentLoginRows,
   ] = await Promise.all([
     hogql(`
       SELECT
@@ -167,6 +169,38 @@ async function main() {
       ORDER BY cnt DESC
       LIMIT 6
     `),
+    hogql(`
+      SELECT
+        coalesce(properties.method, 'unknown') AS method,
+        coalesce(properties.outcome, 'unknown') AS outcome,
+        coalesce(properties.reason, '') AS reason,
+        count() AS cnt,
+        uniqExact(properties.installation_id) AS installs
+      FROM events
+      WHERE event = 'account_login_result'
+        AND properties.app_distribution = 'packaged'
+        AND ${windowSql}
+      GROUP BY method, outcome, reason
+      ORDER BY cnt DESC
+      LIMIT 10
+    `),
+    hogql(`
+      SELECT
+        coalesce(properties.runtime, 'unknown') AS runtime,
+        coalesce(properties.outcome, 'unknown') AS outcome,
+        coalesce(properties.failure_stage, '') AS failure_stage,
+        count() AS cnt,
+        uniqExact(properties.installation_id) AS installs
+      FROM events
+      WHERE event = 'agent_setup_result'
+        AND properties.stage = 'login'
+        AND coalesce(properties.runtime, '') != 'stashbase'
+        AND properties.app_distribution = 'packaged'
+        AND ${windowSql}
+      GROUP BY runtime, outcome, failure_stage
+      ORDER BY cnt DESC
+      LIMIT 10
+    `),
   ]);
 
   const [activeInstalls = 0, errorInstalls = 0, errorEvents = 0, startFailed = 0, warningInstalls = 0] =
@@ -223,6 +257,20 @@ async function main() {
       const tag = [op, rt, code, toolKind].filter(Boolean).join('/');
       lines.push(`• [${installs}人/${total}次] ${tag}`);
     }
+  }
+
+  if (accountLoginRows.length || agentLoginRows.length) {
+    lines.push('', `🔐 登录健康度（账号 & Agent CLI）`);
+    for (const [method, outcome, reason, cnt, installs] of accountLoginRows) {
+      const label = [outcome, reason].filter(Boolean).join('/');
+      lines.push(`• 账号(${method}) · ${label}: ${cnt}次 / ${installs}人`);
+    }
+    for (const [runtime, outcome, failureStage, cnt, installs] of agentLoginRows) {
+      const label = [outcome, failureStage].filter(Boolean).join('/');
+      lines.push(`• Agent(${runtime}) · ${label}: ${cnt}次 / ${installs}人`);
+    }
+  } else {
+    lines.push('', `🔐 登录健康度（账号 & Agent CLI）`, '• 暂无登录事件');
   }
 
   if (scheduledRows.length) {

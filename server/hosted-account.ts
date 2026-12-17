@@ -61,11 +61,22 @@ interface PendingOAuthFlow {
   error?: string;
   returnRequestedAt?: number;
   appReturnedAt?: number;
+  telemetrySettled?: boolean;
+  timer?: ReturnType<typeof setTimeout>;
+}
+
+interface PendingEmailFlow {
+  id: string;
+  email: string;
+  expires: number;
+  entry?: AccountLoginEntry;
+  timer?: ReturnType<typeof setTimeout>;
 }
 
 const OAUTH_FLOW_TTL_MS = 10 * 60 * 1000;
+const EMAIL_FLOW_TTL_MS = 5 * 60 * 1000;
 const pendingOAuthFlows = new Map<string, PendingOAuthFlow>();
-let emailFlow: { id: string; email: string; expires: number; entry?: AccountLoginEntry } | null = null;
+let emailFlow: PendingEmailFlow | null = null;
 /** Cold-launch sign-in prompt state: lives only for this host process so a
  * signed-out cold launch prompts once (in at most one window), skipping or
  * signing out keeps the rest of the run quiet, and the next cold launch starts
@@ -184,9 +195,53 @@ function base64Url(bytes: Buffer): string {
   return bytes.toString('base64url');
 }
 
+function emitHostedLoginCancelled(
+  method: 'google' | 'email',
+  reason: 'user_cancelled' | 'superseded' | 'timeout',
+  entry?: AccountLoginEntry,
+): void {
+  telemetry.capture({
+    event: 'account_login_result',
+    outcome: 'cancelled',
+    reason,
+    method,
+    ...(entry ? { entry } : {}),
+  });
+  telemetry.capture({
+    event: 'agent_setup_result',
+    runtime: 'stashbase',
+    stage: 'login',
+    outcome: 'cancelled',
+  });
+}
+
+function pruneEmailFlow(now = Date.now()): void {
+  if (!emailFlow || emailFlow.expires > now) return;
+  const expired = emailFlow;
+  clearTimeout(expired.timer);
+  emailFlow = null;
+  emitHostedLoginCancelled('email', 'timeout', expired.entry);
+}
+
+function retireEmailFlow(reason: 'superseded' | 'user_cancelled'): void {
+  pruneEmailFlow();
+  if (!emailFlow) return;
+  const retired = emailFlow;
+  clearTimeout(retired.timer);
+  emailFlow = null;
+  emitHostedLoginCancelled('email', reason, retired.entry);
+}
+
 function pruneOAuthFlows(now = Date.now()): void {
   for (const [flowId, flow] of pendingOAuthFlows) {
-    if (now - flow.createdAt > OAUTH_FLOW_TTL_MS) pendingOAuthFlows.delete(flowId);
+    if (now - flow.createdAt >= OAUTH_FLOW_TTL_MS) {
+      clearTimeout(flow.timer);
+      pendingOAuthFlows.delete(flowId);
+      if (!flow.telemetrySettled && flow.state !== 'complete' && flow.state !== 'error') {
+        flow.telemetrySettled = true;
+        emitHostedLoginCancelled('google', 'timeout', flow.entry);
+      }
+    }
   }
 }
 
@@ -199,9 +254,18 @@ function assertLoopbackCallbackOrigin(callbackOrigin: string): URL {
 }
 
 function retireOAuthFlows(message: string): void {
-  emailFlow = null;
-  for (const [id, flow] of pendingOAuthFlows) {
-    if (flow.state !== 'complete' && flow.state !== 'error') failHostedOAuth(id, message);
+  pruneOAuthFlows();
+  retireEmailFlow('superseded');
+  for (const flow of pendingOAuthFlows.values()) {
+    if (flow.state !== 'complete' && flow.state !== 'error') {
+      clearTimeout(flow.timer);
+      flow.state = 'error';
+      flow.error = message;
+      if (!flow.telemetrySettled) {
+        flow.telemetrySettled = true;
+        emitHostedLoginCancelled('google', 'superseded', flow.entry);
+      }
+    }
   }
 }
 
@@ -221,6 +285,8 @@ export function beginHostedOAuth(
   const callback = new URL('/api/account/oauth/callback', origin);
   callback.hostname = '127.0.0.1';
 
+  const timer = setTimeout(() => pruneOAuthFlows(), OAUTH_FLOW_TTL_MS + 1);
+  timer.unref();
   pendingOAuthFlows.set(flowId, {
     provider,
     purpose,
@@ -229,6 +295,7 @@ export function beginHostedOAuth(
     ...(entry ? { entry } : {}),
     createdAt: Date.now(),
     state: 'pending',
+    timer,
   });
 
   const authorize = new URL(`${AUTH_BASE_URL}/desktop/start`);
@@ -275,16 +342,25 @@ export async function exchangeHostedOAuthCode(flowId: string, authCode: string):
 export async function sendHostedEmail(email: string, entry?: AccountLoginEntry): Promise<{ flowId: string }> {
   if (getHostedAccountSession()) throw new Error('Sign out before signing in to another account.');
   retireOAuthFlows('A newer sign-in request was started.');
-  const flow = { id: crypto.randomBytes(32).toString('hex'), email: email.trim().toLowerCase(), expires: Date.now() + 300_000, ...(entry ? { entry } : {}) };
+  const flow: PendingEmailFlow = {
+    id: crypto.randomBytes(32).toString('hex'),
+    email: email.trim().toLowerCase(),
+    expires: Date.now() + EMAIL_FLOW_TTL_MS,
+    ...(entry ? { entry } : {}),
+  };
   emailFlow = flow;
   telemetry.capture({ event: 'account_login_started', method: 'email', ...(entry ? { entry } : {}) });
   try {
     await authRequest('/email/send', undefined, { email: flow.email });
     if (emailFlow !== flow) throw new Error('This sign-in request was cancelled.');
+    const remaining = Math.max(0, flow.expires - Date.now());
+    flow.timer = setTimeout(() => pruneEmailFlow(), remaining + 1);
+    flow.timer.unref();
     return { flowId: flow.id };
   } catch (error) {
     const active = emailFlow === flow;
     if (active) {
+      clearTimeout(flow.timer);
       emailFlow = null;
       telemetry.capture({ event: 'account_login_result', outcome: 'failed', method: 'email', ...(entry ? { entry } : {}) });
       telemetry.capture({ event: 'agent_setup_result', runtime: 'stashbase', stage: 'login', outcome: 'failed', diagnostic: errorDiagnostic(error) });
@@ -294,12 +370,33 @@ export async function sendHostedEmail(email: string, entry?: AccountLoginEntry):
 }
 
 export function cancelHostedEmail(flowId: string): void {
-  if (emailFlow?.id === flowId) emailFlow = null;
+  pruneEmailFlow();
+  if (emailFlow?.id === flowId) retireEmailFlow('user_cancelled');
+}
+
+export function cancelHostedOAuth(
+  flowId: string,
+  message = 'This sign-in request was cancelled.',
+): void {
+  pruneOAuthFlows();
+  const flow = pendingOAuthFlows.get(flowId);
+  if (!flow || flow.state !== 'pending') return;
+  clearTimeout(flow.timer);
+  flow.state = 'error';
+  flow.error = message;
+  if (!flow.telemetrySettled) {
+    flow.telemetrySettled = true;
+    emitHostedLoginCancelled('google', 'user_cancelled', flow.entry);
+  }
 }
 
 export async function verifyHostedEmail(flowId: string, otp: string): Promise<HostedAccountState> {
   const flow = emailFlow;
   const entry = flow?.entry;
+  if (flow && flow.id === flowId && flow.expires <= Date.now()) {
+    pruneEmailFlow();
+    throw new Error('This code expired. Request a new code.');
+  }
   try {
     if (!flow || flow.id !== flowId || flow.expires <= Date.now()) throw new Error('This code expired. Request a new code.');
     const response = await authRequest<{ token: string }>('/desktop/email/verify', undefined, { email: flow.email, otp });
@@ -308,6 +405,7 @@ export async function verifyHostedEmail(flowId: string, otp: string): Promise<Ho
       const session = await sessionFrom(response.token);
       if (emailFlow !== flow || getHostedAccountSession()) throw new Error('This sign-in request was cancelled.');
       setHostedAccountSession(session);
+      clearTimeout(flow.timer);
       emailFlow = null;
       telemetry.identityChanged();
       dismissSignInPrompt();
@@ -319,8 +417,11 @@ export async function verifyHostedEmail(flowId: string, otp: string): Promise<Ho
       throw error;
     }
   } catch (error) {
-    telemetry.capture({ event: 'account_login_result', outcome: 'failed', method: 'email', ...(entry ? { entry } : {}) });
-    telemetry.capture({ event: 'agent_setup_result', runtime: 'stashbase', stage: 'login', outcome: 'failed', diagnostic: errorDiagnostic(error) });
+    const cancelledInFlight = flow !== null && emailFlow !== flow;
+    if (!cancelledInFlight) {
+      telemetry.capture({ event: 'account_login_result', outcome: 'failed', method: 'email', ...(entry ? { entry } : {}) });
+      telemetry.capture({ event: 'agent_setup_result', runtime: 'stashbase', stage: 'login', outcome: 'failed', diagnostic: errorDiagnostic(error) });
+    }
     throw error;
   }
 }
@@ -341,9 +442,13 @@ export async function accountOperation<T>(path: string, body: Record<string, unk
 export function finishHostedOAuth(flowId: string): void {
   const flow = pendingOAuthFlows.get(flowId);
   if (flow?.state === 'exchanged') {
+    clearTimeout(flow.timer);
     flow.state = 'complete';
-    telemetry.capture({ event: 'account_login_result', outcome: 'success', method: 'google', ...(flow.entry ? { entry: flow.entry } : {}) });
-    telemetry.capture({ event: 'agent_setup_result', runtime: 'stashbase', stage: 'login', outcome: 'success' });
+    if (!flow.telemetrySettled) {
+      flow.telemetrySettled = true;
+      telemetry.capture({ event: 'account_login_result', outcome: 'success', method: 'google', ...(flow.entry ? { entry: flow.entry } : {}) });
+      telemetry.capture({ event: 'agent_setup_result', runtime: 'stashbase', stage: 'login', outcome: 'success' });
+    }
   }
 }
 
@@ -360,6 +465,7 @@ export function createFailedHostedOAuthFlow(message: string): string {
     createdAt: Date.now(),
     state: 'error',
     error: message,
+    telemetrySettled: true,
   });
   return flowId;
 }
@@ -400,7 +506,9 @@ export function noteHostedOAuthAppReturn(now = Date.now()): {
 export function failHostedOAuth(flowId: string, error: unknown): void {
   const flow = pendingOAuthFlows.get(flowId);
   if (!flow || flow.state === 'complete') return;
-  if (flow.state !== 'error') {
+  clearTimeout(flow.timer);
+  if (flow.state !== 'error' && !flow.telemetrySettled) {
+    flow.telemetrySettled = true;
     telemetry.capture({ event: 'account_login_result', outcome: 'failed', method: 'google', ...(flow.entry ? { entry: flow.entry } : {}) });
     telemetry.capture({ event: 'agent_setup_result', runtime: 'stashbase', stage: 'login', outcome: 'failed',
       diagnostic: errorDiagnostic(error) });

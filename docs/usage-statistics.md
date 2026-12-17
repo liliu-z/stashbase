@@ -74,7 +74,7 @@ in provider history; absence is not evidence of source use.
 | `preparation_user_action` | Reader manually triggers Reprocess or resolves a large-queue preparation confirmation (`continue` / `defer`) | `action`, sanitized `folder_path`, optional `file_path`, `format`, `previous_state` and `remaining_count` |
 | `account_sign_in_prompt` | Sign-in modal is shown, skipped, or dismissed without signing in | `entry` (`launch` / `agent` / `sidebar` / `titlebar` / `settings` / `other`), `outcome` (`shown` / `skipped` / `dismissed`) |
 | `account_login_started` | A Google OAuth or email OTP sign-in flow starts | optional `method` (`google` / `email`), optional `entry` |
-| `account_login_result` | Google OAuth or email OTP sign-in completes or fails | `outcome`, optional `method` (`google` / `email`), optional `entry` |
+| `account_login_result` | Google OAuth or email OTP sign-in completes, fails, is cancelled, or times out | `outcome`, optional `reason` (`user_cancelled` / `superseded` / `timeout`), optional `method` (`google` / `email`), optional `entry` |
 | `account_signed_out` | Local account is signed out | None |
 | `$identify` | Verified account links its preceding anonymous identity | `$anon_distinct_id` |
 | `billing_checkout_result` | Host obtains a verified Checkout page or fails | `outcome` |

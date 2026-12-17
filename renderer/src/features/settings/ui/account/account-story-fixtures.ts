@@ -69,6 +69,7 @@ export const signedIn: AccountPort = {
   resetSignInPrompt: async () => SIGNED_OUT,
   signOut: async () => SIGNED_OUT,
   startSignIn: async () => ({ flowId: 'flow', url: 'https://accounts.example/sign-in' }),
+  cancelSignIn: async () => {},
 };
 
 const FREE: BillingStatus = {

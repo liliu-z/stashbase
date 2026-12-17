@@ -195,7 +195,12 @@ export function useAccount(
     'startSignIn',
     async (entry: AccountLoginEntry | undefined, signal) => {
       const started = await port.startSignIn(signal, entry);
-      signal.throwIfAborted();
+      if (signal.aborted) {
+        void port.cancelSignIn(started.flowId).catch(() => {
+          // swallowed: cancellation is best effort; the host flow also expires.
+        });
+        signal.throwIfAborted();
+      }
       return started;
     },
     {
@@ -219,6 +224,9 @@ export function useAccount(
       void queryClient.cancelQueries({
         queryKey: [...settingsQueryKeys.account, 'sign-in', signInFlow],
         exact: true,
+      });
+      void port.cancelSignIn(signInFlow).catch(() => {
+        // swallowed: cancellation is best effort; the host flow also expires.
       });
     }
     setSignInFlow(null);

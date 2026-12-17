@@ -47,6 +47,12 @@ export const hostedOAuthStatusSchema = z
   })
   .passthrough();
 
+export const hostedOAuthCancelRequestSchema = z
+  .object({
+    flowId: z.string().min(1).max(256),
+  })
+  .strict();
+
 /** Failure body for account requests. */
 export const accountFailureSchema = z
   .object({

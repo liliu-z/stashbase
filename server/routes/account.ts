@@ -1,7 +1,7 @@
 import { hostedBillingChangeRequestSchema } from '../../shared/protocols/http/agent-runtime.ts';
 import express from 'express';
 import type { z } from 'zod';
-import { accountLoginEntrySchema, emailProofSchema, emailSendSchema, emailVerifySchema, emailFlowSchema, accountLinkActionSchema } from '../../shared/protocols/http/account.ts';
+import { accountLoginEntrySchema, emailProofSchema, emailSendSchema, emailVerifySchema, emailFlowSchema, accountLinkActionSchema, hostedOAuthCancelRequestSchema } from '../../shared/protocols/http/account.ts';
 import {
   referralAcceptInputSchema,
   referralCheckoutInputSchema,
@@ -16,7 +16,7 @@ import {
   beginHostedOAuth,
   dismissSignInPrompt,
   resetSignInPrompt,
-  sendHostedEmail, verifyHostedEmail, cancelHostedEmail, hostedSignInMethods, accountOperation,
+  sendHostedEmail, verifyHostedEmail, cancelHostedEmail, cancelHostedOAuth, hostedSignInMethods, accountOperation,
   createFailedHostedOAuthFlow,
   createHostedBillingPortal,
   changeHostedBilling,
@@ -276,12 +276,20 @@ export function mount(app: express.Express, { appReturnToken }: AccountRouteOpti
     }
   });
 
+  app.post('/api/account/oauth/cancel', (req, res) => {
+    const input = hostedOAuthCancelRequestSchema.safeParse(req.body);
+    if (!input.success) return res.status(400).json({ error: 'Invalid sign-in request.' });
+    cancelHostedOAuth(input.data.flowId);
+    res.json({ success: true });
+  });
+
   app.get('/api/account/oauth/callback', async (req, res) => {
     const flowId = typeof req.query.state === 'string' ? req.query.state : '';
     const authCode = typeof req.query.code === 'string' ? req.query.code : '';
+    const providerErrorCode = typeof req.query.error === 'string' ? req.query.error : '';
     const providerError = typeof req.query.error_description === 'string'
       ? req.query.error_description
-      : typeof req.query.error === 'string' ? req.query.error : '';
+      : providerErrorCode;
     if (!flowId) {
       const message = 'The sign-in request is missing or expired. Return to StashBase and try again.';
       const failedFlowId = createFailedHostedOAuthFlow(message);
@@ -294,7 +302,11 @@ export function mount(app: express.Express, { appReturnToken }: AccountRouteOpti
       }));
     }
     if (providerError) {
-      failHostedOAuth(flowId, providerError);
+      if (['access_denied', 'cancelled', 'canceled'].includes(providerErrorCode.toLowerCase())) {
+        cancelHostedOAuth(flowId, providerError);
+      } else {
+        failHostedOAuth(flowId, providerError);
+      }
       return res.status(400).type('html').send(oauthResultPage({
         title: 'Sign-in failed', message: providerError, kind: 'error',
         returnStatusUrl: `/api/account/oauth/status?flow=${encodeURIComponent(flowId)}`,

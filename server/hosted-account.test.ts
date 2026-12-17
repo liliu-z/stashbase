@@ -1108,3 +1108,81 @@ test('email OTP sign-in emits account login telemetry with method and entry and 
     ],
   );
 });
+
+test('incomplete hosted login flows emit cancelled telemetry for user cancel, supersede, and timeout', () => {
+  const result = runIsolated(`
+    globalThis.fetch = async (url) => {
+      if (String(url).endsWith('/api/auth/email/send')) return Response.json({ ok: true });
+      throw new Error('unexpected URL ' + url);
+    };
+    const { telemetry } = await import('./server/telemetry.ts');
+    const captured = [];
+    const originalCapture = telemetry.capture.bind(telemetry);
+    telemetry.capture = (event) => {
+      captured.push(event);
+      return originalCapture(event);
+    };
+    const account = await import('./server/hosted-account.ts');
+
+    // 1. User cancels Google OAuth
+    const oauthCancelled = account.beginHostedOAuth('google', 'http://127.0.0.1:8090', undefined, 'account', 'launch');
+    account.cancelHostedOAuth(oauthCancelled.flowId);
+    // Repeated cancel is idempotent
+    account.cancelHostedOAuth(oauthCancelled.flowId);
+
+    // 2. Newer Google OAuth supersedes earlier pending Google OAuth (cancelled/superseded, not failed)
+    const oauthFirst = account.beginHostedOAuth('google', 'http://127.0.0.1:8090', undefined, 'account', 'sidebar');
+    const oauthSecond = account.beginHostedOAuth('google', 'http://127.0.0.1:8090', undefined, 'account', 'sidebar');
+    const supersededStatus = account.hostedOAuthStatus(oauthFirst.flowId);
+
+    // 3. Switching to email OTP supersedes the second pending Google OAuth, then user cancels email OTP
+    const emailFirst = await account.sendHostedEmail('a@example.com', 'settings');
+    account.cancelHostedEmail(emailFirst.flowId);
+    account.cancelHostedEmail(emailFirst.flowId);
+
+    // 4. Expired Google OAuth emits cancelled/timeout when pruned on status check (once)
+    const realNow = Date.now;
+    let fakeNow = realNow();
+    Date.now = () => fakeNow;
+    try {
+      const oauthExpired = account.beginHostedOAuth('google', 'http://127.0.0.1:8090', undefined, 'account', 'agent');
+      fakeNow += 10 * 60 * 1000 + 1;
+      const expiredOAuthStatus = account.hostedOAuthStatus(oauthExpired.flowId);
+
+      // 5. Expired email OTP emits cancelled/timeout without also emitting failed
+      const emailExpired = await account.sendHostedEmail('b@example.com', 'titlebar');
+      fakeNow += 5 * 60 * 1000 + 1;
+      let expiredEmailError = null;
+      try { await account.verifyHostedEmail(emailExpired.flowId, '123456'); }
+      catch (error) { expiredEmailError = error.message; }
+
+      process.stdout.write(JSON.stringify({
+        loginEvents: captured.filter((e) => e.event === 'account_login_result'),
+        setupEvents: captured.filter((e) => e.event === 'agent_setup_result'),
+        supersededStatus,
+        expiredOAuthStatus,
+        expiredEmailError,
+        oauthSecondId: oauthSecond.flowId,
+      }));
+    } finally {
+      Date.now = realNow;
+    }
+  `);
+  assert.equal(result.status, 0, result.stderr);
+  const out = JSON.parse(result.stdout);
+  assert.equal(out.supersededStatus.state, 'error');
+  assert.equal(out.expiredOAuthStatus.state, 'error');
+  assert.match(out.expiredEmailError, /expired/i);
+  assert.deepEqual(out.loginEvents, [
+    { event: 'account_login_result', outcome: 'cancelled', reason: 'user_cancelled', method: 'google', entry: 'launch' },
+    { event: 'account_login_result', outcome: 'cancelled', reason: 'superseded', method: 'google', entry: 'sidebar' },
+    { event: 'account_login_result', outcome: 'cancelled', reason: 'superseded', method: 'google', entry: 'sidebar' },
+    { event: 'account_login_result', outcome: 'cancelled', reason: 'user_cancelled', method: 'email', entry: 'settings' },
+    { event: 'account_login_result', outcome: 'cancelled', reason: 'timeout', method: 'google', entry: 'agent' },
+    { event: 'account_login_result', outcome: 'cancelled', reason: 'timeout', method: 'email', entry: 'titlebar' },
+  ]);
+  assert.equal(out.setupEvents.length, 6);
+  assert.ok(out.setupEvents.every((e: { runtime: string; stage: string; outcome: string }) => (
+    e.runtime === 'stashbase' && e.stage === 'login' && e.outcome === 'cancelled'
+  )));
+});

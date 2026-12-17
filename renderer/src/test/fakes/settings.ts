@@ -95,6 +95,7 @@ export function accountPort(
       flowId: 'flow-1',
       url: 'https://accounts.example/sign-in',
     })),
+    cancelSignIn: vi.fn(async () => {}),
     ...overrides,
   };
 }

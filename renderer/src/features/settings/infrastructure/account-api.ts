@@ -32,6 +32,7 @@ import {
   accountLinkStatusSchema,
   accountCommandSchema,
   hostedAccountStateSchema,
+  hostedOAuthCancelRequestSchema,
   hostedOAuthStartRequestSchema,
   hostedOAuthStartResponseSchema,
   hostedOAuthStatusSchema,
@@ -311,6 +312,17 @@ export function createAccountAdapter(
           schema: hostedOAuthStartResponseSchema,
         }),
       );
+    },
+    async cancelSignIn(flowId) {
+      await request(client, {
+        ...settingsRequest({
+          path: '/api/account/oauth/cancel',
+          signal: AbortSignal.timeout(5000),
+        }),
+        method: 'POST',
+        body: hostedOAuthCancelRequestSchema.parse({ flowId }),
+        schema: accountCommandSchema,
+      });
     },
   };
 }
