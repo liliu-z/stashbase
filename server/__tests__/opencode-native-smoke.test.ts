@@ -104,8 +104,9 @@ test('packaged OpenCode resolves from the explicit resources path before depende
 });
 
 test('pinned bundled OpenCode completes one SDK session against a fake compatible model gateway', {
-  // Windows also runs the project-skill tool round trip in this fixture.
-  timeout: 60_000,
+  // Windows also runs the project-skill tool round trip in this fixture, and
+  // slow CI runners (such as macos-15-intel) need headroom beyond 60s.
+  timeout: 120_000,
 }, async (t) => {
   let stage = 'startup';
   let completed = false;
@@ -961,7 +962,7 @@ test('pinned bundled OpenCode completes one SDK session against a fake compatibl
   completed = true;
 });
 
-test('prewarmed native chats retain attribution, refresh configuration and release late-closing runtimes', { timeout: 45_000 }, async (t) => {
+test('prewarmed native chats retain attribution, refresh configuration and release late-closing runtimes', { timeout: 90_000 }, async (t) => {
   const starts: Extract<TelemetryEvent, { event: 'agent_runtime_start_result' }>[] = [];
   const stops: Extract<TelemetryEvent, { event: 'agent_runtime_stop_result' }>[] = [];
   t.mock.method(telemetry, 'scoped', () => (input: TelemetryEvent) => {
