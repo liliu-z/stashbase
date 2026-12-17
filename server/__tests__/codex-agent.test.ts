@@ -1033,7 +1033,7 @@ test('Codex Edit auto-accepts only physical file-change grants inside the open f
   }
 });
 
-test('Codex Auto accepts only in-project interactive note creation via StashBase MCP', () => {
+test('Codex Auto accepts in-project text edits and interactive note creation via StashBase MCP', () => {
   const folder = '/workspace/project';
   const approval = (tool: string, target: string, server = 'stashbase') => ({
     input: { server, tool, arguments: { path: target } },
@@ -1041,8 +1041,8 @@ test('Codex Auto accepts only in-project interactive note creation via StashBase
 
   assert.equal(isStashbaseWorkspaceEdit(approval('create_interactive_note', '/workspace/project'), folder), true);
   assert.equal(isStashbaseWorkspaceEdit(approval('create_interactive_note', '/workspace/project/notes'), folder), true);
-  assert.equal(isStashbaseWorkspaceEdit(approval('edit_file', '/workspace/project/note.md'), folder), false);
-  assert.equal(isStashbaseWorkspaceEdit(approval('write_file', '/workspace/project/new.md'), folder), false);
+  assert.equal(isStashbaseWorkspaceEdit(approval('edit_file', '/workspace/project/note.md'), folder), true);
+  assert.equal(isStashbaseWorkspaceEdit(approval('write_file', '/workspace/project/new.md'), folder), true);
   assert.equal(isStashbaseWorkspaceEdit(approval('delete_file', '/workspace/project/note.md'), folder), false);
   assert.equal(isStashbaseWorkspaceEdit(approval('create_interactive_note', '/workspace/other'), folder), false);
   assert.equal(isStashbaseWorkspaceEdit(approval('create_interactive_note', '/workspace/project', 'other'), folder), false);

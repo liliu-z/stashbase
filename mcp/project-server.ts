@@ -47,8 +47,9 @@ const DEFAULT_TOP_K = 8;
 const MAX_TOP_K = 25;
 
 /** Built-in Agent chats run natively on the local workspace and use native
- *  Write/Edit/List tools; keep their MCP surface limited to StashBase-specific
- *  capabilities while external MCP clients keep the full project bridge. */
+ *  Write/Edit/List tools; advertise only StashBase-specific capabilities in
+ *  ListTools while external MCP clients see the full project bridge. Direct
+ *  calls remain allowed under project scope instead of being hard-denied. */
 const BUILTIN_AGENT_MCP_TOOL_NAMES = new Set([
   'search_project',
   'read_file',
@@ -56,13 +57,6 @@ const BUILTIN_AGENT_MCP_TOOL_NAMES = new Set([
   'move_file',
   'delete_file',
 ]);
-
-function disallowedBuiltInToolError(name: string): string {
-  if (name === 'write_file' || name === 'edit_file') {
-    return 'StashBase MCP write_file and edit_file are not enabled in built-in chats; use your native Write or Edit tool instead.';
-  }
-  return `StashBase MCP ${name} is only available to external MCP clients; use your native tools instead.`;
-}
 
 export function createProjectMcpServer(opts: ProjectMcpServerOptions): Server {
   const { webBase, windowId, agentSessionId } = opts;
@@ -92,10 +86,6 @@ export function createProjectMcpServer(opts: ProjectMcpServerOptions): Server {
   server.setRequestHandler(CallToolRequestSchema, async (req, { signal }) => {
     const args = (req.params.arguments ?? {}) as Record<string, unknown>;
     const folder = typeof args.folder === 'string' && args.folder.trim() ? args.folder : undefined;
-
-    if (isBuiltInAgent && !BUILTIN_AGENT_MCP_TOOL_NAMES.has(req.params.name)) {
-      throw new Error(disallowedBuiltInToolError(req.params.name));
-    }
 
     if (req.params.name === 'list_projects') {
       const info = await operations.info();

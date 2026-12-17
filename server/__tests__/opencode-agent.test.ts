@@ -794,7 +794,7 @@ for (const access of ['auto', 'turbo'] as const) {
       ['interactive-note', 'stashbase_create_interactive_note', { path: folder, name: 'Notebook' }],
       ['escape', 'write', { filePath: path.join(folder, 'escape', 'new.md'), content: 'External via link' }],
       ['protected', 'write', { filePath: path.join(folder, '.git', 'hooks', 'pre-commit'), content: 'blocked' }],
-      ['disabled-mcp', 'stashbase_write_file', { path: path.join(outside, 'blocked.md'), content: 'blocked' }],
+      ['protected-mcp', 'stashbase_write_file', { path: path.join(folder, '.git', 'config'), content: 'blocked' }],
       ['outside-delete', 'stashbase_delete_file', { path: path.join(outside, 'blocked.md') }],
       ['external-write', 'write', { filePath: path.join(outside, 'new.txt'), content: 'External draft' }],
       ['external-edit', 'edit', { filePath: path.join(outside, 'draft.txt'), oldString: 'old', newString: 'new' }],
@@ -812,7 +812,7 @@ for (const access of ['auto', 'turbo'] as const) {
       harness.feed.emit('event', permission);
       harness.feed.emit('event', permission);
       await settle();
-      const denied = id === 'protected' || id === 'disabled-mcp' || id === 'outside-delete';
+      const denied = id === 'protected' || id === 'protected-mcp';
       const automatic = denied || access === 'turbo' || id === 'edit' || id === 'write' || id === 'interactive-note';
       for (let attempt = 0; attempt < 100; attempt++) {
         const done = automatic
@@ -1040,9 +1040,10 @@ test('Auto remembers approved similar commands and project moves per chat, and c
   await settle();
   assert.deepEqual(replies(), [
     ['list', 'once'], ['shell', 'once'], ['move', 'once'], ['again', 'once'],
-    ['outside', 'reject'], ['shell-again', 'once'], ['compound', 'once'],
+    ['shell-again', 'once'], ['compound', 'once'],
   ]);
   assert.deepEqual(cards().slice(2), [
+    ['outside', undefined],
     ['unrelated', ['session']],
   ]);
   harness.feed.emit('event', { type: 'session.idle', properties: { sessionID: 'mode-session' } });
@@ -1054,7 +1055,7 @@ test('Auto remembers approved similar commands and project moves per chat, and c
   move('after-mode', path.join(project, 'archive', 'later.md'));
   await settle();
   assert.deepEqual(cards().at(-1), ['after-mode', ['session']]);
-  assert.equal(replies().length, 7);
+  assert.equal(replies().length, 6);
   harness.send({ t: 'permission-reply', id: 'after-mode', allow: true, scope: 'session' });
   await settle();
   harness.feed.emit('event', { type: 'session.idle', properties: { sessionID: 'mode-session' } });

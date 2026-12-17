@@ -368,13 +368,15 @@ test('Claude permission callback allows project writes in Auto, remembers per-ch
     if (workbookRedirect.behavior === 'deny') assert.match(workbookRedirect.message, new RegExp(`worksheet tables ready for this ${label}`));
     assert.equal((await workbookRead()).behavior, 'allow', 'the workbook redirect is only a one-time hint');
   }
-  // Auto allows ordinary in-project native writes and blank interactive note creation without prompting.
+  // Auto allows ordinary in-project native writes and StashBase workspace edits without prompting.
   const beforeEdit = permissionEvents().length;
   for (const [name, input] of [
     ['Write', { file_path: path.join(project, 'draft.md'), content: 'hello' }],
     ['Edit', { file_path: path.join(project, 'build', 'report.md'), old_string: 'a', new_string: 'b' }],
     ['MultiEdit', { file_path: path.join(project, 'draft.md'), edits: [] }],
     ['NotebookEdit', { notebook_path: path.join(project, 'analysis.ipynb') }],
+    ['mcp__stashbase__edit_file', { path: path.join(project, 'draft.md') }],
+    ['mcp__stashbase__write_file', { path: path.join(project, 'draft.md') }],
     ['mcp__stashbase__create_interactive_note', { path: project, name: 'Notebook' }],
   ] as const) {
     const result = await canUseTool(name, { ...input }, {
@@ -384,19 +386,17 @@ test('Claude permission callback allows project writes in Auto, remembers per-ch
   }
   assert.equal(permissionEvents().length, beforeEdit);
 
-  // Protected project directories and disabled/out-of-scope built-in MCP calls are denied without showing a fake card.
+  // Protected project directories are denied without showing an approval card.
   for (const [name, input] of [
     ['Write', { file_path: path.join(project, '.git', 'hooks', 'pre-commit'), content: 'blocked' }],
-    ['mcp__stashbase__edit_file', { path: path.join(project, 'draft.md') }],
-    ['mcp__stashbase__write_file', { path: externalPdf }],
-    ['mcp__stashbase__delete_file', { path: externalPdf }],
-    ['mcp__stashbase__move_file', { path: path.join(project, 'draft.md'), new_path: externalPdf }],
-    ['mcp__stashbase__create_interactive_note', { path: external }],
+    ['mcp__stashbase__edit_file', { path: path.join(project, '.git', 'config') }],
+    ['mcp__stashbase__write_file', { path: path.join(project, '.stashbase', 'state.json') }],
+    ['mcp__stashbase__create_interactive_note', { path: path.join(project, '.git') }],
   ] as const) {
     const denied = await canUseTool(name, { ...input }, {
       signal: new AbortController().signal, toolUseID: `deny-${name}`,
     });
-    assert.equal(denied.behavior, 'deny', `${name} must be policy-denied without an approval card`);
+    assert.equal(denied.behavior, 'deny', `${name} targeting a protected directory must be denied without an approval card`);
   }
   assert.equal(permissionEvents().length, beforeEdit);
 

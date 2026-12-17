@@ -26,7 +26,7 @@ import {
   isOrdinaryProjectRead,
   isProtectedProjectWriteTarget,
   isStashbaseWorkspaceEdit,
-  stashbaseMcpOutOfScopeReason,
+  isStashbaseWriteTool,
 } from './agent-file-permissions.ts';
 import { AgentApprovalGate } from './agent-approval-gate.ts';
 import {
@@ -448,12 +448,7 @@ export class OpenCodePanelSession extends AgentSessionBase {
       observeAgentPermission(this.ws, { decision, permission_mode: this.access, tool_operation: operation });
     if (item.name.startsWith('stashbase_')) {
       const tool = item.name.slice('stashbase_'.length);
-      if (stashbaseMcpOutOfScopeReason(tool, item.input, this.cwd)) {
-        observe('policy_deny');
-        await this.replyPermission(item.id, false);
-        return;
-      }
-      if (tool === 'create_interactive_note' && typeof item.input.path === 'string') {
+      if (isStashbaseWriteTool(tool) && typeof item.input.path === 'string') {
         const owner = this.permissionReview;
         if (await isProtectedProjectWriteTarget(item.input.path, this.cwd)) {
           if (!owner.signal.aborted && this.permissionReview === owner && this.turnInFlight()) {

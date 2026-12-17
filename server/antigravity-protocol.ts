@@ -17,7 +17,6 @@ import {
   isOrdinaryProjectRead,
   isProtectedProjectWriteTarget,
   isStashbaseWorkspaceEdit,
-  stashbaseMcpOutOfScopeReason,
 } from './agent-file-permissions.ts';
 import { isSafeProjectReadOnlyCommand } from './agent-shell-policy.ts';
 import { isRoutineWebUrl } from './default-agent-permissions.ts';
@@ -165,24 +164,25 @@ const STASHBASE_TOOLS = new Set([
   'list_projects', 'list_directory', 'read_file', 'write_file', 'edit_file',
   'move_file', 'delete_file', 'search_project', 'create_project', 'create_interactive_note',
 ]);
-const STASHBASE_READ_TOOLS = new Set(['read_file', 'search_project']);
-const STASHBASE_WRITE_TOOLS = new Set(['create_interactive_note']);
+const STASHBASE_READ_TOOLS = new Set(['read_file', 'search_project', 'list_projects', 'list_directory']);
+const STASHBASE_WRITE_TOOLS = new Set(['write_file', 'edit_file', 'create_interactive_note']);
 
 /** Native tools that only read the filesystem, report progress, or end the
- * turn. Names as `agy` 1.4.0 lists them in its `init` event. */
-const NATIVE_FILE_READ_TOOLS = new Set(['view_file', 'view_file_outline', 'view_code_item', 'view_content_chunk', 'list_dir']);
+ * turn. Covers both `agy` 1.4.x (`view_file`, `write_to_file`,
+ * `replace_file_content`) and 1.5.x (`read_file`, `write_file`, `edit_file`). */
+const NATIVE_FILE_READ_TOOLS = new Set(['read_file', 'view_file', 'view_file_outline', 'view_code_item', 'view_content_chunk', 'list_dir']);
 const NATIVE_UNSCOPED_READ_TOOLS = new Set(['find_by_name', 'grep_search', 'codebase_search', 'code_search', 'read_resource', 'list_resources']);
-const NATIVE_SEARCH_DIR_ARGS = ['SearchPath', 'searchPath', 'search_path', 'SearchDirectory', 'searchDirectory', 'search_directory', 'TargetDirectory', 'targetDirectory', 'DirectoryPath', 'directoryPath', 'directory_path', 'path', 'cwd'];
-const NATIVE_FILE_ARGS = ['TargetFile', 'targetFile', 'target_file', 'AbsolutePath', 'absolutePath', 'file_path', 'filePath', 'path', 'File', 'file'];
+const NATIVE_SEARCH_DIR_ARGS = ['SearchPath', 'searchPath', 'search_path', 'SearchDirectory', 'searchDirectory', 'search_directory', 'TargetDirectory', 'targetDirectory', 'DirectoryPath', 'directoryPath', 'directory_path', 'Path', 'path', 'cwd'];
+const NATIVE_FILE_ARGS = ['Path', 'TargetFile', 'targetFile', 'target_file', 'AbsolutePath', 'absolutePath', 'file_path', 'filePath', 'path', 'File', 'file'];
 const NATIVE_READ_TOOLS = new Set([
   'command_status', 'read_terminal',
   'list_permissions', 'list_plugin_accounts',
-  'task_boundary', 'notify_user', 'update_plan', 'finish', 'wait', 'wait_5_seconds',
+  'task_boundary', 'notify_user', 'update_plan', 'update_focus', 'update_steps', 'search_marketplace', 'finish', 'wait', 'wait_5_seconds',
   // Questions to the reader: headless runs answer them without the reader.
   'ask_question', 'ask_permission', 'ask_custom_permission',
 ]);
 const NATIVE_WRITE_TOOLS = new Set([
-  'write_to_file', 'replace_file_content', 'multi_replace_file_content', 'sed_file', 'notebook_edit',
+  'write_file', 'edit_file', 'write_to_file', 'replace_file_content', 'multi_replace_file_content', 'sed_file', 'notebook_edit',
 ]);
 const NATIVE_COMMAND_TOOLS = new Set(['run_command', 'send_command_input']);
 const NATIVE_NETWORK_TOOLS = new Set(['read_url_content', 'search_web']);
@@ -267,20 +267,15 @@ export function antigravityToolDecision(
   tool: ClassifiedTool,
   cwd: string | null,
 ): AntigravityHookDecision | Promise<AntigravityHookDecision> {
-  if (tool.stashbase) {
-    if (stashbaseMcpOutOfScopeReason(tool.stashbase.tool, tool.stashbase.arguments, cwd)) {
-      return 'deny';
-    }
-    if (tool.stashbase.tool === 'create_interactive_note' && typeof tool.stashbase.arguments.path === 'string' && cwd) {
-      return isProtectedProjectWriteTarget(tool.stashbase.arguments.path, cwd).then((blocked) => {
-        if (blocked) return 'deny';
-        if (mode === 'turbo') return 'allow';
-        return isStashbaseWorkspaceEdit(
-          { input: { server: 'stashbase', tool: tool.stashbase?.tool, arguments: tool.stashbase?.arguments } },
-          cwd,
-        ) ? 'allow' : 'ask';
-      });
-    }
+  if (tool.stashbase && STASHBASE_WRITE_TOOLS.has(tool.stashbase.tool) && typeof tool.stashbase.arguments.path === 'string' && cwd) {
+    return isProtectedProjectWriteTarget(tool.stashbase.arguments.path, cwd).then((blocked) => {
+      if (blocked) return 'deny';
+      if (mode === 'turbo') return 'allow';
+      return isStashbaseWorkspaceEdit(
+        { input: { server: 'stashbase', tool: tool.stashbase?.tool, arguments: tool.stashbase?.arguments } },
+        cwd,
+      ) ? 'allow' : 'ask';
+    });
   }
   if (mode === 'turbo') {
     if (tool.kind === 'file-write' && tool.path && cwd) {
@@ -339,10 +334,26 @@ export function antigravityToolDisplay(call: AntigravityToolCall): { name: strin
     const cwd = stringValue(call.args.Cwd ?? call.args.cwd);
     return { name: 'Bash', input: { command, ...(cwd ? { cwd } : {}) } };
   }
-  if (name === 'write_to_file') {
+  if (name === 'write_file' || name === 'write_to_file') {
     const target = nativeTargetPath(call.args);
-    const content = stringValue(call.args.CodeContent ?? call.args.codeContent ?? call.args.content);
+    const content = stringValue(call.args.Content ?? call.args.content ?? call.args.CodeContent ?? call.args.codeContent);
     return { name: 'Write', input: { ...(target ? { file_path: target } : {}), content } };
+  }
+  if (name === 'edit_file') {
+    const target = nativeTargetPath(call.args);
+    const rawEdits = call.args.Edits ?? call.args.edits;
+    if (Array.isArray(rawEdits)) {
+      const edits = rawEdits
+        .filter((entry): entry is JsonObject => Boolean(entry && typeof entry === 'object' && !Array.isArray(entry)))
+        .map((chunk) => ({
+          old_string: stringValue(chunk.Target ?? chunk.target ?? chunk.old_string ?? chunk.oldString),
+          new_string: stringValue(chunk.Replacement ?? chunk.replacement ?? chunk.new_string ?? chunk.newString),
+        }));
+      return { name: 'MultiEdit', input: { ...(target ? { file_path: target } : {}), edits } };
+    }
+    const oldString = stringValue(call.args.Target ?? call.args.target ?? call.args.old_string ?? call.args.oldString);
+    const newString = stringValue(call.args.Replacement ?? call.args.replacement ?? call.args.new_string ?? call.args.newString);
+    return { name: 'Edit', input: { ...(target ? { file_path: target } : {}), old_string: oldString, new_string: newString } };
   }
   if (name === 'replace_file_content') {
     const target = nativeTargetPath(call.args);
@@ -387,8 +398,7 @@ function stashbaseToolCall(call: AntigravityToolCall): { tool: string; arguments
     return { tool: named, arguments: jsonObjectValue(args.arguments ?? args.Arguments ?? args.args ?? args.input) };
   }
   const prefixed = /^(?:mcp(?:__|[_:./-]))?stashbase(?:__|[_:./-])([a-z_]+)$/i.exec(call.name)?.[1];
-  const tool = prefixed ?? (STASHBASE_TOOLS.has(call.name) ? call.name : '');
-  return tool && STASHBASE_TOOLS.has(tool) ? { tool, arguments: args } : null;
+  return prefixed && STASHBASE_TOOLS.has(prefixed) ? { tool: prefixed, arguments: args } : null;
 }
 
 function nativeTargetPath(args: JsonObject): string {

@@ -4,8 +4,8 @@ import { agentTurnRetryEvent } from './agent-turn-failure.ts';
 import {
   isProtectedProjectWriteTarget,
   isStashbaseWorkspaceEdit,
+  isStashbaseWriteTool,
   isWorkspaceFileChange,
-  stashbaseMcpOutOfScopeReason,
 } from './agent-file-permissions.ts';
 import { AgentApprovalGate } from './agent-approval-gate.ts';
 import {
@@ -783,11 +783,7 @@ export class CodexSession extends AgentSessionBase {
           if (String(approval.input.server ?? '').toLowerCase() === 'stashbase') {
             const tool = approval.input.tool;
             const args = approval.input.arguments as Record<string, unknown> | undefined;
-            if (stashbaseMcpOutOfScopeReason(tool, args, this.activeCwd())) {
-              this.respond(id, { action: 'decline', content: null, _meta: null });
-              break;
-            }
-            if (tool === 'create_interactive_note' && typeof args?.path === 'string') {
+            if (isStashbaseWriteTool(tool) && typeof args?.path === 'string') {
               void isProtectedProjectWriteTarget(args.path, this.activeCwd()).then((blocked) => {
                 if (this.closed) return;
                 if (blocked) {

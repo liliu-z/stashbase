@@ -304,15 +304,15 @@ test('HTTP transport enforces the live Settings token and preserves the shared t
     assert.deepEqual(stdioCreateProjectBody, { name: 'StdioProject' });
     assert.equal(stdioCreateProjectAttribution, undefined);
 
-    // Built-in panel sessions expose only StashBase-specific tools (5 tools),
-    // reject disabled write/edit/project tools, and forward session attribution.
+    // Built-in panel sessions advertise only StashBase-specific tools (5 tools)
+    // while still allowing direct calls and forwarding session attribution.
     const builtInStdio = await runStdio(address.port, 'session-attr-42');
     assert.deepEqual(
       builtInStdio.listed.result.tools.map((tool: any) => tool.name),
       ['read_file', 'create_interactive_note', 'move_file', 'delete_file', 'search_project'],
     );
-    assert.match(builtInStdio.called.error?.message ?? '', /external MCP clients/i);
-    assert.match(builtInStdio.createdProject.error?.message ?? '', /external MCP clients/i);
+    assert.equal(builtInStdio.called.error, undefined);
+    assert.equal(JSON.parse(builtInStdio.createdProject.result.content[0].text).registered, true);
     assert.equal(stdioReadAttribution, 'session-attr-42');
 
     token = 'b'.repeat(64);

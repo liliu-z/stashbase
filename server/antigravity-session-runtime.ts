@@ -32,7 +32,6 @@ import { agentCliLaunch } from './agent-cli-launch.ts';
 import { ensureAgentModelCatalog, recallAgentModels, rememberAgentDefaultModel } from './agent-model-catalog.ts';
 import { AgentApprovalGate } from './agent-approval-gate.ts';
 import type { SessionApprovalKey } from './agent-approval-memory.ts';
-import { stashbaseMcpOutOfScopeReason } from './agent-file-permissions.ts';
 import {
   antigravityApprovalTitle,
   antigravityArgs,
@@ -723,12 +722,9 @@ export class AntigravitySession extends AgentSessionBase {
       return { decision: 'deny', reason: 'The StashBase chat changed while checking this action.' };
     }
     if (decision === 'deny') {
-      const mcpReason = classified.stashbase
-        ? stashbaseMcpOutOfScopeReason(classified.stashbase.tool, classified.stashbase.arguments, project)
-        : null;
       return {
         decision: 'deny',
-        reason: mcpReason ?? 'This workspace directory is protected in StashBase and cannot be modified.',
+        reason: 'This workspace directory is protected in StashBase and cannot be modified.',
       };
     }
     if (decision === 'allow' || upgradedDuringCheck) {

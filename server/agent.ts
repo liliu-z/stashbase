@@ -38,7 +38,7 @@ import {
   classifyProjectNativeWrite,
   isProtectedProjectWriteTarget,
   isStashbaseWorkspaceEdit,
-  stashbaseMcpOutOfScopeReason,
+  isStashbaseWriteTool,
 } from './agent-file-permissions.ts';
 import { AgentApprovalGate } from './agent-approval-gate.ts';
 import type { SessionApprovalKey } from './agent-approval-memory.ts';
@@ -666,11 +666,7 @@ export class AgentSession extends AgentSessionBase {
     if (opts.signal.aborted || this.closed) return { behavior: 'deny', message: 'Interrupted.' };
     if (name.startsWith('mcp__stashbase__')) {
       const tool = name.slice('mcp__stashbase__'.length);
-      const outOfScope = stashbaseMcpOutOfScopeReason(tool, input, cwd ?? null);
-      if (outOfScope) {
-        return { behavior: 'deny', message: outOfScope };
-      }
-      if (tool === 'create_interactive_note' && typeof input.path === 'string') {
+      if (isStashbaseWriteTool(tool) && typeof input.path === 'string') {
         const blocked = await isProtectedProjectWriteTarget(input.path, cwd ?? null, cwd ?? null);
         if (opts.signal.aborted || this.closed) return { behavior: 'deny', message: 'Interrupted.' };
         if (blocked) {

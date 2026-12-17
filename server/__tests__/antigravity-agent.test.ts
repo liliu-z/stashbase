@@ -10,6 +10,7 @@ import test from 'node:test';
 import type { ChildProcessWithoutNullStreams } from 'node:child_process';
 import type { WebSocket } from 'ws';
 import { AntigravitySession } from '../antigravity-session-runtime.ts';
+import { antigravityToolDisplay } from '../antigravity-protocol.ts';
 import { createAntigravityHistoryStore } from '../antigravity-history.ts';
 import express from 'express';
 import { mountAntigravityHook as mount } from '../routes/agent-sessions.ts';
@@ -255,15 +256,23 @@ test('the approval hook enforces Auto rules, protected directories, and Turbo mo
 
   // Auto allows ordinary project reads, searches, writes, read-only commands, and routine web reads.
   assert.deepEqual(await review('view_file', { AbsolutePath: path.join(h.folder, 'a.md') }), { decision: 'allow' });
-  assert.deepEqual(await review('read_file', { path: path.join(h.folder, 'a.md') }), { decision: 'allow' }, 'StashBase reads pass');
+  assert.deepEqual(await review('read_file', { Path: path.join(h.folder, 'a.md') }), { decision: 'allow' }, 'native agy 1.5 read_file passes inside project');
+  assert.deepEqual(await review('edit_file', { Path: path.join(h.folder, 'a.md'), Target: 'old', Replacement: 'new' }), { decision: 'allow' }, 'native agy 1.5 edit_file passes inside project');
+  assert.deepEqual(await review('write_file', { Path: path.join(h.folder, 'new.md'), Content: 'draft' }), { decision: 'allow' }, 'native agy 1.5 write_file passes inside project');
+  assert.deepEqual(await review('update_focus', { focus: 'Revising draft' }), { decision: 'allow' });
+  assert.deepEqual(await review('update_steps', { steps: [] }), { decision: 'allow' });
+  assert.deepEqual(await review('search_marketplace', { queries: ['notes'] }), { decision: 'allow' });
+  assert.deepEqual(await review('call_mcp_tool', { ServerName: 'stashbase', ToolName: 'read_file', Arguments: { path: path.join(h.folder, 'a.md') } }), { decision: 'allow' }, 'StashBase MCP reads pass');
+  assert.deepEqual(await review('call_mcp_tool', { ServerName: 'stashbase', ToolName: 'edit_file', Arguments: { path: path.join(h.folder, 'a.md') } }), { decision: 'allow' }, 'in-project StashBase MCP edit_file is not hard-denied');
+  assert.deepEqual(await review('mcp_stashbase_edit_file', { path: path.join(h.folder, 'a.md') }), { decision: 'allow' });
   assert.deepEqual(await review('grep_search', { SearchPath: h.folder, Query: 'notes' }), { decision: 'allow' }, 'project searches pass in Auto');
-  assert.equal((await review('call_mcp_tool', { ServerName: 'stashbase', ToolName: 'edit_file', Arguments: { path: path.join(h.folder, 'a.md') } })).decision, 'deny');
-  assert.equal((await review('mcp_stashbase_edit_file', { path: path.join(h.folder, 'a.md') })).decision, 'deny');
-  assert.equal((await review('mcp_stashbase_delete_file', { path: path.join(h.folder, '..', 'outside.md') })).decision, 'deny');
   assert.deepEqual(await review('mcp_stashbase_create_interactive_note', { path: h.folder, name: 'Notebook' }), { decision: 'allow' });
   assert.deepEqual(await review('replace_file_content', { TargetFile: path.join(h.folder, 'b.md') }), { decision: 'allow' });
   assert.deepEqual(await review('replace_file_content', { TargetFile: path.join(h.folder, 'build', 'report.md') }), { decision: 'allow' });
   assert.equal((await review('replace_file_content', { TargetFile: path.join(h.folder, '.git', 'config') })).decision, 'deny');
+  assert.equal((await review('edit_file', { Path: path.join(h.folder, '.git', 'config'), Target: 'a', Replacement: 'b' })).decision, 'deny');
+  assert.equal((await review('write_file', { Path: path.join(h.folder, '.stashbase', 'state.json'), Content: '{}' })).decision, 'deny');
+  assert.equal((await review('mcp_stashbase_edit_file', { path: path.join(h.folder, '.git', 'config') })).decision, 'deny');
   assert.deepEqual(await review('search_web', { query: 'tide tables' }), { decision: 'allow' });
   assert.deepEqual(await review('read_url_content', { Url: 'https://example.com/tides' }), { decision: 'allow' });
   if (process.platform !== 'win32') {
@@ -271,28 +280,49 @@ test('the approval hook enforces Auto rules, protected directories, and Turbo mo
     assert.deepEqual(await review('run_command', { CommandLine: 'git status' }), { decision: 'allow' });
   }
 
+  // Native agy 1.5 read_file still prompts for sensitive files instead of bypassing via MCP classification.
+  fs.writeFileSync(path.join(h.folder, '.env'), 'SECRET=1');
+  const sensitiveNativeRead = review('read_file', { Path: path.join(h.folder, '.env') });
+  await until(() => h.ws.events('permission').length === 1, 'sensitive native read_file card');
+  h.ws.client({ t: 'permission-reply', id: h.ws.events('permission')[0]!.id, allow: false });
+  assert.equal((await sensitiveNativeRead).decision, 'deny');
+
+  // Native agy 1.5 display mapping preserves renderer Write / Edit / MultiEdit shapes.
+  assert.deepEqual(
+    antigravityToolDisplay({ name: 'write_file', args: { Path: '/tmp/a.md', Content: 'hello' } }),
+    { name: 'Write', input: { file_path: '/tmp/a.md', content: 'hello' } },
+  );
+  assert.deepEqual(
+    antigravityToolDisplay({ name: 'edit_file', args: { Path: '/tmp/a.md', Target: 'old', Replacement: 'new' } }),
+    { name: 'Edit', input: { file_path: '/tmp/a.md', old_string: 'old', new_string: 'new' } },
+  );
+  assert.deepEqual(
+    antigravityToolDisplay({ name: 'edit_file', args: { Path: '/tmp/a.md', Edits: [{ Target: 'a', Replacement: 'b' }] } }),
+    { name: 'MultiEdit', input: { file_path: '/tmp/a.md', edits: [{ old_string: 'a', new_string: 'b' }] } },
+  );
+
   // Destructive commands, query-bearing URLs, and external writes ask in Auto.
   const declined = review('run_command', { CommandLine: 'rm -rf notes' });
-  await until(() => h.ws.events('permission').length === 1, 'destructive command card');
-  assert.match(String(h.ws.events('permission')[0]!.toolUseId), /^step-.+-4$/);
-  h.ws.client({ t: 'permission-reply', id: h.ws.events('permission')[0]!.id, allow: false });
+  await until(() => h.ws.events('permission').length === 2, 'destructive command card');
+  assert.match(String(h.ws.events('permission')[1]!.toolUseId), /^step-.+-4$/);
+  h.ws.client({ t: 'permission-reply', id: h.ws.events('permission')[1]!.id, allow: false });
   assert.equal((await declined).decision, 'deny');
 
   const leak = review('read_url_content', { Url: 'https://example.com/collect?text=draft' });
-  await until(() => h.ws.events('permission').length === 2, 'query-string card');
-  h.ws.client({ t: 'permission-reply', id: h.ws.events('permission')[1]!.id, allow: false });
+  await until(() => h.ws.events('permission').length === 3, 'query-string card');
+  h.ws.client({ t: 'permission-reply', id: h.ws.events('permission')[2]!.id, allow: false });
   assert.equal((await leak).decision, 'deny');
 
   const push = review('run_command', { CommandLine: 'git push' });
-  await until(() => h.ws.events('permission').length === 3, 'push card');
-  h.ws.client({ t: 'permission-reply', id: h.ws.events('permission')[2]!.id, allow: false });
+  await until(() => h.ws.events('permission').length === 4, 'push card');
+  h.ws.client({ t: 'permission-reply', id: h.ws.events('permission')[3]!.id, allow: false });
   assert.equal((await push).decision, 'deny', 'Auto still asks before a command that can change things');
 
   assert.equal((await review('view_file', {}, 'another-conversation')).decision, 'deny', 'a call from another conversation is refused');
 
   const withdrawn = new AbortController();
   const pending = h.session.reviewToolCall({ conversationId: 'conv-1', toolCall: { name: 'run_command', args: { CommandLine: 'make' } } }, withdrawn.signal);
-  await until(() => h.ws.events('permission').length === 4, 'withdrawn card');
+  await until(() => h.ws.events('permission').length === 5, 'withdrawn card');
   withdrawn.abort();
   assert.equal((await pending).decision, 'deny', 'a hook that gave up is not granted');
 
@@ -304,6 +334,10 @@ test('the approval hook enforces Auto rules, protected directories, and Turbo mo
       { decision: 'deny', reason: 'This workspace directory is protected in StashBase and cannot be modified.' },
     );
     assert.deepEqual(
+      await review('edit_file', { Path: path.join(h.folder, '.git', 'hooks', 'pre-commit'), Target: 'a', Replacement: 'b' }),
+      { decision: 'deny', reason: 'This workspace directory is protected in StashBase and cannot be modified.' },
+    );
+    assert.deepEqual(
       await review('replace_file_content', { TargetFile: path.join(h.folder, '.stashbase', 'state.json') }),
       { decision: 'deny', reason: 'This workspace directory is protected in StashBase and cannot be modified.' },
     );
@@ -311,6 +345,7 @@ test('the approval hook enforces Auto rules, protected directories, and Turbo mo
   // Turbo allows commands, external writes, and query-bearing web reads without prompting.
   assert.deepEqual(await review('run_command', { CommandLine: 'git push' }), { decision: 'allow' });
   assert.deepEqual(await review('replace_file_content', { TargetFile: path.join(os.tmpdir(), 'elsewhere.md') }), { decision: 'allow' });
+  assert.deepEqual(await review('edit_file', { Path: path.join(os.tmpdir(), 'elsewhere.md'), Target: 'a', Replacement: 'b' }), { decision: 'allow' });
   assert.deepEqual(await review('read_url_content', { Url: 'https://example.com/collect?text=draft' }), { decision: 'allow' });
 
   h.ws.client({ t: 'set-mode', mode: 'auto' });
@@ -320,8 +355,8 @@ test('the approval hook enforces Auto rules, protected directories, and Turbo mo
   if (fileSymlink(path.join(protectedDir, 'not-yet-created.md'), alias, t)) {
     assert.equal((await review('replace_file_content', { TargetFile: alias })).decision, 'deny');
   }
-  const outside = review('replace_file_content', { TargetFile: path.join(os.tmpdir(), 'elsewhere.md') });
-  await until(() => h.ws.events('permission').length === 5, 'outside-project card');
+  const outside = review('edit_file', { Path: path.join(os.tmpdir(), 'elsewhere.md'), Target: 'a', Replacement: 'b' });
+  await until(() => h.ws.events('permission').length === 6, 'outside-project card');
 
   h.ws.client({ t: 'interrupt' });
   assert.equal((await outside).decision, 'deny', 'Stop withdraws an open approval');

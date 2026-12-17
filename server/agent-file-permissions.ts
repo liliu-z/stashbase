@@ -30,7 +30,13 @@ export function isWorkspaceFileChange(
 ): boolean {
   return isPathWithinWorkspace(typeof params?.grantRoot === 'string' ? params.grantRoot : '', cwd);
 }
-/** Auto mode accepts in-project blank interactive note creation via StashBase MCP. */
+const STASHBASE_WORKSPACE_EDIT_TOOLS = new Set([
+  'write_file',
+  'edit_file',
+  'create_interactive_note',
+]);
+
+/** Auto mode accepts in-project text edits and blank interactive note creation via StashBase MCP. */
 export function isStashbaseWorkspaceEdit(
   approval: { input: Record<string, unknown> },
   cwd: string | null,
@@ -38,50 +44,15 @@ export function isStashbaseWorkspaceEdit(
   const tool = approval.input.tool;
   const args = approval.input.arguments as Record<string, unknown> | undefined;
   return String(approval.input.server ?? '').toLowerCase() === 'stashbase'
-    && tool === 'create_interactive_note'
+    && typeof tool === 'string'
+    && STASHBASE_WORKSPACE_EDIT_TOOLS.has(tool)
     && isPathWithinWorkspace(typeof args?.path === 'string' ? args.path : '', cwd);
 }
 
-const BUILTIN_EXTERNAL_ONLY_MCP_TOOLS = new Set([
-  'list_projects',
-  'create_project',
-  'list_directory',
-]);
-
-/** Refuse built-in StashBase MCP calls that are unavailable or target paths
- *  outside the bound project before showing an approval card that would still
- *  be rejected by the host MCP server. */
-export function stashbaseMcpOutOfScopeReason(
-  tool: unknown,
-  args: Record<string, unknown> | undefined,
-  cwd: string | null,
-): string | null {
-  if (typeof tool !== 'string' || !tool) return null;
-  if (tool === 'write_file' || tool === 'edit_file') {
-    return 'StashBase MCP write_file and edit_file are not enabled in built-in chats; use your native Write or Edit tool instead.';
-  }
-  if (BUILTIN_EXTERNAL_ONLY_MCP_TOOLS.has(tool)) {
-    return `StashBase MCP ${tool} is only available to external MCP clients; use your native tools instead.`;
-  }
-  if (tool === 'create_interactive_note') {
-    if (typeof args?.path === 'string' && args.path.trim() && !isPathWithinWorkspace(args.path, cwd)) {
-      return 'StashBase MCP create_interactive_note only creates notes inside the current project. Use native Write/Edit tools for explicitly requested external paths.';
-    }
-    return null;
-  }
-  if (tool === 'delete_file') {
-    if (typeof args?.path === 'string' && args.path.trim() && !isPathWithinWorkspace(args.path, cwd)) {
-      return 'StashBase MCP delete_file only deletes files inside the current project. Use a native tool or shell command within session permissions for explicitly requested external paths.';
-    }
-    return null;
-  }
-  if (tool === 'move_file') {
-    if ([args?.path, args?.new_path].some((value) => typeof value === 'string' && value.trim() && !isPathWithinWorkspace(value, cwd))) {
-      return 'StashBase MCP move_file only moves files within the current project. Use native tools or shell commands within session permissions for explicitly requested external paths.';
-    }
-    return null;
-  }
-  return null;
+/** Whether a StashBase MCP tool writes to a target path that must respect
+ *  protected project directories (`.git`, `.hg`, `.stashbase`). */
+export function isStashbaseWriteTool(tool: unknown): tool is string {
+  return typeof tool === 'string' && STASHBASE_WORKSPACE_EDIT_TOOLS.has(tool);
 }
 
 /** Protected VCS and StashBase internal directory segments that native Agent
