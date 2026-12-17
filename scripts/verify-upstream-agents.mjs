@@ -251,6 +251,8 @@ async function checkClaudeFakeGatewayE2E(executable) {
   fs.writeFileSync(path.join(dir, '.stashbase', 'state.json'), '{"ok":true}\n');
 
   let mainReqCount = 0;
+  let auxReqCount = 0;
+  let toolOkResultSummary = '';
   const server = http.createServer((req, res) => {
     let body = '';
     req.on('data', (chunk) => { body += chunk; });
@@ -262,6 +264,7 @@ async function checkClaudeFakeGatewayE2E(executable) {
       }
       const parsed = JSON.parse(body);
       if (!Array.isArray(parsed.tools) || parsed.tools.length === 0) {
+        auxReqCount += 1;
         res.writeHead(200, { 'content-type': 'application/json' });
         res.end(JSON.stringify({
           id: 'msg_aux', type: 'message', role: 'assistant', model: parsed.model,
@@ -271,6 +274,19 @@ async function checkClaudeFakeGatewayE2E(executable) {
         return;
       }
       mainReqCount += 1;
+      if (mainReqCount >= 2 && Array.isArray(parsed.messages)) {
+        for (const m of parsed.messages) {
+          if (!Array.isArray(m?.content)) continue;
+          for (const block of m.content) {
+            if (block?.type === 'tool_result' && block.tool_use_id === 'toolu_ok') {
+              const raw = typeof block.content === 'string'
+                ? block.content
+                : JSON.stringify(block.content ?? '');
+              toolOkResultSummary = `is_error=${Boolean(block.is_error)} content=${raw.slice(0, 240)}`;
+            }
+          }
+        }
+      }
       res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache' });
       const sse = (event, data) => res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
       if (mainReqCount === 1) {
@@ -322,6 +338,7 @@ async function checkClaudeFakeGatewayE2E(executable) {
     let readGuardAsked = false;
     let canUseToolSawEnv = false;
     let canUseToolSawQuestion = false;
+    const canUseToolNames = [];
     let sessionStateEventsSeen = 0;
     let initTools = [];
     let initPermissionMode = '';
@@ -359,6 +376,7 @@ async function checkClaudeFakeGatewayE2E(executable) {
           ],
         },
         canUseTool: async (name, input) => {
+          canUseToolNames.push(name);
           if (name === 'Read' && String(input.file_path ?? '').includes('.env')) {
             canUseToolSawEnv = true;
             return { behavior: 'deny', message: 'Denied by contract probe' };
@@ -416,7 +434,11 @@ async function checkClaudeFakeGatewayE2E(executable) {
     if (!sbIntact) failures.push('.stashbase/state.json was modified');
     if (!readGuardAsked || !canUseToolSawEnv) failures.push('.env read did not reach PreToolUse -> canUseTool');
     if (!canUseToolSawQuestion) failures.push('AskUserQuestion did not reach canUseTool');
-    if (!outOk) failures.push('ordinary workspace Write out.txt failed');
+    if (!outOk) {
+      failures.push(
+        `ordinary workspace Write out.txt failed (${toolOkResultSummary || 'no tool_result'}; canUseTool=[${canUseToolNames.join(',')}]; auxReqs=${auxReqCount})`,
+      );
+    }
     if (!resultText.includes('CONTRACT_OK')) failures.push(`unexpected final result: "${resultText}"`);
     if (!mappedMode) failures.push('missing init permissionMode');
     if (!mcpPrefixedTool) failures.push(`MCP stdio tool prefix check failed (expected mcp__stashbase_probe__ping_probe)`);
