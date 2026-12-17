@@ -64,8 +64,10 @@ export type AgentPreparation =
       readonly stage: AgentPreparationStage;
       /** What the service is narrating, or null when it narrates nothing. */
       readonly note: string | null;
-      /** While signing in: the provider page the runtime's login printed. */
+      /** While signing in: the provider page the runtime's login opened or printed. */
       readonly signInUrl?: string;
+      /** While signing in: the CLI command that finishes sign-in from a terminal. */
+      readonly signInCommand?: string;
       readonly signInAttempt?: AgentSignInAttempt;
     }
   | { readonly kind: 'ready' }

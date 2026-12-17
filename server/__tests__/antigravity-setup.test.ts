@@ -456,6 +456,62 @@ process.exit(1);
   }, { isAuthenticated: async () => false }), (err) => err === reason);
 });
 
+test('direct `agy login` finishes automatically when external sign-in completes via `agy login --status`', async (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'stashbase-agy-external-login-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const marker = path.join(root, 'signed-in');
+  const script = path.join(root, 'fixture.cjs');
+  fs.writeFileSync(script, `
+const fs = require('node:fs');
+const args = process.argv.slice(2);
+if (args[0] === '--help') {
+  console.log('Available subcommands:\\n  login   Sign in to your account');
+  process.exit(0);
+}
+if (args[0] === 'login' && args[1] === '--help') {
+  console.log('Flags:\\n  --status  Check current authentication status and exit');
+  process.exit(0);
+}
+if (args[0] === 'login' && args[1] === '--status') {
+  if (fs.existsSync(${JSON.stringify(marker)})) {
+    console.log('Signed in as reader@example.com (Google OAuth).');
+    process.exit(0);
+  }
+  console.log('Not signed in.');
+  process.exit(1);
+}
+if (args[0] === 'login') {
+  console.log('  ' + ${JSON.stringify(googleSignInPage)});
+  setTimeout(() => fs.writeFileSync(${JSON.stringify(marker)}, '1'), 60);
+  setInterval(() => {}, 1000);
+  return;
+}
+process.exit(1);
+`);
+  const executable = path.join(root, process.platform === 'win32' ? 'agy.cmd' : 'agy');
+  fs.writeFileSync(executable, process.platform === 'win32'
+    ? `@"${process.execPath}" "${script}" %*\r\n`
+    : `#!/bin/sh\nexec '${process.execPath}' '${script}' "$@"\n`, { mode: 0o755 });
+
+  const started = Date.now();
+  await loginToAntigravity(executable, new AbortController().signal, {}, {
+    isAuthenticated: async () => false,
+    pollMs: 25,
+    exitGraceMs: 40,
+  });
+  assert.ok(Date.now() - started < 10_000);
+
+  // Reauthentication must not short-circuit on the existing `--status` marker.
+  const cancel = new AbortController();
+  const reason = new Error('stopped reauth');
+  await assert.rejects(loginToAntigravity(executable, cancel.signal, {
+    reauthenticate: true,
+    onSignInUrl: () => {
+      setTimeout(() => cancel.abort(reason), 120);
+    },
+  }, { isAuthenticated: async () => false, pollMs: 20, exitGraceMs: 20 }), (err) => err === reason);
+});
+
 test('Antigravity stops an in-progress browser wait and keeps OAuth parameters out of failed diagnostics', async (t) => {
   const failed = browserSignInFixture(t, `
     console.error(${JSON.stringify(signInPrefix + googleSignInPage)});

@@ -5,12 +5,16 @@
  * ever pass through StashBase.
  */
 import { spawn } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import type { NativeAgentId } from './agent-runtime-paths.ts';
 import { probeAgentCommand } from './agent-probe.ts';
 import { agentCliLaunch } from './agent-cli-launch.ts';
 import { AgentAuthenticationRequiredError, loginOutputDetail, redactLoginOutput } from './agent-setup-diagnostic.ts';
 import { classifyAgentTurnFailure } from './agent-turn-failure.ts';
-import { agentCliEnv, commandDir } from './agent-cli.ts';
+import { agentCliEnv, commandDir, environmentValue } from './agent-cli.ts';
+import { writeFileAtomic } from './atomic-write.ts';
 import { NATIVE_AGENTS } from './native-agents.ts';
 import { antigravityIsAuthenticated, loginToAntigravity } from './antigravity-setup.ts';
 import { terminateExtractorTree as terminateInstallerTree, waitForExtractorTree } from './extractor-process.ts';
@@ -18,6 +22,7 @@ import type { AgentLoginOptions } from './agent-bootstrap-coordinator.ts';
 
 const AGENT_LOGIN_TIMEOUT_MS = 10 * 60_000;
 const AGENT_LOGIN_POLL_MS = 3_000;
+const SIGN_IN_URL_POLL_MS = 150;
 /** Keep large JSON auth status payloads intact instead of truncating opening braces. */
 const AUTH_PROBE_MAX_OUTPUT_CHARS = 64 * 1024;
 /** Brief graceful exit window once status confirms sign-in so the CLI can flush
@@ -187,7 +192,8 @@ export async function agentIsAuthenticated(
  * offered: one whose OAuth redirect stays on this machine, as Codex's does.
  * Claude prints a page that redirects to its provider and ends by showing a
  * code to paste into the CLI, and the login runs here without input, so that
- * page could never finish. */
+ * page could never finish. Newer versions print it as a short link that names
+ * no redirect, so a page that does not say where it returns is not offered. */
 export function agentSignInUrl(output: string): string | undefined {
   for (const [page] of output.matchAll(/https:\/\/[^\s"'<>]+(?=[\s"'<>])/g)) {
     if (redirectsToThisMachine(page)) return page;
@@ -197,13 +203,133 @@ export function agentSignInUrl(output: string): string | undefined {
 
 function redirectsToThisMachine(page: string): boolean {
   try {
-    const redirect = new URL(page).searchParams.get('redirect_uri');
-    if (redirect === null) return true;
-    const { hostname, protocol } = new URL(redirect);
+    const { hostname, protocol } = new URL(new URL(page).searchParams.get('redirect_uri') ?? '');
     return protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(hostname);
   } catch {
     return false;
   }
+}
+
+/** Validate a sign-in URL handed directly to our `BROWSER` launcher. Unlike
+ * stdout scraping (which must ignore Claude's paste-code fallback), `BROWSER`
+ * only ever receives the browser-callback authorization URL itself. */
+export function validatedCapturedSignInUrl(raw: string): string | undefined {
+  const candidate = raw.trim();
+  if (!candidate || candidate.length > 4000 || /\s/.test(candidate)) return undefined;
+  const url = URL.parse(candidate);
+  if (!url || url.protocol !== 'https:' || url.username || url.password || url.hash) return undefined;
+  return candidate;
+}
+
+/** Launcher script contents for intercepting Claude's `BROWSER` handoff.
+ * On Windows, Claude's built-in opener invokes a hidden `rundll32`, so a
+ * browser that is not yet running inherits `SW_HIDE` and stays invisible.
+ * Using `start ""` resets window visibility while `DisableDelayedExpansion`
+ * keeps `&`, `%`, `^`, and `!` in OAuth query strings literal. On POSIX, the
+ * launcher records the browser-callback URL before handing off to `open` or
+ * `xdg-open`, giving Claude the same `Open sign-in page` / `Copy link`
+ * recovery link as Codex and Antigravity. */
+export function claudeBrowserOpenerContent(platform: NodeJS.Platform = process.platform): string {
+  if (platform === 'win32') {
+    return [
+      '@echo off',
+      'setlocal DisableDelayedExpansion',
+      'set "STASHBASE_URL=%~1"',
+      'if not defined STASHBASE_URL exit /b 0',
+      'setlocal EnableDelayedExpansion',
+      'if defined STASHBASE_SIGN_IN_URL_FILE (',
+      '  >"!STASHBASE_SIGN_IN_URL_FILE!" echo(!STASHBASE_URL!',
+      ')',
+      'start "" "!STASHBASE_URL!"',
+      '',
+    ].join('\r\n');
+  }
+  const openCommand = platform === 'darwin' ? 'open' : 'xdg-open';
+  return [
+    '#!/bin/sh',
+    '[ -n "${1:-}" ] || exit 0',
+    'if [ -n "${STASHBASE_SIGN_IN_URL_FILE:-}" ]; then',
+    '  printf \'%s\\n\' "$1" > "$STASHBASE_SIGN_IN_URL_FILE" 2>/dev/null || true',
+    'fi',
+    `exec ${openCommand} "$1"`,
+    '',
+  ].join('\n');
+}
+
+function ensureClaudeBrowserOpener(
+  platform: NodeJS.Platform = process.platform,
+  homeDir: string = os.homedir(),
+): string | null {
+  const isWin = platform === 'win32';
+  const opener = path.join(
+    homeDir,
+    '.stashbase',
+    'bin',
+    isWin ? 'stashbase-open-browser.cmd' : 'stashbase-open-browser',
+  );
+  const content = claudeBrowserOpenerContent(platform);
+  try {
+    let existing: string | null = null;
+    try {
+      existing = fs.readFileSync(opener, 'utf8');
+    } catch {
+      existing = null;
+    }
+    if (existing !== content) {
+      writeFileAtomic(opener, content, isWin ? {} : { mode: 0o755 });
+    } else if (!isWin) {
+      try {
+        fs.accessSync(opener, fs.constants.X_OK);
+      } catch {
+        fs.chmodSync(opener, 0o755);
+      }
+    }
+    return opener;
+  } catch (error) {
+    console.warn('[agent-auth] Could not prepare Claude browser launcher; falling back to default opener:', error);
+    return null;
+  }
+}
+
+interface ClaudeBrowserCapture {
+  env: NodeJS.ProcessEnv;
+  urlFile?: string;
+  cleanup: () => void;
+}
+
+/** Provide a `BROWSER` launcher for Claude sign-in unless the reader set their
+ * own non-empty `BROWSER`, plus a per-attempt temp file that captures the real
+ * browser-callback URL for UI recovery (`Open sign-in page` / `Copy link`). */
+function prepareClaudeBrowserCapture(
+  platform: NodeJS.Platform = process.platform,
+  homeDir: string = os.homedir(),
+): ClaudeBrowserCapture {
+  if (environmentValue(process.env, 'BROWSER').trim()) {
+    return { env: {}, cleanup: () => {} };
+  }
+  const opener = ensureClaudeBrowserOpener(platform, homeDir);
+  if (!opener) return { env: {}, cleanup: () => {} };
+  const env: NodeJS.ProcessEnv = {};
+  for (const key of Object.keys(process.env)) {
+    if (key.toLowerCase() === 'browser' && key !== 'BROWSER') env[key] = undefined;
+  }
+  env.BROWSER = opener;
+  let tempDir: string | undefined;
+  try {
+    tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'stashbase-sign-in-'));
+  } catch (error) {
+    console.warn('[agent-auth] Could not create sign-in URL capture directory:', error);
+    return { env, cleanup: () => {} };
+  }
+  const urlFile = path.join(tempDir, 'url.txt');
+  env.STASHBASE_SIGN_IN_URL_FILE = urlFile;
+  return {
+    env,
+    urlFile,
+    cleanup: () => {
+      try { fs.rmSync(tempDir, { recursive: true, force: true }); } catch { /* best-effort */ }
+    },
+  };
 }
 
 export interface AgentLoginLimits {
@@ -242,6 +368,8 @@ export async function loginToAgent(
   if (id === 'antigravity') {
     return loginToAntigravity(executable, signal, options, {
       timeoutMs: overrides.timeoutMs ?? AGENT_LOGIN_TIMEOUT_MS,
+      ...(overrides.pollMs !== undefined ? { pollMs: overrides.pollMs } : {}),
+      ...(overrides.exitGraceMs !== undefined ? { exitGraceMs: overrides.exitGraceMs } : {}),
       isAuthenticated: (command, attempt) => isAuthenticated(id, command, attempt),
     });
   }
@@ -258,26 +386,59 @@ export async function loginToAgent(
   if (watch && await signedIn()) return;
   signal.throwIfAborted();
   const launch = agentCliLaunch(executable, id === 'claude' ? ['auth', 'login'] : ['login']);
-  const child = spawn(launch.command, launch.args, {
-    env: agentCliEnv({}, [commandDir(executable)]),
-    detached: true,
-    stdio: ['ignore', 'pipe', 'pipe'],
-    windowsHide: true,
-    windowsVerbatimArguments: launch.windowsVerbatimArguments,
-  });
+  const browserCapture = id === 'claude'
+    ? prepareClaudeBrowserCapture()
+    : { env: {}, cleanup: () => {} };
+  let child: ReturnType<typeof spawn>;
+  try {
+    child = spawn(launch.command, launch.args, {
+      env: agentCliEnv(browserCapture.env, [commandDir(executable)]),
+      detached: true,
+      stdio: ['ignore', 'pipe', 'pipe'],
+      windowsHide: true,
+      windowsVerbatimArguments: launch.windowsVerbatimArguments,
+    });
+  } catch (error) {
+    browserCapture.cleanup();
+    throw error;
+  }
   let exited = false;
   const completion = waitForExtractorTree(child).finally(() => { exited = true; });
   child.once('spawn', () => { if (!signal.aborted) options.onSignInStarted?.(); });
   let output = '';
   let signInUrl: string | undefined;
+  const publishSignInUrl = (candidate: string | undefined) => {
+    if (!candidate || signInUrl || signal.aborted) return;
+    signInUrl = candidate;
+    options.onSignInUrl?.(signInUrl);
+  };
   const append = (chunk: Buffer | string) => {
     output = (output + chunk.toString()).slice(-4000);
     if (signInUrl) return;
-    signInUrl = agentSignInUrl(output);
-    if (signInUrl) options.onSignInUrl?.(signInUrl);
+    publishSignInUrl(agentSignInUrl(output));
   };
-  child.stdout.on('data', append);
-  child.stderr.on('data', append);
+  child.stdout?.on('data', append);
+  child.stderr?.on('data', append);
+  let urlPollTimer: ReturnType<typeof setTimeout> | undefined;
+  if (browserCapture.urlFile) {
+    const captureFile = browserCapture.urlFile;
+    const pollCapturedUrl = async () => {
+      if (exited || signInUrl || signal.aborted) return;
+      try {
+        const raw = await fs.promises.readFile(captureFile, 'utf8');
+        const firstLine = raw.split(/\r?\n/, 1)[0] ?? '';
+        publishSignInUrl(validatedCapturedSignInUrl(firstLine));
+      } catch {
+        // Launcher has not written the URL yet.
+      }
+      if (!exited && !signInUrl && !signal.aborted) {
+        urlPollTimer = setTimeout(() => { void pollCapturedUrl(); }, SIGN_IN_URL_POLL_MS);
+        urlPollTimer.unref?.();
+      }
+    };
+    urlPollTimer = setTimeout(() => { void pollCapturedUrl(); }, SIGN_IN_URL_POLL_MS);
+    urlPollTimer.unref?.();
+  }
   const abort = () => terminateInstallerTree(child);
   signal.addEventListener('abort', abort, { once: true });
   let timedOut = false;
@@ -330,9 +491,10 @@ export async function loginToAgent(
     if (!timedOut && watch && await signedIn()) return;
     const detail = loginOutputDetail(output);
     const host = signInUrl && /^https:\/\/([^/?#]+)/.exec(signInUrl)?.[1];
-    const opened = host ? ` It printed its sign-in page (${host}), but sign-in did not finish.` : '';
+    const opened = host ? ` It opened its sign-in page (${host}), but sign-in did not finish.` : '';
+    const terminalHint = ` You can also run \`${NATIVE_AGENTS[id].signInCommand}\` in your terminal.`;
     const message = timedOut
-      ? `${label} sign-in timed out after ${Math.round((overrides.timeoutMs ?? AGENT_LOGIN_TIMEOUT_MS) / 60_000)} minutes.${opened}`
+      ? `${label} sign-in timed out after ${Math.round((overrides.timeoutMs ?? AGENT_LOGIN_TIMEOUT_MS) / 60_000)} minutes.${opened}${terminalHint}`
       : `${label} sign-in exited with code ${code ?? 'unknown'}.`;
     throw Object.assign(new Error(detail ? `${message}\nLast output: ${detail}` : message), {
       exitCode: code,
@@ -340,6 +502,8 @@ export async function loginToAgent(
     });
   } finally {
     clearTimeout(timeout);
+    clearTimeout(urlPollTimer);
     signal.removeEventListener('abort', abort);
+    browserCapture.cleanup();
   }
 }

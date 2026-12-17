@@ -14,6 +14,8 @@ export interface NativeAgentSpec {
   vendor: string;
   /** The command name probed on PATH and in the official per-user bin. */
   bin: string;
+  /** The CLI command a user can run in a terminal if browser launch is blocked. */
+  signInCommand: string;
   /** Explicit executable overrides; the first executable one wins. */
   envNames: string[];
   /** The npm package that also publishes this command, when one exists. */
@@ -31,6 +33,7 @@ export const NATIVE_AGENTS: Readonly<Record<NativeAgentId, NativeAgentSpec>> = {
     label: 'Codex',
     vendor: 'OpenAI',
     bin: 'codex',
+    signInCommand: 'codex login',
     envNames: ['STASHBASE_CODEX_BIN', 'CODEX_CLI_BIN', 'CODEX_CLI_PATH'],
     npmPackage: '@openai/codex',
     installer: {
@@ -45,6 +48,7 @@ export const NATIVE_AGENTS: Readonly<Record<NativeAgentId, NativeAgentSpec>> = {
     label: 'Claude',
     vendor: 'Anthropic',
     bin: 'claude',
+    signInCommand: 'claude auth login',
     envNames: ['STASHBASE_CLAUDE_BIN', 'CLAUDE_CODE_BIN'],
     npmPackage: '@anthropic-ai/claude-code',
     installer: {
@@ -58,6 +62,7 @@ export const NATIVE_AGENTS: Readonly<Record<NativeAgentId, NativeAgentSpec>> = {
     label: 'Antigravity',
     vendor: 'Google',
     bin: 'agy',
+    signInCommand: 'agy login',
     envNames: ['STASHBASE_AGY_BIN', 'AGY_CLI_BIN'],
     installer: {
       posix: 'https://antigravity.google/cli/install.sh',

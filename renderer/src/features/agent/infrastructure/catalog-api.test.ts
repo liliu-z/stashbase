@@ -156,6 +156,7 @@ describe('agent catalog adapter', () => {
               phase: 'authenticating',
               message: 'Finish signing in to Codex in your browser.',
               signInUrl: 'https://auth.openai.com/oauth/authorize',
+              signInCommand: 'codex login',
             },
           }),
           runtime({
@@ -164,6 +165,7 @@ describe('agent catalog adapter', () => {
             bootstrap: {
               phase: 'installing',
               message: 'Downloading the official Claude installer…',
+              signInCommand: 'claude auth login',
             },
           }),
         ],
@@ -177,6 +179,7 @@ describe('agent catalog adapter', () => {
           step: 'sign-in',
           note: 'Finish signing in to Codex in your browser.',
           signInUrl: 'https://auth.openai.com/oauth/authorize',
+          signInCommand: 'codex login',
         },
       ],
       [false, { step: 'install', note: 'Downloading the official Claude installer…' }],

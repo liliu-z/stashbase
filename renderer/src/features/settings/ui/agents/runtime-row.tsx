@@ -12,7 +12,7 @@ import { cn } from '@/lib/utils';
 import { AGENT_ICONS } from '@/shared/brand/agent-icons';
 import type { FailureView } from '@/shared/domain/feature-error';
 import { FailureNotice } from '@/shared/ui/failure-notice';
-import { SignInPageLink } from '@/shared/ui/sign-in-page-link';
+import { SignInPageLink, SignInTerminalFallback } from '@/shared/ui/sign-in-page-link';
 
 export interface RuntimeRowProps {
   runtime: AgentRuntime;
@@ -63,6 +63,10 @@ export function RuntimeRow({
   const ready = display.stage === 'ready';
   const signInUrl =
     runtime.preparation.kind === 'running' ? runtime.preparation.signInUrl : undefined;
+  const signInCommand =
+    runtime.preparation.kind === 'running' && runtime.preparation.stage === 'authenticate'
+      ? runtime.preparation.signInCommand
+      : undefined;
 
   return (
     <SettingsRow
@@ -103,6 +107,7 @@ export function RuntimeRow({
       }
     >
       {signInUrl && <SignInPageLink className="mt-1" url={signInUrl} onOpen={onOpenSignIn} />}
+      {signInCommand && <SignInTerminalFallback className="mt-1" command={signInCommand} />}
       {failure && (
         <FailureNotice className="mt-1 wrap-anywhere whitespace-pre-wrap" failure={failure} />
       )}

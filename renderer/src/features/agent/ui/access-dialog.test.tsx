@@ -300,6 +300,7 @@ it('opens the sign-in page the runtime printed, for a browser that did not open'
         step: 'sign-in',
         note: 'Finish signing in to Claude in your browser.',
         signInUrl: 'https://claude.example.com/oauth/authorize?state=1',
+        signInCommand: 'claude auth login',
       }}
       startedAt={Date.now() - 75_000}
       working
@@ -309,6 +310,37 @@ it('opens the sign-in page the runtime printed, for a browser that did not open'
     />,
   );
   expect(screen.getByText('1m 15s')).not.toBeNull();
+  expect(screen.getByRole('button', { name: 'Copy link' })).not.toBeNull();
   await userEvent.click(screen.getByRole('button', { name: 'Open sign-in page' }));
   expect(onOpenSignIn).toHaveBeenCalledWith('https://claude.example.com/oauth/authorize?state=1');
+});
+
+it('reveals the terminal sign-in command after waiting on browser sign-in', () => {
+  vi.useFakeTimers();
+  try {
+    render(
+      <AgentAccessDialog
+        agent="claude"
+        failure={null}
+        open
+        preparation={{
+          step: 'sign-in',
+          note: 'Finish signing in to Claude in your browser.',
+          signInCommand: 'claude auth login',
+        }}
+        startedAt={Date.now()}
+        working
+        onCancel={vi.fn()}
+        onConfirm={vi.fn()}
+        onOpenSignIn={vi.fn()}
+      />,
+    );
+    expect(screen.queryByText('claude auth login')).toBeNull();
+    act(() => {
+      vi.advanceTimersByTime(10_000);
+    });
+    expect(screen.getByText('claude auth login')).not.toBeNull();
+  } finally {
+    vi.useRealTimers();
+  }
 });
