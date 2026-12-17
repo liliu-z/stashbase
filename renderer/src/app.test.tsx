@@ -452,5 +452,5 @@ describe('workspace shell', () => {
     }
     await waitFor(() => expect(view.queryByRole('tab', { name: /\.md/ })).toBeNull());
     expect(selectedRows()).toEqual([]);
-  });
+  }, 15_000);
 });

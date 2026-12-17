@@ -6,7 +6,7 @@ import { sourceApi, textSource } from '@/test/fakes/documents';
 
 import { codeEditor, registerSourceCleanup, renderSource } from './document-source.harness';
 
-registerSourceCleanup();
+registerSourceCleanup('plain-text', 'markdown');
 
 describe('document save conflict', () => {
   it('compares both conflict versions and turns merge into an editable draft', async () => {

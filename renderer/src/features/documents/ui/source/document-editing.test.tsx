@@ -11,7 +11,7 @@ import { sourceApi, textSource } from '@/test/fakes/documents';
 
 import { codeEditor, registerSourceCleanup, renderSource } from './document-source.harness';
 
-registerSourceCleanup();
+registerSourceCleanup('plain-text', 'markdown');
 
 describe('document text editing', () => {
   it('marks a source from another member folder as read-only', async () => {

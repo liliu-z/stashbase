@@ -462,8 +462,8 @@ describe('Agent workspace recovery', () => {
     });
 
     await userEvent.click(screen.getByRole('button', { name: 'Reconnect and review' }));
-    act(() => listeners[1]?.onEvent({ kind: 'ready' }));
-    await userEvent.click(screen.getByRole('button', { name: 'Reviewed, continue' }));
+    act(() => listeners.at(-1)?.onEvent({ kind: 'ready' }));
+    await userEvent.click(await screen.findByRole('button', { name: 'Reviewed, continue' }));
 
     const log = screen.getByRole('log');
     expect(within(log).getByRole('status').textContent).toBe('Stopped');
