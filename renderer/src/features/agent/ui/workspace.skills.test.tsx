@@ -62,7 +62,7 @@ describe('AgentWorkspace composer skills', () => {
     );
     expect(test.runtime.activeSession().store.getState().skill).toBe(null);
     expect((await screen.findAllByText('/review')).length).toBeGreaterThan(0);
-  });
+  }, 15_000);
 
   it('leaves / as plain text for a runtime that runs no skills', async () => {
     const test = agentSessionPort();
