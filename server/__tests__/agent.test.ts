@@ -1622,3 +1622,58 @@ test('Claude forward-compatibility: unknown permissionMode degrades to Auto and 
   const written = JSON.parse(fs.readFileSync(path.join(customConfigDir, '.claude.json'), 'utf8'));
   assert.equal(written.projects[dir].hasTrustDialogAccepted, true);
 });
+
+test('Claude PowerShell tool scopes session approvals per command instead of blanket tool trust', async (t) => {
+  const { claudeSessionApprovalKey, isClaudeShellTool } = await import('../claude-session-helpers.ts');
+  const { nativeWriteTargetsProtectedProjectDir } = await import('../agent-native-write-guard.ts');
+
+  assert.equal(isClaudeShellTool('Bash'), true);
+  assert.equal(isClaudeShellTool('PowerShell'), true);
+  assert.deepEqual(claudeSessionApprovalKey('PowerShell', { command: 'Get-Content notes.md' }, null), {
+    kind: 'commands',
+    keys: ['get-content'],
+  });
+  assert.equal(
+    await nativeWriteTargetsProtectedProjectDir('PowerShell', { command: 'echo hi', path: '.git/HEAD' }, process.cwd()),
+    false,
+  );
+
+  const ws = new FakeAgentWebSocket();
+  let canUseTool: CanUseTool | undefined;
+  const session = new AgentSession(
+    ws as unknown as WebSocket, 'ps-window', undefined, undefined, 'auto', undefined, undefined,
+    ((request: { prompt: AsyncIterable<unknown>; options: { canUseTool: CanUseTool } }) => {
+      canUseTool = request.options.canUseTool;
+      return streamingClaudeQuery(request.prompt);
+    }) as never,
+    () => '/fake/claude', undefined, process.cwd(),
+  );
+  t.after(() => session.dispose());
+  session.begin();
+  await settle();
+  assert.ok(canUseTool);
+  const permissionEvents = () => ws.sent.map((s) => JSON.parse(s)).filter((event) => event.t === 'permission');
+
+  const first = canUseTool('PowerShell', { command: 'Get-Content a.md' }, { signal: new AbortController().signal, toolUseID: 'ps-1' });
+  await settle();
+  const card = permissionEvents().at(-1);
+  assert.equal(card.name, 'PowerShell');
+  assert.deepEqual(card.approvalScopes, ['session']);
+  ws.emit('message', JSON.stringify({ t: 'permission-reply', id: card.id, allow: true, scope: 'session' }));
+  assert.equal((await first).behavior, 'allow');
+
+  // Matching command family passes automatically; a different command still asks.
+  const cardsBeforeRepeat = permissionEvents().length;
+  assert.equal(
+    (await canUseTool('PowerShell', { command: 'Get-Content b.md' }, { signal: new AbortController().signal, toolUseID: 'ps-2' })).behavior,
+    'allow',
+  );
+  assert.equal(permissionEvents().length, cardsBeforeRepeat);
+
+  const destructive = canUseTool('PowerShell', { command: 'Remove-Item tmp.txt' }, { signal: new AbortController().signal, toolUseID: 'ps-3' });
+  await settle();
+  assert.equal(permissionEvents().length, cardsBeforeRepeat + 1);
+  const destructiveCard = permissionEvents().at(-1);
+  ws.emit('message', JSON.stringify({ t: 'permission-reply', id: destructiveCard.id, allow: false }));
+  assert.equal((await destructive).behavior, 'deny');
+});

@@ -9,6 +9,7 @@ export const QUESTION_TOOL_NAME = 'AskUserQuestion';
 
 const NON_QUESTION_TOOLS = new Set([
   'Bash',
+  'PowerShell',
   'Write',
   'Edit',
   'MultiEdit',

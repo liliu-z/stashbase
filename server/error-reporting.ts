@@ -350,7 +350,7 @@ function toolCategory(raw: string): AgentToolResult['category'] {
   const name = raw.replace(/^mcp__.+?__|^stashbase_/i, '').replace(/^.*:/, '');
   return /^(read|read_file|view_file|view_file_outline)$/i.test(name) ? 'read'
     : /^(write|edit|patch|apply_patch|multiedit|multi_edit|write_file|edit_file|file change|write_to_file|replace_file_content|multi_replace_file_content)$/i.test(name) ? 'write'
-    : /^(bash|shell|run_command|command_status)$/i.test(name) ? 'shell'
+    : /^(bash|powershell|shell|run_command|command_status)$/i.test(name) ? 'shell'
     : /^(grep|glob|list|search|search_project|semantic_search|keyword_search|web[ _]?search|web[ _]?fetch|grep_search|find_by_name|list_dir|search_web|read_url_content)$/i.test(name) ? 'search'
     : /^(task|agent|spawn_agent)$/i.test(name) ? 'agent' : 'other';
 }

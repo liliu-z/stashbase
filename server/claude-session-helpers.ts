@@ -185,6 +185,10 @@ export function needsPrompt(name: string): boolean {
   return !LOW_RISK_TOOLS.has(name);
 }
 
+export function isClaudeShellTool(name: string): boolean {
+  return name === 'Bash' || name === 'PowerShell';
+}
+
 export function isClaudeQuestionTool(name: string, input: Record<string, unknown>): boolean {
   return name === QUESTION_TOOL || isAgentQuestionToolCall(name, input);
 }
@@ -199,7 +203,7 @@ export function claudeSessionApprovalKey(
     const stashbaseKey = stashbaseToolSessionKey(name.slice('mcp__stashbase__'.length), input, cwd);
     if (stashbaseKey !== undefined) return stashbaseKey;
   }
-  if (name === 'Bash') return commandSessionKey(input.command);
+  if (isClaudeShellTool(name)) return commandSessionKey(input.command);
   if (name === 'WebFetch') {
     const host = webHostScope(input.url);
     return host ? { kind: 'web-host', host } : null;

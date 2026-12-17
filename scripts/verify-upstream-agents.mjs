@@ -68,13 +68,13 @@ const ALL_AGENTS = ['claude', 'codex', 'antigravity'];
  *  this set are flagged so tool-name drift is spotted before users hit it. */
 const KNOWN_CLAUDE_NATIVE_TOOLS = new Set([
   'Read', 'Write', 'Edit', 'MultiEdit', 'NotebookEdit', 'NotebookRead',
-  'Glob', 'Grep', 'LS', 'Bash', 'WebFetch', 'WebSearch',
+  'Glob', 'Grep', 'LS', 'Bash', 'PowerShell', 'WebFetch', 'WebSearch',
   'AskUserQuestion', 'ToolSearch', 'Skill', 'Agent', 'Task',
   'TaskCreate', 'TaskGet', 'TaskList', 'TaskOutput', 'TaskStop', 'TaskUpdate',
   'TodoRead', 'TodoWrite', 'EnterPlanMode', 'ExitPlanMode',
   'EnterWorktree', 'ExitWorktree', 'Config', 'Brief', 'SendMessage',
   'CronCreate', 'CronDelete', 'CronList', 'Monitor',
-  'ListMcpResourcesTool', 'ReadMcpResourceTool', 'ListAgents',
+  'ListMcpResourcesTool', 'ReadMcpResourceTool', 'McpTaskCheck', 'ListAgents',
   'LSP', 'ScheduleWakeup', 'Sleep', 'RemoteTrigger',
   'DesignSync', 'PushNotification', 'ReportFindings', 'Workflow',
 ]);
