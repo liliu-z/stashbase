@@ -676,7 +676,7 @@
     </div>
   </section>
 
-  <audio id="bgm-audio" src="./assets/bgm.mp3" preload="auto" loop crossorigin="anonymous"></audio>
+  <audio id="bgm-audio" src="./assets/bgm.mp3" preload="auto" crossorigin="anonymous"></audio>
 
   <script>
     const BGM_SRC = './assets/bgm.mp3';
@@ -817,13 +817,13 @@
     }
 
     function toggleMusic() {
-      if (card.music && awaitingAudioGesture) {
-        startPreviewMusic(false);
+      if (card.music && (awaitingAudioGesture || (bgmAudio && bgmAudio.ended))) {
+        startPreviewMusic(true);
         return;
       }
       card.music = !card.music;
       if (card.music) {
-        startPreviewMusic(false);
+        startPreviewMusic(Boolean(bgmAudio && bgmAudio.ended));
       } else {
         stopPreviewMusic();
       }
@@ -1791,7 +1791,7 @@
       if (exporting || !bgmAudio) return;
       if (document.hidden) {
         bgmAudio.pause();
-      } else if (card.music && !awaitingAudioGesture) {
+      } else if (card.music && !awaitingAudioGesture && !bgmAudio.ended) {
         startPreviewMusic(false);
       }
     });
