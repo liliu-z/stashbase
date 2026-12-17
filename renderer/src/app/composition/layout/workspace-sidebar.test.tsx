@@ -24,48 +24,52 @@ const LAZY = { timeout: 10_000 };
  *  test at five seconds by default, which no `LAZY` wait can ever reach. The
  *  headroom above ten is for the slowest runner under coverage instrumentation,
  *  where this file's work costs about ten times what it does locally. */
-const LAZY_TEST_MS = 20_000;
+const LAZY_TEST_MS = 30_000;
 
 describe('account row', () => {
-  it('sits at the foot of the sidebar and offers email and Google sign-in', async () => {
-    const account = accountPort();
-    const openExternal = vi.fn(async () => true);
-    const base = appDependencies();
-    render(
-      <Providers>
-        <App
-          dependencies={appDependencies({
-            documents: { ...base.documents, openExternal },
-            settings: { ...base.settings, accountApi: account },
-          })}
-        />
-      </Providers>,
-    );
+  it(
+    'sits at the foot of the sidebar and offers email and Google sign-in',
+    async () => {
+      const account = accountPort();
+      const openExternal = vi.fn(async () => true);
+      const base = appDependencies();
+      render(
+        <Providers>
+          <App
+            dependencies={appDependencies({
+              documents: { ...base.documents, openExternal },
+              settings: { ...base.settings, accountApi: account },
+            })}
+          />
+        </Providers>,
+      );
 
-    // The row is the action alone; the free-credits offer lives in
-    // Settings → Account, not in the sidebar's label.
-    const sidebar = within(await screen.findByRole('complementary', { name: 'Sidebar' }));
-    const signIn = await sidebar.findByRole('button', { name: 'Sign in' });
-    await waitFor(() => expect((signIn as HTMLButtonElement).disabled).toBe(false));
-    await userEvent.setup().click(signIn);
-    await userEvent
-      .setup()
-      .click(await screen.findByRole('button', { name: 'Continue with Google' }));
+      // The row is the action alone; the free-credits offer lives in
+      // Settings → Account, not in the sidebar's label.
+      const sidebar = within(await screen.findByRole('complementary', { name: 'Sidebar' }));
+      const signIn = await sidebar.findByRole('button', { name: 'Sign in' });
+      await waitFor(() => expect((signIn as HTMLButtonElement).disabled).toBe(false));
+      await userEvent.setup().click(signIn);
+      await userEvent
+        .setup()
+        .click(await screen.findByRole('button', { name: 'Continue with Google' }));
 
-    await waitFor(() => expect(account.startSignIn).toHaveBeenCalledOnce());
-    expect(openExternal).toHaveBeenCalledWith('https://accounts.example/sign-in');
-    // The dialog stays on its browser wait, so stopping it there offers the
-    // choices again without leaving.
-    const dialog = within(screen.getByRole('dialog', { name: 'Sign in to StashBase' }));
-    expect(
-      await dialog.findByText('Finish signing in to StashBase in your browser.'),
-    ).not.toBeNull();
-    await userEvent.setup().click(dialog.getByRole('button', { name: 'Cancel' }));
-    await userEvent
-      .setup()
-      .click(await dialog.findByRole('button', { name: 'Continue with Google' }));
-    await waitFor(() => expect(account.startSignIn).toHaveBeenCalledTimes(2));
-  });
+      await waitFor(() => expect(account.startSignIn).toHaveBeenCalledOnce());
+      expect(openExternal).toHaveBeenCalledWith('https://accounts.example/sign-in');
+      // The dialog stays on its browser wait, so stopping it there offers the
+      // choices again without leaving.
+      const dialog = within(screen.getByRole('dialog', { name: 'Sign in to StashBase' }));
+      expect(
+        await dialog.findByText('Finish signing in to StashBase in your browser.'),
+      ).not.toBeNull();
+      await userEvent.setup().click(dialog.getByRole('button', { name: 'Cancel' }));
+      await userEvent
+        .setup()
+        .click(await dialog.findByRole('button', { name: 'Continue with Google' }));
+      await waitFor(() => expect(account.startSignIn).toHaveBeenCalledTimes(2));
+    },
+    LAZY_TEST_MS,
+  );
 
   it(
     'recovers account loading and stops waiting immediately when the sign-in dialog closes',
@@ -171,54 +175,58 @@ describe('account row', () => {
     expect(screen.queryByRole('meter')).toBeNull();
   });
 
-  it('names the signed-in person and offers credits, plans, and sign-out from a menu', async () => {
-    const account = accountPort(SIGNED_IN_ACCOUNT);
-    const base = appDependencies();
-    render(
-      <Providers>
-        <App
-          dependencies={appDependencies({
-            settings: { ...base.settings, accountApi: account },
-          })}
-        />
-      </Providers>,
-    );
-    const user = userEvent.setup();
+  it(
+    'names the signed-in person and offers credits, plans, and sign-out from a menu',
+    async () => {
+      const account = accountPort(SIGNED_IN_ACCOUNT);
+      const base = appDependencies();
+      render(
+        <Providers>
+          <App
+            dependencies={appDependencies({
+              settings: { ...base.settings, accountApi: account },
+            })}
+          />
+        </Providers>,
+      );
+      const user = userEvent.setup();
 
-    await user.click(await screen.findByRole('button', { name: 'Account: Ada Lovelace' }));
-    let menu = await screen.findByRole('menu');
-    // The menu opens with the person as the initials disc — never a
-    // provider picture — beside the name and email.
-    expect(within(menu).getByText('AL')).not.toBeNull();
-    expect(within(menu).getByText('ada@example.com')).not.toBeNull();
-    expect(within(menu).getByText('Monthly base credits')).not.toBeNull();
-    expect(await within(menu).findByText('100%')).not.toBeNull();
-    expect(within(menu).getAllByRole('menuitem')).toHaveLength(4);
-    expect(within(menu).getByRole('menuitem', { name: 'Settings' })).not.toBeNull();
-    expect(within(menu).getByRole('menuitem', { name: 'Sign out' })).not.toBeNull();
+      await user.click(await screen.findByRole('button', { name: 'Account: Ada Lovelace' }));
+      let menu = await screen.findByRole('menu');
+      // The menu opens with the person as the initials disc — never a
+      // provider picture — beside the name and email.
+      expect(within(menu).getByText('AL')).not.toBeNull();
+      expect(within(menu).getByText('ada@example.com')).not.toBeNull();
+      expect(within(menu).getByText('Monthly base credits')).not.toBeNull();
+      expect(await within(menu).findByText('100%')).not.toBeNull();
+      expect(within(menu).getAllByRole('menuitem')).toHaveLength(4);
+      expect(within(menu).getByRole('menuitem', { name: 'Settings' })).not.toBeNull();
+      expect(within(menu).getByRole('menuitem', { name: 'Sign out' })).not.toBeNull();
 
-    await user.click(within(menu).getByRole('menuitem', { name: 'Sign-in methods' }));
-    const accountSettings = within(await screen.findByRole('dialog', { name: 'Settings' }));
-    await accountSettings.findByRole('button', { name: 'Disconnect Google' });
-    expect(screen.queryByRole('dialog', { name: 'Sign-in methods' })).toBeNull();
-    await user.keyboard('{Escape}');
-    await user.click(screen.getByRole('button', { name: 'Account: Ada Lovelace' }));
-    menu = await screen.findByRole('menu');
+      await user.click(within(menu).getByRole('menuitem', { name: 'Sign-in methods' }));
+      const accountSettings = within(await screen.findByRole('dialog', { name: 'Settings' }));
+      await accountSettings.findByRole('button', { name: 'Disconnect Google' });
+      expect(screen.queryByRole('dialog', { name: 'Sign-in methods' })).toBeNull();
+      await user.keyboard('{Escape}');
+      await user.click(screen.getByRole('button', { name: 'Account: Ada Lovelace' }));
+      menu = await screen.findByRole('menu');
 
-    // Plans and billing lands on the subscription, beside the credits.
-    await user.click(within(menu).getByRole('menuitem', { name: 'Plans and billing' }));
-    const dialog = within(await screen.findByRole('dialog', { name: 'Settings' }));
-    expect(await dialog.findByText('Free · Credits refresh each month.')).not.toBeNull();
-    await user.keyboard('{Escape}');
-    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Settings' })).toBeNull());
+      // Plans and billing lands on the subscription, beside the credits.
+      await user.click(within(menu).getByRole('menuitem', { name: 'Plans and billing' }));
+      const dialog = within(await screen.findByRole('dialog', { name: 'Settings' }));
+      expect(await dialog.findByText('Free · Credits refresh each month.')).not.toBeNull();
+      await user.keyboard('{Escape}');
+      await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Settings' })).toBeNull());
 
-    await user.click(screen.getByRole('button', { name: 'Account: Ada Lovelace' }));
-    await user.click(
-      within(await screen.findByRole('menu')).getByRole('menuitem', { name: 'Sign out' }),
-    );
-    await waitFor(() => expect(account.signOut).toHaveBeenCalledOnce());
-    expect(await screen.findByRole('button', { name: 'Sign in' })).not.toBeNull();
-  });
+      await user.click(screen.getByRole('button', { name: 'Account: Ada Lovelace' }));
+      await user.click(
+        within(await screen.findByRole('menu')).getByRole('menuitem', { name: 'Sign out' }),
+      );
+      await waitFor(() => expect(account.signOut).toHaveBeenCalledOnce());
+      expect(await screen.findByRole('button', { name: 'Sign in' })).not.toBeNull();
+    },
+    LAZY_TEST_MS,
+  );
 });
 
 describe('cold-launch sign-in modal', () => {

@@ -6,7 +6,7 @@ import { assetApi, sourceApi } from '@/test/fakes/documents';
 
 import { registerSourceCleanup, renderSource } from './document-source.harness';
 
-registerSourceCleanup();
+registerSourceCleanup('html');
 
 it('retains the HTML frame on unchanged or failed reads and reloads it for newer source bytes', async () => {
   const before = {

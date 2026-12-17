@@ -33,7 +33,9 @@ const runtimes: ReturnType<typeof createDocumentTabsRuntime>[] = [];
 
 const VIEWER_LOADERS = {
   generic: () => import('./viewers/generic'),
+  html: () => import('./viewers/html'),
   image: () => import('./viewers/image'),
+  json: () => import('./viewers/json'),
   markdown: () => import('./viewers/markdown'),
   'plain-text': () => import('./viewers/plain-text'),
 } as const;

@@ -6,7 +6,7 @@ import { assetApi, sourceApi } from '@/test/fakes/documents';
 
 import { registerSourceCleanup, renderSource } from './document-source.harness';
 
-registerSourceCleanup();
+registerSourceCleanup('html');
 afterEach(() => vi.unstubAllGlobals());
 
 it('counts native input in the active HTML reader and retires its subscription when covered', async () => {
