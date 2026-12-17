@@ -69,7 +69,14 @@ export const ALLOWED_MODULE_COVER_EXTENSIONS = new Set([
   '.webp',
 ]);
 
+export const ALLOWED_MODULE_AUDIO_EXTENSIONS = new Set([
+  '.mp3',
+  '.m4a',
+  '.ogg',
+]);
+
 export const MAX_MODULE_COVER_BYTES = 512 * 1024;
+export const MAX_MODULE_AUDIO_BYTES = 512 * 1024;
 export const MAX_MODULE_TOTAL_BYTES = 1024 * 1024;
 export const MAX_MODULE_FILES = 200;
 

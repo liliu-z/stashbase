@@ -299,12 +299,24 @@
       text-shadow: 0 2px 12px rgba(0, 0, 0, 0.92);
     }
 
-    .corner-replay {
+    .corner-actions {
       display: none;
       position: absolute;
       top: 20px;
       right: 20px;
       z-index: 5;
+      align-items: center;
+      gap: 6px;
+    }
+
+    body[data-recipient='true'] .corner-actions {
+      display: inline-flex;
+    }
+
+    .corner-replay {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
       font: inherit;
       font-size: 12px;
       color: var(--gold-bright);
@@ -316,10 +328,30 @@
       backdrop-filter: blur(8px);
     }
 
-    body[data-recipient='true'] .corner-replay {
-      display: inline-flex;
-      align-items: center;
-      gap: 4px;
+    .corner-music {
+      width: 28px;
+      height: 28px;
+      padding: 0;
+      justify-content: center;
+    }
+
+    .music-icon {
+      width: 14px;
+      height: 14px;
+      display: block;
+    }
+
+    .music-toggle[data-state='muted'] .icon-sound-on,
+    .music-toggle[data-state='playing'] .icon-sound-off {
+      display: none;
+    }
+
+    .music-toggle[data-state='waiting'] .icon-sound-off {
+      display: none;
+    }
+
+    .music-toggle[data-state='waiting'] {
+      opacity: 0.72;
     }
 
     /* Compact Controls Bar always seated cleanly BELOW the 9:16 frame */
@@ -575,7 +607,13 @@
       <canvas id="cinema-canvas" aria-hidden="true"></canvas>
       <div class="cinema-scrim" aria-hidden="true"></div>
       <div class="cinema-border" aria-hidden="true"></div>
-      <button type="button" class="corner-replay" id="corner-replay-btn">↻ Replay</button>
+      <div class="corner-actions">
+        <button type="button" class="corner-replay corner-music music-toggle" id="corner-music-btn" data-state="playing" title="Mute music" aria-label="Toggle music" aria-pressed="true">
+          <svg class="music-icon icon-sound-on" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon><path d="M15.54 8.46a5 5 0 0 1 0 7.07"></path><path d="M19.07 4.93a10 10 0 0 1 0 14.14"></path></svg>
+          <svg class="music-icon icon-sound-off" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon><line x1="23" y1="9" x2="17" y2="15"></line><line x1="17" y1="9" x2="23" y2="15"></line></svg>
+        </button>
+        <button type="button" class="corner-replay" id="corner-replay-btn">↻ Replay</button>
+      </div>
 
       <main class="overlay">
         <div class="reveal top-stamp" id="card-year" style="--delay: 900ms">2026</div>
@@ -597,6 +635,10 @@
   <div class="controls-wrap">
     <div class="controls-bar" role="toolbar" aria-label="Christmas card controls">
       <button type="button" class="ctrl-btn ctrl-icon-btn" id="replay-btn" title="Replay animation" aria-label="Replay animation">↻</button>
+      <button type="button" class="ctrl-btn ctrl-icon-btn music-toggle" id="music-btn" data-state="playing" title="Mute music" aria-label="Toggle music" aria-pressed="true">
+        <svg class="music-icon icon-sound-on" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon><path d="M15.54 8.46a5 5 0 0 1 0 7.07"></path><path d="M19.07 4.93a10 10 0 0 1 0 14.14"></path></svg>
+        <svg class="music-icon icon-sound-off" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon><line x1="23" y1="9" x2="17" y2="15"></line><line x1="17" y1="9" x2="23" y2="15"></line></svg>
+      </button>
       <div class="swatches" role="group" aria-label="Card color">
         <button type="button" class="swatch swatch-pine" data-theme-choice="winter-pine" title="Winter Pine" aria-label="Winter Pine" aria-pressed="true"></button>
         <button type="button" class="swatch swatch-crimson" data-theme-choice="classic-crimson" title="Crimson Gold" aria-label="Crimson Gold" aria-pressed="false"></button>
@@ -634,13 +676,20 @@
     </div>
   </section>
 
+  <audio id="bgm-audio" src="./assets/bgm.mp3" preload="auto" loop crossorigin="anonymous"></audio>
+
   <script>
+    const BGM_SRC = './assets/bgm.mp3';
+    const BGM_VOLUME = 0.55;
+    const EXPORT_BASE_DURATION_SEC = 10.0;
+
     const DEFAULT_CARD = {
       to: 'Dear Friend,',
       greeting: 'Merry Christmas',
       message: 'Wishing you a calm, cozy Christmas filled with good conversations, unhurried mornings, and bright ideas for the year ahead.\n\nMake this card your own—edit it right here or ask your agent in chat to personalize a copy for someone you care about.',
       from: 'The StashBase Team',
       theme: 'winter-pine',
+      music: true,
       standaloneRecipient: false
     };
 
@@ -710,6 +759,76 @@
     const editorSheet = $('editor-sheet');
     const toggleEditBtn = $('toggle-edit');
     const exportBtn = $('export-video-btn');
+    const bgmAudio = $('bgm-audio');
+    const musicButtons = [$('music-btn'), $('corner-music-btn')];
+    let awaitingAudioGesture = false;
+    let cachedAudioArrayBuffer = null;
+
+    function syncMusicUi() {
+      const state = !card.music ? 'muted' : awaitingAudioGesture ? 'waiting' : 'playing';
+      const pressed = card.music && !awaitingAudioGesture;
+      const title = !card.music
+        ? 'Play background music'
+        : awaitingAudioGesture
+          ? 'Click to start music'
+          : 'Mute background music';
+      for (const btn of musicButtons) {
+        if (!btn) continue;
+        btn.dataset.state = state;
+        btn.setAttribute('aria-pressed', String(pressed));
+        btn.title = title;
+      }
+    }
+
+    function stopPreviewMusic() {
+      awaitingAudioGesture = false;
+      if (bgmAudio) {
+        bgmAudio.pause();
+      }
+      syncMusicUi();
+    }
+
+    function startPreviewMusic(restart) {
+      if (!bgmAudio || !card.music || exporting) {
+        syncMusicUi();
+        return;
+      }
+      bgmAudio.volume = BGM_VOLUME;
+      if (restart) {
+        try { bgmAudio.currentTime = 0; } catch (_) {}
+      }
+      const promise = bgmAudio.play();
+      if (promise && typeof promise.then === 'function') {
+        promise
+          .then(() => {
+            awaitingAudioGesture = false;
+            syncMusicUi();
+          })
+          .catch(() => {
+            if (card.music) {
+              awaitingAudioGesture = true;
+              syncMusicUi();
+            }
+          });
+      } else {
+        awaitingAudioGesture = false;
+        syncMusicUi();
+      }
+    }
+
+    function toggleMusic() {
+      if (card.music && awaitingAudioGesture) {
+        startPreviewMusic(false);
+        return;
+      }
+      card.music = !card.music;
+      if (card.music) {
+        startPreviewMusic(false);
+      } else {
+        stopPreviewMusic();
+      }
+      scheduleSave();
+    }
 
     function setStatus(text, isError) {
       statusEl.textContent = text;
@@ -719,6 +838,7 @@
     function normalize(raw) {
       const merged = Object.assign({}, DEFAULT_CARD, raw && typeof raw === 'object' ? raw : {});
       if (!VALID_THEMES.has(merged.theme)) merged.theme = DEFAULT_CARD.theme;
+      merged.music = raw && typeof raw === 'object' && typeof raw.music === 'boolean' ? raw.music : DEFAULT_CARD.music;
       return merged;
     }
 
@@ -784,7 +904,8 @@
         greeting: card.greeting,
         message: card.message,
         from: card.from,
-        theme: card.theme
+        theme: card.theme,
+        music: card.music
       };
       pending = pending.catch(() => undefined).then(() => window.stashbase.data.update(payload));
       clearTimeout(saveTimer);
@@ -1133,6 +1254,8 @@
       liveScene.starIgnited = false;
       liveScene.bursts.length = 0;
       renderText(true);
+      if (card.music) startPreviewMusic(true);
+      else syncMusicUi();
       if (reducedMotion) drawLiveFrame(filmStartMs + 10000);
     }
 
@@ -1304,16 +1427,141 @@
       }
     }
 
-    function pickVideoMimeType() {
-      if (typeof MediaRecorder === 'undefined') return null;
-      for (const candidate of [
-        'video/mp4;codecs=avc1.42E01E',
-        'video/mp4',
-        'video/webm;codecs=vp9',
-        'video/webm;codecs=vp8',
-        'video/webm'
-      ]) {
-        if (MediaRecorder.isTypeSupported(candidate)) return candidate;
+    function supportedMimeTypes(withAudio) {
+      if (typeof MediaRecorder === 'undefined') return [];
+      const candidates = withAudio
+        ? [
+            'video/mp4;codecs=avc1.42E01E,mp4a.40.2',
+            'video/mp4;codecs=avc1,mp4a.40.2',
+            'video/mp4;codecs=avc1.42E01E,opus',
+            'video/mp4',
+            'video/webm;codecs=vp9,opus',
+            'video/webm;codecs=vp8,opus',
+            'video/webm'
+          ]
+        : [
+            'video/mp4;codecs=avc1.42E01E',
+            'video/mp4',
+            'video/webm;codecs=vp9',
+            'video/webm;codecs=vp8',
+            'video/webm'
+          ];
+      return candidates.filter((candidate) => MediaRecorder.isTypeSupported(candidate));
+    }
+
+    async function prepareExportAudio(durationSec) {
+      if (!card.music) return null;
+      const AudioCtx = window.AudioContext || window.webkitAudioContext;
+      if (!AudioCtx) return null;
+
+      let audioCtx = null;
+      let source = null;
+      let mediaEl = null;
+      try {
+        audioCtx = new AudioCtx();
+        if (audioCtx.state === 'suspended') {
+          await audioCtx.resume();
+        }
+        const dest = audioCtx.createMediaStreamDestination();
+        const gain = audioCtx.createGain();
+        gain.connect(dest);
+
+        const fadeIn = Math.min(0.35, durationSec * 0.15);
+        const fadeOut = Math.min(1.2, durationSec * 0.25);
+        const fadeOutStart = Math.max(fadeIn, durationSec - fadeOut);
+
+        let decoded = null;
+        try {
+          if (!cachedAudioArrayBuffer) {
+            const resp = await fetch(BGM_SRC);
+            if (resp.ok) {
+              cachedAudioArrayBuffer = await resp.arrayBuffer();
+            }
+          }
+          if (cachedAudioArrayBuffer) {
+            decoded = await audioCtx.decodeAudioData(cachedAudioArrayBuffer.slice(0));
+          }
+        } catch (_) {
+          decoded = null;
+        }
+
+        const startAt = () => {
+          const now = audioCtx.currentTime;
+          gain.gain.setValueAtTime(0.0001, now);
+          gain.gain.linearRampToValueAtTime(BGM_VOLUME, now + fadeIn);
+          gain.gain.setValueAtTime(BGM_VOLUME, now + fadeOutStart);
+          gain.gain.linearRampToValueAtTime(0.0001, now + durationSec);
+          if (source && typeof source.start === 'function') {
+            source.start(now, 0);
+          } else if (mediaEl) {
+            mediaEl.currentTime = 0;
+            mediaEl.play().catch(() => {});
+          }
+        };
+
+        if (decoded) {
+          source = audioCtx.createBufferSource();
+          source.buffer = decoded;
+          source.loop = true;
+          source.connect(gain);
+        } else {
+          mediaEl = new Audio(BGM_SRC);
+          mediaEl.crossOrigin = 'anonymous';
+          mediaEl.loop = true;
+          mediaEl.volume = 1;
+          const elSource = audioCtx.createMediaElementSource(mediaEl);
+          elSource.connect(gain);
+          source = elSource;
+        }
+
+        const tracks = dest.stream.getAudioTracks();
+        if (!tracks.length) {
+          await audioCtx.close().catch(() => {});
+          return null;
+        }
+
+        return {
+          tracks,
+          start: startAt,
+          cleanup: () => {
+            try {
+              if (source && typeof source.stop === 'function') source.stop();
+            } catch (_) {}
+            try {
+              if (mediaEl) mediaEl.pause();
+            } catch (_) {}
+            for (const t of tracks) t.stop();
+            audioCtx.close().catch(() => {});
+          }
+        };
+      } catch (_) {
+        if (audioCtx) audioCtx.close().catch(() => {});
+        return null;
+      }
+    }
+
+    function createMediaRecorder(videoStream, audioTracks) {
+      if (audioTracks && audioTracks.length) {
+        const avStream = new MediaStream([...videoStream.getVideoTracks(), ...audioTracks]);
+        for (const mimeType of supportedMimeTypes(true)) {
+          try {
+            const recorder = new MediaRecorder(avStream, {
+              mimeType,
+              videoBitsPerSecond: 6_000_000,
+              audioBitsPerSecond: 128_000
+            });
+            return { recorder, mimeType, stream: avStream, hasAudio: true };
+          } catch (_) {}
+        }
+      }
+      for (const mimeType of supportedMimeTypes(false)) {
+        try {
+          const recorder = new MediaRecorder(videoStream, {
+            mimeType,
+            videoBitsPerSecond: 6_000_000
+          });
+          return { recorder, mimeType, stream: videoStream, hasAudio: false };
+        } catch (_) {}
       }
       return null;
     }
@@ -1359,8 +1607,7 @@
 
     async function exportVideo() {
       if (exporting) return;
-      const mimeType = pickVideoMimeType();
-      if (!mimeType) {
+      if (supportedMimeTypes(false).length === 0) {
         setStatus('Video export is not supported here.', true);
         return;
       }
@@ -1370,12 +1617,16 @@
         window.parent.postMessage({ type: 'stashbase-export-arm' }, '*');
       }
 
+      const wasPlayingPreview = Boolean(bgmAudio && !bgmAudio.paused);
+      if (bgmAudio) bgmAudio.pause();
+
       exporting = true;
       exportBtn.disabled = true;
       exportBtn.textContent = 'Saving 0%…';
       setStatus('', false);
 
-      let stream = null;
+      let videoStream = null;
+      let exportAudio = null;
       try {
         const expW = 720;
         const expH = 1280;
@@ -1386,18 +1637,28 @@
         const expScene = createSceneState(expW, expH, true);
 
         const paragraphs = getParagraphs();
-        const totalDurationSec = Math.max(6.8, 4.4 + paragraphs.length * 1.0 + 1.6);
-        stream = expCanvas.captureStream(30);
+        const totalDurationSec = Math.max(EXPORT_BASE_DURATION_SEC, 4.4 + paragraphs.length * 1.0 + 1.6);
+        videoStream = expCanvas.captureStream(30);
+        exportAudio = await prepareExportAudio(totalDurationSec);
+
+        const setup = createMediaRecorder(videoStream, exportAudio ? exportAudio.tracks : null);
+        if (!setup) {
+          setStatus('Video export is not supported here.', true);
+          return;
+        }
+        const { recorder, mimeType, hasAudio } = setup;
+        if (!hasAudio && exportAudio) {
+          exportAudio.cleanup();
+          exportAudio = null;
+        }
+
         const chunks = [];
-        const recorder = new MediaRecorder(stream, {
-          mimeType,
-          videoBitsPerSecond: 6_000_000
-        });
         recorder.ondataavailable = (ev) => {
           if (ev.data && ev.data.size > 0) chunks.push(ev.data);
         };
         const stopped = new Promise((resolve) => { recorder.onstop = resolve; });
         recorder.start();
+        if (exportAudio) exportAudio.start();
 
         const startAt = performance.now();
         await new Promise((resolve) => {
@@ -1418,7 +1679,11 @@
 
         recorder.stop();
         await stopped;
-        for (const track of stream.getTracks()) track.stop();
+        if (exportAudio) {
+          exportAudio.cleanup();
+          exportAudio = null;
+        }
+        for (const track of videoStream.getTracks()) track.stop();
 
         const baseMime = mimeType.split(';')[0];
         const ext = baseMime === 'video/mp4' ? '.mp4' : '.webm';
@@ -1472,12 +1737,18 @@
       } catch (err) {
         setStatus(err && err.message ? err.message : 'Could not save video', true);
       } finally {
-        if (stream) {
-          for (const track of stream.getTracks()) track.stop();
+        if (exportAudio) exportAudio.cleanup();
+        if (videoStream) {
+          for (const track of videoStream.getTracks()) track.stop();
         }
         exporting = false;
         exportBtn.disabled = false;
         exportBtn.textContent = 'Save MP4';
+        if (wasPlayingPreview && card.music && !document.hidden) {
+          startPreviewMusic(false);
+        } else {
+          syncMusicUi();
+        }
       }
     }
 
@@ -1504,7 +1775,26 @@
 
     $('replay-btn').addEventListener('click', replayFilm);
     $('corner-replay-btn').addEventListener('click', replayFilm);
+    $('music-btn').addEventListener('click', toggleMusic);
+    $('corner-music-btn').addEventListener('click', toggleMusic);
     exportBtn.addEventListener('click', exportVideo);
+
+    function resumeOnUserGesture(event) {
+      if (!awaitingAudioGesture || !card.music || exporting) return;
+      if (event.target && event.target.closest && event.target.closest('.music-toggle')) return;
+      startPreviewMusic(false);
+    }
+    document.addEventListener('pointerdown', resumeOnUserGesture);
+    document.addEventListener('keydown', resumeOnUserGesture);
+
+    document.addEventListener('visibilitychange', () => {
+      if (exporting || !bgmAudio) return;
+      if (document.hidden) {
+        bgmAudio.pause();
+      } else if (card.music && !awaitingAudioGesture) {
+        startPreviewMusic(false);
+      }
+    });
 
     toggleEditBtn.addEventListener('click', () => {
       const open = editorSheet.dataset.open !== 'true';

@@ -84,8 +84,8 @@ Because root `AGENTS.md` links each module with `@<dir>/AGENTS.md`, runtimes lik
 
 1. **Stay atomic and composable:** Focus on one reusable capability (e.g., drafting posts, tracking papers, reviewing proposals) rather than a monolithic profession bundle. Open an issue first if you want to check scope before writing.
 2. **Respect the two-tier context model:** Never re-ask the user's general identity if `context/me.md` already has it; store module-specific rules inside `<dir>/context/`.
-3. **Keep files lightweight and text-only:**
-   - Allowed files: `.md`, `.txt`, `.html`, `.css`, `.js`, `.json`, `.svg`, `.csv`, `.tsv`, `.yaml`, `.yml`, plus one cover image (`cover.png` / `cover.webp` / `cover.jpg` ≤ 512 KB).
+3. **Keep files lightweight:**
+   - Allowed files: `.md`, `.txt`, `.html`, `.css`, `.js`, `.json`, `.svg`, `.csv`, `.tsv`, `.yaml`, `.yml`, optional small audio assets (`.mp3`, `.m4a`, `.ogg` ≤ 512 KB), plus one cover image (`cover.png` / `cover.webp` / `cover.jpg` ≤ 512 KB).
    - No hidden files (no `.gitkeep`), no symlinks, no binaries/PDFs/videos, and total module size ≤ 1 MB.
    - `dir` must not collide with reserved root names (`context`, `workflows`, `AGENTS.md`, `CLAUDE.md`, `README.md`, `index.html`).
 4. **Scheduled tasks start off:** Any optional `schedules` declared in `module.json` are merged into the project's `.schedules.json` switched off by default.
