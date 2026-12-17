@@ -27,6 +27,7 @@ import type {
   DocumentSourceFailureKind,
   DocxPreviewFailureKind,
   GenericFilePreviewFailureKind,
+  HeicImageFailureKind,
   PptxPreviewFailureKind,
 } from './ports';
 
@@ -151,6 +152,19 @@ export const PPTX_PREVIEW_MESSAGES: Readonly<Record<PptxPreviewFailureKind, stri
   'scope-lost': 'That project is no longer available in this window.',
   unauthorized: 'This window can no longer open that presentation.',
   unavailable: 'This presentation could not be read. Your source file has not been changed.',
+};
+
+export const HEIC_IMAGE_MESSAGES: Readonly<Record<HeicImageFailureKind, string>> = {
+  corrupt:
+    'This HEIC file appears corrupt or incomplete and could not be decoded. Open or re-export it externally to inspect it.',
+  'invalid-response': 'The HEIC image could not be decoded. Your source file has not been changed.',
+  'missing-codec':
+    'This HEIC image uses a codec or profile that StashBase cannot decode yet. Open it in an external viewer or convert it to JPEG or PNG.',
+  oversized:
+    'This HEIC image exceeds StashBase’s preview limits. Open or resize it in an external viewer to inspect it.',
+  'scope-lost': 'That project is no longer available in this window.',
+  unauthorized: 'This window can no longer open that file.',
+  unavailable: 'The image may have moved, changed, or become unavailable.',
 };
 
 export const GENERIC_PREVIEW_MESSAGES: Readonly<Record<GenericFilePreviewFailureKind, string>> = {

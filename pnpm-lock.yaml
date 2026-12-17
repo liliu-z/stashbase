@@ -227,6 +227,9 @@ importers:
       framer-motion:
         specifier: ^13.1.1
         version: 13.1.1(react-dom@19.2.6(react@19.2.6))(react@19.2.6)
+      heic2any-lite:
+        specifier: ^1.1.0
+        version: 1.1.0
       jsonc-parser:
         specifier: ^3.3.1
         version: 3.3.1
@@ -4646,6 +4649,9 @@ packages:
 
   hastscript@9.0.1:
     resolution: {integrity: sha512-g7df9rMFX/SPi34tyGCyUBREQoKkapwdY/T04Qn9TDWfHhAYt4/I0gMVirzK5wEzeUqIjEB+LXC/ypb7Aqno5w==}
+
+  heic2any-lite@1.1.0:
+    resolution: {integrity: sha512-yP5Jhi1FoiH6mD200wJqoVRWfis0HlHjXtNGUtxKl6G/ConZmhvsQt622Fgp3JC5/wrkTnJA3f7BIdy0NtmUGQ==}
 
   hono@4.12.18:
     resolution: {integrity: sha512-RWzP96k/yv0PQfyXnWjs6zot20TqfpfsNXhOnev8d1InAxubW93L11/oNUc3tQqn2G0bSdAOBpX+2uDFHV7kdQ==}
@@ -11748,6 +11754,8 @@ snapshots:
       hast-util-parse-selector: 4.0.0
       property-information: 7.2.0
       space-separated-tokens: 2.0.2
+
+  heic2any-lite@1.1.0: {}
 
   hono@4.12.18: {}
 

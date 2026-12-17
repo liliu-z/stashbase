@@ -41,6 +41,7 @@
     "clsx": "2.1.1",
     "docx-preview": "0.4.1",
     "framer-motion": "^13.1.1",
+    "heic2any-lite": "^1.1.0",
     "jsonc-parser": "^3.3.1",
     "katex": "0.16.47",
     "linkedom": "0.18.15",

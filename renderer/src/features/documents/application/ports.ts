@@ -150,6 +150,7 @@ export interface MediaDocumentAsset {
 export type DocumentAsset = DocxDocumentAsset | MediaDocumentAsset | SourceDocumentAsset;
 
 export interface DocumentAssetPort {
+  decodeHeicImage?(url: string, signal: AbortSignal): Promise<Blob>;
   load(source: SourceReference, signal: AbortSignal): Promise<DocumentAsset>;
 }
 
@@ -245,6 +246,13 @@ export type PptxPreviewFailureKind = FeatureFailureKind<'missing'>;
 
 export type PptxPreviewError = FeatureError<'missing'>;
 export const PptxPreviewError = featureErrorClass<'missing'>('PptxPreviewError');
+
+export type HeicImageFailureKind = FeatureFailureKind<'corrupt' | 'missing-codec' | 'oversized'>;
+
+export type HeicImageError = FeatureError<'corrupt' | 'missing-codec' | 'oversized'>;
+export const HeicImageError = featureErrorClass<'corrupt' | 'missing-codec' | 'oversized'>(
+  'HeicImageError',
+);
 
 export type DocumentSaveFailureKind = FeatureFailureKind<'conflict' | 'missing' | 'too-large'>;
 

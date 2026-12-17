@@ -21,7 +21,7 @@ export const DIRECT_TEXT_EXTENSIONS = [
   ...PLAIN_TEXT_EXTENSIONS,
 ] as const;
 export const PDF_EXTENSIONS = ['pdf'] as const;
-export const IMAGE_SOURCE_EXTENSIONS = ['png', 'jpg', 'jpeg', 'webp'] as const;
+export const IMAGE_SOURCE_EXTENSIONS = ['png', 'jpg', 'jpeg', 'webp', 'heic'] as const;
 
 /** Formats the chat attachment preview route can serve as an image. */
 export function attachmentImageContentType(path: string): string | null {
