@@ -41,11 +41,13 @@
     "shared/file-match.ts",
     "shared/folder-name.ts",
     "shared/html-sanitization.ts",
+    "shared/markdown-export.ts",
     "shared/mention-tokens.ts",
     "shared/scheduled-task-timing.ts"
   ],
   "wireSchemaModules": [
     "shared/protocols/agent-model.ts",
+    "shared/protocols/electron/document-export.ts",
     "shared/protocols/electron/external-files.ts",
     "shared/protocols/electron/external-navigation.ts",
     "shared/protocols/electron/project.ts",

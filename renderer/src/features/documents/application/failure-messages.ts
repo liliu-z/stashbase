@@ -21,11 +21,32 @@ import type { TurnChangeReviewFailure } from './open-revision';
 import type {
   DelimitedTableFailureKind,
   DocumentAssetFailureKind,
+  DocumentExportFailureKind,
   DocumentSaveFailureKind,
   DocumentSourceFailureKind,
   DocxPreviewFailureKind,
   GenericFilePreviewFailureKind,
 } from './ports';
+
+export const DOCUMENT_EXPORT_MESSAGES: Readonly<Record<DocumentExportFailureKind, string>> = {
+  busy: 'Another export is already running in this window.',
+  'conversion-failed': 'The document could not be converted. Its Markdown source was not changed.',
+  'destination-invalid': 'Choose a regular file with the selected export extension.',
+  'destination-protected': 'Choose a destination outside .git and .stashbase metadata.',
+  'destination-unwritable':
+    'The destination could not be written. Check its permissions and free space.',
+  'image-invalid':
+    'An image changed or could not be decoded. Check the document images and try again.',
+  'image-missing':
+    'A referenced image is unavailable. Restore it or remove its Markdown reference.',
+  'image-too-large': 'The document contains too many image bytes or pixels to export safely.',
+  'image-unsupported': 'Export supports relative project PNG and JPEG images only.',
+  'invalid-request': 'The document could not be prepared for export.',
+  'too-complex': 'The Markdown is too deeply nested or complex to export safely.',
+  'too-large': 'This document exceeds the 8 MB export limit. Split or shorten it, then try again.',
+  unauthorized: 'This window can no longer export documents.',
+  unavailable: 'Document export is unavailable. Try again after restarting StashBase.',
+};
 
 /** A family's whole ladder, mapped to the one sentence each kind reads as. */
 export type FailureMessages<Extra extends string = never> = Readonly<

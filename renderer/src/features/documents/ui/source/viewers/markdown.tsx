@@ -3,6 +3,7 @@ import { lazy } from 'react';
 import { MarkdownDocument } from '@/features/documents/ui/markdown/document';
 import { TextSurface } from '@/features/documents/ui/source/text';
 import type { DocumentViewerProps } from '@/features/documents/ui/source/viewer';
+import { isExternalSource } from '@/shared/domain/external-source';
 
 const PlainTextEditor = lazy(async () => {
   const module = await import('@/features/documents/ui/source/plain-text-source');
@@ -11,6 +12,7 @@ const PlainTextEditor = lazy(async () => {
 
 export default function MarkdownViewer({
   active,
+  exportApi,
   name,
   navigation,
   onAskAgent,
@@ -23,6 +25,7 @@ export default function MarkdownViewer({
   status,
 }: DocumentViewerProps<
   | 'navigation'
+  | 'exportApi'
   | 'onAskAgent'
   | 'referencedPassages'
   | 'onNavigate'
@@ -65,6 +68,23 @@ export default function MarkdownViewer({
             onAskAgent={onAskAgent}
             referencedPassages={referencedPassages}
             onChange={surface.onChange}
+            onExport={
+              exportApi && !isExternalSource(runtime.scope.source)
+                ? (format, signal) => {
+                    runtime.settleEdits();
+                    const state = runtime.store.getState();
+                    return exportApi.export(
+                      {
+                        format,
+                        markdown: state.editor?.value ?? surface.value,
+                        name,
+                        source: runtime.scope.source,
+                      },
+                      signal,
+                    );
+                  }
+                : undefined
+            }
             onModeChange={(mode) => runtime.setMarkdownMode(mode)}
             onNavigate={onNavigate}
             onOpenExternal={onOpenExternal}

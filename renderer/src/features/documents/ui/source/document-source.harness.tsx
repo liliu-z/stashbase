@@ -66,6 +66,7 @@ type SourceOptions = Partial<
   Pick<
     DocumentWorkspaceProps,
     | 'assetApi'
+    | 'exportApi'
     | 'genericPreviewApi'
     | 'onAskAgent'
     | 'onInputActivity'
@@ -103,6 +104,7 @@ export function renderSource(
     <DocumentWorkspace
       assetApi={options.assetApi ?? assetApi({ load: vi.fn(pending()) })}
       docxPreviewApi={docxPreviewApi({ load: vi.fn(pending()) })}
+      exportApi={options.exportApi}
       genericPreviewApi={options.genericPreviewApi ?? genericPreviewApi({ load: vi.fn(pending()) })}
       tableApi={options.tableApi ?? tableApi()}
       onAskAgent={options.onAskAgent}

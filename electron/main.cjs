@@ -272,7 +272,22 @@ function installReplacementBoundary() {
     'scheduler.cjs',
   ));
   const speechCapture = require(path.join(PROJECT_ROOT, 'dist', 'electron', 'speech', 'ipc.cjs'));
+  const documentExport = require(path.join(
+    PROJECT_ROOT,
+    'dist',
+    'electron',
+    'document-export',
+    'ipc.cjs',
+  ));
+
+  documentExport.registerDocumentExport({
+    ...ipcBoundary,
+    dialog,
+    folderFor: (win) => windowRegistry.folderForWindow(win),
+  });
   mainWindowCapabilities = [
+    documentExport.DOCUMENT_EXPORT_CAPABILITY,
+
     boundary.PROJECT_FOLDER_DIALOG_CAPABILITY,
     lifecycle.PROJECT_LIFECYCLE_CAPABILITY,
     workspaceSession.WORKSPACE_SESSION_CAPABILITY,

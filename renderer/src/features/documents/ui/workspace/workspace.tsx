@@ -7,6 +7,7 @@ import { SEARCH_NOTICES } from '@/features/documents/application/navigation-runt
 import type {
   DelimitedTablePort,
   DocumentAssetPort,
+  DocumentExportPort,
   DocumentSourcePort,
   DocxPreviewPort,
   GenericFilePreviewPort,
@@ -48,6 +49,7 @@ export interface DocumentWorkspaceProps {
   onInputActivity?: SubscribeDocumentInput | undefined;
   assetApi: DocumentAssetPort;
   docxPreviewApi: DocxPreviewPort;
+  exportApi?: DocumentExportPort | undefined;
   genericPreviewApi: GenericFilePreviewPort;
   /** Binds a selected Markdown passage to the Agent beside the document. */
   onAskAgent?: ((selection: DocumentSelection) => void) | undefined;
@@ -80,6 +82,7 @@ export function DocumentWorkspace({
   active = true,
   assetApi,
   docxPreviewApi,
+  exportApi,
   genericPreviewApi,
   onAskAgent,
   referencedPassages,
@@ -167,6 +170,7 @@ export function DocumentWorkspace({
               active={active && !hidden}
               assetApi={assetApi}
               docxPreviewApi={docxPreviewApi}
+              exportApi={exportApi}
               genericPreviewApi={genericPreviewApi}
               navigation={runtime.navigation}
               onAskAgent={onAskAgent}

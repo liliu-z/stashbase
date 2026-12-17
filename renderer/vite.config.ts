@@ -31,6 +31,10 @@ export default defineConfig({
         replacement: fileURLToPath(new URL('../shared/protocols/', import.meta.url)),
       },
       {
+        find: '@/contracts/markdown-export',
+        replacement: fileURLToPath(new URL('../shared/markdown-export.ts', import.meta.url)),
+      },
+      {
         find: '@/contracts/folder-name',
         replacement: fileURLToPath(new URL('../shared/folder-name.ts', import.meta.url)),
       },

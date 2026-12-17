@@ -3,6 +3,7 @@ import {
   rendererRuntimeConfigSchema,
 } from '@/protocols/electron/runtime';
 
+import { isDocumentExportBridge, type DocumentExportBridge } from './document-export';
 import { isExternalFilesBridge, type ExternalFilesBridge } from './external-files';
 import type { ExternalNavigationBridge } from './external-navigation';
 import type { ProjectBridge } from './folder-picker';
@@ -36,11 +37,13 @@ interface DesktopBridge {
   updates?: UpdatesBridge;
   workspaceSession: DesktopWorkspaceSessionBridge;
   windowLifecycle: WindowLifecycleBridge;
+  documentExport?: DocumentExportBridge;
 }
 
 declare global {
   interface Window {
     stashbase?: {
+      documentExport?: unknown;
       speech?: { authorize(active: boolean): Promise<boolean> };
       notifications?: NotificationsBridge;
       externalFiles?: unknown;
@@ -101,7 +104,9 @@ export function readBridge(globalWindow: Window = window): DesktopBridge {
   const updates = globalWindow.stashbase?.updates;
   const scheduledTasks = globalWindow.stashbase?.scheduledTasks;
   const externalFiles = globalWindow.stashbase?.externalFiles;
+  const documentExport = globalWindow.stashbase?.documentExport;
   return {
+    ...(isDocumentExportBridge(documentExport) ? { documentExport } : {}),
     ...(globalWindow.stashbase?.speech ? { speech: globalWindow.stashbase.speech } : {}),
     ...(isExternalFilesBridge(externalFiles) ? { externalFiles } : {}),
     ...(globalWindow.stashbase?.notifications

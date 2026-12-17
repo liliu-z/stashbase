@@ -66,6 +66,7 @@ const markdown = viewerEntry({
   icon: constantIcon(FileText),
   outline: true,
   services: [
+    'exportApi',
     'navigation',
     'onAskAgent',
     'referencedPassages',
