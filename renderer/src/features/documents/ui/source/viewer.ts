@@ -35,6 +35,13 @@ export interface DocumentNavigationTarget {
   source: SourceReference;
 }
 
+export interface HtmlVideoExport {
+  data: ArrayBuffer;
+  filename: string;
+  mimeType: string;
+  subdir?: string | undefined;
+}
+
 /** Every service a viewer may be handed. No viewer is handed all of them:
  *  each registry entry names the ones its viewer takes, and that list is what
  *  the viewer's props are checked against. Ports stay injected so no viewer
@@ -50,6 +57,11 @@ export interface DocumentViewerServices {
   referencedPassages?: readonly DocumentSelection[] | undefined;
   onNavigate(target: DocumentNavigationTarget): void;
   onOpenExternal(href: string): Promise<boolean>;
+  /** Saves a user-activated media export from a sandboxed HTML page into the
+   *  open project beside the page, returning the saved project-relative path. */
+  onSaveHtmlExport?:
+    | ((source: SourceReference, file: HtmlVideoExport) => Promise<string | null>)
+    | undefined;
   onOpenPrepared?: ((source: SourceReference, format: PreparedOnOpenFormat) => void) | undefined;
   onReveal(source: SourceReference, signal: AbortSignal): Promise<void>;
   renderPreparation?:

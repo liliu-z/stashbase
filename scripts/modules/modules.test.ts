@@ -27,7 +27,7 @@ test('checkModulesDirectory validates the repository modules and packModules emi
   assert.ok(checked.base, '_base starter template should be validated');
   assert.deepEqual(
     checked.modules.map((mod) => mod.id),
-    ['linkedin-posts', 'client-coordinator', 'report-drafter', 'research-analyst'],
+    ['linkedin-posts', 'client-coordinator', 'report-drafter', 'research-analyst', 'christmas-card'],
   );
 
   const outDir = await fs.mkdtemp(path.join(os.tmpdir(), 'stashbase-pack-modules-'));
@@ -83,4 +83,25 @@ test('checkModulesDirectory validates the repository modules and packModules emi
   assert.equal(entries.includes('module.json'), false, 'module.json must be stripped after validation');
   assert.equal(entries.some((name) => /^cover\./i.test(name)), false, 'cover image must not be staged into user projects');
   assert.equal(entries.includes('AGENTS.md'), true);
+
+  const christmasCard = packed.modules.find((mod) => mod.id === 'christmas-card');
+  assert.ok(christmasCard?.archive);
+  assert.ok(christmasCard?.screenshot);
+  assert.equal(christmasCard.placement, 'welcome-card');
+  assert.equal(christmasCard.dashboard, 'index.html');
+
+  const stagedChristmasCard = await stageModuleFromArchiveUrl(
+    christmasCard.archive,
+    christmasCard.id,
+    path.join(stageDir, 'christmas-card'),
+    new AbortController().signal,
+  );
+  assert.equal(stagedChristmasCard.manifest.dir, 'christmas-card');
+  assert.equal(stagedChristmasCard.manifest.dashboard, 'index.html');
+  const cardEntries = (await fs.readdir(stagedChristmasCard.stagedDir)).sort();
+  assert.equal(cardEntries.includes('module.json'), false, 'module.json must be stripped after validation');
+  assert.equal(cardEntries.some((name) => /^cover\./i.test(name)), false, 'cover image must not be staged into user projects');
+  assert.equal(cardEntries.includes('AGENTS.md'), true);
+  assert.equal(cardEntries.includes('index.html'), true);
+  assert.deepEqual(await fs.readdir(path.join(stagedChristmasCard.stagedDir, 'assets')), ['card.json']);
 });

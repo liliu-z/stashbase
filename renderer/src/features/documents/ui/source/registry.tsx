@@ -109,7 +109,7 @@ const html = viewerEntry({
   find: true,
   icon: constantIcon(FileCode2),
   outline: false,
-  services: ['assetApi', 'navigation', 'onNavigate', 'onOpenExternal'],
+  services: ['assetApi', 'navigation', 'onNavigate', 'onOpenExternal', 'onSaveHtmlExport'],
   status: assetStatus,
 });
 

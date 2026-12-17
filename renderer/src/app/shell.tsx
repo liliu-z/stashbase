@@ -6,7 +6,7 @@
  * window belongs in a hook under `./composition`.
  */
 import { useQueryClient } from '@tanstack/react-query';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { askAbout, useAgentWorkspaceRuntime, VoiceReleaseBarrier } from '@/features/agent/public';
 import {
@@ -91,6 +91,13 @@ function WorkspaceWindow() {
   const project = useProject(projectApi).data ?? null;
   const workspace = useWorkspace(workspaceDeps.adapters.project, session);
   const listing = useFiles(workspace, workspaceDeps.adapters.files).data;
+  const pendingInitialDocument = useRef<{ folderPath: string; path: string } | null>(null);
+  const consumeInitialDocument = useCallback((targetFolderPath: string) => {
+    const pending = pendingInitialDocument.current;
+    if (!pending || pending.folderPath !== targetFolderPath) return null;
+    pendingInitialDocument.current = null;
+    return pending.path;
+  }, []);
   const documents = useDocumentWorkspace(
     workspace,
     session,
@@ -99,6 +106,7 @@ function WorkspaceWindow() {
     docs.createId,
     docs.adapters,
     dependencies.recordUsage,
+    consumeInitialDocument,
   );
   useDocumentSaveBarrier(documents, docs.adapters.windowLifecycle);
   const newTab = useNewTab(documents);
@@ -225,12 +233,29 @@ function WorkspaceWindow() {
   });
 
   const scopeUsage = folderScopeUsage(dependencies.recordUsage, () => entry.open());
+  const allTemplateModules = useRef<
+    readonly { id: string; dir: string; dashboard?: string | null | undefined }[]
+  >([]);
+  const handleProjectCreated = useCallback(
+    (createdFolderPath: string, moduleIds: readonly string[]) => {
+      if (moduleIds.length !== 1) return;
+      const selected = allTemplateModules.current.find((mod) => mod.id === moduleIds[0]);
+      if (selected?.dashboard) {
+        pendingInitialDocument.current = {
+          folderPath: createdFolderPath,
+          path: `${selected.dir}/${selected.dashboard}`,
+        };
+      }
+    },
+    [],
+  );
   const entry = useProjectEntry(
     dependencies.project.folderPicker,
     workspaceDeps.adapters.lifecycle,
     workspaceDeps.adapters.createProject,
     workspaceDeps.adapters.project,
     scopeUsage.recordDialogDecision,
+    handleProjectCreated,
   );
   useProjectEntryReceiver(
     workspaceDeps.adapters.project,
@@ -244,6 +269,8 @@ function WorkspaceWindow() {
     activeFolder?.path ?? null,
     (href) => void dependencies.documents.openExternal(href),
   );
+  allTemplateModules.current = templates.allModules;
+  const featuredTemplate = templates.welcomeCard;
   const updateNotice = useUpdateNotice(dependencies.updates);
   const updatePreview = useUpdatePreview(import.meta.env.DEV);
   const notices = workspaceNoticeSlots({
@@ -429,7 +456,13 @@ function WorkspaceWindow() {
             {...dependencies.project}
             templates={templates.band}
             entry={entry}
+            featuredTemplate={featuredTemplate}
             isRestoringSession={session.status.kind === 'restoring'}
+            onOpenFeaturedTemplate={
+              featuredTemplate
+                ? () => entry.createWithModules([featuredTemplate.id], featuredTemplate.name)
+                : undefined
+            }
             revealLabel={dependencies.workspace.revealLabel}
           />
         }

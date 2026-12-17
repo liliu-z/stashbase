@@ -16,6 +16,8 @@ export interface CreateProjectView {
   location: string | null;
   /** Module IDs checked for assembly into the new project (0, 1, or many). */
   selectedModules: readonly string[];
+  /** True when opened from a specific template (copy only that template, no multi-select picker). */
+  fromTemplate?: boolean;
   nameIssue: string | null;
   failure: FailureView | null;
   canSubmit: boolean;

@@ -13,8 +13,12 @@ export interface TemplatesShopCommand {
   band: ReactNode;
   /** Opens the shop while preserving the current workspace. */
   browse(): void;
-  /** Current module entries, shared with the Create project dialog. */
+  /** Shelf module entries, shared with the Create project dialog. */
   modules: readonly TemplateEntry[];
+  /** Every known template entry (shelf + featured), for lookup by ID. */
+  allModules: readonly TemplateEntry[];
+  /** Optional template marked `welcome-card`, featured in Start a project instead of the shelf. */
+  welcomeCard: TemplateEntry | null;
   /** Whether the module list is still showing the offline bundled fallback. */
   bundled: boolean;
   surfaces: ReactNode;
@@ -33,7 +37,12 @@ export function useTemplatesShop(
   const [entryId, setEntryId] = useState<string | null>(null);
   const templates = useTemplates(port);
   const { refresh } = templates;
-  const entry = templates.entries.find((candidate) => candidate.id === entryId) ?? null;
+  const welcomeCard =
+    templates.entries.find((candidate) => candidate.placement === 'welcome-card') ?? null;
+  const shelfEntries = templates.entries.filter(
+    (candidate) => candidate.placement !== 'welcome-card',
+  );
+  const entry = shelfEntries.find((candidate) => candidate.id === entryId) ?? null;
   if (prevActivePath !== activePath) {
     setPrevActivePath(activePath);
     if (activePath) {
@@ -50,7 +59,7 @@ export function useTemplatesShop(
   return {
     band: (
       <TemplatesShop
-        entries={templates.entries}
+        entries={shelfEntries}
         recovery={templates.recovery}
         onOpen={(next) => {
           setEntryId(next.id);
@@ -64,11 +73,13 @@ export function useTemplatesShop(
       refresh();
     }, [refresh]),
     bundled: templates.bundled,
-    modules: templates.entries,
+    modules: shelfEntries,
+    allModules: templates.entries,
+    welcomeCard,
     surfaces: (
       <TemplatesOverlay
         copying={pending}
-        entries={templates.entries}
+        entries={shelfEntries}
         entry={entry}
         recovery={templates.recovery}
         unavailable={entryId !== null && entry === null}

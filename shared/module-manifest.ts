@@ -26,6 +26,27 @@ const RESERVED_ROOT_ENTRIES = new Set([
 export const MODULE_ID_RE = /^[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?$/;
 const MODULE_TIME_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
 
+/** Where a template surfaces in the app:
+ *  - `'shelf'` (default): in the Templates shelf and Create project picker.
+ *  - `'welcome-card'`: featured directly in the Welcome screen's Start a project
+ *    card for one-click single-template project creation, omitted from the shelf. */
+export const MODULE_PLACEMENTS = ['shelf', 'welcome-card'] as const;
+export type ModulePlacement = (typeof MODULE_PLACEMENTS)[number];
+
+/** Runtime wire/manifest placement parser: recognizes known placements and
+ *  degrades unrecognized future placement values to `undefined` (`shelf`) so
+ *  older desktop builds never drop or fail new templates. */
+export const tolerantModulePlacementSchema = z
+  .string()
+  .trim()
+  .min(1)
+  .max(40)
+  .transform((value): ModulePlacement | undefined =>
+    (MODULE_PLACEMENTS as readonly string[]).includes(value)
+      ? (value as ModulePlacement)
+      : undefined,
+  );
+
 /** Allowed extensions inside `modules/<id>/` (plus `cover.*` raster covers). */
 export const ALLOWED_MODULE_TEXT_EXTENSIONS = new Set([
   '.md',
@@ -72,6 +93,13 @@ export function isSafeModuleRelativePath(value: string): boolean {
   return true;
 }
 
+export function isSafeModuleDashboardPath(value: string): boolean {
+  const trimmed = value.trim();
+  if (!isSafeModuleRelativePath(trimmed)) return false;
+  if (/[\s[\]()<>]/u.test(trimmed)) return false;
+  return /\.html?$/iu.test(trimmed);
+}
+
 export function moduleDirIssue(dir: string): string | null {
   const trimmed = dir.trim();
   if (!MODULE_ID_RE.test(trimmed)) {
@@ -95,6 +123,17 @@ const safeRelPath = z
   .refine(isSafeModuleRelativePath, {
     message: 'Must be a relative path inside the module without hidden segments or traversal.',
   });
+
+const safeDashboardPath = z
+  .string()
+  .trim()
+  .min(1)
+  .max(240)
+  .refine(isSafeModuleDashboardPath, {
+    message: 'Dashboard must be a safe relative HTML path inside the module.',
+  });
+
+const manifestShortcutSchema = shortcutDraftSchema.strip();
 
 const moduleScheduleSchema = z
   .object({
@@ -129,12 +168,14 @@ export const moduleManifestSchema = z
       .optional(),
     /** Optional display order on the Templates shelf (lower numbers appear first). */
     order: z.number().int().min(0).max(10_000).optional(),
+    /** Optional placement override (`welcome-card` features the template in Start a project instead of the Templates shelf). */
+    placement: tolerantModulePlacementSchema.optional(),
     /** Optional HTML dashboard relative to the module folder (e.g. `index.html`). */
-    dashboard: safeRelPath.optional(),
+    dashboard: safeDashboardPath.optional(),
     /** Optional module setup workflow relative to the module folder (e.g. `workflows/setup.md`). */
     setup: safeRelPath.optional(),
     /** Omit to derive shortcuts from quickPrompts. An empty array opts out. */
-    shortcuts: z.array(shortcutDraftSchema).max(SHORTCUT_LIMITS.shortcuts).optional(),
+    shortcuts: z.array(manifestShortcutSchema).max(SHORTCUT_LIMITS.shortcuts).optional(),
     /** Short example prompts shown on the Project Guide card. */
     quickPrompts: z.array(line(160)).max(4).optional(),
     /** Optional scheduled tasks merged into root `.schedules.json` (always switched off). */
@@ -149,7 +190,7 @@ export const baseTemplateManifestSchema = z
     /** Optional empty directories created inside every new project. */
     emptyDirs: z.array(safeRelPath).max(20).optional(),
     /** Shared workspace shortcuts seeded into every new project before module shortcuts. */
-    shortcuts: z.array(shortcutDraftSchema).max(SHORTCUT_LIMITS.shortcuts).optional(),
+    shortcuts: z.array(manifestShortcutSchema).max(SHORTCUT_LIMITS.shortcuts).optional(),
   })
   .strip();
 

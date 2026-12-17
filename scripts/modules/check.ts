@@ -17,6 +17,7 @@ import {
   MAX_MODULE_COVER_BYTES,
   MAX_MODULE_FILES,
   MAX_MODULE_TOTAL_BYTES,
+  MODULE_PLACEMENTS,
   moduleManifestSchema,
   type BaseTemplateManifest,
   type ModuleManifest,
@@ -170,6 +171,19 @@ export function checkModulesDirectory(modulesRoot: string): CheckModulesResult {
       rawJson = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
     } catch (err) {
       errors.push(`modules/${entry.name}/module.json: invalid JSON (${err instanceof Error ? err.message : String(err)}).`);
+      continue;
+    }
+
+    if (
+      rawJson &&
+      typeof rawJson === 'object' &&
+      'placement' in rawJson &&
+      (rawJson as Record<string, unknown>).placement !== undefined &&
+      !(MODULE_PLACEMENTS as readonly unknown[]).includes((rawJson as Record<string, unknown>).placement)
+    ) {
+      errors.push(
+        `modules/${entry.name}/module.json [placement]: must be one of ${MODULE_PLACEMENTS.join(', ')}.`,
+      );
       continue;
     }
 

@@ -1,0 +1,27 @@
+{
+  "id": "christmas-card",
+  "name": "Christmas Card",
+  "category": "seasonal",
+  "description": "An animated 9:16 Christmas card you can personalize and send to friends and family.",
+  "about": "A ready-to-play animated 9:16 Christmas card from StashBase—easy to personalize and share.\n\n1. Make a card for someone: say \"Make a Christmas card for …\" and mention your relationship in one line. Your agent writes the wish, updates the live card, and remembers any details you share along the way.\n\n2. Export card to video: export your animated 9:16 Christmas card as an MP4 video saved right in christmas-card/cards/, ready to send on phones.",
+  "dir": "christmas-card",
+  "order": 5,
+  "placement": "welcome-card",
+  "dashboard": "index.html",
+  "shortcuts": [
+    {
+      "id": "make-card",
+      "label": "Make a card for…",
+      "prompt": "Make a Christmas card for "
+    },
+    {
+      "id": "export-card",
+      "label": "Export card",
+      "prompt": "Export card to video"
+    }
+  ],
+  "quickPrompts": [
+    "Make a Christmas card for …",
+    "Export card to video"
+  ]
+}

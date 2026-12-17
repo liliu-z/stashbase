@@ -27,6 +27,7 @@ import { documentViewerEntry } from '@/features/documents/ui/source/registry';
 import type {
   DocumentNavigationTarget,
   DocumentViewerRegistry,
+  HtmlVideoExport,
   PreparationSlotFormat,
   PreparedOnOpenFormat,
 } from '@/features/documents/ui/source/viewer';
@@ -54,6 +55,9 @@ export interface DocumentWorkspaceProps {
   referencedPassages?: readonly DocumentSelection[] | undefined;
   onNavigate?: ((target: DocumentNavigationTarget) => void) | undefined;
   onOpenExternal?: ((href: string) => Promise<boolean>) | undefined;
+  onSaveHtmlExport?:
+    | ((source: SourceReference, file: HtmlVideoExport) => Promise<string | null>)
+    | undefined;
   /** Fired once when a DOCX or media document mounts so preparation can be
    *  queued at interactive priority. Fire-and-forget. */
   onOpenPrepared?: ((source: SourceReference, format: PreparedOnOpenFormat) => void) | undefined;
@@ -85,6 +89,7 @@ export function DocumentWorkspace({
   referencedPassages,
   onNavigate = ignoreNavigation,
   onOpenExternal = rejectExternalNavigation,
+  onSaveHtmlExport,
   onOpenPrepared,
   onReveal,
   folderReveal,
@@ -173,6 +178,7 @@ export function DocumentWorkspace({
               referencedPassages={referencedPassages}
               onNavigate={onNavigate}
               onOpenExternal={onOpenExternal}
+              onSaveHtmlExport={onSaveHtmlExport}
               onOpenPrepared={onOpenPrepared}
               onReveal={onReveal}
               renderPreparation={renderPreparation}

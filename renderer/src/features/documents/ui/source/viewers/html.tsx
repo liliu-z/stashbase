@@ -22,9 +22,12 @@ export default function HtmlViewer({
   navigation,
   onNavigate,
   onOpenExternal,
+  onSaveHtmlExport,
   runtime,
   status,
-}: DocumentViewerProps<'assetApi' | 'navigation' | 'onNavigate' | 'onOpenExternal'>) {
+}: DocumentViewerProps<
+  'assetApi' | 'navigation' | 'onNavigate' | 'onOpenExternal' | 'onSaveHtmlExport'
+>) {
   return (
     <AssetSurface active={active} api={assetApi} name={name} runtime={runtime} status={status}>
       {({ asset }) => (
@@ -42,6 +45,7 @@ export default function HtmlViewer({
                 navigation={navigation}
                 onNavigate={onNavigate}
                 onOpenExternal={onOpenExternal}
+                onSaveHtmlExport={onSaveHtmlExport}
                 resource={resource}
                 revision={revision}
                 data={runtime.htmlData}

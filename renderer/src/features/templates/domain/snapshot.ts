@@ -54,4 +54,20 @@ export const TEMPLATES_SNAPSHOT: readonly TemplateEntry[] = [
     screenshot: null,
     sourceUrl: 'https://github.com/liliu-z/stashbase/tree/main/modules/research-analyst',
   },
+  {
+    about:
+      'A ready-to-play animated 9:16 Christmas card from StashBase—easy to personalize and share.\n\n1. Make a card for someone: say "Make a Christmas card for …" and mention your relationship in one line. Your agent writes the wish, updates the live card, and remembers any details you share along the way.\n\n2. Export card to video: export your animated 9:16 Christmas card as an MP4 video saved right in christmas-card/cards/, ready to send on phones.',
+    author: null,
+    authorUrl: null,
+    category: 'seasonal',
+    dashboard: 'index.html',
+    description:
+      'An animated 9:16 Christmas card you can personalize and send to friends and family.',
+    dir: 'christmas-card',
+    id: 'christmas-card',
+    name: 'Christmas Card',
+    placement: 'welcome-card',
+    screenshot: null,
+    sourceUrl: 'https://github.com/liliu-z/stashbase/tree/main/modules/christmas-card',
+  },
 ];

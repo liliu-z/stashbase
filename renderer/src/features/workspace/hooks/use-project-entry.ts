@@ -31,12 +31,14 @@ export type { CreateProjectView, FolderWarningDialogView, ProjectEntry };
 
 type Request = EntryRequest;
 type Draft = {
+  fromTemplate: boolean;
   modules: readonly string[];
   name: string | null;
   location: string | null;
   path: string | null;
 };
 const emptyDraft: Draft = {
+  fromTemplate: false,
   modules: [],
   name: null,
   location: null,
@@ -57,6 +59,7 @@ export function useProjectEntry(
   creator: CreateProjectPort,
   inspector?: Pick<ProjectRegistryPort, 'inspectFolder'>,
   onFolderScopeEvent?: (event: FolderScopeDecisionEvent) => void,
+  onCreated?: (folderPath: string, modules: readonly string[]) => void,
 ): ProjectEntry {
   const cache = useQueryClient();
   const [draft, setDraft] = useState<Draft>(emptyDraft);
@@ -112,6 +115,9 @@ export function useProjectEntry(
             setDraft({ ...currentDraft, location, name, path: acquired });
         }
         path = acquired;
+        if (!signal.aborted && currentDraft.modules.length > 0) {
+          onCreated?.(path, currentDraft.modules);
+        }
       } else if (request.kind === 'select' || request.kind === 'confirm-open') path = request.path;
       else if (request.kind === 'drop') {
         const resolved = await picker.resolveDroppedFolder(request.file);
@@ -177,12 +183,14 @@ export function useProjectEntry(
   const cancel = () => {
     signalFor('entry');
     setFailure(null);
+    setRetainedFailure(false);
     setDialogOpen(false);
   };
   const request: CreateProjectView = {
     folderName,
     location,
     selectedModules: draft.modules,
+    fromTemplate: draft.fromTemplate,
     nameIssue,
     failure,
     retainedPath: draft.path,
@@ -295,6 +303,7 @@ export function useProjectEntry(
       if (!draft.path) setDraft(emptyDraft);
       setFailure(null);
       setConflict(null);
+      setRetainedFailure(false);
       setDialogOpen(true);
     },
     createWithModules: (moduleIds, suggestedName) => {
@@ -304,11 +313,13 @@ export function useProjectEntry(
         suggestedName && creator.folderNameIssue(suggestedName) === null ? suggestedName : null;
       setDraft({
         ...emptyDraft,
+        fromTemplate: true,
         modules: unique,
         name: validName,
       });
       setFailure(null);
       setConflict(null);
+      setRetainedFailure(false);
       setDialogOpen(true);
     },
     open: () => void run({ kind: 'open' }),

@@ -478,4 +478,50 @@ describe('project welcome', () => {
       ),
     ).not.toBeNull();
   });
+
+  it('offers a featured welcome-card template inside Start a project and triggers its creation', async () => {
+    const onOpenFeaturedTemplate = vi.fn();
+    renderWelcome({
+      api: { load: vi.fn(async () => emptyProject) },
+      featuredTemplate: { id: 'christmas-card', name: 'Christmas Card' },
+      onOpenFeaturedTemplate,
+    });
+
+    const user = userEvent.setup();
+    const entry = await screen.findByRole('button', { name: 'Create Christmas Card project' });
+    expect(screen.getByText('A card for you')).not.toBeNull();
+    await user.click(entry);
+
+    expect(onOpenFeaturedTemplate).toHaveBeenCalledTimes(1);
+  });
+
+  it('omits the A card for you caption once a matching project is already in Recent projects', async () => {
+    const openedChristmasCard = projectRegistrySnapshot({
+      activeFolder: null,
+      projects: [
+        {
+          openedAt: '2026-12-17T00:00:00.000Z',
+          path: '/home/person/Documents/StashBase/Christmas Card',
+        },
+      ],
+    });
+    renderWelcome({
+      api: { load: vi.fn(async () => openedChristmasCard) },
+      featuredTemplate: { id: 'christmas-card', name: 'Christmas Card' },
+    });
+
+    expect(
+      await screen.findByRole('button', { name: 'Create Christmas Card project' }),
+    ).not.toBeNull();
+    expect(screen.queryByText('A card for you')).toBeNull();
+  });
+
+  it('omits the featured template button when no welcome-card template is provided', async () => {
+    renderWelcome({
+      api: { load: vi.fn(async () => emptyProject) },
+    });
+
+    expect(await screen.findByRole('heading', { level: 1, name: 'StashBase' })).not.toBeNull();
+    expect(screen.queryByRole('button', { name: /Christmas Card/u })).toBeNull();
+  });
 });
