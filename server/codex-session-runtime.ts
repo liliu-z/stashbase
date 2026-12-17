@@ -967,11 +967,11 @@ export class CodexSession extends AgentSessionBase {
       const nativeScopes = mcpApprovalScopes(pending.params ?? {});
       const nativeSupported = scope === undefined || nativeScopes.some(value => value === scope);
       const localRemember = scope === 'session' && !nativeSupported && Boolean(pending.sessionKey);
-      if (allow && (scope === 'session' || scope === 'always') && pending.sessionKey) {
-        this.approvals.grant(pending.sessionKey);
-      }
       const persisted = nativeSupported && scope !== undefined;
       const remembered = persisted || localRemember;
+      if (allow && remembered && pending.sessionKey) {
+        this.approvals.grant(pending.sessionKey);
+      }
       // Never convert an explicit user Allow into a decline when a persistence
       // scope is unsupported; degrade cleanly to allow-once instead.
       this.observePermission(

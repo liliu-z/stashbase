@@ -82,6 +82,22 @@ test("clampAgentServerEvent bounds oversized permission and error frames so they
   });
   assert.equal(agentServerEventSchema.safeParse(oversizedError).success, true);
 
+  const oversizedModels = clampAgentServerEvent({
+    t: "models",
+    models: [
+      {
+        id: "m".repeat(300),
+        label: "L".repeat(700),
+        description: "D".repeat(3_000),
+        release: "R".repeat(300),
+        supportedEfforts: Array.from({ length: 40 }, (_, i) => `e${i}-${"x".repeat(80)}`),
+        defaultEffort: "e".repeat(100),
+        isDefault: true,
+      },
+    ],
+  });
+  assert.equal(agentServerEventSchema.safeParse(oversizedModels).success, true);
+
   const questions = [{ question: "Continue?", options: [{ label: "Yes" }] }];
   assert.equal(isAgentQuestionToolCall("AskUserQuestion", { questions }), true);
   assert.equal(isAgentQuestionToolCall("FutureAskUser", { questions }), true);

@@ -14,7 +14,7 @@ const NON_WRITE_GUARD_EXEMPT_TOOLS = new Set([
 const WRITE_TOOL_NAME_PATTERN = /(?:write|edit|patch|create|save|replace|modify|delete|remove|rename|move|append|insert|update)/i;
 const WRITE_PAYLOAD_KEYS = [
   'content', 'new_string', 'newString', 'new_text', 'newText',
-  'edits', 'patch', 'diff', 'new_source', 'newSource', 'replacement',
+  'edits', 'patch', 'new_source', 'newSource', 'replacement',
 ] as const;
 const WRITE_TARGET_KEYS = [
   'file_path', 'notebook_path', 'path', 'filePath', 'Path',
@@ -22,12 +22,16 @@ const WRITE_TARGET_KEYS = [
   'destination', 'new_path', 'old_path', 'file',
 ] as const;
 
+function looksLikePatchContent(value: unknown): boolean {
+  return typeof value === 'string' && (value.includes('\n') || /^(?:---|@@|\*\*\*)/m.test(value));
+}
+
 function isConfirmedWriteTool(toolName: string, toolInput: unknown): boolean {
   if ((NATIVE_WRITE_TOOLS as readonly string[]).includes(toolName)) return true;
   if (WRITE_TOOL_NAME_PATTERN.test(toolName)) return true;
   if (!toolInput || typeof toolInput !== 'object') return false;
   const input = toolInput as Record<string, unknown>;
-  return WRITE_PAYLOAD_KEYS.some((key) => input[key] !== undefined);
+  return WRITE_PAYLOAD_KEYS.some((key) => input[key] !== undefined) || looksLikePatchContent(input.diff);
 }
 
 const PROTECTED_WRITE_REASON =

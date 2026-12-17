@@ -39,7 +39,7 @@ export type ClaudeSkillCommand = { name: string; description: string; argumentHi
 
 /** The SDK's clarifying-question tool: its `canUseTool` round trip is how the
  *  reader's answers reach the model. */
-export const QUESTION_TOOL = 'AskUserQuestion';
+const QUESTION_TOOL = 'AskUserQuestion';
 
 export interface ClaudePendingApproval {
   resolve: (r: PermissionResult, decision?: 'card_allow' | 'card_allow_session' | 'card_switch_turbo' | 'card_deny' | 'card_cancelled') => void;

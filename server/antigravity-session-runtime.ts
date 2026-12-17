@@ -698,7 +698,9 @@ export class AntigravitySession extends AgentSessionBase {
       return;
     }
 
-    const sessionKey = antigravitySessionApprovalKey(classified, display.name, project);
+    const sessionKey = parsed.fallbackToolCall
+      ? null
+      : antigravitySessionApprovalKey(classified, display.name, project);
     if (this.approvals.isAllowed(sessionKey)) {
       this.observePermission('local_allow', this.accessMode, operation);
       connection.rpc.respond(request.id, selectAcpPermissionOutcome(parsed.options, 'allow'));
@@ -816,7 +818,7 @@ export class AntigravitySession extends AgentSessionBase {
   private interrupt(): void {
     if (!this.busy || this.interruptRequested) return;
     this.interruptRequested = true;
-    this.cancelPendingApprovals('card_deny');
+    this.cancelPendingApprovals();
     const connection = this.connection;
     const sessionId = this.acpSessionId;
     if (!connection || !sessionId) return;
@@ -848,7 +850,7 @@ export class AntigravitySession extends AgentSessionBase {
     this.turn = null;
     this.interruptRequested = false;
     if (this.interruptTimer) { clearTimeout(this.interruptTimer); this.interruptTimer = null; }
-    this.cancelPendingApprovals('card_deny');
+    this.cancelPendingApprovals();
     if (turn) {
       if (notice) this.recordStoppedTurn(turn, notice);
       else this.recordTurn(turn);
@@ -940,7 +942,7 @@ export class AntigravitySession extends AgentSessionBase {
     this.interruptRequested = false;
     if (this.interruptTimer) { clearTimeout(this.interruptTimer); this.interruptTimer = null; }
     this.onDispose?.(this);
-    this.cancelPendingApprovals('card_deny');
+    this.cancelPendingApprovals();
     const connection = this.connection;
     const sessionId = this.acpSessionId;
     this.connection = null;

@@ -52,6 +52,8 @@ test('native writes only block protected project directories (.git, .hg, .stashb
   assert.equal(await blocked('Write', write(path.join(project, 'target', 'notes.md'))), false);
   assert.equal(await blocked('Write', write(path.join(outside, 'draft.txt'))), false);
   assert.equal(await blocked('Read', { file_path: path.join(project, '.git', 'config') }), false, 'only write tools are checked');
+  assert.equal(await blocked('GitInspect', { path: path.join(project, '.git', 'config'), diff: true }), false, 'boolean diff flags on unknown tools are not writes');
+  assert.equal(await blocked('FuturePatch', { path: path.join(project, '.git', 'config'), diff: '--- a\n+++ b\n@@ -1 +1 @@\n-x\n+y\n' }), true, 'unified patch payloads targeting protected dirs are blocked');
   assert.equal(await blocked('Write', {}), false);
 
   // Protected directories are refused across write tools, relative paths, and case variants.

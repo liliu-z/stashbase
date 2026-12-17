@@ -72,7 +72,7 @@ export abstract class AgentSessionBase implements AttributedAgentSession {
       onDecision: (decision) => observeAgentPermission(this.ws, {
         runtime: this.agentId,
         decision,
-        permission_mode: this.isTurbo() ? 'turbo' : 'auto',
+        permission_mode: decision === 'card_switch_turbo' ? 'auto' : (this.isTurbo() ? 'turbo' : 'auto'),
         reason: 'sensitive_read',
         tool_operation: 'project_read',
       }),
