@@ -89,8 +89,13 @@ function inspectFrame(text: string, opaque = false, diagnostic?: HostedAgentRequ
     const emptyDelta = (delta: Record<string, unknown>) => delta && typeof delta === 'object'
       && Object.entries(delta).every(([key, value]) => key === 'role'
         || (key === 'content' && (value == null || (typeof value === 'string' && !value.trim()))));
-    if (payload?.error?.code === 'agent_provider_unavailable'
-        || choices.some((choice: { error?: { code?: string } }) => choice?.error?.code === 'agent_provider_unavailable')) {
+    const isInterruptingError = (err: unknown): boolean => {
+      if (!err || typeof err !== 'object') return false;
+      const code = typeof (err as { code?: unknown }).code === 'string' ? (err as { code: string }).code : '';
+      return code === 'agent_provider_unavailable' || code.startsWith('agent_provider_');
+    };
+    if (isInterruptingError(payload?.error)
+        || choices.some((choice: { error?: unknown }) => isInterruptingError(choice?.error))) {
       const empty = choices.every((choice: { delta?: Record<string, unknown> }) => !choice?.delta || emptyDelta(choice.delta));
       // An error can share a frame with output. Preserve that delta, but never
       // allow its error finish to masquerade as successful completion.
@@ -208,7 +213,7 @@ export async function modelStream(
     diagnostic?.finishStream(true);
     return 'empty';
   }
-  if (!upstream.headers.get('content-type')?.includes('text/event-stream')) {
+  if (!upstream.headers.get('content-type')?.toLowerCase().includes('text/event-stream')) {
     if (!idleTimeoutMs || idleTimeoutMs <= 0) return Readable.fromWeb(upstream.body);
     const reader = upstream.body.getReader();
     const cancel = () => { void reader.cancel().catch(() => {}); };

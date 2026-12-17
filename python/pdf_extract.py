@@ -455,14 +455,12 @@ def _batch_child_main(
 
 
 def _multiprocessing_context() -> multiprocessing.context.BaseContext:
-    # Native PDF/OCR libraries may start threads in the parent. macOS cannot
-    # safely reuse that process state after fork; the frozen entry point also
-    # calls freeze_support before dispatching extractor subcommands.
-    if sys.platform == "darwin":
-        return multiprocessing.get_context("spawn")
+    # Native PDF/OCR libraries (PyMuPDF, OpenBLAS, ONNXRuntime) initialize
+    # threads in the parent before worker launch. Always prefer "spawn" so
+    # Linux never forks a multithreaded native process.
     methods = multiprocessing.get_all_start_methods()
-    if "fork" in methods:
-        return multiprocessing.get_context("fork")
+    if "spawn" in methods:
+        return multiprocessing.get_context("spawn")
     return multiprocessing.get_context()
 
 
@@ -478,9 +476,28 @@ def _run_batch_child(
     ctx = _multiprocessing_context()
     out_queue = ctx.Queue(maxsize=1)
     proc = ctx.Process(target=_batch_child_main, args=(out_queue, args, fallback_reason))
+    result_item: tuple[str, tuple[int, str, bool] | str] | None = None
     try:
         proc.start()
-        proc.join(batch_timeout_s)
+        deadline = time.monotonic() + batch_timeout_s
+        # Drain the queue before joining so large payloads/tracebacks cannot
+        # block the child's queue feeder thread on the OS pipe buffer.
+        while True:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                break
+            try:
+                result_item = out_queue.get(timeout=min(0.2, remaining))
+                break
+            except queue.Empty:
+                if not proc.is_alive():
+                    try:
+                        result_item = out_queue.get_nowait()
+                    except queue.Empty:
+                        pass
+                    break
+        if result_item is not None:
+            proc.join(min(5.0, max(0.5, deadline - time.monotonic())))
         if proc.is_alive():
             proc.terminate()
             proc.join(5)
@@ -488,14 +505,14 @@ def _run_batch_child(
                 proc.kill()
                 proc.join()
             raise _BatchWorkerInterrupted(f"batch timed out after {batch_timeout_s:g}s")
-        if proc.exitcode != 0:
-            raise _BatchWorkerInterrupted(f"batch worker exited {proc.exitcode}")
-        try:
-            status, payload = out_queue.get_nowait()
-        except queue.Empty as err:
-            raise _BatchWorkerInterrupted("batch worker exited without a result") from err
+        if result_item is None:
+            if proc.exitcode != 0:
+                raise _BatchWorkerInterrupted(f"batch worker exited {proc.exitcode}")
+            raise _BatchWorkerInterrupted("batch worker exited without a result")
+        status, payload = result_item
     finally:
         out_queue.close()
+        out_queue.cancel_join_thread()
         if not proc.is_alive():
             proc.close()
 

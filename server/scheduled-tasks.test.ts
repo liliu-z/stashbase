@@ -668,3 +668,13 @@ test('monotonic run state accepts settle before sent and never reverts a termina
   );
   assert.equal(store.states(root)('brief').runs[0]?.status, 'completed');
 });
+
+test('parseScheduleFile strips a leading UTF-8 BOM without failing', () => {
+  const bomJson = `\uFEFF${JSON.stringify({
+    tasks: [{ id: 'daily', name: 'Daily check', time: '09:00', prompt: 'Summarize updates' }],
+  })}`;
+  const parsed = parseScheduleFile(bomJson);
+  assert.equal(parsed.problem, null);
+  assert.equal(parsed.tasks.length, 1);
+  assert.equal(parsed.tasks[0]?.id, 'daily');
+});

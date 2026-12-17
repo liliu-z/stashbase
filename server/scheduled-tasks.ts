@@ -177,10 +177,12 @@ function parseTask(raw: unknown, index: number, taken: Set<string>): ParsedSched
 /** The file read as tasks. An absent or empty file holds none. */
 export function parseScheduleFile(content: string | null): ParsedSchedule {
   const empty = { entries: [], problem: null, root: null, tasks: [] };
-  if (content === null || !content.trim()) return empty;
+  if (content === null) return empty;
+  const normalized = content.charCodeAt(0) === 0xfeff ? content.slice(1) : content;
+  if (!normalized.trim()) return empty;
   let parsed: unknown;
   try {
-    parsed = JSON.parse(content);
+    parsed = JSON.parse(normalized);
   } catch {
     return { ...empty, problem: 'The task file is not valid JSON, so none of its tasks can run.' };
   }

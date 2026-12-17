@@ -5,10 +5,11 @@
 
 'use client';
 
-import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
+import '@/lib/pdfjs-compat';
 import { useEffect, useState, type ReactNode } from 'react';
 
 import { FileTypeIcon } from '@/components/ui/file-type-icon';
+import pdfWorkerUrl from '@/lib/pdfjs-worker?worker&url';
 import { useShape } from '@/lib/shape-context';
 import { cn } from '@/lib/utils';
 import { isAttachmentImageName } from '@/shared/utils/attachment-image';
@@ -38,15 +39,21 @@ async function renderPdfFirstPage(file: File, targetWidth: number): Promise<stri
   const pdfjs = await loadPdfjs();
   const buffer = await file.arrayBuffer();
   const pdf = await pdfjs.getDocument({ data: buffer }).promise;
-  const page = await pdf.getPage(1);
-  const baseViewport = page.getViewport({ scale: 1 });
-  const scale = (targetWidth * 2) / baseViewport.width; // 2× for retina
-  const viewport = page.getViewport({ scale });
-  const canvas = document.createElement('canvas');
-  canvas.width = viewport.width;
-  canvas.height = viewport.height;
-  await page.render({ canvas, viewport }).promise;
-  return canvas.toDataURL('image/png');
+  let page: Awaited<ReturnType<typeof pdf.getPage>> | undefined;
+  try {
+    page = await pdf.getPage(1);
+    const baseViewport = page.getViewport({ scale: 1 });
+    const scale = (targetWidth * 2) / baseViewport.width; // 2× for retina
+    const viewport = page.getViewport({ scale });
+    const canvas = document.createElement('canvas');
+    canvas.width = viewport.width;
+    canvas.height = viewport.height;
+    await page.render({ canvas, viewport }).promise;
+    return canvas.toDataURL('image/png');
+  } finally {
+    page?.cleanup();
+    await pdf.destroy().catch(() => {});
+  }
 }
 
 // ─── Glyph face ───────────────────────────────────────────────────────────

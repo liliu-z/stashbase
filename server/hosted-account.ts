@@ -134,6 +134,12 @@ async function authRequest<T>(path: string, sessionToken?: string, body?: Record
     // JSON parser messages can contain upstream response bytes, including
     // credentials. Keep the failure type without retaining that body excerpt.
     const cause = error instanceof SyntaxError ? new SyntaxError('Invalid JSON in authentication response.') : error;
+    if (!response.ok) {
+      throw Object.assign(new HostedAuthError(
+        `Account authentication failed (HTTP ${response.status}).`,
+        response.status === 401,
+      ), { cause: signal.aborted ? signal.reason : cause, ...diagnostic });
+    }
     throw Object.assign(new Error('The authentication service returned an unreadable response.', {
       cause: signal.aborted ? signal.reason : cause,
     }), diagnostic);
@@ -674,6 +680,9 @@ export async function hostedAccountRequest<T>(
       typeof payload?.code === 'string' ? payload.code : 'service_unavailable',
       Number.isSafeInteger(retry) && retry > 0 ? retry : undefined,
     );
+  }
+  if (payload === null) {
+    throw new HostedApiError(502, 'service_unavailable');
   }
   return payload as T;
 }

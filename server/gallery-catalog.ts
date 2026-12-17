@@ -9,7 +9,7 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
-import { errorMessage } from './log.ts';
+import { errorMessage, logger } from './log.ts';
 import {
   ALLOWED_MODULE_COVER_EXTENSIONS,
   compareModuleOrder,
@@ -18,9 +18,12 @@ import {
 } from '../shared/module-manifest.ts';
 import {
   galleryIndexSchema,
+  galleryModuleSchema,
   type GalleryIndexWire,
   type GalleryModuleWire,
 } from '../shared/protocols/http/gallery.ts';
+
+const log = logger('gallery-catalog');
 
 /** The gallery's own CDN: an R2 bucket behind Cloudflare on our domain,
  *  published by the repository's `modules-publish.yml` workflow. Published as
@@ -141,6 +144,33 @@ export function allowedModuleArchiveUrl(raw: string): string | null {
   }
 }
 
+/** Parse a remote `modules.json` payload tolerantly: strip unknown keys and
+ *  skip individual incompatible modules so one future/invalid entry never
+ *  breaks the rest of the catalog. */
+function parseRemoteGalleryIndex(raw: unknown): GalleryIndexWire | null {
+  const exact = galleryIndexSchema.safeParse(raw);
+  if (exact.success) return exact.data;
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const obj = raw as { base?: unknown; modules?: unknown };
+  if (!Array.isArray(obj.modules) || obj.modules.length > 500) return null;
+  const modules: GalleryModuleWire[] = [];
+  let skipped = 0;
+  for (const entry of obj.modules) {
+    const parsed = galleryModuleSchema.safeParse(entry);
+    if (parsed.success) modules.push(parsed.data);
+    else skipped += 1;
+  }
+  if (obj.modules.length > 0 && modules.length === 0) return null;
+  const baseChecked = obj.base === undefined
+    ? undefined
+    : galleryIndexSchema.shape.base.safeParse(obj.base);
+  const base = baseChecked && baseChecked.success ? baseChecked.data : undefined;
+  if (skipped > 0) {
+    log.warn(`Skipped ${skipped} incompatible module(s) from remote gallery index.`);
+  }
+  return base ? { base, modules } : { modules };
+}
+
 export async function loadGalleryIndex(
   options: { forceRefresh?: boolean; signal?: AbortSignal } = {},
 ): Promise<{ ok: true; index: GalleryIndexWire } | { ok: false; error: string }> {
@@ -166,13 +196,13 @@ export async function loadGalleryIndex(
         lastError = `gallery index upstream ${upstream.status}`;
         continue;
       }
-      const parsed = galleryIndexSchema.safeParse(await upstream.json());
-      if (!parsed.success) {
+      const index = parseRemoteGalleryIndex(await upstream.json());
+      if (!index) {
         lastError = 'gallery index schema is invalid';
         continue;
       }
-      cachedIndex = { at: Date.now(), source, body: parsed.data };
-      return { ok: true, index: parsed.data };
+      cachedIndex = { at: Date.now(), source, body: index };
+      return { ok: true, index };
     } catch (err: unknown) {
       lastError = errorMessage(err);
     }

@@ -302,7 +302,11 @@ async function download(
       received += value.byteLength;
       if (received > manifest.sizeBytes) throw new DownloadVerificationError('Extractor download exceeds expected size');
       hash.update(value);
-      await file.writeFile(value);
+      let written = 0;
+      while (written < value.byteLength) {
+        const chunk = await file.write(value, written, value.byteLength - written);
+        written += chunk.bytesWritten;
+      }
     }
     if (received !== manifest.sizeBytes || hash.digest('hex') !== manifest.sha256) throw new DownloadVerificationError('Extractor checksum mismatch');
     await file.sync();

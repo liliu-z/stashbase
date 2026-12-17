@@ -104,7 +104,7 @@ const moduleScheduleSchema = z
     prompt: line(2_000),
     files: z.array(safeRelPath).max(20).optional(),
   })
-  .strict();
+  .strip();
 
 export const moduleManifestSchema = z
   .object({
@@ -140,7 +140,7 @@ export const moduleManifestSchema = z
     /** Optional scheduled tasks merged into root `.schedules.json` (always switched off). */
     schedules: z.array(moduleScheduleSchema).max(10).optional(),
   })
-  .strict();
+  .strip();
 
 export type ModuleManifest = z.infer<typeof moduleManifestSchema>;
 
@@ -151,7 +151,7 @@ export const baseTemplateManifestSchema = z
     /** Shared workspace shortcuts seeded into every new project before module shortcuts. */
     shortcuts: z.array(shortcutDraftSchema).max(SHORTCUT_LIMITS.shortcuts).optional(),
   })
-  .strict();
+  .strip();
 
 export type BaseTemplateManifest = z.infer<typeof baseTemplateManifestSchema>;
 

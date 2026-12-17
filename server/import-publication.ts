@@ -318,7 +318,12 @@ async function appendRecoveryRecord(
 ): Promise<void> {
   const handle = await fs.promises.open(recordPath, flag, 0o600);
   try {
-    await handle.writeFile(`${JSON.stringify(record)}\n`, 'utf8');
+    const bytes = Buffer.from(`${JSON.stringify(record)}\n`, 'utf8');
+    let written = 0;
+    while (written < bytes.byteLength) {
+      const chunk = await handle.write(bytes, written, bytes.byteLength - written);
+      written += chunk.bytesWritten;
+    }
     await handle.sync();
   } finally {
     await handle.close();

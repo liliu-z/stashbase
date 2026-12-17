@@ -109,3 +109,18 @@ test('a scratch directory that cannot be removed does not fail a passed check', 
   setConversionStatus(path.join(root, 'draft.pdf'), 'done');
   assert.equal(getConversionStatus(path.join(root, 'draft.pdf'))?.status, 'done', 'the state store stays usable after the check');
 });
+
+test('unrecognized future status entries are skipped without wedging preparation storage', (t) => {
+  const root = fixture(t);
+  const database = appStateDbPath();
+  const kept = path.join(root, 'kept.pdf');
+  setConversionStatus(kept, 'done');
+  const existing = JSON.parse(fs.readFileSync(database, 'utf8')) as Record<string, unknown>;
+  const future = path.join(root, 'future.pdf');
+  existing[future.toLowerCase()] = { path: future, status: 'future-status', attempts: 1, lastAttemptAt: '2026-12-01T00:00:00.000Z' };
+  fs.writeFileSync(database, JSON.stringify(existing));
+  closeStateDb();
+  assert.deepEqual(checkPreparationStorage(), { ok: true });
+  assert.equal(getConversionStatus(kept)?.status, 'done');
+  assert.equal(getConversionStatus(future), undefined);
+});

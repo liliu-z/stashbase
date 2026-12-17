@@ -68,7 +68,8 @@ export function docxHtmlToMarkdown(html: string): string {
   let inDefinitionTerm = false;
   let pendingCommentLabel: string | null = null;
   const listStack: ListFrame[] = [];
-  let activeTable: TableState | null = null;
+  const tableStack: TableState[] = [];
+  const activeTable = (): TableState | null => tableStack.at(-1) ?? null;
   let activeLink: { href: string; text: string[]; isCommentBackref: boolean } | null = null;
 
   const pushText = (chunk: string) => {
@@ -77,8 +78,9 @@ export function docxHtmlToMarkdown(html: string): string {
       activeLink.text.push(chunk);
       return;
     }
-    if (activeTable?.currentCell) {
-      activeTable.currentCell.push(chunk);
+    const table = activeTable();
+    if (table?.currentCell) {
+      table.currentCell.push(chunk);
       return;
     }
     currentBlock.push(chunk);
@@ -156,8 +158,9 @@ export function docxHtmlToMarkdown(html: string): string {
           return;
         }
         if (name === 'p' || name === 'div' || name === 'section' || name === 'article') {
-          if (activeTable?.currentCell) {
-            if (activeTable.currentCell.length > 0) activeTable.currentCell.push(' ');
+          const table = activeTable();
+          if (table?.currentCell) {
+            if (table.currentCell.length > 0) table.currentCell.push(' ');
           } else {
             flushBlock();
           }
@@ -189,17 +192,18 @@ export function docxHtmlToMarkdown(html: string): string {
           return;
         }
         if (name === 'table') {
-          flushBlock();
-          activeTable = { rows: [], currentRow: null, currentCell: null };
+          if (tableStack.length === 0) flushBlock();
+          tableStack.push({ rows: [], currentRow: null, currentCell: null });
           return;
         }
-        if (name === 'tr' && activeTable) {
-          activeTable.currentRow = { cells: [], isHeader: false };
+        const openTable = activeTable();
+        if (name === 'tr' && openTable) {
+          openTable.currentRow = { cells: [], isHeader: false };
           return;
         }
-        if ((name === 'th' || name === 'td') && activeTable?.currentRow) {
-          if (name === 'th') activeTable.currentRow.isHeader = true;
-          activeTable.currentCell = [];
+        if ((name === 'th' || name === 'td') && openTable?.currentRow) {
+          if (name === 'th') openTable.currentRow.isHeader = true;
+          openTable.currentCell = [];
           return;
         }
         if (name === 'a') {
@@ -254,20 +258,30 @@ export function docxHtmlToMarkdown(html: string): string {
           }
           return;
         }
-        if ((name === 'th' || name === 'td') && activeTable?.currentRow && activeTable.currentCell) {
-          activeTable.currentRow.cells.push(activeTable.currentCell.join(''));
-          activeTable.currentCell = null;
+        const closeTable = activeTable();
+        if ((name === 'th' || name === 'td') && closeTable?.currentRow && closeTable.currentCell) {
+          closeTable.currentRow.cells.push(closeTable.currentCell.join(''));
+          closeTable.currentCell = null;
           return;
         }
-        if (name === 'tr' && activeTable?.currentRow) {
-          activeTable.rows.push(activeTable.currentRow);
-          activeTable.currentRow = null;
+        if (name === 'tr' && closeTable?.currentRow) {
+          closeTable.rows.push(closeTable.currentRow);
+          closeTable.currentRow = null;
           return;
         }
-        if (name === 'table' && activeTable) {
-          const rendered = formatTable(activeTable);
-          activeTable = null;
-          if (rendered) blocks.push(rendered);
+        if (name === 'table' && closeTable) {
+          const finished = tableStack.pop()!;
+          const parentTable = activeTable();
+          if (parentTable?.currentCell) {
+            const inline = finished.rows
+              .map((row) => row.cells.map((cell) => cell.replace(/\s+/g, ' ').trim()).filter(Boolean).join(' | '))
+              .filter(Boolean)
+              .join('; ');
+            if (inline) parentTable.currentCell.push(parentTable.currentCell.length > 0 ? ` ${inline}` : inline);
+          } else {
+            const rendered = formatTable(finished);
+            if (rendered) blocks.push(rendered);
+          }
           return;
         }
         if (/^h[1-6]$/.test(name)) {
@@ -303,7 +317,7 @@ export function docxHtmlToMarkdown(html: string): string {
           return;
         }
         if (name === 'p' || name === 'div' || name === 'section' || name === 'article') {
-          if (!activeTable?.currentCell) flushBlock();
+          if (!activeTable()?.currentCell) flushBlock();
         }
       },
     },

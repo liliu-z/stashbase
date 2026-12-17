@@ -1,5 +1,9 @@
 import { spawn, type ChildProcess } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { logger } from '../log.ts';
+
+const log = logger('speech-worker');
+const MAX_STDERR_CHARS = 4_096;
 
 type Call = { kind: 'load'; path: string; cpu: boolean }
   | { kind: 'begin' | 'reset' }
@@ -33,11 +37,28 @@ export function createSpeechEngine(): SpeechEngine {
 
   function stopChild(owned: ChildProcess): Promise<void> {
     return new Promise<void>((resolve) => {
-      const timer = setTimeout(() => { owned.kill('SIGKILL'); }, 1500);
-      timer.unref();
-      owned.once('close', () => { clearTimeout(timer); resolve(); });
-      if (owned.exitCode !== null || owned.signalCode !== null) { clearTimeout(timer); resolve(); }
-      else owned.kill();
+      let settled = false;
+      const done = () => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(killTimer);
+        clearTimeout(safetyTimer);
+        resolve();
+      };
+      const killTimer = setTimeout(() => {
+        try { owned.kill('SIGKILL'); } catch { /* exited */ }
+      }, 1500);
+      killTimer.unref();
+      // Guard against a failed spawn with no PID that never emits `close`.
+      const safetyTimer = setTimeout(done, 2500);
+      safetyTimer.unref();
+      owned.once('close', done);
+      owned.once('error', done);
+      if (owned.exitCode !== null || owned.signalCode !== null || !owned.pid) {
+        done();
+      } else {
+        try { owned.kill(); } catch { done(); }
+      }
     });
   }
 
@@ -62,8 +83,12 @@ export function createSpeechEngine(): SpeechEngine {
       ...(built ? [] : ['--import', 'tsx']),
       fileURLToPath(new URL(built ? './speech-worker.mjs' : './worker.ts', import.meta.url)),
     ], {
-      serialization: 'advanced', stdio: ['ignore', 'ignore', 'ignore', 'ipc'],
+      serialization: 'advanced', stdio: ['ignore', 'ignore', 'pipe', 'ipc'],
       env: environment, windowsHide: true,
+    });
+    let stderrTail = '';
+    owned.stderr?.on('data', (chunk: Buffer | string) => {
+      stderrTail = `${stderrTail}${String(chunk)}`.slice(-MAX_STDERR_CHARS);
     });
     child = owned;
     owned.on('message', (message: unknown) => {
@@ -77,9 +102,17 @@ export function createSpeechEngine(): SpeechEngine {
       if (reply.ok === true) pending.resolve(reply.result);
       else pending.reject(new Error('Local speech recognition failed. Retry transcription.'));
     });
-    const retire = () => retireChild(owned);
-    owned.once('error', retire);
-    owned.once('exit', retire);
+    owned.once('error', (error) => {
+      log.warn(`Speech worker spawn/process error: ${error.message}`);
+      retireChild(owned);
+    });
+    owned.once('exit', (code, signal) => {
+      if (code !== 0 && code !== null) {
+        const detail = stderrTail.trim().split(/\r?\n/).slice(-5).join(' | ');
+        log.warn(`Speech worker exited unexpectedly (code ${code}${signal ? `, signal ${signal}` : ''})${detail ? `: ${detail}` : ''}`);
+      }
+      retireChild(owned);
+    });
     return owned;
   }
 

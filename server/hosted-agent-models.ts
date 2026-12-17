@@ -19,7 +19,7 @@ const hostedAgentProfileSchema = z.object({
   displayName: z.string().trim().min(1).max(200),
   contextTokenLimit: z.number().int().positive(),
   outputTokenLimit: z.number().int().positive(),
-  isDefault: z.boolean(),
+  isDefault: z.boolean().optional().default(false),
 }).passthrough();
 
 export interface HostedAgentProfile {

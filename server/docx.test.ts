@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import * as XLSX from 'xlsx';
 import { extractDocxInWorker } from './docx.ts';
+import { docxHtmlToMarkdown } from './docx-markdown.ts';
 
 test('DOCX preparation recovers escaped text when an embedded style map hides the document', async () => {
   const zip = XLSX.CFB.utils.cfb_new();
@@ -71,4 +72,16 @@ test('DOCX preparation includes referenced comments and omits embedded image byt
   assert.doesNotMatch(markdown, /data:image/i);
   assert.doesNotMatch(markdown, /<img\b/i);
   assert.ok(Buffer.byteLength(markdown, 'utf8') < 1024);
+});
+
+test('nested DOCX HTML tables preserve outer rows and inner table text', () => {
+  const md = docxHtmlToMarkdown(
+    '<table><tr><th>Section</th><th>Detail</th></tr>' +
+    '<tr><td>Row 1</td><td>Outer before <table><tr><td>Inner A</td><td>Inner B</td></tr></table> outer after</td></tr>' +
+    '<tr><td>Row 2</td><td>Still preserved</td></tr></table>',
+  );
+  assert.match(md, /Row 1/);
+  assert.match(md, /Inner A \\\| Inner B/);
+  assert.match(md, /Row 2/);
+  assert.match(md, /Still preserved/);
 });

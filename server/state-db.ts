@@ -57,9 +57,11 @@ function parseStoredMap(raw: string): StoredMap {
     throw new Error('Preparation status file must contain a JSON object');
   }
   const out: StoredMap = {};
+  let skipped = 0;
   for (const [identity, value] of Object.entries(parsed)) {
     if (!value || typeof value !== 'object' || Array.isArray(value)) {
-      throw new Error(`Invalid preparation status entry for ${identity}`);
+      skipped += 1;
+      continue;
     }
     const row = value as Record<string, unknown>;
     if (
@@ -68,7 +70,10 @@ function parseStoredMap(raw: string): StoredMap {
       || typeof row.attempts !== 'number'
       || typeof row.lastAttemptAt !== 'string'
     ) {
-      throw new Error(`Invalid preparation status fields for ${identity}`);
+      // Skip unrecognized/future status rows instead of locking the whole
+      // preparation store on downgrade or forward-schema drift.
+      skipped += 1;
+      continue;
     }
     out[identity] = {
       path: row.path,
@@ -79,6 +84,9 @@ function parseStoredMap(raw: string): StoredMap {
       ...(typeof row.doneAt === 'string' && row.doneAt ? { doneAt: row.doneAt } : {}),
       ...(typeof row.extractorVersion === 'string' && row.extractorVersion ? { extractorVersion: row.extractorVersion } : {}),
     };
+  }
+  if (skipped > 0) {
+    logger('state-db').warn(`Skipped ${skipped} unrecognized preparation status entry(ies).`);
   }
   return out;
 }

@@ -54,7 +54,9 @@ function derivedNotePathForPdf(pdfAbsPath: string): string {
 }
 
 function cleanupDerivedPdf(pdfAbsPath: string): void {
-  rmSync(derivedNotePathForPdf(pdfAbsPath), { force: true });
+  const notePath = derivedNotePathForPdf(pdfAbsPath);
+  rmSync(notePath, { force: true });
+  rmSync(`${notePath}.batches`, { recursive: true, force: true });
   rmSync(derivedBatchesFor(pdfAbsPath), { recursive: true, force: true });
 }
 
