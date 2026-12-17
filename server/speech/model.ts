@@ -99,29 +99,37 @@ export function createSpeechModel(options: ModelOptions) {
       reader = response.body.getReader();
       const encoding = response.headers.get('content-encoding');
       if (encoding && encoding !== 'identity') throw new Error('The voice model download returned encoded data.');
+      let skip = 0;
       if (response.status === 206) {
         if (response.headers.get('content-range') !== `bytes ${localOffset}-${part.sizeBytes - 1}/${part.sizeBytes}`)
           throw new Error('The voice model download returned an invalid range. Retry preparation.');
       } else if (response.status === 200) {
-        // A server ignoring Range may restart this part, never the preceding parts.
-        offset = start;
+        if (response.headers.has('content-range'))
+          throw new Error('The voice model download returned an invalid range. Retry preparation.');
+        // Range was ignored. Keep the saved prefix even if this response stalls or is stopped.
+        skip = localOffset;
       } else throw new Error('The voice model download returned an unexpected response.');
       const end = start + part.sizeBytes;
       const length = response.headers.get('content-length');
-      if (length !== null && Number(length) !== end - offset)
+      if (length !== null && Number(length) !== end - offset + skip)
         throw new Error('The voice model download returned an invalid size. Retry preparation.');
       combined.throwIfAborted();
       file = await fs.open(partial, 'a', 0o600);
-      if (localOffset && response.status === 200) await file.truncate(start);
       status = { ...status, downloadedBytes: offset };
       for (;;) {
         const { done, value } = await reader.read();
         combined.throwIfAborted();
         if (done) break;
         arm();
-        if (offset + value.byteLength > end) throw new Error('The voice model exceeds its expected size. Retry preparation.');
-        await file.writeFile(value);
-        offset += value.byteLength;
+        if (skip >= value.byteLength) {
+          skip -= value.byteLength;
+          continue;
+        }
+        const chunk = skip ? value.subarray(skip) : value;
+        skip = 0;
+        if (offset + chunk.byteLength > end) throw new Error('The voice model exceeds its expected size. Retry preparation.');
+        await file.writeFile(chunk);
+        offset += chunk.byteLength;
         status = { ...status, downloadedBytes: offset };
       }
       if (offset !== end) throw new Error('The voice model download was interrupted. Retry preparation.');

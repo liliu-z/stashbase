@@ -138,12 +138,19 @@ test('an existing GGUF prefix resumes inside part two using local offsets, then 
   assert.deepEqual(await fs.readFile(model.path()!), bytes);
 });
 
-test('a truncated part is resumable and a 200 on retry restarts only that part', async (t) => {
+test('a truncated part resumes when a 200 retry repeats the prefix across chunks', async (t) => {
   const ranges: (string | null)[] = [];
   const { model, partial } = await splitFixture(t, async (_url, init) => {
     ranges.push(new Headers(init?.headers).get('range'));
     if (ranges.length === 1) return new Response(bytes.subarray(9, 12));
-    return new Response(ranges.length === 2 ? bytes.subarray(9, 18) : bytes.subarray(18));
+    if (ranges.length === 2) return new Response(new ReadableStream({
+      start(controller) {
+        controller.enqueue(bytes.subarray(9, 11));
+        controller.enqueue(bytes.subarray(11, 18));
+        controller.close();
+      },
+    }), { headers: { 'Content-Length': '9' } });
+    return new Response(bytes.subarray(18));
   }, 9);
   await until(() => model.status().phase === 'failed');
   assert.deepEqual(await fs.readFile(partial), bytes.subarray(0, 12));
@@ -151,6 +158,33 @@ test('a truncated part is resumable and a 200 on retry restarts only that part',
   await model.command('retry');
   await until(() => model.status().phase === 'ready');
   assert.deepEqual(ranges, [null, 'bytes=3-', null]);
+  assert.deepEqual(await fs.readFile(model.path()!), bytes);
+});
+
+test('Stop while a 200 response repeats saved bytes preserves the current part and the next Range', async (t) => {
+  const ranges: (string | null)[] = [];
+  let replaying = false;
+  const { model, partial } = await splitFixture(t, async (_url, init) => {
+    ranges.push(new Headers(init?.headers).get('range'));
+    if (ranges.length === 1) return new Response(new ReadableStream({
+      start(controller) {
+        controller.enqueue(bytes.subarray(9, 11));
+        init?.signal?.addEventListener('abort', () => controller.error(new Error('paused')), { once: true });
+      },
+      pull() { replaying = true; },
+    }, { highWaterMark: 0 }));
+    if (ranges.length === 2) return new Response(bytes.subarray(15, 18), {
+      status: 206, headers: { 'Content-Range': 'bytes 6-8/9' },
+    });
+    return new Response(bytes.subarray(18));
+  }, 15);
+  await until(() => replaying);
+  const stopped = await model.command('stop');
+  assert.equal(stopped.downloadedBytes, 15);
+  assert.deepEqual(await fs.readFile(partial), bytes.subarray(0, 15));
+  await model.command('resume');
+  await until(() => model.status().phase === 'ready');
+  assert.deepEqual(ranges, ['bytes=6-', 'bytes=6-', null]);
   assert.deepEqual(await fs.readFile(model.path()!), bytes);
 });
 
@@ -173,6 +207,8 @@ test('a bad part checksum preserves earlier parts and retry starts at the failed
 
 test('invalid part responses cannot overwrite the saved prefix or advance to the next object', async (t) => {
   for (const response of [
+    new Response(bytes.subarray(9, 11)),
+    new Response(bytes.subarray(9, 18), { headers: { 'Content-Range': 'bytes 0-8/9' } }),
     new Response(bytes.subarray(12), { status: 206, headers: { 'Content-Range': 'bytes 12-23/24' } }),
     new Response(bytes.subarray(9), { headers: { 'Content-Length': '15' } }),
     new Response(bytes.subarray(9, 18), { headers: { 'Content-Encoding': 'gzip' } }),

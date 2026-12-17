@@ -59,6 +59,8 @@ from `vendor/npm/xlsx-0.20.3.tgz` on the same host.
   relative to that object. Run `pnpm test:speech:native --download` with an
   empty fixture cache for a fresh install. Repeat with a partial download
   ending inside a later part and verify that earlier objects are skipped.
+  If a server ignores Range and returns a full 200 response, the client skips
+  the saved prefix of that part and retains it across interruptions.
   To restore single-file delivery, use one manifest part with the original R2
   GGUF URL, full length and full hash. Keep all published parts accessible.
 - Keep the tarball byte-for-byte intact. For a mirror move, confirm the
