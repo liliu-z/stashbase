@@ -73,6 +73,8 @@ export interface AgentPreparation {
   readonly note?: string;
   /** The provider's sign-in page, for a browser that did not open by itself. */
   readonly signInUrl?: string;
+  /** The provider CLI command that finishes sign-in from a terminal. */
+  readonly signInCommand?: string;
   readonly signInAttempt?: AgentSignInAttempt;
 }
 

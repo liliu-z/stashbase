@@ -24,7 +24,7 @@ import { focusRing } from '@/lib/focus-ring';
 import { useShape } from '@/lib/shape-context';
 import { cn } from '@/lib/utils';
 import { FailureLine } from '@/shared/ui/failure-notice';
-import { SignInPageLink } from '@/shared/ui/sign-in-page-link';
+import { SignInPageLink, SignInTerminalFallback } from '@/shared/ui/sign-in-page-link';
 
 function gateCopy(
   agent: AgentId,
@@ -94,6 +94,7 @@ function PreparationStatus({
 }) {
   const shape = useShape();
   const signInUrl = preparation?.signInUrl;
+  const signInCommand = preparation?.step === 'sign-in' ? preparation.signInCommand : undefined;
   const canStop = preparation?.step === 'sign-in' && Boolean(onStopWaiting);
   return (
     <div
@@ -113,6 +114,7 @@ function PreparationStatus({
         {startedAt !== null && <Elapsed since={startedAt} />}
       </div>
       {signInUrl && <SignInPageLink className="pl-6.5" url={signInUrl} onOpen={onOpenSignIn} />}
+      {signInCommand && <SignInTerminalFallback className="pl-6.5" command={signInCommand} />}
       <div className="flex items-center justify-between gap-2 pl-6.5">
         <p className="text-muted-foreground">Your message sends once ready.</p>
         {canStop && onStopWaiting && (

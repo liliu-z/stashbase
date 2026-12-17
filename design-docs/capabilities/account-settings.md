@@ -49,8 +49,12 @@ capabilities stay named and disabled.
     (never uninstalling user CLIs; broken leftover launchers repair through the
     official installer on explicit Connect; startup discovery never installs).
   - Already signed-in runtimes skip opening a browser; active sign-ins offer
-    **Cancel** and surface loopback sign-in URLs (including Antigravity's
-    ACP log-file onboarding URL) when supported.
+    **Cancel**, surface the browser-callback sign-in page with **Open sign-in
+    page** and **Copy link** (from stdout for Codex, stdout/ACP logs for
+    Antigravity, and the `BROWSER` launcher handoff for Claude), and reveal a
+    delayed terminal fallback command (`claude auth login`, `codex login`,
+    `agy login`) with **Copy command** while polling detects external sign-in
+    automatically.
   - Antigravity uses ACP browser auth (default personal Google flow or
     configured Gemini Enterprise); background checks never rewrite native
     settings on `modelProvider` API-key conflicts, while explicit user recovery
