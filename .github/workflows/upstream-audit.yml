@@ -160,3 +160,39 @@ jobs:
           name: upstream-agents-audit
           path: upstream-agents.json
           retention-days: 14
+
+  notify-feishu:
+    name: Notify Feishu
+    needs: [external-surfaces, upstream-agents]
+    if: always() && github.repository == 'liliu-z/stashbase'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+      - uses: actions/download-artifact@v6
+        continue-on-error: true
+        with:
+          name: external-surfaces-audit
+          path: audit-artifacts
+      - uses: actions/download-artifact@v6
+        continue-on-error: true
+        with:
+          name: upstream-agents-audit
+          path: audit-artifacts
+      - name: Send audit summary to Feishu
+        env:
+          FEISHU_UPSTREAM_AUDIT_WEBHOOK_URL: ${{ secrets.FEISHU_UPSTREAM_AUDIT_WEBHOOK_URL }}
+          FEISHU_UPSTREAM_AUDIT_WEBHOOK_SECRET: ${{ secrets.FEISHU_UPSTREAM_AUDIT_WEBHOOK_SECRET }}
+          FEISHU_PATROL_WEBHOOK_URL: ${{ secrets.FEISHU_PATROL_WEBHOOK_URL }}
+          FEISHU_PATROL_WEBHOOK_SECRET: ${{ secrets.FEISHU_PATROL_WEBHOOK_SECRET }}
+        run: |
+          node scripts/notify-upstream-audit-feishu.mjs \
+            --external audit-artifacts/external-surfaces.json \
+            --agents audit-artifacts/upstream-agents.json \
+            --external-result "${{ needs.external-surfaces.result }}" \
+            --agents-result "${{ needs.upstream-agents.result }}" \
+            --event "${{ github.event_name }}" \
+            --run-url "${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"

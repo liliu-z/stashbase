@@ -63,6 +63,7 @@ jobs:
     permissions:
       contents: read
     uses: ./.github/workflows/upstream-audit.yml
+    secrets: inherit
 
   prepare-draft:
     needs: [select-tag, release-ci-gate, upstream-audit]

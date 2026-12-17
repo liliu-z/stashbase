@@ -22,7 +22,7 @@ Flags (`verify:upstream-agents`):
 - `--live` — also run a 1-turn live tool canary on signed-in runtimes (auto-selects the discovered default model in a disposable temp folder).
 - `--json` — emit machine-readable JSON for scheduled jobs or diffing.
 
-In CI, `.github/workflows/upstream-audit.yml` runs both `pnpm verify:upstream-agents --require-installed` (installing the latest official CLIs fresh on `ubuntu-latest`) and `pnpm verify:external-surfaces` daily at `00:37 UTC` (`08:37 CST`, off-peak) and on manual `workflow_dispatch`.
+In CI, `.github/workflows/upstream-audit.yml` runs both `pnpm verify:upstream-agents --require-installed` (installing the latest official CLIs fresh on `ubuntu-latest`) and `pnpm verify:external-surfaces` daily at `00:37 UTC` (`08:37 CST`, off-peak), before release drafting, and on manual `workflow_dispatch`. When `FEISHU_UPSTREAM_AUDIT_WEBHOOK_URL` (or fallback `FEISHU_PATROL_WEBHOOK_URL`) is configured as a GitHub Actions secret, `scripts/notify-upstream-audit-feishu.mjs` posts a daily status digest (`无问题` / `有预警` / `有问题`) to Feishu.
 
 ## What `verify:upstream-agents` Verifies
 
