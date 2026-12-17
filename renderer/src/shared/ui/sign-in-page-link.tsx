@@ -1,11 +1,10 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 
 import { focusRing } from '@/lib/focus-ring';
 import { shapeTokens } from '@/lib/shape-context';
 import { cn } from '@/lib/utils';
-import { writeToClipboard } from '@/shared/ui/clipboard';
+import { useClipboardCopy } from '@/shared/ui/clipboard';
 
-const COPY_FEEDBACK_MS = 1_500;
 const TERMINAL_FALLBACK_DELAY_MS = 10_000;
 
 const INLINE_ACTION_CLASS = focusRing(
@@ -14,30 +13,6 @@ const INLINE_ACTION_CLASS = focusRing(
     shapeTokens.item,
   ),
 );
-
-function useTransientCopy(text: string): { copied: boolean; copy: () => void } {
-  const [copiedText, setCopiedText] = useState<string | null>(null);
-  const timerRef = useRef<ReturnType<typeof globalThis.setTimeout> | null>(null);
-  useEffect(() => {
-    return () => {
-      if (timerRef.current !== null) globalThis.clearTimeout(timerRef.current);
-    };
-  }, []);
-  const copy = () => {
-    void writeToClipboard(text).then(
-      () => {
-        setCopiedText(text);
-        if (timerRef.current !== null) globalThis.clearTimeout(timerRef.current);
-        timerRef.current = globalThis.setTimeout(() => {
-          timerRef.current = null;
-          setCopiedText(null);
-        }, COPY_FEEDBACK_MS);
-      },
-      () => undefined,
-    );
-  };
-  return { copied: copiedText === text, copy };
-}
 
 function useDelayedReveal(key: string, delayMs: number): boolean {
   const [revealedKey, setRevealedKey] = useState<string | null>(null);
@@ -61,7 +36,7 @@ export function SignInPageLink({
   url: string;
   onOpen(url: string): void;
 }) {
-  const { copied, copy } = useTransientCopy(url);
+  const { copied, copy } = useClipboardCopy(url);
   return (
     <p className={cn('text-caption text-muted-foreground', className)}>
       Browser did not open?{' '}
@@ -89,7 +64,7 @@ export function SignInTerminalFallback({
   delayMs?: number;
 }) {
   const visible = useDelayedReveal(command, delayMs);
-  const { copied, copy } = useTransientCopy(command);
+  const { copied, copy } = useClipboardCopy(command);
   if (!visible) return null;
   return (
     <p className={cn('text-caption text-muted-foreground', className)}>
