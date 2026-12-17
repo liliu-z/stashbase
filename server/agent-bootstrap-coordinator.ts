@@ -406,20 +406,33 @@ export class AgentBootstrapCoordinator {
   ): Promise<boolean> {
     if (action === 'login') {
       const browser = `Finish signing in to ${agentLabel(id)} in your browser. Switch to the browser if it stays in the background.`;
-      const signInCommand = NATIVE_AGENTS[id].signInCommand;
       const refusal = this.refusedSignIns.get(id);
+      const reauthenticate = refusal !== undefined;
+      // External terminal sign-in is only auto-detected while status polling is
+      // active (normal sign-out, not expired-credential reauthentication or
+      // Antigravity enterprise ACP sign-in).
+      const signInCommand = !reauthenticate && !options?.enterprise ? NATIVE_AGENTS[id].signInCommand : undefined;
       const result = await this.dependencies.login(id, executable, signal, {
-        reauthenticate: refusal !== undefined,
+        reauthenticate,
         ...(options?.enterprise ? { enterprise: options.enterprise } : {}),
         ...(options?.resetProvider ? { resetProvider: options.resetProvider } : {}),
         onSignInStarted: (enterpriseBrowser) => {
           if (signal.aborted) return;
           if (enterpriseBrowser) this.actions.get(id)!.enterpriseBrowser = enterpriseBrowser;
-          this.statuses.set(id, { phase: 'authenticating', message: browser, signInCommand });
+          this.statuses.set(id, {
+            phase: 'authenticating',
+            message: browser,
+            ...(signInCommand ? { signInCommand } : {}),
+          });
         },
         onSignInUrl: (signInUrl) => {
           if (!signal.aborted) {
-            this.statuses.set(id, { phase: 'authenticating', message: browser, signInUrl, signInCommand });
+            this.statuses.set(id, {
+              phase: 'authenticating',
+              message: browser,
+              signInUrl,
+              ...(signInCommand ? { signInCommand } : {}),
+            });
           }
         },
       });

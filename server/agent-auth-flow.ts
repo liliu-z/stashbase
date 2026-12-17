@@ -492,7 +492,9 @@ export async function loginToAgent(
     const detail = loginOutputDetail(output);
     const host = signInUrl && /^https:\/\/([^/?#]+)/.exec(signInUrl)?.[1];
     const opened = host ? ` It opened its sign-in page (${host}), but sign-in did not finish.` : '';
-    const terminalHint = ` You can also run \`${NATIVE_AGENTS[id].signInCommand}\` in your terminal.`;
+    const terminalHint = options.reauthenticate
+      ? ''
+      : ` You can also run \`${NATIVE_AGENTS[id].signInCommand}\` in your terminal.`;
     const message = timedOut
       ? `${label} sign-in timed out after ${Math.round((overrides.timeoutMs ?? AGENT_LOGIN_TIMEOUT_MS) / 60_000)} minutes.${opened}${terminalHint}`
       : `${label} sign-in exited with code ${code ?? 'unknown'}.`;

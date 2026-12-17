@@ -830,6 +830,28 @@ test('the printed sign-in page reaches the status while the browser step runs', 
   assert.equal((await coordinator.wait('codex')).phase, 'ready');
 });
 
+test('reauthentication after an expired login omits signInCommand while keeping signInUrl', async () => {
+  let finish!: () => void;
+  const coordinator = new AgentBootstrapCoordinator(fakeDependencies({
+    resolveExecutable: () => '/managed/claude',
+    login: async (_id, _executable, _signal, options) => {
+      options.onSignInStarted?.();
+      options.onSignInUrl?.('https://claude.ai/oauth/authorize?state=2');
+      await new Promise<void>((resolve) => { finish = resolve; });
+    },
+  }).dependencies);
+  coordinator.requireSignIn('claude', 'Your Claude sign-in expired.');
+  coordinator.login('claude');
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  assert.deepEqual(coordinator.status('claude'), {
+    phase: 'authenticating',
+    message: 'Finish signing in to Claude in your browser. Switch to the browser if it stays in the background.',
+    signInUrl: 'https://claude.ai/oauth/authorize?state=2',
+  });
+  finish();
+  assert.equal((await coordinator.wait('claude')).phase, 'ready');
+});
+
 test('sign-in asks for the browser only once the runtime opens it', async () => {
   let open!: () => void;
   let finish!: () => void;

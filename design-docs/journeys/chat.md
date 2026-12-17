@@ -105,9 +105,11 @@ sign-in page with both **Open sign-in page** and **Copy link**—read from stdou
 for Codex, stdout/ACP logs for Antigravity, and the `BROWSER` launcher handoff
 for Claude (Claude's printed paste-code/short link is still excluded). On
 Windows, Claude's sign-in page opens in a visible browser window even when no
-browser is running yet. If a native sign-in stays pending past a brief grace
-period, the wait also reveals the runtime's own terminal sign-in command with
-**Copy command**, and StashBase detects external sign-in automatically.
+browser is running yet. If a normal native sign-in stays pending past a brief grace period, the wait
+also reveals the runtime's own terminal sign-in command with **Copy command**,
+and StashBase detects external sign-in automatically (omitted during
+expired-credential reauthentication and Antigravity enterprise sign-in, where
+external sign-in polling is off).
 Antigravity uses the [same sign-in instructions as Settings](../capabilities/account-settings.md#settings-organization),
 including the browser authorization, the page link when Antigravity provides it,
 and a Gemini Enterprise option that carries through setup to browser sign-in.
