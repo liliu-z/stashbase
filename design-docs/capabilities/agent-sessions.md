@@ -205,9 +205,7 @@ contract without taking window focus or opening interactive access dialogs.
   waiting notice; while a runtime backs off to retry
   (StashBase Agent, Claude, or Codex), the live turn indicator displays the
   temporary retry status and countdown without cluttering durable transcript
-  history. Antigravity's known post-completion repeated stream-interruption
-  error downgrades to a notice only when the current turn explicitly confirmed a
-  complete main reply with no unfinished work.
+  history.
 - **Uncertain outcomes & reuse:** reconnect to inspect uncertain outcomes before
   continuing. Reconnecting settles in-flight tools from the dropped turn, and
   stopped or interrupted turns keep a visible stopped indicator below their

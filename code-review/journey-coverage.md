@@ -119,10 +119,10 @@ For horizontal review across callers, follow a capability's
 
 **Status:** Release-dependent.
 
-- **Verification:** `pnpm check`, `pnpm test:server`, `pnpm test:renderer`, `pnpm test:opencode:native`, `pnpm test:speech:native`, `pnpm verify:onboarding`. Covers project-scoped sessions, queued sends and mid-turn follow-ups, Stop/cancel/reconnect continuity, permission scopes (including clarifying questions and Antigravity hooks/subagents), current-document and passage context/highlights, local voice typing, and bundled OpenCode gateway turns.
+- **Verification:** `pnpm check`, `pnpm test:server`, `pnpm test:renderer`, `pnpm test:opencode:native`, `pnpm test:speech:native`, `pnpm verify:onboarding`. Covers project-scoped sessions, queued sends and mid-turn follow-ups, Stop/cancel/reconnect continuity, permission scopes (including clarifying questions and Antigravity ACP semantic permissions), current-document and passage context/highlights, local voice typing, and bundled OpenCode gateway turns.
 - **[Project shortcuts](architecture.md#project-prompt-shortcuts):** `renderer/src/features/agent/ui/composer/prompt-shortcuts.tsx` and `mention-editor.tsx` own shortcut actions and insertion. `server/prompt-shortcuts.test.ts` covers versioned persistence. Run `pnpm test:renderer prompt-shortcuts mention-editor use-stick-to-bottom` for polling, conflict recovery, confirmation, literal insertion, undo and scroll behavior. Run `pnpm test:renderer:a11y -t prompt-shortcuts` for structural accessibility. Verify contrast and long collections in the built app.
-- **Release Check:** Signed bundled OpenCode + hosted OpenQuill turn/credits, live Claude/Codex/Antigravity CLI installation and OAuth sign-in across OSes (including Windows Antigravity hook launcher), and packaged OS microphone permissions for voice typing.
-- **Gap:** Manual-code OAuth in Antigravity remains blocked on POSIX (hidden login terminal does not relay stdin); live provider subagent/image-generation hooks and real-provider writing quality remain outside automated checks.
+- **Release Check:** Signed bundled OpenCode + hosted OpenQuill turn/credits, live Claude/Codex/Antigravity CLI installation and OAuth sign-in across OSes, and packaged OS microphone permissions for voice typing.
+- **Gap:** Manual-code OAuth in Antigravity remains blocked on POSIX (hidden login terminal does not relay stdin); live provider subagent/image-generation flows and real-provider writing quality remain outside automated checks.
 
 ## J07: Converge
 

@@ -1,8 +1,6 @@
 import './isolated-home.ts';
 import assert from 'node:assert/strict';
-import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
-import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -16,10 +14,10 @@ import {
 import { AgentAccountRefusedError, AgentBrowserSignInUnsupportedError } from '../agent-setup-diagnostic.ts';
 import { AgentBootstrapCoordinator } from '../agent-bootstrap-coordinator.ts';
 import { updateAntigravity, verifyAgentExecutable } from '../agent-install-scripts.ts';
-import { antigravityCurrentModel, antigravityModelsFromListing, withCurrentModel } from '../antigravity-model-catalog.ts';
-import { antigravityErrorFromStderr, parseAntigravityLine } from '../antigravity-protocol.ts';
+import { antigravityModelsFromAcp } from '../antigravity-model-catalog.ts';
+import { antigravityErrorFromStderr, parseAcpSessionUpdate } from '../antigravity-protocol.ts';
 import { isReadOnlyShellSyntax } from '../agent-shell-policy.ts';
-import { antigravityHookCommand, antigravityHookLauncher, ensureAgentMcp } from '../agent-mcp.ts';
+import { ensureAgentMcp } from '../agent-mcp.ts';
 
 const geminiConfigurationFailure = 'modelProvider is set to "gemini" in settings.json, but the GEMINI_API_KEY environment variable is not set. Set GEMINI_API_KEY to your Gemini API key, or remove "modelProvider" from settings.json to use the default backend.';
 
@@ -542,27 +540,74 @@ switch (process.argv[2]) {
   assert.ok(fs.existsSync(updated));
 });
 
-test('model variants that differ only by effort become one model with those efforts', () => {
-  const listing = JSON.stringify({
-    status: 'SUCCESS',
-    command: { name: 'models', data: { models: [
-      { id: 'gemini-3.8-flash-low', label: 'Gemini 3.8 Flash (Low)' },
-      { id: 'gemini-3.8-flash-high', label: 'Gemini 3.8 Flash (High)' },
-      { id: 'gemini-4-pro', label: 'Gemini 4 Pro', default: true },
-      { id: 'claude-sonnet-5-5', label: 'Claude Sonnet 5.5' },
-      { id: 'tiny-max', label: 'Tiny Max' },
-    ] } },
+test('ACP session configOptions and availableModels produce one catalog with per-model efforts and default', () => {
+  const reading = antigravityModelsFromAcp({
+    models: {
+      availableModels: [
+        { modelId: 'gemini-4-neon-high', name: 'Gemini 4 Neon (High)' },
+        { modelId: 'gemini-4-neon-xhigh', name: 'Gemini 4 Neon (XHigh)' },
+        { modelId: 'gemini-4-neon-low', name: 'Gemini 4 Neon (Low)' },
+        { modelId: 'gemini-4-carbon-low', name: 'Gemini 4 Carbon (Low)' },
+        { modelId: 'gemini-4-carbon-high', name: 'Gemini 4 Carbon (High)' },
+        { modelId: 'gemini-pro-orchestrator-neon', name: 'Orchestrator (Neon)' },
+      ],
+      currentModelId: 'gemini-4-neon-high',
+    },
+    configOptions: [
+      {
+        id: 'model',
+        category: 'model',
+        currentValue: 'gemini-4-neon',
+        options: [
+          { value: 'gemini-4-neon', name: 'Gemini 4 Neon' },
+          { value: 'gemini-4-carbon', name: 'Gemini 4 Carbon' },
+          { value: 'gemini-pro-orchestrator-neon', name: 'Orchestrator (Neon)' },
+        ],
+      },
+      {
+        id: 'thought_level',
+        category: 'thought_level',
+        currentValue: 'high',
+        options: [
+          { value: 'low', name: 'Low' },
+          { value: 'medium', name: 'Medium' },
+          { value: 'high', name: 'High' },
+          { value: 'xhigh', name: 'Extra' },
+        ],
+      },
+    ],
   });
-  assert.deepEqual(antigravityModelsFromListing(listing), {
+  assert.deepEqual(reading, {
     models: [
-      { id: 'gemini-3.8-flash', label: 'Gemini 3.8 Flash', supportedEfforts: ['low', 'high'] },
-      { id: 'gemini-4-pro', label: 'Gemini 4 Pro', isDefault: true },
-      { id: 'claude-sonnet-5-5', label: 'Claude Sonnet 5.5' },
+      { id: 'gemini-4-neon', label: 'Gemini 4 Neon', supportedEfforts: ['low', 'high', 'xhigh'], isDefault: true, defaultEffort: 'high' },
+      { id: 'gemini-4-carbon', label: 'Gemini 4 Carbon', supportedEfforts: ['low', 'high'] },
+      { id: 'gemini-pro-orchestrator-neon', label: 'Orchestrator (Neon)' },
+    ],
+    defaultModel: 'gemini-4-neon',
+    currentEffort: 'high',
+  });
+  assert.deepEqual(antigravityModelsFromAcp('not an object').models, []);
+});
+
+test('ACP availableModels fallback collapses effort variants when configOptions is absent', () => {
+  const reading = antigravityModelsFromAcp({
+    models: {
+      availableModels: [
+        { modelId: 'gemini-3.8-flash-low', name: 'Gemini 3.8 Flash (Low)' },
+        { modelId: 'gemini-3.8-flash-high', name: 'Gemini 3.8 Flash (High)' },
+        { modelId: 'tiny-max', name: 'Tiny Max' },
+      ],
+      currentModelId: 'gemini-3.8-flash-high',
+    },
+  });
+  assert.deepEqual(reading, {
+    models: [
+      { id: 'gemini-3.8-flash', label: 'Gemini 3.8 Flash', supportedEfforts: ['low', 'high'], isDefault: true, defaultEffort: 'high' },
       { id: 'tiny-max', label: 'Tiny Max' },
     ],
-    defaultModel: 'gemini-4-pro',
+    defaultModel: 'gemini-3.8-flash',
+    currentEffort: 'high',
   });
-  assert.deepEqual(antigravityModelsFromListing('not json').models, []);
 });
 
 test('Auto runs a command unasked only when the line itself shows it only reads', () => {
@@ -583,160 +628,54 @@ test('Auto runs a command unasked only when the line itself shows it only reads'
   }
 });
 
-test('the model agy runs unchosen is the catalog default, with its effort', () => {
-  // Recorded from agy 1.4.0: `--output-format json models` and `-p /model`.
-  const listing = antigravityModelsFromListing(JSON.stringify({ status: 'SUCCESS', command: { name: 'models', data: { models: [
-    { id: 'gemini-3.8-flash-high', label: 'Gemini 3.8 Flash (High)' },
-    { id: 'gemini-3.8-flash-medium', label: 'Gemini 3.8 Flash (Medium)' },
-    { id: 'gemini-3.8-flash-low', label: 'Gemini 3.8 Flash (Low)' },
-    { id: 'claude-sonnet-4-6', label: 'Claude Sonnet 4.6 (Thinking)' },
-    { id: 'gpt-oss-120b-medium', label: 'GPT-OSS 120B (Medium)' },
-  ] } } }));
-  assert.equal(listing.defaultModel, undefined, 'the listing alone names no default');
-  const current = antigravityCurrentModel('{"status":"SUCCESS","command":{"name":"model","data":{"id":"gemini-3.8-flash-high","label":"Gemini 3.8 Flash (High)","effort":"high","is_default":false}}}');
-  assert.deepEqual(current, { id: 'gemini-3.8-flash-high', effort: 'high' });
-  const reading = withCurrentModel(listing, current);
-  assert.equal(reading.defaultModel, 'gemini-3.8-flash');
-  assert.deepEqual(reading.models[0], {
-    id: 'gemini-3.8-flash', label: 'Gemini 3.8 Flash', supportedEfforts: ['low', 'medium', 'high'], isDefault: true, defaultEffort: 'high',
+test('ACP session/update parses text, thinking, tools with diffs, and stderr errors', () => {
+  assert.deepEqual(parseAcpSessionUpdate({
+    update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Hello' } },
+  }), { kind: 'text', delta: 'Hello' });
+  assert.deepEqual(parseAcpSessionUpdate({
+    update: { sessionUpdate: 'agent_thought_chunk', content: { type: 'text', text: 'Planning' } },
+  }), { kind: 'thinking', delta: 'Planning' });
+  const toolUpdate = parseAcpSessionUpdate({
+    update: {
+      sessionUpdate: 'tool_call_update',
+      toolCallId: 'call-1',
+      name: 'future_editor_v9',
+      kind: 'edit',
+      status: 'completed',
+      locations: [{ path: '/a/doc.md' }],
+      content: [{ type: 'diff', path: '/a/doc.md', oldText: 'before', newText: 'after' }],
+    },
   });
-  assert.equal(reading.models.filter((model) => model.isDefault).length, 1);
-  assert.deepEqual(withCurrentModel(listing, { id: 'retired-model' }), listing, 'an unlisted current model is not invented');
-  assert.deepEqual(withCurrentModel(listing, null), listing);
-});
-
-test('stream-json events read in their nested and flat forms, and failures carry the CLI\'s own words', () => {
-  assert.deepEqual(parseAntigravityLine('{"event":"step_update","conversation_id":"c","step_index":2,"state":"DONE","step_type":"TOOL","tool_name":"view_file","tool_info":{"parameters":"{\\"AbsolutePath\\":\\"/a\\"}","output":"text"}}'), {
-    kind: 'step', conversationId: 'c', index: 2, state: 'done', type: 'tool', textDelta: '',
-    tool: { name: 'view_file', parameters: { AbsolutePath: '/a' }, output: 'text', error: '' },
-  });
-  assert.deepEqual(parseAntigravityLine('{"event":"result","result":{"status":"error","error":{"message":"bad model"},"denied_actions":[{"action":"command","display_name":"Run rm"}]}}'), {
-    kind: 'result', conversationId: '', status: 'ERROR', response: '', error: 'bad model', finishedReason: '', deniedActions: ['Run rm'],
-  });
-  assert.equal(parseAntigravityLine('jetski: no output produced'), null);
-  // Recorded from agy 1.4.0: a refused tool ends in ERROR, not DONE.
-  const failed = parseAntigravityLine(JSON.stringify({ event: 'step_update', step_update: {
-    conversation_id: 'c', step_index: 2, state: 'ERROR', step_type: 'tool', tool_name: 'call_mcp_tool',
-    tool_info: { name: 'call_mcp_tool', parameters: { Arguments: {}, ServerName: 'stashbase', ToolName: 'list_projects' }, error: { type: 'TOOL_ERROR', message: 'permission check failed' } },
-  } }));
-  assert.equal(failed?.kind === 'step' && failed.state, 'error');
-  assert.equal(failed?.kind === 'step' && failed.tool?.error, 'permission check failed');
+  assert.equal(toolUpdate.kind, 'tool');
+  if (toolUpdate.kind === 'tool') {
+    assert.deepEqual(toolUpdate.toolCall.diff, { path: '/a/doc.md', oldText: 'before', newText: 'after' });
+    assert.deepEqual(toolUpdate.toolCall.locations, ['/a/doc.md']);
+  }
   assert.equal(antigravityErrorFromStderr('noise\nAGY_ERROR: {"short_error":"429 rate limited","retryable":true}\n'), '429 rate limited');
   assert.equal(antigravityErrorFromStderr('error: unknown model "x"'), 'unknown model "x"');
 });
 
-test('Antigravity setup adds StashBase beside the reader\'s own MCP servers and hooks, and refuses a broken file', () => {
+test('Antigravity setup creates the StashBase MCP launcher and removes any stale StashBase hook without touching user entries', () => {
   const config = path.join(os.homedir(), '.gemini', 'config');
   fs.mkdirSync(config, { recursive: true });
   const mcp = path.join(config, 'mcp_config.json');
   const hooks = path.join(config, 'hooks.json');
-  fs.writeFileSync(mcp, JSON.stringify({ mcpServers: { linter: { command: 'lint-mcp' }, stashbase: { command: 'old' } } }));
+  const originalMcp = JSON.stringify({ mcpServers: { linter: { command: 'lint-mcp' } } });
   const ownHook = { PreToolUse: [{ matcher: 'run_command', hooks: [{ command: '/my/guard' }] }] };
-  fs.writeFileSync(hooks, JSON.stringify({ guard: ownHook }));
+  fs.writeFileSync(mcp, originalMcp);
+  fs.writeFileSync(hooks, JSON.stringify({ guard: ownHook, stashbase: { PreToolUse: [{ matcher: '*', hooks: [{ command: '/old' }] }] } }));
+
   ensureAgentMcp('antigravity');
+
   const binDir = path.join(os.homedir(), '.stashbase', 'bin');
   const expectedMcpLauncher = path.join(binDir, process.platform === 'win32' ? 'stashbase-mcp.cmd' : 'stashbase-mcp');
-  const expectedHookLauncher = path.join(binDir, process.platform === 'win32' ? 'stashbase-antigravity-hook.cmd' : 'stashbase-antigravity-hook');
-  const servers = JSON.parse(fs.readFileSync(mcp, 'utf8')).mcpServers;
-  assert.deepEqual(servers.linter, { command: 'lint-mcp' });
-  assert.equal(servers.stashbase.command, expectedMcpLauncher);
-  const written = JSON.parse(fs.readFileSync(hooks, 'utf8'));
-  assert.deepEqual(written.guard, ownHook);
-  const [entry] = written.stashbase.PreToolUse;
-  assert.equal(entry.matcher, '*');
-  assert.equal(entry.hooks[0].command, antigravityHookCommand(expectedHookLauncher));
-  assert.ok(fs.existsSync(expectedHookLauncher), 'the hook launcher exists');
-  if (process.platform !== 'win32') {
-    assert.ok(fs.statSync(expectedHookLauncher).mode & 0o100, 'the hook launcher is executable');
-  }
-
-  fs.writeFileSync(hooks, '{ "guard": ');
-  assert.throws(() => ensureAgentMcp('antigravity'), /leaving it untouched/);
-  assert.equal(fs.readFileSync(hooks, 'utf8'), '{ "guard": ');
-
-  // An empty file left by an earlier install holds nothing to keep; a BOM is not content.
-  fs.writeFileSync(mcp, '');
-  fs.writeFileSync(hooks, '\uFEFF{"guard":' + JSON.stringify(ownHook) + '}');
-  ensureAgentMcp('antigravity');
-  assert.equal(JSON.parse(fs.readFileSync(mcp, 'utf8')).mcpServers.stashbase.command, expectedMcpLauncher);
-  assert.deepEqual(JSON.parse(fs.readFileSync(hooks, 'utf8')).guard, ownHook);
+  assert.ok(fs.existsSync(expectedMcpLauncher), 'the MCP launcher exists for per-session ACP attachment');
+  assert.equal(fs.readFileSync(mcp, 'utf8'), originalMcp, 'global mcp_config.json is left untouched');
+  assert.deepEqual(JSON.parse(fs.readFileSync(hooks, 'utf8')), { guard: ownHook }, 'stale stashbase hook removed while user hooks stay');
   fs.rmSync(config, { recursive: true, force: true });
 });
 
-test('the hook launcher is neutral outside StashBase, asks the host inside, and denies when the host is gone', { skip: process.platform === 'win32' }, async (t) => {
-  const received: Array<{ session: string | undefined; body: string }> = [];
-  const server = http.createServer((req, res) => {
-    let body = '';
-    req.on('data', (chunk) => { body += chunk; });
-    req.on('end', () => {
-      received.push({ session: req.headers['x-stashbase-agent-session-id'] as string | undefined, body });
-      res.setHeader('content-type', 'application/json');
-      res.end('{"decision":"deny","reason":"declined"}');
-    });
-  });
-  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
-  const port = (server.address() as { port: number }).port;
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'stashbase-agy-hook-'));
-  t.after(() => { server.close(); fs.rmSync(root, { recursive: true, force: true }); });
-  const launcher = path.join(root, 'hook');
-  fs.writeFileSync(launcher, antigravityHookLauncher(port, process.platform), { mode: 0o755 });
-  const payload = '{"conversationId":"c1","toolCall":{"name":"run_command","args":{}}}';
-  const run = (env: NodeJS.ProcessEnv) => new Promise<string>((resolve, reject) => {
-    const child = spawn(launcher, [], { env, stdio: ['pipe', 'pipe', 'ignore'] });
-    let out = '';
-    child.stdout.on('data', (chunk) => { out += chunk; });
-    child.once('error', reject);
-    // Outside StashBase the launcher exits without reading stdin. Its decision
-    // is still asserted below, even when it closes the pipe before this write.
-    child.stdin.on('error', (error: NodeJS.ErrnoException) => {
-      if (error.code !== 'EPIPE') reject(error);
-    });
-    child.once('close', () => resolve(out.trim()));
-    child.stdin.end(payload);
-  });
-  const { STASHBASE_AGENT_SESSION_ID: _ignored, ...outside } = process.env;
-  assert.equal(await run(outside), '{"decision":"allow"}');
-  assert.equal(received.length, 0, 'a run outside StashBase never reaches the host');
-  assert.equal(await run({ ...outside, STASHBASE_AGENT_SESSION_ID: 'session-1' }), '{"decision":"deny","reason":"declined"}');
-  assert.deepEqual(received, [{ session: 'session-1', body: payload }]);
-  server.close();
-  await new Promise((resolve) => setTimeout(resolve, 20));
-  assert.match(await run({ ...outside, STASHBASE_AGENT_SESSION_ID: 'session-1' }), /"decision":"deny"/);
-  assert.equal(spawnSync('sh', ['-n', launcher]).status, 0);
-});
-
-test('antigravityHookCommand escapes Windows cmd metacharacters and leaves non-Windows paths unchanged', () => {
-  assert.equal(
-    antigravityHookCommand('C:\\Users\\Jane Doe\\.stashbase\\bin\\stashbase-antigravity-hook.cmd', 'win32'),
-    'C:\\Users\\Jane^ Doe\\.stashbase\\bin\\stashbase-antigravity-hook.cmd',
-  );
-  assert.equal(
-    antigravityHookCommand('C:\\Users\\Jane (Work)\\.stashbase\\bin\\stashbase-antigravity-hook.cmd', 'win32'),
-    'C:\\Users\\Jane^ ^(Work^)\\.stashbase\\bin\\stashbase-antigravity-hook.cmd',
-  );
-  assert.equal(
-    antigravityHookCommand('C:\\Users\\Tom & Jerry\\.stashbase\\bin\\stashbase-antigravity-hook.cmd', 'win32'),
-    'C:\\Users\\Tom^ ^&^ Jerry\\.stashbase\\bin\\stashbase-antigravity-hook.cmd',
-  );
-  assert.equal(
-    antigravityHookCommand('C:\\Users\\100% Real\\.stashbase\\bin\\stashbase-antigravity-hook.cmd', 'win32'),
-    'C:\\Users\\100^%^ Real\\.stashbase\\bin\\stashbase-antigravity-hook.cmd',
-  );
-  assert.equal(
-    antigravityHookCommand('C:\\Users\\%TEMP%\\.stashbase\\bin\\stashbase-antigravity-hook.cmd', 'win32'),
-    'C:\\Users\\^%TEMP^%\\.stashbase\\bin\\stashbase-antigravity-hook.cmd',
-  );
-  assert.equal(
-    antigravityHookCommand('C:\\Users\\Plain\\.stashbase\\bin\\stashbase-antigravity-hook.cmd', 'win32'),
-    'C:\\Users\\Plain\\.stashbase\\bin\\stashbase-antigravity-hook.cmd',
-  );
-  for (const platform of ['darwin', 'linux'] as const) {
-    const unixPath = '/Users/jane doe/.stashbase/bin/stashbase-antigravity-hook';
-    assert.equal(antigravityHookCommand(unixPath, platform), unixPath);
-  }
-});
-
-test('MCP configs keep raw executable paths while Windows hook setup runs through cmd.exe under special characters', async (t) => {
+test('MCP configs keep raw executable paths for Claude and Codex while Antigravity stays per-session', (t) => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'stashbase-agy-meta-'));
   const home = path.join(root, 'Jane (Work) & %TEMP%');
   fs.mkdirSync(home, { recursive: true });
@@ -766,36 +705,12 @@ test('MCP configs keep raw executable paths while Windows hook setup runs throug
   ensureAgentMcp('codex');
 
   const expectedMcp = path.join(home, '.stashbase', 'bin', process.platform === 'win32' ? 'stashbase-mcp.cmd' : 'stashbase-mcp');
-  const expectedHook = path.join(home, '.stashbase', 'bin', process.platform === 'win32' ? 'stashbase-antigravity-hook.cmd' : 'stashbase-antigravity-hook');
+  assert.ok(fs.existsSync(expectedMcp));
+  assert.equal(fs.existsSync(path.join(home, '.gemini', 'config', 'mcp_config.json')), false);
+  assert.equal(fs.existsSync(path.join(home, '.gemini', 'config', 'hooks.json')), false);
 
-  const agyMcp = JSON.parse(fs.readFileSync(path.join(home, '.gemini', 'config', 'mcp_config.json'), 'utf8'));
   const claudeMcp = JSON.parse(fs.readFileSync(path.join(home, '.claude.json'), 'utf8'));
   const codexToml = fs.readFileSync(path.join(home, '.codex', 'config.toml'), 'utf8');
-  assert.equal(agyMcp.mcpServers.stashbase.command, expectedMcp);
   assert.equal(claudeMcp.mcpServers.stashbase.command, expectedMcp);
   assert.ok(codexToml.includes(`command = ${JSON.stringify(expectedMcp)}`));
-
-  const hooksJson = JSON.parse(fs.readFileSync(path.join(home, '.gemini', 'config', 'hooks.json'), 'utf8'));
-  const hookCommand = hooksJson.stashbase.PreToolUse[0].hooks[0].command as string;
-  assert.equal(hookCommand, antigravityHookCommand(expectedHook));
-
-  if (process.platform !== 'win32') return;
-  const mcpWrapperBody = fs.readFileSync(expectedMcp, 'utf8');
-  assert.match(mcpWrapperBody, /^set "STASHBASE_APP_ROOT=.*"/m);
-  assert.match(mcpWrapperBody, /^"[^"]+" "[^"]+" %\* --port=\d+$/m);
-
-  const { STASHBASE_AGENT_SESSION_ID: _ignored, ...outside } = process.env;
-  for (const args of [
-    ['/c', hookCommand],
-    ['/d', '/s', '/c', `"${hookCommand}"`],
-  ]) {
-    const result = spawnSync('cmd.exe', args, {
-      env: outside,
-      input: '{"conversationId":"c1"}',
-      encoding: 'utf8',
-      windowsVerbatimArguments: true,
-    });
-    assert.equal(result.status, 0, result.stderr);
-    assert.equal(result.stdout.trim(), '{"decision":"allow"}');
-  }
 });

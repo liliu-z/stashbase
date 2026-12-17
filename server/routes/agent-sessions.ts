@@ -1,4 +1,4 @@
-/** One project-scoped history, turn-change, and approval-hook surface for built-in Agents. */
+/** One project-scoped history and turn-change surface for built-in Agents. */
 import express from 'express';
 import {
   agentSessionEmptyResponseSchema,
@@ -14,16 +14,11 @@ import {
 } from '../../shared/protocols/http/turn-changes.ts';
 import { resolveAgentSessionScope } from '../agent-contract.ts';
 import { agentAdapter } from '../agent-registry.ts';
-import { AGENT_SESSION_ID_HEADER, attributedAgentSession } from '../agent-session-registry.ts';
-import { antigravitySessionForHook } from '../antigravity-session-runtime.ts';
 import { filesystemPath } from '../filesystem-path.ts';
 import { registeredFolderRoots } from '../folder.ts';
 import { sendError } from '../http.ts';
-import { errorMessage, logger } from '../log.ts';
 import { requireProjectStatusFolder, routeError } from '../project-file-access.ts';
 import { turnChangeBefore } from '../turn-changes.ts';
-
-const hookLog = logger('antigravity-hook');
 
 function historyFor(id: string) {
   const adapter = agentAdapter(id);
@@ -128,26 +123,6 @@ export function mount(app: express.Express): void {
       res.json(turnChangeResponseSchema.parse({ folder, turnId: turn, path, ...recorded }));
     } catch (err: unknown) {
       sendError(res, err);
-    }
-  });
-  mountAntigravityHook(app);
-}
-
-/** Antigravity's PreToolUse hook asks here before each tool call a StashBase chat's `agy` process makes. */
-export function mountAntigravityHook(app: express.Express): void {
-  app.post('/api/agent/antigravity/hook', async (req, res) => {
-    const sessionId = req.header(AGENT_SESSION_ID_HEADER) ?? '';
-    const attributed = attributedAgentSession(sessionId);
-    if (attributed && attributed.agentId !== 'antigravity') return res.json({ decision: 'allow' });
-    const session = antigravitySessionForHook(sessionId);
-    if (!session) return res.json({ decision: 'deny', reason: 'This StashBase chat has ended.' });
-    const withdrawn = new AbortController();
-    res.on('close', () => { if (!res.writableEnded) withdrawn.abort(); });
-    try {
-      res.json(await session.reviewToolCall(req.body, withdrawn.signal));
-    } catch (error) {
-      hookLog.warn(`Antigravity approval failed: ${errorMessage(error)}`);
-      if (!res.headersSent) res.json({ decision: 'deny', reason: 'StashBase could not review this action, so it was not run.' });
     }
   });
 }

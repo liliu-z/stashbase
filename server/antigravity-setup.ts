@@ -454,7 +454,7 @@ export async function loginToAntigravity(
       if (!message.result || typeof message.result !== 'object' || Array.isArray(message.result)) return;
       if (requesting) { resolve(); return; }
       const initialized = message.result as { protocolVersion?: unknown; authMethods?: Array<{ id?: string }> };
-      if (initialized.protocolVersion !== 1) {
+      if (typeof initialized.protocolVersion !== 'number' || initialized.protocolVersion < 1) {
         reject(new Error('This version of Antigravity uses a different ACP protocol version. Install the latest official Antigravity CLI, then retry.'));
         return;
       }

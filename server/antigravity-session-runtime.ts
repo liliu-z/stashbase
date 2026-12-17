@@ -2,19 +2,20 @@ import { agentDiagnosticStage, agentToolOperation, observeAgentPermission } from
 import { AgentSessionBase } from './agent-session-base.ts';
 import { retireAgentProcess, ownAgentProcess, type AgentStopReason } from './agent-process.ts';
 /**
- * Live Antigravity WebSocket session runtime.
+ * Live Antigravity WebSocket session runtime over `agy acp` (Agent Client Protocol).
  *
- * One instance owns one chat: an `agy` stream-json process, the native
- * conversation id, turn lifecycle, the approval cards its `PreToolUse` hook
- * raises, and the conversation's StashBase history record.
+ * One instance owns one chat: an `agy acp` stdio JSON-RPC 2.0 server, the ACP
+ * session id, turn lifecycle, bidirectional `session/request_permission`
+ * approvals (evaluated semantically from ACP `kind`, `locations`, and `diff`),
+ * and the conversation's StashBase history record.
  *
- * The process starts with the first prompt and carries the chat's mode, model
- * and effort as launch flags, so a later change restarts it on the same
- * conversation (`--conversation`). Stop interrupts the process and retires it;
- * the next prompt resumes the conversation in a fresh one. Antigravity takes
- * no system prompt from its caller, so the role and routing policy ride
- * ahead of the first message each process receives.
+ * StashBase attaches its own MCP launcher per session via `session/new` /
+ * `session/resume` (`mcpServers`), sets model/effort/mode via
+ * `session/set_config_option`, and cancels active turns with `session/cancel`,
+ * without `--dangerously-skip-permissions` or global `hooks.json` /
+ * `mcp_config.json` mutations.
  */
+import fs from 'node:fs';
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import type { AgentRuntimeSocket } from './agent-socket-continuity.ts';
 import { composeAgentRuntimeInstructions } from './agent-runtime-instructions.ts';
@@ -29,39 +30,38 @@ import {
 } from './agent-contract.ts';
 import { agentCliEnv, commandDir, resolveAgentCli } from './agent-cli.ts';
 import { agentCliLaunch } from './agent-cli-launch.ts';
+import { ensureMcpLauncher } from './agent-mcp.ts';
 import { ensureAgentModelCatalog, recallAgentModels, rememberAgentDefaultModel } from './agent-model-catalog.ts';
 import { AgentApprovalGate } from './agent-approval-gate.ts';
 import type { SessionApprovalKey } from './agent-approval-memory.ts';
 import {
+  connectAntigravityAcp,
+  type AntigravityAcpConnection,
+} from './antigravity-acp-transport.ts';
+import {
+  antigravityAcpArgs,
   antigravityApprovalTitle,
-  antigravityArgs,
   antigravityErrorFromStderr,
   antigravityPromptWithInstructions,
   antigravityToolDecision,
   antigravityToolDisplay,
-  antigravityUserMessage,
-  classifyAntigravityTool,
-  objectValue,
-  parseAntigravityLine,
+  classifyAcpTool,
+  parseAcpPermissionRequest,
+  parseAcpSessionResult,
+  parseAcpSessionUpdate,
+  selectAcpPermissionOutcome,
   stringValue,
-  type AntigravityLaunch,
-  type AntigravityResult,
-  type AntigravityStep,
+  type AcpConfigOption,
+  type AcpPermissionOption,
+  type AcpRpcId,
+  type AcpToolCall,
   type JsonObject,
 } from './antigravity-protocol.ts';
 import {
-  SUBAGENT_TOOLS,
   antigravityAccessMode,
   antigravitySessionApprovalKey,
-  extractSubagentConversationIds,
   isModelSelectionError,
-  isRecoveredStreamInterruption,
-  isSafeConversationId,
   lastLines,
-  sameLaunch,
-  siblingTranscriptPath,
-  toolId,
-  transcriptReferencesSubagent,
 } from './antigravity-session-helpers.ts';
 import { antigravityHistory, type AntigravityHistoryBlock, type AntigravityHistoryStore } from './antigravity-history.ts';
 import { nativeAgentCliSpec } from './native-agents.ts';
@@ -71,39 +71,27 @@ import { errorMessage, logger } from './log.ts';
 
 const log = logger('antigravity-agent');
 
-/** Stop waits this long for `agy` to report the interrupted turn before the
- * process is retired outright. */
+/** Stop waits this long for `session/prompt` to settle after `session/cancel`
+ * before retiring the process outright. */
 const INTERRUPT_GRACE_MS = 5_000;
-/** An approval card is answered before the hook's own deadline
- * (`ANTIGRAVITY_HOOK_TIMEOUT_SECONDS`), so `agy` sees a decision rather than a
- * hook failure. */
+/** Upper bound on waiting for a user to answer a permission card. */
 const APPROVAL_DEADLINE_MS = 58 * 60_000;
-const MAX_SUBAGENT_CONVERSATIONS = 256;
-const MAX_TRANSCRIPT_PARENTS = 20;
-
-export interface AntigravityHookDecision {
-  decision: 'allow' | 'deny';
-  reason?: string;
-}
 
 interface PendingApproval {
+  rpcId: AcpRpcId;
   toolUseId: string;
+  options: AcpPermissionOption[];
   sessionKey: SessionApprovalKey | null;
-  resolve(decision: AntigravityHookDecision): void;
+  operation: ReturnType<typeof agentToolOperation>;
+  resolve(decision: 'allow' | 'deny' | 'cancel', observed?: Parameters<typeof observeAgentPermission>[1]['decision']): void;
 }
 
 interface TurnState {
-  /** Prefixes this turn's tool ids: `agy` numbers steps per process, so a
-   * resumed conversation can reuse an earlier turn's step numbers. */
-  key: string;
   prompt: string;
   streamedText: boolean;
   assistantText: string;
   blocks: AntigravityHistoryBlock[];
-  tools: Map<string, { id: string; name: string; input: JsonObject; done: boolean }>;
-  /** Only this turn's main-conversation steps can confirm a completed reply. */
-  completionSteps: Map<number, Pick<AntigravityStep, 'type' | 'state'> & { hasText: boolean }>;
-  stepError: string;
+  tools: Map<string, { id: string; name: string; input: JsonObject; hasDiff: boolean; done: boolean }>;
   titleHint: string;
 }
 
@@ -113,6 +101,27 @@ export type AntigravityProcessSpawner = (
   env: NodeJS.ProcessEnv,
 ) => ChildProcessWithoutNullStreams;
 
+export interface AntigravityMcpServerSpec {
+  name: string;
+  command: string;
+  args: string[];
+  env: Array<{ name: string; value: string }>;
+}
+
+function defaultAntigravityMcpServers(windowId: string, attributionId: string): AntigravityMcpServerSpec[] {
+  const launcher = ensureMcpLauncher();
+  if (!fs.existsSync(launcher)) return [];
+  return [{
+    name: 'stashbase',
+    command: launcher,
+    args: [],
+    env: [
+      { name: 'STASHBASE_WINDOW_ID', value: windowId },
+      { name: 'STASHBASE_AGENT_SESSION_ID', value: attributionId },
+    ],
+  }];
+}
+
 function spawnAntigravityProcess(cwd: string, args: string[], env: NodeJS.ProcessEnv): ChildProcessWithoutNullStreams {
   const command = resolveAgentCli(nativeAgentCliSpec('antigravity'), (message) => log.warn(message));
   if (!command) {
@@ -121,7 +130,7 @@ function spawnAntigravityProcess(cwd: string, args: string[], env: NodeJS.Proces
       code: 'AGENT_NOT_INSTALLED',
     });
   }
-  log.info(`spawning Antigravity via ${command}`);
+  log.info(`spawning Antigravity ACP via ${command}`);
   const launch = agentCliLaunch(command, args);
   return ownAgentProcess(spawn(launch.command, launch.args, {
     cwd,
@@ -137,20 +146,18 @@ export class AntigravitySession extends AgentSessionBase {
   private ready = false;
   private accessMode: AgentAccessMode;
   private conversationId: string | null;
-  /** Subagent conversations verified as belonging to this chat's conversation
-   * tree (from `agy`'s stdout stream, subagent tools, hook lineage, or sibling
-   * parent transcripts). */
-  private subagentConversations = new Set<string>();
   private readonly resumed: boolean;
   private models: AgentModel[] = [];
   private selectedModel: string | undefined;
   private activeModel: string | undefined;
 
-  private proc: ChildProcessWithoutNullStreams | null = null;
-  private launchedWith: AntigravityLaunch | null = null;
+  private connection: AntigravityAcpConnection | null = null;
+  private acpSessionId: string | null = null;
+  private supportsSystemPromptAppend = false;
   private instructionsSent = false;
-  private stdoutBuffer = '';
-  private stderrTail = '';
+  private currentConfigOptions: AcpConfigOption[] = [];
+  private appliedModel: string | undefined;
+  private appliedEffort: string | undefined;
   private retirement: Promise<void> = Promise.resolve();
 
   private busy = false;
@@ -158,7 +165,6 @@ export class AntigravitySession extends AgentSessionBase {
   private interruptTimer: ReturnType<typeof setTimeout> | null = null;
   private turn: TurnState | null = null;
   private approvalSequence = 0;
-  private turnSequence = 0;
   private readonly approvals = new AgentApprovalGate<PendingApproval>();
   private pendingHistoryTurns: Array<{
     id: string;
@@ -180,13 +186,13 @@ export class AntigravitySession extends AgentSessionBase {
     private spawnProcess: AntigravityProcessSpawner = spawnAntigravityProcess,
     private history: AntigravityHistoryStore = antigravityHistory,
     private catalog: AntigravityCatalogSource = rememberedThenFreshCatalog,
+    private mcpServersForSession: (windowId: string, attributionId: string) => AntigravityMcpServerSpec[] = defaultAntigravityMcpServers,
   ) {
     super('antigravity', ws, windowId);
     this.accessMode = antigravityAccessMode(access);
     this.conversationId = typeof resume === 'string' && resume.trim() ? resume.trim() : null;
     this.resumed = this.conversationId !== null;
     this.registerSession();
-    antigravitySessions.set(this.attributionId, this);
     ws.on('message', (raw) => this.onMessage(String(raw)));
     ws.on('close', () => this.dispose());
     ws.on('error', () => this.dispose());
@@ -223,13 +229,9 @@ export class AntigravitySession extends AgentSessionBase {
     void this.refreshModels();
   }
 
-  /** Like a Claude session, each chat reads the runtime's current models when
-   * it starts. One `agy` read takes 10–20 seconds, so the chat opens on the
-   * remembered list and the fresh one replaces it when it lands. */
   private publishRememberedModels(): void {
     this.models = this.catalog.remembered();
     const requested = this.resumed ? undefined : this.requestedModel;
-    // A pick the remembered list cannot confirm yet waits for the fresh one.
     this.selectedModel = requested && (!this.models.length || this.models.some((model) => model.id === requested))
       ? requested
       : undefined;
@@ -248,13 +250,17 @@ export class AntigravitySession extends AgentSessionBase {
       log.debug(`could not read Antigravity models: ${errorMessage(error)}`);
       return;
     }
+    this.applyCatalogModels(models);
+  }
+
+  private applyCatalogModels(models: AgentModel[], activeModel?: string): void {
     if (this.closed || models.length === 0) return;
+    if (activeModel) this.activeModel = activeModel;
     const changed = JSON.stringify(models) !== JSON.stringify(this.models);
     this.models = models;
-    // A process already running on the model keeps it; the next one cannot.
     const withdrawn = !!this.selectedModel && !this.busy && !models.some((model) => model.id === this.selectedModel);
     if (withdrawn) this.selectedModel = undefined;
-    if (!changed && !withdrawn) return;
+    if (!changed && !withdrawn && !activeModel) return;
     this.send({
       t: 'models',
       models,
@@ -294,12 +300,12 @@ export class AntigravitySession extends AgentSessionBase {
         if (mode === 'turbo') {
           this.accessMode = 'turbo';
           this.send({ t: 'access-mode', mode: 'turbo' });
-          this.approvals.switchToTurbo((entry) => entry.resolve({ decision: 'allow' }));
+          this.approvals.switchToTurbo((entry) => entry.resolve('allow', 'local_allow'));
           break;
         }
         if (mode !== this.accessMode) {
           this.approvals.clearMemory();
-          this.denyPendingApprovals('The permission mode changed.');
+          this.cancelPendingApprovals('card_deny');
         }
         this.accessMode = mode;
         break;
@@ -340,250 +346,459 @@ export class AntigravitySession extends AgentSessionBase {
     this.busy = true;
     this.interruptRequested = false;
     this.turn = {
-      key: `${Date.now().toString(36)}-${++this.turnSequence}`,
       prompt,
       streamedText: false,
       assistantText: '',
       blocks: [{ kind: 'user', id: `u${Date.now()}`, text: prompt, at: Date.now() }],
       tools: new Map(),
-      completionSteps: new Map(),
-      stepError: '',
       titleHint,
     };
     this.send({ t: 'turn-start' });
+
     try {
-      const proc = await this.ensureProcess();
+      const { connection, sessionId } = await this.ensureAcpSession();
       if (this.interruptRequested || this.closed) {
         this.settleTurn(false, 'Stopped.');
         return;
       }
-      const text = this.instructionsSent
+      await this.syncSessionConfig(connection, sessionId);
+      if (this.interruptRequested || this.closed) {
+        this.settleTurn(false, 'Stopped.');
+        return;
+      }
+      const text = this.supportsSystemPromptAppend || this.instructionsSent
         ? prompt
         : antigravityPromptWithInstructions(composeAgentRuntimeInstructions(), prompt);
       this.instructionsSent = true;
       agentDiagnosticStage(this.ws, 'runtime_dispatched');
-      proc.stdin.write(antigravityUserMessage(text));
+
+      const rawResult = await connection.rpc.request(
+        'session/prompt',
+        { sessionId, prompt: [{ type: 'text', text }] },
+        0,
+      );
+      if (this.closed || !this.busy) return;
+      this.onPromptSettled(rawResult);
     } catch (error) {
-      const message = errorMessage(error);
-      if (!this.closed) this.sendTurnError(message, error);
+      if (this.closed || !this.busy) return;
+      if (this.interruptRequested) {
+        this.settleTurn(false, 'Stopped.');
+        return;
+      }
+      const message = this.formatFailureMessage(error);
+      this.sendTurnError(message, error);
       this.settleTurn(true, `Stopped — ${message}`);
     }
   }
 
-  /** The live process when it was launched for the chat's current choices;
-   * otherwise a fresh one on the same conversation. */
-  private async ensureProcess(): Promise<ChildProcessWithoutNullStreams> {
-    const launch: AntigravityLaunch = {
-      mode: this.accessMode,
-      ...(this.selectedModel ? { model: this.selectedModel } : {}),
-      ...(this.effort ? { effort: this.effort } : {}),
-    };
-    if (this.proc && this.launchedWith && sameLaunch(this.launchedWith, launch)) return this.proc;
-    this.retireProcess();
+  private async ensureAcpSession(): Promise<{ connection: AntigravityAcpConnection; sessionId: string }> {
+    if (this.connection && !this.connection.rpc.isClosed() && this.acpSessionId) {
+      return { connection: this.connection, sessionId: this.acpSessionId };
+    }
+    this.retireConnection();
     await this.retirement;
     if (this.closed) throw new Error('Antigravity session closed.');
-    const args = antigravityArgs({ ...launch, ...(this.conversationId ? { conversation: this.conversationId } : {}) });
-    const proc = this.spawnProcess(this.cwd!, args, {
-      STASHBASE_WINDOW_ID: this.windowId,
-      // Request attribution for StashBase MCP and the approval hook; never a
-      // path-resolution channel.
-      STASHBASE_AGENT_SESSION_ID: this.attributionId,
+
+    // Keep StashBase session attribution scoped to the per-session MCP server
+    // env (`mcpServers[].env`) rather than the `agy acp` process environment.
+    const proc = this.spawnProcess(this.cwd!, antigravityAcpArgs(), {});
+
+    const connection = connectAntigravityAcp(proc, {
+      onNotification: (method, params) => {
+        if (this.connection === connection) this.onAcpNotification(method, params);
+      },
+      onRequest: (request) => {
+        if (this.connection === connection) void this.onAcpRequest(connection, request);
+      },
+      onExit: (detail) => {
+        if (this.connection === connection) this.onConnectionExit(connection, detail);
+      },
     });
-    this.proc = proc;
-    this.launchedWith = launch;
+    this.connection = connection;
     this.instructionsSent = false;
-    this.stdoutBuffer = '';
-    this.stderrTail = '';
-    proc.stdout.setEncoding('utf8');
-    proc.stderr.setEncoding('utf8');
-    proc.stdout.on('data', (chunk: string) => { if (this.proc === proc) this.onStdout(chunk); });
-    proc.stderr.on('data', (chunk: string) => {
-      if (this.proc === proc) this.stderrTail = (this.stderrTail + chunk).slice(-8_000);
-    });
-    proc.stdin.on('error', (error) => log.debug(`Antigravity stdin closed: ${error.message}`));
-    proc.once('error', (error) => { if (this.proc === proc) this.onProcessExit(proc, null, error.message); });
-    // `close` follows the last stdout data, so a result printed just before
-    // exiting is read before the exit is judged.
-    proc.once('close', (code) => { if (this.proc === proc) this.onProcessExit(proc, code); });
-    return proc;
-  }
+    this.appliedModel = undefined;
+    this.appliedEffort = undefined;
 
-  private onStdout(chunk: string): void {
-    this.stdoutBuffer += chunk;
-    const lines = this.stdoutBuffer.split(/\r?\n/);
-    this.stdoutBuffer = lines.pop() ?? '';
-    for (const line of lines) this.onLine(line);
-  }
+    const init = await connection.initialize();
+    if (this.closed || this.connection !== connection) throw new Error('Antigravity session closed.');
+    this.supportsSystemPromptAppend = init.supportsSystemPromptAppend;
 
-  private onLine(line: string): void {
-    const event = parseAntigravityLine(line);
-    if (!event) return;
-    // `init` names the chat's conversation. A step may come from a subagent's
-    // own conversation, so it only fills an id the process has not named.
-    if (event.conversationId && (event.kind === 'init' || !this.conversationId)) {
-      this.adoptConversation(event.conversationId);
-    } else if (event.kind === 'step' && event.conversationId && this.conversationId && event.conversationId !== this.conversationId) {
-      this.recordSubagentConversation(event.conversationId);
+    const mcpServers = this.mcpServersForSession(this.windowId, this.attributionId);
+    const meta = this.supportsSystemPromptAppend
+      ? { _meta: { antigravity: { systemPrompt: { append: composeAgentRuntimeInstructions() } } } }
+      : {};
+
+    let rawSession: unknown;
+    if (this.conversationId && (init.supportsResumeSession || init.supportsLoadSession)) {
+      const method = init.supportsResumeSession ? 'session/resume' : 'session/load';
+      rawSession = await connection.rpc.request(method, {
+        sessionId: this.conversationId,
+        cwd: this.cwd!,
+        mcpServers,
+        ...meta,
+      });
+    } else {
+      rawSession = await connection.rpc.request('session/new', {
+        cwd: this.cwd!,
+        mcpServers,
+        ...meta,
+      });
     }
-    if (event.kind === 'init') this.onInit(event.model);
-    else if (event.kind === 'step') this.onStep(event);
-    else this.onResult(event);
+    if (this.closed || this.connection !== connection) throw new Error('Antigravity session closed.');
+
+    const parsed = parseAcpSessionResult(rawSession);
+    const sessionId = parsed.sessionId || this.conversationId || '';
+    if (!sessionId) throw new Error('Antigravity ACP returned no session id.');
+    this.acpSessionId = sessionId;
+    this.currentConfigOptions = parsed.configOptions;
+    this.appliedModel = parsed.currentModel;
+    this.appliedEffort = parsed.currentEffort;
+    this.adoptConversation(sessionId);
+
+    if (parsed.currentModel) {
+      this.activeModel = parsed.currentModel;
+      if (!this.selectedModel) rememberAgentDefaultModel('antigravity', parsed.currentModel);
+    }
+    if (parsed.models.length > 0) {
+      this.applyCatalogModels(parsed.models, parsed.currentModel);
+    } else if (parsed.currentModel && this.models.some((entry) => entry.id === parsed.currentModel)) {
+      this.send({ t: 'models', models: this.models, activeModel: parsed.currentModel });
+    }
+
+    // Keep ACP in `default` mode so StashBase receives `session/request_permission`
+    // callbacks for commands, external paths, sensitive reads, protected paths,
+    // and MCP calls, applying its own Auto/Turbo policy on top.
+    if (parsed.currentMode && parsed.currentMode !== 'default' && parsed.availableModes.includes('default')) {
+      const updated = await connection.rpc.request('session/set_config_option', {
+        sessionId,
+        configId: 'mode',
+        value: 'default',
+      });
+      this.absorbConfigUpdate(updated);
+    }
+
+    return { connection, sessionId };
+  }
+
+  private async syncSessionConfig(connection: AntigravityAcpConnection, sessionId: string): Promise<void> {
+    if (this.selectedModel && this.selectedModel !== this.appliedModel) {
+      const updated = await connection.rpc.request('session/set_config_option', {
+        sessionId,
+        configId: 'model',
+        value: this.selectedModel,
+      });
+      this.appliedModel = this.selectedModel;
+      this.activeModel = this.selectedModel;
+      this.absorbConfigUpdate(updated);
+    }
+    if (this.effort && this.effort !== this.appliedEffort) {
+      const effortOpt = this.currentConfigOptions.find((opt) => opt.category === 'thought_level' || opt.id === 'thought_level');
+      const supported = !effortOpt || effortOpt.options.length === 0
+        || effortOpt.options.some((opt) => opt.value.toLowerCase() === this.effort!.toLowerCase());
+      if (supported) {
+        try {
+          const updated = await connection.rpc.request('session/set_config_option', {
+            sessionId,
+            configId: effortOpt?.id || 'thought_level',
+            value: this.effort,
+          });
+          this.appliedEffort = this.effort;
+          this.absorbConfigUpdate(updated);
+        } catch (error) {
+          log.debug(`Antigravity thought_level ${this.effort} not applied: ${errorMessage(error)}`);
+        }
+      }
+    }
+  }
+
+  private absorbConfigUpdate(raw: unknown): void {
+    const parsed = parseAcpSessionResult(raw);
+    if (parsed.configOptions.length > 0) this.currentConfigOptions = parsed.configOptions;
+    if (parsed.currentModel) {
+      this.appliedModel = parsed.currentModel;
+      this.activeModel = parsed.currentModel;
+    }
+    if (parsed.currentEffort) this.appliedEffort = parsed.currentEffort;
   }
 
   private adoptConversation(id: string): void {
     if (this.conversationId === id) return;
-    if (this.conversationId) this.subagentConversations.clear();
     this.conversationId = id;
     this.send({ t: 'session-id', id });
     const title = nativeSessionTitle(this.turn?.titleHint || this.turn?.prompt || '');
     if (!this.resumed && title) this.send({ t: 'session-title', title });
   }
 
-  private recordSubagentConversation(id: string): void {
-    const trimmed = id.trim();
-    if (!trimmed || trimmed === this.conversationId || !isSafeConversationId(trimmed)) return;
-    if (this.subagentConversations.size >= MAX_SUBAGENT_CONVERSATIONS && !this.subagentConversations.has(trimmed)) return;
-    this.subagentConversations.add(trimmed);
-  }
-
-  private recordSubagentTool(name: string, parameters: JsonObject, output: string): void {
-    const tool = name.toLowerCase();
-    if (!SUBAGENT_TOOLS.has(tool)) return;
-    if (tool === 'send_message') {
-      const recipient = stringValue(parameters.Recipient ?? parameters.recipient);
-      if (recipient) this.recordSubagentConversation(recipient);
+  private onAcpNotification(method: string, params: JsonObject): void {
+    if (method !== 'session/update') return;
+    const notifSessionId = stringValue(params.sessionId ?? params.session_id);
+    if (notifSessionId && this.acpSessionId && notifSessionId !== this.acpSessionId) return;
+    const update = parseAcpSessionUpdate(params);
+    if (update.kind === 'ignored') return;
+    if (update.kind === 'config') {
+      if (update.configOptions.length > 0) this.currentConfigOptions = update.configOptions;
+      if (update.catalog.defaultModel) {
+        this.appliedModel = update.catalog.defaultModel;
+        this.activeModel = update.catalog.defaultModel;
+      }
+      if (update.catalog.currentEffort) this.appliedEffort = update.catalog.currentEffort;
       return;
     }
-    if (tool === 'manage_subagents') {
-      const rawIds = parameters.ConversationIds ?? parameters.conversationIds ?? parameters.conversation_ids;
-      if (Array.isArray(rawIds)) {
-        for (const entry of rawIds) {
-          if (typeof entry === 'string') this.recordSubagentConversation(entry);
-        }
-      }
-    }
-    for (const id of extractSubagentConversationIds(output)) {
-      this.recordSubagentConversation(id);
-    }
-  }
-
-  private onInit(model: string | undefined): void {
-    if (!model) return;
-    this.activeModel = model;
-    if (!this.selectedModel) rememberAgentDefaultModel('antigravity', model);
-    if (this.models.some((entry) => entry.id === model)) {
-      this.send({ t: 'models', models: this.models, activeModel: model });
-    }
-  }
-
-  private onStep(step: AntigravityStep): void {
     const turn = this.turn;
     if (!this.busy || !turn) return;
-    if (step.conversationId && step.conversationId === this.conversationId) {
-      const previous = turn.completionSteps.get(step.index);
-      turn.completionSteps.set(step.index, {
-        type: step.type,
-        state: step.state,
-        hasText: !!step.textDelta.trim() || previous?.hasText === true,
+    if (update.kind === 'text') {
+      turn.streamedText = true;
+      turn.assistantText += update.delta;
+      this.send({ t: 'text', delta: update.delta });
+      return;
+    }
+    if (update.kind === 'thinking') {
+      this.send({ t: 'thinking', delta: update.delta });
+      return;
+    }
+    if (update.kind === 'tool') {
+      this.onToolUpdate(turn, update.toolCall);
+    }
+  }
+
+  private onToolUpdate(turn: TurnState, toolCall: AcpToolCall): void {
+    const id = toolCall.toolCallId;
+    const classified = classifyAcpTool(toolCall);
+    const display = antigravityToolDisplay(toolCall, classified);
+    let tool = turn.tools.get(id);
+    if (!tool) {
+      this.flushAssistantText();
+      tool = { id, name: display.name, input: display.input, hasDiff: !!toolCall.diff, done: false };
+      turn.tools.set(id, tool);
+      this.send({ t: 'tool', id, name: tool.name, input: tool.input });
+    } else if (!tool.done && toolCall.diff && !tool.hasDiff) {
+      // Enrich the running tool row with ACP's structured diff before settling.
+      tool.name = display.name;
+      tool.input = display.input;
+      tool.hasDiff = true;
+      this.send({ t: 'tool', id, name: tool.name, input: tool.input });
+    }
+    if ((toolCall.status === 'completed' || toolCall.status === 'failed') && !tool.done) {
+      tool.done = true;
+      const isError = toolCall.status === 'failed';
+      const content = toolCall.output || (isError ? 'The tool failed.' : '');
+      this.send({ t: 'tool-result', id, content, isError });
+      turn.blocks.push({
+        kind: 'tool',
+        id,
+        name: tool.name,
+        input: tool.input,
+        status: isError ? 'error' : 'done',
+        ...(content ? { result: content } : {}),
       });
     }
-    if (step.type === 'error_message') {
-      turn.stepError = step.textDelta || step.tool?.error || turn.stepError;
-      return;
-    }
-    if (step.tool) {
-      if (step.state !== 'error' && !step.tool.error) {
-        this.recordSubagentTool(step.tool.name, step.state === 'done' ? step.tool.parameters : {}, step.tool.output);
-      }
-      const subagentConversation = step.conversationId && this.conversationId && step.conversationId !== this.conversationId
-        ? step.conversationId
-        : undefined;
-      const id = toolId(turn, step.index, subagentConversation);
-      let tool = turn.tools.get(id);
-      if (!tool) {
-        this.flushAssistantText();
-        const display = antigravityToolDisplay({ name: step.tool.name, args: step.tool.parameters });
-        tool = { id, name: display.name, input: display.input, done: false };
-        turn.tools.set(id, tool);
-        this.send({ t: 'tool', id, name: tool.name, input: tool.input });
-      }
-      if ((step.state === 'done' || step.state === 'error') && !tool.done) {
-        tool.done = true;
-        const isError = !!step.tool.error;
-        const content = step.tool.output || step.tool.error;
-        this.send({ t: 'tool-result', id, content, isError });
-        turn.blocks.push({ kind: 'tool', id, name: tool.name, input: tool.input, status: isError ? 'error' : 'done', ...(content ? { result: content } : {}) });
-      }
-      return;
-    }
-    if (step.type === 'user_input' || !step.textDelta) return;
-    turn.streamedText = true;
-    turn.assistantText += step.textDelta;
-    this.send({ t: 'text', delta: step.textDelta });
   }
 
-  private onResult(result: AntigravityResult): void {
+  private onPromptSettled(rawResult: unknown): void {
     const turn = this.turn;
     if (!this.busy || !turn) return;
-    if (this.interruptRequested || result.status === 'CANCELED' || result.status === 'INTERRUPTED') {
-      // A Stop the reader asked for is a normal end; one they did not ask for
-      // still stopped the turn before its answer.
+    const result = rawResult && typeof rawResult === 'object' ? rawResult as JsonObject : {};
+    const stopReason = stringValue(result.stopReason ?? result.stop_reason).toLowerCase();
+    if (this.interruptRequested || stopReason === 'cancelled') {
       const requested = this.interruptRequested;
-      const reason = result.error || 'Antigravity stopped the turn before it finished.';
+      const reason = 'Antigravity stopped the turn before it finished.';
       if (!requested) this.sendTurnError(reason);
       this.settleTurn(!requested, requested ? 'Stopped.' : `Stopped — ${reason}`);
-      if (requested) this.retireProcess('interrupted');
       return;
     }
-    const recoveredInterruption = result.conversationId === this.conversationId
-      && this.approvals.size === 0 && isRecoveredStreamInterruption(turn, result);
-    if (result.status === 'SUCCESS' || recoveredInterruption) {
-      if (recoveredInterruption) {
-        this.send({ t: 'notice', message: 'Antigravity reported a stream interruption, but confirmed this reply finished.' });
-      }
-      if (!turn.streamedText && result.response) {
-        turn.streamedText = true;
-        turn.assistantText += result.response;
-        this.send({ t: 'text', delta: result.response });
-      }
-      if (result.deniedActions.length) {
-        this.send({ t: 'notice', message: `Antigravity did not run: ${result.deniedActions.join(', ')}.` });
-      }
-      // The CLI can report success for a turn that produced nothing; that
-      // turn did not answer the reader.
-      if (!turn.streamedText && turn.tools.size === 0) {
-        const reason = turn.stepError || 'Antigravity ended the turn without a response. Try sending it again.';
-        this.sendTurnError(reason);
-        this.settleTurn(true, `Stopped — ${reason}`);
-        return;
-      }
-      this.settleTurn(false);
+    if (stopReason === 'refusal') {
+      const reason = 'Antigravity refused to complete this turn.';
+      this.sendTurnError(reason);
+      this.settleTurn(true, `Stopped — ${reason}`);
       return;
     }
-    const message = result.error || turn.stepError || antigravityErrorFromStderr(this.stderrTail)
-      || `Antigravity ended the turn with status ${result.status}.`;
-    this.sendTurnError(message);
-    this.settleTurn(true, `Stopped — ${message}`);
+    if (!turn.streamedText && turn.tools.size === 0) {
+      const reason = 'Antigravity ended the turn without a response. Try sending it again.';
+      this.sendTurnError(reason);
+      this.settleTurn(true, `Stopped — ${reason}`);
+      return;
+    }
+    this.settleTurn(false);
   }
 
-  private onProcessExit(proc: ChildProcessWithoutNullStreams, code: number | null, spawnError?: string): void {
-    const unterminated = this.stdoutBuffer;
-    this.stdoutBuffer = '';
-    if (unterminated.trim()) this.onLine(unterminated);
-    this.proc = null;
-    this.launchedWith = null;
-    void retireAgentProcess(proc, 'process_exit').catch(() => {});
-    this.denyPendingApprovals('The Antigravity process ended.');
+  // --- Bidirectional ACP permission handling ------------------------------
+
+  private async onAcpRequest(
+    connection: AntigravityAcpConnection,
+    request: { id: AcpRpcId; method: string; params: JsonObject },
+  ): Promise<void> {
+    if (request.method !== 'session/request_permission') {
+      connection.rpc.reject(request.id, `Unsupported ACP client method: ${request.method}`, -32601);
+      return;
+    }
+    const parsed = parseAcpPermissionRequest(request.params);
+    if (!parsed) {
+      this.observePermission('policy_deny');
+      connection.rpc.respond(request.id, selectAcpPermissionOutcome([], 'cancel'));
+      return;
+    }
+    if (this.closed || !this.busy || this.interruptRequested || !this.turn) {
+      this.observePermission('policy_deny');
+      connection.rpc.respond(request.id, selectAcpPermissionOutcome(parsed.options, 'deny'));
+      return;
+    }
+    if (parsed.sessionId && this.acpSessionId && parsed.sessionId !== this.acpSessionId) {
+      this.observePermission('policy_deny');
+      connection.rpc.respond(request.id, selectAcpPermissionOutcome(parsed.options, 'deny'));
+      return;
+    }
+
+    const [mode, project, turn] = [this.accessMode, this.cwd, this.turn];
+    const classified = classifyAcpTool(parsed.toolCall);
+    const display = antigravityToolDisplay(parsed.toolCall, classified);
+    const operation = agentToolOperation(display.name, display.input);
+
+    // Ensure the tool row exists with its permission diff if `tool_call` was not sent first.
+    if (parsed.toolCall.toolCallId && !turn.tools.has(parsed.toolCall.toolCallId)) {
+      this.flushAssistantText();
+      turn.tools.set(parsed.toolCall.toolCallId, {
+        id: parsed.toolCall.toolCallId,
+        name: display.name,
+        input: display.input,
+        hasDiff: !!parsed.toolCall.diff,
+        done: false,
+      });
+      this.send({ t: 'tool', id: parsed.toolCall.toolCallId, name: display.name, input: display.input });
+    }
+
+    const decision = await antigravityToolDecision(mode, classified, project);
+    const upgradedDuringCheck = mode === 'auto' && this.accessMode === 'turbo';
+    if (this.closed || this.connection !== connection || !this.busy || this.interruptRequested
+        || this.turn !== turn || this.cwd !== project
+        || (this.accessMode !== mode && !upgradedDuringCheck)) {
+      this.observePermission('policy_deny', mode, operation);
+      connection.rpc.respond(request.id, selectAcpPermissionOutcome(parsed.options, 'cancel'));
+      return;
+    }
+
+    if (decision === 'deny') {
+      this.observePermission('policy_deny', mode, operation);
+      connection.rpc.respond(request.id, selectAcpPermissionOutcome(parsed.options, 'deny'));
+      return;
+    }
+    if (decision === 'allow' || upgradedDuringCheck) {
+      this.observePermission('local_allow', this.accessMode, operation);
+      connection.rpc.respond(request.id, selectAcpPermissionOutcome(parsed.options, 'allow'));
+      return;
+    }
+
+    const sessionKey = antigravitySessionApprovalKey(classified, display.name, project);
+    if (this.approvals.isAllowed(sessionKey)) {
+      this.observePermission('local_allow', this.accessMode, operation);
+      connection.rpc.respond(request.id, selectAcpPermissionOutcome(parsed.options, 'allow'));
+      return;
+    }
+
+    const approvalId = `antigravity-${++this.approvalSequence}`;
+    const toolUseId = parsed.toolCall.toolCallId || approvalId;
+    let settled = false;
+    const finish = (
+      outcome: 'allow' | 'deny' | 'cancel',
+      observed: Parameters<typeof observeAgentPermission>[1]['decision'] = outcome === 'allow' ? 'card_allow' : 'card_deny',
+    ) => {
+      if (settled) return;
+      settled = true;
+      this.observePermission(observed, this.accessMode, operation);
+      if (this.connection === connection && !connection.rpc.isClosed()) {
+        connection.rpc.respond(request.id, selectAcpPermissionOutcome(parsed.options, outcome));
+      }
+    };
+
+    this.approvals.add(approvalId, {
+      rpcId: request.id,
+      toolUseId,
+      options: parsed.options,
+      sessionKey,
+      operation,
+      resolve: finish,
+    }, {
+      timeoutMs: APPROVAL_DEADLINE_MS,
+      onTimeout: () => finish('deny', 'review_timeout'),
+    });
+    if (!this.approvals.has(approvalId)) return;
+
+    this.observePermission('card_shown', this.accessMode, operation);
+    const approvalScopes: Array<'session'> = sessionKey ? ['session'] : [];
+    this.send({
+      t: 'permission',
+      id: approvalId,
+      toolUseId,
+      name: display.name,
+      title: antigravityApprovalTitle(classified, display),
+      input: display.input,
+      approvalScopes,
+    });
+  }
+
+  private observePermission(
+    decision: Parameters<typeof observeAgentPermission>[1]['decision'],
+    permissionMode: AgentAccessMode = this.accessMode,
+    operation?: ReturnType<typeof agentToolOperation>,
+  ): void {
+    observeAgentPermission(this.ws, {
+      runtime: 'antigravity',
+      decision,
+      permission_mode: permissionMode,
+      tool_operation: operation,
+    });
+  }
+
+  private onPermissionReply(msg: { [key: string]: unknown }): void {
+    if (msg.allow === true && msg.switchToTurbo === true) {
+      this.accessMode = 'turbo';
+      this.send({ t: 'access-mode', mode: 'turbo' });
+      this.approvals.switchToTurbo((entry) => entry.resolve('allow', 'local_allow'));
+      return;
+    }
+    const id = typeof msg.id === 'string' ? msg.id : '';
+    const pending = this.approvals.take(id);
+    if (!pending) return;
+    if (msg.allow === true) {
+      if (msg.scope === 'session') {
+        if (!pending.sessionKey) {
+          pending.resolve('deny', 'card_deny');
+          return;
+        }
+        this.approvals.grant(pending.sessionKey);
+      } else if (msg.scope !== undefined) {
+        pending.resolve('deny', 'card_deny');
+        return;
+      }
+      pending.resolve('allow', 'card_allow');
+    } else {
+      pending.resolve('deny', 'card_deny');
+    }
+  }
+
+  private cancelPendingApprovals(observed: Parameters<typeof observeAgentPermission>[1]['decision'] = 'card_deny'): void {
+    for (const pending of this.approvals.drain()) pending.resolve('cancel', observed);
+  }
+
+  // --- Lifecycle, Interrupt & Disposal ------------------------------------
+
+  private onConnectionExit(
+    connection: AntigravityAcpConnection,
+    detail: { code: number | null; stderr: string; spawnError?: string },
+  ): void {
+    if (this.connection !== connection) return;
+    this.connection = null;
+    this.acpSessionId = null;
+    void retireAgentProcess(connection.proc, 'process_exit').catch(() => {});
+    this.cancelPendingApprovals('card_deny');
     if (!this.busy || this.closed) return;
     if (this.interruptRequested) {
       this.settleTurn(false, 'Stopped.');
       return;
     }
-    const message = spawnError
-      || antigravityErrorFromStderr(this.stderrTail)
-      || this.turn?.stepError
-      || lastLines(this.stderrTail)
-      || `Antigravity exited unexpectedly (code ${code ?? 'unknown'}).`;
+    const message = detail.spawnError
+      || antigravityErrorFromStderr(detail.stderr)
+      || lastLines(detail.stderr)
+      || `Antigravity exited unexpectedly (code ${detail.code ?? 'unknown'}).`;
     this.sendTurnError(message);
     this.settleTurn(true, `Stopped — ${message}`);
   }
@@ -591,25 +806,28 @@ export class AntigravitySession extends AgentSessionBase {
   private interrupt(): void {
     if (!this.busy || this.interruptRequested) return;
     this.interruptRequested = true;
-    this.denyPendingApprovals('The reader stopped this turn.');
-    const proc = this.proc;
-    if (!proc) return; // The turn settles once its process start returns.
-    try { proc.kill('SIGINT'); } catch { /* already gone */ }
+    this.cancelPendingApprovals('card_deny');
+    const connection = this.connection;
+    const sessionId = this.acpSessionId;
+    if (!connection || !sessionId) return;
+    connection.rpc.notify('session/cancel', { sessionId });
     this.interruptTimer = setTimeout(() => {
       this.interruptTimer = null;
-      if (this.busy && this.interruptRequested && this.proc === proc) this.retireProcess('interrupted');
+      if (this.busy && this.interruptRequested && this.connection === connection) {
+        this.retireConnection('interrupted');
+      }
     }, INTERRUPT_GRACE_MS);
     this.interruptTimer.unref?.();
   }
 
-  /** Retire the live process; a turn it was running settles as stopped. */
-  private retireProcess(reason: AgentStopReason = 'configuration_changed'): void {
-    const proc = this.proc;
-    this.proc = null;
-    this.launchedWith = null;
-    if (!proc) return;
-    try { proc.stdin.end(); } catch { /* already closed */ }
-    this.retirement = retireAgentProcess(proc, reason).catch(() => {});
+  private retireConnection(reason: AgentStopReason = 'configuration_changed'): void {
+    const connection = this.connection;
+    this.connection = null;
+    this.acpSessionId = null;
+    if (!connection) return;
+    connection.close();
+    try { connection.proc.stdin.end(); } catch { /* already closed */ }
+    this.retirement = retireAgentProcess(connection.proc, reason).catch(() => {});
     if (this.busy && this.interruptRequested) this.settleTurn(false, 'Stopped.');
   }
 
@@ -620,13 +838,10 @@ export class AntigravitySession extends AgentSessionBase {
     this.turn = null;
     this.interruptRequested = false;
     if (this.interruptTimer) { clearTimeout(this.interruptTimer); this.interruptTimer = null; }
-    this.denyPendingApprovals('The turn ended.');
+    this.cancelPendingApprovals('card_deny');
     if (turn) {
-      if (notice) {
-        this.recordStoppedTurn(turn, notice);
-      } else {
-        this.recordTurn(turn);
-      }
+      if (notice) this.recordStoppedTurn(turn, notice);
+      else this.recordTurn(turn);
     }
     this.send({ t: 'turn-end', isError });
   }
@@ -672,8 +887,6 @@ export class AntigravitySession extends AgentSessionBase {
           await this.history.appendTurn(next.id, next.folder, next.blocks, next.title);
           this.pendingHistoryTurns.shift();
         } catch (error) {
-          // Retain the failed turn at the head of the queue so a subsequent
-          // turn retries it in order; appendTurn deduplicates by block id.
           log.warn(`could not record Antigravity turn for ${next.id}:`, error);
           return;
         }
@@ -683,204 +896,14 @@ export class AntigravitySession extends AgentSessionBase {
     });
   }
 
-  // --- Approval gate (PreToolUse hook) ----------------------------------
-
-  /** Decide one tool call Antigravity is about to make. Reads pass, the mode
-   * settles what it can, and the rest waits for the reader's answer. */
-  async reviewToolCall(payload: unknown, signal: AbortSignal): Promise<AntigravityHookDecision> {
-    const observe = (
-      decision: Parameters<typeof observeAgentPermission>[1]['decision'],
-      permissionMode = this.accessMode,
-      operation?: ReturnType<typeof agentToolOperation>,
-    ) => observeAgentPermission(this.ws, {
-      runtime: 'antigravity',
-      decision,
-      permission_mode: permissionMode,
-      tool_operation: operation,
-    });
-    if (this.closed) {
-      observe('policy_deny');
-      return { decision: 'deny', reason: 'This StashBase chat has ended.' };
-    }
-    if (signal.aborted) {
-      observe('card_deny');
-      return { decision: 'deny', reason: 'The approval request was withdrawn.' };
-    }
-    const hook = objectValue(payload);
-    const conversation = stringValue(hook.conversationId) || stringValue(hook.conversation_id);
-    const [mode, project, turn, rootConversation] = [this.accessMode, this.cwd, this.turn, this.conversationId];
-    if (!this.busy || this.interruptRequested || !turn) {
-      observe('policy_deny', mode);
-      return { decision: 'deny', reason: 'No turn is running in this StashBase chat.' };
-    }
-    if (conversation && rootConversation && !this.ownsConversationSync(conversation, hook)) {
-      if (!await this.ownsConversationFromTranscript(conversation, hook)) {
-        observe('policy_deny', mode);
-        return { decision: 'deny', reason: 'This action does not belong to the StashBase chat that started Antigravity.' };
-      }
-      if (signal.aborted) {
-        observe('card_deny', mode);
-        return { decision: 'deny', reason: 'The approval request was withdrawn.' };
-      }
-      const upgradedToTurbo = mode === 'auto' && this.accessMode === 'turbo';
-      if (this.closed || !this.busy || this.interruptRequested || this.turn !== turn
-          || this.cwd !== project || (this.accessMode !== mode && !upgradedToTurbo) || this.conversationId !== rootConversation) {
-        observe('policy_deny', mode);
-        return { decision: 'deny', reason: 'The StashBase chat changed while checking this action.' };
-      }
-    }
-    const call = objectValue(hook.toolCall ?? hook.tool_call);
-    const name = stringValue(call.name);
-    if (!name) {
-      observe('policy_deny', mode);
-      return { decision: 'deny', reason: 'StashBase could not identify this action.' };
-    }
-    const args = objectValue(call.args ?? call.arguments);
-    const display = antigravityToolDisplay({ name, args });
-    const operation = agentToolOperation(display.name, display.input);
-    const classified = classifyAntigravityTool({ name, args });
-    const checkedMode = this.accessMode;
-    const assessment = antigravityToolDecision(checkedMode, classified, project);
-    const decision = typeof assessment === 'string' ? assessment : await assessment;
-    if (signal.aborted) {
-      observe('card_deny', checkedMode, operation);
-      return { decision: 'deny', reason: 'The approval request was withdrawn.' };
-    }
-    const upgradedDuringCheck = checkedMode === 'auto' && this.accessMode === 'turbo';
-    if (this.closed || !this.busy || this.interruptRequested || this.turn !== turn
-        || this.cwd !== project || (this.accessMode !== checkedMode && !upgradedDuringCheck)) {
-      observe('policy_deny', checkedMode, operation);
-      return { decision: 'deny', reason: 'The StashBase chat changed while checking this action.' };
-    }
-    if (decision === 'deny') {
-      observe('policy_deny', checkedMode, operation);
-      return {
-        decision: 'deny',
-        reason: 'This workspace directory is protected in StashBase and cannot be modified.',
-      };
-    }
-    if (decision === 'allow' || upgradedDuringCheck) {
-      observe('local_allow', this.accessMode, operation);
-      this.recordSubagentTool(name, args, '');
-      return { decision: 'allow' };
-    }
-    const sessionKey = antigravitySessionApprovalKey(classified, display.name, project);
-    if (this.approvals.isAllowed(sessionKey)) {
-      observe('local_allow', this.accessMode, operation);
-      this.recordSubagentTool(name, args, '');
-      return { decision: 'allow' };
-    }
-    const subagentConversation = conversation && rootConversation && conversation !== rootConversation
-      ? conversation
-      : undefined;
-    const stepIndex = typeof hook.stepIdx === 'number' ? hook.stepIdx : typeof hook.step_idx === 'number' ? hook.step_idx : null;
-    const approvalId = `antigravity-${++this.approvalSequence}`;
-    const toolUseId = stepIndex !== null && this.turn ? toolId(this.turn, stepIndex, subagentConversation) : approvalId;
-    return new Promise<AntigravityHookDecision>((resolve) => {
-      let settled = false;
-      const finish = (
-        result: AntigravityHookDecision,
-        observedDecision: Parameters<typeof observeAgentPermission>[1]['decision'] = result.decision === 'allow' ? 'card_allow' : 'card_deny',
-      ) => {
-        if (settled) return;
-        settled = true;
-        observe(observedDecision, this.accessMode, operation);
-        if (result.decision === 'allow') this.recordSubagentTool(name, args, '');
-        resolve(result);
-      };
-      this.approvals.add(approvalId, {
-        toolUseId,
-        sessionKey,
-        resolve: (result) => finish(result),
-      }, {
-        signal,
-        timeoutMs: APPROVAL_DEADLINE_MS,
-        onAbort: () => finish({ decision: 'deny', reason: 'The approval request was withdrawn.' }, 'card_deny'),
-        onTimeout: () => finish({ decision: 'deny', reason: 'No one answered the approval request in time.' }, 'review_timeout'),
-      });
-      if (!this.approvals.has(approvalId)) return;
-      observe('card_shown', this.accessMode, operation);
-      const approvalScopes: Array<'session'> = sessionKey ? ['session'] : [];
-      this.send({
-        t: 'permission',
-        id: approvalId,
-        toolUseId,
-        name: display.name,
-        title: antigravityApprovalTitle(classified, display),
-        input: display.input,
-        approvalScopes,
-      });
-    });
+  private formatFailureMessage(error: unknown): string {
+    const base = errorMessage(error);
+    if (base && base !== 'Antigravity ACP connection closed.') return base;
+    const stderr = this.connection?.stderr() ?? '';
+    return antigravityErrorFromStderr(stderr) || lastLines(stderr) || base || 'Antigravity failed to run this turn.';
   }
-
-  private ownsConversationSync(conversation: string, hook: JsonObject): boolean {
-    const root = this.conversationId;
-    if (!root || conversation === root || this.subagentConversations.has(conversation)) return true;
-    const lineage = [
-      stringValue(hook.rootConversationId) || stringValue(hook.root_conversation_id),
-      stringValue(hook.parentConversationId) || stringValue(hook.parent_conversation_id),
-    ].filter(Boolean);
-    if (lineage.some((id) => id === root || this.subagentConversations.has(id))) {
-      this.recordSubagentConversation(conversation);
-      return true;
-    }
-    return false;
-  }
-
-  private async ownsConversationFromTranscript(conversation: string, hook: JsonObject): Promise<boolean> {
-    const root = this.conversationId;
-    const transcriptPath = stringValue(hook.transcriptPath) || stringValue(hook.transcript_path);
-    if (!root || !transcriptPath) return false;
-    const parents = [root, ...this.subagentConversations].slice(0, MAX_TRANSCRIPT_PARENTS);
-    for (const parent of parents) {
-      const sibling = siblingTranscriptPath(transcriptPath, conversation, parent);
-      if (!sibling) continue;
-      if (await transcriptReferencesSubagent(sibling, conversation)) {
-        this.recordSubagentConversation(conversation);
-        return true;
-      }
-      if (this.subagentConversations.has(conversation)) return true;
-    }
-    return false;
-  }
-
-  private onPermissionReply(msg: { [key: string]: unknown }): void {
-    if (msg.allow === true && msg.switchToTurbo === true) {
-      this.accessMode = 'turbo';
-      this.send({ t: 'access-mode', mode: 'turbo' });
-      this.approvals.switchToTurbo((entry) => entry.resolve({ decision: 'allow' }));
-      return;
-    }
-    const id = typeof msg.id === 'string' ? msg.id : '';
-    const pending = this.approvals.take(id);
-    if (!pending) return;
-    if (msg.allow === true) {
-      if (msg.scope === 'session') {
-        if (!pending.sessionKey) {
-          pending.resolve({ decision: 'deny', reason: 'This action does not support that approval scope.' });
-          return;
-        }
-        this.approvals.grant(pending.sessionKey);
-      } else if (msg.scope !== undefined) {
-        pending.resolve({ decision: 'deny', reason: 'This action does not support that approval scope.' });
-        return;
-      }
-      pending.resolve({ decision: 'allow' });
-    } else {
-      pending.resolve({ decision: 'deny', reason: 'The reader declined this action.' });
-    }
-  }
-
-  private denyPendingApprovals(reason: string): void {
-    for (const pending of this.approvals.drain()) pending.resolve({ decision: 'deny', reason });
-  }
-
-  // --- Events -------------------------------------------------------------
 
   protected override sendTurnError(message: string, cause?: unknown): void {
-    // A model the runtime refuses (an entitlement or catalog change since the
-    // list was read) must not fail every later turn: the next one runs on the
-    // runtime default, as the picker now says.
     if (this.selectedModel && isModelSelectionError(message)) {
       this.selectedModel = undefined;
       this.send({
@@ -905,26 +928,33 @@ export class AntigravitySession extends AgentSessionBase {
     this.busy = false;
     this.turn = null;
     this.interruptRequested = false;
-    this.subagentConversations.clear();
     if (this.interruptTimer) { clearTimeout(this.interruptTimer); this.interruptTimer = null; }
-    antigravitySessions.delete(this.attributionId);
     this.onDispose?.(this);
-    this.denyPendingApprovals('This StashBase chat has ended.');
-    const proc = this.proc;
-    this.proc = null;
-    if (proc) void retireAgentProcess(proc, termination?.kind === 'scope-removed' ? 'scope_removed' : 'session_closed').catch(() => {});
+    this.cancelPendingApprovals('card_deny');
+    const connection = this.connection;
+    const sessionId = this.acpSessionId;
+    this.connection = null;
+    this.acpSessionId = null;
+    if (connection) {
+      if (sessionId && !connection.rpc.isClosed()) {
+        connection.rpc.notify('session/close', { sessionId });
+      }
+      connection.close();
+      try { connection.proc.stdin.end(); } catch { /* already closed */ }
+      void retireAgentProcess(
+        connection.proc,
+        termination?.kind === 'scope-removed' ? 'scope_removed' : 'session_closed',
+      ).catch(() => {});
+    }
     this.closeSessionSocket();
   }
 }
 
-/** Where a chat's model list comes from: what the runtime listing remembers,
- * and a read of `agy` itself. */
 export interface AntigravityCatalogSource {
   remembered(): AgentModel[];
   fresh(): Promise<AgentModel[]>;
 }
 
-/** Chats opened within a minute of each other share one `agy` read. */
 const CATALOG_REFRESH_MS = 60_000;
 
 const rememberedThenFreshCatalog: AntigravityCatalogSource = {
@@ -933,12 +963,6 @@ const rememberedThenFreshCatalog: AntigravityCatalogSource = {
 };
 
 const sessions = liveSessionSet<AntigravitySession>();
-const antigravitySessions = new Map<string, AntigravitySession>();
-
-/** The live Antigravity chat a hook request names by its attribution id. */
-export function antigravitySessionForHook(attributionId: string | null | undefined): AntigravitySession | null {
-  return typeof attributionId === 'string' ? antigravitySessions.get(attributionId.trim()) ?? null : null;
-}
 
 export function attachAntigravityWebSocket(ws: AgentRuntimeSocket, options: AgentConnectionOptions): void {
   const session = new AntigravitySession(
@@ -949,8 +973,5 @@ export function attachAntigravityWebSocket(ws: AgentRuntimeSocket, options: Agen
   session.begin();
 }
 
-/** Kill live Antigravity sessions (optionally for one window). */
 export const killActiveAntigravity = sessions.killWindow;
-
-/** Kill the live Antigravity sessions bound to one member folder. */
 export const killAntigravitySessionsForFolder = sessions.killFolder;
