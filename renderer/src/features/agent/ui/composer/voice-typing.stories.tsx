@@ -1,6 +1,7 @@
 import type { Meta, StoryObj } from '@storybook/react-vite';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { useEffect, useMemo } from 'react';
+import { expect, waitFor, within } from 'storybook/test';
 
 import { InputMessage, type InputMessageEditorContext } from '@/components/ui/input-message';
 import type { SpeechRecording, VoiceTypingPorts } from '@/features/agent/application/speech-port';
@@ -106,9 +107,46 @@ const meta = {
 } satisfies Meta<typeof VoicePreview>;
 export default meta;
 type Story = StoryObj<typeof meta>;
-export const Recording: Story = {};
-export const Starting: Story = { args: { phase: 'starting' } };
-export const Processing: Story = { args: { phase: 'processing' } };
-export const Recovery: Story = { args: { phase: 'failed' } };
-export const Ready: Story = { args: { phase: 'idle' } };
-export const ModelNotReady: Story = { args: { phase: 'idle', modelReady: false } };
+export const Recording: Story = {
+  play: async ({ canvasElement }) => {
+    await within(canvasElement).findByText('Recording');
+  },
+};
+export const Starting: Story = {
+  args: { phase: 'starting' },
+  play: async ({ canvasElement }) => {
+    await within(canvasElement).findByText('Starting microphone…');
+  },
+};
+export const Processing: Story = {
+  args: { phase: 'processing' },
+  play: async ({ canvasElement }) => {
+    await within(canvasElement).findByRole('button', { name: 'Cancel' });
+    await within(canvasElement).findByText('Transcribing…');
+  },
+};
+export const Recovery: Story = {
+  args: { phase: 'failed' },
+  play: async ({ canvasElement }) => {
+    await within(canvasElement).findByRole('button', { name: 'Retry transcription' });
+    await within(canvasElement).findByText('Recording needs attention');
+  },
+};
+export const Ready: Story = {
+  args: { phase: 'idle' },
+  play: async ({ canvasElement }) => {
+    await waitFor(() => {
+      const mic = within(canvasElement).getByRole('button', { name: 'Dictate in English' });
+      expect((mic as HTMLButtonElement).disabled).toBe(false);
+    });
+  },
+};
+export const ModelNotReady: Story = {
+  args: { phase: 'idle', modelReady: false },
+  play: async ({ canvasElement }) => {
+    await waitFor(() => {
+      const mic = within(canvasElement).getByRole('button', { name: 'Dictate in English' });
+      expect((mic as HTMLButtonElement).disabled).toBe(false);
+    });
+  },
+};

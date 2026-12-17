@@ -266,6 +266,7 @@ export function VoiceTypingControls({ voice }: { voice: VoiceTypingRuntime }) {
       <div className="ml-auto flex max-w-full flex-wrap items-center justify-end gap-2">
         {recording ? (
           <Button
+            key="stop"
             ref={stopButton}
             aria-label="Stop recording"
             size="icon-compact"
@@ -275,12 +276,22 @@ export function VoiceTypingControls({ voice }: { voice: VoiceTypingRuntime }) {
             <Square fill="currentColor" />
           </Button>
         ) : state.phase === 'processing' ? (
-          <Button size="compact" variant="tertiary" onClick={() => void voice.cancel()}>
+          <Button
+            key="cancel"
+            size="compact"
+            variant="tertiary"
+            onClick={() => void voice.cancel()}
+          >
             Cancel
           </Button>
         ) : (
           <>
-            <Button size="compact" variant="tertiary" onClick={() => void voice.retry()}>
+            <Button
+              key="retry"
+              size="compact"
+              variant="tertiary"
+              onClick={() => void voice.retry()}
+            >
               Retry transcription
             </Button>
             {state.completedText && (
