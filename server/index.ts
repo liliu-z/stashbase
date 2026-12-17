@@ -51,6 +51,8 @@ import { mount as mountWindowContextRoutes } from './routes/window-context.ts';
 import { mount as mountExternalFileRoutes } from './routes/external-files.ts';
 import { externalFileRegistrationToken } from './external-files.ts';
 import { mountInternalShutdownRoute } from './routes/internal-shutdown.ts';
+import { mountInternalPowerLifecycleRoute } from './routes/internal-power-lifecycle.ts';
+import { powerLifecycle, startPowerWakeMonitor } from './power-lifecycle.ts';
 import { mount as mountProjectRoutes } from './routes/project.ts';
 import { mount as mountGalleryRoutes } from './routes/gallery.ts';
 import { mount as mountTelemetryRoutes } from './routes/telemetry.ts';
@@ -223,6 +225,10 @@ app.get('/api/health', (_req, res) => {
 mountInternalShutdownRoute(app, {
   token: process.env.STASHBASE_SHUTDOWN_TOKEN ?? '',
   shutdown: (reason) => { void shutdown(reason); },
+});
+mountInternalPowerLifecycleRoute(app, {
+  token: process.env.STASHBASE_SHUTDOWN_TOKEN ?? '',
+  record: (stage) => { powerLifecycle.record(stage); },
 });
 
 // Static layer is mounted before the API routes for renderer bundle
@@ -540,9 +546,11 @@ server.on('upgrade', createWebSocketUpgradeHandler({
 // hard ceiling so a stuck close can't keep us pinned.
 
 let shuttingDown = false;
+const stopPowerWakeMonitor = startPowerWakeMonitor(powerLifecycle);
 async function shutdown(reason: string): Promise<void> {
   if (shuttingDown) return;
   shuttingDown = true;
+  stopPowerWakeMonitor();
   flushAllPreparationWavesOnShutdown();
   telemetry.close(reason === 'app_update' ? 'app_update' : reason === 'app_shutdown' ? 'app_shutdown' : 'host_shutdown');
   log.info(`shutdown: ${reason}`);

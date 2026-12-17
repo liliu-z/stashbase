@@ -350,10 +350,25 @@ function createServerHost({
     });
   }
 
+  function notifyPowerLifecycle(stage) {
+    if (stage !== 'suspend' && stage !== 'resume') return Promise.resolve({ reachable: false });
+    const body = JSON.stringify({ stage });
+    return requestJson(currentPort, '/api/internal/power-lifecycle', 1000, {
+      method: 'POST',
+      headers: {
+        'content-length': Buffer.byteLength(body),
+        'content-type': 'application/json',
+        'x-stashbase-shutdown-token': shutdownToken,
+      },
+      body,
+    }).catch(() => ({ reachable: false }));
+  }
+
   return {
     ensureServer,
     getServerLogPath,
     handleWillQuit,
+    notifyPowerLifecycle,
     serverUrl,
     getPort: () => currentPort,
     getHostInstanceId: () => hostInstanceId,

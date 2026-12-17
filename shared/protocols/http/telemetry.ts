@@ -21,7 +21,7 @@ export const processTerminationSchema = z.object({
   fallback_error: diagnostic.optional(),
 }).strict();
 export const agentTurnStageSchema = z.enum(['preparing', 'host_accepted', 'runtime_dispatched', 'model_request_started', 'response_started', 'waiting_permission', 'tool_running']);
-const agentTurnReasonSchema = z.enum(['completed', 'runtime_error', 'user_cancelled', 'context_invalid', 'connection_lost', 'session_closed', 'scope_removed', 'app_shutdown', 'host_shutdown', 'app_update', 'host_restarted']);
+const agentTurnReasonSchema = z.enum(['completed', 'runtime_error', 'user_cancelled', 'context_invalid', 'connection_lost', 'system_suspended', 'session_closed', 'scope_removed', 'app_shutdown', 'host_shutdown', 'app_update', 'host_restarted']);
 export type AgentTurnStage = z.infer<typeof agentTurnStageSchema>;
 export const AGENT_TOOL_RESULT_LIMIT = 1000;
 const agentToolCategorySchema = z.enum(['read', 'write', 'shell', 'search', 'agent', 'other']);
@@ -106,7 +106,7 @@ export const diagnosticContextSchema = z.object({
   tool_failure_kind: z.enum(['not_found', 'permission_denied', 'invalid_arguments', 'timeout', 'path_rejected', 'edit_mismatch', 'edit_ambiguous', 'version_conflict', 'unsupported_file', 'conversion_unavailable', 'cancelled', 'command_failed', 'unknown']).optional(),
   close_code: z.number().int().min(0).max(65535).optional(), was_clean: z.boolean().optional(),
   close_initiator: z.enum(['client', 'server', 'unknown']).optional(),
-  close_reason: z.enum(['client_close', 'socket_closed', 'socket_error', 'socket_replaced', 'process_exit', 'session_disposed', 'scope_removed', 'rpc_timeout']).optional(),
+  close_reason: z.enum(['client_close', 'socket_closed', 'socket_error', 'socket_replaced', 'system_suspended', 'process_exit', 'session_disposed', 'scope_removed', 'rpc_timeout']).optional(),
   process_start_id: z.string().uuid().optional(), process_generation: z.number().int().positive().optional(),
   pending_rpc_methods: z.array(z.string().max(100)).max(20).optional(),
   probe_count: z.number().int().nonnegative().optional(), probe_duration_ms: z.number().nonnegative().optional(),

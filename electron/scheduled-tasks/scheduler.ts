@@ -89,6 +89,7 @@ export interface SchedulerDependencies {
   server: ScheduleServer;
   /** True while nothing may run, such as during an update install. */
   paused?(): boolean;
+  onActiveChanged?(active: boolean): void;
   onDiagnostic?(error: unknown, action: string, severity?: 'warning'): void;
   now?(): Date;
   setTimer?(callback: () => void, ms: number): unknown;
@@ -100,6 +101,7 @@ export interface SchedulerDependencies {
 export function createScheduledTaskScheduler({
   server,
   paused = () => false,
+  onActiveChanged = () => {},
   onDiagnostic = () => {},
   now = () => new Date(),
   setTimer = (callback, ms) => setTimeout(callback, ms),
@@ -111,7 +113,16 @@ export function createScheduledTaskScheduler({
   let disposed = false;
   let checking: Promise<void> | null = null;
   let listFailures = 0;
+  let serverHasActiveRuns = false;
+  let reportedActive = false;
   const running = new Set<string>();
+
+  function syncActive() {
+    const next = !disposed && (running.size > 0 || serverHasActiveRuns);
+    if (next === reportedActive) return;
+    reportedActive = next;
+    onActiveChanged(next);
+  }
 
   function blockReason(): string | null {
     if (disposed) return 'StashBase is closing.';
@@ -141,18 +152,22 @@ export function createScheduledTaskScheduler({
     const key = `${folderPath}\u0000${taskId}`;
     if (running.has(key)) return { reason: 'This task is already running.', status: 'failed' };
     running.add(key);
+    syncActive();
     try {
-      return await server.execute({
+      const outcome = await server.execute({
         folderPath,
         taskId,
         trigger,
         ...(options.occurrence ? { occurrence: options.occurrence.toISOString() } : {}),
       });
+      if (outcome.status === 'sent') serverHasActiveRuns = true;
+      return outcome;
     } catch (error) {
       onDiagnostic(error, 'execute');
       return { reason: 'StashBase could not start this run.', status: 'failed' };
     } finally {
       running.delete(key);
+      syncActive();
     }
   }
 
@@ -163,6 +178,10 @@ export function createScheduledTaskScheduler({
       projects = await server.listProjects();
     } catch (error) {
       if (listFailures++ === 0) onDiagnostic(error, 'list');
+      if (listFailures >= 2) {
+        serverHasActiveRuns = false;
+        syncActive();
+      }
       return;
     }
     if (listFailures > 1) {
@@ -173,6 +192,10 @@ export function createScheduledTaskScheduler({
       );
     }
     listFailures = 0;
+    serverHasActiveRuns = projects.some((project) =>
+      project.tasks.some((task) => task.runs.some((entry) => entry.status === 'running' || entry.status === 'sent')),
+    );
+    syncActive();
     for (const project of projects) {
       for (const task of project.tasks) {
         if (disposed || paused()) return;
@@ -209,6 +232,8 @@ export function createScheduledTaskScheduler({
     },
     dispose() {
       disposed = true;
+      serverHasActiveRuns = false;
+      syncActive();
       if (timer !== null) {
         clearTimer(timer);
         timer = null;

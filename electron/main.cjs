@@ -9,7 +9,7 @@
  * bundled, typed preload bridge.
  */
 
-const { app, BrowserWindow, dialog, ipcMain, Menu, Notification, Tray, nativeImage, nativeTheme, net, powerMonitor, protocol, session, shell } = require('electron');
+const { app, BrowserWindow, dialog, ipcMain, Menu, Notification, Tray, nativeImage, nativeTheme, net, powerMonitor, powerSaveBlocker, protocol, session, shell } = require('electron');
 const { autoUpdater } = require('electron-updater');
 const { installUpdateRequestTimeout } = require('./updates/network-timeout.cjs');
 const crypto = require('node:crypto');
@@ -22,6 +22,7 @@ const {
   requestJson,
 } = require('./main-probe.cjs');
 const { createAppLifecycleGate } = require('./app-lifecycle-gate.cjs');
+const { createPowerSleepBlocker } = require('./power-sleep-blocker.cjs');
 const { createDeepLinkController } = require('./deep-links.cjs');
 const { createServerHost } = require('./server-host.cjs');
 const { createUpdateInstaller } = require('./update-install-strategy.cjs');
@@ -103,6 +104,10 @@ let replacementAppearance = null;
 let replacementEditableContextMenu = null;
 let replacementUpdates = null;
 let scheduledTaskScheduler = null;
+const sleepBlocker = createPowerSleepBlocker({
+  powerSaveBlocker,
+  report: (error) => console.warn('[electron] Power save blocker unavailable', error),
+});
 let desktopUpdateWindows = null;
 const lifecycleGate = createAppLifecycleGate({
   isUpdateActive: () => desktopUpdateWindows?.isActive() === true,
@@ -247,6 +252,7 @@ function installReplacementBoundary() {
       openApp: () => { if (!focusLastMainWindow()) void initialWindowFlight.run(); },
       report: (error) => console.warn('[electron] Desktop status indicator unavailable', error),
     }),
+    onActivityChanged: ({ working }) => { sleepBlocker.setActive('agent-sessions', working > 0); },
     isAppFocused: () => BrowserWindow.getFocusedWindow() !== null,
     createNotification: nativeNotifications.create,
   });
@@ -391,6 +397,7 @@ function installReplacementBoundary() {
     server: createScheduleServer(serverUrl),
     // An update install or app quit closes every window; nothing new starts meanwhile.
     paused: () => lifecycleGate.isSchedulerPaused(),
+    onActiveChanged: (active) => { sleepBlocker.setActive('scheduled-tasks', active); },
     onDiagnostic: (error, action, severity) => nativeDiagnostics.record(error, 'scheduled-task', { action, process: 'electron-main' }, severity),
   });
   replacementBoundaryInstalled = true;
@@ -782,6 +789,7 @@ if (!hasSingleInstanceLock) {
     }
     attachPowerDiagnostics(powerMonitor, { appSessionId, hostInstanceId: () => serverHost.getHostInstanceId(),
       record: (...args) => nativeDiagnostics.record(...args) });
+    powerMonitor.on('suspend', () => { void serverHost.notifyPowerLifecycle('suspend'); });
     installReplacementBoundary();
     syncRequestAuthorization();
     installApplicationMenu();
@@ -791,6 +799,7 @@ if (!hasSingleInstanceLock) {
       void desktopUpdates.checkOnActivity();
     });
     powerMonitor.on('resume', () => {
+      void serverHost.notifyPowerLifecycle('resume');
       void desktopUpdates.checkOnActivity();
       void scheduledTaskScheduler?.check();
     });
@@ -830,4 +839,5 @@ app.on('will-quit', (event) => {
 app.on('quit', () => {
   desktopUpdates.dispose();
   scheduledTaskScheduler?.dispose();
+  sleepBlocker.dispose();
 });

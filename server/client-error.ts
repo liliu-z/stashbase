@@ -1,7 +1,8 @@
 import os from 'node:os';
 import { diagnosticText } from '../shared/protocols/diagnostics.ts';
-import { boundedDiagnosticContext, diagnosticContextSchema } from '../shared/protocols/http/telemetry.ts';
+import { boundedDiagnosticContext, diagnosticContextSchema, type DiagnosticContext } from '../shared/protocols/http/telemetry.ts';
 import type { RequestHandler } from 'express';
+import { powerLifecycle } from './power-lifecycle.ts';
 import { telemetry } from './telemetry.ts';
 import { validHttpRequestId } from '../shared/protocols/http/request-diagnostics.ts';
 
@@ -60,15 +61,24 @@ export function prepareClientErrorLog(
   }
 }
 
+function isSuspendTransportDisconnect(operation: string, context: DiagnosticContext | undefined): boolean {
+  if (!powerLifecycle.isSuspendWindow()) return false;
+  if (operation === 'http-transport') return true;
+  return operation === 'agent-connection' && context?.close_reason === 'socket_closed' && context.was_clean === false;
+}
+
 export function createClientErrorHandler(logger: ClientErrorLogger): RequestHandler {
   return (req, res) => {
     const body = req.body && typeof req.body === 'object' ? req.body as Record<string, unknown> : {};
     const operation = ['render', 'uncaught', 'unhandled-rejection', 'http-transport', 'http-response', 'startup', 'native', 'agent-connection', 'folder-picker', 'app-update', 'upload', 'attachment', 'docx-preview', 'pdf-preview', 'resource', 'workspace-session', 'project-lifecycle'].includes(String(body.operation))
       ? String(body.operation) : 'render';
     const context = diagnosticContextSchema.safeParse(boundedDiagnosticContext(body.context));
-    telemetry.captureError(body, { source: 'renderer', operation,
-      ...(validHttpRequestId(body.request_id) ? { request_id: body.request_id } : {}),
-      ...(context.success && context.data.turn_id ? { turn_id: context.data.turn_id } : {}), ...(context.success ? { context: context.data } : {}) });
+    const parsedContext = context.success ? context.data : undefined;
+    if (!isSuspendTransportDisconnect(operation, parsedContext)) {
+      telemetry.captureError(body, { source: 'renderer', operation,
+        ...(validHttpRequestId(body.request_id) ? { request_id: body.request_id } : {}),
+        ...(parsedContext?.turn_id ? { turn_id: parsedContext.turn_id } : {}), ...(parsedContext ? { context: parsedContext } : {}) });
+    }
     logger.warn(prepareClientErrorLog(req.body));
     res.json({ ok: true });
   };

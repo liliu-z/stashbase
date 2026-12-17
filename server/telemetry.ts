@@ -9,6 +9,7 @@ import { boundedDiagnosticContext, telemetryEventSchema, type TelemetryEvent, ty
 import { diagnosticAlreadyReported, diagnosticOperation, errorDiagnostic } from './error-diagnostics.ts';
 import { diagnosticText } from '../shared/protocols/diagnostics.ts';
 import { diagnosticScope, type DiagnosticScope } from './diagnostic-context.ts';
+import { powerLifecycle } from './power-lifecycle.ts';
 import {
   accountUsageId, clearServerStartTelemetry, initialUsageIdentity, noteDelivery,
   QUEUE_LIMIT, telemetryAvailable, TURN_LIMIT, turnCapacity, usageIdentity, usagePayload, usageState,
@@ -369,7 +370,12 @@ export function createTelemetry(options: {
       if (parsed.data.event === 'agent_turn_finished' && eventTurnId) {
         if (!turn) return state.finishedTurns?.[eventTurnId] !== undefined ? refuse('duplicate', 'duplicate') : refuse('retry', 'missing_start');
         noteDelivery(state, 'accepted', now());
-        finishTelemetryTurn(state, turn, { ...parsed.data, source: parsed.data.source ?? 'renderer' }, receipt ? Date.parse(receipt.timestamp) : now());
+        const finished = parsed.data.outcome === 'interrupted'
+          && parsed.data.reason === 'connection_lost'
+          && powerLifecycle.isSuspendWindow()
+          ? { ...parsed.data, reason: 'system_suspended' as const }
+          : parsed.data;
+        finishTelemetryTurn(state, turn, { ...finished, source: finished.source ?? 'renderer' }, receipt ? Date.parse(receipt.timestamp) : now());
         const terminal = state.queue?.at(-1);
         if (terminal) {
           terminal.delivery = deliveryCheckpoint(state);

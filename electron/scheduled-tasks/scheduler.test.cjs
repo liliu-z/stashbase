@@ -163,3 +163,70 @@ test('a host that stops answering is reported once, then with its count when it 
     ['The operation was aborted due to timeout', 'list', undefined],
   ]);
 });
+
+test('tracks active headless runs for sleep blocking across launch, completion, failure, and disposal', async () => {
+  const states = [];
+  let projectRuns = [];
+  let failLists = false;
+  const scheduler = createScheduledTaskScheduler({
+    server: {
+      listProjects: async () => {
+        if (failLists) throw new Error('host unreachable');
+        return [{
+          folderPath: '/notes',
+          tasks: [{
+            agent: null,
+            enabled: true,
+            enabledAt: null,
+            files: [],
+            id: 'daily',
+            lastDispatchedAt: null,
+            lastOccurrence: null,
+            name: 'Daily brief',
+            problem: null,
+            prompt: 'Summarize',
+            runs: projectRuns,
+            time: '23:59',
+          }],
+        }];
+      },
+      execute: async () => ({ agent: 'claude', sessionId: 'sess-1', status: 'sent' }),
+    },
+    onActiveChanged: (active) => states.push(active),
+    now: () => new Date('2026-08-11T09:00:00'),
+    setTimer: () => null,
+    clearTimer: () => {},
+  });
+
+  const outcome = await scheduler.runNow('/notes', 'daily');
+  assert.equal(outcome.status, 'sent');
+  assert.deepEqual(states, [true]);
+
+  projectRuns = [{
+    agent: 'claude', finishedAt: null, missedCount: null, occurrence: null, reason: null,
+    runId: 'run-1', sessionId: 'sess-1', startedAt: '2026-08-11T09:00:00.000Z',
+    status: 'sent', summary: null, title: 'Daily brief', trigger: 'manual',
+  }];
+  await scheduler.check();
+  assert.deepEqual(states, [true]);
+
+  projectRuns = [{ ...projectRuns[0], status: 'completed', finishedAt: '2026-08-11T09:02:00.000Z' }];
+  await scheduler.check();
+  assert.deepEqual(states, [true, false]);
+
+  // Repeated list failures clear a held blocker instead of leaking it on a dead server.
+  await scheduler.runNow('/notes', 'daily');
+  assert.deepEqual(states, [true, false, true]);
+  failLists = true;
+  await scheduler.check();
+  assert.deepEqual(states, [true, false, true]);
+  await scheduler.check();
+  assert.deepEqual(states, [true, false, true, false]);
+
+  // Disposal clears an active blocker immediately.
+  failLists = false;
+  await scheduler.runNow('/notes', 'daily');
+  assert.deepEqual(states, [true, false, true, false, true]);
+  scheduler.dispose();
+  assert.deepEqual(states, [true, false, true, false, true, false]);
+});

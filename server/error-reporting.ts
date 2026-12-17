@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { diagnosticScope } from './diagnostic-context.ts';
 import type { ErrorRequestHandler, RequestHandler } from 'express';
 import { errorDiagnostic } from './error-diagnostics.ts';
+import { powerLifecycle } from './power-lifecycle.ts';
 import { telemetry } from './telemetry.ts';
 import { setLogErrorReporter } from './log.ts';
 import { AGENT_TOOL_RESULT_LIMIT, type ErrorContext, type AgentTurnStage, type AgentToolResult, type TelemetryEvent } from '../shared/protocols/http/telemetry.ts';
@@ -155,16 +156,24 @@ export function attachAgentDiagnostics(connection: AgentRuntimeSocket, runtime: 
     const state = agentStates.get(connection);
     const intentional = state?.closing === true;
     const detached = detachedAgentSockets.get(connection);
+    const suspended = !intentional && (
+      detached?.close_reason === 'system_suspended'
+      || ((!detached || detached.close_code === 1006 || code === 1006) && powerLifecycle.isSuspendWindow())
+    );
     const closedContext = { ...details?.context, ...(typeof code === 'number' ? { close_code: code } : {}),
       close_initiator: details?.context?.close_initiator ?? 'unknown' as const,
       close_reason: details?.context?.close_reason ?? 'socket_closed' as const,
-      ...(!intentional ? detached : undefined) };
+      ...(!intentional ? detached : undefined),
+      ...(suspended ? { close_reason: 'system_suspended' as const } : undefined) };
     if (!detached) agentCaptures.get(connection)?.({ event: 'agent_connection_closed', runtime, ...details, context: closedContext });
     if (details?.turn_id && !state?.finished) {
-      if (!intentional) agentCaptures.get(connection)?.({ event: 'application_error', source: 'agent', runtime,
+      if (!intentional && !suspended) agentCaptures.get(connection)?.({ event: 'application_error', source: 'agent', runtime,
         operation: 'connection', ...details, context: closedContext,
         diagnostic: { message: 'Agent WebSocket closed during an active turn', code: 'AGENT_CONNECTION_LOST' } });
-      telemetry.observeTurn(details.turn_id, { outcome: intentional ? 'cancelled' : 'interrupted', reason: intentional ? 'session_closed' : 'connection_lost' });
+      telemetry.observeTurn(details.turn_id, {
+        outcome: intentional ? 'cancelled' : 'interrupted',
+        reason: intentional ? 'session_closed' : suspended ? 'system_suspended' : 'connection_lost',
+      });
     }
     agentProcessSnapshots.delete(connection);
     agentDiagnostics.delete(connection);
@@ -178,11 +187,12 @@ export function attachAgentDiagnostics(connection: AgentRuntimeSocket, runtime: 
 export function observeAgentSocketDrop(connection: AgentRuntimeSocket, code?: number, error?: NodeJS.ErrnoException): void {
   const details = agentDiagnostics.get(connection);
   const runtime = agentStates.get(connection)?.runtime;
+  const suspended = code !== undefined && powerLifecycle.isSuspendWindow();
   const drop: NonNullable<ErrorContext['context']> = { ...(code === undefined ? { close_initiator: 'server', close_reason: 'socket_replaced' } as const : {
-    close_code: code, close_initiator: 'unknown', close_reason: error ? 'socket_error' : 'socket_closed',
+    close_code: code, close_initiator: 'unknown', close_reason: suspended ? 'system_suspended' : error ? 'socket_error' : 'socket_closed',
   } as const),
     ...(typeof error?.code === 'string' ? { socket_error_code: error.code.slice(0, 160) } : {}),
-    ...(Number.isSafeInteger(error?.errno) ? { socket_error_errno: error?.errno } : {}) };
+    ...(typeof error?.errno === 'number' && Number.isSafeInteger(error.errno) ? { socket_error_errno: error.errno } : {}) };
   detachedAgentSockets.set(connection, drop);
   if (runtime) agentCaptures.get(connection)?.({ event: 'agent_connection_closed', runtime, ...details,
     context: { ...details?.context, ...agentProcessSnapshots.get(connection)?.(), ...drop } });
