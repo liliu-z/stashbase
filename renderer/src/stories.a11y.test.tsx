@@ -85,7 +85,9 @@ async function runAxe(
   // Serialize only after a timed-out test leaves axe busy so later runs do not
   // fail with "Axe is already running". Keep the normal path synchronous to the
   // tick so story effects behave identically.
-  if (activeAxeRun) await activeAxeRun.catch(() => {});
+  for (let prior = activeAxeRun; prior !== null; prior = activeAxeRun) {
+    await prior.catch(() => {});
+  }
   const run = axe.run(context, options);
   activeAxeRun = run;
   try {
