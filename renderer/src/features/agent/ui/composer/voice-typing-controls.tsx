@@ -295,11 +295,21 @@ export function VoiceTypingControls({ voice }: { voice: VoiceTypingRuntime }) {
               Retry transcription
             </Button>
             {state.completedText && (
-              <Button size="compact" variant="tertiary" onClick={() => void voice.keepCompleted()}>
+              <Button
+                key="keep"
+                size="compact"
+                variant="tertiary"
+                onClick={() => void voice.keepCompleted()}
+              >
                 Keep completed text
               </Button>
             )}
-            <Button size="compact" variant="tertiary" onClick={() => void voice.cancel()}>
+            <Button
+              key="discard"
+              size="compact"
+              variant="tertiary"
+              onClick={() => void voice.cancel()}
+            >
               Discard recording
             </Button>
           </>
