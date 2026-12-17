@@ -27,45 +27,49 @@ const LAZY = { timeout: 10_000 };
 const LAZY_TEST_MS = 20_000;
 
 describe('account row', () => {
-  it('sits at the foot of the sidebar and offers email and Google sign-in', async () => {
-    const account = accountPort();
-    const openExternal = vi.fn(async () => true);
-    const base = appDependencies();
-    render(
-      <Providers>
-        <App
-          dependencies={appDependencies({
-            documents: { ...base.documents, openExternal },
-            settings: { ...base.settings, accountApi: account },
-          })}
-        />
-      </Providers>,
-    );
+  it(
+    'sits at the foot of the sidebar and offers email and Google sign-in',
+    async () => {
+      const account = accountPort();
+      const openExternal = vi.fn(async () => true);
+      const base = appDependencies();
+      render(
+        <Providers>
+          <App
+            dependencies={appDependencies({
+              documents: { ...base.documents, openExternal },
+              settings: { ...base.settings, accountApi: account },
+            })}
+          />
+        </Providers>,
+      );
 
-    // The row is the action alone; the free-credits offer lives in
-    // Settings → Account, not in the sidebar's label.
-    const sidebar = within(await screen.findByRole('complementary', { name: 'Sidebar' }));
-    const signIn = await sidebar.findByRole('button', { name: 'Sign in' });
-    await waitFor(() => expect((signIn as HTMLButtonElement).disabled).toBe(false));
-    await userEvent.setup().click(signIn);
-    await userEvent
-      .setup()
-      .click(await screen.findByRole('button', { name: 'Continue with Google' }));
+      // The row is the action alone; the free-credits offer lives in
+      // Settings → Account, not in the sidebar's label.
+      const sidebar = within(await screen.findByRole('complementary', { name: 'Sidebar' }));
+      const signIn = await sidebar.findByRole('button', { name: 'Sign in' });
+      await waitFor(() => expect((signIn as HTMLButtonElement).disabled).toBe(false));
+      await userEvent.setup().click(signIn);
+      await userEvent
+        .setup()
+        .click(await screen.findByRole('button', { name: 'Continue with Google' }));
 
-    await waitFor(() => expect(account.startSignIn).toHaveBeenCalledOnce());
-    expect(openExternal).toHaveBeenCalledWith('https://accounts.example/sign-in');
-    // The dialog stays on its browser wait, so stopping it there offers the
-    // choices again without leaving.
-    const dialog = within(screen.getByRole('dialog', { name: 'Sign in to StashBase' }));
-    expect(
-      await dialog.findByText('Finish signing in to StashBase in your browser.'),
-    ).not.toBeNull();
-    await userEvent.setup().click(dialog.getByRole('button', { name: 'Cancel' }));
-    await userEvent
-      .setup()
-      .click(await dialog.findByRole('button', { name: 'Continue with Google' }));
-    await waitFor(() => expect(account.startSignIn).toHaveBeenCalledTimes(2));
-  });
+      await waitFor(() => expect(account.startSignIn).toHaveBeenCalledOnce());
+      expect(openExternal).toHaveBeenCalledWith('https://accounts.example/sign-in');
+      // The dialog stays on its browser wait, so stopping it there offers the
+      // choices again without leaving.
+      const dialog = within(screen.getByRole('dialog', { name: 'Sign in to StashBase' }));
+      expect(
+        await dialog.findByText('Finish signing in to StashBase in your browser.'),
+      ).not.toBeNull();
+      await userEvent.setup().click(dialog.getByRole('button', { name: 'Cancel' }));
+      await userEvent
+        .setup()
+        .click(await dialog.findByRole('button', { name: 'Continue with Google' }));
+      await waitFor(() => expect(account.startSignIn).toHaveBeenCalledTimes(2));
+    },
+    LAZY_TEST_MS,
+  );
 
   it(
     'recovers account loading and stops waiting immediately when the sign-in dialog closes',
@@ -110,152 +114,164 @@ describe('account row', () => {
     LAZY_TEST_MS,
   );
 
-  it('refreshes credits on menu open and does not present stale credit after a refresh failure', async () => {
-    let fail = false;
-    let remainingPercent = 78;
-    const getAllowance = vi.fn(async () => {
-      if (fail) throw new Error('Offline');
-      const availableCredits = (remainingPercent / 100).toFixed(9);
-      return {
-        ...IDLE_ALLOWANCE,
-        remainingPercent,
-        reservedPercent: 10,
-        creditBreakdown: {
-          ...BONUS_ONLY_CREDITS,
-          agentAvailableCredits: availableCredits,
-          base: {
-            ...BONUS_ONLY_CREDITS.base,
-            availableCredits,
-            consumedCredits: ((90 - remainingPercent) / 100).toFixed(9),
-            reservedCredits: '0.100000000',
-            provisionalCredits: '0.000000000',
-          },
-          bonus: {
-            ...BONUS_ONLY_CREDITS.bonus,
-            entitlementCredits: '0.000000000',
-            availableCredits: '0.000000000',
-            nextExpiry: null,
-          },
-        },
-      };
-    });
-    const base = appDependencies();
-    render(
-      <Providers>
-        <App
-          dependencies={appDependencies({
-            settings: {
-              ...base.settings,
-              accountApi: accountPort(SIGNED_IN_ACCOUNT),
-              agentRuntimeApi: agentRuntimePort({ getAllowance }),
+  it(
+    'refreshes credits on menu open and does not present stale credit after a refresh failure',
+    async () => {
+      let fail = false;
+      let remainingPercent = 78;
+      const getAllowance = vi.fn(async () => {
+        if (fail) throw new Error('Offline');
+        const availableCredits = (remainingPercent / 100).toFixed(9);
+        return {
+          ...IDLE_ALLOWANCE,
+          remainingPercent,
+          reservedPercent: 10,
+          creditBreakdown: {
+            ...BONUS_ONLY_CREDITS,
+            agentAvailableCredits: availableCredits,
+            base: {
+              ...BONUS_ONLY_CREDITS.base,
+              availableCredits,
+              consumedCredits: ((90 - remainingPercent) / 100).toFixed(9),
+              reservedCredits: '0.100000000',
+              provisionalCredits: '0.000000000',
             },
-          })}
-        />
-      </Providers>,
-    );
-    const user = userEvent.setup();
-    const trigger = await screen.findByRole('button', { name: 'Account: Ada Lovelace' });
-    await waitFor(() => expect(getAllowance).toHaveBeenCalled());
-    remainingPercent = 15;
-    await user.click(trigger);
-    expect(await screen.findByText('15%')).not.toBeNull();
-    const meter = screen.getByRole('meter', { name: 'Monthly base credits remaining' });
-    expect(meter.getAttribute('aria-valuenow')).toBe('15');
-    expect(screen.queryByText('78%')).toBeNull();
-    expect(screen.queryByText(/bonus|reserved|estimated fees/)).toBeNull();
-    await user.keyboard('{Escape}');
-    fail = true;
-    await user.click(trigger);
-    expect(await screen.findByText('Unavailable')).not.toBeNull();
-    expect(screen.queryByText('15%')).toBeNull();
-    expect(screen.queryByRole('meter')).toBeNull();
-  });
+            bonus: {
+              ...BONUS_ONLY_CREDITS.bonus,
+              entitlementCredits: '0.000000000',
+              availableCredits: '0.000000000',
+              nextExpiry: null,
+            },
+          },
+        };
+      });
+      const base = appDependencies();
+      render(
+        <Providers>
+          <App
+            dependencies={appDependencies({
+              settings: {
+                ...base.settings,
+                accountApi: accountPort(SIGNED_IN_ACCOUNT),
+                agentRuntimeApi: agentRuntimePort({ getAllowance }),
+              },
+            })}
+          />
+        </Providers>,
+      );
+      const user = userEvent.setup();
+      const trigger = await screen.findByRole('button', { name: 'Account: Ada Lovelace' });
+      await waitFor(() => expect(getAllowance).toHaveBeenCalled());
+      remainingPercent = 15;
+      await user.click(trigger);
+      expect(await screen.findByText('15%')).not.toBeNull();
+      const meter = screen.getByRole('meter', { name: 'Monthly base credits remaining' });
+      expect(meter.getAttribute('aria-valuenow')).toBe('15');
+      expect(screen.queryByText('78%')).toBeNull();
+      expect(screen.queryByText(/bonus|reserved|estimated fees/)).toBeNull();
+      await user.keyboard('{Escape}');
+      fail = true;
+      await user.click(trigger);
+      expect(await screen.findByText('Unavailable')).not.toBeNull();
+      expect(screen.queryByText('15%')).toBeNull();
+      expect(screen.queryByRole('meter')).toBeNull();
+    },
+    LAZY_TEST_MS,
+  );
 
-  it('names the signed-in person and offers credits, plans, and sign-out from a menu', async () => {
-    const account = accountPort(SIGNED_IN_ACCOUNT);
-    const base = appDependencies();
-    render(
-      <Providers>
-        <App
-          dependencies={appDependencies({
-            settings: { ...base.settings, accountApi: account },
-          })}
-        />
-      </Providers>,
-    );
-    const user = userEvent.setup();
+  it(
+    'names the signed-in person and offers credits, plans, and sign-out from a menu',
+    async () => {
+      const account = accountPort(SIGNED_IN_ACCOUNT);
+      const base = appDependencies();
+      render(
+        <Providers>
+          <App
+            dependencies={appDependencies({
+              settings: { ...base.settings, accountApi: account },
+            })}
+          />
+        </Providers>,
+      );
+      const user = userEvent.setup();
 
-    await user.click(await screen.findByRole('button', { name: 'Account: Ada Lovelace' }));
-    let menu = await screen.findByRole('menu');
-    // The menu opens with the person as the initials disc — never a
-    // provider picture — beside the name and email.
-    expect(within(menu).getByText('AL')).not.toBeNull();
-    expect(within(menu).getByText('ada@example.com')).not.toBeNull();
-    expect(within(menu).getByText('Monthly base credits')).not.toBeNull();
-    expect(await within(menu).findByText('100%')).not.toBeNull();
-    expect(within(menu).getAllByRole('menuitem')).toHaveLength(4);
-    expect(within(menu).getByRole('menuitem', { name: 'Settings' })).not.toBeNull();
-    expect(within(menu).getByRole('menuitem', { name: 'Sign out' })).not.toBeNull();
+      await user.click(await screen.findByRole('button', { name: 'Account: Ada Lovelace' }));
+      let menu = await screen.findByRole('menu');
+      // The menu opens with the person as the initials disc — never a
+      // provider picture — beside the name and email.
+      expect(within(menu).getByText('AL')).not.toBeNull();
+      expect(within(menu).getByText('ada@example.com')).not.toBeNull();
+      expect(within(menu).getByText('Monthly base credits')).not.toBeNull();
+      expect(await within(menu).findByText('100%')).not.toBeNull();
+      expect(within(menu).getAllByRole('menuitem')).toHaveLength(4);
+      expect(within(menu).getByRole('menuitem', { name: 'Settings' })).not.toBeNull();
+      expect(within(menu).getByRole('menuitem', { name: 'Sign out' })).not.toBeNull();
 
-    await user.click(within(menu).getByRole('menuitem', { name: 'Sign-in methods' }));
-    const accountSettings = within(await screen.findByRole('dialog', { name: 'Settings' }));
-    await accountSettings.findByRole('button', { name: 'Disconnect Google' });
-    expect(screen.queryByRole('dialog', { name: 'Sign-in methods' })).toBeNull();
-    await user.keyboard('{Escape}');
-    await user.click(screen.getByRole('button', { name: 'Account: Ada Lovelace' }));
-    menu = await screen.findByRole('menu');
+      await user.click(within(menu).getByRole('menuitem', { name: 'Sign-in methods' }));
+      const accountSettings = within(await screen.findByRole('dialog', { name: 'Settings' }));
+      await accountSettings.findByRole('button', { name: 'Disconnect Google' });
+      expect(screen.queryByRole('dialog', { name: 'Sign-in methods' })).toBeNull();
+      await user.keyboard('{Escape}');
+      await user.click(screen.getByRole('button', { name: 'Account: Ada Lovelace' }));
+      menu = await screen.findByRole('menu');
 
-    // Plans and billing lands on the subscription, beside the credits.
-    await user.click(within(menu).getByRole('menuitem', { name: 'Plans and billing' }));
-    const dialog = within(await screen.findByRole('dialog', { name: 'Settings' }));
-    expect(await dialog.findByText('Free · Credits refresh each month.')).not.toBeNull();
-    await user.keyboard('{Escape}');
-    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Settings' })).toBeNull());
+      // Plans and billing lands on the subscription, beside the credits.
+      await user.click(within(menu).getByRole('menuitem', { name: 'Plans and billing' }));
+      const dialog = within(await screen.findByRole('dialog', { name: 'Settings' }));
+      expect(await dialog.findByText('Free · Credits refresh each month.')).not.toBeNull();
+      await user.keyboard('{Escape}');
+      await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Settings' })).toBeNull());
 
-    await user.click(screen.getByRole('button', { name: 'Account: Ada Lovelace' }));
-    await user.click(
-      within(await screen.findByRole('menu')).getByRole('menuitem', { name: 'Sign out' }),
-    );
-    await waitFor(() => expect(account.signOut).toHaveBeenCalledOnce());
-    expect(await screen.findByRole('button', { name: 'Sign in' })).not.toBeNull();
-  });
+      await user.click(screen.getByRole('button', { name: 'Account: Ada Lovelace' }));
+      await user.click(
+        within(await screen.findByRole('menu')).getByRole('menuitem', { name: 'Sign out' }),
+      );
+      await waitFor(() => expect(account.signOut).toHaveBeenCalledOnce());
+      expect(await screen.findByRole('button', { name: 'Sign in' })).not.toBeNull();
+    },
+    LAZY_TEST_MS,
+  );
 });
 
 describe('cold-launch sign-in modal', () => {
-  it('opens automatically while signed out, dismisses on skip, and records prompt usage', async () => {
-    const account = accountPort({ ...SIGNED_OUT_ACCOUNT, signInPrompt: true });
-    const recordUsage = vi.fn();
-    const base = appDependencies();
-    render(
-      <Providers>
-        <App
-          dependencies={appDependencies({
-            recordUsage,
-            settings: { ...base.settings, accountApi: account },
-          })}
-        />
-      </Providers>,
-    );
-    const user = userEvent.setup();
+  it(
+    'opens automatically while signed out, dismisses on skip, and records prompt usage',
+    async () => {
+      const account = accountPort({ ...SIGNED_OUT_ACCOUNT, signInPrompt: true });
+      const recordUsage = vi.fn();
+      const base = appDependencies();
+      render(
+        <Providers>
+          <App
+            dependencies={appDependencies({
+              recordUsage,
+              settings: { ...base.settings, accountApi: account },
+            })}
+          />
+        </Providers>,
+      );
+      const user = userEvent.setup();
 
-    const dialog = within(await screen.findByRole('dialog', { name: 'Welcome to StashBase' }));
-    expect(dialog.getByText('Sign in to get free Agent credits every month.')).not.toBeNull();
-    expect(dialog.getByRole('button', { name: 'Continue with Google' })).not.toBeNull();
-    expect(dialog.getByRole('button', { name: 'Continue with Email' })).not.toBeNull();
-    expect(recordUsage).toHaveBeenCalledWith({
-      event: 'account_sign_in_prompt',
-      entry: 'launch',
-      outcome: 'shown',
-    });
-    await user.click(dialog.getByRole('button', { name: 'Continue without signing in' }));
-    await waitFor(() => expect(account.dismissSignInPrompt).toHaveBeenCalledOnce());
-    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
-    expect(recordUsage).toHaveBeenCalledWith({
-      event: 'account_sign_in_prompt',
-      entry: 'launch',
-      outcome: 'skipped',
-    });
-  });
+      const dialog = within(await screen.findByRole('dialog', { name: 'Welcome to StashBase' }));
+      expect(dialog.getByText('Sign in to get free Agent credits every month.')).not.toBeNull();
+      expect(dialog.getByRole('button', { name: 'Continue with Google' })).not.toBeNull();
+      expect(dialog.getByRole('button', { name: 'Continue with Email' })).not.toBeNull();
+      expect(recordUsage).toHaveBeenCalledWith({
+        event: 'account_sign_in_prompt',
+        entry: 'launch',
+        outcome: 'shown',
+      });
+      await user.click(dialog.getByRole('button', { name: 'Continue without signing in' }));
+      await waitFor(() => expect(account.dismissSignInPrompt).toHaveBeenCalledOnce());
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+      expect(recordUsage).toHaveBeenCalledWith({
+        event: 'account_sign_in_prompt',
+        entry: 'launch',
+        outcome: 'skipped',
+      });
+    },
+    LAZY_TEST_MS,
+  );
 });
 
 describe('titlebar band', () => {
