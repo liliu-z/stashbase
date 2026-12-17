@@ -21,6 +21,12 @@ export function tableUnavailableCopy(
         };
       }
       if (page.encoding === 'gb18030') {
+        if (page.canOpenWindows1252) {
+          return {
+            description: `This file is not UTF-8 and may be GBK, GB18030, or Windows-1252. StashBase keeps UTF-8 as the default: save it again as CSV UTF-8, or preview it read-only as Windows-1252. ${UNCHANGED}`,
+            title: 'Not saved as UTF-8',
+          };
+        }
         // A guess: other legacy encodings can read as GBK too.
         return {
           description: `This file may be GBK or GB18030, which Excel uses for CSV on Chinese Windows. StashBase opens CSV saved as UTF-8: in Excel, choose Save As, then CSV UTF-8. ${UNCHANGED}`,
@@ -28,7 +34,7 @@ export function tableUnavailableCopy(
         };
       }
       return {
-        description: `This file uses an encoding other than UTF-8, such as Windows-1252. StashBase opens CSV saved as UTF-8: save it again as CSV UTF-8 in the app that made it. ${UNCHANGED}`,
+        description: `This file uses an encoding StashBase cannot decode safely as UTF-8 or Windows-1252. Save it again as CSV UTF-8 in the app that made it. ${UNCHANGED}`,
         title: 'Not saved as UTF-8',
       };
     case 'binary':

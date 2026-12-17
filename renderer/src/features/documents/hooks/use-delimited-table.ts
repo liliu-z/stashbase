@@ -16,7 +16,7 @@ import {
   delimitedTablePageQuery,
   TABLE_PAGE_ROWS,
 } from '@/features/documents/application/queries';
-import type { DelimitedTablePage } from '@/features/documents/domain/table';
+import type { DelimitedTablePage, TableReadEncoding } from '@/features/documents/domain/table';
 import { isScopeLostError } from '@/shared/domain/feature-error';
 
 import { useDocumentRefresh } from './use-document-refresh';
@@ -27,7 +27,10 @@ type LoadedTable = Extract<DelimitedTablePage, { kind: 'table' }>;
 export interface DelimitedTableView {
   head: UseQueryResult<DelimitedTablePage>;
   onVisibleRows(first: number, last: number): void;
+  openWindows1252(): void;
   readRows(top: number, bottom: number, signal: AbortSignal): Promise<string[][]>;
+  requestedEncoding: TableReadEncoding | undefined;
+  resetEncoding(): void;
   /** A row's values, or undefined while its page is loading. */
   row(index: number): readonly string[] | undefined;
 }
@@ -39,7 +42,14 @@ export function useDelimitedTable(
 ): DelimitedTableView {
   const queryClient = useQueryClient();
   const scope = runtime.scope;
-  const headQuery = delimitedTableHeadQuery(api, scope);
+  const scopeKey = `${scope.id}\0${scope.source.folderPath}\0${scope.source.path}`;
+  const [encodingOverride, setEncodingOverride] = useState<{
+    encoding: TableReadEncoding;
+    scopeKey: string;
+  } | null>(null);
+  const requestedEncoding =
+    encodingOverride?.scopeKey === scopeKey ? encodingOverride.encoding : undefined;
+  const headQuery = delimitedTableHeadQuery(api, scope, requestedEncoding);
   const prepared = usePreparedRead(headQuery.queryKey);
   const head = useQuery({ ...headQuery, refetchOnMount: !prepared });
   const { refetch } = head;
@@ -65,7 +75,7 @@ export function useDelimitedTable(
 
   const results = useQueries({
     queries: pages.map((page) => ({
-      ...delimitedTablePageQuery(api, scope, table?.version ?? '', page),
+      ...delimitedTablePageQuery(api, scope, table?.version ?? '', page, requestedEncoding),
       enabled: table !== null,
     })),
   });
@@ -120,7 +130,7 @@ export function useDelimitedTable(
           page === 0
             ? table
             : await queryClient.fetchQuery(
-                delimitedTablePageQuery(api, scope, table.version, page),
+                delimitedTablePageQuery(api, scope, table.version, page, requestedEncoding),
               );
         if (data.kind !== 'table' || data.version !== table.version) {
           void refetch({ cancelRefetch: false });
@@ -134,8 +144,16 @@ export function useDelimitedTable(
       signal.throwIfAborted();
       return rows;
     },
-    [api, queryClient, refetch, scope, table],
+    [api, queryClient, refetch, requestedEncoding, scope, table],
   );
 
-  return { head, onVisibleRows, readRows, row };
+  return {
+    head,
+    onVisibleRows,
+    openWindows1252: () => setEncodingOverride({ encoding: 'windows-1252', scopeKey }),
+    readRows,
+    requestedEncoding,
+    resetEncoding: () => setEncodingOverride(null),
+    row,
+  };
 }
