@@ -688,6 +688,18 @@ $$`;
     });
     assert.equal(mixedEdited.replacements, 1);
     assert.equal(fs.readFileSync(mixedPath, 'utf8'), 'col\r\n"x\nY"\r\n"x\r\ny"\r\n');
+
+    const leadingLfPath = path.join(root, 'Drafts', 'crlf-leading-lf.md');
+    fs.writeFileSync(leadingLfPath, '# Notes\r\nTODO\r\nKeep\r\n', 'utf8');
+    const leadingLfRead = await callTool<{ version: string }>(base, token, 'read_file', { path: leadingLfPath });
+    const leadingLfEdited = await callTool<{ replacements: number }>(base, token, 'edit_file', {
+      path: leadingLfPath,
+      old_text: '\nTODO',
+      new_text: '',
+      baseVersion: leadingLfRead.version,
+    });
+    assert.equal(leadingLfEdited.replacements, 1);
+    assert.equal(fs.readFileSync(leadingLfPath, 'utf8'), '# Notes\r\nKeep\r\n');
   });
 
   assert.equal(folder.getCurrentFolder(), null);

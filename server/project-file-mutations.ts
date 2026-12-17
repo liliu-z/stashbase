@@ -108,13 +108,17 @@ function replaceEditTarget(
     return { next: newText, replacements: 1 };
   }
 
-  const literal = findOccurrences(content, oldText);
-  if (literal.length > 0) {
-    if (!replaceAll && literal.length > 1) {
+  const literalStarts = findLiteralOccurrences(content, oldText);
+  if (literalStarts.length > 0) {
+    if (!replaceAll && literalStarts.length > 1) {
       throw routeError('old_text matched multiple times. Include surrounding text to match one occurrence. Set replace_all=true only to change every match.', 409, 'EDIT_AMBIGUOUS');
     }
-    const next = replaceAll ? content.split(oldText).join(newText) : content.replace(oldText, () => newText);
-    return { next, replacements: replaceAll ? literal.length : 1 };
+    const rawOffsets: number[] = [];
+    for (const start of literalStarts) rawOffsets.push(start, start + oldText.length);
+    return {
+      next: replaceRawSpans(content, rawOffsets, newText),
+      replacements: literalStarts.length,
+    };
   }
 
   // LLM tool callers commonly normalize CRLF/CR to LF; retry on normalized
@@ -129,21 +133,47 @@ function replaceEditTarget(
     if (normStarts.length > 0) {
       const targets: number[] = [];
       for (const start of normStarts) targets.push(start, start + oldNorm.length);
-      const rawOffsets = mapNormalizedOffsets(content, targets);
-      let next = '';
-      let cursor = 0;
-      for (let i = 0; i < rawOffsets.length; i += 2) {
-        const rawStart = rawOffsets[i]!;
-        const rawEnd = rawOffsets[i + 1]!;
-        next += content.slice(cursor, rawStart) + newText;
-        cursor = rawEnd;
-      }
-      next += content.slice(cursor);
-      return { next, replacements: normStarts.length };
+      return {
+        next: replaceRawSpans(content, mapNormalizedOffsets(content, targets), newText),
+        replacements: normStarts.length,
+      };
     }
   }
 
   throw routeError('old_text not found. Read the current file and copy a literal excerpt, including whitespace and indentation.', 409, 'EDIT_MISMATCH');
+}
+
+/** Find non-overlapping literal matches without splitting a CRLF pair. */
+function findLiteralOccurrences(content: string, needle: string): number[] {
+  const startsWithLf = needle.startsWith('\n');
+  const endsWithCr = needle.endsWith('\r');
+  if (!startsWithLf && !endsWithCr) return findOccurrences(content, needle);
+  const starts: number[] = [];
+  let offset = 0;
+  while (true) {
+    const index = content.indexOf(needle, offset);
+    if (index < 0) return starts;
+    const splitsLeadingCrlf = startsWithLf && index > 0 && content[index - 1] === '\r';
+    const splitsTrailingCrlf = endsWithCr && content[index + needle.length] === '\n';
+    if (splitsLeadingCrlf || splitsTrailingCrlf) {
+      offset = index + 1;
+      continue;
+    }
+    starts.push(index);
+    offset = index + needle.length;
+  }
+}
+
+function replaceRawSpans(content: string, rawOffsets: readonly number[], newText: string): string {
+  let next = '';
+  let cursor = 0;
+  for (let i = 0; i < rawOffsets.length; i += 2) {
+    const rawStart = rawOffsets[i]!;
+    const rawEnd = rawOffsets[i + 1]!;
+    next += content.slice(cursor, rawStart) + newText;
+    cursor = rawEnd;
+  }
+  return next + content.slice(cursor);
 }
 
 function findOccurrences(content: string, needle: string): number[] {
