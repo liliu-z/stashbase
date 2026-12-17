@@ -1,4 +1,4 @@
-import { agentDiagnosticStage } from './error-reporting.ts';
+import { agentDiagnosticStage, agentToolOperation, observeAgentPermission } from './error-reporting.ts';
 import { agentTurnRetryEvent } from './agent-turn-failure.ts';
 /**
  * Structured-agent sidecar. Where `terminal.ts` bridges a raw PTY to an
@@ -309,7 +309,14 @@ export class AgentSession extends AgentSessionBase {
           // Runs before the permission mode, so Edit and Auto cannot approve
           // a native write that bypasses StashBase's project file tools.
           hooks: { PreToolUse: [
-            projectNativeWriteGuard(cwd),
+            projectNativeWriteGuard(cwd, (toolName, toolInput) => {
+              observeAgentPermission(this.ws, {
+                runtime: 'claude',
+                decision: 'policy_deny',
+                permission_mode: this.access,
+                tool_operation: agentToolOperation(toolName, toolInput && typeof toolInput === 'object' ? toolInput as Record<string, unknown> : {}),
+              });
+            }),
             projectNativeReadGuard(cwd, (id, actualCwd) => this.protectedReadCwds.set(id, actualCwd), () => this.access === 'turbo'),
           ] },
           canUseTool: (name, input, opts) => this.onPermission(name, input, opts),
@@ -664,12 +671,16 @@ export class AgentSession extends AgentSessionBase {
       if (redirect) return redirect;
     }
     if (opts.signal.aborted || this.closed) return { behavior: 'deny', message: 'Interrupted.' };
+    const operation = agentToolOperation(name, input);
+    const observe = (decision: Parameters<typeof observeAgentPermission>[1]['decision'], mode = this.access) =>
+      observeAgentPermission(this.ws, { runtime: 'claude', decision, permission_mode: mode, tool_operation: operation });
     if (name.startsWith('mcp__stashbase__')) {
       const tool = name.slice('mcp__stashbase__'.length);
       if (isStashbaseWriteTool(tool) && typeof input.path === 'string') {
         const blocked = await isProtectedProjectWriteTarget(input.path, cwd ?? null, cwd ?? null);
         if (opts.signal.aborted || this.closed) return { behavior: 'deny', message: 'Interrupted.' };
         if (blocked) {
+          observe('policy_deny');
           return { behavior: 'deny', message: 'This workspace directory (.git, .hg, or .stashbase) is protected in StashBase and cannot be modified.' };
         }
       }
@@ -680,21 +691,25 @@ export class AgentSession extends AgentSessionBase {
       : null;
     if (opts.signal.aborted || this.closed) return { behavior: 'deny', message: 'Interrupted.' };
     if (nativeWriteDecision === 'deny') {
+      observe('policy_deny');
       return { behavior: 'deny', message: 'This workspace directory (.git, .hg, or .stashbase) is protected in StashBase and cannot be modified.' };
     }
     if (name === QUESTION_TOOL) {
       // Clarifying questions stay interactive even in Turbo mode.
     } else if (this.access === 'turbo') {
+      observe('local_allow', 'turbo');
       return { behavior: 'allow', updatedInput: input };
     } else {
       const projectEdit = name.startsWith('mcp__stashbase__') && isStashbaseWorkspaceEdit({
         input: { server: 'stashbase', tool: name.slice('mcp__stashbase__'.length), arguments: input },
       }, cwd ?? null);
       if ((nativeRead ? ordinaryRead : !needsPrompt(name)) || projectEdit || nativeWriteDecision === 'allow') {
+        observe('local_allow');
         return { behavior: 'allow', updatedInput: input };
       }
       const sessionKey = claudeSessionApprovalKey(name, protectedCwd ? { ...input, cwd: protectedCwd } : input, cwd ?? null);
       if (this.approvals.isAllowed(sessionKey)) {
+        observe('local_allow');
         return { behavior: 'allow', updatedInput: input };
       }
       const approvalScopes = (opts.suggestions?.length || sessionKey) ? (['session'] as const) : undefined;
@@ -713,17 +728,28 @@ export class AgentSession extends AgentSessionBase {
   ): Promise<PermissionResult> {
     return new Promise<PermissionResult>((resolve) => {
       const id = randomUUID();
+      const operation = agentToolOperation(name, input);
+      let resolved = false;
+      const finish = (result: PermissionResult, decision?: Parameters<typeof observeAgentPermission>[1]['decision']) => {
+        if (resolved) return;
+        resolved = true;
+        if (decision) {
+          observeAgentPermission(this.ws, { runtime: 'claude', decision, permission_mode: this.access, tool_operation: operation });
+        }
+        resolve(result);
+      };
       this.approvals.add(id, {
-        resolve,
+        resolve: (result) => finish(result, result.behavior === 'allow' ? 'card_allow' : 'card_deny'),
         name,
         input,
         suggestions: opts.suggestions,
         sessionKey,
       }, {
         signal: opts.signal,
-        onAbort: () => resolve({ behavior: 'deny', message: 'Interrupted.' }),
+        onAbort: () => finish({ behavior: 'deny', message: 'Interrupted.' }, 'card_deny'),
       });
       if (!this.approvals.has(id)) return;
+      observeAgentPermission(this.ws, { runtime: 'claude', decision: 'card_shown', permission_mode: this.access, tool_operation: operation });
       this.send({
         t: 'permission',
         id,

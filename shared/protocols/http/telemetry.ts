@@ -225,7 +225,7 @@ export const telemetryEventSchema = z.discriminatedUnion('event', [
     context: diagnosticContextSchema.optional(),
   }).strict(),
   z.object({
-    event: z.literal('agent_permission_result'), runtime: z.literal('stashbase'), turn_id: z.string().uuid(),
+    event: z.literal('agent_permission_result'), runtime, turn_id: z.string().uuid(),
     permission_mode: agentAccessModeSchema,
     decision: z.enum(['local_allow', 'policy_deny', 'card_shown', 'card_allow', 'card_deny',
       'review_allow', 'review_ask', 'review_timeout', 'review_failed']),

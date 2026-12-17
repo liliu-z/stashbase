@@ -1,4 +1,4 @@
-import { agentDiagnosticStage } from './error-reporting.ts';
+import { agentDiagnosticStage, agentToolOperation, observeAgentPermission } from './error-reporting.ts';
 import { AgentSessionBase } from './agent-session-base.ts';
 import { retireAgentProcess, ownAgentProcess, type AgentStopReason } from './agent-process.ts';
 /**
@@ -688,52 +688,85 @@ export class AntigravitySession extends AgentSessionBase {
   /** Decide one tool call Antigravity is about to make. Reads pass, the mode
    * settles what it can, and the rest waits for the reader's answer. */
   async reviewToolCall(payload: unknown, signal: AbortSignal): Promise<AntigravityHookDecision> {
-    if (this.closed) return { decision: 'deny', reason: 'This StashBase chat has ended.' };
-    if (signal.aborted) return { decision: 'deny', reason: 'The approval request was withdrawn.' };
+    const observe = (
+      decision: Parameters<typeof observeAgentPermission>[1]['decision'],
+      permissionMode = this.accessMode,
+      operation?: ReturnType<typeof agentToolOperation>,
+    ) => observeAgentPermission(this.ws, {
+      runtime: 'antigravity',
+      decision,
+      permission_mode: permissionMode,
+      tool_operation: operation,
+    });
+    if (this.closed) {
+      observe('policy_deny');
+      return { decision: 'deny', reason: 'This StashBase chat has ended.' };
+    }
+    if (signal.aborted) {
+      observe('card_deny');
+      return { decision: 'deny', reason: 'The approval request was withdrawn.' };
+    }
     const hook = objectValue(payload);
     const conversation = stringValue(hook.conversationId) || stringValue(hook.conversation_id);
     const [mode, project, turn, rootConversation] = [this.accessMode, this.cwd, this.turn, this.conversationId];
     if (!this.busy || this.interruptRequested || !turn) {
+      observe('policy_deny', mode);
       return { decision: 'deny', reason: 'No turn is running in this StashBase chat.' };
     }
     if (conversation && rootConversation && !this.ownsConversationSync(conversation, hook)) {
       if (!await this.ownsConversationFromTranscript(conversation, hook)) {
+        observe('policy_deny', mode);
         return { decision: 'deny', reason: 'This action does not belong to the StashBase chat that started Antigravity.' };
       }
-      if (signal.aborted) return { decision: 'deny', reason: 'The approval request was withdrawn.' };
+      if (signal.aborted) {
+        observe('card_deny', mode);
+        return { decision: 'deny', reason: 'The approval request was withdrawn.' };
+      }
       const upgradedToTurbo = mode === 'auto' && this.accessMode === 'turbo';
       if (this.closed || !this.busy || this.interruptRequested || this.turn !== turn
           || this.cwd !== project || (this.accessMode !== mode && !upgradedToTurbo) || this.conversationId !== rootConversation) {
+        observe('policy_deny', mode);
         return { decision: 'deny', reason: 'The StashBase chat changed while checking this action.' };
       }
     }
     const call = objectValue(hook.toolCall ?? hook.tool_call);
     const name = stringValue(call.name);
-    if (!name) return { decision: 'deny', reason: 'StashBase could not identify this action.' };
+    if (!name) {
+      observe('policy_deny', mode);
+      return { decision: 'deny', reason: 'StashBase could not identify this action.' };
+    }
     const args = objectValue(call.args ?? call.arguments);
+    const display = antigravityToolDisplay({ name, args });
+    const operation = agentToolOperation(display.name, display.input);
     const classified = classifyAntigravityTool({ name, args });
     const checkedMode = this.accessMode;
     const assessment = antigravityToolDecision(checkedMode, classified, project);
     const decision = typeof assessment === 'string' ? assessment : await assessment;
-    if (signal.aborted) return { decision: 'deny', reason: 'The approval request was withdrawn.' };
+    if (signal.aborted) {
+      observe('card_deny', checkedMode, operation);
+      return { decision: 'deny', reason: 'The approval request was withdrawn.' };
+    }
     const upgradedDuringCheck = checkedMode === 'auto' && this.accessMode === 'turbo';
     if (this.closed || !this.busy || this.interruptRequested || this.turn !== turn
         || this.cwd !== project || (this.accessMode !== checkedMode && !upgradedDuringCheck)) {
+      observe('policy_deny', checkedMode, operation);
       return { decision: 'deny', reason: 'The StashBase chat changed while checking this action.' };
     }
     if (decision === 'deny') {
+      observe('policy_deny', checkedMode, operation);
       return {
         decision: 'deny',
         reason: 'This workspace directory is protected in StashBase and cannot be modified.',
       };
     }
     if (decision === 'allow' || upgradedDuringCheck) {
+      observe('local_allow', this.accessMode, operation);
       this.recordSubagentTool(name, args, '');
       return { decision: 'allow' };
     }
-    const display = antigravityToolDisplay({ name, args });
     const sessionKey = antigravitySessionApprovalKey(classified, display.name, project);
     if (this.approvals.isAllowed(sessionKey)) {
+      observe('local_allow', this.accessMode, operation);
       this.recordSubagentTool(name, args, '');
       return { decision: 'allow' };
     }
@@ -744,21 +777,29 @@ export class AntigravitySession extends AgentSessionBase {
     const approvalId = `antigravity-${++this.approvalSequence}`;
     const toolUseId = stepIndex !== null && this.turn ? toolId(this.turn, stepIndex, subagentConversation) : approvalId;
     return new Promise<AntigravityHookDecision>((resolve) => {
-      const finish = (result: AntigravityHookDecision) => {
+      let settled = false;
+      const finish = (
+        result: AntigravityHookDecision,
+        observedDecision: Parameters<typeof observeAgentPermission>[1]['decision'] = result.decision === 'allow' ? 'card_allow' : 'card_deny',
+      ) => {
+        if (settled) return;
+        settled = true;
+        observe(observedDecision, this.accessMode, operation);
         if (result.decision === 'allow') this.recordSubagentTool(name, args, '');
         resolve(result);
       };
       this.approvals.add(approvalId, {
         toolUseId,
         sessionKey,
-        resolve: finish,
+        resolve: (result) => finish(result),
       }, {
         signal,
         timeoutMs: APPROVAL_DEADLINE_MS,
-        onAbort: () => finish({ decision: 'deny', reason: 'The approval request was withdrawn.' }),
-        onTimeout: () => finish({ decision: 'deny', reason: 'No one answered the approval request in time.' }),
+        onAbort: () => finish({ decision: 'deny', reason: 'The approval request was withdrawn.' }, 'card_deny'),
+        onTimeout: () => finish({ decision: 'deny', reason: 'No one answered the approval request in time.' }, 'review_timeout'),
       });
       if (!this.approvals.has(approvalId)) return;
+      observe('card_shown', this.accessMode, operation);
       const approvalScopes: Array<'session'> = sessionKey ? ['session'] : [];
       this.send({
         t: 'permission',

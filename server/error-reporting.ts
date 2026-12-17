@@ -268,7 +268,7 @@ function toolFailurePrefix(content: string): NonNullable<NonNullable<ErrorContex
   const mcp = prefix.match(/^MCP error (-?\d+):\s*/i);
   if (mcp) prefix = prefix.slice(mcp[0].length).trimStart().replace(/^Error:\s*/i, '');
   if (/^(CONVERSION_NOT_READY|CONVERSION_FAILED)\b/.test(prefix)) return 'conversion_unavailable';
-  if (/^(Tool execution aborted|Operation (?:was )?aborted|Aborted|Cancelled)\b/i.test(prefix)) return 'cancelled';
+  if (/^(?:Tool execution aborted|Operation (?:was )?aborted|Aborted|Cancelled|The approval request was withdrawn|Interrupted)\b/i.test(prefix)) return 'cancelled';
   if (/^(EDIT_MISMATCH\b|old_text not found\b|oldString not found\b)/i.test(prefix)) return 'edit_mismatch';
   if (/^(EDIT_AMBIGUOUS\b|old_text matched multiple times\b|oldString found multiple times\b|Found multiple matches\b)/i.test(prefix)) return 'edit_ambiguous';
   if (/^(FILE_CHANGED\b|EEXIST\b|target exists\b|(?:file )?already exists\b|You must read the file\b|File has been modified since\b)/i.test(prefix)) return 'version_conflict';
@@ -276,9 +276,9 @@ function toolFailurePrefix(content: string): NonNullable<NonNullable<ErrorContex
   if (/^(UNSUPPORTED_FORMAT|NOT_REGULAR_FILE|FILE_TOO_LARGE|INVALID_UTF8|BINARY_FILE|EISDIR\b|Cannot read binary file\b)/i.test(prefix)) return 'unsupported_file';
   if (/^(INVALID_(?:ARGUMENTS|TEXT_CONTENT|FILE_WRITE|SEARCH_TYPES|SEARCH_MODE)|SEMANTIC_SEARCH_RETIRED)\b/.test(prefix)) return 'invalid_arguments';
   if (/^(ENOENT\b|FILE_NOT_FOUND\b|FOLDER_NOT_FOUND\b|(?:file|directory) not found\b|not found\b|no such file or directory\b)/i.test(prefix)) return 'not_found';
-  if (/^(EACCES\b|EPERM\b|permission denied\b|access denied\b|permission rejected\b|(?:the )?user (?:rejected|denied|declined|doesn't want to proceed)\b|rejected by user\b)/i.test(prefix)) return 'permission_denied';
+  if (/^(EACCES\b|EPERM\b|permission denied\b|access denied\b|permission rejected\b|(?:the )?user (?:rejected|denied|declined|doesn't want to proceed)\b|rejected by user\b|(?:tool call )?denied by (?:pre-tool )?hook\b|This workspace directory\b.*protected in StashBase\b|The reader declined this action\b|StashBase could not (?:review|identify) this action\b|This action does not belong to the StashBase chat\b|This action does not support that approval scope\b)/i.test(prefix)) return 'permission_denied';
   if (/^(invalid (?:arguments|parameters)\b|validation error\b|unknown tool:|`?query`? (?:is )?required\b|path required\b|must be a positive integer\b)/i.test(prefix)) return 'invalid_arguments';
-  if (/^(ETIMEDOUT\b|timeout\b|(?:operation|request|tool|command) timed out\b|timed out after\b)/i.test(prefix)) return 'timeout';
+  if (/^(ETIMEDOUT\b|timeout\b|(?:operation|request|tool|command) timed out\b|timed out after\b|No one answered the approval request in time\b)/i.test(prefix)) return 'timeout';
   if (/^(Command failed\b|Command exited with\b|Process exited with\b|Exit code\s+\d+\b)/i.test(prefix)) return 'command_failed';
   if (mcp?.[1] === '-32602') return 'invalid_arguments';
   return 'unknown';
@@ -301,17 +301,28 @@ export function agentToolOperation(raw: string, input: Record<string, unknown>):
   if (/(?:^|:)(?:mcp__stashbase__|stashbase[:_])move_file$/i.test(raw)) return 'move';
   if (/^(?:read|read_file|view_file)$/i.test(name)) return 'native_read';
   if (toolCategory(name) === 'shell') {
-    return shellOperation(typeof input.command === 'string' ? input.command : undefined);
+    const command = typeof input.command === 'string'
+      ? input.command
+      : typeof input.CommandLine === 'string'
+        ? input.CommandLine
+        : typeof input.commandLine === 'string'
+          ? input.commandLine
+          : undefined;
+    return shellOperation(command);
   }
   return undefined;
 }
 
 type AgentPermissionObservation = Extract<TelemetryEvent, { event: 'agent_permission_result' }>;
 export function observeAgentPermission(connection: object, fields: Pick<AgentPermissionObservation,
-  'decision' | 'permission_mode' | 'tool_operation'>): void {
+  'decision' | 'permission_mode' | 'tool_operation'> & { runtime?: AgentPermissionObservation['runtime'] }): void {
   const turnId = agentDiagnostics.get(connection)?.turn_id;
+  const runtime = fields.runtime ?? agentStates.get(connection)?.runtime ?? 'stashbase';
   if (turnId) agentCaptures.get(connection)?.({
-    event: 'agent_permission_result', runtime: 'stashbase', turn_id: turnId, ...fields,
+    event: 'agent_permission_result', runtime, turn_id: turnId,
+    permission_mode: fields.permission_mode,
+    decision: fields.decision,
+    ...(fields.tool_operation ? { tool_operation: fields.tool_operation } : {}),
   });
 }
 

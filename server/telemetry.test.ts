@@ -1326,6 +1326,11 @@ test('tool failure diagnostics retain only a bounded failure category, never too
     ['Error: EACCES: permission denied, open PRIVATE', 'permission_denied'],
     ['Error: Permission denied for PRIVATE', 'permission_denied'],
     ['The user rejected permission to use this specific tool call.', 'permission_denied'],
+    ['tool call denied by pre-tool hook: StashBase MCP write_file and edit_file are not enabled in built-in chats', 'permission_denied'],
+    ['This workspace directory is protected in StashBase and cannot be modified.', 'permission_denied'],
+    ['The reader declined this action.', 'permission_denied'],
+    ['The approval request was withdrawn.', 'cancelled'],
+    ['No one answered the approval request in time.', 'timeout'],
     ['Tool execution aborted', 'cancelled'],
     ['Command failed with exit code 1: PRIVATE', 'command_failed'],
     ['Error: Invalid arguments: PRIVATE', 'invalid_arguments'],
@@ -1484,4 +1489,34 @@ test('a Gallery service outage defers the destination without probing every queu
     assert.deepEqual(requests, ['resume-builder', 'analytics']);
     assert.equal(f.config().telemetry?.queue?.length, 2);
   } finally { service.close(); }
+});
+
+test('agent permission results record policy denies and card outcomes across every runtime', async (t) => {
+  const { telemetry } = await import('./telemetry.ts');
+  const { beginAgentDiagnosticTurn, observeAgentPermission } = await import('./error-reporting.ts');
+  const f = fixture();
+  t.mock.method(telemetry, 'scoped', () => f.service.scoped());
+  try {
+    for (const runtime of ['stashbase', 'claude', 'codex', 'antigravity'] as const) {
+      const connection = {};
+      const turnId = crypto.randomUUID();
+      beginAgentDiagnosticTurn(connection, turnId, {});
+      observeAgentPermission(connection, { runtime, decision: 'policy_deny', permission_mode: 'auto', tool_operation: 'native_read' });
+      observeAgentPermission(connection, { runtime, decision: 'card_shown', permission_mode: 'auto', tool_operation: 'shell_other' });
+      observeAgentPermission(connection, { runtime, decision: 'card_deny', permission_mode: 'auto', tool_operation: 'shell_other' });
+    }
+    await f.service.flush();
+    const permissionEvents = f.sent.filter(({ body }) => body.event === 'agent_permission_result');
+    assert.equal(permissionEvents.length, 12);
+    assert.deepEqual(
+      [...new Set(permissionEvents.map(({ body }) => body.properties.runtime))],
+      ['stashbase', 'claude', 'codex', 'antigravity'],
+    );
+    assert.deepEqual(
+      permissionEvents.slice(0, 3).map(({ body }) => [body.properties.decision, body.properties.tool_operation]),
+      [['policy_deny', 'native_read'], ['card_shown', 'shell_other'], ['card_deny', 'shell_other']],
+    );
+  } finally {
+    f.service.close();
+  }
 });

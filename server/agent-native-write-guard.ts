@@ -34,13 +34,17 @@ export async function nativeWriteTargetsProtectedProjectDir(
 
 /** Deny native writes into protected project directories; ordinary project
  * writes and external writes continue through the session's permission flow. */
-export function projectNativeWriteGuard(project: string): HookCallbackMatcher {
+export function projectNativeWriteGuard(
+  project: string,
+  onDeny?: (toolName: string, toolInput: unknown) => void,
+): HookCallbackMatcher {
   return {
     matcher: NATIVE_WRITE_TOOLS.join('|'),
     hooks: [async (input): Promise<HookJSONOutput> => {
       if (input.hook_event_name !== 'PreToolUse') return {};
       const cwd = typeof input.cwd === 'string' && input.cwd ? input.cwd : project;
       if (!await nativeWriteTargetsProtectedProjectDir(input.tool_name, input.tool_input, project, cwd)) return {};
+      onDeny?.(input.tool_name, input.tool_input);
       return {
         hookSpecificOutput: {
           hookEventName: 'PreToolUse',
