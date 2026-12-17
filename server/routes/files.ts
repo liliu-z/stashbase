@@ -372,6 +372,7 @@ export function mount(
           const failure = err as { code?: unknown; sourceVersion?: unknown };
           if (failure?.code !== 'UNSUPPORTED_ENCODING' || typeof failure.sourceVersion !== 'string'
               || (format !== 'txt' && format !== 'csv')) throw err;
+          telemetry.captureWarning(err, { source: 'server', operation: 'http.files', context: { action: 'unsupported_encoding' } });
           return res.json(
             documentTextSourceResponseSchema.parse({
               name,

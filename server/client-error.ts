@@ -74,10 +74,13 @@ export function createClientErrorHandler(logger: ClientErrorLogger): RequestHand
       ? String(body.operation) : 'render';
     const context = diagnosticContextSchema.safeParse(boundedDiagnosticContext(body.context));
     const parsedContext = context.success ? context.data : undefined;
+    const severity = body.severity === 'warning' ? 'warning' : 'error';
     if (!isSuspendTransportDisconnect(operation, parsedContext)) {
-      telemetry.captureError(body, { source: 'renderer', operation,
+      const errorContext = { source: 'renderer' as const, operation,
         ...(validHttpRequestId(body.request_id) ? { request_id: body.request_id } : {}),
-        ...(parsedContext?.turn_id ? { turn_id: parsedContext.turn_id } : {}), ...(parsedContext ? { context: parsedContext } : {}) });
+        ...(parsedContext?.turn_id ? { turn_id: parsedContext.turn_id } : {}), ...(parsedContext ? { context: parsedContext } : {}) };
+      if (severity === 'warning') telemetry.captureWarning(body, errorContext);
+      else telemetry.captureError(body, errorContext);
     }
     logger.warn(prepareClientErrorLog(req.body));
     res.json({ ok: true });

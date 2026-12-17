@@ -123,9 +123,11 @@ export function createAgentSessionAdapter(
         const connectionError = (
           message: string,
           close?: Pick<CloseEvent, 'code' | 'wasClean'>,
+          severity?: 'error' | 'warning',
         ) => {
           const turnId = listener.telemetryTurnId?.() ?? activeTurnId;
           client.reportError?.(new Error(message), 'agent-connection', {
+            ...(severity ? { severity } : {}),
             connection_id: connectionId,
             ...(turnId ? { turn_id: turnId } : {}),
             ...(close
@@ -225,6 +227,7 @@ export function createAgentSessionAdapter(
             connectionError(
               `Agent connection closed unexpectedly (code ${event?.code ?? 'unknown'}, clean ${event?.wasClean ?? false}).`,
               event,
+              recoverable ? 'warning' : undefined,
             );
           listener.onClose(recoverable ? AGENT_REATTACH_GRACE_MS : undefined);
         };

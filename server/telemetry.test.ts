@@ -181,7 +181,7 @@ test('default-on manual collection has only allowed fields and no source or acco
   f.service.capture({ event: 'project_entry_result', outcome: 'success', path: '/private' } as any);
   await tick();
   assert.equal(f.sent.length, 1);
-  assert.equal(f.sent[0].body.properties.schema_version, 9);
+  assert.equal(f.sent[0].body.properties.schema_version, 10);
   assert.equal(f.sent[0].body.properties.$process_person_profile, false);
   assert.equal(f.sent[0].body.properties.$geoip_disable, true);
   assert.equal(f.sent[0].body.properties.$ip, null);
@@ -949,13 +949,14 @@ test('Agent diagnostics join the initiating turn and account with the original p
   reportAgentRuntimeError('claude', { t: 'error', message: 'Usage limit reached', failure: { kind: 'allowance-exhausted' } }, connection,
     Object.assign(new Error('Provider daily limit resets tomorrow'), { status: 429, requestId: 'provider-request-42' }));
   await tick();
-  const failure = f.sent.find((item) => item.body.event === 'application_error')!.body;
-  assert.equal(failure.distinct_id, 'user:A');
-  assert.equal(failure.properties.turn_id, turnId);
-  assert.equal(failure.properties.context.native_session_id, 'native-session');
-  assert.equal(failure.properties.diagnostic.code, 'allowance-exhausted');
-  assert.equal(failure.properties.diagnostic.causes[0].request_id, 'provider-request-42');
-  assert.equal(failure.properties.diagnostic.causes[0].http_status, 429);
+  const refusal = f.sent.find((item) => item.body.event === 'application_warning')!.body;
+  assert.equal(refusal.distinct_id, 'user:A');
+  assert.equal(refusal.properties.turn_id, turnId);
+  assert.equal(refusal.properties.context.native_session_id, 'native-session');
+  assert.equal(refusal.properties.diagnostic.code, 'allowance-exhausted');
+  assert.equal(refusal.properties.diagnostic.causes[0].request_id, 'provider-request-42');
+  assert.equal(refusal.properties.diagnostic.causes[0].http_status, 429);
+  assert.equal(f.sent.filter((item) => item.body.event === 'application_error').length, 0);
   f.service.close();
 });
 
@@ -1324,6 +1325,7 @@ test('tool failure diagnostics retain only a bounded failure category, never too
     ['oldString found multiple times in PRIVATE', 'edit_ambiguous'],
     ['You must read the file PRIVATE before overwriting it', 'version_conflict'],
     ['Error: EACCES: permission denied, open PRIVATE', 'permission_denied'],
+    ['MCP error -32603: READ_APPROVAL_REQUIRED: Reading this sensitive path requires approval.', 'permission_denied'],
     ['Error: Permission denied for PRIVATE', 'permission_denied'],
     ['The user rejected permission to use this specific tool call.', 'permission_denied'],
     ['tool call denied by pre-tool hook: StashBase MCP write_file and edit_file are not enabled in built-in chats', 'permission_denied'],
@@ -1353,7 +1355,140 @@ test('tool failure diagnostics retain only a bounded failure category, never too
   const events = f.sent.filter(({ body }) => body.properties.operation === 'tool');
   assert.deepEqual(events.map(({ body }) => body.properties.context.tool_failure_kind), failures.map(([, kind]) => kind));
   assert.ok(events.every(({ body }) => body.properties.context.tool_category === 'read'));
+  assert.ok(events.every(({ body }) => {
+    const kind = body.properties.context.tool_failure_kind;
+    return body.event === (kind === 'timeout' || kind === 'unknown' ? 'application_error' : 'application_warning');
+  }));
   assert.doesNotMatch(JSON.stringify(f.sent), /PRIVATE|document\.txt|ENOENT|EACCES/);
+  f.service.close();
+});
+
+test('internal native read redirects, expected steer deferrals, retries, and model fallbacks report friction instead of application_error', async (t) => {
+  const { EventEmitter } = await import('node:events');
+  const { telemetry } = await import('./telemetry.ts');
+  const { attachAgentDiagnostics, beginAgentDiagnosticTurn, reportAgentRuntimeError } = await import('./error-reporting.ts');
+  const f = fixture();
+  t.mock.method(telemetry, 'scoped', () => f.service.scoped());
+  t.mock.method(telemetry, 'observeTurn', (turnId: string | undefined, observation: any) => f.service.observeTurn(turnId, observation));
+  const connection = new EventEmitter();
+  attachAgentDiagnostics(connection as any, 'claude');
+  const turnId = crypto.randomUUID();
+  f.service.capture({ event: 'agent_turn_started', runtime: 'claude', turn_id: turnId, source: 'host' });
+  beginAgentDiagnosticTurn(connection, turnId, {});
+  reportAgentRuntimeError('claude', { t: 'tool', id: 'redir-1', name: 'Read', input: { file_path: '/proj/report.pdf' } }, connection);
+  reportAgentRuntimeError('claude', {
+    t: 'tool-result',
+    id: 'redir-1',
+    content: 'StashBase has extracted Markdown ready for this PDF. Use mcp__stashbase__read_file with {"path":"/proj/report.pdf"} to read that agent-readable text.',
+    isError: true,
+  }, connection);
+  reportAgentRuntimeError('claude', { t: 'steer-result', id: 's1', ok: false, message: 'Claude did not read this before the turn ended.' }, connection);
+  reportAgentRuntimeError('claude', { t: 'steer-result', id: 's2', ok: false, message: 'Unexpected steer RPC failure' }, connection);
+  reportAgentRuntimeError('claude', { t: 'turn-status', state: 'retrying', attempt: 2, message: 'Rate limited.' }, connection);
+  reportAgentRuntimeError('claude', { t: 'models', models: [], fallback: 'That model is no longer available; using the runtime default.' }, connection);
+  reportAgentRuntimeError('claude', { t: 'turn-end', isError: false }, connection);
+  await f.service.flush();
+  const frictions = f.sent.filter(({ body }) => body.event === 'agent_turn_friction').map(({ body }) => ({
+    kind: body.properties.kind,
+    attempt: body.properties.attempt,
+    reason: body.properties.reason,
+  }));
+  assert.deepEqual(frictions, [
+    { kind: 'native_read_redirect', attempt: undefined, reason: undefined },
+    { kind: 'steer_deferred', attempt: undefined, reason: undefined },
+    { kind: 'turn_retry', attempt: 2, reason: 'Rate limited.' },
+    { kind: 'model_fallback', attempt: undefined, reason: 'That model is no longer available; using the runtime default.' },
+  ]);
+  const errors = f.sent.filter(({ body }) => body.event === 'application_error');
+  assert.deepEqual(errors.map(({ body }) => body.properties.operation), ['steer']);
+  const finished = f.sent.find(({ body }) => body.event === 'agent_turn_finished')!.body;
+  assert.equal(finished.properties.tool_summary.failed, 0);
+  f.service.close();
+});
+
+test('unhandled HTTP 4xx errors report as warnings while 5xx stay application_error', async (t) => {
+  const { unhandledHttpError } = await import('./error-reporting.ts');
+  const errors: unknown[][] = [];
+  const warnings: unknown[][] = [];
+  const { telemetry } = await import('./telemetry.ts');
+  t.mock.method(telemetry, 'captureError', (...args: unknown[]) => errors.push(args));
+  t.mock.method(telemetry, 'captureWarning', (...args: unknown[]) => warnings.push(args));
+  const res = () => ({ headersSent: false, locals: {}, status() { return this; }, json() { return this; } });
+  unhandledHttpError(Object.assign(new Error('request entity too large'), { status: 413 }), {} as never, res() as never, (() => {}) as never);
+  unhandledHttpError(new Error('unexpected failure'), {} as never, res() as never, (() => {}) as never);
+  assert.equal(warnings.length, 1);
+  assert.equal(errors.length, 1);
+});
+
+test('http.account transient network/proxy timeouts report as warnings while relay or upstream 5xx stay errors', async () => {
+  const { httpErrorReporting } = await import('./error-reporting.ts');
+  const f = fixture();
+  const app = express();
+  app.use(httpErrorReporting(f.service));
+  app.get('/api/account/credits', (_req, res) => {
+    res.locals.diagnosticError = Object.assign(new Error('Could not refresh Agent credits (ETIMEDOUT)'), { code: 'ETIMEDOUT' });
+    res.status(502).json({ error: 'Could not refresh Agent credits (ETIMEDOUT)' });
+  });
+  app.get('/api/account/bridge', (_req, res) => {
+    res.locals.diagnosticError = Object.assign(new Error('Auth bridge unavailable'), { code: 'AUTH_BRIDGE_UNAVAILABLE' });
+    res.status(502).json({ error: 'Auth bridge unavailable' });
+  });
+  const server = app.listen(0, '127.0.0.1');
+  await new Promise<void>((resolve) => server.once('listening', resolve));
+  const address = server.address();
+  assert.ok(address && typeof address === 'object');
+  try {
+    await fetch(`http://127.0.0.1:${address.port}/api/account/credits`);
+    await fetch(`http://127.0.0.1:${address.port}/api/account/bridge`);
+    await f.service.flush();
+    const warnings = f.sent.filter(({ body }) => body.event === 'application_warning');
+    const errors = f.sent.filter(({ body }) => body.event === 'application_error');
+    assert.equal(warnings.length, 1);
+    assert.equal(warnings[0].body.properties.operation, 'http.account');
+    assert.equal(errors.length, 1);
+    assert.equal(errors[0].body.properties.operation, 'http.account');
+  } finally {
+    f.service.close();
+    server.closeAllConnections();
+    server.close();
+  }
+});
+
+test('agent permission results capture reason, session grants, turbo escalation, cancellation, and sensitive-read cards', async (t) => {
+  const { EventEmitter } = await import('node:events');
+  const { telemetry } = await import('./telemetry.ts');
+  const { beginAgentDiagnosticTurn, observeAgentPermission } = await import('./error-reporting.ts');
+  const { createAgentProjectApproval } = await import('./agent-project-approval.ts');
+  const f = fixture();
+  t.mock.method(telemetry, 'scoped', () => f.service.scoped());
+  const socket = Object.assign(new EventEmitter(), {
+    OPEN: 1,
+    readyState: 1,
+    sent: [] as string[],
+    send(data: string) { this.sent.push(data); },
+    close() {},
+  });
+  const turnId = crypto.randomUUID();
+  beginAgentDiagnosticTurn(socket, turnId, {});
+  const approval = createAgentProjectApproval(socket as any, () => true, {
+    onDecision: (decision) => observeAgentPermission(socket, {
+      runtime: 'claude', decision, permission_mode: 'auto', reason: 'sensitive_read', tool_operation: 'project_read',
+    }),
+  });
+  const pending = approval.request({ name: 'Read', title: 'Allow sensitive read?', input: { path: '/proj/.env' } });
+  const card = JSON.parse(socket.sent[0]!);
+  socket.emit('message', Buffer.from(JSON.stringify({ t: 'permission-reply', id: card.id, allow: true, switchToTurbo: true })));
+  assert.deepEqual(await pending, { allowed: true });
+  approval.dispose();
+  await f.service.flush();
+  const perms = f.sent.filter(({ body }) => body.event === 'agent_permission_result');
+  assert.deepEqual(
+    perms.map(({ body }) => [body.properties.decision, body.properties.reason, body.properties.tool_operation]),
+    [
+      ['card_shown', 'sensitive_read', 'project_read'],
+      ['card_switch_turbo', 'sensitive_read', 'project_read'],
+    ],
+  );
   f.service.close();
 });
 

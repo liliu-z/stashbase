@@ -255,7 +255,7 @@ function createUpdateManager(options) {
     const stage = silentCheck ? 'checking' : state.phase;
     if (!error || typeof error !== 'object' || !reportedErrors.has(error)) {
       if (error && typeof error === 'object') reportedErrors.add(error);
-      const severity = stage === 'checking' && checkNetworkError(error) ? 'warning' : 'error';
+      const severity = (stage === 'checking' || stage === 'downloading') && checkNetworkError(error) ? 'warning' : 'error';
       try { onDiagnostic(error, { stage, target_version: state.availableVersion }, severity); } catch { /* reporting is optional */ }
     }
     if (retainedDownload) {

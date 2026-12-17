@@ -12,14 +12,34 @@ import { HTTP_REQUEST_ID_HEADER, httpDiagnosticRoute, validHttpRequestId } from 
 import { shellOperation } from './default-agent-permissions.ts';
 
 /** One fixed feature name, never a dynamic route, query, body, or file path. */
-const FEATURES = new Set(['account', 'agents', 'agent', 'project', 'upload', 'asset', 'appearance', 'attach', 'files',
-  'folders', 'gallery', 'github', 'index-status', 'mcp', 'preparation', 'projects', 'search', 'sync', 'terminal',
-  'keyword-search', 'local-components', 'turn-changes', 'updates', 'workspace-preferences', 'scheduled-tasks']);
+const FEATURES = new Set(['account', 'agents', 'agent', 'project', 'upload', 'asset', 'appearance', 'attach',
+  'copy-location', 'external-files', 'file-preview', 'file-table', 'files', 'folders', 'gallery', 'github',
+  'index-status', 'interactive-notes', 'mcp', 'preparation', 'projects', 'prompt-shortcuts', 'reveal', 'search',
+  'speech', 'sync', 'terminal', 'keyword-search', 'local-components', 'turn-changes', 'updates',
+  'workspace-preferences', 'scheduled-tasks']);
+
+const TRANSIENT_NETWORK_CODES = new Set([
+  'ETIMEDOUT', 'ECONNRESET', 'ECONNREFUSED', 'ENOTFOUND', 'EAI_AGAIN', 'ENETUNREACH', 'EHOSTUNREACH', 'EPIPE',
+  'UND_ERR_CONNECT_TIMEOUT', 'UND_ERR_HEADERS_TIMEOUT', 'UND_ERR_BODY_TIMEOUT', 'UND_ERR_SOCKET',
+  'ERR_TIMED_OUT', 'ERR_CONNECTION_TIMED_OUT', 'ERR_CONNECTION_CLOSED', 'ERR_CONNECTION_RESET',
+  'ERR_CONNECTION_REFUSED', 'ERR_CONNECTION_ABORTED', 'ERR_INTERNET_DISCONNECTED', 'ERR_NETWORK_CHANGED',
+  'ERR_NETWORK_IO_SUSPENDED', 'ERR_NAME_NOT_RESOLVED', 'ERR_ADDRESS_UNREACHABLE',
+  'ERR_PROXY_CONNECTION_FAILED', 'ERR_TUNNEL_CONNECTION_FAILED', 'NETWORK_ERROR',
+]);
+
+function isAccountNetworkFailure(operation: string, error: unknown): boolean {
+  if (operation !== 'http.account' || !error || typeof error !== 'object') return false;
+  const current = error as { code?: unknown; cause?: unknown };
+  const cause = current.cause && typeof current.cause === 'object' ? current.cause as { code?: unknown } : undefined;
+  return (typeof current.code === 'string' && TRANSIENT_NETWORK_CODES.has(current.code))
+    || (typeof cause?.code === 'string' && TRANSIENT_NETWORK_CODES.has(cause.code));
+}
 
 /** A refused request (4xx) is an expected outcome such as a save conflict or a
- * missing file; only a server failure (5xx) is an application error. */
+ * missing file; only a server failure (5xx) is an application error, except
+ * client-side connectivity/proxy timeouts on account polling. */
 function captureHttp(service: typeof telemetry, status: number, error: unknown, operation: string): void {
-  if (status >= 500) service.captureError(error, { source: 'server', operation });
+  if (status >= 500 && !isAccountNetworkFailure(operation, error)) service.captureError(error, { source: 'server', operation });
   else service.captureWarning(error, { source: 'server', operation });
 }
 
@@ -104,11 +124,12 @@ export function httpErrorReporting(service = telemetry, options: { slowRequestMs
 }
 
 export const unhandledHttpError: ErrorRequestHandler = (error: unknown, _req, res, _next) => {
-  telemetry.captureError(error, { source: 'server', operation: 'http.unhandled' });
+  const rawStatus = error && typeof error === 'object' && 'status' in error ? error.status : undefined;
+  const status = typeof rawStatus === 'number' && rawStatus >= 400 && rawStatus <= 599 ? rawStatus : 500;
+  captureHttp(telemetry, status, error, 'http.unhandled');
   if (res.headersSent) { _next(error); return; }
   res.locals.diagnosticReported = true;
-  const status = error && typeof error === 'object' && 'status' in error ? error.status : undefined;
-  res.status(typeof status === 'number' && status >= 400 && status <= 599 ? status : 500)
+  res.status(status)
     .json({ error: error instanceof Error ? error.message : 'The request failed.' });
 };
 
@@ -273,12 +294,36 @@ function toolFailureKind(content: string): NonNullable<NonNullable<ErrorContext[
   return toolFailurePrefix(content);
 }
 
+const EXPECTED_TOOL_FAILURE_KINDS = new Set<NonNullable<NonNullable<ErrorContext['context']>['tool_failure_kind']>>([
+  'permission_denied', 'cancelled', 'not_found', 'edit_mismatch', 'edit_ambiguous', 'version_conflict',
+  'path_rejected', 'unsupported_file', 'conversion_unavailable', 'invalid_arguments', 'command_failed',
+]);
+
+const EXPECTED_TURN_FAILURE_KINDS = new Set([
+  'allowance-exhausted', 'quota', 'access-restricted', 'auth-expired',
+  'runtime-outdated', 'app-outdated', 'model-changed', 'context-too-large', 'rate-limit',
+]);
+
+function isNativeReadRedirect(content: string): boolean {
+  const prefix = content.slice(0, 256).trimStart().replace(/^Error:\s*/i, '');
+  return /^StashBase has (?:worksheet tables|extracted Markdown) ready for this\b/i.test(prefix);
+}
+
+function isExpectedSteerDeferral(message: string | undefined): boolean {
+  if (!message) return false;
+  return /^(?:The StashBase Agent queues follow-up prompts\.|(?:Claude|Codex) did not read this before the turn ended\.|Claude is not running a turn that can take this\.|Codex is not ready to steer this turn\.)$/i.test(message.trim());
+}
+
+function isExpectedTurnGuardMessage(message: string): boolean {
+  return /^(?:That skill is no longer available\b|(?:Codex|Antigravity) is (?:not ready yet|already working on a turn)\.$)/i.test(message.trim());
+}
+
 function toolFailurePrefix(content: string): NonNullable<NonNullable<ErrorContext['context']>['tool_failure_kind']> {
   let prefix = content.slice(0, 256).trimStart().replace(/^Error:\s*/i, '');
   const mcp = prefix.match(/^MCP error (-?\d+):\s*/i);
   if (mcp) prefix = prefix.slice(mcp[0].length).trimStart().replace(/^Error:\s*/i, '');
   if (/^(CONVERSION_NOT_READY|CONVERSION_FAILED)\b/.test(prefix)) return 'conversion_unavailable';
-  if (/^(?:Tool execution aborted|Operation (?:was )?aborted|Aborted|Cancelled|The approval request was withdrawn|Interrupted)\b/i.test(prefix)) return 'cancelled';
+  if (/^(?:Tool execution aborted|Operation (?:was )?aborted|Aborted|Cancelled|The approval request was withdrawn|Interrupted|READ_APPROVAL_STALE\b|The approved read is no longer available\b)\b/i.test(prefix)) return 'cancelled';
   if (/^(EDIT_MISMATCH\b|old_text not found\b|oldString not found\b)/i.test(prefix)) return 'edit_mismatch';
   if (/^(EDIT_AMBIGUOUS\b|old_text matched multiple times\b|oldString found multiple times\b|Found multiple matches\b)/i.test(prefix)) return 'edit_ambiguous';
   if (/^(FILE_CHANGED\b|EEXIST\b|target exists\b|(?:file )?already exists\b|You must read the file\b|File has been modified since\b)/i.test(prefix)) return 'version_conflict';
@@ -286,7 +331,7 @@ function toolFailurePrefix(content: string): NonNullable<NonNullable<ErrorContex
   if (/^(UNSUPPORTED_FORMAT|NOT_REGULAR_FILE|FILE_TOO_LARGE|INVALID_UTF8|BINARY_FILE|EISDIR\b|Cannot read binary file\b)/i.test(prefix)) return 'unsupported_file';
   if (/^(INVALID_(?:ARGUMENTS|TEXT_CONTENT|FILE_WRITE|SEARCH_TYPES|SEARCH_MODE)|SEMANTIC_SEARCH_RETIRED)\b/.test(prefix)) return 'invalid_arguments';
   if (/^(ENOENT\b|FILE_NOT_FOUND\b|FOLDER_NOT_FOUND\b|(?:file|directory) not found\b|not found\b|no such file or directory\b)/i.test(prefix)) return 'not_found';
-  if (/^(EACCES\b|EPERM\b|permission denied\b|access denied\b|permission rejected\b|(?:the )?user (?:rejected|denied|declined|doesn't want to proceed)\b|rejected by user\b|(?:tool call )?denied by (?:pre-tool )?hook\b|This workspace directory\b.*protected in StashBase\b|The reader declined this action\b|StashBase could not (?:review|identify) this action\b|This action does not belong to the StashBase chat\b|This action does not support that approval scope\b)/i.test(prefix)) return 'permission_denied';
+  if (/^(EACCES\b|EPERM\b|READ_APPROVAL_REQUIRED\b|Reading this sensitive path requires approval\b|permission denied\b|access denied\b|permission rejected\b|(?:the )?user (?:rejected|denied|declined|doesn't want to proceed)\b|rejected by user\b|(?:tool call )?denied by (?:pre-tool )?hook\b|This workspace directory\b.*protected in StashBase\b|The reader declined this action\b|StashBase could not (?:review|identify) this action\b|This action does not belong to the StashBase chat\b|This action does not support that approval scope\b)/i.test(prefix)) return 'permission_denied';
   if (/^(invalid (?:arguments|parameters)\b|validation error\b|unknown tool:|`?query`? (?:is )?required\b|path required\b|must be a positive integer\b)/i.test(prefix)) return 'invalid_arguments';
   if (/^(ETIMEDOUT\b|timeout\b|(?:operation|request|tool|command) timed out\b|timed out after\b|No one answered the approval request in time\b)/i.test(prefix)) return 'timeout';
   if (/^(Command failed\b|Command exited with\b|Process exited with\b|Exit code\s+\d+\b)/i.test(prefix)) return 'command_failed';
@@ -325,15 +370,34 @@ export function agentToolOperation(raw: string, input: Record<string, unknown>):
 
 type AgentPermissionObservation = Extract<TelemetryEvent, { event: 'agent_permission_result' }>;
 export function observeAgentPermission(connection: object, fields: Pick<AgentPermissionObservation,
-  'decision' | 'permission_mode' | 'tool_operation'> & { runtime?: AgentPermissionObservation['runtime'] }): void {
+  'decision' | 'permission_mode' | 'reason' | 'tool_operation'> & { runtime?: AgentPermissionObservation['runtime'] }): void {
   const turnId = agentDiagnostics.get(connection)?.turn_id;
   const runtime = fields.runtime ?? agentStates.get(connection)?.runtime ?? 'stashbase';
   if (turnId) agentCaptures.get(connection)?.({
     event: 'agent_permission_result', runtime, turn_id: turnId,
     permission_mode: fields.permission_mode,
     decision: fields.decision,
+    ...(fields.reason ? { reason: fields.reason } : {}),
     ...(fields.tool_operation ? { tool_operation: fields.tool_operation } : {}),
   });
+}
+
+type AgentFrictionObservation = Extract<TelemetryEvent, { event: 'agent_turn_friction' }>;
+export function observeAgentFriction(connection: object | undefined, fields: Pick<AgentFrictionObservation,
+  'kind' | 'attempt' | 'reason'> & { runtime?: AgentFrictionObservation['runtime'] }): void {
+  const details = connection ? agentDiagnostics.get(connection) : undefined;
+  const runtime = fields.runtime ?? (connection ? agentStates.get(connection)?.runtime : undefined) ?? 'stashbase';
+  const payload: AgentFrictionObservation = {
+    event: 'agent_turn_friction', runtime,
+    ...(details?.turn_id ? { turn_id: details.turn_id } : {}),
+    kind: fields.kind,
+    ...(fields.attempt ? { attempt: fields.attempt } : {}),
+    ...(fields.reason ? { reason: fields.reason.slice(0, 120) } : {}),
+    ...(details?.context ? { context: details.context } : {}),
+  };
+  const scoped = connection ? agentCaptures.get(connection) : undefined;
+  if (scoped) scoped(payload);
+  else telemetry.capture(payload);
 }
 
 export function reportAgentRuntimeError(runtime: NonNullable<ErrorContext['runtime']>, event: AgentServerEvent, connection?: object, cause?: unknown): void {
@@ -352,17 +416,23 @@ export function reportAgentRuntimeError(runtime: NonNullable<ErrorContext['runti
     if (event.t === 'permission') agentDiagnosticStage(connection, 'waiting_permission');
     if (event.t === 'text' || event.t === 'thinking') agentDiagnosticStage(connection, 'response_started');
   }
-  const capture = (error: unknown, details: ErrorContext) => {
+  const captureDiagnostic = (level: 'error' | 'warning', error: unknown, details: ErrorContext) => {
     const scoped = connection ? agentCaptures.get(connection) : undefined;
-    if (scoped) scoped({ event: 'application_error', ...details, diagnostic: errorDiagnostic(error) });
+    if (scoped) {
+      if (level === 'warning') scoped({ event: 'application_warning', ...details, diagnostic: errorDiagnostic(error) });
+      else scoped({ event: 'application_error', ...details, diagnostic: errorDiagnostic(error) });
+    } else if (level === 'warning') telemetry.captureWarning(error, details);
     else telemetry.captureError(error, details);
   };
   const duplicateToolResult = event.t === 'tool-result' && state?.completedTools?.has(event.id);
   const tool = event.t === 'tool-result' ? state?.tools?.get(event.id) : undefined;
+  const nativeRedirect = event.t === 'tool-result' && event.isError && !duplicateToolResult && isNativeReadRedirect(event.content);
   if (event.t === 'tool-result' && !duplicateToolResult) {
-    telemetry.observeTurn(context.turn_id, { tool_result: {
-      call_id: event.id, category: tool?.category ?? 'other', operation: tool?.operation, outcome: event.isError ? 'failed' : 'success',
-    } });
+    if (!nativeRedirect) {
+      telemetry.observeTurn(context.turn_id, { tool_result: {
+        call_id: event.id, category: tool?.category ?? 'other', operation: tool?.operation, outcome: event.isError ? 'failed' : 'success',
+      } });
+    }
     if (state && event.id && event.id.length <= 512) {
       state.completedTools ??= new Set();
       if (state.completedTools.size >= AGENT_TOOL_RESULT_LIMIT) state.completedTools.delete(state.completedTools.values().next().value!);
@@ -373,20 +443,39 @@ export function reportAgentRuntimeError(runtime: NonNullable<ErrorContext['runti
     // A runtime error can be immediately followed by an exit carrying that
     // same explanation for the UI. The first report owns its original cause.
     if (event.t !== 'exit' || state?.lastError !== event.message) {
-      capture({ message: event.message, ...(cause ? { cause } : {}),
-        ...(event.t === 'error' && event.failure ? { code: event.failure.kind } : {}),
+      const failureKind = 'failure' in event ? event.failure?.kind : undefined;
+      const expected = (failureKind !== undefined && EXPECTED_TURN_FAILURE_KINDS.has(failureKind))
+        || isExpectedTurnGuardMessage(event.message);
+      captureDiagnostic(expected ? 'warning' : 'error', { message: event.message, ...(cause ? { cause } : {}),
+        ...(failureKind ? { code: failureKind } : {}),
       }, { ...context, source: 'agent', operation: event.t === 'exit' ? 'connection' : 'runtime', runtime });
     }
+  } else if (nativeRedirect) {
+    observeAgentFriction(connection, { runtime, kind: 'native_read_redirect' });
   } else if (event.t === 'tool-result' && event.isError && !duplicateToolResult) {
     // Tool output can contain source text. Export only fixed categories, never the matched text.
-    capture({ message: 'Agent tool call failed', code: 'AGENT_TOOL_FAILED' }, { ...context,
-      context: { ...context.context, tool_call_id: event.id, tool_category: tool?.category ?? 'other', tool_operation: tool?.operation,
-        tool_failure_kind: toolFailureKind(event.content) },
-      source: 'agent', operation: 'tool', runtime });
+    const kind = toolFailureKind(event.content);
+    captureDiagnostic(EXPECTED_TOOL_FAILURE_KINDS.has(kind) ? 'warning' : 'error',
+      { message: 'Agent tool call failed', code: 'AGENT_TOOL_FAILED' }, { ...context,
+        context: { ...context.context, tool_call_id: event.id, tool_category: tool?.category ?? 'other', tool_operation: tool?.operation,
+          tool_failure_kind: kind },
+        source: 'agent', operation: 'tool', runtime });
   } else if (event.t === 'skills' && event.state === 'failed') {
-    capture(event.error ?? 'Could not load agent skills', { ...context, source: 'agent', operation: 'skills', runtime });
+    captureDiagnostic('error', event.error ?? 'Could not load agent skills', { ...context, source: 'agent', operation: 'skills', runtime });
   } else if (event.t === 'steer-result' && !event.ok) {
-    capture(event.message ?? 'Could not steer agent', { ...context, source: 'agent', operation: 'steer', runtime });
+    if (isExpectedSteerDeferral(event.message)) {
+      observeAgentFriction(connection, { runtime, kind: 'steer_deferred' });
+    } else {
+      captureDiagnostic('error', event.message ?? 'Could not steer agent', { ...context, source: 'agent', operation: 'steer', runtime });
+    }
+  } else if (event.t === 'turn-status' && event.state === 'retrying') {
+    observeAgentFriction(connection, {
+      runtime, kind: 'turn_retry',
+      ...(event.attempt ? { attempt: event.attempt } : {}),
+      ...(event.message ? { reason: event.message } : {}),
+    });
+  } else if (event.t === 'models' && event.fallback) {
+    observeAgentFriction(connection, { runtime, kind: 'model_fallback', reason: event.fallback });
   }
   if (state) state.lastError = event.t === 'error' ? event.message : undefined;
   if (event.t === 'tool-result') state?.tools?.delete(event.id);

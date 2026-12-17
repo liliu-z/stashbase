@@ -81,7 +81,7 @@ export function createUploadAdapter(
       });
     } catch (error) {
       if (signal.aborted) throw error;
-      reportError?.(error, label);
+      reportError?.(error, 'upload', { action: label });
       throw new FilesError('outcome-unknown', 'The import could not reach StashBase.', {
         cause: error,
       });

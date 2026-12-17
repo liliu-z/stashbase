@@ -55,3 +55,25 @@ test('model stream failure reports at its source before a runtime can drop the e
   assert.equal(errors[0].diagnostic.causes[0].code, 'OVERLOADED');
   assert.deepEqual(stages.map(({ event }) => event.stage), ['model_request_started', 'response_started']);
 });
+
+test('expected gateway refusals warn instead of erroring and user aborts do not report failure', async (t) => {
+  const { telemetry } = await import('../telemetry.ts');
+  const records: any[] = [];
+  t.mock.method(telemetry, 'scoped', () => (event: unknown) => { records.push(event); });
+  t.mock.method(telemetry, 'observeTurn', () => {});
+  const turnId = crypto.randomUUID();
+
+  const refused = new HostedAgentRequestDiagnostic(crypto.randomUUID(), 1, { profile: 'fixture', turnId });
+  refused.warn({ message: 'Out of credits', code: 'agent_allowance_exhausted', status: 402 });
+  assert.equal(records.filter(({ event }) => event === 'application_warning').length, 1);
+  assert.equal(records.filter(({ event }) => event === 'application_error').length, 0);
+
+  const controller = new AbortController();
+  const body = new ReadableStream<Uint8Array>({ start() {} });
+  const aborted = new HostedAgentRequestDiagnostic(crypto.randomUUID(), 1, { profile: 'fixture', turnId });
+  const response = aborted.response(new Response(body, { status: 400 }), { signal: controller.signal, idleTimeoutMs: 10_000 });
+  const reading = response.text().catch(() => 'aborted');
+  controller.abort(new DOMException('Stopped', 'AbortError'));
+  assert.equal(await reading, 'aborted');
+  assert.equal(records.filter(({ event }) => event === 'application_error').length, 0);
+});

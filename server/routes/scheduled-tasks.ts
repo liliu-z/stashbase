@@ -14,6 +14,7 @@ import {
 import type { ScheduledRunOutcome } from '../../shared/protocols/electron/scheduled-tasks.ts';
 import { projectRoot } from './project-root.ts';
 import { sendError } from '../http.ts';
+import { telemetry } from '../telemetry.ts';
 import { launchScheduledTaskInHost, runTitle, stopScheduledRun } from '../scheduled-run-executor.ts';
 import {
   deleteScheduledTask,
@@ -41,6 +42,7 @@ export type ScheduledRunLauncher = (input: {
   task: ScheduledTaskDefinitionWire;
   runId: string;
   title: string;
+  trigger?: 'schedule' | 'manual';
   store: ScheduledTaskStore;
 }) => Promise<ScheduledRunOutcome>;
 
@@ -100,7 +102,10 @@ export function mount(
       if (!parsed.success) return res.status(400).json({ error: 'Invalid run request.', code: 'INVALID_SCHEDULE' });
       const root = await projectRoot(parsed.data.folderPath);
       const task = await runnableTask(root, parsed.data.taskId);
-      if (!task) throw refusal('This task can no longer run. Check it in the task list.', 409, 'TASK_UNAVAILABLE');
+      if (!task) {
+        telemetry.capture({ event: 'scheduled_task_run_result', trigger: parsed.data.trigger, outcome: 'failed', reason: 'task_unavailable' });
+        throw refusal('This task can no longer run. Check it in the task list.', 409, 'TASK_UNAVAILABLE');
+      }
       const claimed = store.claim(
         root,
         task.id,
@@ -108,12 +113,23 @@ export function mount(
           ? { occurrence: parsed.data.occurrence, time: task.time, trigger: 'schedule' }
           : { trigger: 'manual' },
       );
-      if (!claimed.ok) throw refusal(CLAIM_REFUSALS[claimed.refusal], 409, 'TASK_NOT_CLAIMED');
+      if (!claimed.ok) {
+        if (claimed.refusal === 'disabled' || claimed.refusal === 'running') {
+          telemetry.capture({
+            event: 'scheduled_task_run_result',
+            trigger: parsed.data.trigger,
+            outcome: 'failed',
+            reason: claimed.refusal === 'disabled' ? 'disabled' : 'already_running',
+          });
+        }
+        throw refusal(CLAIM_REFUSALS[claimed.refusal], 409, 'TASK_NOT_CLAIMED');
+      }
       const outcome = await launch({
         folderPath: root,
         task,
         runId: claimed.runId,
         title: runTitle(task.name),
+        trigger: parsed.data.trigger,
         store,
       });
       res.json(scheduleExecuteResponseSchema.parse(

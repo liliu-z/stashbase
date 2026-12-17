@@ -16,6 +16,24 @@ test('renderer HTTP errors keep a validated correlation independently of the rep
   assert.equal((captures[1][1] as { request_id?: string }).request_id, undefined);
 });
 
+test('renderer client errors respect explicit warning severity without polluting application_error', (t) => {
+  const errors: unknown[][] = [];
+  const warnings: unknown[][] = [];
+  t.mock.method(telemetry, 'captureError', (...args: unknown[]) => errors.push(args));
+  t.mock.method(telemetry, 'captureWarning', (...args: unknown[]) => warnings.push(args));
+  const handler = createClientErrorHandler({ warn() {} });
+  handler({
+    body: { operation: 'resource', severity: 'warning', message: 'Resource loading or decoding failed: IMG', context: { action: 'IMG' } },
+  } as never, { json() { return this; } } as never, (() => {}) as never);
+  handler({
+    body: { operation: 'render', message: 'Unexpected render crash' },
+  } as never, { json() { return this; } } as never, (() => {}) as never);
+  assert.equal(warnings.length, 1);
+  assert.equal((warnings[0][1] as { operation: string }).operation, 'resource');
+  assert.equal(errors.length, 1);
+  assert.equal((errors[0][1] as { operation: string }).operation, 'render');
+});
+
 test('renderer errors are redacted before entering the application log', () => {
   const homeDir = process.platform === 'win32'
     ? 'C:\\Users\\Sensitive User'

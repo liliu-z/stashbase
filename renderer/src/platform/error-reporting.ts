@@ -42,8 +42,15 @@ export function createErrorReporter(client: HttpClient): ErrorReporter {
     try {
       if (error instanceof Error && error.name === 'AbortError') return;
       if (queue.length >= 100) return;
+      const { severity, ...diagnosticContext } = context ?? {};
+      const hasContext = Object.keys(diagnosticContext).length > 0;
       queue.push({
-        body: { ...errorDiagnostic(error), operation, ...(context ? { context } : {}) },
+        body: {
+          ...errorDiagnostic(error),
+          operation,
+          ...(severity ? { severity } : {}),
+          ...(hasContext ? { context: diagnosticContext } : {}),
+        },
         attempts: 0,
       });
       void drain();
@@ -62,10 +69,12 @@ export function listenForRendererErrors(
       event.target instanceof Element &&
       ['IMG', 'VIDEO', 'AUDIO', 'IFRAME', 'SCRIPT', 'LINK'].includes(event.target.tagName)
     ) {
+      const userMedia = ['IMG', 'VIDEO', 'AUDIO'].includes(event.target.tagName);
       report(
         new Error(`Resource loading or decoding failed: ${event.target.tagName}`),
         'resource',
         {
+          ...(userMedia ? { severity: 'warning' as const } : {}),
           action: event.target.tagName,
           route: event.target.getAttribute('src') ?? event.target.getAttribute('href') ?? '',
         },

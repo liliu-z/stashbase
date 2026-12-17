@@ -569,7 +569,7 @@ test('expected check network failures are warnings, while retries still update s
   manager.dispose();
 });
 
-test('check certificates and integrity failures, and network failures during downloads/install, remain errors', async () => {
+test('check certificates, integrity failures, and install errors remain errors while download network failures are warnings', async () => {
   const reported = [];
   const { manager, updater } = harness({
     onDiagnostic: (error, context, severity) => reported.push({ error, context, severity }),
@@ -585,7 +585,7 @@ test('check certificates and integrity failures, and network failures during dow
   updater.downloadUpdate = async () => { throw new Error('net::ERR_INTERNET_DISCONNECTED'); };
   await manager.check();
   await new Promise((resolve) => setImmediate(resolve));
-  assert.equal(reported.at(-1).severity, 'error');
+  assert.equal(reported.at(-1).severity, 'warning');
   assert.equal(reported.at(-1).context.stage, 'downloading');
   assert.equal(manager.getState().phase, 'error');
   updater.emit('update-downloaded', { version: '2.1.0' });

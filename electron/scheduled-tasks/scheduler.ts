@@ -144,6 +144,11 @@ export function createScheduledTaskScheduler({
       (now().getTime() - options.occurrence.getTime() < 0 ||
         now().getTime() - options.occurrence.getTime() > ON_TIME_WINDOW_MS)
     ) {
+      onDiagnostic(
+        new Error('This scheduled run missed its five-minute window before it could start.'),
+        'missed-window',
+        'warning',
+      );
       return {
         reason: 'This scheduled run missed its five-minute window before it could start.',
         status: 'failed',

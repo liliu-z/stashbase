@@ -11,7 +11,7 @@ import {
   type ScheduledTaskDefinitionWire,
 } from '../shared/protocols/http/scheduled-tasks.ts';
 import type { ScheduledRunOutcome } from '../shared/protocols/electron/scheduled-tasks.ts';
-import type { AgentAdapter, AgentId, AgentServerEvent } from './agent-contract.ts';
+import { isAgentQuestionToolCall, type AgentAdapter, type AgentId, type AgentServerEvent } from './agent-contract.ts';
 import { ensureAgentMcp } from './agent-mcp.ts';
 import { agentAdapter, agentExecutableFor, runtimeDescriptorFor } from './agent-registry.ts';
 import type { AgentRuntimeSocket } from './agent-socket-continuity.ts';
@@ -22,6 +22,10 @@ import type { AgentContextFile } from './project-file-access.ts';
 import { agentContextFile } from './project-file-reader.ts';
 import type { ScheduledTaskStore } from './scheduled-tasks.ts';
 import { trackAgentTurns } from './turn-changes.ts';
+import { telemetry } from './telemetry.ts';
+import type { TelemetryEvent } from '../shared/protocols/http/telemetry.ts';
+
+type ScheduledRunTelemetryReason = NonNullable<Extract<TelemetryEvent, { event: 'scheduled_task_run_result' }>['reason']>;
 
 const DEFAULT_START_TIMEOUT_MS = 150_000;
 const DEFAULT_HEADLESS_TIMEOUT_MS = 10 * 60_000;
@@ -54,6 +58,7 @@ export interface HeadlessScheduledRunRequest {
   resolvedFiles?: readonly AgentContextFile[];
   model?: string;
   effort?: string;
+  trigger?: 'schedule' | 'manual';
   startTimeoutMs?: number;
   timeoutMs?: number;
 }
@@ -223,6 +228,19 @@ export function startHeadlessScheduledRun(
   request: HeadlessScheduledRunRequest,
   signal?: AbortSignal,
 ): StartedHeadlessScheduledRun {
+  const startedAt = performance.now();
+  const trigger = request.trigger ?? 'schedule';
+  const recordTelemetry = telemetry.scoped();
+  const reportRun = (outcome: 'completed' | 'failed' | 'stopped', reason?: ScheduledRunTelemetryReason): void => {
+    recordTelemetry({
+      event: 'scheduled_task_run_result',
+      runtime: request.agent,
+      trigger,
+      outcome,
+      ...(reason ? { reason } : {}),
+      elapsed_ms: Math.max(0, Math.round(performance.now() - startedAt)),
+    });
+  };
   const promptText = buildScheduledPrompt(request.folderPath, request.prompt, request.files, request.resolvedFiles);
   if (!promptText) {
     const reason = 'This task has nothing to send.';
@@ -231,6 +249,7 @@ export function startHeadlessScheduledRun(
       reason,
       summary: null,
     });
+    reportRun('failed', 'empty_prompt');
     return {
       started: Promise.resolve({ status: 'failed', reason }),
       completed: Promise.resolve({ status: 'failed', sessionId: null, summary: null, reason }),
@@ -262,7 +281,7 @@ export function startHeadlessScheduledRun(
     let blockedByQuestion: string | null = null;
     let timer: ReturnType<typeof setTimeout> | null = null;
 
-    const finalize = (result: HeadlessScheduledRunResult): void => {
+    const finalize = (result: HeadlessScheduledRunResult, telemetryReason?: ScheduledRunTelemetryReason): void => {
       if (settled) return;
       settled = true;
       if (timer) { clearTimeout(timer); timer = null; }
@@ -286,6 +305,7 @@ export function startHeadlessScheduledRun(
         reason: result.reason,
         summary: result.summary,
       });
+      reportRun(result.status, telemetryReason);
       finishStart(
         result.sessionId && result.status === 'completed'
           ? { status: 'sent', agent: request.agent, sessionId: result.sessionId }
@@ -309,7 +329,7 @@ export function startHeadlessScheduledRun(
         sessionId,
         summary: summarizeReply(assistantText),
         reason: null,
-      });
+      }, 'user_stopped');
     };
 
     const socket = new InProcessAgentSocket((event) => {
@@ -346,7 +366,7 @@ export function startHeadlessScheduledRun(
           break;
         }
         case 'permission': {
-          blockedByQuestion = event.name === 'AskUserQuestion'
+          blockedByQuestion = (event.name === 'AskUserQuestion' || isAgentQuestionToolCall(event.name, event.input))
             ? 'The agent asked a clarifying question during an unattended scheduled run.'
             : `The agent requested interactive approval (${event.name}) during an unattended scheduled run.`;
           socket.receiveClient({ t: 'permission-reply', id: event.id, allow: false });
@@ -364,7 +384,7 @@ export function startHeadlessScheduledRun(
               sessionId,
               summary,
               reason: lastError ?? blockedByQuestion ?? 'The agent did not finish.',
-            });
+            }, blockedByQuestion ? 'blocked_by_approval' : 'runtime_error');
           } else {
             finalize({
               status: 'completed',
@@ -384,7 +404,7 @@ export function startHeadlessScheduledRun(
             sessionId,
             summary: summarizeReply(assistantText),
             reason: lastError ?? reason,
-          });
+          }, lastError ? 'runtime_error' : 'process_exit');
           break;
         }
       }
@@ -403,7 +423,7 @@ export function startHeadlessScheduledRun(
           sessionId,
           summary: summarizeReply(assistantText),
           reason: 'The agent did not start the chat in time.',
-        });
+        }, 'start_timeout');
       }
     }, startTimeoutMs);
     startTimer.unref?.();
@@ -414,7 +434,7 @@ export function startHeadlessScheduledRun(
         sessionId,
         summary: summarizeReply(assistantText),
         reason: 'The scheduled run timed out.',
-      });
+      }, 'run_timeout');
     }, timeoutMs);
     timer.unref?.();
 
@@ -433,7 +453,7 @@ export function startHeadlessScheduledRun(
         sessionId,
         summary: null,
         reason: error instanceof Error ? error.message : String(error),
-      });
+      }, 'runtime_error');
     }
   });
 
@@ -458,38 +478,48 @@ export async function launchScheduledTaskInHost(input: {
   task: ScheduledTaskDefinitionWire;
   runId: string;
   title: string;
+  trigger?: 'schedule' | 'manual';
   store: ScheduledTaskStore;
 }): Promise<ScheduledRunOutcome> {
-  const failBeforeStart = (reason: string): ScheduledRunOutcome => {
+  const trigger = input.trigger ?? 'schedule';
+  const recordTelemetry = telemetry.scoped();
+  const failBeforeStart = (reason: string, telemetryReason: ScheduledRunTelemetryReason, runtime?: AgentId): ScheduledRunOutcome => {
     input.store.settle(input.folderPath, input.task.id, input.runId, {
       status: 'failed',
       reason,
       summary: null,
+    });
+    recordTelemetry({
+      event: 'scheduled_task_run_result',
+      ...(runtime ? { runtime } : {}),
+      trigger,
+      outcome: 'failed',
+      reason: telemetryReason,
     });
     return { status: 'failed', reason };
   };
 
   const fileResolution = await resolveNamedFiles(input.folderPath, input.task.files);
   if (!fileResolution.ok) {
-    return failBeforeStart(fileResolution.reason);
+    return failBeforeStart(fileResolution.reason, 'missing_file');
   }
 
   const prefs = resolveProjectAgentPreferences(input.folderPath, input.task.agent);
   const adapter = agentAdapter(prefs.agent);
-  if (!adapter) return failBeforeStart('Unsupported agent runtime.');
+  if (!adapter) return failBeforeStart('Unsupported agent runtime.', 'runtime_not_ready');
 
   const descriptor = runtimeDescriptorFor(adapter);
   if (!descriptor.installed || descriptor.state !== 'available' || descriptor.bootstrap?.phase !== 'ready') {
-    return failBeforeStart(notReadyReason(adapter, descriptor));
+    return failBeforeStart(notReadyReason(adapter, descriptor), 'runtime_not_ready', adapter.id);
   }
   if (adapter.id !== 'stashbase' && !agentExecutableFor(adapter.id)) {
-    return failBeforeStart(`${adapter.label} CLI is not available.`);
+    return failBeforeStart(`${adapter.label} CLI is not available.`, 'runtime_not_ready', adapter.id);
   }
   try {
     if (adapter.id !== 'stashbase') ensureAgentMcp(adapter.id);
   } catch (error: unknown) {
     const message = error instanceof Error ? error.message : String(error);
-    return failBeforeStart(`Could not connect StashBase MCP: ${message}`);
+    return failBeforeStart(`Could not connect StashBase MCP: ${message}`, 'mcp_error', adapter.id);
   }
 
   const controller = new AbortController();
@@ -503,6 +533,7 @@ export async function launchScheduledTaskInHost(input: {
     files: input.task.files,
     resolvedFiles: fileResolution.resolved,
     title: input.title,
+    trigger,
     ...(adapter.capabilities.models && prefs.model ? { model: prefs.model } : {}),
     ...(adapter.capabilities.effort && prefs.effort ? { effort: prefs.effort } : {}),
   }, controller.signal);

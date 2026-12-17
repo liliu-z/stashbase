@@ -49,7 +49,7 @@ export class HostedAgentRequestDiagnostic {
     this.contentType = response.headers.get('content-type') ?? undefined;
     this.requestId = response.headers.get('x-request-id') ?? response.headers.get('request-id')
       ?? response.headers.get('x-amzn-requestid') ?? undefined;
-    return Boolean(this.contentType?.includes('text/event-stream'));
+    return Boolean(this.contentType?.toLowerCase().includes('text/event-stream'));
   }
 
   observeBytes(byteLength: number): void {
@@ -171,7 +171,12 @@ export class HostedAgentRequestDiagnostic {
           if (sse) this.observe(this.decoder.decode(chunk.value, { stream: true }));
           controller.enqueue(chunk.value);
         } catch (error) {
-          if (cancelled) return;
+          if (cancelled || signal?.aborted) {
+            this.finish();
+            release();
+            controller.error(error);
+            return;
+          }
           this.fail(error);
           release();
           controller.error(error);
@@ -187,14 +192,23 @@ export class HostedAgentRequestDiagnostic {
   fail(error: unknown): void {
     this.failure = errorDiagnostic(error);
     this.finish();
-    this.reportFailure();
+    this.reportFailure('error');
   }
 
-  private reportFailure(): void {
+  /** Expected business/quota/size/auth refusals report as warnings rather than
+   *  application errors while retaining full gateway correlation evidence. */
+  warn(error: unknown): void {
+    this.failure = errorDiagnostic(error);
+    this.finish();
+    this.reportFailure('warning');
+  }
+
+  private reportFailure(level: 'error' | 'warning'): void {
     if (!this.context || this.reportedFailure) return;
     // A header-only refusal may later gain an explicit provider explanation.
     this.reportedFailure = this.failure !== undefined;
-    this.capture({ event: 'application_error', source: 'agent', runtime: 'stashbase', operation: 'model-request',
+    this.capture({ event: level === 'warning' ? 'application_warning' : 'application_error',
+      source: 'agent', runtime: 'stashbase', operation: 'model-request',
       turn_id: this.context.turnId, diagnostic: this.snapshot(),
       context: { call_id: this.callId, call_attempt: this.attempt, stage: 'model_request_started' } });
   }

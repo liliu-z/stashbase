@@ -303,7 +303,17 @@ export function createAgentSessionRuntime({
       usage.start();
       try {
         const result = await dispatcher.send(text, options);
-        if (!result.ok && result.reason !== 'busy') usage.finish('blocked');
+        if (!result.ok && result.reason !== 'busy') {
+          const reason =
+            result.reason === 'disconnected'
+              ? 'disconnected'
+              : result.reason === 'stale'
+                ? state().contextIssue?.includes('skill is unavailable')
+                  ? 'skill_unavailable'
+                  : 'context_stale'
+                : undefined;
+          usage.finish('blocked', reason);
+        }
         return result;
       } catch (error) {
         usage.finish('failed');

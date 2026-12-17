@@ -117,9 +117,11 @@ export function createDocxPreviewAdapter({
         timedOut = true;
         controller.abort(new DOMException('DOCX direct preview timed out', 'TimeoutError'));
       }, timeoutMs);
+      let httpStatus: number | undefined;
       try {
         const response = await fetchRequest(resource.url, { signal: controller.signal });
         if (!response.ok) {
+          httpStatus = response.status;
           throw new DocxPreviewError(
             'unavailable',
             `The DOCX source could not be loaded (HTTP ${response.status}).`,
@@ -134,7 +136,11 @@ export function createDocxPreviewAdapter({
         return await convert(worker, arrayBuffer, controller.signal);
       } catch (error) {
         if (signal.aborted) throw signal.reason ?? error;
-        reportError?.(error, 'docx-preview');
+        reportError?.(
+          error,
+          'docx-preview',
+          httpStatus === 404 ? { severity: 'warning', reason: 'http_404' } : undefined,
+        );
         if (timedOut) {
           throw new DocxPreviewError(
             'timeout',

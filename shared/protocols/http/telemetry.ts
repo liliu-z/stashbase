@@ -21,7 +21,23 @@ export const processTerminationSchema = z.object({
   fallback_error: diagnostic.optional(),
 }).strict();
 export const agentTurnStageSchema = z.enum(['preparing', 'host_accepted', 'runtime_dispatched', 'model_request_started', 'response_started', 'waiting_permission', 'tool_running']);
-const agentTurnReasonSchema = z.enum(['completed', 'runtime_error', 'user_cancelled', 'context_invalid', 'connection_lost', 'system_suspended', 'session_closed', 'scope_removed', 'app_shutdown', 'host_shutdown', 'app_update', 'host_restarted']);
+const agentTurnReasonSchema = z.enum(['completed', 'runtime_error', 'user_cancelled', 'context_invalid', 'context_stale', 'skill_unavailable', 'disconnected', 'connection_lost', 'system_suspended', 'session_closed', 'scope_removed', 'app_shutdown', 'host_shutdown', 'app_update', 'host_restarted']);
+const agentPermissionDecisionSchema = z.enum([
+  'local_allow', 'policy_deny',
+  'card_shown', 'card_allow', 'card_allow_session', 'card_switch_turbo', 'card_deny', 'card_cancelled', 'card_timeout',
+  'review_allow', 'review_ask', 'review_timeout', 'review_failed',
+]);
+const agentPermissionReasonSchema = z.enum([
+  'protected_dir', 'sensitive_read', 'outside_project', 'command', 'network', 'write', 'mcp_tool', 'unsupported_elicitation', 'other',
+]);
+const agentTurnFrictionKindSchema = z.enum([
+  'turn_retry', 'model_fallback', 'native_read_redirect', 'unsupported_protocol_call', 'user_input_unsupported', 'steer_deferred',
+]);
+const scheduledTaskRunReasonSchema = z.enum([
+  'missed_window', 'already_running', 'disabled', 'task_unavailable', 'missing_file',
+  'runtime_not_ready', 'mcp_error', 'blocked_by_approval', 'start_timeout', 'run_timeout',
+  'runtime_error', 'process_exit', 'user_stopped', 'empty_prompt', 'other',
+]);
 export type AgentTurnStage = z.infer<typeof agentTurnStageSchema>;
 export const AGENT_TOOL_RESULT_LIMIT = 1000;
 const agentToolCategorySchema = z.enum(['read', 'write', 'shell', 'search', 'agent', 'other']);
@@ -227,9 +243,24 @@ export const telemetryEventSchema = z.discriminatedUnion('event', [
   z.object({
     event: z.literal('agent_permission_result'), runtime, turn_id: z.string().uuid(),
     permission_mode: agentAccessModeSchema,
-    decision: z.enum(['local_allow', 'policy_deny', 'card_shown', 'card_allow', 'card_deny',
-      'review_allow', 'review_ask', 'review_timeout', 'review_failed']),
+    decision: agentPermissionDecisionSchema,
+    reason: agentPermissionReasonSchema.optional(),
     tool_operation: agentToolOperationSchema.optional(),
+  }).strict(),
+  z.object({
+    event: z.literal('agent_turn_friction'), runtime, turn_id: z.string().uuid().optional(),
+    kind: agentTurnFrictionKindSchema,
+    attempt: z.number().int().positive().optional(),
+    reason: z.string().max(120).optional(),
+    ...correlation,
+  }).strict(),
+  z.object({
+    event: z.literal('scheduled_task_run_result'), runtime: runtime.optional(),
+    trigger: z.enum(['schedule', 'manual']),
+    outcome: z.enum(['completed', 'failed', 'stopped', 'missed']),
+    reason: scheduledTaskRunReasonSchema.optional(),
+    elapsed_ms: z.number().nonnegative().optional(),
+    ...correlation,
   }).strict(),
   z.object({
     event: z.literal('agent_model_call'), runtime: z.literal('stashbase'), turn_id: z.string().uuid(),

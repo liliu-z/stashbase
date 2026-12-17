@@ -28,7 +28,7 @@ installation identity.
 
 ## Events and interpretation
 
-Schema version 9 carries an event UUID, occurrence time, app version, distribution, OS,
+Schema version 10 carries an event UUID, occurrence time, app version, distribution, OS,
 installation ID, anonymous ID, installation first-observed time, and, when signed
 in, the account ID. Active work also establishes a session ID shared across
 windows; 30 minutes without reported activity starts another session. The first
@@ -55,7 +55,9 @@ in provider history; absence is not evidence of source use.
 | `agent_turn_started` | Submission preparation, or first host acceptance when the submission report is missing | `runtime`, random `turn_id`, `source`: renderer / host |
 | `agent_turn_stage` | Host observes a significant execution boundary | `runtime`, `turn_id`, `stage`, per-turn `sequence`, bounded correlation context |
 | `agent_turn_finished` | Submission completes, fails, is blocked, cancelled or interrupted | `runtime`, `turn_id`, `outcome`, `source`, optional `reason`, last stage, sequence and observation times; duration only for an observed end; host-observed `tool_summary` when available |
-| `agent_permission_result` | StashBase Agent applies a local rule, completes an Auto review, or shows or receives an answer to an approval card | `turn_id`, `permission_mode`, fixed `decision` and optional `tool_operation` |
+| `agent_permission_result` | An Agent applies a local rule, refuses a protected operation, completes an Auto review, or shows/settles an approval card (including host-side sensitive-read approvals) | `runtime`, `turn_id`, `permission_mode`, fixed `decision` (distinguishing `card_allow`, `card_allow_session`, `card_switch_turbo`, `card_deny`, `card_cancelled`, `card_timeout`, `policy_deny`, `local_allow`), optional `reason` and optional `tool_operation` |
+| `agent_turn_friction` | Non-fatal in-turn user friction or upstream CLI protocol degradation | `runtime`, optional `turn_id`, fixed `kind` (`turn_retry`, `model_fallback`, `native_read_redirect`, `unsupported_protocol_call`, `user_input_unsupported`, `steer_deferred`), optional `attempt` and bounded `reason` |
+| `scheduled_task_run_result` | A scheduled or manual unattended task run completes, fails, is stopped, or is refused before starting | optional `runtime`, `trigger` (`schedule` / `manual`), `outcome` (`completed` / `failed` / `stopped` / `missed`), optional fixed `reason` and `elapsed_ms` |
 | `agent_model_call` | One observed hosted response or permission-review attempt settles | `turn_id`, accounting `call_id`, `attempt`, `purpose`, elapsed time, available HTTP status and token counts |
 | `agent_request_size_refused` | The local upload ceiling or gateway refuses a hosted request by size | `turn_id`, boundary, request byte count, and media part count and encoded bytes where available |
 | `agent_runtime_start_result` | One StashBase Agent/OpenCode startup attempt settles, including history and prewarm | `purpose`, `outcome`, `stage`, `attempt_id`, optional `retry_of`, `elapsed_ms`/`first_output_ms`, phase `timings`, runtime version and optional diagnostic |
@@ -80,8 +82,8 @@ in provider history; absence is not evidence of source use.
 | `subscription_observed` | Hosted API confirms subscription rights; unchanged polling is suppressed | bounded `plan`, `paid`, `cancel_at_period_end` |
 | `agent_setup_result` | Agent setup settles or connection fails | `runtime`, `stage`, `outcome`, optional failure stage and diagnostic |
 | `agent_setup_stage` | Discovery, installation, authentication or MCP stage starts or succeeds | `runtime`, `attempt_id`, `stage`, `outcome` |
-| `application_error` | Host, renderer, agent or native failure | `source`, `operation`, optional `runtime`, detailed `diagnostic`, `occurrences` |
-| `application_warning` | Operation degraded but continued, such as a project folder that could not be read, a refused (4xx) request, or an agent that is not ready | Same as `application_error` |
+| `application_error` | Unexpected host, renderer, agent or native failure (5xx, crashes, unrecoverable transport loss, tool timeouts/unknown errors) | `source`, `operation`, optional `runtime`, detailed `diagnostic`, `occurrences` |
+| `application_warning` | Expected refusal or degraded continuation, such as HTTP 4xx, quota/auth/version/size-limit turn refusals, expected tool rejections (`permission_denied`, `not_found`, `edit_mismatch`, etc.), recoverable disconnects, broken user media, or unreadable legacy encodings | Same as `application_error` |
 
 `app_active` and each document activity/format category are limited to once per UTC
 minute across windows. They are not heartbeats. Idle background processes,
@@ -231,7 +233,12 @@ Tool failures report only fixed failure categories (`not_found`,
 `conversion_unavailable`, `cancelled`, `command_failed`, or `unknown`). Explicit
 codes and message prefixes, including MCP JSON-RPC error wrappers and bounded
 structured native error envelopes, are classified locally; tool output and
-document content are never included in those reports. Unrecognized failures stay
+document content are never included in those reports. From schema 10, expected
+tool rejections (such as `permission_denied`, `not_found`, `edit_mismatch`,
+`conversion_unavailable`, `cancelled`, and `command_failed`) report as
+`application_warning`, reserving `application_error` for `timeout` and `unknown`
+failures; internal StashBase native-read redirects emit `agent_turn_friction`
+(`native_read_redirect`) instead of a tool error. Unrecognized failures stay
 `unknown`, and a tool failure alone is not a failed turn.
 
 An identical diagnostic is reported when first seen. Repeats within its window
@@ -243,13 +250,15 @@ per window; an isolated one produces a single event with `occurrences = 1`.
 Counts not yet sent at shutdown join the delivery queue. Older builds omit
 `occurrences` and reported warnings as `application_error`.
 
-Native update checks classify recognized offline, network-change, suspended-network,
+Native update checks and downloads classify recognized offline, network-change, suspended-network,
 timeout, connection-reset/closed and DNS failures as warnings, including known GitHub latest-release error wrappers.
-Release XML contents do not determine severity. Their identical diagnostics use a one-hour window,
+Release XML contents do not determine severity. Check warnings share a one-hour aggregation window,
 since periodic checks are fifteen minutes apart. The first warning is immediate;
 later reports carry the repeat count. Identity, source version and diagnostic
-remain separate aggregation keys. Download/install failures and unexpected check
-failures retain error severity. Queued native reports preserve occurrence order,
+remain separate aggregation keys. Certificate, integrity, installation, and unexpected check/download
+failures retain error severity. Transient local network/proxy timeouts on `http.account` likewise report
+as warnings rather than `application_error`, while desktop relay and unexpected upstream 5xx stay errors.
+Queued native reports preserve occurrence order,
 and shutdown queues pending repeat counts; opt-out erases them.
 
 The scheduled-task clock asks the host for due tasks every minute. When the host

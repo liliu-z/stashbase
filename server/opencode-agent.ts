@@ -12,6 +12,7 @@ import type { RawData } from 'ws';
 import type { AgentRuntimeSocket } from './agent-socket-continuity.ts';
 import { errorMessage, logger } from './log.ts';
 import {
+  isAgentQuestionToolCall,
   resolveSessionBinding,
   type AgentClientEvent,
   type AgentConnectionOptions,
@@ -67,6 +68,7 @@ export {
 
 const log = logger('opencode-agent');
 const DATA_REQUEST = { throwOnError: true as const };
+const WAITING_TOOL_PERMISSION_TIMEOUT_MS = 400;
 
 export class OpenCodePanelSession extends AgentSessionBase {
   private readonly abort = new AbortController();
@@ -85,7 +87,11 @@ export class OpenCodePanelSession extends AgentSessionBase {
   }>();
   private grantGeneration = 0;
   private readonly seenPermissions = new Set<string>();
-  private readonly waitingToolPermissions = new Map<string, Extract<AgentServerEvent, { t: 'permission' }>>();
+  private readonly waitingToolPermissions = new Map<string, {
+    permission: Extract<AgentServerEvent, { t: 'permission' }>;
+    native?: EventPermissionAsked['properties'];
+    timer: ReturnType<typeof setTimeout>;
+  }>();
   private readonly externalReadTargets = new Map<string, string>();
   private readonly externalWriteTargets = new Map<string, string>();
   private readonly stopRuntimeExitListener: () => void;
@@ -133,7 +139,7 @@ export class OpenCodePanelSession extends AgentSessionBase {
     if (!this.beginSessionDispose(termination)) return;
     this.approvals.clear();
     this.seenPermissions.clear();
-    this.waitingToolPermissions.clear();
+    this.clearWaitingToolPermissions();
     this.externalReadTargets.clear();
     this.externalWriteTargets.clear();
     this.preparingAttachments?.abort();
@@ -228,11 +234,12 @@ export class OpenCodePanelSession extends AgentSessionBase {
           if (item.t === 'permission') {
             if (this.seenPermissions.has(item.id)) continue;
             // OpenCode can ask for MCP permission before publishing the running
-            // tool's arguments. Wait for that same call rather than granting a
-            // tool-wide rule or showing an approval card without its file path.
+            // tool's arguments. Wait briefly for that same call, but always
+            // flush after a short deadline so zero-argument tools or out-of-order
+            // events can never wedge the confirmation card.
             if (!this.interrupted && this.turnInFlight()
                 && item.name.startsWith('stashbase_') && Object.keys(item.input).length === 0) {
-              this.waitingToolPermissions.set(item.id, item);
+              this.deferToolPermission(item, event.type === 'permission.asked' ? event.properties : undefined);
               continue;
             }
             await this.handlePermission(item, event.type === 'permission.asked' ? event.properties : undefined);
@@ -245,10 +252,11 @@ export class OpenCodePanelSession extends AgentSessionBase {
             ? { ...providerErrorDiagnostic(nativeError) as object, cause }
             : cause);
           if (item.t === 'tool') {
-            for (const permission of this.waitingToolPermissions.values()) {
-              if (permission.toolUseId !== item.id) continue;
-              this.waitingToolPermissions.delete(permission.id);
-              await this.handlePermission({ ...permission, input: item.input });
+            for (const entry of [...this.waitingToolPermissions.values()]) {
+              if (entry.permission.toolUseId !== item.id) continue;
+              clearTimeout(entry.timer);
+              this.waitingToolPermissions.delete(entry.permission.id);
+              await this.handlePermission({ ...entry.permission, input: item.input }, entry.native);
             }
           }
         }
@@ -256,7 +264,7 @@ export class OpenCodePanelSession extends AgentSessionBase {
           this.permissionReview.abort();
           this.approvals.clear();
           this.seenPermissions.clear();
-          this.waitingToolPermissions.clear();
+          this.clearWaitingToolPermissions();
           this.externalReadTargets.clear();
           this.runtime.endTurn();
         }
@@ -284,8 +292,8 @@ export class OpenCodePanelSession extends AgentSessionBase {
     const owner = this.permissionReview;
     for (const pending of entries) {
       observeAgentPermission(this.ws, {
-        decision: 'card_allow',
-        permission_mode: 'turbo',
+        decision: 'card_switch_turbo',
+        permission_mode: 'auto',
         tool_operation: pending.operation,
       });
       try {
@@ -385,8 +393,14 @@ export class OpenCodePanelSession extends AgentSessionBase {
           this.preparingAttachments?.abort();
           this.interrupted = true;
           this.translator.requestInterrupt();
-          this.approvals.clear();
-          this.waitingToolPermissions.clear();
+          for (const pending of this.approvals.drain()) {
+            observeAgentPermission(this.ws, {
+              decision: 'card_cancelled',
+              permission_mode: this.access,
+              tool_operation: pending.operation,
+            });
+          }
+          this.clearWaitingToolPermissions();
           this.externalReadTargets.clear();
           this.runtime.endTurn();
           if (this.attachmentPreparation) await this.attachmentPreparation.catch(() => undefined);
@@ -403,7 +417,7 @@ export class OpenCodePanelSession extends AgentSessionBase {
           const pending = this.approvals.take(event.id);
           if (!pending) return;
           observeAgentPermission(this.ws, {
-            decision: event.allow ? 'card_allow' : 'card_deny',
+            decision: !event.allow ? 'card_deny' : event.scope === 'session' ? 'card_allow_session' : 'card_allow',
             permission_mode: this.access, tool_operation: pending.operation,
           });
           const owner = this.permissionReview;
@@ -444,15 +458,20 @@ export class OpenCodePanelSession extends AgentSessionBase {
       return;
     }
     const operation = agentToolOperation(item.name, item.input);
-    const observe = (decision: Parameters<typeof observeAgentPermission>[1]['decision']) =>
-      observeAgentPermission(this.ws, { decision, permission_mode: this.access, tool_operation: operation });
+    const observe = (
+      decision: Parameters<typeof observeAgentPermission>[1]['decision'],
+      reason?: Parameters<typeof observeAgentPermission>[1]['reason'],
+    ) => observeAgentPermission(this.ws, {
+      decision, permission_mode: this.access,
+      ...(reason ? { reason } : {}), tool_operation: operation,
+    });
     if (item.name.startsWith('stashbase_')) {
       const tool = item.name.slice('stashbase_'.length);
       if (isStashbaseWriteTool(tool) && typeof item.input.path === 'string') {
         const owner = this.permissionReview;
         if (await isProtectedProjectWriteTarget(item.input.path, this.cwd)) {
           if (!owner.signal.aborted && this.permissionReview === owner && this.turnInFlight()) {
-            observe('policy_deny');
+            observe('policy_deny', 'protected_dir');
             await this.replyPermission(item.id, false);
           }
           return;
@@ -472,7 +491,7 @@ export class OpenCodePanelSession extends AgentSessionBase {
       nativeWriteDecision = await classifyProjectNativeWrite(writeTarget, this.cwd);
       if (owner.signal.aborted || this.permissionReview !== owner || !this.turnInFlight()) return;
       if (nativeWriteDecision === 'deny') {
-        observe('policy_deny');
+        observe('policy_deny', 'protected_dir');
         await this.replyPermission(item.id, false);
         return;
       }
@@ -522,7 +541,7 @@ export class OpenCodePanelSession extends AgentSessionBase {
       const owner = this.permissionReview;
       if (await isProtectedProjectWriteTarget(externalWriteTarget, this.cwd)) {
         if (!owner.signal.aborted && this.permissionReview === owner && this.turnInFlight()) {
-          observe('policy_deny');
+          observe('policy_deny', 'protected_dir');
           await this.replyPermission(item.id, false);
         }
         return;
@@ -586,7 +605,13 @@ export class OpenCodePanelSession extends AgentSessionBase {
       return;
     }
     this.approvals.add(item.id, { id: item.id, sessionKey, operation });
-    observe('card_shown');
+    const cardReason = item.name === 'Bash' ? 'command' as const
+      : item.name === 'WebFetch' ? 'network' as const
+        : isNativeWrite ? 'write' as const
+          : item.name.startsWith('stashbase_') ? 'mcp_tool' as const
+            : isExternalPreflight || externalReadTarget ? 'outside_project' as const
+              : ['Read', 'List', 'Glob', 'Grep'].includes(item.name) ? 'sensitive_read' as const : 'other' as const;
+    observe('card_shown', cardReason);
     this.send(sessionKey ? { ...item, approvalScopes: ['session'] } : item);
   }
 
@@ -605,7 +630,7 @@ export class OpenCodePanelSession extends AgentSessionBase {
     this.permissionReview.abort();
     this.approvals.clear();
     this.seenPermissions.clear();
-    this.waitingToolPermissions.clear();
+    this.clearWaitingToolPermissions();
     this.externalReadTargets.clear();
     this.externalWriteTargets.clear();
     const message = errorMessage(error);
@@ -617,6 +642,33 @@ export class OpenCodePanelSession extends AgentSessionBase {
       for (const event of this.translator.endTurnWithError()) this.send(event);
     }
   }
+
+  private deferToolPermission(
+    permission: Extract<AgentServerEvent, { t: 'permission' }>,
+    native?: EventPermissionAsked['properties'],
+  ): void {
+    const existing = this.waitingToolPermissions.get(permission.id);
+    if (existing) clearTimeout(existing.timer);
+    const timer = setTimeout(() => {
+      const pending = this.waitingToolPermissions.get(permission.id);
+      if (!pending) return;
+      this.waitingToolPermissions.delete(permission.id);
+      if (this.closed || this.interrupted || !this.turnInFlight()) return;
+      log.warn(`OpenCode permission ${permission.id} (${permission.name}) waited ${WAITING_TOOL_PERMISSION_TIMEOUT_MS}ms without tool arguments; proceeding without waiting.`);
+      void this.handlePermission(pending.permission, pending.native).catch((error: unknown) => {
+        if (!this.abort.signal.aborted) this.fail(error, false);
+      });
+    }, WAITING_TOOL_PERMISSION_TIMEOUT_MS);
+    timer.unref?.();
+    this.waitingToolPermissions.set(permission.id, { permission, native, timer });
+  }
+
+  private clearWaitingToolPermissions(): void {
+    for (const entry of this.waitingToolPermissions.values()) {
+      clearTimeout(entry.timer);
+    }
+    this.waitingToolPermissions.clear();
+  }
 }
 
 const sessions = liveSessionSet<OpenCodePanelSession>();
@@ -625,7 +677,7 @@ function opencodeSessionApprovalKey(
   item: Pick<Extract<AgentServerEvent, { t: 'permission' }>, 'name' | 'input'>,
   cwd: string,
 ): SessionApprovalKey | null {
-  if (item.name === 'AskUserQuestion') return null;
+  if (item.name === 'AskUserQuestion' || isAgentQuestionToolCall(item.name, item.input)) return null;
   if (item.name.startsWith('stashbase_')) {
     const stashbaseKey = stashbaseToolSessionKey(item.name.slice('stashbase_'.length), item.input, cwd, true);
     if (stashbaseKey !== undefined) return stashbaseKey;

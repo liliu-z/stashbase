@@ -461,7 +461,7 @@ export class HostedAgentBroker {
         } finally {
           clearTimeout(timer);
         }
-        if (upstream.ok && upstream.headers.get('content-type')?.includes('text/event-stream')) {
+        if (upstream.ok && upstream.headers.get('content-type')?.toLowerCase().includes('text/event-stream')) {
           diagnostic.beginResponse(upstream);
           return upstream;
         }
@@ -524,7 +524,12 @@ export class HostedAgentBroker {
         const nested = payload?.error;
         const upstreamMessage = nested?.message ?? payload?.message ?? `The agent gateway failed (HTTP ${upstream.status}).`;
         const upstreamCode = nested?.code ?? payload?.code;
-        diagnostic?.fail({ message: upstreamMessage, code: upstreamCode, status: upstream.status });
+        const modelRefusal = upstreamCode ? MODEL_REFUSALS[upstreamCode] : undefined;
+        const expectedRefusal = [401, 402, 403, 413, 429].includes(upstream.status)
+          || (upstream.status >= 400 && upstream.status < 500 && Boolean(modelRefusal));
+        const gatewayFailure = { message: upstreamMessage, code: upstreamCode, status: upstream.status };
+        if (expectedRefusal) diagnostic?.warn(gatewayFailure);
+        else diagnostic?.fail(gatewayFailure);
         // Fail before a lossy replay, preserving the saved prompt and pausing
         // the queue for user recovery.
         if (upstream.status === 413) capture({
@@ -539,7 +544,6 @@ export class HostedAgentBroker {
           } });
           return;
         }
-        const modelRefusal = upstreamCode ? MODEL_REFUSALS[upstreamCode] : undefined;
         if (modelRefusal) {
           writeJson(response, 422, { error: { message: modelRefusal, type: 'stashbase_hosted_error', code: upstreamCode } });
           return;
@@ -606,8 +610,10 @@ export class HostedAgentBroker {
             event: 'agent_request_size_refused', runtime: 'stashbase', turn_id: turnId,
             via: 'local_upload_limit', request_bytes: error.requestBytes,
           });
+          diagnostic?.warn(error);
+        } else {
+          diagnostic?.fail(error);
         }
-        diagnostic?.fail(error);
         if (retriedOutage && !response.headersSent && (error as { status?: unknown })?.status !== 401) {
           writeJson(response, 422, { error: { message: PROVIDER_OUTAGES[retriedOutage], type: 'stashbase_hosted_error', code: retriedOutage } });
           return;
