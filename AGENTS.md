@@ -50,6 +50,7 @@ Read only the next layer needed for the task—never preload unrelated docs.
 | Add or change a file format, core workflow, or runtime dependency | [Product acceptance](#product-acceptance) → extend the affected [scenario](scripts/fixtures/manual-test/SCENARIOS.md) and its existing checks |
 | Run a release rehearsal or simulate a real user | [Test plan](scripts/fixtures/manual-test/PLAYBOOK.md) → one AI writing run and a local counterexample → only triggered scenarios. Track [human first-use and package checks](release-checklists/ui-sanity.md) separately. |
 | Measure or improve performance | Run matching scenario in [scripts/profiling](scripts/profiling/README.md) before and after; report compared ranges |
+| Audit upstream Agent CLI upgrades (`claude`, `codex`, `agy`) | Follow [Upstream CLI Check](scripts/upstream-agents-check.md) and run `pnpm verify:upstream-agents` (add `--live` for signed-in tool canaries) |
 | Simplify code or audit infrastructure | Start from [Engineering Boundaries](code-review/architecture.md); trace real callers before deleting |
 
 ## Review and Verification Discipline

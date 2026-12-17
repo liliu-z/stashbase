@@ -127,7 +127,8 @@
     "profile:default-session": "node --import tsx scripts/profiling/default-session.mjs",
     "check:all": "pnpm test:toolchain && pnpm test:docs && pnpm test:inventory && pnpm check:host-architecture && pnpm test:python && pnpm test:release-gate && pnpm test:package-inputs && pnpm test:icons && pnpm test:macos-signing && pnpm test:windows-signing && pnpm test:updates && pnpm check:web && pnpm test:electron && pnpm test:server && pnpm test:opencode:native && pnpm typecheck:host && pnpm build:services && node scripts/packaging/check-built-workers.mjs && pnpm test:electron:smoke:built",
     "test:core": "node --import tsx --import ./server/__tests__/isolated-home.ts --test server/project-open.test.ts server/text-file-transaction.test.ts server/project-path-lock.test.ts server/writing-workflow-j10.test.ts server/scheduled-run-executor.test.ts server/__tests__/agent-runtime-installer.test.ts server/__tests__/antigravity-setup.test.ts server/__tests__/agent-cli.test.ts && pnpm test:renderer src/app.onboarding.test.tsx src/features/agent/infrastructure/catalog-api.test.ts && pnpm test:opencode:native",
-    "verify:onboarding": "node --import tsx scripts/verify-onboarding.mjs"
+    "verify:onboarding": "node --import tsx scripts/verify-onboarding.mjs",
+    "verify:upstream-agents": "node --import tsx scripts/verify-upstream-agents.mjs"
   },
   "build": {
     "appId": "com.stashbase.app",
@@ -288,7 +289,7 @@
   "dependencies": {
     "@anthropic-ai/claude-agent-sdk": "^0.3.161",
     "@opencode-ai/sdk": "1.18.19",
-    "electron-updater": "^6.8.9",
+    "electron-updater": "6.8.9",
     "opencode-ai": "1.18.19",
     "transcribe-cpp": "0.4.2"
   },
@@ -307,7 +308,7 @@
     "concurrently": "^9.2.1",
     "dependency-cruiser": "18.2.0",
     "electron": "^39.8.8",
-    "electron-builder": "^26.0.12",
+    "electron-builder": "26.8.1",
     "entities": "6.0.1",
     "esbuild": "^0.28.0",
     "express": "^4.21.2",
