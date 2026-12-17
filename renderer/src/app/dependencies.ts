@@ -17,17 +17,15 @@ import {
   createAgentSessionAdapter,
   createSpeechAdapter,
   type VoiceTypingPorts,
-  createScheduledRunsAdapter,
+  createShortcutsAdapter,
   createScheduledTasksAdapter,
   type AgentCatalogPort,
   type AgentContextPort,
   type AgentSessionPort,
-  type ScheduledRunsPort,
+  type ShortcutsPort,
   type ScheduledTasksPort,
 } from '@/features/agent/public';
 import { createDocumentAdapters, type DocumentAdapters } from '@/features/documents/public';
-import { createGalleryIndexAdapter, type GalleryPort } from '@/features/gallery/public';
-import { createOnboardingAdapter, type OnboardingPort } from '@/features/onboarding/public';
 import {
   createPreparationControlAdapter,
   createPreparationStatusAdapter,
@@ -57,6 +55,7 @@ import {
   type SystemTextPort,
   type McpAccessPort,
 } from '@/features/settings/public';
+import { createTemplatesIndexAdapter, type TemplatesPort } from '@/features/templates/public';
 import { createUpdatesAdapter, type UpdatesPort } from '@/features/updates/public';
 import {
   createWorkspaceAdapters,
@@ -104,21 +103,17 @@ export interface AppDependencies {
     context: AgentContextPort;
     /** Default's optional model tools. */
     session: AgentSessionPort;
+    shortcuts?: ShortcutsPort;
     /** The project's scheduled tasks, for its task list. */
     scheduledTasks?: ScheduledTasksPort;
-    /** The runs main hands this window, in the desktop shell only. */
-    scheduledRuns?: ScheduledRunsPort;
   };
-  /** Opens the bug-report review for this window; null outside Electron. */
   documents: {
     adapters: DocumentAdapters;
     createId: () => string;
     openExternal(href: string): Promise<boolean>;
   };
   /** The shop, and the whole take-this-copy action it does not own itself. */
-  gallery: GalleryPort;
-  /** First-time onboarding preferences and multi-template workspace creation. */
-  onboarding?: OnboardingPort;
+  templates: TemplatesPort;
   project: ProjectChrome;
   preparation: {
     controlApi: PreparationControlPort;
@@ -182,10 +177,8 @@ export function createDependencies(): AppDependencies {
       preferences: createAgentPreferencesAdapter(http),
       context: createAgentContextAdapter(http, bridge.runtime.serverOrigin),
       session: createAgentSessionAdapter(http, bridge.runtime.serverOrigin),
+      shortcuts: createShortcutsAdapter(http),
       scheduledTasks: createScheduledTasksAdapter(http, bridge.scheduledTasks),
-      ...(bridge.scheduledTasks
-        ? { scheduledRuns: createScheduledRunsAdapter(bridge.scheduledTasks) }
-        : {}),
     },
     documents: {
       adapters: createDocumentAdapters({
@@ -197,8 +190,7 @@ export function createDependencies(): AppDependencies {
       createId: () => globalThis.crypto.randomUUID(),
       openExternal: externalNavigation.open,
     },
-    gallery: createGalleryIndexAdapter(http, bridge.runtime.serverOrigin),
-    onboarding: createOnboardingAdapter(http),
+    templates: createTemplatesIndexAdapter(http, bridge.runtime.serverOrigin),
     project: {
       api: workspace.project,
       folderPicker: createFolderPicker(bridge.project, reportError),

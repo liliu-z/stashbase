@@ -13,18 +13,19 @@ const person = {
   email: 'writer@example.com',
   displayName: null,
   avatarUrl: null,
-  offers: [],
+  signInPrompt: false,
 };
 const anonymous = { ...person, signedIn: false, email: null };
 const port: AccountPort = {
   referrals: emptyReferrals,
   avatar: async () => null,
   load: async () => anonymous,
-  markOfferSeen: async () => anonymous,
-  resetOffers: async () => anonymous,
+  dismissSignInPrompt: async () => anonymous,
+  resetSignInPrompt: async () => anonymous,
   signInStatus: async () => ({ state: 'pending' }),
   signOut: async () => anonymous,
   startSignIn: async () => ({ flowId: 'google', url: 'https://accounts.google.com' }),
+  cancelSignIn: async () => {},
   sendEmail: async () => ({ flowId: 'email' }),
   verifyEmail: async () => person,
   cancelEmail: async () => {},
@@ -59,6 +60,7 @@ export const EmailLogin: Story = {};
 
 export const EmailCode: Story = {
   play: async () => {
+    await userEvent.click(await screen.findByRole('button', { name: 'Continue with Email' }));
     await userEvent.type(
       await screen.findByRole('textbox', { name: 'Email' }),
       'writer@example.com',

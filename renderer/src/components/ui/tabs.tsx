@@ -30,11 +30,7 @@ import {
 } from 'react';
 
 import { useProximityRow } from '@/components/internal/proximity-row';
-import {
-  TabsStripIndicators,
-  TabsStripLabel,
-  useTabsStrip,
-} from '@/components/internal/tabs-strip';
+import { TabContent, TabsStripIndicators, useTabsStrip } from '@/components/internal/tabs-strip';
 import type { IconComponent } from '@/lib/icon-context';
 import { useShape } from '@/lib/shape-context';
 import { SizeProvider, useSize, type SizeVariant } from '@/lib/size-context';
@@ -151,13 +147,18 @@ const TabsList = forwardRef<HTMLDivElement, TabsListProps>(
     const shape = useShape();
     const sizeClasses = useSize();
     const rootCtx = useContext(TabsRootContext);
-    const [optimisticIdx, setOptimisticIdx] = useState<number | null>(null);
-
     const registry = useDomOrderRegistry();
     // The selected tab marks itself, so the pill's resting place comes from
     // the tabs rather than from the list counting them.
     const markedIndex = useMarkedIndex(registry);
     const selectedIdx = markedIndex ?? -1;
+    const resolvedSelectedIdx = selectedIdx >= 0 ? selectedIdx : null;
+    const [prevSelectedIdx, setPrevSelectedIdx] = useState(resolvedSelectedIdx);
+    const [optimisticIdx, setOptimisticIdx] = useState<number | null>(resolvedSelectedIdx);
+    if (prevSelectedIdx !== resolvedSelectedIdx) {
+      setPrevSelectedIdx(resolvedSelectedIdx);
+      setOptimisticIdx(resolvedSelectedIdx);
+    }
 
     const strip = useTabsStrip('[role="tab"]', ref);
     const { hoveredIndex, registerItem, measureItems } = strip;
@@ -167,10 +168,6 @@ const TabsList = forwardRef<HTMLDivElement, TabsListProps>(
     useEffect(() => {
       measureItems();
     }, [measureItems]);
-
-    useEffect(() => {
-      setOptimisticIdx(selectedIdx >= 0 ? selectedIdx : null);
-    }, [selectedIdx]);
 
     const selectedValue = rootCtx?.selectedValue;
     const reportFirstValue = rootCtx?.reportFirstValue;
@@ -232,6 +229,8 @@ interface TabItemProps extends ComponentPropsWithoutRef<typeof TabsPrimitive.Tab
   value: string;
   icon?: IconComponent;
   label: string;
+  /** How the tab label behaves when the tab has a max-width constraint. */
+  labelOverflow?: 'nowrap' | 'truncate' | 'middle';
   /** Optional presentational action glyph. Keep the tab as the sole semantic
    *  control and provide its keyboard equivalent on the tab itself. */
   trailingIcon?: IconComponent;
@@ -244,6 +243,7 @@ const TabItem = forwardRef<HTMLButtonElement, TabItemProps>(
       value,
       icon: Icon,
       label,
+      labelOverflow = 'nowrap',
       trailingIcon: TrailingIcon,
       onTrailingClick,
       className,
@@ -306,17 +306,7 @@ const TabItem = forwardRef<HTMLButtonElement, TabItemProps>(
         )}
         {...props}
       >
-        {Icon && (
-          <Icon
-            size={sizeClasses.icon}
-            strokeWidth={isActive ? 2 : 1.5}
-            className={cn(
-              'transition-[color,stroke-width] duration-fast',
-              isActive ? 'text-foreground' : 'text-muted-foreground',
-            )}
-          />
-        )}
-        <TabsStripLabel label={label} isActive={isActive} />
+        <TabContent icon={Icon} isActive={isActive} label={label} overflow={labelOverflow} />
         {/* The close glyph rests muted and turns to ink under its own pointer,
          *  at the same stroke, and stands in ink on the selected tab: a
          *  glyph darkens when it is the thing hovered, not when its row is,
@@ -325,7 +315,7 @@ const TabItem = forwardRef<HTMLButtonElement, TabItemProps>(
           <span
             aria-hidden="true"
             className={cn(
-              'flex size-4 items-center justify-center transition-colors duration-fast',
+              'flex size-4 shrink-0 items-center justify-center transition-colors duration-fast',
               isSelected ? 'text-foreground' : 'text-muted-foreground hover:text-foreground',
             )}
             data-tab-trailing=""

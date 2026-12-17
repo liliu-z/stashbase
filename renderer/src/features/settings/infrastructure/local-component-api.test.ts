@@ -1,6 +1,6 @@
 import { expect, it, vi } from 'vite-plus/test';
 
-import { createLocalComponentAdapter } from './local-component-api';
+import { createLocalComponentAdapter } from './general-api';
 
 it('maps component status and keeps Retry on its explicit bodyless-options route', async () => {
   const request = vi.fn(async () => ({

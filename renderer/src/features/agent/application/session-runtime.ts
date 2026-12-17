@@ -23,6 +23,7 @@ import {
 import {
   attachmentFields,
   createContinuationDraft,
+  createFallbackDraft,
   createPromptLedger,
   promptTitleHint,
   queueWith,
@@ -235,9 +236,13 @@ export function createAgentSessionRuntime({
     isBlank: () => agentSessionIsBlank(state()),
     interrupt: controls.interrupt,
     continueQueue: controls.continueQueue,
+    sendQueued: controls.sendQueued,
+    steerQueued: (queuedId) =>
+      state().draftLocked ? Promise.resolve(false) : dispatcher.steerQueued(queuedId),
     confirmOutcome: controls.confirmOutcome,
     changeAgent: (nextAgent) => !state().draftLocked && controls.changeAgent(nextAgent),
-    editQueued: (queuedId) => !state().draftLocked && controls.editQueued(queuedId),
+    editQueued: (queuedId, text) => !state().draftLocked && controls.editQueued(queuedId, text),
+    setQueueEditing: controls.setQueueEditing,
     replyPermission: controls.replyPermission,
     rename(nextTitle) {
       if (!disposed) transition({ title: nextTitle, kind: 'rename' });
@@ -264,6 +269,8 @@ export function createAgentSessionRuntime({
     editPrompt: (promptId) => !state().draftLocked && controls.editPrompt(promptId),
     continuationDraft: (errorBlockId) =>
       disposed ? null : createContinuationDraft(state(), errorBlockId, ledger, transientFiles),
+    fallbackDraft: (request) =>
+      disposed ? null : createFallbackDraft(state(), request, ledger, transientFiles),
     seedContinuation(draft) {
       if (disposed || !agentSessionIsBlank(state())) return false;
       for (const [path, file] of draft.uploads) transientFiles.set(path, file);
@@ -296,7 +303,17 @@ export function createAgentSessionRuntime({
       usage.start();
       try {
         const result = await dispatcher.send(text, options);
-        if (!result.ok && result.reason !== 'busy') usage.finish('blocked');
+        if (!result.ok && result.reason !== 'busy') {
+          const reason =
+            result.reason === 'disconnected'
+              ? 'disconnected'
+              : result.reason === 'stale'
+                ? state().contextIssue?.includes('skill is unavailable')
+                  ? 'skill_unavailable'
+                  : 'context_stale'
+                : undefined;
+          usage.finish('blocked', reason);
+        }
         return result;
       } catch (error) {
         usage.finish('failed');

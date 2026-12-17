@@ -4,12 +4,14 @@ import pkg from './package.json' with { type: 'json' };
 /** @type {import('knip').KnipConfig} */
 export default {
   $schema: 'https://unpkg.com/knip@6/schema.json',
+  ignore: ['test/dev-fresh/**'],
   workspaces: {
     '.': {
       entry: [
         // dist/electron modules are required by path, so knip cannot follow them.
         ...Object.values(electronBoundaryEntries),
-        // Forked by speech/worker-client.ts and bundled separately by build-server.mjs.
+        // Forked by speech/worker-client.ts and docx.ts, bundled separately by build-server.mjs.
+        'server/docx-worker.ts',
         'server/speech/worker.ts',
         // electron-builder hooks and subprocess entries are loaded by filename.
         pkg.build.afterPack,
@@ -21,6 +23,7 @@ export default {
         // Loaded into a profiled host with --import by profiling/harness.mjs.
         'scripts/profiling/host-probe.mjs',
         'electron/**/*smoke*.cjs',
+        'electron/renderer/document-tabs-fixture.jsx',
         'electron/**/*.test.cjs',
         'server/**/*.test.ts',
         'shared/**/*.test.ts',
@@ -34,18 +37,17 @@ export default {
         'scripts/**/*.{mjs,cjs,ts}',
       ],
       ignoreDependencies: [
-        'opencode-ai', 'mammoth', 'pdfjs-dist', 'vite',
+        'opencode-ai', 'vite',
         // Loaded only for Windows packaging through createRequire(import.meta.url).
         '@vscode/ripgrep',
         // Smoke fixtures resolve these through the owning package/workspace.
-        '@fontsource-variable/inter', 'app-builder-lib',
+        '@fontsource-variable/inter', 'app-builder-lib', 'react-dom', 'zustand',
       ],
       // Host utilities, not npm dependencies.
       ignoreBinaries: ['uv', 'brew', 'pwsh.exe', 'mkfifo'],
     },
     renderer: {
       entry: [
-        'src/bug-report.tsx',
         'src/**/*.test.{ts,tsx}',
         'src/**/*.stories.tsx',
         'src/**/*.profile.tsx',

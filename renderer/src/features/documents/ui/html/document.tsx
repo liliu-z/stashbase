@@ -11,6 +11,7 @@ import type { DocumentNavigationRuntime } from '@/features/documents/application
 import type { DocumentAsset } from '@/features/documents/application/ports';
 import { resolveDocumentLink } from '@/features/documents/domain/link-target';
 import { LinkFailureNotice } from '@/features/documents/ui/link-failure-notice';
+import type { DocumentNavigationTarget } from '@/features/documents/ui/source/viewer';
 import { cn } from '@/lib/utils';
 import type { SourceReference } from '@/shared/domain/source-reference';
 
@@ -56,7 +57,7 @@ export interface SandboxedHtmlFrameProps {
   active: boolean;
   name: string;
   navigation: DocumentNavigationRuntime;
-  onNavigate(target: { anchor?: string | undefined; source: SourceReference }): void;
+  onNavigate(target: DocumentNavigationTarget): void;
   onOpenExternal(href: string): Promise<boolean>;
   /** Called once a page loading behind another is ready to replace it. */
   onReady?: (() => void) | undefined;
@@ -94,14 +95,18 @@ export function SandboxedHtmlFrame({
   activeRef.current = active;
   const loadedRef = useRef(false);
   const ownerRef = useRef(Symbol(tabId));
+  const [prevUrl, setPrevUrl] = useState(url);
   const [linkFailed, setLinkFailed] = useState(false);
+  if (prevUrl !== url) {
+    setPrevUrl(url);
+    setLinkFailed(false);
+  }
   const pendingAnchor = useStore(navigation.store, (state) =>
     state.pendingAnchor?.tabId === tabId ? state.pendingAnchor.id : null,
   );
 
   useEffect(() => {
     loadedRef.current = false;
-    setLinkFailed(false);
   }, [url]);
 
   useEffect(() => {
@@ -156,8 +161,9 @@ export function SandboxedHtmlFrame({
       if (link.type === 'stashbase-nav') {
         const target = resolveDocumentLink(link.href, source);
         if (target.kind === 'anchor') onNavigate({ anchor: target.id, source });
+        else if (target.kind === 'phrase') onNavigate({ phrase: target.phrase, source });
         else if (target.kind === 'source') {
-          onNavigate({ anchor: target.anchor, source: target.source });
+          onNavigate({ anchor: target.anchor, phrase: target.phrase, source: target.source });
         }
         return;
       }
@@ -256,7 +262,7 @@ export function HtmlDocument({
   const preview = usePreviewLayers(`${resource.url}#${revision}`, resource.url, active);
   const scrollRef = useRef<ScrollPosition | null>(null);
   return (
-    <div className="relative min-h-0 flex-1 overflow-hidden">
+    <div className="relative min-h-0 flex-1 overflow-hidden border-t border-border">
       {preview.layers.map((layer) => (
         <div
           className={cn(

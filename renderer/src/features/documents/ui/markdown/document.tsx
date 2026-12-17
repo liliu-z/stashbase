@@ -26,6 +26,7 @@ import type { MarkdownViewMode } from '@/features/documents/domain/document';
 import { splitLeadingYamlFrontmatter } from '@/features/documents/domain/markdown';
 import type { DocumentHeading } from '@/features/documents/domain/outline';
 import type { DocumentSelection } from '@/features/documents/domain/selection';
+import { DocumentHeaderActions, useDocumentHeaderSlot } from '@/features/documents/ui/header-slot';
 import { LinkFailureNotice } from '@/features/documents/ui/link-failure-notice';
 import { cn } from '@/lib/utils';
 import type { SourceReference } from '@/shared/domain/source-reference';
@@ -35,6 +36,7 @@ import { writeToClipboard } from '@/shared/ui/clipboard';
 import { watchMarkdownChanges } from './changes';
 import { listItemSemantics } from './list-items';
 import { math } from './math';
+import { createMermaidPortalRegistry, MermaidBlockPortals, mermaidBlocks } from './mermaid-blocks';
 import { MarkdownOpenFailure } from './open-failure';
 
 import '@milkdown/crepe/theme/common/style.css';
@@ -133,12 +135,36 @@ export function MarkdownDocument({
   const [headings, setHeadings] = useState<DocumentHeading[]>([]);
   const linkFailure = useDocumentLinks(hostRef, source, onNavigate, onOpenExternal);
   const [wordCounter] = useState(createWordCounter);
+  const [mermaidRegistry] = useState(createMermaidPortalRegistry);
   const {
     active: reviewActive,
     attach: attachReview,
     bar: reviewBar,
     reversed: reviewReversed,
-  } = useRevisionReview({ creationState, revision });
+  } = useRevisionReview({
+    creationState,
+    onRestoreBefore: (beforeBody, clearReview) => {
+      const editor = editorRef.current;
+      if (!editor || readOnlyRef.current) return false;
+      const next = frontmatterRef.current + beforeBody;
+      changesRef.current?.discard();
+      clearReview();
+      observedValueRef.current = next;
+      suppressChangeRef.current = true;
+      editor.editor.action(replaceAll(beforeBody));
+      changesRef.current?.rebase(beforeBody);
+      onChangeRef.current(next);
+      queueMicrotask(() => {
+        suppressChangeRef.current = false;
+        refreshHeadingsRef.current();
+      });
+      return true;
+    },
+    onReviewBefore: (beforeBody) => {
+      changesRef.current?.rememberSource(beforeBody);
+    },
+    revision,
+  });
   const askAgentRun = useAskAgent(onAskAgent, source);
   const attachHighlights = useMarkdownHighlights({
     active,
@@ -189,7 +215,8 @@ export function MarkdownDocument({
       .addFeature(toolbar, selectionToolbar({ askAgent: askAgentRun }))
       .addFeature(table)
       .addFeature(codeMirror, { copyText: 'Copy code', languages })
-      .addFeature(math);
+      .addFeature(math)
+      .addFeature(mermaidBlocks(mermaidRegistry));
     editor.editor.config((ctx) =>
       ctx.update(editorViewOptionsCtx, (previous) => ({
         ...previous,
@@ -260,9 +287,19 @@ export function MarkdownDocument({
         refreshHeadingsRef.current = () => undefined;
       }
       stopCreation();
+      mermaidRegistry.clear();
       releaseHeldEdits();
     };
-  }, [askAgentRun, attachHighlights, attachReview, attempt, navigation, tabId, wordCounter]);
+  }, [
+    askAgentRun,
+    attachHighlights,
+    attachReview,
+    attempt,
+    mermaidRegistry,
+    navigation,
+    tabId,
+    wordCounter,
+  ]);
 
   useEffect(() => {
     editorRef.current?.setReadonly(readOnly);
@@ -353,28 +390,42 @@ export function MarkdownDocument({
     return () => cancelAnimationFrame(frame);
   }, [active, creationState, headings, navigation, pendingAnchor, tabId]);
 
+  const { hosted: hostedHeader } = useDocumentHeaderSlot();
+  const modeControl = canChangeMode && (
+    <TabsSubtle
+      aria-label="Markdown mode"
+      className={hostedHeader ? undefined : 'markdown-mode-control'}
+      iconOnly
+      onSelect={(index) => onModeChange(index === 0 ? 'writer' : 'reading')}
+      selectedIndex={mode === 'writer' ? 0 : 1}
+      size="compact"
+      track
+    >
+      <TabsSubtleItem icon={PenLine} label="Edit" title="Edit" />
+      <TabsSubtleItem icon={BookOpen} label="Read" title="Read" />
+    </TabsSubtle>
+  );
+
   return (
     <div
       aria-label={`${name} Markdown content`}
       className="markdown-surface bg-surface-2"
+      data-hosted-header={hostedHeader || undefined}
       data-markdown-state={creationState}
       data-read-only={readOnly || undefined}
       role="document"
     >
-      {canChangeMode && (
-        <TabsSubtle
-          aria-label="Markdown mode"
-          className="markdown-mode-control"
-          iconOnly
-          onSelect={(index) => onModeChange(index === 0 ? 'writer' : 'reading')}
-          selectedIndex={mode === 'writer' ? 0 : 1}
-          size="compact"
-          track
-        >
-          <TabsSubtleItem icon={PenLine} label="Edit" title="Edit" />
-          <TabsSubtleItem icon={BookOpen} label="Read" title="Read" />
-        </TabsSubtle>
-      )}
+      <DocumentHeaderActions
+        fallback={
+          <>
+            {modeControl}
+            {!reviewBar && <div className="markdown-reading-control">{readingControl}</div>}
+          </>
+        }
+      >
+        {creationState === 'ready' && readingControl}
+        {modeControl}
+      </DocumentHeaderActions>
       {creationState === 'creating' && (
         <div className="markdown-status" role="status">
           Opening {name}
@@ -383,13 +434,14 @@ export function MarkdownDocument({
       {creationState === 'failed' && (
         <MarkdownOpenFailure onRetry={() => setAttempt((current) => current + 1)} />
       )}
-      {reviewBar ?? <div className="markdown-reading-control">{readingControl}</div>}
+      {reviewBar}
       <LinkFailureNotice failed={linkFailure.failed} onDismiss={linkFailure.dismiss} />
       <div
         className={cn('markdown-crepe', readOnly && 'markdown-crepe-readonly')}
         data-review-reversed={reviewReversed || undefined}
         ref={hostRef}
       />
+      <MermaidBlockPortals registry={mermaidRegistry} />
       {creationState === 'ready' && <WordCount counter={wordCounter} />}
     </div>
   );

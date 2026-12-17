@@ -1,3 +1,4 @@
+import { undo, redo } from '@codemirror/commands';
 import { act, cleanup, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vite-plus/test';
 
@@ -18,6 +19,7 @@ afterEach(cleanup);
 const metrics = { fontSize: 14, lineHeight: 20, paddingX: 8, paddingY: 8 };
 
 interface Harness {
+  disabled?: boolean;
   acceptPlaceholder?: boolean;
   placeholder?: string;
   value?: string;
@@ -44,7 +46,7 @@ function harness(options: Harness = {}) {
     const merged = { ...options, ...overrides };
     const ctx: InputMessageEditorContext = {
       ariaLabel: 'Message',
-      disabled: false,
+      disabled: merged.disabled ?? false,
       maxRows: 6,
       metrics,
       minRows: 3,
@@ -92,6 +94,89 @@ function harness(options: Harness = {}) {
 }
 
 describe('mention editor', () => {
+  it('still chips a manually typed attached path on the draft echo', () => {
+    const props = { chipPaths: ['a.md'] };
+    const { editor, field, rerender } = harness(props);
+    act(() => editor.dispatch({ changes: { from: 0, insert: '@a.md' } }));
+    rerender({ ...props, value: '@a.md' });
+    expect(field.querySelectorAll('[data-mention]')).toHaveLength(1); // dom-contract: CodeMirror widgets
+  });
+
+  it('keeps shortcut text literal when a path is attached later and across undo/redo', () => {
+    const { editor, ref, field, rerender, onQueryChange } = harness();
+    act(() => ref.current?.insertText('Check @idea'));
+    expect(onQueryChange).toHaveBeenLastCalledWith(null);
+    field.blur();
+    rerender({ value: 'Check @idea', chipPaths: ['idea'] });
+    expect(field.querySelectorAll('[data-mention]')).toHaveLength(0); // dom-contract: CodeMirror widgets
+    act(() => {
+      undo(editor);
+    });
+    expect(serialize(editor.state)).toBe('');
+    rerender({ value: '', chipPaths: ['idea'] });
+    act(() => {
+      redo(editor);
+    });
+    rerender({ value: 'Check @idea', chipPaths: ['idea'] });
+    expect(serialize(editor.state)).toBe('Check @idea');
+    expect(field.querySelectorAll('[data-mention]')).toHaveLength(0); // dom-contract: CodeMirror widgets
+  });
+
+  it('keeps the skill at the head even when the caret precedes the marker', () => {
+    const { editor, ref, onSkillRemoved } = harness({
+      skill: { id: 'review', label: 'review' },
+      skillsEnabled: true,
+    });
+    act(() => {
+      editor.dispatch({ selection: { anchor: 0 } });
+      ref.current?.insertText('Draft');
+    });
+    expect(serialize(editor.state)).toBe('Draft');
+    expect(editor.state.doc.toString()).toBe('\uFFFC Draft');
+    expect(onSkillRemoved).not.toHaveBeenCalled();
+  });
+
+  it('inserts literal text after a reverse selection and undoes only that edit', () => {
+    const props = {
+      chipPaths: ['a.md'],
+      skill: { id: 'review', label: 'review' },
+      skillsEnabled: true,
+      value: 'Read @a.md now',
+    };
+    const { editor, ref, field, rerender, submit } = harness(props);
+    act(() => {
+      const to = editor.state.doc.toString().indexOf(' now');
+      editor.dispatch({ selection: { anchor: to, head: to - 1 } });
+      ref.current?.insertText('@a.md again');
+    });
+    const value = 'Read @a.md @a.md again now';
+    expect(serialize(editor.state)).toBe(value);
+    rerender({ ...props, value });
+    expect(field.querySelectorAll('[data-mention]')).toHaveLength(1); // dom-contract: CodeMirror widgets
+    expect(field.querySelector('[data-skill]')).not.toBeNull(); // dom-contract: CodeMirror widgets
+    expect(submit).not.toHaveBeenCalled();
+    expect(editor.hasFocus).toBe(true);
+    field.blur(); // happy-dom fires selectionchange synchronously during undo.
+    act(() => {
+      undo(editor);
+    });
+    expect(serialize(editor.state)).toBe(props.value);
+  });
+
+  it('keeps the caret between words and ignores insertion when locked', () => {
+    const { editor, ref, rerender } = harness({ value: 'onetwo' });
+    act(() => {
+      editor.dispatch({ selection: { anchor: 3 } });
+      ref.current?.insertText('new\r\nline');
+    });
+    const value = 'one new\nline two';
+    expect(serialize(editor.state)).toBe(value);
+    editor.contentDOM.blur();
+    rerender({ value, disabled: true });
+    act(() => ref.current?.insertText('blocked'));
+    expect(serialize(editor.state)).toBe(value);
+  });
+
   it('finds @path runs in plain text at word boundaries only', () => {
     expect(chipRuns('See @docs/a.md and @docs/a.md.bak, x@docs/a.md', ['docs/a.md'])).toEqual([
       { from: 4, path: 'docs/a.md', to: 14 },

@@ -17,12 +17,17 @@ export type DocumentSearchPurpose = 'match' | 'passage';
 export interface DocumentSearchTarget extends FindOptions {
   line?: number;
   occurrenceIndex: number;
+  /** 0-based index of this occurrence within `pdfPage` when navigating a PDF hit. */
+  pageOccurrenceIndex?: number;
   pdfPage?: number;
   /** Absent means a search result's match. */
   purpose?: DocumentSearchPurpose;
   query: string;
   /** Ask Agent snapshots contain Markdown, unlike a reply's text citation. */
   quoteFormat?: 'markdown';
+  /** Worksheet name when a search hit lives inside an XLSX/ODS workbook. */
+  sheet?: string;
+  column?: number;
 }
 
 /** A cited passage: its first occurrence, found as the reader would type it. */

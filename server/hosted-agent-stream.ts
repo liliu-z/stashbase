@@ -1,6 +1,62 @@
 import { Readable } from 'node:stream';
+import { extractSseData, type HostedAgentRequestDiagnostic } from './hosted-agent-diagnostics.ts';
 
 const MAX_PREFIX_BYTES = 64 * 1024;
+export const DEFAULT_STREAM_IDLE_TIMEOUT_MS = 45_000;
+/** Hard ceiling on a stream that keeps delivering empty keepalive/heartbeat
+ *  frames without producing any actual text, reasoning, or tool progress. */
+export const DEFAULT_STREAM_STALL_TIMEOUT_MS = 180_000;
+
+class StreamIdleTimeoutError extends Error {
+  readonly status = 504;
+  readonly code = 'ETIMEDOUT';
+  constructor(readonly idleTimeoutMs: number) {
+    super(`The agent model stream timed out after ${Math.round(idleTimeoutMs / 1000)} seconds without data.`);
+  }
+}
+
+class StreamStallTimeoutError extends Error {
+  readonly status = 504;
+  readonly code = 'ETIMEDOUT';
+  constructor(readonly stallTimeoutMs: number) {
+    super(`The agent model stream stalled after ${Math.round(stallTimeoutMs / 1000)} seconds without output.`);
+  }
+}
+
+type StreamReadResult = Awaited<ReturnType<ReadableStreamDefaultReader<Uint8Array>['read']>>;
+
+async function readChunkWithIdleTimeout(
+  reader: ReadableStreamDefaultReader<Uint8Array>,
+  signal: AbortSignal,
+  idleTimeoutMs?: number,
+): Promise<StreamReadResult> {
+  signal.throwIfAborted();
+  if (!idleTimeoutMs || idleTimeoutMs <= 0) return reader.read();
+  return new Promise<StreamReadResult>((resolve, reject) => {
+    let settled = false;
+    const finish = (complete: () => void) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      signal.removeEventListener('abort', onAbort);
+      complete();
+    };
+    const onAbort = () => finish(() => reject(signal.reason ?? new Error('The request was aborted.')));
+    const timer = setTimeout(() => {
+      finish(() => {
+        void reader.cancel('stream idle timeout').catch(() => {});
+        reject(new StreamIdleTimeoutError(idleTimeoutMs));
+      });
+    }, idleTimeoutMs);
+    timer.unref?.();
+    signal.addEventListener('abort', onAbort, { once: true });
+    reader.read().then(
+      (result) => finish(() => resolve(result)),
+      (error) => finish(() => reject(error)),
+    );
+  });
+}
+
 export const INTERRUPTED_MODEL_RESPONSE = {
   // OpenCode retries unknown SSE errors whose serialized data contains
   // "unavailable"/"exhausted", calling them "Provider is overloaded". This
@@ -10,21 +66,36 @@ export const INTERRUPTED_MODEL_RESPONSE = {
   type: 'stashbase_hosted_error',
 };
 
+export const STALLED_MODEL_RESPONSE = {
+  code: 'agent_response_stalled',
+  message: 'The agent model stopped responding with new output. Completed file changes have been kept. You can retry when ready.',
+  type: 'stashbase_hosted_error',
+};
+
 type Frame = { text: string; empty: boolean; interrupted?: boolean; outputText?: string };
 
-function inspectFrame(text: string, opaque = false): Frame {
-  const data = text.split(/\r?\n/).filter(line => line.startsWith('data:'))
-    .map(line => line.slice(5).trimStart()).join('\n').trim();
-  if (!data || data === '[DONE]') return { text, empty: true };
+function inspectFrame(text: string, opaque = false, diagnostic?: HostedAgentRequestDiagnostic): Frame {
+  const data = extractSseData(text);
+  if (!data) return { text, empty: true };
+  if (data === '[DONE]') {
+    diagnostic?.observeParsedFrame(data, undefined);
+    return { text, empty: true };
+  }
   if (opaque) return { text, empty: false };
   try {
     const payload = JSON.parse(data);
+    diagnostic?.observeParsedFrame(data, payload);
     const choices = Array.isArray(payload?.choices) ? payload.choices : [];
     const emptyDelta = (delta: Record<string, unknown>) => delta && typeof delta === 'object'
       && Object.entries(delta).every(([key, value]) => key === 'role'
         || (key === 'content' && (value == null || (typeof value === 'string' && !value.trim()))));
-    if (payload?.error?.code === 'agent_provider_unavailable'
-        || choices.some((choice: { error?: { code?: string } }) => choice?.error?.code === 'agent_provider_unavailable')) {
+    const isInterruptingError = (err: unknown): boolean => {
+      if (!err || typeof err !== 'object') return false;
+      const code = typeof (err as { code?: unknown }).code === 'string' ? (err as { code: string }).code : '';
+      return code === 'agent_provider_unavailable' || code.startsWith('agent_provider_');
+    };
+    if (isInterruptingError(payload?.error)
+        || choices.some((choice: { error?: unknown }) => isInterruptingError(choice?.error))) {
       const empty = choices.every((choice: { delta?: Record<string, unknown> }) => !choice?.delta || emptyDelta(choice.delta));
       // An error can share a frame with output. Preserve that delta, but never
       // allow its error finish to masquerade as successful completion.
@@ -38,39 +109,91 @@ function inspectFrame(text: string, opaque = false): Frame {
       && choices.every((choice: { delta: Record<string, unknown>; finish_reason?: string | null }) => choice
         && [undefined, null, 'stop', 'unknown'].includes(choice.finish_reason) && emptyDelta(choice.delta));
     return { text, empty: Boolean(empty) };
-  } catch { return { text, empty: false }; }
+  } catch {
+    diagnostic?.observeParsedFrame(data, 'malformed');
+    return { text, empty: false };
+  }
 }
 
 /** Bound inspection, not model output: oversized frames pass through opaquely.
  * Retain split CRLF delimiters and UTF-8 characters across transport chunks. */
-async function* frames(reader: ReadableStreamDefaultReader<Uint8Array>, signal: AbortSignal): AsyncGenerator<Frame> {
+async function* frames(
+  reader: ReadableStreamDefaultReader<Uint8Array>,
+  signal: AbortSignal,
+  diagnostic?: HostedAgentRequestDiagnostic,
+  idleTimeoutMs?: number,
+  stallTimeoutMs?: number,
+): AsyncGenerator<Frame> {
   const decoder = new TextDecoder();
   let pending = '';
   let opaque = false;
+  let lastProgressAt = Date.now();
+  const effectiveTimeout = () => {
+    const hasIdle = typeof idleTimeoutMs === 'number' && idleTimeoutMs > 0;
+    const hasStall = typeof stallTimeoutMs === 'number' && stallTimeoutMs > 0;
+    if (!hasStall) return hasIdle ? idleTimeoutMs : undefined;
+    const remainingStall = stallTimeoutMs - (Date.now() - lastProgressAt);
+    if (remainingStall <= 0) {
+      void reader.cancel('stream stall timeout').catch(() => {});
+      throw new StreamStallTimeoutError(stallTimeoutMs);
+    }
+    return hasIdle ? Math.min(idleTimeoutMs, remainingStall) : remainingStall;
+  };
+  const checkStallAfterFrame = (frame: Frame) => {
+    if (!frame.empty) {
+      lastProgressAt = Date.now();
+      return;
+    }
+    if (typeof stallTimeoutMs === 'number' && stallTimeoutMs > 0 && Date.now() - lastProgressAt >= stallTimeoutMs) {
+      void reader.cancel('stream stall timeout').catch(() => {});
+      throw new StreamStallTimeoutError(stallTimeoutMs);
+    }
+  };
   while (true) {
     signal.throwIfAborted();
-    const next = await reader.read();
+    let next: Awaited<ReturnType<typeof reader.read>>;
+    try {
+      const waitMs = effectiveTimeout();
+      next = await readChunkWithIdleTimeout(reader, signal, waitMs);
+    } catch (error) {
+      const wrapped =
+        error instanceof StreamIdleTimeoutError
+        && typeof stallTimeoutMs === 'number'
+        && stallTimeoutMs > 0
+        && Date.now() - lastProgressAt >= stallTimeoutMs
+          ? new StreamStallTimeoutError(stallTimeoutMs)
+          : error;
+      if (!signal.aborted) diagnostic?.fail(wrapped);
+      throw wrapped;
+    }
     signal.throwIfAborted();
+    if (next.value) diagnostic?.observeBytes(next.value.byteLength);
     const text = decoder.decode(next.value, { stream: !next.done });
     for (let offset = 0; offset < text.length; offset += 4096) {
       pending += text.slice(offset, offset + 4096);
       let boundary: RegExpExecArray | null;
       while ((boundary = /\r?\n\r?\n/.exec(pending))) {
         const end = boundary.index + boundary[0].length;
-        yield inspectFrame(pending.slice(0, end), opaque);
+        const frame = inspectFrame(pending.slice(0, end), opaque, diagnostic);
+        checkStallAfterFrame(frame);
+        yield frame;
         pending = pending.slice(end);
         opaque = false;
       }
       if (pending.length > MAX_PREFIX_BYTES) {
+        if (!opaque) diagnostic?.observeOversizedFrame();
         let cut = pending.length - 3;
         if (/[\uD800-\uDBFF]/.test(pending[cut - 1]!)) cut--;
-        yield inspectFrame(pending.slice(0, cut), true);
+        const frame = inspectFrame(pending.slice(0, cut), true, diagnostic);
+        checkStallAfterFrame(frame);
+        yield frame;
         pending = pending.slice(cut);
         opaque = true;
       }
     }
     if (next.done) {
-      if (pending) yield inspectFrame(pending, opaque);
+      if (pending) yield inspectFrame(pending, opaque, diagnostic);
+      diagnostic?.finishStream(true);
       return;
     }
   }
@@ -81,10 +204,37 @@ async function* frames(reader: ReadableStreamDefaultReader<Uint8Array>, signal: 
 export async function modelStream(
   upstream: Response,
   signal: AbortSignal,
-  mapFrames?: (source: AsyncIterable<string>) => AsyncIterable<string>,
-): Promise<Readable | 'empty' | 'interrupted'> {
-  if (!upstream.body) return 'empty';
-  if (!upstream.headers.get('content-type')?.includes('text/event-stream')) return Readable.fromWeb(upstream.body);
+  diagnostic?: HostedAgentRequestDiagnostic,
+  options?: { idleTimeoutMs?: number; stallTimeoutMs?: number },
+): Promise<Readable | 'empty' | 'interrupted' | 'stalled'> {
+  const idleTimeoutMs = options?.idleTimeoutMs;
+  const stallTimeoutMs = options?.stallTimeoutMs;
+  if (!upstream.body) {
+    diagnostic?.finishStream(true);
+    return 'empty';
+  }
+  if (!upstream.headers.get('content-type')?.toLowerCase().includes('text/event-stream')) {
+    if (!idleTimeoutMs || idleTimeoutMs <= 0) return Readable.fromWeb(upstream.body);
+    const reader = upstream.body.getReader();
+    const cancel = () => { void reader.cancel().catch(() => {}); };
+    signal.addEventListener('abort', cancel, { once: true });
+    const cleanup = () => {
+      signal.removeEventListener('abort', cancel);
+      void reader.cancel().catch(() => {});
+      reader.releaseLock();
+    };
+    const stream = Readable.from((async function* () {
+      try {
+        while (true) {
+          const next = await readChunkWithIdleTimeout(reader, signal, idleTimeoutMs);
+          if (next.done) return;
+          yield next.value;
+        }
+      } finally { cleanup(); }
+    })());
+    stream.once('close', cleanup);
+    return stream;
+  }
   const reader = upstream.body.getReader();
   const cancel = () => { void reader.cancel().catch(() => {}); };
   signal.addEventListener('abort', cancel, { once: true });
@@ -93,14 +243,21 @@ export async function modelStream(
     signal.removeEventListener('abort', cancel);
     await reader.cancel().catch(() => {});
     reader.releaseLock();
+    diagnostic?.finishStream(false);
   })();
-  const iterator = frames(reader, signal);
+  const iterator = frames(reader, signal, diagnostic, idleTimeoutMs, stallTimeoutMs);
   let handedOff = false;
   const prefix: string[] = [];
   let bytes = 0;
   try {
     while (true) {
-      const next = await iterator.next();
+      let next: IteratorResult<Frame>;
+      try {
+        next = await iterator.next();
+      } catch (error) {
+        if (error instanceof StreamStallTimeoutError && !signal.aborted) return 'stalled';
+        throw error;
+      }
       if (next.done) return 'empty';
       const frame = next.value;
       if (frame.interrupted && frame.empty) return 'interrupted';
@@ -117,13 +274,24 @@ export async function modelStream(
                 return;
               }
               yield current.text;
-              const next = await iterator.next();
+              let next: IteratorResult<Frame>;
+              try {
+                next = await iterator.next();
+              } catch (error) {
+                // Once model output has started reaching OpenCode, a mid-stream
+                // disconnect or idle timeout must end cleanly with our terminal
+                // envelope rather than dropping the socket and triggering an
+                // automatic retry that could duplicate work.
+                if (signal.aborted) throw error;
+                yield `data: ${JSON.stringify({ error: INTERRUPTED_MODEL_RESPONSE })}\n\n`;
+                return;
+              }
               if (next.done) return;
               current = next.value;
             }
           } finally { await cleanup(); }
         })();
-        const stream = Readable.from(mapFrames ? mapFrames(output) : output);
+        const stream = Readable.from(output);
         stream.once('close', () => { void cleanup(); });
         handedOff = true;
         return stream;

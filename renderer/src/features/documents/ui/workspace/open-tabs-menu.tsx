@@ -74,6 +74,7 @@ export function OpenTabsMenu({
               checked={tab.id === activeTabId}
               key={tab.id}
               label={sourceName(tab.source)}
+              labelOverflow="middle"
               onSelect={() => onSelect(tab.id)}
               {...(folder ? { description: folder } : {})}
             />

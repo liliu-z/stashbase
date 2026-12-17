@@ -25,19 +25,29 @@ import {
   MoreHorizontal,
   TriangleAlert,
 } from 'lucide-react';
-import { useRef, type CSSProperties, type KeyboardEvent, type MouseEvent } from 'react';
+import {
+  memo,
+  useCallback,
+  useMemo,
+  useRef,
+  type CSSProperties,
+  type KeyboardEvent,
+  type MouseEvent,
+} from 'react';
 
 import { Button } from '@/components/ui/button';
 import { caretOffsetAtPoint } from '@/components/ui/inline-input';
 import { SidebarMenuAction } from '@/components/ui/sidebar-menu-action';
-import type { ViewerFormat } from '@/features/workspace/domain/tree';
 import {
+  fileExcludedFromSearch,
   fileIsRestricted,
   folderIsRestricted,
+  treeFileFormat,
   type TreeRow,
   type WorkspaceEntry,
 } from '@/features/workspace/domain/tree';
 import { cn } from '@/lib/utils';
+import { FilenameLabel } from '@/shared/ui/filename-label';
 
 import { writeTreeDrag } from './file-tree-drop';
 
@@ -48,7 +58,7 @@ import { writeTreeDrag } from './file-tree-drop';
 const TREE_ROOT_INSET = 8;
 const TREE_LEVEL_INDENT = 26;
 
-const FILE_ICONS: Record<ViewerFormat, LucideIcon> = {
+const FILE_ICONS: Record<ReturnType<typeof treeFileFormat>, LucideIcon> = {
   audio: FileAudio,
   csv: FileSpreadsheet,
   docx: FileText,
@@ -58,6 +68,8 @@ const FILE_ICONS: Record<ViewerFormat, LucideIcon> = {
   json: FileJson2,
   md: FileText,
   pdf: FileType2,
+  spreadsheet: FileSpreadsheet,
+  subtitle: FileText,
   txt: FileText,
 };
 
@@ -89,11 +101,6 @@ export function rowIsRestricted(row: TreeRow): boolean {
   return row.node.type === 'folder' ? folderIsRestricted(row.node) : fileIsRestricted(row.node);
 }
 
-/** A file excluded from Search and automatic Chat context. */
-function rowIsGeneric(row: TreeRow): boolean {
-  return row.node.type === 'file' && row.node.format === 'generic';
-}
-
 /** The run of a name a rename should offer for replacement: the stem ahead
  *  of a file's extension, or the whole name of a folder. */
 export function nameSelection(row: TreeRow): { end: number; start: number } {
@@ -112,24 +119,22 @@ interface RowDescription {
  *  preparation state that needs the user. */
 function rowLabel(row: TreeRow, { marker, revealLabel }: RowDescription): string {
   if (rowIsRestricted(row)) return `${row.node.name}, restricted, ${revealLabel}`;
-  if (rowIsGeneric(row)) return `${row.node.name}, ${GENERIC_LABEL}`;
+  if (row.node.type === 'file' && fileExcludedFromSearch(row.node))
+    return `${row.node.name}, ${GENERIC_LABEL}`;
   return marker ? `${row.node.name}, ${marker.title}` : row.node.name;
 }
 
 /** What the row says on hover; the full path when it has nothing else to say. */
 function rowTitle(row: TreeRow, { marker, revealLabel }: RowDescription): string {
   if (rowIsRestricted(row)) return revealLabel;
-  if (rowIsGeneric(row)) return GENERIC_TITLE;
+  if (row.node.type === 'file' && fileExcludedFromSearch(row.node)) return GENERIC_TITLE;
   return marker?.title ?? row.node.path;
 }
 
 /** The leading icon: a folder's disclosure state, or the file's format. */
 export function rowIcon(row: TreeRow, expanded: boolean): LucideIcon {
   if (row.node.type !== 'folder') {
-    // A workbook has no format of its own yet opens as a worksheet preview.
-    return row.node.format === 'generic' && /\.(?:xlsx|ods)$/i.test(row.node.path)
-      ? FileSpreadsheet
-      : FILE_ICONS[row.node.format];
+    return FILE_ICONS[treeFileFormat(row.node)];
   }
   if (rowIsRestricted(row)) return Folder;
   return expanded ? ChevronDown : ChevronRight;
@@ -163,7 +168,7 @@ export interface FileTreeRowProps {
   tabStop: boolean;
 }
 
-export function FileTreeRow({
+export const FileTreeRow = memo(function FileTreeRow({
   expanded,
   folderPath,
   index,
@@ -194,6 +199,21 @@ export function FileTreeRow({
   // Pressing the "…" closes an open menu as a press outside it before the
   // click lands, so the click needs to know the menu was this row's.
   const menuWasOpen = useRef(false);
+  const setButtonRef = useCallback(
+    (button: HTMLButtonElement | null) => {
+      element.current = button;
+      registerRow(row.node.path, button);
+    },
+    [registerRow, row.node.path],
+  );
+  const rowStyle = useMemo(
+    () =>
+      ({
+        ...(selected ? {} : { '--hover': 'transparent' }),
+        ...rowInset(row.depth),
+      }) as CSSProperties,
+    [row.depth, selected],
+  );
 
   // A click acts at once: a folder toggle is the tree's most frequent gesture
   // and must not wait out a double-click window. Only the first click of a
@@ -234,7 +254,7 @@ export function FileTreeRow({
           // edge fade, so the document the tree reveals is never left dimmed.
           'w-full scroll-my-(--scroll-fade-size) justify-start gap-2',
           '[&>span:last-child]:w-full [&>span:last-child]:min-w-0 [&>span:last-child]:justify-start',
-          '[&>span:last-child>span]:min-w-0 [&>span:last-child>span]:flex-1 [&>span:last-child>span]:truncate [&>span:last-child>span]:text-left [&>span:last-child>span]:[text-box:normal]',
+          '[&>span:last-child>span]:min-w-0 [&>span:last-child>span]:flex-1 [&>span:last-child>span]:overflow-hidden [&>span:last-child>span]:text-left [&>span:last-child>span]:[text-box:normal]',
           // The row rests in ink, label and glyph alike, over the ghost
           // button's grey, the way the sidebar's menu rows do; hovered and
           // selected are one treatment, the one row tint, with neither colour
@@ -295,24 +315,16 @@ export function FileTreeRow({
           }
           onKeyDown(event, row, editable);
         }}
-        ref={(button) => {
-          element.current = button;
-          registerRow(row.node.path, button);
-        }}
+        ref={setButtonRef}
         role="treeitem"
         size="compact"
-        style={
-          {
-            ...(selected ? {} : { '--hover': 'transparent' }),
-            ...rowInset(row.depth),
-          } as CSSProperties
-        }
+        style={rowStyle}
         tabIndex={tabStop ? 0 : -1}
         title={rowTitle(row, { marker, revealLabel })}
         {...(trailingIcon === undefined ? {} : { trailingIcon })}
         variant="ghost"
       >
-        {row.node.name}
+        <FilenameLabel name={row.node.name} />
       </Button>
       {/* The row's "…" opens the same menu a right click does. A tree owns
        *  only its rows, so the button stays out of the accessibility tree
@@ -343,4 +355,4 @@ export function FileTreeRow({
       </SidebarMenuAction>
     </div>
   );
-}
+});

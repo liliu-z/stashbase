@@ -1,15 +1,23 @@
-import { isRetrievableViewerFormat, type ViewerFormat } from '@/contracts/file-formats';
+import {
+  isRetrievableViewerFormat,
+  isSearchableProjectFile,
+  type ViewerFormat,
+} from '@/contracts/file-formats';
+import { matchFilePath } from '@/contracts/file-match';
 import type { SourceReference } from '@/shared/domain/source-reference';
 import { basePathName, parentPathOf } from '@/shared/utils/file-path';
 
 type QuickOpenAction = 'open' | 'reveal';
 type QuickOpenRetrievalAccess = 'included' | 'excluded';
 
-/** Whether retrieval reaches a file of this format. A generic file opens and
- *  reveals like any other; it is only search that cannot see it, which is
- *  retrieval's own rule rather than the shell's. */
-export function retrievalAccessFor(format: ViewerFormat): QuickOpenRetrievalAccess {
-  return isRetrievableViewerFormat(format) ? 'included' : 'excluded';
+/** Whether retrieval reaches a file of this format/path. Supported workbooks
+ *  (`.xlsx`, `.ods`) use the `generic` viewer slot yet remain searchable,
+ *  whereas ordinary `generic` files stay excluded from Search. */
+export function retrievalAccessFor(format: ViewerFormat, path?: string): QuickOpenRetrievalAccess {
+  const reachable = path
+    ? isSearchableProjectFile(path, format)
+    : isRetrievableViewerFormat(format);
+  return reachable ? 'included' : 'excluded';
 }
 
 export interface QuickOpenSource {
@@ -30,25 +38,6 @@ export type QuickOpenNavigationIntent =
 
 function pathParts(path: string): { basename: string; parentPath: string } {
   return { basename: basePathName(path), parentPath: parentPathOf(path) };
-}
-
-function fuzzyScore(value: string, query: string): number | null {
-  const candidate = value.toLowerCase();
-  const expected = query.toLowerCase();
-  let previous = -2;
-  let cursor = 0;
-  let score = 0;
-
-  for (const character of expected) {
-    const match = candidate.indexOf(character, cursor);
-    if (match === -1) return null;
-    score += match === previous + 1 ? 12 : 2;
-    score += Math.max(0, 8 - match);
-    previous = match;
-    cursor = match + 1;
-  }
-
-  return score - candidate.length / 100;
 }
 
 function compareQuickOpenItems(left: QuickOpenItem, right: QuickOpenItem): number {
@@ -94,18 +83,14 @@ export function rankQuickOpenSources(
       const { basename, parentPath } = pathParts(source.source.path);
       if (!normalized) return { ...source, basename, parentPath, score: 0 };
 
-      const basenameScore = fuzzyScore(basename, normalized);
-      const pathScore = fuzzyScore(source.source.path, normalized);
-      if (basenameScore === null && pathScore === null) return null;
+      const matched = matchFilePath(source.source.path, normalized, { allowFuzzy: true });
+      if (!matched) return null;
 
       return {
         ...source,
         basename,
         parentPath,
-        score: Math.max(
-          basenameScore === null ? Number.NEGATIVE_INFINITY : basenameScore + 100,
-          pathScore ?? Number.NEGATIVE_INFINITY,
-        ),
+        score: matched.score,
       };
     })
     .filter((item): item is QuickOpenItem => item !== null);

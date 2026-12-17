@@ -8,22 +8,32 @@ import { agentCliSearchDirs, resolveAgentCli, resolveAgentCliWithLoginShell } fr
 import { AgentAuthenticationRequiredError } from '../agent-setup-diagnostic.ts';
 import {
   AgentBootstrapCoordinator,
+  AgentSetupBusyError,
+  agentSupportsInAppUpdate,
+  type AgentBootstrapDependencies,
+} from '../agent-bootstrap-coordinator.ts';
+import {
   agentIsAuthenticated,
-  agentPowerShellInstallerScript,
   agentSignInUrl,
+  claudeBrowserOpenerContent,
+  loginToAgent,
+  nativeAgentAuthState,
+  validatedCapturedSignInUrl,
+} from '../agent-auth-flow.ts';
+import {
+  agentPowerShellBootstrapWrapper,
   CLAUDE_PS1_BOOTSTRAP,
   CODEX_PS1_BOOTSTRAP,
   installClaude,
   installCodex,
-  loginToAgent,
   resolveClaudeInstallerShell,
   resolveCodexInstallerShell,
   verifyAgentExecutable,
   windowsUserPathRepairScript,
+} from '../agent-install-scripts.ts';
+import {
   agentBootstrapCoordinator,
-  agentSupportsInAppUpdate,
   updateAgentBootstrap,
-  type AgentBootstrapDependencies,
 } from '../agent-runtime-installer.ts';
 import {
   consumeAgentSetupFailure,
@@ -142,9 +152,10 @@ test('native credential rejection requires a new login even when a later status 
         const statusCommand = id === 'claude' ? 'auth status' : 'login status';
         const loginCommand = id === 'claude' ? 'auth login' : 'login ';
         const signedOut = mixedSignedOut ? (id === 'claude' ? '{"loggedIn":false}' : 'Not logged in') : '';
+        const signedIn = id === 'claude' ? `echo '{"loggedIn":true}'` : `echo 'Logged in using ChatGPT' >&2`;
         fs.writeFileSync(executable, `#!/bin/sh
 if [ "$1 $2" = '${statusCommand}' ]; then
-  if [ -f '${root}/cached-sign-in' ]; then echo '{"loggedIn":true}'; exit 0; fi
+  if [ -f '${root}/cached-sign-in' ]; then ${signedIn}; exit 0; fi
   echo '${signedOut}'
   echo 'API Error: 401 {"error":{"type":"authentication_error","message":"OAuth access token is invalid"}}' >&2
   exit 1
@@ -191,6 +202,14 @@ test('unanswered native sign-in checks retain check recovery instead of requesti
       assert.ok(failed.failure?.message.includes(message));
       assert.equal(fixture.configured(), 0);
     }
+
+    // A CLI terminated by a signal (e.g. SIGILL on an unsupported CPU) reports
+    // the signal name instead of a generic "exit unknown".
+    fs.writeFileSync(executable, '#!/bin/sh\nkill -TERM $$\n', { mode: 0o755 });
+    const signaledFixture = fakeDependencies({ resolveExecutable: () => executable, isAuthenticated: agentIsAuthenticated });
+    const signaled = await connect(new AgentBootstrapCoordinator(signaledFixture.dependencies), 'claude');
+    assert.equal(signaled.failure?.code, 'authentication-check-failed');
+    assert.match(signaled.failure?.message ?? '', /signal SIGTERM/);
   });
 
 test('installer failures retain stdout and network cause diagnostics', { skip: process.platform === 'win32' }, async (t) => {
@@ -426,11 +445,14 @@ test('production first connection and update run installer scripts, select nativ
     t.mock.method(globalThis, 'fetch', async (url: string) => {
       requests.push(url);
       const id = url === 'https://claude.ai/install.sh' ? 'claude' : 'codex';
+      const statusCommand = id === 'claude' ? 'auth status' : 'login status';
+      const signedInLine = id === 'claude' ? `echo '{"loggedIn":true}'` : `echo 'Logged in using ChatGPT' >&2`;
       return new Response(`#!/bin/sh
 set -eu
 mkdir -p "$HOME/.local/bin"
 cat > "$HOME/.local/bin/${id}" <<'CLI'
 #!/bin/sh
+if [ "$1 $2" = '${statusCommand}' ]; then ${signedInLine}; exit 0; fi
 echo '9.9.9'
 CLI
 chmod +x "$HOME/.local/bin/${id}"
@@ -545,7 +567,7 @@ function fakeLoginCli(t: { after(fn: () => void): void }, login: string) {
   const executable = path.join(root, 'codex');
   fs.writeFileSync(executable, [
     '#!/bin/sh',
-    `if [ "$1 $2" = "login status" ]; then [ -f '${root}/signed-in' ] && exit 0; echo "Not logged in" >&2; exit 1; fi`,
+    `if [ "$1 $2" = "login status" ]; then if [ -f '${root}/signed-in' ]; then echo "Logged in using ChatGPT" >&2; exit 0; fi; echo "Not logged in" >&2; exit 1; fi`,
     `if [ "$1" = "login" ]; then touch '${root}/login-ran'; ${login}; fi`,
     'exit 9',
     '',
@@ -561,7 +583,7 @@ test('sign-in finishes when the CLI reads signed in although its login keeps wai
   { skip: process.platform === 'win32' }, async (t) => {
     const cli = fakeLoginCli(t, `touch "$(dirname "$0")/signed-in"; sleep 30`);
     const started = Date.now();
-    await loginToAgent('codex', cli.executable, new AbortController().signal, {}, { pollMs: 20 });
+    await loginToAgent('codex', cli.executable, new AbortController().signal, {}, { pollMs: 20, exitGraceMs: 40 });
     assert.ok(cli.loginRan());
     assert.ok(Date.now() - started < 10_000);
   });
@@ -578,7 +600,7 @@ test('sign-in opens no browser for a CLI that is already signed in, unless the p
 
 test('a timed out sign-in offers the printed page and keeps its output without the attempt state',
   { skip: process.platform === 'win32' }, async (t) => {
-    const cli = fakeLoginCli(t, `echo 'If your browser did not open, visit: https://auth.example.com/oauth/authorize?state=secret-state'; sleep 30`);
+    const cli = fakeLoginCli(t, `echo 'If your browser did not open, visit: https://auth.example.com/oauth/authorize?redirect_uri=http%3A%2F%2Flocalhost%3A1%2Fcallback&state=secret-state'; sleep 30`);
     const urls: string[] = [];
     await assert.rejects(
       loginToAgent('codex', cli.executable, new AbortController().signal, {
@@ -591,20 +613,164 @@ test('a timed out sign-in offers the printed page and keeps its output without t
         return true;
       },
     );
-    assert.deepEqual(urls, ['https://auth.example.com/oauth/authorize?state=secret-state']);
+    assert.deepEqual(urls, ['https://auth.example.com/oauth/authorize?redirect_uri=http%3A%2F%2Flocalhost%3A1%2Fcallback&state=secret-state']);
   });
 
 test('only a printed page that finishes sign-in on this machine is offered, once it has fully arrived', () => {
-  // Shapes the real CLIs print (Claude 2.1.280, Codex 0.160.0), attempt state elided.
+  // Shapes the real CLIs print (Claude 2.1.280 and 2.1.351, Codex 0.160.0), attempt state elided.
   const claude = 'Opening browser to sign in…\nIf the browser didn\'t open, visit: https://claude.com/cai/oauth/authorize?code=true&client_id=c&response_type=code&redirect_uri=https%3A%2F%2Fplatform.claude.com%2Foauth%2Fcode%2Fcallback&state=s\nPaste code here if prompted > ';
   const codex = 'Starting local login server on http://localhost:1455.\nIf your browser did not open, navigate to this URL to authenticate:\n\nhttps://auth.openai.com/oauth/authorize?response_type=code&client_id=c&redirect_uri=http%3A%2F%2Flocalhost%3A1455%2Fauth%2Fcallback&state=s\n';
   assert.equal(agentSignInUrl(claude), undefined);
+  assert.equal(agentSignInUrl('If the browser didn\'t open, visit:\nhttps://claude.ai/oauth/authorize?opaque-attempt\nPaste code here if prompted > '), undefined);
   assert.equal(
     agentSignInUrl(codex),
     'https://auth.openai.com/oauth/authorize?response_type=code&client_id=c&redirect_uri=http%3A%2F%2Flocalhost%3A1455%2Fauth%2Fcallback&state=s',
   );
   assert.equal(agentSignInUrl(codex.slice(0, codex.indexOf('&redirect_uri'))), undefined);
+
+  // Captured BROWSER URLs validate HTTPS without requiring a specific query parameter shape.
+  assert.equal(
+    validatedCapturedSignInUrl('  https://claude.ai/oauth/authorize?code=true&redirect_uri=http%3A%2F%2Flocalhost%3A4321%2Fcallback&state=s  \r\n'),
+    'https://claude.ai/oauth/authorize?code=true&redirect_uri=http%3A%2F%2Flocalhost%3A4321%2Fcallback&state=s',
+  );
+  assert.equal(validatedCapturedSignInUrl('http://localhost:4321/callback'), undefined);
+  assert.equal(validatedCapturedSignInUrl('https://user:pass@claude.ai/oauth/authorize'), undefined);
+  assert.equal(validatedCapturedSignInUrl('https://claude.ai/oauth/authorize#frag'), undefined);
+  assert.equal(validatedCapturedSignInUrl('https://claude.ai/oauth/authorize with space'), undefined);
+
+  // Platform launcher scripts quote URLs safely and record STASHBASE_SIGN_IN_URL_FILE.
+  const winScript = claudeBrowserOpenerContent('win32');
+  assert.match(winScript, /setlocal DisableDelayedExpansion/);
+  assert.match(winScript, /set "STASHBASE_URL=%~1"/);
+  assert.match(winScript, /setlocal EnableDelayedExpansion/);
+  assert.match(winScript, /STASHBASE_SIGN_IN_URL_FILE/);
+  assert.match(winScript, /start "" "!STASHBASE_URL!"/);
+  assert.match(claudeBrowserOpenerContent('darwin'), /exec open "\$1"/);
+  assert.match(claudeBrowserOpenerContent('linux'), /exec xdg-open "\$1"/);
 });
+
+test('Claude sign-in captures its browser-callback URL through the BROWSER launcher and cleans up',
+  { skip: process.platform === 'win32' }, async (t) => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'stashbase-claude-browser-'));
+    const ownBrowser = process.env.BROWSER;
+    const ownPath = process.env.PATH;
+    t.after(() => {
+      if (ownBrowser === undefined) delete process.env.BROWSER;
+      else process.env.BROWSER = ownBrowser;
+      if (ownPath === undefined) delete process.env.PATH;
+      else process.env.PATH = ownPath;
+      fs.rmSync(root, { recursive: true, force: true });
+    });
+
+    // Place `executable` beside stubbed `open`/`xdg-open` so `commandDir(executable)`
+    // comes before `/usr/bin` in `agentCliPath` and never opens a real browser.
+    const fakeBin = path.join(root, 'bin');
+    fs.mkdirSync(fakeBin, { recursive: true });
+    const openedLog = path.join(root, 'opened.txt');
+    for (const cmd of ['open', 'xdg-open']) {
+      const stub = path.join(fakeBin, cmd);
+      fs.writeFileSync(stub, `#!/bin/sh\nprintf '%s\\n' "$1" >> ${JSON.stringify(openedLog)}\n`, { mode: 0o755 });
+    }
+    process.env.PATH = `${fakeBin}${path.delimiter}${ownPath ?? ''}`;
+
+    const authUrl = 'https://claude.ai/oauth/authorize?code=true&client_id=c&redirect_uri=http%3A%2F%2Flocalhost%3A54321%2Fcallback&state=a!b';
+    const captureMeta = path.join(root, 'meta.txt');
+    const executable = path.join(fakeBin, 'cli');
+    fs.writeFileSync(executable, [
+      '#!/bin/sh',
+      `printf '%s\\n%s\\n' "\${BROWSER:-}" "\${STASHBASE_SIGN_IN_URL_FILE:-}" > ${JSON.stringify(captureMeta)}`,
+      `if [ -n "\${BROWSER:-}" ] && [ -x "\${BROWSER}" ]; then "$BROWSER" ${JSON.stringify(authUrl)}; fi`,
+      'sleep 0.35',
+      'exit 0',
+      '',
+    ].join('\n'), { mode: 0o755 });
+
+    delete process.env.BROWSER;
+    const capturedUrls: string[] = [];
+    await loginToAgent('claude', executable, new AbortController().signal, {
+      onSignInUrl: (url) => capturedUrls.push(url),
+    }, { isAuthenticated: async () => false, pollMs: 500 });
+
+    const [seenBrowser, seenCaptureFile] = fs.readFileSync(captureMeta, 'utf8').split('\n');
+    const expectedOpener = path.join(os.homedir(), '.stashbase', 'bin', 'stashbase-open-browser');
+    assert.equal(seenBrowser, expectedOpener);
+    assert.ok(seenCaptureFile && seenCaptureFile.endsWith('url.txt'));
+    assert.equal(fs.existsSync(path.dirname(seenCaptureFile)), false, 'capture directory should be cleaned up on exit');
+    assert.deepEqual(capturedUrls, [authUrl]);
+    assert.equal(fs.readFileSync(openedLog, 'utf8').trim(), authUrl);
+
+    // Repeating login skips rewriting an unchanged launcher file.
+    const pastTime = new Date(Date.now() - 60_000);
+    fs.utimesSync(expectedOpener, pastTime, pastTime);
+    const beforeMtime = fs.statSync(expectedOpener).mtimeMs;
+    process.env.BROWSER = '   ';
+    await loginToAgent('claude', executable, new AbortController().signal, {}, {
+      isAuthenticated: async () => false, pollMs: 500,
+    });
+    assert.equal(fs.statSync(expectedOpener).mtimeMs, beforeMtime, 'unchanged launcher should not be rewritten');
+
+    // Codex does not receive our BROWSER launcher; user-set BROWSER still wins for Claude.
+    delete process.env.BROWSER;
+    await loginToAgent('codex', executable, new AbortController().signal, {}, {
+      isAuthenticated: async () => false, pollMs: 500,
+    });
+    assert.equal(fs.readFileSync(captureMeta, 'utf8').split('\n')[0], '');
+
+    process.env.BROWSER = '/custom/browser';
+    await loginToAgent('claude', executable, new AbortController().signal, {}, {
+      isAuthenticated: async () => false, pollMs: 500,
+    });
+    assert.equal(fs.readFileSync(captureMeta, 'utf8').split('\n')[0], '/custom/browser');
+
+    // Unwritable launcher path degrades gracefully instead of aborting login.
+    delete process.env.BROWSER;
+    const binDir = path.join(os.homedir(), '.stashbase', 'bin');
+    fs.rmSync(binDir, { recursive: true, force: true });
+    fs.writeFileSync(binDir, 'blocked');
+    t.after(() => fs.rmSync(binDir, { recursive: true, force: true }));
+    await loginToAgent('claude', executable, new AbortController().signal, {}, {
+      isAuthenticated: async () => false, pollMs: 500,
+    });
+    assert.equal(fs.readFileSync(captureMeta, 'utf8').split('\n')[0], '');
+  });
+
+test('Claude sign-in on Windows opens its page through a launcher that shows the browser window',
+  { skip: process.platform !== 'win32' }, async (t) => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'stashbase login & test-'));
+    const own = process.env.BROWSER;
+    t.after(() => {
+      if (own === undefined) delete process.env.BROWSER;
+      else process.env.BROWSER = own;
+      fs.rmSync(root, { recursive: true, force: true });
+    });
+    const executable = path.join(root, 'claude.cmd');
+    fs.writeFileSync(executable, [
+      '@echo off',
+      '>"%~dp0browser.txt" echo "%BROWSER%"',
+      '>"%~dp0urlfile.txt" echo "%STASHBASE_SIGN_IN_URL_FILE%"',
+      'exit /b 0',
+      '',
+    ].join('\r\n'));
+    const browserSeenByLogin = async (id: 'claude' | 'codex') => {
+      await loginToAgent(id, executable, new AbortController().signal, {}, { isAuthenticated: async () => false });
+      return fs.readFileSync(path.join(root, 'browser.txt'), 'utf8').trim().slice(1, -1);
+    };
+    delete process.env.BROWSER;
+    const opener = await browserSeenByLogin('claude');
+    assert.equal(opener, path.join(os.homedir(), '.stashbase', 'bin', 'stashbase-open-browser.cmd'));
+    assert.equal(fs.readFileSync(opener, 'utf8'), claudeBrowserOpenerContent('win32'));
+    const capturedFile = fs.readFileSync(path.join(root, 'urlfile.txt'), 'utf8').trim().slice(1, -1);
+    assert.ok(capturedFile.endsWith('url.txt'));
+    assert.equal(fs.existsSync(path.dirname(capturedFile)), false, 'capture directory should be cleaned up');
+    // Whitespace-only BROWSER does not suppress the launcher.
+    process.env.BROWSER = '   ';
+    assert.equal(await browserSeenByLogin('claude'), opener);
+    // Codex already shows its window.
+    delete process.env.BROWSER;
+    assert.equal(await browserSeenByLogin('codex'), '');
+    process.env.BROWSER = 'C:\\their own\\browser.exe';
+    assert.equal(await browserSeenByLogin('claude'), 'C:\\their own\\browser.exe');
+  });
 
 test('a provider refusal makes the next sign-in reauthenticate until the runtime is ready again', async () => {
   const requests: boolean[] = [];
@@ -658,9 +824,32 @@ test('the printed sign-in page reaches the status while the browser step runs', 
     phase: 'authenticating',
     message: 'Finish signing in to Codex in your browser. Switch to the browser if it stays in the background.',
     signInUrl: 'https://auth.example.com/oauth/authorize?state=1',
+    signInCommand: 'codex login',
   });
   finish();
   assert.equal((await coordinator.wait('codex')).phase, 'ready');
+});
+
+test('reauthentication after an expired login omits signInCommand while keeping signInUrl', async () => {
+  let finish!: () => void;
+  const coordinator = new AgentBootstrapCoordinator(fakeDependencies({
+    resolveExecutable: () => '/managed/claude',
+    login: async (_id, _executable, _signal, options) => {
+      options.onSignInStarted?.();
+      options.onSignInUrl?.('https://claude.ai/oauth/authorize?state=2');
+      await new Promise<void>((resolve) => { finish = resolve; });
+    },
+  }).dependencies);
+  coordinator.requireSignIn('claude', 'Your Claude sign-in expired.');
+  coordinator.login('claude');
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  assert.deepEqual(coordinator.status('claude'), {
+    phase: 'authenticating',
+    message: 'Finish signing in to Claude in your browser. Switch to the browser if it stays in the background.',
+    signInUrl: 'https://claude.ai/oauth/authorize?state=2',
+  });
+  finish();
+  assert.equal((await coordinator.wait('claude')).phase, 'ready');
 });
 
 test('sign-in asks for the browser only once the runtime opens it', async () => {
@@ -684,6 +873,7 @@ test('sign-in asks for the browser only once the runtime opens it', async () => 
   assert.deepEqual(coordinator.status('codex'), {
     phase: 'authenticating',
     message: 'Finish signing in to Codex in your browser. Switch to the browser if it stays in the background.',
+    signInCommand: 'codex login',
   });
   finish();
   assert.equal((await coordinator.wait('codex')).phase, 'ready');
@@ -1269,48 +1459,31 @@ test('Windows Codex installation falls back to Windows PowerShell only when pwsh
   assert.equal(shell.kind, 'windows-powershell');
 });
 
-test('PowerShell bootstrap strips redirecting environment and never pins install paths', () => {
-  const officialScript = '[CmdletBinding()]\nparam(\n  [string]$Release\n)\nWrite-Host "official installer"\n';
-  const installer = agentPowerShellInstallerScript(officialScript, CODEX_PS1_BOOTSTRAP);
+test('PowerShell bootstrap wrapper strips redirecting environment and invokes the unmodified upstream script', () => {
+  const upstreamPath = "C:\\Users\\Jane's PC\\Temp\\upstream-install.ps1";
+  const wrapper = agentPowerShellBootstrapWrapper(upstreamPath, CODEX_PS1_BOOTSTRAP);
 
-  assert.ok(installer.startsWith('[CmdletBinding()]\nparam(\n  [string]$Release\n)\n'));
-  // The official installer owns its layout: stale pinning from older
-  // StashBase versions is REMOVED, never assigned.
-  assert.ok(installer.includes('Remove-Item Env:\\CODEX_INSTALL_DIR'));
-  assert.ok(installer.includes('Remove-Item Env:\\CODEX_HOME'));
-  assert.doesNotMatch(installer, /\$env:CODEX_INSTALL_DIR\s*=/);
-  assert.doesNotMatch(installer, /\$env:CODEX_HOME\s*=/);
-  assert.ok(installer.includes('$env:CODEX_NON_INTERACTIVE = "true"'));
-  assert.ok(installer.indexOf('Remove-Item Env:\\CODEX_HOME') < installer.indexOf('Write-Host "official installer"'));
+  assert.ok(wrapper.includes('Remove-Item Env:\\CODEX_INSTALL_DIR'));
+  assert.ok(wrapper.includes('Remove-Item Env:\\CODEX_HOME'));
+  assert.doesNotMatch(wrapper, /\$env:CODEX_INSTALL_DIR\s*=/);
+  assert.doesNotMatch(wrapper, /\$env:CODEX_HOME\s*=/);
+  assert.ok(wrapper.includes('$env:CODEX_NON_INTERACTIVE = "true"'));
+  const invokeLine = "& 'C:\\Users\\Jane''s PC\\Temp\\upstream-install.ps1'";
+  assert.ok(wrapper.includes(invokeLine));
+  assert.ok(wrapper.indexOf('Remove-Item Env:\\CODEX_HOME') < wrapper.indexOf(invokeLine));
 
-  const claudeInstaller = agentPowerShellInstallerScript('Write-Host "claude"', CLAUDE_PS1_BOOTSTRAP);
-  assert.ok(claudeInstaller.includes('Remove-Item Env:\\ELECTRON_RUN_AS_NODE'));
-  assert.ok(claudeInstaller.indexOf('$ErrorActionPreference') < claudeInstaller.indexOf('Write-Host "claude"'));
+  const claudeWrapper = agentPowerShellBootstrapWrapper('C:\\Temp\\upstream-install.ps1', CLAUDE_PS1_BOOTSTRAP);
+  assert.ok(claudeWrapper.includes('Remove-Item Env:\\ELECTRON_RUN_AS_NODE'));
+  assert.ok(claudeWrapper.indexOf('$ErrorActionPreference') < claudeWrapper.indexOf("& 'C:\\Temp\\upstream-install.ps1'"));
 });
 
-test('PowerShell bootstrap never lands ahead of a bare param block', () => {
-  // The real head of Claude's official install.ps1: a bare multi-line param
-  // block with nested parentheses and no [CmdletBinding()]. `param` must stay
-  // the first statement or PowerShell reports it as an unknown command.
-  const officialScript = [
-    'param(',
-    '    [Parameter(Position=0)]',
-    "    [ValidatePattern('^(stable|latest)$')]",
-    '    [string]$Target = "latest"',
-    ')',
-    '',
-    'Set-StrictMode -Version Latest',
-    '',
-  ].join('\r\n');
-  const installer = agentPowerShellInstallerScript(officialScript, CLAUDE_PS1_BOOTSTRAP);
-
-  assert.ok(installer.startsWith('param('));
-  const bootstrapAt = installer.indexOf('Remove-Item Env:\\ELECTRON_RUN_AS_NODE');
-  assert.ok(bootstrapAt > installer.indexOf('[string]$Target'));
-  assert.ok(bootstrapAt < installer.indexOf('Set-StrictMode'));
-  // The nested parenthesis inside [Parameter(Position=0)] must not be
-  // mistaken for the block's closing parenthesis.
-  assert.ok(installer.indexOf(')\r\n') > installer.indexOf('$Target'));
+test('auth status classification tolerates future wording and JSON field variants across Claude and Codex', async () => {
+  const { nativeAgentAuthState } = await import('../agent-auth-flow.ts');
+  assert.deepEqual(nativeAgentAuthState('claude', { status: 0, stdout: '{"authenticated":true}', stderr: '' }), { state: 'signed-in' });
+  assert.deepEqual(nativeAgentAuthState('claude', { status: 0, stdout: '{"status":"authenticated"}', stderr: '' }), { state: 'signed-in' });
+  assert.deepEqual(nativeAgentAuthState('claude', { status: 1, stdout: '{"status":"unauthenticated"}', stderr: '' }), { state: 'signed-out' });
+  assert.deepEqual(nativeAgentAuthState('codex', { status: 0, stdout: 'Authenticated via ChatGPT\n', stderr: '' }), { state: 'signed-in' });
+  assert.deepEqual(nativeAgentAuthState('codex', { status: 1, stdout: 'Not authenticated\n', stderr: '' }), { state: 'signed-out' });
 });
 
 test('Windows PowerShell architecture failures explain the PowerShell 7 recovery', async () => {
@@ -1616,6 +1789,38 @@ test('pending authentication keeps the event loop live, deduplicates checks, and
   assert.equal(configured, 0);
 });
 
+test('explicit check rejects with busy error (409) during login/update while startup discovery may passively observe', async () => {
+  let loginEntered!: () => void;
+  const entered = new Promise<void>((resolve) => { loginEntered = resolve; });
+  const coordinator = new AgentBootstrapCoordinator(fakeDependencies({
+    resolveExecutable: async () => '/fixture/codex',
+    isAuthenticated: async () => false,
+    login: async (_id, _executable, signal) => {
+      loginEntered();
+      await new Promise<void>((resolve) => signal.addEventListener('abort', () => resolve(), { once: true }));
+    },
+  }).dependencies);
+
+  coordinator.login('codex');
+  await entered;
+
+  // Explicit check (source !== 'startup') conflicts with an in-flight login.
+  assert.throws(
+    () => coordinator.connectIfInstalled('codex', { probeLoginShell: true }),
+    (err: unknown) => err instanceof AgentSetupBusyError && /signing in/i.test(err.message),
+  );
+  // Update also conflicts with an in-flight login.
+  assert.throws(
+    () => coordinator.update('codex'),
+    (err: unknown) => err instanceof AgentSetupBusyError,
+  );
+  // Background startup discovery may passively observe the active login flight.
+  const observed = coordinator.connectIfInstalled('codex', { probeLoginShell: true, source: 'startup' });
+  assert.equal(observed.phase, coordinator.status('codex').phase);
+
+  await coordinator.cancelAll();
+});
+
 test('CLI probes time out and cancel while unrelated event-loop work remains live', async () => {
   const { probeAgentCommand } = await import('../agent-probe.ts');
   const options = { env: { ...process.env, ELECTRON_RUN_AS_NODE: undefined }, timeoutMs: 100 };
@@ -1705,3 +1910,237 @@ test('successful installation is recorded separately from the following sign-in 
   assert.equal(result.failure_stage, 'authentication');
   assert.match(result.diagnostic.message, /installed.*not signed in/);
 });
+
+test('Claude and Codex auth classification requires explicit positive evidence on exit 0', () => {
+  // Claude: positive JSON evidence (including pretty-printed output, warnings, and paths containing 401).
+  assert.deepEqual(
+    nativeAgentAuthState('claude', {
+      status: 0,
+      stdout: JSON.stringify({
+        loggedIn: true,
+        authMethod: 'claude.ai',
+        projectsDirectory: '/Users/401/.claude/projects',
+      }, null, 2),
+      stderr: '',
+    }),
+    { state: 'signed-in' },
+  );
+  assert.deepEqual(
+    nativeAgentAuthState('claude', {
+      status: 0,
+      stdout: '(node:123) Warning: test\n{\n  "loggedIn": true,\n  "authMethod": "claude.ai"\n}\n',
+      stderr: '',
+    }),
+    { state: 'signed-in' },
+  );
+  // Signed-out must never become signed-in even on exit 0.
+  assert.deepEqual(
+    nativeAgentAuthState('claude', { status: 0, stdout: '{"loggedIn":false,"authMethod":"none"}', stderr: '' }),
+    { state: 'signed-out' },
+  );
+  assert.deepEqual(
+    nativeAgentAuthState('claude', { status: 1, stdout: '{"loggedIn":false,"authMethod":"none"}', stderr: '' }),
+    { state: 'signed-out' },
+  );
+  // Explicit 401 rejection beats exit 0 and signed-out markers.
+  assert.deepEqual(
+    nativeAgentAuthState('claude', {
+      status: 0,
+      stdout: '{"loggedIn":false}',
+      stderr: 'API Error: 401 authentication_error',
+    }),
+    { state: 'auth-expired' },
+  );
+  // Empty, non-JSON, help text, or missing boolean `loggedIn` fails closed even on exit 0.
+  for (const ambiguous of [
+    { status: 0, stdout: '', stderr: '' },
+    { status: 0, stdout: '{}', stderr: '' },
+    { status: 0, stdout: 'Claude Desktop 1.2.0\n', stderr: '' },
+    { status: 0, stdout: 'Usage: claude auth status\n', stderr: '' },
+    { status: 1, stdout: '{"loggedIn":true}', stderr: '' },
+  ]) {
+    assert.deepEqual(nativeAgentAuthState('claude', ambiguous), { state: 'unknown' });
+  }
+
+  // Codex: real CLI writes positive status to stderr (or stdout).
+  assert.deepEqual(
+    nativeAgentAuthState('codex', { status: 0, stdout: '', stderr: 'Logged in using ChatGPT\n' }),
+    { state: 'signed-in' },
+  );
+  assert.deepEqual(
+    nativeAgentAuthState('codex', { status: 0, stdout: '✓ Logged in using an API key\n', stderr: '' }),
+    { state: 'signed-in' },
+  );
+  // Signed-out must never become signed-in even on exit 0.
+  assert.deepEqual(
+    nativeAgentAuthState('codex', { status: 0, stdout: '', stderr: 'Not logged in\n' }),
+    { state: 'signed-out' },
+  );
+  assert.deepEqual(
+    nativeAgentAuthState('codex', { status: 1, stdout: '', stderr: 'Not logged in\n' }),
+    { state: 'signed-out' },
+  );
+  // Explicit 401 rejection beats exit 0.
+  assert.deepEqual(
+    nativeAgentAuthState('codex', {
+      status: 0,
+      stdout: 'Not logged in',
+      stderr: 'API Error: 401 unauthorized',
+    }),
+    { state: 'auth-expired' },
+  );
+  // Empty, help text mentioning "logged in" mid-sentence, desktop shims, or contradictory exit 1 fail closed.
+  for (const ambiguous of [
+    { status: 0, stdout: '', stderr: '' },
+    { status: 0, stdout: 'Codex Desktop 1.0.0\n', stderr: '' },
+    { status: 0, stdout: 'Usage: codex login\n  status  Show whether you are logged in\n', stderr: '' },
+    { status: 1, stdout: '', stderr: 'Logged in using ChatGPT\n' },
+  ]) {
+    assert.deepEqual(nativeAgentAuthState('codex', ambiguous), { state: 'unknown' });
+  }
+});
+
+test('exit-0 non-CLI launcher output never fakes Claude or Codex sign-in and never configures MCP',
+  { skip: process.platform === 'win32' }, async (t) => {
+    for (const id of ['claude', 'codex'] as const) {
+      const root = fs.mkdtempSync(path.join(os.tmpdir(), `stashbase-${id}-shim-`));
+      t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+      const executable = path.join(root, id);
+      // Simulates an IDE launcher / broken wrapper that exits 0 on all subcommands without auth output.
+      fs.writeFileSync(executable, `#!/bin/sh
+if [ "$1" = "--version" ]; then echo "1.0.0"; exit 0; fi
+echo "Usage: ${id} desktop launcher"
+exit 0
+`, { mode: 0o755 });
+      const fixture = fakeDependencies({
+        resolveExecutable: () => executable,
+        isAuthenticated: agentIsAuthenticated,
+        login: loginToAgent,
+      });
+      const coordinator = new AgentBootstrapCoordinator(fixture.dependencies);
+
+      const boot = await prepare(coordinator, id);
+      assert.equal(boot.phase, 'failed');
+      assert.equal(boot.failure?.stage, 'authentication');
+      assert.equal(boot.failure?.code, 'authentication-check-failed');
+      assert.equal(fixture.configured(), 0, `${id}: MCP must never be configured after a false exit-0 probe`);
+
+      coordinator.login(id);
+      const login = await coordinator.wait(id);
+      assert.equal(login.phase, 'failed');
+      assert.equal(login.failure?.stage, 'authentication');
+      assert.equal(login.failure?.code, 'authentication-check-failed');
+      assert.equal(fixture.configured(), 0, `${id}: login against a no-op exit-0 shim must never mark ready`);
+    }
+  });
+
+test('large Claude JSON status envelopes survive probe capture while empty exit-0 fails closed',
+  { skip: process.platform === 'win32' }, async (t) => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'stashbase-claude-large-status-'));
+    t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+    const modeFile = path.join(root, 'mode');
+    const script = path.join(root, 'claude.cjs');
+    fs.writeFileSync(script, `
+const fs = require('node:fs');
+const mode = fs.readFileSync(${JSON.stringify(modeFile)}, 'utf8').trim();
+if (mode === 'large') {
+  console.log(JSON.stringify({ loggedIn: true, authMethod: 'claude.ai', padding: 'x'.repeat(5500) }));
+  process.exit(0);
+}
+process.exit(0);
+`);
+    const executable = path.join(root, 'claude');
+    fs.writeFileSync(executable, `#!/bin/sh\nexec '${process.execPath}' '${script}' "$@"\n`, { mode: 0o755 });
+
+    fs.writeFileSync(modeFile, 'large');
+    assert.equal(await agentIsAuthenticated('claude', executable), true);
+
+    fs.writeFileSync(modeFile, 'empty');
+    await assert.rejects(agentIsAuthenticated('claude', executable), /Could not check Claude sign-in/);
+  });
+
+test('polling sign-in lets the CLI finish flushing credentials during its exit grace window',
+  { skip: process.platform === 'win32' }, async (t) => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'stashbase-login-grace-'));
+    t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+    const flushed = path.join(root, 'credentials-flushed');
+    const signedIn = path.join(root, 'signed-in');
+    const script = path.join(root, 'codex.cjs');
+    fs.writeFileSync(script, `
+const fs = require('node:fs');
+const args = process.argv.slice(2);
+if (args[0] === 'login' && args[1] === 'status') {
+  if (fs.existsSync(${JSON.stringify(signedIn)})) { console.error('Logged in using ChatGPT'); process.exit(0); }
+  console.error('Not logged in'); process.exit(1);
+}
+if (args[0] === 'login') {
+  fs.writeFileSync(${JSON.stringify(signedIn)}, '1');
+  setTimeout(() => {
+    fs.writeFileSync(${JSON.stringify(flushed)}, 'ok');
+    process.exit(0);
+  }, 80);
+}
+`);
+    const executable = path.join(root, 'codex');
+    fs.writeFileSync(executable, `#!/bin/sh\nexec '${process.execPath}' '${script}' "$@"\n`, { mode: 0o755 });
+
+    await loginToAgent('codex', executable, new AbortController().signal, {}, { pollMs: 20, exitGraceMs: 500 });
+    assert.equal(fs.readFileSync(flushed, 'utf8'), 'ok');
+  });
+
+test('reauthentication rejects exit-0 no-op/cancelled logins while admitting normal browser sign-in output',
+  { skip: process.platform === 'win32' }, async (t) => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'stashbase-reauth-exit0-'));
+    t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+    const modeFile = path.join(root, 'mode');
+    const executable = path.join(root, 'codex');
+    fs.writeFileSync(executable, `#!/bin/sh
+if [ "$1 $2" = "login status" ]; then echo "Logged in using ChatGPT" >&2; exit 0; fi
+if [ "$1" = "login" ]; then
+  mode=$(cat '${modeFile}')
+  if [ "$mode" = "already" ]; then echo "Already logged in as old@example.com"; exit 0; fi
+  if [ "$mode" = "cancelled" ]; then echo "Login was cancelled by user."; exit 0; fi
+  echo "Opening browser. Please sign in to continue..."
+  echo "https://auth.openai.com/oauth/authorize?state=abc-401-def&redirect_uri=http%3A%2F%2Flocalhost%3A1455%2Fcallback"
+  echo "Successfully logged in"
+  exit 0
+fi
+exit 9
+`, { mode: 0o755 });
+    const fixture = fakeDependencies({
+      resolveExecutable: () => executable,
+      isAuthenticated: agentIsAuthenticated,
+      login: loginToAgent,
+    });
+    const coordinator = new AgentBootstrapCoordinator(fixture.dependencies);
+    coordinator.requireSignIn('codex', 'HTTP 401: token revoked');
+
+    fs.writeFileSync(modeFile, 'already');
+    coordinator.login('codex');
+    const skipped = await coordinator.wait('codex');
+    assert.equal(skipped.phase, 'failed');
+    assert.match(skipped.failure?.message ?? '', /previously rejected credentials/i);
+    assert.equal(fixture.configured(), 0);
+
+    fs.writeFileSync(modeFile, 'cancelled');
+    coordinator.login('codex');
+    const cancelled = await coordinator.wait('codex');
+    assert.equal(cancelled.phase, 'failed');
+    assert.match(cancelled.failure?.message ?? '', /sign-in did not complete/i);
+    assert.equal(fixture.configured(), 0);
+
+    // Normal browser sign-in output with "Please sign in" and "401" in query params must succeed.
+    fs.writeFileSync(modeFile, 'success');
+    coordinator.login('codex');
+    const recovered = await coordinator.wait('codex');
+    assert.equal(recovered.phase, 'ready');
+    assert.equal(fixture.configured(), 1);
+  });
+
+test('non-zero login exit still succeeds when strict status confirms genuine sign-in',
+  { skip: process.platform === 'win32' }, async (t) => {
+    const cli = fakeLoginCli(t, `touch "$(dirname "$0")/signed-in"; echo "tty cleanup failed" >&2; exit 1`);
+    await loginToAgent('codex', cli.executable, new AbortController().signal, {}, { pollMs: 5_000 });
+    assert.ok(cli.loginRan());
+    assert.equal(await agentIsAuthenticated('codex', cli.executable), true);
+  });

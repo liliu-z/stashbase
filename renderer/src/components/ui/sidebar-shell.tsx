@@ -110,42 +110,43 @@ const SidebarShell = forwardRef<HTMLDivElement, SidebarShellProps>(
     // ride the moderate tier instead of the drag's glued zero-duration tracking.
     // The flip is detected synchronously (transition must be right on the
     // very commit whose animate target changes; effects run too late), then
-    // `dragFlip` holds the spring through its settle so pointer moves landing
+    // `dragFlipId` holds the spring through its settle so pointer moves landing
     // right after a flip retarget the spring instead of snapping.
-    const [dragFlip, setDragFlip] = useState(false);
-    const prevOpenRef = useRef(open);
-    const openFlipped = prevOpenRef.current !== open;
     // Pinning open from an active peek: the panel is already fully on screen
     // as the overlay card, so while the width spring makes room the shell
     // must not clip — otherwise the visible sidebar wipes in from a mask it
-    // never left. Detected synchronously (the provider clears isPeeking an
-    // effect later); the state hold keeps the clip off through the spring.
-    const [pinFromPeekHold, setPinFromPeekHold] = useState(false);
-    const pinnedFromPeek = (openFlipped && open && isPeeking) || pinFromPeekHold;
+    // never left.
+    const [prevOpen, setPrevOpen] = useState(open);
+    const [prevPeeking, setPrevPeeking] = useState(isPeeking);
+    const [dragFlipId, setDragFlipId] = useState(0);
+    const [pinFromPeekId, setPinFromPeekId] = useState(0);
+    if (prevOpen !== open || prevPeeking !== isPeeking) {
+      const flipped = prevOpen !== open;
+      const pinnedFromPeekNow = flipped && open && prevPeeking;
+      setPrevOpen(open);
+      setPrevPeeking(isPeeking);
+      if (pinnedFromPeekNow) setPinFromPeekId((id) => id + 1);
+      if (flipped && isResizing) setDragFlipId((id) => id + 1);
+    }
+    if (!isResizing && dragFlipId !== 0) setDragFlipId(0);
+    const dragFlip = dragFlipId !== 0;
+    const pinnedFromPeek = pinFromPeekId !== 0;
     useEffect(() => {
-      if (!(open && isPeeking)) return;
-      setPinFromPeekHold(true);
-      const id = setTimeout(() => setPinFromPeekHold(false), exitFallbackMs(collapseTween.slow));
+      if (pinFromPeekId === 0) return;
+      const id = setTimeout(() => setPinFromPeekId(0), exitFallbackMs(collapseTween.slow));
       return () => clearTimeout(id);
-    }, [open, isPeeking]);
+    }, [pinFromPeekId]);
     useEffect(() => {
-      const flipped = prevOpenRef.current !== open;
-      prevOpenRef.current = open;
-      if (!isResizing) {
-        setDragFlip(false);
-        return;
-      }
-      if (!flipped) return;
-      setDragFlip(true);
-      const id = setTimeout(() => setDragFlip(false), exitFallbackMs(spring.moderate));
+      if (dragFlipId === 0) return;
+      const id = setTimeout(() => setDragFlipId(0), exitFallbackMs(spring.moderate));
       return () => clearTimeout(id);
-    }, [open, isResizing]);
+    }, [dragFlipId]);
     // Four landings, one rule: a drag that has flipped past its threshold
     // settles on the moderate SPRING, because it is continuing a movement the
     // pointer started and momentum is what a spring is for; a drag still
     // tracking the pointer snaps; and a plain toggle eases.
     const widthTransition = isResizing
-      ? openFlipped || dragFlip
+      ? dragFlip
         ? open
           ? dragSettle
           : dragRetract
@@ -259,7 +260,7 @@ const SidebarShell = forwardRef<HTMLDivElement, SidebarShellProps>(
                 data-sidebar="sidebar"
                 className={cn(
                   'flex h-full min-h-0 w-full flex-col',
-                  shape.container,
+                  shape.card,
                   surfaceClasses(floatingLevel, 3),
                 )}
               >

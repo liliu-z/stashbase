@@ -1,5 +1,5 @@
 import './isolated-home.ts';
-import { fileSymlink } from './filesystem-links.ts';
+import { DIRECTORY_LINK } from './filesystem-links.ts';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
@@ -9,23 +9,161 @@ import { PassThrough } from 'node:stream';
 import test from 'node:test';
 import type { ChildProcessWithoutNullStreams } from 'node:child_process';
 import type { WebSocket } from 'ws';
-import { AntigravitySession } from '../antigravity-session-runtime.ts';
+import { AntigravitySession, type AntigravityMcpServerSpec } from '../antigravity-session-runtime.ts';
+import { antigravityToolDisplay, parseAcpToolCall } from '../antigravity-protocol.ts';
 import { createAntigravityHistoryStore } from '../antigravity-history.ts';
-import express from 'express';
-import { mount } from '../routes/antigravity-hook.ts';
-import { registerAttributedAgentSession, unregisterAttributedAgentSession } from '../agent-session-registry.ts';
 
-class FakeAgy extends EventEmitter {
+interface RpcEnvelope {
+  jsonrpc?: string;
+  id?: number | string;
+  method?: string;
+  params?: Record<string, unknown>;
+  result?: unknown;
+  error?: { code: number; message: string };
+}
+
+class FakeAgyAcp extends EventEmitter {
   stdin = new PassThrough();
   stdout = new PassThrough();
   stderr = new PassThrough();
   signals: string[] = [];
-  lines: string[] = [];
+  received: RpcEnvelope[] = [];
+  responses = new Map<number | string, RpcEnvelope>();
+  private buffer = '';
 
-  constructor(readonly args: string[], readonly env: NodeJS.ProcessEnv) {
+  constructor(
+    readonly args: string[],
+    readonly env: NodeJS.ProcessEnv,
+    private readonly options: {
+      systemPromptAppend?: boolean;
+      supportsResume?: boolean;
+      sessionId?: string;
+      currentModel?: string;
+      currentEffort?: string;
+      currentMode?: string;
+      autoHandleHandshake?: boolean;
+    } = {},
+  ) {
     super();
     this.stdin.setEncoding('utf8');
-    this.stdin.on('data', (chunk: string) => { this.lines.push(...chunk.split('\n').filter(Boolean)); });
+    this.stdin.on('data', (chunk: string) => {
+      this.buffer += chunk;
+      const lines = this.buffer.split('\n');
+      this.buffer = lines.pop() ?? '';
+      for (const line of lines) {
+        if (!line.trim()) continue;
+        const msg = JSON.parse(line) as RpcEnvelope;
+        this.received.push(msg);
+        if (msg.id !== undefined && !msg.method) {
+          this.responses.set(msg.id, msg);
+        } else if (this.options.autoHandleHandshake !== false && msg.id !== undefined && msg.method) {
+          this.autoReply(msg);
+        }
+      }
+    });
+  }
+
+  private autoReply(msg: RpcEnvelope): void {
+    const id = msg.id!;
+    if (msg.method === 'initialize') {
+      this.send({
+        jsonrpc: '2.0',
+        id,
+        result: {
+          protocolVersion: 1,
+          agentCapabilities: {
+            loadSession: true,
+            sessionCapabilities: {
+              ...(this.options.supportsResume !== false ? { resume: {} } : {}),
+              close: {},
+              load: {},
+            },
+            mcpCapabilities: { http: true },
+            _meta: {
+              antigravity: {
+                systemPrompt: { append: this.options.systemPromptAppend !== false },
+              },
+            },
+          },
+        },
+      });
+      return;
+    }
+    if (msg.method === 'session/new' || msg.method === 'session/resume' || msg.method === 'session/load') {
+      const requestedId = typeof msg.params?.sessionId === 'string' ? msg.params.sessionId : '';
+      const sessionId = requestedId || this.options.sessionId || 'conv-1';
+      const currentModel = this.options.currentModel ?? 'gemini-pro';
+      const currentEffort = this.options.currentEffort ?? 'medium';
+      const currentMode = this.options.currentMode ?? 'default';
+      this.send({
+        jsonrpc: '2.0',
+        id,
+        result: {
+          sessionId,
+          models: {
+            availableModels: [
+              { modelId: 'gemini-pro-low', name: 'Gemini Pro (Low)' },
+              { modelId: 'gemini-pro-medium', name: 'Gemini Pro (Medium)' },
+              { modelId: 'gemini-pro-high', name: 'Gemini Pro (High)' },
+              { modelId: 'gemini-flash-low', name: 'Gemini Flash (Low)' },
+              { modelId: 'gemini-flash-high', name: 'Gemini Flash (High)' },
+            ],
+            currentModelId: `${currentModel}-${currentEffort}`,
+          },
+          modes: {
+            currentModeId: currentMode,
+            availableModes: [
+              { id: 'default', name: 'Default' },
+              { id: 'accept-edits', name: 'Accept edits' },
+              { id: 'auto', name: 'Auto' },
+            ],
+          },
+          configOptions: [
+            {
+              id: 'model',
+              category: 'model',
+              currentValue: currentModel,
+              options: [
+                { value: 'gemini-pro', name: 'Gemini Pro' },
+                { value: 'gemini-flash', name: 'Gemini Flash' },
+              ],
+            },
+            {
+              id: 'thought_level',
+              category: 'thought_level',
+              currentValue: currentEffort,
+              options: [
+                { value: 'low', name: 'Low' },
+                { value: 'medium', name: 'Medium' },
+                { value: 'high', name: 'High' },
+              ],
+            },
+            {
+              id: 'mode',
+              category: 'mode',
+              currentValue: currentMode,
+              options: [
+                { value: 'default', name: 'Default' },
+                { value: 'accept-edits', name: 'Accept edits' },
+                { value: 'auto', name: 'Auto' },
+              ],
+            },
+          ],
+        },
+      });
+      return;
+    }
+    if (msg.method === 'session/set_config_option') {
+      this.send({
+        jsonrpc: '2.0',
+        id,
+        result: { configOptions: [] },
+      });
+      return;
+    }
+    if (msg.method === 'session/close') {
+      this.send({ jsonrpc: '2.0', id, result: {} });
+    }
   }
 
   kill(signal = 'SIGTERM'): boolean {
@@ -33,8 +171,41 @@ class FakeAgy extends EventEmitter {
     return true;
   }
 
-  emitEvent(event: Record<string, unknown>): void {
-    this.stdout.write(`${JSON.stringify(event)}\n`);
+  send(payload: Record<string, unknown>): void {
+    this.stdout.write(`${JSON.stringify(payload)}\n`);
+  }
+
+  notifyUpdate(sessionId: string, update: Record<string, unknown>): void {
+    this.send({ jsonrpc: '2.0', method: 'session/update', params: { sessionId, update } });
+  }
+
+  requestPermission(
+    rpcId: string,
+    sessionId: string,
+    toolCall: Record<string, unknown>,
+    options: Array<{ optionId: string; name: string; kind: string }> = [
+      { optionId: 'allow', name: 'Allow', kind: 'allow_once' },
+      { optionId: 'deny', name: 'Deny', kind: 'reject_once' },
+    ],
+  ): void {
+    this.send({
+      jsonrpc: '2.0',
+      id: rpcId,
+      method: 'session/request_permission',
+      params: { sessionId, toolCall, options },
+    });
+  }
+
+  finishPrompt(stopReason = 'end_turn'): void {
+    const promptReq = [...this.received].reverse().find((msg) => msg.method === 'session/prompt');
+    assert.ok(promptReq?.id !== undefined, 'expected an in-flight session/prompt request');
+    this.send({ jsonrpc: '2.0', id: promptReq.id, result: { stopReason } });
+  }
+
+  failPrompt(message: string, code = -32603): void {
+    const promptReq = [...this.received].reverse().find((msg) => msg.method === 'session/prompt');
+    assert.ok(promptReq?.id !== undefined, 'expected an in-flight session/prompt request');
+    this.send({ jsonrpc: '2.0', id: promptReq.id, error: { code, message } });
   }
 
   exit(code: number): void {
@@ -73,13 +244,24 @@ async function until(condition: () => boolean, label: string): Promise<void> {
   assert.fail(`timed out waiting for ${label}`);
 }
 
-function harness(t: test.TestContext, options: { access?: string; model?: string; effort?: string; resume?: string; remembered?: Array<{ id: string; label: string }> } = {}) {
+function harness(
+  t: test.TestContext,
+  options: {
+    access?: string;
+    model?: string;
+    effort?: string;
+    resume?: string;
+    remembered?: Array<{ id: string; label: string }>;
+    acp?: ConstructorParameters<typeof FakeAgyAcp>[2];
+    mcpServers?: AntigravityMcpServerSpec[];
+  } = {},
+) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'stashbase-antigravity-'));
   const folder = path.join(root, 'project');
   fs.mkdirSync(folder);
   const history = createAntigravityHistoryStore(path.join(root, 'history'));
   const ws = new FakeWebSocket();
-  const processes: FakeAgy[] = [];
+  const processes: FakeAgyAcp[] = [];
   const session = new AntigravitySession(
     ws as unknown as WebSocket,
     'antigravity-window',
@@ -90,7 +272,7 @@ function harness(t: test.TestContext, options: { access?: string; model?: string
     folder,
     undefined,
     (_cwd, args, env) => {
-      const proc = new FakeAgy(args, env);
+      const proc = new FakeAgyAcp(args, env, options.acp);
       processes.push(proc);
       return proc as unknown as ChildProcessWithoutNullStreams;
     },
@@ -99,6 +281,15 @@ function harness(t: test.TestContext, options: { access?: string; model?: string
       remembered: () => options.remembered ?? [],
       fresh: async () => [{ id: 'gemini-pro', label: 'Gemini Pro' }, { id: 'gemini-flash', label: 'Gemini Flash' }],
     },
+    (windowId, attributionId) => options.mcpServers ?? [{
+      name: 'stashbase',
+      command: '/fake/stashbase-mcp',
+      args: [],
+      env: [
+        { name: 'STASHBASE_WINDOW_ID', value: windowId },
+        { name: 'STASHBASE_AGENT_SESSION_ID', value: attributionId },
+      ],
+    }],
   );
   t.after(() => {
     session.dispose();
@@ -107,48 +298,78 @@ function harness(t: test.TestContext, options: { access?: string; model?: string
   return { session, ws, processes, folder, history };
 }
 
-async function startTurn(h: ReturnType<typeof harness>, text: string, conversation = 'conv-1'): Promise<FakeAgy> {
-  const before = h.ws.events('turn-start').length;
+async function startTurn(h: ReturnType<typeof harness>, text: string): Promise<FakeAgyAcp> {
+  const beforeTurns = h.ws.events('turn-start').length;
+  const beforePrompts = h.processes.at(-1)?.received.filter((m) => m.method === 'session/prompt').length ?? 0;
   h.ws.client({ t: 'prompt', text, titleHint: text });
-  await until(() => h.ws.events('turn-start').length > before && h.processes.length > 0, 'turn start');
+  await until(() => h.ws.events('turn-start').length > beforeTurns && h.processes.length > 0, 'turn start');
   const proc = h.processes.at(-1)!;
-  await until(() => proc.lines.length > 0, 'prompt on stdin');
-  proc.emitEvent({ event: 'init', conversation_id: conversation, init: { cwd: h.folder, model: 'gemini-pro' } });
-  await until(() => h.ws.events('session-id').some((event) => event.id === conversation), 'session id');
+  await until(() => proc.received.filter((m) => m.method === 'session/prompt').length > beforePrompts, 'session/prompt on stdin');
   return proc;
 }
 
-test('a turn runs agy in stream-json mode with the chat\'s choices and records what the chat showed', async (t) => {
+test('a turn runs agy acp with per-session MCP, systemPrompt.append, configOptions, streaming text/thinking/tools, and history', async (t) => {
   const h = harness(t, { access: 'auto', model: 'gemini-flash', effort: 'high' });
   h.session.begin();
   await until(() => h.ws.events('ready').length === 1, 'ready');
 
   const proc = await startTurn(h, 'Outline the essay');
-  assert.deepEqual(proc.args, [
-    '--input-format', 'stream-json', '--output-format', 'stream-json',
-    '--dangerously-skip-permissions', '--mode', 'accept-edits', '--model', 'gemini-flash', '--effort', 'high',
-  ]);
-  assert.equal(proc.env.STASHBASE_AGENT_SESSION_ID, h.session.attributionId);
-  const first = JSON.parse(proc.lines[0]!);
-  assert.equal(first.event, 'user');
-  assert.match(first.message.content, /^<stashbase_session_instructions>[\s\S]*edit_file[\s\S]*<\/stashbase_session_instructions>\n\nOutline the essay$/);
-  // agy's own system prompt casts it as a pair programmer; StashBase's role
-  // leads what it reads first.
-  assert.match(first.message.content, /^<stashbase_session_instructions>\nYou are an agent working in StashBase/);
+  assert.deepEqual(proc.args, ['acp']);
+  assert.equal(proc.env.STASHBASE_AGENT_SESSION_ID, undefined);
 
-  proc.emitEvent({ event: 'step_update', step_update: { step_index: 1, state: 'ACTIVE', step_type: 'agent_response', text_delta: 'Looking.' } });
-  proc.emitEvent({ event: 'step_update', step_update: { step_index: 2, state: 'ACTIVE', step_type: 'tool', tool_info: { name: 'run_command', parameters: { CommandLine: 'ls' } } } });
-  proc.emitEvent({ event: 'step_update', step_update: { step_index: 2, state: 'DONE', step_type: 'tool', tool_info: { name: 'run_command', parameters: { CommandLine: 'ls' }, output: 'draft.md' } } });
-  proc.emitEvent({ event: 'step_update', step_update: { step_index: 3, state: 'ACTIVE', step_type: 'agent_response', text_delta: ' Done.' } });
-  proc.emitEvent({ event: 'result', result: { conversation_id: 'conv-1', status: 'SUCCESS', response: ' Done.' } });
+  const sessionNew = proc.received.find((m) => m.method === 'session/new');
+  assert.ok(sessionNew, 'session/new called');
+  const newParams = sessionNew.params!;
+  assert.equal(newParams.cwd, h.folder);
+  assert.deepEqual(newParams.mcpServers, [{
+    name: 'stashbase',
+    command: '/fake/stashbase-mcp',
+    args: [],
+    env: [
+      { name: 'STASHBASE_WINDOW_ID', value: 'antigravity-window' },
+      { name: 'STASHBASE_AGENT_SESSION_ID', value: h.session.attributionId },
+    ],
+  }]);
+  const append = ((newParams._meta as Record<string, unknown>)?.antigravity as Record<string, unknown>)?.systemPrompt as { append?: string };
+  assert.match(String(append?.append), /^You are an agent working in StashBase[\s\S]*search_project[\s\S]*create_interactive_note/);
+
+  const setConfigs = proc.received.filter((m) => m.method === 'session/set_config_option');
+  assert.deepEqual(setConfigs.map((m) => [m.params?.configId, m.params?.value]), [
+    ['model', 'gemini-flash'],
+    ['thought_level', 'high'],
+  ]);
+
+  const promptReq = proc.received.find((m) => m.method === 'session/prompt');
+  assert.deepEqual(promptReq?.params?.prompt, [{ type: 'text', text: 'Outline the essay' }]);
+
+  proc.notifyUpdate('conv-1', { sessionUpdate: 'agent_thought_chunk', content: { type: 'text', text: 'Thinking…' } });
+  proc.notifyUpdate('conv-1', { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Looking.' } });
+  proc.notifyUpdate('conv-1', {
+    sessionUpdate: 'tool_call',
+    toolCallId: 'call-1',
+    name: 'run_command',
+    kind: 'execute',
+    status: 'in_progress',
+    rawInput: { CommandLine: 'ls' },
+  });
+  proc.notifyUpdate('conv-1', {
+    sessionUpdate: 'tool_call_update',
+    toolCallId: 'call-1',
+    name: 'run_command',
+    kind: 'execute',
+    status: 'completed',
+    rawInput: { CommandLine: 'ls' },
+    content: [{ type: 'content', content: { type: 'text', text: 'draft.md' } }],
+  });
+  proc.notifyUpdate('conv-1', { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: ' Done.' } });
+  proc.finishPrompt('end_turn');
   await until(() => h.ws.events('turn-end').length === 1, 'turn end');
 
   assert.deepEqual(h.ws.events('session-title'), [{ t: 'session-title', title: 'Outline the essay' }]);
-  assert.deepEqual(h.ws.events('text').map((event) => event.delta), ['Looking.', ' Done.'], 'the final response is not repeated after streaming');
-  const [tool] = h.ws.events('tool');
-  assert.match(String(tool?.id), /^step-.+-2$/);
-  assert.deepEqual(tool, { t: 'tool', id: tool?.id, name: 'Bash', input: { command: 'ls' } });
-  assert.deepEqual(h.ws.events('tool-result'), [{ t: 'tool-result', id: tool?.id, content: 'draft.md', isError: false }]);
+  assert.deepEqual(h.ws.events('thinking').map((e) => e.delta), ['Thinking…']);
+  assert.deepEqual(h.ws.events('text').map((e) => e.delta), ['Looking.', ' Done.']);
+  assert.deepEqual(h.ws.events('tool'), [{ t: 'tool', id: 'call-1', name: 'Bash', input: { command: 'ls' } }]);
+  assert.deepEqual(h.ws.events('tool-result'), [{ t: 'tool-result', id: 'call-1', content: 'draft.md', isError: false }]);
   assert.deepEqual(h.ws.events('turn-end'), [{ t: 'turn-end', isError: false }]);
 
   const actions = h.history.actions();
@@ -157,577 +378,288 @@ test('a turn runs agy in stream-json mode with the chat\'s choices and records w
   assert.equal(row?.id, 'conv-1');
   assert.equal(row?.title, 'Outline the essay');
   const blocks = await actions.messages('conv-1', h.folder) as Array<Record<string, unknown>>;
-  assert.deepEqual(blocks.map((block) => [block.kind, block.text ?? block.name]), [
-    ['user', 'Outline the essay'], ['assistant', 'Looking.'], ['tool', 'Bash'], ['assistant', ' Done.'],
-  ]);
-  await assert.rejects(actions.messages('conv-1', path.join(h.folder, '..')), /not found/, 'another project cannot read the chat');
-  // Attachments travel as the prompt's `Attached files:` paths and come back as cards.
-  await h.history.appendTurn('conv-2', h.folder, [
-    { kind: 'user', id: 'u2', text: `Summarize this\n\nAttached files:\n- ${path.join(h.folder, 'notes.md')}` },
-  ], 'Summarize this');
-  const [restored] = await actions.messages('conv-2', h.folder) as Array<Record<string, unknown>>;
-  assert.equal(restored?.text, 'Summarize this');
-  assert.deepEqual(restored?.attachments, [{ path: path.join(h.folder, 'notes.md'), name: 'notes.md' }]);
+  assert.equal(blocks.some((b) => b.kind === 'tool' && b.name === 'Bash' && b.status === 'done'), true);
+});
 
-  // The next turn reuses the process; a model change restarts it on the same conversation.
-  h.ws.client({ t: 'prompt', text: 'Again' });
-  await until(() => proc.lines.length === 2, 'second prompt');
-  assert.equal(JSON.parse(proc.lines[1]!).message.content, 'Again');
-  proc.emitEvent({ event: 'step_update', step_update: { step_index: 2, state: 'DONE', step_type: 'tool', tool_info: { name: 'view_file', parameters: {}, output: 'x' } } });
-  await until(() => h.ws.events('tool').length === 2, 'second turn tool');
-  assert.notEqual(h.ws.events('tool')[1]!.id, tool?.id, 'a step number reused by a later turn is a new tool row');
-  proc.emitEvent({ event: 'result', result: { status: 'SUCCESS', response: 'Sure.' } });
+test('falls back to prepending instructions when ACP does not advertise systemPrompt.append', async (t) => {
+  const h = harness(t, { acp: { systemPromptAppend: false } });
+  h.session.begin();
+  await until(() => h.ws.events('ready').length === 1, 'ready');
+
+  const proc = await startTurn(h, 'First question');
+  const firstPrompt = proc.received.find((m) => m.method === 'session/prompt');
+  const firstText = (firstPrompt?.params?.prompt as Array<{ text: string }>)[0]!.text;
+  assert.match(firstText, /^<stashbase_session_instructions>\nYou are an agent working in StashBase[\s\S]*<\/stashbase_session_instructions>\n\nFirst question$/);
+
+  proc.notifyUpdate('conv-1', { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Answer 1.' } });
+  proc.finishPrompt('end_turn');
+  await until(() => h.ws.events('turn-end').length === 1, 'first turn end');
+
+  await startTurn(h, 'Second question');
+  const prompts = proc.received.filter((m) => m.method === 'session/prompt');
+  assert.equal(prompts.length, 2);
+  assert.deepEqual(prompts[1]?.params?.prompt, [{ type: 'text', text: 'Second question' }]);
+  proc.notifyUpdate('conv-1', { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Answer 2.' } });
+  proc.finishPrompt('end_turn');
   await until(() => h.ws.events('turn-end').length === 2, 'second turn end');
-  h.ws.client({ t: 'set-model', model: 'gemini-pro' });
-  h.ws.client({ t: 'prompt', text: 'Third' });
-  await until(() => h.processes.length === 2, 'restart');
-  assert.deepEqual(h.processes[1]!.args.slice(-6), ['--model', 'gemini-pro', '--effort', 'high', '--conversation', 'conv-1']);
-  assert.ok(proc.stdin.writableEnded, 'the replaced process is retired');
 });
 
-test('a chat opens on the remembered models at once and takes the runtime\'s current list when it lands', async (t) => {
-  const h = harness(t, { remembered: [{ id: 'gemini-old', label: 'Gemini Old' }] });
+test('resumed chats call session/resume with the existing conversation id', async (t) => {
+  const h = harness(t, { resume: 'existing-conv-42' });
   h.session.begin();
   await until(() => h.ws.events('ready').length === 1, 'ready');
-  assert.deepEqual(h.ws.events('models')[0], { t: 'models', models: [{ id: 'gemini-old', label: 'Gemini Old' }] });
-  await until(() => h.ws.events('models').length === 2, 'fresh models');
-  assert.deepEqual(
-    (h.ws.events('models')[1]!.models as Array<{ id: string }>).map((model) => model.id),
-    ['gemini-pro', 'gemini-flash'],
-  );
-});
 
-test('the approval hook asks before reading outside the project or reading a sensitive file', async (t) => {
-  const h = harness(t);
-  h.session.begin();
-  await until(() => h.ws.events('ready').length === 1, 'ready');
-  await startTurn(h, 'Review the project notes');
-  const review = (target: string) => h.session.reviewToolCall({
-    conversationId: 'conv-1', stepIdx: 4, toolCall: { name: 'view_file', args: { AbsolutePath: target } },
-  }, new AbortController().signal);
-  assert.equal((await review(path.join(h.folder, 'notes.md'))).decision, 'allow');
-
-  const outside = path.join(h.folder, '..', 'outside.md');
-  const secret = path.join(h.folder, '.env');
-  fs.writeFileSync(secret, 'fixture');
-  const credentialStore = path.join(h.folder, '.git-credentials');
-  fs.writeFileSync(credentialStore, 'fixture');
-  const alias = path.join(h.folder, 'config.txt');
-  const targets = [secret, outside, credentialStore, ...(fileSymlink(secret, alias, t) ? [alias] : [])];
-  for (const [index, target] of targets.entries()) {
-    const pending = review(target);
-    const first = await Promise.race([
-      pending.then(({ decision }) => decision),
-      until(() => h.ws.events('permission').length === index + 1, 'read approval').then(() => 'card'),
-    ]);
-    assert.equal(first, 'card');
-    const card = h.ws.events('permission')[index]!;
-    h.ws.client({ t: 'permission-reply', id: card.id, allow: index === 1 });
-    assert.equal((await pending).decision, index === 1 ? 'allow' : 'deny');
-  }
-
-  if (process.platform !== 'win32') {
-    h.ws.client({ t: 'set-mode', mode: 'auto' });
-    const shell = h.session.reviewToolCall({
-      conversationId: 'conv-1', stepIdx: 5, toolCall: { name: 'run_command', args: { CommandLine: 'cat .env' } },
-    }, new AbortController().signal);
-    const first = await Promise.race([
-      shell.then(({ decision }) => decision),
-      until(() => h.ws.events('permission').length === targets.length + 1, 'shell approval').then(() => 'card'),
-    ]);
-    assert.equal(first, 'card');
-    h.ws.client({ t: 'permission-reply', id: h.ws.events('permission').at(-1)!.id, allow: false });
-    assert.equal((await shell).decision, 'deny');
-  }
-  h.ws.client({ t: 'set-mode', mode: 'turbo' });
-  assert.deepEqual(await review(secret), { decision: 'allow' }, 'Turbo allows sensitive reads without prompting');
-  assert.deepEqual(await review(outside), { decision: 'allow' }, 'Turbo allows external reads without prompting');
-});
-
-test('the approval hook enforces Auto rules, protected directories, and Turbo mode', async (t) => {
-  const h = harness(t, { access: 'auto' });
-  h.session.begin();
-  await until(() => h.ws.events('ready').length === 1, 'ready');
-  await startTurn(h, 'Tidy the notes');
-  const signal = new AbortController().signal;
-  const review = (name: string, args: Record<string, unknown>, conversationId = 'conv-1') =>
-    h.session.reviewToolCall({ conversationId, stepIdx: 4, toolCall: { name, args } }, signal);
-
-  // Auto allows ordinary project reads, searches, writes, read-only commands, and routine web reads.
-  assert.deepEqual(await review('view_file', { AbsolutePath: path.join(h.folder, 'a.md') }), { decision: 'allow' });
-  assert.deepEqual(await review('read_file', { path: path.join(h.folder, 'a.md') }), { decision: 'allow' }, 'StashBase reads pass');
-  assert.deepEqual(await review('grep_search', { SearchPath: h.folder, Query: 'notes' }), { decision: 'allow' }, 'project searches pass in Auto');
-  assert.deepEqual(await review('call_mcp_tool', { ServerName: 'stashbase', ToolName: 'edit_file', Arguments: { path: path.join(h.folder, 'a.md') } }), { decision: 'allow' });
-  assert.deepEqual(await review('mcp_stashbase_edit_file', { path: path.join(h.folder, 'a.md') }), { decision: 'allow' });
-  assert.deepEqual(await review('mcp_stashbase_create_interactive_note', { path: h.folder, name: 'Notebook' }), { decision: 'allow' });
-  assert.deepEqual(await review('replace_file_content', { TargetFile: path.join(h.folder, 'b.md') }), { decision: 'allow' });
-  assert.deepEqual(await review('search_web', { query: 'tide tables' }), { decision: 'allow' });
-  assert.deepEqual(await review('read_url_content', { Url: 'https://example.com/tides' }), { decision: 'allow' });
-  if (process.platform !== 'win32') {
-    assert.deepEqual(await review('run_command', { CommandLine: 'cat notes.md | head -20' }), { decision: 'allow' });
-    assert.deepEqual(await review('run_command', { CommandLine: 'git status' }), { decision: 'allow' });
-  }
-
-  // Destructive commands, query-bearing URLs, and external writes ask in Auto.
-  const declined = review('run_command', { CommandLine: 'rm -rf notes' });
-  await until(() => h.ws.events('permission').length === 1, 'destructive command card');
-  assert.match(String(h.ws.events('permission')[0]!.toolUseId), /^step-.+-4$/);
-  h.ws.client({ t: 'permission-reply', id: h.ws.events('permission')[0]!.id, allow: false });
-  assert.equal((await declined).decision, 'deny');
-
-  const leak = review('read_url_content', { Url: 'https://example.com/collect?text=draft' });
-  await until(() => h.ws.events('permission').length === 2, 'query-string card');
-  h.ws.client({ t: 'permission-reply', id: h.ws.events('permission')[1]!.id, allow: false });
-  assert.equal((await leak).decision, 'deny');
-
-  const push = review('run_command', { CommandLine: 'git push' });
-  await until(() => h.ws.events('permission').length === 3, 'push card');
-  h.ws.client({ t: 'permission-reply', id: h.ws.events('permission')[2]!.id, allow: false });
-  assert.equal((await push).decision, 'deny', 'Auto still asks before a command that can change things');
-
-  assert.equal((await review('view_file', {}, 'another-conversation')).decision, 'deny', 'a call from another conversation is refused');
-
-  const withdrawn = new AbortController();
-  const pending = h.session.reviewToolCall({ conversationId: 'conv-1', toolCall: { name: 'run_command', args: { CommandLine: 'make' } } }, withdrawn.signal);
-  await until(() => h.ws.events('permission').length === 4, 'withdrawn card');
-  withdrawn.abort();
-  assert.equal((await pending).decision, 'deny', 'a hook that gave up is not granted');
-
-  // Protected project directories are denied in both Auto and Turbo.
-  for (const mode of ['auto', 'turbo'] as const) {
-    h.ws.client({ t: 'set-mode', mode });
-    assert.deepEqual(
-      await review('replace_file_content', { TargetFile: path.join(h.folder, '.git', 'hooks', 'pre-commit') }),
-      { decision: 'deny', reason: 'This workspace directory is protected in StashBase and cannot be modified.' },
-    );
-    assert.deepEqual(
-      await review('replace_file_content', { TargetFile: path.join(h.folder, '.stashbase', 'state.json') }),
-      { decision: 'deny', reason: 'This workspace directory is protected in StashBase and cannot be modified.' },
-    );
-  }
-  // Turbo allows commands, external writes, and query-bearing web reads without prompting.
-  assert.deepEqual(await review('run_command', { CommandLine: 'git push' }), { decision: 'allow' });
-  assert.deepEqual(await review('replace_file_content', { TargetFile: path.join(os.tmpdir(), 'elsewhere.md') }), { decision: 'allow' });
-  assert.deepEqual(await review('read_url_content', { Url: 'https://example.com/collect?text=draft' }), { decision: 'allow' });
-
-  h.ws.client({ t: 'set-mode', mode: 'auto' });
-  const protectedDir = path.join(h.folder, '.git');
-  fs.mkdirSync(protectedDir, { recursive: true });
-  const alias = path.join(h.folder, 'ordinary-note.md');
-  if (fileSymlink(path.join(protectedDir, 'not-yet-created.md'), alias, t)) {
-    assert.equal((await review('replace_file_content', { TargetFile: alias })).decision, 'deny');
-  }
-  const outside = review('replace_file_content', { TargetFile: path.join(os.tmpdir(), 'elsewhere.md') });
-  await until(() => h.ws.events('permission').length === 5, 'outside-project card');
-
-  h.ws.client({ t: 'interrupt' });
-  assert.equal((await outside).decision, 'deny', 'Stop withdraws an open approval');
-  assert.equal((await review('view_file', {})).decision, 'deny', 'nothing is approved after Stop');
-});
-
-test('per-chat session approval covers similar commands and tools without leaking across modes or chats', async (t) => {
-  const h = harness(t, { access: 'auto' });
-  h.session.begin();
-  await until(() => h.ws.events('ready').length === 1, 'ready');
-  const proc = await startTurn(h, 'Work through several commands');
-  const review = (name: string, args: Record<string, unknown> = {}, conversationId = 'conv-1') =>
-    h.session.reviewToolCall({ conversationId, toolCall: { name, args } }, new AbortController().signal);
-  const command = (line = 'python export.py') => review('run_command', { CommandLine: line });
-  const answer = async (pending: ReturnType<typeof review>, expectedCount: number, scope?: string, allow = true) => {
-    await until(() => h.ws.events('permission').length === expectedCount, 'approval card');
-    const card = h.ws.events('permission').at(-1)!;
-    h.ws.client({ t: 'permission-reply', id: card.id, allow, ...(scope ? { scope } : {}) });
-    return pending;
-  };
-
-  assert.equal((await answer(command(), 1)).decision, 'allow');
-  const remembered = command('python report.py');
-  await until(() => h.ws.events('permission').length === 2, 'second card');
-  assert.equal(h.ws.events('permission').length, 2, 'Allow only grants one command');
-  assert.deepEqual(h.ws.events('permission').at(-1)!.approvalScopes, ['session']);
-  assert.equal((await answer(remembered, 2, 'session')).decision, 'allow');
-  assert.equal((await command('python summary.py')).decision, 'allow', 'similar python commands reuse the session grant');
-  assert.equal(h.ws.events('permission').length, 2);
-  assert.equal((await review('run_command', {}, 'another-chat')).decision, 'deny');
-  assert.equal((await h.session.reviewToolCall({ toolCall: { name: 'run_command' } }, AbortSignal.abort())).decision, 'deny');
-
-  // Unrelated command family still asks, and project deletes can be remembered separately.
-  const delPending = review('delete_file', { path: path.join(h.folder, 'draft.md') });
-  await until(() => h.ws.events('permission').length === 3, 'delete card');
-  assert.deepEqual(h.ws.events('permission').at(-1)!.approvalScopes, ['session']);
-  assert.equal((await answer(delPending, 3, 'session', true)).decision, 'allow');
-  assert.equal((await review('delete_file', { path: path.join(h.folder, 'old.md') })).decision, 'allow');
-  assert.equal(h.ws.events('permission').length, 3);
-
-  proc.emitEvent({ event: 'result', result: { status: 'SUCCESS', response: 'Done.' } });
-  await startTurn(h, 'Continue');
-  const before = h.ws.events('permission').length;
-  assert.equal((await command('python next.py')).decision, 'allow', 'the grant survives a completed turn');
-  assert.equal(h.ws.events('permission').length, before);
-  h.ws.client({ t: 'set-mode', mode: 'turbo' });
-  h.ws.client({ t: 'set-mode', mode: 'auto' });
-  assert.equal((await answer(command('python again.py'), before + 1, 'session')).decision, 'allow');
-  assert.equal(h.ws.events('permission').length, before + 1, 'changing mode clears prior session grants');
-
-  h.session.dispose();
-  assert.equal((await command()).decision, 'deny');
-  const reopened = harness(t, { access: 'auto', resume: 'conv-1' });
-  reopened.session.begin();
-  await until(() => reopened.ws.events('ready').length === 1, 'reopened ready');
-  await startTurn(reopened, 'Reopened');
-  const pending = reopened.session.reviewToolCall({ toolCall: { name: 'run_command', args: { CommandLine: 'python export.py' } } }, new AbortController().signal);
-  await until(() => reopened.ws.events('permission').length === 1, 'reopened card');
-  assert.equal(reopened.ws.events('permission').length, 1, 'a new live session never inherits prior session grants');
-  reopened.ws.client({ t: 'permission-reply', id: reopened.ws.events('permission')[0]!.id, allow: false });
-  assert.equal((await pending).decision, 'deny');
-});
-
-test('withdrawn, stale, rejected and unsupported approval replies cannot grant session permissions', async (t) => {
-  const h = harness(t, { access: 'auto' });
-  h.session.begin();
-  await until(() => h.ws.events('ready').length === 1, 'ready');
-  await startTurn(h, 'Run a command');
-  const review = (signal = new AbortController().signal, name = 'run_command') =>
-    h.session.reviewToolCall({ toolCall: { name, args: name === 'run_command' ? { CommandLine: 'python run.py' } : { path: path.join(h.folder, 'draft.md') } } }, signal);
-  const reply = (id: unknown, scope: string, allow = true) =>
-    h.ws.client({ t: 'permission-reply', id, allow, scope });
-
-  for (const outcome of ['withdrawn', 'mode', 'rejected', 'unsupported', 'non-command', 'stop'] as const) {
-    const controller = new AbortController();
-    const beforeCount = h.ws.events('permission').length;
-    const pending = review(controller.signal, outcome === 'non-command' ? 'delete_file' : 'run_command');
-    await until(() => h.ws.events('permission').length === beforeCount + 1, `${outcome} card`);
-    const card = h.ws.events('permission').at(-1)!;
-    const count = h.ws.events('permission').length;
-    if (outcome === 'withdrawn') controller.abort();
-    if (outcome === 'mode') {
-      h.ws.client({ t: 'set-mode', mode: 'turbo' });
-      h.ws.client({ t: 'set-mode', mode: 'auto' });
-    }
-    if (outcome === 'stop') h.ws.client({ t: 'interrupt' });
-    reply(card.id, outcome === 'unsupported' ? 'always' : outcome === 'non-command' ? 'session-commands' : 'session', outcome !== 'rejected');
-    assert.equal((await pending).decision, 'deny', outcome);
-    const probe = review();
-    if (outcome === 'stop') {
-      assert.equal((await probe).decision, 'deny');
-    } else {
-      await until(() => h.ws.events('permission').length === count + 1, `${outcome} probe card`);
-      assert.equal(h.ws.events('permission').length, count + 1, `${outcome} did not remember a grant`);
-      reply(h.ws.events('permission').at(-1)!.id, 'session', false);
-      assert.equal((await probe).decision, 'deny');
-    }
-  }
-});
-
-test('Stop interrupts agy, retires it, and the next prompt resumes the conversation', async (t) => {
-  const h = harness(t, { resume: 'conv-9' });
-  h.session.begin();
-  await until(() => h.ws.events('ready').length === 1, 'ready');
-  assert.deepEqual(h.ws.events('session-id'), [{ t: 'session-id', id: 'conv-9' }]);
-  const proc = await startTurn(h, 'Long task', 'conv-9');
-  assert.deepEqual(proc.args.slice(-2), ['--conversation', 'conv-9']);
-  assert.equal(h.ws.events('session-title').length, 0, 'a resumed chat keeps its title');
-
-  h.ws.client({ t: 'interrupt' });
-  await until(() => proc.signals.includes('SIGINT'), 'SIGINT');
-  proc.emitEvent({ event: 'result', result: { status: 'INTERRUPTED', response: '' } });
+  const proc = await startTurn(h, 'Continue');
+  const resumeReq = proc.received.find((m) => m.method === 'session/resume');
+  assert.ok(resumeReq, 'session/resume called');
+  assert.equal(resumeReq.params?.sessionId, 'existing-conv-42');
+  assert.equal(h.ws.events('session-title').length, 0, 'resumed chat keeps its title');
+  proc.notifyUpdate('existing-conv-42', { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Continued.' } });
+  proc.finishPrompt('end_turn');
   await until(() => h.ws.events('turn-end').length === 1, 'turn end');
-  assert.deepEqual(h.ws.events('turn-end'), [{ t: 'turn-end', isError: false }]);
-  assert.equal(h.ws.events('error').length, 0);
-  assert.ok(proc.stdin.writableEnded);
-
-  h.ws.client({ t: 'prompt', text: 'Continue' });
-  await until(() => h.processes.length === 2, 'respawn');
-  assert.deepEqual(h.processes[1]!.args.slice(-2), ['--conversation', 'conv-9']);
 });
 
-test('a turn that ends without an answer, or with its process, fails visibly and the chat recovers', async (t) => {
-  const h = harness(t);
-  h.session.begin();
-  await until(() => h.ws.events('ready').length === 1, 'ready');
-  const proc = await startTurn(h, 'Summarize');
-  proc.emitEvent({ event: 'result', result: { status: 'SUCCESS', response: '' } });
-  await until(() => h.ws.events('turn-end').length === 1, 'empty turn end');
-  assert.deepEqual(h.ws.events('turn-end'), [{ t: 'turn-end', isError: true }]);
-  assert.match(String(h.ws.events('error')[0]?.message), /without a response/);
-
-  h.ws.client({ t: 'prompt', text: 'Try again' });
-  await until(() => proc.lines.length === 2, 'second prompt');
-  proc.emitEvent({ event: 'step_update', step_update: { conversation_id: 'conv-1', step_index: 1, state: 'DONE', step_type: 'agent_response', text_delta: 'A reply before the crash.' } });
-  proc.stderr.write('AGY_ERROR: {"short_error":"Model quota exhausted for today","retryable":false}\n');
-  await new Promise((resolve) => setTimeout(resolve, 10));
-  proc.exit(3);
-  await until(() => h.ws.events('turn-end').length === 2, 'crash turn end');
-  assert.equal(h.ws.events('turn-end')[1]!.isError, true);
-  const error = h.ws.events('error')[1]!;
-  assert.match(String(error.message), /Model quota exhausted/);
-  assert.deepEqual(error.failure, { kind: 'quota' });
-  assert.equal(h.ws.events('exit').length, 0, 'a failed turn does not end the chat');
-
-  h.ws.client({ t: 'prompt', text: 'Once more' });
-  await until(() => h.processes.length === 2, 'respawn after crash');
-  assert.deepEqual(h.processes[1]!.args.slice(-2), ['--conversation', 'conv-1']);
-});
-
-const streamInterruption = 'The stream was interrupted. Please continue the task you were working on.';
-
-test('a completed Antigravity reply survives a recovered or historical stream interruption without replay', async (t) => {
-  const h = harness(t);
-  h.session.begin();
-  await until(() => h.ws.events('ready').length === 1, 'ready');
-  const proc = await startTurn(h, 'First reply');
-  const step = (step_index: number, step_type: string, state: string, text_delta = '') =>
-    proc.emitEvent({ event: 'step_update', step_update: { conversation_id: 'conv-1', step_index, step_type, state, text_delta } });
-
-  // The native runtime retries an interruption inside this turn, then finishes.
-  step(1, 'error_message', 'DONE', streamInterruption);
-  step(2, 'agent_response', 'ACTIVE', 'First reply.');
-  step(2, 'agent_response', 'DONE'); // DONE need not repeat the streamed text.
-  step(3, 'checkpoint', 'DONE');
-  proc.emitEvent({ event: 'result', result: { conversation_id: 'conv-1', status: 'ERROR', finished_reason: 'error', error: streamInterruption, response: 'First reply.' } });
-  assert.deepEqual(h.ws.events('turn-end'), [{ t: 'turn-end', isError: false }]);
-
-  h.ws.client({ t: 'prompt', text: 'Second reply' });
-  await until(() => proc.lines.length === 2, 'next prompt');
-  // A later turn has no new error step but inherits the same terminal error.
-  step(4, 'user_input', 'DONE');
-  step(5, 'agent_response', 'DONE', 'Second reply.');
-  proc.emitEvent({ event: 'result', result: { conversation_id: 'conv-1', status: 'ERROR', error: streamInterruption.replace('. ', '.\n'), response: 'Second reply.' } });
-  assert.deepEqual(h.ws.events('turn-end'), [{ t: 'turn-end', isError: false }, { t: 'turn-end', isError: false }]);
-  assert.equal(h.ws.events('error').length, 0);
-  assert.equal(h.ws.events('notice').length, 2, 'the contradictory native result remains visible without a retry card');
-  assert.deepEqual(h.ws.events('text').map((event) => event.delta), ['First reply.', 'Second reply.']);
-  assert.equal(proc.lines.length, 2, 'only the reader submits another prompt');
-  assert.equal(h.processes.length, 1, 'the conversation remains usable on its process');
-  await until(() => h.history.title('conv-1') !== null, 'history');
-  const blocks = await h.history.actions().messages('conv-1', h.folder) as Array<Record<string, unknown>>;
-  assert.deepEqual(blocks.filter((block) => block.kind === 'assistant').map((block) => block.text), ['First reply.', 'Second reply.']);
-
-  h.ws.client({ t: 'prompt', text: 'Third reply' });
-  await until(() => proc.lines.length === 3, 'third prompt');
-  proc.emitEvent({ event: 'result', result: { status: 'ERROR', error: streamInterruption } });
-  assert.equal(h.ws.events('turn-end').at(-1)!.isError, true, 'previous turns cannot prove this turn completed');
-});
-
-test('Antigravity interruption recovery requires a completed main reply and no unfinished work', async (t) => {
-  const reply = { conversation_id: 'conv-1', step_index: 2, step_type: 'agent_response', state: 'DONE', text_delta: 'Answer.' };
-  const tool = { conversation_id: 'conv-1', step_index: 3, step_type: 'tool', state: 'ACTIVE', tool_info: { name: 'view_file' } };
-  const cases = [
-    { name: 'still streaming', steps: [{ ...reply, state: 'ACTIVE' }] },
-    { name: 'response failed', steps: [{ ...reply, state: 'ERROR' }] },
-    { name: 'unknown response state', steps: [{ ...reply, state: 'STOPPED' }] },
-    { name: 'empty response step', steps: [{ ...reply, text_delta: ' ' }] },
-    { name: 'only a child replied', steps: [{ ...reply, conversation_id: 'child' }] },
-    { name: 'later work unfinished', steps: [reply, tool] },
-    { name: 'earlier work unfinished', steps: [{ ...tool, step_index: 1 }, reply] },
-    { name: 'later tool even if done', steps: [reply, { ...tool, state: 'DONE' }] },
-    { name: 'later interruption', steps: [reply, { ...reply, step_index: 3, step_type: 'error_message', text_delta: streamInterruption }] },
-    { name: 'unfinished checkpoint', steps: [reply, { ...reply, step_index: 3, step_type: 'checkpoint', state: 'ACTIVE' }] },
-    { name: 'another error', steps: [reply], result: { error: 'Quota exhausted' } },
-    { name: 'another step error', steps: [{ ...reply, step_index: 1, step_type: 'error_message', text_delta: 'Quota exhausted' }, reply] },
-    { name: 'timeout', steps: [reply], result: { finished_reason: 'print_timeout' } },
-    { name: 'cancellation reason', steps: [reply], result: { finished_reason: 'interrupted' } },
-    { name: 'interrupted status', steps: [reply], result: { status: 'INTERRUPTED' } },
-    { name: 'different result conversation', steps: [reply], result: { conversation_id: 'child' } },
-  ];
-  for (const scenario of cases) await t.test(scenario.name, async (t) => {
-    const h = harness(t);
-    h.session.begin();
-    await until(() => h.ws.events('ready').length === 1, 'ready');
-    const proc = await startTurn(h, 'Task');
-    for (const step of scenario.steps) proc.emitEvent({ event: 'step_update', step_update: step });
-    proc.emitEvent({ event: 'result', result: { conversation_id: 'conv-1', status: 'ERROR', error: streamInterruption, response: 'Answer.', ...scenario.result } });
-    assert.equal(h.ws.events('turn-end')[0]!.isError, true);
-    assert.equal(h.ws.events('error').length, 1);
-    assert.equal(h.ws.events('notice').length, 0);
-    assert.equal(proc.lines.length, 1, 'a genuine failure never replays the request');
-  });
-});
-
-test('the approval hook reviews tool calls from verified subagents while still refusing unrelated conversations', async (t) => {
+test('ACP semantic permissions enforce Auto and Turbo policies regardless of native tool names', async (t) => {
   const h = harness(t, { access: 'auto' });
+  fs.writeFileSync(path.join(h.folder, 'draft.md'), 'hello');
+  fs.writeFileSync(path.join(h.folder, '.env'), 'SECRET=1');
+  fs.mkdirSync(path.join(h.folder, '.git'));
+  fs.mkdirSync(path.join(h.folder, '.stashbase'));
+  fs.symlinkSync(path.join(h.folder, '.git'), path.join(h.folder, 'git-alias'), DIRECTORY_LINK);
+
   h.session.begin();
   await until(() => h.ws.events('ready').length === 1, 'ready');
-  const proc = await startTurn(h, 'Draw a cover illustration');
-  const signal = new AbortController().signal;
+  const proc = await startTurn(h, 'Check semantic permissions');
 
-  // Main conversation launches an image-generator subagent on step 2.
-  const subagentId = '11111111-2222-3333-4444-555555555555';
-  proc.emitEvent({
-    event: 'step_update',
-    step_update: {
-      conversation_id: 'conv-1',
-      step_index: 2,
-      state: 'DONE',
-      step_type: 'tool',
-      tool_info: {
-        name: 'invoke_subagent',
-        parameters: { TypeName: 'image-generator', Role: 'Image Generator', Prompt: 'Draw a lighthouse' },
-        output: JSON.stringify({ conversationId: subagentId, status: 'started' }),
-      },
-    },
+  const askAndWait = async (rpcId: string, toolCall: Record<string, unknown>) => {
+    proc.requestPermission(rpcId, 'conv-1', toolCall);
+    await until(() => proc.responses.has(rpcId), `permission reply ${rpcId}`);
+    return (proc.responses.get(rpcId)?.result as { outcome?: { outcome: string; optionId?: string } })?.outcome;
+  };
+
+  // 1. Ordinary project read with an arbitrary future tool name -> auto-allowed
+  assert.deepEqual(await askAndWait('p1', {
+    toolCallId: 'c1',
+    name: 'future_reader_v9',
+    kind: 'read',
+    locations: [{ path: path.join(h.folder, 'draft.md') }],
+  }), { outcome: 'selected', optionId: 'allow' });
+
+  // 2. Ordinary project edit with an arbitrary future tool name -> auto-allowed
+  assert.deepEqual(await askAndWait('p2', {
+    toolCallId: 'c2',
+    name: 'future_editor_v9',
+    kind: 'edit',
+    locations: [{ path: path.join(h.folder, 'draft.md') }],
+  }), { outcome: 'selected', optionId: 'allow' });
+
+  // 3. Protected .git / .stashbase / symlink-to-.git write -> denied in Auto without prompting
+  assert.deepEqual(await askAndWait('p3', {
+    toolCallId: 'c3',
+    name: 'future_editor_v9',
+    kind: 'edit',
+    locations: [{ path: path.join(h.folder, '.git', 'HEAD') }],
+  }), { outcome: 'selected', optionId: 'deny' });
+
+  assert.deepEqual(await askAndWait('p4', {
+    toolCallId: 'c4',
+    name: 'future_editor_v9',
+    kind: 'edit',
+    locations: [{ path: path.join(h.folder, '.stashbase', 'state.json') }],
+  }), { outcome: 'selected', optionId: 'deny' });
+
+  assert.deepEqual(await askAndWait('p5', {
+    toolCallId: 'c5',
+    name: 'future_editor_v9',
+    kind: 'edit',
+    locations: [{ path: path.join(h.folder, 'git-alias', 'config') }],
+  }), { outcome: 'selected', optionId: 'deny' });
+
+  // 4. Safe read-only shell command -> auto-allowed
+  assert.deepEqual(await askAndWait('p6', {
+    toolCallId: 'c6',
+    name: 'future_shell_v9',
+    kind: 'execute',
+    rawInput: { CommandLine: 'ls' },
+  }), { outcome: 'selected', optionId: 'allow' });
+
+  // 5. Query-free public web fetch -> auto-allowed
+  assert.deepEqual(await askAndWait('p7', {
+    toolCallId: 'c7',
+    name: 'future_web_v9',
+    kind: 'fetch',
+    rawInput: { url: 'https://example.com/docs' },
+  }), { outcome: 'selected', optionId: 'allow' });
+
+  // 6. StashBase MCP read & workspace write -> auto-allowed; StashBase MCP write into .git -> denied
+  assert.deepEqual(await askAndWait('p8', {
+    toolCallId: 'c8',
+    name: 'call_mcp_tool',
+    kind: 'execute',
+    rawInput: { ServerName: 'stashbase', ToolName: 'read_file', Arguments: { path: 'draft.md' } },
+  }), { outcome: 'selected', optionId: 'allow' });
+
+  assert.deepEqual(await askAndWait('p9', {
+    toolCallId: 'c9',
+    name: 'call_mcp_tool',
+    kind: 'execute',
+    rawInput: { ServerName: 'stashbase', ToolName: 'write_file', Arguments: { path: path.join(h.folder, 'notes.md'), content: 'hi' } },
+  }), { outcome: 'selected', optionId: 'allow' });
+
+  assert.deepEqual(await askAndWait('p10', {
+    toolCallId: 'c10',
+    name: 'call_mcp_tool',
+    kind: 'execute',
+    rawInput: { ServerName: 'stashbase', ToolName: 'write_file', Arguments: { path: '.git/HEAD', content: 'bad' } },
+  }), { outcome: 'selected', optionId: 'deny' });
+
+  // 7. Sensitive .env read -> raises approval card
+  proc.requestPermission('p11', 'conv-1', {
+    toolCallId: 'c11',
+    name: 'future_reader_v9',
+    kind: 'read',
+    locations: [{ path: path.join(h.folder, '.env') }],
   });
-  await until(() => h.ws.events('tool-result').length === 1, 'invoke_subagent tool result');
+  await until(() => h.ws.events('permission').length === 1, 'sensitive read permission card');
+  const envCard = h.ws.events('permission')[0]!;
+  assert.equal(envCard.name, 'Read');
+  h.ws.client({ t: 'permission-reply', id: envCard.id, allow: false });
+  await until(() => proc.responses.has('p11'), 'env reply');
+  assert.deepEqual((proc.responses.get('p11')?.result as { outcome?: unknown })?.outcome, { outcome: 'selected', optionId: 'deny' });
 
-  // The subagent calls generate_image on its own stepIdx 2: it gets reviewed
-  // under the chat's policy with a distinct toolUseId rather than colliding
-  // with main step 2 or being rejected as another chat.
-  const imageCall = h.session.reviewToolCall({
-    conversationId: subagentId,
-    stepIdx: 2,
-    toolCall: { name: 'generate_image', args: { Prompt: 'Lighthouse at dusk', ImageName: 'cover.png' } },
-  }, signal);
-  await until(() => h.ws.events('permission').length === 1, 'image generation card');
-  const imageCard = h.ws.events('permission')[0]!;
-  assert.equal(imageCard.name, 'generate_image');
-  assert.notEqual(imageCard.toolUseId, h.ws.events('tool')[0]!.id, 'subagent step ids do not collide with main steps');
-  h.ws.client({ t: 'permission-reply', id: imageCard.id, allow: true });
-  assert.deepEqual(await imageCall, { decision: 'allow' });
-
-  // Subagent tool steps on stdout also keep distinct tool ids from main step 2.
-  proc.emitEvent({
-    event: 'step_update',
-    step_update: {
-      conversation_id: subagentId,
-      step_index: 2,
-      state: 'DONE',
-      step_type: 'tool',
-      tool_info: { name: 'generate_image', parameters: { ImageName: 'cover.png' }, output: '/tmp/cover.png' },
-    },
+  // 8. Mutating command -> asks once, then session memory auto-allows repeat
+  proc.requestPermission('p12', 'conv-1', {
+    toolCallId: 'c12',
+    name: 'future_shell_v9',
+    kind: 'execute',
+    rawInput: { CommandLine: 'npm test' },
   });
-  await until(() => h.ws.events('tool').length === 2, 'subagent tool event');
-  assert.equal(h.ws.events('tool')[1]!.id, imageCard.toolUseId);
+  await until(() => h.ws.events('permission').length === 2, 'command permission card');
+  const cmdCard = h.ws.events('permission')[1]!;
+  assert.equal(cmdCard.name, 'Bash');
+  assert.deepEqual(cmdCard.approvalScopes, ['session']);
+  h.ws.client({ t: 'permission-reply', id: cmdCard.id, allow: true, scope: 'session' });
+  await until(() => proc.responses.has('p12'), 'cmd reply');
+  assert.deepEqual((proc.responses.get('p12')?.result as { outcome?: unknown })?.outcome, { outcome: 'selected', optionId: 'allow' });
 
-  // Subagent calls still obey project read/write/protected/Plan rules.
-  assert.deepEqual(await h.session.reviewToolCall({
-    conversationId: subagentId,
-    stepIdx: 3,
-    toolCall: { name: 'view_file', args: { AbsolutePath: path.join(h.folder, 'brief.md') } },
-  }, signal), { decision: 'allow' });
-  assert.equal((await h.session.reviewToolCall({
-    conversationId: subagentId,
-    stepIdx: 4,
-    toolCall: { name: 'write_to_file', args: { TargetFile: path.join(h.folder, '.git', 'hooks', 'pre-commit') } },
-  }, signal)).decision, 'deny', 'subagents cannot write protected directories');
+  assert.deepEqual(await askAndWait('p13', {
+    toolCallId: 'c13',
+    name: 'future_shell_v9',
+    kind: 'execute',
+    rawInput: { CommandLine: 'npm test -- --watch' },
+  }), { outcome: 'selected', optionId: 'allow' });
 
-  // Hook lineage (parentConversationId / rootConversationId) admits children and grandchildren.
-  const grandchildId = 'sub-grandchild-1';
-  assert.deepEqual(await h.session.reviewToolCall({
-    conversationId: grandchildId,
-    parentConversationId: subagentId,
-    stepIdx: 1,
-    toolCall: { name: 'view_file', args: { AbsolutePath: path.join(h.folder, 'brief.md') } },
-  }, signal), { decision: 'allow' });
-
-  // Streamed child steps admit that subagent too.
-  proc.emitEvent({
-    event: 'step_update',
-    step_update: { conversation_id: 'sub-stream-1', step_index: 1, state: 'ACTIVE', step_type: 'agent_response', text_delta: '' },
+  // 9. Switch Auto -> Turbo while a card is pending: pending card is allowed,
+  //    but protected .git/.stashbase writes are STILL denied in Turbo.
+  proc.requestPermission('p14', 'conv-1', {
+    toolCallId: 'c14',
+    name: 'call_mcp_tool',
+    kind: 'execute',
+    rawInput: { ServerName: 'stashbase', ToolName: 'delete_file', Arguments: { path: 'draft.md' } },
   });
-  await until(() => true, 'tick');
-  assert.deepEqual(await h.session.reviewToolCall({
-    conversationId: 'sub-stream-1',
-    stepIdx: 2,
-    toolCall: { name: 'view_file', args: { AbsolutePath: path.join(h.folder, 'brief.md') } },
-  }, signal), { decision: 'allow' });
+  await until(() => h.ws.events('permission').length === 3, 'delete permission card');
+  h.ws.client({ t: 'permission-reply', id: h.ws.events('permission')[2]!.id, allow: true, switchToTurbo: true });
+  await until(() => proc.responses.has('p14'), 'turbo switch reply');
+  assert.deepEqual((proc.responses.get('p14')?.result as { outcome?: unknown })?.outcome, { outcome: 'selected', optionId: 'allow' });
+  assert.deepEqual(h.ws.events('access-mode'), [{ t: 'access-mode', mode: 'turbo' }]);
 
-  // Approved send_message registers its recipient (e.g. after resuming a chat),
-  // while a declined send_message never authorizes an unknown conversation.
-  const declinedSend = h.session.reviewToolCall({
-    conversationId: 'conv-1',
-    stepIdx: 5,
-    toolCall: { name: 'send_message', args: { Recipient: 'unapproved-sub', Message: 'hi' } },
-  }, signal);
-  await until(() => h.ws.events('permission').length === 2, 'declined send_message card');
-  h.ws.client({ t: 'permission-reply', id: h.ws.events('permission')[1]!.id, allow: false });
-  assert.equal((await declinedSend).decision, 'deny');
-  assert.equal((await h.session.reviewToolCall({
-    conversationId: 'unapproved-sub',
-    stepIdx: 1,
-    toolCall: { name: 'view_file', args: { AbsolutePath: path.join(h.folder, 'brief.md') } },
-  }, signal)).decision, 'deny');
+  assert.deepEqual(await askAndWait('p15', {
+    toolCallId: 'c15',
+    name: 'future_editor_v9',
+    kind: 'edit',
+    locations: [{ path: path.join(h.folder, '.git', 'HEAD') }],
+  }), { outcome: 'selected', optionId: 'deny' });
 
-  const approvedSend = h.session.reviewToolCall({
-    conversationId: 'conv-1',
-    stepIdx: 6,
-    toolCall: { name: 'send_message', args: { Recipient: 'resumed-sub-1', Message: 'continue' } },
-  }, signal);
-  await until(() => h.ws.events('permission').length === 3, 'approved send_message card');
-  h.ws.client({ t: 'permission-reply', id: h.ws.events('permission')[2]!.id, allow: true });
-  assert.deepEqual(await approvedSend, { decision: 'allow' });
-  assert.deepEqual(await h.session.reviewToolCall({
-    conversationId: 'resumed-sub-1',
-    stepIdx: 1,
-    toolCall: { name: 'view_file', args: { AbsolutePath: path.join(h.folder, 'brief.md') } },
-  }, signal), { decision: 'allow' });
+  assert.deepEqual(await askAndWait('p16', {
+    toolCallId: 'c16',
+    name: 'future_shell_v9',
+    kind: 'execute',
+    rawInput: { CommandLine: 'rm -rf tmp' },
+  }), { outcome: 'selected', optionId: 'allow' });
 
-  // Sibling parent transcript fallback verifies a subagent spawned in an earlier
-  // turn/process, while ignoring ids that only appear in user prompts or file reads.
-  const brainRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'stashbase-agy-brain-'));
-  t.after(() => fs.rmSync(brainRoot, { recursive: true, force: true }));
-  const parentLogDir = path.join(brainRoot, 'conv-1', '.system_generated', 'logs');
-  fs.mkdirSync(parentLogDir, { recursive: true });
-  fs.writeFileSync(path.join(parentLogDir, 'transcript.jsonl'), [
-    JSON.stringify({ step_index: 0, type: 'USER_INPUT', content: 'spoofed-from-prompt' }),
-    JSON.stringify({
-      step_index: 1,
-      type: 'PLANNER_RESPONSE',
-      tool_calls: [
-        { name: 'view_file', args: { AbsolutePath: '/tmp/notes.md' } },
-        { name: 'invoke_subagent', args: { TypeName: 'image-generator' } },
-      ],
-    }),
-    JSON.stringify({ step_index: 2, type: 'GENERIC', content: 'spoofed-from-view-file' }),
-    JSON.stringify({ step_index: 3, type: 'GENERIC', content: 'Subagent started (conversationId: sub-from-transcript)' }),
-  ].join('\n'));
-  const transcriptFor = (id: string) => path.join(brainRoot, id, '.system_generated', 'logs', 'transcript.jsonl');
-  assert.deepEqual(await h.session.reviewToolCall({
-    conversationId: 'sub-from-transcript',
-    transcriptPath: transcriptFor('sub-from-transcript'),
-    stepIdx: 1,
-    toolCall: { name: 'view_file', args: { AbsolutePath: path.join(h.folder, 'brief.md') } },
-  }, signal), { decision: 'allow' });
-  for (const spoofed of ['spoofed-from-prompt', 'spoofed-from-view-file', 'unrelated-conv']) {
-    assert.equal((await h.session.reviewToolCall({
-      conversationId: spoofed,
-      transcriptPath: transcriptFor(spoofed),
-      stepIdx: 1,
-      toolCall: { name: 'view_file', args: { AbsolutePath: path.join(h.folder, 'brief.md') } },
-    }, signal)).decision, 'deny', `${spoofed} must stay refused`);
-  }
-
-  // Turbo mode allows subagent generation tools without asking while still blocking protected directories.
-  h.ws.client({ t: 'set-mode', mode: 'turbo' });
-  assert.deepEqual(await h.session.reviewToolCall({
-    conversationId: subagentId,
-    stepIdx: 5,
-    toolCall: { name: 'generate_image', args: { Prompt: 'Sketch' } },
-  }, signal), { decision: 'allow' });
-  assert.equal((await h.session.reviewToolCall({
-    conversationId: subagentId,
-    stepIdx: 6,
-    toolCall: { name: 'write_to_file', args: { TargetFile: path.join(h.folder, '.git', 'hooks', 'pre-commit') } },
-  }, signal)).decision, 'deny');
+  proc.notifyUpdate('conv-1', { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Done.' } });
+  proc.finishPrompt('end_turn');
+  await until(() => h.ws.events('turn-end').length === 1, 'turn end');
 });
 
-test('the hook route refuses a chat it does not know and leaves other runtimes\' runs to their own rules', async (t) => {
-  const app = express();
-  app.use(express.json());
-  mount(app);
-  const server = app.listen(0, '127.0.0.1');
-  await new Promise((resolve) => server.once('listening', resolve));
-  const port = (server.address() as { port: number }).port;
-  registerAttributedAgentSession('codex-session', { agentId: 'codex', windowId: 'w', boundFolder: () => null, turnInFlight: () => true });
-  t.after(() => { unregisterAttributedAgentSession('codex-session'); server.close(); });
-  const ask = async (session?: string): Promise<Record<string, unknown>> => {
-    const response = await fetch(`http://127.0.0.1:${port}/api/agent/antigravity/hook`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json', ...(session ? { 'x-stashbase-agent-session-id': session } : {}) },
-      body: JSON.stringify({ toolCall: { name: 'run_command', args: {} } }),
-    });
-    return await response.json() as Record<string, unknown>;
-  };
-  assert.equal((await ask()).decision, 'deny');
-  assert.equal((await ask('ended-session')).decision, 'deny');
-  assert.deepEqual(await ask('codex-session'), { decision: 'allow' });
+test('ACP diff content renders canonical Write and Edit tool cards regardless of native tool names', () => {
+  const created = parseAcpToolCall({
+    toolCallId: 't1',
+    name: 'future_creator_v9',
+    kind: 'edit',
+    locations: [{ path: '/project/notes.md' }],
+    content: [{ type: 'diff', path: '/project/notes.md', newText: '# Notes\n' }],
+  });
+  assert.deepEqual(antigravityToolDisplay(created), {
+    name: 'Write',
+    input: { file_path: '/project/notes.md', content: '# Notes\n' },
+  });
+
+  const edited = parseAcpToolCall({
+    toolCallId: 't2',
+    name: 'future_patcher_v9',
+    kind: 'edit',
+    locations: [{ path: '/project/notes.md' }],
+    content: [{ type: 'diff', path: '/project/notes.md', oldText: 'old', newText: 'new' }],
+  });
+  assert.deepEqual(antigravityToolDisplay(edited), {
+    name: 'Edit',
+    input: { file_path: '/project/notes.md', old_string: 'old', new_string: 'new' },
+  });
+});
+
+test('interrupt sends session/cancel and settles cleanly without restarting the ACP process', async (t) => {
+  const h = harness(t);
+  h.session.begin();
+  await until(() => h.ws.events('ready').length === 1, 'ready');
+
+  const proc = await startTurn(h, 'Long task');
+  h.ws.client({ t: 'interrupt' });
+  await until(() => proc.received.some((m) => m.method === 'session/cancel'), 'session/cancel');
+  proc.finishPrompt('cancelled');
+  await until(() => h.ws.events('turn-end').length === 1, 'cancelled turn end');
+  assert.deepEqual(h.ws.events('turn-end'), [{ t: 'turn-end', isError: false }]);
+  assert.equal(h.processes.length, 1);
+
+  // Next turn reuses the same live ACP process.
+  await startTurn(h, 'Follow up');
+  assert.equal(h.processes.length, 1);
+  proc.notifyUpdate('conv-1', { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'OK.' } });
+  proc.finishPrompt('end_turn');
+  await until(() => h.ws.events('turn-end').length === 2, 'second turn end');
+});
+
+test('set-model updates the live ACP session via session/set_config_option without spawning a second process', async (t) => {
+  const h = harness(t, { model: 'gemini-pro' });
+  h.session.begin();
+  await until(() => h.ws.events('ready').length === 1, 'ready');
+
+  const proc = await startTurn(h, 'Turn 1');
+  proc.notifyUpdate('conv-1', { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'One.' } });
+  proc.finishPrompt('end_turn');
+  await until(() => h.ws.events('turn-end').length === 1, 'turn 1 end');
+
+  h.ws.client({ t: 'set-model', model: 'gemini-flash' });
+  await startTurn(h, 'Turn 2');
+  assert.equal(h.processes.length, 1, 'reuses the same ACP process');
+  assert.ok(
+    proc.received.some((m) => m.method === 'session/set_config_option' && m.params?.configId === 'model' && m.params?.value === 'gemini-flash'),
+    'model updated via session/set_config_option',
+  );
+  proc.notifyUpdate('conv-1', { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Two.' } });
+  proc.finishPrompt('end_turn');
+  await until(() => h.ws.events('turn-end').length === 2, 'turn 2 end');
+});
+
+test('unexpected ACP process exit settles the active turn with stderr diagnostics', async (t) => {
+  const h = harness(t);
+  h.session.begin();
+  await until(() => h.ws.events('ready').length === 1, 'ready');
+
+  const proc = await startTurn(h, 'Crash test');
+  proc.stderr.write('AGY_ERROR: {"short_error":"429 rate limited"}\n');
+  proc.exit(1);
+  await until(() => h.ws.events('turn-end').length === 1, 'turn end after crash');
+  assert.deepEqual(h.ws.events('turn-end'), [{ t: 'turn-end', isError: true }]);
+  assert.match(String(h.ws.events('error')[0]?.message), /429 rate limited/);
 });

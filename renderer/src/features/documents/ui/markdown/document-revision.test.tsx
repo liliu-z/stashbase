@@ -6,7 +6,7 @@
  */
 import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { useEffect, useRef, useState } from 'react';
+import { useRef, useState } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vite-plus/test';
 
 import { createDocumentNavigationRuntime } from '@/features/documents/application/navigation-runtime';
@@ -69,27 +69,32 @@ function Surface({
   const navigation = useRef(createDocumentNavigationRuntime('tab-1')).current;
   const [state, setState] = useState(() => loaded(base));
 
-  useEffect(() => {
-    if (proposal === null) return;
-    setState((current) => {
-      const started = startDocumentRevision(
-        current,
-        {
-          ...review,
-          before: proposal,
-        },
-        current.editor?.value ?? '',
+  const [prevProposal, setPrevProposal] = useState<string | null>(null);
+  const [prevReconciled, setPrevReconciled] = useState<string | undefined>(undefined);
+  if (proposal !== prevProposal) {
+    setPrevProposal(proposal);
+    if (proposal !== null) {
+      setState((current) => {
+        const started = startDocumentRevision(
+          current,
+          {
+            ...review,
+            before: proposal,
+          },
+          current.editor?.value ?? '',
+        );
+        return started.kind === 'started' ? started.state : current;
+      });
+    }
+  }
+  if (reconciled !== prevReconciled) {
+    setPrevReconciled(reconciled);
+    if (reconciled !== undefined) {
+      setState((current) =>
+        reconcileDocumentSource(current, textSource({ content: reconciled, version: 'sha256:v2' })),
       );
-      return started.kind === 'started' ? started.state : current;
-    });
-  }, [proposal]);
-
-  useEffect(() => {
-    if (reconciled === undefined) return;
-    setState((current) =>
-      reconcileDocumentSource(current, textSource({ content: reconciled, version: 'sha256:v2' })),
-    );
-  }, [reconciled]);
+    }
+  }
 
   const editor = state.editor;
   return (
@@ -257,5 +262,99 @@ describe('a revision review on the Markdown surface', () => {
     await act(settleMarkdownListener);
 
     expect(changes.at(-1)).toBe(PROPOSAL);
+  });
+
+  it('restores original list markers, blank lines, and brackets byte-for-byte on Undo all', async () => {
+    const original = [
+      '# Maple Studio — Q3 2026 Quarterly Review (Draft)',
+      '',
+      '> Working draft for Maple Studio.',
+      '',
+      '## Executive Summary (To Be Completed)',
+      '',
+      '- **Active Users (Q3 2026):** _[TODO: pull latest figure from Q3 report & metrics]_',
+      '- **QoQ Growth:** _[TODO: verify percentage against Q2 baseline]_',
+      '- **Largest Customer:** _[TODO: confirm account name and seat count]_',
+      '- **Source Citations:** _[TODO: cite the supporting project files]_',
+      '',
+      '## Open Questions',
+      '',
+      '1. Reconcile Q3 metrics in [archive/draft.md](./archive/draft.md).',
+      '',
+      'MapleDesk9157',
+      '',
+    ].join('\n');
+    const afterAgent = original
+      .replace('_[TODO: pull latest figure from Q3 report & metrics]_', '1,240 users')
+      .replace('_[TODO: verify percentage against Q2 baseline]_', '24%')
+      .replace('_[TODO: confirm account name and seat count]_', 'Aurora 420 seats')
+      .replace('_[TODO: cite the supporting project files]_', 'sources/report.pdf');
+
+    const user = userEvent.setup();
+    const changes: string[] = [];
+    await openSurface({
+      base: afterAgent,
+      onDocumentChange: (value) => changes.push(value),
+      proposal: original,
+    });
+    await waitFor(() => expect(acceptControls().length).toBeGreaterThan(0));
+
+    await user.click(screen.getByRole('button', { name: 'Undo all' }));
+    await act(settleMarkdownListener);
+
+    expect(changes.at(-1)).toBe(original);
+    expect(changes.at(-1)).toContain('MapleDesk9157');
+    expect(changes.at(-1)).not.toContain('* **Active Users');
+    expect(changes.at(-1)).not.toContain('\\[TODO');
+  });
+
+  it('preserves original list formatting when undoing one hunk while keeping another', async () => {
+    const original = [
+      '# Summary',
+      '',
+      '- **Active Users:** _[TODO: pull figure]_',
+      '- **QoQ Growth:** _[TODO: verify]_',
+      '',
+      'Closing note.',
+      '',
+    ].join('\n');
+    const afterAgent = [
+      '# Summary',
+      '',
+      '- **Active Users:** 1,240 users',
+      '- **QoQ Growth:** 24%',
+      '',
+      'Updated closing note.',
+      '',
+    ].join('\n');
+
+    const user = userEvent.setup();
+    const changes: string[] = [];
+    await openSurface({
+      base: afterAgent,
+      onDocumentChange: (value) => changes.push(value),
+      proposal: original,
+    });
+    await waitFor(() => expect(acceptControls()).toHaveLength(3));
+
+    // Keep the closing paragraph change, then Undo all remaining (the two list items).
+    const keeps = screen.getAllByRole('button', { name: 'Keep' });
+    await user.click(keeps.at(-1) as HTMLElement);
+    await waitFor(() => expect(acceptControls()).toHaveLength(2));
+
+    await user.click(screen.getByRole('button', { name: 'Undo all' }));
+    await act(settleMarkdownListener);
+
+    expect(changes.at(-1)).toBe(
+      [
+        '# Summary',
+        '',
+        '- **Active Users:** _[TODO: pull figure]_',
+        '- **QoQ Growth:** _[TODO: verify]_',
+        '',
+        'Updated closing note.',
+        '',
+      ].join('\n'),
+    );
   });
 });

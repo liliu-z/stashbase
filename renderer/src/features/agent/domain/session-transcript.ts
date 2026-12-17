@@ -4,6 +4,7 @@
  *  asking for permission, settling what a turn left running. The session
  *  reducer only routes actions here, so transcript rules stay in one place. */
 import type { AgentContextItem } from '@/features/agent/domain/context';
+import { agentQuestions } from '@/features/agent/domain/question';
 
 type AgentToolStatus = 'running' | 'awaiting' | 'done' | 'error' | 'denied' | 'cancelled';
 
@@ -20,6 +21,27 @@ export type AgentTurnFailureReason =
   | 'app-outdated'
   | 'model-changed'
   | 'context-too-large';
+
+/** Only a provider refusal or exhausted plan warrants changing agents.
+ * A transient 429, loss of connectivity or pending sign-in does not. */
+export function canTryStashBase(failure: AgentTurnFailureReason | undefined): boolean {
+  return (
+    failure === 'auth-expired' ||
+    failure === 'quota' ||
+    failure === 'allowance-exhausted' ||
+    failure === 'access-restricted'
+  );
+}
+
+/** Only the latest refused submission with a live prompt ledger can move. */
+export function latestFallbackTurn(blocks: readonly AgentTranscriptBlock[]) {
+  const block = blocks.findLast((entry) => entry.kind === 'user' || entry.kind === 'error');
+  return block?.kind === 'error' &&
+    block.retryablePrompt !== undefined &&
+    canTryStashBase(block.failure)
+    ? block
+    : null;
+}
 
 /** Whether a failed turn may be sent again as it is: a transient failure, a
  *  runtime too old for its model once that runtime's update ran, or a hosted
@@ -51,7 +73,7 @@ export interface AgentTurnChangedFile {
   readonly deletions: number;
 }
 
-export type AgentApprovalScope = 'session' | 'always' | 'session-commands';
+export type AgentApprovalScope = 'session' | 'always';
 
 export type AgentTranscriptBlock =
   | {
@@ -90,6 +112,7 @@ export type AgentTranscriptBlock =
       /** The host's identity for the turn, which is what a review asks for. */
       turnId: string;
       files: readonly AgentTurnChangedFile[];
+      incomplete?: true;
     }
   | {
       kind: 'tool';
@@ -245,7 +268,7 @@ export function recordFileChange(
  */
 export function recordTurnChanges(
   transcript: AgentTranscriptBlock[],
-  changes: { turnId: string; files: readonly AgentTurnChangedFile[] },
+  changes: { turnId: string; files: readonly AgentTurnChangedFile[]; incomplete?: true },
   nextPromptId: string | null,
 ): AgentTranscriptBlock[] {
   const id = `turn-changes-${changes.turnId}`;
@@ -253,6 +276,7 @@ export function recordTurnChanges(
   const block: AgentTranscriptBlock = {
     files: changes.files,
     id,
+    ...(changes.incomplete ? { incomplete: true as const } : {}),
     kind: 'turn-changes',
     turnId: changes.turnId,
   };
@@ -304,17 +328,27 @@ export function replyToolPermission(
   toolUseId: string,
   allow: boolean,
   answers?: Record<string, string>,
+  switchToTurbo?: boolean,
 ): AgentTranscriptBlock[] {
-  return transcript.map((block) =>
-    block.kind === 'tool' && block.id === toolUseId && block.status === 'awaiting'
-      ? {
-          ...block,
-          ...(answers ? { input: { ...block.input, answers } } : {}),
-          permissionId: undefined,
-          status: allow ? ('running' as const) : ('denied' as const),
-        }
-      : block,
-  );
+  return transcript.map((block) => {
+    if (block.kind !== 'tool' || block.status !== 'awaiting') return block;
+    if (block.id === toolUseId) {
+      return {
+        ...block,
+        ...(answers ? { input: { ...block.input, answers } } : {}),
+        permissionId: undefined,
+        status: allow ? ('running' as const) : ('denied' as const),
+      };
+    }
+    if (allow && switchToTurbo && !agentQuestions(block.name, block.input)) {
+      return {
+        ...block,
+        permissionId: undefined,
+        status: 'running' as const,
+      };
+    }
+    return block;
+  });
 }
 
 /** Whatever a turn left running becomes what the turn's ending made of it. */
@@ -326,6 +360,27 @@ export function settlePendingTools(
     block.kind === 'tool' && (block.status === 'running' || block.status === 'awaiting')
       ? { ...block, permissionId: undefined, status }
       : block,
+  );
+}
+
+/** Marks the closing reply of the last turn with its outcome when a turn
+ *  settles without a wire timestamp (for example, confirming an interrupted
+ *  connection as stopped). */
+export function markClosingReplyOutcome(
+  transcript: readonly AgentTranscriptBlock[],
+  turnOutcome: 'completed' | 'failed' | 'stopped',
+): AgentTranscriptBlock[] {
+  let closing = -1;
+  for (let index = transcript.length - 1; index >= 0; index -= 1) {
+    const block = transcript[index];
+    if (block?.kind === 'user' && !block.followUp) break;
+    if (block?.kind !== 'assistant') continue;
+    if (block.turnOutcome === undefined) closing = index;
+    break;
+  }
+  if (closing < 0) return transcript as AgentTranscriptBlock[];
+  return transcript.map((block, index) =>
+    index === closing && block.kind === 'assistant' ? { ...block, turnOutcome } : block,
   );
 }
 

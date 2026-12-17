@@ -1,4 +1,5 @@
 /** Neutral drop target shown over Welcome while dragging a local folder. */
+import { Elevated } from '@/components/ui/elevated';
 import { DROP_TARGET } from '@/lib/local/drop-target';
 import { useShape } from '@/lib/shape-context';
 import { cn } from '@/lib/utils';
@@ -15,17 +16,16 @@ export function FolderDropOverlay() {
       )}
       data-testid="welcome-drop-veil"
     >
-      <div
-        className={cn(
-          'flex flex-col items-center gap-1 border border-border bg-surface-2 px-5 py-3.5 text-center shadow-surface-3',
-          shape.card,
-        )}
+      <Elevated
+        className={cn('flex flex-col items-center gap-1 px-5 py-3.5 text-center', shape.card)}
+        offset={2}
+        shadowLevel={3}
       >
         <p className="text-title font-medium text-foreground">Drop a folder to open it</p>
         <p className="text-caption text-muted-foreground">
           Release to open this local directory as a StashBase project.
         </p>
-      </div>
+      </Elevated>
     </div>
   );
 }

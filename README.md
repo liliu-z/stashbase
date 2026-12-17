@@ -51,13 +51,10 @@ Or [download the latest release](https://github.com/liliu-z/stashbase/releases/l
 | Windows x64 | `StashBase-*-win-x64.exe` |
 | Linux x86_64 | `StashBase-*-linux-amd64.deb` or `.AppImage` |
 
-See [Installation](docs/installation.md) for platform steps, updates, and
-troubleshooting.
-
 ### Start a Project
 
 1. **Open a folder or copy a template.** Open an existing local folder, create
-   an empty project, or copy a template from the [Gallery](https://stashbase.ai/gallery/).
+   an empty project, or copy a template from [Templates](https://stashbase.ai/templates/).
 2. **Choose an agent.** Select Claude, Codex, or Antigravity and complete setup
    with your existing provider account. If you can't use any of them, the
    built-in **StashBase Agent** is available as a fallback. Sign in to StashBase
@@ -72,18 +69,17 @@ Switch between `Chat` and `Documents` to browse your file tree and edit files
 directly. Both views share the same project and keep unfinished work when you
 switch.
 
-See [Using StashBase](docs/using-stashbase.md) for everyday document and search workflows.
-
-## Tutorials & Gallery
+## Tutorials & Templates
 
 - **[Tutorials](https://stashbase.ai/tutorials/)** — Step-by-step walkthroughs
   for real workflows in StashBase, starting with
   [Build in Public on LinkedIn](https://stashbase.ai/blog/build-in-public-on-linkedin/).
-- **[Gallery](https://stashbase.ai/gallery/)** — Explore project templates you
-  can copy into StashBase, including
-  [LinkedIn Ghostwriter](https://stashbase.ai/gallery/linkedin-ghostwriter/),
-  [Client Update Writer](https://stashbase.ai/gallery/client-update-writer/),
-  and [Resume Builder](https://stashbase.ai/gallery/resume-builder/).
+- **[Templates](https://stashbase.ai/templates/)** — Explore project templates you
+  can combine into StashBase, including
+  [LinkedIn Ghostwriter](https://stashbase.ai/templates/linkedin-posts/),
+  [Client Coordinator](https://stashbase.ai/templates/client-coordinator/),
+  [Report Drafter](https://stashbase.ai/templates/report-drafter/),
+  and [Research Analyst](https://stashbase.ai/templates/research-analyst/).
 
 ## Your Files and Your Data
 
@@ -109,9 +105,6 @@ To use an external MCP client, keep StashBase running and copy the connection
 configuration from `Settings → Advanced → External apps (MCP)` into that
 client. It can read, search, and edit supported files in the project you select.
 
-See [MCP Configuration](docs/mcp-configuration.md) for client examples,
-transports, and access settings.
-
 ## Build From Source
 
 Install Node.js 24.11.0+, pnpm, and Python 3.13 with venv support.
@@ -136,15 +129,15 @@ See [Contributing](CONTRIBUTING.md) for OCR setup, testing, and release guidance
 
 StashBase is also an experiment in human-directed, AI-first development.
 Humans own product direction and trust decisions; AI helps connect design,
-implementation, review, and evidence. The
-[Project Maintenance Model](MAINTENANCE.md) describes that working loop.
+implementation, review, and verification.
 
 Small focused PRs are preferred. Open an issue before larger changes so scope
 and direction can be discussed first.
 
-- [Contributing guide](CONTRIBUTING.md): development and validation.
-- [Product design](design-docs/README.md): intent, workflows, and contribution areas.
-- [Engineering contracts](code-review/README.md): ownership, invariants, and review.
+- [Contributing guide](CONTRIBUTING.md): local setup and development.
+- [Architecture](ARCHITECTURE.md): ownership, module boundaries, and invariants.
+- [Testing](TESTING.md): validation gates, focused suites, and acceptance checks.
+- [Code review](REVIEW.md): review methodology and output contract.
 
 ## Feedback
 

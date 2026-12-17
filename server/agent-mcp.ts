@@ -17,7 +17,6 @@ import { appDataRoot } from './local-data.ts';
 import { writeFileAtomic } from './atomic-write.ts';
 import {
   antigravityHooksPath,
-  antigravityMcpConfigPath,
   claudeConfigPath,
   codexConfigPath,
 } from './agent-config-paths.ts';
@@ -61,8 +60,12 @@ export function ensureAgentMcp(id: NativeAgentId): void {
   if (id === 'codex') {
     configureCodex(codexConfigPath(), wrapper);
   } else if (id === 'antigravity') {
-    configureJsonMcp(antigravityMcpConfigPath(), { command: wrapper });
-    configureAntigravityHooks(antigravityHooksPath(), writeAntigravityHookLauncher());
+    // Antigravity ACP receives StashBase MCP per session via `session/new` /
+    // `session/resume` and routes approvals through ACP
+    // `session/request_permission`. Remove any StashBase hook entry left in
+    // `~/.gemini/config/hooks.json` so an active hook cannot pre-approve or
+    // block ACP tool calls ahead of `session/request_permission`.
+    removeStashbaseAntigravityHook(antigravityHooksPath());
   } else {
     // Claude defers MCP tool definitions behind its tool search once a user's
     // connectors grow past a share of the context, leaving the model a bare
@@ -226,94 +229,13 @@ const CODEX_AUTO_APPROVED_STASHBASE_TOOLS = [
   'list_projects',
   'list_directory',
   'read_file',
-  'reindex',
   'search_project',
 ];
 
-/** Seconds Antigravity waits for the approval hook. A StashBase approval card
- * has no deadline of its own, so the hook allows nearly an hour; the host
- * answers before Antigravity's own limit (`antigravity-approval.ts`). */
-const ANTIGRAVITY_HOOK_TIMEOUT_SECONDS = 3600;
-const ANTIGRAVITY_HOOK_CURL_SECONDS = ANTIGRAVITY_HOOK_TIMEOUT_SECONDS - 60;
-const ANTIGRAVITY_HOOK_ROUTE = '/api/agent/antigravity/hook';
-const ANTIGRAVITY_HOOK_UNREACHABLE = '{"decision":"deny","reason":"StashBase could not review this action, so it was not run."}';
-
-/** Antigravity's approval gate for StashBase chats (`PreToolUse`). Every
- * Antigravity run reads the same hooks, so outside a StashBase chat, where no
- * session id is set, the launcher answers `allow`, which leaves the run's own
- * permission rules in charge. Inside one it asks the host that started the
- * chat; failing to reach it denies the action, as a failing hook would. */
-export function antigravityHookLauncher(port: number, platform: NodeJS.Platform = process.platform): string {
-  const url = `http://127.0.0.1:${port}${ANTIGRAVITY_HOOK_ROUTE}`;
-  return platform === 'win32'
-    ? [
-        '@echo off',
-        'if not defined STASHBASE_AGENT_SESSION_ID (',
-        '  echo {"decision":"allow"}',
-        '  exit /b 0',
-        ')',
-        `curl.exe -sS --fail --max-time ${ANTIGRAVITY_HOOK_CURL_SECONDS} -X POST -H "content-type: application/json" -H "x-stashbase-agent-session-id: %STASHBASE_AGENT_SESSION_ID%" --data-binary @- "${url}"`,
-        `if errorlevel 1 echo ${ANTIGRAVITY_HOOK_UNREACHABLE}`,
-        'exit /b 0',
-        '',
-      ].join('\r\n')
-    : [
-        '#!/bin/sh',
-        'if [ -z "${STASHBASE_AGENT_SESSION_ID:-}" ]; then',
-        `  printf '%s\\n' '{"decision":"allow"}'`,
-        '  exit 0',
-        'fi',
-        `if ! curl -sS --fail --max-time ${ANTIGRAVITY_HOOK_CURL_SECONDS} -X POST \\`,
-        `  -H 'content-type: application/json' \\`,
-        '  -H "x-stashbase-agent-session-id: ${STASHBASE_AGENT_SESSION_ID}" \\',
-        `  --data-binary @- ${shellQuote(url)}; then`,
-        `  printf '%s\\n' ${shellQuote(ANTIGRAVITY_HOOK_UNREACHABLE)}`,
-        'fi',
-        '',
-      ].join('\n');
-}
-
-function writeAntigravityHookLauncher(homeDir = os.homedir()): string {
-  const port = parsePortArg(process.argv.slice(2), 8090);
-  const launcher = path.join(
-    homeDir,
-    '.stashbase',
-    'bin',
-    process.platform === 'win32' ? 'stashbase-antigravity-hook.cmd' : 'stashbase-antigravity-hook',
-  );
-  writeFileAtomic(launcher, antigravityHookLauncher(port), { mode: 0o755 });
-  return launcher;
-}
-
-// Characters cmd.exe interprets outside quotes (plus '=' as a cmd token delimiter);
-// a caret keeps each literal across `cmd /c`, `cmd /d /s /c`, and argv-quoted spawns.
-const HOOK_CMD_META = /([()\][%!^"`<>&|;,=*? ])/g;
-
-/** Format the Antigravity PreToolUse `command` string for the target platform.
- * Antigravity runs hook `command` strings through `cmd.exe` on Windows rather than
- * inside a batch file (`cmdQuote` doubles `%`, which `cmd /c` does not collapse) or
- * as a `{ command, args }` process spawn. Non-Windows keeps its raw path unchanged. */
-export function antigravityHookCommand(
-  launcher: string,
-  platform: NodeJS.Platform = process.platform,
-): string {
-  if (platform !== 'win32') return launcher;
-  return path.win32.normalize(launcher).replace(HOOK_CMD_META, '^$1');
-}
-
-/** Replace only StashBase's entry in Antigravity's shared hooks file; every
- * other hook, and an unparseable file, is left as it was. */
-function configureAntigravityHooks(file: string, launcher: string): void {
+function removeStashbaseAntigravityHook(file: string): void {
+  if (!fs.existsSync(file)) return;
   const config = readJsonObject(file);
-  if (!config) throw new Error(`Couldn't parse ${file}; leaving it untouched.`);
-  const desired = {
-    PreToolUse: [
-      {
-        matcher: '*',
-        hooks: [{ type: 'command', command: antigravityHookCommand(launcher), timeout: ANTIGRAVITY_HOOK_TIMEOUT_SECONDS }],
-      },
-    ],
-  };
-  if (isDeepStrictEqual(config.stashbase, desired)) return;
-  writeJson(file, { ...config, stashbase: desired });
+  if (!config || !Object.hasOwn(config, 'stashbase')) return;
+  delete config.stashbase;
+  writeJson(file, config);
 }

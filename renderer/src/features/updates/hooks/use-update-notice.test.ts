@@ -134,14 +134,20 @@ describe('useUpdateNotice', () => {
     expect(result.current.offer?.message).toBe('StashBase 1.6.0 is available in Microsoft Store.');
   });
 
-  it('asks again when the table names the action a check', async () => {
-    const updates = harness(accepted({ phase: 'error' }));
+  it('shows a failed Retry here without volunteering later automatic checks', async () => {
+    const updates = harness(accepted({ phase: 'error' }), accepted({ phase: 'check-failed' }));
     const { result } = renderHook(() => useUpdateNotice(updates.port));
     await waitFor(() => expect(result.current.offer?.actionLabel).toBe('Retry'));
 
     await act(async () => result.current.act());
     expect(updates.port.check).toHaveBeenCalledTimes(1);
     expect(updates.port.runPrimaryAction).not.toHaveBeenCalled();
+    expect(result.current.offer?.message).toBe('Could not check for updates.');
+    expect(result.current.offer?.actionLabel).toBe('Retry');
+    act(() => updates.push({ phase: 'checking' }));
+    expect(result.current.offer).toBeNull();
+    act(() => updates.push({ phase: 'check-failed' }));
+    expect(result.current.offer).toBeNull();
   });
 
   it('names a refused command and leaves the offer standing', async () => {
@@ -187,5 +193,75 @@ describe('useUpdateNotice', () => {
     });
     expect(result.current.offer).toBeNull();
     expect(result.current.failure).toBeNull();
+  });
+
+  it('keeps progress visible in place after clicking Restart to update, then returns to quiet background checks', async () => {
+    const updates = harness(accepted({ phase: 'ready', version: '1.5.0' }));
+    let finishAction!: (result: UpdateResult) => void;
+    updates.port.runPrimaryAction.mockImplementation(
+      () =>
+        new Promise<UpdateResult>((resolve) => {
+          finishAction = resolve;
+        }),
+    );
+    const { result } = renderHook(() => useUpdateNotice(updates.port));
+    await waitFor(() => expect(result.current.offer?.actionLabel).toBe('Restart to update'));
+
+    act(() => result.current.act());
+    act(() => updates.push({ phase: 'checking' }));
+    expect(result.current.offer).toEqual({
+      actionLabel: null,
+      message: 'Checking for updates…',
+      recovers: false,
+    });
+
+    act(() => updates.push({ phase: 'available', version: '1.6.0' }));
+    expect(result.current.offer?.message).toBe('StashBase 1.6.0 is available.');
+
+    act(() => updates.push({ percent: 42, phase: 'downloading', version: '1.6.0' }));
+    expect(result.current.offer).toEqual({
+      actionLabel: null,
+      message: 'Downloading StashBase 1.6.0… 42%',
+      recovers: false,
+    });
+
+    await act(async () => {
+      finishAction(accepted({ checkFailed: true, phase: 'ready', version: '1.5.0' }));
+    });
+    expect(result.current.offer).toEqual({
+      actionLabel: 'Install downloaded version',
+      message: 'Could not check for a newer version. StashBase 1.5.0 is still ready to install.',
+      recovers: false,
+    });
+
+    // Once the user-triggered action settles, later background progress stays quiet.
+    act(() => updates.push({ phase: 'checking' }));
+    expect(result.current.offer).toBeNull();
+    act(() => updates.push({ percent: 25, phase: 'downloading', version: '1.7.0' }));
+    expect(result.current.offer).toBeNull();
+  });
+
+  it('keeps Retry progress visible through downloading and stops following when dismissed', async () => {
+    const updates = harness(
+      accepted({ phase: 'error' }),
+      accepted({ percent: 0, phase: 'downloading', version: '1.6.0' }),
+    );
+    const { result } = renderHook(() => useUpdateNotice(updates.port));
+    await waitFor(() => expect(result.current.offer?.actionLabel).toBe('Retry'));
+
+    await act(async () => result.current.act());
+    expect(result.current.offer?.message).toBe('Downloading StashBase 1.6.0… 0%');
+
+    act(() => updates.push({ percent: 60, phase: 'downloading', version: '1.6.0' }));
+    expect(result.current.offer?.message).toBe('Downloading StashBase 1.6.0… 60%');
+
+    act(() => result.current.dismiss());
+    expect(result.current.offer).toBeNull();
+
+    // Dismissing stops following intermediate progress, but a new ready offer still announces.
+    act(() => updates.push({ percent: 80, phase: 'downloading', version: '1.6.0' }));
+    expect(result.current.offer).toBeNull();
+    act(() => updates.push({ phase: 'ready', version: '1.6.0' }));
+    expect(result.current.offer?.message).toBe('StashBase 1.6.0 is ready to install.');
   });
 });

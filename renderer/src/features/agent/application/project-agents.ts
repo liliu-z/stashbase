@@ -114,7 +114,6 @@ export function createProjectAgents(port: AgentPreferencesPort | undefined, sign
     });
     if (change.model !== undefined) defaultModels = { ...defaultModels, [agent]: change.model };
     if (change.effort !== undefined) defaultEfforts = { ...defaultEfforts, [agent]: change.effort };
-    if (change.accessMode !== undefined) defaultAccessMode = change.accessMode;
     void save(scope, agent, change);
   };
   return {

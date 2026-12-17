@@ -3,7 +3,9 @@
  * Rows and columns are zero-based here and shown in spreadsheet coordinates
  * (row 1, column A), which is also how a selection is named to the Agent.
  */
+
 import { PASSAGE_QUOTE_LIMIT } from '@/shared/domain/passage';
+import { columnLabel } from '@/shared/domain/spreadsheet';
 
 export type TableDelimiter = ',' | '\t' | ';' | '|';
 type TableEncoding = 'utf-16le' | 'utf-16be' | 'gb18030';
@@ -55,14 +57,6 @@ export const DELIMITER_NAMES: Readonly<Record<TableDelimiter, string>> = {
   ';': 'Semicolon-separated',
   '|': 'Pipe-separated',
 };
-
-export function columnLabel(column: number): string {
-  let label = '';
-  for (let value = column + 1; value > 0; value = Math.floor((value - 1) / 26)) {
-    label = String.fromCharCode(65 + ((value - 1) % 26)) + label;
-  }
-  return label;
-}
 
 export function cellLabel(cell: TableCell, origin: TableOrigin): string {
   return `${columnLabel(origin.firstColumn + cell.column)}${origin.firstRow + cell.row + 1}`;
@@ -239,4 +233,68 @@ export function counted(count: number, noun: string): string {
 /** Values that read as numbers sit right-aligned, as spreadsheets show them. */
 export function looksNumeric(value: string): boolean {
   return /^[-+(]?[$€£¥]?\s?\d[\d,.\s]*%?\)?$/u.test(value.trim()) && value.trim() !== '';
+}
+
+const WORD_CHAR = /^[\p{L}\p{N}_]$/u;
+const UPPERCASE_CHAR = /\p{Uppercase}/u;
+
+/** Literal cell match matching the server's smart-case and whole-word rules. */
+export function cellMatchesQuery(
+  value: string,
+  query: string,
+  options: { caseSensitive: boolean; wholeWord: boolean },
+): boolean {
+  const needle = query.trim();
+  if (!needle || !value) return false;
+  const sensitive = options.caseSensitive || UPPERCASE_CHAR.test(needle);
+  const haystack = sensitive ? value : value.toLowerCase();
+  const target = sensitive ? needle : needle.toLowerCase();
+  let offset = 0;
+  while (offset <= haystack.length - target.length) {
+    const index = haystack.indexOf(target, offset);
+    if (index === -1) return false;
+    if (!options.wholeWord) return true;
+    const before = index > 0 ? haystack[index - 1] : undefined;
+    const after =
+      index + target.length < haystack.length ? haystack[index + target.length] : undefined;
+    const beforeWord = before !== undefined && WORD_CHAR.test(before);
+    const afterWord = after !== undefined && WORD_CHAR.test(after);
+    if (!beforeWord && !afterWord) return true;
+    offset = index + 1;
+  }
+  return false;
+}
+
+/** Wraps a find-match cursor around a table match list and reports its 1-based status. */
+export function selectTableMatch<T>(
+  matches: readonly T[],
+  index: number,
+  onSelect: (match: T) => void,
+): { current: number; nextIndex: number; total: number } {
+  if (matches.length === 0) return { current: 0, nextIndex: -1, total: 0 };
+  const wrapped = ((index % matches.length) + matches.length) % matches.length;
+  const target = matches[wrapped];
+  if (!target) return { current: 0, nextIndex: -1, total: 0 };
+  onSelect(target);
+  return { current: wrapped + 1, nextIndex: wrapped, total: matches.length };
+}
+
+/** Shared step-navigation and query handlers for tabular Find views. */
+export function tableFindStepHandlers(
+  indexRef: { current: number },
+  focusMatch: (index: number) => { current: number; total: number },
+  onClear: () => void,
+) {
+  return {
+    close() {
+      indexRef.current = -1;
+      onClear();
+    },
+    next() {
+      return focusMatch(indexRef.current + 1);
+    },
+    previous() {
+      return focusMatch(indexRef.current - 1);
+    },
+  };
 }

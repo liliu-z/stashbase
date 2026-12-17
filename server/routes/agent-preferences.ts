@@ -20,7 +20,7 @@ function preferences(config: AppConfigFile) {
   const defaultEfforts = Object.assign({}, ...projects.map(entry => entry.efforts), config.lastSelectedEfforts);
   const defaultAccessMode = isAgentAccessMode(config.lastSelectedAccessMode)
     ? config.lastSelectedAccessMode
-    : [...projects].reverse().find((entry): entry is typeof entry & { accessMode: 'auto' | 'turbo' } => 'accessMode' in entry)?.accessMode ?? 'auto';
+    : 'auto';
   return agentPreferencesSchema.parse({
     // With no user-wide choice yet, inherit an already remembered project choice.
     defaultAgent: config.lastSelectedAgent ?? projects.at(-1)?.agent ?? 'stashbase',
@@ -74,7 +74,6 @@ export function mount(app: express.Express): void {
       config.lastSelectedAgent = selectingAgent ? agent : snapshot.defaultAgent;
       config.lastSelectedModels = { ...snapshot.defaultModels, ...(model === undefined ? {} : { [agent]: model }) };
       config.lastSelectedEfforts = { ...snapshot.defaultEfforts, ...(effort === undefined ? {} : { [agent]: effort }) };
-      if (accessMode !== undefined) config.lastSelectedAccessMode = accessMode;
       writeAppConfigStrict(config);
       res.json(updated);
     } catch (error) { sendError(res, error); }

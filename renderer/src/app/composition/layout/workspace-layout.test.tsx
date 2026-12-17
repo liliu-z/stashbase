@@ -36,7 +36,7 @@ function mount(overrides: Partial<WorkspaceComposition> = {}) {
     const entry = useProjectEntry(
       dependencies.project.folderPicker,
       dependencies.project.lifecycle,
-      dependencies.workspace.adapters.githubImport,
+      dependencies.workspace.adapters.createProject,
     );
     return (
       <ProjectWelcome

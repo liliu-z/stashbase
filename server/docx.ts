@@ -1,103 +1,52 @@
 /**
- * DOCX -> semantic HTML conversion, driven by Mammoth.
+ * DOCX -> clean Markdown text extraction, driven by Mammoth in a cancellable worker.
  *
- * DOCX stays as the user-facing source file. The renderer converts that source
- * directly for the immediate visible preview. This server-side path stores a
- * durable derived HTML representation in AppData for preview fallback, keyword
- * search, Agent text reads, and semantic indexing under the original `.docx`
- * path.
+ * DOCX stays as the user-facing source file rendered directly on the client.
+ * This server-side path stores a durable text-only derived Markdown file in
+ * AppData (`derived.nosync/`) for keyword search and Agent `read_file` under
+ * the original `.docx` path. Embedded images are omitted so derived output
+ * stays compact and searchable.
  */
-import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
-import { createRequire } from 'node:module';
+import { mkdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import { pathToFileURL } from 'node:url';
 import { Worker } from 'node:worker_threads';
 import { isDocxFile } from './format.ts';
-import { derivedDir, derivedHtmlFor } from './derived-store.ts';
+import { derivedDir, derivedNoteFor } from './derived-store.ts';
 import { TransientConversionError, type ConversionSpec } from './conversion.ts';
 import { logger } from './log.ts';
 import { hasNoExtractableText } from './indexable.ts';
-import { validatePreparedDocxText } from './prepared-validation.ts';
-import { docxSanitizePolicy } from '../shared/html-sanitization.ts';
 
 const log = logger('docx');
-const DOCX_COMPLETE_MARKER = '<!-- stashbase-docx-conversion: complete -->';
+// v3 emits clean Markdown (`.md`) instead of derived HTML so search and Agent
+// reads consume text directly without HTML reparsing or preview coupling.
+export const DOCX_COMPLETE_MARKER = '<!-- stashbase-docx-conversion: complete v3 -->';
 const DOCX_CONVERSION_TIMEOUT_MS = 60_000;
-const moduleRequire = createRequire(import.meta.url);
-const mammothModuleUrl = pathToFileURL(moduleRequire.resolve('mammoth')).href;
-const sanitizeHtmlModuleUrl = pathToFileURL(moduleRequire.resolve('sanitize-html')).href;
 
 type DocxWorkerMessage =
-  | { ok: true; html: string; messages: string[] }
+  | { ok: true; markdown: string; messages: string[] }
   | { ok: false; error: string };
 
-// An eval worker avoids shipping a second server entry point while still
-// giving the scheduler a process boundary it can terminate. Pass Mammoth's
-// resolved path explicitly so pnpm and packaged Electron layouts both work.
-const DOCX_WORKER_SOURCE = [
-  "void import('node:worker_threads').then(async ({ parentPort, workerData }) => {",
-  '  try {',
-  '    const mammothModule = await import(workerData.mammothModuleUrl);',
-  '    const sanitizeHtmlModule = await import(workerData.sanitizeHtmlModuleUrl);',
-  '    const mammoth = mammothModule.default || mammothModule;',
-  '    const sanitizeHtml = sanitizeHtmlModule.default || sanitizeHtmlModule;',
-  '    const input = typeof workerData.docxPath === "string" ? { path: workerData.docxPath } : { buffer: Buffer.from(workerData.docxPath) };',
-  '    const rich = async () => {',
-  '      const result = await mammoth.convertToHtml(input, { convertImage: mammoth.images.dataUri });',
-  '      const html = sanitizeHtml(result.value, {',
-  '        ...workerData.sanitizePolicy,',
-  '        transformTags: {',
-  "          input: (_tagName, attributes) => ({ tagName: 'input', attribs: { type: 'checkbox', disabled: '', ...(Object.hasOwn(attributes, 'checked') ? { checked: '' } : {}) } }),",
-  "          img: (_tagName, attributes) => { const { src, ...safeAttributes } = attributes; if (src && (!src.toLowerCase().startsWith('data:') || /^data:image\\/(?:png|jpe?g|gif|webp|bmp);base64,/i.test(src))) safeAttributes.src = src; return { tagName: 'img', attribs: safeAttributes }; },",
-  '        },',
-  '      });',
-  '      return { html, messages: result.messages.map((message) => message.message || String(message)) };',
-  '    };',
-  '    let prepared, richError;',
-  '    try {',
-  '      prepared = await rich();',
-  '    } catch (error) {',
-  "      if (['ENOENT', 'EACCES', 'EPERM'].includes(error?.code)) throw error;",
-  '      richError = error;',
-  '    }',
-  '    if (!prepared?.html.trim()) {',
-  '      const text = await mammoth.extractRawText(input).catch(() => null);',
-  '      if (text?.value.trim()) {',
-  "        const body = text.value.trim().replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');",
-  "        prepared = { html: '<p>' + body.split(/\\n{2,}/).join('</p><p>') + '</p>', messages: ['Rich DOCX conversion did not produce content; extracted plain text.'] };",
-  '      } else if (!prepared) {',
-  '        throw richError;',
-  '      }',
-  '    }',
-  '    parentPort.postMessage({ ok: true, ...prepared });',
-  '  } catch (error) {',
-  "    parentPort.postMessage({ ok: false, error: error && error.message ? error.message : String(error) });",
-  '  }',
-  '});',
-].join('\n');
-
-export function derivedHtmlPathForDocx(docxAbsPath: string): string {
-  return derivedHtmlFor(docxAbsPath);
+function derivedNotePathForDocx(docxAbsPath: string): string {
+  return derivedNoteFor(docxAbsPath);
 }
 
 export function extractDocxInWorker(
   docxAbsPath: string | Buffer,
   signal?: AbortSignal,
-): Promise<{ html: string; messages: string[] }> {
+): Promise<{ markdown: string; messages: string[] }> {
   if (signal?.aborted) {
     return Promise.reject(new TransientConversionError('docx_extract cancelled'));
   }
 
   return new Promise((resolve, reject) => {
-    const worker = new Worker(DOCX_WORKER_SOURCE, {
-      eval: true,
-      workerData: {
-        docxPath: docxAbsPath,
-        mammothModuleUrl,
-        sanitizeHtmlModuleUrl,
-        sanitizePolicy: docxSanitizePolicy(),
+    const built = import.meta.url.endsWith('.mjs');
+    const worker = new Worker(
+      new URL(built ? './docx-worker.mjs' : './docx-worker.ts', import.meta.url),
+      {
+        ...(built ? {} : { execArgv: ['--import', 'tsx'] }),
+        workerData: { docxPath: docxAbsPath },
       },
-    });
+    );
     let stopping = false;
 
     const cleanup = () => {
@@ -106,7 +55,7 @@ export function extractDocxInWorker(
       worker.removeAllListeners();
     };
 
-    const finish = (result: { value?: { html: string; messages: string[] }; error?: Error }) => {
+    const finish = (result: { value?: { markdown: string; messages: string[] }; error?: Error }) => {
       if (stopping) return;
       stopping = true;
       cleanup();
@@ -126,8 +75,8 @@ export function extractDocxInWorker(
 
     worker.once('message', (message: unknown) => {
       const result = message as Partial<DocxWorkerMessage>;
-      if (result.ok === true && typeof result.html === 'string' && Array.isArray(result.messages)) {
-        finish({ value: { html: result.html, messages: result.messages.filter((item): item is string => typeof item === 'string') } });
+      if (result.ok === true && typeof result.markdown === 'string' && Array.isArray(result.messages)) {
+        finish({ value: { markdown: result.markdown, messages: result.messages.filter((item): item is string => typeof item === 'string') } });
         return;
       }
       const error = result.ok === false && typeof result.error === 'string'
@@ -152,63 +101,46 @@ async function convertDocx(
   docxAbsPath: string,
   _onProgress?: unknown,
   signal?: AbortSignal,
-): Promise<{ htmlPath: string }> {
-  const htmlPath = derivedHtmlPathForDocx(docxAbsPath);
+): Promise<{ notePath: string }> {
+  const notePath = derivedNotePathForDocx(docxAbsPath);
   mkdirSync(derivedDir(), { recursive: true });
   const result = await extractDocxInWorker(docxAbsPath, signal);
   if (result.messages.length) {
     const sample = result.messages.slice(0, 3).join('; ');
     log.info(`docx_extract ${path.basename(docxAbsPath)}: ${result.messages.length} warning(s): ${sample}`);
   }
-  // The worker returns a sanitized fragment. The durable representation is
-  // served through HtmlPreview as a fallback, where StashBase's own bootstrap
-  // remains the only script in the resulting document.
-  const html = renderDocxHtml(result.html, path.basename(docxAbsPath));
-  writeFileSync(htmlPath, html, 'utf8');
-  return { htmlPath };
+  const body = result.markdown.trim();
+  const content = body ? `${body}\n\n${DOCX_COMPLETE_MARKER}\n` : `${DOCX_COMPLETE_MARKER}\n`;
+  writeFileSync(notePath, content, 'utf8');
+  return { notePath };
 }
 
-function renderDocxHtml(bodyHtml: string, title: string): string {
-  return [
-    '<!doctype html>',
-    '<html>',
-    '<head>',
-    '  <meta charset="utf-8">',
-    `  <title>${escapeHtml(title)}</title>`,
-    '  <style>',
-    '    body { font: 16px/1.55 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; color: #222; max-width: 840px; margin: 40px auto; padding: 0 32px; }',
-    '    img { max-width: 100%; height: auto; }',
-    '    table { border-collapse: collapse; }',
-    '    td, th { border: 1px solid #d7dbe2; padding: 6px 8px; }',
-    '  </style>',
-    '</head>',
-    '<body>',
-    bodyHtml,
-    DOCX_COMPLETE_MARKER,
-    '</body>',
-    '</html>',
-    '',
-  ].join('\n');
+export function estimateDocxCostFromBytes(bytes: number): number {
+  return Math.max(1, Math.ceil(bytes / 1024));
 }
 
-function escapeHtml(raw: string): string {
-  return raw
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;');
+function estimateDocxCost(absPath: string): number {
+  try {
+    return estimateDocxCostFromBytes(statSync(absPath).size);
+  } catch {
+    return 0;
+  }
 }
 
 export const DOCX_SPEC: ConversionSpec = {
   kind: 'docx_extract',
   lane: 'light',
   cost: 0,
+  estimateCost: estimateDocxCost,
   matches: isDocxFile,
-  derivedNote: derivedHtmlPathForDocx,
+  derivedNote: derivedNotePathForDocx,
   completeMarker: { text: DOCX_COMPLETE_MARKER, tailBytes: 2048 },
-  derivedReady: (_docxAbsPath, htmlPath) => !hasNoExtractableText(htmlPath),
-  validatePrepared: validatePreparedDocxText,
+  derivedReady: (_docxAbsPath, notePath) => !hasNoExtractableText(notePath),
+  validatePrepared: async (bytes) => {
+    const text = bytes.toString('utf8').replace(DOCX_COMPLETE_MARKER, '').trim();
+    return text.length > 0;
+  },
   interactive: true,
   convert: convertDocx,
-  cleanupDerived: (docxAbsPath) => rmSync(derivedHtmlPathForDocx(docxAbsPath), { force: true }),
+  cleanupDerived: (docxAbsPath) => rmSync(derivedNotePathForDocx(docxAbsPath), { force: true }),
 };

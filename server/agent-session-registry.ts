@@ -5,7 +5,7 @@
 import type { AgentSessionTermination } from './agent-contract.ts';
 import { filesystemPath } from './filesystem-path.ts';
 import type { AgentRuntimeSocket } from './agent-socket-continuity.ts';
-import { createAgentProjectApproval, type ProjectApproval, type ProjectApprovalDecision } from './agent-project-approval.ts';
+import { createAgentProjectApproval, type ProjectApproval, type ProjectApprovalDecision, type ProjectApprovalOutcome } from './agent-project-approval.ts';
 
 export const AGENT_SESSION_ID_HEADER = 'x-stashbase-agent-session-id';
 
@@ -28,10 +28,19 @@ export interface AttributedAgentSession {
 const sessions = new Map<string, AttributedAgentSession>();
 const projectApprovals = new WeakMap<AttributedAgentSession, ReturnType<typeof createAgentProjectApproval> & { inTurbo: () => boolean }>();
 
-export function registerAttributedAgentSession(id: string, session: AttributedAgentSession, socket?: AgentRuntimeSocket, inTurbo = () => false): void {
+export function registerAttributedAgentSession(
+  id: string,
+  session: AttributedAgentSession,
+  socket?: AgentRuntimeSocket,
+  inTurbo = () => false,
+  approvalHooks?: {
+    onWaiting?: () => void;
+    onDecision?: (decision: ProjectApprovalOutcome) => void;
+  },
+): void {
   if (!id) return;
   sessions.set(id, session);
-  if (socket) projectApprovals.set(session, { ...createAgentProjectApproval(socket, () => session.turnInFlight()), inTurbo });
+  if (socket) projectApprovals.set(session, { ...createAgentProjectApproval(socket, () => session.turnInFlight(), approvalHooks), inTurbo });
 }
 
 export function unregisterAttributedAgentSession(id: string): void {
@@ -45,14 +54,6 @@ export function unregisterAttributedAgentSession(id: string): void {
 
 export function requestAgentProjectApproval(session: AttributedAgentSession, approval: ProjectApproval, signal?: AbortSignal): Promise<ProjectApprovalDecision> {
   return projectApprovals.get(session)?.request(approval, signal) ?? Promise.resolve({ allowed: false });
-}
-
-export function hasSensitiveReadSessionGrant(session: AttributedAgentSession, key: string): boolean {
-  return projectApprovals.get(session)?.hasSensitiveReadGrant(key) ?? false;
-}
-
-export function grantSensitiveReadSession(session: AttributedAgentSession, key: string): void {
-  projectApprovals.get(session)?.grantSensitiveRead(key);
 }
 
 export function captureAgentProjectApprovalTurn(session: AttributedAgentSession): AbortSignal | undefined {

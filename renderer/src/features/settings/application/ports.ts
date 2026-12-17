@@ -1,6 +1,7 @@
-import type { ReferralPort } from '@/features/settings/application/referral-port';
+/** Settings feature ports: account, agent runtimes, appearance, billing, MCP,
+ *  referrals, speech, telemetry, and updates. */
 import type {
-  AccountOffer,
+  AccountLoginEntry,
   HostedAccount,
   HostedSignIn,
   HostedSignInStatus,
@@ -13,12 +14,17 @@ import type {
 import type {
   AppearanceChange,
   AppearancePreferences,
-  SystemFont,
 } from '@/features/settings/domain/appearance';
 import type { BillingChange, BillingPlan, BillingStatus } from '@/features/settings/domain/billing';
 import type { LocalComponentStatus } from '@/features/settings/domain/local-component';
 import type { McpAccess, McpHttpAccess } from '@/features/settings/domain/mcp-access';
-import type { ReferralCheckoutInput } from '@/features/settings/domain/referrals';
+import type {
+  ReferralAccount,
+  ReferralCheckoutInput,
+  ReferralGrants,
+  ReferralHistory,
+  ReferralPreview,
+} from '@/features/settings/domain/referrals';
 import type { AgentAccessMode } from '@/shared/domain/agent-access';
 import type { AgentId } from '@/shared/domain/agent-id';
 import type { AgentPreparationRequestOptions } from '@/shared/domain/agent-sign-in';
@@ -28,6 +34,7 @@ import {
   type FeatureFailureKind,
   type TransportFailureKind,
 } from '@/shared/domain/feature-error';
+import type { VoiceModelState } from '@/shared/domain/voice-typing';
 
 export interface AgentRuntimePort {
   listAgents(signal: AbortSignal): Promise<AgentCatalog>;
@@ -66,10 +73,8 @@ export interface AppearancePort {
   update(change: AppearanceChange, signal: AbortSignal): Promise<AppearancePreferences>;
 }
 
-/** What this computer offers the appearance settings: its installed fonts and
- *  the languages its spellchecker knows. Both stay on the device. */
+/** The spellchecker languages this computer offers. Empty on macOS. */
 export interface SystemTextPort {
-  listFonts(): Promise<readonly SystemFont[]>;
   /** Empty where the system picks the language itself (macOS). */
   spellcheckLanguages(): Promise<readonly string[]>;
 }
@@ -85,14 +90,19 @@ export interface AccountPort {
    *  failure. */
   avatar(signal: AbortSignal): Promise<Blob | null>;
   load(signal: AbortSignal): Promise<HostedAccount>;
-  /** Records a banner as taken up or declined; answers the account. */
-  markOfferSeen(offer: AccountOffer, signal: AbortSignal): Promise<HostedAccount>;
-  /** Development: shows every banner again; answers the account. */
-  resetOffers(signal: AbortSignal): Promise<HostedAccount>;
+  /** Dismisses the cold-launch sign-in prompt for this host run; answers the account. */
+  dismissSignInPrompt(signal: AbortSignal): Promise<HostedAccount>;
+  /** Development: shows the cold-launch sign-in modal again; answers the account. */
+  resetSignInPrompt(signal: AbortSignal): Promise<HostedAccount>;
   signInStatus(flowId: string, signal: AbortSignal): Promise<HostedSignInStatus>;
   signOut(signal: AbortSignal): Promise<HostedAccount>;
-  startSignIn(signal: AbortSignal): Promise<HostedSignIn>;
-  sendEmail(email: string, signal: AbortSignal): Promise<{ flowId: string }>;
+  startSignIn(signal: AbortSignal, entry?: AccountLoginEntry): Promise<HostedSignIn>;
+  cancelSignIn(flowId: string): Promise<void>;
+  sendEmail(
+    email: string,
+    signal: AbortSignal,
+    entry?: AccountLoginEntry,
+  ): Promise<{ flowId: string }>;
   verifyEmail(flowId: string, otp: string, signal: AbortSignal): Promise<HostedAccount>;
   cancelEmail(flowId: string): Promise<void>;
   methods(signal: AbortSignal): Promise<{ email: string; google: boolean }>;
@@ -127,4 +137,36 @@ export const AccountAccessError = featureErrorClass<'invalid-request'>('AccountA
 export interface LocalComponentPort {
   load(signal: AbortSignal): Promise<LocalComponentStatus>;
   retry(signal: AbortSignal): Promise<LocalComponentStatus>;
+}
+
+export interface ReferralPort {
+  load(generation: string, signal: AbortSignal): Promise<ReferralAccount>;
+  preview(generation: string, code: string, signal: AbortSignal): Promise<ReferralPreview>;
+  accept(
+    input: {
+      generation: string;
+      campaignVersionId: string;
+      referralRevision: string;
+      code: string;
+    },
+    signal: AbortSignal,
+  ): Promise<void>;
+  skip(generation: string, signal: AbortSignal): Promise<void>;
+  history(generation: string, cursor: string | null, signal: AbortSignal): Promise<ReferralHistory>;
+  grants(generation: string, cursor: string | null, signal: AbortSignal): Promise<ReferralGrants>;
+}
+
+interface TelemetryPreferences {
+  enabled: boolean;
+  available: boolean;
+}
+
+export interface TelemetryPort {
+  load(signal: AbortSignal): Promise<TelemetryPreferences>;
+  update(change: { enabled: boolean }, signal: AbortSignal): Promise<TelemetryPreferences>;
+}
+
+export interface VoiceModelPort {
+  load(signal: AbortSignal): Promise<VoiceModelState>;
+  command(action: 'stop' | 'resume' | 'retry', signal: AbortSignal): Promise<VoiceModelState>;
 }

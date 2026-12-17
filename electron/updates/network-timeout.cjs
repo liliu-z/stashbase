@@ -5,7 +5,8 @@
  * cancellation and checksum handling), replacing only that ineffective hook. */
 function installUpdateRequestTimeout(executor, { idleTimeoutMs = 60_000 } = {}) {
   if (!executor || typeof executor.addTimeOutHandler !== 'function') {
-    throw new Error('The update HTTP executor does not support request timeouts.');
+    console.warn('[updates] Skipping custom request idle timeout: executor.addTimeOutHandler is unavailable.');
+    return false;
   }
   executor.addTimeOutHandler = (request, callback, requestedTimeout = idleTimeoutMs) => {
     const timeoutMs = Math.min(requestedTimeout, idleTimeoutMs);

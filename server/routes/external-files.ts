@@ -6,6 +6,7 @@
  * or uploads anything.
  */
 import express from 'express';
+import { spreadsheetView } from '../spreadsheet-preview.ts';
 import path from 'node:path';
 
 import {
@@ -159,7 +160,7 @@ export function mount(app: express.Express, options: ExternalFileRouteOptions): 
     const cancel = () => { if (!res.writableEnded) controller.abort(); };
     res.once('close', cancel);
     try {
-      const preview = await readExternalGenericPreviewAsync(grant, controller.signal);
+      const preview = await readExternalGenericPreviewAsync(grant, controller.signal, spreadsheetView(req.query.view));
       if (!preview) return notFound(res);
       res.json(genericFilePreviewResponseSchema.parse(preview));
     } catch (err: unknown) {

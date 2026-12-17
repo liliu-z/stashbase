@@ -67,6 +67,15 @@ test('the delimiter is the one that splits records consistently, and TSV is alwa
     assert.equal(table.kind === 'table' && table.delimiter, ';');
     assert.deepEqual(await rows(target), [['Produkt', 'Preis', 'Notiz'], ['A', '1,50', 'x; y'], ['B', '2,00', 'z']]);
   })();
+  await withFile('sales.csv', 'Client001;120,45\r\nClient002;-1.234,56\r\n', async (target) => {
+    assert.deepEqual(await rows(target), [['Client001', '120,45'], ['Client002', '-1.234,56']]);
+  })();
+  await withFile('totals.csv', '120,45;130,20\n240,60;250,35\n', async (target) => {
+    assert.deepEqual(await rows(target), [['120,45', '130,20'], ['240,60', '250,35']]);
+  })();
+  await withFile('labels.csv', 'Client001,one;two\nClient002,three;four\n', async (target) => {
+    assert.deepEqual(await rows(target), [['Client001', 'one;two'], ['Client002', 'three;four']]);
+  })();
   await withFile('tabs.csv', 'a\tb, c\n1\t2, 3\n', async (target) => {
     assert.deepEqual(await rows(target), [['a', 'b, c'], ['1', '2, 3']]);
   })();
@@ -167,5 +176,17 @@ test('text that is not UTF-8 is named by its likely encoding instead of being de
   })();
   await withFile('binary.csv', Buffer.from([0x50, 0x4b, 0x03, 0x04, 0x00, 0x00, 0x08, 0x00]), async (target) => {
     assert.deepEqual(await readDelimitedTable(target, 'binary.csv', 0, 10), { kind: 'binary', name: 'binary.csv' });
+  })();
+});
+
+test('binary data beyond the delimiter sample is rejected before returning any table page', async () => {
+  const prefix = 'name,value\n' + 'client,123\n'.repeat(10_000);
+  assert.ok(Buffer.byteLength(prefix) > 64 * 1024);
+  const bytes = Buffer.concat([Buffer.from(prefix), Buffer.from('broken,\x00value\n')]);
+  await withFile('late-binary.csv', bytes, async (target) => {
+    assert.deepEqual(await readDelimitedTable(target, 'late-binary.csv', 0, 1), {
+      kind: 'binary', name: 'late-binary.csv',
+    });
+    assert.deepEqual(fs.readFileSync(target), bytes);
   })();
 });

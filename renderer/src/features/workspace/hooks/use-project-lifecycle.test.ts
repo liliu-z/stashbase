@@ -25,7 +25,7 @@ const NOTES: ActiveProjectFolder = { name: 'Notes', path: '/project/notes' };
 const active = projectRegistrySnapshot({
   activeFolder: NOTES,
   homeDirectory: '/project',
-  projects: [{ favorite: false, openedAt: '2026-09-01T00:00:00.000Z', path: NOTES.path }],
+  projects: [{ openedAt: '2026-09-01T00:00:00.000Z', path: NOTES.path }],
 });
 const removed = projectRegistrySnapshot({ ...active, activeFolder: null, projects: [] });
 
@@ -131,6 +131,54 @@ describe('project lifecycle recovery', () => {
     await waitFor(() => expect(api.openFolder).toHaveBeenCalledOnce());
     expect(api.openFolder).toHaveBeenCalledWith(NOTES.path, expect.any(AbortSignal));
     expect(runtime.signal.aborted).toBe(false);
+    expect(queryClient.getQueryData(workspaceQueryKeys.project)).toEqual(active);
+  });
+
+  it('stops repeating openFolder after rebind fails for a missing directory', async () => {
+    const queryClient = createRetainingTestQueryClient();
+    const membership = projectRegistrySnapshot({ ...active, activeFolder: null });
+    const api = projectApi({
+      load: vi.fn(async () => membership),
+      openFolder: vi.fn(async () => {
+        throw new Error('ENOENT');
+      }),
+    });
+    const native = lifecycleHarness();
+    const runtime = notesRuntime(queryClient, 5);
+    const recovery = renderHook(() => useProjectLifecycle(api, native.lifecycle, runtime), {
+      wrapper: queryWrapper(queryClient),
+    });
+
+    act(() => recovery.result.current.recoverLostScope(runtime.scope));
+    await waitFor(() => expect(api.openFolder).toHaveBeenCalledTimes(1));
+
+    act(() => recovery.result.current.recoverLostScope(runtime.scope));
+    act(() => recovery.result.current.recoverLostScope(runtime.scope));
+    await Promise.resolve();
+
+    expect(api.load).toHaveBeenCalledTimes(1);
+    expect(api.openFolder).toHaveBeenCalledTimes(1);
+    expect(runtime.signal.aborted).toBe(false);
+  });
+
+  it('still allows recovery after a transient server load failure', async () => {
+    const queryClient = createRetainingTestQueryClient();
+    const membership = projectRegistrySnapshot({ ...active, activeFolder: null });
+    const api = projectApi({
+      load: vi.fn().mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce(membership),
+      openFolder: vi.fn(async () => active),
+    });
+    const native = lifecycleHarness();
+    const runtime = notesRuntime(queryClient, 6);
+    const recovery = renderHook(() => useProjectLifecycle(api, native.lifecycle, runtime), {
+      wrapper: queryWrapper(queryClient),
+    });
+
+    act(() => recovery.result.current.recoverLostScope(runtime.scope));
+    await waitFor(() => expect(api.load).toHaveBeenCalledTimes(1));
+
+    act(() => recovery.result.current.recoverLostScope(runtime.scope));
+    await waitFor(() => expect(api.openFolder).toHaveBeenCalledTimes(1));
     expect(queryClient.getQueryData(workspaceQueryKeys.project)).toEqual(active);
   });
 

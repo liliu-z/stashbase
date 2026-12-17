@@ -1,10 +1,12 @@
 import { Button } from '@/components/ui/button';
 import { Switch } from '@/components/ui/switch';
-import type { TelemetryPort } from '@/features/settings/application/telemetry-port';
+import type { TelemetryPort } from '@/features/settings/application/ports';
 import { useTelemetry } from '@/features/settings/hooks/use-telemetry';
 import { SettingsGroup, SettingsList, SettingsRow } from '@/features/settings/ui/rows';
 import { FailureNotice } from '@/shared/ui/failure-notice';
 
+// TODO(TODO.md): Move this URL to a stashbase.ai page in shared/links.json so
+// docs/usage-statistics.md can be retired once shipped builds age out.
 const TELEMETRY_DETAILS_URL =
   'https://github.com/liliu-z/stashbase/blob/main/docs/usage-statistics.md';
 

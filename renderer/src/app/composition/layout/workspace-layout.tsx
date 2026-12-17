@@ -7,7 +7,7 @@
  * far enough along to show. No adapter is named here and no state is derived;
  * anything conditional is a question the composition has already answered.
  */
-import type { ReactNode } from 'react';
+import { useCallback, type ReactNode } from 'react';
 
 import { SidebarInset, SidebarProvider } from '@/components/ui/sidebar';
 import type { WorkspaceSessionController } from '@/features/workspace/public';
@@ -49,17 +49,25 @@ export function WorkspaceLayout({
   welcome,
 }: WorkspaceComposition) {
   const shape = useShape();
+  const handleOpenChange = useCallback(
+    (next: boolean) => {
+      if (hasActiveFolder) session.runtime.setSidebarOpen(next);
+    },
+    [hasActiveFolder, session.runtime],
+  );
+  const handleWidthChange = useCallback(
+    (width: string) => {
+      const pixels = Number.parseFloat(width);
+      if (Number.isFinite(pixels)) session.runtime.setSidebarWidth(pixels);
+    },
+    [session.runtime],
+  );
   return (
     <SidebarProvider
       className="workspace-shell h-svh min-h-0 overflow-hidden bg-surface-1"
       persist={false}
-      onOpenChange={(next) => {
-        if (hasActiveFolder) session.runtime.setSidebarOpen(next);
-      }}
-      onWidthChange={(width) => {
-        const pixels = Number.parseFloat(width);
-        if (Number.isFinite(pixels)) session.runtime.setSidebarWidth(pixels);
-      }}
+      onOpenChange={handleOpenChange}
+      onWidthChange={handleWidthChange}
       open={hasActiveFolder ? session.shell.sidebarOpen : false}
       {...(hasActiveFolder ? {} : { shortcut: null })}
       width={`${session.shell.sidebarWidth}px`}

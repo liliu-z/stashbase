@@ -9,6 +9,8 @@
  */
 import { Circle, FilePlus, X } from 'lucide-react';
 import {
+  memo,
+  useCallback,
   useLayoutEffect,
   useRef,
   type KeyboardEvent,
@@ -86,7 +88,7 @@ function tabLabel(name: string, dirty: boolean, preview: boolean): string {
   return preview ? `${name}, preview` : name;
 }
 
-function DocumentTab({
+const DocumentTab = memo(function DocumentTab({
   document,
   onClose,
   onContextMenu,
@@ -112,6 +114,10 @@ function DocumentTab({
   );
   const name = sourceName(source);
   const icon = documentViewerEntry(documentViewerFormat(source.path)).icon(source.path);
+  const setRef = useCallback(
+    (element: HTMLButtonElement | null) => register(value, element),
+    [register, value],
+  );
 
   return (
     <TabItem
@@ -119,12 +125,14 @@ function DocumentTab({
       aria-label={tabLabel(name, dirty, preview)}
       // Italic is inherited by the label, so the tab says "only looking"
       // without the strip's label primitive knowing about previews.
-      className={preview ? 'italic' : undefined}
+      // Cap tab width so a 200+ character filename cannot claim the whole strip.
+      className={cn('max-w-56 shrink-0', preview && 'italic')}
       data-document-dirty={dirty || undefined}
       data-document-preview={preview || undefined}
       draggable
       icon={icon}
       label={name}
+      labelOverflow="middle"
       // A double click is the reader asking for the tab to stay; a kept tab
       // has nothing further to give.
       onDoubleClick={preview ? () => onKeep(value) : undefined}
@@ -135,13 +143,13 @@ function DocumentTab({
       onDragStart={(event) => writeSourceDrag(event.dataTransfer, source)}
       onKeyDown={(event) => onKeyDown(event, value)}
       onTrailingClick={() => onClose(value)}
-      ref={(element) => register(value, element)}
+      ref={setRef}
       title={`${isExternalSource(source) ? source.path : `${source.folderPath}/${source.path}`}${dirty ? ' · unsaved changes' : ''}`}
       trailingIcon={dirty ? UnsavedIndicator : X}
       value={value}
     />
   );
-}
+});
 
 export function DocumentTabs({
   className,

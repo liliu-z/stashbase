@@ -4,7 +4,7 @@
  * what the file is and offers to reveal it on disk.
  */
 import { useQuery } from '@tanstack/react-query';
-import { useState, type ReactNode } from 'react';
+import { useCallback, useState, type ReactNode } from 'react';
 
 import { Button } from '@/components/ui/button';
 import type { DocumentRuntime } from '@/features/documents/application/document-runtime';
@@ -18,6 +18,7 @@ import {
   type GenericFilePreviewPort,
 } from '@/features/documents/application/ports';
 import { genericFilePreviewQuery } from '@/features/documents/application/queries';
+import type { LoadSpreadsheet } from '@/features/documents/domain/generic-preview';
 import type { DocumentSelection } from '@/features/documents/domain/selection';
 import { useDocumentRefresh } from '@/features/documents/hooks/use-document-refresh';
 import { usePreparedRead } from '@/features/documents/hooks/use-prepared-read';
@@ -26,6 +27,7 @@ import { CodeEditorDocument } from '@/features/documents/ui/code-editor/document
 import { FilePlaceholder } from '@/features/documents/ui/file-placeholder';
 import type { DocumentViewerStatus } from '@/features/documents/ui/source/viewer';
 import { SpreadsheetDocument } from '@/features/documents/ui/spreadsheet/document';
+import { isScopeLostError } from '@/shared/domain/feature-error';
 import type { SourceReference } from '@/shared/domain/source-reference';
 import { useRequestSignals } from '@/shared/runtime/use-request-signals';
 import { FailureLine } from '@/shared/ui/failure-notice';
@@ -57,7 +59,17 @@ export function GenericFileDocument({
   const previewQuery = genericFilePreviewQuery(api, runtime.scope);
   const prepared = usePreparedRead(previewQuery.queryKey);
   const preview = useQuery({ ...previewQuery, refetchOnMount: !prepared });
-  useDocumentRefresh(active, preview.refetch, prepared);
+  useDocumentRefresh(active && !isScopeLostError(preview.error), preview.refetch, prepared);
+  const version = preview.data?.kind === 'spreadsheet' ? preview.data.version : undefined;
+  const loadSpreadsheet = useCallback<LoadSpreadsheet>(
+    async (view, signal) => {
+      const result = await api.load(runtime.scope.source, signal, view);
+      if (result.kind !== 'spreadsheet' || result.version !== version)
+        throw new Error('Workbook unavailable or changed.');
+      return result.workbook;
+    },
+    [api, runtime.scope.source, version],
+  );
   const signalFor = useRequestSignals<'reveal'>();
   const [revealState, setRevealState] = useState<'error' | 'idle' | 'pending'>('idle');
   const name = runtime.scope.source.path.split('/').at(-1) ?? runtime.scope.source.path;
@@ -127,9 +139,14 @@ export function GenericFileDocument({
       <>
         {refreshFailure}
         <SpreadsheetDocument
+          key={preview.data.version}
+          load={loadSpreadsheet}
+          active={active}
+          navigation={navigation}
           onAskAgent={
             onAskAgent && ((text) => onAskAgent({ markdown: text, source: runtime.scope.source }))
           }
+          tabId={runtime.scope.id}
           workbook={preview.data.workbook}
         />
       </>

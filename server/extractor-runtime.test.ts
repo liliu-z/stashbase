@@ -8,21 +8,22 @@ import * as tar from 'tar';
 import { createExtractorRuntime, extractorInstallDirName, unpackExtractor } from './extractor-runtime.ts';
 import { extractorAssetName } from '../shared/extractor-runtime.ts';
 
-async function fixture(t: test.TestContext) {
+async function fixture(t: test.TestContext, platform = process.platform, arch = process.arch) {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'extractor-install-'));
   t.after(() => fs.rm(root, { recursive: true, force: true }));
   const source = path.join(root, 'source');
   await fs.mkdir(path.join(source, 'stashbase-extract'), { recursive: true });
-  await fs.writeFile(path.join(source, 'stashbase-extract', 'stashbase-extract'), '#!/bin/sh\nexit 0\n');
+  const executable = platform === 'win32' ? 'stashbase-extract.exe' : 'stashbase-extract';
+  await fs.writeFile(path.join(source, 'stashbase-extract', executable), 'fixture');
   const archive = path.join(root, 'fixture.tar.gz');
   await tar.c({ file: archive, cwd: source, gzip: true }, ['stashbase-extract']);
   const bytes = await fs.readFile(archive);
   const manifest = {
-    schema: 1, version: '1.2.3', platform: 'darwin', arch: 'arm64',
-    asset: extractorAssetName('1.2.3', 'darwin', 'arm64'),
+    schema: 1, version: '1.2.3', platform, arch,
+    asset: extractorAssetName('1.2.3', platform, arch),
     sizeBytes: bytes.length, sha256: crypto.createHash('sha256').update(bytes).digest('hex'),
   };
-  const options = { root: path.join(root, 'installed'), platform: 'darwin' as const, arch: 'arm64', manifest: async () => manifest,  };
+  const options = { root: path.join(root, 'installed'), platform, arch, manifest: async () => manifest };
   const runtimes: ReturnType<typeof createExtractorRuntime>[] = [];
   t.after(async () => { for (const runtime of runtimes) await runtime.close(); });
   const make = (extra: Partial<Parameters<typeof createExtractorRuntime>[0]> = {}) => {
@@ -40,8 +41,8 @@ async function until(check: () => Promise<boolean>): Promise<void> {
 }
 
 test('older Intel Macs reject only extraction without download, retry, or durable demand', async (t) => {
-  const f = await fixture(t);
-  const runtime = f.make({ arch: 'x64', osRelease: '21.6.0', fetch: async () => {
+  const f = await fixture(t, 'darwin', 'x64');
+  const runtime = f.make({ osRelease: '21.6.0', fetch: async () => {
     assert.fail('unsupported components must never download');
   } });
   const unavailable = { status: 'failed', error: 'unsupported-system' };
@@ -54,9 +55,8 @@ test('older Intel Macs reject only extraction without download, retry, or durabl
 });
 
 test('supported Intel Macs install their own component and reuse it offline', async (t) => {
-  const f = await fixture(t);
-  const manifest = { ...f.manifest, arch: 'x64', asset: extractorAssetName('1.2.3', 'darwin', 'x64') };
-  const options = { arch: 'x64', osRelease: '24.0.0', manifest: async () => manifest };
+  const f = await fixture(t, 'darwin', 'x64');
+  const options = { osRelease: '24.0.0' };
   const runtime = f.make({ ...options, fetch: async () => new Response(f.bytes) });
   const executable = await runtime.ensure();
   const offline = f.make({ ...options, fetch: async () => { assert.fail('installed component must stay offline'); } });
@@ -74,6 +74,7 @@ test('status and fresh startup are read-only; concurrent first demand installs o
   await runtime.resume(); assert.equal(calls, 0);
   const paths = await Promise.all([runtime.ensure(), runtime.ensure(), runtime.ensure()]);
   assert.equal(new Set(paths).size, 1); assert.equal(calls, 1);
+  assert.equal(path.basename(paths[0]), process.platform === 'win32' ? 'stashbase-extract.exe' : 'stashbase-extract');
   assert.equal((await runtime.status()).status, 'installed');
   assert.equal(runtime.currentVersion(), version);
   const offline = f.make({ fetch: async () => { assert.fail('installed component must stay offline'); } });
@@ -132,7 +133,15 @@ test('bad checksum, oversized payload, and wrong component identity stop until e
   await until(async () => (await runtime.status()).status === 'failed');
   assert.equal(calls, 2);
   await runtime.retry(); assert.ok(await result);
-  const wrong = f.make({ root: path.join(f.root, 'wrong'), manifest: async () => ({ ...f.manifest, platform: 'win32' }), fetch: async () => { assert.fail('untrusted identity'); } });
+  const otherPlatform = f.manifest.platform === 'win32' ? 'linux' : 'win32';
+  const wrong = f.make({
+    root: path.join(f.root, 'wrong'),
+    manifest: async () => ({
+      ...f.manifest, platform: otherPlatform,
+      asset: extractorAssetName(f.manifest.version, otherPlatform, f.manifest.arch),
+    }),
+    fetch: async () => { assert.fail('untrusted identity'); },
+  });
   await wrong.retry();
   await until(async () => (await wrong.status()).status === 'failed');
   assert.equal((await wrong.status()).error, 'manifest');

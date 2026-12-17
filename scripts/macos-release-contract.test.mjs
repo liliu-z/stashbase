@@ -194,27 +194,25 @@ test('macOS afterPack preserves the original CI bundle and rejects flattened fra
   fs.symlinkSync('Versions/Current/Resources', path.join(frameworkPath, 'Resources'));
 
   const originalInode = fs.statSync(appPath).ino;
+  const context = {
+    electronPlatformName: 'darwin',
+    appOutDir: output,
+    packager: { appInfo: { productFilename: 'StashBase' } },
+  };
   const previousActions = process.env.GITHUB_ACTIONS;
   process.env.GITHUB_ACTIONS = 'true';
   try {
-    await afterPack({
-      electronPlatformName: 'darwin',
-      appOutDir: output,
-      packager: { appInfo: { productFilename: 'StashBase' } },
-    });
+    await afterPack(context);
+    assert.equal(fs.statSync(appPath).ino, originalInode);
+
+    fs.unlinkSync(path.join(frameworkPath, 'Electron Framework'));
+    fs.writeFileSync(path.join(frameworkPath, 'Electron Framework'), 'flattened');
+    await assert.rejects(afterPack(context), /must remain a symbolic link before codesign/);
   } finally {
     if (previousActions === undefined) delete process.env.GITHUB_ACTIONS;
     else process.env.GITHUB_ACTIONS = previousActions;
+    fs.rmSync(output, { recursive: true, force: true });
   }
-  assert.equal(fs.statSync(appPath).ino, originalInode);
-
-  fs.unlinkSync(path.join(frameworkPath, 'Electron Framework'));
-  fs.writeFileSync(path.join(frameworkPath, 'Electron Framework'), 'flattened');
-  assert.throws(
-    () => afterPack.assertVersionedFrameworkStructure(appPath),
-    /must remain a symbolic link before codesign/,
-  );
-  fs.rmSync(output, { recursive: true, force: true });
 });
 
 test('native Mach-O verification accepts the host architecture and rejects a different one', {

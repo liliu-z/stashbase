@@ -1,4 +1,4 @@
-import { isRetrievableViewerFormat } from '../shared/file-formats.ts';
+import { SHORTCUTS_FILE_NAME } from '../shared/protocols/http/prompt-shortcuts.ts';
 import { SCHEDULE_FILE_NAME } from '../shared/protocols/http/scheduled-tasks.ts';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -17,8 +17,6 @@ import {
   isCloudPlaceholderName,
   isHiddenDirName,
   isIndexExcludedDirName,
-  MAX_INDEXABLE_BYTES,
-  shouldIndexFilePath,
 } from './indexable.ts';
 import { normalizeFolderRelativePath } from './folder-relative-path.ts';
 import { folderRoot, resolveSafeAsync } from './file-paths.ts';
@@ -26,7 +24,6 @@ import type {
   WorkspaceEntryAvailability,
   WorkspaceFileKind,
 } from '../shared/project-files.ts';
-import { decodeDirectTextBytes } from './text-decoding.ts';
 
 const LEGACY_DERIVED_SOURCE_RE = new RegExp(`^(.+)\\.(${LEGACY_DERIVED_SOURCE_EXTENSION_ALTERNATION})$`, 'i');
 const LEGACY_DERIVED_STEM_RE = new RegExp(`\\.(${LEGACY_DERIVED_SOURCE_EXTENSION_ALTERNATION})$`, 'i');
@@ -113,9 +110,8 @@ function workspaceDirectoryEntries(entries: fs.Dirent[], opts: FolderListingOpti
     }
     if (entry.isFile() && isOsJunkFile(entry.name)) return false;
     if (entry.isDirectory() && isOsSystemDir(entry.name)) return false;
-    // The task list is the reader's view of this file; it joins the tree
-    // only with the other hidden files.
-    if (entry.isFile() && entry.name === SCHEDULE_FILE_NAME && !opts.showHidden) return false;
+    // These files have dedicated controls in Chat. Show them with hidden files.
+    if (entry.isFile() && (entry.name === SCHEDULE_FILE_NAME || entry.name === SHORTCUTS_FILE_NAME) && !opts.showHidden) return false;
     if (entry.isFile() && entry.name.startsWith('.')) {
       // Dot-notes are part of the established hidden-note namespace. Keep
       // them out even when they are user-owned; ordinary dotfiles such as
@@ -328,10 +324,15 @@ export async function listImmediateDirectoryAsync(relPrefix = ''): Promise<Immed
       continue;
     }
     if (!entry.isFile() || entry.name.endsWith('.tmp')) continue;
-    const format = detectViewerFormat(entry.name);
-    if (!format || !isRetrievableViewerFormat(format)) continue;
+    const format = detectViewerFormat(entry.name) ?? 'generic';
     try {
-      out.push({ name: entry.name, path: rel, type: 'file', format, size: (await fs.promises.stat(full)).size });
+      out.push({
+        name: entry.name,
+        path: rel,
+        type: 'file',
+        format,
+        size: (await fs.promises.stat(full)).size,
+      });
     } catch { /* raced with an external filesystem mutation */ }
   }
   return out.sort((a, b) =>
@@ -349,8 +350,8 @@ function visibleDirectoryEntries(entries: fs.Dirent[]): fs.Dirent[] {
   return entries.filter((entry) => {
     if (isCloudPlaceholderName(entry.name)) return false;
     if (entry.isDirectory() && (isHiddenDirName(entry.name) || isIndexExcludedDirName(entry.name))) return false;
-    /* The Agent directory tool omits dotfiles and app-derived infrastructure. */
-    if (entry.isFile() && entry.name.startsWith('.')) return false;
+    /* The Agent directory tool omits dotfiles, Office lock files, and app-derived infrastructure. */
+    if (entry.isFile() && (entry.name.startsWith('.') || entry.name.startsWith('~$'))) return false;
     if (entry.isDirectory() && entry.name.endsWith('_files')) {
       const stem = entry.name.slice(0, -'_files'.length);
       if (noteStems.has(stem) || stem.startsWith('.')) return false;
@@ -365,29 +366,15 @@ async function directoryTreeIsVisibleAsync(dir: string): Promise<boolean> {
   catch { return false; }
   if (entries.length === 0) return true;
   for (const entry of entries) {
-    if (entry.isFile() && !entry.name.endsWith('.tmp') && detectViewerFormat(entry.name)) return true;
+    if (entry.isFile() && !entry.name.endsWith('.tmp')) return true;
     if (entry.isDirectory() && await directoryTreeIsVisibleAsync(path.join(dir, entry.name))) return true;
   }
   return false;
 }
 
-/** Text files that should be carried through a folder-level index rename.
- *  Includes legacy hidden derived notes if they still exist on disk. */
-export async function listIndexableTextFilesUnderAsync(
-  relPrefix: string,
-): Promise<Array<{ name: string; content: string }>> {
-  const safePrefix = normalizeFolderRelativePath(relPrefix, { allowQuotes: true });
-  const start = await resolveSafeAsync(safePrefix, 'existing', 'folder');
-  const out: Array<{ name: string; content: string }> = [];
-  await walkAsync(start, safePrefix, async (rel, full, entry) => {
-    if (!entry.isFile() || !detectFormat(entry.name) || !shouldIndexFilePath(rel)) return;
-    try {
-      if ((await fs.promises.stat(full)).size > MAX_INDEXABLE_BYTES) return;
-      out.push({ name: rel, content: decodeDirectTextBytes(rel, await fs.promises.readFile(full)) });
-    } catch { /* unreadable files are skipped; sync can surface them later */ }
-  }, { includeDerivedNotes: true });
-  out.sort((a, b) => (a.name < b.name ? -1 : 1));
-  return out;
+export interface MarkdownWalkOptions {
+  signal?: AbortSignal;
+  onUnreadableDir?: (rel: string, error: unknown) => void;
 }
 
 /** Markdown sources a person can open from the tree under the absolute `root`.
@@ -396,11 +383,13 @@ export async function listIndexableTextFilesUnderAsync(
 export async function walkMarkdownSourcesAsync(
   root: string,
   fn: (rel: string, full: string) => Promise<void>,
+  options: MarkdownWalkOptions = {},
 ): Promise<void> {
   await walkAsync(root, '', async (rel, full, entry) => {
+    if (options.signal?.aborted) throw abortError();
     if (!entry.isFile() || entry.name.startsWith('.') || detectFormat(rel) !== 'md') return;
     await fn(rel, full);
-  });
+  }, options);
 }
 
 /** Junk OS files hidden from the workspace, matching Finder and Explorer.
@@ -433,11 +422,19 @@ async function walkAsync(
   dir: string,
   prefix: string,
   fn: (rel: string, full: string, ent: fs.Dirent) => Promise<void>,
-  opts: { includeDerivedNotes?: boolean } = {},
+  options: MarkdownWalkOptions = {},
 ): Promise<void> {
+  if (options.signal?.aborted) throw abortError();
   let entries: fs.Dirent[];
   try { entries = await fs.promises.readdir(dir, { withFileTypes: true }); }
-  catch { return; }
+  catch (err: unknown) {
+    const code = (err as NodeJS.ErrnoException)?.code;
+    // A disappeared subdirectory may be a real deletion, whereas a missing
+    // project root means the folder itself went offline — match source-walk.ts.
+    if (code !== 'ENOENT' || prefix === '') options.onUnreadableDir?.(prefix, err);
+    return;
+  }
+  if (options.signal?.aborted) throw abortError();
   const noteStems = new Set<string>();
   const legacyDerivedStems = new Set<string>();
   for (const entry of entries) {
@@ -448,6 +445,7 @@ async function walkAsync(
     if (source) legacyDerivedStems.add(source[1]);
   }
   for (const entry of entries) {
+    if (options.signal?.aborted) throw abortError();
     if (isCloudPlaceholderName(entry.name)) continue;
     if (entry.isDirectory() && isHiddenDirName(entry.name)) continue;
     if (entry.isFile() && isOsJunkFile(entry.name)) continue;
@@ -455,8 +453,8 @@ async function walkAsync(
     if (entry.isDirectory() && isIndexExcludedDirName(entry.name)) continue;
     if (entry.isFile() && entry.name.startsWith('.')) {
       if (isDerivedScratchName(entry.name)) continue;
-      if (!opts.includeDerivedNotes && isDerivedNoteName(entry.name)) continue;
-      if (!opts.includeDerivedNotes && isLegacyDerivedNoteName(entry.name, legacyDerivedStems)) continue;
+      if (isDerivedNoteName(entry.name)) continue;
+      if (isLegacyDerivedNoteName(entry.name, legacyDerivedStems)) continue;
     }
     if (entry.isDirectory() && entry.name.endsWith('_files')) {
       const stem = entry.name.slice(0, -'_files'.length);
@@ -466,7 +464,7 @@ async function walkAsync(
     const rel = prefix ? `${prefix}/${entry.name}` : entry.name;
     const full = path.join(dir, entry.name);
     await fn(rel, full, entry);
-    if (entry.isDirectory()) await walkAsync(full, rel, fn, opts);
+    if (entry.isDirectory()) await walkAsync(full, rel, fn, options);
   }
 }
 

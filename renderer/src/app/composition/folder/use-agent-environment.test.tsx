@@ -74,8 +74,19 @@ describe('useAgentEnvironment', () => {
     expect(result.current.scope).toBeNull();
   });
 
-  it('hides derived folders from what the Agent can see', () => {
-    const { result } = mount();
+  it('hides derived folders and restricted files (cloud placeholders, symlinks) from what the Agent can see', () => {
+    const restrictedListing = listing(
+      [
+        listingFile({ format: 'md', path: 'notes.md' }),
+        listingFile({ format: 'pdf', path: 'papers/study.pdf' }),
+        listingFile({ format: 'generic', kind: 'cloud-placeholder', path: '.draft.md.icloud' }),
+        listingFile({ format: 'generic', kind: 'symlink', path: 'linked.md' }),
+      ],
+      [listingFolder({ path: 'papers' }), listingFolder({ kind: 'excluded', path: '.stashbase' })],
+    );
+    const { result } = renderHook(() =>
+      useAgentEnvironment(restrictedListing, null, null, folderPath, folderPath, true),
+    );
 
     expect(result.current.environment?.listing.folders).toEqual(['papers']);
     expect(result.current.environment?.listing.files.map((file) => file.path)).toEqual([

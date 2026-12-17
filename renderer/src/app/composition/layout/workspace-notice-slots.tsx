@@ -3,7 +3,11 @@
 import type { ReactNode } from 'react';
 
 import type { WorkspaceNoticePlacement } from '@/app/composition/folder/use-workspace-notices';
-import { UpdateNotice, type UpdateNoticeViewModel } from '@/features/updates/public';
+import {
+  isTitlebarUpdateOffer,
+  UpdateNotice,
+  type UpdateNoticeViewModel,
+} from '@/features/updates/public';
 
 import { WorkspaceNoticeStrip } from './workspace-notice-strip';
 import { CornerWorkspaceNotices, FloatingWorkspaceNotices } from './workspace-notices';
@@ -15,6 +19,8 @@ export interface WorkspaceNoticeSlots {
   cornerShown: boolean;
   floating: ReactNode;
   strip: ReactNode;
+  /** Compact update action hosted in the Welcome titlebar beside Settings. */
+  titlebarUpdate: ReactNode;
 }
 
 export function workspaceNoticeSlots({
@@ -30,9 +36,11 @@ export function workspaceNoticeSlots({
   update: UpdateNoticeViewModel;
 }): WorkspaceNoticeSlots {
   if (!hasActiveFolder) {
-    // Welcome hides the sidebar, so background notices that would live at its
-    // foot fall back to the window's top notice strip rather than reviving an
-    // empty rail.
+    const updateInTitlebar = isTitlebarUpdateOffer(update);
+    // Welcome hides the sidebar. Direct update offers sit beside Settings in
+    // the Welcome titlebar instead of adding a full-width row beneath it, while
+    // update errors, active progress, and other background notices still fall
+    // back to the window's top notice strip rather than reviving an empty rail.
     return {
       corner: null,
       cornerShown: false,
@@ -43,9 +51,12 @@ export function workspaceNoticeSlots({
             notices={[...notices.strip, ...notices.corner]}
             showAccountFailure
           />
-          <UpdateNotice notice={update} preview={preview} variant="strip" />
+          {!updateInTitlebar && <UpdateNotice notice={update} preview={preview} variant="strip" />}
         </>
       ),
+      titlebarUpdate: updateInTitlebar ? (
+        <UpdateNotice notice={update} preview={preview} variant="titlebar" />
+      ) : null,
     };
   }
   return {
@@ -58,5 +69,6 @@ export function workspaceNoticeSlots({
     cornerShown: notices.corner.length > 0 || (update.failure ?? update.offer) !== null,
     floating: <FloatingWorkspaceNotices notices={notices.floating} />,
     strip: <WorkspaceNoticeStrip notices={notices.strip} />,
+    titlebarUpdate: null,
   };
 }

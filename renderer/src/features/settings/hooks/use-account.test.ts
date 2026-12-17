@@ -392,6 +392,7 @@ describe('useAccount', () => {
     expect(hook.result.current.busy).toBe(false);
     expect(hook.result.current.canStopWaiting).toBe(false);
     expect(pollSignal?.aborted).toBe(true);
+    expect(port.cancelSignIn).toHaveBeenCalledWith('flow-1');
 
     act(() => hook.result.current.signInWithGoogle());
     await waitFor(() =>

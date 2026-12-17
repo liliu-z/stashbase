@@ -5,6 +5,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { clearCurrentFolder, openProjectFolder } from './folder.ts';
 import { decodeGenericText, readGenericFilePreview } from './generic-file-preview.ts';
+import { agentContextFile } from './project-file-reader.ts';
 import { MAX_TEXT_READ_BYTES } from './active-file-operations.ts';
 import { fileSymlink } from './__tests__/filesystem-links.ts';
 
@@ -35,6 +36,9 @@ test('generic preview strictly distinguishes readable text from binary and overs
     assert.equal((await readGenericFilePreview('huge.log')).kind, 'too-large');
     assert.equal((await readGenericFilePreview('huge.zip')).kind, 'binary', 'known binary type wins over the text-size ceiling');
     assert.equal((await readGenericFilePreview('.remote.txt.icloud')).kind, 'cloud-placeholder');
+    const cloudContext = await agentContextFile(path.join(root, '.remote.txt.icloud'));
+    assert.equal(cloudContext.available, false);
+    assert.match(cloudContext.reason, /cloud placeholder/i);
     await assert.rejects(readGenericFilePreview('known.md'), /known document formats/);
   } finally {
     clearCurrentFolder();

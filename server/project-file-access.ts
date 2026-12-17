@@ -1,4 +1,4 @@
-import { assertProjectPath, assertProjectScope } from './project-request-scope.ts';
+import { assertProjectPath, assertProjectScope, isAttributedAgentRequest } from './project-request-scope.ts';
 import { errorMessage } from './log.ts';
 import {
   exactRegisteredFolderRootAsync,
@@ -10,7 +10,6 @@ import { normalizeFolderRelativePath } from './folder-relative-path.ts';
 import { isDerivedNoteName } from './format.ts';
 import { projectOperationError } from './project-operations/errors.ts';
 import { unsupportedTextControl } from './text-decoding.ts';
-import { escapeDiagnosticPath, writeDiagnosticEvidence, writeDiagnosticStep } from './write-diagnostic-context.ts';
 
 export type { AgentContextFile } from '../shared/project-files.ts';
 
@@ -58,11 +57,25 @@ async function normalizeProjectPathPrefix(value: string): Promise<string> {
   const requestedAbs = resolveProjectAbs(value);
   const folderRoot = await registeredRootForAbsAsync(requestedAbs);
   if (!folderRoot) {
-    throw routeError('path_prefix must live under one of your folders', 400, 'PROJECT_PATH_OUTSIDE');
+    throw routeError(
+      isAttributedAgentRequest()
+        ? 'path_prefix is outside the current project; use native search tools for explicitly requested external paths'
+        : 'path_prefix must live under one of your folders',
+      400,
+      'PROJECT_PATH_OUTSIDE',
+    );
   }
   assertProjectPath(requestedAbs);
   const requestedRel = await filesystemPath.relativeAsync(folderRoot, requestedAbs);
-  if (requestedRel == null) throw routeError('path_prefix must live under one of your folders', 400, 'PROJECT_PATH_OUTSIDE');
+  if (requestedRel == null) {
+    throw routeError(
+      isAttributedAgentRequest()
+        ? 'path_prefix is outside the current project; use native search tools for explicitly requested external paths'
+        : 'path_prefix must live under one of your folders',
+      400,
+      'PROJECT_PATH_OUTSIDE',
+    );
+  }
   return filesystemPath.join(folderRoot, await filesystemPath.canonicalRelativeAsync(folderRoot, requestedRel));
 }
 
@@ -88,55 +101,49 @@ export interface ProjectDirectoryEntry {
  *  rejecting relative paths, traversal, and control characters.
  *  Does NOT check membership; callers do via `registeredRootForAbs`. */
 function resolveProjectAbs(raw: unknown): string {
-  return writeDiagnosticStep('path_resolution', 'project_path.resolve_absolute', () => {
-    const value = typeof raw === 'string' ? raw : '';
-    writeDiagnosticEvidence('project_path.input', {
-      raw_path: typeof raw === 'string' ? raw : null,
-      escaped_path: typeof raw === 'string' ? escapeDiagnosticPath(raw) : null,
-      input_type: typeof raw,
-      platform: filesystemPath.platform,
-    });
-    if (!value.trim()) throw routeError('path required', 400, 'PATH_REQUIRED');
-    if (/[\x00-\x1f]/.test(value)) throw routeError('path contains invalid characters', 400, 'PATH_INVALID_CHARACTERS');
-    for (const seg of value.replace(/\\/g, '/').split('/')) {
-      if (seg === '.' || seg === '..') throw routeError('path contains an invalid segment', 400, 'PATH_INVALID_SEGMENT');
-    }
-    if (!filesystemPath.isAbsolute(value)) throw routeError('path must be absolute', 400, 'PATH_NOT_ABSOLUTE');
-    const normalized = filesystemPath.absolute(value);
-    writeDiagnosticEvidence('project_path.absolute', { normalized_path: normalized });
-    return normalized;
-  });
+  const value = typeof raw === 'string' ? raw : '';
+  if (!value.trim()) throw routeError('path required', 400, 'PATH_REQUIRED');
+  if (/[\x00-\x1f]/.test(value)) throw routeError('path contains invalid characters', 400, 'PATH_INVALID_CHARACTERS');
+  for (const seg of value.replace(/\\/g, '/').split('/')) {
+    if (seg === '.' || seg === '..') throw routeError('path contains an invalid segment', 400, 'PATH_INVALID_SEGMENT');
+  }
+  if (!filesystemPath.isAbsolute(value)) throw routeError('path must be absolute', 400, 'PATH_NOT_ABSOLUTE');
+  return filesystemPath.absolute(value);
 }
 
-export async function normalizeProjectFilePath(raw: unknown): Promise<ProjectPath> {
+export async function normalizeProjectFilePath(raw: unknown, intent: 'canonical' | 'move-target' = 'canonical'): Promise<ProjectPath> {
   const requestedAbs = resolveProjectAbs(raw);
   const folderRoot = await requireRegisteredRootForPath(requestedAbs);
   assertProjectPath(requestedAbs);
-  return writeDiagnosticStep('path_resolution', 'project_path.resolve_file', async () => {
-    const requestedRel = await filesystemPath.relativeAsync(folderRoot, requestedAbs);
-    const folderRel = requestedRel == null
-      ? null
-      : await filesystemPath.canonicalRelativeAsync(folderRoot, requestedRel);
-    if (folderRel == null || folderRel === '') {
-      throw routeError('path must include a file path, not just the folder root', 400, 'FILE_PATH_REQUIRED');
-    }
-    if (isDerivedNoteName(folderRel)) {
-      throw routeError('app-maintained derived notes are hidden; use the visible source file path', 403, 'DERIVED_NOTE_HIDDEN');
-    }
-    const abs = filesystemPath.join(folderRoot, folderRel);
-    writeDiagnosticEvidence('project_path.resolved', { requested_path: requestedAbs, target_path: abs, folder_root: folderRoot, folder_relative: folderRel });
-    return { abs, folderRoot, folderRel };
-  });
+  const requestedRel = await filesystemPath.relativeAsync(folderRoot, requestedAbs);
+  // Canonicalizing the final component of a move would turn a case-only
+  // rename into a successful no-op on a case-insensitive volume.
+  const canonicalize = intent === 'move-target'
+    ? filesystemPath.canonicalCreatableRelativeAsync
+    : filesystemPath.canonicalRelativeAsync;
+  const folderRel = requestedRel == null ? null : await canonicalize(folderRoot, requestedRel);
+  if (folderRel == null || folderRel === '') {
+    throw routeError('path must include a file path, not just the folder root', 400, 'FILE_PATH_REQUIRED');
+  }
+  if (isDerivedNoteName(folderRel)) {
+    throw routeError('app-maintained derived notes are hidden; use the visible source file path', 403, 'DERIVED_NOTE_HIDDEN');
+  }
+  const abs = filesystemPath.join(folderRoot, folderRel);
+  return { abs, folderRoot, folderRel };
 }
 
-function requireRegisteredRootForPath(requestedAbs: string): Promise<string> {
-  return writeDiagnosticStep('project_match', 'project_path.require_registered_root', async () => {
-    const folderRoot = await registeredRootForAbsAsync(requestedAbs);
-    if (!folderRoot) {
-      throw routeError('path must live under one of your folders (call list_projects to list them)', 400, 'PROJECT_PATH_OUTSIDE');
-    }
-    return folderRoot;
-  });
+async function requireRegisteredRootForPath(requestedAbs: string): Promise<string> {
+  const folderRoot = await registeredRootForAbsAsync(requestedAbs);
+  if (!folderRoot) {
+    throw routeError(
+      isAttributedAgentRequest()
+        ? 'path is outside the current project; use native file tools for explicitly requested external paths'
+        : 'path must live under one of your folders (call list_projects to list them)',
+      400,
+      'PROJECT_PATH_OUTSIDE',
+    );
+  }
+  return folderRoot;
 }
 
 export async function normalizeProjectDirectoryPath(
@@ -149,7 +156,15 @@ export async function normalizeProjectDirectoryPath(
   const folderRel = requestedRel == null
     ? null
     : await filesystemPath.canonicalRelativeAsync(folderRoot, requestedRel);
-  if (folderRel == null) throw routeError('path must live under one of your folders', 400, 'PROJECT_PATH_OUTSIDE');
+  if (folderRel == null) {
+    throw routeError(
+      isAttributedAgentRequest()
+        ? 'path is outside the current project; use native file tools for explicitly requested external paths'
+        : 'path must live under one of your folders',
+      400,
+      'PROJECT_PATH_OUTSIDE',
+    );
+  }
   return { abs: filesystemPath.join(folderRoot, folderRel), folderRoot, folderRel };
 }
 

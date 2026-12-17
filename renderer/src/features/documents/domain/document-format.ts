@@ -1,4 +1,8 @@
-import { viewerFormatOfPath, type ViewerFormat } from '@/contracts/file-formats';
+import {
+  fileCapabilitiesForPath,
+  viewerFormatOfPath,
+  type ViewerFormat,
+} from '@/contracts/file-formats';
 
 /** The formats whose source file is itself the editable text. */
 export type DocumentTextFormat = Extract<ViewerFormat, 'csv' | 'json' | 'md' | 'txt'>;
@@ -8,10 +12,9 @@ export type DocumentTextFormat = Extract<ViewerFormat, 'csv' | 'json' | 'md' | '
 export type DocumentViewerFormat = ViewerFormat;
 
 export function documentTextFormat(path: string): DocumentTextFormat | null {
-  const format = viewerFormatOfPath(path);
-  return format === 'md' || format === 'json' || format === 'txt' || format === 'csv'
-    ? format
-    : null;
+  const capability = fileCapabilitiesForPath(path);
+  if (!capability?.editableInDocuments) return null;
+  return capability.viewerFormat as DocumentTextFormat;
 }
 
 export function documentViewerFormat(path: string): DocumentViewerFormat {

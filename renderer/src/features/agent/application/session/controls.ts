@@ -1,5 +1,6 @@
 /** Session controls own cancellation, queue advancement, and guarded draft reuse. */
 import { modelChoice } from '@/features/agent/domain/model-choice';
+import { agentQuestions } from '@/features/agent/domain/question';
 import {
   agentSessionIsBusy,
   agentCanChangeAgent,
@@ -47,6 +48,82 @@ export function createSessionControls({
   transientFiles: Map<string, File>;
 }) {
   let stopTimer: ReturnType<typeof setTimeout> | undefined;
+  /** When the reader explicitly clicks "Send now" on a queued message while a
+   *  turn is running (e.g. Antigravity / non-steering runtimes), we interrupt
+   *  the current turn and dispatch that specific queued message as soon as
+   *  cancellation settles — leaving ordinary Stop pausing the queue intact. */
+  let pendingSendQueuedId: string | null = null;
+  let editingQueued = false;
+  const requestInterrupt = (): boolean => {
+    const current = state();
+    if (
+      disposed() ||
+      !agentSessionIsBusy(current) ||
+      current.delivery === 'stopping' ||
+      (current.connection.kind === 'reconnecting' && current.connection.turn !== undefined)
+    )
+      return false;
+    if (!agentTurnIsActive(state().connection)) {
+      dispatcher.cancel();
+      transport.invalidate();
+      transport.close();
+      resetStart();
+      transition({ kind: 'close', message: null });
+      if (!state().nativeSessionId) transition({ kind: 'reset-draft-connection' });
+      transition({ kind: 'delivery', value: 'stopped' });
+      return true;
+    }
+    for (const block of state().transcript) {
+      if (block.kind === 'tool' && block.status === 'awaiting' && block.permissionId) {
+        session().replyPermission(block.id, block.permissionId, false);
+      }
+    }
+    return transport.send({ kind: 'interrupt' }, () => {
+      transition({ kind: 'delivery', value: 'stopping' });
+      onInterrupt();
+      stopTimer = setTimeout(() => {
+        if (!disposed() && state().delivery === 'stopping')
+          transition({ kind: 'delivery', value: 'unknown' });
+      }, 15_000);
+    });
+  };
+  const sendQueued = (id: string): Promise<boolean> => {
+    const current = state();
+    const target = current.queuedPrompts.find((item) => item.id === id);
+    if (
+      disposed() ||
+      !target ||
+      current.delivery === 'unknown' ||
+      current.connection.kind === 'retired' ||
+      current.connection.kind === 'restoring'
+    )
+      return Promise.resolve(false);
+    const dispatchQueued = () => {
+      pendingSendQueuedId = null;
+      return session()
+        .sendPrompt(target.text, { queuedId: target.id })
+        .then((result) => {
+          if (!result.ok) transition({ kind: 'pause-queue', paused: true });
+          return result.ok;
+        });
+    };
+    if (agentSessionIsBusy(current)) {
+      if (current.connection.kind === 'reconnecting' && current.connection.turn !== undefined)
+        return Promise.resolve(false);
+      pendingSendQueuedId = id;
+      if (current.delivery === 'stopping') return Promise.resolve(true);
+      const interrupted = requestInterrupt();
+      if (!interrupted) {
+        pendingSendQueuedId = null;
+        return Promise.resolve(false);
+      }
+      if (!agentSessionIsBusy(state())) return dispatchQueued();
+      return Promise.resolve(true);
+    }
+    // Sending one specific queued message never silently unpauses the rest of
+    // a paused queue; only explicit Resume (`continueQueue`) clears pause.
+    return dispatchQueued();
+  };
   return {
     replyPermission(
       ...[toolUseId, permissionId, allow, decision]: Parameters<
@@ -65,22 +142,32 @@ export function createSessionControls({
         return false;
       }
       const answers = decision?.answers ?? null;
+      const switchToTurbo = Boolean(allow && decision?.switchToTurbo);
       return transport.send(
         {
           allow,
           always: decision?.always ?? null,
           ...(decision?.scope ? { scope: decision.scope } : {}),
+          ...(switchToTurbo ? { switchToTurbo: true } : {}),
           answers,
           id: permissionId,
           kind: 'reply-permission',
         },
         () => {
+          const current = state();
           transition({
             allow,
             toolUseId,
             kind: 'reply-permission',
             ...(answers ? { answers } : {}),
+            ...(switchToTurbo ? { switchToTurbo: true } : {}),
           });
+          if (switchToTurbo) {
+            if (current.accessMode !== 'turbo') {
+              transition({ mode: 'turbo', kind: 'set-access-mode' });
+            }
+            onAccessModeChange?.(current.scope, current.agent, 'turbo');
+          }
         },
       );
     },
@@ -89,8 +176,27 @@ export function createSessionControls({
       options?: { persist?: boolean },
     ) {
       const current = state();
-      if (disposed() || agentSessionIsBusy(current) || current.accessMode === mode) return;
+      const busy = agentSessionIsBusy(current);
+      if (disposed() || current.accessMode === mode) return;
+      if (busy && mode !== 'turbo') return;
       transition({ mode, kind: 'set-access-mode' });
+      if (busy && mode === 'turbo') {
+        const awaiting = current.transcript.find(
+          (block) =>
+            block.kind === 'tool' &&
+            block.status === 'awaiting' &&
+            block.permissionId &&
+            !agentQuestions(block.name, block.input),
+        );
+        if (awaiting?.kind === 'tool' && awaiting.permissionId) {
+          transition({
+            allow: true,
+            kind: 'reply-permission',
+            switchToTurbo: true,
+            toolUseId: awaiting.id,
+          });
+        }
+      }
       transport.applyAccessMode(mode);
       if (options?.persist !== false) onAccessModeChange?.(current.scope, current.agent, mode);
     },
@@ -146,65 +252,49 @@ export function createSessionControls({
     dispose() {
       clearTimeout(stopTimer);
     },
-    /** After a turn ends, completed or stopped, the next queued message goes
-     *  unless a failure holds the queue. */
+    /** After a turn completes normally, the next queued message goes unless
+     *  the queue is paused; stopped and failed turns hold the queue unless the
+     *  reader explicitly asked to interrupt and send a queued message now. */
     advanceQueue() {
-      const { delivery, queuePaused } = state();
-      if ((delivery === 'completed' || delivery === 'stopped') && !queuePaused)
-        queueMicrotask(() => void session().continueQueue());
-    },
-    interrupt() {
-      const current = state();
-      if (
-        disposed() ||
-        !agentSessionIsBusy(current) ||
-        current.delivery === 'stopping' ||
-        (current.connection.kind === 'reconnecting' && current.connection.turn !== undefined)
-      )
-        return false;
-      if (!agentTurnIsActive(state().connection)) {
-        dispatcher.cancel();
-        transport.invalidate();
-        transport.close();
-        resetStart();
-        transition({ kind: 'close', message: null });
-        if (!state().nativeSessionId) transition({ kind: 'reset-draft-connection' });
-        transition({ kind: 'delivery', value: 'stopped' });
-        return true;
-      }
-      for (const block of state().transcript) {
-        if (block.kind === 'tool' && block.status === 'awaiting' && block.permissionId) {
-          session().replyPermission(block.id, block.permissionId, false);
+      const { delivery, queuePaused, queuedPrompts } = state();
+      if (pendingSendQueuedId) {
+        const targetId = pendingSendQueuedId;
+        pendingSendQueuedId = null;
+        if (
+          (delivery === 'stopped' || delivery === 'completed' || delivery === 'failed') &&
+          queuedPrompts.some((item) => item.id === targetId)
+        ) {
+          queueMicrotask(() => void sendQueued(targetId));
+          return;
         }
       }
-      return transport.send({ kind: 'interrupt' }, () => {
-        transition({ kind: 'delivery', value: 'stopping' });
-        onInterrupt();
-        stopTimer = setTimeout(() => {
-          if (!disposed() && state().delivery === 'stopping')
-            transition({ kind: 'delivery', value: 'unknown' });
-        }, 15_000);
-      });
+      if (editingQueued) return;
+      if (delivery === 'completed' && !queuePaused)
+        queueMicrotask(() => void session().continueQueue());
+    },
+    setQueueEditing(editing: boolean) {
+      if (editingQueued === editing) return;
+      editingQueued = editing;
+      if (!editing && !disposed() && !agentSessionIsBusy(state())) {
+        const { delivery, queuePaused, queuedPrompts } = state();
+        if (delivery === 'completed' && !queuePaused && queuedPrompts.length > 0) {
+          queueMicrotask(() => void session().continueQueue());
+        }
+      }
+    },
+    interrupt() {
+      pendingSendQueuedId = null;
+      return requestInterrupt();
     },
     continueQueue() {
       const current = state();
       const first = current.queuedPrompts[0];
-      if (
-        disposed() ||
-        !first ||
-        agentSessionIsBusy(current) ||
-        current.delivery === 'unknown' ||
-        current.connection.kind !== 'live'
-      )
+      if (!first || agentSessionIsBusy(current) || current.connection.kind !== 'live')
         return Promise.resolve(false);
       transition({ kind: 'pause-queue', paused: false });
-      return session()
-        .sendPrompt(first.text, { queuedId: first.id })
-        .then((result) => {
-          if (!result.ok) transition({ kind: 'pause-queue', paused: true });
-          return result.ok;
-        });
+      return sendQueued(first.id);
     },
+    sendQueued,
     confirmOutcome() {
       if (state().delivery !== 'unknown' || agentTurnIsActive(state().connection)) return;
       transition({ kind: 'delivery', value: 'stopped' });
@@ -255,24 +345,18 @@ export function createSessionControls({
       }
       return true;
     },
-    editQueued(id: string) {
+    editQueued(id: string, text: string) {
+      if (disposed()) return false;
       const current = state();
-      const prompt = current.queuedPrompts.find((item) => item.id === id);
-      if (!prompt || current.delivery === 'preparing') return false;
-      if (current.draft || current.context.length || current.skill) {
-        transition({
-          kind: 'set-context-issue',
-          message: 'Keep or send your current draft before editing a queued message.',
-        });
-        return false;
-      }
-      transition({ kind: 'set-draft', draft: prompt.text });
-      transition({ kind: 'set-context', context: prompt.context });
-      transition({ kind: 'set-skill', skill: prompt.skill });
-      transition({
-        kind: 'set-queue',
-        queue: current.queuedPrompts.filter((item) => item.id !== id),
-      });
+      const index = current.queuedPrompts.findIndex((item) => item.id === id);
+      const prompt = index === -1 ? undefined : current.queuedPrompts[index];
+      if (!prompt) return false;
+      const nextText = text.trim();
+      if (nextText.length === 0 && prompt.context.length === 0 && !prompt.skill) return false;
+      if (nextText === prompt.text) return true;
+      const nextQueue = [...current.queuedPrompts];
+      nextQueue[index] = { ...prompt, text: nextText };
+      transition({ kind: 'set-queue', queue: nextQueue });
       return true;
     },
   };

@@ -1,6 +1,14 @@
+/**
+ * Connection and runtime repair notices rendered above the composer when an
+ * agent session disconnects, fails, or requires authentication or an update.
+ */
+import { useState } from 'react';
+
 import { Button } from '@/components/ui/button';
 import type { AgentConnection } from '@/features/agent/domain/session';
 import type { AgentRuntimeUpdateView } from '@/features/agent/hooks/use-agent-runtime-update';
+import { useShape } from '@/lib/shape-context';
+import { cn } from '@/lib/utils';
 
 import { RuntimeUpdateNotes } from './runtime-update-notes';
 
@@ -56,10 +64,18 @@ export function AgentConnectionNotice({
   onUpdateApp(): void;
   runtimeUpdate?: AgentRuntimeUpdateView | undefined;
 }) {
+  const shape = useShape();
   const notice = connectionNotice(connection);
-  if (!notice) return null;
   const failure =
     connection.kind === 'closed' || connection.kind === 'failed' ? connection.failure : undefined;
+  const noticeKey = `${connection.kind}:${failure ?? ''}`;
+  const [prevNoticeKey, setPrevNoticeKey] = useState(noticeKey);
+  const [signInStarted, setSignInStarted] = useState(false);
+  if (prevNoticeKey !== noticeKey) {
+    setPrevNoticeKey(noticeKey);
+    setSignInStarted(false);
+  }
+  if (!notice) return null;
   if (connectionNeedsRepair(connection)) {
     const appOutdated = failure === 'app-outdated';
     const signingIn = failure === 'auth-expired';
@@ -67,23 +83,49 @@ export function AgentConnectionNotice({
       <section className="mx-auto w-full max-w-[46rem] px-5 pb-2 text-caption text-muted-foreground">
         <p className="font-medium text-foreground">
           {signingIn
-            ? 'Sign in to continue'
+            ? signInStarted
+              ? 'Reconnect after signing in'
+              : 'Sign in to continue'
             : appOutdated
               ? 'Update StashBase to continue'
               : 'Update this agent to continue'}
         </p>
-        <p className="mt-1">{notice.text}</p>
+        <p className="mt-1 wrap-anywhere">{notice.text}</p>
         <p className="mt-1">Your chat and draft are kept. Nothing is resent automatically.</p>
         {signingIn ? (
           <>
-            <p className="mt-1">After signing in, reconnect to continue.</p>
-            <div className="mt-2 flex gap-2">
-              <Button onClick={onSignIn} size="compact" variant="tertiary">
-                Sign in
-              </Button>
-              <Button onClick={onReconnect} size="compact" variant="tertiary">
-                Reconnect
-              </Button>
+            <p className="mt-1">
+              {signInStarted
+                ? 'Once sign-in finishes, reconnect to continue this chat.'
+                : 'Sign in first, then reconnect when you are back.'}
+            </p>
+            <div className="mt-2 flex items-center gap-2">
+              {signInStarted ? (
+                <>
+                  <Button onClick={onReconnect} size="compact" variant="tertiary">
+                    Reconnect
+                  </Button>
+                  <Button onClick={onSignIn} size="compact" variant="ghost">
+                    Sign in
+                  </Button>
+                </>
+              ) : (
+                <>
+                  <Button
+                    onClick={() => {
+                      setSignInStarted(true);
+                      onSignIn();
+                    }}
+                    size="compact"
+                    variant="tertiary"
+                  >
+                    Sign in
+                  </Button>
+                  <Button onClick={onReconnect} size="compact" variant="ghost">
+                    Reconnect
+                  </Button>
+                </>
+              )}
             </div>
           </>
         ) : appOutdated ? (
@@ -118,13 +160,21 @@ export function AgentConnectionNotice({
     );
   }
   return (
-    <div className="mx-auto flex w-full max-w-[46rem] shrink-0 items-center gap-2 px-5 pb-2 text-caption text-muted-foreground max-sm:px-4">
-      <span aria-hidden="true" className="size-1.5 shrink-0 rounded-full bg-muted-foreground" />
-      <span>{notice.text}</span>
+    <div className="mx-auto flex w-full max-w-[46rem] shrink-0 items-start gap-2 px-5 pb-2 text-caption text-muted-foreground max-sm:px-4">
+      <span
+        aria-hidden="true"
+        className={cn('mt-1.5 size-1.5 shrink-0 bg-muted-foreground', shape.circle)}
+      />
+      <span className="min-w-0 flex-1 wrap-anywhere">{notice.text}</span>
       {(connection.kind === 'closed' || connection.kind === 'failed') && (
         // Outlined with no icon like every recovery, but named for what it
         // does: a turn's own Retry can sit on the same screen.
-        <Button className="ml-auto" onClick={onReconnect} size="compact" variant="tertiary">
+        <Button
+          className="ml-auto shrink-0"
+          onClick={onReconnect}
+          size="compact"
+          variant="tertiary"
+        >
           Reconnect
         </Button>
       )}

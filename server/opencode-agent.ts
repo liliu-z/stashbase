@@ -1,52 +1,40 @@
 import { isAbsolute, resolve } from 'node:path';
-import { AGENT_SESSION_CLOSE } from '../shared/agent-protocol.ts';
-import { agentWriteDiagnosticContext, agentDiagnosticStage, agentToolOperation, beginAgentDiagnosticTurn, markAgentDiagnosticClosing, observeAgentPermission, reportAgentRuntimeError } from './error-reporting.ts';
+import { agentDiagnosticStage, agentToolOperation, observeAgentPermission } from './error-reporting.ts';
+import { AgentSessionBase } from './agent-session-base.ts';
 /** OpenCode implementation of StashBase's Shared Agent Contract. */
 import { prepareAgentAttachments } from './agent-attachments.ts';
+import { boundSessionTitle } from '../shared/protocols/http/agent-sessions.ts';
 import { agentClientEventSchema } from '../shared/protocols/websocket/agent-session.ts';
 import { randomUUID } from 'node:crypto';
-import type { ContextOverflowError, EventMessagePartDelta, EventPermissionAsked } from '@opencode-ai/sdk/v2/types';
-import type {
-  Event,
-  FileDiff,
-  FilePartInput,
-  Message,
-  Part,
-  Session,
-  ToolPart,
-} from '@opencode-ai/sdk';
+import type { EventPermissionAsked } from '@opencode-ai/sdk/v2/types';
+import type { FilePartInput } from '@opencode-ai/sdk';
 import type { RawData } from 'ws';
 import type { AgentRuntimeSocket } from './agent-socket-continuity.ts';
 import { errorMessage, logger } from './log.ts';
 import {
+  isAgentQuestionToolCall,
   resolveSessionBinding,
   type AgentClientEvent,
   type AgentConnectionOptions,
-  type AgentHistoryActions,
   type AgentServerEvent,
   type AgentSessionTermination,
 } from './agent-contract.ts';
-import {
-  liveSessionSet,
-  registerAttributedAgentSession,
-  unregisterAttributedAgentSession,
-} from './agent-session-registry.ts';
+import { liveSessionSet } from './agent-session-registry.ts';
 import { getCurrentFolder, normalizeWindowId, runWithWindowId } from './folder.ts';
 import { filesystemPath } from './filesystem-path.ts';
-import { agentSessionExitEvent, agentTurnErrorEvent } from './agent-turn-failure.ts';
-import { isTransientAttachmentPath } from './routes/attach.ts';
-import { historyImageAttachment, restoreHistoryAttachments } from './agent-history-attachments.ts';
 import {
+  classifyProjectNativeWrite,
   isOrdinaryProjectRead,
-  isPathWithinWorkspace,
   isProtectedProjectWriteTarget,
-  isSensitiveAgentReadPath,
   isStashbaseWorkspaceEdit,
+  isStashbaseWriteTool,
 } from './agent-file-permissions.ts';
+import { AgentApprovalGate } from './agent-approval-gate.ts';
 import {
   commandSessionKey,
-  externalDirectoryScope,
-  SessionApprovalMemory,
+  fileReadSessionKey,
+  fileWriteSessionKey,
+  stashbaseToolSessionKey,
   webHostScope,
   type SessionApprovalKey,
 } from './agent-approval-memory.ts';
@@ -58,387 +46,67 @@ import {
   openCodeClient,
   type OpenCodeSessionRuntime,
 } from './opencode-runtime.ts';
-import type { SessionBlock, SessionInfo } from '../shared/agent-sessions.ts';
 import {
   DEFAULT_HOSTED_AGENT_PROFILE,
   defaultHostedAgentProfile,
   hostedAgentCatalogModels,
 } from './hosted-agent-models.ts';
 import { reviewDefaultAgentPermission } from './default-agent-permissions.ts';
-import { INTERRUPTED_MODEL_RESPONSE } from './hosted-agent-stream.ts';
+import {
+  OpenCodeEventTranslator,
+  providerErrorDiagnostic,
+  type OpenCodeEvent,
+} from './opencode-event-translator.ts';
+
+export { OpenCodeEventTranslator } from './opencode-event-translator.ts';
+export {
+  blocksForMessage,
+  openCodeHistoryActions,
+  openCodeSessionHasContent,
+  sessionMessagesToBlocks,
+} from './opencode-history.ts';
 
 const log = logger('opencode-agent');
 const DATA_REQUEST = { throwOnError: true as const };
+const WAITING_TOOL_PERMISSION_TIMEOUT_MS = 400;
 
-// The pinned native binary emits this recovery event; the legacy SDK's Event
-// union omits it. Keep the extension at the native protocol boundary.
-type ContextOverflowEvent = { type: 'session.error'; properties: { sessionID?: string; error: ContextOverflowError } };
-type OpenCodeEvent = Event | EventPermissionAsked | EventMessagePartDelta | ContextOverflowEvent;
-
-/** Keep OpenCode's provider-specific tool vocabulary behind the adapter.
- * The renderer, history replay, and permission cards all consume the same
- * stable names already used by the Shared Agent Contract. */
-function normalizeOpenCodeToolName(name: string): string {
-  switch (name.toLowerCase()) {
-    case 'bash': return 'Bash';
-    case 'read': return 'Read';
-    case 'write': return 'Write';
-    case 'edit': case 'patch': case 'apply_patch': return 'Edit';
-    case 'multiedit': case 'multi_edit': return 'MultiEdit';
-    case 'glob': return 'Glob';
-    case 'list': return 'List';
-    case 'grep': return 'Grep';
-    case 'webfetch': case 'web_fetch': return 'WebFetch';
-    case 'websearch': case 'web_search': return 'WebSearch';
-    case 'todowrite': case 'todo_write': return 'TodoWrite';
-    case 'todoread': case 'todo_read': return 'TodoRead';
-    case 'question': return 'AskUserQuestion';
-    default: return name;
-  }
-}
-
-function send(ws: AgentRuntimeSocket, event: AgentServerEvent, cause?: unknown): void {
-  reportAgentRuntimeError('stashbase', event, ws, cause);
-  if (ws.readyState === ws.OPEN) ws.send(JSON.stringify(event));
-}
-
-/** SDK error envelopes are authored explicitly; never include request bodies. */
-function providerErrorDiagnostic(error: unknown): unknown {
-  if (!error || typeof error !== 'object') return error;
-  const record = error as { name?: unknown; data?: Record<string, unknown> };
-  const data = record.data ?? {};
-  const headers = data.responseHeaders as Record<string, unknown> | undefined;
-  return { name: record.name, code: record.name, message: data.message,
-    status: data.statusCode, response_body: data.responseBody,
-    request_id: headers?.['x-request-id'] ?? headers?.['request-id'] ?? headers?.['x-amzn-requestid'] };
-}
-
-function nativeErrorMessage(error: Extract<Event, { type: 'session.error' }>['properties']['error'] | ContextOverflowError): string {
-  if (!error) return 'The agent turn failed.';
-  if ('data' in error && error.data && typeof error.data === 'object') {
-    const data = error.data as { message?: unknown; responseBody?: unknown };
-    if (typeof data.message === 'string' && data.message) {
-      // OpenCode serializes SSE error objects into UnknownError prose. Decode
-      // only our terminal envelope; all other provider messages stay intact.
-      try {
-        if (JSON.parse(data.message)?.code === INTERRUPTED_MODEL_RESPONSE.code) return INTERRUPTED_MODEL_RESPONSE.message;
-      } catch { /* ordinary provider prose */ }
-      return data.message;
-    }
-    if (typeof data.responseBody === 'string' && data.responseBody) return data.responseBody;
-  }
-  return error.name;
-}
-
-function nativeTurnError(
-  error: Extract<Event, { type: 'session.error' }>['properties']['error'] | ContextOverflowError,
-  compacting: boolean,
-): Extract<AgentServerEvent, { t: 'error' }> {
-  const event = agentTurnErrorEvent(nativeErrorMessage(error));
-  const data = error?.data as { responseBody?: string; message?: string } | undefined;
-  for (const body of [data?.responseBody, data?.message]) {
-    if (!body?.startsWith('{')) continue;
-    try {
-      const { error: refusal } = JSON.parse(body);
-      if (typeof refusal?.message === 'string'
-        && (refusal.code === 'agent_attachment_recovery_required' || refusal.code === 'agent_request_size_limit')) {
-        return { t: 'error', message: refusal.message, failure: { kind: 'context-too-large' } };
-      }
-    } catch { /* ordinary provider prose */ }
-  }
-  return compacting && !event.failure
-    ? { ...event, failure: { kind: 'context-too-large' } }
-    : event;
-}
-
-/** Stateful because OpenCode may send cumulative parts without `delta`, and
- * because its busy/idle events can overlap the prompt acknowledgement. */
-export class OpenCodeEventTranslator {
-  private sessionId: string | null = null;
-  private turnActive = false;
-  private nativeTurnStarted = false;
-  private stopping = false;
-  private lastFinishReason: string | undefined;
-  private completion: Record<string, string | number> = {};
-  private turnNumber = 0;
-  private readonly messageTurns = new Map<string, number>();
-  private readonly content = new Map<string, { text: string; type: 'text' | 'reasoning'; messageID: string }>();
-  private readonly tools = new Map<string, ToolPart['state']['status']>();
-  private readonly toolNames = new Map<string, string>();
-  private readonly toolInputs = new Map<string, Record<string, unknown>>();
-  private readonly diffs = new Set<string>();
-  private diffCounter = 0;
-  private readonly errors = new Set<string>();
-  private pendingContextOverflow: string | undefined;
-  private readonly retryNotices = new Set<string>();
-  /** OpenCode streams the reader's own prompt as parts too; only its role,
-   * announced on the message before its parts, tells them from the reply.
-   * Internal compaction summaries are likewise kept out of visible prose. */
-  private readonly userMessages = new Set<string>();
-  private readonly summaryMessages = new Set<string>();
-
-  bindSession(id: string): void { this.sessionId = id; }
-  beginTurn(): AgentServerEvent[] {
-    if (this.turnActive) return [];
-    this.turnActive = true;
-    this.stopping = false;
-    this.turnNumber++;
-    this.nativeTurnStarted = false;
-    this.lastFinishReason = undefined;
-    this.pendingContextOverflow = undefined;
-    this.completion = {};
-    this.diffs.clear();
-    this.retryNotices.clear();
-    return [{ t: 'turn-start' }];
-  }
-  isTurnActive(): boolean { return this.turnActive; }
-  diagnostic(cause?: unknown): unknown {
-    return { name: 'OpenCodeTurn', code: 'OPENCODE_TURN_FAILURE',
-      message: `Native model completion: ${JSON.stringify(this.completion)}`, cause };
-  }
-  private recordCompletion(messageId: string, finish: string, tokens: { input: number; output: number; reasoning: number }): void {
-    this.lastFinishReason = finish;
-    this.completion = { message_id: messageId, finish_reason: finish,
-      input_tokens: tokens.input, output_tokens: tokens.output, reasoning_tokens: tokens.reasoning };
-  }
-  endTurnWithError(): AgentServerEvent[] { return this.finishTurn(true); }
-  requestInterrupt(): void { this.stopping = true; }
-  endTurnAfterInterrupt(): AgentServerEvent[] { return this.finishTurn(false, true); }
-
-  translate(event: OpenCodeEvent): AgentServerEvent[] {
-    switch (event.type) {
-      case 'session.status': {
-        if (!this.matches(event.properties.sessionID)) return [];
-        if (event.properties.status.type === 'busy') {
-          const events = this.beginTurn();
-          this.nativeTurnStarted = true;
-          return events;
-        }
-        if (event.properties.status.type === 'retry') {
-          const message = event.properties.status.message;
-          if (this.retryNotices.has(message)) return [];
-          this.retryNotices.add(message);
-          return [{ t: 'notice', message }];
-        }
-        return this.finishTurn(false);
-      }
-      case 'session.idle':
-        return this.matches(event.properties.sessionID) ? this.finishTurn(false) : [];
-      case 'session.error': {
-        if (event.properties.sessionID && !this.matches(event.properties.sessionID)) return [];
-        if (this.stopping && event.properties.error?.name === 'MessageAbortedError') return [];
-        const message = nativeErrorMessage(event.properties.error);
-        // OpenCode emits this before attempting compaction. It is terminal
-        // only if native idle arrives without a successful continuation, or a
-        // message records a final error (including a failed summary).
-        if (event.properties.error?.name === 'ContextOverflowError' && this.turnActive && this.nativeTurnStarted) {
-          const first = this.pendingContextOverflow === undefined;
-          this.pendingContextOverflow = message;
-          return first ? [{ t: 'notice', message: 'The model context limit was reached. The agent is trying to compact the conversation.' }] : [];
-        }
-        const events: AgentServerEvent[] = [];
-        if (!this.errors.has(message)) {
-          this.errors.add(message);
-          events.push(nativeTurnError(event.properties.error, this.pendingContextOverflow !== undefined));
-        }
-        // A running native turn still owns cleanup until idle. Its message
-        // error can arrive even after idle, so retain message/turn attribution.
-        if (!this.nativeTurnStarted) events.push(...this.finishTurn(true));
-        return events;
-      }
-      case 'session.updated':
-        return this.matches(event.properties.info.id)
-          ? [{ t: 'session-title', title: event.properties.info.title }]
-          : [];
-      case 'session.diff':
-        if (!this.matches(event.properties.sessionID)) return [];
-        return event.properties.diff.flatMap((diff) => this.fileDiff(diff));
-      case 'message.updated': {
-        const info = event.properties.info;
-        if (!this.matches(info.sessionID)) return [];
-        if (!this.messageTurns.has(info.id)) this.messageTurns.set(info.id, this.turnNumber);
-        if (info.role === 'user') this.userMessages.add(info.id);
-        if (info.role !== 'assistant' || !this.turnActive || this.messageTurns.get(info.id) !== this.turnNumber) return [];
-        const events: AgentServerEvent[] = [];
-        if (info.summary) {
-          const first = !this.summaryMessages.has(info.id);
-          this.summaryMessages.add(info.id);
-          if (first && this.pendingContextOverflow === undefined && !info.error) {
-            events.push({ t: 'notice', message: 'Compacting conversation history to stay within the context window.' });
-          }
-        }
-        if (info.finish) this.recordCompletion(info.id, info.finish, info.tokens);
-        if (!info.summary && !info.error && info.finish && !['unknown', 'error'].includes(info.finish)) {
-          this.pendingContextOverflow = undefined;
-        }
-        if (!info.error) return events;
-        if (this.stopping && info.error.name === 'MessageAbortedError') return events;
-        const message = nativeErrorMessage(info.error);
-        if (this.errors.has(message)) return events;
-        this.errors.add(message);
-        return [...events, nativeTurnError(info.error, this.pendingContextOverflow !== undefined || Boolean(info.summary))];
-      }
-      case 'message.part.updated':
-        return this.part(event.properties.part, event.properties.delta);
-      case 'message.part.delta': {
-        const { sessionID, messageID, partID, field, delta } = event.properties;
-        if (!this.matches(sessionID) || !this.turnActive || field !== 'text'
-            || this.userMessages.has(messageID) || this.summaryMessages.has(messageID)
-            || this.messageTurns.get(messageID) !== this.turnNumber) return [];
-        const part = this.content.get(partID);
-        if (!part || part.messageID !== messageID || !delta) return [];
-        part.text += delta;
-        return [{ t: part.type === 'text' ? 'text' : 'thinking', delta }];
-      }
-      case 'permission.asked':
-      case 'permission.updated': {
-        const permission = event.properties;
-        if (!this.matches(permission.sessionID)) return [];
-        const callId = 'permission' in permission ? permission.tool?.callID : permission.callID;
-        const name = 'permission' in permission ? permission.permission : permission.type;
-        const toolName = (callId && this.toolNames.get(callId)) || normalizeOpenCodeToolName(name);
-        const input = ((toolName.startsWith('stashbase_') || ['Read', 'Glob', 'Grep', 'List'].includes(toolName)) && callId && this.toolInputs.get(callId))
-          || (permission.metadata && typeof permission.metadata === 'object' ? permission.metadata : {});
-        return [{
-          t: 'permission',
-          id: permission.id,
-          toolUseId: callId ?? permission.id,
-          name: toolName,
-          title: 'title' in permission ? permission.title || null : null,
-          input,
-        }];
-      }
-      default:
-        return [];
-    }
-  }
-
-  private matches(id: string): boolean { return this.sessionId === id; }
-
-  private finishTurn(isError: boolean, interrupted = false): AgentServerEvent[] {
-    if (!this.turnActive) return [];
-    // Native idle can arrive before the abort RPC confirms cancellation.
-    if (this.stopping && !isError && !interrupted) return [];
-    // `session.status: idle` and `session.idle` can straddle the next prompt.
-    // Its optimistic start is not evidence that the native runtime started it.
-    if (!isError && !interrupted && !this.nativeTurnStarted) return [];
-    const events: AgentServerEvent[] = [];
-    if (!interrupted && this.pendingContextOverflow && !this.errors.size) {
-      events.push({ t: 'error', message: this.pendingContextOverflow, failure: { kind: 'context-too-large' } });
-      isError = true;
-    }
-    this.pendingContextOverflow = undefined;
-    if (!isError && !interrupted && this.lastFinishReason === 'unknown' && !this.errors.size) {
-      events.push(agentTurnErrorEvent('The agent model stopped without a complete response. The task may be incomplete; completed file changes have been kept.'));
-      isError = true;
-    }
-    isError ||= this.errors.size > 0;
-    this.turnActive = false;
-    this.errors.clear();
-    return [...events, { t: 'turn-end', isError }];
-  }
-
-  private part(part: Part, delta?: string): AgentServerEvent[] {
-    if (!this.matches(part.sessionID) || this.userMessages.has(part.messageID)) return [];
-    if (!this.messageTurns.has(part.messageID)) this.messageTurns.set(part.messageID, this.turnNumber);
-    if (this.messageTurns.get(part.messageID) !== this.turnNumber) return [];
-    if (this.summaryMessages.has(part.messageID)) {
-      if (part.type === 'retry') {
-        return [{ t: 'notice', message: `Retrying the model request (attempt ${part.attempt}).` }];
-      }
-      return [];
-    }
-    if (part.type === 'step-finish' && this.turnActive) this.recordCompletion(part.messageID, part.reason, part.tokens);
-    if (part.type === 'text' || part.type === 'reasoning') {
-      const previous = this.content.get(part.id)?.text ?? '';
-      const next = part.text;
-      const addition = delta ?? (next.startsWith(previous) ? next.slice(previous.length) : next);
-      this.content.set(part.id, { text: next, type: part.type, messageID: part.messageID });
-      if (!addition) return [];
-      return [{ t: part.type === 'text' ? 'text' : 'thinking', delta: addition }];
-    }
-    if (part.type === 'retry') {
-      return [{ t: 'notice', message: `Retrying the model request (attempt ${part.attempt}).` }];
-    }
-    if (part.type !== 'tool') return [];
-    return this.tool(part);
-  }
-
-  private tool(part: ToolPart): AgentServerEvent[] {
-    const id = part.callID;
-    const prior = this.tools.get(id);
-    const name = normalizeOpenCodeToolName(part.tool);
-    const events: AgentServerEvent[] = [];
-    this.toolNames.set(id, name);
-    if (part.state.status !== 'pending') this.toolInputs.set(id, part.state.input);
-    // Pending carries a partially parsed argument object. Wait for running
-    // (or a direct terminal state) so the stable protocol opens one card with
-    // the complete input rather than freezing the first partial snapshot.
-    if (part.state.status !== 'pending' && (!prior || prior === 'pending')) {
-      events.push({ t: 'tool', id, name, input: part.state.input });
-    }
-    if ((part.state.status === 'completed' || part.state.status === 'error') && prior !== part.state.status) {
-      if (!(this.stopping && part.state.status === 'error' && part.state.error === 'Tool execution aborted')) events.push({
-        t: 'tool-result',
-        id,
-        content: part.state.status === 'completed' ? part.state.output : part.state.error,
-        isError: part.state.status === 'error',
-      });
-    }
-    this.tools.set(id, part.state.status);
-    return events;
-  }
-
-  private fileDiff(diff: FileDiff): AgentServerEvent[] {
-    const key = `${diff.file}\0${diff.before}\0${diff.after}`;
-    if (this.diffs.has(key)) return [];
-    this.diffs.add(key);
-    return [{
-      t: 'file-diff',
-      id: `diff:${this.sessionId}:${++this.diffCounter}`,
-      file: diff.file,
-      before: diff.before,
-      after: diff.after,
-      additions: diff.additions,
-      deletions: diff.deletions,
-    }];
-  }
-}
-
-export class OpenCodePanelSession {
+export class OpenCodePanelSession extends AgentSessionBase {
   private readonly abort = new AbortController();
   private readonly translator = new OpenCodeEventTranslator();
-  private readonly cwd: string;
-  readonly agentId = 'stashbase' as const;
-  readonly attributionId: string;
-  readonly windowId: string;
+  protected override readonly cwd: string;
   private readonly runtime: OpenCodeSessionRuntime;
   private sessionId: string | null = null;
   private client: Awaited<ReturnType<typeof openCodeClient>> | null = null;
-  private disposed = false;
   private interrupted = false;
   private access: AgentAccessMode;
   private permissionReview = new AbortController();
-  private userRequest = '';
-  private readonly pendingPermissions = new Map<string, {
+  private readonly approvals = new AgentApprovalGate<{
+    id: string;
     sessionKey: SessionApprovalKey | null;
     operation: ReturnType<typeof agentToolOperation>;
   }>();
-  private readonly approvalMemory = new SessionApprovalMemory();
   private grantGeneration = 0;
   private readonly seenPermissions = new Set<string>();
-  private readonly waitingToolPermissions = new Map<string, Extract<AgentServerEvent, { t: 'permission' }>>();
+  private readonly waitingToolPermissions = new Map<string, {
+    permission: Extract<AgentServerEvent, { t: 'permission' }>;
+    native?: EventPermissionAsked['properties'];
+    timer: ReturnType<typeof setTimeout>;
+  }>();
   private readonly externalReadTargets = new Map<string, string>();
+  private readonly externalWriteTargets = new Map<string, string>();
   private readonly stopRuntimeExitListener: () => void;
   private readonly onMessage = (data: RawData) => { void this.handleMessage(data); };
   private readonly onClose = () => this.dispose();
   private preparingAttachments: AbortController | null = null;
   private attachmentPreparation: Promise<FilePartInput[]> | null = null;
+  private promptDispatch: Promise<unknown> | null = null;
+  private strayAbortSent = false;
+  private strayAbort: Promise<void> | null = null;
   /** Local model metadata from the catalog used to configure this session. */
   private model: { profile: string } | undefined;
 
   constructor(
-    private readonly ws: AgentRuntimeSocket,
+    ws: AgentRuntimeSocket,
     private readonly options: AgentConnectionOptions,
     runtime?: OpenCodeSessionRuntime,
   ) {
@@ -446,37 +114,34 @@ export class OpenCodePanelSession {
       folder: options.folder,
       currentFolder: getCurrentFolder(),
     }));
+    const windowId = normalizeWindowId(options.windowId);
+    const resolvedRuntime = runtime ?? createOpenCodeSessionRuntime({
+      windowId,
+      directory: binding.cwd,
+    });
+    super('stashbase', ws, windowId, resolvedRuntime.attributionId ?? randomUUID());
     this.cwd = binding.cwd;
     this.access = options.access === 'turbo' ? 'turbo' : 'auto';
-    this.windowId = normalizeWindowId(options.windowId);
-    this.runtime = runtime ?? createOpenCodeSessionRuntime({
-      windowId: this.windowId,
-      directory: this.cwd,
-    });
-    this.attributionId = this.runtime.attributionId ?? randomUUID();
+    this.runtime = resolvedRuntime;
     this.stopRuntimeExitListener = this.runtime.onExit((error) => {
-      if (!this.disposed) this.fail(error, true);
+      if (!this.closed) this.fail(error, true);
     });
-    registerAttributedAgentSession(this.attributionId, this, this.ws, () => this.access === 'turbo');
+    this.registerSession();
     ws.on('message', this.onMessage);
     ws.on('close', this.onClose);
     void this.initialize();
   }
 
-  boundFolder(): string | null { return this.cwd; }
-  diagnosticContext() { return agentWriteDiagnosticContext(this.ws); }
-
   turnInFlight(): boolean { return this.translator.isTurnActive(); }
+  protected isTurbo(): boolean { return this.access === 'turbo'; }
 
   dispose(termination?: AgentSessionTermination): void {
-    if (this.disposed) return;
-    markAgentDiagnosticClosing(this.ws, termination?.kind === 'scope-removed' ? 'scope_removed' : 'session_disposed');
-    if (termination) send(this.ws, { t: 'exit', reason: termination.kind, folder: termination.folder });
-    this.disposed = true;
-    this.pendingPermissions.clear();
+    if (!this.beginSessionDispose(termination)) return;
+    this.approvals.clear();
     this.seenPermissions.clear();
-    this.waitingToolPermissions.clear();
+    this.clearWaitingToolPermissions();
     this.externalReadTargets.clear();
+    this.externalWriteTargets.clear();
     this.preparingAttachments?.abort();
     this.permissionReview.abort();
     this.abort.abort();
@@ -484,7 +149,6 @@ export class OpenCodePanelSession {
     this.runtime.endTurn();
     this.ws.off('message', this.onMessage);
     this.ws.off('close', this.onClose);
-    unregisterAttributedAgentSession(this.attributionId);
     if (this.client && this.sessionId) {
       void this.client.session.abort({
         ...DATA_REQUEST,
@@ -494,7 +158,7 @@ export class OpenCodePanelSession {
     sessions.delete(this);
     void this.runtime.close(termination?.kind === 'scope-removed' ? 'scope_removed' : 'session_closed')
       .catch((error: unknown) => log.warn('Could not close the agent session runtime.', error));
-    if (this.ws.readyState === this.ws.OPEN) this.ws.close(AGENT_SESSION_CLOSE.code, AGENT_SESSION_CLOSE.reason);
+    this.closeSessionSocket();
   }
 
   private async initialize(): Promise<void> {
@@ -508,7 +172,7 @@ export class OpenCodePanelSession {
       });
       const main = defaultHostedAgentProfile(profiles);
       if (main) this.model = { profile: main.id };
-      if (this.disposed) return;
+      if (this.closed) return;
       this.client = await this.runtime.client(this.cwd);
       const subscription = await this.client.event.subscribe({ signal: this.abort.signal });
       void this.consume(subscription.stream);
@@ -516,21 +180,21 @@ export class OpenCodePanelSession {
         ? await this.client.session.get({ ...DATA_REQUEST, path: { id: this.options.resume } })
         : await this.client.session.create({ ...DATA_REQUEST, body: { title: 'New Chat' } });
       const native = nativeResponse.data;
-      if (this.disposed) return;
+      if (this.closed) return;
       if (!filesystemPath.equal(native.directory, this.cwd)) {
         throw new Error('The OpenCode session does not belong to this Chat scope.');
       }
       this.sessionId = native.id;
       this.translator.bindSession(native.id);
-      send(this.ws, { t: 'session-id', id: native.id });
-      if (native.title) send(this.ws, { t: 'session-title', title: native.title });
+      this.send({ t: 'session-id', id: native.id });
+      if (native.title) this.send({ t: 'session-title', title: boundSessionTitle(native.title) });
       // The main agent always runs on the service's default profile.
-      send(this.ws, main
+      this.send(main
         ? { t: 'models', models: hostedAgentCatalogModels([main]), activeModel: main.id }
         : { t: 'models', models: [] });
-      send(this.ws, { t: 'skills', skills: [], state: 'empty' });
+      this.send({ t: 'skills', skills: [], state: 'empty' });
       log.debug('session ready', { session_id: this.attributionId, elapsed_ms: Math.round(performance.now() - started) });
-      send(this.ws, { t: 'ready' });
+      this.send({ t: 'ready' });
     } catch (error) {
       this.fail(error, true);
     }
@@ -539,17 +203,43 @@ export class OpenCodePanelSession {
   private async consume(stream: AsyncGenerator<OpenCodeEvent>): Promise<void> {
     try {
       for await (const event of stream) {
-        if (this.disposed) return;
+        if (this.closed) return;
+        // Stop clears the turn before the native runtime settles. If an
+        // unsolicited native run reports busy with no turn open, abort it once
+        // and keep its events out of the UI while the abort settles.
+        if (event.type === 'session.status' && event.properties.status.type === 'busy'
+            && event.properties.sessionID === this.sessionId && !this.translator.isTurnActive()
+            && !this.strayAbortSent) {
+          this.strayAbortSent = true;
+          const abort = Promise.resolve(
+            this.client?.session.abort({ ...DATA_REQUEST, path: { id: event.properties.sessionID } }),
+          )
+            .then(() => undefined, (error: unknown) => {
+              log.warn('Could not abort the stray native run.', error);
+            })
+            .finally(() => {
+              if (this.strayAbort === abort) this.strayAbort = null;
+            });
+          this.strayAbort = abort;
+        }
+        if (this.strayAbort) {
+          if ((event.type === 'permission.asked' || event.type === 'permission.updated')
+              && event.properties.sessionID === this.sessionId) {
+            await this.replyPermission(event.properties.id, false).catch(() => {});
+          }
+          continue;
+        }
         const translated = this.translator.translate(event);
         for (const item of translated) {
           if (item.t === 'permission') {
             if (this.seenPermissions.has(item.id)) continue;
             // OpenCode can ask for MCP permission before publishing the running
-            // tool's arguments. Wait for that same call rather than granting a
-            // tool-wide rule or showing an approval card without its file path.
-            if (!this.interrupted
+            // tool's arguments. Wait briefly for that same call, but always
+            // flush after a short deadline so zero-argument tools or out-of-order
+            // events can never wedge the confirmation card.
+            if (!this.interrupted && this.turnInFlight()
                 && item.name.startsWith('stashbase_') && Object.keys(item.input).length === 0) {
-              this.waitingToolPermissions.set(item.id, item);
+              this.deferToolPermission(item, event.type === 'permission.asked' ? event.properties : undefined);
               continue;
             }
             await this.handlePermission(item, event.type === 'permission.asked' ? event.properties : undefined);
@@ -558,29 +248,30 @@ export class OpenCodePanelSession {
           const nativeError = event.type === 'session.error' ? event.properties.error
             : event.type === 'message.updated' && event.properties.info.role === 'assistant' ? event.properties.info.error : undefined;
           const cause = item.t === 'error' ? this.translator.diagnostic(this.runtime.diagnostic?.()) : undefined;
-          send(this.ws, item, nativeError
+          this.send(item, nativeError
             ? { ...providerErrorDiagnostic(nativeError) as object, cause }
             : cause);
           if (item.t === 'tool') {
-            for (const permission of this.waitingToolPermissions.values()) {
-              if (permission.toolUseId !== item.id) continue;
-              this.waitingToolPermissions.delete(permission.id);
-              await this.handlePermission({ ...permission, input: item.input });
+            for (const entry of [...this.waitingToolPermissions.values()]) {
+              if (entry.permission.toolUseId !== item.id) continue;
+              clearTimeout(entry.timer);
+              this.waitingToolPermissions.delete(entry.permission.id);
+              await this.handlePermission({ ...entry.permission, input: item.input }, entry.native);
             }
           }
         }
         if (translated.some((item) => item.t === 'turn-end')) {
           this.permissionReview.abort();
-          this.pendingPermissions.clear();
+          this.approvals.clear();
           this.seenPermissions.clear();
-          this.waitingToolPermissions.clear();
+          this.clearWaitingToolPermissions();
           this.externalReadTargets.clear();
           this.runtime.endTurn();
         }
       }
       // EOF is terminal even when the transport does not throw. Otherwise a
       // running turn keeps its tools and panel alive without any more events.
-      if (!this.disposed && !this.abort.signal.aborted) {
+      if (!this.closed && !this.abort.signal.aborted) {
         throw Object.assign(new Error('The agent event stream ended. Reconnect to continue this chat.'), {
           code: 'AGENT_EVENT_STREAM_CLOSED',
         });
@@ -590,12 +281,36 @@ export class OpenCodePanelSession {
     }
   }
 
+  private async escalateToTurbo(): Promise<void> {
+    if (this.access !== 'turbo') {
+      this.access = 'turbo';
+      this.grantGeneration += 1;
+    }
+    this.send({ t: 'access-mode', mode: 'turbo' });
+    this.approvals.clearMemory();
+    const entries = this.approvals.drain();
+    const owner = this.permissionReview;
+    for (const pending of entries) {
+      observeAgentPermission(this.ws, {
+        decision: 'card_switch_turbo',
+        permission_mode: 'auto',
+        tool_operation: pending.operation,
+      });
+      try {
+        await this.replyPermission(pending.id, true);
+      } catch (error) {
+        if (owner.signal.aborted || this.permissionReview !== owner) return;
+        throw error;
+      }
+    }
+  }
+
   private async handleMessage(raw: RawData): Promise<void> {
     let event: AgentClientEvent;
     try {
       const parsed = agentClientEventSchema.safeParse(JSON.parse(raw.toString()));
       if (!parsed.success) {
-        send(this.ws, agentTurnErrorEvent('Invalid agent request. Review the message and its attachments.'));
+        this.sendTurnError('Invalid agent request. Review the message and its attachments.');
         return;
       }
       event = parsed.data;
@@ -603,9 +318,13 @@ export class OpenCodePanelSession {
     if (event.t === 'close') { this.dispose(); return; }
     if (event.t === 'set-model') return;
     if (event.t === 'set-mode') {
+      if (event.mode === 'turbo' && this.turnInFlight()) {
+        await this.escalateToTurbo();
+        return;
+      }
       if (!this.turnInFlight() && (event.mode === 'auto' || event.mode === 'turbo')) {
         if (event.mode !== this.access) {
-          this.approvalMemory.clear();
+          this.approvals.clearMemory();
           this.grantGeneration += 1;
         }
         this.access = event.mode;
@@ -620,14 +339,14 @@ export class OpenCodePanelSession {
           if (this.turnInFlight()) return;
           this.permissionReview.abort();
           this.permissionReview = new AbortController();
-          this.userRequest = restoreHistoryAttachments(event.text).text;
           this.interrupted = false;
+          this.strayAbortSent = false;
           const modelID = this.model?.profile ?? DEFAULT_HOSTED_AGENT_PROFILE;
-          beginAgentDiagnosticTurn(this.ws, event.telemetryTurnId, {
+          this.beginDiagnosticTurn(event.telemetryTurnId, {
             model: modelID, native_session_id: this.sessionId, permission_mode: this.access,
           });
           this.runtime.beginTurn(event.telemetryTurnId ?? randomUUID(), this.model);
-          for (const translated of this.translator.beginTurn()) send(this.ws, translated);
+          for (const translated of this.translator.beginTurn()) this.send(translated);
           if (event.titleHint) {
             void this.client.session.update({
               ...DATA_REQUEST,
@@ -648,9 +367,10 @@ export class OpenCodePanelSession {
               this.attachmentPreparation = null;
             }
           }
-          if (this.disposed || this.interrupted || preparation.signal.aborted) return;
+          if (this.strayAbort) await this.strayAbort;
+          if (this.closed || this.interrupted || preparation.signal.aborted) return;
           agentDiagnosticStage(this.ws, 'runtime_dispatched');
-          await this.client.session.promptAsync({
+          const dispatch = this.client.session.promptAsync({
             ...DATA_REQUEST,
             path: { id: this.sessionId },
             body: {
@@ -659,6 +379,12 @@ export class OpenCodePanelSession {
               parts: [{ type: 'text', text: event.text }, ...attachments],
             },
           });
+          this.promptDispatch = dispatch;
+          try {
+            await dispatch;
+          } finally {
+            if (this.promptDispatch === dispatch) this.promptDispatch = null;
+          }
           break;
         }
         case 'interrupt':
@@ -667,20 +393,31 @@ export class OpenCodePanelSession {
           this.preparingAttachments?.abort();
           this.interrupted = true;
           this.translator.requestInterrupt();
-          this.pendingPermissions.clear();
-          this.waitingToolPermissions.clear();
+          for (const pending of this.approvals.drain()) {
+            observeAgentPermission(this.ws, {
+              decision: 'card_cancelled',
+              permission_mode: this.access,
+              tool_operation: pending.operation,
+            });
+          }
+          this.clearWaitingToolPermissions();
           this.externalReadTargets.clear();
+          this.runtime.endTurn();
           if (this.attachmentPreparation) await this.attachmentPreparation.catch(() => undefined);
+          if (this.promptDispatch) await this.promptDispatch.catch(() => undefined);
           await this.client.session.abort({ ...DATA_REQUEST, path: { id: this.sessionId } });
-          for (const item of this.translator.endTurnAfterInterrupt()) send(this.ws, item);
+          for (const item of this.translator.endTurnAfterInterrupt()) this.send(item);
           this.runtime.endTurn();
           break;
         case 'permission-reply': {
-          const pending = this.pendingPermissions.get(event.id);
+          if (event.allow && event.switchToTurbo) {
+            await this.escalateToTurbo();
+            break;
+          }
+          const pending = this.approvals.take(event.id);
           if (!pending) return;
-          this.pendingPermissions.delete(event.id);
           observeAgentPermission(this.ws, {
-            decision: event.allow ? 'card_allow' : 'card_deny',
+            decision: !event.allow ? 'card_deny' : event.scope === 'session' ? 'card_allow_session' : 'card_allow',
             permission_mode: this.access, tool_operation: pending.operation,
           });
           const owner = this.permissionReview;
@@ -693,20 +430,20 @@ export class OpenCodePanelSession {
           }
           // The native response may settle after the turn has ended. A
           // mode change or Stop must still invalidate that pending grant.
-          if (!this.disposed && generation === this.grantGeneration && event.allow && event.scope === 'session' && pending.sessionKey) {
-            this.approvalMemory.grant(pending.sessionKey);
+          if (!this.closed && generation === this.grantGeneration && event.allow && event.scope === 'session' && pending.sessionKey) {
+            this.approvals.grant(pending.sessionKey);
           }
           break;
         }
         case 'refresh-skills':
-          send(this.ws, { t: 'skills', skills: [], state: 'empty' });
+          this.send({ t: 'skills', skills: [], state: 'empty' });
           break;
         case 'steer':
-          send(this.ws, { t: 'steer-result', id: event.id, ok: false, message: 'The StashBase Agent queues follow-up prompts.' });
+          this.send({ t: 'steer-result', id: event.id, ok: false, message: 'The StashBase Agent queues follow-up prompts.' });
           break;
       }
     } catch (error) {
-      if (!this.disposed && !(event.t === 'prompt' && (this.interrupted || preparationSignal?.aborted))) this.fail(error, false);
+      if (!this.closed && !(event.t === 'prompt' && (this.interrupted || preparationSignal?.aborted))) this.fail(error, false);
     }
   }
 
@@ -721,37 +458,59 @@ export class OpenCodePanelSession {
       return;
     }
     const operation = agentToolOperation(item.name, item.input);
-    const observe = (decision: Parameters<typeof observeAgentPermission>[1]['decision']) =>
-      observeAgentPermission(this.ws, { decision, permission_mode: this.access, tool_operation: operation });
-    const writeTarget = item.name === 'Edit' || item.name === 'Write' || item.name === 'MultiEdit'
-      ? (item.input.filePath ?? item.input.filepath ?? item.input.file_path ?? item.input.path)
+    const observe = (
+      decision: Parameters<typeof observeAgentPermission>[1]['decision'],
+      reason?: Parameters<typeof observeAgentPermission>[1]['reason'],
+    ) => observeAgentPermission(this.ws, {
+      decision, permission_mode: this.access,
+      ...(reason ? { reason } : {}), tool_operation: operation,
+    });
+    if (item.name.startsWith('stashbase_')) {
+      const tool = item.name.slice('stashbase_'.length);
+      if (isStashbaseWriteTool(tool) && typeof item.input.path === 'string') {
+        const owner = this.permissionReview;
+        if (await isProtectedProjectWriteTarget(item.input.path, this.cwd)) {
+          if (!owner.signal.aborted && this.permissionReview === owner && this.turnInFlight()) {
+            observe('policy_deny', 'protected_dir');
+            await this.replyPermission(item.id, false);
+          }
+          return;
+        }
+        if (owner.signal.aborted || this.permissionReview !== owner || !this.turnInFlight()) return;
+      }
+    }
+    const isExternalPreflight = native?.permission === 'external_directory';
+    const isNativeWrite = item.name === 'Edit' || item.name === 'Write' || item.name === 'MultiEdit';
+    const writeTarget = isNativeWrite
+      ? ((isExternalPreflight ? native?.metadata?.filepath : undefined)
+          ?? item.input.filePath ?? item.input.filepath ?? item.input.file_path ?? item.input.path)
       : undefined;
+    let nativeWriteDecision: 'allow' | 'ask' | 'deny' | null = null;
     if (writeTarget !== undefined) {
       const owner = this.permissionReview;
-      if (await isProtectedProjectWriteTarget(writeTarget, this.cwd)) {
-        if (!owner.signal.aborted && this.permissionReview === owner && this.turnInFlight()) {
-          observe('policy_deny');
-          await this.replyPermission(item.id, false);
-        }
+      nativeWriteDecision = await classifyProjectNativeWrite(writeTarget, this.cwd);
+      if (owner.signal.aborted || this.permissionReview !== owner || !this.turnInFlight()) return;
+      if (nativeWriteDecision === 'deny') {
+        observe('policy_deny', 'protected_dir');
+        await this.replyPermission(item.id, false);
         return;
       }
-      if (owner.signal.aborted || this.permissionReview !== owner || !this.turnInFlight()) return;
     }
     if (this.access === 'turbo') {
       observe('local_allow');
       await this.replyPermission(item.id, true);
       return;
     }
-    // Pinned OpenCode's Read checks external_directory and then asks for Read
-    // before accessing content. Leave the decision to that second gate when
-    // the preflight belongs to the same Read call and exact target.
-    const isExternalPreflight = native?.permission === 'external_directory';
-    if (isExternalPreflight && (item.name === 'Read' || item.name === 'List')) {
+    // Pinned OpenCode's Read and Write/Edit check external_directory and then
+    // ask for the tool permission before touching the file. Leave the decision
+    // to that second gate when the preflight belongs to the same call and exact
+    // target so external file access shows one approval card instead of two.
+    if (isExternalPreflight && (item.name === 'Read' || item.name === 'List' || isNativeWrite)) {
       const metadata = native.metadata ?? {};
       const actual = metadata.filepath;
-      const readPath = item.input.filePath;
-      if (item.name === 'Read' && native.tool?.callID && typeof readPath === 'string' && readPath && typeof actual === 'string') {
-        const requested = isAbsolute(readPath) ? readPath : resolve(this.cwd, readPath);
+      const requestedRaw = item.input.filePath ?? item.input.filepath ?? item.input.file_path ?? item.input.path;
+      if ((item.name === 'Read' || isNativeWrite) && native.tool?.callID && typeof requestedRaw === 'string' && requestedRaw && typeof actual === 'string') {
+        const requested = isAbsolute(requestedRaw) ? requestedRaw : resolve(this.cwd, requestedRaw);
         const owner = this.permissionReview;
         let samePath = process.platform === 'win32'
           ? requested.replaceAll('\\', '/') === actual.replaceAll('\\', '/')
@@ -761,14 +520,38 @@ export class OpenCodePanelSession {
           try { samePath = await filesystemPath.sameExistingPathAsync(requested, actual); }
           catch { /* An unverified alias still needs confirmation. */ }
         }
-        if (owner.signal.aborted || this.permissionReview !== owner || this.disposed || !this.turnInFlight()) return;
+        if (owner.signal.aborted || this.permissionReview !== owner || this.closed || !this.turnInFlight()) return;
         if (samePath) {
-          this.externalReadTargets.set(item.toolUseId, actual);
+          if (isNativeWrite) {
+            this.externalWriteTargets.set(item.toolUseId, actual);
+          } else {
+            this.externalReadTargets.set(item.toolUseId, actual);
+          }
           await this.replyPermission(item.id, true);
           return;
         }
       }
       item = { ...item, input: metadata };
+    }
+    const externalWriteTarget = isNativeWrite && (native?.permission === 'edit' || native?.permission === 'write')
+      ? this.externalWriteTargets.get(item.toolUseId)
+      : undefined;
+    if (externalWriteTarget) {
+      this.externalWriteTargets.delete(item.toolUseId);
+      const owner = this.permissionReview;
+      if (await isProtectedProjectWriteTarget(externalWriteTarget, this.cwd)) {
+        if (!owner.signal.aborted && this.permissionReview === owner && this.turnInFlight()) {
+          observe('policy_deny', 'protected_dir');
+          await this.replyPermission(item.id, false);
+        }
+        return;
+      }
+      if (owner.signal.aborted || this.permissionReview !== owner || !this.turnInFlight()) return;
+      item = { ...item, input: { ...item.input, filePath: externalWriteTarget } };
+    } else if (isNativeWrite && !isExternalPreflight && nativeWriteDecision === 'allow') {
+      observe('local_allow');
+      await this.replyPermission(item.id, true);
+      return;
     }
     const externalReadTarget = native?.permission === 'read' && item.name === 'Read'
       ? this.externalReadTargets.get(item.toolUseId) : undefined;
@@ -799,7 +582,7 @@ export class OpenCodePanelSession {
       return;
     }
     const sessionKey = opencodeSessionApprovalKey(item, this.cwd);
-    if (this.approvalMemory.isAllowed(sessionKey)) {
+    if (this.approvals.isAllowed(sessionKey)) {
       observe('local_allow');
       await this.replyPermission(item.id, true);
       return;
@@ -807,18 +590,29 @@ export class OpenCodePanelSession {
     if (this.access === 'auto') {
       const review = this.permissionReview;
       const decision = await reviewDefaultAgentPermission({
-        name: item.name, input: item.input, project: this.cwd, userRequest: this.userRequest,
-      }, (messages, signal) => this.runtime.complete(this.model ?? { profile: DEFAULT_HOSTED_AGENT_PROFILE }, messages, signal), review.signal);
-      if (decision === 'cancelled' || review.signal.aborted || this.permissionReview !== review || this.disposed || !this.turnInFlight()) return;
-      if (decision !== 'card_shown') observe(decision);
-      if (decision === 'local_allow' || decision === 'review_allow') {
+        name: item.name, input: item.input, project: this.cwd,
+      }, review.signal);
+      if (decision === 'cancelled' || review.signal.aborted || this.permissionReview !== review || this.closed || !this.turnInFlight()) return;
+      if (decision === 'local_allow') {
+        observe(decision);
         await this.replyPermission(item.id, true);
         return;
       }
     }
-    this.pendingPermissions.set(item.id, { sessionKey, operation });
-    observe('card_shown');
-    send(this.ws, sessionKey ? { ...item, approvalScopes: ['session'] } : item);
+    if (this.isTurbo()) {
+      observe('local_allow');
+      await this.replyPermission(item.id, true);
+      return;
+    }
+    this.approvals.add(item.id, { id: item.id, sessionKey, operation });
+    const cardReason = item.name === 'Bash' ? 'command' as const
+      : item.name === 'WebFetch' ? 'network' as const
+        : isNativeWrite ? 'write' as const
+          : item.name.startsWith('stashbase_') ? 'mcp_tool' as const
+            : isExternalPreflight || externalReadTarget ? 'outside_project' as const
+              : ['Read', 'List', 'Glob', 'Grep'].includes(item.name) ? 'sensitive_read' as const : 'other' as const;
+    observe('card_shown', cardReason);
+    this.send(sessionKey ? { ...item, approvalScopes: ['session'] } : item);
   }
 
   private async replyPermission(id: string, allow: boolean): Promise<void> {
@@ -831,23 +625,49 @@ export class OpenCodePanelSession {
   }
 
   private fail(error: unknown, terminal: boolean): void {
-    if (this.disposed) return;
+    if (this.closed) return;
     this.grantGeneration += 1;
     this.permissionReview.abort();
-    this.pendingPermissions.clear();
+    this.approvals.clear();
     this.seenPermissions.clear();
-    this.waitingToolPermissions.clear();
+    this.clearWaitingToolPermissions();
     this.externalReadTargets.clear();
+    this.externalWriteTargets.clear();
     const message = errorMessage(error);
-    reportAgentRuntimeError('stashbase', agentTurnErrorEvent(message), this.ws, error);
-    if (this.ws.readyState === this.ws.OPEN) this.ws.send(JSON.stringify(agentTurnErrorEvent(message)));
+    this.sendTurnError(message, error);
     this.runtime.endTurn();
     if (terminal) {
-      send(this.ws, agentSessionExitEvent(message));
-      this.dispose();
+      this.finish(message);
     } else {
-      for (const event of this.translator.endTurnWithError()) send(this.ws, event);
+      for (const event of this.translator.endTurnWithError()) this.send(event);
     }
+  }
+
+  private deferToolPermission(
+    permission: Extract<AgentServerEvent, { t: 'permission' }>,
+    native?: EventPermissionAsked['properties'],
+  ): void {
+    const existing = this.waitingToolPermissions.get(permission.id);
+    if (existing) clearTimeout(existing.timer);
+    const timer = setTimeout(() => {
+      const pending = this.waitingToolPermissions.get(permission.id);
+      if (!pending) return;
+      this.waitingToolPermissions.delete(permission.id);
+      if (this.closed || this.interrupted || !this.turnInFlight()) return;
+      log.warn(`OpenCode permission ${permission.id} (${permission.name}) waited ${WAITING_TOOL_PERMISSION_TIMEOUT_MS}ms without tool arguments; proceeding without waiting.`);
+      void this.handlePermission(pending.permission, pending.native).catch((error: unknown) => {
+        if (!this.abort.signal.aborted) this.fail(error, false);
+      });
+    }, WAITING_TOOL_PERMISSION_TIMEOUT_MS);
+    timer.unref?.();
+    this.waitingToolPermissions.set(permission.id, { permission, native, timer });
+  }
+
+  private clearWaitingToolPermissions(): void {
+    for (const entry of this.waitingToolPermissions.values()) {
+      clearTimeout(entry.timer);
+    }
+    this.waitingToolPermissions.clear();
   }
 }
 
@@ -857,17 +677,10 @@ function opencodeSessionApprovalKey(
   item: Pick<Extract<AgentServerEvent, { t: 'permission' }>, 'name' | 'input'>,
   cwd: string,
 ): SessionApprovalKey | null {
-  if (item.name === 'stashbase_create_project' || item.name === 'stashbase_reindex' || item.name === 'AskUserQuestion') {
-    return null;
-  }
-  if (item.name === 'stashbase_move_file') {
-    return [item.input.path, item.input.new_path].every((value) =>
-      typeof value === 'string' && isAbsolute(value) && isPathWithinWorkspace(value, cwd),
-    ) ? { kind: 'project-moves' } : null;
-  }
-  if (item.name === 'stashbase_delete_file') {
-    return typeof item.input.path === 'string' && isAbsolute(item.input.path) && isPathWithinWorkspace(item.input.path, cwd)
-      ? { kind: 'project-deletes' } : null;
+  if (item.name === 'AskUserQuestion' || isAgentQuestionToolCall(item.name, item.input)) return null;
+  if (item.name.startsWith('stashbase_')) {
+    const stashbaseKey = stashbaseToolSessionKey(item.name.slice('stashbase_'.length), item.input, cwd, true);
+    if (stashbaseKey !== undefined) return stashbaseKey;
   }
   if (item.name === 'Bash') {
     return commandSessionKey(item.input.command);
@@ -878,18 +691,11 @@ function opencodeSessionApprovalKey(
   }
   if (['Read', 'List', 'Glob', 'Grep', 'external_directory'].includes(item.name)) {
     const raw = item.input.filePath ?? item.input.filepath ?? item.input.file_path ?? item.input.path ?? item.input.directory ?? item.input.parentDir;
-    if (typeof raw !== 'string' || !raw.trim()) return null;
-    const abs = isAbsolute(raw) ? raw : resolve(cwd, raw);
-    if (isSensitiveAgentReadPath(abs)) return { kind: 'sensitive-read', path: abs };
     const isDir = item.name === 'List' || item.name === 'Glob' || item.name === 'Grep' || item.name === 'external_directory' && item.input.parentDir === raw;
-    const dir = externalDirectoryScope(abs, cwd, isDir);
-    return dir ? { kind: 'external-read', dir } : null;
+    return fileReadSessionKey(raw, cwd, isDir);
   }
-  if (item.name === 'Edit' || item.name === 'Write') {
-    const raw = item.input.filePath ?? item.input.filepath ?? item.input.file_path ?? item.input.path;
-    if (typeof raw !== 'string' || !raw.trim()) return null;
-    const dir = externalDirectoryScope(raw, cwd, false);
-    return dir ? { kind: 'external-write', dir } : null;
+  if (item.name === 'Edit' || item.name === 'Write' || item.name === 'MultiEdit') {
+    return fileWriteSessionKey(item.input.filePath ?? item.input.filepath ?? item.input.file_path ?? item.input.path, cwd);
   }
   return { kind: 'tool', name: item.name };
 }
@@ -908,173 +714,4 @@ export function killOpenCodeSessionsForFolder(folder: string): void {
   sessions.killFolder(folder);
   void discardWarmOpenCodeForFolder(folder)
     .catch((error: unknown) => log.warn('Could not retire the project\'s spare agent runtime.', error));
-}
-
-export function openCodeSessionHasContent(
-  session: Pick<Session, 'title'>,
-  messageCount: number,
-): boolean {
-  return session.title !== 'New Chat' || messageCount > 0;
-}
-
-function sessionInfo(session: Session, hasContent = session.title !== 'New Chat'): SessionInfo {
-  return {
-    id: session.id,
-    title: session.title,
-    lastModified: session.time.updated,
-    hasContent,
-    cwd: session.directory,
-  };
-}
-
-function textOf(parts: Part[], type: 'text' | 'reasoning'): string {
-  return parts.filter((part): part is Extract<Part, { type: typeof type }> => part.type === type)
-    .map((part) => part.text)
-    .join('');
-}
-
-/** One stored message as transcript blocks. A prompt's generated context
- * suffixes return to chips, as they do for the other runtimes' history. */
-export function blocksForMessage(info: Message, parts: Part[]): SessionBlock[] {
-  const blocks: SessionBlock[] = [];
-  if (info.role === 'user') {
-    const restored = restoreHistoryAttachments(textOf(parts.filter((part) => part.type !== 'text' || !part.synthetic), 'text'));
-    for (const part of parts) {
-      if (part.type !== 'file' || part.source?.type !== 'file') continue;
-      const reference = part.source.path;
-      if (!isTransientAttachmentPath(reference) || restored.attachments.some(item => item.path === reference)) continue;
-      restored.attachments.push(historyImageAttachment(reference) ?? { path: reference, name: part.filename ?? reference.split(/[\\/]/).at(-1)! });
-    }
-    if (restored.text || restored.attachments.length) {
-      blocks.push({
-        kind: 'user',
-        id: info.id,
-        text: restored.text,
-        ...(restored.attachments.length ? { attachments: restored.attachments } : {}),
-      });
-    }
-    return blocks;
-  }
-  if (info.role === 'assistant' && info.summary) return blocks;
-  const reasoning = textOf(parts, 'reasoning');
-  if (reasoning) blocks.push({ kind: 'thinking', id: `${info.id}:reasoning`, text: reasoning });
-  const text = textOf(parts, 'text');
-  if (text) blocks.push({ kind: 'assistant', id: `${info.id}:text`, text });
-  for (const part of parts) {
-    if (part.type !== 'tool' || part.state.status === 'pending' || part.state.status === 'running') continue;
-    blocks.push({
-      kind: 'tool',
-      id: part.callID,
-      name: normalizeOpenCodeToolName(part.tool),
-      input: part.state.input,
-      status: part.state.status === 'error'
-        ? info.error?.name === 'MessageAbortedError' && part.state.error === 'Tool execution aborted' ? 'cancelled' : 'error'
-        : 'done',
-      result: part.state.status === 'error' ? part.state.error : part.state.output,
-    });
-  }
-  return blocks;
-}
-
-function blocksForDiffs(diffs: FileDiff[]): SessionBlock[] {
-  return diffs.map((diff, index) => ({
-    kind: 'tool',
-    id: `diff:history:${index}:${diff.file}`,
-    name: 'FileDiff',
-    input: {
-      path: diff.file,
-      before: diff.before,
-      after: diff.after,
-      additions: diff.additions,
-      deletions: diff.deletions,
-    },
-    status: 'done',
-  }));
-}
-
-async function sessionBlocks(
-  client: Awaited<ReturnType<typeof openCodeClient>>,
-  id: string,
-): Promise<SessionBlock[]> {
-  const [messages, diffs] = await Promise.all([
-    client.session.messages({ ...DATA_REQUEST, path: { id } }),
-    client.session.diff({ ...DATA_REQUEST, path: { id } }),
-  ]);
-  return [
-    ...messages.data.flatMap((message) => blocksForMessage(message.info, message.parts)),
-    ...blocksForDiffs(diffs.data),
-  ];
-}
-
-async function clientFor(folder: string, retryStartup = false) {
-  if (!folder) throw new Error('Open a project before reading chat history.');
-  const cwd = folder;
-  return { client: await openCodeClient(cwd, retryStartup), cwd };
-}
-
-async function assertSessionInScope(
-  client: Awaited<ReturnType<typeof openCodeClient>>,
-  id: string,
-  cwd: string,
-): Promise<Session> {
-  const response = await client.session.get({ ...DATA_REQUEST, path: { id } });
-  if (!filesystemPath.equal(response.data.directory, cwd)) {
-    throw new Error('The OpenCode session does not belong to this Chat scope.');
-  }
-  return response.data;
-}
-
-export function openCodeHistoryActions(): AgentHistoryActions {
-  return {
-    async list(folder) {
-      const { client, cwd } = await clientFor(folder, true);
-      const list = await client.session.list(DATA_REQUEST);
-      return Promise.all(
-        list.data
-          .filter((session) => filesystemPath.equal(session.directory, cwd))
-          .map(async (session) => {
-            if (session.title !== 'New Chat') return sessionInfo(session, true);
-            try {
-              const messages = await client.session.messages({
-                ...DATA_REQUEST,
-                path: { id: session.id },
-              });
-              return sessionInfo(
-                session,
-                openCodeSessionHasContent(session, messages.data.length),
-              );
-            } catch {
-              // A failed content probe must not hide a potentially valuable
-              // conversation. Keep it visible until a later listing resolves.
-              return sessionInfo(session, true);
-            }
-          }),
-      );
-    },
-    async messages(id, folder) {
-      const { client, cwd } = await clientFor(folder);
-      await assertSessionInScope(client, id, cwd);
-      return sessionBlocks(client, id);
-    },
-    async replay(id, folder) {
-      const { client, cwd } = await clientFor(folder);
-      await assertSessionInScope(client, id, cwd);
-      return {
-        protocol: 2,
-        messages: await sessionBlocks(client, id),
-        effort: null,
-      };
-    },
-    async rename(id, title, folder) {
-      const { client, cwd } = await clientFor(folder);
-      await assertSessionInScope(client, id, cwd);
-      const updated = await client.session.update({ ...DATA_REQUEST, path: { id }, body: { title } });
-      return sessionInfo(updated.data, true);
-    },
-    async remove(id, folder) {
-      const { client, cwd } = await clientFor(folder);
-      await assertSessionInScope(client, id, cwd);
-      await client.session.delete({ ...DATA_REQUEST, path: { id } });
-    },
-  };
 }

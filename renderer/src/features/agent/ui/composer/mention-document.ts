@@ -8,8 +8,11 @@ import { isolateHistory } from '@codemirror/commands';
 import { Transaction, type StateEffect } from '@codemirror/state';
 import type { EditorView } from '@codemirror/view';
 
+import { findMentionTokenRuns } from '@/features/agent/domain/context';
+
 import {
   addMention,
+  literalPrefixes,
   MENTION,
   mentionField,
   removeMention,
@@ -71,34 +74,12 @@ export function deleteMentionSelection(view: EditorView, backward: boolean) {
   return true;
 }
 
-function escapeRegExp(value: string): string {
-  return value.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&');
-}
-
 /** `@path` runs in plain text, for every known path, left to right. */
 export function chipRuns(
   text: string,
   paths: readonly string[],
 ): Array<{ from: number; path: string; to: number }> {
-  const runs: Array<{ from: number; path: string; to: number }> = [];
-  for (const path of paths) {
-    const pattern = new RegExp(`(^|\\s)@${escapeRegExp(path)}(?=$|\\s)`, 'gu');
-    let match: RegExpExecArray | null;
-    while ((match = pattern.exec(text))) {
-      const from = match.index + (match[1]?.length ?? 0);
-      runs.push({ from, path, to: from + 1 + path.length });
-    }
-  }
-  runs.sort((a, b) => a.from - b.from || b.to - a.to);
-  // Overlapping runs keep the earliest, longest one.
-  const kept: typeof runs = [];
-  let coveredTo = -1;
-  for (const run of runs) {
-    if (run.from < coveredTo) continue;
-    kept.push(run);
-    coveredTo = run.to;
-  }
-  return kept;
+  return findMentionTokenRuns(text, paths);
 }
 
 /** Replace the whole document with `text`, chipping the known paths. The
@@ -163,7 +144,8 @@ export function projectSkill(view: EditorView, skill: { label: string } | null) 
 
 /** Chip `@path` runs still sitting as plain text in the live document. */
 export function chipInPlace(view: EditorView, paths: readonly string[]) {
-  const runs = chipRuns(view.state.doc.toString(), paths);
+  const literal = view.state.field(literalPrefixes);
+  const runs = chipRuns(view.state.doc.toString(), paths).filter((run) => !literal.has(run.from));
   if (runs.length === 0) return;
   // Right to left, so earlier offsets survive each replacement; effect
   // positions are in the post-change document.

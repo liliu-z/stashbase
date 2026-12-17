@@ -41,17 +41,17 @@ describe('Agent workspace', () => {
         name: 'Bash',
         title: 'Allow Antigravity to run this command?',
         input: { command: 'pwd && ls' },
-        approvalScopes: ['session-commands'],
+        approvalScopes: ['session'],
       });
     });
-    expect(screen.getByText(/Session approval allows all commands/u)).not.toBeNull();
     expect(screen.queryByRole('button', { name: 'Always allow' })).toBeNull();
-    await userEvent.click(screen.getByRole('button', { name: 'Allow all commands this session' }));
+    await userEvent.click(screen.getByRole('button', { name: 'More allow options' }));
+    await userEvent.click(await screen.findByRole('menuitem', { name: /Allow in chat/u }));
     expect(sent.at(-1)).toEqual({
       kind: 'reply-permission',
       id: 'command-approval',
       allow: true,
-      scope: 'session-commands',
+      scope: 'session',
       always: null,
       answers: null,
     });
@@ -279,7 +279,9 @@ describe('Agent workspace', () => {
       });
     });
     expect(screen.getByRole('heading', { name: 'Run this command?' })).not.toBeNull();
-    await userEvent.click(screen.getByRole('button', { name: 'Allow for this chat' }));
+    await userEvent.click(screen.getByRole('button', { name: 'More allow options' }));
+    await userEvent.click(await screen.findByRole('menuitem', { name: /Allow in chat/u }));
+    await waitFor(() => expect(screen.queryByRole('menu')).toBeNull());
     expect(sent.at(-1)).toEqual({
       allow: true,
       always: null,
@@ -300,7 +302,9 @@ describe('Agent workspace', () => {
         approvalScopes: ['session', 'always'],
       }),
     );
-    await userEvent.click(screen.getByRole('button', { name: 'Always allow' }));
+    await userEvent.click(screen.getByRole('button', { name: 'More allow options' }));
+    await userEvent.click(await screen.findByRole('menuitem', { name: /Always allow/u }));
+    await waitFor(() => expect(screen.queryByRole('menu')).toBeNull());
     expect(sent.at(-1)).toEqual({
       kind: 'reply-permission',
       id: 'permission-2',
@@ -310,17 +314,61 @@ describe('Agent workspace', () => {
       scope: 'always',
     });
 
+    // While a turn is running in Auto, Composer allows escalating to Turbo mid-run.
     expect(
       screen.getByRole('button', { name: /Permission mode: Auto/u }).hasAttribute('disabled'),
-    ).toBe(true);
-    act(() => listeners[0]?.onEvent({ kind: 'turn-ended', isError: false }));
+    ).toBe(false);
     await userEvent.click(screen.getByRole('button', { name: /Permission mode: Auto/u }));
     await userEvent.click(
       await screen.findByRole('menuitemradio', {
-        name: 'Turbo. Runs without asking for approval or sandbox prompts. Protected directories stay blocked',
+        name: 'Turbo. Runs without asking. Remembered for this project.',
       }),
     );
     expect(sent.at(-1)).toEqual({ kind: 'set-access-mode', mode: 'turbo' });
+    // Once in Turbo while busy, the picker stays disabled until the turn finishes.
+    expect(
+      screen.getByRole('button', { name: /Permission mode: Turbo/u }).hasAttribute('disabled'),
+    ).toBe(true);
+    act(() => listeners[0]?.onEvent({ kind: 'turn-ended', isError: false }));
+
+    act(() => {
+      runtime.activeSession().setAccessMode('auto');
+      listeners[0]?.onEvent({ kind: 'turn-started' });
+      listeners[0]?.onEvent({
+        kind: 'permission-requested',
+        id: 'permission-3',
+        toolUseId: 'tool-3',
+        name: 'Bash',
+        title: null,
+        input: { command: 'npm run build' },
+        approvalScopes: ['session'],
+      });
+      listeners[0]?.onEvent({
+        kind: 'permission-requested',
+        id: 'permission-4',
+        toolUseId: 'tool-4',
+        name: 'Bash',
+        title: null,
+        input: { command: 'npm test' },
+        approvalScopes: ['session'],
+      });
+    });
+    const turboButtons = screen.getAllByRole('button', { name: 'Never ask (Turbo)' });
+    expect(turboButtons).toHaveLength(2);
+    const [firstTurbo] = turboButtons;
+    expect(firstTurbo).toBeDefined();
+    if (firstTurbo) await userEvent.click(firstTurbo);
+    expect(sent.at(-1)).toEqual({
+      kind: 'reply-permission',
+      id: 'permission-3',
+      allow: true,
+      always: null,
+      answers: null,
+      switchToTurbo: true,
+    });
+    expect(runtime.activeSession().store.getState().accessMode).toBe('turbo');
+    expect(screen.getByRole('button', { name: /Permission mode: Turbo/u })).not.toBeNull();
+    expect(screen.queryByRole('button', { name: 'Never ask (Turbo)' })).toBeNull();
   });
 
   it('names the remembered default model and level before any session exists', async () => {
@@ -364,9 +412,7 @@ describe('Agent workspace', () => {
     await userEvent.click(screen.getByRole('button', { name: /^Permission mode: Turbo\./u }));
     expect(
       (await screen.findAllByRole('menuitemradio')).map((row) => row.getAttribute('aria-label')),
-    ).toEqual([
-      'Turbo. Runs without asking for approval. Protected directories (.git, .stashbase) stay blocked',
-    ]);
+    ).toEqual(['Turbo. Runs without asking. Remembered for this project.']);
   });
 
   it('takes the latest prompt back into the composer from its edit control', async () => {

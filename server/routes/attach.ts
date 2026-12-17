@@ -9,7 +9,6 @@
 import express from 'express';
 import multer from 'multer';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import { Transform } from 'node:stream';
@@ -19,6 +18,18 @@ import { filesystemPath } from '../filesystem-path.ts';
 import { isProjectFolderRemovalInProgress, registeredFolderRoots } from '../folder.ts';
 import { ensurePrivateTempDir, sanitizeFilename } from '../file-paths.ts';
 import { errorMessage, logger } from '../log.ts';
+import {
+  attachRoot,
+  isAttachmentBatchLive,
+  markAttachmentBatchLive,
+  recordUploadedAttachments,
+  transientAttachmentPreviewPath,
+} from '../transient-attachments.ts';
+
+export {
+  attachRoot,
+  transientAttachmentPreviewPath,
+};
 
 const log = logger('routes/attach');
 
@@ -105,33 +116,6 @@ function attachmentParser(maxBatchBytes: number) {
 }
 
 const ATTACHMENT_MAX_AGE_MS = 24 * 60 * 60_000;
-// Drafts, queues and retries can retain these files for the entire server
-// lifetime. Age is only a cleanup policy for batches from previous processes.
-const liveBatches = new Set<string>();
-const uploadedFiles = new Map<string, { folder: string; digest: string }>();
-
-/** A path is a local opaque attachment reference, never permission to read an
- * arbitrary file. Only this process's uploads in the submitted project qualify. */
-export async function readSubmittedAttachment(candidate: string, folder: string, signal: AbortSignal): Promise<Buffer> {
-  const record = uploadedFiles.get(candidate);
-  if (!record?.folder || !filesystemPath.equal(record.folder, folder)) {
-    throw new Error('Attachment unavailable in this project. Reattach it before sending.');
-  }
-  const safe = transientAttachmentPreviewPath(candidate);
-  if (!safe) throw new Error('Attachment unavailable. Reattach it before sending.');
-  const stat = await fs.promises.stat(safe);
-  if (stat.size > 8 * 1024 * 1024) throw new Error('The StashBase Agent accepts up to 8 MiB of attachments per message. Put larger files in your project folder so the agent can read them in sections.');
-  const bytes = await fs.promises.readFile(safe, { signal });
-  if (createHash('sha256').update(bytes).digest('hex') !== record.digest) {
-    throw new Error('Attachment changed. Reattach it before sending.');
-  }
-  return bytes;
-}
-
-/** Root for transient attachment files, outside any folder. */
-export function attachRoot(): string {
-  return path.join(os.tmpdir(), 'stashbase-attachments');
-}
 
 /** Create the shared transient root privately, and never follow a pre-existing
  * symlink at that location. */
@@ -141,40 +125,6 @@ function ensureAttachmentRoot(): string | null {
   } catch {
     return null;
   }
-}
-
-/** Only files created by this route may be read back for a restored chat
- * preview. This deliberately rejects arbitrary local paths from a session
- * transcript. */
-export function isTransientAttachmentPath(candidate: string): boolean {
-  const root = path.resolve(attachRoot());
-  const relative = path.relative(root, path.resolve(candidate));
-  return Boolean(relative) && !relative.startsWith(`..${path.sep}`) && relative !== '..' && !path.isAbsolute(relative);
-}
-
-/** Resolve a preview target only after proving that its real filesystem path
- * remains inside the real attachment root. This blocks transcript-provided
- * paths that enter the temp tree through a symlink and point elsewhere. */
-export function transientAttachmentPreviewPath(candidate: string): string | null {
-  if (!isTransientAttachmentPath(candidate)) return null;
-  try {
-    const root = attachRoot();
-    const rootStat = fs.lstatSync(root);
-    if (!rootStat.isDirectory() || rootStat.isSymbolicLink()) return null;
-    const realRoot = fs.realpathSync(root);
-    const realCandidate = fs.realpathSync(candidate);
-    const relative = path.relative(realRoot, realCandidate);
-    if (!relative || relative.startsWith(`..${path.sep}`) || relative === '..' || path.isAbsolute(relative)) return null;
-    return fs.statSync(realCandidate).isFile() ? realCandidate : null;
-  } catch {
-    return null;
-  }
-}
-
-/** Relative renderer URL for a transient image. The route validates the path
- * again when it is fetched. */
-export function transientAttachmentPreviewUrl(filePath: string): string {
-  return `/api/agent/attachment-preview?path=${encodeURIComponent(filePath)}`;
 }
 
 function safeAttachmentName(original: string): string {
@@ -201,7 +151,7 @@ export function cleanupStaleAttachments(root = attachRoot(), maxAgeMs = ATTACHME
       continue;
     }
     if (!entry.isDirectory()) continue;
-    if (liveBatches.has(abs)) continue;
+    if (isAttachmentBatchLive(abs)) continue;
     try {
       const st = fs.statSync(abs);
       if (now - st.mtimeMs > maxAgeMs) fs.rmSync(abs, { recursive: true, force: true });
@@ -338,8 +288,8 @@ async function publishAttachmentBatch(req: express.Request, res: express.Respons
     res.json({ files: out });
     if (published.size) {
       keepBatch = true;
-      liveBatches.add(directory);
-      for (const [target, digest] of published) uploadedFiles.set(target, { folder, digest });
+      markAttachmentBatchLive(directory);
+      recordUploadedAttachments(folder, published);
     }
   } catch (err: unknown) {
     if (!res.headersSent && !res.destroyed) res.status(500).json({ error: errorMessage(err) });

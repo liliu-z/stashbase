@@ -6,6 +6,8 @@
  * the daemon's own status shape.
  */
 
+import type { PreparationPause } from '@/shared/domain/folder-index-status';
+
 export type IndexNoticeAction = 'dismiss-warning' | 'retry-index';
 
 export interface IndexNotice {
@@ -32,38 +34,25 @@ export interface PreparationCounts {
 }
 
 export interface PreparationReadinessLine {
+  readonly actionLabel?: string;
   readonly detail: string;
   readonly title: string;
   readonly tone: 'attention' | 'progress';
 }
 
-function plural(count: number, noun: string): string {
-  return `${count} ${count === 1 ? noun : `${noun}s`}`;
-}
-
-/** The Task 43 search line: only preparation. */
+/** Search stays quiet about internal extraction failures and progress; it only
+ *  surfaces a recovery button when the reader explicitly skipped a large
+ *  project's background preparation. */
 export function preparationReadinessLine(
-  counts: PreparationCounts,
-  readyCount: number,
+  _counts: PreparationCounts,
+  _readyCount: number,
+  pause: PreparationPause | null = null,
 ): PreparationReadinessLine | null {
-  if (counts.failed > 0 || counts.cancelled > 0) {
-    const parts = [
-      counts.failed > 0 ? `${counts.failed} failed` : null,
-      counts.cancelled > 0 ? `${counts.cancelled} cancelled` : null,
-    ].filter((part): part is string => part !== null);
+  if (pause?.reason === 'on_demand_skipped') {
     return {
-      detail: `${parts.join(' · ')}. Open a file to retry it.`,
-      title:
-        counts.failed > 0
-          ? 'Some files could not be prepared for search.'
-          : 'Some file preparation was cancelled.',
-      tone: 'attention',
-    };
-  }
-  if (counts.pending > 0) {
-    return {
-      detail: `${plural(readyCount, 'file')} ready to search. ${counts.pending} still being prepared.`,
-      title: 'Preparing text for search',
+      actionLabel: 'Prepare all',
+      detail: `${pause.remainingCount.toLocaleString('en-US')} PDF and Word files are only prepared when opened.`,
+      title: 'Background preparation skipped',
       tone: 'progress',
     };
   }

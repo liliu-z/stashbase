@@ -1,6 +1,7 @@
 import type { Meta, StoryObj } from '@storybook/react-vite';
 
 import type { AgentTranscriptBlock } from '@/features/agent/domain/session';
+import { EXTREME_CONTENT } from '@/test/fixtures/extreme-content';
 
 import { AgentTranscript } from './transcript';
 
@@ -89,4 +90,34 @@ export const AntigravityCitations: Story = {
         : null,
     onOpenSource: () => {},
   },
+};
+
+/** 320px narrow transcript with unspaced URLs, long error paths, and extreme
+ *  filenames: error text wraps and file-change actions stay reachable. */
+export const ExtremeContentNarrow: Story = {
+  args: {
+    blocks: [
+      { id: 'extreme-prompt', kind: 'user', text: EXTREME_CONTENT.overlongSummary },
+      {
+        id: 'extreme-error',
+        kind: 'error',
+        retryablePrompt: 'Retry',
+        text: EXTREME_CONTENT.overlongError,
+      },
+      {
+        id: 'extreme-files',
+        kind: 'turn-changes',
+        turnId: 'extreme-turn',
+        files: [
+          {
+            path: `/project/${EXTREME_CONTENT.deepNestedFilePath}`,
+            change: 'edited',
+            additions: 14,
+            deletions: 2,
+          },
+        ],
+      },
+    ],
+  },
+  parameters: { fluidCanvas: { width: '20rem', minHeight: '25rem' } },
 };

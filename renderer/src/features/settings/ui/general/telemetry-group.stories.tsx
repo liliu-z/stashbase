@@ -2,7 +2,7 @@ import type { Meta, StoryObj } from '@storybook/react-vite';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { useState } from 'react';
 
-import type { TelemetryPort } from '@/features/settings/application/telemetry-port';
+import type { TelemetryPort } from '@/features/settings/application/ports';
 
 import { GeneralPanel } from './general-panel';
 

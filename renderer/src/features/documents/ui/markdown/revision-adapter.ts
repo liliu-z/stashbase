@@ -65,6 +65,10 @@ function pendingIn(view: EditorView): number {
 }
 
 export interface RevisionSurface {
+  /** True once the reader has explicitly kept (rejected) at least one change
+   *  in the current review, meaning Undo all cannot replace the whole file
+   *  with the pre-turn source verbatim. */
+  hasKeptChanges(): boolean;
   /** Takes every change still pending, which edits the document and so runs
    *  through the ordinary dirty and autosave path. */
   undoAll(): void;
@@ -90,8 +94,20 @@ export function attachRevisionReview(
    *  A plain number could not: zero is also what the watcher last sent before
    *  any review existed. */
   let lastReported: number | null = 0;
-  const publish = (view: EditorView) => {
+  let keptAny = false;
+  let reviewOpen = false;
+  const publish = (view: EditorView, previousDoc?: EditorView['state']['doc']) => {
     const pending = pendingIn(view);
+    if (
+      reviewOpen &&
+      lastReported !== null &&
+      pending < lastReported &&
+      previousDoc !== undefined &&
+      previousDoc.eq(view.state.doc)
+    ) {
+      keptAny = true;
+    }
+    if (pending === 0) reviewOpen = false;
     if (pending === lastReported) return;
     lastReported = pending;
     reportPending(pending);
@@ -120,7 +136,7 @@ export function attachRevisionReview(
             key: pendingWatchKey,
             view: (view) => {
               publish(view);
-              return { update: publish };
+              return { update: (updated, previous) => publish(updated, previous.doc) };
             },
           }),
       ),
@@ -134,10 +150,17 @@ export function attachRevisionReview(
   const pendingNow = () => editor.editor.action((context) => pendingIn(context.get(editorViewCtx)));
 
   return {
+    hasKeptChanges: () => keptAny,
     undoAll: () => run(acceptAllDiffsCmd),
-    clear: () => run(clearDiffReviewCmd),
+    clear: () => {
+      reviewOpen = false;
+      keptAny = false;
+      run(clearDiffReviewCmd);
+    },
     start: (beforeBody) => {
       lastReported = null;
+      keptAny = false;
+      reviewOpen = true;
       run(startDiffReviewCmd, beforeBody);
       // A proposal that parses to the document it revises opens a review with
       // nothing in it, and upstream's start returns before the auto-deactivate
@@ -148,7 +171,10 @@ export function attachRevisionReview(
       // one document has many spellings, so neither of them can see this
       // coming. Here is where both the proposal and the count it produced are
       // known, so here is where it ends.
-      if (pendingNow() === 0) run(clearDiffReviewCmd);
+      if (pendingNow() === 0) {
+        reviewOpen = false;
+        run(clearDiffReviewCmd);
+      }
     },
   };
 }

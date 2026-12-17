@@ -16,7 +16,7 @@ import os from 'node:os';
 import path from 'node:path';
 
 import { isExternalFileViewerFormat, type ViewerFormat } from '../shared/file-formats.ts';
-import type { GenericFilePreview } from '../shared/project-files.ts';
+import type { GenericFilePreview, SpreadsheetView } from '../shared/project-files.ts';
 import type { ExternalFileOpenResult } from '../shared/protocols/http/external-files.ts';
 import { MAX_TEXT_READ_BYTES, readFileBytesBoundedAsync } from './active-file-operations.ts';
 import { writeFileAtomic, writeFileAtomicAsync } from './atomic-write.ts';
@@ -323,13 +323,13 @@ export async function readExternalTextAsync(grant: ExternalFileGrant): Promise<E
 }
 
 /** The bounded read-only text a generic file shows, keyed by its dropped path. */
-export async function readExternalGenericPreviewAsync(grant: ExternalFileGrant, signal?: AbortSignal): Promise<GenericFilePreview | null> {
+export async function readExternalGenericPreviewAsync(grant: ExternalFileGrant, signal?: AbortSignal, view?: SpreadsheetView): Promise<GenericFilePreview | null> {
   const target = await resolveExternalFileAsync(grant);
   if (!target) return null;
   const stat = await fs.promises.stat(target);
   if (stat.size > MAX_TEXT_READ_BYTES) return { kind: 'too-large', name: grant.path, size: stat.size };
   const bytes = await readFileBytesBoundedAsync(target);
-  if (isSpreadsheetFile(target)) return spreadsheetFilePreview(bytes, grant.path, signal);
+  if (isSpreadsheetFile(target)) return spreadsheetFilePreview(bytes, grant.path, signal, view);
   const content = decodeGenericText(bytes);
   if (content === null) return { kind: 'binary', name: grant.path, size: stat.size };
   const version = await externalFileVersionAsync(grant);

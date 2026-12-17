@@ -10,7 +10,7 @@
  */
 
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { useCallback, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { settingsFailure } from '@/features/settings/application/failure-messages';
 import type { AgentRuntimePort } from '@/features/settings/application/ports';
@@ -64,6 +64,8 @@ export interface AgentRuntimesViewModel {
   failure(id: AgentId): FailureView | null;
   install(id: AgentId): void;
   login(id: AgentId, enterprise?: true): void;
+  /** Clears Antigravity's API-key `"modelProvider"` setting and starts Google sign-in. */
+  resetProvider(id: AgentId): void;
   /** Stops waiting on a browser sign-in; the service retires the runtime's
    *  login and leaves it signed out, so Sign in is offered again. */
   stop(id: AgentId, signInAttemptId?: string): void;
@@ -77,6 +79,16 @@ export function useAgentRuntimes(port: AgentRuntimePort): AgentRuntimesViewModel
   const queryClient = useQueryClient();
   const signalFor = useRequestSignals<`${RuntimeCommand}:${AgentId}`>();
   const [commands, setCommands] = useState<RuntimeCommands>({});
+  const mountedRef = useRef(true);
+  const runtimeGenRef = useRef<Partial<Record<AgentId, number>>>({});
+  const debugGenRef = useRef(0);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   const catalog = useQuery({
     ...agentCatalogQuery(port),
@@ -88,14 +100,56 @@ export function useAgentRuntimes(port: AgentRuntimePort): AgentRuntimesViewModel
     ),
   });
 
-  /** A command's response is the freshest truth about the catalog, so the poll
-   *  that was already in flight is dropped before it is written: otherwise a
-   *  refetch started before the command could land on top of it afterwards and
-   *  put the row back the way it was. */
-  const applyResponse = useCallback(
-    async (response: AgentCatalog) => {
+  const applyRuntimeResponse = useCallback(
+    async (
+      id: AgentId,
+      generation: number,
+      signal: AbortSignal,
+      response: AgentCatalog,
+    ): Promise<boolean> => {
       await queryClient.cancelQueries({ queryKey: settingsQueryKeys.agentCatalog });
-      queryClient.setQueryData(settingsQueryKeys.agentCatalog, response);
+      if (signal.aborted || !mountedRef.current || runtimeGenRef.current[id] !== generation) {
+        return false;
+      }
+      queryClient.setQueryData<AgentCatalog>(settingsQueryKeys.agentCatalog, (current) => {
+        if (!current || current.runtimes.length === 0) return response;
+        const updated = response.runtimes.find((runtime) => runtime.id === id);
+        if (!updated) return current;
+        const exists = current.runtimes.some((runtime) => runtime.id === id);
+        const runtimes = exists
+          ? current.runtimes.map((runtime) => (runtime.id === id ? updated : runtime))
+          : [...current.runtimes, updated];
+        return {
+          ...current,
+          debug: response.debug ?? current.debug,
+          ...(current.metadataPending || response.metadataPending ? { metadataPending: true } : {}),
+          runtimes,
+        };
+      });
+      return true;
+    },
+    [queryClient],
+  );
+
+  const applyDebugResponse = useCallback(
+    async (
+      debugGen: number,
+      snapshotGens: Readonly<Partial<Record<AgentId, number>>>,
+      response: AgentCatalog,
+    ) => {
+      await queryClient.cancelQueries({ queryKey: settingsQueryKeys.agentCatalog });
+      if (!mountedRef.current || debugGenRef.current !== debugGen) return;
+      queryClient.setQueryData<AgentCatalog>(settingsQueryKeys.agentCatalog, (current) => {
+        if (!current || current.runtimes.length === 0) return response;
+        const runtimes = response.runtimes.map((incoming) => {
+          // Keep any runtime row that started a newer command while debug update was in flight.
+          const moved =
+            (runtimeGenRef.current[incoming.id] ?? 0) !== (snapshotGens[incoming.id] ?? 0);
+          if (!moved) return incoming;
+          return current.runtimes.find((existing) => existing.id === incoming.id) ?? incoming;
+        });
+        return { ...response, runtimes };
+      });
     },
     [queryClient],
   );
@@ -108,9 +162,9 @@ export function useAgentRuntimes(port: AgentRuntimePort): AgentRuntimesViewModel
   /**
    * Runs one command for one runtime in that runtime's own lane, and leaves
    * either the response or the refusal on that runtime alone. A command whose
-   * lane was aborted — the same command asked for again, or the panel closing
-   * — writes nothing at all, so it cannot revive a row a newer call has moved
-   * on from.
+   * lane was aborted or superseded by a newer command for the same runtime
+   * writes nothing at all, and only updates its own runtime row in the shared
+   * catalog cache so concurrent commands on other runtimes cannot regress.
    */
   const run = useCallback(
     async (
@@ -119,26 +173,41 @@ export function useAgentRuntimes(port: AgentRuntimePort): AgentRuntimesViewModel
       call: (signal: AbortSignal) => Promise<AgentCatalog>,
     ): Promise<boolean> => {
       const signal = signalFor(`${command}:${id}`);
+      const generation = (runtimeGenRef.current[id] ?? 0) + 1;
+      runtimeGenRef.current[id] = generation;
       record(id, { refusal: null, running: command });
       try {
         const response = await call(signal);
-        if (signal.aborted) return false;
-        await applyResponse(response);
+        if (signal.aborted || !mountedRef.current || runtimeGenRef.current[id] !== generation) {
+          return false;
+        }
+        const applied = await applyRuntimeResponse(id, generation, signal, response);
+        if (!applied) return false;
         record(id, IDLE);
         return true;
       } catch (error) {
-        if (signal.aborted) return false;
+        if (signal.aborted || !mountedRef.current || runtimeGenRef.current[id] !== generation) {
+          return false;
+        }
         record(id, { refusal: { command, failure: settingsFailure(error) }, running: null });
         return false;
       }
     },
-    [applyResponse, record, signalFor],
+    [applyRuntimeResponse, record, signalFor],
   );
 
   const updateDebug = useSettingsCommand(
     'updateDebug',
-    (patch: AgentDebugPatch, signal) => port.updateDebug(patch, signal),
-    { onDone: applyResponse },
+    async (patch: AgentDebugPatch, signal) => {
+      const debugGen = ++debugGenRef.current;
+      const snapshotGens = { ...runtimeGenRef.current };
+      const response = await port.updateDebug(patch, signal);
+      return { debugGen, response, snapshotGens };
+    },
+    {
+      onDone: ({ debugGen, response, snapshotGens }) =>
+        applyDebugResponse(debugGen, snapshotGens, response),
+    },
   );
 
   const stateFor = (id: AgentId | null): RuntimeCommandState =>
@@ -165,6 +234,10 @@ export function useAgentRuntimes(port: AgentRuntimePort): AgentRuntimesViewModel
         enterprise
           ? port.prepareAgent(id, 'login', signal, { enterprise })
           : port.prepareAgent(id, 'login', signal),
+      ),
+    resetProvider: (id) =>
+      void run(id, 'login', (signal) =>
+        port.prepareAgent(id, 'login', signal, { resetProvider: true }),
       ),
     refreshCatalog: () => void catalog.refetch(),
     stop: (id, signInAttemptId) =>

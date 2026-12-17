@@ -2,6 +2,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-libra
 import userEvent from '@testing-library/user-event';
 import { afterEach, expect, it, vi } from 'vite-plus/test';
 
+import { createDocumentNavigationRuntime } from '@/features/documents/application/navigation-runtime';
 import type { SpreadsheetPreview } from '@/features/documents/domain/generic-preview';
 import { pressKey } from '@/test/dom';
 
@@ -175,4 +176,107 @@ it('extends whole rows and whole columns by keyboard as rows and columns', async
   await user.click(screen.getByRole('columnheader', { name: 'B' }));
   pressKey(grid, 'ArrowRight', { shiftKey: true });
   expect(screen.getByText('B1:C3 · 3 rows × 2 columns')).not.toBeNull();
+});
+
+it('navigates directly to the matching worksheet and cell on search results and Cmd+F', async () => {
+  const navigation = createDocumentNavigationRuntime('tab-xlsx');
+  render(
+    <SpreadsheetDocument active navigation={navigation} tabId="tab-xlsx" workbook={workbook} />,
+  );
+  expect(screen.getByRole('grid', { name: '销售' })).not.toBeNull();
+
+  act(() => {
+    navigation.requestSearch('tab-xlsx', {
+      caseSensitive: false,
+      line: 4,
+      occurrenceIndex: 0,
+      query: 'Second sheet',
+      sheet: 'Notes',
+      wholeWord: false,
+    });
+  });
+
+  await waitFor(() => expect(screen.getByRole('grid', { name: 'Notes' })).not.toBeNull());
+  expect(screen.getByRole('gridcell', { name: 'Second sheet' }).getAttribute('aria-selected')).toBe(
+    'true',
+  );
+  expect(navigation.store.getState().searchNotice).toBeNull();
+
+  act(() => {
+    navigation.openFind();
+    navigation.setFindQuery('Plus');
+  });
+  await waitFor(() => expect(screen.getByRole('grid', { name: '销售' })).not.toBeNull());
+  expect(screen.getByRole('gridcell', { name: 'Plus' }).getAttribute('aria-selected')).toBe('true');
+});
+
+it('keeps a late hit selected through a failed page load, Retry, Copy and Ask agent', async () => {
+  let offline = true;
+  const user = userEvent.setup();
+  const navigation = createDocumentNavigationRuntime('hours');
+  const ledger = {
+    name: 'Time log',
+    firstRow: 0,
+    firstColumn: 0,
+    rowCount: 1001,
+    columnCount: 65,
+    rows: [['Date']],
+    formulas: [],
+  };
+  const book = { sheetCount: 2, hasFormulas: false, sheets: [notes, ledger] };
+  const onAskAgent = vi.fn();
+  render(
+    <SpreadsheetDocument
+      navigation={navigation}
+      tabId="hours"
+      workbook={book}
+      onAskAgent={onAskAgent}
+      load={async (view) => {
+        if ('query' in view)
+          return { ...book, matches: [{ sheet: ledger.name, row: 1000, column: 64 }] };
+        if (offline && view.top + view.rows > 1000 && view.left + view.columns > 64) {
+          throw new Error('Offline');
+        }
+        const rows = Array.from({ length: view.rows }, (_, r) =>
+          Array.from({ length: view.columns }, (_cell, c) =>
+            view.top + r === 1000 && view.left + c === 64 ? 'OK-SEP-742' : '',
+          ),
+        );
+        return {
+          ...book,
+          sheets: [{ ...ledger, firstRow: view.top, firstColumn: view.left, rows }],
+        };
+      }}
+    />,
+  );
+  act(() =>
+    navigation.requestSearch('hours', {
+      caseSensitive: false,
+      wholeWord: false,
+      query: 'OK-SEP-742',
+      occurrenceIndex: 0,
+      sheet: ledger.name,
+      line: 1001,
+      column: 65,
+    }),
+  );
+  expect((await screen.findByRole('alert')).textContent).toContain('Could not load');
+  expect(screen.getByText(/BM1001 · 1 row/)).not.toBeNull();
+  offline = false;
+  await user.click(screen.getByRole('button', { name: 'Retry' }));
+  const hit = await screen.findByRole('gridcell', { name: 'OK-SEP-742' });
+  expect(screen.queryByRole('alert')).toBeNull();
+  expect(hit.getAttribute('aria-selected')).toBe('true');
+  await user.click(screen.getByRole('button', { name: 'Copy' }));
+  await waitFor(async () => expect(await navigator.clipboard.readText()).toBe('OK-SEP-742'));
+  await user.click(screen.getByRole('button', { name: 'Ask agent' }));
+  await waitFor(() =>
+    expect(onAskAgent).toHaveBeenCalledWith(expect.stringMatching(/BM1001[\s\S]*OK-SEP-742/)),
+  );
+  await user.click(screen.getByRole('tab', { name: 'Notes' }));
+  act(() => {
+    navigation.openFind();
+    navigation.setFindQuery('OK-SEP-742');
+  });
+  expect(await screen.findByRole('gridcell', { name: 'OK-SEP-742' })).not.toBeNull();
 });

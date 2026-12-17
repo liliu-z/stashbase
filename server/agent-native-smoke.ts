@@ -48,19 +48,56 @@ export function smokeNativeAgentCli(
 
 /** Exercise each native protocol boundary without a prompt, account fixture,
  * or workspace mutation. Claude must retain SDK stream flags; Antigravity must
- * offer stream-json input and output; Codex must complete the app-server
+ * complete the ACP `initialize` handshake; Codex must complete the app-server
  * initialization RPC. */
 export async function smokeNativeAgentProtocol(id: AgentId, executable: string): Promise<NativeAgentSmokeResult> {
   if (id === 'antigravity') {
-    const probe = runNativeCli(executable, ['--help']);
-    const output = `${probe.stdout ?? ''}\n${probe.stderr ?? ''}`;
-    if (probe.error || probe.status !== 0) {
-      return { id, executable, ok: false, message: `Antigravity CLI help probe failed: ${probe.error?.message ?? `exit code ${probe.status ?? 'unknown'}`}` };
-    }
-    if (!/--input-format/.test(output) || !/--output-format/.test(output)) {
-      return { id, executable, ok: false, message: 'Antigravity CLI lacks the stream-json flags the StashBase bridge needs; update Antigravity.' };
-    }
-    return { id, executable, ok: true, message: `antigravity native protocol smoke passed (${executable}).` };
+    return new Promise((resolve) => {
+      const launch = agentCliLaunch(executable, ['acp']);
+      const proc = spawn(launch.command, launch.args, {
+        stdio: ['pipe', 'pipe', 'pipe'],
+        env: agentCliEnv({}, [commandDir(executable)]),
+        windowsVerbatimArguments: launch.windowsVerbatimArguments,
+      });
+      let settled = false;
+      const finish = async (result: NativeAgentSmokeResult) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timeout);
+        output.close();
+        try { proc.stdin.end(); } catch { /* process already exited */ }
+        if (proc.exitCode === null && proc.signalCode === null) {
+          const closed = new Promise<void>((done) => proc.once('close', () => done()));
+          try { proc.kill('SIGTERM'); } catch { /* process already exited */ }
+          const forceKill = setTimeout(() => {
+            try { proc.kill('SIGKILL'); } catch { /* process already exited */ }
+          }, 1_000);
+          forceKill.unref?.();
+          await closed;
+          clearTimeout(forceKill);
+        }
+        resolve(result);
+      };
+      const timeout = setTimeout(() => { void finish({ id, executable, ok: false, message: 'Antigravity ACP server did not answer initialize within 10 seconds; update Antigravity.' }); }, 10_000);
+      timeout.unref?.();
+      const output = readline.createInterface({ input: proc.stdout });
+      proc.once('error', (error) => { void finish({ id, executable, ok: false, message: `Antigravity ACP server could not start: ${error.message}` }); });
+      proc.once('exit', (code) => { void finish({ id, executable, ok: false, message: `Antigravity ACP server exited before initialize (code ${code ?? 'unknown'}).` }); });
+      output.on('line', (line) => {
+        try {
+          const response = JSON.parse(line) as { id?: number; error?: unknown };
+          if (response.id !== 1) return;
+          if (response.error) {
+            void finish({ id, executable, ok: false, message: `Antigravity ACP rejected initialize: ${JSON.stringify(response.error)}` });
+            return;
+          }
+          void finish({ id, executable, ok: true, message: `antigravity native protocol smoke passed (${executable}).` });
+        } catch {
+          // Diagnostics may appear before the JSON-RPC response.
+        }
+      });
+      proc.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: 1, clientCapabilities: {} } })}\n`);
+    });
   }
   if (id === 'claude') {
     const probe = runNativeCli(executable, ['--help']);

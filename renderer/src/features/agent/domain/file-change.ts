@@ -137,8 +137,8 @@ export function fileChangesForTool(
   if (!path) return [];
 
   if (name === 'Edit' || /edit_file$/i.test(name)) {
-    const before = text(input.old_string ?? input.old_text);
-    const after = text(input.new_string ?? input.new_text);
+    const before = text(input.old_string ?? input.oldString ?? input.old_text);
+    const after = text(input.new_string ?? input.newString ?? input.new_text);
     return [{ action: 'edited', path, text: { after, before, extent: 'fragment' } }];
   }
   if (name === 'MultiEdit') {
@@ -151,8 +151,8 @@ export function fileChangesForTool(
           action: 'edited' as const,
           path,
           text: {
-            after: text(record.new_string),
-            before: text(record.old_string),
+            after: text(record.new_string ?? record.newString),
+            before: text(record.old_string ?? record.oldString),
             extent: 'fragment' as const,
           },
         },

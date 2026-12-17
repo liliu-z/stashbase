@@ -9,15 +9,17 @@ import { BUILT_IN_AGENT_ADAPTERS } from '../agent-adapters.ts';
 import { agentCliVersion } from '../agent-cli.ts';
 import { liveSessionSet } from '../agent-session-registry.ts';
 import {
-  attachAgentRuntime,
-  discoverAgentRuntimes,
   parseAgentEffort,
-  registerAgentAdapter,
   resolveAgentSessionFolder,
   resolveAgentSessionScope,
   resolveSessionBinding,
-  runtimeDescriptorFor,
 } from '../agent-contract.ts';
+import {
+  attachAgentRuntime,
+  discoverAgentRuntimes,
+  registerAgentAdapter,
+  runtimeDescriptorFor,
+} from '../agent-registry.ts';
 import { smokeNativeAgentCli } from '../agent-native-smoke.ts';
 import { mount as mountTerminalRoutes, primesModelCatalog } from '../routes/terminal.ts';
 
@@ -137,17 +139,43 @@ test('setup and chat see a ready Antigravity while version and model metadata ar
     : `#!/bin/sh\nexec '${process.execPath}' '${script}' "$@"\n`, { mode: 0o755 });
   fs.writeFileSync(script, `
     const fs = require('node:fs');
+    const readline = require('node:readline');
     const args = process.argv.slice(2);
     const version = args.includes('--version');
     const gate = version ? ${JSON.stringify(releaseVersion)} : ${JSON.stringify(release)};
-    const wait = setInterval(() => {
-      if (!fs.existsSync(gate)) return;
-      clearInterval(wait);
-      console.log(version ? '1.5.25' : args.includes('models')
-        ? JSON.stringify([{ id: 'fixture-model', displayName: 'Fixture Model' }])
-        : JSON.stringify({ command: { data: { id: 'fixture-model' } } }));
-    }, 20);
-    setTimeout(() => process.exit(1), 5000).unref();
+    const whenOpen = (fn) => {
+      const wait = setInterval(() => {
+        if (!fs.existsSync(gate)) return;
+        clearInterval(wait);
+        fn();
+      }, 20);
+      setTimeout(() => process.exit(1), 5000).unref();
+    };
+    if (version) {
+      whenOpen(() => console.log('1.5.32'));
+    } else if (args[0] === 'acp') {
+      const rl = readline.createInterface({ input: process.stdin });
+      rl.on('line', (line) => {
+        if (!line.trim()) return;
+        const msg = JSON.parse(line);
+        if (msg.method === 'initialize') {
+          whenOpen(() => console.log(JSON.stringify({ jsonrpc: '2.0', id: msg.id, result: { protocolVersion: 1, agentCapabilities: {} } })));
+        } else if (msg.method === 'session/new') {
+          console.log(JSON.stringify({
+            jsonrpc: '2.0',
+            id: msg.id,
+            result: {
+              sessionId: 'fixture-session',
+              configOptions: [{ id: 'model', category: 'model', currentValue: 'fixture-model', options: [{ value: 'fixture-model', name: 'Fixture Model' }] }],
+            },
+          }));
+        } else if (msg.method === 'session/close') {
+          console.log(JSON.stringify({ jsonrpc: '2.0', id: msg.id, result: {} }));
+        }
+      });
+    } else {
+      process.exit(1);
+    }
   `);
   const previous = process.env.STASHBASE_AGY_BIN;
   process.env.STASHBASE_AGY_BIN = cli;
@@ -187,13 +215,13 @@ test('setup and chat see a ready Antigravity while version and model metadata ar
   assert.equal(chat?.bootstrap.phase, 'ready');
   assert.equal(chat.catalog, undefined);
   fs.writeFileSync(releaseVersion, '');
-  assert.equal(await agentCliVersion(cli), '1.5.25');
+  assert.equal(await agentCliVersion(cli), '1.5.32');
   assert.equal((await antigravity('?view=setup'))?.metadataPending, undefined);
   assert.equal((await antigravity('?view=chat'))?.metadataPending, true);
 
   fs.writeFileSync(release, '');
   const full = await antigravity();
-  assert.equal(full?.version, '1.5.25');
+  assert.equal(full?.version, '1.5.32');
   assert.equal(full.catalog?.defaultModel, 'fixture-model');
   const settled = await antigravity('?view=chat');
   assert.equal(settled?.catalog?.defaultModel, 'fixture-model');

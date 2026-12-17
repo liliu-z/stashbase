@@ -1,4 +1,8 @@
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+/**
+ * Manages the active project's scheduled task list and edits while open,
+ * pausing periodic refreshes when the folder scope becomes unavailable.
+ */
+import { useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { useEffect, useMemo, useState } from 'react';
 
 import {
@@ -8,6 +12,7 @@ import {
 } from '@/features/agent/application/ports';
 import type { ProjectSchedule, ScheduledTaskDraft } from '@/features/agent/domain/scheduled-tasks';
 import {
+  isScopeLostError,
   readFailure,
   type FailureView,
   type FeatureFailureKind,
@@ -40,6 +45,13 @@ function scheduledTasksFailure(error: unknown): FailureView {
 
 const queryKey = (folderPath: string) => ['agent', 'scheduled-tasks', folderPath] as const;
 
+/** Marks the project's cached scheduled tasks stale after file renames, moves,
+ *  deletes, or `.schedules.json` writes so the task list and mention chips
+ *  re-read immediately instead of showing pre-rename paths as stale. */
+export function refreshScheduledTasks(queryClient: QueryClient, folderPath: string): Promise<void> {
+  return queryClient.invalidateQueries({ queryKey: queryKey(folderPath) });
+}
+
 /** One project's task list while it is on screen, and the edits made to it. */
 export function useScheduledTasks(port: ScheduledTasksPort, folderPath: string, open: boolean) {
   const queryClient = useQueryClient();
@@ -48,7 +60,8 @@ export function useScheduledTasks(port: ScheduledTasksPort, folderPath: string, 
     enabled: open,
     queryFn: ({ signal }) => port.read(folderPath, signal),
     queryKey: key,
-    refetchInterval: open ? REFRESH_MS : false,
+    refetchInterval: (current) =>
+      open && !isScopeLostError(current.state.error) ? REFRESH_MS : false,
     retry: false,
   });
   const signalFor = useRequestSignals();
@@ -93,11 +106,21 @@ export function useScheduledTasks(port: ScheduledTasksPort, folderPath: string, 
         adopt(await port.setEnabled(folderPath, taskId, enabled, signalFor(`switch:${taskId}`))),
       ),
     /** Saves against the version the form started from; answers the task's
-     *  id, or null when it was refused. */
-    save: (draft: ScheduledTaskDraft, baseVersion: string | null) =>
+     *  id, or null when it was refused. When `enable` is requested on a newly
+     *  created task, enables it on this computer right after saving. */
+    save: (draft: ScheduledTaskDraft, baseVersion: string | null, options?: { enable?: boolean }) =>
       attempt('save', async () => {
         const saved = await port.save(folderPath, baseVersion, draft, signalFor('save'));
         adopt(saved.schedule);
+        if (options?.enable) {
+          try {
+            adopt(await port.setEnabled(folderPath, saved.taskId, true, signalFor('save')));
+          } catch (error) {
+            if (!(error instanceof DOMException && error.name === 'AbortError')) {
+              setFailure(scheduledTasksFailure(error));
+            }
+          }
+        }
         return saved.taskId;
       }),
     remove: (taskId: string, baseVersion: string | null) =>
@@ -114,6 +137,10 @@ export function useScheduledTasks(port: ScheduledTasksPort, folderPath: string, 
         if (!result.ok) setFailure({ message: result.message, tone: 'capability' });
         return result.ok ? result.outcome : null;
       }),
+    stopRun: (taskId: string, runId: string) =>
+      attempt(`stop:${taskId}`, async () =>
+        adopt(await port.stopRun(folderPath, taskId, runId, signalFor(`stop:${taskId}`))),
+      ),
   };
 }
 

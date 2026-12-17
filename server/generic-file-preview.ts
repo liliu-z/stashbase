@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import type { GenericFilePreview } from '../shared/project-files.ts';
+import type { GenericFilePreview, SpreadsheetView } from '../shared/project-files.ts';
 import { fileStatVersion, MAX_TEXT_READ_BYTES } from './active-file-operations.ts';
 import { resolveSafe } from './file-paths.ts';
 import { detectViewerFormat, isKnownBinaryFile } from './format.ts';
@@ -46,7 +46,7 @@ export function decodeGenericText(bytes: Uint8Array): string | null {
 /** Read a generic workspace entry only after the user opens it. This seam is
  * intentionally separate from normal file reads so it cannot widen Search,
  * MCP, save, or automatic Agent-context capabilities. */
-export async function readGenericFilePreview(name: string, signal?: AbortSignal): Promise<GenericFilePreview> {
+export async function readGenericFilePreview(name: string, signal?: AbortSignal, view?: SpreadsheetView): Promise<GenericFilePreview> {
   let target: string;
   try {
     target = resolveSafe(name);
@@ -94,7 +94,7 @@ export async function readGenericFilePreview(name: string, signal?: AbortSignal)
       if (count === 0) break;
       offset += count;
     }
-    if (isSpreadsheetFile(name)) return await spreadsheetFilePreview(bytes.subarray(0, offset), name, signal);
+    if (isSpreadsheetFile(name)) return await spreadsheetFilePreview(bytes.subarray(0, offset), name, signal, view);
     const content = decodeGenericText(bytes.subarray(0, offset));
     if (content == null) return previewState('binary', name, opened.size);
     return {

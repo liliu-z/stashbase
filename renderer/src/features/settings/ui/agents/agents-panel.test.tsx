@@ -6,7 +6,12 @@ import { failureMessage } from '@/features/settings/application/failure-messages
 import { type AccountPort, type AgentRuntimePort } from '@/features/settings/application/ports';
 import type { AgentCatalog, AgentRuntime } from '@/features/settings/domain/agent-catalog';
 import { AccountProvider } from '@/features/settings/ui/account/account-provider';
-import { accountPort, agentRuntime, agentRuntimePort } from '@/test/fakes/settings';
+import {
+  accountPort,
+  agentRuntime,
+  agentRuntimePort,
+  SIGNED_IN_ACCOUNT,
+} from '@/test/fakes/settings';
 import { withQueryClient } from '@/test/query';
 
 import { AgentRuntimesPanel } from './agents-panel';
@@ -21,13 +26,14 @@ function renderPanel(
   port: AgentRuntimePort,
   account: AccountPort = accountPort(),
   onOpenExternal = vi.fn(),
+  onOpenAccount = vi.fn(),
 ) {
   const rendered = withQueryClient(
     <AccountProvider port={account} openExternal={onOpenExternal}>
-      <AgentRuntimesPanel agentRuntimeApi={port} onOpenAccount={vi.fn()} />
+      <AgentRuntimesPanel agentRuntimeApi={port} onOpenAccount={onOpenAccount} />
     </AccountProvider>,
   );
-  return { ...rendered, onOpenExternal };
+  return { ...rendered, onOpenAccount, onOpenExternal };
 }
 
 afterEach(cleanup);
@@ -41,7 +47,7 @@ const codex = agentRuntime({
 });
 
 describe('AgentRuntimesPanel', () => {
-  it('offers Gemini Enterprise separately from the default Antigravity sign-in', async () => {
+  it('starts default Antigravity sign-in without exposing a separate Gemini Enterprise button', async () => {
     const antigravity = agentRuntime({
       id: 'antigravity',
       label: 'Antigravity',
@@ -61,16 +67,9 @@ describe('AgentRuntimesPanel', () => {
     });
     renderPanel(port);
     const user = userEvent.setup();
-    await user.click(await screen.findByRole('button', { name: 'Use Gemini Enterprise' }));
-    expect(port.prepareAgent).toHaveBeenNthCalledWith(
-      1,
-      'antigravity',
-      'login',
-      expect.anything(),
-      { enterprise: true },
-    );
     await user.click(await screen.findByRole('button', { name: 'Sign in' }));
-    expect(port.prepareAgent).toHaveBeenNthCalledWith(2, 'antigravity', 'login', expect.anything());
+    expect(screen.queryByRole('button', { name: 'Use Gemini Enterprise' })).toBeNull();
+    expect(port.prepareAgent).toHaveBeenCalledWith('antigravity', 'login', expect.anything());
   });
 
   it('passes the observed Antigravity attempt when stopping browser sign-in', async () => {
@@ -91,7 +90,7 @@ describe('AgentRuntimesPanel', () => {
       prepareAgent: vi.fn(async () => catalog([antigravity])),
     });
     renderPanel(port);
-    await userEvent.setup().click(await screen.findByRole('button', { name: 'Stop waiting' }));
+    await userEvent.setup().click(await screen.findByRole('button', { name: 'Cancel' }));
     expect(port.prepareAgent).toHaveBeenCalledWith('antigravity', 'stop', expect.anything(), {
       signInAttemptId,
     });
@@ -207,5 +206,67 @@ describe('AgentRuntimesPanel', () => {
     await userEvent.setup().click(turbo);
     expect(setDefaultAccessMode).toHaveBeenCalledWith('turbo', expect.anything());
     expect((screen.getByRole('radio', { name: 'Turbo' }) as HTMLInputElement).checked).toBe(true);
+  });
+
+  it('offers one-click Switch to Google recovery when Antigravity has a modelProvider conflict', async () => {
+    const blocked = agentRuntime({
+      id: 'antigravity',
+      label: 'Antigravity',
+      installed: true,
+      preparation: {
+        kind: 'failed',
+        failure: {
+          note: 'Remove "modelProvider" from settings.json.',
+          refusal: 'authentication-check-failed',
+          stage: 'authenticate',
+          retryAction: 'reset-provider',
+        },
+      },
+    });
+    const port = agentRuntimePort({
+      listAgents: vi.fn(async () => catalog([blocked])),
+      prepareAgent: vi.fn(async () => catalog([{ ...blocked, preparation: { kind: 'ready' } }])),
+    });
+    renderPanel(port);
+    await userEvent.setup().click(await screen.findByRole('button', { name: 'Switch to Google' }));
+    expect(port.prepareAgent).toHaveBeenCalledWith('antigravity', 'login', expect.anything(), {
+      resetProvider: true,
+    });
+  });
+
+  it('offers Sign in directly on StashBase Agent when signed out and Manage account when signed in', async () => {
+    const blocked = agentRuntime({
+      id: 'stashbase',
+      label: 'StashBase Agent',
+      installed: true,
+      preparation: {
+        kind: 'failed',
+        failure: {
+          note: 'Sign in to StashBase to use the included monthly agent allowance.',
+          refusal: 'account-required',
+          stage: 'authenticate',
+        },
+      },
+    });
+    const signedOutPort = agentRuntimePort({
+      listAgents: vi.fn(async () => catalog([blocked, codex])),
+    });
+    const account = accountPort();
+    renderPanel(signedOutPort, account);
+    const user = userEvent.setup();
+
+    expect(screen.queryByRole('heading', { name: 'StashBase Agent' })).toBeNull();
+    expect(screen.queryByText('StashBase account')).toBeNull();
+    await user.click(await screen.findByRole('button', { name: 'Sign in' }));
+    await user.click(await screen.findByRole('button', { name: 'Continue with Google' }));
+    await waitFor(() => expect(account.startSignIn).toHaveBeenCalledOnce());
+
+    cleanup();
+    const readyPort = agentRuntimePort({
+      listAgents: vi.fn(async () => catalog([agentRuntime(), codex])),
+    });
+    const { onOpenAccount } = renderPanel(readyPort, accountPort(SIGNED_IN_ACCOUNT));
+    await user.click(await screen.findByRole('button', { name: 'Manage account' }));
+    expect(onOpenAccount).toHaveBeenCalledOnce();
   });
 });

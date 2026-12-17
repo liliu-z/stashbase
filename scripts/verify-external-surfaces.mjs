@@ -1,0 +1,293 @@
+/**
+ * Periodic external surfaces & internal dependency-hook audit.
+ *
+ * Verifies non-CLI external dependencies that can break deployed StashBase
+ * builds without a StashBase code change:
+ *   - Templates catalog (`assets.stashbase.ai/modules.json` + `_base` archive)
+ *   - Public hosted billing catalog (`api.stashbase.ai/v1/billing/plans`)
+ *   - Microsoft Store version manifest (`downloads.stashbase.ai/microsoft-store.json`)
+ *   - Speech GGUF model parts (`SPEECH_MODEL.parts`, verifying HTTP 206 Range + size)
+ *   - SheetJS CDN tarball (`package.json` `devDependencies.xlsx`)
+ *   - Outbound links (`shared/links.json`, including Discord invite validity)
+ *   - Local offline contract checks (`shared/telemetry-destination.json`,
+ *     installed `electron-updater` internal hooks, `opencode-ai` version sync)
+ *
+ * Usage:
+ *   pnpm verify:external-surfaces [--skip-network] [--json]
+ */
+import fs from 'node:fs';
+import path from 'node:path';
+import { createRequire } from 'node:module';
+import { hostedBillingPlansSchema } from '../shared/protocols/http/agent-runtime.ts';
+import { templateIndexSchema, templateModuleSchema } from '../shared/protocols/http/templates.ts';
+import { SPEECH_MODEL } from '../server/speech/model-manifest.ts';
+
+const require = createRequire(import.meta.url);
+const TIMEOUT_MS = 15_000;
+
+function parseArgs(argv) {
+  return {
+    skipNetwork: argv.includes('--skip-network'),
+    json: argv.includes('--json'),
+  };
+}
+
+function checkResult(name, status, detail, meta) {
+  return { name, status, detail, ...(meta ? { meta } : {}) };
+}
+
+async function checkTemplatesIndex() {
+  const url = 'https://assets.stashbase.ai/modules.json';
+  try {
+    const res = await fetch(url, { signal: AbortSignal.timeout(TIMEOUT_MS), redirect: 'error' });
+    if (!res.ok) return checkResult('templates-index', 'fail', `HTTP ${res.status} from ${url}`);
+    const raw = await res.json();
+    const full = templateIndexSchema.safeParse(raw);
+    if (full.success) {
+      return checkResult(
+        'templates-index',
+        'pass',
+        `${full.data.modules.length} module(s) valid${full.data.base?.archive ? ', base archive present' : ''}`,
+        { moduleCount: full.data.modules.length, baseArchive: full.data.base?.archive ?? null },
+      );
+    }
+    const list = Array.isArray(raw?.modules) ? raw.modules : null;
+    if (!list) return checkResult('templates-index', 'fail', 'modules.json missing modules array');
+    const invalidIds = [];
+    for (const entry of list) {
+      if (!templateModuleSchema.safeParse(entry).success) {
+        invalidIds.push(typeof entry?.id === 'string' ? entry.id : '<unknown>');
+      }
+    }
+    return checkResult(
+      'templates-index',
+      'fail',
+      `${invalidIds.length}/${list.length} module(s) failed templateModuleSchema: [${invalidIds.slice(0, 10).join(', ')}]`,
+      { total: list.length, invalidIds },
+    );
+  } catch (error) {
+    return checkResult('templates-index', 'fail', `${url}: ${error instanceof Error ? error.message : String(error)}`);
+  }
+}
+
+async function checkTemplatesBaseArchive(baseArchiveUrl) {
+  if (!baseArchiveUrl) return checkResult('templates-base-archive', 'skip', 'no base.archive advertised in modules.json');
+  try {
+    const res = await fetch(baseArchiveUrl, { method: 'HEAD', signal: AbortSignal.timeout(TIMEOUT_MS), redirect: 'error' });
+    if (!res.ok) return checkResult('templates-base-archive', 'fail', `HTTP ${res.status} from ${baseArchiveUrl}`);
+    const bytes = Number(res.headers.get('content-length') ?? 0);
+    return checkResult('templates-base-archive', 'pass', `${baseArchiveUrl} (${bytes || 'unknown'} B)`);
+  } catch (error) {
+    return checkResult('templates-base-archive', 'fail', `${baseArchiveUrl}: ${error instanceof Error ? error.message : String(error)}`);
+  }
+}
+
+async function checkHostedBillingPlans() {
+  const url = 'https://api.stashbase.ai/v1/billing/plans';
+  try {
+    const res = await fetch(url, { signal: AbortSignal.timeout(TIMEOUT_MS), redirect: 'error' });
+    if (!res.ok) return checkResult('hosted-billing-plans', 'fail', `HTTP ${res.status} from ${url}`);
+    const raw = await res.json();
+    const parsed = hostedBillingPlansSchema.safeParse(raw);
+    if (!parsed.success) {
+      return checkResult('hosted-billing-plans', 'fail', `schema mismatch: ${parsed.error.issues[0]?.message ?? 'invalid'}`);
+    }
+    return checkResult('hosted-billing-plans', 'pass', `${parsed.data.plans.length} billing plan(s) valid`);
+  } catch (error) {
+    return checkResult('hosted-billing-plans', 'fail', `${url}: ${error instanceof Error ? error.message : String(error)}`);
+  }
+}
+
+async function checkMicrosoftStoreManifest() {
+  const url = 'https://downloads.stashbase.ai/microsoft-store.json';
+  try {
+    const res = await fetch(url, { signal: AbortSignal.timeout(TIMEOUT_MS), redirect: 'error' });
+    if (!res.ok) return checkResult('microsoft-store-manifest', 'fail', `HTTP ${res.status} from ${url}`);
+    const raw = await res.json();
+    const version = typeof raw?.version === 'string' ? raw.version.trim() : '';
+    if (!/^\d+\.\d+\.\d+$/.test(version)) {
+      return checkResult('microsoft-store-manifest', 'fail', `unexpected version "${version}" in ${url}`);
+    }
+    return checkResult('microsoft-store-manifest', 'pass', `version ${version}`);
+  } catch (error) {
+    return checkResult('microsoft-store-manifest', 'fail', `${url}: ${error instanceof Error ? error.message : String(error)}`);
+  }
+}
+
+async function checkSpeechModelParts() {
+  const failures = [];
+  for (let i = 0; i < SPEECH_MODEL.parts.length; i++) {
+    const part = SPEECH_MODEL.parts[i];
+    try {
+      const res = await fetch(part.url, {
+        signal: AbortSignal.timeout(TIMEOUT_MS),
+        redirect: 'error',
+        headers: { 'Accept-Encoding': 'identity', Range: 'bytes=0-63' },
+      });
+      await res.body?.cancel();
+      if (res.status !== 206) {
+        failures.push(`part-${i + 1}: expected HTTP 206, got ${res.status}`);
+        continue;
+      }
+      const range = res.headers.get('content-range') ?? '';
+      const expected = `bytes 0-63/${part.sizeBytes}`;
+      if (range.toLowerCase() !== expected) {
+        failures.push(`part-${i + 1}: expected Content-Range "${expected}", got "${range}"`);
+      }
+      const encoding = res.headers.get('content-encoding');
+      if (encoding && encoding !== 'identity') {
+        failures.push(`part-${i + 1}: unexpected Content-Encoding "${encoding}"`);
+      }
+    } catch (error) {
+      failures.push(`part-${i + 1}: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
+  return checkResult(
+    'speech-model-parts',
+    failures.length === 0 ? 'pass' : 'fail',
+    failures.length === 0
+      ? `all ${SPEECH_MODEL.parts.length} parts served HTTP 206 with exact Content-Range & sizeBytes`
+      : failures.join('; '),
+  );
+}
+
+async function checkSheetJsTarball(pkg) {
+  const xlsxSpec = pkg.devDependencies?.xlsx ?? '';
+  if (!/^https?:\/\//.test(xlsxSpec)) {
+    return checkResult('sheetjs-cdn-tarball', 'pass', `xlsx uses registry spec (${xlsxSpec})`);
+  }
+  try {
+    const res = await fetch(xlsxSpec, { method: 'HEAD', signal: AbortSignal.timeout(TIMEOUT_MS), redirect: 'follow' });
+    if (!res.ok) return checkResult('sheetjs-cdn-tarball', 'fail', `HTTP ${res.status} from ${xlsxSpec}`);
+    return checkResult('sheetjs-cdn-tarball', 'pass', `${xlsxSpec} reachable (HTTP ${res.status})`);
+  } catch (error) {
+    return checkResult('sheetjs-cdn-tarball', 'fail', `${xlsxSpec}: ${error instanceof Error ? error.message : String(error)}`);
+  }
+}
+
+async function checkOutboundLinks() {
+  const links = JSON.parse(fs.readFileSync(path.resolve('shared/links.json'), 'utf8'));
+  const failures = [];
+  for (const key of ['website', 'repository', 'issues']) {
+    const url = links[key];
+    try {
+      const res = await fetch(url, { method: 'HEAD', signal: AbortSignal.timeout(TIMEOUT_MS), redirect: 'follow' });
+      if (!res.ok) failures.push(`${key} (${url}): HTTP ${res.status}`);
+    } catch (error) {
+      failures.push(`${key} (${url}): ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
+  if (typeof links.discord === 'string') {
+    const inviteCode = links.discord.split('/').filter(Boolean).at(-1);
+    if (inviteCode) {
+      try {
+        const res = await fetch(`https://discord.com/api/v10/invites/${encodeURIComponent(inviteCode)}`, {
+          signal: AbortSignal.timeout(TIMEOUT_MS),
+        });
+        if (!res.ok) failures.push(`discord invite (${links.discord}): HTTP ${res.status}`);
+      } catch (error) {
+        failures.push(`discord invite: ${error instanceof Error ? error.message : String(error)}`);
+      }
+    }
+  }
+  return checkResult(
+    'outbound-links',
+    failures.length === 0 ? 'pass' : 'fail',
+    failures.length === 0 ? 'website, repository, issues, and Discord invite all active' : failures.join('; '),
+  );
+}
+
+function checkOfflineContracts(pkg) {
+  const results = [];
+
+  // 1. Telemetry destination format
+  try {
+    const dest = JSON.parse(fs.readFileSync(path.resolve('shared/telemetry-destination.json'), 'utf8'));
+    const ok = typeof dest.projectToken === 'string' && dest.projectToken.startsWith('phc_')
+      && typeof dest.host === 'string' && dest.host.startsWith('https://');
+    results.push(checkResult(
+      'telemetry-destination',
+      ok ? 'pass' : 'fail',
+      ok ? `${dest.host} (phc_ token configured)` : 'invalid telemetry-destination.json format',
+    ));
+  } catch (error) {
+    results.push(checkResult('telemetry-destination', 'fail', error instanceof Error ? error.message : String(error)));
+  }
+
+  // 2. Installed electron-updater internal hooks
+  try {
+    const updaterPkg = require.resolve('electron-updater/package.json');
+    const updaterDir = path.dirname(updaterPkg);
+    const macUpdaterSrc = fs.readFileSync(path.join(updaterDir, 'out', 'MacUpdater.js'), 'utf8');
+    const httpExecSrc = fs.readFileSync(path.join(updaterDir, 'out', 'electronHttpExecutor.js'), 'utf8');
+    const hasHandleUpdateDownloaded = macUpdaterSrc.includes('handleUpdateDownloaded');
+    const hasNativeUpdater = macUpdaterSrc.includes('nativeUpdater');
+    const hasTimeoutHook = httpExecSrc.includes('addTimeOutHandler')
+      || fs.readFileSync(path.join(updaterDir, 'out', 'AppUpdater.js'), 'utf8').includes('httpExecutor');
+    const missing = [
+      !hasHandleUpdateDownloaded && 'MacUpdater.handleUpdateDownloaded',
+      !hasNativeUpdater && 'MacUpdater.nativeUpdater',
+      !hasTimeoutHook && 'httpExecutor/addTimeOutHandler',
+    ].filter(Boolean);
+    results.push(checkResult(
+      'electron-updater-hooks',
+      missing.length === 0 ? 'pass' : 'fail',
+      missing.length === 0
+        ? `electron-updater@${JSON.parse(fs.readFileSync(updaterPkg, 'utf8')).version} matches private hook assumptions`
+        : `missing expected internals: [${missing.join(', ')}]`,
+    ));
+  } catch (error) {
+    results.push(checkResult('electron-updater-hooks', 'fail', error instanceof Error ? error.message : String(error)));
+  }
+
+  // 3. Bundled OpenCode version constant sync
+  try {
+    const runtimeSrc = fs.readFileSync(path.resolve('server/opencode-runtime.ts'), 'utf8');
+    const match = /BUNDLED_OPENCODE_VERSION\s*=\s*['"]([^'"]+)['"]/.exec(runtimeSrc);
+    const runtimeVersion = match?.[1] ?? '';
+    const pkgVersion = pkg.dependencies?.['opencode-ai'] ?? '';
+    const ok = Boolean(runtimeVersion) && runtimeVersion === pkgVersion;
+    results.push(checkResult(
+      'opencode-version-sync',
+      ok ? 'pass' : 'fail',
+      ok
+        ? `BUNDLED_OPENCODE_VERSION (${runtimeVersion}) matches package.json`
+        : `drift: opencode-runtime.ts="${runtimeVersion}" vs package.json="${pkgVersion}"`,
+    ));
+  } catch (error) {
+    results.push(checkResult('opencode-version-sync', 'fail', error instanceof Error ? error.message : String(error)));
+  }
+
+  return results;
+}
+
+const opts = parseArgs(process.argv.slice(2));
+const pkg = JSON.parse(fs.readFileSync(path.resolve('package.json'), 'utf8'));
+const checks = [...checkOfflineContracts(pkg)];
+
+if (!opts.skipNetwork) {
+  const templates = await checkTemplatesIndex();
+  checks.push(templates);
+  checks.push(await checkTemplatesBaseArchive(templates.meta?.baseArchive));
+  checks.push(await checkHostedBillingPlans());
+  checks.push(await checkMicrosoftStoreManifest());
+  checks.push(await checkSpeechModelParts());
+  checks.push(await checkSheetJsTarball(pkg));
+  checks.push(await checkOutboundLinks());
+}
+
+const failed = checks.filter((c) => c.status === 'fail').map((c) => c.name);
+const warned = checks.filter((c) => c.status === 'warn').map((c) => c.name);
+
+if (opts.json) {
+  console.log(JSON.stringify({ timestamp: new Date().toISOString(), ok: failed.length === 0, warnings: warned, checks }, null, 2));
+} else {
+  console.log('\n=== EXTERNAL SURFACES & DEPENDENCY CONTRACTS ===');
+  for (const check of checks) {
+    const mark = check.status === 'pass' ? 'PASS' : check.status === 'warn' ? 'WARN' : check.status === 'skip' ? 'SKIP' : 'FAIL';
+    console.log(`  [${mark}] ${check.name}: ${check.detail}`);
+  }
+  console.log(`\nSummary: ${failed.length === 0 ? 'ALL PASSED' : `${failed.length} FAILED (${failed.join(', ')})`}`);
+}
+
+process.exit(failed.length === 0 ? 0 : 1);

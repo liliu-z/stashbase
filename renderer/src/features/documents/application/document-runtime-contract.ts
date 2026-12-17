@@ -47,6 +47,7 @@ export interface DocumentRuntime {
     createQueries: (scope: DocumentScope) => DocumentQueryScope,
   ): void;
   setMutationPending(pending: boolean): void;
+  setReleasePending(pending: boolean): void;
   retireOperations(): void;
   resolveConflict(
     api: DocumentSourcePort,

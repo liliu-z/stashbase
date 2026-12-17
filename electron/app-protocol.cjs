@@ -25,12 +25,12 @@ function productionContentSecurityPolicy(serverOrigin) {
     "default-src 'none'",
     "base-uri 'none'",
     "form-action 'none'",
-    `frame-src ${serverOrigin}/asset/ ${serverOrigin}/asset-derived/`,
+    `frame-src ${serverOrigin}/asset/`,
     "object-src 'none'",
     "script-src 'self'",
     "style-src 'self' 'unsafe-inline'",
     "font-src 'self' data:",
-    `img-src 'self' data: blob: ${serverOrigin}/asset/ ${serverOrigin}/api/gallery/image ${serverOrigin}/api/agent/attachment-preview`,
+    `img-src 'self' data: blob: ${serverOrigin}/asset/ ${serverOrigin}/api/templates/image ${serverOrigin}/api/agent/attachment-preview`,
     `media-src 'self' blob: ${serverOrigin}`,
     `connect-src 'self' ${serverOrigin} ${websocketOrigin}`,
     "worker-src 'self' blob:",
@@ -80,8 +80,9 @@ function assetPathFromRequest(rawUrl, rendererRoot) {
 }
 
 function installAppProtocol({ protocol, net, rendererRoot, serverOrigin }) {
-  const contentSecurityPolicy = productionContentSecurityPolicy(serverOrigin);
+  const resolveServerOrigin = typeof serverOrigin === 'function' ? serverOrigin : () => serverOrigin;
   protocol.handle('app', async (request) => {
+    const contentSecurityPolicy = productionContentSecurityPolicy(resolveServerOrigin());
     if (request.method !== 'GET' && request.method !== 'HEAD') {
       return response(405, null, contentSecurityPolicy, { allow: 'GET, HEAD' });
     }

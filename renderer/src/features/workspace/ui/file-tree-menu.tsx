@@ -48,8 +48,9 @@ export type FileTreeMenuTarget =
       reprocessable: boolean;
     };
 
-/** The target a row, or the space below the rows, gives the menu. Only a
- *  marked file outside the restricted set can be prepared again. */
+/** The target a row, or the space below the rows, gives the menu. Marked files
+ *  (failed or cancelled PDF/DOCX preparation) offer Reprocess outside the
+ *  restricted set. */
 export function fileTreeMenuTarget(
   row: TreeRow | undefined,
   marker: FileTreeRowMarker | undefined,

@@ -5,7 +5,7 @@
  * the table saves the source first, so the table shows what was typed.
  */
 import { FileCode2, Sheet } from 'lucide-react';
-import type { ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useStore } from 'zustand';
 
 import { TabsSubtle, TabsSubtleItem } from '@/components/ui/tabs-subtle';
@@ -19,6 +19,9 @@ import type {
 import { isDocumentDirty } from '@/features/documents/domain/document';
 import type { DocumentSelection } from '@/features/documents/domain/selection';
 import {
+  cellMatchesQuery,
+  selectTableMatch,
+  tableFindStepHandlers,
   counted,
   DELIMITER_NAMES,
   tableSelectionText,
@@ -27,6 +30,7 @@ import {
 import { useDelimitedTable } from '@/features/documents/hooks/use-delimited-table';
 import { RefreshFailedBanner } from '@/features/documents/ui/banner';
 import { FilePlaceholder } from '@/features/documents/ui/file-placeholder';
+import { DocumentHeaderActions, useDocumentHeaderSlot } from '@/features/documents/ui/header-slot';
 import { PlainTextSource } from '@/features/documents/ui/source/plain-text-source';
 import { documentStatusRenderer } from '@/features/documents/ui/source/status';
 import type { DocumentViewerStatus } from '@/features/documents/ui/source/viewer';
@@ -35,9 +39,10 @@ import { DataGrid } from '@/features/documents/ui/table/data-grid';
 import { tableUnavailableCopy } from './presentation';
 
 const ORIGIN = { firstColumn: 0, firstRow: 0 };
+const TABLE_FIND_SCAN_LIMIT = 2_000;
 
 /** The source view loads text, so it reports text failures in their words. */
-const sourceStatus = documentStatusRenderer<'unsupported-encoding' | 'missing'>(
+const sourceStatus = documentStatusRenderer<'unsupported-encoding' | 'missing' | 'too-large'>(
   'DocumentSourceError',
   DOCUMENT_SOURCE_MESSAGES,
 );
@@ -63,11 +68,95 @@ export function CsvDocument({
   status,
   tableApi,
 }: CsvDocumentProps) {
+  const { hosted: hostedHeader } = useDocumentHeaderSlot();
   const mode = useStore(runtime.store, (state) => state.tableMode);
   const dirty = useStore(runtime.store, (state) => !!state.editor && isDocumentDirty(state.editor));
   const conflict = useStore(runtime.store, (state) => state.editor?.save.kind === 'conflict');
   const table = useDelimitedTable(tableApi, runtime, active && mode === 'table');
   const { head } = table;
+  const [focusCell, setFocusCell] = useState<{ column: number; nonce: number; row: number } | null>(
+    null,
+  );
+  const findOwnerRef = useRef(Symbol('csv-table-find'));
+  const matchesRef = useRef<Array<{ column: number; row: number }>>([]);
+  const indexRef = useRef(-1);
+  const nonceRef = useRef(0);
+
+  const tablePage = head.data?.kind === 'table' ? head.data : null;
+  const shown = tablePage ? (tablePage.editable ? mode : 'table') : mode;
+  const readRows = table.readRows;
+
+  useEffect(() => {
+    if (!active || !tablePage || shown !== 'table') return;
+    const owner = findOwnerRef.current;
+    const controller = new AbortController();
+
+    const focusMatch = (index: number) => {
+      const result = selectTableMatch(matchesRef.current, index, (target) => {
+        nonceRef.current += 1;
+        setFocusCell({ column: target.column, nonce: nonceRef.current, row: target.row });
+      });
+      indexRef.current = result.nextIndex;
+      return { current: result.current, total: result.total };
+    };
+
+    const scanRows = async (
+      query: string,
+      options: { caseSensitive: boolean; wholeWord: boolean },
+      startRow: number,
+      endRow: number,
+    ) => {
+      const rows = await readRows(startRow, endRow, controller.signal);
+      const found: Array<{ column: number; row: number }> = [];
+      for (let offset = 0; offset < rows.length; offset += 1) {
+        const cells = rows[offset];
+        if (!cells) continue;
+        for (let column = 0; column < cells.length; column += 1) {
+          if (cellMatchesQuery(cells[column] ?? '', query, options)) {
+            found.push({ column, row: startRow + offset });
+          }
+        }
+      }
+      return found;
+    };
+
+    const release = navigation.claimFind(runtime.scope.id, owner, {
+      ...tableFindStepHandlers(indexRef, focusMatch, () => {
+        matchesRef.current = [];
+        setFocusCell(null);
+      }),
+      async locateTarget(target) {
+        if (tablePage.rowCount === 0) return { current: 0, total: 0 };
+        const hintedRow =
+          target.line !== undefined
+            ? Math.max(0, Math.min(target.line - 1, tablePage.rowCount - 1))
+            : null;
+        if (hintedRow !== null) {
+          const onRow = await scanRows(target.query, target, hintedRow, hintedRow);
+          if (onRow.length > 0) {
+            matchesRef.current = onRow;
+            return focusMatch(0);
+          }
+        }
+        const scanEnd = Math.min(tablePage.rowCount - 1, TABLE_FIND_SCAN_LIMIT - 1);
+        const found = await scanRows(target.query, target, 0, scanEnd);
+        matchesRef.current = found;
+        if (found.length === 0) return { current: 0, total: 0 };
+        return focusMatch(Math.min(Math.max(0, target.occurrenceIndex), found.length - 1));
+      },
+      async setQuery(query, options) {
+        if (tablePage.rowCount === 0) return { current: 0, total: 0 };
+        const scanEnd = Math.min(tablePage.rowCount - 1, TABLE_FIND_SCAN_LIMIT - 1);
+        matchesRef.current = await scanRows(query, options, 0, scanEnd);
+        indexRef.current = -1;
+        return focusMatch(0);
+      },
+    });
+    return () => {
+      controller.abort();
+      release();
+    };
+  }, [active, navigation, readRows, runtime.scope.id, shown, tablePage]);
 
   if (head.isPending) return <>{status({ name })}</>;
   if (!head.data) {
@@ -81,38 +170,50 @@ export function CsvDocument({
       </FilePlaceholder>
     );
   }
-  // A file past the text ceiling still opens as a table, but only as one.
-  const shown = page.editable ? mode : 'table';
 
   const choose = (next: 'source' | 'table') => {
     if (next === 'table') void runtime.save(sourceApi);
     runtime.setTableMode(next);
   };
 
+  const delimiterLabel = `${DELIMITER_NAMES[page.delimiter]}${page.editable ? '' : ' · Too large to edit as text'}`;
+  const viewSwitch = (
+    <TabsSubtle
+      aria-label="CSV view"
+      iconOnly
+      onSelect={(index) => choose(index === 0 ? 'table' : 'source')}
+      selectedIndex={shown === 'table' ? 0 : 1}
+      size="compact"
+      track
+    >
+      <TabsSubtleItem icon={Sheet} label="Table" title="Table" />
+      <TabsSubtleItem disabled={!page.editable} icon={FileCode2} label="Source" title="Source" />
+    </TabsSubtle>
+  );
+
   return (
-    <div className="flex min-h-0 flex-1 flex-col bg-surface-2" data-table-mode={shown}>
-      <div className="flex h-10 shrink-0 items-center gap-3 border-b border-border pr-[5px] pl-4">
-        <p className="min-w-0 flex-1 truncate text-caption text-muted-foreground">
-          {DELIMITER_NAMES[page.delimiter]}
-          {!page.editable && ' · Too large to edit as text'}
-        </p>
-        <TabsSubtle
-          aria-label="CSV view"
-          iconOnly
-          onSelect={(index) => choose(index === 0 ? 'table' : 'source')}
-          selectedIndex={shown === 'table' ? 0 : 1}
-          size="compact"
-          track
+    <div
+      className={`flex min-h-0 flex-1 flex-col bg-surface-2${hostedHeader ? ' border-t border-border' : ''}`}
+      data-table-mode={shown}
+    >
+      <DocumentHeaderActions
+        fallback={
+          <div className="flex h-10 shrink-0 items-center gap-3 border-b border-border pr-[5px] pl-4">
+            <p className="min-w-0 flex-1 truncate text-caption text-muted-foreground">
+              {delimiterLabel}
+            </p>
+            {viewSwitch}
+          </div>
+        }
+      >
+        <p
+          className="max-w-[16rem] truncate text-caption text-muted-foreground"
+          title={delimiterLabel}
         >
-          <TabsSubtleItem icon={Sheet} label="Table" title="Table" />
-          <TabsSubtleItem
-            disabled={!page.editable}
-            icon={FileCode2}
-            label="Source"
-            title="Source"
-          />
-        </TabsSubtle>
-      </div>
+          {delimiterLabel}
+        </p>
+        {viewSwitch}
+      </DocumentHeaderActions>
       {head.isError && <RefreshFailedBanner onRetry={() => void head.refetch()} />}
       {shown === 'table' ? (
         <DataGrid
@@ -120,6 +221,7 @@ export function CsvDocument({
           describe={(range, rows) =>
             tableSelectionText({ header: table.row(0), origin: ORIGIN, range, rows })
           }
+          focusCell={focusCell}
           header
           label={name}
           onAskAgent={

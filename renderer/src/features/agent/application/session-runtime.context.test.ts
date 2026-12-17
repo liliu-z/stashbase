@@ -224,7 +224,7 @@ describe('AgentSessionRuntime context', () => {
     });
   });
 
-  it('returns an edited queued message and its context to the composer', () => {
+  it('edits a queued message in place while preserving queue order, attachments, and active draft', () => {
     const test = harness();
     const runtime = createAgentSessionRuntime({
       agent: 'codex',
@@ -235,13 +235,21 @@ describe('AgentSessionRuntime context', () => {
       scope: { kind: 'folder', path: '/project/Research' },
     });
     runtime.addContext(reportSource);
-    runtime.setQueue([{ id: 'queued-1', text: 'Later' }]);
-    expect(runtime.editQueued('queued-1')).toBe(true);
+    runtime.setQueue([{ id: 'queued-1', text: 'First queued' }]);
+    runtime.setQueue([
+      { id: 'queued-1', text: 'First queued' },
+      { id: 'queued-2', text: 'Second queued' },
+    ]);
+    runtime.setDraft('Active composer draft');
+
+    expect(runtime.editQueued('queued-1', 'Updated first')).toBe(true);
 
     expect(runtime.store.getState()).toMatchObject({
-      context: [reportSource],
-      draft: 'Later',
-      queuedPrompts: [],
+      draft: 'Active composer draft',
+      queuedPrompts: [
+        { context: [reportSource], id: 'queued-1', text: 'Updated first' },
+        { context: [], id: 'queued-2', text: 'Second queued' },
+      ],
     });
   });
 

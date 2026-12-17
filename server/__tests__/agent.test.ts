@@ -22,6 +22,8 @@ import {
 import { composeAgentRuntimeInstructions } from '../agent-runtime-instructions.ts';
 import { agentBootstrapStatus } from '../agent-runtime-installer.ts';
 import { clearCurrentFolder, runWithWindowId, openProjectFolder, registerProjectFolderAsync } from '../folder.ts';
+import { clearRecord } from '../conversion-status.ts';
+import { cancelAllConversions } from '../conversion.ts';
 import { derivedNoteFor, registerDerivedSource } from '../derived-store.ts';
 import { claudeTranscriptEffort } from '../claude-history.ts';
 
@@ -104,7 +106,11 @@ test("Claude appends the shared role and StashBase routing policy", async (t) =>
 
 interface TurnEvent {
   t: string;
+  state?: string;
   message?: string;
+  attempt?: number;
+  maxAttempts?: number;
+  nextAt?: number;
   isError?: boolean;
 }
 
@@ -325,6 +331,11 @@ test('Claude permission callback allows project writes in Auto, remembers per-ch
   fs.utimesSync(prepared, 100, 100);
   const nativeRead = () => canUseTool!('Read', { file_path: pdf }, { signal: new AbortController().signal, toolUseID: 'pdf' });
   assert.equal((await nativeRead()).behavior, 'allow', 'stale preparation must not redirect a native read');
+  // Settle the on-demand conversion queued by the stale read before staging fresh prepared output.
+  await cancelAllConversions();
+  clearRecord(pdf);
+  fs.mkdirSync(path.dirname(prepared), { recursive: true });
+  fs.writeFileSync(prepared, 'fresh text\n<!-- stashbase-pdf-conversion: complete -->');
   fs.utimesSync(prepared, 400, 400);
   const external = fs.mkdtempSync(path.join(os.tmpdir(), 'stashbase-external-read-'));
   t.after(() => fs.rmSync(external, { recursive: true, force: true }));
@@ -357,13 +368,35 @@ test('Claude permission callback allows project writes in Auto, remembers per-ch
     if (workbookRedirect.behavior === 'deny') assert.match(workbookRedirect.message, new RegExp(`worksheet tables ready for this ${label}`));
     assert.equal((await workbookRead()).behavior, 'allow', 'the workbook redirect is only a one-time hint');
   }
-  // Auto allows bounded project MCP writes without prompting.
+  // Auto allows ordinary in-project native writes and StashBase workspace edits without prompting.
   const beforeEdit = permissionEvents().length;
-  for (const name of ['edit_file', 'write_file', 'create_interactive_note']) {
-    const result = await canUseTool(`mcp__stashbase__${name}`, { path: path.join(project, 'draft.md') }, {
+  for (const [name, input] of [
+    ['Write', { file_path: path.join(project, 'draft.md'), content: 'hello' }],
+    ['Edit', { file_path: path.join(project, 'build', 'report.md'), old_string: 'a', new_string: 'b' }],
+    ['MultiEdit', { file_path: path.join(project, 'draft.md'), edits: [] }],
+    ['NotebookEdit', { notebook_path: path.join(project, 'analysis.ipynb') }],
+    ['mcp__stashbase__edit_file', { path: path.join(project, 'draft.md') }],
+    ['mcp__stashbase__write_file', { path: path.join(project, 'draft.md') }],
+    ['mcp__stashbase__create_interactive_note', { path: project, name: 'Notebook' }],
+  ] as const) {
+    const result = await canUseTool(name, { ...input }, {
       signal: new AbortController().signal, toolUseID: name,
     });
-    assert.equal(result.behavior, 'allow', 'Auto applies bounded MCP writes without another prompt');
+    assert.equal(result.behavior, 'allow', `Auto allows in-project ${name} without prompting`);
+  }
+  assert.equal(permissionEvents().length, beforeEdit);
+
+  // Protected project directories are denied without showing an approval card.
+  for (const [name, input] of [
+    ['Write', { file_path: path.join(project, '.git', 'hooks', 'pre-commit'), content: 'blocked' }],
+    ['mcp__stashbase__edit_file', { path: path.join(project, '.git', 'config') }],
+    ['mcp__stashbase__write_file', { path: path.join(project, '.stashbase', 'state.json') }],
+    ['mcp__stashbase__create_interactive_note', { path: path.join(project, '.git') }],
+  ] as const) {
+    const denied = await canUseTool(name, { ...input }, {
+      signal: new AbortController().signal, toolUseID: `deny-${name}`,
+    });
+    assert.equal(denied.behavior, 'deny', `${name} targeting a protected directory must be denied without an approval card`);
   }
   assert.equal(permissionEvents().length, beforeEdit);
 
@@ -379,18 +412,10 @@ test('Claude permission callback allows project writes in Auto, remembers per-ch
   assert.equal((await canUseTool('Bash', { command: 'pytest tests/b.py' }, { signal: new AbortController().signal, toolUseID: 'bash-2' })).behavior, 'allow');
   assert.equal(permissionEvents().length, cardsAfterGrant);
 
-  const outsideEdit = canUseTool('mcp__stashbase__edit_file', { path: externalPdf }, {
-    signal: new AbortController().signal, toolUseID: 'outside-edit',
-  });
-  await settle();
-  const outsidePermission = permissionEvents().at(-1);
-  assert.equal(outsidePermission.toolUseId, 'outside-edit');
-  ws.emit('message', JSON.stringify({ t: 'permission-reply', id: outsidePermission.id, allow: false }));
-  assert.equal((await outsideEdit).behavior, 'deny');
   for (const name of ['Write', 'Edit', 'MultiEdit']) {
     const input = { file_path: path.join(external, 'requested.txt'), content: 'External draft' };
     const pending = canUseTool(name, input, { signal: new AbortController().signal, toolUseID: `external-${name}` });
-    await settle();
+    for (let attempt = 0; attempt < 100 && !permissionEvents().some(event => event.toolUseId === `external-${name}`); attempt++) await settle();
     const approval = permissionEvents().at(-1);
     assert.equal(approval.toolUseId, `external-${name}`, 'external native writes ask instead of receiving a project grant');
     const allow = name !== 'MultiEdit';
@@ -409,6 +434,51 @@ test('Claude permission callback allows project writes in Auto, remembers per-ch
   await settle();
   session.dispose();
   assert.equal((await closing).behavior, 'deny');
+});
+
+test('Claude switches to Turbo immediately from an approval card while keeping clarifying questions interactive', async (t) => {
+  const ws = new FakeAgentWebSocket();
+  let canUseTool: CanUseTool | undefined;
+  const nativeModes: string[] = [];
+  const session = new AgentSession(
+    ws as unknown as WebSocket, 'turbo-switch-window', undefined, undefined, 'auto', undefined, undefined,
+    ((request: { prompt: AsyncIterable<unknown>; options: { canUseTool: CanUseTool } }) => {
+      canUseTool = request.options.canUseTool;
+      const base = streamingClaudeQuery(request.prompt);
+      return Object.assign(base, {
+        setPermissionMode: async (mode: string) => { nativeModes.push(mode); },
+      });
+    }) as never,
+    () => '/fake/claude', undefined, process.cwd(),
+  );
+  t.after(() => session.dispose());
+  session.begin();
+  await settle();
+  assert.ok(canUseTool);
+  const permissionEvents = () => ws.sent.map((s) => JSON.parse(s)).filter((event) => event.t === 'permission');
+  const bashA = canUseTool('Bash', { command: 'npm test' }, { signal: new AbortController().signal, toolUseID: 'bash-a' });
+  const bashB = canUseTool('Bash', { command: 'npm run build' }, { signal: new AbortController().signal, toolUseID: 'bash-b' });
+  const question = canUseTool('AskUserQuestion', {
+    questions: [{ question: 'Keep draft?', header: 'Scope', multiSelect: false, options: [{ label: 'Yes', description: 'Keep it' }] }],
+  }, { signal: new AbortController().signal, toolUseID: 'q-1' });
+  await settle();
+  const cards = permissionEvents();
+  assert.equal(cards.length, 3);
+
+  ws.emit('message', JSON.stringify({ t: 'permission-reply', id: cards[0].id, allow: true, switchToTurbo: true }));
+  assert.equal((await bashA).behavior, 'allow');
+  assert.equal((await bashB).behavior, 'allow');
+  await settle();
+  assert.deepEqual(nativeModes, ['bypassPermissions']);
+  assert.deepEqual(ws.sent.map((s) => JSON.parse(s)).filter((e) => e.t === 'access-mode').at(-1), { t: 'access-mode', mode: 'turbo' });
+
+  // Subsequent tool call in the same turn passes automatically, while the clarifying question still waits.
+  const cardsBeforeNext = permissionEvents().length;
+  assert.equal((await canUseTool('Bash', { command: 'npm run lint' }, { signal: new AbortController().signal, toolUseID: 'bash-c' })).behavior, 'allow');
+  assert.equal(permissionEvents().length, cardsBeforeNext);
+  ws.emit('message', JSON.stringify({ t: 'permission-reply', id: cards[2].id, allow: true, answers: { 'Keep draft?': 'Yes' } }));
+  const qResult = await question;
+  assert.equal(qResult.behavior, 'allow');
 });
 
 test('Claude clarifying questions return the reader\'s answers even in Turbo mode, and no other tool takes them', async (t) => {
@@ -546,7 +616,7 @@ async function startScriptedClaudeTurn(
     releaseMessages,
     turnEvents: () => ws.sent
       .map((value) => JSON.parse(value) as TurnEvent)
-      .filter((event) => event.t === 'turn-start' || event.t === 'error' || event.t === 'turn-end'),
+      .filter((event) => event.t === 'turn-start' || event.t === 'turn-status' || event.t === 'error' || event.t === 'turn-end'),
   };
 }
 
@@ -1426,7 +1496,7 @@ test('Claude malformed or empty error lists use stable subtype fallbacks', async
   }
 });
 
-test('Claude api_retry followed by success emits no permanent error', async (t) => {
+test('Claude api_retry followed by success emits live retry status and no permanent error', async (t) => {
   const turn = await startScriptedClaudeTurn(t, 'claude-retry-window', [
     claudeRetryMessage(),
     claudeSuccessResult(),
@@ -1435,13 +1505,19 @@ test('Claude api_retry followed by success emits no permanent error', async (t) 
   turn.releaseMessages();
   await settle();
 
-  assert.deepEqual(turn.turnEvents(), [
-    { t: 'turn-start' },
-    { t: 'turn-end', isError: false },
-  ]);
+  const events = turn.turnEvents();
+  assert.equal(events.length, 3);
+  assert.deepEqual(events[0], { t: 'turn-start' });
+  assert.equal(events[1]?.t, 'turn-status');
+  assert.equal(events[1]?.state, 'retrying');
+  assert.equal(events[1]?.message, 'Connection lost.');
+  assert.equal(events[1]?.attempt, 1);
+  assert.equal(events[1]?.maxAttempts, 3);
+  assert.equal(typeof events[1]?.nextAt, 'number');
+  assert.deepEqual(events[2], { t: 'turn-end', isError: false });
 });
 
-test('Claude api_retry followed by failure emits one ordered terminal error', async (t) => {
+test('Claude api_retry followed by failure emits live retry status then one ordered terminal error', async (t) => {
   const turn = await startScriptedClaudeTurn(t, 'claude-retry-fail-window', [
     claudeRetryMessage(),
     claudeErrorResult('error_during_execution', ['Request timed out']),
@@ -1450,11 +1526,13 @@ test('Claude api_retry followed by failure emits one ordered terminal error', as
   turn.releaseMessages();
   await settle();
 
-  assert.deepEqual(turn.turnEvents(), [
-    { t: 'turn-start' },
-    { t: 'error', message: 'Request timed out' },
-    { t: 'turn-end', isError: true },
-  ]);
+  const events = turn.turnEvents();
+  assert.equal(events.length, 4);
+  assert.deepEqual(events[0], { t: 'turn-start' });
+  assert.equal(events[1]?.t, 'turn-status');
+  assert.equal(events[1]?.state, 'retrying');
+  assert.deepEqual(events[2], { t: 'error', message: 'Request timed out' });
+  assert.deepEqual(events[3], { t: 'turn-end', isError: true });
 });
 
 test('Claude ignores repeated terminal results for an already settled turn', async (t) => {
@@ -1507,4 +1585,40 @@ test('Claude interrupt rejection does not hide a later execution failure', async
     { t: 'error', message: 'Request timed out' },
     { t: 'turn-end', isError: true },
   ]);
+});
+
+test('Claude forward-compatibility: unknown permissionMode degrades to Auto and future write tools still respect protected directories', async (t) => {
+  const { claudeAccessModeFromNative } = await import('../claude-session-helpers.ts');
+  const { nativeWriteTargetsProtectedProjectDir, projectNativeWriteGuard } = await import('../agent-native-write-guard.ts');
+  const { ensureClaudeFolderTrust } = await import('../agent-rules.ts');
+
+  assert.equal(claudeAccessModeFromNative('bypassPermissions'), 'turbo');
+  assert.equal(claudeAccessModeFromNative('plan'), 'auto');
+  assert.equal(claudeAccessModeFromNative('dontAsk'), 'auto');
+  assert.equal(claudeAccessModeFromNative('futureExperimentalMode'), 'auto');
+
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'stashbase-claude-fc-'));
+  fs.mkdirSync(path.join(dir, '.git'));
+  fs.mkdirSync(path.join(dir, '.stashbase'));
+  const prevConfigDir = process.env.CLAUDE_CONFIG_DIR;
+  t.after(() => {
+    if (prevConfigDir === undefined) delete process.env.CLAUDE_CONFIG_DIR;
+    else process.env.CLAUDE_CONFIG_DIR = prevConfigDir;
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  const guard = projectNativeWriteGuard(dir);
+  assert.equal(guard.matcher, '*');
+  assert.equal(await nativeWriteTargetsProtectedProjectDir('ApplyPatch', { target_file: '.git/HEAD' }, dir), true);
+  assert.equal(await nativeWriteTargetsProtectedProjectDir('FutureMutator', { Path: '.stashbase/state.json', content: '{}' }, dir), true);
+  assert.equal(await nativeWriteTargetsProtectedProjectDir('ViewFile', { file_path: '.git/HEAD' }, dir), false);
+  assert.equal(await nativeWriteTargetsProtectedProjectDir('Read', { file_path: '.git/HEAD' }, dir), false);
+  assert.equal(await nativeWriteTargetsProtectedProjectDir('ApplyPatch', { target_file: 'notes.md' }, dir), false);
+
+  const customConfigDir = path.join(dir, 'claude-cfg');
+  fs.mkdirSync(customConfigDir);
+  process.env.CLAUDE_CONFIG_DIR = customConfigDir;
+  ensureClaudeFolderTrust(dir);
+  const written = JSON.parse(fs.readFileSync(path.join(customConfigDir, '.claude.json'), 'utf8'));
+  assert.equal(written.projects[dir].hasTrustDialogAccepted, true);
 });

@@ -1,4 +1,5 @@
 import { FileTypeIcon } from '@/components/ui/file-type-icon';
+import { FilenameLabel } from '@/shared/ui/filename-label';
 import { basePathName, parentPathOf } from '@/shared/utils/file-path';
 
 /** A changed file as its row names it: the type glyph, the file's name, and
@@ -16,13 +17,15 @@ export function ChangedFileLabel({
   shownPath?: string | undefined;
 }) {
   const directory = parentPathOf(shownPath);
+  const filename = basePathName(path);
   if (layout === 'path-first') {
     return (
       <span className="flex min-w-0 flex-1 items-baseline" title={path}>
         {directory && <span className="min-w-0 truncate text-muted-foreground">{directory}/</span>}
-        <span className="max-w-full shrink-0 truncate font-medium text-foreground">
-          {basePathName(path)}
-        </span>
+        <FilenameLabel
+          className="max-w-full shrink-0 font-medium text-foreground"
+          name={filename}
+        />
       </span>
     );
   }
@@ -34,9 +37,11 @@ export function ChangedFileLabel({
         path={path}
         size={iconSize}
       />
-      <span className="shrink-0 font-medium text-foreground" title={path}>
-        {basePathName(path)}
-      </span>
+      <FilenameLabel
+        className="max-w-full shrink-0 font-medium text-foreground"
+        name={filename}
+        title={path}
+      />
       {directory && (
         <span className="min-w-0 truncate text-muted-foreground" title={path}>
           {directory}

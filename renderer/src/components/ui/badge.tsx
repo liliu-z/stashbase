@@ -81,7 +81,7 @@ const Badge = forwardRef<HTMLSpanElement, BadgeProps>(
           badgeVariants({ variant }),
           sizeClasses.badge,
           sizeClasses.caption,
-          shape.item,
+          shape.mark,
           className,
         )}
         style={{ ...colorStyle, ...style }}
@@ -89,7 +89,7 @@ const Badge = forwardRef<HTMLSpanElement, BadgeProps>(
       >
         {!isSolid && (
           <span
-            className="shrink-0 rounded-full"
+            className={cn('shrink-0', shape.circle)}
             style={{
               width: sizeClasses.badgeDot,
               height: sizeClasses.badgeDot,

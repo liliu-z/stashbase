@@ -85,6 +85,7 @@ export function renderWorkspace(
           workspaceName="Research"
         />
         <ManagedAgentWorkspace
+          creditOffer={{ kind: 'available', label: '25% of monthly credits left' }}
           onOpenAppSettings={onOpenAppSettings}
           catalog={catalog}
           onOpenAgentSettings={onOpenAgentSettings}

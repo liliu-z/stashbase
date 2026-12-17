@@ -3,6 +3,7 @@ import { useState } from 'react';
 import { Button } from '@/components/ui/button';
 import type { BillingChange } from '@/features/settings/domain/billing';
 import type { BillingViewModel } from '@/features/settings/hooks/use-billing';
+import { FailureLine } from '@/shared/ui/failure-notice';
 
 /** Renewal changes stay in the signed-in desktop account; only paid upgrades
  * need Stripe's payment confirmation page. */
@@ -33,8 +34,12 @@ export function SubscriptionChanges({ billing }: { billing: BillingViewModel }) 
           .
         </p>
       )}
-      {status.changePending && <p role="status">Confirming your subscription change…</p>}
-      {status.changeError && <p role="alert">{status.changeError}</p>}
+      {status.changePending && (
+        <p className="text-caption text-muted-foreground" role="status">
+          Confirming your subscription change…
+        </p>
+      )}
+      {status.changeError && <FailureLine tone="input">{status.changeError}</FailureLine>}
       {confirmation ? (
         <div className="space-y-1">
           <p className="text-caption">{messages[confirmation.action]}</p>

@@ -6,6 +6,7 @@ import { expect, screen, userEvent } from 'storybook/test';
 import type { AgentCatalogPort, ScheduledTasksPort } from '@/features/agent/application/ports';
 import { createAgentWorkspaceRuntime } from '@/features/agent/application/workspace-runtime';
 import type { ProjectSchedule } from '@/features/agent/domain/scheduled-tasks';
+import { EXTREME_CONTENT } from '@/test/fixtures/extreme-content';
 
 import { ScheduledTasksView } from './scheduled-tasks-view';
 
@@ -107,6 +108,40 @@ const BUSY: ProjectSchedule = {
 
 const EMPTY: ProjectSchedule = { folderPath: FOLDER, problem: null, tasks: [], version: null };
 
+const EXTREME: ProjectSchedule = {
+  folderPath: FOLDER,
+  problem: null,
+  tasks: [
+    {
+      agent: 'claude',
+      enabled: true,
+      files: [EXTREME_CONTENT.deepNestedFilePath],
+      id: 'extreme-brief',
+      name: `${EXTREME_CONTENT.multilingualFilename} · ${EXTREME_CONTENT.longFilenameV2}`,
+      nextRunAt: tomorrowAtEight,
+      problem: null,
+      prompt: EXTREME_CONTENT.overlongSummary,
+      runs: [
+        {
+          agent: 'claude',
+          missedCount: null,
+          occurrence: at(0, 8),
+          reason: EXTREME_CONTENT.overlongError,
+          runId: 'extreme-run-1',
+          sessionId: 'native-extreme-1',
+          startedAt: at(0, 8, 1),
+          status: 'failed',
+          summary: EXTREME_CONTENT.overlongSummary,
+          title: EXTREME_CONTENT.longFilenameV2,
+          trigger: 'schedule',
+        },
+      ],
+      time: '08:00',
+    },
+  ],
+  version: 'sha256:extreme',
+};
+
 function port(schedule: ProjectSchedule): ScheduledTasksPort {
   return {
     read: async () => schedule,
@@ -117,7 +152,7 @@ function port(schedule: ProjectSchedule): ScheduledTasksPort {
     }),
     save: async () => ({ schedule, taskId: 'daily-brief' }),
     setEnabled: async () => schedule,
-    settle: async () => undefined,
+    stopRun: async () => schedule,
   };
 }
 
@@ -204,4 +239,11 @@ export const EditTask: Story = {
     await userEvent.click(await screen.findByRole('button', { name: 'Daily brief' }));
     await expect(await screen.findByRole('textbox', { name: 'What to do' })).toBeVisible();
   },
+};
+
+/** 320px sidebar width with unspaced URLs, hashes, deep error paths, and long
+ *  multilingual names: text wraps inside the column without horizontal scroll. */
+export const ExtremeContentNarrow: Story = {
+  args: { schedule: EXTREME },
+  parameters: { fluidCanvas: { width: '20rem' } },
 };

@@ -59,6 +59,7 @@ export function clientEvent(command: AgentSessionCommand): AgentClientEvent {
         ...(command.always === null ? {} : { always: command.always }),
         ...(command.scope ? { scope: command.scope } : {}),
         ...(command.answers === null ? {} : { answers: command.answers }),
+        ...(command.switchToTurbo ? { switchToTurbo: true } : {}),
       };
     case 'select-model':
       return { t: 'set-model', ...(command.model === null ? {} : { model: command.model }) };
@@ -81,6 +82,17 @@ export function sessionEvent(event: AgentServerEvent): AgentSessionEvent | null 
       return { kind: 'titled', title: event.title };
     case 'turn-start':
       return { kind: 'turn-started' };
+    case 'turn-status':
+      return event.state === 'active'
+        ? { kind: 'turn-status', state: 'active' }
+        : {
+            kind: 'turn-status',
+            state: 'retrying',
+            ...(event.message === undefined ? {} : { message: event.message }),
+            ...(event.attempt === undefined ? {} : { attempt: event.attempt }),
+            ...(event.maxAttempts === undefined ? {} : { maxAttempts: event.maxAttempts }),
+            ...(event.nextAt === undefined ? {} : { nextAt: event.nextAt }),
+          };
     case 'text':
       return { delta: event.delta, kind: 'text' };
     case 'thinking':
@@ -149,7 +161,12 @@ export function sessionEvent(event: AgentServerEvent): AgentSessionEvent | null 
     case 'steer-result':
       return { id: event.id, kind: 'steer-result', ok: event.ok };
     case 'turn-changes':
-      return { files: event.files, kind: 'turn-changed', turnId: event.turnId };
+      return {
+        files: event.files,
+        ...(event.incomplete ? { incomplete: true as const } : {}),
+        kind: 'turn-changed',
+        turnId: event.turnId,
+      };
   }
 }
 

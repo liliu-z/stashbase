@@ -5,14 +5,10 @@
  * that belongs to a feature belongs in that feature, and a rule about the
  * window belongs in a hook under `./composition`.
  */
-import { useEffect, useState } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 
-import {
-  askAbout,
-  useAgentWorkspaceRuntime,
-  useScheduledRunReceiver,
-  VoiceReleaseBarrier,
-} from '@/features/agent/public';
+import { askAbout, useAgentWorkspaceRuntime, VoiceReleaseBarrier } from '@/features/agent/public';
 import {
   RevisionPreview,
   useDocumentCommands,
@@ -21,14 +17,19 @@ import {
   useRevisionPreview,
   type DocumentSelection,
 } from '@/features/documents/public';
-import { useFolderStatus } from '@/features/preparation/public';
+import {
+  LargeQueuePreparationDialog,
+  refreshFolderStatus,
+  useFolderStatus,
+} from '@/features/preparation/public';
 import { AccountProvider, TitlebarAccountControls } from '@/features/settings/public';
 import { UpdatePreview, useUpdateNotice, useUpdatePreview } from '@/features/updates/public';
 import {
+  ProjectWelcome,
   useProjectEntry,
   useProjectEntryReceiver,
   FolderScopeDialog,
-  ImportGitHubDialog,
+  CreateProjectDialog,
   useFiles,
   useHiddenFiles,
   useProject,
@@ -46,7 +47,6 @@ import { useFolderReadiness } from './composition/folder/use-folder-readiness';
 import { useFolderRefresh } from './composition/folder/use-folder-refresh';
 import { useTreeFollowsDocument } from './composition/folder/use-tree-follows-document';
 import { useTurnReview } from './composition/folder/use-turn-review';
-import { useGalleryShop } from './composition/gallery/use-gallery-shop';
 import { folderScopeUsage } from './composition/layout/folder-scope-usage';
 import { useTabMenuActions } from './composition/layout/use-tab-menu-actions';
 import { WorkspaceDialogs } from './composition/layout/workspace-dialogs';
@@ -55,7 +55,7 @@ import { workspaceNoticeSlots } from './composition/layout/workspace-notice-slot
 import { WorkspacePanes } from './composition/layout/workspace-panes';
 import { WorkspaceSidebar } from './composition/layout/workspace-sidebar';
 import { WorkspaceTitlebar } from './composition/layout/workspace-titlebar';
-import { useOnboardingExperience } from './composition/onboarding/use-onboarding-experience';
+import { useTemplatesShop } from './composition/templates/use-templates-shop';
 import { useAgentNotifications } from './composition/use-agent-notifications';
 import { useAgentUsage } from './composition/use-agent-usage';
 import { useAppearanceSurface } from './composition/use-appearance-surface';
@@ -120,7 +120,34 @@ function WorkspaceWindow() {
     listing?.showHiddenFiles ?? false,
     folderPath,
   );
-  const preparation = usePreparationCommands(dependencies.preparation.controlApi);
+  const queryClient = useQueryClient();
+  const onPolicySettled = useCallback(
+    (targetFolder: string) => refreshFolderStatus(queryClient, targetFolder),
+    [queryClient],
+  );
+  const preparation = usePreparationCommands(dependencies.preparation.controlApi, {
+    onPolicySettled,
+  });
+  const [dismissedPauseKey, setDismissedPauseKey] = useState<string | null>(null);
+  const activePause =
+    status && folderPath && status.folderPath === folderPath
+      ? (status.preparationPause ?? null)
+      : null;
+  const edgePauseKey =
+    status &&
+    activePause &&
+    (activePause.reason === 'cache_budget' || activePause.reason === 'disk_full')
+      ? `${status.folderPath}::${activePause.reason}`
+      : null;
+  if (folderPath && !edgePauseKey && dismissedPauseKey?.startsWith(`${folderPath}::`)) {
+    setDismissedPauseKey(null);
+  }
+  const preparationPauseMessage =
+    edgePauseKey && activePause && dismissedPauseKey !== edgePauseKey
+      ? activePause.reason === 'disk_full'
+        ? 'Paused document preparation: less than 1 GB of free space is left on the app data drive. Preparation resumes automatically once space is available.'
+        : `Document search cache reached 2 GB (${activePause.remainingCount.toLocaleString('en-US')} remaining files will be prepared on demand when opened).`
+      : null;
   const refresh = useFolderRefresh({
     folderPath,
     reprocessSource: preparation.reprocess,
@@ -150,10 +177,12 @@ function WorkspaceWindow() {
   });
 
   const chrome = useWorkspaceCommands({
+    dismissPreparationPause: edgePauseKey ? () => setDismissedPauseKey(edgePauseKey) : undefined,
     documents,
     hostFailure: sources.hostFailure,
     project,
     preparation,
+    preparationPauseMessage,
     revisions,
     session,
     tabMenu,
@@ -199,7 +228,7 @@ function WorkspaceWindow() {
   const entry = useProjectEntry(
     dependencies.project.folderPicker,
     workspaceDeps.adapters.lifecycle,
-    workspaceDeps.adapters.githubImport,
+    workspaceDeps.adapters.createProject,
     workspaceDeps.adapters.project,
     scopeUsage.recordDialogDecision,
   );
@@ -208,28 +237,13 @@ function WorkspaceWindow() {
     workspaceDeps.adapters.lifecycle,
     documents ? folderPath : null,
   );
-  // A scheduled run starts its chat here once this window's project is the
-  // one main entered it into, as entry acknowledges.
-  useScheduledRunReceiver({
-    catalog: dependencies.agent.catalog,
-    folderPath: documents ? folderPath : null,
-    runs: dependencies.agent.scheduledRuns,
-    runtime,
-    tasks: dependencies.agent.scheduledTasks,
-  });
-  const gallery = useGalleryShop(
-    dependencies.gallery,
-    entry.copy,
+  const templates = useTemplatesShop(
+    dependencies.templates,
+    (mod) => entry.createWithModules([mod.id], mod.name),
     entry.isPending,
     activeFolder?.path ?? null,
+    (href) => void dependencies.documents.openExternal(href),
   );
-  const onboarding = useOnboardingExperience({
-    entry,
-    galleryBand: gallery.band,
-    isRestoringSession: session.status.kind === 'restoring',
-    onCloseSettings: chrome.settings.close,
-    project,
-  });
   const updateNotice = useUpdateNotice(dependencies.updates);
   const updatePreview = useUpdatePreview(import.meta.env.DEV);
   const notices = workspaceNoticeSlots({
@@ -244,6 +258,10 @@ function WorkspaceWindow() {
     chrome.navigator.select('files');
     after();
   };
+  const showDocuments = useCallback(() => {
+    chrome.navigator.selectMode('documents');
+  }, [chrome.navigator]);
+  const agentProp = useMemo(() => ({ runtime }), [runtime]);
   const newDraft = () => openFilesPanel(() => workspace?.requestCreate('draft'));
   const revealFolder = (treeFolder: string) =>
     openFilesPanel(() => workspace?.revealPath(treeFolder));
@@ -255,6 +273,13 @@ function WorkspaceWindow() {
     // runtime picker, and Settings all read the same open sign-in rather than
     // each starting one of their own.
     <AccountProvider
+      onSignInPrompt={(signInEntry, outcome) =>
+        dependencies.recordUsage({
+          event: 'account_sign_in_prompt',
+          entry: signInEntry,
+          outcome,
+        })
+      }
       openExternal={dependencies.documents.openExternal}
       port={dependencies.settings.accountApi}
     >
@@ -266,20 +291,30 @@ function WorkspaceWindow() {
       <WorkspaceLayout
         dialogs={
           <>
-            {gallery.surfaces}
-            {onboarding.modalSurface}
-            <ImportGitHubDialog
-              import={entry.importDialog.request}
-              onClose={entry.importDialog.close}
-              open={entry.importDialog.open}
+            {templates.surfaces}
+            <CreateProjectDialog
+              modules={templates.modules}
+              onClose={entry.createDialog.close}
+              open={entry.createDialog.open}
+              request={entry.createDialog.request}
             />
             <FolderScopeDialog
               dialog={entry.folderWarningDialog}
               homeDirectory={project?.homeDirectory ?? ''}
             />
+            <LargeQueuePreparationDialog
+              onContinue={() => {
+                if (folderPath) void preparation.continuePreparation(folderPath);
+              }}
+              onSkip={() => {
+                if (folderPath) void preparation.deferPreparation(folderPath);
+              }}
+              open={activePause?.reason === 'large_queue'}
+              pending={preparation.policyPending}
+              remainingCount={activePause?.remainingCount ?? 0}
+            />
             <WorkspaceDialogs
               documents={documents}
-              onboardingSection={onboarding.settingsSection}
               quickOpen={chrome.quickOpen}
               revisionPreview={
                 import.meta.env.DEV ? (
@@ -314,7 +349,7 @@ function WorkspaceWindow() {
         panes={
           <WorkspacePanes
             chatPaneOpen={chatPaneOpen}
-            agent={{ runtime }}
+            agent={agentProp}
             documents={documents}
             workspace={workspace}
             mode={chrome.navigator.mode}
@@ -326,7 +361,7 @@ function WorkspaceWindow() {
             onReprocess={refresh.reprocess}
             onRevealFolder={revealFolder}
             onReviewTurnChange={revisions.reviewTurnChange}
-            onShowDocuments={() => chrome.navigator.selectMode('documents')}
+            onShowDocuments={showDocuments}
             session={session}
             settings={chrome.settings}
             sources={sources}
@@ -351,10 +386,14 @@ function WorkspaceWindow() {
             }}
             navigator={chrome.navigator}
             notices={notices.corner}
-            onBrowseGallery={gallery.browse}
+            onBrowseTemplates={templates.browse}
             onChooseAnotherFolder={scopeUsage.chooseAnotherFolder}
+            onContinuePreparation={
+              folderPath ? () => void preparation.continuePreparation(folderPath) : undefined
+            }
             onReprocess={refresh.reprocess}
             onSlowLoadingNotice={scopeUsage.recordSlowLoadingNotice}
+            preparationPending={preparation.policyPending}
             projectEntry={entry}
             settings={chrome.settings}
             sources={sources}
@@ -382,9 +421,18 @@ function WorkspaceWindow() {
                 />
               )
             }
+            welcomeUpdate={session.status.kind === 'restoring' ? undefined : notices.titlebarUpdate}
           />
         }
-        welcome={onboarding.welcomeSurface}
+        welcome={
+          <ProjectWelcome
+            {...dependencies.project}
+            templates={templates.band}
+            entry={entry}
+            isRestoringSession={session.status.kind === 'restoring'}
+            revealLabel={dependencies.workspace.revealLabel}
+          />
+        }
       />
     </AccountProvider>
   );

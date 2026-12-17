@@ -5,28 +5,60 @@ import { SettingsRow } from '@/features/settings/ui/rows';
 import { FailureNotice } from '@/shared/ui/failure-notice';
 import { SignInPageLink } from '@/shared/ui/sign-in-page-link';
 
+/** Sign in and Cancel controls shared by Settings' account and agent rows. */
+export function AccountSignInActions({ account }: { account: AccountViewModel }) {
+  return (
+    <div className="flex items-center gap-2">
+      <Button
+        disabled={account.busy || account.account === null}
+        loading={account.signInPending}
+        onClick={() => account.signIn('settings')}
+        size="compact"
+        variant="tertiary"
+      >
+        Sign in
+      </Button>
+      {account.canStopWaiting && (
+        <Button onClick={account.stopWaiting} size="compact" variant="ghost">
+          Cancel
+        </Button>
+      )}
+    </div>
+  );
+}
+
 /** The account the StashBase Agent runs on. A browser sign-in that waits keeps
  *  Sign in's name on its spinner and says what it waits for in the detail
  *  line, with the page again and Stop waiting, as every browser wait does. */
 export function AccountRow({ account }: { account: AccountViewModel }) {
   const signedIn = account.account?.signedIn ?? false;
+  const title =
+    account.account === null
+      ? account.loading
+        ? 'Checking account…'
+        : 'Account unavailable'
+      : signedIn
+        ? (account.account.displayName ?? account.account.email ?? accountLabel(account.account))
+        : account.signInPending
+          ? 'Signing in…'
+          : 'Not signed in';
+  const detail =
+    account.account === null
+      ? account.loading
+        ? undefined
+        : 'Try again to check your sign-in status.'
+      : signedIn
+        ? account.account.displayName && account.account.email
+          ? account.account.email
+          : undefined
+        : account.signInPending
+          ? 'Finish signing in to StashBase in your browser.'
+          : 'Sign in for free agent credits every month.';
   return (
     <SettingsRow
       as="li"
-      detail={
-        account.account === null
-          ? account.loading
-            ? 'Checking…'
-            : 'Account unavailable.'
-          : signedIn
-            ? [account.account.displayName, account.account.email]
-                .filter((part): part is string => part !== null)
-                .join(' · ') || accountLabel(account.account)
-            : account.signInPending
-              ? 'Finish signing in to StashBase in your browser.'
-              : 'Sign in for free agent credits every month.'
-      }
-      title="Account"
+      detail={detail}
+      title={title}
       trail={
         account.loadFailed ? (
           <Button
@@ -47,22 +79,7 @@ export function AccountRow({ account }: { account: AccountViewModel }) {
             Sign out
           </Button>
         ) : (
-          <div className="flex items-center gap-2">
-            <Button
-              disabled={account.busy || account.account === null}
-              loading={account.signInPending}
-              onClick={() => account.signIn()}
-              size="compact"
-              variant="tertiary"
-            >
-              Sign in
-            </Button>
-            {account.canStopWaiting && (
-              <Button onClick={account.stopWaiting} size="compact" variant="ghost">
-                Stop waiting
-              </Button>
-            )}
-          </div>
+          <AccountSignInActions account={account} />
         )
       }
     >

@@ -12,11 +12,17 @@ export const preparationSourceRequestSchema = z
   })
   .strict();
 
+export const preparationFolderRequestSchema = z
+  .object({
+    folder: folderPathSchema,
+  })
+  .strict();
+
 export const preparationAcknowledgementSchema = z.object({ ok: z.literal(true) }).passthrough();
 
 export const preparationReprocessResponseSchema = z
   .object({
-    mode: z.enum(['conversion', 'index']),
+    mode: z.literal('conversion'),
     ok: z.literal(true),
   })
   .passthrough();

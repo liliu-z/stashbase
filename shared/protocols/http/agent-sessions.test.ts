@@ -43,9 +43,10 @@ test("agent session history accepts scoped rows and protocol-v2 replay", () => {
           input: { path: "notes.md" },
           status: "done",
         },
+        { kind: "notice", id: "notice-1", text: "Stopped before finishing." },
       ],
     }).messages.length,
-    3,
+    4,
   );
 });
 

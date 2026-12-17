@@ -8,14 +8,14 @@ import {
   ProjectError,
   type ProjectRegistryPort,
   type ProjectFolderPickerPort,
-  type GitHubImportPort,
+  type CreateProjectPort,
 } from '@/features/workspace/application/ports';
 import { workspaceQueryKeys } from '@/features/workspace/application/queries';
 import { useProjectEntry } from '@/features/workspace/hooks/use-project-entry';
 import { fireDrag } from '@/test/dom';
 import {
+  createProjectApi,
   folderPicker,
-  githubImportApi,
   projectApi,
   projectLifecycle,
   projectRegistrySnapshot,
@@ -23,7 +23,7 @@ import {
 } from '@/test/fakes/workspace';
 import { withQueryClient } from '@/test/query';
 
-import { ImportGitHubDialog } from './import-github-dialog';
+import { CreateProjectDialog } from './create-project-dialog';
 import { ProjectWelcome, type ProjectWelcomeProps } from './welcome';
 
 const emptyProject = projectRegistrySnapshot({ activeFolder: null, projects: [] });
@@ -31,21 +31,21 @@ const emptyProject = projectRegistrySnapshot({ activeFolder: null, projects: [] 
 type WelcomeTestProps = Omit<ProjectWelcomeProps, 'api' | 'entry' | 'lifecycle'> & {
   api: Partial<ProjectRegistryPort>;
   folderPicker?: ProjectFolderPickerPort;
-  githubImport?: GitHubImportPort;
+  createProject?: CreateProjectPort;
   lifecycle?: ProjectWelcomeProps['lifecycle'];
 };
 
 function renderWelcome({
   api,
   folderPicker: picker,
-  githubImport,
+  createProject,
   lifecycle,
   ...props
 }: WelcomeTestProps) {
   const registry = projectApi(api);
 
   const picking = picker ?? folderPicker();
-  const importing = githubImport ?? githubImportApi();
+  const creator = createProject ?? createProjectApi();
   function Welcome() {
     const cache = useQueryClient();
     const host =
@@ -57,14 +57,14 @@ function renderWelcome({
           cache.setQueryData(workspaceQueryKeys.project, snapshot);
         }),
       });
-    const entry = useProjectEntry(picking, host, importing);
+    const entry = useProjectEntry(picking, host, creator);
     return (
       <>
         <ProjectWelcome {...props} api={registry} entry={entry} lifecycle={host} />
-        <ImportGitHubDialog
-          import={entry.importDialog.request}
-          onClose={entry.importDialog.close}
-          open={entry.importDialog.open}
+        <CreateProjectDialog
+          onClose={entry.createDialog.close}
+          open={entry.createDialog.open}
+          request={entry.createDialog.request}
         />
       </>
     );
@@ -96,18 +96,14 @@ describe('project welcome', () => {
     renderWelcome({
       api: { load: vi.fn(async () => emptyProject) },
       folderPicker: folderPicker({ chooseFolder }),
-      githubImport: githubImportApi({ create }),
+      createProject: createProjectApi({ create }),
       lifecycle: projectLifecycle({ enterFolder }),
     });
 
     const user = userEvent.setup();
     expect(await screen.findByRole('heading', { level: 1, name: 'StashBase' })).not.toBeNull();
-    expect(
-      screen.getByText(
-        'Stop re-explaining your work to AI. See your files update right beside chat.',
-      ),
-    ).not.toBeNull();
-    expect(screen.getByRole('heading', { level: 2, name: 'Get started' })).not.toBeNull();
+    expect(screen.getByText('Set up your workspace once. Reuse it every time.')).not.toBeNull();
+    expect(screen.getByRole('heading', { level: 2, name: 'Start a project' })).not.toBeNull();
     expect(screen.getByRole('heading', { level: 2, name: 'Recent projects' })).not.toBeNull();
     expect(screen.getByText('Projects you open will appear here.')).not.toBeNull();
     expect(screen.queryByRole('list', { name: 'Recent projects' })).toBeNull();
@@ -137,7 +133,6 @@ describe('project welcome', () => {
       activeFolder: { name: 'Research', path: '/home/person/Research' },
       projects: [
         {
-          favorite: false,
           openedAt: '2026-08-31T12:00:00.000Z',
           path: '/home/person/Research',
         },
@@ -166,12 +161,10 @@ describe('project welcome', () => {
       ...emptyProject,
       projects: [
         {
-          favorite: false,
           openedAt: '2026-08-31T12:00:00.000Z',
           path: '/home/person/Research',
         },
         {
-          favorite: false,
           openedAt: '2026-08-30T12:00:00.000Z',
           path: '/home/person/Writing',
         },
@@ -201,7 +194,6 @@ describe('project welcome', () => {
       ...emptyProject,
       projects: [
         {
-          favorite: false,
           openedAt: '2026-08-31T12:00:00.000Z',
           path: '/home/person/Research',
         },
@@ -230,12 +222,10 @@ describe('project welcome', () => {
       ...emptyProject,
       projects: [
         {
-          favorite: false,
           openedAt: '2026-09-01T12:00:00.000Z',
           path: '/var/folders/zz/abc/T/stashbase-smoke-1',
         },
         {
-          favorite: false,
           openedAt: '2026-08-31T12:00:00.000Z',
           path: '/home/person/Research',
         },
@@ -253,12 +243,10 @@ describe('project welcome', () => {
       ...emptyProject,
       projects: [
         {
-          favorite: false,
           openedAt: '2026-08-31T12:00:00.000Z',
           path: '/home/person/Research',
         },
         {
-          favorite: false,
           openedAt: '2026-08-30T12:00:00.000Z',
           path: '/home/person/Notes',
         },
@@ -278,7 +266,7 @@ describe('project welcome', () => {
 
     const user = userEvent.setup();
     await user.click(await screen.findByRole('button', { name: 'Actions for Notes' }));
-    await user.click(await screen.findByRole('menuitem', { name: 'Remove from recent' }));
+    await user.click(await screen.findByRole('menuitem', { name: 'Remove project' }));
 
     expect(await screen.findByRole('heading', { name: 'Remove this project?' })).not.toBeNull();
     await user.click(screen.getByRole('button', { name: 'Remove' }));
@@ -321,16 +309,16 @@ describe('project welcome', () => {
     expect(openFolder).toHaveBeenCalledTimes(2);
   });
 
-  it('renders the Gallery band it is handed and stands without one', async () => {
+  it('renders the Templates band it is handed and stands without one', async () => {
     const withBand = renderWelcome({
       api: { load: vi.fn(async () => emptyProject) },
-      gallery: <p>Widget Handbook</p>,
+      templates: <p>Widget Handbook</p>,
     });
 
     expect(
       await screen.findByRole('heading', {
         level: 2,
-        name: 'Explore the Gallery',
+        name: 'Templates',
       }),
     ).not.toBeNull();
     expect(screen.getByText('Widget Handbook')).not.toBeNull();
@@ -340,7 +328,7 @@ describe('project welcome', () => {
     expect(await screen.findByRole('heading', { level: 1, name: 'StashBase' })).not.toBeNull();
     expect(
       screen.queryByRole('heading', {
-        name: 'Explore the Gallery',
+        name: 'Templates',
       }),
     ).toBeNull();
   });
@@ -353,7 +341,6 @@ describe('project welcome', () => {
       activeFolder: { name: 'Dropped', path: '/home/person/Dropped' },
       projects: [
         {
-          favorite: false,
           openedAt: '2026-12-07T00:00:00.000Z',
           path: '/home/person/Dropped',
         },
@@ -422,7 +409,6 @@ describe('project welcome', () => {
       ...emptyProject,
       projects: [
         {
-          favorite: false,
           openedAt: '2026-12-07T00:00:00.000Z',
           path: '/home/person/Existing',
         },
@@ -436,7 +422,7 @@ describe('project welcome', () => {
     const heading = await screen.findByRole('heading', { level: 1, name: 'StashBase' });
     const dropSurface = heading.closest('[class*="relative"]') as HTMLElement;
     await user.click(screen.getByRole('button', { name: 'Actions for Existing' }));
-    await user.click(await screen.findByRole('menuitem', { name: 'Remove from recent' }));
+    await user.click(await screen.findByRole('menuitem', { name: 'Remove project' }));
     const dialog = await screen.findByRole('dialog');
 
     fireDrag(dialog, 'dragenter', transfer(['Files'], [folderItem]));
@@ -470,9 +456,7 @@ describe('project welcome', () => {
       .mockRejectedValueOnce(new ProjectError('unavailable', 'Folder missing'));
     const withRecent = projectRegistrySnapshot({
       activeFolder: null,
-      projects: [
-        { favorite: false, openedAt: '2026-12-07T00:00:00.000Z', path: '/home/person/Notes' },
-      ],
+      projects: [{ openedAt: '2026-12-07T00:00:00.000Z', path: '/home/person/Notes' }],
     });
     renderWelcome({
       api: { load: vi.fn(async () => withRecent), revealFolder },

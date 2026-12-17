@@ -90,13 +90,17 @@ function previewPath(source: SourceReference): string {
 
 export function createGenericFilePreviewAdapter(client: HttpClient): GenericFilePreviewPort {
   return {
-    async load(source, signal) {
+    async load(source, signal, view) {
+      const path = previewPath(source);
+      const suffix = view
+        ? (path.includes('?') ? '&' : '?') + new URLSearchParams({ view: JSON.stringify(view) })
+        : '';
       return mapPreview(
         await request(client, {
           error: GenericFilePreviewError,
           failure: previewFailure,
           failureSchema: documentTextSourceFailureSchema,
-          path: previewPath(source),
+          path: path + suffix,
           schema: genericFilePreviewResponseSchema,
           signal,
         }),

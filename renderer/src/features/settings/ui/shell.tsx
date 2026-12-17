@@ -8,7 +8,7 @@
  */
 
 import { Menu } from 'lucide-react';
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useRef, useState, type ReactNode } from 'react';
 
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -97,9 +97,7 @@ export function SettingsShell({
   const menuButtonRef = useRef<HTMLButtonElement>(null);
   const active = sections.find((candidate) => candidate.id === section && candidate.available);
 
-  useEffect(() => {
-    if (!compact) setDrawerOpen(false);
-  }, [compact]);
+  if (!compact && drawerOpen) setDrawerOpen(false);
 
   const selectSection = (id: SettingsSectionId) => {
     onSectionChange(id);

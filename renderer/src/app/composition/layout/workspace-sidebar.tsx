@@ -1,17 +1,19 @@
 /**
  * The window's left column: the project picker, the panel navigator, and the
- * Gallery, Settings, and account entries at its foot.
+ * Templates, Settings, and account entries at its foot.
  *
  * Every panel it can show is bound here — the file tree to its transport, the
  * chats list to the agent catalog, search to its retrieval ports — so the
  * navigator itself only decides which of them is on screen.
  */
+import { useQueryClient } from '@tanstack/react-query';
 import { Store } from 'lucide-react';
-import { useId, useState, type ReactNode } from 'react';
+import { useCallback, useId, useMemo, useState, type ReactNode } from 'react';
 
 import type { SettingsCommand } from '@/app/composition/commands/use-workspace-commands';
 import type { SidebarNavigatorState } from '@/app/composition/commands/use-workspace-commands';
 import { useDependencies } from '@/app/composition/dependency-context';
+import { refreshFolder } from '@/app/composition/folder/refresh-folder';
 import type { DocumentSources } from '@/app/composition/folder/use-document-sources';
 import {
   Sidebar,
@@ -36,7 +38,10 @@ import {
   FileImport,
   FileTree,
   ProjectSidebar,
+  fileIsRestricted,
+  useFiles,
   type ActiveProjectFolder,
+  type FileImportChangeSummary,
   type ProjectEntry,
   type FileTreeRowMarker,
   type WorkspaceRuntime,
@@ -64,8 +69,12 @@ export interface WorkspaceSidebarProps {
     search: FolderSearchReadiness;
   };
   navigator: SidebarNavigatorState;
-  /** Opens the Gallery over this window. The folder stays where it is. */
-  onBrowseGallery(): void;
+  /** Opens Templates over this window. The folder stays where it is. */
+  onBrowseTemplates(): void;
+  /** Approves full background preparation from the Search recovery banner. */
+  onContinuePreparation?: (() => void) | undefined;
+  /** True while a folder-wide preparation decision is in flight. */
+  preparationPending?: boolean | undefined;
   /** Called if the initial file listing stays slow long enough to show a
    *  switch-folder escape hatch. */
   onSlowLoadingNotice?: (() => void) | undefined;
@@ -89,16 +98,50 @@ export function WorkspaceSidebar({
   folder,
   navigator: sidebar,
   notices,
-  onBrowseGallery,
+  onBrowseTemplates,
   onChooseAnotherFolder,
+  onContinuePreparation,
   onReprocess,
   onSlowLoadingNotice,
+  preparationPending = false,
   projectEntry,
   settings,
   sources,
   workspace,
 }: WorkspaceSidebarProps) {
+  const queryClient = useQueryClient();
   const dependencies = useDependencies();
+  const onFilesChanged = useCallback(
+    (changed?: FileImportChangeSummary) => {
+      if (!activeFolder) return;
+      const changedPaths = changed?.paths ?? [];
+      const documentsToRefresh = changedPaths.map((path) => ({
+        folderPath: activeFolder.path,
+        path,
+      }));
+      refreshFolder(queryClient, activeFolder.path, {
+        ...(documentsToRefresh.length > 0 ? { documents: documentsToRefresh } : {}),
+        ...(changed?.overwrittenFolders?.length
+          ? { documentPrefixes: changed.overwrittenFolders }
+          : {}),
+        listing: false,
+        scheduledTasks: true,
+        search: true,
+        status: changedPaths.length > 0,
+      });
+    },
+    [activeFolder, queryClient],
+  );
+  const projectFiles = useFiles(workspace, dependencies.workspace.adapters.files);
+  const searchableFiles = useMemo<readonly SourceReference[]>(
+    () =>
+      activeFolder
+        ? (projectFiles.data?.files ?? [])
+            .filter((file) => !fileIsRestricted(file))
+            .map((file) => ({ folderPath: activeFolder.path, path: file.path }))
+        : [],
+    [activeFolder, projectFiles.data?.files],
+  );
   // The collapsed column stays mounted off screen, so the arrows leave the
   // band as the titlebar takes them up: one pair is on offer at a time.
   const { isMobile, open } = useSidebar();
@@ -229,6 +272,7 @@ export function WorkspaceSidebar({
                 <FileImport
                   api={dependencies.workspace.adapters.upload}
                   key={workspace.scope.generation}
+                  onFilesChanged={onFilesChanged}
                   runtime={workspace}
                 >
                   {(importFiles) => (
@@ -238,6 +282,7 @@ export function WorkspaceSidebar({
                       {...(folder.hiddenFiles ? { hiddenFiles: folder.hiddenFiles } : {})}
                       key={workspace.scope.generation}
                       onChooseAnotherFolder={onChooseAnotherFolder}
+                      onFilesChanged={onFilesChanged}
                       onOpenSource={sources.open}
                       onReprocess={onReprocess}
                       onScopeLost={sources.recoverLostScope}
@@ -259,10 +304,14 @@ export function WorkspaceSidebar({
                   activeFolderPath={activeFolder.path}
                   decisionApi={dependencies.retrieval.decisionApi}
                   exactApi={dependencies.retrieval.exactSearchApi}
+                  files={searchableFiles}
                   focusRevision={sidebar.focusRevision}
                   indexWarning={folder.search.indexWarning}
+                  onContinuePreparation={onContinuePreparation}
                   onNavigate={sources.navigateToMatch}
                   preparation={folder.search.counts}
+                  preparationPause={folder.search.pause}
+                  preparationPending={preparationPending}
                   readyCount={folder.search.readyCount}
                 />
               ),
@@ -275,7 +324,7 @@ export function WorkspaceSidebar({
         <SidebarFooter className="pt-0">
           {notices}
           <SidebarMenu>
-            {/* Rules bracket the foot: one sets the Gallery shelf off from the
+            {/* Rules bracket the foot: one sets the Templates shelf off from the
              *  panel above, one sets the person off from the shelf. Settings
              *  lives inside the account menu rather than as a standing row.
              *  `mx-2` on top of the footer's own p-2 insets the rule 16px,
@@ -286,8 +335,8 @@ export function WorkspaceSidebar({
              *  no padding to add to. */}
             <li className="mx-2 my-1 h-px bg-border" role="none" />
             <SidebarMenuItem>
-              <SidebarMenuButton icon={Store} onClick={onBrowseGallery}>
-                Gallery
+              <SidebarMenuButton icon={Store} onClick={onBrowseTemplates}>
+                Templates
               </SidebarMenuButton>
             </SidebarMenuItem>
             <li className="mx-2 my-1 h-px bg-border" role="none" />

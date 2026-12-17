@@ -3,8 +3,9 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, expect, it, vi } from 'vite-plus/test';
 
 import { useAccountView } from '@/features/settings/hooks/account-context';
+import type { SignInPromptObserver } from '@/features/settings/hooks/use-account';
 import { AccountProvider } from '@/features/settings/ui/account/account-provider';
-import { accountPort } from '@/test/fakes/settings';
+import { accountPort, SIGNED_OUT_ACCOUNT } from '@/test/fakes/settings';
 import { withQueryClient } from '@/test/query';
 
 afterEach(cleanup);
@@ -12,15 +13,19 @@ function Entry() {
   const account = useAccountView();
   return (
     <>
-      <button onClick={account.signIn}>Open sign-in</button>
+      <button onClick={() => account.signIn('sidebar')}>Open sign-in</button>
       <span>{account.account?.signedIn ? 'Account signed in' : 'Account signed out'}</span>
     </>
   );
 }
-function mount(port = accountPort()) {
+function mount(port = accountPort(), onSignInPrompt?: SignInPromptObserver) {
   const open = vi.fn(async () => true);
   const view = withQueryClient(
-    <AccountProvider port={port} openExternal={open}>
+    <AccountProvider
+      port={port}
+      openExternal={open}
+      {...(onSignInPrompt ? { onSignInPrompt } : {})}
+    >
       <Entry />
     </AccountProvider>,
   );
@@ -29,6 +34,7 @@ function mount(port = accountPort()) {
 it('completes email login inside the application and updates account state without opening a browser', async () => {
   const { user, port, open } = mount();
   await user.click(screen.getByText('Open sign-in'));
+  await user.click(await screen.findByRole('button', { name: 'Continue with Email' }));
   await user.type(await screen.findByRole('textbox', { name: 'Email' }), 'ada@example.com');
   await user.click(screen.getByRole('button', { name: 'Send email code' }));
   const code = await screen.findByRole('textbox', { name: 'Six-digit code' });
@@ -41,6 +47,11 @@ it('completes email login inside the application and updates account state witho
   expect(screen.getByRole('button', { name: 'Resend in 60s' }).hasAttribute('disabled')).toBe(true);
   await user.click(screen.getByRole('button', { name: 'Sign in' }));
   await screen.findByText('Account signed in');
+  expect(port.sendEmail).toHaveBeenCalledWith(
+    'ada@example.com',
+    expect.any(AbortSignal),
+    'sidebar',
+  );
   expect(port.verifyEmail).toHaveBeenCalledWith('email-flow', '123456', expect.any(AbortSignal));
   expect(open).not.toHaveBeenCalled();
   expect(screen.queryByRole('dialog')).toBeNull();
@@ -48,6 +59,7 @@ it('completes email login inside the application and updates account state witho
 it('cancels the host flow when the dialog closes and permits correcting the email', async () => {
   const { user, port } = mount();
   await user.click(screen.getByText('Open sign-in'));
+  await user.click(await screen.findByRole('button', { name: 'Continue with Email' }));
   await user.type(await screen.findByRole('textbox', { name: 'Email' }), 'wrong@example.com');
   await user.click(screen.getByRole('button', { name: 'Send email code' }));
   await user.type(await screen.findByRole('textbox', { name: 'Six-digit code' }), '123');
@@ -65,19 +77,32 @@ it('cancels the host flow when the dialog closes and permits correcting the emai
   await user.click(screen.getByRole('button', { name: 'Close' }));
   expect(port.verifyEmail).not.toHaveBeenCalled();
 });
-it('opens on the email field and keeps the Google sign-in wait in the dialog', async () => {
-  const { user, open } = mount();
+it('offers Google first with Email expandable and keeps the Google sign-in wait in the dialog', async () => {
+  const { user, open, port } = mount();
   await user.click(screen.getByText('Open sign-in'));
-  const email = await screen.findByRole('textbox', { name: 'Email' });
-  await waitFor(() => expect(document.activeElement).toBe(email));
-  await user.click(screen.getByRole('button', { name: 'Continue with Google' }));
+  const dialog = within(await screen.findByRole('dialog', { name: 'Sign in to StashBase' }));
+  expect(dialog.queryByRole('textbox', { name: 'Email' })).toBeNull();
+  expect(dialog.queryByRole('button', { name: 'Continue without signing in' })).toBeNull();
+  await user.click(dialog.getByRole('button', { name: 'Continue with Google' }));
   await waitFor(() => expect(open).toHaveBeenCalledWith('https://accounts.example/sign-in'));
-  const dialog = within(screen.getByRole('dialog', { name: 'Sign in to StashBase' }));
+  expect(port.startSignIn).toHaveBeenCalledWith(expect.any(AbortSignal), 'sidebar');
   expect(dialog.getByRole('status').textContent).toBe(
     'Finish signing in to StashBase in your browser.',
   );
   expect(dialog.getByRole('button', { name: 'Open sign-in page' })).not.toBeNull();
-  await user.click(dialog.getByRole('button', { name: 'Stop waiting' }));
-  expect(await dialog.findByRole('textbox', { name: 'Email' })).not.toBeNull();
-  expect(dialog.queryByRole('button', { name: 'Stop waiting' })).toBeNull();
+  await user.click(dialog.getByRole('button', { name: 'Cancel' }));
+  expect(await dialog.findByRole('button', { name: 'Continue with Email' })).not.toBeNull();
+  expect(dialog.queryByRole('button', { name: 'Cancel' })).toBeNull();
+});
+it('shows the cold-launch modal with a subtle skip action and dismisses it for the rest of the run', async () => {
+  const observed = vi.fn();
+  const port = accountPort({ ...SIGNED_OUT_ACCOUNT, signInPrompt: true });
+  const { user } = mount(port, observed);
+  const dialog = within(await screen.findByRole('dialog', { name: 'Welcome to StashBase' }));
+  expect(dialog.getByText('Sign in to get free Agent credits every month.')).not.toBeNull();
+  expect(observed).toHaveBeenCalledWith('launch', 'shown');
+  await user.click(dialog.getByRole('button', { name: 'Continue without signing in' }));
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  expect(port.dismissSignInPrompt).toHaveBeenCalledOnce();
+  expect(observed).toHaveBeenCalledWith('launch', 'skipped');
 });

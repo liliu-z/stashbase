@@ -1,7 +1,11 @@
 import { describe, expect, it, vi } from 'vite-plus/test';
 
-import { idleAgentSessionPort } from '@/test/fakes/agent';
-import { agentCatalogPort, CODEX_AGENT } from '@/test/fakes/agent';
+import {
+  agentCatalogPort,
+  agentSessionPort,
+  CODEX_AGENT,
+  idleAgentSessionPort,
+} from '@/test/fakes/agent';
 
 import { connectAgent } from './connect-agent';
 import type { AgentPreferencesPort, ProjectAgentPreference } from './ports';
@@ -258,7 +262,6 @@ describe('project Agent preferences', () => {
           agent: previous?.agent ?? agent,
           ...(change?.accessMode ? { accessMode: change.accessMode } : {}),
         });
-        if (change?.accessMode) defaultAccessMode = change.accessMode;
       }),
     };
     const runtime = workspace(preferences);
@@ -272,8 +275,62 @@ describe('project Agent preferences', () => {
       }),
     );
     expect(runtime.newChat().store.getState().accessMode).toBe('auto');
+    // Changing one project's Composer mode does not alter the global default for other projects.
     runtime.setWindowFolder('/another-new-project');
-    expect(runtime.activeSession().store.getState().accessMode).toBe('auto');
+    expect(runtime.activeSession().store.getState().accessMode).toBe('turbo');
+    runtime.dispose();
+  });
+
+  it('remembers Turbo for the project when switched from an approval card', async () => {
+    const saved = new Map<string, ProjectAgentPreference>();
+    const preferences: AgentPreferencesPort = {
+      load: vi.fn<AgentPreferencesPort['load']>(async () => ({
+        defaultAgent: 'stashbase',
+        defaultAccessMode: 'auto',
+        projects: [...saved.values()],
+      })),
+      save: vi.fn(async (target, agent, _signal, change) => {
+        const previous = saved.get(target.path);
+        saved.set(target.path, {
+          ...previous,
+          scope: target.path,
+          agent: previous?.agent ?? agent,
+          ...(change?.accessMode ? { accessMode: change.accessMode } : {}),
+        });
+      }),
+    };
+    const { listeners, port } = agentSessionPort();
+    let id = 0;
+    const runtime = createAgentWorkspaceRuntime({
+      createId: () => String(++id),
+      folderPath: scope.path,
+      preferences,
+      port,
+    });
+    await runtime.loadPreferences();
+    const session = runtime.activeSession();
+    expect(session.store.getState().accessMode).toBe('auto');
+
+    void session.sendPrompt('Run build');
+    await vi.waitFor(() => expect(listeners).toHaveLength(1));
+    listeners[0]?.onEvent({ kind: 'ready' });
+    listeners[0]?.onEvent({ kind: 'turn-started' });
+    listeners[0]?.onEvent({
+      kind: 'permission-requested',
+      id: 'perm-1',
+      toolUseId: 'tool-1',
+      name: 'Bash',
+      title: null,
+      input: { command: 'pnpm build' },
+    });
+    expect(session.replyPermission('tool-1', 'perm-1', true, { switchToTurbo: true })).toBe(true);
+    expect(session.store.getState().accessMode).toBe('turbo');
+    await vi.waitFor(() =>
+      expect(preferences.save).toHaveBeenCalledWith(scope, 'stashbase', expect.any(AbortSignal), {
+        accessMode: 'turbo',
+      }),
+    );
+    expect(runtime.newChat().store.getState().accessMode).toBe('turbo');
     runtime.dispose();
   });
 });

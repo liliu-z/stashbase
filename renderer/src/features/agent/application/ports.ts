@@ -1,6 +1,7 @@
 /** The agent feature's ports: the services a conversation, its catalog,
  *  and context reach through, each implemented in
  *  `infrastructure/`. */
+
 import type {
   AgentContextExtra,
   AgentHistoryExtra,
@@ -9,12 +10,11 @@ import type { AgentAccessMode } from '@/features/agent/domain/access';
 import type { AgentCatalog } from '@/features/agent/domain/agent-catalog';
 import type { AgentHistoryEntry } from '@/features/agent/domain/conversation-history';
 import type { ResolvedContextFile as ResolvedContextText } from '@/features/agent/domain/prompt-context';
+import type { ProjectShortcuts, ShortcutDraft } from '@/features/agent/domain/prompt-shortcuts';
 import type {
   ProjectSchedule,
   ScheduledRunOutcome,
-  ScheduledRunRequest,
   ScheduledTaskDraft,
-  ScheduledTurnOutcome,
 } from '@/features/agent/domain/scheduled-tasks';
 import type {
   AgentId,
@@ -144,6 +144,25 @@ export interface AgentPreferencesPort {
   ): Promise<void>;
 }
 
+export const ShortcutsError = featureErrorClass<'conflict' | 'invalid-shortcut' | 'limit'>(
+  'ShortcutsError',
+);
+export interface ShortcutsPort {
+  read(folder: string, signal: AbortSignal): Promise<ProjectShortcuts>;
+  save(
+    folder: string,
+    baseVersion: string | null,
+    shortcut: ShortcutDraft,
+    signal: AbortSignal,
+  ): Promise<ProjectShortcuts>;
+  remove(
+    folder: string,
+    baseVersion: string | null,
+    shortcutId: string,
+    signal: AbortSignal,
+  ): Promise<ProjectShortcuts>;
+}
+
 /** `conflict`: the task file changed since it was read. `invalid-file`: the
  *  file cannot be read as tasks, so the form will not write it. `invalid-task`:
  *  the task itself was refused. `not-found`: the task left the file. */
@@ -180,19 +199,10 @@ export interface ScheduledTasksPort {
     signal: AbortSignal,
   ): Promise<ProjectSchedule>;
   runNow(folderPath: string, taskId: string): Promise<ScheduledRunNowResult>;
-  /** Reports how a sent run's first turn ended, so the list keeps it. */
-  settle(
+  stopRun(
     folderPath: string,
     taskId: string,
     runId: string,
-    outcome: ScheduledTurnOutcome,
     signal: AbortSignal,
-  ): Promise<void>;
-}
-
-/** The runs main asks this window to start. */
-export interface ScheduledRunsPort {
-  onRunRequested(
-    handler: (request: ScheduledRunRequest) => Promise<ScheduledRunOutcome>,
-  ): () => void;
+  ): Promise<ProjectSchedule>;
 }

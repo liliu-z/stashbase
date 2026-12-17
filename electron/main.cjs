@@ -9,30 +9,22 @@
  * bundled, typed preload bridge.
  */
 
-const { app, BrowserWindow, dialog, ipcMain, Menu, Notification, Tray, nativeImage, nativeTheme, net, powerMonitor, protocol, session, shell } = require('electron');
+const { app, BrowserWindow, dialog, ipcMain, Menu, Notification, Tray, nativeImage, nativeTheme, net, powerMonitor, powerSaveBlocker, protocol, session, shell } = require('electron');
 const { autoUpdater } = require('electron-updater');
 const { installUpdateRequestTimeout } = require('./updates/network-timeout.cjs');
-const { spawn } = require('node:child_process');
 const crypto = require('node:crypto');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const {
   readServerLogTail,
-  createServerArguments,
-  createServerSpawn,
-  createServerChildEnvironment,
-  probeServerHealth,
   readDevelopmentExternalFileToken,
   requestJson,
-  startServer,
 } = require('./main-probe.cjs');
-const { createBugReportService } = require('./bug-report-service.cjs');
-const { collectBugReportDiagnostics } = require('./bug-report-diagnostics.cjs');
-const { collectRedactedApplicationLog, readApplicationLogTail } = require('./bug-report-log.cjs');
-const { captureWindowScreenshot } = require('./bug-report-screenshot.cjs');
-const { createBugReportHandoff } = require('./bug-report-handoff.cjs');
-const { createBugReportReviewWindow } = require('./bug-report-review-window.cjs');
+const { createAppLifecycleGate } = require('./app-lifecycle-gate.cjs');
+const { createPowerSleepBlocker } = require('./power-sleep-blocker.cjs');
+const { createDeepLinkController } = require('./deep-links.cjs');
+const { createServerHost } = require('./server-host.cjs');
 const { createUpdateInstaller } = require('./update-install-strategy.cjs');
 const { createUpdateManager, createStoreVersionChecker } = require('./update-manager.cjs');
 const { createWindowLifecycleUpdateBarrier } = require('./update-window-barrier.cjs');
@@ -57,10 +49,6 @@ const {
   createSingleFlight,
   createWindowRegistry,
   focusWindow,
-  isOAuthReturnUrl,
-  isBillingReturnUrl,
-  isStashBaseProtocolUrl,
-  openFolderInBackground,
   openOrFocusFolder,
   releaseWindowContextWithRetry,
   shouldQuitAfterLastWindow,
@@ -77,63 +65,16 @@ function parsePortArg(argv, fallback) {
   }
   return fallback;
 }
-const SERVER_PORT = parsePortArg(process.argv.slice(1), 8090);
-
-function statIsFile(file) {
-  try { return fs.statSync(file).isFile(); } catch { return false; }
-}
-
-let serverLogPath = null;
-
-function getServerLogPath() {
-  if (serverLogPath) return serverLogPath;
-  // An overridden data root is an isolated launch (tests, profiling). Its log
-  // stays inside that root: on macOS Electron's log directory ignores HOME, so
-  // the default would truncate the real app's log.
-  const isolatedRoot = process.env.STASHBASE_LOCAL_DATA_ROOT?.trim();
-  if (isolatedRoot) {
-    serverLogPath = path.join(path.resolve(isolatedRoot), 'logs', 'server.log');
-    return serverLogPath;
-  }
-  try {
-    // Electron chooses the platform-correct application log directory. This
-    // must not fall back to a handwritten macOS-only location.
-    app.setAppLogsPath();
-    const logDir = app.getPath('logs');
-    if (typeof logDir !== 'string' || !logDir) return null;
-    serverLogPath = path.join(logDir, 'server.log');
-    return serverLogPath;
-  } catch {
-    return null;
-  }
-}
-
-function appendServerLogHint(message) {
-  const logPath = getServerLogPath();
-  const tail = logPath ? readApplicationLogTail({ filePath: logPath, maxBytes: 5000 }) : null;
-  return tail?.text
-    ? `${message}\n\nRecent server log:\n${tail.text}`
-    : message;
-}
-
-function stopSpawnedServer(proc) {
-  if (!proc || proc.exitCode != null || proc.signalCode != null) return;
-  try { proc.kill('SIGTERM'); } catch { /* already gone */ }
-  setTimeout(() => {
-    if (proc.exitCode == null && proc.signalCode == null) {
-      try { proc.kill('SIGKILL'); } catch { /* already gone */ }
-    }
-  }, 1500).unref();
-}
+const DEFAULT_SERVER_PORT = 8090;
+const EXPLICIT_SERVER_PORT = parsePortArg(process.argv.slice(1), null);
 
 // Use the IPv4 loopback address explicitly. The server binds to
 // 127.0.0.1, and `localhost` may resolve to ::1 first on dual-stack
 // systems — pointing the renderer at 127.0.0.1 sidesteps the silent
 // "can't connect" race.
 const SERVER_HOST = '127.0.0.1';
-const SERVER_URL = `http://${SERVER_HOST}:${SERVER_PORT}`;
 const USE_DEV_VITE = !app.isPackaged && process.env.STASHBASE_DEV_VITE === '1';
-const RENDERER_ORIGIN = USE_DEV_VITE ? SERVER_URL : APP_ORIGIN;
+const ALLOW_PORT_FALLBACK = EXPLICIT_SERVER_PORT === null && !USE_DEV_VITE;
 const SERVER_PROTOCOL_VERSION = 1;
 const SERVER_SHUTDOWN_TOKEN = crypto.randomBytes(32).toString('hex');
 const OAUTH_RETURN_TOKEN = crypto.randomBytes(32).toString('hex');
@@ -152,58 +93,59 @@ const serverStartTelemetry = createServerStartTelemetry({
   version: app.getVersion(), distribution: app.isPackaged ? 'packaged' : 'source',
   fetch: (url, init) => net.fetch(url, init),
 });
-let hostInstanceId;
 const nativeDiagnostics = createNativeDiagnostics({ available: telemetryAvailable(), distribution: app.isPackaged ? 'packaged' : 'source', version: app.getVersion() });
 process.on('uncaughtExceptionMonitor', (error) => nativeDiagnostics.record(error, 'uncaught', { process: 'electron-main', app_session_id: appSessionId }));
-attachChildProcessDiagnostics(app, { appSessionId, hostInstanceId: () => hostInstanceId,
-  record: (...args) => nativeDiagnostics.record(...args) });
-let serverProc = null;
-let serverStartPromise = null;
-let preparationStorageWarning = null;
-let authNetworkBridge = null;
 const mainWindows = new Set();
-let quitRequested = false;
-const bugReportReviewWindows = new Set();
-const bugReportReviewDraftBySender = new Map();
 const windowRegistry = createWindowRegistry({ platform: process.platform });
 const replacementWindowCapabilities = new WeakMap();
-let projectFolderDialogCapability = null;
-let projectLifecycleCapability = null;
-let workspaceSessionCapability = null;
-let windowLifecycleCapability = null;
-let externalNavigationCapability = null;
-let externalFilesCapability = null;
-let updatesCapability = null;
-let textServicesCapability = null;
-let speechCaptureCapability = null;
-let notificationsCapability = null;
-let scheduledTasksCapability = null;
+let mainWindowCapabilities = [];
 let replacementWindowLifecycle = null;
 let replacementAppearance = null;
 let replacementEditableContextMenu = null;
 let replacementUpdates = null;
-let replacementScheduledTasks = null;
 let scheduledTaskScheduler = null;
-// Windows a scheduled run opened without showing them. Each is revealed,
-// still without taking focus, the next time the reader comes back to StashBase.
-const backgroundWindows = new Set();
+const sleepBlocker = createPowerSleepBlocker({
+  powerSaveBlocker,
+  report: (error) => console.warn('[electron] Power save blocker unavailable', error),
+});
+let desktopUpdateWindows = null;
+const lifecycleGate = createAppLifecycleGate({
+  isUpdateActive: () => desktopUpdateWindows?.isActive() === true,
+});
+const serverHost = createServerHost({
+  app,
+  session,
+  serverHost: SERVER_HOST,
+  defaultPort: DEFAULT_SERVER_PORT,
+  explicitPort: EXPLICIT_SERVER_PORT,
+  allowPortFallback: ALLOW_PORT_FALLBACK,
+  protocolVersion: SERVER_PROTOCOL_VERSION,
+  projectRoot: PROJECT_ROOT,
+  resourcesRoot: RESOURCES_ROOT,
+  serverEntry: SERVER_ENTRY,
+  shutdownToken: SERVER_SHUTDOWN_TOKEN,
+  oauthReturnToken: OAUTH_RETURN_TOKEN,
+  externalFileToken: EXTERNAL_FILE_TOKEN,
+  appSessionId,
+  serverStartTelemetry,
+  nativeDiagnostics,
+  lifecycleGate,
+  onPortChanged: () => {
+    if (app.isReady()) syncRequestAuthorization();
+  },
+});
+const serverUrl = () => serverHost.serverUrl();
+const RENDERER_ORIGIN = USE_DEV_VITE ? serverUrl() : APP_ORIGIN;
+attachChildProcessDiagnostics(app, {
+  appSessionId,
+  hostInstanceId: () => serverHost.getHostInstanceId(),
+  record: (...args) => nativeDiagnostics.record(...args),
+});
 let workspaceSessionRestoreWindow = null;
 // Windows a launch reopened a project in also restore that project's tabs.
 const reopenedProjectWindows = new WeakSet();
 let projectEntry = null;
 let replacementBoundaryInstalled = false;
-
-// The review page is the renderer's own `bug-report.html`. It loads from the
-// same origin the workspace does: the Vite dev origin while the development
-// server owns the renderer, `app://renderer` in every other launch.
-const BUG_REPORT_REVIEW_URL = USE_DEV_VITE
-  ? `${SERVER_URL}/bug-report.html`
-  : `${APP_URL}bug-report.html`;
-
-function isBugReportReviewFrameUrl(url) {
-  if (typeof url !== 'string') return false;
-  return isAllowedApplicationUrl(url, RENDERER_ORIGIN);
-}
 
 function installReplacementBoundary() {
   if (replacementBoundaryInstalled) return;
@@ -211,7 +153,7 @@ function installReplacementBoundary() {
     protocol,
     net,
     rendererRoot: path.join(PROJECT_ROOT, 'dist', 'renderer'),
-    serverOrigin: SERVER_URL,
+    serverOrigin: serverUrl,
   });
   const boundary = require(path.join(
     PROJECT_ROOT,
@@ -255,13 +197,6 @@ function installReplacementBoundary() {
     'window',
     'lifecycle.cjs',
   ));
-  const bugReportReview = require(path.join(
-    PROJECT_ROOT,
-    'dist',
-    'electron',
-    'bug-report',
-    'review-ipc.cjs',
-  ));
   const windowAppearance = require(path.join(
     PROJECT_ROOT,
     'dist',
@@ -275,13 +210,6 @@ function installReplacementBoundary() {
     'electron',
     'text-services',
     'ipc.cjs',
-  ));
-  const { listSystemFonts } = require(path.join(
-    PROJECT_ROOT,
-    'dist',
-    'electron',
-    'text-services',
-    'system-fonts.cjs',
   ));
   replacementEditableContextMenu = require(path.join(
     PROJECT_ROOT,
@@ -303,12 +231,15 @@ function installReplacementBoundary() {
       desktop: process.env.XDG_CURRENT_DESKTOP || process.env.DESKTOP_SESSION || '',
       openExternal: (url) => shell.openExternal(url),
     });
-  notificationsCapability = notifications.NOTIFICATIONS_CAPABILITY;
-  const notificationService = notifications.registerNotifications({
-    BrowserWindow, ipcMain,
+  const ipcBoundary = {
+    BrowserWindow,
+    ipcMain,
     expectedOrigins: new Set([RENDERER_ORIGIN]),
     isLiveWindow: (win) => isLiveMainWindow(win),
     hasCapability: (win, capability) => replacementWindowCapabilities.get(win)?.has(capability) === true,
+  };
+  const notificationService = notifications.registerNotifications({
+    ...ipcBoundary,
     filePath: path.join(app.getPath('userData'), 'notifications.json'),
     supported: nativeNotifications.supported,
     settingsTarget: nativeNotifications.settingsTarget,
@@ -321,6 +252,7 @@ function installReplacementBoundary() {
       openApp: () => { if (!focusLastMainWindow()) void initialWindowFlight.run(); },
       report: (error) => console.warn('[electron] Desktop status indicator unavailable', error),
     }),
+    onActivityChanged: ({ working }) => { sleepBlocker.setActive('agent-sessions', working > 0); },
     isAppFocused: () => BrowserWindow.getFocusedWindow() !== null,
     createNotification: nativeNotifications.create,
   });
@@ -339,60 +271,37 @@ function installReplacementBoundary() {
     'scheduled-tasks',
     'scheduler.cjs',
   ));
-  projectFolderDialogCapability = boundary.PROJECT_FOLDER_DIALOG_CAPABILITY;
-  projectLifecycleCapability = lifecycle.PROJECT_LIFECYCLE_CAPABILITY;
-  workspaceSessionCapability = workspaceSession.WORKSPACE_SESSION_CAPABILITY;
-  windowLifecycleCapability = windowLifecycle.WINDOW_LIFECYCLE_CAPABILITY;
-  externalNavigationCapability = externalNavigation.EXTERNAL_NAVIGATION_CAPABILITY;
-  externalFilesCapability = externalFiles.EXTERNAL_FILES_CAPABILITY;
-  updatesCapability = updates.UPDATES_CAPABILITY;
-  textServicesCapability = textServices.TEXT_SERVICES_CAPABILITY;
   const speechCapture = require(path.join(PROJECT_ROOT, 'dist', 'electron', 'speech', 'ipc.cjs'));
-  speechCaptureCapability = speechCapture.SPEECH_CAPTURE_CAPABILITY;
+  mainWindowCapabilities = [
+    boundary.PROJECT_FOLDER_DIALOG_CAPABILITY,
+    lifecycle.PROJECT_LIFECYCLE_CAPABILITY,
+    workspaceSession.WORKSPACE_SESSION_CAPABILITY,
+    windowLifecycle.WINDOW_LIFECYCLE_CAPABILITY,
+    externalNavigation.EXTERNAL_NAVIGATION_CAPABILITY,
+    externalFiles.EXTERNAL_FILES_CAPABILITY,
+    updates.UPDATES_CAPABILITY,
+    textServices.TEXT_SERVICES_CAPABILITY,
+    speechCapture.SPEECH_CAPTURE_CAPABILITY,
+    notifications.NOTIFICATIONS_CAPABILITY,
+    scheduledTasks.SCHEDULED_TASKS_CAPABILITY,
+  ];
   speechCapture.registerSpeechCapture({
-    BrowserWindow, ipcMain,
-    expectedOrigins: new Set([RENDERER_ORIGIN]),
-    isLiveWindow: (win) => isLiveMainWindow(win),
-    hasCapability: (win, capability) => replacementWindowCapabilities.get(win)?.has(capability) === true,
+    ...ipcBoundary,
     authorize: authorizeApplicationMicrophone,
   });
-  scheduledTasksCapability = scheduledTasks.SCHEDULED_TASKS_CAPABILITY;
-  bugReportReview.registerBugReportReviewIpc({
-    ipcMain,
-    bugReports,
-    draftIdForSender: (senderWebContentsId) => (
-      bugReportReviewDraftBySender.get(senderWebContentsId) ?? null
-    ),
-    prepareApprovedReport: (snapshot) => bugReportHandoff.prepare(snapshot),
-    openPreparedReport: (snapshot) => bugReportHandoff.openGitHub(snapshot),
-    savePreparedReport: (snapshot) => bugReportHandoff.saveToDownloads(snapshot),
-    isReviewFrameUrl: (url) => isBugReportReviewFrameUrl(url),
-  });
   externalNavigation.registerExternalNavigation({
-    BrowserWindow,
-    ipcMain,
-    expectedOrigins: new Set([RENDERER_ORIGIN]),
-    isLiveWindow: (win) => isLiveMainWindow(win),
-    hasCapability: (win, capability) => (
-      replacementWindowCapabilities.get(win)?.has(capability) === true
-    ),
+    ...ipcBoundary,
     openExternal: (url) => shell.openExternal(url),
   });
   // A dropped file reaches the server only through main: preload reads the
   // path off the File, main stamps this window's identity, and the
   // process-private token keeps other local clients from granting reads.
   externalFiles.registerExternalFiles({
-    BrowserWindow,
-    ipcMain,
-    expectedOrigins: new Set([RENDERER_ORIGIN]),
-    isLiveWindow: (win) => isLiveMainWindow(win),
-    hasCapability: (win, capability) => (
-      replacementWindowCapabilities.get(win)?.has(capability) === true
-    ),
+    ...ipcBoundary,
     windowIdFor: (win) => windowRegistry.idForWindow(win) ?? null,
     register: async (windowId, filePath) => {
       const body = JSON.stringify({ path: filePath });
-      const send = (token) => requestJson(SERVER_PORT, '/api/internal/external-files', 10_000, {
+      const send = (token) => requestJson(serverHost.getPort(), '/api/internal/external-files', 10_000, {
         method: 'POST',
         headers: {
           'content-length': Buffer.byteLength(body),
@@ -413,23 +322,11 @@ function installReplacementBoundary() {
     },
   });
   boundary.registerDialog({
-    BrowserWindow,
+    ...ipcBoundary,
     dialog,
-    ipcMain,
-    expectedOrigins: new Set([RENDERER_ORIGIN]),
-    isLiveWindow: (win) => isLiveMainWindow(win),
-    hasCapability: (win, capability) => (
-      replacementWindowCapabilities.get(win)?.has(capability) === true
-    ),
   });
   projectEntry = lifecycle.registerLifecycle({
-    BrowserWindow,
-    ipcMain,
-    expectedOrigins: new Set([RENDERER_ORIGIN]),
-    isLiveWindow: (win) => isLiveMainWindow(win),
-    hasCapability: (win, capability) => (
-      replacementWindowCapabilities.get(win)?.has(capability) === true
-    ),
+    ...ipcBoundary,
     liveWindows: () => [...mainWindows].filter((win) => isLiveMainWindow(win)),
     // A folder already showing somewhere is focused rather than opened twice,
     // which is the same rule the File menu and the protocol launch follow.
@@ -455,13 +352,7 @@ function installReplacementBoundary() {
       .filter((win) => isLiveMainWindow(win)),
   });
   workspaceSession.registerWorkspaceSession({
-    BrowserWindow,
-    ipcMain,
-    expectedOrigins: new Set([RENDERER_ORIGIN]),
-    isLiveWindow: (win) => isLiveMainWindow(win),
-    hasCapability: (win, capability) => (
-      replacementWindowCapabilities.get(win)?.has(capability) === true
-    ),
+    ...ipcBoundary,
     claimRestore: (win) => win === workspaceSessionRestoreWindow || reopenedProjectWindows.has(win),
     store: workspaceSession.createWorkspaceSessionStore({
       filePath: path.join(app.getPath('userData'), 'workspace-session.json'),
@@ -469,51 +360,26 @@ function installReplacementBoundary() {
   });
   replacementAppearance = windowAppearance.registerAppearance({
     allWindows: () => BrowserWindow.getAllWindows(),
-    BrowserWindow,
-    ipcMain,
+    ...ipcBoundary,
     nativeTheme,
     platform: process.platform,
     spellchecker: session.defaultSession,
-    expectedOrigins: new Set([RENDERER_ORIGIN]),
-    isLiveWindow: (win) => isLiveMainWindow(win),
-    hasCapability: (win, capability) => (
-      replacementWindowCapabilities.get(win)?.has(capability) === true
-    ),
     filePath: path.join(app.getPath('userData'), 'appearance.json'),
   });
   textServices.registerTextServices({
-    BrowserWindow,
-    ipcMain,
-    expectedOrigins: new Set([RENDERER_ORIGIN]),
-    isLiveWindow: (win) => isLiveMainWindow(win),
-    hasCapability: (win, capability) => (
-      replacementWindowCapabilities.get(win)?.has(capability) === true
-    ),
-    listFonts: () => listSystemFonts(process.platform),
+    ...ipcBoundary,
     spellcheckLanguages: () => session.defaultSession.availableSpellCheckerLanguages,
   });
   replacementWindowLifecycle = windowLifecycle.registerWindowLifecycle({
-    onCloseBlocked: () => { quitRequested = false; },
+    onCloseBlocked: () => { lifecycleGate.clearQuitRequest(); },
     beforeClose: async (win) => {
       const windowId = windowRegistry.idForWindow(win);
       if (windowId) await requestWindowContextRelease(windowId);
     },
-    BrowserWindow,
-    ipcMain,
-    expectedOrigins: new Set([RENDERER_ORIGIN]),
-    isLiveWindow: (win) => isLiveMainWindow(win),
-    hasCapability: (win, capability) => (
-      replacementWindowCapabilities.get(win)?.has(capability) === true
-    ),
+    ...ipcBoundary,
   });
   replacementUpdates = updates.registerUpdatesIpc({
-    BrowserWindow,
-    ipcMain,
-    expectedOrigins: new Set([RENDERER_ORIGIN]),
-    isLiveWindow: (win) => isLiveMainWindow(win),
-    hasCapability: (win, capability) => (
-      replacementWindowCapabilities.get(win)?.has(capability) === true
-    ),
+    ...ipcBoundary,
     // The simulation channel is registered only here, so a packaged build has
     // no handler for it to reach at all.
     debugEnabled: !app.isPackaged,
@@ -522,71 +388,21 @@ function installReplacementBoundary() {
     windows: () => mainWindows,
     setAutoCheck: writeAutoUpdatePreference,
   });
-  replacementScheduledTasks = scheduledTasks.registerScheduledTasksIpc({
-    BrowserWindow,
-    ipcMain,
-    expectedOrigins: new Set([RENDERER_ORIGIN]),
-    isLiveWindow: (win) => isLiveMainWindow(win),
-    hasCapability: (win, capability) => (
-      replacementWindowCapabilities.get(win)?.has(capability) === true
-    ),
+  scheduledTasks.registerScheduledTasksIpc({
+    ...ipcBoundary,
     showsFolder: async (win, folder) => (await windowRegistry.windowsByFolder(folder)).includes(win),
-    runNow: (win, folder, taskId) => scheduledTaskScheduler.runNow(folder, taskId, win),
+    runNow: (folder, taskId) => scheduledTaskScheduler.runNow(folder, taskId),
   });
   scheduledTaskScheduler = createScheduledTaskScheduler({
-    server: createScheduleServer(SERVER_URL),
-    dispatch: dispatchScheduledRun,
-    // An update install closes every window; nothing new starts meanwhile.
-    paused: () => desktopUpdateWindows.isActive(),
+    server: createScheduleServer(serverUrl),
+    // An update install or app quit closes every window; nothing new starts meanwhile.
+    paused: () => lifecycleGate.isSchedulerPaused(),
+    onActiveChanged: (active) => { sleepBlocker.setActive('scheduled-tasks', active); },
     onDiagnostic: (error, action, severity) => nativeDiagnostics.record(error, 'scheduled-task', { action, process: 'electron-main' }, severity),
   });
   replacementBoundaryInstalled = true;
 }
 
-// A scheduled run behaves as if the reader opened a new chat in the project
-// and sent the request: in the project's own window, which is opened in the
-// background when there is none. The window starts the chat through its
-// ordinary send path and answers whether that worked.
-async function dispatchScheduledRun({ folderPath, runId, task, title, window }) {
-  let target = window;
-  if (!target) {
-    const opened = await openFolderInBackground({
-      createWindow: () => createWindow({ background: true }),
-      enterFolder: (win, folder) => projectEntry.enterFolder(win, folder),
-      folder: folderPath,
-      registry: windowRegistry,
-    });
-    target = opened.win;
-  }
-  if (!isLiveMainWindow(target)) {
-    return { reason: 'The project window closed before the chat started.', status: 'failed' };
-  }
-  return replacementScheduledTasks.request(target, {
-    agent: task.agent,
-    files: task.files,
-    folderPath,
-    prompt: task.prompt,
-    runId,
-    taskId: task.id,
-    title,
-  });
-}
-
-// Coming back to StashBase shows what scheduled runs opened meanwhile, behind
-// whatever the reader is looking at, without moving focus.
-function revealBackgroundWindows() {
-  const focused = BrowserWindow.getFocusedWindow();
-  let revealed = false;
-  for (const win of [...backgroundWindows]) {
-    backgroundWindows.delete(win);
-    if (!isLiveMainWindow(win) || win.isVisible()) continue;
-    win.showInactive();
-    revealed = true;
-  }
-  // Showing a window can order it above the one just focused; keep the
-  // reader's own window in front.
-  if (revealed && focused && !focused.isDestroyed()) focused.moveTop();
-}
 let lastMainWindow = null;
 
 // The projects the next launch reopens. Quitting and installing an update
@@ -603,7 +419,7 @@ function windowRestoreRecord() {
 }
 
 function rememberOpenProjects(closing = null) {
-  if (!windowRestoreReady || quitRequested || desktopUpdateWindows.isActive()) return;
+  if (!windowRestoreReady || !lifecycleGate.canRememberOpenProjects()) return;
   windowRestoreRecord().write(foldersToRestore({
     windows: [...mainWindows].filter((win) => win === closing || isLiveMainWindow(win)),
     folderFor: (win) => windowRegistry.folderForWindow(win),
@@ -637,7 +453,7 @@ async function openInitialWindows() {
 }
 
 async function readAutoUpdatePreference() {
-  const response = await fetch(`${SERVER_URL}/api/updates/preferences`);
+  const response = await fetch(`${serverUrl()}/api/updates/preferences`);
   if (!response.ok) throw new Error(`Update preferences returned HTTP ${response.status}`);
   const preferences = await response.json();
   return preferences?.autoCheck === true;
@@ -647,7 +463,7 @@ async function readAutoUpdatePreference() {
 // renderer on one transport and makes turning the preference on an atomic
 // write-then-refresh rather than two independent round trips.
 async function writeAutoUpdatePreference(enabled) {
-  const response = await fetch(`${SERVER_URL}/api/updates/preferences`, {
+  const response = await fetch(`${serverUrl()}/api/updates/preferences`, {
     method: 'PUT',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ autoCheck: enabled === true }),
@@ -665,7 +481,7 @@ const installDesktopUpdate = createUpdateInstaller({
   onInstalledWithoutRelaunch: () => { relaunchAfterServerExit = true; },
 });
 
-const desktopUpdateWindows = createWindowLifecycleUpdateBarrier({
+desktopUpdateWindows = createWindowLifecycleUpdateBarrier({
   lifecycle: () => replacementWindowLifecycle,
   getWindows: () => mainWindows,
   isLiveWindow: (win) => isLiveMainWindow(win),
@@ -692,224 +508,15 @@ const desktopUpdates = createUpdateManager({
   onDiagnostic: (error, context, severity) => nativeDiagnostics.record(error, 'app-update', { ...context, process: 'electron-main' }, severity),
   debugEnabled: !app.isPackaged,
 });
-const bugReports = createBugReportService({
-  captureScreenshot: async ({ webContentsId }) => {
-    const sourceWindow = [...mainWindows].find((win) => (
-      isLiveMainWindow(win) && win.webContents.id === webContentsId
-    ));
-    return sourceWindow ? captureWindowScreenshot(sourceWindow.webContents) : null;
-  },
-  collectDiagnostics: () => collectBugReportDiagnostics({ app }),
-  collectLog: () => {
-    const logPath = getServerLogPath();
-    return logPath ? collectRedactedApplicationLog({ filePath: logPath }) : null;
-  },
-});
-const bugReportHandoff = createBugReportHandoff({
-  baseTemporaryDirectory: path.join(app.getPath('temp'), 'stashbase', 'bug-reports'),
-  downloadsDirectory: async () => app.getPath('downloads'),
-  openExternal: (url) => shell.openExternal(url),
-});
 
-function localBin(name) {
-  return path.join(PROJECT_ROOT, 'node_modules', '.bin', process.platform === 'win32' ? `${name}.cmd` : name);
-}
-
-/** Construct the owned server child; readiness and port arbitration live in main-probe. */
-function spawnServer(instanceId) {
-  hostInstanceId = instanceId;
-  const serverBin = app.isPackaged
-    ? process.execPath
-    : localBin('tsx');
-  // `watch` mode in dev so server-side edits hot-reload without a full
-  // app restart. Packaged builds run the pre-bundled Node entry through
-  // Electron's embedded Node runtime. `--port=N` is appended only when
-  // overriding the default so the server's argv parser sees the standard
-  // CLI flag (matches the `npm start -- --port=...` workflow).
-  const portArgs = SERVER_PORT === 8090 ? [] : [`--port=${SERVER_PORT}`];
-  const serverArgs = createServerArguments({
-    entry: SERVER_ENTRY,
-    portArgs,
-    packaged: app.isPackaged,
-    vite: process.env.STASHBASE_DEV_VITE === '1',
-  });
-  // Packaged builds ship the PyInstaller --onedir index daemon under
-  // `process.resourcesPath` (electron-builder `extraResources`) as
-  // `sidecar/stashbase-daemon/stashbase-daemon` (outer name = dir, inner
-  // name = executable), and no Python interpreter. Stat it as a *file*:
-  // spawning the outer directory by mistake yields EACCES with no useful
-  // hint. In dev the server runs the daemon script with the local venv.
-  const daemonExe = process.platform === 'win32' ? 'stashbase-daemon.exe' : 'stashbase-daemon';
-  const packagedDaemon = path.join(RESOURCES_ROOT, 'python', 'sidecar', 'stashbase-daemon', daemonExe);
-  if (app.isPackaged) {
-    if (!statIsFile(SERVER_ENTRY)) {
-      throw new Error(`Packaged server entry is missing: ${SERVER_ENTRY}`);
-    }
-    if (!statIsFile(packagedDaemon)) {
-      throw new Error(
-        'Packaged Python daemon is missing. Rebuild with `pnpm build:python-sidecar` and package again.\n' +
-        `Looked for: ${packagedDaemon}`,
-      );
-    }
-  }
-  const packagedEnv = app.isPackaged
-    ? {
-      ELECTRON_RUN_AS_NODE: '1',
-      STASHBASE_APP_ROOT: PROJECT_ROOT,
-      STASHBASE_PACKAGED: '1',
-      STASHBASE_RESOURCES_PATH: RESOURCES_ROOT,
-      STASHBASE_DAEMON_BIN: packagedDaemon,
-    }
-    : { STASHBASE_APP_ROOT: PROJECT_ROOT, STASHBASE_PACKAGED: '0' };
-  // In packaged+asar mode PROJECT_ROOT is `.../Resources/app.asar` —
-  // a FILE, not a directory. spawn(cwd) hits the OS syscall (no
-  // electron asar shim) and bails with ENOTDIR. Use the real
-  // Resources/ directory there; in dev keep PROJECT_ROOT (the repo).
-  const serverCwd = app.isPackaged ? RESOURCES_ROOT : PROJECT_ROOT;
-  // Tee server output to a per-launch log file in Electron's logs directory
-  // (getServerLogPath) so a packaged launch from the Dock or Start menu is
-  // debuggable, AND to the parent stdio so
-  // `pnpm electron` from a terminal still shows live logs. The file is
-  // truncated each launch — old crashes would only confuse the user.
-  const currentServerLogPath = getServerLogPath();
-  let logFd = null;
-  if (currentServerLogPath) {
-    try {
-      fs.mkdirSync(path.dirname(currentServerLogPath), { recursive: true });
-      logFd = fs.openSync(currentServerLogPath, 'w');
-      fs.writeSync(
-        logFd,
-        `--- StashBase server launch ${new Date().toISOString()} (pid=${process.pid}, packaged=${app.isPackaged}) ---\n`,
-      );
-      fs.writeSync(logFd, `server entry: ${SERVER_ENTRY}\n`);
-      fs.writeSync(logFd, `server cwd: ${serverCwd}\n`);
-      if (app.isPackaged) {
-        fs.writeSync(logFd, `resources: ${RESOURCES_ROOT}\n`);
-        fs.writeSync(logFd, `daemon: ${packagedDaemon}\n`);
-        fs.writeSync(logFd, 'PDF/OCR component: installed on demand by the server\n');
-      }
-    } catch (err) {
-      console.warn(`[electron] application log unavailable: ${err?.message ?? err}`);
-      if (logFd !== null) {
-        try { fs.closeSync(logFd); } catch { /* nothing left to close */ }
-      }
-      logFd = null;
-    }
-  }
-  const serverSpawn = createServerSpawn({ command: serverBin, args: serverArgs });
-  serverProc = spawn(serverSpawn.command, serverSpawn.args, {
-    cwd: serverCwd,
-    // Port flows via the CLI arg above, not the env — keeps the server
-    // entry's argv parser the single source of truth for port config.
-    env: createServerChildEnvironment({
-      baseEnv: process.env,
-      packaged: app.isPackaged,
-      packagedEnv,
-      shutdownToken: SERVER_SHUTDOWN_TOKEN,
-      oauthReturnToken: OAUTH_RETURN_TOKEN,
-      externalFileToken: EXTERNAL_FILE_TOKEN,
-      instanceId,
-      authNetwork: authNetworkBridge,
-    }),
-    // stdin = 'ignore' is intentional: the server never reads from
-    // stdin, and inheriting the parent's TTY made Node attach a real
-    // TTY ReadStream to the child's fd 0. Any flake on that TTY
-    // (shell repaint, tmux/screen detach, Ctrl-Z, terminal closed
-    // while the app was still running) emitted an `EIO` on the
-    // unread stream which had no listener → unhandled 'error'
-    // event, killed the whole electron process. Closing stdin
-    // entirely sidesteps the class of bug.
-    // Logging is optional: an unavailable log directory must not prevent
-    // StashBase from starting. Bug-report collection only reads the
-    // Electron-managed file, never an arbitrary renderer-provided path.
-    stdio: logFd === null ? ['ignore', 'inherit', 'inherit'] : ['ignore', logFd, logFd],
-    shell: serverSpawn.shell,
-  });
-  if (logFd !== null) {
-    try { fs.closeSync(logFd); } catch { /* child owns its duplicate */ }
-  }
-  // `spawn` can fail asynchronously (ENOENT when tsx isn't installed,
-  // permission errors, etc.). Without an explicit listener Node treats
-  // the 'error' event as fatal and the whole Electron process crashes
-  // with an unhelpful stack — surface a useful message instead.
-  serverProc.on('error', (err) => {
-    nativeDiagnostics.record(err, 'startup', { process: 'host', stage: 'spawn', host_instance_id: instanceId, app_session_id: appSessionId });
-    console.warn(`[electron] server spawn failed: ${err.message}`);
-    if (err.code === 'ENOENT') {
-      console.warn(`[electron]   couldn't find ${serverBin}. ` +
-        `Run \`pnpm install\` to populate node_modules/.bin.`);
-    }
-  });
-  const child = serverProc;
-  child.on('exit', (code, signal) => {
-    if (serverProc === child) authNetworkBridge?.cancelPending();
-    const unexpected = !quitRequested;
-    nativeDiagnostics.record({ message: unexpected ? 'Host process exited unexpectedly' : 'Host process exited', exitCode: code, signal,
-      ...(unexpected ? { stderr: readServerLogTail(getServerLogPath()) } : {}) }, 'host-lifecycle',
-      { process: 'host', stage: 'exit', reason: unexpected ? 'unexpected_exit' : 'app_shutdown', host_instance_id: instanceId,
-        app_session_id: appSessionId, ...(child.pid ? { pid: child.pid } : {}) }, unexpected ? 'error' : 'info');
-    if (serverProc === child) serverStartPromise = null;
-    if (code != null && code !== 0) {
-      console.warn(`[electron] server exited with code ${code}`);
-    }
-  });
-  return serverProc;
-}
-
-async function startOrReuseServer() {
-  let spawnedChild = null;
-  const attempt = serverStartTelemetry.begin(appSessionId);
-  try {
-    if (!authNetworkBridge) {
-      const { createAuthNetworkBridge } = require('../dist/electron/account/auth-network.cjs');
-      // An isolated in-memory session follows OS proxy/PAC changes without
-      // sharing renderer cookies, request hooks, or authentication storage.
-      const authSession = session.fromPartition('stashbase-account-network', { cache: false });
-      await authSession.setProxy({ mode: 'system' });
-      authNetworkBridge = await createAuthNetworkBridge({ fetch: (url, init) => authSession.fetch(url, init) });
-    }
-    const child = await startServer({
-      packaged: app.isPackaged,
-      port: SERVER_PORT,
-      onStage: (stage, context) => attempt.stage(stage, context),
-      probe: (instanceId, timeoutMs = 300) => probeServer(SERVER_PORT, timeoutMs, instanceId),
-      onReady: (health) => {
-        hostInstanceId = health.instanceId;
-        attempt.stage('ready', health.instanceId ? { host_instance_id: health.instanceId } : {});
-        preparationStorageWarning = health.preparationStorageWarning ?? null;
-      },
-      spawn: (instanceId) => { spawnedChild = spawnServer(instanceId); return spawnedChild; },
-    });
-    attempt.success(!child);
-    if (!child) console.log(`[electron] reusing existing server at ${SERVER_URL}`);
-  } catch (err) {
-    attempt.failed(err, err?.startupContext);
-    stopSpawnedServer(spawnedChild);
-    await serverStartTelemetry.settle();
-    throw Object.assign(new Error(appendServerLogHint(err?.message ?? String(err)), { cause: err }), { startupContext: err?.startupContext });
-  }
-}
-
-/** Coalesce every window onto one server readiness promise. The spawned
- *  server's exit listener clears the latch; a reused development server is
- *  assumed to remain the renderer owner for this Electron session. */
-async function ensureServer() {
-  if (!serverStartPromise) serverStartPromise = startOrReuseServer();
-  const pending = serverStartPromise;
-  try {
-    await pending;
-  } catch (err) {
-    // A failed older startup must not clear a newer retry installed after
-    // its child process exited.
-    if (serverStartPromise === pending) serverStartPromise = null;
-    throw err;
-  }
-}
-
-function probeServer(port, timeoutMs, instanceId) {
-  return probeServerHealth(port, timeoutMs, {
-    protocolVersion: SERVER_PROTOCOL_VERSION, appRoot: PROJECT_ROOT,
-    resourcesPath: RESOURCES_ROOT, instanceId,
+function syncRequestAuthorization() {
+  installRequestAuthorization({
+    rendererOrigins: new Set([RENDERER_ORIGIN]),
+    serverOrigin: serverUrl(),
+    session: session.defaultSession,
+    windowRegistrationForWebContentsId: (webContentsId) => (
+      windowRegistry.registrationForWebContentsId(webContentsId)
+    ),
   });
 }
 
@@ -943,14 +550,6 @@ function isLiveMainWindow(win) {
   return !!(win && mainWindows.has(win) && !win.isDestroyed());
 }
 
-function bugReportSourceForWindow(win) {
-  if (!isLiveMainWindow(win)) return null;
-  const windowId = windowRegistry.idForWindow(win);
-  const webContentsId = win.webContents?.id;
-  if (!windowId || !Number.isSafeInteger(webContentsId) || webContentsId <= 0) return null;
-  return { windowId, webContentsId };
-}
-
 async function showMainProcessMessage(win, options) {
   try {
     if (isLiveMainWindow(win)) await dialog.showMessageBox(win, options);
@@ -958,10 +557,6 @@ async function showMainProcessMessage(win, options) {
   } catch {
     // A native dialog is best effort and must not affect the caller's cleanup.
   }
-}
-
-async function showBugReportError(win, message) {
-  await showMainProcessMessage(win, { type: 'error', title: 'Report a Bug', message });
 }
 
 async function showUpdateInstallBlocked() {
@@ -980,75 +575,12 @@ function windowBackgroundColor() {
   return replacementAppearance?.backgroundColor() ?? '#fafafa';
 }
 
-async function openBugReportReview(win) {
-  const source = bugReportSourceForWindow(win);
-  if (!source) {
-    await showBugReportError(win, 'StashBase could not start a bug report for this window.');
-    return;
-  }
-  const created = await bugReports.createDraft(source);
-  if (!created.ok) {
-    await showBugReportError(win, 'StashBase could not start a bug report.');
-    return;
-  }
-
-  let review;
+async function createWindow({ reopensProject = false } = {}) {
+  if (!lifecycleGate.canCreateWindow()) return;
   try {
-    review = createBugReportReviewWindow({
-      BrowserWindow,
-      backgroundColor: windowBackgroundColor(),
-      sourceWindow: isLiveMainWindow(win) ? win : null,
-      preloadPath: path.join(
-        PROJECT_ROOT,
-        'dist',
-        'electron',
-        'bug-report',
-        'review-window-preload.cjs',
-      ),
-      appUrl: BUG_REPORT_REVIEW_URL,
-      appOrigin: RENDERER_ORIGIN,
-    });
-  } catch {
-    bugReports.discardDraft(created.draft.id, source.webContentsId);
-    await showBugReportError(win, 'StashBase could not open the bug report review.');
-    return;
-  }
-
-  const reviewWindow = review.window;
-  const reviewWebContentsId = reviewWindow.webContents.id;
-  bugReportReviewWindows.add(reviewWindow);
-  bugReportReviewDraftBySender.set(reviewWebContentsId, created.draft.id);
-  reviewWindow.once('closed', () => {
-    bugReportReviewDraftBySender.delete(reviewWebContentsId);
-    bugReportReviewWindows.delete(reviewWindow);
-    bugReports.discardDraftsForReviewWindow(reviewWebContentsId);
-    if (mainWindows.size === 0 && bugReportReviewWindows.size === 0 && shouldQuitAfterLastWindow(process.platform, quitRequested)) {
-      app.quit();
-    }
-  });
-
-  const bound = bugReports.bindReviewWindow(created.draft.id, reviewWebContentsId);
-  if (!bound.ok) {
-    reviewWindow.destroy();
-    bugReports.discardDraft(created.draft.id, source.webContentsId);
-    await showBugReportError(win, 'StashBase could not authorize the bug report review.');
-    return;
-  }
-
-  try {
-    await review.loaded;
-  } catch {
-    if (!reviewWindow.isDestroyed()) reviewWindow.destroy();
-    await showBugReportError(win, 'StashBase could not load the bug report review.');
-  }
-}
-
-async function createWindow({ background = false, reopensProject = false } = {}) {
-  if (desktopUpdateWindows.isActive()) return;
-  try {
-    await ensureServer();
+    await serverHost.ensureServer();
   } catch (err) {
-    nativeDiagnostics.record({ message: err?.message ?? String(err), cause: err, stderr: readServerLogTail(getServerLogPath()) }, 'startup', { process: 'host', stage: 'ready', ...err?.startupContext });
+    nativeDiagnostics.record({ message: err?.message ?? String(err), cause: err, stderr: readServerLogTail(serverHost.getServerLogPath()) }, 'startup', { process: 'host', stage: 'ready', ...err?.startupContext });
     const message = String(err?.message ?? err);
     // Native error boxes are not BrowserWindows and can block unattended
     // launch diagnostics. Preserve the same failure in stdout before opening
@@ -1056,13 +588,13 @@ async function createWindow({ background = false, reopensProject = false } = {})
     console.error(`[electron] StashBase failed to start: ${message}`);
     dialog.showErrorBox(
       'StashBase failed to start',
-      `${message}${getServerLogPath() ? '\n\nServer log: available in the application log directory.' : ''}`,
+      `${message}${serverHost.getServerLogPath() ? '\n\nServer log: available in the application log directory.' : ''}`,
     );
     if (mainWindows.size === 0) app.quit();
     return;
   }
   // A window request may have started before the update save barrier.
-  if (desktopUpdateWindows.isActive()) return;
+  if (!lifecycleGate.canCreateWindow()) return;
   const windowId = crypto.randomUUID();
   const win = new BrowserWindow({
     width: 1280,
@@ -1075,68 +607,28 @@ async function createWindow({ background = false, reopensProject = false } = {})
     // place the folder identity is spelled out.
     title: 'StashBase',
     backgroundColor: windowBackgroundColor(),
-    // A window a scheduled run opens stays out of sight, so nothing appears
-    // over whatever the reader is doing. It renders unthrottled meanwhile:
-    // its workspace has to mount and its chat has to start while hidden.
-    show: !background,
     ...applicationWindowChromeOptions(),
     webPreferences: {
       ...applicationWindowWebPreferences({
         preloadPath: path.join(PROJECT_ROOT, 'dist', 'electron', 'renderer', 'preload.cjs'),
         additionalArguments: [
-          `--stashbase-server-origin=${SERVER_URL}`,
+          `--stashbase-server-origin=${serverUrl()}`,
           ...(replacementAppearance?.windowArguments() ?? []),
         ],
       }),
-      ...(background ? { backgroundThrottling: false } : {}),
     },
   });
-  const webContentsId = win.webContents.id;
   // The reader's saved workspace belongs to a window they opened.
-  if (!workspaceSessionRestoreWindow && !background) workspaceSessionRestoreWindow = win;
+  if (!workspaceSessionRestoreWindow) workspaceSessionRestoreWindow = win;
   if (reopensProject) reopenedProjectWindows.add(win);
-  if (background) {
-    backgroundWindows.add(win);
-    win.once('show', () => {
-      backgroundWindows.delete(win);
-      if (!win.webContents.isDestroyed()) win.webContents.setBackgroundThrottling(true);
-    });
-  }
-  attachWindowDiagnostics(win, { windowId, appSessionId, hostInstanceId: () => hostInstanceId,
-    record: (...args) => nativeDiagnostics.record(...args), quitting: () => quitRequested });
+  attachWindowDiagnostics(win, { windowId, appSessionId, hostInstanceId: () => serverHost.getHostInstanceId(),
+    record: (...args) => nativeDiagnostics.record(...args), quitting: () => lifecycleGate.isQuitRequested() });
   mainWindows.add(win);
   windowRegistry.add(windowId, win);
-  if (
-    projectFolderDialogCapability &&
-    projectLifecycleCapability &&
-    workspaceSessionCapability &&
-    windowLifecycleCapability &&
-    externalNavigationCapability &&
-    externalFilesCapability &&
-    updatesCapability &&
-    textServicesCapability &&
-    speechCaptureCapability &&
-    notificationsCapability &&
-    scheduledTasksCapability
-  ) {
-    replacementWindowCapabilities.set(
-      win,
-      new Set([
-        projectFolderDialogCapability,
-        projectLifecycleCapability,
-        workspaceSessionCapability,
-        windowLifecycleCapability,
-        externalNavigationCapability,
-        externalFilesCapability,
-        updatesCapability,
-        textServicesCapability,
-        speechCaptureCapability,
-        notificationsCapability,
-        scheduledTasksCapability,
-      ]),
-    );
+  if (mainWindowCapabilities.length > 0) {
+    replacementWindowCapabilities.set(win, new Set(mainWindowCapabilities));
   }
-  if (!background) lastMainWindow = win;
+  lastMainWindow = win;
   replacementWindowLifecycle?.attach(win);
   win.webContents.on('context-menu', (_event, params) => {
     const template = replacementEditableContextMenu?.(
@@ -1152,21 +644,14 @@ async function createWindow({ background = false, reopensProject = false } = {})
   });
   win.on('closed', () => {
     rememberOpenProjects(win);
-    bugReports.discardUnreviewedDraftsForSource(webContentsId);
     mainWindows.delete(win);
-    backgroundWindows.delete(win);
     windowRegistry.remove(windowId);
     releaseWindowContext(windowId);
     if (lastMainWindow === win) {
       lastMainWindow = [...mainWindows].find((candidate) => isLiveMainWindow(candidate)) ?? null;
     }
-    if (mainWindows.size === 0 && bugReportReviewWindows.size === 0) {
-      if (shouldQuitAfterLastWindow(process.platform, quitRequested)) app.quit();
-    } else if (!quitRequested && process.platform !== 'darwin'
-      && [...mainWindows].every((candidate) => backgroundWindows.has(candidate))) {
-      // Where closing the last window quits, a hidden one must not keep the
-      // app running out of sight. It is shown instead, so its chat is kept.
-      revealBackgroundWindows();
+    if (mainWindows.size === 0) {
+      if (shouldQuitAfterLastWindow(process.platform, lifecycleGate.isQuitRequested())) app.quit();
     }
   });
 
@@ -1203,13 +688,12 @@ async function createWindow({ background = false, reopensProject = false } = {})
   // created for by claiming it over the project bridge, so dev and packaged
   // windows load the same document and there is one answer to "how does a
   // window learn its folder" rather than two.
-  win.loadURL(USE_DEV_VITE ? SERVER_URL : APP_URL);
-  // Claim the warning once across windows. Background scheduled work must
-  // not steal focus; show it only when a reader opens or reveals a window.
+  win.loadURL(USE_DEV_VITE ? serverUrl() : APP_URL);
+  // Claim the warning once across windows when a reader opens a window.
   const showPreparationStorageWarning = () => {
-    if (!preparationStorageWarning || win.isDestroyed()) return;
-    const detail = preparationStorageWarning;
-    preparationStorageWarning = null;
+    if (win.isDestroyed()) return;
+    const detail = serverHost.consumePreparationStorageWarning();
+    if (!detail) return;
     void dialog.showMessageBox(win, {
       type: 'warning',
       title: 'StashBase',
@@ -1219,13 +703,12 @@ async function createWindow({ background = false, reopensProject = false } = {})
       noLink: true,
     }).catch((error) => console.warn('[electron] Could not show storage warning:', error));
   };
-  if (background) win.once('show', showPreparationStorageWarning);
-  else showPreparationStorageWarning();
+  showPreparationStorageWarning();
   return win;
 }
 
 function requestWindowContextRelease(windowId) {
-  return requestJson(SERVER_PORT, '/api/window', 1000, {
+  return requestJson(serverHost.getPort(), '/api/window', 1000, {
     method: 'DELETE',
     headers: { 'x-stashbase-window-id': windowId },
   });
@@ -1263,10 +746,6 @@ function installApplicationMenu() {
       if (isLiveMainWindow(target)) target.close();
     },
     onOpenExternal: (url) => { void shell.openExternal(url); },
-    onReportBug: () => {
-      const target = BrowserWindow.getFocusedWindow();
-      void openBugReportReview(isLiveMainWindow(target) ? target : lastMainWindow);
-    },
     includeDeveloperTools: process.env.STASHBASE_DEV_VITE === '1',
   });
   Menu.setApplicationMenu(Menu.buildFromTemplate(template));
@@ -1274,58 +753,21 @@ function installApplicationMenu() {
 
 const initialWindowFlight = createSingleFlight(() => app.whenReady().then(() => createWindow()));
 
-function focusOAuthReturn() {
-  void app.whenReady().then(async () => {
-    const acknowledged = await requestJson(SERVER_PORT, '/api/account/oauth/app-return', 1000, {
-      method: 'POST',
-      headers: {
-        'content-type': 'application/json',
-        'x-stashbase-oauth-return-token': OAUTH_RETURN_TOKEN,
-      },
-    });
-    if (!acknowledged.reachable || acknowledged.statusCode !== 200) {
-      console.warn('[electron] could not acknowledge OAuth return to the callback page');
-    }
-    if (process.platform === 'darwin') app.focus({ steal: true });
-    const targetId = typeof acknowledged.body?.windowId === 'string'
-      ? acknowledged.body.windowId
-      : null;
-    const target = targetId ? windowRegistry.windowForId(targetId) : null;
-    if (isLiveMainWindow(target) && focusWindow(target)) {
-      lastMainWindow = target;
-      return;
-    }
-    if (!focusLastMainWindow()) {
-      await initialWindowFlight.run();
-      focusLastMainWindow();
-    }
-  });
-}
-
-// This data-free link only focuses the app. The hosted status API owns rights.
-function focusBillingReturn() {
-  void app.whenReady().then(async () => {
-    if (process.platform === 'darwin') app.focus({ steal: true });
-    if (!focusLastMainWindow()) {
-      await initialWindowFlight.run();
-      focusLastMainWindow();
-    }
-  });
-}
-
-function registerOAuthReturnProtocol() {
-  // macOS/Linux cannot route a URL to `electron <project>`: launch arguments
-  // are a Windows-only registration option. Never replace an installed app's
-  // handler with generic Electron from a source checkout.
-  if (!app.isPackaged || process.windowsStore) return;
-  const registered = app.setAsDefaultProtocolClient('stashbase');
-  if (!registered) console.warn('[electron] could not register the stashbase:// return protocol');
-}
+const deepLinks = createDeepLinkController({
+  app,
+  oauthReturnToken: OAUTH_RETURN_TOKEN,
+  getPort: () => serverHost.getPort(),
+  requestJson,
+  windowRegistry,
+  isLiveMainWindow,
+  focusWindow,
+  focusLastMainWindow,
+  setLastMainWindow: (win) => { lastMainWindow = win; },
+  ensureInitialWindow: () => initialWindowFlight.run(),
+});
 
 app.on('open-url', (event, url) => {
-  if (isStashBaseProtocolUrl(url)) event.preventDefault();
-  if (isBillingReturnUrl(url)) focusBillingReturn();
-  else if (isOAuthReturnUrl(url)) focusOAuthReturn();
+  deepLinks.handleOpenUrl(event, url);
 });
 
 const hasSingleInstanceLock = app.requestSingleInstanceLock();
@@ -1334,57 +776,30 @@ if (!hasSingleInstanceLock) {
   app.quit();
 } else {
   app.on('second-instance', (_event, argv) => {
-    const protocolLaunch = classifyProtocolLaunch(argv);
-    if (protocolLaunch === 'billing-return') {
-      focusBillingReturn();
-      return;
-    }
-    if (protocolLaunch === 'oauth-return') {
-      focusOAuthReturn();
-      return;
-    }
-    // A malformed or unsupported stashbase: URL must not fall through to the
-    // ordinary second-launch focus/create behavior.
-    if (protocolLaunch === 'inert') return;
-    if (!focusLastMainWindow()) {
-      void initialWindowFlight.run().then(() => { focusLastMainWindow(); });
-    }
+    deepLinks.handleSecondInstance(argv);
   });
 
   app.whenReady().then(async () => {
-    registerOAuthReturnProtocol();
+    deepLinks.registerProtocol();
     // A cold unsupported stashbase: URL is just as inert as the same URL sent
     // to an existing instance: do not start the server or create a window.
     if (initialProtocolLaunch === 'inert') {
       app.quit();
       return;
     }
-    attachPowerDiagnostics(powerMonitor, { appSessionId, hostInstanceId: () => hostInstanceId,
+    attachPowerDiagnostics(powerMonitor, { appSessionId, hostInstanceId: () => serverHost.getHostInstanceId(),
       record: (...args) => nativeDiagnostics.record(...args) });
+    powerMonitor.on('suspend', () => { void serverHost.notifyPowerLifecycle('suspend'); });
     installReplacementBoundary();
-    installRequestAuthorization({
-      rendererOrigins: new Set([RENDERER_ORIGIN]),
-      serverOrigin: SERVER_URL,
-      session: session.defaultSession,
-      windowRegistrationForWebContentsId: (webContentsId) => (
-        windowRegistry.registrationForWebContentsId(webContentsId)
-      ),
-    });
-    try {
-      await bugReportHandoff.initializeSession();
-    } catch {
-      console.warn('[electron] bug-report temporary session initialization failed');
-    }
+    syncRequestAuthorization();
     installApplicationMenu();
     await openInitialWindows();
     await desktopUpdates.start();
     app.on('browser-window-focus', () => {
       void desktopUpdates.checkOnActivity();
-      revealBackgroundWindows();
     });
-    app.on('did-become-active', revealBackgroundWindows);
-    app.on('activate', revealBackgroundWindows);
     powerMonitor.on('resume', () => {
+      void serverHost.notifyPowerLifecycle('resume');
       void desktopUpdates.checkOnActivity();
       void scheduledTaskScheduler?.check();
     });
@@ -1393,8 +808,7 @@ if (!hasSingleInstanceLock) {
     // moment after launch, starts a run whose time passed in the last few
     // minutes; one missed while the app was closed is listed as missed.
     scheduledTaskScheduler?.start();
-    if (initialProtocolLaunch === 'oauth-return') focusOAuthReturn();
-    if (initialProtocolLaunch === 'billing-return') focusBillingReturn();
+    deepLinks.handleInitialProtocolLaunch(initialProtocolLaunch);
   });
 
   app.on('activate', () => {
@@ -1404,61 +818,26 @@ if (!hasSingleInstanceLock) {
   });
 
   app.on('window-all-closed', () => {
-    if (shouldQuitAfterLastWindow(process.platform, quitRequested)) app.quit();
+    if (shouldQuitAfterLastWindow(process.platform, lifecycleGate.isQuitRequested())) app.quit();
   });
 }
 
 // Drag the server down with us on real shutdown. macOS keeps the
 // process alive on window-close (Cmd+Q is the actual quit signal), so
 // we hook `will-quit` rather than `window-all-closed` here.
-//
-// We need to **wait** for the server to actually exit before quitting
-// Electron — otherwise the Python daemon orphans, still holding the MFS store
-// lease, and the next launch fails to open the store.
-// Hard 8 s ceiling so the server's 6.5 s cleanup ladder can finish without a
-// stuck child pinning Electron forever.
 // An async save cancels Electron's initial quit. Keep that intent until the
 // last window closes, but revoke it when any save refuses. Ordinary macOS
 // Close Window still leaves the application running.
-app.on('before-quit', () => { quitRequested = true; });
-let quitting = false;
+app.on('before-quit', () => { lifecycleGate.requestQuit(); });
 app.on('will-quit', (event) => {
-  if (quitting) return;
-  authNetworkBridge?.close();
-  authNetworkBridge = null;
-  // `.killed` only records that a signal was SENT (e.g. the spawn-timeout
-  // path's SIGTERM) — the child may still be alive, and skipping the ladder
-  // here would orphan it because the timeout path's SIGKILL timer is unref'd
-  // and dies with us. Only a child that actually exited skips the ladder.
-  if (!serverProc || serverProc.exitCode != null || serverProc.signalCode != null) {
-    if (relaunchAfterServerExit) app.relaunch();
-    return;
-  }
-  event.preventDefault();
-  quitting = true;
-  void requestJson(SERVER_PORT, '/api/internal/shutdown', 1500, {
-    method: 'POST',
-    headers: { 'x-stashbase-shutdown-token': SERVER_SHUTDOWN_TOKEN,
-      'x-stashbase-shutdown-reason': desktopUpdates.getState().phase === 'installing' ? 'app_update' : 'app_shutdown' },
-  }).then((result) => {
-    if (result.reachable && result.statusCode === 202) return;
-    // POSIX receives this gracefully; Windows uses it only after the explicit
-    // shutdown handshake failed, where forceful termination is preferable to
-    // pinning the desktop process forever.
-    try { serverProc.kill('SIGTERM'); } catch { /* already gone */ }
-  });
-  const fallback = setTimeout(() => {
-    try { serverProc.kill('SIGKILL'); } catch { /* already gone */ }
-    app.exit(process.exitCode || 0);
-  }, 8000);
-  serverProc.once('exit', () => {
-    clearTimeout(fallback);
-    if (relaunchAfterServerExit) app.relaunch();
-    app.exit(process.exitCode || 0);
+  serverHost.handleWillQuit(event, {
+    shutdownReason: () => (desktopUpdates.getState().phase === 'installing' ? 'app_update' : 'app_shutdown'),
+    shouldRelaunch: () => relaunchAfterServerExit,
   });
 });
 
 app.on('quit', () => {
   desktopUpdates.dispose();
   scheduledTaskScheduler?.dispose();
+  sleepBlocker.dispose();
 });

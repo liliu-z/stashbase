@@ -20,7 +20,6 @@ import { registerProjectFolderAsync, runWithFolderRoot } from './folder.ts';
 import { publishStagedImport } from './import-publication.ts';
 import { deleteProjectFile, moveProjectFile, writeProjectFile } from './project-file-mutations.ts';
 import { readProjectFile } from './project-file-reader.ts';
-import { indexer } from './state.ts';
 
 /** The 8.3 short name Windows gave `name` inside `dir`, or null when the
  *  volume keeps none (short names can be turned off per volume). */
@@ -38,8 +37,6 @@ function shortNameOf(dir: string, name: string): string | null {
 }
 
 test('writes cannot reach a protected directory under another name', async (t) => {
-  t.mock.method(indexer, 'upsertFile', async () => ({ outcome: 'unchanged' as const }));
-  t.mock.method(indexer, 'deleteFile', async () => undefined);
   const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'stashbase-protected-aliases-'));
   t.after(() => fs.rmSync(scratch, { recursive: true, force: true }));
 

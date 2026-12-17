@@ -200,7 +200,9 @@ describe('InputMessage composer regions', () => {
       view.rerender(fullComposer(seen, { ...props, value: 'Please keep it short' }));
       expect(
         screen.getAllByRole('button').map((button) => button.getAttribute('aria-label')),
-      ).toEqual([steering ? 'Send now' : 'Queue message']);
+      ).toEqual(['Stop', steering ? 'Send now' : 'Queue message']);
+      await userEvent.click(screen.getByRole('button', { name: 'Stop' }));
+      expect(onStop).toHaveBeenCalledTimes(2);
 
       view.rerender(fullComposer(seen, { ...props, value: '' }));
       expect(

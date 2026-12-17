@@ -78,3 +78,43 @@ test('mailbox proof accepts only fixed current-account operations and preserves 
   assert.deepEqual(operations, ['/api/auth/account/email/send', '/api/auth/account/email/verify']);
   assert.deepEqual(config.getHostedAccountSession(), session);
 });
+
+test('OAuth cancel endpoint and access_denied callback record user_cancelled telemetry', async (t) => {
+  const { telemetry } = await import('./telemetry.ts');
+  const captured: unknown[] = [];
+  t.mock.method(telemetry, 'capture', (event: unknown) => {
+    captured.push(event);
+  });
+
+  const app = express();
+  app.use(express.json());
+  mountAccountRoutes(app, { appReturnToken: 'fixture-return' });
+  const server: HttpServer = app.listen(0, '127.0.0.1');
+  t.after(() => new Promise<void>((resolve) => server.close(() => resolve())));
+  await new Promise<void>((resolve) => server.once('listening', resolve));
+  const address = server.address();
+  assert.ok(address && typeof address === 'object');
+  const base = `http://127.0.0.1:${address.port}`;
+
+  const flowA = beginHostedOAuth('google', base, undefined, 'account', 'launch');
+  const cancelRes = await fetch(`${base}/api/account/oauth/cancel`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ flowId: flowA.flowId }),
+  });
+  assert.equal(cancelRes.status, 200);
+  assert.equal(hostedOAuthStatus(flowA.flowId).state, 'error');
+
+  const flowB = beginHostedOAuth('google', base, undefined, 'account', 'sidebar');
+  const deniedRes = await fetch(`${base}/api/account/oauth/callback?state=${flowB.flowId}&error=access_denied`);
+  assert.equal(deniedRes.status, 400);
+  assert.equal(hostedOAuthStatus(flowB.flowId).state, 'error');
+
+  assert.deepEqual(
+    captured.filter((e) => (e as { event?: string }).event === 'account_login_result'),
+    [
+      { event: 'account_login_result', outcome: 'cancelled', reason: 'user_cancelled', method: 'google', entry: 'launch' },
+      { event: 'account_login_result', outcome: 'cancelled', reason: 'user_cancelled', method: 'google', entry: 'sidebar' },
+    ],
+  );
+});

@@ -239,8 +239,9 @@ describe('document tabs', () => {
       { timeout: 5_000 },
     );
     const editor = document.querySelector('.ProseMirror'); // dom-contract: ProseMirror internals
+    const workspace = screen.getByLabelText('Document workspace');
     const modes = screen.getByRole('tablist', { name: 'Markdown mode' });
-    expect(document.contains(modes)).toBe(true);
+    expect(workspace.contains(modes)).toBe(true);
     expect(within(modes).queryByText('Writer')).toBeNull();
     expect(within(modes).queryByText('Reading')).toBeNull();
 

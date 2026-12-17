@@ -5,6 +5,7 @@ import { agentActiveTurn, agentTurnIsActive } from './session-selectors';
 export {
   agentReconnectAttempt,
   agentTurnIsActive,
+  agentTurnRetry,
   agentCanSend,
   agentComposerAccepts,
   agentSessionPhase,
@@ -31,6 +32,7 @@ import {
   appendStreamingBlock,
   appendToolOutput,
   finishTool,
+  markClosingReplyOutcome,
   recordFileChange,
   recordTurnChanges,
   replyToolPermission,
@@ -53,6 +55,7 @@ export {
   type AgentSessionPhase,
   type AgentSessionState,
   type AgentSkillCatalog,
+  type AgentTurnRetryStatus,
 } from './session-state';
 
 import { boundedQueue, retireQueue, returnSteers, transitionFollowUp } from './session-follow-ups';
@@ -72,33 +75,49 @@ function withTurn(connection: AgentConnection, turn: AgentActiveTurn | null): Ag
   return connection.kind === 'live' ? { kind: 'live', turn } : connection;
 }
 
+function clearTurnRetry(connection: AgentConnection): AgentConnection {
+  return connection.kind === 'live' && connection.turn?.retry
+    ? { kind: 'live', turn: { promptBlockId: connection.turn.promptBlockId } }
+    : connection;
+}
+
 export function transitionAgentSession(
   state: AgentSessionState,
   action: AgentSessionAction,
 ): AgentSessionState {
   switch (action.kind) {
-    case 'connect':
+    case 'connect': {
+      const wasActive = agentTurnIsActive(state.connection);
       return {
         ...state,
         ...returnSteers(state),
-        queuePaused: state.queuePaused || agentTurnIsActive(state.connection),
-        delivery: agentTurnIsActive(state.connection) ? 'unknown' : state.delivery,
+        queuePaused: state.queuePaused || wasActive,
+        delivery: wasActive ? 'unknown' : state.delivery,
         connection: { attempt: action.attempt, kind: 'connecting' },
+        transcript: wasActive
+          ? settlePendingTools(state.transcript, 'cancelled')
+          : state.transcript,
       };
-    case 'schedule-reconnect':
+    }
+    case 'schedule-reconnect': {
+      const wasActive = agentTurnIsActive(state.connection);
       return {
         ...state,
         preparingPrompt: null,
         ...restorePreparingDraft(state),
         ...returnSteers(state),
         queuePaused: true,
-        delivery: agentTurnIsActive(state.connection)
+        delivery: wasActive
           ? 'unknown'
           : state.delivery === 'preparing'
             ? 'failed'
             : state.delivery,
         connection: { attempt: action.attempt, kind: 'reconnecting' },
+        transcript: wasActive
+          ? settlePendingTools(state.transcript, 'cancelled')
+          : state.transcript,
       };
+    }
     case 'ready':
       return { ...state, connection: { kind: 'live', turn: null } };
     case 'schedule-reattach': {
@@ -123,6 +142,10 @@ export function transitionAgentSession(
         // A send that reached `delivery` is no longer holding a composer
         // snapshot; only the clear action may leave one available to restore.
         preparingDraft: null,
+        transcript:
+          state.delivery === 'unknown' && action.value === 'stopped'
+            ? markClosingReplyOutcome(settlePendingTools(state.transcript, 'cancelled'), 'stopped')
+            : state.transcript,
       };
     case 'pause-queue':
       return { ...state, queuePaused: action.paused };
@@ -199,26 +222,57 @@ export function transitionAgentSession(
           agentActiveTurn(state.connection) ?? { promptBlockId: null },
         ),
       };
+    case 'turn-status': {
+      if (state.connection.kind !== 'live' || !state.connection.turn) return state;
+      if (action.state === 'active') {
+        const connection = clearTurnRetry(state.connection);
+        return connection === state.connection ? state : { ...state, connection };
+      }
+      return {
+        ...state,
+        connection: {
+          kind: 'live',
+          turn: {
+            promptBlockId: state.connection.turn.promptBlockId,
+            retry: {
+              ...(action.message === undefined ? {} : { message: action.message }),
+              ...(action.attempt === undefined ? {} : { attempt: action.attempt }),
+              ...(action.maxAttempts === undefined ? {} : { maxAttempts: action.maxAttempts }),
+              ...(action.nextAt === undefined ? {} : { nextAt: action.nextAt }),
+            },
+          },
+        },
+      };
+    }
     case 'append-text':
       return {
         ...state,
+        connection: clearTurnRetry(state.connection),
         transcript: appendStreamingBlock(state.transcript, 'assistant', action.id, action.delta),
       };
     case 'append-thinking':
       return {
         ...state,
+        connection: clearTurnRetry(state.connection),
         transcript: appendStreamingBlock(state.transcript, 'thinking', action.id, action.delta),
       };
-    case 'tool-started':
-      return sameTranscript(state, startTool(state.transcript, action));
+    case 'tool-started': {
+      const connection = clearTurnRetry(state.connection);
+      const transcript = startTool(state.transcript, action);
+      return connection === state.connection && transcript === state.transcript
+        ? state
+        : { ...state, connection, transcript };
+    }
     case 'tool-output':
       return {
         ...state,
+        connection: clearTurnRetry(state.connection),
         transcript: appendToolOutput(state.transcript, action.id, action.delta),
       };
     case 'tool-finished':
       return {
         ...state,
+        connection: clearTurnRetry(state.connection),
         transcript: finishTool(state.transcript, action.id, action.content, action.isError),
       };
     case 'file-changed':
@@ -233,7 +287,11 @@ export function transitionAgentSession(
         ),
       );
     case 'permission-requested':
-      return { ...state, transcript: requestToolPermission(state.transcript, action) };
+      return {
+        ...state,
+        connection: clearTurnRetry(state.connection),
+        transcript: requestToolPermission(state.transcript, action),
+      };
     case 'reply-permission':
       return {
         ...state,
@@ -242,6 +300,7 @@ export function transitionAgentSession(
           action.toolUseId,
           action.allow,
           action.answers,
+          action.switchToTurbo,
         ),
       };
     case 'settle-turn': {
@@ -257,9 +316,9 @@ export function transitionAgentSession(
         connection: withTurn(state.connection, null),
         delivery,
         preparingPrompt: null,
-        // Stop ends only the running turn. A turn that ends, completed or
-        // stopped, releases a queue an earlier failure held; a failed one holds it.
-        queuePaused: delivery === 'failed',
+        // Stop and failure pause the queue; once paused, the queue stays paused
+        // across unrelated prompts until the reader explicitly resumes it.
+        queuePaused: state.queuePaused || delivery === 'failed' || delivery === 'stopped',
         transcript: stampClosingReply(
           settlePendingTools(
             state.transcript,
@@ -325,7 +384,10 @@ export function transitionAgentSession(
               ? 'failed'
               : state.delivery,
         connection,
-        transcript: settlePendingTools(state.transcript, 'error'),
+        transcript: settlePendingTools(
+          state.transcript,
+          agentTurnIsActive(state.connection) ? 'cancelled' : 'error',
+        ),
       };
     }
     case 'begin-restore':

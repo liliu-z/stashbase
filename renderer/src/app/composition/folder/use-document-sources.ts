@@ -1,3 +1,5 @@
+/** Coordinates document open, link/citation navigation, search-hit jumps, and
+ *  mutation save barriers against the live workspace and tab runtimes. */
 import { useCallback } from 'react';
 
 import { mutateDocuments } from '@/app/workflows/mutate-documents';
@@ -89,6 +91,13 @@ export function useDocumentSources(
   const navigate = useCallback(
     (target: DocumentNavigationTarget) => {
       if (!workspace || !documents) return;
+      if (target.phrase) {
+        void openDocument(workspace, documents, target.source, {
+          preview: true,
+          search: passageSearchTarget(target.phrase),
+        });
+        return;
+      }
       void openDocument(workspace, documents, target.source, {
         preview: true,
         ...(target.anchor === undefined ? {} : { anchor: target.anchor }),
@@ -102,7 +111,7 @@ export function useDocumentSources(
       if (!workspace || !documents) return false;
       const opened = await openDocument(workspace, documents, intent.source, {
         preview: true,
-        search: intent.target,
+        ...(intent.type === 'open-search-source' ? { search: intent.target } : {}),
       });
       return opened !== null;
     },

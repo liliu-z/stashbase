@@ -5,10 +5,11 @@
 
 'use client';
 
-import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
+import '@/lib/pdfjs-compat';
 import { useEffect, useState, type ReactNode } from 'react';
 
 import { FileTypeIcon } from '@/components/ui/file-type-icon';
+import pdfWorkerUrl from '@/lib/pdfjs-worker?worker&url';
 import { useShape } from '@/lib/shape-context';
 import { cn } from '@/lib/utils';
 import { isAttachmentImageName } from '@/shared/utils/attachment-image';
@@ -38,15 +39,21 @@ async function renderPdfFirstPage(file: File, targetWidth: number): Promise<stri
   const pdfjs = await loadPdfjs();
   const buffer = await file.arrayBuffer();
   const pdf = await pdfjs.getDocument({ data: buffer }).promise;
-  const page = await pdf.getPage(1);
-  const baseViewport = page.getViewport({ scale: 1 });
-  const scale = (targetWidth * 2) / baseViewport.width; // 2× for retina
-  const viewport = page.getViewport({ scale });
-  const canvas = document.createElement('canvas');
-  canvas.width = viewport.width;
-  canvas.height = viewport.height;
-  await page.render({ canvas, viewport }).promise;
-  return canvas.toDataURL('image/png');
+  let page: Awaited<ReturnType<typeof pdf.getPage>> | undefined;
+  try {
+    page = await pdf.getPage(1);
+    const baseViewport = page.getViewport({ scale: 1 });
+    const scale = (targetWidth * 2) / baseViewport.width; // 2× for retina
+    const viewport = page.getViewport({ scale });
+    const canvas = document.createElement('canvas');
+    canvas.width = viewport.width;
+    canvas.height = viewport.height;
+    await page.render({ canvas, viewport }).promise;
+    return canvas.toDataURL('image/png');
+  } finally {
+    page?.cleanup();
+    await pdf.destroy().catch(() => {});
+  }
 }
 
 // ─── Glyph face ───────────────────────────────────────────────────────────
@@ -115,38 +122,44 @@ function FileThumbnail({ file, size, className }: FileThumbnailProps) {
   // fresh URL and updates state. The one-frame "before URL" state shows the
   // pending spinner rather than a fallback icon, so the transition is
   // visually clean.
-  const [imageUrl, setImageUrl] = useState<string | null>(null);
+  const [imagePreview, setImagePreview] = useState<{ file: File; url: string } | null>(null);
   const [failedImageUrl, setFailedImageUrl] = useState<string>();
+  const imageUrl = isImage && imagePreview?.file === file ? imagePreview.url : null;
   useEffect(() => {
-    if (!isImage) {
-      // Clear stale state if the `file` prop swaps type on the same mount —
-      // otherwise a revoked blob URL would keep winning over the new preview.
-      setImageUrl(null);
-      return;
-    }
+    if (!isImage) return;
+    let cancelled = false;
     const url = URL.createObjectURL(file);
-    setImageUrl(url);
-    return () => URL.revokeObjectURL(url);
+    queueMicrotask(() => {
+      if (!cancelled) setImagePreview({ file, url });
+    });
+    return () => {
+      cancelled = true;
+      URL.revokeObjectURL(url);
+    };
   }, [isImage, file]);
 
   // PDFs need async rendering — loading flash is unavoidable for the first
   // ~100–300ms while pdfjs loads. Falls back to the generic icon on error
   // (corrupt/password-protected file, bundled worker unavailable).
-  const [pdfUrl, setPdfUrl] = useState<string | null>(null);
-  const [pdfError, setPdfError] = useState(false);
+  const [pdfPreview, setPdfPreview] = useState<{
+    file: File;
+    size: number;
+    url: string | null;
+    error: boolean;
+  } | null>(null);
+  const currentPdf =
+    isPdf && pdfPreview?.file === file && pdfPreview.size === size ? pdfPreview : null;
+  const pdfUrl = currentPdf?.url ?? null;
+  const pdfError = currentPdf?.error ?? false;
   useEffect(() => {
-    setPdfError(false);
-    if (!isPdf) {
-      setPdfUrl(null);
-      return;
-    }
+    if (!isPdf) return;
     let cancelled = false;
     renderPdfFirstPage(file, size)
       .then((url) => {
-        if (!cancelled) setPdfUrl(url);
+        if (!cancelled) setPdfPreview({ file, size, url, error: false });
       })
       .catch(() => {
-        if (!cancelled) setPdfError(true);
+        if (!cancelled) setPdfPreview({ file, size, url: null, error: true });
       });
     return () => {
       cancelled = true;
@@ -184,7 +197,10 @@ function FileThumbnail({ file, size, className }: FileThumbnailProps) {
         // `animate-spin` rotation reads as a moving arc.
         <div className="absolute inset-0 flex items-center justify-center">
           <div
-            className="h-6 w-6 animate-spin rounded-full border-2 border-border border-t-muted-foreground"
+            className={cn(
+              'h-6 w-6 animate-spin border-2 border-border border-t-muted-foreground',
+              shape.circle,
+            )}
             aria-label="Loading preview"
             role="status"
           />

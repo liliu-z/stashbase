@@ -1,11 +1,8 @@
 import express from 'express';
 import { sanitizeFilename } from '../file-paths.ts';
-import { toSourcePath } from '../folder.ts';
+import { currentWindowId, toSourcePath } from '../folder.ts';
 import { detectFormat, detectViewerFormat } from '../format.ts';
-import { guardExplicitFolder, sendError } from '../http.ts';
-import { planRenameLinksAsync, type RenameEntry } from '../links.ts';
-import { planBundleRenameAsync } from '../active-file-operations.ts';
-import { normalizeFolderRelativePath } from '../folder-relative-path.ts';
+import { guardExplicitFolder, withGuardedActiveFolder, sendError } from '../http.ts';
 import { moveTargetAsync, type MutationTarget } from '../rename-helpers.ts';
 import { deleteProjectFile, moveProjectFile } from '../project-file-mutations.ts';
 
@@ -16,76 +13,41 @@ export function mountFileMutationRoutes(app: express.Express): void {
   // Body: { new_name } renames the file; { dir } moves it, under its own
   // name, into that existing folder-relative folder ('' is the root).
   app.patch('/api/files/*', async (req, res) => {
-    if (!(await guardExplicitFolder(req, res))) return;
-    const oldName = (req.params as any)[0] as string;
-    const target = typeof req.body?.dir === 'string'
-      ? await moveTargetAsync(oldName, req.body.dir)
-      : renameTarget(oldName, req.body?.new_name);
-    if ('error' in target) return res.status(target.status).json({ error: target.error });
-    const newName = target.path;
-    if (newName === oldName) return res.json({ name: oldName, linksUpdated: 0 });
-    try {
-      const result = await moveProjectFile(toSourcePath(oldName), toSourcePath(newName), {
-        cascade: req.body?.cascade !== false,
-        allowOpaque: true,
-      });
-      res.json({
-        name: newName,
-        linksUpdated: result.linksUpdated,
-        linksSkipped: result.linksSkipped,
-        indexWarning: result.indexWarning,
-      });
-    } catch (err: unknown) {
-      sendError(res, err);
-    }
+    await withGuardedActiveFolder(req, res, async () => {
+      const oldName = (req.params as any)[0] as string;
+      const target = typeof req.body?.dir === 'string'
+        ? await moveTargetAsync(oldName, req.body.dir)
+        : renameTarget(oldName, req.body?.new_name);
+      if ('error' in target) { res.status(target.status).json({ error: target.error }); return; }
+      const newName = target.path;
+      if (newName === oldName) { res.json({ name: oldName, linksUpdated: 0 }); return; }
+      try {
+        const result = await moveProjectFile(toSourcePath(oldName), toSourcePath(newName), {
+          cascade: req.body?.cascade !== false,
+          allowOpaque: true,
+        });
+        res.json({
+          name: newName,
+          linksUpdated: result.linksUpdated,
+          linksSkipped: result.linksSkipped,
+          indexWarning: result.indexWarning,
+        });
+      } catch (err: unknown) {
+        sendError(res, err);
+      }
+    });
   });
 
   app.delete('/api/files/*', async (req, res) => {
-    if (!(await guardExplicitFolder(req, res))) return;
-    const name = (req.params as any)[0] as string;
-    try {
-      const result = await deleteProjectFile(toSourcePath(name));
-      res.json({ alreadyGone: result.alreadyGone, indexWarning: result.indexWarning });
-    } catch (err: unknown) {
-      sendError(res, err);
-    }
-  });
-
-  app.post('/api/rename-preview', async (req, res) => {
-    if (!(await guardExplicitFolder(req, res))) return;
-    const kind = req.body?.kind === 'folder' ? 'folder' : 'file';
-    const oldInput = typeof req.body?.old === 'string' ? req.body.old : '';
-    const newInput = typeof req.body?.new === 'string' ? req.body.new : '';
-    if (!oldInput || !newInput) {
-      return res.status(400).json({ error: 'old and new required' });
-    }
-    let oldPath: string;
-    let newPath: string;
-    try {
-      oldPath = normalizeFolderRelativePath(oldInput, { allowQuotes: true, writable: true });
-      newPath = normalizeFolderRelativePath(newInput, { allowQuotes: true, writable: true });
-    } catch (error) {
-      return res.status(400).json({ error: error instanceof Error ? error.message : String(error) });
-    }
-    if (oldPath === newPath) {
-      return res.json({ files: 0, links: 0 });
-    }
-    const renames: RenameEntry[] = [{ kind, old: oldPath, new: newPath }];
-    try {
-      if (kind === 'file') {
-        const bundle = await planBundleRenameAsync(oldPath, newPath);
-        if (bundle) renames.push(bundle);
+    await withGuardedActiveFolder(req, res, async () => {
+      const name = (req.params as any)[0] as string;
+      try {
+        const result = await deleteProjectFile(toSourcePath(name));
+        res.json({ alreadyGone: result.alreadyGone });
+      } catch (err: unknown) {
+        sendError(res, err);
       }
-      const linksSkipped: string[] = [];
-      const plan = await planRenameLinksAsync(renames, linksSkipped, kind === 'file' ? oldPath : undefined);
-      res.json({
-        files: plan.length,
-        links: plan.reduce((total, entry) => total + entry.changes, 0),
-        ...(linksSkipped.length ? { linksSkipped } : {}),
-      });
-    } catch (err: unknown) {
-      sendError(res, err);
-    }
+    });
   });
 }
 
@@ -128,4 +90,54 @@ function renameTargetPath(oldName: string, requested: string): string {
   const lastSlash = oldName.lastIndexOf('/');
   const parent = lastSlash >= 0 ? oldName.slice(0, lastSlash + 1) : '';
   return sanitizeFilename(parent + normalizedRequest);
+}
+
+type OperationReceipt = { signature: string; response: { status: number; body: unknown } | null };
+
+/** A lost response never authorizes replay. Receipts belong to one window and
+ * project, and disappear with this server process. An absent receipt is unknown. */
+export function mountFileOperationReceipts(app: express.Express): void {
+  const receipts = new Map<string, OperationReceipt>();
+  const key = (folder: string, id: string) => JSON.stringify([currentWindowId(), folder, id]);
+  app.get('/api/file-operations/:id', async (req, res) => {
+    const pinned = await guardExplicitFolder(req, res);
+    if (!pinned) return;
+    const receipt = receipts.get(key(pinned, req.params.id!));
+    if (!receipt) return res.status(404).json({ error: 'Operation result is unknown.' });
+    if (!receipt.response) return res.status(202).json({ pending: true });
+    return res.json(receipt.response);
+  });
+  app.use(async (req, res, next) => {
+    const mutation = /^\/api\/(?:files|folders|interactive-notes)(?:\/.*)?$/u.test(req.path) &&
+      (req.method === 'PATCH' || req.method === 'DELETE' ||
+        (req.method === 'POST' && /^\/api\/(?:files|folders|interactive-notes)$/u.test(req.path)));
+    if (!mutation || req.query.operationId === undefined) return next();
+    const pinned = await guardExplicitFolder(req, res);
+    if (!pinned) return;
+    const id = req.query.operationId;
+    if (typeof id !== 'string' || !/^[\w-]{1,100}$/u.test(id)) {
+      return res.status(400).json({ error: 'Invalid operation identity.' });
+    }
+    const identity = key(pinned, id);
+    const signature = JSON.stringify([req.method, req.path, req.body]);
+    const existing = receipts.get(identity);
+    if (existing) {
+      if (existing.signature !== signature) return res.status(409).json({ error: 'Operation identity already used.' });
+      if (!existing.response) return res.status(202).json({ pending: true });
+      return res.status(existing.response.status).json(existing.response.body);
+    }
+    if (receipts.size >= 1000) {
+      const oldest = [...receipts].find(([, receipt]) => receipt.response !== null);
+      if (oldest) receipts.delete(oldest[0]);
+      else return res.status(503).json({ error: 'Too many file operations are running.' });
+    }
+    const receipt: OperationReceipt = { signature, response: null };
+    receipts.set(identity, receipt);
+    const json = res.json.bind(res);
+    res.json = (body: unknown) => {
+      receipt.response = { status: res.statusCode, body };
+      return json(body);
+    };
+    next();
+  });
 }

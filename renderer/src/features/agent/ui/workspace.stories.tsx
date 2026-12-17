@@ -536,7 +536,7 @@ async function requestSetup() {
   const input = await screen.findByRole('textbox', { name: 'Message' });
   await userEvent.type(input, 'Help me write');
   await userEvent.click(screen.getByRole('button', { name: 'Send' }));
-  await screen.findByRole('dialog', { name: 'Sign in to use Codex' });
+  await screen.findByRole('dialog', { name: 'Sign in to Codex' });
 }
 
 export const SetupOffer: Story = {
@@ -577,6 +577,8 @@ export const SetupFailure: Story = {
   play: async () => {
     await requestSetup();
     await userEvent.click(screen.getByRole('button', { name: 'Sign in' }));
+    await screen.findByRole('heading', { name: 'Couldn’t connect Codex' });
+    await userEvent.click(await screen.findByRole('button', { name: 'Show details' }));
     await screen.findByText(/Invalid TOML at line 12/);
   },
 };

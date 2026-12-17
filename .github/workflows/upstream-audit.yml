@@ -1,0 +1,198 @@
+name: Upstream compatibility audit
+
+on:
+  # Off-peak daily schedule: 00:37 UTC (08:37 CST / late afternoon US Pacific).
+  # Runs after most US West Coast CLI releases, before the Asia workday starts,
+  # avoids top-of-hour GitHub Actions cron spikes, and staggers away from
+  # release-channels.yml (`17 */6 * * *`).
+  schedule:
+    - cron: '37 0 * * *'
+  workflow_call:
+    inputs:
+      only:
+        description: Comma-separated runtimes to audit (empty audits all)
+        required: false
+        default: ''
+        type: string
+  workflow_dispatch:
+    inputs:
+      only:
+        description: Comma-separated runtimes to audit (empty audits all)
+        required: false
+        default: ''
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: upstream-audit
+  cancel-in-progress: false
+
+jobs:
+  external-surfaces:
+    name: External surfaces & dependency contracts
+    if: github.repository == 'liliu-z/stashbase'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+        with:
+          version: 11.5.1
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+          cache: pnpm
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile --ignore-scripts
+      - name: Audit external surfaces
+        id: audit
+        run: |
+          set +e
+          node --import tsx scripts/verify-external-surfaces.mjs --json > external-surfaces.json
+          status=$?
+          node -e '
+            const fs = require("node:fs");
+            const raw = fs.readFileSync("external-surfaces.json", "utf8");
+            if (!raw.trim()) {
+              console.error("external-surfaces.json was empty");
+              process.exit(0);
+            }
+            const data = JSON.parse(raw);
+            const lines = [
+              "## External surfaces & dependency contracts",
+              "",
+              "| Check | Status | Detail |",
+              "| --- | --- | --- |",
+              ...data.checks.map((c) => `| \`${c.name}\` | **${c.status.toUpperCase()}** | ${String(c.detail).replaceAll("|", "\\|")} |`),
+              "",
+            ];
+            fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, lines.join("\n"));
+            for (const c of data.checks) console.log(`  [${c.status.toUpperCase()}] ${c.name}: ${c.detail}`);
+          '
+          exit $status
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: external-surfaces-audit
+          path: external-surfaces.json
+          retention-days: 14
+
+  upstream-agents:
+    name: Upstream Agent CLIs (latest)
+    if: github.repository == 'liliu-z/stashbase'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+        with:
+          version: 11.5.1
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+          cache: pnpm
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile --ignore-scripts
+
+      - name: Install latest Claude CLI
+        if: ${{ inputs.only == '' || contains(inputs.only, 'claude') }}
+        continue-on-error: true
+        run: |
+          curl -fsSL https://claude.ai/install.sh | bash
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      - name: Install latest Codex CLI
+        if: ${{ inputs.only == '' || contains(inputs.only, 'codex') }}
+        continue-on-error: true
+        run: |
+          curl -fsSL https://chatgpt.com/codex/install.sh | CODEX_NON_INTERACTIVE=true sh
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      - name: Install latest Antigravity CLI
+        if: ${{ inputs.only == '' || contains(inputs.only, 'antigravity') }}
+        continue-on-error: true
+        run: |
+          curl -fsSL https://antigravity.google/cli/install.sh | bash
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      - name: Audit latest upstream Agent CLIs
+        env:
+          ONLY_INPUT: ${{ inputs.only }}
+        run: |
+          set +e
+          args=(--require-installed --json)
+          if [[ -n "$ONLY_INPUT" ]]; then
+            args+=(--only="$ONLY_INPUT")
+          fi
+          node --import tsx scripts/verify-upstream-agents.mjs "${args[@]}" > upstream-agents.json
+          status=$?
+          node -e '
+            const fs = require("node:fs");
+            const raw = fs.readFileSync("upstream-agents.json", "utf8");
+            if (!raw.trim()) {
+              console.error("upstream-agents.json was empty");
+              process.exit(0);
+            }
+            const data = JSON.parse(raw);
+            const lines = ["## Upstream Agent CLI compatibility audit", ""];
+            for (const report of data.reports) {
+              lines.push(`### ${report.id.toUpperCase()} (\`${report.installedVersion ?? "not installed"}\`)`);
+              lines.push("");
+              lines.push("| Check | Status | Detail |");
+              lines.push("| --- | --- | --- |");
+              console.log(`\n=== ${report.id.toUpperCase()} (${report.installedVersion ?? "not installed"}) ===`);
+              for (const c of report.checks) {
+                const status = c.status.toUpperCase();
+                lines.push(`| \`${c.name}\` | **${status}** | ${String(c.detail).replaceAll("|", "\\|")} |`);
+                console.log(`  [${status}] ${c.name}: ${c.detail}`);
+              }
+              lines.push("");
+            }
+            fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, lines.join("\n"));
+          '
+          exit $status
+
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: upstream-agents-audit
+          path: upstream-agents.json
+          retention-days: 14
+
+  notify-feishu:
+    name: Notify Feishu
+    needs: [external-surfaces, upstream-agents]
+    if: always() && github.repository == 'liliu-z/stashbase'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+      - uses: actions/download-artifact@v6
+        continue-on-error: true
+        with:
+          name: external-surfaces-audit
+          path: audit-artifacts
+      - uses: actions/download-artifact@v6
+        continue-on-error: true
+        with:
+          name: upstream-agents-audit
+          path: audit-artifacts
+      - name: Send audit summary to Feishu
+        env:
+          FEISHU_UPSTREAM_AUDIT_WEBHOOK_URL: ${{ secrets.FEISHU_UPSTREAM_AUDIT_WEBHOOK_URL }}
+          FEISHU_UPSTREAM_AUDIT_WEBHOOK_SECRET: ${{ secrets.FEISHU_UPSTREAM_AUDIT_WEBHOOK_SECRET }}
+          FEISHU_PATROL_WEBHOOK_URL: ${{ secrets.FEISHU_PATROL_WEBHOOK_URL }}
+          FEISHU_PATROL_WEBHOOK_SECRET: ${{ secrets.FEISHU_PATROL_WEBHOOK_SECRET }}
+        run: |
+          node scripts/notify-upstream-audit-feishu.mjs \
+            --external audit-artifacts/external-surfaces.json \
+            --agents audit-artifacts/upstream-agents.json \
+            --external-result "${{ needs.external-surfaces.result }}" \
+            --agents-result "${{ needs.upstream-agents.result }}" \
+            --event "${{ github.event_name }}" \
+            --run-url "${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"

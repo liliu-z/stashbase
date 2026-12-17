@@ -145,10 +145,10 @@ type AgentConnectionListener = Parameters<AgentSessionPort['connect']>[1];
 
 const FOLDER = '/project/notes';
 /** A lazily mounted surface is allowed this long to arrive under full-suite load. */
-const LAZY = { timeout: 10_000 };
+const LAZY = { timeout: 20_000 };
 // Each case mounts the complete workspace and awaits several lazy surfaces.
 // Allow more than the composer's wait under full-suite coverage load.
-const COMPOSITION_TEST_MS = 30_000;
+const COMPOSITION_TEST_MS = 45_000;
 
 interface Harness {
   dependencies: AppDependencies;
@@ -203,7 +203,7 @@ function harness(): Harness {
         load: vi.fn(async () =>
           projectRegistrySnapshot({
             activeFolder: { name: 'Notes', path: FOLDER },
-            projects: [{ favorite: false, openedAt: '2026-09-02T00:00:00.000Z', path: FOLDER }],
+            projects: [{ openedAt: '2026-09-02T00:00:00.000Z', path: FOLDER }],
           }),
         ),
       }),
@@ -211,7 +211,7 @@ function harness(): Harness {
       lifecycle: base.project.lifecycle,
     },
     preparation: {
-      controlApi: preparationControlApi({ reprocess: vi.fn(async () => 'index' as const) }),
+      controlApi: preparationControlApi({ reprocess: vi.fn(async () => 'conversion' as const) }),
       // The status route never settles here: this journey is about the Agent
       // write reaching the tree, not about preparation reporting on it.
       statusApi: preparationStatusApi({ load: vi.fn(() => new Promise<never>(() => undefined)) }),

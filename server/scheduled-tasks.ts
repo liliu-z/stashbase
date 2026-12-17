@@ -40,7 +40,7 @@ import {
   type ScheduledTaskRunWire,
   type ScheduledTaskWire,
 } from '../shared/protocols/http/scheduled-tasks.ts';
-import { missedRuns, withMissedRun } from '../shared/scheduled-task-timing.ts';
+import { dueOccurrence, missedRuns, withMissedRun } from '../shared/scheduled-task-timing.ts';
 
 const log = logger('scheduled-tasks');
 
@@ -177,10 +177,12 @@ function parseTask(raw: unknown, index: number, taken: Set<string>): ParsedSched
 /** The file read as tasks. An absent or empty file holds none. */
 export function parseScheduleFile(content: string | null): ParsedSchedule {
   const empty = { entries: [], problem: null, root: null, tasks: [] };
-  if (content === null || !content.trim()) return empty;
+  if (content === null) return empty;
+  const normalized = content.charCodeAt(0) === 0xfeff ? content.slice(1) : content;
+  if (!normalized.trim()) return empty;
   let parsed: unknown;
   try {
-    parsed = JSON.parse(content);
+    parsed = JSON.parse(normalized);
   } catch {
     return { ...empty, problem: 'The task file is not valid JSON, so none of its tasks can run.' };
   }
@@ -297,7 +299,7 @@ const RUN_HISTORY_LIMIT = 30;
  *  own dispatch deadline is well inside it. */
 const RUN_REPORT_DEADLINE_MS = 10 * 60_000;
 
-const RUN_STATUSES: ReadonlySet<unknown> = new Set(['running', 'sent', 'completed', 'failed', 'missed']);
+const RUN_STATUSES: ReadonlySet<unknown> = new Set(['running', 'sent', 'completed', 'stopped', 'failed', 'missed']);
 
 function instant(value: unknown): string | null {
   return typeof value === 'string' && Number.isFinite(Date.parse(value)) ? value : null;
@@ -361,7 +363,15 @@ export function createScheduledTaskStore(io: ScheduledTaskStoreIo) {
       title: text(run.title, 200),
       trigger: run.trigger === 'manual' ? 'manual' : 'schedule',
     };
-    if (status !== 'running') return view;
+    if (status !== 'running' && status !== 'sent') return view;
+    if (status === 'sent') {
+      if (live.has(runId)) return view;
+      return {
+        ...view,
+        reason: 'StashBase closed before this run finished.',
+        status: 'failed',
+      };
+    }
     const overdue = io.now().getTime() - Date.parse(startedAt) > RUN_REPORT_DEADLINE_MS;
     if (live.has(runId) && !overdue) return view;
     return {
@@ -472,18 +482,22 @@ export function createScheduledTaskStore(io: ScheduledTaskStoreIo) {
     ): { ok: true; runId: string } | { ok: false; refusal: ClaimRefusal } {
       return mutate(root, taskId, (state) => {
         const current = stateView(state);
-        if (current.runs[0]?.status === 'running') return { ok: false, refusal: 'running' } as const;
+        if (current.runs[0]?.status === 'running' || current.runs[0]?.status === 'sent') {
+          return { ok: false, refusal: 'running' } as const;
+        }
         let occurrence: string | null = null;
         let missed: StoredRun | null = null;
         if (request.trigger === 'schedule') {
           const at = request.occurrence ? Date.parse(request.occurrence) : Number.NaN;
           if (!current.enabled) return { ok: false, refusal: 'disabled' } as const;
           if (!Number.isFinite(at)) return { ok: false, refusal: 'not-due' } as const;
-          if (current.enabledAt && at < Date.parse(current.enabledAt)) {
-            return { ok: false, refusal: 'not-due' } as const;
-          }
           if (current.lastOccurrence && at <= Date.parse(current.lastOccurrence)) {
             return { ok: false, refusal: 'already-claimed' } as const;
+          }
+          const now = io.now();
+          const expected = dueOccurrence({ ...current, problem: null, time: request.time }, now);
+          if (!expected || expected.getTime() !== at) {
+            return { ok: false, refusal: 'not-due' } as const;
           }
           // Days skipped since the last run are kept in history as one entry
           // before this run moves the last occurrence past them.
@@ -507,7 +521,7 @@ export function createScheduledTaskStore(io: ScheduledTaskStoreIo) {
           }
           occurrence = claimed.toISOString();
           state.lastOccurrence = occurrence;
-          state.lastDispatchedAt = io.now().toISOString();
+          state.lastDispatchedAt = now.toISOString();
         }
         const runId = io.createId();
         live.add(runId);
@@ -544,27 +558,45 @@ export function createScheduledTaskStore(io: ScheduledTaskStoreIo) {
         title: string | null;
       },
     ): boolean {
-      live.delete(runId);
-      return updateRun(root, taskId, runId, (run) => run.status !== 'running' ? null : {
-        ...run,
-        agent: result.agent,
-        finishedAt: io.now().toISOString(),
-        reason: result.status === 'failed' ? (result.reason ?? 'The run did not start its chat.') : null,
-        sessionId: result.sessionId,
-        status: result.status,
-        title: result.title,
+      if (result.status === 'failed') live.delete(runId);
+      return updateRun(root, taskId, runId, (run) => {
+        if (run.status === 'running') {
+          return {
+            ...run,
+            agent: result.agent,
+            finishedAt: io.now().toISOString(),
+            reason: result.status === 'failed' ? (result.reason ?? 'The run did not start its chat.') : null,
+            sessionId: result.sessionId,
+            status: result.status,
+            title: result.title,
+          };
+        }
+        // Monotonic state machine: if the turn already settled (completed/stopped/failed)
+        // before the `sent` dispatch acknowledgement arrived from another process,
+        // backfill only missing session metadata and never revert a terminal state.
+        if ((run.status === 'completed' || run.status === 'stopped' || run.status === 'failed') && result.status === 'sent') {
+          return {
+            ...run,
+            agent: run.agent ?? result.agent,
+            sessionId: run.sessionId ?? result.sessionId,
+            title: run.title ?? result.title,
+          };
+        }
+        return null;
       });
     },
 
-    /** Records how a sent run's first turn ended, as its window saw it. Only
-     *  a sent run takes it, so a late report never rewrites another outcome. */
+    /** Records how a run's first turn ended. Accepts both `sent` and `running`
+     *  (when settlement arrives ahead of the dispatch ack), never overwriting
+     *  an already-terminal outcome. */
     settle(
       root: string,
       taskId: string,
       runId: string,
-      result: { status: 'completed' | 'failed'; reason: string | null; summary: string | null },
+      result: { status: 'completed' | 'stopped' | 'failed'; reason: string | null; summary: string | null },
     ): boolean {
-      return updateRun(root, taskId, runId, (run) => run.status !== 'sent' ? null : {
+      live.delete(runId);
+      return updateRun(root, taskId, runId, (run) => (run.status !== 'sent' && run.status !== 'running') ? null : {
         ...run,
         finishedAt: io.now().toISOString(),
         reason: result.status === 'failed' ? (result.reason ?? 'The agent did not finish.') : null,
@@ -675,7 +707,7 @@ async function rewriteSchedule(
     if ((current?.version ?? null) !== baseVersion) throw fileChanged(current?.version ?? null);
     const parsed = parseScheduleFile(current?.content ?? null);
     if (parsed.problem) throw scheduleError(parsed.problem, 409, 'SCHEDULE_FILE_INVALID');
-    await saveFileContent(SCHEDULE_FILE_NAME, change(parsed), current ? { baseVersion: current.version } : {});
+    await saveFileContent(SCHEDULE_FILE_NAME, change(parsed), { baseVersion: current?.version ?? 'absent' });
   });
 }
 

@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vite-plus/test';
 import { textSource } from '@/test/fakes/documents';
 
 import {
+  changeDocumentText,
   createDocumentState,
   disposeDocumentState,
   reconcileDocumentSource,
@@ -78,6 +79,14 @@ describe('starting a revision review', () => {
 
   it('refuses a proposal computed against a version the document has moved past', () => {
     expect(startDocumentRevision(loaded('sha256:v2'), review, '# Plan')).toEqual({
+      kind: 'refused',
+      reason: 'stale-version',
+    });
+  });
+
+  it('refuses a proposal when the buffer holds unsaved subsequent manual edits', () => {
+    const edited = changeDocumentText(loaded(), '# Plan\n\nManual follow-up\n');
+    expect(startDocumentRevision(edited, review, '# Plan\n\nManual follow-up\n')).toEqual({
       kind: 'refused',
       reason: 'stale-version',
     });

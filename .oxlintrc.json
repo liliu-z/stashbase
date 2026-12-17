@@ -19,7 +19,7 @@
     "react/memo-dependencies": "off",
     "react/purity": "off",
     "react/refs": "off",
-    "react/set-state-in-effect": "off",
+    "react/set-state-in-effect": "error",
     "react/static-components": "off",
     "import/no-unassigned-import": "off",
     "import/default": "off",

@@ -36,7 +36,7 @@ export function WorkspaceQuickOpen({
     () =>
       (files.data?.files ?? []).map((file) => ({
         action: fileIsRestricted(file) ? 'reveal' : 'open',
-        retrievalAccess: retrievalAccessFor(file.format),
+        retrievalAccess: retrievalAccessFor(file.format, file.path),
         source: { folderPath: workspace.scope.folder.path, path: file.path },
       })),
     [files.data?.files, workspace.scope.folder.path],

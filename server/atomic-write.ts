@@ -1,15 +1,54 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { writeDiagnosticEvidence, writeDiagnosticStep } from './write-diagnostic-context.ts';
 
-/** Hidden sibling temp file, so the rename stays on one filesystem and a
- *  crash leaves a dot-file instead of a half-written target. */
+/** Hidden sibling temp file with a short, target-independent name so atomic
+ *  replacement stays on one filesystem without overflowing OS filename limits
+ *  (e.g. 255-byte components) for long target names, and a crash leaves a
+ *  dot-file instead of a half-written target. */
 function temporarySibling(file: string): string {
   return path.join(
     path.dirname(file),
-    `.${path.basename(file)}.${process.pid}.${crypto.randomUUID()}.tmp`,
+    `.sb-${process.pid}-${crypto.randomBytes(8).toString('hex')}.tmp`,
   );
+}
+
+const WINDOWS_RENAME_RETRY_CODES = new Set(['EPERM', 'EACCES', 'EBUSY']);
+const CHMOD_UNSUPPORTED_CODES = new Set(['ENOTSUP', 'EOPNOTSUPP', 'ENOSYS', 'EPERM']);
+const WINDOWS_RENAME_DELAYS_MS = [20, 50, 100, 200, 400];
+
+function isRetryableWindowsRenameError(err: unknown): boolean {
+  if (process.platform !== 'win32') return false;
+  const code = (err as NodeJS.ErrnoException | undefined)?.code;
+  return Boolean(code && WINDOWS_RENAME_RETRY_CODES.has(code));
+}
+
+function renameSyncWithWindowsRetry(tmp: string, file: string): void {
+  let attempt = 0;
+  for (;;) {
+    try {
+      fs.renameSync(tmp, file);
+      return;
+    } catch (err) {
+      if (!isRetryableWindowsRenameError(err) || attempt >= WINDOWS_RENAME_DELAYS_MS.length) throw err;
+      const delay = WINDOWS_RENAME_DELAYS_MS[attempt++]!;
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, delay);
+    }
+  }
+}
+
+async function renameAsyncWithWindowsRetry(tmp: string, file: string): Promise<void> {
+  let attempt = 0;
+  for (;;) {
+    try {
+      await fs.promises.rename(tmp, file);
+      return;
+    } catch (err) {
+      if (!isRetryableWindowsRenameError(err) || attempt >= WINDOWS_RENAME_DELAYS_MS.length) throw err;
+      const delay = WINDOWS_RENAME_DELAYS_MS[attempt++]!;
+      await new Promise((resolve) => setTimeout(resolve, delay));
+    }
+  }
 }
 
 /** Write `data` to a temp sibling, then rename it over `file`. Creates the
@@ -19,53 +58,65 @@ export function writeFileAtomic(file: string, data: string | Uint8Array, options
   const tmp = temporarySibling(file);
   try {
     fs.writeFileSync(tmp, data, options.mode === undefined ? undefined : { mode: options.mode });
-    fs.renameSync(tmp, file);
+    renameSyncWithWindowsRetry(tmp, file);
   } catch (err) {
     try { fs.rmSync(tmp, { force: true }); } catch { /* best-effort */ }
     throw err;
   }
 }
 
+const LINK_UNSUPPORTED_CODES = new Set([
+  'EACCES',
+  'EPERM',
+  'EXDEV',
+  'ENOSYS',
+  'ENOTSUP',
+  'EOPNOTSUPP',
+]);
+
 /** Async `writeFileAtomic`. `beforeRename` runs after the bytes are written
- *  and may abort the publish by throwing. */
+ *  and may abort the publish by throwing. When `exclusive` is true, publish
+ *  via no-clobber hard link (`EEXIST` if a concurrent external writer created
+ *  `file` after `beforeRename`), falling back to `O_EXCL` (`wx`) on volumes
+ *  without hard-link support. */
 export async function writeFileAtomicAsync(
   file: string,
   data: string | Uint8Array,
-  options: { mode?: number; beforeRename?: () => Promise<void> } = {},
+  options: { mode?: number; beforeRename?: () => Promise<void>; exclusive?: boolean } = {},
 ): Promise<void> {
-  await writeDiagnosticStep('persist', 'atomic_create_parent', () => fs.promises.mkdir(path.dirname(file), { recursive: true }), {
-    path: path.dirname(file), target_path: file, syscall: 'mkdir', recursive: true, target_partial_write_possible: false,
-  });
+  await fs.promises.mkdir(path.dirname(file), { recursive: true });
   const tmp = temporarySibling(file);
-  writeDiagnosticEvidence('atomic_write_plan', {
-    path: file, temporary_path: tmp, strategy: 'temporary_sibling_then_rename',
-    target_partial_write_possible: false, staging_partial_write_possible: true,
-  });
   try {
-    await writeDiagnosticStep('persist', 'write_staging_file', () => fs.promises.writeFile(tmp, data, options.mode === undefined ? undefined : { mode: options.mode }), {
-      path: tmp, target_path: file, syscall: 'writeFile', mode: options.mode ?? null,
-      size_bytes: typeof data === 'string' ? Buffer.byteLength(data, 'utf8') : data.byteLength,
-      target_partial_write_possible: false, staging_partial_write_possible: true,
-    });
+    await fs.promises.writeFile(tmp, data, options.mode === undefined ? undefined : { mode: options.mode });
     // Creation applies umask; an explicit mode (including a source file's
-    // existing permissions) must survive replacement exactly.
+    // existing permissions) must survive replacement where the filesystem
+    // supports POSIX chmod (FAT32/exFAT/SMB/cloud mounts may return ENOTSUP).
     if (options.mode !== undefined) {
-      await writeDiagnosticStep('persist', 'restore_staging_permissions', () => fs.promises.chmod(tmp, options.mode!), {
-        path: tmp, target_path: file, syscall: 'chmod', mode: options.mode,
-      });
+      try {
+        await fs.promises.chmod(tmp, options.mode);
+      } catch (err: unknown) {
+        const code = (err as NodeJS.ErrnoException)?.code;
+        if (!code || !CHMOD_UNSUPPORTED_CODES.has(code)) throw err;
+      }
     }
     await options.beforeRename?.();
-    await writeDiagnosticStep('persist', 'publish_staging_file', () => fs.promises.rename(tmp, file), {
-      path: tmp, target_path: file, syscall: 'rename', target_partial_write_possible: false,
-    });
-    writeDiagnosticEvidence('atomic_write_published', { path: file, published: true, target_partial_write_possible: false });
-  } catch (err) {
-    try {
-      await writeDiagnosticStep('persist', 'cleanup_staging_file', () => fs.promises.rm(tmp, { force: true }), { path: tmp, syscall: 'rm' });
-      writeDiagnosticEvidence('atomic_write_cleanup', { temporary_path: tmp, cleanup_complete: true, published: false, target_partial_write_possible: false });
-    } catch {
-      writeDiagnosticEvidence('atomic_write_cleanup', { temporary_path: tmp, cleanup_complete: false, published: false, target_partial_write_possible: false });
+    if (options.exclusive) {
+      try {
+        await fs.promises.link(tmp, file);
+      } catch (err: unknown) {
+        const code = (err as NodeJS.ErrnoException)?.code;
+        if (!code || !LINK_UNSUPPORTED_CODES.has(code)) throw err;
+        await fs.promises.writeFile(file, data, {
+          flag: 'wx',
+          ...(options.mode === undefined ? {} : { mode: options.mode }),
+        });
+      }
+      try { await fs.promises.rm(tmp, { force: true }); } catch { /* best-effort */ }
+    } else {
+      await renameAsyncWithWindowsRetry(tmp, file);
     }
+  } catch (err) {
+    try { await fs.promises.rm(tmp, { force: true }); } catch { /* best-effort */ }
     throw err;
   }
 }

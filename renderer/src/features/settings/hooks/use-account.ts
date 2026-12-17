@@ -14,12 +14,12 @@
  * carries on in the window until it finishes or is stopped.
  */
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { settingsFailure } from '@/features/settings/application/failure-messages';
 import type { AccountPort } from '@/features/settings/application/ports';
 import { accountQuery, settingsQueryKeys } from '@/features/settings/application/queries';
-import type { AccountOffer, HostedAccount } from '@/features/settings/domain/account';
+import type { AccountLoginEntry, HostedAccount } from '@/features/settings/domain/account';
 import {
   anyBusy,
   firstCommandFailure,
@@ -63,11 +63,14 @@ export interface AccountViewModel {
   stopWaiting(): void;
   /** Opens the sign-in dialog, which shows the browser wait while one is
    *  open. */
-  signIn(): void;
+  signIn(entry?: AccountLoginEntry): void;
   readonly accessOpen: boolean;
+  readonly accessEntry: AccountLoginEntry | null;
   /** The reader left the dialog. A send waiting on it is let go; a browser
    *  wait carries on in the window. */
   closeAccess(): void;
+  /** Skips the cold-launch sign-in prompt ("Continue without signing in"). */
+  skipLaunchPrompt(): void;
   /** Starts the flow and hands its page to the browser, keeping the dialog
    *  open on the wait. */
   signInWithGoogle(): void;
@@ -75,17 +78,21 @@ export interface AccountViewModel {
   /** Opens the sign-in dialog and waits for it: true once signed in, false
    *  once the reader leaves it. Aborting the caller never revokes browser
    *  authorization. */
-  signInAndWait(signal: AbortSignal): Promise<boolean>;
+  signInAndWait(signal: AbortSignal, entry?: AccountLoginEntry): Promise<boolean>;
   signOut(): void;
-  /** Records an account banner as taken up or declined. */
-  markOfferSeen(offer: AccountOffer): void;
-  /** Development: shows every account banner again. */
-  resetOffers(): void;
+  /** Development: shows the cold-launch sign-in modal again. */
+  resetSignInPrompt(): void;
 }
+
+export type SignInPromptObserver = (
+  entry: AccountLoginEntry,
+  outcome: 'shown' | 'skipped' | 'dismissed',
+) => void;
 
 export function useAccount(
   port: AccountPort,
   openExternal: (href: string) => Promise<boolean> | void,
+  onSignInPrompt?: SignInPromptObserver,
 ): AccountViewModel {
   const queryClient = useQueryClient();
   const account = useQuery(accountQuery(port));
@@ -103,6 +110,10 @@ export function useAccount(
   const [signInUrl, setSignInUrl] = useState<string | null>(null);
   const [signInError, setSignInError] = useState<FailureView | null>(null);
   const [accessOpen, setAccessOpen] = useState(false);
+  const [accessEntry, setAccessEntry] = useState<AccountLoginEntry | null>(null);
+  const launchPromptOpened = useRef(false);
+  const promptObserver = useRef(onSignInPrompt);
+  promptObserver.current = onSignInPrompt;
   const command = useRef<'sign-in' | 'sign-out' | null>(null);
   const waiters = useRef(new Set<(success: boolean) => void>());
   const finishWaiters = useCallback((success: boolean) => {
@@ -141,51 +152,55 @@ export function useAccount(
 
   // A flow that fails leaves the dialog, when it is open, saying why and
   // offering the choices again, so a send waiting on it keeps waiting.
-  useEffect(() => {
-    if (signInFlow && flow.isError) {
-      command.current = null;
-      setSignInFlow(null);
-      setSignInError(settingsFailure(flow.error));
-      return;
-    }
-    if (!signInFlow || !flow.data || flow.data.state === 'pending') return;
-    command.current = null;
+  const [lastSettledFlow, setLastSettledFlow] = useState<{
+    id: string;
+    succeeded: boolean;
+  } | null>(null);
+  const handledFlowRef = useRef<{ id: string; succeeded: boolean } | null>(null);
+  const settledFlow =
+    signInFlow !== null &&
+    (flow.isError || (flow.data !== undefined && flow.data.state !== 'pending'))
+      ? {
+          error: flow.isError
+            ? settingsFailure(flow.error)
+            : flow.data?.state === 'error'
+              ? { message: flow.data.error, tone: 'input' as const }
+              : null,
+          id: signInFlow,
+          succeeded: !flow.isError && flow.data?.state !== 'error',
+        }
+      : null;
+  if (settledFlow) {
     setSignInFlow(null);
-    if (flow.data.state === 'error') {
-      setSignInError({ message: flow.data.error, tone: 'input' });
-      return;
+    if (settledFlow.error) {
+      setSignInError(settledFlow.error);
+    } else {
+      setAccessOpen(false);
+      setAccessEntry(null);
     }
-    setAccessOpen(false);
+    setLastSettledFlow({ id: settledFlow.id, succeeded: settledFlow.succeeded });
+  }
+  useEffect(() => {
+    if (!lastSettledFlow || handledFlowRef.current === lastSettledFlow) return;
+    handledFlowRef.current = lastSettledFlow;
+    command.current = null;
+    if (!lastSettledFlow.succeeded) return;
     broadcastAccountChange('identity');
     void queryClient.invalidateQueries({ queryKey: settingsQueryKeys.account });
     invalidateDependents();
     finishWaiters(true);
-  }, [
-    finishWaiters,
-    flow.data,
-    flow.error,
-    flow.isError,
-    invalidateDependents,
-    queryClient,
-    signInFlow,
-  ]);
-
-  const stopWaiting = () => {
-    if (!signInFlow) return;
-    void queryClient.cancelQueries({
-      queryKey: [...settingsQueryKeys.account, 'sign-in', signInFlow],
-      exact: true,
-    });
-    setSignInFlow(null);
-    setSignInError(null);
-    command.current = null;
-  };
+  }, [finishWaiters, invalidateDependents, lastSettledFlow, queryClient]);
 
   const startSignIn = useSettingsCommand(
     'startSignIn',
-    async (_input: void, signal) => {
-      const started = await port.startSignIn(signal);
-      signal.throwIfAborted();
+    async (entry: AccountLoginEntry | undefined, signal) => {
+      const started = await port.startSignIn(signal, entry);
+      if (signal.aborted) {
+        void port.cancelSignIn(started.flowId).catch(() => {
+          // swallowed: cancellation is best effort; the host flow also expires.
+        });
+        signal.throwIfAborted();
+      }
       return started;
     },
     {
@@ -202,6 +217,23 @@ export function useAccount(
       },
     },
   );
+
+  const stopWaiting = () => {
+    if (startSignIn.busy) startSignIn.cancel();
+    if (signInFlow) {
+      void queryClient.cancelQueries({
+        queryKey: [...settingsQueryKeys.account, 'sign-in', signInFlow],
+        exact: true,
+      });
+      void port.cancelSignIn(signInFlow).catch(() => {
+        // swallowed: cancellation is best effort; the host flow also expires.
+      });
+    }
+    setSignInFlow(null);
+    setSignInUrl(null);
+    setSignInError(null);
+    if (command.current === 'sign-in') command.current = null;
+  };
   const signOut = useSettingsCommand('signOut', (_input: void, signal) => port.signOut(signal), {
     onStart: () => queryClient.cancelQueries({ queryKey: settingsQueryKeys.account, exact: true }),
     onSettled: () => {
@@ -214,105 +246,202 @@ export function useAccount(
     },
   });
 
-  const writeAccount = (next: HostedAccount) => {
-    queryClient.setQueryData(settingsQueryKeys.account, next);
-  };
-  const markOfferSeen = useSettingsCommand<AccountOffer, HostedAccount>(
-    'markOfferSeen',
-    (offer: AccountOffer, signal) => port.markOfferSeen(offer, signal),
+  const writeAccount = useCallback(
+    (next: HostedAccount) => {
+      queryClient.setQueryData(settingsQueryKeys.account, next);
+    },
+    [queryClient],
+  );
+  const dismissSignInPrompt = useSettingsCommand<void, HostedAccount>(
+    'dismissSignInPrompt',
+    (_input: void, signal) => port.dismissSignInPrompt(signal),
     {
-      // The banner leaves at once; the answer confirms it.
-      onStart: (offer) => {
+      // Dismisses at once and cancels in-flight reads so a stale response
+      // cannot re-open the cold-launch modal.
+      onStart: () => {
+        void queryClient.cancelQueries({ queryKey: settingsQueryKeys.account, exact: true });
         const current = queryClient.getQueryData<HostedAccount>(settingsQueryKeys.account);
-        if (current)
-          writeAccount({ ...current, offers: current.offers.filter((o) => o !== offer) });
+        if (current?.signInPrompt) writeAccount({ ...current, signInPrompt: false });
       },
       onDone: writeAccount,
     },
   );
-  const resetOffers = useSettingsCommand(
-    'resetOffers',
-    (_input: void, signal) => port.resetOffers(signal),
-    { onDone: writeAccount },
+  const resetSignInPrompt = useSettingsCommand(
+    'resetSignInPrompt',
+    (_input: void, signal) => port.resetSignInPrompt(signal),
+    {
+      onDone: (next) => {
+        launchPromptOpened.current = false;
+        writeAccount(next);
+      },
+    },
   );
+
+  // Open the centered sign-in modal automatically on a signed-out cold launch.
+  const shouldPromptLaunch =
+    account.data !== undefined &&
+    !account.data.signedIn &&
+    account.data.signInPrompt &&
+    command.current !== 'sign-out';
+  useEffect(() => {
+    if (!shouldPromptLaunch) {
+      launchPromptOpened.current = false;
+      return;
+    }
+    if (launchPromptOpened.current || accessOpen) return;
+    launchPromptOpened.current = true;
+    setAccessEntry('launch');
+    setAccessOpen(true);
+    promptObserver.current?.('launch', 'shown');
+  }, [accessOpen, shouldPromptLaunch]);
 
   const signInWithGoogle = () => {
     if (command.current || !account.data) return;
     command.current = 'sign-in';
-    startSignIn.run();
+    startSignIn.run(accessEntry ?? 'other');
   };
 
   // While a browser wait is open this reopens the dialog on it, so every
   // entry that offers sign-in leads to the one place the wait is shown.
-  const signIn = () => {
+  const signIn = (entry: AccountLoginEntry = 'other') => {
     if (command.current === 'sign-out' || !account.data) return;
-    setAccessOpen(true);
+    if (!accessOpen) {
+      setAccessEntry(entry);
+      setAccessOpen(true);
+      promptObserver.current?.(entry, 'shown');
+    }
+  };
+
+  const leaveAccess = (reason: 'dismissed' | 'skipped') => {
+    const entry = accessEntry;
+    const shouldDismissPrompt = entry === 'launch' || account.data?.signInPrompt === true;
+    stopWaiting();
+    setAccessOpen(false);
+    setAccessEntry(null);
+    if (entry) promptObserver.current?.(entry, reason);
+    if (shouldDismissPrompt) {
+      dismissSignInPrompt.run();
+    } else {
+      void queryClient.invalidateQueries({ queryKey: settingsQueryKeys.account });
+    }
+    finishWaiters(false);
   };
 
   // One pending flag spans the whole browser round trip: the start call and
   // the poll that follows it are a single wait as far as the reader is
   // concerned, and a button must not flicker back between them.
   const signInPending = startSignIn.busy || signInFlow !== null;
-
-  return {
-    account: account.data ?? null,
-    busy: signInPending || anyBusy(signOut),
-    failure:
-      (account.isError ? settingsFailure(account.error) : null) ??
-      signInError ??
-      firstCommandFailure(startSignIn, signOut),
-    loading: account.isFetching,
-    loadFailed: account.isError,
+  const busy = signInPending || anyBusy(signOut);
+  const failure =
+    (account.isError ? settingsFailure(account.error) : null) ??
+    signInError ??
+    firstCommandFailure(startSignIn, signOut);
+  const actionsRef = useRef({
+    account,
+    dismissSignInPrompt,
+    finishWaiters,
+    invalidateDependents,
+    leaveAccess,
     openExternal,
-    retryAccount: () => {
-      void account.refetch({ cancelRefetch: false });
-    },
+    resetSignInPrompt,
     signIn,
-    accessOpen,
-    closeAccess: () => {
-      setAccessOpen(false);
-      void queryClient.invalidateQueries({ queryKey: settingsQueryKeys.account });
-      finishWaiters(false);
-    },
     signInWithGoogle,
-    emailSignedIn: (next) => {
-      setAccessOpen(false);
-      // A recovery read may still describe the expired account. Retire it
-      // before publishing the new sign-in, even if its transport answers late.
-      void queryClient.cancelQueries({ queryKey: settingsQueryKeys.account, exact: true });
-      writeAccount(next);
-      broadcastAccountChange('identity');
-      invalidateDependents();
-      finishWaiters(true);
-    },
-    signInAndWait: (signal) => {
-      if (signal.aborted || !account.data || command.current === 'sign-out')
-        return Promise.resolve(false);
-      // Signed in elsewhere already, such as in another window or by a
-      // browser wait the reader left running.
-      if (account.data.signedIn) return Promise.resolve(true);
-      return new Promise<boolean>((resolve) => {
-        const finish = (success: boolean) => {
-          signal.removeEventListener('abort', abort);
-          waiters.current.delete(finish);
-          resolve(success);
-        };
-        const abort = () => finish(false);
-        waiters.current.add(finish);
-        signal.addEventListener('abort', abort, { once: true });
-        signIn();
-      });
-    },
-    signInPending,
-    signInUrl: signInFlow !== null ? signInUrl : null,
-    canStopWaiting: signInFlow !== null,
+    signOut,
     stopWaiting,
-    markOfferSeen: (offer) => markOfferSeen.run(offer),
-    resetOffers: () => resetOffers.run(),
-    signOut: () => {
-      if (command.current) return;
-      command.current = 'sign-out';
-      signOut.run();
-    },
+    writeAccount,
+  });
+  actionsRef.current = {
+    account,
+    dismissSignInPrompt,
+    finishWaiters,
+    invalidateDependents,
+    leaveAccess,
+    openExternal,
+    resetSignInPrompt,
+    signIn,
+    signInWithGoogle,
+    signOut,
+    stopWaiting,
+    writeAccount,
   };
+  const stableActions = useMemo(
+    () => ({
+      closeAccess: () => actionsRef.current.leaveAccess('dismissed'),
+      emailSignedIn: (next: HostedAccount) => {
+        setAccessOpen(false);
+        setAccessEntry(null);
+        // A recovery read may still describe the expired account. Retire it
+        // before publishing the new sign-in, even if its transport answers late.
+        void queryClient.cancelQueries({ queryKey: settingsQueryKeys.account, exact: true });
+        actionsRef.current.writeAccount(next);
+        broadcastAccountChange('identity');
+        actionsRef.current.invalidateDependents();
+        actionsRef.current.finishWaiters(true);
+      },
+      openExternal: (href: string) => actionsRef.current.openExternal(href),
+      resetSignInPrompt: () => actionsRef.current.resetSignInPrompt.run(),
+      retryAccount: () => {
+        void actionsRef.current.account.refetch({ cancelRefetch: false });
+      },
+      signIn: (entry?: AccountLoginEntry) => actionsRef.current.signIn(entry),
+      signInAndWait: (signal: AbortSignal, entry: AccountLoginEntry = 'agent') => {
+        const current = actionsRef.current.account.data;
+        if (signal.aborted || !current || command.current === 'sign-out')
+          return Promise.resolve(false);
+        // Signed in elsewhere already, such as in another window or by a
+        // browser wait the reader left running.
+        if (current.signedIn) return Promise.resolve(true);
+        return new Promise<boolean>((resolve) => {
+          const finish = (success: boolean) => {
+            signal.removeEventListener('abort', abort);
+            waiters.current.delete(finish);
+            resolve(success);
+          };
+          const abort = () => finish(false);
+          waiters.current.add(finish);
+          signal.addEventListener('abort', abort, { once: true });
+          actionsRef.current.signIn(entry);
+        });
+      },
+      signInWithGoogle: () => actionsRef.current.signInWithGoogle(),
+      signOut: () => {
+        if (command.current) return;
+        command.current = 'sign-out';
+        actionsRef.current.signOut.run();
+      },
+      skipLaunchPrompt: () => actionsRef.current.leaveAccess('skipped'),
+      stopWaiting: () => actionsRef.current.stopWaiting(),
+    }),
+    [queryClient],
+  );
+  const currentAccount = account.data ?? null;
+  const activeSignInUrl = signInFlow !== null ? signInUrl : null;
+
+  return useMemo(
+    () => ({
+      account: currentAccount,
+      busy,
+      failure,
+      loading: account.isFetching,
+      loadFailed: account.isError,
+      ...stableActions,
+      accessOpen,
+      accessEntry,
+      signInPending,
+      signInUrl: activeSignInUrl,
+      canStopWaiting: signInPending,
+    }),
+    [
+      accessEntry,
+      accessOpen,
+      account.isError,
+      account.isFetching,
+      activeSignInUrl,
+      busy,
+      currentAccount,
+      failure,
+      signInPending,
+      stableActions,
+    ],
+  );
 }

@@ -50,7 +50,7 @@ function renderSurface(
         error === undefined ? (
           <p data-testid="status">Loading {name}</p>
         ) : (
-          documentStatusRenderer<'unsupported-encoding' | 'missing'>(
+          documentStatusRenderer<'unsupported-encoding' | 'missing' | 'too-large'>(
             'DocumentSourceError',
             DOCUMENT_SOURCE_MESSAGES,
           )({ error, name, retry })

@@ -5,7 +5,7 @@ import { sourceApi, textSource } from '@/test/fakes/documents';
 
 import { registerSourceCleanup, renderSource } from './document-source.harness';
 
-registerSourceCleanup();
+registerSourceCleanup('markdown');
 
 describe('document Markdown source', () => {
   it('loads versioned Markdown into the Milkdown document surface', async () => {

@@ -70,6 +70,23 @@ describe('useDocumentSources', () => {
     workspace.dispose();
   });
 
+  it('locates a text-fragment citation phrase through passage search when navigating a document link', async () => {
+    const workspace = createWorkspaceRuntime(workspaceRuntimeOptions({ folder: RESEARCH_FOLDER }));
+    const documents = documentsRuntime();
+    const open = vi.spyOn(documents, 'open');
+    const { result } = mount(workspace, documents);
+    const pdf = { folderPath: RESEARCH_FOLDER.path, path: 'sources/report.pdf' };
+
+    result.current.navigate({ phrase: 'Largest Customer: Aurora', source: pdf });
+
+    expect(open).toHaveBeenCalledWith(pdf, {
+      preview: true,
+      search: expect.objectContaining({ query: 'Largest Customer: Aurora' }),
+    });
+    documents.dispose();
+    workspace.dispose();
+  });
+
   it('opens a search hit on the match it was found at', async () => {
     const workspace = createWorkspaceRuntime(workspaceRuntimeOptions({ folder: RESEARCH_FOLDER }));
     const documents = documentsRuntime();

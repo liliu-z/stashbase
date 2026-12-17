@@ -117,15 +117,46 @@ test('window preload sends only a valid appearance record to the desktop', async
   const ipc = ipcFixture();
   const preload = createWindowLifecyclePreload(ipc);
   const appearance = {
-    theme: 'dark', lightTheme: 'stashbase-light', darkTheme: 'nord', uiScale: 'default',
-    readingTextSize: 3, readingFont: 'serif', writingFont: 'Literata', codeFont: null, lineSpacing: 'default',
-    lineWidth: 'wide', pageTexture: 'dots', reduceMotion: 'system', spellcheck: true, spellcheckLanguage: null,
+    readingTextSize: 3, readingFont: 'serif', spellcheck: true, spellcheckLanguage: null,
     focusMode: false, typewriterScrolling: false, wordCount: true,
   };
 
   await preload.setAppearance(appearance);
   assert.deepEqual(ipc.invocations.at(-1), ['window:appearance', appearance]);
 
-  await assert.rejects(preload.setAppearance({ ...appearance, darkTheme: 'sepia' }));
+  await assert.rejects(preload.setAppearance({ ...appearance, readingFont: 'custom' }));
   assert.equal(ipc.invocations.length, 1);
+});
+
+test('window preload runs interactive confirmations before non-interactive locks and cancels on refusal or main cancellation', async () => {
+  const ipc = ipcFixture();
+  const preload = createWindowLifecyclePreload(ipc);
+  const order = [];
+  let cancelled = 0;
+
+  preload.onPrepareContextRelease(
+    async () => {
+      order.push('docs');
+      return true;
+    },
+    { onCancel: () => { cancelled += 1; } },
+  );
+  preload.onPrepareContextRelease(
+    async () => {
+      order.push('voice');
+      return false;
+    },
+    { interactive: true },
+  );
+
+  ipc.emit('window:prepare-context-release', { reason: 'window-close', requestId: 'c1' });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(order, ['voice'], 'a cancelled interactive barrier skips locking documents');
+  assert.deepEqual(ipc.invocations.at(-1), [
+    'window:context-release-ready',
+    { ready: false, reason: 'window-close', requestId: 'c1' },
+  ]);
+
+  ipc.emit('window:context-release-cancelled', { reason: 'update-install', requestId: 'cancelled' });
+  assert.equal(cancelled, 1, 'main cancellation unlocks document barriers');
 });

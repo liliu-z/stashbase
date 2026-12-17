@@ -261,6 +261,13 @@ export function createDocumentRuntime({
       autosave.cancelPending();
       store.setState((state) => ({ ...state, mutationPending: pending }));
     },
+    setReleasePending(pending) {
+      if (pending && !store.getState().releasePending) settleEdits();
+      autosave.cancelPending();
+      store.setState((state) =>
+        state.releasePending === pending ? state : { ...state, releasePending: pending },
+      );
+    },
     rebind(nextSource, createQueries) {
       if (disposed) return;
       retireOperations();
@@ -292,6 +299,7 @@ export function createDocumentRuntime({
         editor &&
         state.access === 'editable' &&
         !state.mutationPending &&
+        !state.releasePending &&
         state.revision.kind === 'idle' &&
         (isDocumentDirty(editor) || editor.save.kind === 'saving') &&
         !conflict?.resolving &&

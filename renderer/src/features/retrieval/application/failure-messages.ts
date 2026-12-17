@@ -4,17 +4,17 @@
  * Keyword search and the index decisions report on one ladder, so a surface
  * selects by kind instead of repeating whatever sentence a transport attached.
  */
-import {
-  readFailure,
-  type FailureView,
-  type FeatureFailureKind,
-} from '@/shared/domain/feature-error';
+import { readFailure, type FailureView } from '@/shared/domain/feature-error';
+
+import type { ExactSearchFailureKind } from './ports';
 
 /** Every way a retrieval capability can refuse. */
-export type RetrievalFailureKind = FeatureFailureKind;
+export type RetrievalFailureKind = ExactSearchFailureKind;
 
 const MESSAGES: Readonly<Record<RetrievalFailureKind, string>> = {
   'invalid-response': 'StashBase answered unexpectedly.',
+  'query-too-long':
+    'Search query is too long (maximum 4,096 characters). Shorten the text and try again.',
   'scope-lost': 'That project is no longer available in this window.',
   unauthorized: 'This window can no longer run that request.',
   unavailable: 'StashBase is unavailable.',

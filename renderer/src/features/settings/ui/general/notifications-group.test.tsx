@@ -11,10 +11,10 @@ import { withQueryClient } from '@/test/query';
 import { NotificationsGroup } from './notifications-group';
 
 afterEach(cleanup);
-it('saves opt out, receives peer window changes and preserves the confirmed value on failure', async () => {
-  const saved: NotificationStatus = {
+it('switches between Off, Only when needed, and All, receives peer changes and preserves the confirmed value on failure', async () => {
+  let saved: NotificationStatus = {
     enabled: true,
-    categories: { 'agent-confirmation': true, 'agent-completed': true, 'agent-failed': true },
+    categories: { 'agent-confirmation': true, 'agent-completed': false, 'agent-failed': true },
     supported: true,
     delivery: 'unknown',
     systemSettings: {
@@ -28,40 +28,60 @@ it('saves opt out, receives peer window changes and preserves the confirmed valu
   const port: NotificationPreferencesPort = {
     openSettings: async () => {},
     read: async () => saved,
-    setEnabled: vi.fn(async (enabled) => ({ ...saved, enabled })),
-    setCategory: vi.fn(async (kind, enabled) => ({
-      ...saved,
-      categories: { ...saved.categories, [kind]: enabled },
-    })),
+    setEnabled: vi.fn(async (enabled) => {
+      saved = { ...saved, enabled };
+      return saved;
+    }),
+    setCategory: vi.fn(async (kind, enabled) => {
+      saved = {
+        ...saved,
+        categories: { ...saved.categories, [kind]: enabled },
+      };
+      return saved;
+    }),
     onChanged: (handler) => {
       receive = handler;
       return unsubscribe;
     },
   };
   const view = withQueryClient(<NotificationsGroup port={port} />);
-  const toggle = await screen.findByRole('switch', {
-    name: 'Enable desktop notifications',
+  const select = await screen.findByRole('combobox', {
+    name: 'Desktop notifications',
   });
-  await waitFor(() => expect(toggle.getAttribute('aria-checked')).toBe('true'));
-  const completion = screen.getByRole('switch', { name: 'Chat finished' });
-  await userEvent.click(completion);
-  await waitFor(() => expect(completion.getAttribute('aria-checked')).toBe('false'));
-  expect(port.setCategory).toHaveBeenCalledWith('agent-completed', false);
-  expect(
-    screen.getByRole('switch', { name: 'Chat did not finish' }).getAttribute('aria-checked'),
-  ).toBe('true');
-  await userEvent.click(toggle);
-  await waitFor(() => expect(toggle.getAttribute('aria-checked')).toBe('false'));
+  await waitFor(() => expect(select.textContent).toContain('Only when needed'));
+
+  const choose = async (label: string) => {
+    await userEvent.click(select);
+    await userEvent.click(await screen.findByRole('option', { name: label }));
+    await waitFor(() => expect(screen.queryByRole('listbox')).toBeNull());
+  };
+
+  await choose('All');
+  await waitFor(() => expect(select.textContent).toContain('All'));
+  expect(port.setCategory).toHaveBeenCalledWith('agent-completed', true);
+
+  await choose('Off');
+  await waitFor(() => expect(select.textContent).toContain('Off'));
   expect(port.setEnabled).toHaveBeenCalledWith(false);
-  act(() => receive({ ...saved, delivery: 'failed' }));
-  await waitFor(() => expect(toggle.getAttribute('aria-checked')).toBe('true'));
+
+  act(() =>
+    receive({
+      ...saved,
+      enabled: true,
+      categories: { 'agent-confirmation': true, 'agent-completed': false, 'agent-failed': true },
+      delivery: 'failed',
+    }),
+  );
+  await waitFor(() => expect(select.textContent).toContain('Only when needed'));
   expect(screen.getByText(/last notification could not be delivered/)).toBeTruthy();
+
   port.setEnabled = async () => {
     throw new Error('write failed');
   };
-  await userEvent.click(toggle);
+  await choose('Off');
   await screen.findByText('Notification preferences could not be saved.');
-  expect(toggle.getAttribute('aria-checked')).toBe('true');
+  expect(select.textContent).toContain('Only when needed');
+
   view.unmount();
   expect(unsubscribe).toHaveBeenCalled();
 });
@@ -69,7 +89,7 @@ it('saves opt out, receives peer window changes and preserves the confirmed valu
 it('keeps recovery available while disabled, retries launch failure and accepts refreshed system guidance', async () => {
   const saved: NotificationStatus = {
     enabled: false,
-    categories: { 'agent-confirmation': true, 'agent-completed': true, 'agent-failed': true },
+    categories: { 'agent-confirmation': true, 'agent-completed': false, 'agent-failed': true },
     supported: false,
     delivery: 'unknown',
     systemSettings: {
@@ -117,9 +137,7 @@ it('keeps recovery available while disabled, retries launch failure and accepts 
   await screen.findByText(/Open your desktop notification settings manually/);
   expect(screen.queryByRole('button', { name: 'Open system settings' })).toBeNull();
   expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull();
-  expect(
-    screen
-      .getByRole('switch', { name: 'Enable desktop notifications' })
-      .getAttribute('aria-checked'),
-  ).toBe('false');
+  expect(screen.getByRole('combobox', { name: 'Desktop notifications' }).textContent).toContain(
+    'Off',
+  );
 });

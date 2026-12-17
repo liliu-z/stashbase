@@ -1,13 +1,21 @@
 /**
- * Creates a brand-new local project folder with a clean, universal starter
- * structure (`index.html` guide, `AGENTS.md`, `CLAUDE.md`, `workflows/setup.md`,
- * `context/profile.md`, `context/work/`, and `past-work/`).
+ * Creates a brand-new local project folder from the shared starter template
+ * (`modules/_base/` fetched live from `modules.json`, falling back seamlessly
+ * to the built-in starter when offline), optionally assembled with one or more
+ * pluggable modules laid out directly at the project root.
  *
  * Existing folders are never modified or overwritten: creation fails closed
  * with `DESTINATION_EXISTS` when the target path already exists.
  */
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
+import { SHORTCUTS_FILE_NAME, SHORTCUT_LIMITS, type ShortcutDraftWire } from '../shared/protocols/http/prompt-shortcuts.ts';
+import { shortcutIdFromLabel } from './prompt-shortcuts.ts';
+import {
+  moduleDirIssue,
+  type ModuleManifest,
+} from '../shared/module-manifest.ts';
 import type { ProjectCreateErrorCode } from '../shared/protocols/http/project.ts';
 import { rememberCopyLocation } from './app-config.ts';
 import { filesystemPath } from './filesystem-path.ts';
@@ -17,32 +25,62 @@ import {
   registerProjectFolderAsync,
   validateFolderName,
 } from './folder.ts';
+import {
+  copyPublishedFile,
+  createPublishedDirectory,
+  ensurePublishedDirectoryPath,
+  publishedPathExists,
+  rollbackPublishedEntry,
+  writePublishedFile,
+  type PublishedEntry,
+} from './import-publication.ts';
 import { errorMessage, logger } from './log.ts';
+import {
+  acquireBaseTemplate,
+  acquireProjectModules,
+  ModuleAcquisitionError,
+  type StagedBaseTemplate,
+  type StagedProjectModule,
+} from './module-archive.ts';
 import { syncFolderNow } from './state.ts';
 import { noteTreeChanged } from './watcher.ts';
 
 const log = logger('project-starter');
 
+const TEMPLATE_TEXT_EXTS = new Set(['.md', '.txt', '.html', '.json', '.yaml', '.yml']);
+
 export class StarterProjectError extends Error {
   readonly code: ProjectCreateErrorCode;
   readonly status: number;
   readonly destination?: { directory: boolean; path: string };
+  readonly retainedPath?: string;
 
   constructor(
     message: string,
     code: ProjectCreateErrorCode,
     status: number,
     destination?: { directory: boolean; path: string },
+    retainedPath?: string,
   ) {
     super(message);
     this.name = 'StarterProjectError';
     this.code = code;
     this.status = status;
     if (destination) this.destination = destination;
+    if (retainedPath) this.retainedPath = retainedPath;
   }
 }
 
 export interface StarterProjectDeps {
+  acquireBaseTemplate(
+    stagingRoot: string,
+    signal: AbortSignal,
+  ): Promise<StagedBaseTemplate | null>;
+  acquireModules(
+    moduleIds: readonly string[],
+    stagingRoot: string,
+    signal: AbortSignal,
+  ): Promise<StagedProjectModule[]>;
   assertAvailable(abs: string): void | Promise<void>;
   folderHome(): string;
   noteTreeChanged(): void;
@@ -52,6 +90,8 @@ export interface StarterProjectDeps {
 }
 
 const productionDeps: StarterProjectDeps = {
+  acquireBaseTemplate,
+  acquireModules: acquireProjectModules,
   assertAvailable: assertProjectFolderAvailableAsync,
   folderHome: getFolderHome,
   noteTreeChanged,
@@ -60,530 +100,360 @@ const productionDeps: StarterProjectDeps = {
   syncFolder: (abs) => syncFolderNow(abs, { reason: 'create_project', fresh: true }),
 };
 
-function escapeHtml(text: string): string {
-  return text
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&#39;');
+function renderAgentsModulesSection(modules: readonly ModuleManifest[]): string {
+  if (modules.length === 0) return '';
+  return `
+## Modules
+
+Each module below lives in its own folder with its own \`AGENTS.md\`. If a module's file is not already expanded in context, read it when my request relates to that module. Shared background lives in [context/me.md](context/me.md) and \`context/\`; module-specific context and rules live inside each module's folder and take precedence for that module's work.
+
+${modules
+  .map((mod) => `* **${mod.name}** — ${mod.description} @${mod.dir}/AGENTS.md`)
+  .join('\n')}
+`;
 }
 
-function starterAgentsMd(projectName: string): string {
-  return `# Agent Guide
+function renderReadmeModulesSection(modules: readonly ModuleManifest[]): string {
+  if (modules.length === 0) return '';
+  return `
+## Modules in this project
 
-This project (**${projectName}**) is my local workspace for recurring work. Keep my background, notes, and past work organized here so I don't have to re-explain things across chats.
+${modules
+  .map((mod) => {
+    const entryLink = mod.dashboard
+      ? `[${mod.dir}/${mod.dashboard}](${mod.dir}/${mod.dashboard}) · [${mod.dir}/AGENTS.md](${mod.dir}/AGENTS.md)`
+      : `[${mod.dir}/AGENTS.md](${mod.dir}/AGENTS.md)`;
+    const prompts = mod.quickPrompts?.length
+      ? `\n  Try saying: ${mod.quickPrompts.map((p) => `\`"${p}"\``).join(' · ')}`
+      : '';
+    return `* **${mod.name}** (\`${mod.dir}/\`) — ${mod.description}\n  Guide: ${entryLink}${prompts}`;
+  })
+  .join('\n\n')}
+`;
+}
+
+function renderModuleSetupSection(modules: readonly ModuleManifest[]): string {
+  const setupModules = modules.filter((mod) => Boolean(mod.setup));
+  if (setupModules.length === 0) return '';
+  return `
+## Set up installed modules
+
+After saving your shared context above, walk through each installed module's setup flow in order, skipping anything already answered in [me.md](../context/me.md):
+
+${setupModules
+  .map((mod) => `* **${mod.name}**: [${mod.dir}/${mod.setup}](../${mod.dir}/${mod.setup})`)
+  .join('\n')}
+`;
+}
+
+function renderBaseTemplateText(
+  relativePath: string,
+  raw: string,
+  projectName: string,
+  modules: readonly ModuleManifest[],
+): string {
+  const normalized = relativePath.replace(/\\/g, '/');
+  const agentsModules = renderAgentsModulesSection(modules);
+  const readmeModules = renderReadmeModulesSection(modules);
+  const moduleSetup = renderModuleSetupSection(modules);
+  const modulesValue = normalized === 'AGENTS.md' ? agentsModules : readmeModules;
+
+  let rendered = raw
+    .replaceAll('{{PROJECT_NAME}}', projectName)
+    .replaceAll('{{MODULES_SECTION}}', modulesValue)
+    .replaceAll('{{MODULE_SETUP_SECTION}}', moduleSetup);
+
+  // If a published `_base/AGENTS.md` omitted the placeholder, still ensure
+  // selected modules are `@`-linked so module assembly never silently breaks.
+  if (normalized === 'AGENTS.md' && agentsModules && !raw.includes('{{MODULES_SECTION}}')) {
+    rendered = `${rendered.trimEnd()}\n${agentsModules}`;
+  }
+  return rendered.replace(/\n{3,}/g, '\n\n');
+}
+
+function starterAgentsMd(projectName: string, modules: readonly ModuleManifest[] = []): string {
+  const raw = `# Agent Guide
+
+**{{PROJECT_NAME}}** is my workspace. You are my assistant here: help me get my work done and keep this workspace organized.
 
 ## How we talk
 
-Talk to me like a thoughtful collaborator, not like you're writing a formal report:
+Talk to me like a person, not a formal report. Be direct, natural, and concise, and reply in the language I write in.
 
-* Lead with the point. Keep replies concise and clear, no unnecessary warm-up.
-* Keep it natural. Don't break a short answer into heavy headings or lists when plain prose works better.
-* Be direct and honest. If you disagree or see a gap, say so without flattering me.
-* Ask only when you truly need my answer to move forward—or during setup, where you ask one short question at a time.
-* Reply in the language I write to you in.
+## Workflows
 
-## How we work
+When I give you a task, check \`workflows/\` first and follow any matching workflow.
 
-When I give you a task, check if there is a matching workflow in \`workflows/\` and follow it.
-
-| I say | Read first | You do |
+| I say | Follow | What to do |
 | --- | --- | --- |
-| Set me up | [workflows/setup.md](workflows/setup.md) | Ask about my work and preferences one question at a time, save each answer, and invite past examples |
-| Tell you about myself, my work, or preferences | [Record what I tell you](#record-what-i-tell-you) | Save it to \`context/\` or my standing instructions right away and link what changed |
-| Share past work or examples | \`past-work/\` | Save them intact and note writing or working habits in [profile.md](context/profile.md) |
-| Ask to customize this guide or build a dashboard | [index.html](index.html) | Update or replace \`index.html\` to fit how I use this project |
+| Set me up | [workflows/setup.md](workflows/setup.md) | Ask about my goal and background, tailor this workspace's files and structure, and save each answer as we go |
+| Share background, preferences, or project facts | [Keeping this workspace](#keeping-this-workspace) | Save it right away and link what changed |
 
-Whatever we're doing, record lasting context I share as in [Record what I tell you](#record-what-i-tell-you).
+## Keeping this workspace
 
-## Keeping my files
+You keep these files organized and up to date. Do not ask me to edit them by hand. Save each update in the same turn, and end your reply with one short line and a clickable link for every changed file (for example: \`Updated [me.md](context/me.md)\`).
 
-You organize what I tell you and keep my files current; don't ask me to fill them in by hand. Save each answer in the same turn, even during setup, before asking the next question. Whenever you create or update files, end your reply with one short line per file and a clickable link, like \`Recorded: background → [profile.md](context/profile.md)\`.
-
-Files hold only the content itself, never our back-and-forth discussion.
-
-### Record what I tell you
-
-* **About me & how I work** goes in [profile.md](context/profile.md) under the matching heading: background, style/preferences, and things to avoid.
-* **Explicit standing instructions** go in [My standing instructions](#my-standing-instructions) below—lasting rules for tone, formatting, or how we work together. Preserve the general rules and existing instructions.
-* **About my projects, topics, or facts** goes in \`context/work/\`. Keep one lowercase hyphenated file per topic or project (for example \`context/work/product-notes.md\`) and update it as things change instead of keeping an unsorted log.
-* **Past examples and finished work** go in \`past-work/\`. Preserve the original wording; distill style habits into [profile.md](context/profile.md).
-
-Record only what I tell you, what I add to this folder, or what a link I share shows. Don't invent missing details. If something conflicts with what's already recorded, ask before replacing it.
-
-### Starter guide
-
-\`index.html\` is a plain local guide to this workspace. Leave it as-is unless I ask to update it or turn it into a custom project dashboard.
-
+* **About me and my preferences**: save in [me.md](context/me.md) under the matching heading.
+* **Standing instructions**: add explicit ongoing rules to [My standing instructions](#my-standing-instructions) below without deleting existing rules.
+* **Project notes and reference facts**: save as focused Markdown files directly in \`context/\` (for example \`context/product-notes.md\`), and update them in place as things change.
+* **No guessing**: record only what I tell you or what is in these files. When answering from project files, cite the file name and say if something is missing. Ask before overwriting conflicting notes.
+{{MODULES_SECTION}}
 ## My standing instructions
 
-<!-- Add only explicit user instructions that apply going forward. Preserve the general rules above. Keep inferred style habits in context/profile.md. -->
+<!-- Add only explicit rules from me that apply going forward. Keep general background and style habits in context/me.md. -->
 `;
+  return renderBaseTemplateText('AGENTS.md', raw, projectName, modules);
 }
 
 const STARTER_CLAUDE_MD = '@AGENTS.md\n';
 
-const STARTER_PROFILE_MD = `# Profile
+const STARTER_ME_MD = `# About Me
 
-Who I am and how I like to work. Say **"Set me up"** in Chat to fill this in together, or edit it anytime.
+Say **"Set me up"** in chat to fill this in together, or edit it anytime.
 
 ## Background
 
-## Working & writing style
+## Preferences
 
 ## Avoid
 `;
 
-const STARTER_SETUP_MD = `# Set Me Up
+function starterSetupMd(modules: readonly ModuleManifest[] = []): string {
+  const raw = `# Set Me Up
 
-Help me tailor this workspace to my recurring work. Ask one short question at a time, and skip anything my message or saved files already answer.
+Tailor this workspace to my goal. Ask **one short question at a time**, and skip anything I already answered.
 
-## Start the conversation
+## Questions
 
-1. **What are you using this project for?** A sentence or two about your recurring work or goal is enough.
-2. **How do you like to work and communicate?** For example: tone, language, level of detail, or anything to avoid. If I'm unsure, use the general rules in [AGENTS.md](../AGENTS.md) and learn from my work later.
+1. **Start with the goal:** Ask what I created this project for and what I want to get done here.
+2. **Ask only necessary follow-ups** based on my goal (1 to 3 short questions, one per turn):
+   * Who I am or my relevant background for this work, if not clear yet.
+   * Any important constraints, audience, tone, language, or things to avoid.
+   * Stop as soon as you have enough to be helpful.
 
-## Save each answer before asking the next question
+## Save as we go
 
-After **each** answer, save everything it gives you in the same turn; don't wait for the remaining questions.
+Save each answer in the same turn before asking the next question:
 
-* Update [profile.md](../context/profile.md) with my background, style, and anything to avoid under the matching headings.
-* Put explicit instructions that should apply going forward in the **My standing instructions** section of [AGENTS.md](../AGENTS.md#my-standing-instructions). Preserve the general rules and existing instructions.
-* Record concrete project or topic facts in \`context/work/\`, one file per topic or project.
-* If an answer conflicts with existing notes, save the non-conflicting parts and ask before replacing the conflict.
-* Ask the next question in your reply, then end with one short line and a clickable link for every changed file.
+* Save background, preferences, and things to avoid in [me.md](../context/me.md).
+* Put explicit ongoing rules in [AGENTS.md](../AGENTS.md#my-standing-instructions).
+* Save concrete project facts in \`context/\` (one short file per topic).
+* If my goal calls for a clear folder or repeatable workflow, set it up cleanly and note it in [AGENTS.md](../AGENTS.md#workflows).
+* Ask before replacing anything that conflicts with existing notes.
+* End your reply with the next question and a clickable link for each changed file.
+{{MODULE_SETUP_SECTION}}
+## Wrap up
 
-## Then invite past work
-
-After saving those answers, ask: **Do you have 2–3 examples of past work, notes, or references you'd like me to learn from? You can paste them here or drop files into \`past-work/\`—or skip this for now.**
-
-If I share examples, save each one in \`past-work/\` preserving its original text, note useful style or structural habits in [profile.md](../context/profile.md), and link the saved files.
-
-## Shape the workspace together
-
-Once I've shared examples or skipped, say setup is ready and ask what I'd like to work on first.
-
-When I describe a recurring task (such as weekly updates, research notes, client proposals, or content drafts), offer to add a focused workflow file under \`workflows/\` and list it in [AGENTS.md](../AGENTS.md#how-we-work).
+Once setup is saved, say you are ready and ask what I want to work on first. When I mention a task I do repeatedly, offer to save a workflow for it in \`workflows/\` and add it to [AGENTS.md](../AGENTS.md#workflows).
 `;
+  return renderBaseTemplateText('workflows/setup.md', raw, '', modules);
+}
 
-function starterIndexHtml(projectName: string): string {
-  const safeName = escapeHtml(projectName);
-  return `<!doctype html>
-<html lang="en">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>${safeName} — Project Guide</title>
-<style>
-  :root {
-    color-scheme: light;
-    --bg: #ffffff;
-    --surface: #fbfbfa;
-    --card: #ffffff;
-    --text: #201f1d;
-    --muted: #66635e;
-    --faint: #8c8882;
-    --line: rgba(32, 31, 29, 0.1);
-    --line-strong: rgba(32, 31, 29, 0.18);
-    --hover: rgba(32, 31, 29, 0.045);
-    --chip-bg: #f3f2ef;
-    --banner: linear-gradient(135deg, #f3f1ec 0%, #eaeff6 52%, #eef4ec 100%);
-    --accent-pill-bg: #eef2f7;
-    --accent-pill-fg: #2b4560;
-    --green-pill-bg: #ecf4ea;
-    --green-pill-fg: #2c5126;
-    --amber-pill-bg: #f8f1df;
-    --amber-pill-fg: #6b4e16;
-    --lavender-pill-bg: #f0ecf8;
-    --lavender-pill-fg: #4a376c;
-    --shadow: 0 1px 2px rgba(15, 15, 15, 0.04), 0 0 0 1px var(--line);
-    --sans: ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
-    --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-  }
-  @media (prefers-color-scheme: dark) {
-    :root {
-      color-scheme: dark;
-      --bg: #171717;
-      --surface: #1d1d1c;
-      --card: #1e1e1d;
-      --text: rgba(255, 255, 255, 0.88);
-      --muted: rgba(255, 255, 255, 0.58);
-      --faint: rgba(255, 255, 255, 0.38);
-      --line: rgba(255, 255, 255, 0.1);
-      --line-strong: rgba(255, 255, 255, 0.2);
-      --hover: rgba(255, 255, 255, 0.06);
-      --chip-bg: rgba(255, 255, 255, 0.07);
-      --banner: linear-gradient(135deg, #21201d 0%, #1c232d 52%, #1d261e 100%);
-      --accent-pill-bg: rgba(114, 165, 219, 0.16);
-      --accent-pill-fg: #a8ccf2;
-      --green-pill-bg: rgba(132, 196, 120, 0.16);
-      --green-pill-fg: #b1e0a9;
-      --amber-pill-bg: rgba(226, 187, 94, 0.16);
-      --amber-pill-fg: #ecd08b;
-      --lavender-pill-bg: rgba(173, 146, 224, 0.16);
-      --lavender-pill-fg: #cfb8f6;
-      --shadow: 0 1px 2px rgba(0, 0, 0, 0.24), 0 0 0 1px var(--line);
+function starterReadmeMd(projectName: string, modules: readonly ModuleManifest[] = []): string {
+  const raw = `# {{PROJECT_NAME}}
+
+## Start here
+
+1. Say **"Set me up"** in chat. Your agent will ask about your goal and background, then tailor the files and structure in this folder for you.
+2. If you have files to work with, drop them into this folder and ask your agent to read, analyze, or organize them.
+{{MODULES_SECTION}}
+## Files in this project
+
+* **[AGENTS.md](AGENTS.md)**: Rules your agent follows here (\`CLAUDE.md\` points here too).
+* **[context/me.md](context/me.md)**: About you, your preferences, and things to avoid.
+* **[workflows/setup.md](workflows/setup.md)**: The setup steps for "Set me up". Put reusable workflows in \`workflows/\`.
+`;
+  return renderBaseTemplateText('README.md', raw, projectName, modules);
+}
+
+const DEFAULT_BASE_SHORTCUTS: readonly ShortcutDraftWire[] = [
+  { id: 'set-me-up', label: 'Set me up' },
+];
+
+function truncateShortcutLabel(prompt: string): string {
+  if (prompt.length <= SHORTCUT_LIMITS.label) return prompt.trim();
+  let end = SHORTCUT_LIMITS.label;
+  // Never split a UTF-16 surrogate pair at the label boundary.
+  const last = prompt.charCodeAt(end - 1);
+  if (last >= 0xd800 && last <= 0xdbff) end -= 1;
+  return prompt.slice(0, end).trim();
+}
+
+function buildMergedShortcutsJson(
+  baseShortcuts: readonly ShortcutDraftWire[],
+  modules: readonly ModuleManifest[],
+): string | null {
+  const moduleDrafts = modules.flatMap<ShortcutDraftWire>(
+    (mod) =>
+      mod.shortcuts ??
+      (mod.quickPrompts ?? []).map((prompt) => {
+        const label = truncateShortcutLabel(prompt);
+        return {
+          label,
+          ...(label !== prompt ? { prompt } : {}),
+        };
+      }),
+  );
+  const drafts = [...baseShortcuts, ...moduleDrafts].slice(0, SHORTCUT_LIMITS.shortcuts);
+  if (!drafts.length) return null;
+  const reserved = new Set(drafts.flatMap(item => item.id ? [item.id] : []));
+  const used = new Set<string>();
+  const shortcuts = drafts.map(item => {
+    const id = item.id && !used.has(item.id) ? item.id : shortcutIdFromLabel(item.label, reserved);
+    used.add(id);
+    reserved.add(id);
+    return { ...item, id };
+  });
+  return JSON.stringify({ shortcuts }, null, 2) + '\n';
+}
+
+function buildMergedSchedulesJson(modules: readonly ModuleManifest[]): string | null {
+  const tasks: Array<{
+    id: string;
+    name: string;
+    time: string;
+    prompt: string;
+    files?: string[];
+  }> = [];
+  for (const mod of modules) {
+    for (const schedule of mod.schedules ?? []) {
+      tasks.push({
+        id: `${mod.id}-${schedule.id}`,
+        name: schedule.name,
+        time: schedule.time,
+        prompt: schedule.prompt,
+        ...(schedule.files?.length
+          ? { files: schedule.files.map((rel) => `${mod.dir}/${rel}`) }
+          : {}),
+      });
     }
   }
-  * { box-sizing: border-box; }
-  html { -webkit-text-size-adjust: 100%; }
-  body {
-    margin: 0;
-    background: var(--bg);
-    color: var(--text);
-    font-family: var(--sans);
-    font-size: 15px;
-    line-height: 1.6;
-    -webkit-font-smoothing: antialiased;
-  }
-  a { color: inherit; text-decoration: none; }
-  button {
-    font: inherit;
-    color: inherit;
-    background: none;
-    border: 0;
-    padding: 0;
-    cursor: pointer;
-  }
-  code {
-    font-family: var(--mono);
-    font-size: 0.88em;
-    padding: 1px 5px;
-    border-radius: 5px;
-    background: var(--chip-bg);
-  }
-  .banner {
-    height: 112px;
-    background: var(--banner);
-    border-bottom: 1px solid var(--line);
-  }
-  .page {
-    max-width: 820px;
-    margin: 0 auto;
-    padding: 0 36px 72px;
-  }
-  .hero {
-    margin-top: -34px;
-    margin-bottom: 32px;
-  }
-  .badge-row {
-    display: inline-flex;
-    align-items: center;
-    gap: 8px;
-    padding: 6px 12px;
-    border-radius: 999px;
-    background: var(--card);
-    box-shadow: var(--shadow);
-    font-size: 12px;
-    font-weight: 500;
-    color: var(--muted);
-    letter-spacing: 0.01em;
-  }
-  .badge-dot {
-    width: 7px;
-    height: 7px;
-    border-radius: 999px;
-    background: #5b9a68;
-  }
-  h1 {
-    margin: 18px 0 8px;
-    font-size: 32px;
-    font-weight: 650;
-    line-height: 1.2;
-    letter-spacing: -0.02em;
-  }
-  .lead {
-    margin: 0;
-    max-width: 640px;
-    color: var(--muted);
-    font-size: 16px;
-  }
-  .callout {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    justify-content: space-between;
-    gap: 14px;
-    padding: 18px 20px;
-    margin-bottom: 32px;
-    border-radius: 14px;
-    background: var(--surface);
-    box-shadow: var(--shadow);
-  }
-  .callout-copy {
-    min-width: 240px;
-    flex: 1;
-  }
-  .callout-title {
-    margin: 0 0 2px;
-    font-size: 15px;
-    font-weight: 600;
-  }
-  .callout-detail {
-    margin: 0;
-    font-size: 14px;
-    color: var(--muted);
-  }
-  .prompt-chip {
-    display: inline-flex;
-    align-items: center;
-    gap: 8px;
-    height: 34px;
-    padding: 0 12px;
-    border-radius: 9px;
-    background: var(--card);
-    box-shadow: var(--shadow);
-    font-size: 14px;
-    font-weight: 500;
-    transition: background-color 140ms ease;
-  }
-  .prompt-chip:hover { background: var(--hover); }
-  .prompt-chip .hint {
-    font-size: 12px;
-    font-weight: 400;
-    color: var(--faint);
-  }
-  .section {
-    margin-bottom: 32px;
-  }
-  .section-head {
-    display: flex;
-    align-items: baseline;
-    justify-content: space-between;
-    gap: 12px;
-    margin-bottom: 14px;
-  }
-  h2 {
-    margin: 0;
-    font-size: 12px;
-    font-weight: 600;
-    letter-spacing: 0.06em;
-    text-transform: uppercase;
-    color: var(--muted);
-  }
-  .steps {
-    display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-    gap: 12px;
-  }
-  .step-card {
-    padding: 16px;
-    border-radius: 12px;
-    background: var(--card);
-    box-shadow: var(--shadow);
-  }
-  .step-num {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    width: 22px;
-    height: 22px;
-    margin-bottom: 10px;
-    border-radius: 999px;
-    background: var(--chip-bg);
-    font-size: 12px;
-    font-weight: 600;
-    color: var(--muted);
-  }
-  .step-card h3 {
-    margin: 0 0 6px;
-    font-size: 14px;
-    font-weight: 600;
-  }
-  .step-card p {
-    margin: 0;
-    font-size: 13.5px;
-    color: var(--muted);
-  }
-  .files-grid {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 12px;
-  }
-  .file-card {
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
-    padding: 15px 16px;
-    border-radius: 12px;
-    background: var(--card);
-    box-shadow: var(--shadow);
-    transition: background-color 140ms ease, box-shadow 140ms ease;
-  }
-  a.file-card:hover {
-    background: var(--hover);
-    box-shadow: 0 2px 6px rgba(15, 15, 15, 0.06), 0 0 0 1px var(--line-strong);
-  }
-  .file-top {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 8px;
-  }
-  .file-path {
-    font-family: var(--mono);
-    font-size: 13px;
-    font-weight: 600;
-  }
-  .pill {
-    display: inline-flex;
-    align-items: center;
-    padding: 2px 8px;
-    border-radius: 999px;
-    font-size: 11px;
-    font-weight: 500;
-    white-space: nowrap;
-  }
-  .pill-blue { background: var(--accent-pill-bg); color: var(--accent-pill-fg); }
-  .pill-green { background: var(--green-pill-bg); color: var(--green-pill-fg); }
-  .pill-amber { background: var(--amber-pill-bg); color: var(--amber-pill-fg); }
-  .pill-lavender { background: var(--lavender-pill-bg); color: var(--lavender-pill-fg); }
-  .file-desc {
-    margin: 0;
-    font-size: 13.5px;
-    color: var(--muted);
-  }
-  .foot {
-    padding-top: 18px;
-    border-top: 1px solid var(--line);
-    font-size: 13px;
-    color: var(--faint);
-  }
-  @media (max-width: 720px) {
-    .page { padding: 0 20px 56px; }
-    .steps, .files-grid { grid-template-columns: minmax(0, 1fr); }
-    h1 { font-size: 26px; }
-  }
-  @media (prefers-reduced-motion: reduce) {
-    .prompt-chip, .file-card { transition: none; }
-  }
-</style>
-</head>
-<body>
-  <div class="banner" aria-hidden="true"></div>
-  <main class="page">
-    <header class="hero">
-      <div class="badge-row">
-        <span class="badge-dot" aria-hidden="true"></span>
-        <span>StashBase Project Guide</span>
-      </div>
-      <h1>${safeName}</h1>
-      <p class="lead">Your local project is ready. Keep your context, references, and past work here so your agent already knows how you work.</p>
-    </header>
+  if (tasks.length === 0) return null;
+  return `${JSON.stringify({ tasks }, null, 2)}\n`;
+}
 
-    <section class="callout" aria-label="Quick start">
-      <div class="callout-copy">
-        <p class="callout-title">Start by saying “Set me up” in Chat</p>
-        <p class="callout-detail">Your agent will ask a few quick questions one at a time and save each answer straight into this folder.</p>
-      </div>
-      <button type="button" class="prompt-chip" id="copy-prompt" aria-label="Copy Set me up prompt">
-        <span>“Set me up”</span>
-        <span class="hint" id="copy-status">Copy</span>
-      </button>
-    </section>
+function destinationReplaced(name: string, target: string): StarterProjectError {
+  return new StarterProjectError(
+    `A folder named "${name}" already exists at that location.`,
+    'DESTINATION_EXISTS',
+    409,
+    { directory: true, path: target },
+  );
+}
 
-    <section class="section" aria-label="How this workspace grows">
-      <div class="section-head">
-        <h2>How it works</h2>
-      </div>
-      <div class="steps">
-        <article class="step-card">
-          <span class="step-num">1</span>
-          <h3>Shape it in Chat</h3>
-          <p>Tell your agent what you're working on and how you like to communicate. It updates your profile and standing rules for you.</p>
-        </article>
-        <article class="step-card">
-          <span class="step-num">2</span>
-          <h3>Add real material</h3>
-          <p>Drop past examples into <code>past-work/</code> or reference files into <code>context/</code>—Markdown, PDFs, Word docs, or spreadsheets.</p>
-        </article>
-        <article class="step-card">
-          <span class="step-num">3</span>
-          <h3>Make it yours</h3>
-          <p>Ask your agent to add repeatable steps in <code>workflows/</code> or turn this <code>index.html</code> into a live dashboard for your project.</p>
-        </article>
-      </div>
-    </section>
+function ancestorChain(
+  root: PublishedEntry,
+  relDir: string,
+  dirMap: Map<string, PublishedEntry>,
+): PublishedEntry[] {
+  const chain: PublishedEntry[] = [root];
+  const parts = relDir.split('/').filter(Boolean);
+  let prefix = '';
+  for (const part of parts) {
+    prefix = prefix ? `${prefix}/${part}` : part;
+    const entry = dirMap.get(prefix);
+    if (entry) chain.push(entry);
+  }
+  return chain;
+}
 
-    <section class="section" aria-label="Starter files">
-      <div class="section-head">
-        <h2>What's in this folder</h2>
-      </div>
-      <div class="files-grid">
-        <a class="file-card" href="AGENTS.md">
-          <div class="file-top">
-            <span class="file-path">AGENTS.md</span>
-            <span class="pill pill-blue">Guide</span>
-          </div>
-          <p class="file-desc">Working rules, how your agent keeps files organized, and your standing instructions. <code>CLAUDE.md</code> points here too.</p>
-        </a>
-        <a class="file-card" href="workflows/setup.md">
-          <div class="file-top">
-            <span class="file-path">workflows/setup.md</span>
-            <span class="pill pill-lavender">Workflow</span>
-          </div>
-          <p class="file-desc">The step-by-step setup flow your agent follows when you say “Set me up.”</p>
-        </a>
-        <a class="file-card" href="context/profile.md">
-          <div class="file-top">
-            <span class="file-path">context/profile.md</span>
-            <span class="pill pill-green">Context</span>
-          </div>
-          <p class="file-desc">Your background, working and writing style, and what to avoid. Updated automatically as you share preferences.</p>
-        </a>
-        <div class="file-card">
-          <div class="file-top">
-            <span class="file-path">context/work/ &amp; past-work/</span>
-            <span class="pill pill-amber">Folders</span>
-          </div>
-          <p class="file-desc">Organized notes on ongoing topics in <code>context/work/</code>, and real examples or finished work in <code>past-work/</code>.</p>
-        </div>
-      </div>
-    </section>
+async function copyStagedTreeExclusively(
+  sourceDir: string,
+  root: PublishedEntry,
+  dirMap: Map<string, PublishedEntry>,
+  targetRelDir: string,
+  projectName: string,
+  signal: AbortSignal,
+): Promise<void> {
+  if (signal.aborted) {
+    throw new StarterProjectError('Project creation was cancelled.', 'CREATE_CANCELLED', 499);
+  }
+  const onReplaced = () => destinationReplaced(projectName, root.path);
+  const parent = await ensurePublishedDirectoryPath(root, targetRelDir, dirMap, [], onReplaced);
+  const entries = await fs.promises.readdir(sourceDir, { withFileTypes: true });
+  for (const entry of entries) {
+    if (signal.aborted) {
+      throw new StarterProjectError('Project creation was cancelled.', 'CREATE_CANCELLED', 499);
+    }
+    const src = path.join(sourceDir, entry.name);
+    const nextRel = `${targetRelDir}/${entry.name}`;
+    if (entry.isDirectory()) {
+      await copyStagedTreeExclusively(src, root, dirMap, nextRel, projectName, signal);
+    } else if (entry.isFile()) {
+      await copyPublishedFile(
+        src,
+        path.join(parent.path, entry.name),
+        parent,
+        ancestorChain(root, targetRelDir, dirMap),
+        onReplaced,
+      );
+    }
+  }
+}
 
-    <footer class="foot">
-      This page is an ordinary local HTML file (<code>index.html</code>) rendered natively by StashBase—edit it directly or ask your agent to replace it anytime.
-    </footer>
-  </main>
-
-  <script>
-    (function () {
-      var btn = document.getElementById('copy-prompt');
-      var status = document.getElementById('copy-status');
-      if (!btn || !status) return;
-      var resetTimer = null;
-      btn.addEventListener('click', function () {
-        var text = 'Set me up';
-        var done = function () {
-          status.textContent = 'Copied';
-          if (resetTimer) clearTimeout(resetTimer);
-          resetTimer = setTimeout(function () { status.textContent = 'Copy'; }, 1600);
-        };
-        if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
-          navigator.clipboard.writeText(text).then(done, function () {
-            status.textContent = 'Say in Chat';
-          });
-        } else {
-          status.textContent = 'Say in Chat';
-        }
-      });
-    })();
-  </script>
-</body>
-</html>
-`;
+async function writeStagedBaseTemplate(
+  base: StagedBaseTemplate,
+  root: PublishedEntry,
+  dirMap: Map<string, PublishedEntry>,
+  projectName: string,
+  manifests: readonly ModuleManifest[],
+  signal: AbortSignal,
+  rel = '',
+): Promise<void> {
+  if (signal.aborted) {
+    throw new StarterProjectError('Project creation was cancelled.', 'CREATE_CANCELLED', 499);
+  }
+  const onReplaced = () => destinationReplaced(projectName, root.path);
+  const current = rel ? path.join(base.stagedDir, rel) : base.stagedDir;
+  const entries = await fs.promises.readdir(current, { withFileTypes: true });
+  for (const entry of entries) {
+    if (signal.aborted) {
+      throw new StarterProjectError('Project creation was cancelled.', 'CREATE_CANCELLED', 499);
+    }
+    const entryRel = rel ? `${rel}/${entry.name}` : entry.name;
+    const src = path.join(current, entry.name);
+    if (entry.isDirectory()) {
+      await ensurePublishedDirectoryPath(root, entryRel, dirMap, [], onReplaced);
+      await writeStagedBaseTemplate(base, root, dirMap, projectName, manifests, signal, entryRel);
+    } else if (entry.isFile()) {
+      const parent = rel
+        ? await ensurePublishedDirectoryPath(root, rel, dirMap, [], onReplaced)
+        : root;
+      const dst = path.join(parent.path, entry.name);
+      const chain = ancestorChain(root, rel, dirMap);
+      if (TEMPLATE_TEXT_EXTS.has(path.extname(entry.name).toLowerCase())) {
+        const raw = await fs.promises.readFile(src, 'utf8');
+        const rendered = renderBaseTemplateText(entryRel, raw, projectName, manifests);
+        await writePublishedFile(dst, rendered, parent, chain, onReplaced);
+      } else {
+        await copyPublishedFile(src, dst, parent, chain, onReplaced);
+      }
+    }
+  }
+  if (!rel) {
+    for (const emptyDir of base.manifest.emptyDirs ?? []) {
+      await ensurePublishedDirectoryPath(root, emptyDir, dirMap, [], onReplaced);
+    }
+  }
 }
 
 export async function createStarterProject(
-  input: { location?: string | undefined; name: string },
+  input: {
+    location?: string | undefined;
+    modules?: readonly string[] | undefined;
+    name: string;
+    signal?: AbortSignal | undefined;
+  },
   deps: StarterProjectDeps = productionDeps,
-): Promise<{ path: string }> {
+): Promise<{ path: string; modules: readonly string[] }> {
+  const signal = input.signal ?? new AbortController().signal;
   const trimmed = input.name.trim();
   const nameIssue = validateFolderName(trimmed);
   if (nameIssue) {
     throw new StarterProjectError(`Invalid project name: ${nameIssue}`, 'INVALID_FOLDER_NAME', 400);
   }
+
+  const moduleIds = Array.from(new Set((input.modules ?? []).map((id) => id.trim()).filter(Boolean)));
 
   const defaultHome = filesystemPath.absolute(deps.folderHome());
   let parent: string;
@@ -608,65 +478,173 @@ export async function createStarterProject(
   const target = filesystemPath.join(parent, trimmed);
   await deps.assertAvailable(target);
 
-  try {
-    await fs.promises.mkdir(target);
-  } catch (err: unknown) {
-    if ((err as NodeJS.ErrnoException)?.code === 'EEXIST') {
-      const existing = await fs.promises.stat(target).catch(() => null);
-      throw new StarterProjectError(
-        `A folder named "${trimmed}" already exists at that location.`,
-        'DESTINATION_EXISTS',
-        409,
-        { directory: existing?.isDirectory() ?? false, path: target },
-      );
-    }
+  // Check existence before downloading any templates so conflicts fail fast.
+  const existingBefore = await fs.promises.stat(target).catch(() => null);
+  if (existingBefore) {
     throw new StarterProjectError(
-      `Could not create the project folder: ${errorMessage(err)}`,
-      'CREATE_FAILED',
-      500,
+      `A folder named "${trimmed}" already exists at that location.`,
+      'DESTINATION_EXISTS',
+      409,
+      { directory: existingBefore.isDirectory(), path: target },
     );
   }
 
-  let createdStat: fs.Stats | undefined;
+  let stagingRoot: string | null = null;
+  let stagedBase: StagedBaseTemplate | null = null;
+  let stagedModules: StagedProjectModule[] = [];
   try {
-    createdStat = await fs.promises.lstat(target);
-    await fs.promises.mkdir(path.join(target, 'workflows'), { recursive: true });
-    await fs.promises.mkdir(path.join(target, 'context', 'work'), { recursive: true });
-    await fs.promises.mkdir(path.join(target, 'past-work'), { recursive: true });
-
-    const files: Array<[string, string]> = [
-      ['AGENTS.md', starterAgentsMd(trimmed)],
-      ['CLAUDE.md', STARTER_CLAUDE_MD],
-      ['context/profile.md', STARTER_PROFILE_MD],
-      ['workflows/setup.md', STARTER_SETUP_MD],
-      ['index.html', starterIndexHtml(trimmed)],
-    ];
-    for (const [rel, content] of files) {
-      await fs.promises.writeFile(path.join(target, rel), content, { encoding: 'utf8', flag: 'wx' });
-    }
-
-    await deps.register(target);
-  } catch (err: unknown) {
+    stagingRoot = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'stashbase-modules-'));
+    const batch = new AbortController();
+    const forwardAbort = () => batch.abort(signal.reason);
+    if (signal.aborted) batch.abort(signal.reason);
+    else signal.addEventListener('abort', forwardAbort, { once: true });
+    let firstAcquireError: unknown = null;
+    const noteAcquireFailure = (err: unknown) => {
+      if (!firstAcquireError) firstAcquireError = err;
+      if (!batch.signal.aborted) batch.abort(err);
+    };
     try {
-      const current = await fs.promises.lstat(target);
-      if (
-        createdStat?.isDirectory() &&
-        current.isDirectory() &&
-        createdStat.ino !== 0 &&
-        current.dev === createdStat.dev &&
-        current.ino === createdStat.ino
-      ) {
-        await fs.promises.rm(target, { force: true, recursive: true });
+      const basePromise = Promise.resolve()
+        .then(() => deps.acquireBaseTemplate(stagingRoot!, batch.signal))
+        .catch((err: unknown) => {
+          noteAcquireFailure(err);
+          throw err;
+        });
+      const modulesPromise = (
+        moduleIds.length > 0
+          ? Promise.resolve().then(() => deps.acquireModules(moduleIds, stagingRoot!, batch.signal))
+          : Promise.resolve([] as StagedProjectModule[])
+      ).catch((err: unknown) => {
+        noteAcquireFailure(err);
+        throw err;
+      });
+      const [baseSettled, modulesSettled] = await Promise.allSettled([basePromise, modulesPromise]);
+      if (signal.aborted) {
+        throw new StarterProjectError('Project creation was cancelled.', 'CREATE_CANCELLED', 499);
       }
-    } catch {
-      /* Preserve folders whose identity cannot be verified. */
+      if (firstAcquireError) throw firstAcquireError;
+      if (baseSettled.status === 'rejected') throw baseSettled.reason;
+      if (modulesSettled.status === 'rejected') throw modulesSettled.reason;
+      stagedBase = baseSettled.value;
+      stagedModules = modulesSettled.value;
+    } catch (err: unknown) {
+      if (err instanceof StarterProjectError) throw err;
+      if (err instanceof ModuleAcquisitionError) {
+        throw new StarterProjectError(err.message, err.code, err.status);
+      }
+      throw new StarterProjectError(
+        `Could not download the selected modules: ${errorMessage(err)}`,
+        'MODULE_DOWNLOAD_FAILED',
+        502,
+      );
+    } finally {
+      signal.removeEventListener('abort', forwardAbort);
     }
-    if (err instanceof StarterProjectError) throw err;
-    throw new StarterProjectError(
-      `Could not create the project folder: ${errorMessage(err)}`,
-      'CREATE_FAILED',
-      500,
-    );
+
+    const usedDirs = new Set<string>();
+    for (const mod of stagedModules) {
+      const dirIssue = moduleDirIssue(mod.manifest.dir);
+      if (dirIssue) {
+        throw new StarterProjectError(
+          `Module "${mod.manifest.id}" cannot use folder "${mod.manifest.dir}": ${dirIssue}`,
+          'MODULE_CONFLICT',
+          400,
+        );
+      }
+      const key = mod.manifest.dir.toLowerCase();
+      if (usedDirs.has(key)) {
+        throw new StarterProjectError(
+          `Selected modules both use the folder "${mod.manifest.dir}".`,
+          'MODULE_CONFLICT',
+          400,
+        );
+      }
+      usedDirs.add(key);
+    }
+
+    if (signal.aborted) {
+      throw new StarterProjectError('Project creation was cancelled.', 'CREATE_CANCELLED', 499);
+    }
+
+    const onReplaced = () => destinationReplaced(trimmed, target);
+    let root: PublishedEntry;
+    try {
+      root = await createPublishedDirectory(target, undefined, [], onReplaced);
+    } catch (err: unknown) {
+      if ((err as NodeJS.ErrnoException)?.code === 'EEXIST') {
+        const existing = await fs.promises.stat(target).catch(() => null);
+        throw new StarterProjectError(
+          `A folder named "${trimmed}" already exists at that location.`,
+          'DESTINATION_EXISTS',
+          409,
+          { directory: existing?.isDirectory() ?? false, path: target },
+        );
+      }
+      throw new StarterProjectError(
+        `Could not create the project folder: ${errorMessage(err)}`,
+        'CREATE_FAILED',
+        500,
+      );
+    }
+
+    const dirMap = new Map<string, PublishedEntry>();
+    try {
+      const manifests = stagedModules.map((mod) => mod.manifest);
+
+      if (stagedBase) {
+        await writeStagedBaseTemplate(stagedBase, root, dirMap, trimmed, manifests, signal);
+      } else {
+        const workflowsDir = await ensurePublishedDirectoryPath(root, 'workflows', dirMap, [], onReplaced);
+        const contextDir = await ensurePublishedDirectoryPath(root, 'context', dirMap, [], onReplaced);
+        await writePublishedFile(path.join(root.path, 'AGENTS.md'), starterAgentsMd(trimmed, manifests), root, [root], onReplaced);
+        await writePublishedFile(path.join(root.path, 'CLAUDE.md'), STARTER_CLAUDE_MD, root, [root], onReplaced);
+        await writePublishedFile(path.join(root.path, 'README.md'), starterReadmeMd(trimmed, manifests), root, [root], onReplaced);
+        await writePublishedFile(path.join(contextDir.path, 'me.md'), STARTER_ME_MD, contextDir, [root, contextDir], onReplaced);
+        await writePublishedFile(path.join(workflowsDir.path, 'setup.md'), starterSetupMd(manifests), workflowsDir, [root, workflowsDir], onReplaced);
+      }
+
+      const baseShortcuts = stagedBase?.manifest.shortcuts ?? DEFAULT_BASE_SHORTCUTS;
+      const shortcutsJson = buildMergedShortcutsJson(baseShortcuts, manifests);
+      if (shortcutsJson) {
+        await writePublishedFile(path.join(root.path, SHORTCUTS_FILE_NAME), shortcutsJson, root, [root], onReplaced);
+      }
+
+      const schedulesJson = buildMergedSchedulesJson(manifests);
+      if (schedulesJson) {
+        await writePublishedFile(path.join(root.path, '.schedules.json'), schedulesJson, root, [root], onReplaced);
+      }
+
+      for (const mod of stagedModules) {
+        await copyStagedTreeExclusively(mod.stagedDir, root, dirMap, mod.manifest.dir, trimmed, signal);
+      }
+
+      if (signal.aborted) {
+        throw new StarterProjectError('Project creation was cancelled.', 'CREATE_CANCELLED', 499);
+      }
+
+      await deps.register(target);
+    } catch (err: unknown) {
+      await rollbackPublishedEntry(root);
+      if (await publishedPathExists(target)) {
+        throw new StarterProjectError(
+          'Some files were kept after project creation failed.',
+          'CREATE_INCOMPLETE',
+          500,
+          undefined,
+          target,
+        );
+      }
+      if (err instanceof StarterProjectError) throw err;
+      throw new StarterProjectError(
+        `Could not create the project folder: ${errorMessage(err)}`,
+        'CREATE_FAILED',
+        500,
+      );
+    }
+  } finally {
+    if (stagingRoot) {
+      await fs.promises.rm(stagingRoot, { force: true, recursive: true }).catch(() => {});
+    }
   }
 
   try {
@@ -679,5 +657,5 @@ export async function createStarterProject(
     .then(() => deps.syncFolder(target))
     .catch((err: unknown) => log.warn(`createStarterProject: background sync failed for ${target}:`, err));
 
-  return { path: target };
+  return { path: target, modules: moduleIds };
 }

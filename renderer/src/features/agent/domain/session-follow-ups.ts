@@ -38,6 +38,13 @@ export function transitionFollowUp(
 ): AgentSessionState {
   switch (action.kind) {
     case 'steer-sent':
+      if (action.fromQueue) {
+        return {
+          ...state,
+          queuedPrompts: state.queuedPrompts.filter((item) => item.id !== action.prompt.id),
+          steers: [...state.steers, action.prompt],
+        };
+      }
       return {
         ...state,
         context: [],

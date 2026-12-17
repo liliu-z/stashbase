@@ -7,6 +7,7 @@
 
 import { motion } from 'framer-motion';
 
+import { useShape } from '@/lib/shape-context';
 import { useSize } from '@/lib/size-context';
 import { spring } from '@/lib/springs';
 import { useMotionTier } from '@/lib/use-motion-tier';
@@ -15,13 +16,14 @@ import { cn } from '@/lib/utils';
 const THUMB_OFFSET = 2;
 
 export function MenuItemSwitch({ on, className }: { on: boolean; className?: string }) {
+  const shape = useShape();
   const m = useSize().switchGeometry;
   const slide = useMotionTier(spring.moderate);
   const travel = m.trackWidth - m.thumbSize - THUMB_OFFSET * 2;
   return (
     <span
       aria-hidden="true"
-      className={cn('relative shrink-0 rounded-full transition-colors duration-fast', className)}
+      className={cn('relative shrink-0 transition-colors duration-fast', shape.circle, className)}
       style={{
         width: m.trackWidth,
         height: m.trackHeight,
@@ -30,7 +32,7 @@ export function MenuItemSwitch({ on, className }: { on: boolean; className?: str
     >
       <motion.span
         animate={{ x: on ? THUMB_OFFSET + travel : THUMB_OFFSET }}
-        className="absolute left-0 block rounded-full bg-white shadow-sm"
+        className={cn('absolute left-0 block bg-white shadow-surface-2', shape.circle)}
         initial={false}
         style={{ top: THUMB_OFFSET, width: m.thumbSize, height: m.thumbSize }}
         transition={slide}

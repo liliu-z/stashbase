@@ -2,7 +2,6 @@
 import type { ProjectOperations } from '../server/project-operations/index.ts';
 import { ProjectOperationError } from '../server/project-operations/errors.ts';
 import { AGENT_SESSION_ID_HEADER } from '../server/agent-session-registry.ts';
-import { attachWriteDiagnosticErrorIds } from '../server/write-diagnostic-context.ts';
 
 export function createHttpProjectOperations(
   webBase: string,
@@ -30,20 +29,19 @@ export function createHttpProjectOperations(
     }
     if (response.ok) return response.json() as Promise<T>;
     const detail = await response.json().catch(() => ({})) as { error?: unknown; code?: unknown };
-    const error = new ProjectOperationError(
+    throw new ProjectOperationError(
       typeof detail.error === 'string' ? detail.error : `StashBase request failed: ${response.status}`,
       response.status,
       typeof detail.code === 'string' ? detail.code : undefined,
     );
-    attachWriteDiagnosticErrorIds(error, { operation_id: response.headers.get('x-stashbase-operation-id'), diagnostic_id: response.headers.get('x-stashbase-diagnostic-id') });
-    throw error;
   };
   const pathQuery = (path: unknown) => `path=${encodeURIComponent(typeof path === 'string' ? path : '')}`;
   return {
     info: () => json(`${webBase}/api/project/info`, { headers: headers() }),
-    search: ({ query, topK, folder, pathPrefix, types, caseStrict, wholeWord }) =>
+    search: ({ query, topK, folder, pathPrefix, types, caseStrict, wholeWord }, signal) =>
       json(`${webBase}/api/project/search`, {
         method: 'POST', headers: headers({ 'content-type': 'application/json' }),
+        signal,
         body: JSON.stringify({
           query,
           top_k: topK,
@@ -54,8 +52,9 @@ export function createHttpProjectOperations(
           ...(wholeWord ? { whole_word: true } : {}),
         }),
       }),
-    keywordSearch: ({ query, caseStrict, wholeWord, folder, pathPrefix }) => json(`${webBase}/api/project/keyword-search`, {
+    keywordSearch: ({ query, caseStrict, wholeWord, folder, pathPrefix }, signal) => json(`${webBase}/api/project/keyword-search`, {
       method: 'POST', headers: headers({ 'content-type': 'application/json' }),
+      signal,
       body: JSON.stringify({
         query,
         case_strict: caseStrict === true,
@@ -63,10 +62,6 @@ export function createHttpProjectOperations(
         ...(folder ? { folder } : {}),
         ...(pathPrefix ? { path_prefix: pathPrefix } : {}),
       }),
-    }),
-    reindex: ({ folder } = {}, signal) => json(`${webBase}/api/project/reindex`, {
-      method: 'POST', headers: headers({ 'content-type': 'application/json' }), body: JSON.stringify(folder ? { folder } : {}),
-      signal,
     }),
     createProject: ({ name, location }) => json(`${webBase}/api/project/create-project`, {
       method: 'POST', headers: headers({ 'content-type': 'application/json' }),
@@ -78,12 +73,20 @@ export function createHttpProjectOperations(
     }),
     read: (path, range, signal) => json(
       `${webBase}/api/project/file?${pathQuery(path)}`
+        + (range?.sheet != null && range.range != null ? '&' + new URLSearchParams({ sheet: range.sheet, range: range.range }) : '')
         + (range?.offset != null ? `&offset=${range.offset}` : '')
         + (range?.limit != null ? `&limit=${range.limit}` : ''),
       { headers: headers(), signal },
     ),
-    write: ({ path, content, baseVersion }) => json(`${webBase}/api/project/file`, {
-      method: 'PUT', headers: headers({ 'content-type': 'application/json' }), body: JSON.stringify({ path, content, ...(typeof baseVersion === 'string' ? { baseVersion } : {}) }),
+    write: ({ path, content, baseVersion, overwrite }) => json(`${webBase}/api/project/file`, {
+      method: 'PUT',
+      headers: headers({ 'content-type': 'application/json' }),
+      body: JSON.stringify({
+        path,
+        content,
+        ...(typeof baseVersion === 'string' ? { baseVersion } : {}),
+        ...(overwrite === true ? { overwrite: true } : {}),
+      }),
     }),
     edit: ({ path, oldText, newText, replaceAll, baseVersion }) => json(`${webBase}/api/project/file/edit`, {
       method: 'POST', headers: headers({ 'content-type': 'application/json' }),

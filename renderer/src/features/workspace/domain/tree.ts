@@ -4,7 +4,11 @@
  * keyboard move relies on. Format vocabulary comes from the cross-process
  * `ViewerFormat`, so the listing wire and the tree cannot drift.
  */
-import type { ViewerFormat } from '@/contracts/file-formats';
+import {
+  fileCapabilitiesForPath,
+  isSearchableProjectFile,
+  type ViewerFormat,
+} from '@/contracts/file-formats';
 import { basePathName, parentPathOf } from '@/shared/utils/file-path';
 import { listNavigationTarget } from '@/shared/utils/list-cursor';
 
@@ -196,6 +200,17 @@ export function folderIsRestricted(folder: WorkspaceFolder): boolean {
 
 export function fileIsRestricted(file: WorkspaceFile): boolean {
   return file.availability === 'unreadable' || file.kind !== 'regular';
+}
+
+/** Generic previews also cover searchable formats with their own sidebar icons. */
+export function treeFileFormat(file: WorkspaceFile): ViewerFormat | 'spreadsheet' | 'subtitle' {
+  if (file.format !== 'generic') return file.format;
+  const id = fileCapabilitiesForPath(file.path)?.id;
+  return id === 'spreadsheet' || id === 'subtitle' ? id : file.format;
+}
+
+export function fileExcludedFromSearch(file: WorkspaceFile): boolean {
+  return file.format === 'generic' && !isSearchableProjectFile(file.path, file.format);
 }
 
 export function visibleTree(nodes: TreeNode[], expanded: ExpandedFolders): TreeRow[] {

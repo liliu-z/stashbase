@@ -196,7 +196,7 @@ module.exports = {
       },
       to: {
         path: '^shared/',
-        pathNot: ['^shared/protocols/', '^shared/(?:file-formats|appearance-themes)[.]ts$'],
+        pathNot: ['^shared/protocols/', '^shared/(?:file-formats|file-match|mention-tokens|appearance-themes)[.]ts$'],
       },
     },
     {
@@ -214,7 +214,7 @@ module.exports = {
           '^renderer/src/features/[^/]+/domain/',
         ],
       },
-      to: { path: '^shared/(?:file-formats|appearance-themes)[.]ts$' },
+      to: { path: '^shared/(?:file-formats|file-match|mention-tokens|appearance-themes)[.]ts$' },
     },
     {
       name: 'renderer-does-not-import-implementation-trees',

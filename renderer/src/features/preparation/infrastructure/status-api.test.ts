@@ -11,19 +11,11 @@ const wire = {
   conversionRevision: 3,
   conversionVersions: {},
   folder: '/project/research',
-  indexReady: true,
-  indexWarning: { at: '2026-09-09T00:00:00.000Z', message: 'daemon restarted' },
-  indexed: 2,
-  orphaned: [],
-  orphanedCount: 0,
-  pending: [],
+  indexWarning: { at: '2026-09-09T00:00:00.000Z', message: '1 folder(s) could not be read' },
   pendingConversions: ['a.pdf'],
-  pendingCount: 0,
   preparationFailures: [],
   total: 5,
   treeVersion: 9,
-  upToDate: false,
-  visibleIndexingSettled: true,
 };
 
 describe('preparation status API', () => {
@@ -37,10 +29,10 @@ describe('preparation status API', () => {
       expect.objectContaining({ path: '/api/index-status?folder=%2Fproject%2Fresearch' }),
     );
     expect(status.conversionProgress['a.pdf']?.phase).toBe('queued');
-    expect(status.indexSettled).toBe(true);
+    expect(status.total).toBe(5);
     expect(status.indexWarning).toEqual({
       at: '2026-09-09T00:00:00.000Z',
-      sentence: 'daemon restarted',
+      sentence: '1 folder(s) could not be read',
     });
   });
 

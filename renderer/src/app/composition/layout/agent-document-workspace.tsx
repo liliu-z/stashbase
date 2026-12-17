@@ -116,20 +116,15 @@ export function AgentDocumentWorkspace({
   // the sweep is named rather than a flag. A documents sweep starts or ends at
   // a zero-wide slot, which is not a width the page can be read at; a Chat
   // sweep moves the seam between two widths that are.
-  const previousDocuments = useRef(hasDocuments);
-  const previousChat = useRef(chatShown);
-  const documentsFlipped = previousDocuments.current !== hasDocuments;
-  const chatFlipped = previousChat.current !== chatShown;
-  const flipped = documentsFlipped || chatFlipped;
-  const animates = !reduceMotion && rowWidth !== null;
+  const [prevPanels, setPrevPanels] = useState({ chatShown, hasDocuments });
   const [settleHold, setSettleHold] = useState<Sweep>('none');
-  useLayoutEffect(() => {
-    if (!flipped) return;
-    previousDocuments.current = hasDocuments;
-    previousChat.current = chatShown;
+  const animates = !reduceMotion && rowWidth !== null;
+  if (prevPanels.hasDocuments !== hasDocuments || prevPanels.chatShown !== chatShown) {
+    const documentsFlipped = prevPanels.hasDocuments !== hasDocuments;
+    setPrevPanels({ chatShown, hasDocuments });
     if (animates) setSettleHold(documentsFlipped ? 'documents' : 'chat');
-  }, [animates, chatShown, documentsFlipped, flipped, hasDocuments]);
-  const sweep: Sweep = flipped && animates ? (documentsFlipped ? 'documents' : 'chat') : settleHold;
+  }
+  const sweep: Sweep = settleHold;
   const settling = sweep !== 'none';
 
   const agentWidth = hasDocuments

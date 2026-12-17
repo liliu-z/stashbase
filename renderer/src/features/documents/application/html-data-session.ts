@@ -66,10 +66,11 @@ export function createHtmlDataSession({
   const watch = (document: DocumentRuntime) => {
     if (store.getState().document === document) return;
     unsubscribe?.();
-    unsubscribe = document.store.subscribe(({ editor, mutationPending }) => {
+    unsubscribe = document.store.subscribe(({ editor, mutationPending, releasePending }) => {
       if (
         acceptingLoad ||
         mutationPending ||
+        releasePending ||
         document.signal.aborted ||
         !sameSource(document.scope.source, source) ||
         !editor ||
@@ -89,7 +90,11 @@ export function createHtmlDataSession({
     });
   };
   const assertOwner = () => {
-    if (!owner.accept(ownerScope, () => undefined) || owner.store.getState().mutationPending)
+    if (
+      !owner.accept(ownerScope, () => undefined) ||
+      owner.store.getState().mutationPending ||
+      owner.store.getState().releasePending
+    )
       throw new HtmlDataError(
         'rejected',
         'The form was closed or moved. Reopen it before editing data.',
@@ -108,7 +113,7 @@ export function createHtmlDataSession({
     )
       throw new HtmlDataError('rejected', 'Load the form data again before editing.');
     document.settleEdits();
-    if (document.store.getState().mutationPending)
+    if (document.store.getState().mutationPending || document.store.getState().releasePending)
       throw new HtmlDataError('rejected', 'The data file is being moved or deleted.');
     return document;
   };

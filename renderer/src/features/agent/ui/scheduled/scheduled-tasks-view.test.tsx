@@ -132,7 +132,22 @@ function setup(initial: ProjectSchedule = busy, overrides: Partial<ScheduledTask
       };
       return schedule;
     }),
-    settle: vi.fn(async () => undefined),
+    stopRun: vi.fn(async (_folder, taskId, runId) => {
+      schedule = {
+        ...schedule,
+        tasks: schedule.tasks.map((entry) =>
+          entry.id === taskId
+            ? {
+                ...entry,
+                runs: entry.runs.map((item) =>
+                  item.runId === runId ? { ...item, reason: null, status: 'stopped' } : item,
+                ),
+              }
+            : entry,
+        ),
+      };
+      return schedule;
+    }),
     ...overrides,
   };
   let id = 0;
@@ -180,10 +195,11 @@ describe('ScheduledTasksView', () => {
 
     expect(within(brief).getByText(/^Every day at 8:00\sAM · Claude$/u)).not.toBeNull();
     expect(within(brief).getByText(/^Next run (today|tomorrow) at /u)).not.toBeNull();
-    expect(within(brief).getByText('Started')).not.toBeNull();
-    expect(within(brief).getByText('Open its chat to see how it ended.')).not.toBeNull();
+    expect(within(brief).getByText('Running')).not.toBeNull();
+    expect(within(brief).getByRole('button', { name: 'Stop' })).not.toBeNull();
+    expect(within(brief).queryByRole('button', { name: 'Run now' })).toBeNull();
     expect(within(weekly).getByText('Off. Switch it on to run every day.')).not.toBeNull();
-    expect(within(weekly).getByText('Did not run')).not.toBeNull();
+    expect(within(weekly).getByText('Failed')).not.toBeNull();
     expect(
       within(weekly).getByText('Sign in to use the StashBase Agent, then run this task again.'),
     ).not.toBeNull();
@@ -198,6 +214,16 @@ describe('ScheduledTasksView', () => {
     await userEvent.click(within(weekly).getByRole('button', { name: 'Run now' }));
     expect(port.runNow).toHaveBeenCalledWith(FOLDER, 'weekly');
 
+    await userEvent.click(within(brief).getByRole('button', { name: 'Stop' }));
+    expect(port.stopRun).toHaveBeenCalledWith(
+      FOLDER,
+      'daily-brief',
+      'run-2',
+      expect.any(AbortSignal),
+    );
+    await waitFor(() => expect(within(brief).getByText('Stopped')).not.toBeNull());
+    expect(within(brief).queryByText('Failed')).toBeNull();
+
     await userEvent.click(within(brief).getByRole('button', { name: 'Open chat' }));
     expect(restore).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -209,51 +235,50 @@ describe('ScheduledTasksView', () => {
     );
   });
 
-  it('lists every run with the start of its reply, and reads a held chat live', async () => {
-    const { runtime } = setup();
+  it('keeps Run history collapsed by default and expands to list every run', async () => {
+    setup();
+    await row('Daily brief');
+    expect(screen.queryByRole('list', { name: 'Run history' })).toBeNull();
+    await userEvent.click(screen.getByRole('button', { name: 'Run history (3)' }));
     const history = await screen.findByRole('list', { name: 'Run history' });
     await within(history).findByText('Saved briefs/oct-15.md with three open threads.');
     const lines = within(history).getAllByRole('listitem');
     expect(lines.map((line) => line.textContent)).toEqual([
-      expect.stringContaining('Daily brief'),
-      expect.stringContaining('Did not run'),
+      expect.stringContaining('Running'),
+      expect.stringContaining('Failed'),
       expect.stringContaining('Finished'),
     ]);
     expect(
       within(history).getByText('Saved briefs/oct-15.md with three open threads.').tagName,
     ).toBe('BLOCKQUOTE');
-
-    // The window holds the sent run's chat, which is waiting for approval.
-    runtime.store.setState((state) => {
-      const [first] = state.tabs;
-      if (!first) throw new Error('No chat tab');
-      const held = {
-        ...first,
-        id: 'chat-9',
-        nativeSessionId: 'native-7',
-        status: 'Waiting for approval',
-      };
-      return { ...state, tabs: [...state.tabs, held] };
-    });
-    expect(
-      await within(await row('Daily brief')).findByText('Waiting for your approval'),
-    ).not.toBeNull();
   });
 
-  it('is a list even with no tasks, and writes a new task in the same page', async () => {
+  it('is a list even with no tasks, states Turbo mode at the top, and writes a new task in the same page', async () => {
     const { port } = setup({ folderPath: FOLDER, problem: null, tasks: [], version: null });
     const list = await screen.findByRole('list', { name: 'Scheduled tasks' });
+    expect(
+      screen.getByText(
+        'Tasks run in Turbo mode without asking for approval. StashBase must be open for scheduled runs.',
+      ),
+    ).not.toBeNull();
     expect(await within(list).findByText(/^No tasks yet\./u)).not.toBeNull();
+    await userEvent.click(screen.getByRole('button', { name: 'Run history' }));
     expect(screen.getByText(/^No runs yet\./u)).not.toBeNull();
 
     await userEvent.click(screen.getByRole('button', { name: 'New task' }));
-    await userEvent.type(screen.getByLabelText('Name'), 'Weekly review');
     fireEvent.change(screen.getByLabelText('Every day at'), { target: { value: '09:30' } });
     const field = screen.getByRole('textbox', { name: 'What to do' });
     typeInto(field, '@brief');
     await screen.findByRole('option', { name: /brief\.md/u });
     pressKey(field, 'Enter');
-    await userEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await userEvent.click(screen.getByRole('button', { name: 'More options' }));
+    await userEvent.type(screen.getByLabelText('Name'), 'Weekly review');
+    expect(
+      screen.getByText(
+        'Starts a new chat in this project every day in Turbo mode, without asking for approval.',
+      ),
+    ).not.toBeNull();
+    await userEvent.click(screen.getByRole('button', { name: 'Save & enable' }));
 
     await waitFor(() =>
       expect(port.save).toHaveBeenCalledWith(
@@ -269,7 +294,37 @@ describe('ScheduledTasksView', () => {
         expect.any(AbortSignal),
       ),
     );
+    expect(port.setEnabled).toHaveBeenCalledWith(
+      FOLDER,
+      'weekly-review',
+      true,
+      expect.any(AbortSignal),
+    );
     expect(await row('Weekly review')).not.toBeNull();
+  });
+
+  it('allows saving a new task without enabling it', async () => {
+    const { port } = setup({ folderPath: FOLDER, problem: null, tasks: [], version: null });
+    await screen.findByRole('list', { name: 'Scheduled tasks' });
+
+    await userEvent.click(screen.getByRole('button', { name: 'New task' }));
+    const field = screen.getByRole('textbox', { name: 'What to do' });
+    typeInto(field, 'Summarize notes');
+    await userEvent.click(screen.getByRole('button', { name: 'Save without enabling' }));
+
+    await waitFor(() =>
+      expect(port.save).toHaveBeenCalledWith(
+        FOLDER,
+        null,
+        expect.objectContaining({
+          name: 'Summarize notes',
+          prompt: 'Summarize notes',
+        }),
+        expect.any(AbortSignal),
+      ),
+    );
+    expect(port.setEnabled).not.toHaveBeenCalled();
+    expect(await row('Summarize notes')).not.toBeNull();
   });
 
   it('says which days a task missed, with no chat to open and Run now still there', async () => {
@@ -306,6 +361,7 @@ describe('ScheduledTasksView', () => {
   it('names following the project apart from always using one Agent', async () => {
     setup({ folderPath: FOLDER, problem: null, tasks: [], version: null });
     await userEvent.click(await screen.findByRole('button', { name: 'New task' }));
+    await userEvent.click(screen.getByRole('button', { name: 'More options' }));
     const agent = screen.getByRole('combobox', { name: 'Agent' });
     expect(agent.textContent).toBe('Follow this project (now StashBase Agent)');
     await userEvent.click(agent);
@@ -347,5 +403,33 @@ describe('ScheduledTasksView', () => {
 
     expect(await screen.findByText(/The task file changed while you were editing/u)).not.toBeNull();
     expect(screen.getByLabelText('Name')).toHaveProperty('value', 'Morning brief');
+  });
+
+  it('preserves unsaved edits across Back and lets the reader discard changes explicitly', async () => {
+    setup();
+    await userEvent.click(await screen.findByRole('button', { name: 'Weekly' }));
+    expect(screen.queryByRole('button', { name: 'Discard changes' })).toBeNull();
+
+    const field = screen.getByRole('textbox', { name: 'What to do' });
+    typeInto(field, 'Include a short checklist.');
+    expect(screen.getByRole('button', { name: 'Discard changes' })).not.toBeNull();
+
+    await userEvent.click(screen.getByRole('button', { name: 'Back' }));
+    const weekly = await row('Weekly');
+    expect(within(weekly).getByText('Draft')).not.toBeNull();
+
+    await userEvent.click(within(weekly).getByRole('button', { name: 'Weekly' }));
+    expect(screen.getByRole('textbox', { name: 'What to do' }).textContent).toContain(
+      'Include a short checklist.',
+    );
+
+    await userEvent.click(screen.getByRole('button', { name: 'Discard changes' }));
+    const cleared = await row('Weekly');
+    expect(within(cleared).queryByText('Draft')).toBeNull();
+
+    await userEvent.click(within(cleared).getByRole('button', { name: 'Weekly' }));
+    expect(screen.getByRole('textbox', { name: 'What to do' }).textContent).not.toContain(
+      'Include a short checklist.',
+    );
   });
 });

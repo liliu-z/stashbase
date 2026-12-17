@@ -35,6 +35,7 @@ import { fromMarkdown } from 'mdast-util-from-markdown';
 import { decodeHTMLAttribute } from 'entities';
 import { Parser } from 'htmlparser2';
 import { decodeString } from 'micromark-util-decode-string';
+import { replaceMentionTokens } from '../shared/mention-tokens.ts';
 import { detectFormat } from './format.ts';
 import { listFilesAsync } from './file-listing.ts';
 import { logger, errorMessage } from './log.ts';
@@ -55,9 +56,7 @@ export interface RenameEntry {
 }
 
 interface CascadeResult {
-  /** Files whose contents were rewritten + saved to disk. Caller is
-   *  responsible for re-indexing — `indexer.upsertFile` per entry, or
-   *  bundled into whatever follow-up sync the route runs. */
+  /** Files whose contents were rewritten + saved to disk. */
   updated: Array<{ name: string; changes: number }>;
   /** Files that failed to read / write. */
   failed: Array<{ name: string; error: string }>;
@@ -433,7 +432,78 @@ export async function planRenameLinksAsync(renames: RenameEntry[], skipped: stri
       else if (result.value) out.push(result.value);
     }
   }
+  const schedulePlan = await planScheduledTaskRenamesAsync(renames);
+  if (schedulePlan) out.push(schedulePlan);
   return out;
+}
+
+/** Update structured `files[]` references (and exact `@path` mention tokens)
+ *  inside `.schedules.json` when a referenced file or folder is moved/renamed.
+ *  Preserves all unknown fields and leaves natural-language prose untouched. */
+async function planScheduledTaskRenamesAsync(renames: RenameEntry[]): Promise<PlanEntry | null> {
+  let snapshot: Awaited<ReturnType<typeof readTextSnapshotAsync>>;
+  try {
+    snapshot = await readTextSnapshotAsync('.schedules.json');
+  } catch {
+    return null;
+  }
+  if (!snapshot) return null;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(snapshot.content);
+  } catch {
+    return null;
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
+  const tasks = (parsed as { tasks?: unknown }).tasks;
+  if (!Array.isArray(tasks)) return null;
+
+  const directFileRenames = new Map<string, string>();
+  for (const entry of renames) {
+    if (entry.kind === 'file' && entry.old !== entry.new) {
+      directFileRenames.set(entry.old, entry.new);
+    }
+  }
+
+  let changes = 0;
+  for (const task of tasks) {
+    if (!task || typeof task !== 'object' || Array.isArray(task)) continue;
+    const record = task as { files?: unknown; prompt?: unknown };
+    const promptRenames = new Map(directFileRenames);
+    let taskFileChanged = false;
+    if (Array.isArray(record.files)) {
+      const updatedFiles: unknown[] = [];
+      for (const entry of record.files) {
+        if (typeof entry !== 'string') {
+          updatedFiles.push(entry);
+          continue;
+        }
+        const next = applyRenameForward(entry, renames);
+        if (next !== entry) {
+          changes += 1;
+          taskFileChanged = true;
+          promptRenames.set(entry, next);
+        }
+        updatedFiles.push(next);
+      }
+      record.files = updatedFiles;
+    }
+    if (typeof record.prompt === 'string' && promptRenames.size > 0) {
+      const nextPrompt = replaceMentionTokens(record.prompt, promptRenames);
+      if (nextPrompt !== record.prompt) {
+        record.prompt = nextPrompt;
+        if (!taskFileChanged) changes += 1;
+      }
+    }
+  }
+  if (changes === 0) return null;
+  return {
+    fromName: '.schedules.json',
+    toName: '.schedules.json',
+    newContent: `${JSON.stringify(parsed, null, 2)}\n`,
+    changes,
+    baseVersion: snapshot.version,
+  };
 }
 
 export async function applyRenamePlanAsync(plan: PlanEntry[], stopOnFailure = false): Promise<AppliedRenamePlanAsync> {

@@ -33,6 +33,19 @@ describe('Agent file changes', () => {
       },
     ]);
     expect(
+      fileChangesForTool('Edit', {
+        filePath: '/project/Research/notes.md',
+        newString: 'after',
+        oldString: 'before',
+      }),
+    ).toEqual([
+      {
+        action: 'edited',
+        path: '/project/Research/notes.md',
+        text: { after: 'after', before: 'before', extent: 'fragment' },
+      },
+    ]);
+    expect(
       fileChangesForTool('MultiEdit', {
         edits: [
           { new_string: '2', old_string: '1' },

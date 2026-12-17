@@ -1,15 +1,27 @@
+/** HTTP adapter for project file/folder imports: multipart upload, naming
+ *  conflict preflight, and desktop local-path inspection and disk copy. */
 import {
   FilesError,
+  type ImportConflict,
+  type LocalImportInspectResult,
+  type LocalImportResult,
   type UploadPort,
   type UploadResult,
 } from '@/features/workspace/application/ports';
 import type { ErrorReporter } from '@/platform/error-reporting';
+/** HTTP adapter for project file/folder imports: multipart upload, naming
+ *  conflict preflight, and desktop local-path inspection and disk copy. */
 import { classifyResponse } from '@/platform/http/classify';
 
 type Fetch = (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;
 
 interface UploadResponseBody {
   files?: Array<{ error?: unknown; file?: unknown }>;
+  code?: unknown;
+  error?: unknown;
+}
+
+interface ErrorResponseBody {
   code?: unknown;
   error?: unknown;
 }
@@ -31,19 +43,107 @@ function settledPaths(body: UploadResponseBody | null, count: number): UploadRes
   return { paths, refused };
 }
 
-/** Multipart import through `POST /api/upload`. The JSON HTTP client cannot
- *  carry file bodies, so this adapter speaks to the server origin directly. */
+function throwUploadStatusError(response: Response, body: ErrorResponseBody | null): never {
+  const folderGone = body?.code === 'FOLDER_NOT_FOUND' || body?.code === 'NO_FOLDER';
+  const kind = folderGone
+    ? 'scope-lost'
+    : body?.code === 'FILE_EXISTS' || body?.code === 'KIND_MISMATCH'
+      ? 'conflict'
+      : classifyResponse({ body, status: response.status });
+  throw new FilesError(kind, typeof body?.error === 'string' ? body.error : 'The import failed.');
+}
+
+/** Multipart and local-path import through `/api/upload*`. */
 export function createUploadAdapter(
   serverOrigin: string,
   fetchRequest: Fetch = fetch,
   reportError?: ErrorReporter,
+  pathForFile?: (file: File) => string | null,
 ): UploadPort {
   const target = new URL('/api/upload', serverOrigin);
+  const preflightTarget = new URL('/api/upload/preflight', serverOrigin);
+  const localPreflightTarget = new URL('/api/upload/local-preflight', serverOrigin);
+  const localImportTarget = new URL('/api/upload/local-import', serverOrigin);
+
+  async function postJson<T>(
+    url: URL,
+    payload: unknown,
+    signal: AbortSignal,
+    label: string,
+  ): Promise<T> {
+    let response: Response;
+    try {
+      response = await fetchRequest(url, {
+        body: JSON.stringify(payload),
+        headers: { 'content-type': 'application/json' },
+        method: 'POST',
+        signal,
+      });
+    } catch (error) {
+      if (signal.aborted) throw error;
+      reportError?.(error, 'upload', { action: label });
+      throw new FilesError('outcome-unknown', 'The import could not reach StashBase.', {
+        cause: error,
+      });
+    }
+    let body: (T & ErrorResponseBody) | null = null;
+    try {
+      body = (await response.json()) as T & ErrorResponseBody;
+    } catch {
+      body = null;
+    }
+    if (response.status < 200 || response.status >= 300) {
+      throwUploadStatusError(response, body);
+    }
+    if (!body) {
+      throw new FilesError('outcome-unknown', 'The import returned an invalid response.');
+    }
+    return body;
+  }
+
   return {
-    async upload(folderPath, files, signal, parentPath) {
+    ...(pathForFile ? { pathForFile } : {}),
+    async preflightUpload(folderPath, entries, signal, parentPath) {
+      const body = await postJson<{ conflicts?: ImportConflict[] }>(
+        preflightTarget,
+        { dir: parentPath, entries, folder: folderPath },
+        signal,
+        'upload-preflight',
+      );
+      return Array.isArray(body.conflicts) ? body.conflicts : [];
+    },
+    async inspectLocalImport(folderPath, sourcePaths, signal, parentPath) {
+      const body = await postJson<LocalImportInspectResult>(
+        localPreflightTarget,
+        { dir: parentPath, folder: folderPath, sourcePaths },
+        signal,
+        'local-import-preflight',
+      );
+      return {
+        blocked: Array.isArray(body.blocked) ? body.blocked : [],
+        conflicts: Array.isArray(body.conflicts) ? body.conflicts : [],
+        warnings: Array.isArray(body.warnings) ? body.warnings : [],
+      };
+    },
+    async importLocalPaths(folderPath, items, signal, parentPath) {
+      const body = await postJson<LocalImportResult>(
+        localImportTarget,
+        { dir: parentPath, folder: folderPath, items },
+        signal,
+        'local-import',
+      );
+      return {
+        paths: Array.isArray(body.paths) ? body.paths : [],
+        skippedSymlinks: typeof body.skippedSymlinks === 'number' ? body.skippedSymlinks : 0,
+      };
+    },
+    async upload(folderPath, files, signal, parentPath, options) {
       const form = new FormData();
       form.set('folder', folderPath);
       if (parentPath) form.set('dir', parentPath);
+      for (const name of options?.overwriteNames ?? []) {
+        form.append('overwrite', name);
+      }
       for (const file of files) {
         form.append('files', new File([file.blob], file.name, { type: file.blob.type }));
         form.append('paths', file.name);
@@ -65,13 +165,7 @@ export function createUploadAdapter(
         body = null;
       }
       if (response.status < 200 || response.status >= 300) {
-        // Multipart cannot go through the JSON client, so the shared ladder is
-        // applied here to the status the upload route answered with.
-        const folderGone = body?.code === 'FOLDER_NOT_FOUND' || body?.code === 'NO_FOLDER';
-        throw new FilesError(
-          folderGone ? 'scope-lost' : classifyResponse({ body, status: response.status }),
-          typeof body?.error === 'string' ? body.error : 'The upload failed.',
-        );
+        throwUploadStatusError(response, body);
       }
       try {
         return settledPaths(body, files.length);

@@ -109,30 +109,4 @@ describe('scheduled tasks adapter', () => {
       ['completed', 'schedule'],
     ]);
   });
-
-  it('reports a first turn’s end with the start of its last reply', async () => {
-    const { api, request } = adapter({ recorded: true });
-    await api.settle(
-      '/project/Brief',
-      'brief',
-      'run-1',
-      { reason: 'Rate limited.', status: 'failed', summary: 'Partial brief.' },
-      signal(),
-    );
-
-    expect(request).toHaveBeenCalledWith(
-      expect.objectContaining({
-        body: {
-          folderPath: '/project/Brief',
-          reason: 'Rate limited.',
-          runId: 'run-1',
-          status: 'failed',
-          summary: 'Partial brief.',
-          taskId: 'brief',
-        },
-        method: 'PUT',
-        path: '/api/scheduled-tasks/runs/settled',
-      }),
-    );
-  });
 });

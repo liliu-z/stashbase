@@ -1,6 +1,7 @@
-import { cleanup, render, screen, within } from '@testing-library/react';
+import { act, cleanup, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vite-plus/test';
+import { createStore, useStore } from 'zustand';
 
 import type { AgentTranscriptBlock } from '@/features/agent/domain/session';
 import { expectFocused } from '@/test/dom';
@@ -194,7 +195,7 @@ it('lets a decision card speak for itself instead of the indicator', () => {
     true,
   );
 
-  expect(screen.getByRole('heading', { name: 'Run this command?' })).not.toBeNull();
+  expect(screen.getByRole('heading', { name: 'Delete files?' })).not.toBeNull();
   expect(screen.queryByRole('status')).toBeNull();
 });
 
@@ -487,4 +488,195 @@ it('locates passage references in sent messages and unread follow-ups', async ()
   for (const reference of references) await user.click(reference);
   expect(onOpenSource).toHaveBeenCalledTimes(2);
   expect(onOpenSource).toHaveBeenLastCalledWith(source, 'Opening words', 'markdown');
+});
+
+it('shows live retry countdown in place of Thinking and stays visible after activity groups', () => {
+  vi.useFakeTimers();
+  try {
+    vi.setSystemTime(new Date('2026-12-15T00:00:00.000Z'));
+    const nextAt = Date.now() + 4_000;
+    const { rerender } = render(
+      <AgentTranscript
+        activeTurn
+        blocks={[{ id: 'u1', kind: 'user', text: 'Continue drafting' }]}
+        onOpenExternal={vi.fn()}
+        onPermission={vi.fn(() => true)}
+        onRetry={vi.fn(() => true)}
+        retryStatus={{ attempt: 1, message: 'Connection lost.', nextAt }}
+      />,
+    );
+    expect(screen.getByRole('status').textContent).toContain('Connection lost. Retrying in 4s…');
+
+    act(() => {
+      vi.advanceTimersByTime(2_000);
+    });
+    expect(screen.getByRole('status').textContent).toContain('Connection lost. Retrying in 2s…');
+
+    rerender(
+      <AgentTranscript
+        activeTurn
+        blocks={[
+          { id: 'u1', kind: 'user', text: 'Continue drafting' },
+          { id: 't1', input: { path: 'draft.md' }, kind: 'tool', name: 'Read', status: 'done' },
+        ]}
+        onOpenExternal={vi.fn()}
+        onPermission={vi.fn(() => true)}
+        onRetry={vi.fn(() => true)}
+        retryStatus={{ message: 'Connection lost.' }}
+      />,
+    );
+    expect(screen.getByRole('status').textContent).toContain('Connection lost. Retrying…');
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it('transitions Thinking to an explicit slow-wait message after 20s without progress and resets on new output', () => {
+  vi.useFakeTimers();
+  try {
+    const { rerender } = render(
+      <AgentTranscript
+        activeTurn
+        blocks={[{ id: 'u1', kind: 'user', text: 'Summarize the report' }]}
+        onOpenExternal={vi.fn()}
+        onPermission={vi.fn(() => true)}
+        onRetry={vi.fn(() => true)}
+      />,
+    );
+    expect(screen.getByRole('status').textContent).toContain('Thinking');
+    act(() => {
+      vi.advanceTimersByTime(20_000);
+    });
+    expect(screen.getByRole('status').textContent).toContain(
+      'Still waiting for a response… You can stop and retry anytime.',
+    );
+
+    rerender(
+      <AgentTranscript
+        activeTurn
+        blocks={[
+          { id: 'u1', kind: 'user', text: 'Summarize the report' },
+          { id: 't1', input: { path: 'report.pdf' }, kind: 'tool', name: 'Read', status: 'done' },
+        ]}
+        onOpenExternal={vi.fn()}
+        onPermission={vi.fn(() => true)}
+        onRetry={vi.fn(() => true)}
+      />,
+    );
+    expect(screen.queryByRole('status')).toBeNull();
+    act(() => {
+      vi.advanceTimersByTime(20_000);
+    });
+    expect(screen.getByRole('status').textContent).toContain(
+      'Still waiting for a response… You can stop and retry anytime.',
+    );
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it('handles rapid streaming text deltas without exceeding React nested update depth', async () => {
+  vi.useFakeTimers();
+  try {
+    const store = createStore<{ blocks: AgentTranscriptBlock[] }>(() => ({
+      blocks: [
+        { id: 'u1', kind: 'user', text: 'Write a summary' },
+        { id: 'a1', kind: 'assistant', text: '' },
+      ],
+    }));
+    function StreamingTranscript() {
+      const blocks = useStore(store, (state) => state.blocks);
+      return (
+        <AgentTranscript
+          activeTurn
+          blocks={blocks}
+          onOpenExternal={vi.fn()}
+          onPermission={vi.fn(() => true)}
+          onRetry={vi.fn(() => true)}
+        />
+      );
+    }
+
+    render(<StreamingTranscript />);
+    act(() => {
+      vi.advanceTimersByTime(20_000);
+    });
+    expect(screen.getByRole('status').textContent).toContain(
+      'Still waiting for a response… You can stop and retry anytime.',
+    );
+
+    await act(async () => {
+      for (let i = 1; i <= 60; i += 1) {
+        store.setState({
+          blocks: [
+            { id: 'u1', kind: 'user', text: 'Write a summary' },
+            { id: 'a1', kind: 'assistant', text: 'x'.repeat(i) },
+          ],
+        });
+        await Promise.resolve();
+      }
+    });
+    expect(screen.getByText('x'.repeat(60))).not.toBeNull();
+    expect(screen.getByRole('status').textContent).toContain('Thinking');
+
+    act(() => {
+      vi.advanceTimersByTime(20_000);
+    });
+    expect(screen.getByRole('status').textContent).toContain(
+      'Still waiting for a response… You can stop and retry anytime.',
+    );
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it('shows a Stopped status line below tool calls for a stopped turn, without duplicating notices or completed replies', () => {
+  const { rerender } = render(
+    <AgentTranscript
+      activeTurn={false}
+      blocks={[
+        { id: 'u1', kind: 'user', text: 'Check files' },
+        { id: 't1', input: { path: 'a.md' }, kind: 'tool', name: 'Read', status: 'done' },
+      ]}
+      onOpenExternal={vi.fn()}
+      onPermission={vi.fn(() => true)}
+      onRetry={vi.fn(() => true)}
+      stopped
+    />,
+  );
+  expect(screen.getByRole('status').textContent).toBe('Stopped');
+
+  // Replayed notice already states that the turn stopped: do not duplicate.
+  rerender(
+    <AgentTranscript
+      activeTurn={false}
+      blocks={[
+        { id: 'u1', kind: 'user', text: 'Check files' },
+        { id: 't1', input: { path: 'a.md' }, kind: 'tool', name: 'Read', status: 'done' },
+        { id: 'n1', kind: 'notice', text: 'Stopped before finishing.' },
+      ]}
+      onOpenExternal={vi.fn()}
+      onPermission={vi.fn(() => true)}
+      onRetry={vi.fn(() => true)}
+      stopped
+    />,
+  );
+  expect(screen.queryByRole('status')).toBeNull();
+  expect(screen.getByText('Stopped before finishing.')).not.toBeNull();
+
+  // A completed prior turn stays clean when a subsequent preparing send is cancelled.
+  rerender(
+    <AgentTranscript
+      activeTurn={false}
+      blocks={[
+        { id: 'u1', kind: 'user', text: 'Check files' },
+        { id: 'a1', kind: 'assistant', text: 'All done.', turnOutcome: 'completed' },
+      ]}
+      onOpenExternal={vi.fn()}
+      onPermission={vi.fn(() => true)}
+      onRetry={vi.fn(() => true)}
+      stopped
+    />,
+  );
+  expect(screen.queryByRole('status')).toBeNull();
 });

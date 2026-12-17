@@ -14,36 +14,39 @@ import { MAX_IMAGE_SCALE, MIN_IMAGE_SCALE } from '@/shared/utils/image-scale';
 import { useImageScale } from './use-image-scale';
 
 export function ImageDocument({ name, resource }: { name: string; resource: DocumentAsset }) {
+  const [prevVersion, setPrevVersion] = useState(resource.version);
   const [natural, setNatural] = useState<{ height: number; width: number } | null>(null);
   const [lightboxOpen, setLightboxOpen] = useState(false);
   const [loadFailed, setLoadFailed] = useState(false);
-  const viewportRef = useRef<HTMLDivElement>(null);
-  const image = useImageScale(viewportRef, natural, resource.version);
-
-  useEffect(() => {
+  if (prevVersion !== resource.version) {
+    setPrevVersion(resource.version);
     setNatural(null);
     setLoadFailed(false);
     setLightboxOpen(false);
-  }, [resource.version]);
+  }
+  const viewportRef = useRef<HTMLDivElement>(null);
+  const image = useImageScale(viewportRef, natural, resource.version);
 
+  const { zoomBy } = image;
   useEffect(() => {
     const viewport = viewportRef.current;
     if (!viewport) return;
     const zoom = (event: WheelEvent) => {
       if (!(event.ctrlKey || event.metaKey)) return;
       event.preventDefault();
-      image.zoomBy(event.deltaY < 0 ? 1.1 : 1 / 1.1);
+      zoomBy(event.deltaY < 0 ? 1.1 : 1 / 1.1);
     };
     viewport.addEventListener('wheel', zoom, { passive: false });
     return () => viewport.removeEventListener('wheel', zoom);
-  }, [image]);
+  }, [zoomBy]);
 
+  const containerRef = useRef<HTMLDivElement>(null);
   const dpr = globalThis.devicePixelRatio || 1;
   const width = natural ? Math.round((natural.width / dpr) * image.scale) : undefined;
 
   return (
-    <div className="relative flex min-h-0 flex-1 flex-col bg-surface-2">
-      <ViewerToolbar label="Image controls">
+    <div className="relative flex min-h-0 flex-1 flex-col bg-surface-2" ref={containerRef}>
+      <ViewerToolbar autoHideWithin={containerRef} label="Image controls">
         <ViewerToolbarButton label="Zoom out" onClick={() => image.zoomBy(1 / 1.2)}>
           <Minus aria-hidden="true" />
         </ViewerToolbarButton>

@@ -201,19 +201,24 @@ function statVersion(st: fs.BigIntStats): string {
 
 function delimiterFor(name: string, sample: Uint8Array, complete: boolean): TableDelimiter {
   if (/\.tsv$/iu.test(name)) return '\t';
-  // Score each candidate on the complete records in the sample: the one that
-  // splits them into the same number of fields most often, then the widest.
+  // Rank consistent splits first. In a headerless export like 120,45;130,20
+  // the wider comma split would cut both amounts in half.
   let best: { delimiter: TableDelimiter; consistency: number; width: number } | null = null;
   for (const delimiter of DELIMITERS) {
+    if (!sample.includes(delimiter.charCodeAt(0))) continue;
     const counts: number[] = [];
-    const reader = new RecordReader(delimiter.charCodeAt(0), (_fields, count) => {
+    let decimalRows = 0;
+    const reader = new RecordReader(delimiter.charCodeAt(0), (fields, count) => {
       counts.push(count);
+      if (count > 1 && fields?.some((value) => /^[+-]?\d+(?:\.\d{3})*,\d+$/u.test(value.trim()))) {
+        decimalRows++;
+      }
       if (counts.length > 100) reader.stopped = true;
     });
+    reader.collect = delimiter === ';' && best?.delimiter === ',';
     reader.push(sample, 0);
     // A sample cut short of the file's end may stop inside its last record.
     if (complete) reader.finish();
-    else counts.pop();
     const tally = new Map<number, number>();
     for (const count of counts) if (count > 1) tally.set(count, (tally.get(count) ?? 0) + 1);
     let width = 0;
@@ -227,7 +232,8 @@ function delimiterFor(name: string, sample: Uint8Array, complete: boolean): Tabl
     const consistency = counts.length ? hits / counts.length : 0;
     if (
       width > 1 &&
-      (!best || consistency > best.consistency || (consistency === best.consistency && width > best.width))
+      (!best || consistency > best.consistency ||
+        (consistency === best.consistency && (width > best.width || decimalRows === counts.length)))
     ) {
       best = { consistency, delimiter, width };
     }
@@ -295,6 +301,9 @@ async function scanTable(target: string, name: string, signal: AbortSignal): Pro
         const read = (await handle.read(chunk, 0, chunk.length, offset)).bytesRead;
         if (!read) break;
         const bytes = chunk.subarray(0, read);
+        // The initial sample detects encoding signatures, but a later NUL
+        // is still binary data and must not reach an editable table.
+        if (bytes.includes(0)) return { kind: 'binary' };
         try {
           utf8.decode(bytes, { stream: true });
         } catch {

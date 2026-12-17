@@ -3,6 +3,7 @@
  * write paths. Absolute/platform path semantics stay in filesystem-path.ts;
  * this module owns only the POSIX-spelled protocol path inside one folder.
  */
+import { windowsReservedDeviceName } from '../shared/folder-name.ts';
 import { isCloudPlaceholderName, isIndexExcludedDirName } from './indexable.ts';
 
 export interface FolderRelativePathOptions {
@@ -25,8 +26,8 @@ export function windowsFileNameProblem(segment: string): string | null {
     return `"${segment}" is not a valid Windows file name; names cannot contain < > : " / \\ | ? * or control characters`;
   }
   if (/[. ]$/.test(segment)) return `"${segment}" is not a valid Windows file name; names cannot end with a dot or a space`;
-  const device = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.exec(segment);
-  if (device) return `"${segment}" is not a valid Windows file name; ${device[1].toUpperCase()} is reserved for a device`;
+  const device = windowsReservedDeviceName(segment);
+  if (device) return `"${segment}" is not a valid Windows file name; ${device} is reserved for a device`;
   return null;
 }
 

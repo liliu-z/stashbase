@@ -2,7 +2,7 @@
  * turn's result; offering its earlier text makes taking a diff undo that
  * change. Keeping every diff leaves the source byte-identical. Review state
  * belongs to the document and is never persisted separately. */
-import type { DocumentState } from './document';
+import { isDocumentDirty, type DocumentState } from './document';
 
 export interface RevisionReview {
   /** The `sha256:` token the turn left on disk. A review whose
@@ -51,7 +51,7 @@ export function startDocumentRevision(
     return { kind: 'refused', reason: 'not-editable' };
   }
   if (state.revision.kind !== 'idle') return { kind: 'refused', reason: 'review-in-progress' };
-  if (editor.version !== review.baseVersion) {
+  if (editor.version !== review.baseVersion || isDocumentDirty(editor)) {
     return { kind: 'refused', reason: 'stale-version' };
   }
   if (review.before === currentBody) return { kind: 'refused', reason: 'no-changes' };

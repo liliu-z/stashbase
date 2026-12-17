@@ -321,3 +321,23 @@ test('a token named as read by third-party CSS passes, and its entry fails once 
 test('the shipped third-party token allowlist is empty', () => {
   assert.deepEqual([...tokenConsumers.keys()], []);
 });
+
+test('the visual kit guards catch rounded-full, raw shadows, hardcoded chrome colors, and focus-within hover reveals', (context) => {
+  const root = fixture(context);
+  write(
+    root,
+    'features/workspace/ui/drift.tsx',
+    "export const bad = 'rounded-full shadow-sm bg-neutral-900 group-focus-within:opacity-100';\n",
+  );
+  write(
+    root,
+    'features/workspace/ui/note.tsx',
+    '// group-has-[:focus-visible], not group-focus-within: comment stays allowed\nexport const ok = 1;\n',
+  );
+
+  assert.deepEqual(findRendererConventionViolations(root), [
+    'features/workspace/ui/drift.tsx: 1× — Hover-revealed controls use has-[:focus-visible], never focus-within',
+    'features/workspace/ui/drift.tsx: 1× — Radii come from useShape() roles or the size ladder, not rounded-* literals',
+    'features/workspace/ui/drift.tsx: 2× — Floating elevation uses Elevated or shadow-surface-*, and chrome colors use theme tokens',
+  ]);
+});

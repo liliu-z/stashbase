@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { writeFileAtomicAsync } from './atomic-write.ts';
+import { withProjectPathLock } from './project-path-lock.ts';
 import { errorCode } from './log.ts';
 import { matchNoteStem } from './format.ts';
 import { filesystemPath } from './filesystem-path.ts';
@@ -12,7 +13,6 @@ import {
 } from './file-paths.ts';
 import { MAX_INDEXABLE_BYTES } from './indexable.ts';
 import { decodeDirectTextBytes } from './text-decoding.ts';
-import { writeDiagnosticEvidence, writeDiagnosticStep } from './write-diagnostic-context.ts';
 
 /** One synchronous text read is capped to the same admission ceiling as the
  * local index. This bounds HTTP/MCP response memory and main-loop stalls. */
@@ -26,30 +26,35 @@ export async function readUtf8FileBoundedAsync(absPath: string, maxBytes = MAX_T
 export async function readFileBytesBoundedAsync(absPath: string, maxBytes = MAX_TEXT_READ_BYTES): Promise<Buffer> {
   // Opening a FIFO must not block before the regular-file check below.
   const flags = fs.constants.O_RDONLY | (fs.constants.O_NONBLOCK ?? 0);
-  const handle = await writeDiagnosticStep('read', 'open_source', () => fs.promises.open(absPath, flags), { path: absPath, syscall: 'open', flags });
+  const handle = await fs.promises.open(absPath, flags);
   try {
-    const stat = await writeDiagnosticStep('read', 'stat_open_source', () => handle.stat(), { path: absPath, syscall: 'fstat' });
-    writeDiagnosticStep('read', 'validate_source_snapshot', () => {
-      if (!stat.isFile()) throw Object.assign(new Error('path is not a file'), { code: 'NOT_REGULAR_FILE' });
-      if (stat.size > maxBytes) throw textReadSizeError(stat.size, maxBytes);
-    }, { path: absPath, is_regular_file: stat.isFile(), size_bytes: stat.size, max_bytes: maxBytes });
+    const stat = await handle.stat();
+    if (!stat.isFile()) throw Object.assign(new Error('path is not a file'), { code: 'NOT_REGULAR_FILE' });
+    if (stat.size > maxBytes) throw textReadSizeError(stat.size, maxBytes);
     const chunks: Buffer[] = [];
     let total = 0;
     while (total <= maxBytes) {
       const bytes = Buffer.alloc(Math.min(64 * 1024, maxBytes + 1 - total));
-      const { bytesRead } = await writeDiagnosticStep('read', 'read_source_chunk', () => handle.read(bytes, 0, bytes.length, total), {
-        path: absPath, syscall: 'read', offset: total, requested_bytes: bytes.length,
-      });
+      const { bytesRead } = await handle.read(bytes, 0, bytes.length, total);
       if (!bytesRead) break;
       chunks.push(bytes.subarray(0, bytesRead));
       total += bytesRead;
     }
     if (total > maxBytes) throw textReadSizeError(total, maxBytes);
-    writeDiagnosticEvidence('read_source_complete', { path: absPath, bytes_read: total });
     return Buffer.concat(chunks, total);
   } finally {
-    await writeDiagnosticStep('read', 'close_source', () => handle.close(), { path: absPath, syscall: 'close' });
+    await handle.close();
   }
+}
+
+export function textWriteSizeError(actual: number, max = MAX_TEXT_READ_BYTES): Error {
+  const err = new Error(`file is too large to save (${actual} bytes > ${max} bytes)`) as Error & {
+    code: string;
+    status: number;
+  };
+  err.code = 'FILE_TOO_LARGE';
+  err.status = 413;
+  return err;
 }
 
 function textReadSizeError(actual: number, max: number): Error {
@@ -106,42 +111,56 @@ export async function fileAbsoluteStatVersionAsync(target: string): Promise<stri
   }
 }
 
-export async function saveTextAsync(relPath: string, content: string, beforePublish?: () => Promise<void>): Promise<void> {
-  await saveBytesAsync(relPath, Buffer.from(content, 'utf8'), beforePublish);
+export async function saveTextAsync(
+  relPath: string,
+  content: string,
+  beforePublish?: () => Promise<void>,
+  options: { exclusive?: boolean } = {},
+): Promise<void> {
+  await saveBytesAsync(relPath, Buffer.from(content, 'utf8'), beforePublish, options);
 }
 
-async function saveBytesAsync(relPath: string, bytes: Buffer, beforePublish?: () => Promise<void>): Promise<void> {
+async function saveBytesAsync(
+  relPath: string,
+  bytes: Buffer,
+  beforePublish?: () => Promise<void>,
+  options: { exclusive?: boolean } = {},
+): Promise<void> {
   const target = await resolveSafeAsync(relPath, 'creatable', 'file', { writable: true });
-  await writeDiagnosticStep('persist', 'create_target_parent', () => fs.promises.mkdir(path.dirname(target), { recursive: true }), {
-    path: path.dirname(target), target_path: target, syscall: 'mkdir', recursive: true, target_partial_write_possible: false,
-  });
+  await fs.promises.mkdir(path.dirname(target), { recursive: true });
   await resolveSafeAsync(relPath, 'creatable', 'file', { writable: true });
-  const mode = await writeDiagnosticStep('persist', 'stat_target_permissions', () => fs.promises.stat(target), { path: target, syscall: 'stat' }).then(
+  const mode = await fs.promises.stat(target).then(
     (stat) => stat.mode & 0o777,
     (err: unknown) => {
       if (errorCode(err) !== 'ENOENT') throw err;
       return undefined;
     },
   );
-  writeDiagnosticEvidence('target_permissions', { path: target, mode: mode ?? null, existing: mode !== undefined });
-  await writeFileAtomicAsync(target, bytes, { mode, beforeRename: beforePublish });
+  await writeFileAtomicAsync(target, bytes, {
+    mode,
+    beforeRename: beforePublish,
+    exclusive: options.exclusive,
+  });
 }
 
 /** Exclusive-create variant: returns false if the file already exists
- *  (POSIX O_EXCL via `wx` flag). Used by `+ new file` so concurrent
- *  clicks can't race-pick the same `untitled-N.md`. Creates intermediate
- *  directories if needed. */
+ *  (POSIX O_EXCL via `wx` flag) and serializes with `ProjectPathLock` so a
+ *  concurrent move or delete targeting the same path cannot interleave. */
 export async function createTextExclusiveAsync(relPath: string, content: string): Promise<boolean> {
+  const bytes = Buffer.byteLength(content, 'utf8');
+  if (bytes > MAX_TEXT_READ_BYTES) throw textWriteSizeError(bytes, MAX_TEXT_READ_BYTES);
   const target = await resolveSafeAsync(relPath, 'creatable', 'file', { writable: true });
-  await fs.promises.mkdir(path.dirname(target), { recursive: true });
-  await resolveSafeAsync(relPath, 'creatable', 'file', { writable: true });
-  try {
-    await fs.promises.writeFile(target, content, { encoding: 'utf8', flag: 'wx' });
-    return true;
-  } catch (err: any) {
-    if (errorCode(err) === 'EEXIST') return false;
-    throw err;
-  }
+  return withProjectPathLock([{ path: target, kind: 'entry' }], async () => {
+    await fs.promises.mkdir(path.dirname(target), { recursive: true });
+    await resolveSafeAsync(relPath, 'creatable', 'file', { writable: true });
+    try {
+      await fs.promises.writeFile(target, content, { encoding: 'utf8', flag: 'wx' });
+      return true;
+    } catch (err: any) {
+      if (errorCode(err) === 'EEXIST') return false;
+      throw err;
+    }
+  });
 }
 
 /** Same-filesystem source move with a rollback for its companion bundle. */
@@ -293,7 +312,7 @@ export async function deleteFileAsync(relPath: string): Promise<boolean> {
 
 /** Map a note's folder-relative path to its `<stem>_files/` sibling
  *  bundle dir. Returns null when the path isn't a recognised note. */
-function bundleDirSibling(noteRel: string): string | null {
+export function bundleDirSibling(noteRel: string): string | null {
   const m = matchNoteStem(path.posix.basename(noteRel));
   if (!m) return null;
   const dir = path.posix.dirname(noteRel);
@@ -306,6 +325,10 @@ type BundleRename = { kind: 'folder'; old: string; new: string };
 async function statEntryAsync(absPath: string): Promise<fs.Stats | null> {
   try { return await fs.promises.lstat(absPath); }
   catch (error) {
+    // A valid note can have a stem too long for the optional "_files"
+    // sibling. Only existence probes treat an impossible leaf as absent.
+    // Actual renames still fail if a real bundle cannot move to that name.
+    if (errorCode(error) === 'ENAMETOOLONG' && Buffer.byteLength(path.basename(absPath)) > 255) return null;
     if (errorCode(error) === 'ENOENT') return null;
     throw error;
   }
@@ -393,10 +416,9 @@ export async function createFolderAsync(relPath: string): Promise<boolean> {
   return true;
 }
 
-/** Rename a folder in place. The PATCH route handles the index
- *  update separately (see Indexer.renamePathPrefix); this function
- *  only moves the directory on disk. Refuses to overwrite an existing
- *  target. */
+/** Rename a folder in place. The PATCH route handles the link cascade
+ *  separately; this function only moves the directory on disk. Refuses to
+ *  overwrite an existing target. */
 export async function renameFolderAsync(oldRel: string, newRel: string): Promise<() => Promise<void>> {
   const oldAbs = await resolveSafeAsync(oldRel, 'existing', 'source folder', { writable: true });
   const newAbs = await resolveSafeAsync(newRel, 'creatable', 'target folder', { writable: true });

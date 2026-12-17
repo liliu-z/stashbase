@@ -34,6 +34,7 @@ test('HTTP transport enforces the live Settings token and preserves the shared t
   let stdioSearchBody: Record<string, unknown> | undefined;
   let readInput: { path: unknown; range: unknown } | undefined;
   let stdioReadQuery: Record<string, unknown> | undefined;
+  let stdioReadAttribution: string | undefined;
   let createProjectInput: Record<string, unknown> | undefined;
   let stdioCreateProjectBody: Record<string, unknown> | undefined;
   let stdioCreateProjectAttribution: string | undefined;
@@ -44,6 +45,7 @@ test('HTTP transport enforces the live Settings token and preserves the shared t
   });
   app.get('/api/project/file', (req, res) => {
     stdioReadQuery = req.query as Record<string, unknown>;
+    stdioReadAttribution = req.header('x-stashbase-agent-session-id') ?? undefined;
     res.json(applyLineRange({
       path: String(req.query.path),
       format: 'md',
@@ -84,8 +86,8 @@ test('HTTP transport enforces the live Settings token and preserves the shared t
       retrieval: { search: async (input) => {
         searchInput = input as unknown as Record<string, unknown>;
         return {
-          evidence: [],
-          availability: { state: 'ready' as const },
+          files: [],
+          hits: [],
           truncated: false,
         };
       } },
@@ -119,7 +121,7 @@ test('HTTP transport enforces the live Settings token and preserves the shared t
     const searchTool = listed.body.result.tools.find((tool: any) => tool.name === 'search_project');
     assert.deepEqual(
       searchTool.inputSchema.properties.types.items.enum,
-      ['notes', 'data', 'pdf', 'image', 'docx'],
+      ['notes', 'data', 'pdf', 'docx'],
     );
     assert.deepEqual(searchTool.inputSchema.properties.mode.enum, ['keyword']);
     assert.doesNotMatch(searchTool.description, /semantic|embedding/i);
@@ -194,7 +196,9 @@ test('HTTP transport enforces the live Settings token and preserves the shared t
       },
     }, token);
     assert.equal(searched.status, 200);
-    assert.deepEqual(searchInput, {
+    const { signal: searchSignal, ...searchRest } = (searchInput ?? {}) as Record<string, unknown>;
+    assert.ok(searchSignal instanceof AbortSignal, 'MCP search_project forwards an AbortSignal');
+    assert.deepEqual(searchRest, {
       query: 'ExactMatch',
       topK: 3,
       folderRoot: '/tmp',
@@ -202,6 +206,7 @@ test('HTTP transport enforces the live Settings token and preserves the shared t
       types: ['pdf', 'docx'],
       caseStrict: true,
       wholeWord: true,
+      includeFileMatches: true,
     });
     const searchPayload = JSON.parse(searched.body.result.content[0].text);
     assert.equal(searchPayload.mode, 'keyword');
@@ -267,26 +272,26 @@ test('HTTP transport enforces the live Settings token and preserves the shared t
     assert.equal(JSON.parse(created.body.result.content[0].text).registered, true);
     assert.deepEqual(createProjectInput, { name: 'Project', location: '/tmp' });
 
-    const stdio = await runStdio(address.port);
-    assert.equal(stdio.initialized.result.serverInfo.name, 'stashbase');
-    assert.deepEqual(stdio.listed.result.tools, listed.body.result.tools);
-    assert.deepEqual(stdio.called.result, called.body.result);
+    const externalStdio = await runStdio(address.port);
+    assert.equal(externalStdio.initialized.result.serverInfo.name, 'stashbase');
+    assert.deepEqual(externalStdio.listed.result.tools, listed.body.result.tools);
+    assert.deepEqual(externalStdio.called.result, called.body.result);
     assert.deepEqual(stdioSearchBody, {
       query: 'diagram',
       top_k: 4,
       folder: '/tmp',
-      types: ['image'],
+      types: ['pdf'],
       case_strict: true,
       whole_word: true,
     });
-    const stdioPayload = JSON.parse(stdio.searched.result.content[0].text);
+    const stdioPayload = JSON.parse(externalStdio.searched.result.content[0].text);
     assert.equal(stdioPayload.mode, 'keyword');
     assert.equal(stdioPayload.top_k, 4);
-    assert.deepEqual(stdioPayload.types, ['image']);
+    assert.deepEqual(stdioPayload.types, ['pdf']);
     // The stdio host searches by keyword and no longer forwards a mode.
     assert.equal('mode' in (stdioSearchBody ?? {}), false);
     assert.deepEqual(stdioReadQuery, { path: '/tmp/notes.md', offset: '2', limit: '1' });
-    const stdioReadPayload = JSON.parse(stdio.read.result.content[0].text);
+    const stdioReadPayload = JSON.parse(externalStdio.read.result.content[0].text);
     assert.deepEqual(stdioReadPayload, {
       path: '/tmp/notes.md',
       format: 'md',
@@ -295,10 +300,20 @@ test('HTTP transport enforces the live Settings token and preserves the shared t
       totalLines: 3,
       nextOffset: 3,
     });
-    // The stdio host forwards its session identity for project permission checks.
-    assert.equal(JSON.parse(stdio.createdProject.result.content[0].text).registered, true);
+    assert.equal(JSON.parse(externalStdio.createdProject.result.content[0].text).registered, true);
     assert.deepEqual(stdioCreateProjectBody, { name: 'StdioProject' });
-    assert.equal(stdioCreateProjectAttribution, 'session-attr-42');
+    assert.equal(stdioCreateProjectAttribution, undefined);
+
+    // Built-in panel sessions advertise only StashBase-specific tools (5 tools)
+    // while still allowing direct calls and forwarding session attribution.
+    const builtInStdio = await runStdio(address.port, 'session-attr-42');
+    assert.deepEqual(
+      builtInStdio.listed.result.tools.map((tool: any) => tool.name),
+      ['read_file', 'create_interactive_note', 'move_file', 'delete_file', 'search_project'],
+    );
+    assert.equal(builtInStdio.called.error, undefined);
+    assert.equal(JSON.parse(builtInStdio.createdProject.result.content[0].text).registered, true);
+    assert.equal(stdioReadAttribution, 'session-attr-42');
 
     token = 'b'.repeat(64);
     assert.equal((await post(base, initRequest, 'a'.repeat(64))).status, 401);
@@ -377,7 +392,7 @@ async function waitForJsonLines(read: () => string, count: number): Promise<any[
   throw new Error(`timed out waiting for ${count} JSON lines: ${read()}`);
 }
 
-async function runStdio(port: number): Promise<{
+async function runStdio(port: number, agentSessionId?: string): Promise<{
   initialized: any;
   listed: any;
   called: any;
@@ -387,11 +402,12 @@ async function runStdio(port: number): Promise<{
 }> {
   const { spawn } = await import('node:child_process');
   const entry = fileURLToPath(new URL('../../mcp/server.ts', import.meta.url));
+  const env = { ...process.env };
+  if (agentSessionId) env.STASHBASE_AGENT_SESSION_ID = agentSessionId;
+  else delete env.STASHBASE_AGENT_SESSION_ID;
   const child = spawn(process.execPath, ['--import', 'tsx', entry, '--port', String(port)], {
     stdio: ['pipe', 'pipe', 'pipe'],
-    // A built-in panel session spawns the MCP host with its attribution id;
-    // the host must forward it as the request header, never as a tool arg.
-    env: { ...process.env, STASHBASE_AGENT_SESSION_ID: 'session-attr-42' },
+    env,
   });
   let stdout = '';
   let stderr = '';
@@ -411,7 +427,7 @@ async function runStdio(port: number): Promise<{
         query: 'diagram',
         mode: 'keyword',
         folder: '/tmp',
-        types: ['image'],
+        types: ['pdf'],
         case_strict: true,
         whole_word: true,
         top_k: 4,

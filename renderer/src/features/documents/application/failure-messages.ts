@@ -36,6 +36,8 @@ export const DOCUMENT_SOURCE_MESSAGES: Readonly<Record<DocumentSourceFailureKind
   missing: 'The source file is missing. Open work is still available; restore the file and retry.',
   'invalid-response': 'The document could not be loaded. Your source file has not been changed.',
   'scope-lost': 'That project is no longer available in this window.',
+  'too-large':
+    'This file exceeds the 8 MB text limit and cannot be opened in the editor. Split or trim it externally to edit it in StashBase.',
   unauthorized: 'This window can no longer open that document.',
   unavailable: 'The document could not be loaded. Your source file has not been changed.',
   'unsupported-encoding':
@@ -52,6 +54,8 @@ export const DOCUMENT_SAVE_MESSAGES: Readonly<Record<DocumentSaveFailureKind, st
   'invalid-response': 'The document could not be saved. Your changes are still available.',
   'scope-lost':
     'That project is no longer available in this window, so the document was not saved.',
+  'too-large':
+    'This document exceeds the 8 MB text limit and was not saved. Shorten or split it into smaller files, then save again.',
   unauthorized: 'This window can no longer save documents. Your changes are still available.',
   unavailable: 'The document could not be saved. Your changes are still available.',
 };
@@ -62,6 +66,8 @@ export const DOCUMENT_OVERWRITE_MESSAGES: Readonly<Record<DocumentSaveFailureKin
   conflict: 'The document could not be overwritten. Both versions are still available.',
   'invalid-response': 'The document could not be overwritten. Both versions are still available.',
   'scope-lost': 'The document could not be overwritten. Both versions are still available.',
+  'too-large':
+    'This document exceeds the 8 MB text limit and could not be overwritten. Shorten or split it into smaller files, then retry.',
   unauthorized: 'The document could not be overwritten. Both versions are still available.',
   unavailable: 'The document could not be overwritten. Both versions are still available.',
 };
@@ -91,11 +97,11 @@ export const DOCUMENT_ASSET_MESSAGES: Readonly<Record<DocumentAssetFailureKind, 
 };
 
 export const DOCX_PREVIEW_MESSAGES: Readonly<Record<DocxPreviewFailureKind, string>> = {
-  'invalid-response': 'Direct preview unavailable. Showing the prepared version when it is ready.',
-  'scope-lost': 'Direct preview unavailable. Showing the prepared version when it is ready.',
-  timeout: 'Direct preview took too long. Showing the prepared version when it is ready.',
-  unauthorized: 'Direct preview unavailable. Showing the prepared version when it is ready.',
-  unavailable: 'Direct preview unavailable. Showing the prepared version when it is ready.',
+  'invalid-response': 'Unable to render this Word document directly.',
+  'scope-lost': 'That project is no longer available in this window.',
+  timeout: 'Document preview took too long to render.',
+  unauthorized: 'This window can no longer open that document.',
+  unavailable: 'Unable to render this Word document directly.',
 };
 
 export const GENERIC_PREVIEW_MESSAGES: Readonly<Record<GenericFilePreviewFailureKind, string>> = {

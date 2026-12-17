@@ -6,7 +6,6 @@ import path from 'node:path';
 import test from 'node:test';
 import express from 'express';
 import { runWithFolderRoot } from '../folder.ts';
-import { derivedHtmlPathForDocx } from '../docx.ts';
 import { mountFileAssetRoutes } from './file-assets.ts';
 import { closeStateDb } from '../state-db.ts';
 
@@ -58,24 +57,10 @@ test('asset transfer retains Range support and allowed hidden-directory resource
   assert.equal(response.headers.get('content-type'), 'image/png');
 });
 
-test('DOCX fallback serves only current, complete, nonempty prepared HTML', async (t) => {
+test('retired /asset-derived route returns 404 because DOCX previews render sources directly', async (t) => {
   const { root, origin } = await harness(t);
-  const source = path.join(root, 'document.docx');
-  fs.writeFileSync(source, 'DOCX source fixture');
-  const derived = derivedHtmlPathForDocx(source);
-  fs.mkdirSync(path.dirname(derived), { recursive: true });
-  const marker = '<!-- stashbase-docx-conversion: complete -->';
-  fs.writeFileSync(derived, `<p>old preview</p>${marker}`);
-  fs.utimesSync(derived, new Date(0), new Date(0));
-  assert.equal((await fetch(`${origin}/asset-derived/document.docx`)).status, 409);
-  fs.writeFileSync(derived, '<p>partial preview</p>');
-  assert.equal((await fetch(`${origin}/asset-derived/document.docx`)).status, 409);
-  fs.writeFileSync(derived, marker);
-  assert.equal((await fetch(`${origin}/asset-derived/document.docx`)).status, 409);
-  fs.writeFileSync(derived, `<p>current preview</p>${marker}`);
-  const ready = await fetch(`${origin}/asset-derived/document.docx`);
-  assert.equal(ready.status, 200);
-  assert.match(await ready.text(), /current preview/);
+  fs.writeFileSync(path.join(root, 'document.docx'), 'DOCX source fixture');
+  assert.equal((await fetch(`${origin}/asset-derived/document.docx`)).status, 404);
 });
 
 

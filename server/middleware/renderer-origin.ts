@@ -42,7 +42,7 @@ export function createRendererOriginPolicy(
     // resources cross this boundary; an opaque frame gains no API authority.
     const documentResource = origin === 'null'
       && (req.method === 'GET' || req.method === 'HEAD')
-      && /^\/(?:asset|asset-derived|pdfjs-assets)\//u.test(req.path);
+      && /^\/(?:asset|pdfjs-assets)\//u.test(req.path);
     if (!allowedOrigins.has(origin) && !documentResource) {
       res.status(403).json({ error: 'cross-origin request rejected', code: 'BAD_ORIGIN' });
       return;

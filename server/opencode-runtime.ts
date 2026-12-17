@@ -32,7 +32,6 @@ import {
   hostedAgentRuntime,
   hostedAgentDiagnostic,
   beginHostedAgentTurn,
-  completeHostedAgentModel,
   endHostedAgentTurn,
   releaseHostedAgentChannel,
   startHostedAgentBroker,
@@ -248,8 +247,9 @@ export function buildOpenCodeConfig(
     .map((name) => path.resolve(directory, name)).find((file) => fs.existsSync(file));
   const defaultModel = defaultHostedAgentProfile(profiles)?.id ?? model.model;
   const permission = {
-    // Native edit/write/patch tools handle requested files outside the project.
-    // Their grants stay separate from automatic project MCP edits.
+    // Native edit/write/patch tools handle text edits both inside and outside the
+    // project; handlePermission allows ordinary in-project writes, blocks
+    // protected directories, and asks for external paths.
     edit: 'ask',
     bash: 'ask',
     read: 'ask',
@@ -259,13 +259,9 @@ export function buildOpenCodeConfig(
     webfetch: 'ask',
     doom_loop: 'ask',
     external_directory: 'ask',
-    stashbase_write_file: 'ask',
-    stashbase_edit_file: 'ask',
     stashbase_move_file: 'ask',
     stashbase_delete_file: 'ask',
-    stashbase_create_project: 'ask',
     stashbase_create_interactive_note: 'ask',
-    stashbase_reindex: 'allow', // The scoped host operation owns its approval.
     // Keep Default on one native agent for the project.
     task: 'deny',
   } as NonNullable<Config['permission']> & Record<string, 'ask' | 'allow' | 'deny'>;
@@ -570,13 +566,6 @@ export interface OpenCodeSessionRuntime {
   models(): Promise<readonly HostedAgentProfile[]>;
   client(directory: string): Promise<OpencodeClient>;
   beginTurn(turnId: string, model?: HostedAgentTurnModel): void;
-  /** One call on the main Agent's own profile inside the running turn (the
-   * Auto permission review); answers its text. */
-  complete(
-    model: HostedAgentTurnModel,
-    messages: ReadonlyArray<{ role: 'system' | 'user'; content: string }>,
-    signal?: AbortSignal,
-  ): Promise<string>;
   endTurn(): void;
   diagnostic?(): unknown;
   onExit(listener: (error: Error) => void): () => void;
@@ -693,7 +682,6 @@ export function createOpenCodeSessionRuntime(context: OpenCodeContext): OpenCode
       return client;
     },
     beginTurn: (turnId, model) => beginHostedAgentTurn(attributionId, turnId, model),
-    complete: (model, messages, signal) => completeHostedAgentModel(attributionId, model, messages, signal),
     endTurn: () => {
       endHostedAgentTurn(attributionId);
       // Avoid competing with the first reply. Disposal closes the owner in

@@ -86,7 +86,7 @@ test('generated Codex MCP config retains each chat project through the stdio and
   mountProjectFiles(app, createProjectOperations({
     retrieval: { search: async ({ folderRoot }) => {
       searched.push(folderRoot);
-      return { evidence: [], availability: { state: 'ready' as const }, truncated: false };
+      return { files: [], hits: [], truncated: false };
     } },
   }));
   const server = app.listen(0, '127.0.0.1');

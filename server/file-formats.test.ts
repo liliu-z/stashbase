@@ -2,15 +2,24 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   DIRECT_TEXT_EXTENSIONS,
+  FILE_FORMAT_REGISTRY,
   NOTE_EXTENSIONS,
   PLAIN_TEXT_EXTENSIONS,
   STRUCTURED_DATA_EXTENSIONS,
   VIEWABLE_FILE_EXTENSIONS,
+  fileCapabilitiesForPath,
+  isSearchableProjectFile,
+  viewerFormatOfPath,
 } from '../shared/file-formats.ts';
 import {
+  detectEditableTextFormat,
   detectFormat,
+  detectViewerFormat,
   isConvertibleSource,
+  isDocxFile,
   isNoteName,
+  isSearchableCandidateName,
+  isSpreadsheetFile,
   matchNoteStem,
   searchExtensionsForTypes,
 } from './format.ts';
@@ -60,9 +69,42 @@ test('TXT is case-insensitive direct text in the notes search category without n
   assert.equal(isConvertibleSource('plain.txt'), false);
   assert.ok(searchExtensionsForTypes(['notes'])?.includes('.txt'));
   assert.equal(searchExtensionsForTypes(['data'])?.includes('.txt'), false);
+  for (const ext of ['.json', '.csv', '.tsv', '.xlsx', '.ods']) {
+    assert.ok(searchExtensionsForTypes(['data'])?.includes(ext), `data search category should include ${ext}`);
+  }
 });
 
 test('TXT keeps its extension across rename compatibility checks', () => {
   assert.equal(hasCompatibleRenameExtension('txt', 'txt', 'renamed.TXT'), true);
   assert.equal(hasCompatibleRenameExtension('txt', 'txt', 'renamed.md'), false);
+});
+
+test('FILE_FORMAT_REGISTRY is the single source of truth across server and renderer format queries', () => {
+  // No duplicate extension across registry rows.
+  const seen = new Set<string>();
+  for (const row of FILE_FORMAT_REGISTRY) {
+    for (const ext of row.extensions) {
+      assert.equal(seen.has(ext), false, `duplicate extension in FILE_FORMAT_REGISTRY: ${ext}`);
+      seen.add(ext);
+    }
+  }
+
+  // Server predicates and shared capability lookups agree across every major format.
+  assert.equal(fileCapabilitiesForPath('tables/model.xlsx')?.searchCategory, 'data');
+  assert.equal(fileCapabilitiesForPath('tables/model.ods')?.searchKind, 'spreadsheet');
+  assert.equal(isSpreadsheetFile('tables/model.xlsx'), true);
+  assert.equal(isSpreadsheetFile('tables/~$model.xlsx'), false);
+  assert.equal(isDocxFile('docs/~$report.docx'), false);
+  assert.equal(viewerFormatOfPath('docs/~$report.docx'), 'generic');
+  assert.equal(detectViewerFormat('docs/~$report.docx'), null);
+  assert.equal(isSearchableProjectFile('tables/model.xlsx'), true);
+  assert.equal(isSearchableProjectFile('tables/sheet.ods'), true);
+  assert.equal(isSearchableProjectFile('tables/~$model.xlsx'), false);
+  assert.equal(isSearchableProjectFile('src/index.ts'), false);
+  assert.equal(isSearchableCandidateName('tables/model.xlsx'), true);
+  assert.equal(isSearchableCandidateName('tables/clients.csv'), true);
+  assert.equal(isSearchableCandidateName('tables/~$model.xlsx'), false);
+  assert.equal(isSearchableCandidateName('clips/audio.mp3'), false);
+  assert.equal(detectEditableTextFormat('tables/clients.csv'), 'csv');
+  assert.equal(detectEditableTextFormat('tables/model.xlsx'), null);
 });

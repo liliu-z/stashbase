@@ -1,6 +1,6 @@
 /** Controlled account and billing ports for the Settings stories. */
 import type { AccountPort, AgentRuntimePort } from '@/features/settings/application/ports';
-import type { ReferralPort } from '@/features/settings/application/referral-port';
+import type { ReferralPort } from '@/features/settings/application/ports';
 import type { BillingStatus } from '@/features/settings/domain/billing';
 import type { ReferralAccount } from '@/features/settings/domain/referrals';
 import { MONTHLY_CREDITS } from '@/test/fakes/credits';
@@ -8,7 +8,7 @@ export const SIGNED_OUT = {
   avatarUrl: null,
   displayName: null,
   email: null,
-  offers: [],
+  signInPrompt: false,
   signedIn: false,
 } as const;
 
@@ -60,15 +60,16 @@ export const signedIn: AccountPort = {
     avatarUrl: null,
     displayName: 'Ada Lovelace',
     email: 'ada@example.com',
-    offers: [],
+    signInPrompt: false,
     signedIn: true,
     generation: STORY_GENERATION,
   }),
   signInStatus: async () => ({ state: 'pending' }),
-  markOfferSeen: async () => SIGNED_OUT,
-  resetOffers: async () => SIGNED_OUT,
+  dismissSignInPrompt: async () => SIGNED_OUT,
+  resetSignInPrompt: async () => SIGNED_OUT,
   signOut: async () => SIGNED_OUT,
   startSignIn: async () => ({ flowId: 'flow', url: 'https://accounts.example/sign-in' }),
+  cancelSignIn: async () => {},
 };
 
 const FREE: BillingStatus = {

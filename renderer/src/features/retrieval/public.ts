@@ -1,4 +1,5 @@
 export { type ExactSearchPort, type IndexDecisionPort } from './application/ports';
+export { refreshFolderSearch } from './application/queries';
 export { type SearchNavigationIntent } from './domain/exact-search';
 export {
   retrievalAccessFor,

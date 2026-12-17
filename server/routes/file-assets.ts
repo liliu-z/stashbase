@@ -1,16 +1,9 @@
 import express from 'express';
-import fs from 'node:fs';
 import path from 'node:path';
 import { analyzeHtml } from '../html.ts';
 import { injectHtmlDataClient } from '../html-data.ts';
-import { fileStatVersionAsync, readFileBytesBoundedAsync, resolveAssetAsync, resolveExistingAsync } from '../active-file-operations.ts';
-import { detectViewerFormat } from '../format.ts';
-import { derivedHtmlPathForDocx } from '../docx.ts';
-import { currentPreparedTextPathAsync } from '../conversion-dispatch.ts';
-import { isConversionTextUnavailable } from '../conversion.ts';
-import { hasFailed } from '../conversion-status.ts';
-import { filesystemPath } from '../filesystem-path.ts';
-import { exactRegisteredFolderRootAsync, runWithFolderRoot, toSourcePath } from '../folder.ts';
+import { fileStatVersionAsync, readFileBytesBoundedAsync, resolveAssetAsync } from '../active-file-operations.ts';
+import { exactRegisteredFolderRootAsync, runWithFolderRoot } from '../folder.ts';
 import { sendError } from '../http.ts';
 import { decodeReadableTextBytes } from '../text-decoding.ts';
 
@@ -85,52 +78,6 @@ export function mountFileAssetRoutes(app: express.Express): void {
       if (res.headersSent) { res.destroy(); return; }
       sendError(res, err);
     }
-  });
-
-  // Derived DOCX HTML is a fallback when renderer-side conversion cannot
-  // produce the immediate preview. The visible DOCX stays the source path.
-  app.get('/asset-derived/*', async (req, res) => {
-    const scope = await parseAssetScope((req.params as any)[0] as string);
-    if (!scope) return res.status(404).end();
-    const rel = scope.rel;
-    if (detectViewerFormat(rel) !== 'docx') return res.status(415).end();
-    try {
-      await withAssetScope(scope, async () => {
-        let sourceAbs: string | null = null;
-        try {
-          sourceAbs = await resolveExistingAsync(rel);
-          if (!sourceAbs) return res.status(404).end();
-          if (isConversionTextUnavailable(sourceAbs)) throw new Error('document conversion unavailable');
-          const [sourceStat, derivedStat] = await Promise.all([
-            fs.promises.stat(sourceAbs), fs.promises.stat(derivedHtmlPathForDocx(sourceAbs)),
-          ]);
-          const htmlAbs = await currentPreparedTextPathAsync(sourceAbs, sourceAbs, {
-            sourceMtimeMs: sourceStat.mtimeMs, derivedMtimeMs: derivedStat.mtimeMs,
-          });
-          if (!htmlAbs) throw new Error('document conversion is incomplete or stale');
-          const raw = await fs.promises.readFile(htmlAbs, 'utf8');
-          const { preparedHtml } = analyzeHtml(raw);
-          res.type('text/html').send(preparedHtml);
-        } catch {
-          let sourcePath: string | null = sourceAbs ? filesystemPath.absolute(sourceAbs) : null;
-          if (!sourcePath) {
-            try { sourcePath = toSourcePath(rel); } catch { /* no active folder context */ }
-          }
-          let failed = false;
-          if (sourcePath) {
-            try { failed = hasFailed(sourcePath); }
-            catch { /* preparation status is auxiliary */ }
-          }
-          let message = 'Preparing document preview…';
-          if (failed) {
-            message = 'Document preparation failed. Use Reprocess to try again.';
-          }
-          res.status(409).type('text/html').send(
-            `<!doctype html><meta charset="utf-8"><body>${message}</body>`,
-          );
-        }
-      });
-    } catch (err: unknown) { sendError(res, err); }
   });
 }
 

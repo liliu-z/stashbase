@@ -4,8 +4,19 @@
  * document whose outline has not arrived.
  */
 import { ChevronDown, ChevronRight, FileText } from 'lucide-react';
-import { useEffect, useId, useMemo, useRef, type CSSProperties, type ReactNode } from 'react';
+import {
+  memo,
+  useCallback,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  type CSSProperties,
+  type ReactNode,
+  type RefObject,
+} from 'react';
 import { useStore } from 'zustand';
+import { useShallow } from 'zustand/react/shallow';
 
 import {
   SidebarGroup,
@@ -37,10 +48,24 @@ interface OutlineNodeItemProps {
   toggle(id: string): void;
 }
 
-function OutlineNodeItem({ collapsed, depth, node, runtime, toggle }: OutlineNodeItemProps) {
+const OUTLINE_BUTTON_STYLE = {
+  '--row-gutter': '8px',
+  '--row-gutter-hover': '8px',
+} as CSSProperties;
+
+const OutlineNodeItem = memo(function OutlineNodeItem({
+  collapsed,
+  depth,
+  node,
+  runtime,
+  toggle,
+}: OutlineNodeItemProps) {
   const subtreeId = useId();
   const { heading } = node;
-  const active = runtime.navigation.store.getState().outline.activeId === heading.id;
+  const active = useStore(
+    runtime.navigation.store,
+    (state) => state.outline.activeId === heading.id,
+  );
   const hasChildren = node.children.length > 0;
   const isCollapsed = collapsed.has(heading.id);
   const label = heading.text || 'Untitled section';
@@ -50,10 +75,7 @@ function OutlineNodeItem({ collapsed, depth, node, runtime, toggle }: OutlineNod
     className: 'pl-8',
     isActive: active,
     onClick: () => runtime.navigation.selectHeading(heading),
-    style: {
-      '--row-gutter': '8px',
-      '--row-gutter-hover': '8px',
-    } as CSSProperties,
+    style: OUTLINE_BUTTON_STYLE,
     title: label,
   };
   const button =
@@ -106,6 +128,23 @@ function OutlineNodeItem({ collapsed, depth, node, runtime, toggle }: OutlineNod
   ) : (
     <SidebarMenuSubItem>{branch}</SidebarMenuSubItem>
   );
+});
+
+/** Keeps the active heading scrolled into view without re-rendering the tree. */
+function OutlineActiveScroller({
+  menuRef,
+  runtime,
+}: {
+  menuRef: RefObject<HTMLUListElement | null>;
+  runtime: DocumentTabsRuntime;
+}) {
+  const activeId = useStore(runtime.navigation.store, (state) => state.outline.activeId);
+  useEffect(() => {
+    menuRef.current
+      ?.querySelector<HTMLElement>('[aria-current="location"]')
+      ?.scrollIntoView({ block: 'nearest' });
+  }, [activeId, menuRef]);
+  return null;
 }
 
 /** A quiet line in place of the tree: why there is nothing to show. One
@@ -134,17 +173,21 @@ export function DocumentOutline({ runtime }: { runtime: DocumentTabsRuntime }) {
     state.tabs.find((tab) => tab.id === state.activeTabId),
   );
   const failed = useStore(runtime.navigation.store, (state) => state.outlineFailed);
-  const outline = useStore(runtime.navigation.store, (state) => state.outline);
+  const outline = useStore(
+    runtime.navigation.store,
+    useShallow((state) => ({
+      available: state.outline.available,
+      headings: state.outline.headings,
+    })),
+  );
   const collapsed = useStore(runtime.navigation.store, (state) => state.outlineCollapsed);
   const menuRef = useRef<HTMLUListElement | null>(null);
 
-  useEffect(() => {
-    menuRef.current
-      ?.querySelector<HTMLElement>('[aria-current="location"]')
-      ?.scrollIntoView({ block: 'nearest' });
-  }, [outline.activeId]);
-
   const tree = useMemo(() => buildDocumentOutline(outline.headings), [outline.headings]);
+  const toggle = useCallback(
+    (id: string) => runtime.navigation.toggleOutlineSection(id),
+    [runtime],
+  );
   if (!activeTabId) return <DocumentOutlineEmpty />;
   const name = activeTab ? sourceName(activeTab.source) : 'Document';
   // A format that never publishes headings says so, instead of reading as a
@@ -160,10 +203,9 @@ export function DocumentOutline({ runtime }: { runtime: DocumentTabsRuntime }) {
         : 'loading'
       : 'not available for this file type';
 
-  const toggle = (id: string) => runtime.navigation.toggleOutlineSection(id);
-
   return (
     <SidebarGroup aria-label="Document outline section" className="min-h-0 p-0">
+      <OutlineActiveScroller menuRef={menuRef} runtime={runtime} />
       <SidebarGroupLabel
         aria-label={`${name} outline, ${outlineSummary}`}
         className="mx-2 h-7 w-auto gap-1.5 px-2 text-caption"

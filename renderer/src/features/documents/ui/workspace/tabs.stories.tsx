@@ -8,12 +8,33 @@
 import type { Meta, StoryObj } from '@storybook/react-vite';
 import { useEffect, useMemo } from 'react';
 
+import type {
+  DocumentQueryScope,
+  DocumentSourcePort,
+} from '@/features/documents/application/ports';
 import { createDocumentTabsRuntime } from '@/features/documents/application/tabs-runtime';
-import { documentQueryScope, sourceApi, textSource } from '@/test/fakes/documents';
+import type { DocumentTextSource } from '@/features/documents/domain/document';
+import { EXTREME_CONTENT } from '@/test/fixtures/extreme-content';
 
 import { DocumentTabs } from './tabs';
 
 const FOLDER_PATH = '/project/notes';
+
+function textSource(overrides: Partial<DocumentTextSource> = {}): DocumentTextSource {
+  return { content: '# Plan', format: 'md', version: 'v1', ...overrides };
+}
+
+const storySourceApi: DocumentSourcePort = {
+  load: async () => textSource(),
+  overwrite: async () => textSource({ version: 'v2' }),
+  save: async () => textSource({ version: 'v2' }),
+};
+
+const storyQueryScope: DocumentQueryScope = {
+  cancel: async () => undefined,
+  remove: () => undefined,
+  replaceSource: () => undefined,
+};
 
 const RESTORED = {
   activeTabId: 'tab-1',
@@ -24,24 +45,43 @@ const RESTORED = {
   ],
 };
 
-function TabsPreview({ unsaved = false }: { unsaved?: boolean }) {
+const EXTREME_RESTORED = {
+  activeTabId: 'tab-2',
+  tabs: [
+    { id: 'tab-1', source: { folderPath: FOLDER_PATH, path: EXTREME_CONTENT.longFilenameV1 } },
+    { id: 'tab-2', source: { folderPath: FOLDER_PATH, path: EXTREME_CONTENT.longFilenameV2 } },
+    {
+      id: 'tab-3',
+      source: { folderPath: FOLDER_PATH, path: EXTREME_CONTENT.multilingualFilename },
+    },
+    { id: 'tab-4', source: { folderPath: FOLDER_PATH, path: EXTREME_CONTENT.deepNestedFilePath } },
+  ],
+};
+
+function TabsPreview({
+  restored = RESTORED,
+  unsaved = false,
+}: {
+  restored?: typeof RESTORED;
+  unsaved?: boolean;
+}) {
   const runtime = useMemo(() => {
     const next = createDocumentTabsRuntime({
-      api: sourceApi(),
+      api: storySourceApi,
       createId: () => 'tab-new',
-      createQueries: () => documentQueryScope(),
+      createQueries: () => storyQueryScope,
       folderPath: FOLDER_PATH,
       generation: 1,
-      restored: RESTORED,
+      restored,
     });
     // The editor arrives from a settled load in the product; here it is
     // reconciled directly so the strip can be pinned mid-edit.
-    for (const tab of RESTORED.tabs) {
+    for (const tab of restored.tabs) {
       next.getDocument(tab.id)?.reconcile(textSource({ content: '# Plan' }));
     }
     if (unsaved) next.getDocument('tab-1')?.change('# Plan\n\nA line nobody has saved yet.');
     return next;
-  }, [unsaved]);
+  }, [restored, unsaved]);
 
   useEffect(() => () => runtime.dispose(), [runtime]);
 
@@ -71,4 +111,13 @@ export const OpenDocuments: Story = {};
  *  unsaved dot, and its accessible name says so. */
 export const UnsavedDocument: Story = {
   args: { unsaved: true },
+};
+
+/** 220-character same-prefix filenames and multilingual names stay capped in
+ *  width and preserve their trailing version/extension in tabs and menu. */
+export const ExtremeFilenames: Story = {
+  args: { restored: EXTREME_RESTORED },
+  parameters: {
+    fluidCanvas: { minHeight: '6rem', width: '34rem' },
+  },
 };

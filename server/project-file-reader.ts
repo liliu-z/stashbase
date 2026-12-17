@@ -1,6 +1,8 @@
+import fs from 'node:fs';
+import type { ProjectReadWindow } from '../shared/project-files.ts';
 import { readTextSnapshotAsync } from './text-file-transaction.ts';
 import path from 'node:path';
-import { derivedBatchesFor, derivedBundleFor, derivedHtmlFor, derivedNoteFor } from './derived-store.ts';
+import { derivedBatchesFor, derivedNoteFor } from './derived-store.ts';
 import { filesystemPath } from './filesystem-path.ts';
 import { runWithFolderRoot } from './folder.ts';
 import { detectFormat, detectViewerFormat, isKnownBinaryFile } from './format.ts';
@@ -11,17 +13,30 @@ import {
   readFileBytesBoundedAsync,
   readUtf8FileBoundedAsync,
 } from './active-file-operations.ts';
-import { currentPreparedTextPathAsync, preparedTextCandidatePath } from './conversion-dispatch.ts';
-import { isConversionPending, isConversionTextUnavailable } from './conversion.ts';
+import {
+  currentPreparedTextPathAsync,
+  ensurePreparedOnDemand,
+  preparedTextCandidatePath,
+  requestPreparedOnDemand,
+} from './conversion-dispatch.ts';
+import {
+  isActiveDerivedAtBudget,
+  isConversionPending,
+  isConversionTextUnavailable,
+  isPreparationDiskFull,
+} from './conversion.ts';
 import { stoppedConversion } from './conversion-status.ts';
-import { isSpreadsheetFile, spreadsheetAgentText, spreadsheetFilePreview } from './spreadsheet-preview.ts';
+import { isCloudPlaceholderName } from './indexable.ts';
+import { isSpreadsheetFile, spreadsheetAgentText, spreadsheetFilePreview, spreadsheetPage } from './spreadsheet-preview.ts';
 import {
   normalizeProjectFilePath,
   routeError,
   type AgentContextFile,
 } from './project-file-access.ts';
-import { writeDiagnosticStep } from './write-diagnostic-context.ts';
-import { confirmSensitiveProjectRead } from './project-request-scope.ts';
+import { confirmSensitiveProjectRead, projectFileOperationOrigin } from './project-request-scope.ts';
+import { classifyPreparedTextGap } from './preparation-diagnostics.ts';
+import { telemetry } from './telemetry.ts';
+import type { TelemetryEvent } from '../shared/protocols/http/telemetry.ts';
 
 export interface ProjectFileRead {
   path: string;
@@ -30,7 +45,7 @@ export interface ProjectFileRead {
   version?: string;
   sourceFormat?: string;
   derived?: boolean;
-  /** Present only when `content` is a line window rather than the whole file. */
+  /** Present for a Markdown line window or an explicit worksheet range. */
   partial?: true;
   totalLines?: number;
   /** Offset to pass back for the next window; absent once the window ends the file. */
@@ -40,35 +55,24 @@ export interface ProjectFileRead {
   readOnly?: true;
 }
 
-/** A 1-based line window over an already-read file. */
-export interface ProjectFileLineRange {
-  offset?: number;
-  limit?: number;
-}
-
-/** Parse one optional public read-window bound. HTTP query parameters arrive
- * as strings while MCP arguments arrive as numbers; both transports must
- * reject malformed supplied values instead of silently widening to a whole
- * file read. */
-export function parseProjectFileLineBound(raw: unknown, name: 'offset' | 'limit'): number | undefined {
-  if (raw === undefined) return undefined;
-  if ((typeof raw !== 'string' && typeof raw !== 'number') || (typeof raw === 'string' && !raw.trim())) {
-    throw routeError(`${name} must be a positive integer`, 400);
-  }
-  const value = Number(raw);
-  if (!Number.isInteger(value) || value < 1) {
-    throw routeError(`${name} must be a positive integer`, 400);
-  }
-  return value;
-}
-
 export async function agentContextFile(rawPath: unknown): Promise<AgentContextFile> {
   const target = await normalizeProjectFilePath(rawPath);
   const folderName = path.basename(target.folderRoot);
   return runWithFolderRoot(target.folderRoot, async () => {
     const sourceFormat = detectViewerFormat(target.folderRel) ?? 'generic';
-    if (sourceFormat === 'audio') throw routeError('unsupported format', 415, 'UNSUPPORTED_FORMAT');
     if (!(await pathExistsAsync(target.folderRel))) throw routeError('not found', 404, 'FILE_NOT_FOUND');
+
+    if (target.folderRel.split('/').some(isCloudPlaceholderName)) {
+      return {
+        path: target.abs,
+        folder: folderName,
+        sourcePath: target.folderRel,
+        kind: 'direct',
+        sourceFormat,
+        available: false,
+        reason: 'This file is a cloud placeholder and has not been downloaded to this computer yet.',
+      };
+    }
 
     if (sourceFormat !== 'pdf' && sourceFormat !== 'docx') {
       return {
@@ -79,14 +83,24 @@ export async function agentContextFile(rawPath: unknown): Promise<AgentContextFi
         sourceFormat,
         available: true,
         reason: sourceFormat === 'image'
-          ? 'Images are read as the source image; OCR text is used for search indexing.'
-          : sourceFormat === 'generic'
-            ? 'The runtime reads this source using its available tools.'
+          ? 'Images are read directly as the source image using native tools.'
+          : sourceFormat === 'generic' || sourceFormat === 'audio'
+            ? 'The runtime reads this source directly using its available native tools.'
             : 'Structured text files are the readable source.',
       };
     }
 
     if (!await currentPreparedTextPathAsync(target.abs)) {
+      const derivedCandidate = preparedTextCandidatePath(target.abs, target.folderRel);
+      const derivedExists = Boolean(derivedCandidate && await fileAbsoluteStatVersionAsync(derivedCandidate));
+      const { enqueued } = observePreparedTextUnavailable({
+        surface: 'agent_context',
+        sourceAbs: target.abs,
+        folderRoot: target.folderRoot,
+        sourceFormat,
+        derivedExists,
+        enqueueOnDemand: true,
+      });
       return {
         path: target.abs,
         folder: folderName,
@@ -94,7 +108,7 @@ export async function agentContextFile(rawPath: unknown): Promise<AgentContextFi
         kind: 'direct',
         sourceFormat,
         available: false,
-        reason: preparedTextUnavailable(target.abs, sourceFormat).message,
+        reason: preparedTextUnavailable(target.abs, sourceFormat, enqueued).message,
       };
     }
 
@@ -112,9 +126,15 @@ export async function agentContextFile(rawPath: unknown): Promise<AgentContextFi
 
 export async function readProjectFile(
   rawPath: unknown,
-  range?: ProjectFileLineRange,
+  range?: ProjectReadWindow,
+  signal?: AbortSignal,
 ): Promise<ProjectFileRead> {
-  return applyLineRange(await readWholeProjectFile(rawPath), range);
+  signal?.throwIfAborted();
+  const page = range?.sheet != null && range.range != null ? spreadsheetPage(range.sheet, range.range) : undefined;
+  const read = await readWholeProjectFile(rawPath, page, signal);
+  if (!page) return applyLineRange(read, range);
+  const { version: _version, ...partial } = read;
+  return { ...partial, partial: true, readOnly: true };
 }
 
 /** Narrow an already-read file to a 1-based line window. Reading stays whole-file
@@ -124,23 +144,27 @@ export async function readProjectFile(
  * off disk, which costs TXT its whole-file UTF-8 validation. */
 export function applyLineRange(
   read: ProjectFileRead,
-  range?: ProjectFileLineRange,
+  range?: ProjectReadWindow,
 ): ProjectFileRead {
   if (range == null) return read;
   const offset = Math.max(1, Math.trunc(range?.offset ?? 1));
   const limit = range?.limit == null ? null : Math.max(0, Math.trunc(range.limit));
 
-  const lines = read.content.split('\n');
-  const endsWithNewline = lines.length > 1 && lines[lines.length - 1] === '';
-  if (endsWithNewline) lines.pop();
+  // Match LF, CRLF, and standalone CR identically to retrieval/grep.ts while
+  // preserving each line's original terminator.
+  const lines: string[] = read.content === ''
+    ? ['']
+    : [
+        ...(read.content.match(/[^\r\n]*(?:\r\n|\n|\r)/g) ?? []),
+        ...(/[\r\n]$/.test(read.content)
+          ? []
+          : [read.content.slice(read.content.match(/[\s\S]*[\r\n]/)?.[0].length ?? 0)]),
+      ];
   const totalLines = lines.length;
 
   const start = Math.min(offset - 1, totalLines);
   const end = limit == null ? totalLines : Math.min(start + limit, totalLines);
-  const window = lines.slice(start, end);
-  const content = window.length === 0
-    ? ''
-    : window.join('\n') + (end < totalLines || endsWithNewline ? '\n' : '');
+  const content = lines.slice(start, end).join('');
 
   // A window must never be mistaken for the whole file: without the version
   // token it cannot be laundered into an optimistic full-file overwrite.
@@ -154,26 +178,29 @@ export function applyLineRange(
   };
 }
 
-async function readWholeProjectFile(rawPath: unknown): Promise<ProjectFileRead> {
+async function readWholeProjectFile(rawPath: unknown, page?: ReturnType<typeof spreadsheetPage>, signal?: AbortSignal): Promise<ProjectFileRead> {
   const target = await normalizeProjectFilePath(rawPath);
   await confirmSensitiveProjectRead(target.abs);
-  return runWithFolderRoot(target.folderRoot, () => writeDiagnosticStep('read', 'read_project_source', async () => {
+  if (page && !isSpreadsheetFile(target.folderRel)) throw routeError('A1 ranges require an XLSX or ODS workbook.', 400);
+  return runWithFolderRoot(target.folderRoot, async () => {
     const format = detectFormat(target.folderRel);
     if (!format) {
       const viewerFormat = detectViewerFormat(target.folderRel);
       if (viewerFormat === 'pdf') {
-        return readSourceDerivedFile(target.abs, target.folderRel, 'pdf');
+        return readSourceDerivedFile(target.abs, target.folderRoot, target.folderRel, 'pdf', signal);
       }
       if (viewerFormat === 'docx') {
-        return readSourceDerivedFile(target.abs, target.folderRel, 'docx');
+        return readSourceDerivedFile(target.abs, target.folderRoot, target.folderRel, 'docx', signal);
       }
       if (viewerFormat === 'image') {
-        throw routeError('read_file cannot return image bytes; image OCR text is used for search evidence, while the image remains the source file', 415, 'UNSUPPORTED_FORMAT');
+        throw routeError(`read_file returns text only; read this image directly at ${target.abs} with native tools if supported.`, 415, 'UNSUPPORTED_FORMAT');
       }
-      if (isSpreadsheetFile(target.folderRel)) return readSpreadsheetFile(target.abs, target.folderRel);
-      if (isKnownBinaryFile(target.folderRel)) throw routeError('unsupported format: binary files cannot be read as text', 415, 'UNSUPPORTED_FORMAT');
+      if (isSpreadsheetFile(target.folderRel)) return readSpreadsheetFile(target.abs, target.folderRel, page, signal);
+      if (isKnownBinaryFile(target.folderRel)) {
+        throw routeError(`read_file returns text only; read this binary file directly at ${target.abs} with native tools if supported.`, 415, 'UNSUPPORTED_FORMAT');
+      }
       if (/\.doc$/iu.test(target.folderRel)) {
-        throw routeError("Old Word (.doc) files aren't supported. Save it as .docx to open it here.", 415, 'UNSUPPORTED_FORMAT');
+        throw routeError(`read_file does not extract legacy Word (.doc) files; read the original file directly at ${target.abs} with native tools if supported.`, 415, 'UNSUPPORTED_FORMAT');
       }
     }
     const snapshot = await readTextSnapshotAsync(target.folderRel, 'read_only_source');
@@ -186,16 +213,18 @@ async function readWholeProjectFile(rawPath: unknown): Promise<ProjectFileRead> 
         ? { encoding: snapshot.encoding, readOnly: true as const }
         : { version: snapshot.version }),
     };
-  }, { path: target.abs, purpose: 'existing_source' }));
+  });
 }
 
 /** The workbook through the same parse the preview uses, as Markdown with
  *  sheet names, column letters and row numbers. The source stays untouched. */
-async function readSpreadsheetFile(sourceAbs: string, folderRel: string): Promise<ProjectFileRead> {
+async function readSpreadsheetFile(sourceAbs: string, folderRel: string, page?: ReturnType<typeof spreadsheetPage>, signal?: AbortSignal): Promise<ProjectFileRead> {
   if (!(await pathExistsAsync(folderRel))) throw routeError('not found', 404, 'FILE_NOT_FOUND');
-  const preview = await spreadsheetFilePreview(await readFileBytesBoundedAsync(sourceAbs), folderRel);
+  const preview = await spreadsheetFilePreview(await readFileBytesBoundedAsync(sourceAbs), folderRel, signal, page);
   if (preview.kind !== 'spreadsheet') {
-    throw routeError(preview.kind === 'invalid-spreadsheet' && preview.message ? preview.message : 'This workbook could not be read.', 422, 'UNSUPPORTED_FORMAT');
+    const detail = preview.kind === 'invalid-spreadsheet' && preview.message ? preview.message : 'This workbook could not be read.';
+    if (page) throw routeError(detail, 422, 'UNSUPPORTED_FORMAT');
+    throw routeError(`${detail} Read the original file directly at ${sourceAbs} with native tools if supported.`, 422, 'UNSUPPORTED_FORMAT');
   }
   const sourceFormat = /\.ods$/i.test(folderRel) ? 'ods' : 'xlsx';
   return {
@@ -208,21 +237,98 @@ async function readSpreadsheetFile(sourceAbs: string, folderRel: string): Promis
   };
 }
 
+type UnavailableEvent = Extract<TelemetryEvent, { event: 'prepared_text_unavailable' }>;
+
+/** Classify why prepared text is missing, optionally enqueue on-demand
+ *  preparation without blocking the caller, and emit structured telemetry so
+ *  native-read fallbacks stay observable. */
+function observePreparedTextUnavailable(input: {
+  surface: UnavailableEvent['surface'];
+  sourceAbs: string;
+  folderRoot: string;
+  sourceFormat: 'pdf' | 'docx';
+  derivedExists?: boolean;
+  enqueueOnDemand?: boolean;
+  origin?: UnavailableEvent['origin'];
+  runtime?: UnavailableEvent['runtime'];
+}): { enqueued: boolean } {
+  const stopped = stoppedConversion(input.sourceAbs);
+  const gap = classifyPreparedTextGap({
+    sourceAbs: input.sourceAbs,
+    folderRoot: input.folderRoot,
+    isConversionPending: isConversionPending(input.sourceAbs),
+    stopped,
+    diskFull: isPreparationDiskFull(),
+    activeDerivedAtBudget: isActiveDerivedAtBudget(),
+    derivedExists: input.derivedExists,
+  });
+  const enqueued = input.enqueueOnDemand === true
+    ? ensurePreparedOnDemand(input.sourceAbs, input.sourceAbs)
+    : false;
+  const ambient = input.origin ? { origin: input.origin, ...(input.runtime ? { runtime: input.runtime } : {}) } : projectFileOperationOrigin();
+  telemetry.capture({
+    event: 'prepared_text_unavailable',
+    surface: input.surface,
+    format: input.sourceFormat,
+    reason: gap.reason,
+    ...(gap.failureKind ? { failure_kind: gap.failureKind } : {}),
+    origin: ambient.origin,
+    ...(ambient.runtime ? { runtime: ambient.runtime } : {}),
+    folder_path: filesystemPath.absolute(input.folderRoot),
+    file_path: filesystemPath.absolute(input.sourceAbs),
+    enqueued_on_demand: enqueued,
+  });
+  return { enqueued };
+}
+
+/** Check whether a prepared Markdown file is currently ready for a native Read
+ *  redirect; when not ready, records structured telemetry and queues on-demand
+ *  preparation without leaking preparation internals into Chat runtimes. */
+export async function hasPreparedTextForNativeRead(input: {
+  sourceAbs: string;
+  folderRoot: string;
+  folderRel: string;
+  sourceFormat: 'pdf' | 'docx';
+  runtime: NonNullable<UnavailableEvent['runtime']>;
+}): Promise<boolean> {
+  if (await currentPreparedTextPathAsync(input.sourceAbs)) return true;
+  const derivedPath = preparedTextCandidatePath(input.sourceAbs, input.folderRel);
+  observePreparedTextUnavailable({
+    surface: 'native_redirect',
+    sourceAbs: input.sourceAbs,
+    folderRoot: input.folderRoot,
+    sourceFormat: input.sourceFormat,
+    derivedExists: Boolean(derivedPath && fs.existsSync(derivedPath)),
+    enqueueOnDemand: true,
+    origin: 'agent',
+    runtime: input.runtime,
+  });
+  return false;
+}
+
 /** Tells the agent whether the scheduler is doing work it can wait for. */
-function preparedTextUnavailable(sourceAbs: string, sourceFormat: 'pdf' | 'docx'): Error {
+function preparedTextUnavailable(sourceAbs: string, sourceFormat: 'pdf' | 'docx', enqueuedNow = false): Error {
   const kind = sourceFormat.toUpperCase();
   const stopped = stoppedConversion(sourceAbs);
-  if (stopped?.status !== 'cancelled' && isConversionPending(sourceAbs)) {
-    return routeError(`This ${kind}'s text is still being prepared. Try again in a moment.`, 409, 'CONVERSION_NOT_READY');
+  if (stopped?.status !== 'cancelled' && (enqueuedNow || isConversionPending(sourceAbs))) {
+    return routeError(
+      `Prepared text for this ${kind} is still being prepared; read the original file directly at ${sourceAbs} with native tools if supported.`,
+      409,
+      'CONVERSION_NOT_READY',
+    );
   }
   if (!stopped) {
-    return routeError(`Prepared text is unavailable for this ${kind}. Ask the user to choose Reprocess on the file in StashBase.`, 409, 'CONVERSION_NOT_READY');
+    return routeError(
+      `Prepared text for this ${kind} is not ready; read the original file directly at ${sourceAbs} with native tools if supported.`,
+      409,
+      'CONVERSION_NOT_READY',
+    );
   }
   const reason = stopped.status === 'cancelled'
     ? 'preparation was cancelled'
     : publicPreparationReason(sourceAbs, stopped.lastError);
   return routeError(
-    `Text couldn't be extracted from this ${kind} (${reason}). Ask the user to choose Reprocess on the file in StashBase.`,
+    `Prepared text could not be extracted from this ${kind} (${reason}); read the original file directly at ${sourceAbs} with native tools if supported.`,
     409,
     'CONVERSION_FAILED',
   );
@@ -233,8 +339,8 @@ function publicPreparationReason(sourceAbs: string, lastError?: string): string 
     .filter((line) => line && !line.startsWith('at ')).at(-1);
   if (!reason) return 'extraction failed';
   const artifacts = [
-    derivedBatchesFor(sourceAbs), derivedBundleFor(sourceAbs),
-    derivedHtmlFor(sourceAbs), derivedNoteFor(sourceAbs),
+    derivedBatchesFor(sourceAbs),
+    derivedNoteFor(sourceAbs),
   ];
   const paths = new Set([...artifacts, ...artifacts.map((artifact) => path.dirname(artifact))]);
   for (const location of paths) {
@@ -248,25 +354,62 @@ function publicPreparationReason(sourceAbs: string, lastError?: string): string 
   return reason.slice(0, 160).replace(/\.$/, '');
 }
 
-async function readSourceDerivedFile(
+/** Size ceiling and wait ceiling for fast on-demand `read_file` preparation.
+ *  Files within this size bound wait briefly for interactive extraction before
+ *  falling back to 409 `CONVERSION_NOT_READY`; larger files return immediately
+ *  while keeping background preparation queued. */
+const READ_FILE_WAIT_MAX_BYTES: Record<'pdf' | 'docx', number> = {
+  docx: 15 * 1024 * 1024,
+  pdf: 10 * 1024 * 1024,
+};
+const READ_FILE_WAIT_TIMEOUT_MS = 4_000;
+
+async function waitForPreparationBounded(
+  completion: Promise<void>,
+  timeoutMs: number,
+  signal?: AbortSignal,
+): Promise<'completed' | 'timed-out'> {
+  signal?.throwIfAborted();
+  if (timeoutMs <= 0) return 'timed-out';
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let onAbort: (() => void) | undefined;
+  try {
+    return await new Promise<'completed' | 'timed-out'>((resolve, reject) => {
+      timer = setTimeout(() => resolve('timed-out'), timeoutMs);
+      timer.unref?.();
+      if (signal) {
+        onAbort = () => reject(signal.reason ?? Object.assign(new Error('Aborted'), { name: 'AbortError' }));
+        signal.addEventListener('abort', onAbort, { once: true });
+      }
+      completion.then(
+        () => resolve('completed'),
+        () => resolve('completed'),
+      );
+    });
+  } finally {
+    if (timer) clearTimeout(timer);
+    if (signal && onAbort) signal.removeEventListener('abort', onAbort);
+  }
+}
+
+async function readReadyDerivedMarkdown(
   sourceAbs: string,
   folderRel: string,
   sourceFormat: 'pdf' | 'docx',
-): Promise<ProjectFileRead> {
-  const version = await fileStatVersionAsync(folderRel);
-  if (!version) throw routeError('not found', 404, 'FILE_NOT_FOUND');
+  expectedVersion: string,
+): Promise<{ read: ProjectFileRead } | { derivedExists: boolean; raced?: boolean }> {
   const derivedAbs = preparedTextCandidatePath(sourceAbs, folderRel);
   const derivedVersion = derivedAbs ? await fileAbsoluteStatVersionAsync(derivedAbs) : null;
-  if (!derivedAbs || !derivedVersion) throw preparedTextUnavailable(sourceAbs, sourceFormat);
+  if (!derivedAbs || !derivedVersion) return { derivedExists: false };
   let content: string;
   try {
     content = await readUtf8FileBoundedAsync(derivedAbs);
   } catch (err) {
     if ((err as { code?: unknown })?.code === 'FILE_TOO_LARGE') throw err;
-    throw preparedTextUnavailable(sourceAbs, sourceFormat);
+    return { derivedExists: true };
   }
   if (await currentPreparedTextPathAsync(sourceAbs, folderRel) !== derivedAbs) {
-    throw preparedTextUnavailable(sourceAbs, sourceFormat);
+    return { derivedExists: true };
   }
   // Reading and validating happen across filesystem awaits. The artifact and
   // source that validation certified must still be the ones this read observed.
@@ -275,15 +418,85 @@ async function readSourceDerivedFile(
     fileAbsoluteStatVersionAsync(derivedAbs),
   ]);
   if (!currentSource) throw routeError('not found', 404, 'FILE_NOT_FOUND');
-  if (currentSource !== version || currentDerived !== derivedVersion || isConversionTextUnavailable(sourceAbs)) {
-    throw preparedTextUnavailable(sourceAbs, sourceFormat);
+  if (currentSource !== expectedVersion || currentDerived !== derivedVersion) {
+    return { derivedExists: Boolean(currentDerived), raced: true };
+  }
+  if (isConversionTextUnavailable(sourceAbs)) {
+    return { derivedExists: Boolean(currentDerived) };
   }
   return {
-    path: sourceAbs,
-    format: sourceFormat === 'docx' ? 'docx-derived-html' : 'pdf-derived-md',
-    sourceFormat,
-    derived: true,
-    content,
-    version,
+    read: {
+      path: sourceAbs,
+      format: sourceFormat === 'docx' ? 'docx-derived-md' : 'pdf-derived-md',
+      sourceFormat,
+      derived: true,
+      content,
+      version: expectedVersion,
+    },
   };
+}
+
+async function readSourceDerivedFile(
+  sourceAbs: string,
+  folderRoot: string,
+  folderRel: string,
+  sourceFormat: 'pdf' | 'docx',
+  signal?: AbortSignal,
+): Promise<ProjectFileRead> {
+  signal?.throwIfAborted();
+  const version = await fileStatVersionAsync(folderRel);
+  if (!version) throw routeError('not found', 404, 'FILE_NOT_FOUND');
+
+  const initial = await readReadyDerivedMarkdown(sourceAbs, folderRel, sourceFormat, version);
+  if ('read' in initial) return initial.read;
+
+  let derivedExists = initial.derivedExists;
+  let enqueued = false;
+  let requested = false;
+  const maxBytes = READ_FILE_WAIT_MAX_BYTES[sourceFormat];
+  let sourceBytes: number | null = null;
+  try {
+    sourceBytes = (await fs.promises.stat(sourceAbs)).size;
+  } catch { /* handled by version check / fallback below */ }
+
+  if (
+    !initial.raced
+    && sourceBytes !== null
+    && sourceBytes <= maxBytes
+    && !stoppedConversion(sourceAbs)
+    && !isPreparationDiskFull()
+  ) {
+    const demand = requestPreparedOnDemand(sourceAbs, folderRel);
+    requested = true;
+    enqueued = demand.enqueued;
+    if (demand.completion) {
+      const outcome = await waitForPreparationBounded(demand.completion, READ_FILE_WAIT_TIMEOUT_MS, signal);
+      signal?.throwIfAborted();
+      if (outcome === 'completed') {
+        const refreshedVersion = await fileStatVersionAsync(folderRel);
+        if (!refreshedVersion) throw routeError('not found', 404, 'FILE_NOT_FOUND');
+        const retry = await readReadyDerivedMarkdown(sourceAbs, folderRel, sourceFormat, refreshedVersion);
+        if ('read' in retry) return retry.read;
+        derivedExists = retry.derivedExists;
+      }
+    } else {
+      // Background preparation may have finished right between the initial read
+      // and `requestPreparedOnDemand`; re-check once before returning 409.
+      const refreshedVersion = await fileStatVersionAsync(folderRel);
+      if (!refreshedVersion) throw routeError('not found', 404, 'FILE_NOT_FOUND');
+      const retry = await readReadyDerivedMarkdown(sourceAbs, folderRel, sourceFormat, refreshedVersion);
+      if ('read' in retry) return retry.read;
+      derivedExists = retry.derivedExists;
+    }
+  }
+
+  const observation = observePreparedTextUnavailable({
+    surface: 'project_read',
+    sourceAbs,
+    folderRoot,
+    sourceFormat,
+    derivedExists,
+    enqueueOnDemand: !requested,
+  });
+  throw preparedTextUnavailable(sourceAbs, sourceFormat, enqueued || observation.enqueued);
 }

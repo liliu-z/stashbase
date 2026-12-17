@@ -21,12 +21,24 @@ import type {
 } from '@/features/settings/domain/agent-catalog';
 import type { BillingPlan, BillingStatus } from '@/features/settings/domain/billing';
 import {
+  hasPendingCatalogMetadata,
+  parseRunningBootstrapWire,
+  runningBootstrapSignIn,
+  type RunningBootstrapPhaseWire,
+} from '@/platform/http/agent-catalog-wire';
+import {
   request,
   requestOptions,
   type TransportCall,
   type TransportRequest,
 } from '@/platform/http/classify';
 import type { HttpClient } from '@/platform/http/client';
+import {
+  fetchAgentCatalogWire,
+  fetchAgentPreferencesWire,
+  postAgentActionWire,
+  putAgentPreferencesWire,
+} from '@/platform/http/endpoints';
 import {
   agentPreferencesSchema,
   globalAgentPreferenceUpdateSchema,
@@ -52,7 +64,7 @@ import {
 } from '@/protocols/http/agent-runtime';
 import { referralCheckoutInputSchema } from '@/protocols/http/referrals';
 
-import { referralRequest } from './referral-api';
+import { referralRequest } from './account-api';
 
 /** The service names a step after the mechanism that runs it; the track names
  *  it after what the reader is waiting for. */
@@ -69,9 +81,8 @@ function toStage(step: AgentBootstrapFailureWire['stage']): AgentRuntimeStage {
   }
 }
 
-/** The stage a still-running bootstrap is standing on, or null when its phase
- *  is not a preparation step at all. */
-function runningStage(phase: AgentBootstrapStatusWire['phase']): AgentPreparationStage | null {
+/** The stage a still-running bootstrap is standing on. */
+function runningStage(phase: RunningBootstrapPhaseWire): AgentPreparationStage {
   switch (phase) {
     case 'installing':
       return 'install';
@@ -79,10 +90,6 @@ function runningStage(phase: AgentBootstrapStatusWire['phase']): AgentPreparatio
       return 'authenticate';
     case 'configuring':
       return 'configure';
-    case 'idle':
-    case 'ready':
-    case 'failed':
-      return null;
   }
 }
 
@@ -113,14 +120,13 @@ function toPreparation(wire: AgentBootstrapStatusWire | undefined): AgentPrepara
         : { note: null, refusal: 'operation-failed', stage: 'discover' },
     };
   }
-  const stage = runningStage(wire.phase);
-  if (stage) {
+  const running = parseRunningBootstrapWire(wire);
+  if (running) {
     return {
       kind: 'running',
-      note: wire.message ?? null,
-      stage,
-      ...(wire.phase === 'authenticating' && wire.signInUrl ? { signInUrl: wire.signInUrl } : {}),
-      ...(wire.signInAttempt ? { signInAttempt: wire.signInAttempt } : {}),
+      note: running.note,
+      stage: runningStage(running.phase),
+      ...runningBootstrapSignIn(running),
     };
   }
   return wire.phase === 'ready' ? { kind: 'ready' } : { kind: 'idle' };
@@ -155,7 +161,7 @@ function toAgentCatalog(wire: AgentsResponseWire): AgentCatalog {
   return {
     debug: toDebugControls(wire.debug),
     runtimes: wire.clis.map(toRuntime),
-    ...(wire.clis.some((entry) => entry.metadataPending) ? { metadataPending: true } : {}),
+    ...(hasPendingCatalogMetadata(wire) ? { metadataPending: true } : {}),
   };
 }
 
@@ -233,16 +239,20 @@ function accountPath(path: string, generation?: string): string {
   return generation ? `${path}?${new URLSearchParams({ generation })}` : path;
 }
 
+const RUNTIME_OPTIONS = {
+  error: AgentRuntimeError,
+  failureSchema: agentRuntimeFailureSchema,
+} as const;
+
 export function createAgentRuntimeAdapter(client: HttpClient): AgentRuntimePort {
   return {
-    listAgents(signal) {
-      return catalog(client, '/api/terminal/clis?view=setup', signal, { method: 'GET' });
+    async listAgents(signal) {
+      return toAgentCatalog(await fetchAgentCatalogWire(client, RUNTIME_OPTIONS, signal, 'setup'));
     },
-    prepareAgent(id, action, signal, options) {
-      return catalog(client, `/api/terminal/clis/${id}/${action}`, signal, {
-        method: 'POST',
-        ...(options ? { body: options } : {}),
-      });
+    async prepareAgent(id, action, signal, options) {
+      return toAgentCatalog(
+        await postAgentActionWire(client, RUNTIME_OPTIONS, id, action, signal, options),
+      );
     },
     updateDebug(patch, signal) {
       return catalog(client, '/api/terminal/debug', signal, {
@@ -307,20 +317,17 @@ export function createAgentRuntimeAdapter(client: HttpClient): AgentRuntimePort 
       return answer.url;
     },
     async getDefaultAccessMode(signal) {
-      const answer = await request(client, {
-        ...runtime('/api/agent-preferences', signal, { method: 'GET' }),
-        schema: agentPreferencesSchema,
-      });
+      const answer = await fetchAgentPreferencesWire(client, RUNTIME_OPTIONS, signal);
       return answer.defaultAccessMode ?? 'auto';
     },
     async setDefaultAccessMode(mode, signal) {
-      const answer = await request(client, {
-        ...runtime('/api/agent-preferences', signal, {
-          body: globalAgentPreferenceUpdateSchema.parse({ defaultAccessMode: mode }),
-          method: 'PUT',
-        }),
-        schema: agentPreferencesSchema,
-      });
+      const answer = await putAgentPreferencesWire(
+        client,
+        RUNTIME_OPTIONS,
+        globalAgentPreferenceUpdateSchema.parse({ defaultAccessMode: mode }),
+        signal,
+        agentPreferencesSchema,
+      );
       return answer.defaultAccessMode ?? mode;
     },
   };

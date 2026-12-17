@@ -1,3 +1,8 @@
+/** Windows reserves these device basenames even when followed by an extension. */
+export function windowsReservedDeviceName(segment: string): string | null {
+  return /^(con|prn|aux|nul|com[1-9¹²³]|lpt[1-9¹²³])(?:\.|$)/iu.exec(segment)?.[1]?.toUpperCase() ?? null;
+}
+
 /**
  * Validate one portable folder-name segment shared by the renderer and server.
  * The returned string is suitable for inline validation; `null` means valid.
@@ -13,6 +18,8 @@ export function validateFolderName(name: unknown): string | null {
   if (/[<>:"|?*\u0000-\u001f]/.test(normalized)) {
     return 'name cannot contain < > : " | ? * or control characters';
   }
+  const device = windowsReservedDeviceName(normalized);
+  if (device) return `${device} is reserved for a Windows device`;
   if (normalized.length > 64) return 'name too long (max 64 chars)';
   return null;
 }

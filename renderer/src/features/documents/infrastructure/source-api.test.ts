@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vite-plus/test';
 
 import type { HttpClient } from '@/platform/http/client';
+import { MAX_TEXT_SOURCE_BYTES } from '@/protocols/http/files';
 
 import { createDocumentSourceAdapter } from './source-api';
 
@@ -252,5 +253,45 @@ describe('document source API', () => {
         new AbortController().signal,
       ),
     ).rejects.toMatchObject({ kind: 'invalid-response' });
+  });
+
+  it('classifies oversized reads and UTF-8 saves as too-large', async () => {
+    const readClient: HttpClient = {
+      request: vi.fn(async () => ({
+        body: { code: 'FILE_TOO_LARGE', error: 'file is too large to read' },
+        status: 413,
+      })),
+    };
+    await expect(
+      createDocumentSourceAdapter(readClient).load(
+        { folderPath: '/project/notes', path: 'book.md' },
+        new AbortController().signal,
+      ),
+    ).rejects.toMatchObject({ kind: 'too-large' });
+
+    const saveClient: HttpClient = { request: vi.fn() };
+    const oversizedCjk = '汉'.repeat(Math.floor(MAX_TEXT_SOURCE_BYTES / 3) + 1);
+    await expect(
+      createDocumentSourceAdapter(saveClient).save(
+        { folderPath: '/project/notes', path: 'book.md' },
+        { baseVersion: 'sha256:v1', content: oversizedCjk },
+        new AbortController().signal,
+      ),
+    ).rejects.toMatchObject({ kind: 'too-large' });
+    expect(saveClient.request).not.toHaveBeenCalled();
+
+    const serverOversizedClient: HttpClient = {
+      request: vi.fn(async () => ({
+        body: { code: 'FILE_TOO_LARGE', error: 'file is too large to save' },
+        status: 413,
+      })),
+    };
+    await expect(
+      createDocumentSourceAdapter(serverOversizedClient).save(
+        { folderPath: '/project/notes', path: 'crlf.md' },
+        { baseVersion: 'sha256:v1', content: 'within lf limit' },
+        new AbortController().signal,
+      ),
+    ).rejects.toMatchObject({ kind: 'too-large' });
   });
 });

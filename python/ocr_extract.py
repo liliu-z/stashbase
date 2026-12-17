@@ -8,7 +8,7 @@ AppData note. The image itself stays on disk as the user-facing file;
 the derived note is indexed under the image source path so a
 screenshot's text becomes searchable.
 
-Unlike `pdf_extract.py` there is no image bundle. Empty OCR is a normal,
+Empty OCR is a normal,
 completed result: some images simply contain no readable text. The completion
 marker prevents futile retries without claiming that searchable text exists.
 

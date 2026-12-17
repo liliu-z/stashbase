@@ -1,233 +1,90 @@
 # Working on StashBase
 
+`CLAUDE.md` points here. Always read this file first, then load **only** the
+document combination needed for the current task.
+
 ## Product Context
 
-StashBase is an **IDE for writing** in ordinary local projects. The main flow is:
+StashBase is an **IDE for writing** in ordinary local projects:
 enter a project → brainstorm with an agent → draft and revise → refine.
 An empty project is valid; references, search, and wiki building are optional.
 
-- **Documents mode** is a VSCode-like files/editor workspace.
-- **Chat mode** is a Claude/ChatGPT-like conversation workspace.
-- Both share the project and preserve unfinished work. A folder is a project
-  scope and search namespace; the product has no global Library.
+- **Documents mode** is a files/editor workspace; **Chat mode** is a conversation workspace. Both share the project and preserve unfinished work.
+- A folder is a project scope and search namespace; there is no global Library.
+- Search is direct keyword grep (**By keyword**), with no search index.
 
-Local file handling, preparation, indexing, retrieval, and agent-assisted writing
-are implemented, including inline prose revision. Existing file diffs and
-save-conflict comparisons are separate. Defects and missing evidence are not
-additional planned features.
+## Core Principles (Implementation & Review)
 
-Search UI says **By keyword**; grep is the implementation strategy. Search by
-meaning was retired.
+Every implementation and code review must uphold these rules:
 
-## Documentation Map
+1. **Decoupled pillars (Chat · Files · Search):** Chat, Files/Documents, and Search/Preparation stay mutually independent. To Chat/Agent, search and file operations are just tools accessed through shared contracts (`MCP` / `server/project-operations/` / citation attachments); Documents opens and edits original files without depending on search or preparation; `server/retrieval/` reads directly without importing conversion scheduling (`server/conversion.ts`) or HTML preview chrome (`server/html.ts`); renderer features never import sibling features (`app/` wires them via ports).
+2. **One-way layer authority:** the user filesystem owns user content; Node (`server/`) is the sole persistence and transaction authority; `shared/` stays I/O-free pure contracts; `electron/` owns window, lifecycle, and security boundaries (communicating with `server/` over local HTTP only); `renderer/` is a disposable view/draft projection.
+3. **Human × Agent parity:** humans and agents act on the same files through the same underlying capabilities (browse, find, keyword search, line/cell location, read/write/edit, move/delete, citations, spreadsheets), differing only in interface. Keep intentional differences minimal and explicit (e.g., sensitive-path approval on `.env`, read-only legacy encodings, native multimodal image reads).
+4. **Extraction = Markdown, Preview = Original:** any format entering background preparation extracts to plain Markdown in AppData (`derived.nosync/`) solely for keyword search and Agent `read_file`. Preview always renders the user's original file directly; extraction and display remain strictly decoupled.
+5. **Single format source of truth:** derive all format eligibility (preview, editing, search, preparation, Agent context) from `shared/file-formats.ts` (`FILE_FORMAT_REGISTRY`). Do not duplicate extension checks across callers.
+6. **Scoped preparation, quiet UI, explicit Agent signals:** background preparation handles **PDF and DOCX only** via gentle low-priority streaming (`100` files/batch; DOCX and lightweight PDFs ahead of large/scanned PDFs); images stay original-preview + native Agent vision; spreadsheets stay on-demand. Pause automatic continuation only at genuine resource limits (large unapproved queues, 2 GiB derived-cache ceiling, low disk). Search UI stays silent on background progress and single-file failures (surfacing only explicit `Skip` → `Prepare all` recovery and resource-limit pauses), while Agent/MCP gets structured completeness signals (`skipped_unprepared_count`, `sample_skipped_paths`, `truncated_by`), bounded on-demand waits on small unready files before `409`, and telemetry on every degradation boundary.
+7. **Project-scoped, clean, and fail-safe:** every operation binds to one explicit registered project with scope/generation checks across `await`s so switches, cancellations, or external edits never cross-contaminate projects, drop unsaved drafts, or overwrite newer disk state. Keep user folders clean (no hidden derived files, no exposed AppData paths), credentials in Settings only, and all writes/moves/deletes under one path lock and versioned transaction boundary.
+8. **Standard over custom & local dashboard sync:** keep Chat standard (prefer shared primitives over custom orchestration), keep code and docs current without legacy leftovers, and when the gitignored `dev-docs/architecture-review/assets/note.json` is present locally, cross-check and sync its `humanAgentParity`, `formats`, and `prepSearchDesign` sections after major architecture or format changes (never commit `dev-docs/`).
+9. **Never wedge or false-deny on upstream drift:** external CLIs, protocols, tool names, and remote schemas evolve independently of shipped builds; prefer missing an extra approval prompt over blocking or wedging normal user actions. Across the four compatibility boundaries: (a) **Permission approvals**—never silently `cancel`/`deny` an unrecognized approval request and never turn an explicit user `Allow` into a `deny` when a persistence scope is unsupported (degrade to allow-once); in `turbo` allow unrecognized non-protected requests, and in `auto` fall back to a generic confirmation card. (b) **Confirmation cards**—never drop, swallow, or hang an interactive approval/question card due to renamed tools, unrecognized metadata, missing deferred events, or oversized upstream strings (clamp wire fields on the server before emitting frames, match question inputs structurally rather than by one literal tool name, and bound any deferred card wait). (c) **Interception & strict validation**—scope hard denials (`PreToolUse` deny, protocol rejections) strictly to confirmed hazards (e.g., confirmed write tools targeting `.git`/`.hg`/`.stashbase`), never blanket-denying unrecognized future tools or rejecting additive remote JSON fields (strip unknown keys / skip individual invalid remote items); emit structured diagnostics on fallback paths and catch upstream tool/schema drift via periodic inspection rather than hard-blocking users. (d) **Additive adaptation (backward & forward compatibility)**—when adapting to an upstream CLI or protocol change, keep old and new inbound names/fields side by side (`new ?? old`) instead of replacing them, gate outbound new flags/params behind capability detection or fallback retry (surfacing `runtime-outdated` only on genuine hard protocol breaks), retain both old and new wire fixtures in unit tests to prove dual-version support, and keep StashBase-owned cloud/Templates payloads strictly additive so older desktop builds never break.
 
-Use this map to find an answer, then the task routes below to choose what to read.
-These documents are references, not a checklist to read in full for every task.
+## Documentation Map (One Concern, One File)
 
-| Document | Question it answers |
+| Document | Single responsibility |
 |---|---|
-| [README.md](README.md) | What is StashBase, and how do I get started? The short external introduction. |
-| [Design Docs](design-docs/README.md) | What should the product do? Routes to product identity, terminology, vertical journeys, horizontal capabilities, and visual intent. Planned behavior stays in its owning design. |
-| [Review Guide](code-review/README.md) | How should I scope a review, inspect a change, and report findings? |
-| [Engineering Boundaries](code-review/architecture.md) | Which module or process owns a responsibility, and what rules must changes preserve? |
-| [Journey Coverage](code-review/journey-coverage.md) | Which code implements a user journey, what evidence exists, and what remains unproven or broken? |
-| [Release Runbook](code-review/release-pipeline.md) | How are source CI, packaging, signing, release verification, and publication performed? |
-| [MAINTENANCE.md](MAINTENANCE.md) | Who maintains each kind of document, when should it change, and how are status and compatibility decisions recorded? |
-| [CONTRIBUTING.md](CONTRIBUTING.md) | How do I set up development and run focused or complete checks? |
-| [User/operator guides](docs/) | How does a user or operator use and troubleshoot the product? |
-| [Release checklists](release-checklists/) | What still needs checking in the packaged application? |
+| `AGENTS.md` | Entry point: core principles, task routing, environment traps, commit/retirement rules |
+| [ARCHITECTURE.md](ARCHITECTURE.md) | Runtime ownership, module navigation map, cross-module invariants, renderer & trust boundaries (shared by dev and review) |
+| [CONTRIBUTING.md](CONTRIBUTING.md) | Local development setup, dev commands, debugging, logs |
+| [REVIEW.md](REVIEW.md) | Code review methodology, exploratory verification, UI consistency checks, review output format |
+| [TESTING.md](TESTING.md) | Unified testing hub: validation gates, boundary suites, isolation, onboarding, acceptance, human release checklist, profiling & upstream audits |
+| [RELEASE.md](RELEASE.md) | CI, signing, packaging, updates, and release runbook (release work only) |
+| [docs/usage-statistics.md](docs/usage-statistics.md) | Desktop telemetry schema and privacy contract (kept for shipped-build links; see [TODO.md](TODO.md)) |
 
-`CLAUDE.md` points to this file; `CONTEXT.md` points to the
-[Glossary](design-docs/glossary.md). They do not define separate policies.
+## Task Routing
 
-## Choose the Review Route
+Read only the document combination for your task—never preload unrelated docs:
 
-Read only the affected sections, then inspect the implementation and tests.
-Respect the requested scope, including whether frontend UI is excluded.
+| Task | Read this combination | Notes |
+|---|---|---|
+| **Implement a feature or change code** | `AGENTS.md` + [ARCHITECTURE.md](ARCHITECTURE.md) (hit sections) + [CONTRIBUTING.md](CONTRIBUTING.md) (as needed) | Read [Renderer Boundaries](ARCHITECTURE.md#renderer-boundaries) before editing `renderer/src`; verify via [TESTING.md](TESTING.md) |
+| **Diagnose or fix a bug** | `AGENTS.md` + [ARCHITECTURE.md](ARCHITECTURE.md) (hit sections) + [TESTING.md](TESTING.md) | Trace state owner and sibling callers; reproduce and verify at the lowest realistic layer |
+| **Discuss a design or architecture change** | `AGENTS.md` + [ARCHITECTURE.md](ARCHITECTURE.md) | Align with Core Principles and existing ownership seams before inspecting code |
+| **Review a PR, branch, commit, or audit** | `AGENTS.md` + [REVIEW.md](REVIEW.md) + [ARCHITECTURE.md](ARCHITECTURE.md) (hit sections only) | Map diff via [Module Navigation Map](ARCHITECTURE.md#module-navigation-map); verify regressions base vs head |
+| **Run tests, add acceptance coverage, or rehearse a release** | `AGENTS.md` + [TESTING.md](TESTING.md) | Single entry for focused suites, [PLAYBOOK.md](scripts/fixtures/manual-test/PLAYBOOK.md) / [SCENARIOS.md](scripts/fixtures/manual-test/SCENARIOS.md), and the [Human Release Checklist](TESTING.md#human-release-checklist) |
+| **Measure or improve performance** | `AGENTS.md` + [TESTING.md](TESTING.md#specialized-checks) → [scripts/profiling/README.md](scripts/profiling/README.md) | Run matching scenario before and after; report compared ranges |
+| **Audit upstream Agent CLI & external dependency drift** | `AGENTS.md` + [TESTING.md](TESTING.md#specialized-checks) → [scripts/upstream-agents-check.md](scripts/upstream-agents-check.md) | Run `pnpm verify:upstream-agents` (`--live` for signed-in canaries) + `pnpm verify:external-surfaces` |
+| **Cut a release or change packaging/CI** | `AGENTS.md` + [RELEASE.md](RELEASE.md) + [TESTING.md](TESTING.md#product-acceptance-and-release-verification) | Ask only for patch/minor/major; make version bump the final commit and push `main` once |
+| **Change telemetry events or privacy rules** | `AGENTS.md` + [ARCHITECTURE.md](ARCHITECTURE.md#usage-statistics) + [docs/usage-statistics.md](docs/usage-statistics.md) | Keep schema, redaction, and privacy contract in sync |
 
-| Task | Starting point and route |
-|---|---|
-| Discuss a design or feature | Product overview → [user journey](design-docs/journeys/README.md) → [shared capability](design-docs/README.md#horizontal-designs-capabilities) → engineering boundary → current code. Separate an agreed requirement from a proposed change. |
-| Review a user journey | Select its Jxx section in [Journey Coverage](code-review/journey-coverage.md). Follow its renderer and host/service entries through the operation, failure, cancellation, and recovery paths. Read the linked product intent and boundaries. |
-| Review a branch, commit, PR, or working tree | Pin the comparison point; include relevant uncommitted/new files. Follow the [diff-first route](code-review/README.md#diff-first-review), expanding through callers and crossed boundaries. |
-| Diagnose or fix a bug | Find the affected journey/boundary, reproduce the failure, and trace its state owner. Verify the fix at the lowest useful layer and through the affected runtime flow when needed. |
-| Measure or improve performance | Run the matching scenario in [scripts/profiling](scripts/profiling/README.md) before and after the change, and report the compared ranges. Add a scenario when none covers the task. |
-| Simplify code or audit shared infrastructure | Start from [Engineering Boundaries](code-review/architecture.md). Trace real callers and the purpose they serve; absence from a journey map alone is not proof of dead code. |
+## After Changing Code (Sync Checklist)
 
-## Vertical and Horizontal Review
+When your change touches any area below, update its companion files, scripts, and checks in the same change:
 
-- **Vertical — follow a user task.** Start with its Jxx journey and follow the
-  entry through success, failure, cancellation, and recovery. Use Journey
-  Coverage to find code and evidence, then identify the shared capabilities it uses.
-- **Horizontal — compare the callers of a capability.** Start with its design
-  and engineering owner. Trace real UI, agent, MCP, and background callers as
-  applicable; compare identity, state, permissions, errors, and recovery. Look
-  for duplicate rules and bypasses, while preserving intentional differences.
-- **Use both when a change affects shared state or multiple entries.** Check
-  the shared rule once at its owner, then the distinct risks at each affected
-  entry. A local change does not require an audit of every journey.
+| If you changed… | Also update / keep in sync | Verify with |
+|---|---|---|
+| **Agent CLI adapters, tool names, permission rules, or confirmation cards** (Claude / Codex / Antigravity / OpenCode) | `scripts/verify-upstream-agents.mjs` (tool inventory, capability probes, `auto`-mode E2E) & [upstream-agents-check.md](scripts/upstream-agents-check.md); keep both old and new wire fixtures in unit tests | `pnpm verify:upstream-agents`, `pnpm test:protocols`, affected agent tests |
+| **External URLs, cloud APIs, CDN/Templates endpoints, updater feeds, or speech model downloads** | `scripts/verify-external-surfaces.mjs` (and `shared/links.json` for user-facing links) | `pnpm verify:external-surfaces` |
+| **File formats, preview, search, or preparation eligibility** (`shared/file-formats.ts`, extractors) | [ARCHITECTURE.md](ARCHITECTURE.md), [SCENARIOS.md](scripts/fixtures/manual-test/SCENARIOS.md) & fixtures, `scripts/packaging/product-acceptance.mjs` (for core formats), and local gitignored `dev-docs/architecture-review/assets/note.json` when present | `pnpm test:server`, `pnpm test:python`, `pnpm test:docs` |
+| **Cross-module ownership, invariants, or layering rules** | [ARCHITECTURE.md](ARCHITECTURE.md) (plus `dependency-cruiser.config.cjs`, `dependency-cruiser.host.config.cjs`, or `renderer/renderer-architecture.json` if layer boundaries changed) | `pnpm check:host-architecture`, `pnpm check:renderer-architecture`, `pnpm test:docs` |
+| **New test files, dynamic imports, workers, or native/packaging inputs** | Wire new tests into `package.json`; declare dynamic/worker entries in `knip.config.js` and `scripts/packaging/check-built-workers.mjs`; update [TESTING.md](TESTING.md) if new suites are added | `pnpm test:inventory`, `pnpm check:unused` |
+| **Telemetry events, schema, redaction, or privacy rules** | [docs/usage-statistics.md](docs/usage-statistics.md) and [ARCHITECTURE.md](ARCHITECTURE.md#usage-statistics) | `pnpm test:server`, `pnpm test:docs` |
+| **CI workflows, signing, packaging, or release steps** | [RELEASE.md](RELEASE.md) (and [TESTING.md](TESTING.md#product-acceptance-and-release-verification) if release acceptance changed) | `pnpm test:release-gate`, `pnpm test:toolchain`, `pnpm test:docs` |
+| **Core docs, headings, or `pnpm` script names** | `scripts/check-docs.mjs` (if core doc structure/headings changed) | `pnpm test:docs` |
 
-Do not infer a unified implementation from a unified design. Identify current
-owners in code; report consolidation opportunities separately from defects.
-See the [review method](code-review/README.md#horizontal-review) for tracing details.
+## Engineering Discipline
 
-## Review Principles
+- **Trace owners and sibling callers:** follow changed decisions to their state owner and next user action; compare Documents, Chat, MCP, and scheduled tasks for duplicate logic or bypasses.
+- **Retire features end to end:** when retiring a feature, remove its UI, commands, API routes, protocol fields, persistence, tests, docs, and release checks together.
+- **Previous-version data policy:** previous-version application data is not a compatibility requirement at this stage. Remove code whose sole purpose is migrating or repairing retired config fields, schemas, storage paths, or derived formats. Keep current-format validation, persistence across restarts, crash recovery, rollback, cancellation, retry, and active external/provider protocol compatibility.
+- **Keep docs single-sourced and English-only:** give every rule one home in the Documentation Map above; do not add extra doc folders or duplicate sections across files. Update affected docs in the same change and run `pnpm test:docs` when structure, links, or contracts change.
 
-- **Necessity:** connect code to a current user task or required infrastructure.
-  For whole-product audits, follow the [necessity review](code-review/README.md#necessity-review):
-  a caller, test, or old design paragraph alone does not justify retaining a feature.
-  Question assumptions inherited from the former knowledge-base/global-Library
-  model; optional wiki work must not become a prerequisite for writing.
-- **Simplicity:** prefer one owner for each rule, state, and operation. Remove
-  unused paths, duplicate logic, and unnecessary abstractions after checking
-  callers. Do not preserve complexity merely because it already exists.
-- **Correctness:** trace project scope, permissions, source versions, concurrent
-  work, cancellation, disposal, and recovery. Failures must not broaden access,
-  overwrite newer work, or silently report success.
-- **Evidence:** code establishes current behavior; product docs establish intent.
-  When they differ, record the mismatch. Tests prove only exercised paths;
-  controlled fixtures do not establish real-provider quality or packaged behavior.
-- **Compatibility:** remove historical-data-only migration/repair code under the
-  [previous-version data policy](MAINTENANCE.md#previous-version-data-policy).
-  Keep current validation, persistence, rollback, and crash recovery. User files
-  and active external protocols are separate concerns.
+## Environment Traps
 
-Report findings with a code location, consequence, and supporting or missing
-evidence. Distinguish defects from product proposals and maintenance judgments.
-State what was reviewed, validated, and left unproven; do not equate a green
-command or a complete map with a complete review.
+- **Electron launch environment:** the host may inherit `ELECTRON_RUN_AS_NODE=1`. Prefix desktop Electron commands with `env -u ELECTRON_RUN_AS_NODE` (e.g., `env -u ELECTRON_RUN_AS_NODE pnpm test:electron:smoke`). If `require('electron').app` is undefined or smoke fails at `app.setPath`, treat it as environment setup, not a regression. Keep the variable only when intentionally running Electron's embedded Node runtime.
+- **Temporary Git worktrees:** secondary worktrees do not inherit ignored local dependencies. Ensure `python/.venv.nosync` exists (symlink from primary checkout or run `pnpm setup:python`) before running Electron or preparation flows; never commit the venv or symlink.
+- **GitHub writes (`liliu-z/stashbase`):** use the locally authenticated `gh` CLI directly for PR/issue comments, reviews, merges, and workflow dispatches. Do not probe the GitHub Connector for writes.
 
-## Documentation and Implementation
+## Validation, Commits, and Releases
 
-Before writing code, read the affected journey, shared capability, and engineering boundary.
-Update them in the same change when behavior or constraints change; update the
-Jxx entry when code ownership, evidence, or gaps change. Preserve stable journey IDs.
-
-Keep each topic with its owner: product behavior in Design Docs, cross-module
-rules in Engineering Boundaries, local rationale beside code, exact checks in
-configuration, and assertions in tests. Keep the four-document review structure;
-do not create a document for every module or retain completed research as a
-second specification. All committed docs are English-only.
-
-The renderer under `renderer/` is the frontend. Read
-[the renderer boundary](code-review/architecture.md#renderer-boundaries) before
-changing anything under `renderer/src`. Daily validation follows the core-flow
-policy below. `pnpm check:web` remains the complete renderer audit used by CI,
-not a requirement for every local UI change. Exact rules live in its configurations.
-
-## GitHub access for this repository
-
-For GitHub write operations on `liliu-z/stashbase` (including PR/issue
-comments, reviews, merges, and workflow dispatches), use the locally
-authenticated `gh` CLI directly. The GitHub Connector is authenticated as a
-different account and does not have write access to this repository, so do not
-probe a Connector write first. Connector reads remain available when useful.
-
-## Temporary worktrees
-
-Secondary Git worktrees do not inherit ignored local dependencies. Before
-running Electron journeys that exercise indexing or sync, make sure the
-worktree has `python/.venv.nosync`: reuse a working primary checkout's venv via
-an explicit symlink when appropriate, or run `pnpm setup:python`. Without it,
-`/api/index-status` and `/api/sync` return misleading 500 responses with
-`ModuleNotFoundError: No module named 'mfs'`; treat that as worktree setup, not
-as a product regression. Never commit the venv or its symlink.
-
-## Electron launch environment
-
-The agent host may inherit `ELECTRON_RUN_AS_NODE=1`. Remove it from the child
-environment before any command that must launch Electron as a desktop runtime,
-including Electron smoke tests and temporary visual harnesses.
-On POSIX, run commands as
-`env -u ELECTRON_RUN_AS_NODE pnpm test:electron:smoke` (and apply the same
-prefix to the other Electron launch command). If `require('electron').app` is
-undefined or a smoke fails at `app.setPath`, treat the inherited variable as
-environment setup, not a product regression. Do not remove the variable from
-flows that intentionally run Electron's embedded Node runtime.
-
-## Development loop
-
-When the user reports a bug or asks for a feature, run the full loop:
-
-1. Locate and diagnose after reading the relevant design and engineering boundary sections.
-2. Implement while preserving these cross-cutting constraints: sync and
-   conversion are folder-explicit; hidden derived notes never surface; one
-   daemon owns the local index; credentials live only in Settings, never env.
-3. During implementation, run the smallest check that exercises the changed
-   user outcome. At completion, run the core gate once plus affected checks;
-   do not run the full repository audit after each fix.
-4. Update affected docs in the same change. Run `pnpm test:docs` for changes to
-   the documentation structure, links, contracts, or journey mapping as part
-   of the pre-commit gate.
-5. Leave work uncommitted until the user asks to commit.
-
-## Test Selection
-
-The primary acceptance flow is J01: open an empty folder, prepare the chosen
-Agent, sign in, receive a completed first reply, update a native runtime when
-needed, and return without repeating login. Exercise StashBase Agent, Claude, Codex,
-and Antigravity. Ready alone is not acceptance of a conversation.
-Prioritize genuinely uninstalled/signed-out environments and broken existing
-installations. Reusing a developer's established login is returning-user
-evidence only. Follow the small environment matrix in the command guide;
-separate real OS/provider verification from controlled fixture coverage.
-
-Prefer extending that flow over adding a regression file for each small bug.
-Keep focused tests for consequential risks the flow cannot reliably prove:
-lost drafts/files, source conflicts, project isolation, permissions,
-cancellation, and duplicate sends. Do not repeat constants, file lists, trivial
-forwarding, or existing Story assertions. Remove duplicate proof when consolidating;
-keep one primary owner for each rule.
-
-`pnpm check` is the default local gate: types, core onboarding composition,
-host setup/source-preservation checks and the controlled bundled runtime.
-Other features use [focused checks](CONTRIBUTING.md#testing) when affected.
-`pnpm check:all` is the full source audit for CI parity or broad infrastructure
-changes, not the routine response to every small bug. A completed aggregate
-satisfies its constituent checks; do not rerun them without new changes or a
-failure. Build once and reuse those outputs within the validation run.
-
-Automated checks and ordinary visual/profiling runs use isolated Agent
-discovery and cannot launch the developer's installed CLIs. Real-provider
-onboarding uses the explicit persistent profile in the command guide. Reuse
-login for daily first-reply checks; exercise fresh login/install when those
-paths change or during release acceptance. Controlled ports and gateways do
-not prove OAuth or provider availability. Record those gaps in J01.
-
-## Pre-commit verification
-
-Before creating commits, run `pnpm check` once and the focused checks for changed
-boundaries. Documentation/link changes add `pnpm test:docs`; renderer changes
-add formatting/lint and affected behavior tests. Changes to renderer architecture
-or the toolchain add `pnpm check:web`. Electron/process changes add focused
-Electron checks and built-output smoke after a fresh build. Do not add coverage,
-the entire Story catalog and both builds to every local UI fix. CI retains the
-complete source matrix.
-
-Review changed visible composition in the running app or the relevant Story.
-Installation/login/update/session transport changes also require the matching
-real-provider onboarding pass, with uncompleted external steps recorded as gaps.
-An unavailable account is not a passing login check. No pixel-baseline suite
-is required.
-
-## Commit protocol
-
-When the user asks to commit, group the dirty tree into focused commits by
-theme—feature, fix, refactor, docs—without unrelated work. Match existing
-subjects: `fix(scope): …`, `feat(scope): …`, `refactor(scope): …`,
-`docs(scope): …`, `chore: …`. Split mixed-file hunks when needed so each
-commit stands on its own. Do not push unless the user says push or asks for a
-release.
-
-## Release trigger
-
-When the user asks to release or package a build, read and follow
-[`code-review/release-pipeline.md`](code-review/release-pipeline.md) in full.
-The only question is the patch/minor/major version choice; everything after it
-runs unattended. Tidy focused commits, make the version bump the final commit,
-and push `main` once. Successful exact-commit source CI triggers tagging and publication; do not
-create a second release branch. Then verify all platform assets plus residual
-packaged UI sanity.
-
-Packaging is release-only. `pnpm dist:brew` is a local macOS fallback, not the
-default. Never commit packaged artifacts; outputs belong in `release.nosync/`.
+- **Validation:** during implementation, run the smallest check that exercises the changed user outcome. Before finishing, run `pnpm check` plus the focused boundary checks in [TESTING.md](TESTING.md) (`pnpm lint:web` + affected tests for renderer changes; `pnpm check:web` for renderer architecture/toolchain changes; `pnpm test:docs` for doc changes; `pnpm check:all` for CI parity or broad infrastructure changes).
+- **Commits:** leave work uncommitted until the user asks to commit. Group changes into focused thematic commits (`fix(scope): …`, `feat(scope): …`, `refactor(scope): …`, `docs(scope): …`, `chore: …`), splitting mixed hunks when needed. Do not push unless asked.
+- **Releases:** follow [RELEASE.md](RELEASE.md) in full. Packaging is release-only; outputs belong in `release.nosync/` and are never committed.

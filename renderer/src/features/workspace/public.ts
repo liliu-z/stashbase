@@ -17,7 +17,7 @@ export {
   type WorkspaceSessionController,
 } from './hooks/use-workspace-session';
 export { useReveal } from './hooks/use-reveal';
-export { refreshFolderListing, workspaceQueryKeys } from './application/queries';
+export { folderListingScopeLost, refreshFolderListing } from './application/queries';
 export type { WorkspaceRuntime } from './application/runtime';
 export { AGENT_PANE_WIDTH } from './domain/session';
 export {
@@ -36,10 +36,11 @@ export { ProjectWelcome } from './ui/welcome';
 export { useProjectEntry, type ProjectEntry } from './hooks/use-project-entry';
 export { useProjectEntryReceiver } from './hooks/use-project-entry-receiver';
 export { FolderScopeDialog } from './ui/folder-scope-dialog';
-export { ImportGitHubDialog } from './ui/import-github-dialog';
+export { CreateProjectDialog } from './ui/create-project-dialog';
 
 export type { ProjectFolderPickerPort } from './application/ports';
 
 export { FilesError } from './application/ports';
 
 export { FileImport } from './ui/file-import';
+export type { FileImportChangeSummary } from './hooks/use-file-import';

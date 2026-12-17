@@ -18,16 +18,13 @@ export interface BootProgressOptions {
  * does not tear down a running conversation.
  */
 export function useBootProgress({ memberCount, settled }: BootProgressOptions): boolean {
-  const [agentStarted, setAgentStarted] = useState(false);
+  const [agentStarted, setAgentStarted] = useState(() => memberCount > 0);
+  if (memberCount > 0 && !agentStarted) setAgentStarted(true);
 
   useEffect(() => {
     if (!settled) return;
     document.body.dataset.bootSettled = '1';
   }, [settled]);
-
-  useEffect(() => {
-    if (memberCount > 0) setAgentStarted(true);
-  }, [memberCount]);
 
   return agentStarted;
 }

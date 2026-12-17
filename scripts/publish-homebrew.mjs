@@ -1,6 +1,7 @@
 import { execFileSync } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { releaseRepository } from './github-release-api.mjs';
@@ -14,7 +15,8 @@ const args = new Set(process.argv.slice(2));
 const dryRun = args.has('--dry-run');
 const repo = releaseRepository(pkg);
 const tap = process.env.HOMEBREW_TAP || 'liliu-z/stashbase';
-const tapGitUrl = process.env.HOMEBREW_TAP_GIT_URL || 'git@github.com:liliu-z/homebrew-stashbase.git';
+const explicitTapGitUrl = process.env.HOMEBREW_TAP_GIT_URL || '';
+const tapGitUrl = explicitTapGitUrl || 'git@github.com:liliu-z/homebrew-stashbase.git';
 const cask = process.env.HOMEBREW_CASK || 'stashbase';
 
 function releaseFiles() {
@@ -67,8 +69,28 @@ function git(tapRepo, args, options = {}) {
   });
 }
 
-function publishCask(checksums) {
-  const tapRepo = tapRepoPath();
+function withTapRepo(fn) {
+  if (explicitTapGitUrl) {
+    // CI runs on Linux without Homebrew installed: clone the tap repository
+    // directly via git instead of requiring a macOS runner for `brew tap`.
+    const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'stashbase-homebrew-tap-'));
+    try {
+      execFileSync('git', ['clone', '--quiet', '--depth', '1', explicitTapGitUrl, tempDir], {
+        cwd: root,
+        env: process.env,
+        stdio: 'inherit',
+      });
+      return fn(tempDir, { pull: false });
+    } finally {
+      fs.rmSync(tempDir, { recursive: true, force: true });
+    }
+  }
+  checkBrew();
+  ensureTap();
+  return fn(tapRepoPath(), { pull: true });
+}
+
+function publishCask(checksums, tapRepo, { pull }) {
   const casksDir = path.join(tapRepo, 'Casks');
   const caskPath = path.join(casksDir, `${cask}.rb`);
   const branch = git(tapRepo, ['branch', '--show-current']).trim() || 'HEAD';
@@ -78,7 +100,9 @@ function publishCask(checksums) {
     throw new Error(`Homebrew tap has uncommitted changes in ${tapRepo}:\n${status}`);
   }
 
-  git(tapRepo, ['pull', '--ff-only'], { stdio: 'inherit' });
+  if (pull) {
+    git(tapRepo, ['pull', '--ff-only'], { stdio: 'inherit' });
+  }
 
   const content = macCaskContent({ cask, version: pkg.version, productName: pkg.build?.productName || 'StashBase',
     description: pkg.description, repo, appId: pkg.build?.appId || 'com.stashbase.app', checksums });
@@ -111,7 +135,5 @@ const checksums = Object.fromEntries(['arm64', 'x64'].map((arch) => {
   return [arch, sha256(dmg)];
 }));
 
-checkBrew();
-ensureTap();
 console.log(`[homebrew] ${tap}/${cask} -> ${pkg.version} (arm64 + x64)`);
-publishCask(checksums);
+withTapRepo((tapRepo, options) => publishCask(checksums, tapRepo, options));

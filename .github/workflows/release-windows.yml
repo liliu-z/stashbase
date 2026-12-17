@@ -55,9 +55,11 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
-      - uses: ./.github/actions/prepare-native-components
+      - name: Reuse the pinned speech model for packaged acceptance
+        uses: actions/cache@v6
         with:
-          extractor: 'false'
+          path: profiling.nosync/speech-model
+          key: speech-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('server/speech/model-manifest.ts') }}
 
       - name: Download the verified PDF/OCR component
         env:
@@ -68,7 +70,7 @@ jobs:
         env:
           CSC_LINK: ${{ secrets.WIN_CSC_LINK }}
           CSC_KEY_PASSWORD: ${{ secrets.WIN_CSC_KEY_PASSWORD }}
-          STASHBASE_SKIP_SIDECAR_BUILD: '1'
+          STASHBASE_SKIP_COMPONENT_DOWNLOAD: '1'
         run: pnpm dist:win
 
       - name: Verify optional Windows signature
@@ -109,7 +111,7 @@ jobs:
             exit 1
           }
 
-      - name: Smoke packaged Windows server
+      - name: Verify packaged Windows workflows
         run: node scripts/smoke-packaged-server.mjs
 
       - name: Package Microsoft Store submission

@@ -2,7 +2,7 @@ import { z } from 'zod';
 
 // Public StashBase API referral and credits-v1 wire shapes.
 const id = z.string().uuid();
-const instant = z.string().datetime({ precision: 3 });
+const instant = z.string().datetime({ offset: true });
 const count = z.number().int().nonnegative().safe();
 const positiveInt = z.number().int().min(1).max(2147483647);
 const plan = z.enum(['plus', 'pro']);
@@ -20,7 +20,7 @@ const windows = {
   confirmationDays: positiveInt,
   grantDays: positiveInt,
 };
-const terms = z.strictObject({
+const terms = z.object({
   campaignVersionId: id,
   creditUnit,
   inviterCredits: creditAmount,
@@ -37,8 +37,8 @@ const unavailable = z.enum([
 ]);
 const resolveQuery = z.strictObject({ code: z.string().min(1).max(64) });
 export const referralPreviewSchema = z.discriminatedUnion('available', [
-  z.strictObject({ available: z.literal(true), code, terms }),
-  z.strictObject({ available: z.literal(false), reason: unavailable }),
+  z.object({ available: z.literal(true), code, terms }),
+  z.object({ available: z.literal(false), reason: unavailable }),
 ]);
 const referralState = z.enum([
   'awaiting_payment',
@@ -55,8 +55,8 @@ const publicReason = z.enum([
   'payment_refunded',
   'policy_ineligible',
 ]);
-const trial = z.strictObject({ expectedChargeAt: instant });
-const referralProgress = z.strictObject({
+const trial = z.object({ expectedChargeAt: instant });
+const referralProgress = z.object({
   referralId: id,
   state: referralState,
   reason: publicReason.nullable(),
@@ -70,11 +70,11 @@ const referralProgress = z.strictObject({
   ownGrantId: id.nullable(),
   terms,
 });
-export const cloudReferralMeSchema = z.strictObject({
+export const cloudReferralMeSchema = z.object({
   accountSubject: id,
   referralRevision: revision,
   creditUnit,
-  invitation: z.strictObject({ code, shareUrl: z.string().url().max(4096), terms }).nullable(),
+  invitation: z.object({ code, shareUrl: z.string().url().max(4096), terms }).nullable(),
   claimEligibility: z.enum([
     'eligible',
     'bound',
@@ -87,7 +87,7 @@ export const cloudReferralMeSchema = z.strictObject({
   binding: referralProgress.nullable(),
   checkoutOffers: z
     .array(
-      z.strictObject({
+      z.object({
         plan,
         priceId: price,
         amountMinor: positiveInt,
@@ -97,7 +97,7 @@ export const cloudReferralMeSchema = z.strictObject({
     .optional(),
   activity: z
     .array(
-      z.strictObject({
+      z.object({
         id,
         kind: z.enum(['issuance', 'refund', 'dispute', 'operator_cap']),
         at: instant,
@@ -108,7 +108,7 @@ export const cloudReferralMeSchema = z.strictObject({
     )
     .max(20)
     .optional(),
-  summary: z.strictObject({
+  summary: z.object({
     registered: count,
     confirming: count,
     rewarded: count,
@@ -126,7 +126,7 @@ export const cloudReferralClaimInputSchema = z.strictObject({
   campaignVersionId: id,
   expectedReferralRevision: revision,
 });
-export const cloudReferralClaimSchema = z.strictObject({
+export const cloudReferralClaimSchema = z.object({
   accountSubject: id,
   referralRevision: revision,
   binding: referralProgress,
@@ -142,7 +142,7 @@ const pageFields = {
 const pageQuery = z.strictObject(pageFields);
 const page = { nextCursor: cursor.nullable() };
 const userPage = { ...page, accountSubject: id, creditUnit };
-export const cloudReferralHistorySchema = z.strictObject({
+export const cloudReferralHistorySchema = z.object({
   ...userPage,
   items: z.array(
     referralProgress.extend({ friendLabel: z.string().min(1).max(64) }),
@@ -155,7 +155,7 @@ const balanceFields = {
   provisionalCredits: creditAmount,
   availableCredits: creditAmount,
 };
-const grant = z.strictObject({
+const grant = z.object({
   grantId: id,
   referralId: id,
   campaignVersionId: id,
@@ -169,7 +169,7 @@ const grant = z.strictObject({
   ...balanceFields,
   availability: z.enum(['available', 'held', 'expired', 'depleted', 'revoked']),
   lastAdjustment: z
-    .strictObject({
+    .object({
       at: instant,
       reason: z.enum([
         'payment_refunded',
@@ -180,24 +180,24 @@ const grant = z.strictObject({
     })
     .nullable(),
 });
-export const cloudReferralGrantsSchema = z.strictObject({
+export const cloudReferralGrantsSchema = z.object({
   ...userPage,
   items: z.array(grant),
 });
-export const creditBreakdownSchema = z.strictObject({
+export const creditBreakdownSchema = z.object({
   creditUnit,
   asOf: instant,
-  base: z.strictObject({
+  base: z.object({
     windowStartedAt: instant.nullable(),
     windowEndsAt: instant.nullable(),
     grantedCredits: creditAmount,
     ...balanceFields,
   }),
-  bonus: z.strictObject({
+  bonus: z.object({
     entitlementCredits: creditAmount,
     ...balanceFields,
     nextExpiry: z
-      .strictObject({ at: instant, availableCredits: creditAmount })
+      .object({ at: instant, availableCredits: creditAmount })
       .nullable(),
   }),
   agentAvailableCredits: creditAmount,
@@ -244,7 +244,7 @@ export const cloudReferralCheckoutInputSchema = z.strictObject({
     z.strictObject({ ...mutation, expectedReferralRevision: revision, benefit: z.literal('discount'), confirmImmediatePayment: z.literal(true) }),
   ]),
 });
-export const referralFailureSchema = z.strictObject({
+export const referralFailureSchema = z.object({
   code: z.string().regex(/^[a-z_0-9]{1,64}$/),
   error: z.string().min(1).max(200),
   retryAfterSeconds: z.number().int().positive().safe().optional(),

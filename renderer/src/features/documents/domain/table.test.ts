@@ -1,11 +1,11 @@
 import { describe, expect, it } from 'vite-plus/test';
 
 import { PASSAGE_QUOTE_LIMIT } from '@/shared/domain/passage';
+import { columnLabel } from '@/shared/domain/spreadsheet';
 
 import {
   cellLabel,
   clampRange,
-  columnLabel,
   looksNumeric,
   rangeLabel,
   selectionMayFitPassage,

@@ -3,10 +3,8 @@ import { describe, expect, it } from 'vite-plus/test';
 import { folderIndexStatus as status } from '@/test/fakes/preparation';
 
 import {
-  availableActions,
   folderPreparationSummary,
   preparationPollInterval,
-  readinessStatusLine,
   sourceReadiness,
   treeMarker,
   type SourceReadiness,
@@ -49,13 +47,13 @@ describe('source readiness', () => {
     expect(folderPreparationSummary(snapshot)).toMatchObject({ failed: 1, pending: 2 });
   });
 
-  it('marks failed, and cancelled rows but never pending rows', () => {
+  it('keeps failed and pending rows quiet while marking cancelled rows', () => {
     expect(treeMarker({ kind: 'pending', progress: null })).toBeNull();
     expect(treeMarker({ kind: 'cancelled' })?.kind).toBe('cancelled');
-    expect(treeMarker({ attempts: 1, detail: '', kind: 'failed' })?.kind).toBe('failed');
+    expect(treeMarker({ attempts: 1, detail: '', kind: 'failed' })).toBeNull();
   });
 
-  it('names disk space as the remedy when a full disk stopped preparation', () => {
+  it('tracks disk-full failures in source readiness without surfacing tree error markers', () => {
     const snapshot = status({
       preparationFailures: [
         { attempts: 1, diskFull: true, lastError: 'disk', path: 'a.pdf', status: 'failed' },
@@ -63,32 +61,7 @@ describe('source readiness', () => {
     });
     const readiness = sourceReadiness(snapshot, 'a.pdf');
     expect(readiness).toMatchObject({ diskFull: true, kind: 'failed' });
-    expect(readinessStatusLine(readiness, 'docx')).toBe(
-      'There is not enough disk space to prepare this file. Free up space, then Reprocess it.',
-    );
-    expect(treeMarker(readiness)?.title).toBe('Not enough disk space to prepare this file.');
-  });
-
-  it('phrases progress by format', () => {
-    expect(
-      readinessStatusLine(
-        { kind: 'pending', progress: { currentPage: 4, phase: 'extracting' } },
-        'pdf',
-      ),
-    ).toBe('Reading page 4…');
-    expect(
-      readinessStatusLine({ kind: 'pending', progress: { phase: 'extracting' } }, 'docx'),
-    ).toBe('Preparing searchable text…');
-    expect(
-      readinessStatusLine(
-        { kind: 'pending', progress: { lane: 'light', phase: 'queued', tasksAhead: 3 } },
-        'docx',
-      ),
-    ).toBe('Waiting for other file preparation to finish…');
-    expect(readinessStatusLine({ kind: 'current' }, 'pdf')).toBeNull();
-    expect(readinessStatusLine({ attempts: 1, detail: '', kind: 'failed' }, 'docx')).toContain(
-      'The document is visible',
-    );
+    expect(treeMarker(readiness)).toBeNull();
   });
 
   it('summarises attention and picks a poll cadence', () => {
@@ -104,14 +77,7 @@ describe('source readiness', () => {
     expect(preparationPollInterval(null)).toBe(1_500);
   });
 
-  it('offers cancel while pending and reprocess after failure or cancellation', () => {
-    expect([...availableActions(SAMPLES.pending)]).toEqual(['cancel']);
-    expect([...availableActions(SAMPLES.cancelled)]).toEqual(['reprocess']);
-    expect([...availableActions(SAMPLES.failed)]).toEqual(['reprocess']);
-    expect([...availableActions(SAMPLES.current)]).toEqual([]);
-  });
-
-  it('answers every readiness kind in each projection', () => {
+  it('answers every readiness kind in treeMarker', () => {
     const kinds = Object.keys(SAMPLES) as SourceReadinessKind[];
     expect(kinds).toHaveLength(4);
     for (const kind of kinds) {
@@ -119,9 +85,6 @@ describe('source readiness', () => {
       // A marker is optional, but the decision must be a deliberate null
       // rather than a value that fell off the end of a switch.
       expect(treeMarker(readiness)).not.toBeUndefined();
-      expect(availableActions(readiness)).toBeInstanceOf(Set);
-      // Only a current source is silent; every other kind explains itself.
-      expect(readinessStatusLine(readiness, 'pdf') === null).toBe(kind === 'current');
     }
   });
 });

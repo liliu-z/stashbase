@@ -31,6 +31,12 @@ export function speechFixture(text = 'A dictated idea.') {
       totalBytes: 731357568,
       error: null,
     })),
+    modelCommand: vi.fn(async () => ({
+      phase: 'ready' as const,
+      downloadedBytes: 731357568,
+      totalBytes: 731357568,
+      error: null,
+    })),
     start: vi.fn(async (id) => {
       recording = { ...recording, id };
       return { ...recording };

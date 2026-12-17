@@ -1,7 +1,7 @@
 import path from 'node:path';
 import { attachmentImageContentType, VIEWABLE_FILE_EXTENSIONS } from '../shared/file-formats.ts';
 import { AGENT_SESSION_QUOTE_MAX } from '../shared/protocols/http/agent-sessions.ts';
-import { isTransientAttachmentPath, transientAttachmentPreviewPath, transientAttachmentPreviewUrl } from './routes/attach.ts';
+import { isTransientAttachmentPath, transientAttachmentPreviewPath, transientAttachmentPreviewUrl } from './transient-attachments.ts';
 
 export interface RestoredAttachment {
   path: string;
@@ -86,7 +86,10 @@ function restorePassages(text: string): { text: string; attachments: RestoredAtt
 function historyAttachment(rest: string): RestoredAttachment | null {
   // Parentheses and whitespace belong to filenames too. Strip only the
   // generated representation hint, leaving the source spelling untouched.
-  const candidate = rest.replace(/ \((?:for text context, use mcp__stashbase__read_file with path .*; it returns the derived text representation for this (?:pdf|docx|audio)|derived text is not available yet; .*)\)$/u, '');
+  const candidate = rest.replace(
+    / \((?:for text context, use mcp__stashbase__read_file with path .*; it returns the derived text representation for this (?:pdf|docx|audio)|derived text is not available yet; .*|StashBase text extraction is not ready; .*)\)$/u,
+    '',
+  );
   // Prepared-document hints name a folder-relative source. Keep that
   // established document vocabulary; other formats must carry an absolute path.
   if (!path.isAbsolute(candidate) && !isKnownDocument(candidate)) return null;

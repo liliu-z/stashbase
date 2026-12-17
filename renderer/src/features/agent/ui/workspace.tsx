@@ -1,5 +1,12 @@
 /** Conversation surface. Reads session state and invokes runtime actions. */
-import { useCallback, useEffect, useRef } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  type ComponentProps,
+  type DragEvent,
+} from 'react';
 import { useStore } from 'zustand';
 import { useShallow } from 'zustand/react/shallow';
 
@@ -7,14 +14,23 @@ import { Button } from '@/components/ui/button';
 import type { AgentCatalogPort } from '@/features/agent/application/ports';
 import type { AgentSessionRuntime } from '@/features/agent/application/session-runtime';
 import { honoredAccessMode } from '@/features/agent/domain/access';
-import { agentGate, undescribedAgent } from '@/features/agent/domain/agent-catalog';
 import {
+  agentGate,
+  DEFAULT_AGENT_ID,
+  undescribedAgent,
+} from '@/features/agent/domain/agent-catalog';
+import { fileContextItem } from '@/features/agent/domain/draft-context';
+import {
+  agentCanChangeAgent,
   agentSkills,
   agentTurnIsActive,
+  agentTurnRetry,
   agentSessionIsBusy,
+  agentSessionIsUnstarted,
   agentComposerAccepts,
 } from '@/features/agent/domain/session';
-import { EMPTY_CHAT_PROMPT } from '@/features/agent/domain/starters';
+import { canTryStashBase, latestFallbackTurn } from '@/features/agent/domain/session-transcript';
+const EMPTY_CHAT_PROMPT = 'Brainstorm ideas from my notes';
 import { useAgentAccess } from '@/features/agent/hooks/use-agent-access';
 import { useAgentCatalog, type AgentCatalogView } from '@/features/agent/hooks/use-agent-catalog';
 import { useAgentModelRefresh } from '@/features/agent/hooks/use-agent-model-refresh';
@@ -23,28 +39,47 @@ import { useAgentSignInRecovered } from '@/features/agent/hooks/use-agent-sign-i
 import { useAttentionFocus } from '@/features/agent/hooks/use-attention-focus';
 import { useChangedSource, useProjectPathFor } from '@/features/agent/hooks/use-changed-source';
 import { useRenameConversation } from '@/features/agent/hooks/use-conversation-history';
+import { usePromptShortcuts } from '@/features/agent/hooks/use-prompt-shortcuts';
 import { cn } from '@/lib/utils';
 import { useStickToBottom } from '@/shared/runtime/use-stick-to-bottom';
+import { dragCarriesSource, readSourceDrag } from '@/shared/utils/source-drag';
 
 import { AgentAccessDialog } from './access-dialog';
 import { ChatHeader } from './chat-header';
 import { ChatHistoryPopover } from './chats/history-popover';
-import { AgentContextComposer } from './composer/context-composer';
+import { AgentContextComposer, noVoice } from './composer/context-composer';
 import { AgentComposerControls } from './composer/controls';
+import type { MentionEditorHandle } from './composer/mention-editor';
+import { ShortcutButton, ShortcutGrid } from './composer/prompt-shortcuts';
 import { SourceImageLoader } from './composer/source-image-preview';
 import { connectionNotice } from './connection-notice';
 import { NewChatButton } from './new-chat-button';
 import { ScheduledTasksButton } from './scheduled/scheduled-tasks-button';
+import { StashBaseOffer } from './stashbase-offer';
 import { AgentTranscript } from './transcript/transcript';
 import { AgentUpgradeOfferCard } from './upgrade-offer';
 import { AgentReadinessNotice, AgentWorkStatus } from './work-status';
 import type { AgentWorkspaceProps } from './workspace-lazy';
 
+/** Isolates the high-frequency streaming `transcript` subscription so token
+ *  deltas re-render only the transcript rather than the header and composer. */
+function LiveAgentTranscript({
+  session,
+  ...props
+}: Omit<ComponentProps<typeof AgentTranscript>, 'blocks'> & {
+  session: AgentSessionRuntime;
+}) {
+  const blocks = useStore(session.store, (state) => state.transcript);
+  return <AgentTranscript {...props} blocks={blocks} />;
+}
+
 /** Draft first; request account or native runtime access only on Send. */
 function ChatWorkspace({
   catalog,
   catalogPort,
+  creditOffer,
   header = true,
+  shortcuts,
   scheduledTasks,
   onOpenAgentSettings,
   onOpenAppSettings,
@@ -68,9 +103,21 @@ function ChatWorkspace({
       agent: session.agent,
       accessMode: session.accessMode,
       activeModel: session.activeModel,
+      authRefusalId:
+        session.transcript.findLast(
+          (block) => block.kind === 'error' && block.failure === 'auth-expired',
+        )?.id ?? null,
+      busy: agentSessionIsBusy(session),
+      canChangeAgent: agentCanChangeAgent(session),
+      composerAccepts: agentComposerAccepts(session),
       connection: session.connection,
       delivery: session.delivery,
       draftLocked: Boolean(session.draftLocked),
+      fallbackTurn: latestFallbackTurn(session.transcript),
+      hasConversation: session.transcript.some(
+        (block) => block.kind !== 'notice' && block.kind !== 'error',
+      ),
+      hasTranscript: session.transcript.length > 0,
       preparingPrompt: session.preparingPrompt,
       queuePaused: session.queuePaused,
       effort: session.effort,
@@ -81,7 +128,6 @@ function ChatWorkspace({
       skill: session.skill,
       skillCatalog: session.skillCatalog,
       steers: session.steers,
-      transcript: session.transcript,
     })),
   );
   const gate = agentGate({
@@ -110,14 +156,14 @@ function ChatWorkspace({
   );
   const modelRefresh = useAgentModelRefresh(active, catalog.refresh);
   const signedIn = useAgentSignInRecovered(
-    state.transcript,
+    state.authRefusalId,
     catalog.agents.find((agent) => agent.id === state.agent)?.ready,
   );
   const activeTurn = agentTurnIsActive(state.connection);
-  const busy = agentSessionIsBusy(active.store.getState());
+  const busy = state.busy;
   const reconnecting = state.connection.kind === 'reconnecting';
   const armedSkill = agentSkills(state.skillCatalog).find((skill) => skill.id === state.skill);
-  const empty = state.transcript.length === 0 && !state.preparingPrompt;
+  const empty = !state.hasTranscript && !state.preparingPrompt;
   const honoredModes = readyAgent?.abilities.modes;
   useEffect(() => {
     if (!honoredModes || honoredModes.length === 0) return;
@@ -129,11 +175,72 @@ function ChatWorkspace({
   useEffect(() => {
     if (unstarted && rememberedModels?.length) active.seedModels(rememberedModels);
   }, [active, rememberedModels, unstarted]);
-  const promptPlaceholder = empty && armedSkill === undefined ? EMPTY_CHAT_PROMPT : null;
   const sourceFor = useChangedSource(runtime, state.scope);
   const projectPathFor = useProjectPathFor(state.scope);
   const composerRef = useRef<HTMLDivElement>(null);
   const composerShown = state.connection.kind !== 'retired' && state.connection.kind !== 'disposed';
+  const messageRef = useRef<MentionEditorHandle>(null);
+  const voiceLocked = useStore(active.voice?.store ?? noVoice, (voice) => voice.phase !== 'idle');
+  const chatVisible = useStore(
+    runtime.store,
+    (workspace) => workspace.surface !== 'scheduled-tasks',
+  );
+  const folder = state.scope.path;
+  const shortcutProps =
+    shortcuts && shortcuts.folder === folder && chatVisible && composerShown
+      ? {
+          ...shortcuts,
+          disabled: state.draftLocked || voiceLocked || Boolean(state.preparingPrompt),
+          insert: (text: string) => messageRef.current?.insertText(text),
+        }
+      : null;
+  const showEmptyShortcuts =
+    empty &&
+    !connectionNotice(state.connection) &&
+    state.connection.kind !== 'restoring' &&
+    shortcutProps !== null;
+  const { query: emptyShortcutsQuery } = usePromptShortcuts(
+    shortcutProps?.port ?? null,
+    shortcutProps?.folder ?? folder,
+    shortcutProps?.generation ?? 0,
+    showEmptyShortcuts,
+  );
+  const hasEmptyShortcuts = Boolean(
+    showEmptyShortcuts &&
+    !emptyShortcutsQuery.error &&
+    emptyShortcutsQuery.data?.shortcuts.some((item) => !item.problem),
+  );
+  const promptPlaceholder =
+    empty && armedSkill === undefined && !hasEmptyShortcuts ? EMPTY_CHAT_PROMPT : null;
+  const offer =
+    creditOffer &&
+    creditOffer.kind !== 'exhausted' &&
+    state.agent !== DEFAULT_AGENT_ID &&
+    composerShown &&
+    !busy &&
+    !state.draftLocked &&
+    state.delivery !== 'unknown' &&
+    !preferencesUnavailable
+      ? (primary: boolean, blockId?: string) => (
+          <StashBaseOffer
+            creditLabel={creditOffer.label}
+            primary={primary}
+            newChat={!agentSessionIsUnstarted(active.store.getState())}
+            onChoose={() => {
+              const switched = access.open
+                ? access.tryStashBase()
+                : runtime.tryStashBase(active, blockId ? { errorBlockId: blockId } : undefined);
+              if (switched && creditOffer.kind === 'sign-in') void onSignIn();
+            }}
+          />
+        )
+      : null;
+  const failed = offer && state.delivery === 'failed' && !access.open ? state.fallbackTurn : null;
+  const failedTurn = signedIn && failed?.failure === 'auth-expired' ? null : failed;
+  const connectionFailure =
+    state.connection.kind === 'closed' || state.connection.kind === 'failed'
+      ? state.connection.failure
+      : undefined;
   const editPrompt = useCallback(
     (blockId: string) => {
       if (!active.editPrompt(blockId)) return;
@@ -144,21 +251,79 @@ function ChatWorkspace({
     [active],
   );
   const logRef = useRef<HTMLDivElement>(null);
-  const { followLatest, isFollowing, pauseFollowing } = useStickToBottom(logRef, activeId);
-  // Sending returns a reader who scrolled up to the end, where the message lands.
-  const send = (text: string, options?: { queuedId?: string }) => {
-    followLatest();
-    access.send(text, options);
-  };
-  const steer = (text: string) => {
-    followLatest();
-    active.steer(text);
-  };
+  const { followLatest, isFollowing, pauseFollowing } = useStickToBottom(logRef, activeId, !empty);
+  const pending = useMemo(
+    () => (state.preparingPrompt ? [state.preparingPrompt, ...state.steers] : state.steers),
+    [state.preparingPrompt, state.steers],
+  );
+  const queuedItems = useMemo(
+    () =>
+      state.queuedPrompts.map(({ context, id, text }) => ({
+        files: context.flatMap((item) =>
+          item.kind === 'transient' ? (active.fileForTransient(item.path) ?? []) : [],
+        ),
+        id,
+        text,
+      })),
+    [active, state.queuedPrompts],
+  );
+  const handleQueueChange = useCallback(
+    (queue: { id: string; text: string }[]) =>
+      active.setQueue(queue.map(({ id, text }) => ({ id, text }))),
+    [active],
+  );
+  const send = useCallback(
+    (text: string, options?: { queuedId?: string }) => {
+      followLatest();
+      access.send(text, options);
+    },
+    [access, followLatest],
+  );
+  const steer = useCallback(
+    (text: string) => {
+      followLatest();
+      active.steer(text);
+    },
+    [active, followLatest],
+  );
   const focusBlockId = useAttentionFocus(runtime, activeId, logRef);
   const renaming = useRenameConversation(runtime);
+  const onChatDragOver = (event: DragEvent<HTMLDivElement>) => {
+    if (event.target instanceof Element && event.target.closest('[data-file-drop="attach"]'))
+      return;
+    const carriesFiles = Array.from(event.dataTransfer?.types ?? []).includes('Files');
+    const carriesSource = dragCarriesSource(event.dataTransfer);
+    if (!carriesSource && (!carriesFiles || !selectedAgent.abilities.attachments)) return;
+    if (state.draftLocked) return;
+    event.preventDefault();
+    event.dataTransfer.dropEffect = 'copy';
+  };
+  const onChatDrop = (event: DragEvent<HTMLDivElement>) => {
+    if (event.defaultPrevented) return;
+    if (event.target instanceof Element && event.target.closest('[data-file-drop="attach"]'))
+      return;
+    if (state.draftLocked) return;
+    if (dragCarriesSource(event.dataTransfer)) {
+      const source = readSourceDrag(event.dataTransfer);
+      if (source) {
+        event.preventDefault();
+        active.addContext(fileContextItem(source));
+      }
+      return;
+    }
+    if (!selectedAgent.abilities.attachments) return;
+    const files = Array.from(event.dataTransfer?.files ?? []);
+    if (files.length === 0) return;
+    event.preventDefault();
+    void active.attachFiles(files);
+  };
 
   return (
-    <div className="flex h-full min-h-0 w-full flex-col bg-surface-2">
+    <div
+      className="flex h-full min-h-0 w-full flex-col bg-surface-2"
+      onDragOver={onChatDragOver}
+      onDrop={onChatDrop}
+    >
       <ChatHeader
         blank={!header}
         failure={renaming.failure}
@@ -200,14 +365,28 @@ function ChatWorkspace({
           )}
         >
           {empty && !connectionNotice(state.connection) && state.connection.kind !== 'restoring' ? (
-            <h2 className="text-center text-ui-28 leading-none font-semibold tracking-[-0.03em] text-foreground max-sm:text-ui-24">
-              What’s on your mind?
-            </h2>
+            <>
+              <h2 className="text-center text-ui-28 leading-none font-semibold tracking-[-0.03em] text-foreground max-sm:text-ui-24">
+                What’s on your mind?
+              </h2>
+              {shortcutProps && <ShortcutGrid key={shortcutProps.generation} {...shortcutProps} />}
+            </>
           ) : (
-            <AgentTranscript
+            <LiveAgentTranscript
               activeTurn={activeTurn}
-              blocks={state.transcript}
+              alternative={
+                offer && failedTurn
+                  ? {
+                      blockId: failedTurn.id,
+                      content: offer(failedTurn.failure !== 'auth-expired', failedTurn.id),
+                    }
+                  : undefined
+              }
               canFoldProcess={isFollowing}
+              canSwitchToTurbo={
+                state.accessMode !== 'turbo' &&
+                (!readyAgent || readyAgent.abilities.modes.includes('turbo'))
+              }
               disclosureScope={active}
               onProcessToggle={pauseFollowing}
               focusBlockId={focusBlockId}
@@ -227,12 +406,13 @@ function ChatWorkspace({
               onUpdateApp={onOpenAppSettings}
               onReviewTurnChange={onReviewTurnChange}
               projectPathFor={projectPathFor}
-              pending={
-                state.preparingPrompt ? [state.preparingPrompt, ...state.steers] : state.steers
-              }
+              pending={pending}
+              retryStatus={agentTurnRetry(state.connection)}
               runtimeUpdate={selectedAgent.updatable ? runtimeUpdate : undefined}
+              session={active}
               signedIn={signedIn}
               sourceFor={sourceFor}
+              stopped={state.delivery === 'stopped'}
               transientFile={active.fileForTransient}
             />
           )}
@@ -241,6 +421,11 @@ function ChatWorkspace({
 
       <AgentWorkStatus
         session={active}
+        alternative={
+          !access.open && !failedTurn && canTryStashBase(connectionFailure)
+            ? offer?.(connectionFailure !== 'auth-expired')
+            : null
+        }
         onOpenSettings={onOpenAgentSettings}
         onUpdateApp={onOpenAppSettings}
         onRefresh={catalog.refresh}
@@ -267,34 +452,33 @@ function ChatWorkspace({
           <div className="pointer-events-none absolute inset-x-0 -top-8 h-8 bg-gradient-to-t from-surface-2 to-transparent" />
           <div className="@container relative mx-auto w-full max-w-[46rem]" ref={composerRef}>
             <AgentContextComposer
+              messageRef={messageRef}
+              shortcutButton={
+                shortcutProps && (
+                  <ShortcutButton key={shortcutProps.generation} {...shortcutProps} />
+                )
+              }
               onOpenSource={onOpenSource}
               attachments={selectedAgent.abilities.attachments}
               environment={scopeEnvironment}
               maxRows={6}
               minRows={3}
-              onQueueChange={(queue) =>
-                active.setQueue(queue.map(({ id, text }) => ({ id, text })))
-              }
+              onQueueChange={handleQueueChange}
               onRefreshSkills={active.refreshSkills}
               onReprocess={onReprocess}
               onSkillChange={active.setSkill}
               onStop={active.interrupt}
               onSend={send}
               onSteer={selectedAgent.abilities.steering ? steer : undefined}
-              placeholder={armedSkill?.argumentHint ?? promptPlaceholder ?? 'Message your agent…'}
+              placeholder={armedSkill?.argumentHint ?? promptPlaceholder ?? 'Ask, write, or edit…'}
               placeholderIsPrompt={promptPlaceholder !== null}
-              queue={state.queuedPrompts.map(({ context, id, text }) => ({
-                files: context.flatMap((item) =>
-                  item.kind === 'transient' ? (active.fileForTransient(item.path) ?? []) : [],
-                ),
-                id,
-                text,
-              }))}
+              queue={queuedItems}
               rightSlot={
                 <AgentComposerControls
                   active={active}
                   busy={busy}
                   catalog={catalog}
+                  creditLabel={creditOffer?.kind === 'sign-in' ? undefined : creditOffer?.label}
                   preferencesUnavailable={preferencesUnavailable}
                   readyAgent={readyAgent}
                   reconnecting={reconnecting}
@@ -310,7 +494,7 @@ function ChatWorkspace({
                 !runtimeUpdate.busy &&
                 !runtimeUpdate.signIn &&
                 !preferencesUnavailable &&
-                agentComposerAccepts(state)
+                state.composerAccepts
               }
               session={active}
               skills={readyAgent?.abilities.skills ?? false}
@@ -321,14 +505,18 @@ function ChatWorkspace({
       )}
       <AgentAccessDialog
         agent={access.agent}
+        alternative={
+          access.open &&
+          offer?.(access.accountRefused || Boolean(selectedAgent.setupFailure?.accountRefused))
+        }
         needsSignIn={access.needsSignIn}
+        needsProviderReset={access.needsProviderReset}
         open={access.open}
         working={access.working}
         startedAt={access.startedAt}
         preparation={access.preparation}
         failure={access.failure}
-        enterprise={access.enterprise}
-        onConfirm={(enterprise) => void access.confirm(enterprise)}
+        onConfirm={() => void access.confirm()}
         onCancel={access.cancel}
         onOpenSignIn={onOpenExternal}
         onStopWaiting={access.stopWaiting}

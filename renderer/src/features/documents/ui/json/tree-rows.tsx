@@ -3,6 +3,7 @@
  * and decides neither. The outline only reads; edits happen in Source.
  */
 import { ChevronDown, ChevronRight } from 'lucide-react';
+import { memo } from 'react';
 
 import { Button } from '@/components/ui/button';
 import { TableCell, TableRow } from '@/components/ui/table';
@@ -66,7 +67,7 @@ export interface JsonValueRowProps {
   selectedRef: React.Ref<HTMLTableRowElement>;
 }
 
-export function JsonValueRow({
+export const JsonValueRow = memo(function JsonValueRow({
   isExpanded,
   isSelected,
   item,
@@ -110,4 +111,4 @@ export function JsonValueRow({
       <TableCell className="font-sans text-caption">{node.type}</TableCell>
     </TableRow>
   );
-}
+});

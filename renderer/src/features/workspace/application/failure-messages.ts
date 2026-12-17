@@ -133,7 +133,15 @@ export const ENTRY_MESSAGES = {
 } as const;
 
 export function fileImportFailure(error: unknown): FailureView {
-  if (error instanceof FilesError && error.kind === 'scope-lost') return filesFailure(error);
+  if (error instanceof FilesError) {
+    if (error.kind === 'scope-lost') return filesFailure(error);
+    if (error.kind === 'conflict' || error.kind === 'rejected') {
+      return { message: error.message || filesFailure(error).message, tone: 'input' };
+    }
+    if (error.kind === 'unavailable' && error.message) {
+      return { message: error.message, tone: 'capability' };
+    }
+  }
   return {
     message:
       'Could not confirm the import. Check the file list before importing these files again.',

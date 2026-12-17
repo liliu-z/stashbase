@@ -4,6 +4,7 @@ export type ErrorReporter = (
   error: unknown,
   operation: string,
   context?: {
+    severity?: 'error' | 'warning';
     action?: string;
     method?: string;
     route?: string;

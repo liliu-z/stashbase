@@ -296,4 +296,26 @@ describe('file tree menu', () => {
     fireEvent.doubleClick(vendor);
     expect(screen.queryByRole('textbox')).toBeNull();
   });
+
+  it('does not offer Reprocess on standalone images', async () => {
+    const api = filesApi({
+      load: vi.fn(async () =>
+        listing([listingFile({ format: 'image', path: 'photo.png', size: 128 })], []),
+      ),
+    });
+    const client = createTestQueryClient();
+    withQueryClient(
+      <FileTree
+        api={api}
+        onReprocess={vi.fn()}
+        revealLabel="Show in file manager"
+        runtime={treeRuntime(client)}
+      />,
+      client,
+    );
+    const photo = await screen.findByRole('treeitem', { name: 'photo.png' });
+    fireEvent.contextMenu(photo, { clientX: 12, clientY: 12 });
+    expect(await screen.findByRole('menuitem', { name: 'Rename' })).not.toBeNull();
+    expect(screen.queryByRole('menuitem', { name: 'Reprocess' })).toBeNull();
+  });
 });

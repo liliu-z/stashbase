@@ -30,6 +30,20 @@ describe('Workspace lifecycle', () => {
     act(() => queryClient.setQueryData(workspaceQueryKeys.project, { ...notes }));
     expect(workspace.result.current).toBe(notesRuntime);
 
+    // Temporarily unavailable storage keeps the same workspace runtime alive so unsaved drafts are never lost.
+    act(() =>
+      queryClient.setQueryData(workspaceQueryKeys.project, {
+        ...notes,
+        activeFolder: { name: 'Notes', path: '/project/notes', unavailable: true as const },
+      }),
+    );
+    expect(workspace.result.current).toBe(notesRuntime);
+    expect(notesRuntime?.signal.aborted).toBe(false);
+
+    // Recovering storage keeps the same runtime instance without rebuilding or clearing drafts.
+    act(() => queryClient.setQueryData(workspaceQueryKeys.project, { ...notes }));
+    expect(workspace.result.current).toBe(notesRuntime);
+
     act(() =>
       queryClient.setQueryData(workspaceQueryKeys.project, {
         ...notes,

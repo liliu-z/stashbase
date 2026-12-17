@@ -1,5 +1,10 @@
+/**
+ * ProseMirror plugin and source-reconciliation bridge that serializes Milkdown
+ * edits back into Markdown while preserving untouched blocks and review undo
+ * spellings.
+ */
 import type { CrepeBuilder } from '@milkdown/crepe/builder';
-import { remarkCtx, schemaCtx, serializerCtx } from '@milkdown/kit/core';
+import { parserCtx, remarkCtx, schemaCtx, serializerCtx } from '@milkdown/kit/core';
 import type { Ctx } from '@milkdown/kit/ctx';
 import type { Node } from '@milkdown/kit/prose/model';
 import { Plugin } from '@milkdown/kit/prose/state';
@@ -8,7 +13,10 @@ import { $prose } from '@milkdown/kit/utils';
 
 import {
   assembleSource,
+  mapFallbackBlocks,
   mapSourceBlocks,
+  matchFallbackBlock,
+  type SourceBlockFallback,
   type SourceNode,
   type SourceSnapshot,
 } from './source-blocks';
@@ -18,6 +26,7 @@ const EDIT_SETTLE_MS = 300;
 
 interface MarkdownTools {
   parse(source: string): { root: SourceNode; definitions: SourceNode[] };
+  parseDoc(source: string): Node;
   serialize(doc: Node): string;
   serializeBlock(node: Node): string;
 }
@@ -32,6 +41,9 @@ interface MarkdownTools {
  *
  * `rebase` names the source the document was (re)loaded from, so unedited
  * blocks are written back as that source wrote them (see `source-blocks`).
+ * `rememberSource` supplies an alternate source (such as a turn review's
+ * pre-turn text) so blocks restored during Undo keep their original Markdown
+ * spelling rather than Milkdown's normalized serializer output.
  */
 export function watchMarkdownChanges(
   editor: CrepeBuilder,
@@ -43,18 +55,25 @@ export function watchMarkdownChanges(
     accepts(): boolean;
     report(markdown: string): void;
   },
-): { flush(): boolean; rebase(source: string): void } {
+): {
+  discard(): void;
+  flush(): boolean;
+  rebase(source: string): void;
+  rememberSource(source: string | null): void;
+} {
   let context: Ctx | null = null;
   let current: EditorView | null = null;
   let held: EditorView | null = null;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let snapshot: SourceSnapshot | null = null;
+  let fallback: SourceBlockFallback | null = null;
   const blocks = new WeakMap<Node, string>();
   // Captured while the editor is live: Milkdown drops these from its context
   // before the view is destroyed, which is when the last flush runs.
   let tools: MarkdownTools | null = null;
   const live = (): MarkdownTools | null => {
     if (tools || !context) return tools;
+    const parser = context.get(parserCtx);
     const serializer = context.get(serializerCtx);
     const schema = context.get(schemaCtx);
     const remark = context.get(remarkCtx);
@@ -67,6 +86,7 @@ export function watchMarkdownChanges(
         );
         return { root: remark.runSync(tree, source) as SourceNode, definitions };
       },
+      parseDoc: parser,
       serialize: serializer,
       serializeBlock: (node) => serializer(schema.topNodeType.create(null, node)).trimEnd(),
     };
@@ -76,6 +96,8 @@ export function watchMarkdownChanges(
     const kept =
       snapshot &&
       assembleSource(snapshot, doc, (node) => {
+        const restored = matchFallbackBlock(fallback, node);
+        if (restored !== undefined) return restored;
         const cached = blocks.get(node);
         if (cached !== undefined) return cached;
         const text = using.serializeBlock(node);
@@ -83,6 +105,10 @@ export function watchMarkdownChanges(
         return text;
       });
     return kept ?? using.serialize(doc);
+  };
+  const discard = () => {
+    clearTimeout(timer);
+    held = null;
   };
   const flush = () => {
     clearTimeout(timer);
@@ -114,11 +140,23 @@ export function watchMarkdownChanges(
     }),
   );
   return {
+    discard,
     flush,
     rebase(source) {
       const using = live();
       const doc = current?.state.doc;
       snapshot = using && doc ? mapSourceBlocks(source, using.parse(source), doc) : null;
+      fallback = null;
+    },
+    rememberSource(source) {
+      if (source === null) {
+        fallback = null;
+        return;
+      }
+      const using = live();
+      fallback = using
+        ? mapFallbackBlocks(source, using.parse(source), using.parseDoc(source))
+        : null;
     },
   };
 }

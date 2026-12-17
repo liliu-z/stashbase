@@ -165,10 +165,6 @@ export function ViewerToolbarValue({
     setEditing(false);
   };
 
-  useEffect(() => {
-    if (!editing) setDraft(String(value));
-  }, [editing, value]);
-
   useEffect(() => cancelPendingClick, []);
 
   const resolvedWidthClass = widthClass ?? (style?.width ? undefined : 'w-14');

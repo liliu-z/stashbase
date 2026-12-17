@@ -14,11 +14,10 @@ const {
 } = require('../app-protocol.cjs');
 const {
   applicationWindowWebPreferences,
-  isAllowedApplicationUrl,
   secureApplicationWindow,
 } = require('../window-security.cjs');
 const { installRequestAuthorization } = require('./requests.cjs');
-const { serveGalleryFixture, checkGalleryImages } = require('./gallery-smoke.cjs');
+const { serveTemplatesFixture, checkTemplateImages } = require('./templates-smoke.cjs');
 const { serveDocumentImageFixture, checkDocumentImage } = require('./document-image-smoke.cjs');
 
 const smokeRoot = process.env.STASHBASE_SMOKE_ROOT;
@@ -48,7 +47,7 @@ app
         response.end();
         return;
       }
-      if (serveGalleryFixture(request, response)) return;
+      if (serveTemplatesFixture(request, response)) return;
       if (serveDocumentImageFixture(request, response)) return;
       response.setHeader('Content-Type', 'application/json');
       receivedProjectRequest = {
@@ -84,9 +83,6 @@ app
     );
     const workspaceSession = require(
       path.join(repositoryRoot, 'dist', 'electron', 'workspace', 'session.cjs'),
-    );
-    const bugReportReview = require(
-      path.join(repositoryRoot, 'dist', 'electron', 'bug-report', 'review-ipc.cjs'),
     );
     const updates = require(
       path.join(repositoryRoot, 'dist', 'electron', 'updates', 'ipc.cjs'),
@@ -127,16 +123,6 @@ app
     const windowLifecycleService = windowLifecycle.registerWindowLifecycle({
       BrowserWindow, ipcMain, expectedOrigins: new Set([APP_ORIGIN]),
       isLiveWindow, hasCapability,
-    });
-    // No draft is ever bound here, so every review channel must answer FORBIDDEN.
-    bugReportReview.registerBugReportReviewIpc({
-      ipcMain,
-      bugReports: {},
-      draftIdForSender: () => null,
-      isReviewFrameUrl: (url) => isAllowedApplicationUrl(url, APP_ORIGIN),
-      prepareApprovedReport: async () => ({ ok: false }),
-      openPreparedReport: async () => ({ ok: false }),
-      savePreparedReport: async () => ({ ok: false }),
     });
     boundary.registerDialog({
       BrowserWindow,
@@ -191,7 +177,15 @@ app
       message: 'never shown',
       simulation: { enabled: false, value: 'off' },
     };
-    updates.registerUpdatesIpc({
+    const updatePort = {
+      check: async () => updateManagerState,
+      getState: () => updateManagerState,
+      openDownloadPage: async () => true,
+      primaryAction: async () => updateManagerState,
+      refreshPreference: async () => updateManagerState,
+      setUpdateSimulation: () => updateManagerState,
+    };
+    const updatesIpc = updates.registerUpdatesIpc({
       BrowserWindow,
       ipcMain,
       expectedOrigins: new Set([APP_ORIGIN]),
@@ -200,14 +194,7 @@ app
       // Packaged is what this smoke represents, so the simulation channel is
       // never registered here.
       debugEnabled: false,
-      manager: {
-        check: async () => updateManagerState,
-        getState: () => updateManagerState,
-        openDownloadPage: async () => true,
-        primaryAction: async () => updateManagerState,
-        refreshPreference: async () => updateManagerState,
-        setUpdateSimulation: () => updateManagerState,
-      },
+      manager: updatePort,
       setAutoCheck: async () => {},
       windows: () => authorizedWindows,
     });
@@ -342,7 +329,7 @@ app
       externalNavigation: { ok: true },
       externalNavigationFrozen: true,
       notificationsFrozen: true,
-      notificationsRead: { enabled: true, categories: { 'agent-confirmation': true, 'agent-completed': true, 'agent-failed': true }, supported: false, settingsTarget: 'manual', delivery: 'unknown' },
+      notificationsRead: { enabled: true, categories: { 'agent-confirmation': true, 'agent-completed': false, 'agent-failed': true }, supported: false, settingsTarget: 'manual', delivery: 'unknown' },
       folderResult: { ok: true, folderPath: null },
       globalKeys: [
         'externalFiles',
@@ -379,6 +366,7 @@ app
         'onFolderRemoved',
         'onPrepareFolderRemoval',
         'openFolderWindow',
+        'pathForFile',
         'prepareFolderRemoval',
         'resolveDroppedFolder',
         'setActiveFolder',
@@ -410,15 +398,14 @@ app
     });
     assert.equal(activeFolders.get(window), null);
 
-    phase = 'Gallery image loading';
-    await checkGalleryImages(window, serverOrigin);
+    phase = 'Templates image loading';
+    await checkTemplateImages(window, serverOrigin);
 
     phase = 'project image loading';
     await checkDocumentImage(window, serverOrigin);
 
     projectMembers = [
       {
-        favorite: false,
         openedAt: '2026-09-01T00:00:00.000Z',
         path: '/project/engineering-blogs',
       },
@@ -501,60 +488,11 @@ app
     phase = 'two-window update barrier';
     await runUpdateInstallSmoke({
       windows: [window, peer], lifecycle: windowLifecycleService, isLiveWindow,
+      updatePort, publish: updatesIpc.publish,
     });
     authorizedWindows.delete(peer);
     peer.destroy();
     console.log('real two-window session persistence smoke passed');
-
-    const reviewWindow = new BrowserWindow({
-      show: false,
-      webPreferences: applicationWindowWebPreferences({
-        preloadPath: path.join(
-          repositoryRoot, 'dist', 'electron', 'bug-report', 'review-window-preload.cjs',
-        ),
-      }),
-    });
-    secureApplicationWindow(reviewWindow, APP_ORIGIN);
-    phase = 'bug report renderer';
-    await reviewWindow.loadURL(`${APP_URL}bug-report.html`);
-    const reviewResult = await reviewWindow.webContents.executeJavaScript(`
-      (async () => {
-        const deadline = Date.now() + 5000;
-        while (document.title !== 'Report a Bug' && Date.now() < deadline) {
-          await new Promise((resolve) => setTimeout(resolve, 25));
-        }
-        return {
-          bridgeFrozen: Object.isFrozen(window.stashbase.bugReportReview),
-          bridgeKeys: Object.keys(window.stashbase.bugReportReview).sort(),
-          get: await window.stashbase.bugReportReview.get(),
-          globalKeys: Object.keys(window.stashbase),
-          title: document.title,
-        };
-      })()
-    `);
-
-    assert.deepEqual(reviewResult, {
-      bridgeFrozen: true,
-      bridgeKeys: [
-        'discard',
-        'excludeArtifact',
-        'get',
-        'getArtifactPreview',
-        'includeArtifact',
-        'openGitHub',
-        'prepare',
-        'reopen',
-        'saveArtifacts',
-        'updateDescription',
-      ],
-      get: {
-        ok: false,
-        error: { code: 'FORBIDDEN', message: 'This window cannot access a bug report review.' },
-      },
-      globalKeys: ['bugReportReview'],
-      title: 'Report a Bug',
-    });
-    reviewWindow.destroy();
 
     console.log('replacement Electron boundary smoke passed');
     clearTimeout(timeout);

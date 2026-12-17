@@ -7,7 +7,7 @@ export { VoiceReleaseBarrier } from './ui/voice-release-barrier';
 export { AgentChats, AgentWorkspace } from './ui/workspace-lazy';
 export { ChatNavButtons } from './ui/chat-nav-buttons';
 export { ChatTitle } from './ui/chat-title';
-export { askAbout, attachDroppedSource, releaseDroppedSource } from './application/ask-about';
+export { askAbout } from './application/ask-about';
 export { useAgentWorkspaceRuntime } from './hooks/use-agent-workspace-runtime';
 export type { AgentCatalogPort, AgentContextPort, AgentSessionPort } from './application/ports';
 export type { AgentFilesChanged } from './application/session-runtime';
@@ -29,11 +29,10 @@ export { attentionId } from './domain/attention';
 export { observeAgentOutcomes } from './application/outcome-notifications';
 export { subscribeDesktopSessions, focusDesktopSession } from './application/desktop-sessions';
 
-export {
-  createScheduledRunsAdapter,
-  createScheduledTasksAdapter,
-} from './infrastructure/scheduled-tasks-api';
-export { useScheduledRunReceiver } from './hooks/use-scheduled-run-receiver';
-export type { ScheduledRunsPort, ScheduledTasksPort } from './application/ports';
+export { createScheduledTasksAdapter } from './infrastructure/scheduled-tasks-api';
+export { createShortcutsAdapter } from './infrastructure/prompt-shortcuts-api';
+export type { ShortcutsPort, ScheduledTasksPort } from './application/ports';
+export { refreshPromptShortcuts } from './hooks/use-prompt-shortcuts';
+export { refreshScheduledTasks } from './hooks/use-scheduled-tasks';
 
 export { useReferencedPassages } from './hooks/use-referenced-passages';

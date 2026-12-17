@@ -12,8 +12,7 @@ import type {
 } from '@/features/retrieval/domain/exact-search';
 import { exactSearchApi } from '@/test/fakes/retrieval';
 
-import type { SearchRows } from './backend';
-import { exactSearchBackend } from './exact-backend';
+import { exactSearchLane, type SearchRows } from './exact-backend';
 
 const FOLDER = '/Library/Research';
 
@@ -39,10 +38,10 @@ function searchApi(answer: ExactSearchResult): ExactSearchPort {
   return exactSearchApi({ search: vi.fn(async () => answer) });
 }
 
-/** Runs the backend's own lane end to end and hands back the rows it built. */
+/** Runs the exact search lane end to end and hands back the rows it built. */
 async function fetchRows(answer: ExactSearchResult, query = 'alpha') {
   const api = searchApi(answer);
-  const lane = exactSearchBackend(api).lane({ folderPath: FOLDER, query });
+  const lane = exactSearchLane(api, FOLDER, query);
   const rows = await lane.fetch(AbortSignal.abort());
   return { api, key: lane.key, rows };
 }
@@ -64,16 +63,7 @@ function renderRows(rows: SearchRows, activeIndex = 0) {
 
 afterEach(cleanup);
 
-describe('exact search backend', () => {
-  it('names itself and its empty answer', () => {
-    const backend = exactSearchBackend(exactSearchApi());
-
-    expect(backend.id).toBe('exact');
-    expect(backend.label).toBe('By keyword');
-    expect(backend.tabTitle).toBe('Match the exact text you type');
-    expect(backend.emptyMessage).toBe('No exact matches.');
-  });
-
+describe('exact search lane', () => {
   it('makes a query with a capital letter case-sensitive and keys the request by it', async () => {
     const lower = await fetchRows(result(), 'alpha');
     const upper = await fetchRows(result(), 'Alpha');
@@ -97,12 +87,15 @@ describe('exact search backend', () => {
     expect(lower.key).not.toEqual(upper.key);
   });
 
-  it('says how many matches were left out only when the daemon truncated', async () => {
+  it('distinguishes hidden matches from incomplete search coverage', async () => {
     const plain = await fetchRows(result());
     expect(plain.rows.note).toBeNull();
 
     const cut = await fetchRows(result({ totalMatches: 12_500, truncated: true }));
     expect(cut.rows.note).toBe('Showing the first results from 12,500 matches.');
+
+    const partial = await fetchRows(result({ files: [], totalMatches: 0, truncated: true }));
+    expect(partial.rows.note).toContain('Search incomplete');
   });
 
   it('keeps an answer about another folder away from the reader', async () => {
@@ -204,8 +197,71 @@ describe('exact search navigation intents', () => {
         caseSensitive: true,
         line: 12,
         occurrenceIndex: 0,
+        pageOccurrenceIndex: 0,
         pdfPage: 3,
         query: 'Alpha',
+        wholeWord: false,
+      },
+      type: 'open-search-source',
+    });
+  });
+
+  it('tracks page-local occurrence indexes per PDF page across multi-page hits', async () => {
+    const { rows } = await fetchRows(
+      result({
+        files: [
+          file({
+            matches: [
+              match({ line: 2, pdfPage: 1, text: 'alpha on ocr cover' }),
+              match({ line: 15, pdfPage: 3, text: 'alpha in toc' }),
+              match({ line: 80, pdfPage: 22, text: 'alpha first body hit' }),
+              match({ line: 95, pdfPage: 22, text: 'alpha second body hit' }),
+            ],
+            source: { folderPath: FOLDER, path: 'docs/guide.pdf' },
+            totalMatches: 4,
+          }),
+        ],
+      }),
+      'alpha',
+    );
+
+    expect(rows.intent(2)?.target).toMatchObject({
+      occurrenceIndex: 2,
+      pageOccurrenceIndex: 0,
+      pdfPage: 22,
+    });
+    expect(rows.intent(3)?.target).toMatchObject({
+      occurrenceIndex: 3,
+      pageOccurrenceIndex: 1,
+      pdfPage: 22,
+    });
+  });
+
+  it('shows the worksheet and A1 address and passes the same cell to the grid', async () => {
+    const { rows } = await fetchRows(
+      result({
+        files: [
+          file({
+            matches: [match({ line: 1001, column: 65, sheet: 'Notes', text: 'Second sheet' })],
+            source: { folderPath: FOLDER, path: 'data/model.xlsx' },
+          }),
+        ],
+      }),
+      'Second',
+    );
+
+    renderRows(rows);
+
+    expect(screen.getByText('Notes · BM1001')).not.toBeNull();
+    expect(rows.intent(0)).toEqual({
+      source: { folderPath: FOLDER, path: 'data/model.xlsx' },
+      target: {
+        caseSensitive: true,
+        line: 1001,
+        column: 65,
+        occurrenceIndex: 0,
+        query: 'Second',
+        sheet: 'Notes',
         wholeWord: false,
       },
       type: 'open-search-source',

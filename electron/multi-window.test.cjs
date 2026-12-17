@@ -21,7 +21,6 @@ const {
   focusWindow,
   isOAuthReturnUrl,
   isStashBaseProtocolUrl,
-  openFolderInBackground,
   openOrFocusFolder,
   releaseWindowContextWithRetry,
   shouldQuitAfterLastWindow,
@@ -214,23 +213,6 @@ test('Help menu opens the shared links and is the last menu on both platforms', 
     // button drift to different invites — the reason links.json exists.
     assert.deepEqual(opened, [links.website, links.discord, links.issues]);
   }
-});
-
-test('application menu exposes Report a Bug from Help without coupling it to renderer UI', () => {
-  let reports = 0;
-  const template = createApplicationMenuTemplate({
-    platform: 'linux',
-    onNewWindow: () => {},
-    onCloseWindow: () => {},
-    onOpenExternal: () => {},
-    onReportBug: () => { reports += 1; },
-  });
-  const helpMenu = template.find((item) => item.role === 'help');
-  const reportBug = helpMenu.submenu.find((item) => item.label === 'Report a Bug…');
-
-  assert.ok(reportBug);
-  reportBug.click();
-  assert.equal(reports, 1);
 });
 
 test('window lifecycle input follows the platform menu mapping without stealing tab chords', () => {
@@ -490,55 +472,6 @@ test('folder entry focuses a matching window, including its initiating window', 
   assert.deepEqual(created, []);
 });
 
-test('a scheduled run reaches its project window without showing, focusing or reusing one', async () => {
-  const registry = createWindowRegistry({ platform: 'linux' });
-  const calls = [];
-  const notes = {
-    isDestroyed: () => false,
-    show: () => calls.push('show'),
-    focus: () => calls.push('focus'),
-  };
-  const welcome = { isDestroyed: () => false };
-  registry.add('window-notes', notes, '/work/notes');
-  registry.add('window-welcome', welcome);
-
-  const existing = await openFolderInBackground({
-    registry,
-    folder: '/work/notes',
-    createWindow: async () => { throw new Error('must not create'); },
-    enterFolder: async () => { throw new Error('must not enter'); },
-  });
-  assert.equal(existing.win, notes);
-  assert.deepEqual(calls, []);
-
-  const created = { isDestroyed: () => false, close: () => calls.push('close') };
-  const opened = await openFolderInBackground({
-    registry,
-    folder: '/work/research',
-    createWindow: async () => {
-      registry.add('window-created', created);
-      return created;
-    },
-    enterFolder: async (win, folder) => calls.push(['enter', win === created, folder]),
-  });
-  assert.equal(opened.win, created);
-  assert.equal(registry.folderForWindow(created), '/work/research');
-  assert.equal(registry.folderForWindow(welcome), null, 'the Welcome window is left alone');
-  assert.deepEqual(calls, [['enter', true, '/work/research']]);
-
-  const failing = { isDestroyed: () => false, close: () => calls.push('closed failing') };
-  await assert.rejects(openFolderInBackground({
-    registry,
-    folder: '/work/archive',
-    createWindow: async () => {
-      registry.add('window-failing', failing);
-      return failing;
-    },
-    enterFolder: async () => { throw new Error('The project did not become ready.'); },
-  }), /did not become ready/);
-  assert.equal(calls.at(-1), 'closed failing');
-});
-
 test('window context cleanup retries transient transport failures', async () => {
   const results = [
     { reachable: false, statusCode: 0 },
@@ -576,24 +509,6 @@ test('single-flight startup coalesces simultaneous initial-window requests', asy
 
   await flight.run();
   assert.equal(starts, 2);
-});
-
-test('source launches leave the installed app protocol untouched; packaged launches register it', () => {
-  const source = fs.readFileSync(require.resolve('./main.cjs'), 'utf8');
-  const start = source.indexOf('function registerOAuthReturnProtocol()');
-  const end = source.indexOf("app.on('open-url'", start);
-  assert.ok(start >= 0 && end > start);
-  for (const [isPackaged, windowsStore] of [[false, false], [true, false], [true, true]]) {
-    const registrations = [];
-    vm.runInNewContext(`${source.slice(start, end)}\nregisterOAuthReturnProtocol();`, {
-      app: { isPackaged, setAsDefaultProtocolClient: (...args) => { registrations.push([...args]); return true; } },
-      process: { windowsStore, defaultApp: !isPackaged, argv: ['electron', '/dev/stashbase'], execPath: '/dev/Electron' },
-      path, console,
-    });
-    assert.equal(registrations.length, isPackaged && !windowsStore ? 1 : 0,
-      'source and MSIX launches leave OS protocol registration untouched');
-    if (isPackaged && !windowsStore) assert.equal(registrations[0][0], 'stashbase');
-  }
 });
 
 test('native activation shares pending startup and opens again after all windows close', async () => {
@@ -763,8 +678,11 @@ test('one refused save cancels the update install and leaves every window unappr
     },
   });
   assert.equal(prevented, 1);
-  assert.equal(setup.sent.length, 3);
-  assert.equal(setup.sent.at(-1).payload.reason, 'window-close');
+  const prepareSent = setup.sent.filter((message) => message.channel === 'window:prepare-context-release');
+  const cancelSent = setup.sent.filter((message) => message.channel === 'window:context-release-cancelled');
+  assert.equal(prepareSent.length, 3);
+  assert.equal(cancelSent.length, 1);
+  assert.equal(prepareSent.at(-1).payload.reason, 'window-close');
 });
 
 test('an install that fails after every window approved stops pre-approving their closes', async () => {
@@ -794,8 +712,11 @@ test('an install that fails after every window approved stops pre-approving thei
     },
   });
   assert.equal(prevented, 1);
-  assert.equal(setup.sent.length, 3);
-  assert.equal(setup.sent.at(-1).payload.reason, 'window-close');
+  const prepareSent = setup.sent.filter((message) => message.channel === 'window:prepare-context-release');
+  const cancelSent = setup.sent.filter((message) => message.channel === 'window:context-release-cancelled');
+  assert.equal(prepareSent.length, 3);
+  assert.equal(cancelSent.length, 2);
+  assert.equal(prepareSent.at(-1).payload.reason, 'window-close');
 });
 
 test('POSIX registry keeps distinct folder names with trailing spaces distinct', async () => {
@@ -901,4 +822,37 @@ test('Welcome is reused and concurrent entry requests wait instead of allocating
   assert.equal(created, 1);
   assert.notEqual(next.win, welcome);
   assert.equal(registry.folderForWindow(welcome), '/projects/Notes');
+});
+
+test('electron main process CJS entrypoints contain no undeclared identifier references', () => {
+  const ts = require('typescript');
+  const root = path.resolve(__dirname, '..');
+  const files = [];
+  const walk = (dir) => {
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      const fullPath = path.join(dir, entry.name);
+      if (entry.isDirectory()) walk(fullPath);
+      else if (entry.name.endsWith('.cjs') && !entry.name.endsWith('.test.cjs')) files.push(fullPath);
+    }
+  };
+  walk(__dirname);
+  const program = ts.createProgram(files, {
+    allowJs: true,
+    checkJs: true,
+    noEmit: true,
+    moduleResolution: ts.ModuleResolutionKind.Node10,
+    target: ts.ScriptTarget.ES2022,
+    module: ts.ModuleKind.CommonJS,
+  });
+  const missing = ts.getPreEmitDiagnostics(program)
+    .filter((diagnostic) => diagnostic.code === 2304 || diagnostic.code === 2552)
+    .map((diagnostic) => {
+      const file = diagnostic.file ? path.relative(root, diagnostic.file.fileName) : '<unknown>';
+      const position = diagnostic.file
+        ? diagnostic.file.getLineAndCharacterOfPosition(diagnostic.start)
+        : { line: 0, character: 0 };
+      const message = ts.flattenDiagnosticMessageText(diagnostic.messageText, ' ');
+      return `${file}:${position.line + 1}:${position.character + 1} ${message}`;
+    });
+  assert.deepEqual(missing, []);
 });

@@ -1,152 +1,747 @@
 /**
- * Antigravity CLI wire protocol and tool policy.
+ * Antigravity Agent Client Protocol (ACP) types, parsers, and semantic tool policy.
  *
- * A chat runs one `agy` process in stream-json mode: each stdin line is a user
- * message, and stdout carries newline-delimited `init`, `step_update` and
- * `result` events. Field spellings follow the CLI's headless documentation;
- * the readers below accept the nested and flat forms the CLI has printed so a
- * cosmetic change cannot drop a turn's outcome.
- *
- * Headless `agy` cannot ask the reader for approval, so StashBase runs it with
- * every tool permitted and gates each call in its `PreToolUse` hook instead
- * (`antigravity-approval.ts`). The policy that hook applies lives here.
+ * A chat runs one `agy acp` stdio JSON-RPC 2.0 server. ACP carries semantic
+ * tool kinds (`read`, `edit`, `delete`, `move`, `search`, `execute`, `fetch`,
+ * `think`, `switch_mode`, `other`), target `locations`, structured `diff`
+ * content, and bidirectional `session/request_permission` requests, so
+ * StashBase decides approvals and renders tool cards from ACP semantics rather
+ * than maintaining `agy`-version-specific native tool name tables.
  */
+import type { AgentModel } from '../shared/agent-protocol.ts';
 import type { AgentAccessMode } from './agent-contract.ts';
 import {
+  classifyProjectNativeWrite,
   isOrdinaryProjectRead,
   isProtectedProjectWriteTarget,
   isStashbaseWorkspaceEdit,
 } from './agent-file-permissions.ts';
-import { isReadOnlyShellSyntax, isSafeProjectReadOnlyCommand } from './agent-shell-policy.ts';
-import { resolveWritableUnderAsync } from './file-paths.ts';
-import { filesystemPath, realLandingPathAsync } from './filesystem-path.ts';
+import { isSafeProjectReadOnlyCommand } from './agent-shell-policy.ts';
+import { isRoutineWebUrl } from './default-agent-permissions.ts';
 
 export type JsonObject = Record<string, unknown>;
+export type AcpRpcId = number | string;
 
-/** The permission promises this adapter keeps. Auto is StashBase's own rule
- * set, applied in the approval hook: Antigravity's native Auto decides inside
- * the CLI, where it refuses StashBase's MCP tools and asks no one. Turbo
- * allows all tool calls in the hook while keeping protected project
- * directories unwritable. */
-export const ANTIGRAVITY_ACCESS_MODES = ['auto', 'turbo'] as const satisfies readonly AgentAccessMode[];
+export const ANTIGRAVITY_ACP_PROTOCOL_VERSION = 1;
 
-export interface AntigravityLaunch {
-  mode?: AgentAccessMode;
-  model?: string;
-  effort?: string;
-  conversation?: string;
+export function antigravityAcpArgs(): string[] {
+  return ['acp'];
 }
 
-export function antigravityArgs(launch: AntigravityLaunch): string[] {
-  return [
-    '--input-format', 'stream-json',
-    '--output-format', 'stream-json',
-    // Every call still passes the StashBase approval hook, which enforces the
-    // chat's mode and protected-directory guard; this only stops headless
-    // `agy` from silently refusing what the reader or mode allows.
-    '--dangerously-skip-permissions',
-    '--mode', 'accept-edits',
-    ...(launch.model ? ['--model', launch.model] : []),
-    ...(launch.effort ? ['--effort', launch.effort] : []),
-    ...(launch.conversation ? ['--conversation', launch.conversation] : []),
-  ];
-}
-
-export function antigravityUserMessage(text: string): string {
-  return `${JSON.stringify({ event: 'user', message: { role: 'user', content: text } })}\n`;
-}
-
-/** The role and routing policy ride ahead of the first message a process
- * sends, because `agy` takes no system prompt from its caller. */
+/** Fallback when an ACP server does not advertise `systemPrompt.append`. */
 export function antigravityPromptWithInstructions(instructions: string, prompt: string): string {
   return `<stashbase_session_instructions>\n${instructions}\n</stashbase_session_instructions>\n\n${prompt}`;
 }
 
-export type AntigravityEvent =
-  | { kind: 'init'; conversationId: string; model?: string }
-  | AntigravityStep
-  | AntigravityResult;
+// --- ACP Initialize, Session & Model Catalog ------------------------------
 
-export interface AntigravityStep {
-  kind: 'step';
-  conversationId: string;
-  index: number;
-  state: 'active' | 'done' | 'error' | 'unknown';
-  type: string;
-  textDelta: string;
-  tool: { name: string; parameters: JsonObject; output: string; error: string } | null;
+export interface AcpInitializeResult {
+  protocolVersion: number;
+  supportsLoadSession: boolean;
+  supportsResumeSession: boolean;
+  supportsSystemPromptAppend: boolean;
 }
 
-export interface AntigravityResult {
-  kind: 'result';
-  conversationId: string;
+export function parseAcpInitializeResult(raw: unknown): AcpInitializeResult {
+  const result = objectValue(raw);
+  const protocolVersion = typeof result.protocolVersion === 'number' && Number.isFinite(result.protocolVersion)
+    ? result.protocolVersion
+    : 0;
+  const caps = objectValue(result.agentCapabilities);
+  const sessionCaps = objectValue(caps.sessionCapabilities ?? caps.session_capabilities);
+  const meta = objectValue(caps._meta);
+  const agyMeta = objectValue(meta.antigravity);
+  const systemPrompt = objectValue(agyMeta.systemPrompt ?? agyMeta.system_prompt);
+  return {
+    protocolVersion,
+    supportsLoadSession: caps.loadSession === true || caps.load_session === true || 'load' in sessionCaps,
+    supportsResumeSession: 'resume' in sessionCaps,
+    supportsSystemPromptAppend: systemPrompt.append === true,
+  };
+}
+
+interface AcpConfigOptionValue {
+  value: string;
+  name: string;
+}
+
+export interface AcpConfigOption {
+  id: string;
+  category: string;
+  currentValue: string;
+  options: AcpConfigOptionValue[];
+}
+
+export interface AcpSessionResult {
+  sessionId: string;
+  configOptions: AcpConfigOption[];
+  models: AgentModel[];
+  currentModel?: string;
+  currentEffort?: string;
+  availableModes: string[];
+  currentMode?: string;
+}
+
+const DEFAULT_EFFORT_ORDER = ['low', 'medium', 'high', 'xhigh', 'max'] as const;
+
+function parseAcpConfigOptions(raw: unknown): AcpConfigOption[] {
+  if (!Array.isArray(raw)) return [];
+  const parsed: AcpConfigOption[] = [];
+  for (const entry of raw) {
+    const obj = objectValue(entry);
+    const id = stringValue(obj.id);
+    if (!id) continue;
+    const category = stringValue(obj.category) || id;
+    const currentValue = stringValue(obj.currentValue ?? obj.current_value);
+    const options: AcpConfigOptionValue[] = [];
+    if (Array.isArray(obj.options)) {
+      for (const opt of obj.options) {
+        const item = objectValue(opt);
+        const value = stringValue(item.value ?? item.id);
+        if (!value) continue;
+        options.push({ value, name: stringValue(item.name ?? item.label) || value });
+      }
+    }
+    parsed.push({ id, category, currentValue, options });
+  }
+  return parsed;
+}
+
+function findConfigOption(options: readonly AcpConfigOption[], category: string, id = category): AcpConfigOption | undefined {
+  return options.find((opt) => opt.category === category || opt.id === id);
+}
+
+/** Extract StashBase's model catalog from an ACP `session/new`, `session/resume`,
+ * or `config_option_update` payload. Prefers structured `configOptions`
+ * (`model` + `thought_level`) enriched with per-model effort variants from
+ * `models.availableModels`, falling back to `availableModels` alone. */
+export function antigravityModelsFromAcp(raw: unknown): {
+  models: AgentModel[];
+  defaultModel?: string;
+  currentEffort?: string;
+} {
+  const root = objectValue(raw);
+  const configOptions = parseAcpConfigOptions(root.configOptions ?? root.config_options);
+  const modelOption = findConfigOption(configOptions, 'model');
+  const effortOption = findConfigOption(configOptions, 'thought_level');
+  const modelsBlock = objectValue(root.models);
+  const rawAvailable = Array.isArray(modelsBlock.availableModels)
+    ? modelsBlock.availableModels
+    : Array.isArray(modelsBlock.available_models)
+      ? modelsBlock.available_models
+      : [];
+  const available = rawAvailable
+    .map((entry) => {
+      const item = objectValue(entry);
+      const id = stringValue(item.modelId ?? item.model_id ?? item.id);
+      const name = stringValue(item.name ?? item.label) || id;
+      return id ? { id, name } : null;
+    })
+    .filter((entry): entry is { id: string; name: string } => entry !== null);
+
+  const effortOrder = effortOption && effortOption.options.length > 0
+    ? effortOption.options.map((opt) => opt.value.toLowerCase())
+    : [...DEFAULT_EFFORT_ORDER];
+  const effortSuffix = new RegExp(`-(${effortOrder.map(escapeRegex).join('|')})$`, 'i');
+  const currentEffort = effortOption?.currentValue ? effortOption.currentValue.toLowerCase() : undefined;
+
+  if (modelOption && modelOption.options.length > 0) {
+    const currentModelId = modelOption.currentValue
+      || stringValue(modelsBlock.currentModelId ?? modelsBlock.current_model_id).replace(effortSuffix, '');
+    const currentVariantEffort = currentEffort
+      || effortSuffix.exec(stringValue(modelsBlock.currentModelId ?? modelsBlock.current_model_id))?.[1]?.toLowerCase();
+
+    const effortsByBase = new Map<string, Set<string>>();
+    for (const variant of available) {
+      const match = effortSuffix.exec(variant.id);
+      if (!match?.[1]) continue;
+      const base = variant.id.slice(0, -match[0].length);
+      const set = effortsByBase.get(base) ?? new Set<string>();
+      set.add(match[1].toLowerCase());
+      effortsByBase.set(base, set);
+    }
+
+    const models: AgentModel[] = modelOption.options.map((opt) => {
+      const variants = effortsByBase.get(opt.value);
+      const supportedEfforts = variants && variants.size > 0
+        ? effortOrder.filter((level) => variants.has(level))
+        : (available.length === 0 && opt.value === currentModelId && effortOption && effortOption.options.length > 0
+            ? effortOption.options.map((level) => level.value.toLowerCase())
+            : []);
+      const isDefault = opt.value === currentModelId;
+      return {
+        id: opt.value,
+        label: opt.name || opt.value,
+        ...(supportedEfforts.length > 0 ? { supportedEfforts } : {}),
+        ...(isDefault ? { isDefault: true } : {}),
+        ...(isDefault && currentVariantEffort && supportedEfforts.includes(currentVariantEffort)
+          ? { defaultEffort: currentVariantEffort }
+          : {}),
+      };
+    });
+    const defaultModel = models.find((model) => model.isDefault)?.id;
+    return {
+      models,
+      ...(defaultModel ? { defaultModel } : {}),
+      ...(currentVariantEffort ? { currentEffort: currentVariantEffort } : {}),
+    };
+  }
+
+  if (available.length === 0) return { models: [] };
+
+  const currentRaw = stringValue(modelsBlock.currentModelId ?? modelsBlock.current_model_id);
+  const currentEffortFromId = effortSuffix.exec(currentRaw)?.[1]?.toLowerCase();
+  const groups = new Map<string, { label: string; efforts: Set<string>; isDefault: boolean }>();
+  for (const entry of available) {
+    const match = effortSuffix.exec(entry.id);
+    const suffix = match?.[1]?.toLowerCase();
+    const baseCandidate = suffix ? entry.id.slice(0, -match![0].length) : entry.id;
+    const siblingCount = suffix
+      ? available.filter((other) => other.id.replace(effortSuffix, '') === baseCandidate).length
+      : 0;
+    const base = suffix && siblingCount > 1 ? baseCandidate : entry.id;
+    const group = groups.get(base) ?? { label: '', efforts: new Set<string>(), isDefault: false };
+    if (base === entry.id) {
+      group.label = entry.name;
+    } else {
+      group.efforts.add(suffix!);
+      if (!group.label) group.label = stripEffortLabel(entry.name, effortOrder);
+    }
+    if (entry.id === currentRaw) group.isDefault = true;
+    groups.set(base, group);
+  }
+  const models: AgentModel[] = [...groups].map(([id, group]) => {
+    const supportedEfforts = effortOrder.filter((level) => group.efforts.has(level));
+    return {
+      id,
+      label: group.label || id,
+      ...(supportedEfforts.length > 0 ? { supportedEfforts } : {}),
+      ...(group.isDefault ? { isDefault: true } : {}),
+      ...(group.isDefault && currentEffortFromId && supportedEfforts.includes(currentEffortFromId)
+        ? { defaultEffort: currentEffortFromId }
+        : {}),
+    };
+  });
+  const defaultModel = models.find((model) => model.isDefault)?.id;
+  return {
+    models,
+    ...(defaultModel ? { defaultModel } : {}),
+    ...(currentEffortFromId ? { currentEffort: currentEffortFromId } : {}),
+  };
+}
+
+export function parseAcpSessionResult(raw: unknown): AcpSessionResult {
+  const result = objectValue(raw);
+  const sessionId = stringValue(result.sessionId ?? result.session_id);
+  const configOptions = parseAcpConfigOptions(result.configOptions ?? result.config_options);
+  const catalog = antigravityModelsFromAcp(result);
+  const modeOption = findConfigOption(configOptions, 'mode');
+  const modesBlock = objectValue(result.modes);
+  const availableModes = modeOption && modeOption.options.length > 0
+    ? modeOption.options.map((opt) => opt.value)
+    : Array.isArray(modesBlock.availableModes)
+      ? modesBlock.availableModes.map((entry) => stringValue(objectValue(entry).id)).filter(Boolean)
+      : [];
+  const currentMode = modeOption?.currentValue || stringValue(modesBlock.currentModeId ?? modesBlock.current_mode_id) || undefined;
+  return {
+    sessionId,
+    configOptions,
+    models: catalog.models,
+    ...(catalog.defaultModel ? { currentModel: catalog.defaultModel } : {}),
+    ...(catalog.currentEffort ? { currentEffort: catalog.currentEffort } : {}),
+    availableModes,
+    ...(currentMode ? { currentMode } : {}),
+  };
+}
+
+// --- ACP Tool Calls & Session Updates -------------------------------------
+
+type AcpToolKind =
+  | 'read'
+  | 'edit'
+  | 'delete'
+  | 'move'
+  | 'search'
+  | 'execute'
+  | 'think'
+  | 'fetch'
+  | 'switch_mode'
+  | 'other';
+
+interface AcpToolDiff {
+  path: string;
+  oldText?: string;
+  newText: string;
+}
+
+export interface AcpToolCall {
+  toolCallId: string;
+  name: string;
+  kind: AcpToolKind;
+  title: string;
   status: string;
-  response: string;
-  error: string;
-  finishedReason: string;
-  deniedActions: string[];
+  locations: string[];
+  rawInput: JsonObject;
+  output: string;
+  diff?: AcpToolDiff;
 }
 
-export function parseAntigravityLine(line: string): AntigravityEvent | null {
-  const trimmed = line.trim();
-  if (!trimmed.startsWith('{')) return null;
-  let raw: unknown;
-  try { raw = JSON.parse(trimmed); } catch { return null; }
-  const event = objectValue(raw);
-  const name = stringValue(event.event) || stringValue(event.type);
-  if (name === 'init') {
-    const init = { ...event, ...objectValue(event.init) };
-    return {
-      kind: 'init',
-      conversationId: conversationIdOf(init),
-      ...(stringValue(init.model) ? { model: stringValue(init.model) } : {}),
-    };
-  }
-  if (name === 'step_update') {
-    const step = { ...event, ...objectValue(event.step_update ?? event.stepUpdate) };
-    const info = objectValue(step.tool_info ?? step.toolInfo);
-    const type = (stringValue(step.step_type) || stringValue(step.stepType)).toLowerCase();
-    const toolName = stringValue(info.name) || stringValue(step.tool_name) || stringValue(step.toolName);
-    const isTool = type === 'tool' || (!!toolName && type !== 'agent_response');
-    // A tool also ends in ERROR, but only DONE confirms a completed reply.
-    const state = (stringValue(step.state) || 'ACTIVE').toUpperCase();
-    return {
-      kind: 'step',
-      conversationId: conversationIdOf(step),
-      index: numberValue(step.step_index ?? step.stepIndex),
-      state: state === 'ACTIVE' ? 'active' : state === 'DONE' ? 'done' : state === 'ERROR' ? 'error' : 'unknown',
-      type,
-      textDelta: stringValue(step.text_delta ?? step.textDelta),
-      tool: isTool
-        ? {
-            name: toolName || 'tool',
-            parameters: jsonObjectValue(info.parameters ?? info.args ?? info.arguments),
-            output: textOf(info.output),
-            error: errorText(info.error) || (state === 'ERROR' ? 'The tool failed.' : ''),
-          }
-        : null,
-    };
-  }
-  if (name === 'result') {
-    const result = { ...event, ...objectValue(event.result) };
-    const denied = Array.isArray(result.denied_actions) ? result.denied_actions : [];
-    return {
-      kind: 'result',
-      conversationId: conversationIdOf(result),
-      status: (stringValue(result.status) || 'SUCCESS').toUpperCase(),
-      response: textOf(result.response),
-      error: errorText(result.error),
-      finishedReason: stringValue(result.finished_reason ?? result.finishedReason).toLowerCase(),
-      deniedActions: denied
-        .map((item) => stringValue(objectValue(item).display_name) || stringValue(objectValue(item).action) || stringValue(item))
-        .filter(Boolean),
-    };
-  }
-  return null;
+export interface AcpPermissionOption {
+  optionId: string;
+  name: string;
+  kind: string;
 }
 
-/** The structured `AGY_ERROR: {...}` line the CLI prints on stderr for a model
- * or agent failure, or its stable `error:` line. */
+export interface AcpPermissionRequest {
+  sessionId: string;
+  toolCall: AcpToolCall;
+  options: AcpPermissionOption[];
+  fallbackToolCall?: boolean;
+}
+
+export type AcpSessionUpdate =
+  | { kind: 'text'; delta: string }
+  | { kind: 'thinking'; delta: string }
+  | { kind: 'tool'; toolCall: AcpToolCall }
+  | { kind: 'config'; configOptions: AcpConfigOption[]; catalog: ReturnType<typeof antigravityModelsFromAcp> }
+  | { kind: 'ignored' };
+
+const ACP_TOOL_KINDS = new Set<AcpToolKind>([
+  'read', 'edit', 'delete', 'move', 'search', 'execute', 'think', 'fetch', 'switch_mode', 'other',
+]);
+
+function normalizeAcpToolKind(value: unknown): AcpToolKind {
+  const lower = stringValue(value).toLowerCase() as AcpToolKind;
+  return ACP_TOOL_KINDS.has(lower) ? lower : 'other';
+}
+
+function parseAcpLocations(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return [];
+  const paths: string[] = [];
+  for (const entry of raw) {
+    const loc = objectValue(entry);
+    const p = stringValue(loc.path ?? loc.uri);
+    if (p) paths.push(p);
+  }
+  return paths;
+}
+
+function parseAcpToolContent(rawContent: unknown, rawOutput: unknown): { output: string; diff?: AcpToolDiff } {
+  let diff: AcpToolDiff | undefined;
+  const textParts: string[] = [];
+  if (Array.isArray(rawContent)) {
+    for (const item of rawContent) {
+      const block = objectValue(item);
+      const type = stringValue(block.type);
+      if (type === 'diff') {
+        const path = stringValue(block.path);
+        const newText = stringValue(block.newText ?? block.new_text);
+        const oldText = typeof block.oldText === 'string'
+          ? block.oldText
+          : typeof block.old_text === 'string'
+            ? block.old_text
+            : undefined;
+        if (path && !diff) {
+          diff = { path, ...(oldText !== undefined ? { oldText } : {}), newText };
+        }
+      } else if (type === 'content') {
+        const inner = objectValue(block.content);
+        const text = stringValue(inner.text);
+        if (text) textParts.push(text);
+      } else if (type === 'text') {
+        const text = stringValue(block.text);
+        if (text) textParts.push(text);
+      }
+    }
+  }
+  if (textParts.length > 0) return { output: textParts.join('\n'), ...(diff ? { diff } : {}) };
+  if (typeof rawOutput === 'string') return { output: rawOutput, ...(diff ? { diff } : {}) };
+  if (rawOutput && typeof rawOutput === 'object' && !Array.isArray(rawOutput)) {
+    const record = rawOutput as JsonObject;
+    const direct = stringValue(record.output ?? record.text ?? record.message ?? record.error);
+    if (direct) return { output: direct, ...(diff ? { diff } : {}) };
+    if (Object.keys(record).length > 0) return { output: textOf(record), ...(diff ? { diff } : {}) };
+  }
+  return { output: '', ...(diff ? { diff } : {}) };
+}
+
+export function parseAcpToolCall(raw: unknown): AcpToolCall {
+  const obj = objectValue(raw);
+  const toolCallId = stringValue(obj.toolCallId ?? obj.tool_call_id ?? obj.id);
+  const name = stringValue(obj.name);
+  const title = stringValue(obj.title);
+  const kind = normalizeAcpToolKind(obj.kind);
+  const status = stringValue(obj.status).toLowerCase();
+  const locations = parseAcpLocations(obj.locations);
+  const rawInput = jsonObjectValue(obj.rawInput ?? obj.raw_input ?? obj.args ?? obj.arguments);
+  const { output, diff } = parseAcpToolContent(obj.content, obj.rawOutput ?? obj.raw_output);
+  return {
+    toolCallId,
+    name,
+    kind,
+    title,
+    status,
+    locations,
+    rawInput,
+    output,
+    ...(diff ? { diff } : {}),
+  };
+}
+
+export function parseAcpPermissionRequest(raw: unknown): AcpPermissionRequest | null {
+  const params = objectValue(raw);
+  const sessionId = stringValue(params.sessionId ?? params.session_id);
+  const options: AcpPermissionOption[] = [];
+  if (Array.isArray(params.options)) {
+    for (const entry of params.options) {
+      const opt = objectValue(entry);
+      const optionId = stringValue(opt.optionId ?? opt.option_id ?? opt.id);
+      if (!optionId) continue;
+      options.push({
+        optionId,
+        name: stringValue(opt.name) || optionId,
+        kind: stringValue(opt.kind).toLowerCase(),
+      });
+    }
+  }
+  const toolCallObj = params.toolCall ?? params.tool_call;
+  if (toolCallObj && typeof toolCallObj === 'object' && !Array.isArray(toolCallObj)) {
+    return { sessionId, toolCall: parseAcpToolCall(toolCallObj), options };
+  }
+  if (options.length === 0) return null;
+  const fallbackTitle = stringValue(params.title ?? params.message ?? params.reason) || 'Allow Antigravity action?';
+  return {
+    sessionId,
+    toolCall: {
+      toolCallId: stringValue(params.toolCallId ?? params.tool_call_id ?? params.id),
+      name: stringValue(params.name) || 'tool',
+      kind: 'other',
+      title: fallbackTitle,
+      status: '',
+      locations: [],
+      rawInput: params,
+      output: '',
+    },
+    options,
+    fallbackToolCall: true,
+  };
+}
+
+export function parseAcpSessionUpdate(raw: unknown): AcpSessionUpdate {
+  const params = objectValue(raw);
+  const update = objectValue(params.update);
+  const type = stringValue(update.sessionUpdate ?? update.session_update);
+  if (type === 'agent_message_chunk') {
+    const content = objectValue(update.content);
+    const delta = stringValue(content.text);
+    return delta ? { kind: 'text', delta } : { kind: 'ignored' };
+  }
+  if (type === 'agent_thought_chunk') {
+    const content = objectValue(update.content);
+    const delta = stringValue(content.text);
+    return delta ? { kind: 'thinking', delta } : { kind: 'ignored' };
+  }
+  if (type === 'tool_call' || type === 'tool_call_update') {
+    const toolCall = parseAcpToolCall(update);
+    return toolCall.toolCallId ? { kind: 'tool', toolCall } : { kind: 'ignored' };
+  }
+  if (type === 'config_option_update') {
+    const configOptions = parseAcpConfigOptions(update.configOptions ?? update.config_options);
+    return {
+      kind: 'config',
+      configOptions,
+      catalog: antigravityModelsFromAcp({ configOptions }),
+    };
+  }
+  return { kind: 'ignored' };
+}
+
+export function selectAcpPermissionOutcome(
+  options: readonly AcpPermissionOption[],
+  decision: 'allow' | 'deny' | 'cancel',
+): JsonObject {
+  if (decision === 'cancel') {
+    return { outcome: { outcome: 'cancelled' } };
+  }
+  if (decision === 'allow') {
+    const option = options.find((opt) => opt.kind === 'allow_once')
+      ?? options.find((opt) => opt.kind.startsWith('allow'))
+      ?? options[0];
+    if (option) return { outcome: { outcome: 'selected', optionId: option.optionId } };
+    return { outcome: { outcome: 'cancelled' } };
+  }
+  const option = options.find((opt) => opt.kind === 'reject_once')
+    ?? options.find((opt) => opt.kind.startsWith('reject'));
+  if (option) return { outcome: { outcome: 'selected', optionId: option.optionId } };
+  return { outcome: { outcome: 'cancelled' } };
+}
+
+// --- Semantic Tool Classification & Policy --------------------------------
+
+/** StashBase's own MCP tools, which the routing policy names. */
+const STASHBASE_TOOLS = new Set([
+  'list_projects', 'list_directory', 'read_file', 'write_file', 'edit_file',
+  'move_file', 'delete_file', 'search_project', 'create_project', 'create_interactive_note',
+]);
+const STASHBASE_READ_TOOLS = new Set(['read_file', 'search_project', 'list_projects', 'list_directory']);
+const STASHBASE_WRITE_TOOLS = new Set(['write_file', 'edit_file', 'create_interactive_note']);
+
+type AntigravityToolCategory =
+  | 'read'
+  | 'file-read'
+  | 'search'
+  | 'stashbase-read'
+  | 'stashbase-write'
+  | 'stashbase-other'
+  | 'file-write'
+  | 'command'
+  | 'network'
+  | 'other';
+
+export interface ClassifiedTool {
+  kind: AntigravityToolCategory;
+  /** The StashBase tool and its own arguments, for an MCP call to StashBase. */
+  stashbase?: { tool: string; arguments: JsonObject };
+  /** Target paths reported by ACP `locations` / `diff` (or fallback path args). */
+  paths: string[];
+  /** Primary target path when unambiguous. */
+  path?: string;
+  /** The command line a shell tool runs. */
+  command?: string;
+  cwd?: string;
+  /** The URL a web-fetch tool reads. */
+  url?: string;
+}
+
+function stashbaseToolCall(toolCall: Pick<AcpToolCall, 'name' | 'rawInput'>): { tool: string; arguments: JsonObject } | null {
+  const args = toolCall.rawInput;
+  const server = stringValue(args.server_name ?? args.serverName ?? args.ServerName ?? args.server).toLowerCase();
+  const named = stringValue(args.tool_name ?? args.toolName ?? args.ToolName);
+  if (server === 'stashbase' && STASHBASE_TOOLS.has(named)) {
+    return { tool: named, arguments: jsonObjectValue(args.arguments ?? args.Arguments ?? args.args ?? args.input) };
+  }
+  const prefixed = /^(?:mcp(?:__|[_:./-]))?stashbase(?:__|[_:./-])([a-z_]+)$/i.exec(toolCall.name)?.[1];
+  return prefixed && STASHBASE_TOOLS.has(prefixed) ? { tool: prefixed, arguments: args } : null;
+}
+
+const FALLBACK_PATH_KEYS = ['Path', 'path', 'file_path', 'filePath', 'TargetFile', 'AbsolutePath', 'DirectoryPath', 'SearchPath'];
+
+function extractToolPaths(toolCall: AcpToolCall): string[] {
+  const paths: string[] = [];
+  for (const loc of toolCall.locations) {
+    if (loc && !paths.includes(loc)) paths.push(loc);
+  }
+  if (toolCall.diff?.path && !paths.includes(toolCall.diff.path)) {
+    paths.push(toolCall.diff.path);
+  }
+  if (paths.length === 0) {
+    for (const key of FALLBACK_PATH_KEYS) {
+      const val = stringValue(toolCall.rawInput[key]);
+      if (val && !paths.includes(val)) paths.push(val);
+    }
+  }
+  return paths;
+}
+
+function extractCommand(toolCall: AcpToolCall): { command?: string; cwd?: string } {
+  const args = toolCall.rawInput;
+  const command = stringValue(args.CommandLine ?? args.commandLine ?? args.command ?? args.cmd);
+  const cwd = stringValue(args.Cwd ?? args.cwd ?? args.workdir);
+  return {
+    ...(command ? { command } : {}),
+    ...(cwd ? { cwd } : {}),
+  };
+}
+
+function extractUrl(args: JsonObject): string | undefined {
+  const url = stringValue(args.Url ?? args.url ?? args.URL ?? args.uri);
+  return url || undefined;
+}
+
+/** Classify an ACP tool call purely from StashBase MCP identity and ACP's
+ * standard semantic `kind`, `locations`, and `diff` — never native tool names. */
+export function classifyAcpTool(toolCall: AcpToolCall): ClassifiedTool {
+  const stashbase = stashbaseToolCall(toolCall);
+  if (stashbase) {
+    const kind = STASHBASE_READ_TOOLS.has(stashbase.tool)
+      ? 'stashbase-read'
+      : STASHBASE_WRITE_TOOLS.has(stashbase.tool)
+        ? 'stashbase-write'
+        : 'stashbase-other';
+    const path = stringValue(stashbase.arguments.path);
+    return { kind, stashbase, paths: path ? [path] : [], ...(path ? { path } : {}) };
+  }
+
+  const paths = extractToolPaths(toolCall);
+  const singlePath = paths.length === 1 ? paths[0] : undefined;
+
+  switch (toolCall.kind) {
+    case 'think':
+    case 'switch_mode':
+      return { kind: 'read', paths };
+    case 'read':
+      return { kind: 'file-read', paths, ...(singlePath ? { path: singlePath } : {}) };
+    case 'search':
+      return { kind: 'search', paths, ...(singlePath ? { path: singlePath } : {}) };
+    case 'edit':
+    case 'delete':
+    case 'move':
+      return { kind: 'file-write', paths, ...(singlePath ? { path: singlePath } : {}) };
+    case 'execute': {
+      const { command, cwd } = extractCommand(toolCall);
+      return { kind: 'command', paths, ...(command ? { command } : {}), ...(cwd ? { cwd } : {}) };
+    }
+    case 'fetch': {
+      const url = extractUrl(toolCall.rawInput);
+      return { kind: 'network', paths, ...(url ? { url } : {}) };
+    }
+    default:
+      return { kind: 'other', paths, ...(singlePath ? { path: singlePath } : {}) };
+  }
+}
+
+export type AntigravityPermissionDecision = 'allow' | 'ask' | 'deny';
+
+/** What the chat's mode lets a tool call do without asking the reader.
+ * - Auto allows ordinary project reads/searches, ordinary project writes,
+ *   verified read-only commands, and query-free public web reads; everything
+ *   else asks (with per-chat session memory).
+ * - Turbo allows every tool call except writes into protected project
+ *   directories (`.git`, `.hg`, `.stashbase`). */
+export async function antigravityToolDecision(
+  mode: AgentAccessMode,
+  tool: ClassifiedTool,
+  cwd: string | null,
+): Promise<AntigravityPermissionDecision> {
+  if (tool.stashbase && STASHBASE_WRITE_TOOLS.has(tool.stashbase.tool) && typeof tool.stashbase.arguments.path === 'string' && cwd) {
+    const blocked = await isProtectedProjectWriteTarget(tool.stashbase.arguments.path, cwd);
+    if (blocked) return 'deny';
+    if (mode === 'turbo') return 'allow';
+    return isStashbaseWorkspaceEdit(
+      { input: { server: 'stashbase', tool: tool.stashbase.tool, arguments: tool.stashbase.arguments } },
+      cwd,
+    ) ? 'allow' : 'ask';
+  }
+  if (mode === 'turbo') {
+    if (tool.kind === 'file-write' && cwd) {
+      for (const target of tool.paths) {
+        if (await isProtectedProjectWriteTarget(target, cwd)) return 'deny';
+      }
+    }
+    return 'allow';
+  }
+  switch (tool.kind) {
+    case 'read':
+    case 'stashbase-read':
+      return 'allow';
+    case 'file-read': {
+      if (tool.paths.length === 0) return 'ask';
+      for (const target of tool.paths) {
+        if (!await isOrdinaryProjectRead(target, cwd)) return 'ask';
+      }
+      return 'allow';
+    }
+    case 'search': {
+      if (tool.paths.length === 0) return 'ask';
+      for (const target of tool.paths) {
+        if (!await isOrdinaryProjectRead(target, cwd)) return 'ask';
+      }
+      return 'allow';
+    }
+    case 'network':
+      return isRoutineWebUrl(tool.url) ? 'allow' : 'ask';
+    case 'command':
+      return tool.command
+        ? (await isSafeProjectReadOnlyCommand(tool.command, cwd, tool.cwd) ? 'allow' : 'ask')
+        : 'ask';
+    case 'stashbase-write':
+      return isStashbaseWorkspaceEdit(
+        { input: { server: 'stashbase', tool: tool.stashbase?.tool, arguments: tool.stashbase?.arguments } },
+        cwd,
+      ) ? 'allow' : 'ask';
+    case 'file-write': {
+      if (tool.paths.length === 0 || !cwd) return 'ask';
+      let verdict: AntigravityPermissionDecision = 'allow';
+      for (const target of tool.paths) {
+        const item = await classifyProjectNativeWrite(target, cwd);
+        if (item === 'deny') return 'deny';
+        if (item === 'ask') verdict = 'ask';
+      }
+      return verdict;
+    }
+    default:
+      return 'ask';
+  }
+}
+
+/** Map an ACP tool call to StashBase's canonical transcript / approval card
+ * shape using ACP `kind`, `locations`, and `diff` content. */
+export function antigravityToolDisplay(
+  toolCall: AcpToolCall,
+  classified: ClassifiedTool = classifyAcpTool(toolCall),
+): { name: string; input: JsonObject } {
+  if (classified.stashbase) {
+    return {
+      name: `stashbase:${classified.stashbase.tool}`,
+      input: { server: 'stashbase', tool: classified.stashbase.tool, arguments: classified.stashbase.arguments },
+    };
+  }
+  if (toolCall.diff) {
+    if (toolCall.diff.oldText !== undefined) {
+      return {
+        name: 'Edit',
+        input: {
+          file_path: toolCall.diff.path,
+          old_string: toolCall.diff.oldText,
+          new_string: toolCall.diff.newText,
+        },
+      };
+    }
+    return {
+      name: 'Write',
+      input: {
+        file_path: toolCall.diff.path,
+        content: toolCall.diff.newText,
+      },
+    };
+  }
+  if (classified.kind === 'command' && classified.command) {
+    return {
+      name: 'Bash',
+      input: { command: classified.command, ...(classified.cwd ? { cwd: classified.cwd } : {}) },
+    };
+  }
+  const target = classified.paths[0];
+  if (toolCall.kind === 'read' && target) {
+    return { name: 'Read', input: { file_path: target } };
+  }
+  if (toolCall.kind === 'delete' && target) {
+    return { name: 'delete_file', input: { path: target } };
+  }
+  if (toolCall.kind === 'edit' && target) {
+    return { name: 'Edit', input: { ...toolCall.rawInput, file_path: target } };
+  }
+  const displayName = toolCall.name || toolCall.title || 'tool';
+  return {
+    name: displayName,
+    input: target ? { ...toolCall.rawInput, file_path: target } : toolCall.rawInput,
+  };
+}
+
+export function antigravityApprovalTitle(tool: ClassifiedTool, display: { name: string }): string {
+  switch (tool.kind) {
+    case 'command': return 'Allow Antigravity to run this command?';
+    case 'file-read': return 'Allow Antigravity to read this path?';
+    case 'search': return 'Allow Antigravity to search using this tool?';
+    case 'file-write': return 'Allow Antigravity to change this file?';
+    case 'stashbase-write': return 'Allow Antigravity to change this document?';
+    case 'network': return 'Allow Antigravity to access the web?';
+    default: return `Allow Antigravity to use ${display.name}?`;
+  }
+}
+
+/** The structured `AGY_ERROR: {...}` line the CLI prints on stderr for a fatal
+ * failure, or its stable `error:` line. */
 export function antigravityErrorFromStderr(stderr: string): string {
   const lines = stderr.split(/\r?\n/);
   for (const line of [...lines].reverse()) {
@@ -164,246 +759,6 @@ export function antigravityErrorFromStderr(stderr: string): string {
   return fatal ? fatal.replace(/^\s*error:\s*/i, '').trim() : '';
 }
 
-// --- Tool presentation ----------------------------------------------------
-
-/** StashBase's own MCP tools, which the routing policy names. */
-const STASHBASE_TOOLS = new Set([
-  'list_projects', 'list_directory', 'read_file', 'write_file', 'edit_file',
-  'move_file', 'delete_file', 'search_project', 'create_project', 'create_interactive_note', 'reindex',
-]);
-const STASHBASE_READ_TOOLS = new Set(['list_projects', 'list_directory', 'read_file', 'search_project']);
-const STASHBASE_WRITE_TOOLS = new Set(['write_file', 'edit_file', 'create_interactive_note']);
-
-/** Native tools that only read the filesystem, report progress, or end the
- * turn. Names as `agy` 1.4.0 lists them in its `init` event. */
-const NATIVE_FILE_READ_TOOLS = new Set(['view_file', 'view_file_outline', 'view_code_item', 'view_content_chunk', 'list_dir']);
-const NATIVE_UNSCOPED_READ_TOOLS = new Set(['find_by_name', 'grep_search', 'codebase_search', 'code_search', 'read_resource', 'list_resources']);
-const NATIVE_SEARCH_DIR_ARGS = ['SearchPath', 'searchPath', 'search_path', 'SearchDirectory', 'searchDirectory', 'search_directory', 'TargetDirectory', 'targetDirectory', 'DirectoryPath', 'directoryPath', 'directory_path', 'path', 'cwd'];
-const NATIVE_FILE_ARGS = ['TargetFile', 'targetFile', 'target_file', 'AbsolutePath', 'absolutePath', 'file_path', 'filePath', 'path', 'File', 'file'];
-const NATIVE_READ_TOOLS = new Set([
-  'command_status', 'read_terminal',
-  'list_permissions', 'list_plugin_accounts',
-  'task_boundary', 'notify_user', 'update_plan', 'finish', 'wait', 'wait_5_seconds',
-  // Questions to the reader: headless runs answer them without the reader.
-  'ask_question', 'ask_permission', 'ask_custom_permission',
-]);
-const NATIVE_WRITE_TOOLS = new Set([
-  'write_to_file', 'replace_file_content', 'multi_replace_file_content', 'sed_file', 'notebook_edit',
-]);
-const NATIVE_COMMAND_TOOLS = new Set(['run_command', 'send_command_input']);
-const NATIVE_NETWORK_TOOLS = new Set(['read_url_content', 'search_web']);
-
-type AntigravityToolKind =
-  | 'read'
-  | 'file-read'
-  | 'unscoped-read'
-  | 'stashbase-read'
-  | 'stashbase-write'
-  | 'stashbase-other'
-  | 'maintenance'
-  | 'file-write'
-  | 'command'
-  | 'network'
-  | 'other';
-
-export interface AntigravityToolCall {
-  name: string;
-  args: JsonObject;
-}
-
-export interface ClassifiedTool {
-  kind: AntigravityToolKind;
-  /** The StashBase tool and its own arguments, for an MCP call to StashBase. */
-  stashbase?: { tool: string; arguments: JsonObject };
-  /** The file a native write targets. */
-  path?: string;
-  /** The command line a shell tool runs. */
-  command?: string;
-  cwd?: string;
-  /** What a web tool does, and the address it reads. */
-  web?: { kind: 'search' | 'url' | 'browser'; url?: string };
-}
-
-export function classifyAntigravityTool(call: AntigravityToolCall): ClassifiedTool {
-  const stashbase = stashbaseToolCall(call);
-  if (stashbase) {
-    if (stashbase.tool === 'reindex') return { kind: 'maintenance', stashbase };
-    const kind = STASHBASE_READ_TOOLS.has(stashbase.tool)
-      ? 'stashbase-read'
-      : STASHBASE_WRITE_TOOLS.has(stashbase.tool) ? 'stashbase-write' : 'stashbase-other';
-    return { kind, stashbase };
-  }
-  const name = call.name.toLowerCase();
-  if (NATIVE_FILE_READ_TOOLS.has(name)) {
-    const targets = [...NATIVE_FILE_ARGS, 'DirectoryPath', 'directory_path', 'directoryPath']
-      .map(key => stringValue(call.args[key])).filter(Boolean);
-    return { kind: 'file-read', ...(new Set(targets).size === 1 ? { path: targets[0] } : {}) };
-  }
-  if (NATIVE_UNSCOPED_READ_TOOLS.has(name)) {
-    const target = NATIVE_SEARCH_DIR_ARGS.map(key => stringValue(call.args[key])).find(Boolean);
-    return { kind: 'unscoped-read', ...(target ? { path: target } : {}) };
-  }
-  if (NATIVE_READ_TOOLS.has(name)) return { kind: 'read' };
-  if (NATIVE_WRITE_TOOLS.has(name)) {
-    const target = nativeTargetPath(call.args);
-    return { kind: 'file-write', ...(target ? { path: target } : {}) };
-  }
-  if (name === 'run_command') {
-    return { kind: 'command', command: stringValue(call.args.CommandLine ?? call.args.commandLine ?? call.args.command),
-      cwd: stringValue(call.args.Cwd ?? call.args.cwd) };
-  }
-  if (NATIVE_COMMAND_TOOLS.has(name)) return { kind: 'command' };
-  if (name === 'search_web') return { kind: 'network', web: { kind: 'search' } };
-  if (name === 'read_url_content') {
-    const url = stringValue(call.args.Url ?? call.args.url ?? call.args.URL);
-    return { kind: 'network', web: { kind: 'url', ...(url ? { url } : {}) } };
-  }
-  if (NATIVE_NETWORK_TOOLS.has(name) || name.startsWith('browser_')) return { kind: 'network', web: { kind: 'browser' } };
-  return { kind: 'other' };
-}
-
-export type AntigravityHookDecision = 'allow' | 'ask' | 'deny';
-
-/** What the chat's mode lets a tool call do without the reader.
- * - Auto allows ordinary project reads/searches, ordinary project writes,
- *   verified read-only commands, web searches, and query-free page reads;
- *   everything else asks (with per-chat session memory).
- * - Turbo allows every tool call except writes to protected project
- *   directories (`.git`, `.stashbase`). */
-export function antigravityToolDecision(
-  mode: AgentAccessMode,
-  tool: ClassifiedTool,
-  cwd: string | null,
-): AntigravityHookDecision | Promise<AntigravityHookDecision> {
-  if (mode === 'turbo') {
-    if (tool.kind === 'file-write' && tool.path && cwd) {
-      return isProtectedProjectWriteTarget(tool.path, cwd).then(blocked => blocked ? 'deny' : 'allow');
-    }
-    return 'allow';
-  }
-  switch (tool.kind) {
-    case 'read':
-    case 'stashbase-read':
-    case 'maintenance':
-      return 'allow';
-    case 'file-read':
-      return isOrdinaryProjectRead(tool.path, cwd).then(allowed => allowed ? 'allow' : 'ask');
-    case 'unscoped-read':
-      return tool.path
-        ? isOrdinaryProjectRead(tool.path, cwd).then(allowed => allowed ? 'allow' : 'ask')
-        : 'ask';
-    case 'network':
-      return isRoutineWebRead(tool.web) ? 'allow' : 'ask';
-    case 'command':
-      return tool.command
-        ? isSafeProjectReadOnlyCommand(tool.command, cwd, tool.cwd).then(safe => safe ? 'allow' : 'ask')
-        : 'ask';
-    case 'stashbase-write':
-      return isStashbaseWorkspaceEdit(
-        { input: { server: 'stashbase', tool: tool.stashbase?.tool, arguments: tool.stashbase?.arguments } },
-        cwd,
-      ) ? 'allow' : 'ask';
-    case 'file-write': {
-      if (!tool.path || !cwd) return 'ask';
-      return nativeFileDecision(tool.path, cwd);
-    }
-    default:
-      return 'ask';
-  }
-}
-
-async function nativeFileDecision(toolPath: string, cwd: string): Promise<AntigravityHookDecision> {
-  try {
-    const target = filesystemPath.absolute(toolPath, cwd);
-    const relative = await filesystemPath.relativeAsync(cwd, target);
-    if (relative) {
-      await resolveWritableUnderAsync(cwd, relative, 'Antigravity write target');
-      return 'allow';
-    }
-    if (relative === null) {
-      const [project, landing] = await Promise.all([realLandingPathAsync(cwd), realLandingPathAsync(target)]);
-      const alias = project && landing ? await filesystemPath.relativeAsync(project, landing) : null;
-      if (alias) await resolveWritableUnderAsync(cwd, alias, 'Antigravity write target');
-    }
-    return 'ask';
-  } catch {
-    return 'deny';
-  }
-}
-
-/** Syntactic read-only shell check shared with StashBase Agent. */
-export function isReadOnlyCommand(command: string): boolean {
-  return isReadOnlyShellSyntax(command);
-}
-
-/** A web search, or reading a public page whose address carries no query
- * that could take local text out with it. Browsing stays with the reader. */
-function isRoutineWebRead(web: ClassifiedTool['web']): boolean {
-  if (web?.kind === 'search') return true;
-  if (web?.kind !== 'url' || !web.url) return false;
-  try {
-    const url = new URL(web.url);
-    return (url.protocol === 'https:' || url.protocol === 'http:') && !url.search && !url.username && !url.password;
-  } catch {
-    return false;
-  }
-}
-
-/** How a tool call reads in the transcript and on an approval card. Native
- * names keep their own spelling except the two the renderer already knows how
- * to show; StashBase's MCP tools use the `server:tool` form Codex uses. */
-export function antigravityToolDisplay(call: AntigravityToolCall): { name: string; input: JsonObject } {
-  const stashbase = stashbaseToolCall(call);
-  if (stashbase) {
-    return { name: `stashbase:${stashbase.tool}`, input: { server: 'stashbase', tool: stashbase.tool, arguments: stashbase.arguments } };
-  }
-  const name = call.name.toLowerCase();
-  if (name === 'run_command') {
-    const command = stringValue(call.args.CommandLine ?? call.args.commandLine ?? call.args.command);
-    const cwd = stringValue(call.args.Cwd ?? call.args.cwd);
-    return { name: 'Bash', input: { command, ...(cwd ? { cwd } : {}) } };
-  }
-  if (name === 'write_to_file') {
-    const target = nativeTargetPath(call.args);
-    const content = stringValue(call.args.CodeContent ?? call.args.codeContent ?? call.args.content);
-    return { name: 'Write', input: { ...(target ? { file_path: target } : {}), content } };
-  }
-  const target = nativeTargetPath(call.args);
-  return { name: call.name, input: target ? { ...call.args, file_path: target } : call.args };
-}
-
-export function antigravityApprovalTitle(tool: ClassifiedTool, display: { name: string }): string {
-  switch (tool.kind) {
-    case 'command': return 'Allow Antigravity to run this command?';
-    case 'file-read': return 'Allow Antigravity to read this path?';
-    case 'unscoped-read': return 'Allow Antigravity to read using this tool?';
-    case 'file-write': return 'Allow Antigravity to change this file?';
-    case 'stashbase-write': return 'Allow Antigravity to change this document?';
-    case 'network': return 'Allow Antigravity to access the web?';
-    default: return `Allow Antigravity to use ${display.name}?`;
-  }
-}
-
-function stashbaseToolCall(call: AntigravityToolCall): { tool: string; arguments: JsonObject } | null {
-  const args = call.args;
-  const server = stringValue(args.server_name ?? args.serverName ?? args.ServerName ?? args.server).toLowerCase();
-  const named = stringValue(args.tool_name ?? args.toolName ?? args.ToolName);
-  if (server === 'stashbase' && STASHBASE_TOOLS.has(named)) {
-    return { tool: named, arguments: jsonObjectValue(args.arguments ?? args.Arguments ?? args.args ?? args.input) };
-  }
-  const prefixed = /^(?:mcp(?:__|[_:./-]))?stashbase(?:__|[_:./-])([a-z_]+)$/i.exec(call.name)?.[1];
-  const tool = prefixed ?? (STASHBASE_TOOLS.has(call.name) ? call.name : '');
-  return tool && STASHBASE_TOOLS.has(tool) ? { tool, arguments: args } : null;
-}
-
-function nativeTargetPath(args: JsonObject): string {
-  for (const key of NATIVE_FILE_ARGS) {
-    const value = stringValue(args[key]);
-    if (value) return value;
-  }
-  return '';
-}
-
 // --- Small readers --------------------------------------------------------
 
 export function objectValue(value: unknown): JsonObject {
@@ -414,15 +769,6 @@ export function stringValue(value: unknown): string {
   return typeof value === 'string' ? value : '';
 }
 
-function numberValue(value: unknown): number {
-  return typeof value === 'number' && Number.isFinite(value) ? value : -1;
-}
-
-function conversationIdOf(value: JsonObject): string {
-  return stringValue(value.conversation_id) || stringValue(value.conversationId);
-}
-
-/** Tool parameters arrive as an object or as its JSON text. */
 function jsonObjectValue(value: unknown): JsonObject {
   if (typeof value === 'string') {
     try { return objectValue(JSON.parse(value)); } catch { return value ? { value } : {}; }
@@ -436,8 +782,12 @@ function textOf(value: unknown): string {
   try { return JSON.stringify(value); } catch { return String(value); }
 }
 
-function errorText(value: unknown): string {
-  if (typeof value === 'string') return value;
-  const error = objectValue(value);
-  return stringValue(error.message) || stringValue(error.short_error) || stringValue(error.type);
+function escapeRegex(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function stripEffortLabel(label: string, efforts: readonly string[]): string {
+  return label
+    .replace(new RegExp(`\\s*[-(]?\\s*(?:${efforts.map(escapeRegex).join('|')})\\)?$`, 'i'), '')
+    .trim() || label;
 }

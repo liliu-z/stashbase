@@ -1,6 +1,6 @@
 /**
  * Shared "unstructured source → extracted structured text" plumbing for
- * PDFs (`pdf_extract.py`), images (`ocr_extract.py`), and DOCX (`mammoth`).
+ * PDFs (`pdf_extract.py`) and DOCX (`mammoth` → Markdown).
  * Each extracts the file's useful text into an AppData-derived representation
  * that becomes the text layer for search. PDFs/DOCX also use that layer
  * for Agent text reading. Materialized to disk — unlike HTML's in-memory transform
@@ -15,12 +15,11 @@
  * Context-free by design: every sourcePath is the source file's absolute path,
  * never derived from ambient window context, so discovery
  * and conversion behave identically from the GUI, a headless server, or
- * a `reindex` on a folder no window has open.
+ * a folder no window has open.
  *
- * On success the derived text is pushed into the index DIRECTLY (via the
- * hook `setDerivedNoteIndexer` wires at boot) — there is no fs-watcher
- * intermediary. Failures persist for reprocess affordances; in-flight
- * state is process memory (see `conversion-status.ts`).
+ * Preparation ends when the derived text is written: keyword search reads it
+ * from app data directly. Failures persist for reprocess affordances;
+ * in-flight state is process memory (see `conversion-status.ts`).
  */
 import fs, { existsSync } from 'node:fs';
 import path from 'node:path';
@@ -39,16 +38,33 @@ import {
 } from './conversion-status.ts';
 import { fromSourcePath, getActiveFolders, registeredRootForAbs, onClose, onSwitch } from './folder.ts';
 import { filesystemPath } from './filesystem-path.ts';
-import type { IndexUpsertResult } from './indexer.ts';
 import { logger } from './log.ts';
 import {
   createEventLoopYielder,
   hasNoExtractableText,
   indexableFileSizeError,
-  isCloudPlaceholderName,
-  isIndexExcludedDirName,
 } from './indexable.ts';
-import { derivedDir, registerDerivedSource } from './derived-store.ts';
+import {
+  collectSourceCandidates,
+  walkSources,
+} from './source-walk.ts';
+
+export { collectSourceCandidates };
+import {
+  DEFAULT_DERIVED_MAX_BYTES,
+  derivedDir,
+  enforceDerivedStoreBudget,
+  noteDerivedAccess,
+  publishDerivedBlobAsync,
+  registerDerivedSource,
+  tryRestoreDerivedFromBlobAsync,
+  type DerivedBudgetResult,
+} from './derived-store.ts';
+import {
+  classifyPreparationFailureKind,
+  recordPreparationFileResult,
+  recordPreparationWaveEviction,
+} from './preparation-diagnostics.ts';
 import { PREPARATION_DISK_FULL_ERROR } from '../shared/protocols/http/index-status.ts';
 import { recordExtractorVersion } from './state-db.ts';
 import {
@@ -83,8 +99,9 @@ export interface ConversionSpec {
   lane: ConversionLane;
   /** Initial relative cost within one urgency tier. Lower runs first. */
   cost: number;
-  /** Optional scheduler-owned, bounded preflight that refines relative cost. */
-  classifyCost?: (absPath: string, signal: AbortSignal) => Promise<number>;
+  /** Optional per-file cost estimator (e.g. from file size) so smaller files
+   *  run ahead of large ones within the same urgency tier. */
+  estimateCost?: (absPath: string) => number;
   /** Does this filename look like a convertible source? */
   matches: (name: string) => boolean;
   /** The AppData derived-note path for a source file. */
@@ -99,9 +116,6 @@ export interface ConversionSpec {
   validatePrepared?: (derived: Buffer) => Promise<boolean>;
   /** Opening the source promotes or queues its preparation (DOCX preview). */
   interactive?: boolean;
-  /** Register format-owned resources for each new task, including automatic
-   * rediscovery. Coalesced requests do not transfer that ownership. */
-  onScheduled?: (sourceAbs: string, completion: Promise<void>, urgency: ConversionUrgency) => void;
   /** Run the extractor; resolve on success, reject with the stderr tail. */
   convert: (
     absPath: string,
@@ -117,7 +131,7 @@ export interface ConversionSpec {
   cleanupDerived?: (absPath: string) => void;
 }
 
-export type DerivedFreshnessSpec = Pick<
+type DerivedFreshnessSpec = Pick<
   ConversionSpec,
   'derivedNote' | 'completeMarker' | 'derivedReady'
 >;
@@ -156,9 +170,44 @@ const DISK_FULL = /\bENOSPC\b|no space left on device|not enough space on the di
 // ponytail: fixed headroom in app data before writing again; tune if one
 // large file needs more.
 const RESUME_FREE_BYTES = 1024 ** 3;
-/** Set by a disk-full failure. Queued work then fails without running the
- *  extractor until the derived store's volume has room again. */
+const DERIVED_BUDGET_CHECK_BYTES = 4 * 1024 * 1024;
+const DERIVED_BUDGET_CHECK_INTERVAL_MS = 30_000;
+/** Set by a disk-full failure or low-space precheck. Queued work then holds
+ *  until the derived store's volume has room again. */
 let diskFull = false;
+let bytesSinceBudgetCheck = 0;
+let lastBudgetCheckAt = 0;
+let activeDerivedAtBudget = false;
+let lastActiveDerivedBytes = 0;
+const folderDrainListeners = new Set<(folderRoot: string) => void>();
+
+export function onFolderConversionsDrained(listener: (folderRoot: string) => void): () => void {
+  folderDrainListeners.add(listener);
+  return () => { folderDrainListeners.delete(listener); };
+}
+
+export function isPreparationDiskFull(): boolean {
+  if (diskFull) diskFull = !roomOnDisk();
+  return diskFull;
+}
+
+export function hasLowDiskSpaceForBackground(): boolean {
+  if (diskFull) diskFull = !roomOnDisk();
+  return diskFull || !roomOnDisk();
+}
+
+export function isActiveDerivedAtBudget(): boolean {
+  return activeDerivedAtBudget;
+}
+
+export function getLastActiveDerivedBytes(): number {
+  return lastActiveDerivedBytes;
+}
+
+export function isFolderActive(folderRoot: string): boolean {
+  const target = filesystemPath.absolute(folderRoot);
+  return getActiveFolders().some(({ path: activeRoot }) => filesystemPath.equal(activeRoot, target));
+}
 
 function roomOnDisk(): boolean {
   try {
@@ -175,18 +224,6 @@ function isDiskFullError(error: unknown, depth = 0): boolean {
   if (candidate.code === 'ENOSPC') return true;
   if (typeof candidate.message === 'string' && DISK_FULL.test(candidate.message)) return true;
   return isDiskFullError(candidate.cause, depth + 1);
-}
-
-/** Wired at boot (`server/index.ts`): index a freshly written derived text
- *  UNDER its source path (the derived representation lives in app data; the
- *  source PDF/image/DOCX is the indexed entity). Injected to avoid a module
- *  cycle with `state.ts` — conversion is below the indexer in the import
- *  graph. */
-let indexDerivedNote: ((sourceAbs: string, derivedAbs: string) => Promise<IndexUpsertResult | null>) | null = null;
-export function setDerivedNoteIndexer(
-  fn: (sourceAbs: string, derivedAbs: string) => Promise<IndexUpsertResult | null>,
-): void {
-  indexDerivedNote = fn;
 }
 
 /** True when a source's derived text exists AND is at least as new as the
@@ -211,7 +248,7 @@ function derivedIsFresh(
 
 /** Async counterpart for reconcile/discovery loops so slow external volumes do
  *  not stall the shared Node event loop while checking thousands of candidates. */
-async function derivedIsFreshAsync(
+export async function derivedIsFreshAsync(
   spec: DerivedFreshnessSpec,
   absPath: string,
   known?: { sourceMtimeMs: number; derivedMtimeMs: number },
@@ -293,10 +330,7 @@ export async function currentDerivedTextPath(
 }
 
 function isSourceInActiveFolder(sourcePath: string): boolean {
-  for (const { windowId, path: folderRoot } of getActiveFolders()) {
-    // `runWithFolderRoot` creates short-lived internal bindings for MCP and
-    // cross-folder operations. They are execution context, not user windows.
-    if (windowId.startsWith('__folder:')) continue;
+  for (const { path: folderRoot } of getActiveFolders()) {
     if (filesystemPath.relative(folderRoot, sourcePath) != null) return true;
   }
   return false;
@@ -304,7 +338,6 @@ function isSourceInActiveFolder(sourcePath: string): boolean {
 
 const scheduler = new ConversionScheduler({
   laneCapacity: { light: 2, heavy: 1 },
-  classifierCapacity: 4,
   ageingMs: 60_000,
   isActive: isSourceInActiveFolder,
 });
@@ -384,7 +417,7 @@ export function promoteConversion(sourcePath: string, urgency: ConversionUrgency
   return scheduler.promote(filesystemPath.absolute(sourcePath), urgency);
 }
 
-/** Absolute POSIX source spelling used by conversion status and the daemon.
+/** Absolute POSIX source spelling used by conversion status.
  *  Comparison-only keys are derived by `filesystemPath.identity()`. */
 function sourcePathOf(absPath: string): string {
   return filesystemPath.absolute(absPath);
@@ -406,7 +439,7 @@ function sameSourceSignature(a: SourceSignature | null, b: SourceSignature | nul
     && a.ctimeMs === b.ctimeMs && a.ino === b.ino && a.dev === b.dev;
 }
 
-type ConversionOutcome = 'settled' | 'rediscover' | 'prepared';
+type ConversionOutcome = 'settled' | 'rediscover';
 
 /** Prepared text above the read ceiling cannot be read or searched, so it
  * fails preparation; `indexableFileSizeError` also rejects empty output. */
@@ -418,17 +451,35 @@ function preparedTextSizeError(noteAbs: string): string | null {
     : `extracted text could not be read: ${error}`;
 }
 
-// One publication at a time keeps index writes bounded however many
-// preparations finish together. Each re-checks that its output is current.
-let publications: Promise<void> = Promise.resolve();
+function specFormat(spec: ConversionSpec): 'pdf' | 'docx' {
+  if (spec.kind === 'docx_extract') return 'docx';
+  return 'pdf';
+}
 
-function publishPrepared(absPath: string, spec: ConversionSpec): void {
-  publications = publications.then(async () => {
-    try {
-      await indexFreshDerived(absPath, spec);
-    } catch (err: unknown) {
-      log.warn(`${spec.kind}: prepared text could not be published to the search index for ${absPath}:`, err);
-    }
+function recordWaveOutcome(
+  sourcePath: string,
+  spec: ConversionSpec,
+  outcome: 'succeeded' | 'failed' | 'cancelled',
+  details: {
+    workMs: number;
+    sourceBytes?: number;
+    extractedBytes?: number;
+    extractorPrepareMs?: number;
+    lastError?: string;
+  },
+): void {
+  const folderRoot = registeredRootForAbs(sourcePath);
+  if (!folderRoot) return;
+  recordPreparationFileResult({
+    folderRoot,
+    sourceAbs: sourcePath,
+    format: specFormat(spec),
+    outcome,
+    workMs: details.workMs,
+    ...(details.sourceBytes !== undefined ? { sourceBytes: details.sourceBytes } : {}),
+    ...(details.extractedBytes !== undefined ? { extractedBytes: details.extractedBytes } : {}),
+    ...(details.extractorPrepareMs !== undefined ? { extractorPrepareMs: details.extractorPrepareMs } : {}),
+    ...(outcome === 'failed' ? { failureKind: classifyPreparationFailureKind(details.lastError) } : {}),
   });
 }
 
@@ -439,6 +490,7 @@ async function executeConversion(
   spec: ConversionSpec,
   context: ConversionRunContext,
   retryFromVersion?: string,
+  bypassBlobCache = false,
 ): Promise<ConversionOutcome> {
   const { signal } = context;
   markInFlight(sourcePath);
@@ -446,6 +498,7 @@ async function executeConversion(
   let retryClaimed = false;
   const startedWith = sourceSignature(absPath);
   const t0 = Date.now();
+  let extractorPrepareMs = 0;
   log.info(`${spec.kind}: running ${absPath} → ${path.basename(spec.derivedNote(absPath))} …`);
   const cleanupFailedOutput = () => {
     if (retryFromVersion !== undefined && !retryClaimed) return;
@@ -468,16 +521,51 @@ async function executeConversion(
     if (diskFull) diskFull = !roomOnDisk();
     if (diskFull) {
       if (!existsSync(absPath)) clearRecord(sourcePath);
-      else markFailed(sourcePath, PREPARATION_DISK_FULL_ERROR);
+      else {
+        markFailed(sourcePath, PREPARATION_DISK_FULL_ERROR);
+        recordWaveOutcome(sourcePath, spec, 'failed', { workMs: Date.now() - t0, lastError: PREPARATION_DISK_FULL_ERROR });
+      }
       return 'settled';
     }
     const unavailableMessage = retryFromVersion === undefined ? unavailableKinds.get(spec.kind) : undefined;
     if (unavailableMessage !== undefined) {
       if (!existsSync(absPath)) clearRecord(sourcePath);
-      else markFailed(sourcePath, unavailableMessage);
+      else {
+        markFailed(sourcePath, unavailableMessage);
+        recordWaveOutcome(sourcePath, spec, 'failed', { workMs: Date.now() - t0, lastError: unavailableMessage });
+      }
       return 'settled';
     }
-    if (spec.extractor) extractorVersion = await spec.extractor.prepare(signal, context.yieldLane);
+    // Fast path: if an identical file was already extracted under another path
+    // (rename, folder move, or duplicate across projects), restore from the
+    // content-addressed blob cache without spawning the extractor.
+    const candidateNoteAbs = spec.derivedNote(absPath);
+    if (
+      !bypassBlobCache
+      && retryFromVersion === undefined
+      && await tryRestoreDerivedFromBlobAsync(absPath, candidateNoteAbs)
+      && derivedIsComplete(spec, absPath, candidateNoteAbs)
+      && !hasNoExtractableText(candidateNoteAbs)
+      && preparedTextSizeError(candidateNoteAbs) === null
+    ) {
+      let extractedBytes = 0;
+      try { extractedBytes = fs.statSync(candidateNoteAbs).size; } catch { /* best effort */ }
+      log.info(`${spec.kind}: restored from blob cache in ${Date.now() - t0}ms (${path.basename(candidateNoteAbs)})`);
+      markDone(sourcePath);
+      noteDerivedAccess(absPath);
+      recordWaveOutcome(sourcePath, spec, 'succeeded', {
+        workMs: Date.now() - t0,
+        sourceBytes: startedWith?.size,
+        extractedBytes,
+      });
+      maybeEnforceDerivedBudget(sourcePath, candidateNoteAbs);
+      return 'settled';
+    }
+    if (spec.extractor) {
+      const prepareStartedAt = Date.now();
+      extractorVersion = await spec.extractor.prepare(signal, context.yieldLane);
+      extractorPrepareMs = Date.now() - prepareStartedAt;
+    }
     signal.throwIfAborted();
     const current = sourceSignature(absPath);
     if (!current) {
@@ -533,19 +621,21 @@ async function executeConversion(
       clearRecord(sourcePath);
       return 'rediscover';
     }
-    // Preparation succeeds when its text is complete and usable. Publication
-    // into the search index happens after the task settles (`publishPrepared`),
-    // so an unavailable or slow index never delays or fails preparation.
+    // Preparation succeeds when its text is complete and usable; search reads
+    // that text directly.
     const noteAbs = spec.derivedNote(absPath);
     const textSizeError = preparedTextSizeError(noteAbs);
     if (textSizeError) {
       cleanupFailedOutput();
       markFailed(sourcePath, textSizeError, extractorVersion);
+      recordWaveOutcome(sourcePath, spec, 'failed', { workMs: Date.now() - t0, extractorPrepareMs, lastError: textSizeError });
       return 'settled';
     }
     if (hasNoExtractableText(noteAbs)) {
+      const emptyError = 'extracted text is empty, so this file is not searchable';
       cleanupFailedOutput();
-      markFailed(sourcePath, 'extracted text is empty, so this file is not searchable', extractorVersion);
+      markFailed(sourcePath, emptyError, extractorVersion);
+      recordWaveOutcome(sourcePath, spec, 'failed', { workMs: Date.now() - t0, extractorPrepareMs, lastError: emptyError });
       return 'settled';
     }
     if (!derivedIsComplete(spec, absPath, noteAbs)) {
@@ -556,8 +646,19 @@ async function executeConversion(
       clearRecord(sourcePath);
       return 'rediscover';
     }
+    let extractedBytes = 0;
+    try { extractedBytes = fs.statSync(noteAbs).size; } catch { /* best effort */ }
+    await publishDerivedBlobAsync(absPath, noteAbs);
     markDone(sourcePath);
-    return 'prepared';
+    noteDerivedAccess(absPath);
+    recordWaveOutcome(sourcePath, spec, 'succeeded', {
+      workMs: Date.now() - t0,
+      sourceBytes: startedWith?.size,
+      extractedBytes,
+      extractorPrepareMs,
+    });
+    maybeEnforceDerivedBudget(sourcePath, noteAbs);
+    return 'settled';
   } catch (err: unknown) {
     const error = err instanceof Error ? err : new Error(String(err));
     // Deleted, cancelled, changed and transient runs are expected outcomes;
@@ -567,6 +668,7 @@ async function executeConversion(
     // scheduler's signal keeps its first reason, but the user's intent wins.
     if (signal.aborted && (signal.reason === 'user-request' || stoppedConversion(sourcePath)?.status === 'cancelled')) {
       cleanupFailedOutput();
+      recordWaveOutcome(sourcePath, spec, 'cancelled', { workMs: Date.now() - t0, extractorPrepareMs });
       return 'settled';
     }
     if (!existsSync(absPath)) {
@@ -606,7 +708,9 @@ async function executeConversion(
     // The raw stderr above stays in diagnostics; the user and Agent get the remedy.
     const full = isDiskFullError(error);
     if (full) diskFull = true;
-    markFailed(sourcePath, full ? PREPARATION_DISK_FULL_ERROR : error.message, extractorVersion);
+    const finalError = full ? PREPARATION_DISK_FULL_ERROR : error.message;
+    markFailed(sourcePath, finalError, extractorVersion);
+    recordWaveOutcome(sourcePath, spec, 'failed', { workMs: Date.now() - t0, extractorPrepareMs, lastError: finalError });
     return 'settled';
   } finally {
     clearConversionProgress(sourcePath);
@@ -621,35 +725,37 @@ function runConversion(
   urgency: ConversionUrgency,
   cost: number,
   retryFromVersion?: string,
+  bypassBlobCache = false,
 ): Promise<void> {
   registerDerivedSource(absPath);
   let rediscoverAfterFinish = false;
-  let publishAfterFinish = false;
   const scheduled = scheduler.schedule({
     key: sourcePath,
     lane: spec.lane,
     urgency,
     cost,
-    classifyCost: spec.classifyCost
-      ? (signal) => spec.classifyCost!(absPath, signal)
-      : undefined,
     run: async (context) => {
-      const outcome = await executeConversion(absPath, sourcePath, spec, context, retryFromVersion);
+      const outcome = await executeConversion(absPath, sourcePath, spec, context, retryFromVersion, bypassBlobCache);
       rediscoverAfterFinish = outcome === 'rediscover';
-      publishAfterFinish = outcome === 'prepared';
     },
     onSettled: () => {
-      if (publishAfterFinish) publishPrepared(absPath, spec);
-      if (!rediscoverAfterFinish) return;
-      // Folder removal and source replacement both retire the old task first.
-      // Re-check membership and disk state before safely enqueueing the current
-      // source; delete/rename and permanently removed folders stay retired.
-      if (!existsSync(absPath) || registeredRootForAbs(sourcePath) == null) return;
-      maybeConvert(absPath, spec, { urgency: 'background', cost: spec.cost });
+      if (rediscoverAfterFinish) {
+        // Folder removal and source replacement both retire the old task first.
+        // Re-check membership and disk state before safely enqueueing the current
+        // source; delete/rename and permanently removed folders stay retired.
+        if (!existsSync(absPath) || registeredRootForAbs(sourcePath) == null) return;
+        maybeConvert(absPath, spec, { urgency: 'background', cost: estimateSpecCost(spec, absPath) });
+        return;
+      }
+      const folderRoot = registeredRootForAbs(sourcePath);
+      if (folderRoot && getInFlightConversions(folderRoot).length === 0) {
+        for (const listener of folderDrainListeners) {
+          try { listener(folderRoot); } catch { /* listener errors never affect conversion */ }
+        }
+      }
     },
   });
   if (scheduled.created) {
-    spec.onScheduled?.(absPath, scheduled.completion, urgency);
     if (retryFromVersion === undefined) {
       try { (spec.cleanupBeforeConvert ?? spec.cleanupDerived)?.(absPath); } catch (err: unknown) {
         log.warn(`${spec.kind}: enqueue cleanup failed for ${absPath}:`, err);
@@ -666,7 +772,7 @@ function runConversion(
 export function maybeConvert(
   absPath: string,
   spec: ConversionSpec,
-  options: { urgency?: ConversionUrgency; cost?: number } = {},
+  options: { urgency?: ConversionUrgency; cost?: number; retryFailed?: boolean; bypassBlobCache?: boolean } = {},
 ): Promise<void> | null {
   if (options.urgency === 'interactive') unavailableKinds.delete(spec.kind);
   const sourcePath = sourcePathOf(absPath);
@@ -676,10 +782,14 @@ export function maybeConvert(
       sourcePath,
       spec,
       options.urgency ?? 'background',
-      options.cost ?? spec.cost,
+      options.cost ?? estimateSpecCost(spec, absPath),
+      undefined,
+      options.bypassBlobCache === true,
     );
   }
-  if (isPendingOrFailed(sourcePath)) return null;
+  if (isPendingOrFailed(sourcePath)) {
+    if (!(options.retryFailed && stoppedConversion(sourcePath)?.status === 'failed')) return null;
+  }
   if (derivedIsFresh(spec, absPath)) {
     log.info(`${spec.kind}: skipped ${absPath} — derived note already present and current`);
     markDone(sourcePath);
@@ -694,24 +804,10 @@ export function maybeConvert(
     sourcePath,
     spec,
     options.urgency ?? 'background',
-    options.cost ?? spec.cost,
+    options.cost ?? estimateSpecCost(spec, absPath),
+    undefined,
+    options.bypassBlobCache === true,
   );
-}
-
-/** Reindex an already-fresh derived note under its source path. Used when a
- *  PDF/image/DOCX source was converted while semantic indexing was unavailable, then a
- *  later reconcile runs after an API key has been configured. */
-export async function indexFreshDerived(
-  absPath: string,
-  spec: DerivedFreshnessSpec,
-): Promise<IndexUpsertResult | null> {
-  const sourcePath = sourcePathOf(absPath);
-  if (isPendingOrFailed(sourcePath) || scheduler.has(sourcePath)) return null;
-  if (!await derivedIsFreshAsync(spec, absPath)) return null;
-  const derivedAbs = spec.derivedNote(absPath);
-  // Reindexing owns no conversion state. A new run or cancellation can
-  // publish status while the indexer is working.
-  return await indexDerivedNote?.(absPath, derivedAbs) ?? null;
 }
 
 /** Reconcile hook: walk `folderAbs` for convertible sources and queue any
@@ -728,25 +824,9 @@ export async function discoverNewSources(
   await walkSources(folderAbs, '', spec.matches, (_rel, abs) => discoverSource(abs, spec, queueConversion, extractorVersion));
 }
 
-export interface UnreadableSourceDirectory {
-  path: string;
-  code: 'EACCES' | 'EPERM';
-}
-
-/** Collect candidate files through the same yielding traversal and exclusion
- * policy used by direct format discovery. A caller may opt into partial scans
- * only by handling unreadable child directories and preserving their state. */
-export async function collectSourceCandidates(
-  folderAbs: string,
-  matches: (name: string) => boolean,
-  onUnreadableDirectory?: (directory: UnreadableSourceDirectory) => void,
-): Promise<string[]> {
-  const candidates: string[] = [];
-  await walkSources(folderAbs, '', matches, (_rel, abs) => { candidates.push(abs); }, {
-    maybeYield: createEventLoopYielder(),
-    onUnreadableDirectory,
-  });
-  return candidates;
+export interface DiscoveryBudget {
+  remaining: number;
+  capped?: boolean;
 }
 
 /** Apply one format's freshness and scheduler checks to paths collected by a
@@ -756,20 +836,32 @@ export async function discoverCandidateSources(
   candidates: readonly string[],
   spec: ConversionSpec,
   queueConversion: (absPath: string, retryFromVersion?: string) => void = defaultDiscoveryQueue(spec),
+  budget?: DiscoveryBudget,
 ): Promise<void> {
   const extractorVersion = await spec.extractor?.version();
   const maybeYield = createEventLoopYielder();
   for (const abs of candidates) {
+    if (budget && budget.remaining <= 0) {
+      if (!budget.capped) {
+        budget.capped = true;
+        log.info('reconcile: reached eager background preparation cap; remaining files will prepare on demand');
+      }
+      return;
+    }
     const wait = maybeYield();
     if (wait) await wait;
-    if (spec.matches(path.basename(abs))) await discoverSource(abs, spec, queueConversion, extractorVersion);
+    if (spec.matches(path.basename(abs))) await discoverSource(abs, spec, queueConversion, extractorVersion, budget);
   }
+}
+
+function estimateSpecCost(spec: ConversionSpec, absPath: string): number {
+  return spec.estimateCost ? spec.estimateCost(absPath) : spec.cost;
 }
 
 function defaultDiscoveryQueue(spec: ConversionSpec): (absPath: string, retryFromVersion?: string) => void {
   return (abs, retryFromVersion) => {
     const sourcePath = sourcePathOf(abs);
-    runConversion(abs, sourcePath, spec, 'background', spec.cost, retryFromVersion);
+    runConversion(abs, sourcePath, spec, 'background', estimateSpecCost(spec, abs), retryFromVersion);
   };
 }
 
@@ -778,27 +870,90 @@ async function discoverSource(
   spec: ConversionSpec,
   queueConversion: (absPath: string, retryFromVersion?: string) => void,
   extractorVersion?: string,
+  budget?: DiscoveryBudget,
 ): Promise<void> {
   const sourcePath = sourcePathOf(abs);
   if (scheduler.has(sourcePath)) return;
   if (isPendingOrFailed(sourcePath)) {
     const previous = extractorVersion ? failedExtractorVersion(sourcePath, extractorVersion) : undefined;
-    if (previous !== undefined) queueConversion(abs, previous);
+    if (previous !== undefined) {
+      if (budget && budget.remaining <= 0) return;
+      if (budget) budget.remaining -= 1;
+      queueConversion(abs, previous);
+    }
     // Freed space needs no Reprocess per file; the next scan resumes them.
     else {
       const stopped = stoppedConversion(sourcePath);
       if (stopped?.status === 'failed' && stopped.lastError === PREPARATION_DISK_FULL_ERROR && roomOnDisk()) {
+        if (budget && budget.remaining <= 0) return;
+        if (budget) budget.remaining -= 1;
         queueConversion(abs);
       }
     }
     return;
   }
   if (await derivedIsFreshAsync(spec, abs)) return;
+  if (activeDerivedAtBudget && isSourceInActiveFolder(sourcePath)) return;
+  if (budget) {
+    if (budget.remaining <= 0) return;
+    budget.remaining -= 1;
+  }
   log.info(`reconcile: queueing untracked ${spec.kind} source ${sourcePath}`);
   queueConversion(abs);
 }
 
+export function queueBackgroundConversion(
+  absPath: string,
+  spec: ConversionSpec,
+  retryFromVersion?: string,
+  cost?: number,
+): Promise<void> {
+  return runConversion(
+    absPath,
+    sourcePathOf(absPath),
+    spec,
+    'background',
+    cost ?? estimateSpecCost(spec, absPath),
+    retryFromVersion,
+  );
+}
+
+export function getConversionCompletion(sourcePath: string): Promise<void> | null {
+  return scheduler.getCompletion(sourcePathOf(sourcePath));
+}
+
 /** Folder-relative paths of every queued or running conversion. */
+export function enforceDerivedBudgetNow(extraProtected: readonly string[] = []): DerivedBudgetResult {
+  const inFlight = scheduler.snapshot().tasks.map((task) => task.key);
+  const result = enforceDerivedStoreBudget({
+    protectedSources: [...inFlight, ...extraProtected],
+    isActiveSource: isSourceInActiveFolder,
+  });
+  bytesSinceBudgetCheck = 0;
+  lastBudgetCheckAt = Date.now();
+  lastActiveDerivedBytes = result.activeBytesAfter;
+  activeDerivedAtBudget = result.activeBytesAfter >= DEFAULT_DERIVED_MAX_BYTES
+    || (result.totalBytesAfter >= DEFAULT_DERIVED_MAX_BYTES && result.activeBytesAfter > 0);
+  if (result.evictedSources > 0) {
+    for (const { path: folderRoot } of getActiveFolders()) {
+      recordPreparationWaveEviction(folderRoot, result.evictedActiveSources, result.evictedInactiveSources);
+    }
+  }
+  return result;
+}
+
+function maybeEnforceDerivedBudget(justWrittenAbs: string, noteAbs: string): void {
+  try {
+    bytesSinceBudgetCheck += fs.statSync(noteAbs).size;
+  } catch {
+    // Ignore stat errors; interval check still triggers eviction.
+  }
+  const now = Date.now();
+  if (bytesSinceBudgetCheck >= DERIVED_BUDGET_CHECK_BYTES || now - lastBudgetCheckAt >= DERIVED_BUDGET_CHECK_INTERVAL_MS) {
+    enforceDerivedBudgetNow([justWrittenAbs]);
+  }
+}
+
 export function getInFlightConversions(folderRoot?: string): string[] {
   const out: string[] = [];
   for (const { key: sourcePath } of scheduler.snapshot().tasks) {
@@ -807,52 +962,4 @@ export function getInFlightConversions(folderRoot?: string): string[] {
   }
   out.sort();
   return out;
-}
-
-interface DiscoveryWalkState {
-  maybeYield: () => Promise<void> | undefined;
-  onUnreadableDirectory?: (directory: UnreadableSourceDirectory) => void;
-  root?: string;
-}
-
-async function walkSources(
-  dir: string,
-  prefix: string,
-  matches: (name: string) => boolean,
-  fn: (rel: string, full: string) => void | Promise<void>,
-  state: DiscoveryWalkState = { maybeYield: createEventLoopYielder() },
-): Promise<void> {
-  if (!prefix) state.root = dir;
-  let entries: fs.Dirent[];
-  try {
-    entries = await fs.promises.readdir(dir, { withFileTypes: true });
-  } catch (err: unknown) {
-    const code = (err as NodeJS.ErrnoException)?.code;
-    // A child folder moved or deleted mid-scan holds no sources now. The root
-    // must still exist, so an unmounted drive cannot pass for an empty folder.
-    if (prefix && (code === 'ENOENT' || code === 'ENOTDIR') && state.root
-      && await fs.promises.stat(state.root).then((root) => root.isDirectory(), () => false)) return;
-    // Root and unexpected failures remain fatal. A partial child inventory
-    // is safe only when the caller explicitly protects the unobserved subtree.
-    if (!prefix || !state.onUnreadableDirectory || (code !== 'EACCES' && code !== 'EPERM')) throw err;
-    state.onUnreadableDirectory({ path: dir, code });
-    return;
-  }
-  for (const e of entries) {
-    const wait = state.maybeYield();
-    if (wait) await wait;
-    if (isCloudPlaceholderName(e.name)) continue;
-    // Match the index/sidebar project-directory policy so opening a code
-    // checkout never walks dependency caches once per prepared format.
-    if (e.name.startsWith('.')) continue;
-    if (e.isDirectory() && isIndexExcludedDirName(e.name)) continue;
-    if (e.isDirectory() && e.name.endsWith('_files')) continue;
-    const full = path.join(dir, e.name);
-    const rel = prefix ? `${prefix}/${e.name}` : e.name;
-    if (e.isDirectory()) await walkSources(full, rel, matches, fn, state);
-    else if (e.isFile() && matches(e.name)) {
-      const pending = fn(rel, full);
-      if (pending) await pending;
-    }
-  }
 }

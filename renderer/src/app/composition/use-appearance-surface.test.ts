@@ -6,14 +6,11 @@ import type { AppearanceSurface } from '@/shared/domain/appearance';
 import { publishAppearanceSurface } from '@/shared/runtime/appearance-surface';
 import { appearancePort, appearanceSurface } from '@/test/fakes/settings';
 
-const D = appearanceSurface();
-
 import { useAppearanceSurface } from './use-appearance-surface';
 
+const D = appearanceSurface();
 const opened: BroadcastChannel[] = [];
 
-/** A change another window published. It has to come from a second channel,
- *  because a `BroadcastChannel` never delivers to the instance that posted. */
 function post(surface: AppearanceSurface): void {
   const channel = new BroadcastChannel('stashbase-appearance');
   opened.push(channel);
@@ -25,12 +22,11 @@ const root = () => document.documentElement;
 afterEach(() => {
   cleanup();
   for (const channel of opened.splice(0)) channel.close();
-  root().classList.remove('light', 'dark');
-  delete root().dataset.uiScale;
+  delete root().dataset.readingFont;
   delete root().dataset.readingTextSize;
 });
 
-const read: AppearanceSurface = { ...D, readingTextSize: 6, theme: 'dark', uiScale: 'small' };
+const read: AppearanceSurface = { ...D, readingFont: 'sans', readingTextSize: 6 };
 
 describe('useAppearanceSurface', () => {
   it('applies what the read answered', async () => {
@@ -40,8 +36,7 @@ describe('useAppearanceSurface', () => {
     const setAppearance = vi.fn(async () => undefined);
     renderHook(() => useAppearanceSurface(port, setAppearance));
 
-    await waitFor(() => expect(root().classList.contains('dark')).toBe(true));
-    expect(root().dataset.uiScale).toBe('small');
+    await waitFor(() => expect(root().dataset.readingFont).toBe('sans'));
     expect(root().dataset.readingTextSize).toBe('6');
     expect(setAppearance).toHaveBeenLastCalledWith(read);
   });
@@ -56,7 +51,7 @@ describe('useAppearanceSurface', () => {
     expect(setAppearance).toHaveBeenLastCalledWith(D);
 
     unmount();
-    publishAppearanceSurface({ ...D, theme: 'light' });
+    publishAppearanceSurface({ ...D, readingFont: 'sans' });
     expect(setAppearance).toHaveBeenCalledTimes(1);
   });
 
@@ -70,20 +65,17 @@ describe('useAppearanceSurface', () => {
 
     const chosen: AppearanceSurface = {
       ...D,
+      readingFont: 'sans',
       readingTextSize: 6,
-      theme: 'dark',
-      uiScale: 'large',
     };
     post(chosen);
-    await waitFor(() => expect(root().classList.contains('dark')).toBe(true));
+    await waitFor(() => expect(root().dataset.readingFont).toBe('sans'));
 
     await act(async () => {
-      answer?.({ ...D, readingTextSize: 1, theme: 'light', uiScale: 'small' });
+      answer?.({ ...D, readingFont: 'serif', readingTextSize: 1 });
     });
 
-    expect(root().classList.contains('dark')).toBe(true);
-    expect(root().classList.contains('light')).toBe(false);
-    expect(root().dataset.uiScale).toBe('large');
+    expect(root().dataset.readingFont).toBe('sans');
     expect(root().dataset.readingTextSize).toBe('6');
   });
 });

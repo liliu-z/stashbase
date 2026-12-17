@@ -32,6 +32,9 @@ describe('Agent clarifying questions', () => {
       }),
     ).toEqual([{ ...questions[0], header: '', options: [{ description: '', label: 'Only' }] }]);
     expect(agentQuestions('Bash', { questions })).toBeNull();
+    expect(agentQuestions('AskUser', { questions })).toEqual(questions);
+    expect(agentQuestions('RequestUserInput', { questions })).toEqual(questions);
+    expect(agentQuestions('mcp__stashbase__read_file', { questions })).toBeNull();
     expect(agentQuestions('AskUserQuestion', { questions: [] })).toBeNull();
     expect(
       agentQuestions('AskUserQuestion', { questions: [{ options: [], question: 'Which?' }] }),

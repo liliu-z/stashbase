@@ -1,0 +1,61 @@
+name: Daily PostHog health patrol
+
+on:
+  # Off-peak daily schedule: 00:47 UTC (08:47 CST), staggered 10 minutes after
+  # upstream-audit.yml (00:37 UTC).
+  schedule:
+    - cron: '47 0 * * *'
+  workflow_dispatch:
+    inputs:
+      hours:
+        description: Lookback window in hours (default 24)
+        required: false
+        default: '24'
+        type: string
+      dry_run:
+        description: Print digest to logs without posting to Feishu
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+
+concurrency:
+  group: posthog-daily-patrol
+  cancel-in-progress: false
+
+jobs:
+  patrol:
+    name: Query PostHog & notify Feishu
+    if: github.repository == 'liliu-z/stashbase'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+      - name: Run daily PostHog health patrol
+        env:
+          POSTHOG_PERSONAL_API_KEY: ${{ secrets.POSTHOG_PERSONAL_API_KEY }}
+          POSTHOG_PROJECT_ID: ${{ secrets.POSTHOG_PROJECT_ID }}
+          POSTHOG_HOST: ${{ vars.POSTHOG_HOST }}
+          POSTHOG_DASHBOARD_ID: ${{ vars.POSTHOG_DASHBOARD_ID }}
+          FEISHU_PATROL_WEBHOOK_URL: ${{ secrets.FEISHU_PATROL_WEBHOOK_URL }}
+          HOURS_INPUT: ${{ inputs.hours || '24' }}
+          DRY_RUN_INPUT: ${{ inputs.dry_run || false }}
+        run: |
+          set -o pipefail
+          args=("--hours=${HOURS_INPUT}")
+          if [[ "$DRY_RUN_INPUT" == "true" ]]; then
+            args+=(--dry-run)
+          fi
+          node scripts/posthog-daily-patrol.mjs "${args[@]}" | tee patrol-digest.txt
+          {
+            echo "## Daily PostHog health patrol"
+            echo ""
+            echo '```text'
+            cat patrol-digest.txt
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"

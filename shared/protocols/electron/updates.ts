@@ -19,6 +19,7 @@ export const UPDATE_PHASES = [
   'store-available',
   'idle',
   'checking',
+  'check-failed',
   'current',
   'available',
   'downloading',
@@ -49,6 +50,7 @@ export const updatesSnapshotSchema = z.discriminatedUnion('phase', [
   z.object({ ...state, availableVersion: version, phase: z.literal('store-available') }).strict(),
   z.object({ ...state, phase: z.literal('idle') }).strict(),
   z.object({ ...state, phase: z.literal('checking') }).strict(),
+  z.object({ ...state, phase: z.literal('check-failed') }).strict(),
   z.object({ ...state, phase: z.literal('current') }).strict(),
   z.object({ ...state, availableVersion: version, phase: z.literal('available') }).strict(),
   z

@@ -4,9 +4,6 @@ export const electronBoundaryEntries = {
   'account/auth-network': 'electron/account/auth-network.ts',
   'diagnostics/native': 'server/native-diagnostics.ts',
   'diagnostics/server-start': 'server/server-start-telemetry.ts',
-  'bug-report/review-ipc': 'electron/bug-report/review-ipc.ts',
-  'bug-report/review-preload': 'electron/bug-report/review-preload.ts',
-  'bug-report/review-window-preload': 'electron/bug-report/review-window-preload.ts',
   'external-files/handler': 'electron/external-files/handler.ts',
   'external-files/preload': 'electron/external-files/preload.ts',
   'external-navigation/handler': 'electron/external-navigation/handler.ts',
@@ -36,6 +33,5 @@ export const electronBoundaryEntries = {
   'text-services/context-menu': 'electron/text-services/context-menu.ts',
   'text-services/ipc': 'electron/text-services/ipc.ts',
   'speech/ipc': 'electron/speech/ipc.ts',
-  'text-services/system-fonts': 'electron/text-services/system-fonts.ts',
   'window/preload': 'electron/window/preload.ts',
 };

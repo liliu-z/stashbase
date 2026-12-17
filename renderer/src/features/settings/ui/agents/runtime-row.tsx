@@ -1,3 +1,5 @@
+import type { ReactNode } from 'react';
+
 import { Button } from '@/components/ui/button';
 import type { AgentRuntime } from '@/features/settings/domain/agent-catalog';
 import {
@@ -10,21 +12,29 @@ import { cn } from '@/lib/utils';
 import { AGENT_ICONS } from '@/shared/brand/agent-icons';
 import type { FailureView } from '@/shared/domain/feature-error';
 import { FailureNotice } from '@/shared/ui/failure-notice';
-import { SignInPageLink } from '@/shared/ui/sign-in-page-link';
+import { SignInPageLink, SignInTerminalFallback } from '@/shared/ui/sign-in-page-link';
 
 export interface RuntimeRowProps {
   runtime: AgentRuntime;
   /** This runtime has a preparation command of its own in flight. */
   busy: boolean;
+  /** Optional status line override when an external owner (such as account sign-in)
+   *  narrates what this row waits on. */
+  descriptionOverride?: string | undefined;
+  /** Optional supplementary notices (such as an account sign-in link or failure). */
+  extra?: ReactNode;
   /** A failed install, sign-in, or reset stays on the row: a busy spinner that
    *  simply disappeared would contradict the truthful-loading requirement this
    *  panel owns. */
   failure: FailureView | null;
-  onAction: (action: AgentRuntimeAction, runtime: AgentRuntime, enterprise?: true) => void;
+  onAction: (action: AgentRuntimeAction, runtime: AgentRuntime) => void;
   /** Opens the provider's sign-in page in the reader's browser. */
   onOpenSignIn: (url: string) => void;
   /** Stops waiting on this runtime's browser sign-in. */
   onStop: (runtime: AgentRuntime) => void;
+  /** Optional trailing control override for runtimes whose primary action is
+   *  owned outside native runtime preparation (e.g., StashBase account). */
+  trailOverride?: ReactNode;
 }
 
 /** One agent runtime: what it is, where its preparation stands, and the single
@@ -34,29 +44,34 @@ export interface RuntimeRowProps {
 export function RuntimeRow({
   runtime,
   busy,
+  descriptionOverride,
+  extra,
   failure,
   onAction,
   onOpenSignIn,
   onStop,
+  trailOverride,
 }: RuntimeRowProps) {
   const display = describeRuntime(runtime, busy);
   const shape = useShape();
   const Icon = AGENT_ICONS[runtime.id];
   const { action, description, working } = display;
+  const shownDescription = descriptionOverride ?? description;
   /** Nothing here is usable until preparation reaches `ready`. An unusable row
    *  recedes; it does not turn red. A failure the reader can act on says so in
    *  its own sentence and offers the action that clears it. */
   const ready = display.stage === 'ready';
   const signInUrl =
     runtime.preparation.kind === 'running' ? runtime.preparation.signInUrl : undefined;
-  const accountRefused =
-    runtime.preparation.kind === 'failed' &&
-    runtime.preparation.failure.refusal === 'account-refused';
+  const signInCommand =
+    runtime.preparation.kind === 'running' && runtime.preparation.stage === 'authenticate'
+      ? runtime.preparation.signInCommand
+      : undefined;
 
   return (
     <SettingsRow
       as="li"
-      detail={<span className="wrap-anywhere whitespace-pre-wrap">{description}</span>}
+      detail={<span className="wrap-anywhere whitespace-pre-wrap">{shownDescription}</span>}
       lead={
         <span
           className={cn(
@@ -71,14 +86,16 @@ export function RuntimeRow({
       title={runtime.label}
       titleTone={ready ? 'default' : 'muted'}
       trail={
-        working ? (
+        trailOverride !== undefined ? (
+          trailOverride
+        ) : working ? (
           <div className="flex items-center gap-2">
             <Button loading size="compact" variant="tertiary">
               {working.label}
             </Button>
             {working.stoppable && (
               <Button onClick={() => onStop(runtime)} size="compact" variant="ghost">
-                Stop waiting
+                Cancel
               </Button>
             )}
           </div>
@@ -90,14 +107,11 @@ export function RuntimeRow({
       }
     >
       {signInUrl && <SignInPageLink className="mt-1" url={signInUrl} onOpen={onOpenSignIn} />}
-      {runtime.id === 'antigravity' && action && (action.kind === 'login' || accountRefused) && (
-        <Button size="compact" variant="ghost" onClick={() => onAction(action, runtime, true)}>
-          Use Gemini Enterprise
-        </Button>
-      )}
+      {signInCommand && <SignInTerminalFallback className="mt-1" command={signInCommand} />}
       {failure && (
         <FailureNotice className="mt-1 wrap-anywhere whitespace-pre-wrap" failure={failure} />
       )}
+      {extra}
     </SettingsRow>
   );
 }

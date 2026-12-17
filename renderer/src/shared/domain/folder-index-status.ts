@@ -1,6 +1,6 @@
 /** The renderer's model of one folder's preparation snapshot.
- *  It is explanatory state: derived artifacts and the daemon remain the
- *  completion truth. Paths are folder-relative visible source paths. */
+ *  It is explanatory state: derived artifacts on disk remain the completion
+ *  truth. Paths are folder-relative visible source paths. */
 
 export type PreparationProgress =
   | {
@@ -11,8 +11,7 @@ export type PreparationProgress =
   | {
       readonly phase: 'extracting';
       readonly currentPage?: number;
-    }
-  | { readonly phase: 'indexing' };
+    };
 
 interface PreparationFailure {
   readonly attempts: number;
@@ -23,13 +22,20 @@ interface PreparationFailure {
   readonly status: 'failed' | 'cancelled';
 }
 
-/** The daemon's standing warning about one folder's index. `sentence` is
- *  written by the daemon for the reader — it names the exact piece that is
- *  missing, which no fixed line here could — so it is carried as a sentence
+/** The host's standing warning about folders its last scan could not read.
+ *  `sentence` is written by the host for the reader — it names the exact
+ *  folders, which no fixed line here could — so it is carried as a sentence
  *  rather than as an error's message. */
 interface FolderIndexWarning {
   readonly at: string;
   readonly sentence: string;
+}
+
+export interface PreparationPause {
+  readonly activeBytes?: number;
+  readonly limitBytes?: number;
+  readonly reason: 'large_queue' | 'on_demand_skipped' | 'cache_budget' | 'disk_full';
+  readonly remainingCount: number;
 }
 
 export interface FolderIndexStatus {
@@ -37,14 +43,14 @@ export interface FolderIndexStatus {
   readonly conversionRevision: number;
   readonly conversionVersions: Readonly<Record<string, number>>;
   readonly folderPath: string;
-  readonly indexed: number;
-  /** Whether the visible sources' embedding work has come to rest. It paces
-   *  polling beside the conversion queues; it is not a presentation state. */
-  readonly indexSettled: boolean;
-  /** The daemon's standing index warning. */
+  /** The host's standing folder-scan warning. */
   readonly indexWarning: FolderIndexWarning | null;
   readonly pendingConversions: readonly string[];
   readonly preparationFailures: readonly PreparationFailure[];
+  /** Present when automatic background preparation paused at a resource
+   *  boundary or was skipped by the user for this project. */
+  readonly preparationPause?: PreparationPause | null;
+  /** Visible searchable sources found by the folder's last scan. */
   readonly total: number;
   readonly treeVersion: number;
 }

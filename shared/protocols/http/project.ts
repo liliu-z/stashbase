@@ -1,11 +1,11 @@
 import { z } from 'zod';
+import { MODULE_ID_RE } from '../../module-manifest';
 
 const folderPathSchema = z.string().min(1).max(4096)
   .refine((value) => value.trim().length > 0, 'Path must contain a visible character.');
 const folderNameSchema = z.string().min(1).max(255);
 
 const registeredProjectSchema = z.object({
-  favorite: z.boolean().optional(),
   openedAt: z.string().trim().min(1).max(64),
   path: folderPathSchema,
 });
@@ -13,6 +13,7 @@ const registeredProjectSchema = z.object({
 const activeProjectFolderSchema = z.object({
   name: folderNameSchema,
   path: folderPathSchema,
+  unavailable: z.literal(true).optional(),
 });
 
 export const projectRegistrySnapshotSchema = z.object({
@@ -69,11 +70,21 @@ const projectCreateErrorCodeSchema = z.enum([
   'INVALID_FOLDER_NAME',
   'INVALID_LOCATION',
   'CREATE_FAILED',
+  'CREATE_INCOMPLETE',
+  'UNKNOWN_MODULE',
+  'MODULE_CONFLICT',
+  'MODULE_DOWNLOAD_FAILED',
+  'CREATE_CANCELLED',
 ]);
+
+/** Where a new project starts: the last used directory while it still exists,
+ *  otherwise the folder home. */
+export const copyLocationSchema = z.object({ path: z.string().min(1) }).strip();
 
 export const projectCreateRequestSchema = z
   .object({
     location: folderPathSchema.optional(),
+    modules: z.array(z.string().trim().regex(MODULE_ID_RE)).max(20).optional(),
     name: z.string().trim().min(1).max(64),
   })
   .strict();
@@ -89,6 +100,7 @@ export const projectCreateFailureSchema = z
     code: projectCreateErrorCodeSchema.optional(),
     destination: z.object({ directory: z.boolean(), path: z.string().min(1) }).optional(),
     error: z.string().trim().min(1).max(500),
+    retainedPath: z.string().min(1).optional(),
   })
   .strip();
 

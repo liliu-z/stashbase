@@ -19,13 +19,14 @@ test('Project Operations keeps result identity at the visible source path in one
   const operations = createProjectOperations({
     normalizeSearchScope: normalizeFolder,
     retrieval: { search: async () => ({
-      evidence: [{ sourcePath: '/project/paper.pdf', snippet: 'derived evidence', heading: '', locator: {}, score: 1, chunkIndex: 0 }],
-      availability: { state: 'ready' as const }, truncated: false,
+      files: [],
+      hits: [{ fileName: '/project/paper.pdf', folder: '/project', path: 'paper.pdf', chunkIndex: 0, content: 'derived evidence', heading: '', score: 0 }],
+      truncated: false,
     }) },
   });
   assert.deepEqual(
     await operations.search({ query: 'paper', topK: 8, folder: '/project' }),
-    { folder: '/project', hits: [{ fileName: '/project/paper.pdf', folder: '/project', path: 'paper.pdf', chunkIndex: 0, content: 'derived evidence', heading: '', score: 1 }] },
+    { folder: '/project', hits: [{ fileName: '/project/paper.pdf', folder: '/project', path: 'paper.pdf', chunkIndex: 0, content: 'derived evidence', heading: '', score: 0 }] },
   );
 });
 
@@ -35,7 +36,7 @@ test('Project Operations forwards Folder, path, type, and keyword options once',
     normalizeSearchScope: normalizeFolder,
     retrieval: { search: async (input) => {
       inputs.push(input as unknown as Record<string, unknown>);
-      return { evidence: [], availability: { state: 'ready' as const }, truncated: false };
+      return { files: [], hits: [], truncated: false };
     } },
   });
   await operations.search({
@@ -45,6 +46,7 @@ test('Project Operations forwards Folder, path, type, and keyword options once',
   assert.deepEqual(inputs, [{
     query: 'ExactMatch', topK: 3, folderRoot: '/project',
     pathPrefix: '/project/notes', types: ['notes'], caseStrict: true, wholeWord: true,
+    includeFileMatches: true,
   }]);
 });
 
@@ -52,8 +54,9 @@ test('Project Operations surfaces a truncated result signal', async () => {
   const operations = createProjectOperations({
     normalizeSearchScope: normalizeFolder,
     retrieval: { search: async () => ({
-      evidence: [{ sourcePath: '/project/a.md', snippet: 'match', heading: '', locator: { line: 3 } }],
-      availability: { state: 'partial' as const, reason: 'truncated' as const }, truncated: true,
+      files: [],
+      hits: [{ fileName: '/project/a.md', folder: '/project', path: 'a.md', chunkIndex: 0, content: 'match', heading: '', startLine: 3, score: 0 }],
+      truncated: true,
     }) },
   });
   const result = await operations.search({ query: 'match', folder: '/project' });
@@ -68,7 +71,7 @@ test('external search never inherits an unrelated active chat project', async (t
   const operations = createProjectOperations({
     normalizeSearchScope: normalizeFolder,
     retrieval: { search: async () => ({
-      evidence: [], availability: { state: 'ready' as const }, truncated: false,
+      files: [], hits: [], truncated: false,
     }) },
   });
   const result = await operations.search({ query: 'answer', folder: '/project' });
@@ -116,6 +119,7 @@ test('file outcomes retain the initiating identity and request while an account 
   const outcomes = events.filter((event) => event.event === 'project_file_operation');
   assert.equal(outcomes.length, 1);
   assert.equal(outcomes[0].distinct_id, initiatingAnonymousId);
+  assert.equal(outcomes[0].properties.operation, 'write');
   assert.equal(outcomes[0].properties.request_id, scope.request_id);
   assert.equal(outcomes[0].properties.turn_id, scope.turn_id);
   assert.equal(outcomes[0].properties.changed, true);
@@ -127,6 +131,60 @@ test('file outcomes retain the initiating identity and request while an account 
   await operations.write({ path: '/private/project/draft.md', content: 'still saved' });
   await new Promise<void>((resolve) => setImmediate(resolve));
   assert.equal(events.filter((event) => event.event === 'project_file_operation').length, 1);
+});
+
+test('project file operations preserve their operation names through outbound delivery', async (t) => {
+  let config: AppConfigFile = {};
+  const events: Array<{ event: string; properties: Record<string, unknown> }> = [];
+  const service = createTelemetry({
+    available: true, distribution: 'source', projectToken: 'test', host: 'https://example.test', version: 'test', os: 'linux',
+    read: () => structuredClone(config), write: (next) => { config = structuredClone(next); },
+    fetch: async (_url, init) => {
+      events.push(...JSON.parse(String(init?.body)).batch);
+      return new Response(null, { status: 200 });
+    },
+  });
+  t.after(() => service.close());
+  const operations = createProjectOperations({
+    scopedTelemetry: () => service.scoped(),
+    fileOperationOrigin: () => ({ origin: 'mcp' }),
+    normalizeSearchScope: normalizeFolder,
+    retrieval: {
+      search: async ({ signal }) => {
+        if (signal?.aborted) throw Object.assign(new Error('Aborted'), { name: 'AbortError' });
+        return { files: [], hits: [], truncated: false };
+      },
+    },
+    listDirectory: async () => ({ path: '/project', entries: [] }),
+    read: async () => ({ path: '/project/a.md', format: 'md', content: 'body' }),
+    write: async () => ({ path: '/project/a.md', version: 'v1', changed: true }),
+    edit: async () => ({ path: '/project/a.md', version: 'v2', changed: true, replacements: 1 }),
+    move: async () => ({ path: '/project/b.md', oldPath: '/project/a.md', linksUpdated: 0 }),
+    delete: async () => ({ path: '/project/b.md', alreadyGone: false }),
+  });
+  await operations.listDirectory('/project');
+  await operations.search({ query: 'hello', folder: '/project' });
+  const cancelled = new AbortController();
+  cancelled.abort();
+  await assert.rejects(operations.search({ query: 'hello', folder: '/project' }, cancelled.signal), { name: 'AbortError' });
+  await operations.read('/project/a.md');
+  await operations.write({ path: '/project/a.md', content: 'body' });
+  await operations.edit({ path: '/project/a.md', oldText: 'body', newText: 'next' });
+  await operations.move({ path: '/project/a.md', newPath: '/project/b.md', cascade: true });
+  await operations.delete('/project/b.md');
+  await service.flush();
+  assert.deepEqual(
+    events.filter((event) => event.event === 'project_file_operation').map((event) => [event.properties.operation, event.properties.outcome]),
+    [
+      ['list', 'success'],
+      ['search', 'success'],
+      ['read', 'success'],
+      ['write', 'success'],
+      ['edit', 'success'],
+      ['move', 'success'],
+      ['delete', 'success'],
+    ],
+  );
 });
 
 test('Project Operations defaults search to the attributed Folder', async (t) => {
@@ -141,7 +199,7 @@ test('Project Operations defaults search to the attributed Folder', async (t) =>
     normalizeSearchScope: normalizeFolder,
     retrieval: { search: async (input) => {
       reached.push(input.folderRoot);
-      return { evidence: [], availability: { state: 'ready' as const }, truncated: false };
+      return { files: [], hits: [], truncated: false };
     } },
   });
   assert.equal((await operations.search({ query: 'answer', agentSessionId: sessionId })).folder, '/project/one');
@@ -177,20 +235,28 @@ test('Project Operations rejects stale or ambiguous attribution when no Folder w
 });
 
 
-test('reindex requires one project and never fans out after a failure', async () => {
-  const reached: string[] = [];
-  const operations = createProjectOperations({
-    normalizeSearchScope: normalizeFolder,
-    reindexFolder: async (folder) => { reached.push(folder); throw new Error('controlled failure'); },
-  });
-  await assert.rejects(operations.reindex(), /folder required/);
-  assert.deepEqual(reached, []);
-  await assert.rejects(operations.reindex({ folder: '/project/one' }), /controlled failure/);
-  assert.deepEqual(reached, ['/project/one']);
-});
-
 test('directory listing requires a path instead of exposing a virtual global root', async () => {
   const operations = createProjectOperations();
   await assert.rejects(operations.listDirectory(), /path required/);
   await assert.rejects(operations.listDirectory(''), /path required/);
+});
+
+test('Project Operations maps ENAMETOOLONG to 400 PATH_TOO_LONG without leaking raw host paths', async () => {
+  const longPath = `/Users/example/secret/${'长'.repeat(256)}.md`;
+  const fsError = Object.assign(
+    new Error(`ENAMETOOLONG: name too long, open '${longPath}'`),
+    { code: 'ENAMETOOLONG' },
+  );
+  const operations = createProjectOperations({
+    write: async () => { throw fsError; },
+  });
+  await assert.rejects(
+    operations.write({ path: longPath, content: 'hello' }),
+    (error: unknown) =>
+      error instanceof ProjectOperationError &&
+      error.status === 400 &&
+      error.code === 'PATH_TOO_LONG' &&
+      error.message === 'file path is too long for this filesystem' &&
+      !error.message.includes('/Users/example/secret'),
+  );
 });

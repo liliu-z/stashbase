@@ -4,9 +4,8 @@
  *  finish, the one thing to act on. */
 import {
   CalendarX2,
-  CircleAlert,
   CircleCheck,
-  CircleDashed,
+  CircleStop,
   CircleX,
   LoaderCircle,
   type LucideIcon,
@@ -27,24 +26,20 @@ const TONE_ICONS: Readonly<Record<RunTone, LucideIcon>> = {
   failed: CircleX,
   missed: CalendarX2,
   progress: LoaderCircle,
-  quiet: CircleDashed,
-  waiting: CircleAlert,
+  stopped: CircleStop,
 };
 
 export function ScheduledRunStatus({
-  live,
   name,
   onOpenChat,
   run,
 }: {
-  /** The run's chat's live work status, when this window holds the chat. */
-  live: string | null;
   /** The task's name, for a history line; absent beside the task itself. */
   name?: string | undefined;
   onOpenChat(run: ScheduledTaskRun): void;
   run: ScheduledTaskRun;
 }) {
-  const status = runStatus(run, live);
+  const status = runStatus(run);
   const Icon = TONE_ICONS[status.tone];
   const failed = status.tone === 'failed';
   return (
@@ -59,12 +54,12 @@ export function ScheduledRunStatus({
         )}
         strokeWidth={1.75}
       />
-      <div className="flex min-w-0 flex-col gap-0.5">
+      <div className="flex min-w-0 flex-1 flex-col gap-0.5">
         <p className="m-0 flex flex-wrap items-baseline gap-x-1.5 text-muted-foreground">
           <span className={cn('font-medium', failed ? 'text-destructive' : 'text-foreground')}>
             {status.label}
           </span>
-          {name && <span className="text-foreground">{name}</span>}
+          {name && <span className="min-w-0 wrap-anywhere text-foreground">{name}</span>}
           <span>{runWhenLabel(run)}</span>
           {run.trigger === 'manual' && <span>via Run now</span>}
           {run.sessionId && (
@@ -80,10 +75,10 @@ export function ScheduledRunStatus({
             </button>
           )}
         </p>
-        {run.reason && <p className="m-0 text-muted-foreground">{run.reason}</p>}
-        {status.note && <p className="m-0 text-muted-foreground">{status.note}</p>}
+        {run.reason && <p className="m-0 wrap-anywhere text-muted-foreground">{run.reason}</p>}
+        {status.note && <p className="m-0 wrap-anywhere text-muted-foreground">{status.note}</p>}
         {run.summary && run.summary !== run.reason && (
-          <blockquote className="m-0 mt-0.5 border-l-2 border-border pl-2 text-muted-foreground">
+          <blockquote className="m-0 mt-0.5 border-l-2 border-border pl-2 wrap-anywhere text-muted-foreground">
             {run.summary}
           </blockquote>
         )}

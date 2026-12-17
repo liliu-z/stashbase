@@ -1,0 +1,10 @@
+{
+  "client": "Cedar Labs",
+  "channel": "October customer newsletter",
+  "approved_by": "Sanne",
+  "audience": "public",
+  "language": "English",
+  "approved": ["quarter-end active users", "Thursday walkthrough"],
+  "internal_only": ["growth rate", "customer names", "seat counts"],
+  "status": "draft for review"
+}

@@ -112,7 +112,7 @@ export default function AgentChats({
   return (
     <div className="flex min-h-0 flex-1 flex-col" aria-label={`Chats in ${workspaceName}`}>
       {/* New chat is the panel's primary action, so it is a standing sidebar
-       *  row, the same row the footer's Gallery and the list beneath are:
+       *  row, the same row the footer's Templates and the list beneath are:
        *  first by position, told by its plus, and never larger. The wrapper's
        *  px-2 and the row's own inset put its glyph on the shared 16px column
        *  with the footer rows' and the folder header's. */}

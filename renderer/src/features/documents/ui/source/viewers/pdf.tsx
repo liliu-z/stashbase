@@ -13,16 +13,19 @@ export default function PdfViewer({
   assetApi,
   name,
   navigation,
+  onOpenPrepared,
   renderPreparation,
   runtime,
   status,
-}: DocumentViewerProps<'assetApi' | 'navigation' | 'renderPreparation'>) {
+}: DocumentViewerProps<'assetApi' | 'navigation' | 'onOpenPrepared' | 'renderPreparation'>) {
   return (
     <AssetSurface
       active={active}
       api={assetApi}
       name={name}
+      onOpenPrepared={onOpenPrepared}
       preparationSlot="pdf"
+      prepareOnOpen="pdf"
       renderPreparation={renderPreparation}
       runtime={runtime}
       status={status}

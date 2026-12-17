@@ -16,6 +16,12 @@ class FakeWorker {
     (this.listeners[type] as Set<(event: never) => void>).add(listener);
   }
 
+  dispatchError(event: ErrorEvent) {
+    for (const listener of this.listeners.error) {
+      listener(event);
+    }
+  }
+
   dispatchMessage(data: unknown) {
     for (const listener of this.listeners.message) {
       listener(new MessageEvent('message', { data }));
@@ -28,7 +34,6 @@ class FakeWorker {
 }
 
 const resource = {
-  fallbackUrl: 'http://127.0.0.1:8090/asset-derived/report.docx?v=one',
   kind: 'docx' as const,
   url: 'http://127.0.0.1:8090/asset/report.docx?v=one',
   version: 'one',
@@ -51,8 +56,9 @@ describe('DOCX preview API', () => {
     expect(Array.from(new Uint8Array(message.arrayBuffer))).toEqual(Array.from(bytes));
     expect(transfer).toEqual([message.arrayBuffer]);
 
-    worker.dispatchMessage({ html: '<h1>Report</h1>', ok: true });
-    await expect(result).resolves.toEqual({ html: '<h1>Report</h1>' });
+    const pages = { html: '<section>Report</section>', css: 'section{width:612pt}' };
+    worker.dispatchMessage({ ...pages, ok: true });
+    await expect(result).resolves.toEqual(pages);
     expect(worker.terminate).toHaveBeenCalledOnce();
   });
 
@@ -103,5 +109,97 @@ describe('DOCX preview API', () => {
 
     await vi.advanceTimersByTimeAsync(20_000);
     await rejection;
+  });
+
+  it('retries in fallback-only mode when the paged worker crashes with an uncaught error', async () => {
+    const primaryWorker = new FakeWorker();
+    const fallbackWorker = new FakeWorker();
+    const createWorker = vi
+      .fn<() => FakeWorker>()
+      .mockReturnValueOnce(primaryWorker)
+      .mockReturnValueOnce(fallbackWorker);
+    const bytes = new Uint8Array([80, 75, 3, 4]);
+    const reportError = vi.fn();
+    const api = createDocxPreviewAdapter({
+      createWorker,
+      fetchRequest: vi.fn(async () => new Response(bytes, { status: 200 })),
+      reportError,
+    });
+    const pending = api.load(resource, new AbortController().signal);
+    await vi.waitFor(() => expect(primaryWorker.postMessage).toHaveBeenCalledOnce());
+
+    const crashEvent = new ErrorEvent('error', {
+      cancelable: true,
+      message: 'Uncaught TypeError: t.firstElementChild.getBBox is not a function',
+    });
+    primaryWorker.dispatchError(crashEvent);
+    expect(crashEvent.defaultPrevented).toBe(true);
+    expect(primaryWorker.terminate).toHaveBeenCalledOnce();
+
+    await vi.waitFor(() => expect(fallbackWorker.postMessage).toHaveBeenCalledOnce());
+    const fallbackMessage = fallbackWorker.postMessage.mock.calls[0]?.[0] as {
+      arrayBuffer: ArrayBuffer;
+      fallbackOnly?: boolean;
+    };
+    expect(fallbackMessage.fallbackOnly).toBe(true);
+    expect(Array.from(new Uint8Array(fallbackMessage.arrayBuffer))).toEqual(Array.from(bytes));
+    expect(fallbackWorker.postMessage.mock.calls[0]?.[1]).toEqual([fallbackMessage.arrayBuffer]);
+
+    fallbackWorker.dispatchMessage({ html: '<p>Fallback text</p>', ok: true });
+    await expect(pending).resolves.toEqual({ html: '<p>Fallback text</p>' });
+    expect(fallbackWorker.terminate).toHaveBeenCalledOnce();
+    expect(reportError).toHaveBeenCalledWith(expect.any(Error), 'docx-preview', {
+      severity: 'warning',
+      reason: 'worker_fallback',
+    });
+  });
+
+  it('prevents uncaught worker errors from escalating to window when fallback also crashes', async () => {
+    const primaryWorker = new FakeWorker();
+    const fallbackWorker = new FakeWorker();
+    const createWorker = vi
+      .fn<() => FakeWorker>()
+      .mockReturnValueOnce(primaryWorker)
+      .mockReturnValueOnce(fallbackWorker);
+    const reportError = vi.fn();
+    const api = createDocxPreviewAdapter({
+      createWorker,
+      fetchRequest: vi.fn(
+        async () => new Response(new Uint8Array([80, 75, 3, 4]), { status: 200 }),
+      ),
+      reportError,
+    });
+    const pending = api.load(resource, new AbortController().signal);
+    await vi.waitFor(() => expect(primaryWorker.postMessage).toHaveBeenCalledOnce());
+
+    const firstError = new ErrorEvent('error', {
+      cancelable: true,
+      message: 'Primary layout crash',
+    });
+    primaryWorker.dispatchError(firstError);
+    expect(firstError.defaultPrevented).toBe(true);
+
+    await vi.waitFor(() => expect(fallbackWorker.postMessage).toHaveBeenCalledOnce());
+    const fallbackError = new ErrorEvent('error', {
+      cancelable: true,
+      message: 'Fallback parser crash',
+    });
+    fallbackWorker.dispatchError(fallbackError);
+
+    await expect(pending).rejects.toMatchObject({
+      kind: 'unavailable',
+      cause: expect.objectContaining({
+        message: 'Fallback parser crash',
+      }),
+    } satisfies Partial<DocxPreviewError>);
+    expect(fallbackError.defaultPrevented).toBe(true);
+    expect(primaryWorker.terminate).toHaveBeenCalledOnce();
+    expect(fallbackWorker.terminate).toHaveBeenCalledOnce();
+    expect(reportError).toHaveBeenCalledOnce();
+    expect(reportError).toHaveBeenCalledWith(
+      expect.any(DocxPreviewError),
+      'docx-preview',
+      undefined,
+    );
   });
 });

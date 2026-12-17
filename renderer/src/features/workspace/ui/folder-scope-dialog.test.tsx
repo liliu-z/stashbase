@@ -58,7 +58,7 @@ describe('FolderScopeDialog', () => {
     );
 
     expect(
-      await screen.findByRole('heading', { name: 'This folder has over 3,000 files' }),
+      await screen.findByRole('heading', { name: 'This folder has over 3,000 items' }),
     ).not.toBeNull();
   });
 

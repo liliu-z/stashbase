@@ -31,8 +31,9 @@ export interface UpdateNoticeViewModel {
 }
 
 export function useUpdateNotice(port: UpdatesPort | null): UpdateNoticeViewModel {
-  const { failure, run, state } = useUpdates(port);
+  const { failure, run, running, state } = useUpdates(port);
   const [dismissed, setDismissed] = useState<string | null>(null);
+  const [following, setFollowing] = useState<'action' | 'retry' | null>(null);
 
   const offer = updateOffer(state.status);
   const { action } = offer;
@@ -40,26 +41,39 @@ export function useUpdateNotice(port: UpdatesPort | null): UpdateNoticeViewModel
   // thing the window said, identified by phase and version. A later phase, or
   // the same phase about a newer version, is a different thing and comes back.
   const key = updateStatusKey(state.status);
+  // Only the window that asked for a retry keeps its failed check visible.
+  // The next automatic check must not inherit that action's progress card.
+  const activeFollow = following === 'action' && (running || offer.progress);
+  const showRetry = following !== null && action?.kind === 'check';
+  if (following && !activeFollow) {
+    const next = showRetry ? 'retry' : null;
+    if (following !== next) setFollowing(next);
+  }
 
   const act = useCallback(() => {
     if (!action) return;
+    setFollowing('action');
     if (action.kind === 'primary') run((updater) => updater.runPrimaryAction());
     else run((updater) => updater.check());
   }, [action, run]);
 
-  const dismiss = useCallback(() => setDismissed(key), [key]);
+  const dismiss = useCallback(() => {
+    setFollowing(null);
+    setDismissed(key);
+  }, [key]);
+
+  const visible = (offer.announce || activeFollow || showRetry) && dismissed !== key;
 
   return {
     act,
     dismiss,
     failure: dismissed === key ? null : failure,
-    offer:
-      offer.announce && dismissed !== key
-        ? {
-            actionLabel: action?.label ?? null,
-            message: offer.sentence,
-            recovers: action?.kind === 'check',
-          }
-        : null,
+    offer: visible
+      ? {
+          actionLabel: action?.label ?? null,
+          message: offer.sentence,
+          recovers: action?.kind === 'check',
+        }
+      : null,
   };
 }

@@ -1,4 +1,4 @@
-import { cleanup, render, screen } from '@testing-library/react';
+import { act, cleanup, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vite-plus/test';
 
@@ -92,8 +92,33 @@ describe('RuntimeRow', () => {
     expect(screen.getByRole('button', { name: 'Sign in' })).toHaveProperty('disabled', true);
     await user.click(screen.getByRole('button', { name: 'Open sign-in page' }));
     expect(onOpenSignIn).toHaveBeenCalledWith(url);
-    await user.click(screen.getByRole('button', { name: 'Stop waiting' }));
+    expect(screen.getByRole('button', { name: 'Copy link' })).not.toBeNull();
+    await user.click(screen.getByRole('button', { name: 'Cancel' }));
     expect(onStop).toHaveBeenCalledWith(subject);
+  });
+
+  it('reveals the terminal sign-in command after waiting on browser sign-in', () => {
+    vi.useFakeTimers();
+    try {
+      renderRow(
+        codex({
+          installed: true,
+          preparation: {
+            kind: 'running',
+            note: 'Finish signing in to Codex in your browser.',
+            signInCommand: 'codex login',
+            stage: 'authenticate',
+          },
+        }),
+      );
+      expect(screen.queryByText('codex login')).toBeNull();
+      act(() => {
+        vi.advanceTimersByTime(10_000);
+      });
+      expect(screen.getByText('codex login')).not.toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('keeps a command failure on the row it belongs to', () => {

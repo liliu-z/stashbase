@@ -26,7 +26,7 @@ export const SIGNED_OUT_ACCOUNT: HostedAccount = {
   avatarUrl: null,
   displayName: null,
   email: null,
-  offers: [],
+  signInPrompt: false,
   signedIn: false,
 };
 
@@ -37,7 +37,7 @@ export const SIGNED_IN_ACCOUNT: HostedAccount = {
   avatarUrl: null,
   displayName: 'Ada Lovelace',
   email: 'ada@example.com',
-  offers: [],
+  signInPrompt: false,
   signedIn: true,
 };
 
@@ -81,13 +81,13 @@ export function accountPort(
     linkStatus: vi.fn(async () => ({ state: 'pending' as const })),
     avatar: vi.fn(async () => null),
     load: vi.fn(async () => account),
-    markOfferSeen: vi.fn(async (offer) => ({
+    dismissSignInPrompt: vi.fn(async () => ({
       ...account,
-      offers: account.offers.filter((item) => item !== offer),
+      signInPrompt: false,
     })),
-    resetOffers: vi.fn(async (): Promise<HostedAccount> => ({
+    resetSignInPrompt: vi.fn(async (): Promise<HostedAccount> => ({
       ...account,
-      offers: ['sign-in'],
+      signInPrompt: !account.signedIn,
     })),
     signInStatus: vi.fn(async () => ({ state: 'pending' as const })),
     signOut: vi.fn(async () => SIGNED_OUT_ACCOUNT),
@@ -95,6 +95,7 @@ export function accountPort(
       flowId: 'flow-1',
       url: 'https://accounts.example/sign-in',
     })),
+    cancelSignIn: vi.fn(async () => {}),
     ...overrides,
   };
 }

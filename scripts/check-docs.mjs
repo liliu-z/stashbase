@@ -9,6 +9,17 @@ const packageScripts = JSON.parse(
   fs.readFileSync(path.join(repoRoot, 'package.json'), 'utf8'),
 ).scripts ?? {};
 
+const coreDocuments = {
+  'AGENTS.md': ['Core Principles (Implementation & Review)', 'Documentation Map (One Concern, One File)', 'Task Routing'],
+  'ARCHITECTURE.md': ['Module Navigation Map', 'Runtime Ownership', 'Renderer Boundaries'],
+  'CONTRIBUTING.md': ['Local Development', 'Debugging'],
+  'REVIEW.md': ['Four Review Layers', 'Diff-first Review', 'Intent-first Review', 'Review Output Contract'],
+  'TESTING.md': ['Validation Gates', 'Boundary Test Suites', 'Product Acceptance and Release Verification'],
+  'RELEASE.md': ['Implementation Map', 'Release Runbook', 'Validation for Pipeline Changes'],
+};
+const strictReferenceDocs = new Set(['ARCHITECTURE.md', 'REVIEW.md', 'RELEASE.md']);
+const builtinPnpmCommands = new Set(['install', 'add', 'remove', 'exec', 'dlx', 'run', 'test', 'storybook']);
+
 function repositoryFiles(pathspec) {
   return execFileSync('git', ['ls-files', '-z', '--cached', '--others', '--exclude-standard', '--', pathspec], {
     cwd: repoRoot,
@@ -16,6 +27,12 @@ function repositoryFiles(pathspec) {
   }).split('\0')
     .filter(Boolean)
     .filter((file) => fs.existsSync(path.join(repoRoot, file)));
+}
+
+// Git and the checks below spell repository paths with '/'; path.relative uses
+// '\\' on Windows, which would silently skip root/prefix checks there.
+function repoRelative(file) {
+  return path.relative(repoRoot, file).split(path.sep).join('/');
 }
 
 function headingAnchor(heading) {
@@ -39,9 +56,12 @@ const anchors = new Map(files.map((file) => {
 }));
 
 for (const [source, markdown] of contents) {
-  const relativeSource = path.relative(repoRoot, source).split(path.sep).join('/');
+  const relativeSource = repoRelative(source);
+  // Module payloads under `modules/<id>/` contain project-relative template links
+  // validated by `pnpm check:modules`, not repository documentation links.
+  if (/^modules\/[^/]+\//.test(relativeSource)) continue;
   if (
-    /^(?:design-docs|code-review)\//.test(relativeSource)
+    Object.hasOwn(coreDocuments, relativeSource)
     && /(?:\]\([^\n)]*|`[^`\n]*)research\//.test(markdown)
   ) {
     failures.push(`${relativeSource}: move durable decisions or gaps out of temporary research before referencing them`);
@@ -52,13 +72,13 @@ for (const [source, markdown] of contents) {
     const [rawPath, rawAnchor] = rawTarget.split('#', 2);
     const target = rawPath ? path.resolve(path.dirname(source), decodeURIComponent(rawPath)) : source;
     if (!fs.existsSync(target)) {
-      failures.push(`${path.relative(repoRoot, source)}: missing link target ${rawTarget}`);
+      failures.push(`${relativeSource}: missing link target ${rawTarget}`);
       continue;
     }
     if (rawAnchor && target.endsWith('.md')) {
       const expected = decodeURIComponent(rawAnchor).toLowerCase();
       if (!anchors.get(target)?.has(expected)) {
-        failures.push(`${path.relative(repoRoot, source)}: missing anchor #${rawAnchor} in ${path.relative(repoRoot, target)}`);
+        failures.push(`${relativeSource}: missing anchor #${rawAnchor} in ${repoRelative(target)}`);
       }
     }
   }
@@ -75,182 +95,53 @@ for (const [source, markdown] of contents) {
     const suffix = `/${referencedPath.replaceAll('\\', '/')}`;
     const exists = fs.existsSync(exact)
       || repoFiles.some((candidate) => candidate === referencedPath || candidate.endsWith(suffix));
-    const isReviewReference = path.relative(repoRoot, source).startsWith('code-review/');
-    const hasRepoPrefix = /^(?:\.github|code-review|design-docs|docs|electron|mcp|native|python|release-checklists|scripts|server|shared|renderer)\//.test(referencedPath);
-    if (!exists && (isReviewReference || hasRepoPrefix)) {
-      failures.push(`${path.relative(repoRoot, source)}: missing referenced path ${referencedPath}`);
+    const isStrictReference = strictReferenceDocs.has(relativeSource);
+    const hasRepoPrefix = /^(?:\.github|docs|electron|mcp|native|python|scripts|server|shared|renderer)\//.test(referencedPath);
+    if (!exists && (isStrictReference || hasRepoPrefix)) {
+      failures.push(`${relativeSource}: missing referenced path ${referencedPath}`);
     }
   }
 }
 
 const forbidden = [
-  'design-docs/user-journeys.md',
-  'design-docs/documents.md',
-  'design-docs/agent-chat.md',
-  'design-docs/project-entry.md',
-  'design-docs/product-direction.md',
-  'design-docs/design/writing-workspace.md',
-  'design-docs/design/project-context.md',
-  'design-docs/use-cases.md',
-  'design-docs/principles.md',
-  'design-docs/product-scenarios.md',
-  'design-docs/architecture.md',
-  'design-docs/design/workspace.md',
-  'design-docs/design/documents.md',
-  'design-docs/design/agent-panel.md',
-  'design-docs/design/bug-reporting.md',
-  'design-docs/design/preparation.md',
-  'design-docs/design/search.md',
-  'design-docs/design/project.md',
-  'design-docs/design/markdown.md',
-  'code-review/data-layer.md',
-  'code-review/ui-regression-testing.md',
+  'design-docs/',
+  'code-review/',
+  'release-checklists/',
+  'MAINTENANCE.md',
+  'docs/installation.md',
+  'docs/using-stashbase.md',
+  'docs/mcp-configuration.md',
+  'docs/README.md',
+  'docs/history/',
 ];
 for (const [file, markdown] of contents) {
   for (const legacy of forbidden) {
-    if (markdown.includes(legacy)) failures.push(`${path.relative(repoRoot, file)}: references retired path ${legacy}`);
+    if (markdown.includes(legacy)) failures.push(`${repoRelative(file)}: references retired path ${legacy}`);
   }
 }
 
-const reviewDocuments = {
-  'README.md': ['Intent-first Review', 'Diff-first Review', 'Review Output Contract'],
-  'architecture.md': ['Runtime Ownership', 'Renderer Boundaries', 'Validation'],
-  'journey-coverage.md': ['Evidence Model', 'Traceability Map', 'Maintenance Rule'],
-  'release-pipeline.md': ['Implementation Map', 'Release Runbook', 'Validation for Pipeline Changes'],
-};
-const reviewGuide = fs.readFileSync(path.join(repoRoot, 'code-review', 'README.md'), 'utf8');
-for (const name of fs.readdirSync(path.join(repoRoot, 'code-review'))) {
-  if (name.endsWith('.md') && !Object.hasOwn(reviewDocuments, name)) {
-    failures.push(`code-review/${name}: use the existing four review documents instead of adding a module contract`);
-  }
-}
-for (const [name, headings] of Object.entries(reviewDocuments)) {
-  const markdown = contents.get(path.join(repoRoot, 'code-review', name));
+const agentsDoc = contents.get(path.join(repoRoot, 'AGENTS.md')) ?? '';
+for (const [name, headings] of Object.entries(coreDocuments)) {
+  const markdown = contents.get(path.join(repoRoot, name));
   if (!markdown) {
-    failures.push(`code-review/${name}: missing review document`);
+    failures.push(`${name}: missing core document`);
     continue;
   }
   for (const heading of headings) {
-    if (!markdown.split('\n').includes(`## ${heading}`)) failures.push(`code-review/${name}: missing ${heading}`);
+    if (!markdown.split('\n').includes(`## ${heading}`)) failures.push(`${name}: missing ## ${heading}`);
   }
-  if (name !== 'README.md' && !reviewGuide.includes(`(${name})`)) {
-    failures.push(`code-review/README.md: missing route to ${name}`);
+  if (name !== 'AGENTS.md' && !agentsDoc.includes(`(${name})`)) {
+    failures.push(`AGENTS.md: missing route to ${name}`);
   }
 }
 
 for (const [file, markdown] of contents) {
-  if (!path.relative(repoRoot, file).startsWith('code-review/')) continue;
+  if (!Object.hasOwn(coreDocuments, repoRelative(file))) continue;
   for (const match of markdown.matchAll(/\bpnpm\s+([a-z][a-z0-9:_-]*)/gi)) {
-    if (!packageScripts[match[1]]) {
-      failures.push(`${path.relative(repoRoot, file)}: missing package script ${match[1]}`);
+    const script = match[1];
+    if (!builtinPnpmCommands.has(script) && !packageScripts[script]) {
+      failures.push(`${repoRelative(file)}: missing package script ${script}`);
     }
-  }
-}
-
-const designGuide = fs.readFileSync(path.join(repoRoot, 'design-docs', 'README.md'), 'utf8');
-for (const category of ['journeys', 'capabilities']) {
-  const directory = path.join(repoRoot, 'design-docs', category);
-  if (!fs.existsSync(directory)) {
-    failures.push(`design-docs/${category}: missing design category`);
-    continue;
-  }
-  for (const name of fs.readdirSync(directory).filter((name) => name.endsWith('.md'))) {
-    if (!designGuide.includes(`(${category}/${name})`)) {
-      failures.push(`design-docs/README.md: missing route to ${category}/${name}`);
-    }
-  }
-}
-
-const journeyDoc = contents.get(path.join(repoRoot, 'design-docs/journeys/README.md')) ?? '';
-if (!journeyDoc) failures.push('design-docs/journeys/README.md: missing journey definitions');
-const coverageDoc = fs.readFileSync(path.join(repoRoot, 'code-review/journey-coverage.md'), 'utf8');
-const journeyMatches = [...journeyDoc.matchAll(/^## (J\d{2}):[^\n]*$/gm)];
-const journeyIds = journeyMatches.map((match) => match[1]);
-const uniqueJourneyIds = [...new Set(journeyIds)];
-const requiredJourneyHeadings = [
-  'Flow',
-  'Required Results',
-  'Failure and Recovery',
-];
-const traceRows = new Map();
-for (const line of coverageDoc.split('\n')) {
-  if (!/^\| \[J\d{2} /.test(line)) continue;
-  const cells = line.split('|').slice(1, -1).map((cell) => cell.trim());
-  const id = /^\[(J\d{2}) /.exec(cells[0])?.[1];
-  if (!id) continue;
-  traceRows.set(id, { capabilities: cells[1] ?? '', boundaries: cells[2] ?? '' });
-}
-for (const [index, id] of uniqueJourneyIds.entries()) {
-  const expected = `J${String(index + 1).padStart(2, '0')}`;
-  if (id !== expected) failures.push(`design-docs/journeys/README.md: expected ${expected}, found ${id}`);
-  const headingCount = journeyIds.filter((candidate) => candidate === id).length;
-  if (headingCount !== 1) failures.push(`design-docs/journeys/README.md: expected one ${id} heading, found ${headingCount}`);
-  const coverageCount = [...coverageDoc.matchAll(new RegExp(`^\\| \\[${id} `, 'gm'))].length;
-  if (coverageCount !== 1) failures.push(`code-review/journey-coverage.md: expected one ${id} evidence row, found ${coverageCount}`);
-
-  const journeyMatch = journeyMatches[index];
-  const nextJourneyMatch = journeyMatches[index + 1];
-  const journeySection = journeyDoc.slice(
-    journeyMatch.index,
-    nextJourneyMatch?.index ?? journeyDoc.length,
-  );
-  const retired = journeySection.includes('**Retired.**');
-  for (const heading of retired ? [] : requiredJourneyHeadings) {
-    if (!journeySection.includes(`### ${heading}`)) {
-      failures.push(`design-docs/journeys/README.md: ${id} missing ${heading}`);
-    }
-  }
-
-  if (!journeySection.includes(`**Evidence:** [${id}](../../code-review/journey-coverage.md#`)) {
-    failures.push(`design-docs/journeys/README.md: ${id} missing evidence route`);
-  }
-
-  const coverageHeading = new RegExp(`^## ${id}:[^\\n]*$`, 'm').exec(coverageDoc);
-  if (!coverageHeading) {
-    failures.push(`code-review/journey-coverage.md: missing ${id} evidence section`);
-  } else {
-    const followingHeading = /^## J\d{2}:[^\n]*$/gm;
-    followingHeading.lastIndex = coverageHeading.index + coverageHeading[0].length;
-    const nextCoverageHeading = followingHeading.exec(coverageDoc);
-    const coverageSection = coverageDoc.slice(
-      coverageHeading.index,
-      nextCoverageHeading?.index ?? coverageDoc.indexOf('\n## Maintenance Rule', coverageHeading.index),
-    );
-    if (retired !== coverageSection.includes('**Status:** Retired.')) {
-      failures.push(`code-review/journey-coverage.md: ${id} retirement status differs from its design`);
-    }
-    const labels = retired ? ['Implementation', 'Status', 'Evidence']
-      : ['Implementation', 'Status', 'Contract Test', 'Driven Runtime Pass', 'AI Eval', 'Release Check'];
-    for (const label of labels) {
-      if (!coverageSection.includes(`**${label}:**`)) {
-        failures.push(`code-review/journey-coverage.md: ${id} missing ${label}`);
-      }
-    }
-  }
-
-  const trace = traceRows.get(id);
-  if (!trace) continue;
-  const capabilityTargets = [...trace.capabilities.matchAll(/\]\(\.\.\/design-docs\/capabilities\/([^)]+\.md)\)/g)]
-    .map((match) => match[1]);
-  const journeyCapabilities = [...journeySection.matchAll(/\]\(\.\.\/capabilities\/([^)]+\.md)\)/g)]
-    .map((match) => match[1]);
-  const boundaryTargets = [...trace.boundaries.matchAll(/\]\(architecture\.md#([^)]+)\)/g)];
-  if (capabilityTargets.length === 0) failures.push(`code-review/journey-coverage.md: ${id} has no shared capability`);
-  if (boundaryTargets.length === 0) failures.push(`code-review/journey-coverage.md: ${id} has no engineering boundary`);
-  if (JSON.stringify([...new Set(capabilityTargets)].sort()) !== JSON.stringify([...new Set(journeyCapabilities)].sort())) {
-    failures.push(`code-review/journey-coverage.md: ${id} capabilities differ from its journey definition`);
-  }
-
-  for (const target of capabilityTargets) {
-    const capability = path.join(repoRoot, 'design-docs', 'capabilities', target);
-    if (!contents.get(capability)?.includes(`[${id}](`)) {
-      failures.push(`design-docs/capabilities/${target}: missing reciprocal ${id} route from Journey Coverage`);
-    }
-  }
-}
-for (const match of coverageDoc.matchAll(/^\| \[(J\d{2}) /gm)) {
-  if (!uniqueJourneyIds.includes(match[1])) {
-    failures.push(`code-review/journey-coverage.md: ${match[1]} has no journey definition`);
   }
 }
 
@@ -259,8 +150,5 @@ if (failures.length > 0) {
   for (const failure of failures) console.error(`- ${failure}`);
   process.exitCode = 1;
 } else {
-  const journeyRange = uniqueJourneyIds.length > 0
-    ? `${uniqueJourneyIds[0]}-${uniqueJourneyIds.at(-1)}`
-    : 'no journeys';
-  console.log(`[docs] verified ${files.length} repository Markdown files, local links, reciprocal journey routes, implementation references, documented commands, and ${journeyRange} coverage`);
+  console.log(`[docs] verified ${files.length} repository Markdown files, local links, implementation references, and documented commands`);
 }

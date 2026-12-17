@@ -1,6 +1,7 @@
 import { undo } from '@codemirror/commands';
 import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { createRef } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vite-plus/test';
 
 import type { QueuedMessage } from '@/components/ui/input-message';
@@ -17,6 +18,7 @@ import { speechFixture } from '@/test/fakes/speech';
 import { createTestQueryClient, queryWrapper } from '@/test/query';
 
 import { AgentContextComposer } from './context-composer';
+import type { MentionEditorHandle } from './mention-editor';
 
 const SCOPE = { kind: 'folder', path: '/project/Research' } as const;
 
@@ -74,10 +76,12 @@ function renderComposer(
     onSkillChange: vi.fn(),
     onStop: vi.fn(),
   };
+  const messageRef = createRef<MentionEditorHandle>();
   const composer = (activeSource: SourceReference | null) => (
     <AgentContextComposer
       attachments
       environment={{ ...environment, activeSource }}
+      messageRef={messageRef}
       onSteer={overrides.steering ? session.steer : undefined}
       queue={session.store
         .getState()
@@ -95,7 +99,7 @@ function renderComposer(
   const showDocument = (activeSource: SourceReference | null) =>
     view.rerender(composer(activeSource));
   const field = screen.getByRole('textbox', { name: 'Message' });
-  return { field, port, session, showDocument, view, ...spies };
+  return { field, messageRef, port, session, showDocument, view, ...spies };
 }
 
 /** Puts the runtime in the live state a skill catalog arrives in. */
@@ -227,6 +231,7 @@ describe('Agent context composer', () => {
     const { field, port, session } = renderComposer({ activeSource: notes });
 
     expect(screen.getByRole('button', { name: 'Remove notes.md' })).not.toBeNull();
+    expect(screen.getByTitle('Current document · notes.md')).not.toBeNull();
     expect(session.store.getState().context).toEqual([]);
     expect(session.isBlank()).toBe(true);
     expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Send' }).disabled).toBe(true);
@@ -275,14 +280,16 @@ describe('Agent context composer', () => {
     expect(screen.getByRole('button', { name: 'Remove notes.md' })).not.toBeNull();
   });
 
-  it('includes no current document without a listed, readable source from this folder', () => {
+  it('includes listed generic files for native fallback, but never unlisted or foreign-folder files', () => {
     const { showDocument } = renderComposer({ activeSource: null });
     showDocument({ folderPath: SCOPE.path, path: 'data.bin' });
-    showDocument({ folderPath: SCOPE.path, path: 'unlisted.md' });
-    showDocument({ folderPath: '/project/Plans', path: 'notes.md' });
+    expect(screen.getByRole('button', { name: 'Remove data.bin' })).not.toBeNull();
 
-    for (const name of ['data.bin', 'unlisted.md', 'notes.md'])
-      expect(screen.queryByRole('button', { name: `Remove ${name}` })).toBeNull();
+    showDocument({ folderPath: SCOPE.path, path: 'unlisted.md' });
+    expect(screen.queryByRole('button', { name: 'Remove unlisted.md' })).toBeNull();
+
+    showDocument({ folderPath: '/project/Plans', path: 'notes.md' });
+    expect(screen.queryByRole('button', { name: 'Remove notes.md' })).toBeNull();
   });
 
   it('captures the visible document before a first-send access gate can hold the request', async () => {
@@ -351,9 +358,10 @@ describe('Agent context composer', () => {
     expect(session.store.getState().context).toEqual([]);
   });
 
-  it('includes the current document in a follow-up sent to the running turn', async () => {
-    const { field, port, session } = renderComposer({
-      activeSource: { folderPath: SCOPE.path, path: 'notes.md' },
+  it('queues mid-turn submits consistently on steering runtimes and steers with the captured document on Send now', async () => {
+    const notes = { folderPath: SCOPE.path, path: 'notes.md' };
+    const { field, port, session, showDocument } = renderComposer({
+      activeSource: notes,
       status: 'streaming',
       steering: true,
     });
@@ -362,7 +370,14 @@ describe('Agent context composer', () => {
     act(() => port.listeners[0]?.onEvent({ kind: 'turn-started' }));
     expect(screen.getByRole('button', { name: 'Stop' })).not.toBeNull();
     typeInto(field, 'Use this page too');
-    await userEvent.click(screen.getByRole('button', { name: 'Send now' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Queue message' }));
+    expect(session.store.getState().queuedPrompts.map((item) => item.text)).toEqual([
+      'Use this page too',
+    ]);
+    showDocument(notes);
+    await userEvent.click(
+      screen.getByRole('button', { name: 'Send queued message now: Use this page too' }),
+    );
 
     await waitFor(() =>
       expect(port.sent).toContainEqual(
@@ -434,5 +449,68 @@ describe('Agent context composer', () => {
     expect((await screen.findByRole('alert')).textContent).toBe(
       'This file belongs to a different project.',
     );
+  });
+
+  it('enables offline dictation on demand from the mic entry with inline progress and retry', async () => {
+    const fixture = speechFixture();
+    let modelState: {
+      phase: 'missing' | 'downloading' | 'paused' | 'failed' | 'ready';
+      downloadedBytes: number;
+      totalBytes: number;
+      error: string | null;
+    } = {
+      phase: 'missing',
+      downloadedBytes: 0,
+      totalBytes: 731_357_568,
+      error: null,
+    };
+    fixture.speech.model = vi.fn(async () => ({ ...modelState }));
+    fixture.speech.modelCommand = vi.fn(async (action) => {
+      if (action === 'resume') {
+        modelState = { ...modelState, phase: 'downloading', downloadedBytes: 220_000_000 };
+      } else if (action === 'stop') {
+        modelState = { ...modelState, phase: 'paused' };
+      } else {
+        modelState = { ...modelState, phase: 'ready', downloadedBytes: modelState.totalBytes };
+      }
+      return { ...modelState };
+    });
+
+    renderComposer({ voice: fixture.ports });
+    await waitFor(() =>
+      expect(
+        screen.getByRole('button', { name: 'Dictate in English' }).hasAttribute('disabled'),
+      ).toBe(false),
+    );
+    await userEvent.click(screen.getByRole('button', { name: 'Dictate in English' }));
+
+    expect(await screen.findByText('Enable offline dictation · 731 MB')).not.toBeNull();
+    await userEvent.click(screen.getByRole('button', { name: 'Download' }));
+    expect(fixture.speech.modelCommand).toHaveBeenCalledWith('resume', expect.any(AbortSignal));
+    expect(
+      await screen.findByRole('progressbar', { name: 'Offline dictation download' }),
+    ).not.toBeNull();
+
+    await userEvent.click(screen.getByRole('button', { name: 'Stop' }));
+    expect(fixture.speech.modelCommand).toHaveBeenCalledWith('stop', expect.any(AbortSignal));
+    expect(await screen.findByText('Offline dictation paused')).not.toBeNull();
+  });
+
+  it('keeps an attached file tile visible when a shortcut inserts literal @path text', async () => {
+    const notes = { folderPath: SCOPE.path, path: 'notes.md' };
+    const { field, messageRef, session } = renderComposer({ activeSource: notes });
+
+    expect(screen.getByRole('button', { name: 'Remove notes.md' })).not.toBeNull();
+    act(() => messageRef.current?.insertText('Review @notes.md carefully'));
+    expect(session.store.getState().draft).toBe('Review @notes.md carefully');
+    expect(field.querySelectorAll('[data-mention]')).toHaveLength(0); // dom-contract: CodeMirror widgets
+    expect(screen.getByRole('button', { name: 'Remove notes.md' })).not.toBeNull();
+
+    // Dismissing the tile removes the attached file without stripping literal shortcut text.
+    await userEvent.click(screen.getByRole('button', { name: 'Remove notes.md' }));
+    await waitFor(() =>
+      expect(screen.queryByRole('button', { name: 'Remove notes.md' })).toBeNull(),
+    );
+    expect(session.store.getState().draft).toBe('Review @notes.md carefully');
   });
 });

@@ -13,7 +13,7 @@ export const extractorTargets = [
 // does not require republishing; changing this recipe deliberately does.
 export const extractorInputs = [
   'python/extract_main.py', 'python/pdf_extract.py', 'python/ocr_extract.py',
-  'python/requirements.txt', 'python/requirements-extract.txt',
+  'python/requirements-extract.txt',
   'python/build-requirements.txt', 'python/constraints.txt',
   'scripts/build-python-sidecar.mjs', 'scripts/setup-python.mjs', 'scripts/lock-python.mjs',
   'scripts/build-extractor-component.mjs', 'scripts/packaging/extractor-component.mjs',
@@ -40,7 +40,11 @@ export async function extractorVersion(root, read = (file) => fs.readFile(path.j
     hash.update(JSON.stringify([key, resolution]));
     for (const [child, value] of Object.entries(snapshot.dependencies ?? {}).sort()) dependency(child, value);
   }
-  for (const name of ['tar', 'zod']) dependency(name, lock.importers['.'].dependencies[name].version);
+  const rootImporter = lock.importers['.'];
+  for (const name of ['tar', 'zod']) {
+    const entry = rootImporter.dependencies?.[name] ?? rootImporter.devDependencies?.[name];
+    dependency(name, entry.version);
+  }
   return `0.0.0-extractor.${hash.digest('hex')}`;
 }
 

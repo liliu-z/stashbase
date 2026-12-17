@@ -9,6 +9,11 @@ export function codexTurnStatus(value: unknown): CodexTurnStatus | '' {
     case 'failed':
     case 'inProgress':
       return value;
+    case 'cancelled':
+    case 'canceled':
+      return 'interrupted';
+    case 'error':
+      return 'failed';
     default:
       return '';
   }

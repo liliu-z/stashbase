@@ -17,8 +17,12 @@ import multer from 'multer';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { randomUUID } from 'node:crypto';
-import { ensurePrivateTempDir, sanitizeFilename } from '../file-paths.ts';
+import { randomBytes, randomUUID } from 'node:crypto';
+import { pipeline } from 'node:stream/promises';
+import { cancelConversionAndWait, cancelConversionsUnderAndWait } from '../conversion.ts';
+import { clearRecord, clearRecordsUnder } from '../conversion-status.ts';
+import { deleteDerivedForSource, deleteDerivedUnderFolder } from '../derived-store.ts';
+import { ensurePrivateTempDir, resolveWritableUnderAsync, sanitizeFilename } from '../file-paths.ts';
 import { detectFormat, isConvertibleSource, isNoteName } from '../format.ts';
 import { normalizeFolderRelativePath } from '../folder-relative-path.ts';
 import { errorMessage, logger } from '../log.ts';
@@ -30,10 +34,21 @@ import {
   WINDOW_ID_HEADER,
 } from '../folder.ts';
 import { filesystemPath } from '../filesystem-path.ts';
-import { publishStagedImport, recoverInterruptedPublication } from '../import-publication.ts';
+import {
+  commitStagedReplacements,
+  publishStagedImport,
+  recoverInterruptedPublication,
+} from '../import-publication.ts';
+import {
+  executeLocalImportAsync,
+  inspectLocalImportAsync,
+  preflightImportEntriesAsync,
+  type ImportPreflightEntry,
+  type LocalImportItemRequest,
+} from '../local-import.ts';
 import { queueConvertibleSource } from '../conversion-dispatch.ts';
 import { isRetrievalEligiblePath } from '../indexable.ts';
-import { indexer } from '../state.ts';
+import { forgetFolderTurnChanges } from '../turn-changes.ts';
 import { noteTreeChanged } from '../watcher.ts';
 import type { UploadResult } from '../../shared/project-files.ts';
 
@@ -84,6 +99,159 @@ async function resolveUploadFolder(explicitFolder: string): Promise<string> {
 
 export function mount(app: express.Express): void {
   cleanupStaleUploads();
+
+  app.post('/api/upload/preflight', async (req, res) => {
+    const body = (req.body ?? {}) as {
+      folder?: unknown;
+      dir?: unknown;
+      entries?: unknown;
+    };
+    const explicitFolder = typeof body.folder === 'string' && body.folder.trim() ? body.folder.trim() : '';
+    let folderAbs: string;
+    try {
+      folderAbs = await resolveUploadFolder(explicitFolder);
+    } catch (err) {
+      sendResolveFolderError(res, err);
+      return;
+    }
+    const dir = typeof body.dir === 'string' ? body.dir.trim() : '';
+    if (!Array.isArray(body.entries)) {
+      res.status(400).json({ error: 'entries must be an array' });
+      return;
+    }
+    const entries: ImportPreflightEntry[] = [];
+    for (const raw of body.entries) {
+      if (!raw || typeof raw !== 'object') {
+        res.status(400).json({ error: 'invalid preflight entry' });
+        return;
+      }
+      const record = raw as { kind?: unknown; name?: unknown };
+      if ((record.kind !== 'file' && record.kind !== 'folder') || typeof record.name !== 'string') {
+        res.status(400).json({ error: 'invalid preflight entry' });
+        return;
+      }
+      entries.push({ kind: record.kind, name: record.name });
+    }
+    try {
+      const conflicts = await preflightImportEntriesAsync(folderAbs, dir, entries);
+      res.json({ conflicts });
+    } catch (err: unknown) {
+      sendLocalImportError(res, err);
+    }
+  });
+
+  app.post('/api/upload/local-preflight', async (req, res) => {
+    const body = (req.body ?? {}) as {
+      folder?: unknown;
+      dir?: unknown;
+      sourcePaths?: unknown;
+    };
+    const explicitFolder = typeof body.folder === 'string' && body.folder.trim() ? body.folder.trim() : '';
+    let folderAbs: string;
+    try {
+      folderAbs = await resolveUploadFolder(explicitFolder);
+    } catch (err) {
+      sendResolveFolderError(res, err);
+      return;
+    }
+    const dir = typeof body.dir === 'string' ? body.dir.trim() : '';
+    if (!Array.isArray(body.sourcePaths) || !body.sourcePaths.every((p) => typeof p === 'string')) {
+      res.status(400).json({ error: 'sourcePaths must be a string array' });
+      return;
+    }
+    const controller = new AbortController();
+    const abort = () => controller.abort(new Error('preflight request closed'));
+    const abortOnClose = () => { if (!res.writableEnded) abort(); };
+    req.once('aborted', abort);
+    res.once('close', abortOnClose);
+    try {
+      const result = await inspectLocalImportAsync({
+        folderRoot: folderAbs,
+        parentPath: dir,
+        sourcePaths: body.sourcePaths,
+        signal: controller.signal,
+      });
+      res.json(result);
+    } catch (err: unknown) {
+      if (!controller.signal.aborted) sendLocalImportError(res, err);
+    } finally {
+      req.removeListener('aborted', abort);
+      res.removeListener('close', abortOnClose);
+    }
+  });
+
+  app.post('/api/upload/local-import', async (req, res) => {
+    const body = (req.body ?? {}) as {
+      folder?: unknown;
+      dir?: unknown;
+      items?: unknown;
+    };
+    const explicitFolder = typeof body.folder === 'string' && body.folder.trim() ? body.folder.trim() : '';
+    let folderAbs: string;
+    try {
+      folderAbs = await resolveUploadFolder(explicitFolder);
+    } catch (err) {
+      sendResolveFolderError(res, err);
+      return;
+    }
+    const dir = typeof body.dir === 'string' ? body.dir.trim() : '';
+    if (!Array.isArray(body.items)) {
+      res.status(400).json({ error: 'items must be an array' });
+      return;
+    }
+    const items: LocalImportItemRequest[] = [];
+    for (const raw of body.items) {
+      if (!raw || typeof raw !== 'object') {
+        res.status(400).json({ error: 'invalid import item' });
+        return;
+      }
+      const record = raw as { sourcePath?: unknown; targetName?: unknown; overwrite?: unknown };
+      if (typeof record.sourcePath !== 'string') {
+        res.status(400).json({ error: 'invalid import item' });
+        return;
+      }
+      if (record.targetName !== undefined && typeof record.targetName !== 'string') {
+        res.status(400).json({ error: 'invalid targetName' });
+        return;
+      }
+      if (record.overwrite !== undefined && typeof record.overwrite !== 'boolean') {
+        res.status(400).json({ error: 'invalid overwrite flag' });
+        return;
+      }
+      items.push({
+        sourcePath: record.sourcePath,
+        ...(record.targetName !== undefined ? { targetName: record.targetName } : {}),
+        ...(record.overwrite === true ? { overwrite: true } : {}),
+      });
+    }
+    const controller = new AbortController();
+    const abort = () => controller.abort(new Error('upload request closed'));
+    const abortOnClose = () => { if (!res.writableEnded) abort(); };
+    req.once('aborted', abort);
+    res.once('close', abortOnClose);
+    try {
+      const result = await executeLocalImportAsync({
+        folderRoot: folderAbs,
+        parentPath: dir,
+        items,
+        signal: controller.signal,
+      });
+      res.json({
+        paths: result.paths,
+        skippedSymlinks: result.skippedSymlinks,
+      });
+      for (const { abs, rel } of result.toConvert) {
+        try { queueConvertibleSource(abs, rel, { urgency: 'interactive' }); }
+        catch (err: unknown) { log.warn(`local-import: conversion kickoff failed for ${rel}:`, err); }
+      }
+    } catch (err: unknown) {
+      if (!controller.signal.aborted) sendLocalImportError(res, err);
+    } finally {
+      req.removeListener('aborted', abort);
+      res.removeListener('close', abortOnClose);
+    }
+  });
+
   app.post('/api/upload', (req, res, next) => {
     uploadParser.array('files', 500)(req, res, (err: unknown) => {
       if (err) {
@@ -161,6 +329,29 @@ function processIsAlive(pid: number): boolean {
   }
 }
 
+function sendResolveFolderError(res: express.Response, err: unknown): void {
+  const code = (err as { code?: unknown })?.code;
+  if (code === 'FOLDER_NOT_FOUND') {
+    res.status(404).json({ error: 'folder not found', code: 'FOLDER_NOT_FOUND' });
+    return;
+  }
+  if (code === 'NO_FOLDER') {
+    res.status(412).json({ error: 'no folder open', code: 'NO_FOLDER' });
+    return;
+  }
+  res.status(400).json({ error: errorMessage(err) });
+}
+
+function sendLocalImportError(res: express.Response, err: unknown): void {
+  const status = typeof (err as { status?: unknown })?.status === 'number'
+    ? (err as { status: number }).status
+    : 400;
+  const code = typeof (err as { code?: unknown })?.code === 'string'
+    ? (err as { code: string }).code
+    : undefined;
+  res.status(status).json({ error: errorMessage(err), ...(code ? { code } : {}) });
+}
+
 function sendUploadError(res: express.Response, err: unknown): void {
   if (err instanceof multer.MulterError) {
     const status = err.code === 'LIMIT_FILE_SIZE' ? 413 : 400;
@@ -232,7 +423,6 @@ async function processUploadedFiles(
     res.status(400).json({ error: errorMessage(err) });
     return;
   }
-  const folderRoot = filesystemPath.absolute(folderAbs);
   // Optional `dir` form field: folder-relative path of the folder to
   // drop the files into. Sanitised the same way we treat any other
   // write path so a stray `..` or absolute path can't escape the folder.
@@ -248,26 +438,110 @@ async function processUploadedFiles(
     ? rawPaths.map(String)
     : typeof rawPaths === 'string' ? [rawPaths] : [];
 
-  const finalNames = await computeFinalNamesAsync(
+  const rawOverwrite = req.body?.overwrite;
+  const overwriteEntries: string[] = Array.isArray(rawOverwrite)
+    ? rawOverwrite.map(String)
+    : typeof rawOverwrite === 'string' ? [rawOverwrite] : [];
+  const overwriteTopLevel = new Set(
+    overwriteEntries
+      .map((entry) => sanitizeFilename(entry).replace(/^\/+|\/+$/g, '').toLowerCase())
+      .filter((entry) => entry && !entry.includes('/')),
+  );
+
+  const plan = await computeFinalNamesAsync(
     files,
     paths,
     prefix,
     (rel) => pathExistsInFolderAsync(folderAbs, rel),
+    overwriteTopLevel,
   );
+  const { finalNames, overwriteDirByIndex, overwriteFileIndices } = plan;
 
-  const out: { file: string; error?: string }[] = [];
-  const toIndex: { name: string; sourcePath: string; text: string }[] = [];
+  const out: Array<{ file: string; error?: string }> = new Array(files.length);
   const toConvert: { abs: string; rel: string }[] = [];
+
+  // Stage and swap overwritten top-level directories atomically as units so a
+  // replaced folder never mixes old and new files.
+  const dirGroups = new Map<string, number[]>();
+  for (const [idx, dirRel] of overwriteDirByIndex) {
+    const list = dirGroups.get(dirRel) ?? [];
+    list.push(idx);
+    dirGroups.set(dirRel, list);
+  }
+  for (const [dirRel, indices] of dirGroups) {
+    let stagedDirAbs: string | null = null;
+    try {
+      validateUploadPath(dirRel);
+      const dirAbs = await resolveWritableUnderAsync(folderAbs, dirRel, 'upload path');
+      await fs.promises.mkdir(path.dirname(dirAbs), { recursive: true });
+      stagedDirAbs = path.join(
+        path.dirname(dirAbs),
+        `.sb-import-dir-${process.pid}-${randomBytes(8).toString('hex')}`,
+      );
+      await fs.promises.mkdir(stagedDirAbs);
+      const pendingConvert: { abs: string; rel: string }[] = [];
+      for (const i of indices) {
+        if (signal.aborted) throw signal.reason ?? new Error('upload request closed');
+        const f = files[i]!;
+        const name = finalNames[i]!;
+        validateUploadPath(rawUploadPathFor(files, paths, i));
+        validateUploadPath(name);
+        const finalAbs = await resolveWritableUnderAsync(folderAbs, name, 'upload path');
+        const innerRel = name.slice(dirRel.length + 1);
+        const stagedFileAbs = path.join(stagedDirAbs, ...innerRel.split('/'));
+        await fs.promises.mkdir(path.dirname(stagedFileAbs), { recursive: true });
+        await pipeline(
+          fs.createReadStream(f.path),
+          fs.createWriteStream(stagedFileAbs, { flags: 'wx' }),
+          { signal },
+        );
+        const textFormat = detectFormat(name) != null;
+        if (!textFormat && isRetrievalEligiblePath(name) && isConvertibleSource(name)) {
+          pendingConvert.push({ abs: finalAbs, rel: name });
+        }
+      }
+      const [committed] = await commitStagedReplacements({
+        folderRoot: folderAbs,
+        entries: [{ kind: 'folder', relativePath: dirRel, stagedPath: stagedDirAbs }],
+        signal,
+        beforeReplace: async (entry) => {
+          if (entry.existed) await cancelConversionsUnderAndWait(entry.targetAbs);
+        },
+      });
+      stagedDirAbs = null;
+      if (committed?.existed) {
+        try { deleteDerivedUnderFolder(committed.targetAbs); }
+        catch (err: unknown) { log.warn(`upload: derived cleanup failed for ${dirRel}:`, err); }
+        try { clearRecordsUnder(committed.targetAbs); }
+        catch (err: unknown) { log.warn(`upload: status cleanup failed for ${dirRel}:`, err); }
+        forgetFolderTurnChanges(committed.targetAbs);
+      }
+      for (const i of indices) out[i] = { file: finalNames[i]! };
+      toConvert.push(...pendingConvert);
+    } catch (err: unknown) {
+      if (stagedDirAbs) {
+        try { await fs.promises.rm(stagedDirAbs, { recursive: true, force: true }); } catch { /* best-effort */ }
+      }
+      if (signal.aborted) throw signal.reason ?? err;
+      log.error(`upload: folder replace failed for ${dirRel}:`, err);
+      const message = errorMessage(err);
+      for (const i of indices) out[i] = { file: finalNames[i]!, error: message };
+    }
+  }
+
   for (let i = 0; i < files.length; i++) {
-    const f = files[i];
-    const name = finalNames[i];
+    if (overwriteDirByIndex.has(i)) continue;
+    const f = files[i]!;
+    const name = finalNames[i]!;
+    const overwrite = overwriteFileIndices.has(i);
     try {
       validateUploadPath(rawUploadPathFor(files, paths, i));
       validateUploadPath(name);
       // Always save bytes to disk — bundle assets (PNG / CSS / WOFF
       // shipped alongside an arxiv HTML) are needed by the iframe even
-      // though they're not indexable. Only indexable formats go to
-      // the indexer.
+      // though they're not searchable. Direct-text sources are saved
+      // **exactly as dropped** and searched from disk; only PDF/image/DOCX
+      // sources need preparation.
       const textFormat = detectFormat(name) != null;
       const retrievalEligible = isRetrievalEligiblePath(name);
       const published = await publishStagedImport({
@@ -275,23 +549,24 @@ async function processUploadedFiles(
         relativePath: name,
         stagedPath: f.path,
         signal,
-        captureIndexText: textFormat && retrievalEligible,
+        ...(overwrite
+          ? {
+              overwrite: true,
+              beforeReplace: async (targetAbs: string) => {
+                await cancelConversionAndWait(targetAbs, 'file-operation');
+              },
+            }
+          : {}),
       });
       const savedAbs = published.path;
-      out.push({ file: name });
-      if (textFormat && retrievalEligible) {
-        // Direct-text sources are saved and indexed
-        // **exactly as dropped** — we never rewrite the user's file. Inline
-        // `data:` resources stay inline (the preview renders them directly;
-        // HTML's `analyzeHtml` flattens them out of the *indexed* text in
-        // memory). This honours the "don't modify the opened folder" rule
-        // now that any folder on disk can be opened in place.
-        if (published.indexText !== undefined) {
-          toIndex.push({ name, sourcePath: filesystemPath.join(folderRoot, name), text: published.indexText });
-        } else if (published.indexSkipReason) {
-          log.info(`upload: imported ${name} without indexing: ${published.indexSkipReason}`);
-        }
-      } else if (!textFormat && retrievalEligible && folderAbs && isConvertibleSource(name)) {
+      if (overwrite) {
+        try { deleteDerivedForSource(savedAbs); }
+        catch (err: unknown) { log.warn(`upload: derived cleanup failed for ${name}:`, err); }
+        try { clearRecord(savedAbs); }
+        catch (err: unknown) { log.warn(`upload: status cleanup failed for ${name}:`, err); }
+      }
+      out[i] = { file: name };
+      if (!textFormat && retrievalEligible && folderAbs && isConvertibleSource(name)) {
         // The shared dispatcher owns PDF/OCR/DOCX/audio scheduling so import,
         // rename, move, and folder rediscovery cannot drift by format.
         toConvert.push({ abs: savedAbs, rel: name });
@@ -299,26 +574,16 @@ async function processUploadedFiles(
     } catch (err: unknown) {
       if (signal.aborted) throw signal.reason ?? err;
       log.error(`upload: save failed for ${name}:`, err);
-      out.push({ file: name, error: errorMessage(err) });
+      out[i] = { file: name, error: errorMessage(err) };
     }
   }
   if (out.some((x) => !x.error)) noteTreeChanged();
   const payload: UploadResult = { files: out };
   res.json(payload);
-  // Background indexing — don't await; the response has already been sent.
-  (async () => {
-    for (const { name, sourcePath, text } of toIndex) {
-      try {
-        await indexer.upsertFile(sourcePath, text);
-      } catch (err: unknown) {
-        log.warn(`upload: index failed for ${name}:`, err);
-      }
-    }
-  })();
   // Kick off conversions fire-and-forget. They handle their own async
   // failures internally; guard only against a synchronous throw at
   // kickoff (the response is already sent, so it'd otherwise be an
-  // unhandled error) — same discipline as the index loop above.
+  // unhandled error).
   for (const { abs, rel } of toConvert) {
     try { queueConvertibleSource(abs, rel, { urgency: 'interactive' }); }
     catch (err: unknown) { log.warn(`upload: conversion kickoff failed for ${rel}:`, err); }
@@ -350,65 +615,98 @@ async function computeFinalNamesAsync(
   paths: string[],
   prefix: string,
   exists: (relPath: string) => Promise<boolean>,
-): Promise<string[]> {
+  overwriteTopLevel: ReadonlySet<string> = new Set(),
+): Promise<{
+  finalNames: string[];
+  overwriteFileIndices: Set<number>;
+  overwriteDirByIndex: Map<number, string>;
+}> {
   const reserved = new Set<string>();
   const finalByIndex = new Map<number, string>();
   const noteStemRenames = new Map<string, string>();
+  const noteStemOverwrites = new Set<string>();
   const topLevelNoteStems = new Set<string>();
+  const overwriteFileIndices = new Set<number>();
   for (let i = 0; i < files.length; i++) {
     const rel = rawUploadPathFor(files, paths, i);
     if (rel.includes('/')) continue;
-    const isNote = isNoteName(rel);
-    const dot = rel.lastIndexOf('.');
-    const origStem = dot > 0 ? rel.slice(0, dot) : rel;
-    const ext = dot > 0 ? rel.slice(dot) : '';
+    const clean = sanitizeFilename(rel);
+    const isNote = isNoteName(clean);
+    const dot = clean.lastIndexOf('.');
+    const origStem = dot > 0 ? clean.slice(0, dot) : clean;
+    const ext = dot > 0 ? clean.slice(dot) : '';
     if (isNote) topLevelNoteStems.add(origStem);
+    if (overwriteTopLevel.has(clean.toLowerCase()) && !reserved.has(clean.toLowerCase())) {
+      reserved.add(clean.toLowerCase());
+      finalByIndex.set(i, clean);
+      overwriteFileIndices.add(i);
+      if (isNote) noteStemOverwrites.add(origStem);
+      continue;
+    }
     let finalStem = origStem;
     let n = 2;
     while (
       (await exists(prefix + finalStem + ext))
-      || reserved.has(finalStem + ext)
+      || reserved.has((finalStem + ext).toLowerCase())
       || (isNote && await exists(prefix + finalStem + '_files'))
     ) {
       finalStem = `${origStem}-${n}`;
       n++;
     }
-    reserved.add(finalStem + ext);
+    reserved.add((finalStem + ext).toLowerCase());
     finalByIndex.set(i, finalStem + ext);
     if (isNote && finalStem !== origStem) noteStemRenames.set(origStem, finalStem);
   }
 
   const dirRenames = new Map<string, string>();
+  const overwriteDirs = new Set<string>();
   const seenDirs = new Set<string>();
   for (let i = 0; i < files.length; i++) {
     const rel = rawUploadPathFor(files, paths, i);
     const dirEnd = rel.indexOf('/');
     if (dirEnd < 0) continue;
     const top = rel.slice(0, dirEnd);
+    const cleanTop = sanitizeFilename(top);
     if (seenDirs.has(top)) continue;
     seenDirs.add(top);
-    const bundleMatch = top.match(/^(.+)_files$/);
-    if (bundleMatch && topLevelNoteStems.has(bundleMatch[1])) continue;
-    let finalDir = top;
+    const bundleMatch = cleanTop.match(/^(.+)_files$/);
+    if (bundleMatch && topLevelNoteStems.has(bundleMatch[1]!)) {
+      if (noteStemOverwrites.has(bundleMatch[1]!)) {
+        overwriteDirs.add(top);
+      }
+      continue;
+    }
+    if (overwriteTopLevel.has(cleanTop.toLowerCase()) && !reserved.has(cleanTop.toLowerCase())) {
+      reserved.add(cleanTop.toLowerCase());
+      overwriteDirs.add(top);
+      continue;
+    }
+    let finalDir = cleanTop;
     let n = 2;
-    while ((await exists(prefix + finalDir)) || reserved.has(finalDir)) {
-      finalDir = `${top}-${n}`;
+    while ((await exists(prefix + finalDir)) || reserved.has(finalDir.toLowerCase())) {
+      finalDir = `${cleanTop}-${n}`;
       n++;
     }
-    reserved.add(finalDir);
+    reserved.add(finalDir.toLowerCase());
     if (finalDir !== top) dirRenames.set(top, finalDir);
   }
 
-  const finalNames = files.map((_, i) => {
+  const overwriteDirByIndex = new Map<number, string>();
+  const rawFinalNames = files.map((_, i) => {
     const rel = rawUploadPathFor(files, paths, i);
     const segments = rel.split('/');
     if (segments.length === 1) {
       return sanitizeFilename(prefix + (finalByIndex.get(i) ?? rel));
     }
-    const top = segments[0];
-    const bundleMatch = top.match(/^(.+)_files$/);
-    if (bundleMatch && noteStemRenames.has(bundleMatch[1])) {
-      segments[0] = noteStemRenames.get(bundleMatch[1])! + '_files';
+    const top = segments[0]!;
+    const cleanTop = sanitizeFilename(top);
+    const bundleMatch = cleanTop.match(/^(.+)_files$/);
+    if (bundleMatch && noteStemRenames.has(bundleMatch[1]!)) {
+      segments[0] = noteStemRenames.get(bundleMatch[1]!)! + '_files';
+      return sanitizeFilename(prefix + segments.join('/'));
+    }
+    if (overwriteDirs.has(top)) {
+      overwriteDirByIndex.set(i, sanitizeFilename(prefix + top));
       return sanitizeFilename(prefix + segments.join('/'));
     }
     if (dirRenames.has(top)) {
@@ -419,10 +717,14 @@ async function computeFinalNamesAsync(
   });
   const used = new Set<string>();
   const reservedNames: string[] = [];
-  for (const name of finalNames) {
-    reservedNames.push(await reserveFinalPathAsync(name, used, exists));
+  for (let i = 0; i < rawFinalNames.length; i++) {
+    const name = rawFinalNames[i]!;
+    const skipDiskCheck = overwriteFileIndices.has(i) || overwriteDirByIndex.has(i);
+    reservedNames.push(
+      await reserveFinalPathAsync(name, used, skipDiskCheck ? async () => false : exists),
+    );
   }
-  return reservedNames;
+  return { finalNames: reservedNames, overwriteFileIndices, overwriteDirByIndex };
 }
 
 async function reserveFinalPathAsync(

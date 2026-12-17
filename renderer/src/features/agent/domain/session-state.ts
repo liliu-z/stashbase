@@ -24,12 +24,22 @@ export const MAX_QUEUED_PROMPTS = 20;
  *  word an unnamed document takes, so nothing unnamed reads as an action. */
 export const UNTITLED_CHAT_TITLE = 'Untitled';
 
+/** Temporary retry state reported by a runtime while recovering a failed
+ *  model request inside an active turn. Never persisted into transcript history. */
+export interface AgentTurnRetryStatus {
+  message?: string | undefined;
+  attempt?: number | undefined;
+  maxAttempts?: number | undefined;
+  nextAt?: number | undefined;
+}
+
 /** The turn the runtime is streaming right now. A turn exists only while the
  *  connection is live, which is why it lives inside that member. */
 export interface AgentActiveTurn {
   /** Transcript id of the user block this turn answers, when it has one. A
    *  turn the runtime opened by itself answers no particular prompt. */
   promptBlockId: string | null;
+  retry?: AgentTurnRetryStatus | undefined;
 }
 
 /** Where the conversation's transport stands. Every member carries exactly
@@ -204,6 +214,15 @@ type AgentSessionStateEvent =
       error: string | null;
     }
   | { kind: 'turn-started' }
+  | { kind: 'turn-status'; state: 'active' }
+  | {
+      kind: 'turn-status';
+      state: 'retrying';
+      message?: string;
+      attempt?: number;
+      maxAttempts?: number;
+      nextAt?: number;
+    }
   | {
       kind: 'tool-started';
       id: string;
@@ -229,6 +248,7 @@ type AgentSessionStateEvent =
       kind: 'turn-changed';
       turnId: string;
       files: readonly AgentTurnChangedFile[];
+      incomplete?: true;
     }
   | {
       kind: 'permission-requested';
@@ -284,8 +304,8 @@ type AgentSessionLocalAction =
   | { kind: 'set-context-issue'; message: string | null }
   | { kind: 'request-composer-focus'; requested: boolean }
   | { kind: 'set-queue'; queue: AgentQueuedPrompt[] }
-  /** A follow-up left for the running turn; the draft it came from clears. */
-  | { kind: 'steer-sent'; prompt: AgentQueuedPrompt }
+  /** A follow-up left for the running turn; clears the composer unless taken from the queue. */
+  | { kind: 'steer-sent'; prompt: AgentQueuedPrompt; fromQueue?: true }
   /** The runtime took it: it becomes a user message here, mid-turn. */
   | { kind: 'steer-taken'; id: string; blockId: string; at: number }
   /** The runtime did not take it, so it goes next instead. */
@@ -305,6 +325,7 @@ type AgentSessionLocalAction =
       toolUseId: string;
       allow: boolean;
       answers?: Record<string, string> | undefined;
+      switchToTurbo?: boolean | undefined;
     }
   | { kind: 'append-notice'; id: string; message: string }
   | {

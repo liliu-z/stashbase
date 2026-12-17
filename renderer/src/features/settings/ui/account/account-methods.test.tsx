@@ -94,7 +94,7 @@ it.each(['false', 'reject'])(
     expect(open).toHaveBeenLastCalledWith('https://accounts.example/link');
     // The code is spent, so stopping starts over from a new one, once the
     // resend cooldown allows.
-    await user.click(screen.getByRole('button', { name: 'Stop waiting' }));
+    await user.click(screen.getByRole('button', { name: 'Cancel' }));
     expect(await screen.findByRole('button', { name: /^Send code in \d+s$/ })).not.toBeNull();
     expect(screen.queryByText('Finish signing in to StashBase in your browser.')).toBeNull();
   },

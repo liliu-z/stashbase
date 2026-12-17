@@ -1,8 +1,7 @@
 import { vi } from 'vite-plus/test';
 
 import type { AppDependencies } from '@/app/dependencies';
-import type { GalleryPort } from '@/features/gallery/public';
-import type { OnboardingPort } from '@/features/onboarding/public';
+import type { TemplatesPort } from '@/features/templates/public';
 
 import { agentCatalogPort, agentContextPort, agentSessionPort } from './agent';
 import { documentsApi } from './documents';
@@ -12,50 +11,11 @@ import { accountPort, agentRuntimePort, appearancePort, mcpAccessPort } from './
 import { folderPicker, workspaceAdapters } from './workspace';
 
 /** The shop's port. The index answers null by default, so a test that does not
- *  care about the gallery still renders the bundled snapshot rather than an
+ *  care about templates still renders the bundled snapshot rather than an
  *  empty shelf. */
-export function galleryPort(overrides: Partial<GalleryPort> = {}): GalleryPort {
+export function templatesPort(overrides: Partial<TemplatesPort> = {}): TemplatesPort {
   return {
     loadIndex: vi.fn(async () => null),
-    ...overrides,
-  };
-}
-
-export function onboardingPort(overrides: Partial<OnboardingPort> = {}): OnboardingPort {
-  return {
-    load: vi.fn(async () => ({
-      completed: true,
-      skipped: false,
-      step: 'welcome' as const,
-      interests: [],
-      otherInterest: '',
-      goals: [],
-      selectedTemplateIds: [],
-      workspaceName: 'My Workspace',
-      updatedAt: null,
-    })),
-    save: vi.fn(async (update) => ({
-      completed: update.completed ?? true,
-      skipped: update.skipped ?? false,
-      step: update.step ?? ('welcome' as const),
-      interests: update.interests ?? [],
-      otherInterest: update.otherInterest ?? '',
-      goals: update.goals ?? [],
-      selectedTemplateIds: update.selectedTemplateIds ?? [],
-      workspaceName: update.workspaceName ?? 'My Workspace',
-      updatedAt: '2026-12-09T00:00:00.000Z',
-    })),
-    location: vi.fn(async () => '/home/person/Documents/StashBase'),
-    folderNameIssue: (name: string) => (name.includes('/') ? 'name cannot contain slashes' : null),
-    createWorkspace: vi.fn<OnboardingPort['createWorkspace']>(async (input) => ({
-      path: `${input.location}/${input.workspaceName}`,
-      workspaceName: input.workspaceName,
-      copiedTemplates: input.templates.map((template) => ({
-        id: template.id,
-        name: template.name,
-        relativePath: input.templates.length > 1 ? template.name : '',
-      })),
-    })),
     ...overrides,
   };
 }
@@ -74,8 +34,7 @@ export function appDependencies(overrides: Partial<AppDependencies> = {}): AppDe
       session: agentSessionPort().port,
     },
     documents: documentsApi(),
-    gallery: galleryPort(),
-    onboarding: onboardingPort(),
+    templates: templatesPort(),
     project: { api: adapters.project, folderPicker: folderPicker(), lifecycle: adapters.lifecycle },
     preparation: { controlApi: preparationControlApi(), statusApi: preparationStatusApi() },
     retrieval: {
@@ -87,7 +46,7 @@ export function appDependencies(overrides: Partial<AppDependencies> = {}): AppDe
       agentRuntimeApi: agentRuntimePort(),
       appearanceApi: appearancePort(),
       setAppearance: async () => undefined,
-      systemTextApi: { listFonts: async () => [], spellcheckLanguages: async () => [] },
+      systemTextApi: { spellcheckLanguages: async () => [] },
       telemetryApi: {
         load: async () => ({ enabled: true, available: false }),
         update: async (change) => ({

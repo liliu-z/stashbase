@@ -7,7 +7,12 @@ export type AgentUsageEvent =
       turn_id?: string;
       runtime: AgentId;
       outcome: 'success' | 'failed' | 'cancelled' | 'blocked' | 'interrupted';
-      reason?: 'context_invalid' | 'connection_lost';
+      reason?:
+        | 'context_invalid'
+        | 'context_stale'
+        | 'skill_unavailable'
+        | 'disconnected'
+        | 'connection_lost';
       duration: 'under_10s' | '10s_to_60s' | '1m_to_5m' | 'over_5m';
     };
 
@@ -24,7 +29,12 @@ export function createAgentUsage(
   let turnRuntime: AgentId | null = null;
   const finish = (
     outcome: 'success' | 'failed' | 'cancelled' | 'blocked' | 'interrupted',
-    reason?: 'context_invalid' | 'connection_lost',
+    reason?:
+      | 'context_invalid'
+      | 'context_stale'
+      | 'skill_unavailable'
+      | 'disconnected'
+      | 'connection_lost',
   ) => {
     if (startedAt === null || turnRuntime === null) return;
     const elapsed = now() - startedAt;

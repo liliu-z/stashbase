@@ -17,15 +17,35 @@ describe('index warning notice', () => {
 });
 
 describe('preparation readiness line', () => {
-  it('prioritises failures before preparation progress', () => {
-    expect(preparationReadinessLine({ cancelled: 2, failed: 1, pending: 3 }, 9)).toMatchObject({
-      detail: '1 failed · 2 cancelled. Open a file to retry it.',
-      title: 'Some files could not be prepared for search.',
-    });
-    expect(preparationReadinessLine({ cancelled: 0, failed: 0, pending: 1 }, 1)).toMatchObject({
-      detail: '1 file ready to search. 1 still being prepared.',
+  it('stays quiet for internal extraction progress, failures, and resource pauses', () => {
+    expect(preparationReadinessLine({ cancelled: 2, failed: 1, pending: 3 }, 9)).toBeNull();
+    expect(preparationReadinessLine({ cancelled: 0, failed: 0, pending: 1 }, 1)).toBeNull();
+    expect(preparationReadinessLine({ cancelled: 0, failed: 0, pending: 0 }, 4)).toBeNull();
+    expect(
+      preparationReadinessLine({ cancelled: 0, failed: 0, pending: 0 }, 10, {
+        reason: 'cache_budget',
+        remainingCount: 30,
+      }),
+    ).toBeNull();
+    expect(
+      preparationReadinessLine({ cancelled: 0, failed: 0, pending: 0 }, 10, {
+        reason: 'disk_full',
+        remainingCount: 12,
+      }),
+    ).toBeNull();
+  });
+
+  it('offers a Prepare all recovery action only when the reader explicitly skipped a large queue', () => {
+    expect(
+      preparationReadinessLine({ cancelled: 0, failed: 0, pending: 0 }, 10, {
+        reason: 'on_demand_skipped',
+        remainingCount: 1420,
+      }),
+    ).toMatchObject({
+      actionLabel: 'Prepare all',
+      detail: '1,420 PDF and Word files are only prepared when opened.',
+      title: 'Background preparation skipped',
       tone: 'progress',
     });
-    expect(preparationReadinessLine({ cancelled: 0, failed: 0, pending: 0 }, 4)).toBeNull();
   });
 });

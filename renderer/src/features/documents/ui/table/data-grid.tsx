@@ -6,6 +6,7 @@
  * letters. The reader selects cells, rows, or columns with the pointer or the
  * keyboard, copies them, and can hand them to the Agent.
  */
+
 import {
   useEffect,
   useId,
@@ -17,13 +18,13 @@ import {
 } from 'react';
 
 import {
-  columnLabel,
   looksNumeric,
   rangeContains,
   type TableOrigin,
   type TableRange,
 } from '@/features/documents/domain/table';
 import { cn } from '@/lib/utils';
+import { columnLabel } from '@/shared/domain/spreadsheet';
 
 import { ROW_HEIGHT, rowHeaderWidth, scrollToCell, verticalScale, visibleWindow } from './geometry';
 import { TableFooter } from './table-footer';
@@ -35,14 +36,17 @@ export interface DataGridProps {
   columnCount: number;
   /** The selection as the Agent should read it. */
   describe(range: TableRange, rows: TableRows): string;
+  /** Optional cell to select and scroll into view (e.g. from search navigation). */
+  focusCell?: { column: number; nonce: number; row: number } | null | undefined;
   formula?: ((row: number, column: number) => string | undefined) | undefined;
+  pagedColumns?: boolean;
   /** The first row names the columns and stays in view. */
   header?: boolean | undefined;
   label: string;
   onAskAgent?: ((text: string) => void) | undefined;
-  onVisibleRows?: ((first: number, last: number) => void) | undefined;
+  onVisibleRows?: ((first: number, last: number, left: number, right: number) => void) | undefined;
   origin: TableOrigin;
-  readRows(top: number, bottom: number, signal: AbortSignal): Promise<TableRows>;
+  readRows(top: number, bottom: number, signal: AbortSignal, range: TableRange): Promise<TableRows>;
   /** A row's values, or undefined while its page is loading. */
   row(index: number): readonly string[] | undefined;
   rowCount: number;
@@ -50,6 +54,13 @@ export interface DataGridProps {
   sample: TableRows;
   /** What the footer says while nothing is selected. */
   status: ReactNode;
+}
+
+function hasCells(row: readonly string[], range: TableRange) {
+  for (let column = range.left; column <= range.right; column++) {
+    if (row[column] === undefined) return false;
+  }
+  return true;
 }
 
 const headerCell =
@@ -60,7 +71,14 @@ export function DataGrid(props: DataGridProps) {
   const id = useId();
   const scrollerRef = useRef<HTMLDivElement | null>(null);
   const draggingRef = useRef<'cells' | 'columns' | 'rows' | null>(null);
+  const pendingScrollRef = useRef<{ left: number; top: number } | null>(null);
+  const scrollRafRef = useRef<number | null>(null);
   const [scroll, setScroll] = useState({ left: 0, top: 0 });
+  useEffect(() => {
+    return () => {
+      if (scrollRafRef.current !== null) cancelAnimationFrame(scrollRafRef.current);
+    };
+  }, []);
   const [viewport, setViewport] = useState({ height: 600, width: 900 });
   const selection = useGridSelection(rowCount, columnCount);
   const actions = useTableActions({
@@ -96,8 +114,9 @@ export function DataGrid(props: DataGridProps) {
   const { onVisibleRows } = props;
 
   useEffect(() => {
-    if (view.rows.last >= view.rows.first) onVisibleRows?.(view.rows.first, view.rows.last);
-  }, [onVisibleRows, view.rows.first, view.rows.last]);
+    if (view.rows.last >= view.rows.first)
+      onVisibleRows?.(view.rows.first, view.rows.last, view.columns.first, view.columns.last);
+  }, [onVisibleRows, view.rows.first, view.rows.last, view.columns.first, view.columns.last]);
 
   useEffect(() => {
     const scroller = scrollerRef.current;
@@ -114,9 +133,25 @@ export function DataGrid(props: DataGridProps) {
     const scroller = scrollerRef.current;
     if (!scroller) return;
     const next = scrollToCell({ ...geometry, column: target.column, row: target.row });
-    scroller.scrollTop = scale.toScroll(next.top);
+    const nextTop = scale.toScroll(next.top);
+    scroller.scrollTop = nextTop;
     scroller.scrollLeft = next.left;
+    setScroll({ left: next.left, top: nextTop });
   };
+  const revealRef = useRef(reveal);
+  revealRef.current = reveal;
+  const focusCell = props.focusCell;
+  const moveSelection = selection.move;
+
+  useEffect(() => {
+    if (!focusCell || rowCount === 0 || columnCount === 0) return;
+    const clamped = {
+      column: Math.max(0, Math.min(focusCell.column, columnCount - 1)),
+      row: Math.max(0, Math.min(focusCell.row, rowCount - 1)),
+    };
+    moveSelection(clamped, false);
+    revealRef.current(clamped);
+  }, [columnCount, focusCell, moveSelection, rowCount]);
 
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     const command = event.metaKey || event.ctrlKey;
@@ -169,7 +204,7 @@ export function DataGrid(props: DataGridProps) {
     const rows: (readonly string[])[] = [];
     for (let index = range.top; index <= range.bottom; index += 1) {
       const values = row(index);
-      if (!values) {
+      if (!values || (props.pagedColumns && !hasCells(values, range))) {
         void actions.copy();
         return;
       }
@@ -281,7 +316,24 @@ export function DataGrid(props: DataGridProps) {
         }}
         onScroll={(event) => {
           const target = event.currentTarget;
-          setScroll({ left: target.scrollLeft, top: target.scrollTop });
+          const next = { left: target.scrollLeft, top: target.scrollTop };
+          if (scrollRafRef.current === null) {
+            pendingScrollRef.current = null;
+            setScroll((current) =>
+              current.left === next.left && current.top === next.top ? current : next,
+            );
+            scrollRafRef.current = requestAnimationFrame(() => {
+              scrollRafRef.current = null;
+              const trailing = pendingScrollRef.current;
+              pendingScrollRef.current = null;
+              if (!trailing) return;
+              setScroll((current) =>
+                current.left === trailing.left && current.top === trailing.top ? current : trailing,
+              );
+            });
+          } else {
+            pendingScrollRef.current = next;
+          }
         }}
         ref={scrollerRef}
         role="grid"

@@ -72,7 +72,6 @@ describe('document source queries', () => {
 
   it('keys DOCX conversion by the source version inside its document scope', async () => {
     const resource = {
-      fallbackUrl: 'http://127.0.0.1/asset-derived/report.docx?v=v2',
       kind: 'docx' as const,
       url: 'http://127.0.0.1/asset/report.docx?v=v2',
       version: 'v2',
@@ -131,5 +130,26 @@ describe('document source queries', () => {
     expect(
       queryClient.getQueryState(['workspace', 'folder', '/project/notes', 'files'])?.isInvalidated,
     ).toBe(false);
+  });
+
+  it('invalidates open documents inside replaced folder prefixes without touching sibling folders', () => {
+    const queryClient = createTestQueryClient();
+    const nested = {
+      ...scope,
+      id: 'tab-nested',
+      source: { folderPath: '/project/notes', path: 'pack/sub/doc.md' },
+    };
+    const sibling = {
+      ...scope,
+      id: 'tab-sibling',
+      source: { folderPath: '/project/notes', path: 'pack-2/doc.md' },
+    };
+    queryClient.setQueryData(documentQueryKeys.source(nested), { content: 'old', version: 'v1' });
+    queryClient.setQueryData(documentQueryKeys.source(sibling), { content: 'stay', version: 'v1' });
+
+    refreshDocumentSources(queryClient, [], [{ folderPath: '/project/notes', prefix: 'pack' }]);
+
+    expect(queryClient.getQueryState(documentQueryKeys.source(nested))?.isInvalidated).toBe(true);
+    expect(queryClient.getQueryState(documentQueryKeys.source(sibling))?.isInvalidated).toBe(false);
   });
 });

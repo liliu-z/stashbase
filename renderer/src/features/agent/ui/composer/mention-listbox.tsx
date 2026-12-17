@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react';
 
 import { CommandItem, CommandList } from '@/components/ui/command-menu';
+import { Elevated } from '@/components/ui/elevated';
 import { useShape } from '@/lib/shape-context';
 import { cn } from '@/lib/utils';
 
@@ -62,11 +63,10 @@ export function MentionListbox({
 }) {
   const shape = useShape();
   return (
-    <div
-      className={cn(
-        'absolute inset-x-0 bottom-full z-20 mb-2 border border-border bg-surface-3 p-1 shadow-surface-3',
-        shape.container,
-      )}
+    <Elevated
+      className={cn('absolute inset-x-0 bottom-full z-20 mb-2 p-1', shape.container)}
+      offset={2}
+      shadowLevel={3}
     >
       {rows.length > 0 && (
         <CommandList
@@ -104,6 +104,6 @@ export function MentionListbox({
         </CommandList>
       )}
       {notice}
-    </div>
+    </Elevated>
   );
 }

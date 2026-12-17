@@ -2,16 +2,15 @@ import { act, cleanup, renderHook, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vite-plus/test';
 
 import { ProjectError, ProjectImportError } from '@/features/workspace/application/ports';
-import { folderPicker, githubImportApi, projectLifecycle } from '@/test/fakes/workspace';
+import { folderPicker, createProjectApi, projectLifecycle } from '@/test/fakes/workspace';
 import { createTestQueryClient, queryWrapper } from '@/test/query';
 
 import { useProjectEntry } from './use-project-entry';
 
 afterEach(cleanup);
-const source = { id: 'notes', name: 'Notes', repo: 'https://github.com/owner/notes' };
 const HOME = '/home/person/Documents/StashBase';
 function setup(
-  run = vi.fn(async () => '/home/Notes'),
+  create = vi.fn(async (name: string, location: string) => `${location}/${name}`),
   enterFolder = vi.fn(async (_path: string) => {}),
   chooseFolder: ReturnType<typeof folderPicker>['chooseFolder'] = vi.fn(async () => ({
     status: 'cancelled' as const,
@@ -22,192 +21,165 @@ function setup(
       useProjectEntry(
         folderPicker({ chooseFolder }),
         projectLifecycle({ enterFolder }),
-        githubImportApi({ run }),
+        createProjectApi({ create }),
       ),
     { wrapper: queryWrapper(createTestQueryClient()) },
   );
-  return { ...hook, run, enterFolder, chooseFolder };
+  return { ...hook, create, enterFolder, chooseFolder };
 }
 
-/** Opens a Gallery copy and waits until it can be confirmed: the location
- *  the copy goes to arrives from the server. */
-async function openCopy(result: { current: ReturnType<typeof useProjectEntry> }, from = source) {
-  act(() => result.current.copy(from));
-  await waitFor(() => expect(result.current.importDialog.request.canSubmit).toBe(true));
+async function openCreateWithName(
+  result: { current: ReturnType<typeof useProjectEntry> },
+  name = 'Notes',
+) {
+  act(() => result.current.create());
+  await waitFor(() => expect(result.current.createDialog.request.location).toBe(HOME));
+  act(() => result.current.createDialog.request.setFolderName(name));
+  await waitFor(() => expect(result.current.createDialog.request.canSubmit).toBe(true));
 }
 
 describe('shared project entry', () => {
-  it('waits for the reader to confirm a Gallery copy and creates it where they chose', async () => {
+  it('creates a starter project with optional modules at the chosen location and enters it', async () => {
     const chooseFolder = vi.fn(async () => ({
       folderPath: '/Users/me/Projects',
       status: 'selected' as const,
     }));
-    const { result, run } = setup(undefined, undefined, chooseFolder);
-    await openCopy(result);
-    const request = () => result.current.importDialog.request;
-    expect(run).not.toHaveBeenCalled();
-    expect(request().source).toBe('Notes');
-    expect(request().location).toBe(HOME);
+    const { result, create, enterFolder } = setup(undefined, undefined, chooseFolder);
+    act(() => result.current.createWithModules(['paper-wiki'], 'Weekly Notes'));
+    expect(result.current.createDialog.open).toBe(true);
+    await waitFor(() => expect(result.current.createDialog.request.location).toBe(HOME));
 
-    act(() => request().chooseLocation());
-    await waitFor(() => expect(request().location).toBe('/Users/me/Projects'));
+    act(() => result.current.createDialog.request.chooseLocation());
+    await waitFor(() =>
+      expect(result.current.createDialog.request.location).toBe('/Users/me/Projects'),
+    );
     expect(chooseFolder).toHaveBeenCalledWith({ defaultPath: HOME });
-    act(() => request().submit());
-    await waitFor(() => expect(result.current.importDialog.open).toBe(false));
-    expect(run).toHaveBeenCalledWith(
-      source.repo,
-      'Notes',
+
+    act(() => result.current.createDialog.request.submit());
+    await waitFor(() => expect(result.current.createDialog.open).toBe(false));
+    expect(create).toHaveBeenCalledWith(
+      'Weekly Notes',
       '/Users/me/Projects',
       expect.any(AbortSignal),
-      source.id,
+      ['paper-wiki'],
+    );
+    expect(enterFolder).toHaveBeenCalledWith(
+      '/Users/me/Projects/Weekly Notes',
+      expect.any(AbortSignal),
     );
   });
 
-  it('retains a completed copy and retries entry without cloning again', async () => {
+  it('retains a completed project and retries entry without creating again', async () => {
     const enter = vi
       .fn()
       .mockRejectedValueOnce(new ProjectError('unavailable', 'window failed'))
       .mockResolvedValue(undefined);
-    const { result, run } = setup(undefined, enter);
-    await openCopy(result);
+    const { result, create } = setup(undefined, enter);
+    await openCreateWithName(result);
     act(() => {
-      result.current.importDialog.request.submit();
-      result.current.importDialog.request.submit();
-      result.current.copy(source);
+      result.current.createDialog.request.submit();
+      result.current.createDialog.request.submit();
       result.current.open();
     });
     await waitFor(() => expect(result.current.isPending).toBe(false));
-    expect(result.current.importDialog.request.retainedPath).toBe('/home/Notes');
-    expect(result.current.importDialog.open).toBe(true);
-    act(() => result.current.importDialog.request.submit());
-    await waitFor(() => expect(result.current.importDialog.open).toBe(false));
-    expect(run).toHaveBeenCalledTimes(1);
+    expect(result.current.createDialog.request.retainedPath).toBe(`${HOME}/Notes`);
+    expect(result.current.createDialog.open).toBe(true);
+    act(() => result.current.createDialog.request.submit());
+    await waitFor(() => expect(result.current.createDialog.open).toBe(false));
+    expect(create).toHaveBeenCalledTimes(1);
     expect(enter).toHaveBeenCalledTimes(2);
   });
 
-  it('offers an explicit existing folder without assuming it is the requested repository', async () => {
-    const run = vi.fn(async () => {
+  it('offers an explicit existing folder on conflict and opens it when chosen', async () => {
+    const create = vi.fn(async () => {
       throw new ProjectImportError('Destination exists', 'conflict', {
-        path: '/home/Notes',
+        path: `${HOME}/Notes`,
         directory: true,
       });
     });
-    const { result, enterFolder } = setup(run);
-    await openCopy(result);
-    act(() => result.current.importDialog.request.submit());
+    const { result, enterFolder } = setup(create);
+    await openCreateWithName(result);
+    act(() => result.current.createDialog.request.submit());
     await waitFor(() =>
-      expect(result.current.importDialog.request.existingPath).toBe('/home/Notes'),
+      expect(result.current.createDialog.request.existingPath).toBe(`${HOME}/Notes`),
     );
     expect(enterFolder).not.toHaveBeenCalled();
-    act(() => result.current.importDialog.request.openExisting());
+    act(() => result.current.createDialog.request.openExisting());
     await waitFor(() =>
-      expect(enterFolder).toHaveBeenCalledWith('/home/Notes', expect.any(AbortSignal)),
+      expect(enterFolder).toHaveBeenCalledWith(`${HOME}/Notes`, expect.any(AbortSignal)),
     );
-    expect(run).toHaveBeenCalledTimes(1);
+    expect(create).toHaveBeenCalledTimes(1);
   });
 
   it('requires another name for a file conflict and retains edited input for retry', async () => {
-    const run = vi
+    const create = vi
       .fn()
       .mockRejectedValueOnce(
         new ProjectImportError('Destination exists', 'conflict', {
-          path: '/home/Notes',
+          path: `${HOME}/Notes`,
           directory: false,
         }),
       )
-      .mockResolvedValue('/home/Other');
-    const { result } = setup(run);
-    await openCopy(result);
-    act(() => result.current.importDialog.request.submit());
-    await waitFor(() => expect(run).toHaveBeenCalledOnce());
+      .mockResolvedValue(`${HOME}/Other`);
+    const { result } = setup(create);
+    await openCreateWithName(result);
+    act(() => result.current.createDialog.request.submit());
+    await waitFor(() => expect(create).toHaveBeenCalledOnce());
     await waitFor(() => expect(result.current.isPending).toBe(false));
-    expect(result.current.importDialog.request.existingPath).toBeNull();
-    act(() => result.current.importDialog.request.setFolderName('Other'));
-    act(() => result.current.importDialog.request.submit());
+    expect(result.current.createDialog.request.existingPath).toBeNull();
+    act(() => result.current.createDialog.request.setFolderName('Other'));
+    act(() => result.current.createDialog.request.submit());
     await waitFor(() =>
-      expect(run).toHaveBeenLastCalledWith(
-        source.repo,
-        'Other',
-        HOME,
-        expect.any(AbortSignal),
-        source.id,
-      ),
+      expect(create).toHaveBeenLastCalledWith('Other', HOME, expect.any(AbortSignal)),
     );
   });
 
-  it('cancels without opening a late successful copy and keeps it for the next attempt', async () => {
+  it('cancels without opening a late created project and retains it for retry', async () => {
     let finish!: (path: string) => void;
-    const run = vi.fn(
+    const create = vi.fn(
       () =>
         new Promise<string>((resolve) => {
           finish = resolve;
         }),
     );
-    const { result, enterFolder } = setup(run);
-    await openCopy(result);
-    act(() => result.current.importDialog.request.submit());
-    act(() => result.current.importDialog.close());
-    await act(async () => finish('/home/Notes'));
+    const { result, enterFolder } = setup(create);
+    await openCreateWithName(result);
+    act(() => result.current.createDialog.request.submit());
+    act(() => result.current.createDialog.close());
+    await act(async () => finish(`${HOME}/Notes`));
     expect(enterFolder).not.toHaveBeenCalled();
     expect(result.current.failure).toBeNull();
-    act(() => result.current.copy(source));
-    expect(result.current.importDialog.request.retainedPath).toBe('/home/Notes');
-    act(() => result.current.importDialog.request.submit());
+    act(() => result.current.create());
+    expect(result.current.createDialog.request.retainedPath).toBe(`${HOME}/Notes`);
+    act(() => result.current.createDialog.request.submit());
     await waitFor(() => expect(enterFolder).toHaveBeenCalledOnce());
-    expect(run).toHaveBeenCalledOnce();
+    expect(create).toHaveBeenCalledOnce();
   });
 
-  it('resolves an unknown receipt before allowing a different copy', async () => {
-    const run = vi
-      .fn()
-      .mockRejectedValueOnce(new ProjectImportError('Check result', 'unknown'))
-      .mockResolvedValue('/home/Notes');
-    const { result } = setup(run);
-    await openCopy(result);
-    act(() => result.current.importDialog.request.submit());
-    await waitFor(() => expect(run).toHaveBeenCalledOnce());
-    await waitFor(() => expect(result.current.isPending).toBe(false));
-    act(() => {
-      result.current.importDialog.request.setFolderName('Other');
-      result.current.copy({ name: 'Elsewhere', repo: 'https://github.com/owner/elsewhere' });
+  it('surfaces retained paths on failed project creation and blocks blind same-name retry until changed', async () => {
+    const create = vi.fn(async () => {
+      throw new ProjectImportError(
+        'Some files were kept after project creation failed.',
+        'retained',
+        null,
+        `${HOME}/Weekly Notes`,
+      );
     });
-    expect(result.current.importDialog.request.folderName).toBe('Notes');
-    expect(run).toHaveBeenCalledOnce();
-    act(() => result.current.importDialog.request.submit());
-    await waitFor(() => expect(result.current.importDialog.open).toBe(false));
-    expect(run).toHaveBeenLastCalledWith(
-      source.repo,
-      'Notes',
-      HOME,
-      expect.any(AbortSignal),
-      source.id,
-    );
-  });
+    const { result } = setup(create);
+    await openCreateWithName(result, 'Weekly Notes');
+    act(() => result.current.createDialog.request.submit());
 
-  it('creates a starter project through the shared name/location dialog and enters it', async () => {
-    const create = vi.fn(async (name: string, location: string) => `${location}/${name}`);
-    const enterFolder = vi.fn(async (_path: string) => {});
-    const hook = renderHook(
-      () =>
-        useProjectEntry(
-          folderPicker(),
-          projectLifecycle({ enterFolder }),
-          githubImportApi({ create }),
-        ),
-      { wrapper: queryWrapper(createTestQueryClient()) },
+    await waitFor(() =>
+      expect(result.current.createDialog.request.failure?.message).toContain(
+        `${HOME}/Weekly Notes`,
+      ),
     );
-    act(() => hook.result.current.create());
-    expect(hook.result.current.importDialog.open).toBe(true);
-    expect(hook.result.current.importDialog.request.mode).toBe('create');
-    await waitFor(() => expect(hook.result.current.importDialog.request.location).toBe(HOME));
-    expect(hook.result.current.importDialog.request.canSubmit).toBe(false);
+    expect(result.current.createDialog.request.existingPath).toBe(`${HOME}/Weekly Notes`);
+    expect(result.current.createDialog.request.canSubmit).toBe(false);
 
-    act(() => hook.result.current.importDialog.request.setFolderName('Weekly Notes'));
-    expect(hook.result.current.importDialog.request.canSubmit).toBe(true);
-    act(() => hook.result.current.importDialog.request.submit());
-    await waitFor(() => expect(hook.result.current.importDialog.open).toBe(false));
-    expect(create).toHaveBeenCalledWith('Weekly Notes', HOME, expect.any(AbortSignal));
-    expect(enterFolder).toHaveBeenCalledWith(`${HOME}/Weekly Notes`, expect.any(AbortSignal));
+    act(() => result.current.createDialog.request.setFolderName('Weekly Notes 2'));
+    expect(result.current.createDialog.request.canSubmit).toBe(true);
+    expect(result.current.createDialog.request.existingPath).toBeNull();
   });
 
   it('treats native cancellation as no entry and shares the entry command with Recent', async () => {
@@ -243,7 +215,7 @@ describe('shared project entry', () => {
         useProjectEntry(
           folderPicker({ resolveDroppedFolder }),
           projectLifecycle({ enterFolder }),
-          githubImportApi(),
+          createProjectApi(),
         ),
       { wrapper: queryWrapper(createTestQueryClient()) },
     );
@@ -292,7 +264,7 @@ describe('shared project entry', () => {
             })),
           }),
           projectLifecycle({ enterFolder }),
-          githubImportApi(),
+          createProjectApi(),
           { inspectFolder },
           (event) => scopeEvents.push(event),
         ),
@@ -304,7 +276,6 @@ describe('shared project entry', () => {
     expect(result.current.folderWarningDialog.warning).toEqual({ kind: 'broad-root' });
     expect(enterFolder).not.toHaveBeenCalled();
 
-    // Choosing another folder closes the warning, re-opens the picker, and enters cleanly.
     act(() => result.current.folderWarningDialog.chooseAnother());
     await waitFor(() => {
       expect(enterFolder).toHaveBeenCalledWith(
@@ -314,7 +285,6 @@ describe('shared project entry', () => {
       expect(result.current.folderWarningDialog.open).toBe(false);
     });
 
-    // Opening a large folder pauses until Open anyway, which bypasses re-inspection.
     act(() => result.current.open());
     await waitFor(() => expect(result.current.folderWarningDialog.open).toBe(true));
     expect(result.current.folderWarningDialog.warning).toEqual({
@@ -328,7 +298,6 @@ describe('shared project entry', () => {
       expect(result.current.folderWarningDialog.open).toBe(false);
     });
 
-    // Inspection errors fail open so advisory checks never block a legitimate folder open.
     act(() => result.current.openDropped([new File([], 'Unchecked')]));
     await waitFor(() =>
       expect(enterFolder).toHaveBeenCalledWith('/home/person/Unchecked', expect.any(AbortSignal)),

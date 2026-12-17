@@ -2,8 +2,8 @@
 
 Packaged desktop builds and source runs (including `pnpm dev` and `pnpm start`)
 send product activity and detailed error diagnostics to
-PostHog by default. Successful Gallery copies also send anonymous completion
-reports to StashBase's download counter (see [Gallery download counts](#gallery-download-counts)).
+PostHog by default. Successful template copies also send anonymous completion
+reports to StashBase's download counter (see [Template download counts](#template-download-counts)).
 **Settings → General → Privacy → Share usage statistics** controls all three. All features remain available when collection is off. Automated
 tests, explicitly suppressed runs and builds without a destination do not send. Website activity is outside
 this desktop collection.
@@ -28,7 +28,7 @@ installation identity.
 
 ## Events and interpretation
 
-Schema version 9 carries an event UUID, occurrence time, app version, distribution, OS,
+Schema version 10 carries an event UUID, occurrence time, app version, distribution, OS,
 installation ID, anonymous ID, installation first-observed time, and, when signed
 in, the account ID. Active work also establishes a session ID shared across
 windows; 30 minutes without reported activity starts another session. The first
@@ -55,7 +55,9 @@ in provider history; absence is not evidence of source use.
 | `agent_turn_started` | Submission preparation, or first host acceptance when the submission report is missing | `runtime`, random `turn_id`, `source`: renderer / host |
 | `agent_turn_stage` | Host observes a significant execution boundary | `runtime`, `turn_id`, `stage`, per-turn `sequence`, bounded correlation context |
 | `agent_turn_finished` | Submission completes, fails, is blocked, cancelled or interrupted | `runtime`, `turn_id`, `outcome`, `source`, optional `reason`, last stage, sequence and observation times; duration only for an observed end; host-observed `tool_summary` when available |
-| `agent_permission_result` | StashBase Agent applies a local rule, completes an Auto review, or shows or receives an answer to an approval card | `turn_id`, `permission_mode`, fixed `decision` and optional `tool_operation` |
+| `agent_permission_result` | An Agent applies a local rule, refuses a protected operation, completes an Auto review, or shows/settles an approval card (including host-side sensitive-read approvals) | `runtime`, `turn_id`, `permission_mode`, fixed `decision` (distinguishing `card_allow`, `card_allow_session`, `card_switch_turbo`, `card_deny`, `card_cancelled`, `card_timeout`, `policy_deny`, `local_allow`), optional `reason` and optional `tool_operation` |
+| `agent_turn_friction` | Non-fatal in-turn user friction or upstream CLI protocol degradation | `runtime`, optional `turn_id`, fixed `kind` (`turn_retry`, `model_fallback`, `native_read_redirect`, `unsupported_protocol_call`, `user_input_unsupported`, `steer_deferred`), optional `attempt` and bounded `reason` |
+| `scheduled_task_run_result` | A scheduled or manual unattended task run completes, fails, is stopped, or is refused before starting | optional `runtime`, `trigger` (`schedule` / `manual`), `outcome` (`completed` / `failed` / `stopped` / `missed`), optional fixed `reason` and `elapsed_ms` |
 | `agent_model_call` | One observed hosted response or permission-review attempt settles | `turn_id`, accounting `call_id`, `attempt`, `purpose`, elapsed time, available HTTP status and token counts |
 | `agent_request_size_refused` | The local upload ceiling or gateway refuses a hosted request by size | `turn_id`, boundary, request byte count, and media part count and encoded bytes where available |
 | `agent_runtime_start_result` | One StashBase Agent/OpenCode startup attempt settles, including history and prewarm | `purpose`, `outcome`, `stage`, `attempt_id`, optional `retry_of`, `elapsed_ms`/`first_output_ms`, phase `timings`, runtime version and optional diagnostic |
@@ -64,10 +66,15 @@ in provider history; absence is not evidence of source use.
 | `agent_connection_reattached` | Host accepts a replacement transport and its replay cursor | `runtime`, available `turn_id`, old and new connection IDs and replay frame count |
 | `http_request_lifecycle` | Host observes a slow local JSON request or a response closing before completion | `request_id`, `state`: pending / finished / closed, `elapsed_ms`, `headers_sent`, optional `http_status`, method, route template and available host instance ID |
 | `document_write_result` | Versioned editor save settles | `outcome`; success includes `changed` |
-| `project_file_operation` | Shared project file read, write or edit settles | `operation`, `origin`, `outcome`, optional runtime and turn/request correlation; writes/edits include `operation_id`, temporary target identity/relation, failure classification and `diagnostic_id` when captured; successes include `changed` |
-| `write_diagnostic_delivery` | Restricted write attachment storage/delivery observation | `diagnostic_id`, `status`, `completeness`, occurrence count; no paths or content |
-| `account_login_started` | A browser sign-in flow starts | None |
-| `account_login_result` | Sign-in completes or fails | `outcome` |
+| `project_file_operation` | Shared project file operation (`read`, `write`, `edit`, `list`, `search`, `move` or `delete`) settles | `operation`, `origin`, `outcome`, optional runtime and turn/request correlation; write/edit successes include `changed` |
+| `project_folder_inventory` | Project reconcile completes on folder open or when preparation queues, pauses, evicts or records failures | `trigger`, sanitized `folder_path`, file/format counts, ready/queued/skipped counts, derived store bytes, free disk bytes, scan timings and up to 5 excluded-dir samples |
+| `preparation_wave_finished` | A folder's background preparation wave drains, pauses at a resource boundary, or is interrupted on close/shutdown | `wave_id`, sanitized `folder_path`, `trigger`, `outcome`, `batches_run`, per-format succeeded/failed counts, `failed_by_kind`, source and extracted byte totals, derived bytes, free disk bytes, wall/work/max timings, slowest file path and up to 5 failed path samples |
+| `project_search_observed` | Keyword search returns zero matches, skips unprepared PDF/DOCX files, or hits a search budget | `origin`, optional `runtime`/`turn_id`/`request_id`, sanitized `folder_path`/`path_prefix`, `elapsed_ms`, scanned/matched counts, `truncated_by`, `skipped_by_reason`, `skipped_other` and up to 5 skipped path samples; never records the search query |
+| `prepared_text_unavailable` | A PDF or DOCX read, chat attachment context probe, Claude native read redirect or DOCX preview encounters missing prepared text | `surface`, `format`, `reason`, optional `failure_kind`, `origin`, optional `runtime`/`turn_id`/`request_id`, sanitized `folder_path`/`file_path`, `enqueued_on_demand` |
+| `preparation_user_action` | Reader manually triggers Reprocess or resolves a large-queue preparation confirmation (`continue` / `defer`) | `action`, sanitized `folder_path`, optional `file_path`, `format`, `previous_state` and `remaining_count` |
+| `account_sign_in_prompt` | Sign-in modal is shown, skipped, or dismissed without signing in | `entry` (`launch` / `agent` / `sidebar` / `titlebar` / `settings` / `other`), `outcome` (`shown` / `skipped` / `dismissed`) |
+| `account_login_started` | A Google OAuth or email OTP sign-in flow starts | optional `method` (`google` / `email`), optional `entry` |
+| `account_login_result` | Google OAuth or email OTP sign-in completes, fails, is cancelled, or times out | `outcome`, optional `reason` (`user_cancelled` / `superseded` / `timeout`), optional `method` (`google` / `email`), optional `entry` |
 | `account_signed_out` | Local account is signed out | None |
 | `$identify` | Verified account links its preceding anonymous identity | `$anon_distinct_id` |
 | `billing_checkout_result` | Host obtains a verified Checkout page or fails | `outcome` |
@@ -75,8 +82,8 @@ in provider history; absence is not evidence of source use.
 | `subscription_observed` | Hosted API confirms subscription rights; unchanged polling is suppressed | bounded `plan`, `paid`, `cancel_at_period_end` |
 | `agent_setup_result` | Agent setup settles or connection fails | `runtime`, `stage`, `outcome`, optional failure stage and diagnostic |
 | `agent_setup_stage` | Discovery, installation, authentication or MCP stage starts or succeeds | `runtime`, `attempt_id`, `stage`, `outcome` |
-| `application_error` | Host, renderer, agent or native failure | `source`, `operation`, optional `runtime`, detailed `diagnostic`, `occurrences` |
-| `application_warning` | Operation degraded but continued, such as a saved file that could not be indexed, a refused (4xx) request, or an agent that is not ready | Same as `application_error` |
+| `application_error` | Unexpected host, renderer, agent or native failure (5xx, crashes, unrecoverable transport loss, tool timeouts/unknown errors) | `source`, `operation`, optional `runtime`, detailed `diagnostic`, `occurrences` |
+| `application_warning` | Expected refusal or degraded continuation, such as HTTP 4xx, quota/auth/version/size-limit turn refusals, expected tool rejections (`permission_denied`, `not_found`, `edit_mismatch`, etc.), recoverable disconnects, broken user media, or unreadable legacy encodings | Same as `application_error` |
 
 `app_active` and each document activity/format category are limited to once per UTC
 minute across windows. They are not heartbeats. Idle background processes,
@@ -96,14 +103,16 @@ keys, text, coordinates or document messages. Scripted DOM events, automatic
 page changes and background frames do not establish engagement. Browser-only
 development lacks this Electron bridge.
 
-`project_file_operation` measures the shared project operation boundary. A live
+`project_file_operation` measures the shared project operation boundary
+(`read`, `write`, `edit`, `list`, `search`, `move`, and `delete`). A live
 attributed Agent session supplies `origin: agent` and its runtime; otherwise the
 accepted transport supplies `mcp` or `http`. Successful writes/edits use the
 actual source transaction's `changed` result. An edit's internal read is not
-counted again. Paths, content and content hashes are absent. Native runtime
-filesystem operations and shell commands that bypass this boundary remain
-outside these file-operation counts. These operations describe workload and
-observed source changes; they do not establish human foreground activity.
+counted again, and cancelled searches do not emit a failure. Paths, content,
+content hashes and separate write-diagnostic attachments are absent. Native
+runtime filesystem operations and shell commands that bypass this boundary
+remain outside these file-operation counts. These operations describe workload
+and observed source changes; they do not establish human foreground activity.
 
 Runtime values are stashbase, claude, codex and antigravity. Outcomes are success, failed,
 cancelled or blocked; saves use conflict. Agent turns additionally use interrupted when execution continuity was lost without a confirmed result. Durations are under 10 seconds,
@@ -172,7 +181,7 @@ The waiting-ready stage cannot by itself distinguish module loading, OS scanning
 or another child-process stall.
 
 Allowance-query failures keep the local response status separate from the
-upstream status/request ID or original network cause. Daemon and agent startup
+upstream status/request ID or original network cause. Agent startup
 exit diagnostics retain a bounded stderr tail and available exit code/signal.
 OpenCode startup stages are `prepare`, `spawn`, `waiting_ready`, `ready`, and
 `cleanup` (retirement failed). Elapsed time covers preparation through settlement,
@@ -181,10 +190,7 @@ observed. Optional `timings` separates monotonic, rounded-millisecond
 `prepare_ms` (including private configuration/directories), `spawn_ms`,
 `ready_wait_ms` and `cleanup_ms`. Only entered phases are reported; old builds
 omit these measurements. The ready timeout begins after process creation, so
-total startup latency alone cannot identify a slow child. MFS timeout messages
-likewise retain preparation, spawn and readiness duration, plus `timer_lag_ms`
-for watchdog delivery after its deadline. Callback lateness identifies a delayed
-observation, not its OS-level cause.
+total startup latency alone cannot identify a slow child.
 Successful starts are retained as the latency denominator. A listening
 announcement confirms the expected local address, not usable models or completed
 work. Each physical retry has a new attempt ID and points to its failed attempt;
@@ -221,10 +227,19 @@ proximity alone does not establish their cause.
 An agent error immediately followed by an exit with the same explanation is
 one diagnostic with the original cause; both notifications still reach the UI.
 
-Tool failures report only fixed failure categories. Explicit codes and message
-prefixes, including bounded structured native error envelopes, are classified
-locally; tool output and document content are never included in those reports.
-Unrecognized failures stay `unknown`, and a tool failure alone is not a failed turn.
+Tool failures report only fixed failure categories (`not_found`,
+`permission_denied`, `invalid_arguments`, `timeout`, `path_rejected`,
+`edit_mismatch`, `edit_ambiguous`, `version_conflict`, `unsupported_file`,
+`conversion_unavailable`, `cancelled`, `command_failed`, or `unknown`). Explicit
+codes and message prefixes, including MCP JSON-RPC error wrappers and bounded
+structured native error envelopes, are classified locally; tool output and
+document content are never included in those reports. From schema 10, expected
+tool rejections (such as `permission_denied`, `not_found`, `edit_mismatch`,
+`conversion_unavailable`, `cancelled`, and `command_failed`) report as
+`application_warning`, reserving `application_error` for `timeout` and `unknown`
+failures; internal StashBase native-read redirects emit `agent_turn_friction`
+(`native_read_redirect`) instead of a tool error. Unrecognized failures stay
+`unknown`, and a tool failure alone is not a failed turn.
 
 An identical diagnostic is reported when first seen. Repeats within its window
 (one minute for errors, ten minutes for warnings) are counted locally and sent as
@@ -235,13 +250,15 @@ per window; an isolated one produces a single event with `occurrences = 1`.
 Counts not yet sent at shutdown join the delivery queue. Older builds omit
 `occurrences` and reported warnings as `application_error`.
 
-Native update checks classify recognized offline, network-change, suspended-network,
+Native update checks and downloads classify recognized offline, network-change, suspended-network,
 timeout, connection-reset/closed and DNS failures as warnings, including known GitHub latest-release error wrappers.
-Release XML contents do not determine severity. Their identical diagnostics use a one-hour window,
+Release XML contents do not determine severity. Check warnings share a one-hour aggregation window,
 since periodic checks are fifteen minutes apart. The first warning is immediate;
 later reports carry the repeat count. Identity, source version and diagnostic
-remain separate aggregation keys. Download/install failures and unexpected check
-failures retain error severity. Queued native reports preserve occurrence order,
+remain separate aggregation keys. Certificate, integrity, installation, and unexpected check/download
+failures retain error severity. Transient local network/proxy timeouts on `http.account` likewise report
+as warnings rather than `application_error`, while desktop relay and unexpected upstream 5xx stay errors.
+Queued native reports preserve occurrence order,
 and shutdown queues pending repeat counts; opt-out erases them.
 
 The scheduled-task clock asks the host for due tasks every minute. When the host
@@ -595,14 +612,14 @@ verification; local tests use replaced transport.
 
 `server/telemetry.ts` owns host identity, admission, session attribution, opt-out and
 transport. The desktop startup exception is owned by `server/server-start-telemetry.ts`;
-`server/telemetry-bootstrap.ts` shares only the initial anonymous seed without
+`server/telemetry-state.ts` shares only the initial anonymous seed without
 letting main write the host configuration. `server/telemetry-state.ts` validates
 persisted envelopes and maps them to the Capture API. The event allowlist is
 `shared/protocols/http/telemetry.ts`; renderer intake accepts only renderer-owned
 facts. Authentication and billing facts cannot be supplied by renderer event
 requests. No analytics SDK or remote configuration runs.
 
-`server/telemetry-destination.json` contains the public PostHog ingestion token
+`shared/telemetry-destination.json` contains the public PostHog ingestion token
 and host, never a Personal API key or secret. Forks should clear or replace it.
 Disable IP retention in the receiving project and choose its event retention
 period independently from the 30-day local delivery limit.
@@ -657,83 +674,9 @@ exited. Windows does not report process-group presence as if it were observed.
 Neither fact alone establishes the cause of a slow close. Returning activity,
 editing, and the next successful Agent turn remain separate measures of recovery.
 
-## Write failure diagnostics
+## Template download counts
 
-The same Privacy switch controls restricted write diagnostics. These attachments
-preserve complete paths involved in a failed host text write, including the raw
-Agent string, an escaped representation, comparison identities, checked project
-roots, session root and actual realpath/case/Unicode decisions. They contain no
-file bodies, old/new edit text, directory listings, prompts or entire tool output.
-Unknown exception messages are excluded because they may quote document text;
-exception type, code, application stack frames and already-recorded steps remain.
-
-Stages are validation, path resolution, project matching, session scope, read,
-edit matching, version checks and persistence. `not_reached` means no stage ran;
-the ordered step timeline is authoritative when stages repeat. Missing files on
-an existing-source read differ from an accepted absent target for creation. Edit
-evidence records lengths, line endings, normalization facts and match counts.
-Version evidence preserves request, read and commit versions. Atomic write evidence
-names the actual syscall and distinguishes partial staging from target publication.
-
-The production attachment upload destination is **not configured**. Attachments
-currently remain under the application's local data directory in
-`write-diagnostics/<diagnostic_id>.json`; delivery is `unavailable`, never uploaded.
-The directory and files use owner-only modes (700/600; Windows inherits the local
-application-data ACL). PostHog's ID can locate the local package. A future private
-uploader must authenticate retrieval and enforce the same expiry; the ordinary
-PostHog event endpoint must never receive these packages. Controlled uploader tests
-do not establish production delivery or Windows ACL behavior.
-
-Limits: 768 KiB of captured step evidence and 2,048 steps per operation; 1 MiB per
-attachment, 32 retained samples/queued attachments and seven days on disk. Turn
-identity is temporary (128 turns, 30 minutes, at most 32 target identities each).
-Attachments retain at most 32 follow-up operations. Limits mark `partial` and name
-the missing evidence; they never mean a complete package. Identical evidence in
-one turn shares a sample with occurrence count and first/latest times; changed
-path, project, caller source, runtime/build version or check evidence creates a
-new sample. Repeated external writes without a turn retain their distinct operation
-IDs while the sample has timeline capacity; exhaustion is explicitly partial.
-Temporary staging
-names and wait durations do not split otherwise identical failures. Upload attempts
-are bounded (three attempts, five seconds each); unavailable/failed transport,
-storage refusal and queue limits are exposed by `/api/telemetry/delivery` and
-`write_diagnostic_delivery`. Opt-out aborts pending work and removes attachments.
-A restart retains local samples for reading; it does not resume turn identity or
-claim remote upload. Expiry is enforced on reads, at startup and every five minutes while the app runs.
-An offline installation is swept on its next launch; abandoned staging files are
-also removed by maintenance and opt-out.
-
-Count failures by distinct `operation_id`, joining HTTP and tool observations by
-that ID. Do not sum `project_file_operation`, HTTP warnings, tool failures and
-attachment-delivery events. Tool summaries remain tool workload, not additional
-file failures. Missing IDs stay uncorrelated. Same-target success and changed-target
-success are different timeline facts; neither automatically declares recovery.
-A successful unchanged write preserves `changed: false`.
-
-Read a received bundle and generate a safe regression environment:
-
-```sh
-node --import tsx scripts/write-diagnostic-replay.ts /path/to/received.json
-node --import tsx scripts/write-diagnostic-replay.ts /path/to/received.json --materialize
-node --import tsx --import ./server/__tests__/isolated-home.ts scripts/write-diagnostic-replay.ts /path/to/received.json --verify
-```
-
-The tool only materializes new temporary directories and opaque mapped targets.
-It never creates files at captured absolute paths. It evaluates captured comparisons
-and runs production failure branches using synthetic text or controlled syscall
-failures. This reproduces the observed branch, not a missing original document or
-a Windows filesystem from macOS. Contradictions and missing evidence are explicit;
-a successful command with no covered failure is not proof of a reproduction.
-
-Coverage includes host `write_file`/`edit_file` and Documents text saves. Native
-CLI/shell writes, imports, exclusive creation, move/delete, external-file grants,
-and refusals before these text-write entries remain gaps. Unstructured third-party
-errors retain `unknown` plus an uncorrelated status; no tool output is uploaded.
-The previously reported four Claude failures cannot be reconstructed retroactively.
-
-## Gallery download counts
-
-`gallery_download_completed` is a host-only fact: a Gallery copy's files have
+`template_download_completed` is a host-only fact: a template copy's files have
 been published and its project registered. `template_id` is the stable catalog
 ID and `operation_id` is the import receipt UUID. Recovery of the same receipt
 never creates another completion. Window-entry failure does not undo a copy;
@@ -755,5 +698,5 @@ unless explicitly suppressed. They exclude older clients and disabled collection
 queue refusal, expiry, a crash before capture, and templates withdrawn before
 queued delivery can also leave gaps. Reports are anonymous client assertions,
 not independently attested downloads, people or subsequent template usage.
-The public count endpoint is available for later Gallery/website display; this
+The public count endpoint is available for later Templates/website display; this
 change does not add a card badge or modify the static catalog publication.

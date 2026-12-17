@@ -17,7 +17,7 @@ import {
   renderSource,
 } from './document-source.harness';
 
-registerSourceCleanup();
+registerSourceCleanup('generic', 'image');
 
 describe('document viewer routing', () => {
   it('opens generic UTF-8 code in the shared read-only editor with Find', async () => {
@@ -145,12 +145,12 @@ describe('document viewer routing', () => {
     },
   );
 
-  it('queues DOCX preparation once on open and never for PDF or media', async () => {
+  it('queues DOCX and PDF preparation once on open and never for media', async () => {
     const assetApi = assetApiFake({ load: vi.fn(pending()) });
     for (const [path, queued] of [
       ['report.docx', 'docx'],
       ['interview.mp4', null],
-      ['paper.pdf', null],
+      ['paper.pdf', 'pdf'],
     ] as const) {
       const onOpenPrepared = vi.fn();
       renderSource(

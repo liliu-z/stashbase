@@ -32,6 +32,7 @@ export type AgentBootstrapFailureCode =
 
 export type AgentBootstrapManualRecovery = 'install-command' | 'mcp-settings';
 export type AgentBootstrapAction = 'bootstrap' | 'login' | 'update';
+export type AgentBootstrapRetryAction = AgentBootstrapAction | 'reset-provider';
 
 export interface AgentSignInAttempt {
   id: string;
@@ -45,16 +46,19 @@ export interface AgentBootstrapFailure {
   retryable: boolean;
   manualRecovery?: AgentBootstrapManualRecovery;
   /** Retry the operation that failed, rather than only rechecking readiness. */
-  retryAction?: AgentBootstrapAction;
+  retryAction?: AgentBootstrapRetryAction;
 }
 
 export interface AgentBootstrapStatus {
   phase: AgentBootstrapPhase;
   progress?: number;
   message?: string;
-  /** While signing in: the provider page the runtime's own login printed,
-   * for a browser that did not open by itself. */
+  /** While signing in: the provider page the runtime's own login opened or
+   * printed, for a browser that did not open by itself. */
   signInUrl?: string;
+  /** While signing in: the provider CLI command that completes sign-in from a
+   * terminal when browser launch is blocked or stuck. */
+  signInCommand?: string;
   signInAttempt?: AgentSignInAttempt;
   failure?: AgentBootstrapFailure;
 }

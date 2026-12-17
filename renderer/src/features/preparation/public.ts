@@ -7,4 +7,4 @@ export type { FolderIndexStatus } from '@/shared/domain/folder-index-status';
 export { createPreparationControlAdapter } from './infrastructure/control-api';
 export { createPreparationStatusAdapter } from './infrastructure/status-api';
 export { useFolderStatus } from './hooks/use-folder-status';
-export { SourcePreparationStatus } from './ui/managed-status-line';
+export { LargeQueuePreparationDialog } from './ui/large-queue-dialog';

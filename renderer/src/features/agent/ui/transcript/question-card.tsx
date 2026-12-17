@@ -8,6 +8,7 @@ import { Check, MessageCircleQuestionMark } from 'lucide-react';
 import { useEffect, useId, useRef, useState } from 'react';
 
 import { Button } from '@/components/ui/button';
+import { InputField, InputGroup } from '@/components/ui/input-group';
 import {
   agentQuestionReplies,
   type AgentQuestion,
@@ -15,7 +16,7 @@ import {
   type AgentQuestionChoice,
   type AgentQuestionOption,
 } from '@/features/agent/domain/question';
-import { FOCUS_RING_TINT, focusRing } from '@/lib/focus-ring';
+import { FOCUS_RING_TINT } from '@/lib/focus-ring';
 import { useShape } from '@/lib/shape-context';
 import { cn } from '@/lib/utils';
 
@@ -98,13 +99,12 @@ function QuestionField({
   question: AgentQuestion;
   single: boolean;
 }) {
-  const shape = useShape();
   const name = useId();
-  const otherRef = useRef<HTMLInputElement>(null);
+  const otherRef = useRef<HTMLDivElement>(null);
   const otherOpen = choice.other !== null;
   // Taking the Other line is choosing to type, so the caret goes there.
   useEffect(() => {
-    if (otherOpen) otherRef.current?.focus();
+    if (otherOpen) otherRef.current?.querySelector('input')?.focus();
   }, [otherOpen]);
   const toggle = (label: string) => {
     if (!question.multiSelect) {
@@ -156,24 +156,23 @@ function QuestionField({
           option={OTHER}
         />
         {otherOpen && (
-          <input
-            aria-label="Your answer"
-            className={cn(
-              'mx-2 mt-0.5 border border-border bg-background px-2 py-1 text-ui-13 text-foreground outline-none placeholder:text-muted-foreground',
-              shape.input,
-              focusRing(),
-            )}
-            onChange={(event) => onChange({ ...choice, other: event.target.value })}
-            onKeyDown={(event) => {
-              if (event.key !== 'Enter') return;
-              event.preventDefault();
-              onSubmit();
-            }}
-            placeholder="Type your answer"
-            ref={otherRef}
-            type="text"
-            value={choice.other ?? ''}
-          />
+          <div className="mx-2 mt-1">
+            <InputGroup className="w-full" ref={otherRef} size="compact">
+              <InputField
+                label="Your answer"
+                labelHidden
+                onChange={(value) => onChange({ ...choice, other: value })}
+                onKeyDown={(event) => {
+                  if (event.key !== 'Enter') return;
+                  event.preventDefault();
+                  onSubmit();
+                }}
+                placeholder="Type your answer"
+                resting="outline"
+                value={choice.other ?? ''}
+              />
+            </InputGroup>
+          </div>
         )}
       </div>
     </fieldset>
@@ -234,7 +233,7 @@ export function AgentQuestionCard({
       </div>
       {permissionId ? (
         <div className="mt-3 flex justify-end gap-2">
-          <Button onClick={() => decide(false)} size="compact" variant="tertiary">
+          <Button onClick={() => decide(false)} size="compact" variant="ghost">
             Skip
           </Button>
           <Button

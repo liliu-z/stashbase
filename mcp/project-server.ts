@@ -17,8 +17,8 @@ import {
   ListToolsRequestSchema,
 } from '@modelcontextprotocol/sdk/types.js';
 import type { ProjectOperations } from '../server/project-operations/index.ts';
-import { writeDiagnosticErrorIds } from '../server/write-diagnostic-context.ts';
-import { parseProjectFileLineBound } from '../server/project-file-reader.ts';
+import { parseProjectReadWindow } from '../shared/project-files.ts';
+import { isSpreadsheetPath, viewerFormatOfPath } from '../shared/file-formats.ts';
 import { createHttpProjectOperations } from './project-operations-http.ts';
 import {
   isRetiredSearchMode,
@@ -46,9 +46,25 @@ export interface ProjectMcpServerOptions {
 const DEFAULT_TOP_K = 8;
 const MAX_TOP_K = 25;
 
+/** Built-in Agent chats run natively on the local workspace and use native
+ *  Write/Edit/List tools; advertise only StashBase-specific capabilities in
+ *  ListTools while external MCP clients see the full project bridge. Direct
+ *  calls remain allowed under project scope instead of being hard-denied. */
+const BUILTIN_AGENT_MCP_TOOL_NAMES = new Set([
+  'search_project',
+  'read_file',
+  'create_interactive_note',
+  'move_file',
+  'delete_file',
+]);
+
 export function createProjectMcpServer(opts: ProjectMcpServerOptions): Server {
   const { webBase, windowId, agentSessionId } = opts;
   const operations = withMcpErrors(opts.operations ?? createHttpProjectOperations(webBase, windowId, agentSessionId));
+  const isBuiltInAgent = Boolean(agentSessionId?.trim());
+  const visibleTools = isBuiltInAgent
+    ? BUILTIN_TOOLS.filter((tool) => BUILTIN_AGENT_MCP_TOOL_NAMES.has(tool.name))
+    : BUILTIN_TOOLS;
 
   function filePathArg(args: Record<string, unknown>): unknown {
     return typeof args.path === 'string' && args.path.trim()
@@ -64,11 +80,10 @@ export function createProjectMcpServer(opts: ProjectMcpServerOptions): Server {
   );
 
   server.setRequestHandler(ListToolsRequestSchema, async () => ({
-    tools: BUILTIN_TOOLS,
+    tools: visibleTools,
   }));
 
   server.setRequestHandler(CallToolRequestSchema, async (req, { signal }) => {
-    try {
     const args = (req.params.arguments ?? {}) as Record<string, unknown>;
     const folder = typeof args.folder === 'string' && args.folder.trim() ? args.folder : undefined;
 
@@ -110,7 +125,10 @@ export function createProjectMcpServer(opts: ProjectMcpServerOptions): Server {
         1,
         Math.min(MAX_TOP_K, Math.floor(typeof args.top_k === 'number' ? args.top_k : DEFAULT_TOP_K)),
       );
-      const searchResult = await operations.search({ query, topK: k, folder, pathPrefix, types, caseStrict, wholeWord });
+      const searchResult = await operations.search(
+        { query, topK: k, folder, pathPrefix, types, caseStrict, wholeWord },
+        signal,
+      );
       const hits = annotateSearchHitsForMcp(searchResult.hits);
       return {
         content: [{
@@ -123,6 +141,17 @@ export function createProjectMcpServer(opts: ProjectMcpServerOptions): Server {
             types: types ?? null,
             top_k: k,
             ...(searchResult.truncated ? { truncated: true } : {}),
+            ...(searchResult.truncatedBy ? { truncated_by: searchResult.truncatedBy } : {}),
+            ...(searchResult.skippedUnpreparedCount ? {
+              skipped_unprepared_count: searchResult.skippedUnpreparedCount,
+              ...(searchResult.sampleSkippedPaths && searchResult.sampleSkippedPaths.length > 0
+                ? { sample_skipped_paths: searchResult.sampleSkippedPaths }
+                : {}),
+              notice: `${searchResult.skippedUnpreparedCount} PDF/DOCX file(s) in this scope are not prepared yet and were skipped by keyword search.`,
+            } : {}),
+            ...(searchResult.fileMatches && searchResult.fileMatches.length > 0
+              ? { file_matches: searchResult.fileMatches }
+              : {}),
             hits,
           }, null, 2),
         }],
@@ -137,11 +166,9 @@ export function createProjectMcpServer(opts: ProjectMcpServerOptions): Server {
     }
 
     if (req.params.name === 'read_file') {
-      const offset = parseProjectFileLineBound(args.offset, 'offset');
-      const limit = parseProjectFileLineBound(args.limit, 'limit');
       const result = await operations.read(
         filePathArg(args),
-        offset == null && limit == null ? undefined : { offset, limit },
+        parseProjectReadWindow(args),
         signal,
       );
       return {
@@ -150,7 +177,12 @@ export function createProjectMcpServer(opts: ProjectMcpServerOptions): Server {
     }
 
     if (req.params.name === 'write_file') {
-      const result = await operations.write({ path: args.path, content: args.content, baseVersion: typeof args.baseVersion === 'string' ? args.baseVersion : undefined });
+      const result = await operations.write({
+        path: args.path,
+        content: args.content,
+        baseVersion: typeof args.baseVersion === 'string' ? args.baseVersion : undefined,
+        overwrite: args.overwrite === true,
+      });
       return {
         content: [{ type: 'text', text: JSON.stringify(result, null, 2) }],
       };
@@ -182,13 +214,6 @@ export function createProjectMcpServer(opts: ProjectMcpServerOptions): Server {
       };
     }
 
-    if (req.params.name === 'reindex') {
-      const result = await operations.reindex({ folder }, signal);
-      return {
-        content: [{ type: 'text', text: JSON.stringify(result, null, 2) }],
-      };
-    }
-
     if (req.params.name === 'create_project') {
       const result = await operations.createProject({
         name: args.name,
@@ -200,14 +225,6 @@ export function createProjectMcpServer(opts: ProjectMcpServerOptions): Server {
     }
 
     throw new Error(`unknown tool: ${req.params.name}`);
-    } catch (error) {
-      const ids = writeDiagnosticErrorIds(error);
-      if (!ids) throw error;
-      const failure = { stashbase_write_error: 1, error: { ...ids,
-        code: (error as { code?: string }).code ?? 'UNCLASSIFIED_EXCEPTION',
-        message: error instanceof Error ? error.message : 'File write failed' } };
-      return { isError: true, structuredContent: failure, content: [{ type: 'text', text: JSON.stringify(failure) }] };
-    }
   });
 
   return server;
@@ -225,9 +242,9 @@ function withMcpErrors(operations: ProjectOperations): ProjectOperations {
           const code = typeof (error as { code?: unknown })?.code === 'string'
             ? (error as { code: string }).code
             : undefined;
-          const ids = writeDiagnosticErrorIds(error);
-          if (ids) throw error;
-          throw new Error(code ? `${code}: ${error instanceof Error ? error.message : String(error)}` : error instanceof Error ? error.message : String(error));
+          const message = error instanceof Error ? error.message : String(error);
+          const alreadyPrefixed = code !== undefined && message.startsWith(`${code}:`);
+          throw new Error(code && !alreadyPrefixed ? `${code}: ${message}` : message);
         }
       };
     },
@@ -239,11 +256,20 @@ function annotateSearchHitsForMcp(hits: unknown[]): unknown[] {
     if (!hit || typeof hit !== 'object' || Array.isArray(hit)) return hit;
     const obj = hit as Record<string, unknown>;
     const fileName = typeof obj.fileName === 'string' ? obj.fileName : '';
-    if (!/\.pdf$/i.test(fileName)) return hit;
-    return {
-      ...obj,
-      read_hint: 'Use read_file on this PDF path; StashBase returns extracted Markdown when conversion has completed.',
-    };
+    const viewerFormat = viewerFormatOfPath(fileName);
+    if (viewerFormat === 'pdf' || viewerFormat === 'docx') {
+      return {
+        ...obj,
+        read_hint: `Use read_file on this ${viewerFormat.toUpperCase()} path; StashBase returns extracted Markdown when preparation has completed.`,
+      };
+    }
+    if (isSpreadsheetPath(fileName)) {
+      return {
+        ...obj,
+        read_hint: 'Use read_file with this path, sheet and range to retrieve the matched cell. Widen the A1 range for context. If present, startLine also aligns with the default Markdown preview.',
+      };
+    }
+    return hit;
   });
 }
 
@@ -279,10 +305,11 @@ const BUILTIN_TOOLS = [
         'Read a file from StashBase by absolute path ' +
         '(for example `/Users/me/notes/topic/note.md`). Markdown, HTML, JSON, and UTF-8 plain text return source text, ' +
         'including source code, configuration, dotfiles and extensionless files. ' +
-        'PDFs and DOCX return current prepared text. XLSX workbooks return their visible worksheets as ' +
+        'PDFs and DOCX return extracted Markdown when ready (waiting briefly on small unready files). XLSX and ODS workbooks preview visible worksheets as ' +
         'Markdown tables with sheet names, column letters and row numbers; formula cells show the result ' +
-        'saved in the file and are not recalculated, and any rows or columns left out are stated. Images are visible in ' +
-        '`list_directory` and searchable through OCR evidence, but are not returned as bytes. ' +
+        'saved in the file and are not recalculated. For cells outside the preview, pass sheet and range together, ' +
+        'e.g. sheet "Fees", range "B1001:D1010". Read larger areas in batches. Images are visible in ' +
+        '`list_directory` and remain original binary files (not returned as bytes; read directly with native vision tools if supported). ' +
         'Files omitted from `list_directory`, including code and dotfiles, can be read by their exact path. ' +
         'Supported legacy HTML and TXT encodings return read-only text. Binary sources and unsupported encodings are refused. ' +
         'Use `offset` and `limit` to read a long file one window at a time instead of ' +
@@ -295,6 +322,8 @@ const BUILTIN_TOOLS = [
         properties: {
           path: { type: 'string', description: 'Absolute file path under one of your folders.' },
           file_path: { type: 'string', description: 'Alias for path; accepted for Claude Read-style calls.' },
+          sheet: { type: 'string', description: 'Exact visible worksheet name. Use with range only.' },
+          range: { type: 'string', description: 'A1 cell or rectangle, up to 1000 rows by 64 columns per request. Do not combine with offset or limit.' },
           offset: { type: 'integer', minimum: 1, description: 'Optional 1-based line to start at. Defaults to the first line.' },
           limit: { type: 'integer', minimum: 1, description: 'Optional maximum number of lines to return. Defaults to the rest of the file.' },
         },
@@ -303,17 +332,19 @@ const BUILTIN_TOOLS = [
     {
       name: 'write_file',
       description:
-        'Create or overwrite a UTF-8 text file, including Markdown, HTML, JSON, source code, configuration, ' +
-        'dotfiles such as .env, and extensionless files. Preserve the exact requested path; never append .md ' +
+        'Create a new UTF-8 text file, or replace an existing one when baseVersion (from read_file) or overwrite=true is explicitly passed. ' +
+        'Supports Markdown, HTML, JSON, source code, configuration, dotfiles such as .env, and extensionless files. ' +
+        'Without baseVersion or overwrite=true, an existing file with different content is refused with FILE_EXISTS so concurrent edits are never silently overwritten; ' +
+        'prefer edit_file for modifying existing files. Preserve the exact requested path; never append .md ' +
         'or change the extension to satisfy a format restriction. Creates parent folders as needed and writes ' +
-        'atomically with version checks. Binary files and invalid UTF-8 are refused. Only search-eligible ' +
-        'document formats update the search projection.',
+        'atomically. Binary files and invalid UTF-8 are refused.',
       inputSchema: {
         type: 'object',
         properties: {
           path: { type: 'string', description: 'Absolute file path under one of your folders.' },
           content: { type: 'string', description: 'Full literal file content. In JavaScript wrappers, use String.raw or escape every Markdown/LaTeX backslash.' },
-          baseVersion: { type: 'string', description: 'Optional version from read_file for optimistic conflict checks.' },
+          baseVersion: { type: 'string', description: 'Version from read_file required to safely replace an existing file without force-overwriting concurrent edits.' },
+          overwrite: { type: 'boolean', description: 'Explicitly replace an existing file without a baseVersion check. Defaults to false.' },
         },
         required: ['path', 'content'],
       },
@@ -324,10 +355,10 @@ const BUILTIN_TOOLS = [
         'Create a blank interactive HTML note in its own new directory beneath an existing project directory. ' +
         'Creates index.html and assets/note.json with title/body editing and automatic saving, and returns their absolute paths. ' +
         'An omitted name chooses a free Untitled name; an explicit existing name is refused without overwriting. ' +
-        'Read and customize the generated files with read_file/edit_file. Keep external resources under this note’s assets/ ' +
+        'Read and customize the generated files afterwards. Keep external resources under this note’s assets/ ' +
         'and reference them relatively; filenames, subdirectories and JSON structures are freely editable. ' +
         'HTML data uses stashbase.data.load("./assets/name.json"), update(value), and save(); update/save require user interaction. ' +
-        'Use write_file for ordinary Markdown text notes. This tool creates the blank starter, not a template catalog.',
+        'Use ordinary Markdown files for plain writing. This tool creates the blank starter, not a template catalog.',
       inputSchema: {
         type: 'object',
         properties: {
@@ -365,8 +396,7 @@ const BUILTIN_TOOLS = [
       name: 'move_file',
       description:
         'Rename or move a file within the same folder. Keeps note attachment bundles together, ' +
-        'regenerates PDF/image searchable text when needed, optionally cascades Markdown/HTML links, ' +
-        'and replaces the old search index identity.',
+        'migrates prepared PDF/DOCX text when needed, and optionally cascades Markdown/HTML links.',
       inputSchema: {
         type: 'object',
         properties: {
@@ -383,7 +413,7 @@ const BUILTIN_TOOLS = [
         'Delete an ordinary project file by exact absolute path, regardless of extension or contents, ' +
         'including code, configuration, and binary files. Requires deletion authorization; ' +
         'directories and protected paths are refused. Also removes note bundles or ' +
-        'PDF/image derived artifacts owned by that file, and removes its MFS search projection.',
+        'PDF/DOCX derived artifacts owned by that file.',
       inputSchema: {
         type: 'object',
         properties: {
@@ -395,17 +425,19 @@ const BUILTIN_TOOLS = [
     {
       name: 'search_project',
       description:
-        'Search one registered project, including current prepared text for PDFs, DOCX, and images. ' +
-        'Search is exact literal (keyword) matching over the project\'s current files and prepared text, ' +
-        'so query with the words, names, identifiers, error codes, or phrases you expect in the text. ' +
+        'Search one registered project by filename and content, including current prepared Markdown for PDFs and DOCX, plus spreadsheets. ' +
+        'Content search is exact literal (keyword) matching over the project\'s current files and prepared text, ' +
+        'so query with the words, names, identifiers, error codes, or phrases you expect in the text; matching filenames ' +
+        'appear in `file_matches` even when file contents do not contain the query. ' +
+        'If `truncated` is true, some files, rows or matches may be missing. An empty result then cannot rule out a match. ' +
         'It needs no setup. `mode` may be omitted; the only mode is `keyword`. ' +
         'Every request searches one Folder. A Folder Chat may omit `folder` to use its bound Folder; ' +
         'External clients must pass an absolute root from `list_projects` as `folder`. ' +
         'A bound Chat cannot override its project. Only external clients can select another registered project per request. ' +
         'The response `folder` reports the effective root. For finer control, `path_prefix` restricts hits to sources ' +
         'starting with that prefix (e.g. "/Users/me/notes/transcripts/"). Each hit returns the absolute file path, ' +
-        'the matching content, and optional heading and source line range. PDF hits include a `read_hint`; use `read_file` on the PDF path to get ' +
-        'extracted Markdown. Read full text documents with `read_file`.',
+        'the matching content, and optional heading and source line range. PDF and DOCX hits include a `read_hint`; use `read_file` on that path to get ' +
+        'extracted Markdown. For XLSX and ODS pass the returned sheet and range to read_file. Read full text documents with `read_file`.',
       inputSchema: {
         type: 'object',
         properties: {
@@ -433,7 +465,7 @@ const BUILTIN_TOOLS = [
             type: 'array',
             description:
               'Optional source file categories. Omit for all types; combine categories to ' +
-              'search notes, PDFs, images, or DOCX files.',
+              'search notes, data tables, PDFs, or DOCX files.',
             items: { type: 'string', enum: [...SEARCH_TYPE_CATEGORIES] },
             uniqueItems: true,
           },
@@ -481,31 +513,6 @@ const BUILTIN_TOOLS = [
           },
         },
         required: ['name'],
-      },
-    },
-    {
-      name: 'reindex',
-      description:
-        'Rebuild this project’s search index as a maintenance action. In an Agent chat, this requires approval. ' +
-        'Reconcile search data with the files currently on disk, then report ' +
-        'index health. StashBase file tools update the index themselves when possible; ' +
-        'call this after bulk external changes or when a file tool returns an index warning. ' +
-        'You do NOT need to say what changed: the sweep offers every admitted text ' +
-        'projection to MFS, which identifies unchanged content, and removes identities ' +
-        'missing from disk. A rename is reported as an old removal plus a new add or update. ' +
-        'Requires `folder`, the absolute root of one registered project. Only that folder is traversed. ' +
-        'Returns `{folders: [{folder, added, modified, removed, failed}], ' +
-        'total, indexed, pendingCount, pending, upToDate}` — the totals come from a ' +
-        'same-project index-status check run after the sweep.',
-      inputSchema: {
-        type: 'object',
-        properties: {
-          folder: {
-            type: 'string',
-            description: 'Absolute folder root from list_projects to reconcile. Required; only this project is reconciled.',
-          },
-        },
-        required: ['folder'],
       },
     },
   ];

@@ -20,6 +20,9 @@ const circleB =
 const words = ['Thinking', 'Moonwalking', 'Planning', 'Refining'];
 
 interface ThinkingIndicatorProps extends HTMLAttributes<HTMLDivElement> {
+  /** Override the cycling ambient verbs with a specific live status (e.g. a
+   *  retry countdown) in the same indicator slot. */
+  label?: string;
   /** Show the morphing circle⇄infinity glyph before the label. Set to `false`
    *  for a text-only indicator (e.g. inline before a streamed reply). */
   showIcon?: boolean;
@@ -28,7 +31,7 @@ interface ThinkingIndicatorProps extends HTMLAttributes<HTMLDivElement> {
 }
 
 const ThinkingIndicator = forwardRef<HTMLDivElement, ThinkingIndicatorProps>(
-  ({ className, showIcon = true, size, ...props }, ref) => {
+  ({ className, label, showIcon = true, size, ...props }, ref) => {
     const sizeClasses = useSize(size);
     const compactStep = sizeClasses.variant === 'compact';
     const [index, setIndex] = useState(0);
@@ -37,12 +40,12 @@ const ThinkingIndicator = forwardRef<HTMLDivElement, ThinkingIndicatorProps>(
     const reduceMotion = useReducedMotionConfig() ?? false;
 
     useEffect(() => {
-      if (reduceMotion) return;
+      if (reduceMotion || label) return;
       const interval = setInterval(() => {
         setIndex((i) => (i + 1) % words.length);
       }, ambient.labelCycleMs);
       return () => clearInterval(interval);
-    }, [reduceMotion]);
+    }, [label, reduceMotion]);
 
     return (
       <div
@@ -54,7 +57,7 @@ const ThinkingIndicator = forwardRef<HTMLDivElement, ThinkingIndicatorProps>(
         {/* Static announcement — the cycling word display below is aria-hidden
           so screen readers hear one "Thinking…" instead of a re-announcement
           every time the word changes. */}
-        <span className="sr-only">Thinking…</span>
+        <span className="sr-only">{label ?? 'Thinking…'}</span>
         {showIcon && (
           <motion.svg
             aria-hidden
@@ -89,38 +92,48 @@ const ThinkingIndicator = forwardRef<HTMLDivElement, ThinkingIndicatorProps>(
             )}
           </motion.svg>
         )}
-        <span
-          aria-hidden="true"
-          className={cn('inline-grid overflow-hidden', sizeClasses.text)}
-          style={{ fontVariationSettings: fontWeights.medium }}
-        >
-          <span className="shimmer-text invisible col-start-1 row-start-1">
-            {words.reduce((a, b) => (a.length >= b.length ? a : b))}
+        {label ? (
+          <span
+            aria-hidden="true"
+            className={cn('shimmer-text tabular-nums', sizeClasses.text)}
+            style={{ fontVariationSettings: fontWeights.medium }}
+          >
+            {label}
           </span>
-          {reduceMotion ? (
-            <span className="shimmer-text col-start-1 row-start-1">{words[0]}</span>
-          ) : (
-            <AnimatePresence mode="popLayout" initial={false}>
-              <motion.span
-                key={words[index]}
-                className="shimmer-text col-start-1 row-start-1"
-                initial={{ y: '80%', opacity: 0 }}
-                animate={{
-                  y: 0,
-                  opacity: 1,
-                  transition: { ...tween.slow, ease: [0.4, 0, 0.2, 1] },
-                }}
-                exit={{
-                  y: '-80%',
-                  opacity: 0,
-                  transition: { ...tween.base, ease: [0.4, 0, 0.2, 1] },
-                }}
-              >
-                {words[index]}
-              </motion.span>
-            </AnimatePresence>
-          )}
-        </span>
+        ) : (
+          <span
+            aria-hidden="true"
+            className={cn('inline-grid overflow-hidden', sizeClasses.text)}
+            style={{ fontVariationSettings: fontWeights.medium }}
+          >
+            <span className="shimmer-text invisible col-start-1 row-start-1">
+              {words.reduce((a, b) => (a.length >= b.length ? a : b))}
+            </span>
+            {reduceMotion ? (
+              <span className="shimmer-text col-start-1 row-start-1">{words[0]}</span>
+            ) : (
+              <AnimatePresence mode="popLayout" initial={false}>
+                <motion.span
+                  key={words[index]}
+                  className="shimmer-text col-start-1 row-start-1"
+                  initial={{ y: '80%', opacity: 0 }}
+                  animate={{
+                    y: 0,
+                    opacity: 1,
+                    transition: { ...tween.slow, ease: [0.4, 0, 0.2, 1] },
+                  }}
+                  exit={{
+                    y: '-80%',
+                    opacity: 0,
+                    transition: { ...tween.base, ease: [0.4, 0, 0.2, 1] },
+                  }}
+                >
+                  {words[index]}
+                </motion.span>
+              </AnimatePresence>
+            )}
+          </span>
+        )}
       </div>
     );
   },

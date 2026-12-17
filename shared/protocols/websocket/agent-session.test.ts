@@ -5,12 +5,16 @@ import {
   agentClientEventSchema,
   agentServerEventSchema,
   agentSessionConnectSchema,
+  clampAgentServerEvent,
+  isAgentQuestionToolCall,
 } from "./agent-session.ts";
 
 test("agent socket schemas accept lifecycle, transcript, and scope-retirement events", () => {
   for (const event of [
     { t: "ready" },
     { t: "session-id", id: "native-1" },
+    { t: "turn-status", state: "retrying", message: "Connection lost.", attempt: 1, nextAt: 4000 },
+    { t: "turn-status", state: "active" },
     { t: "text", delta: "hello" },
     { t: "exit", message: "Not logged in", failure: { kind: "auth-expired" } },
     { t: "exit", message: "Update StashBase", failure: { kind: "app-outdated" } },
@@ -41,6 +45,10 @@ test("agent socket schemas reject contradictory scope and unrecognized wire even
     false,
   );
   assert.equal(agentServerEventSchema.safeParse({ t: "mystery" }).success, false);
+  assert.equal(
+    agentServerEventSchema.safeParse({ t: "turn-status", state: "retrying", attempt: 0 }).success,
+    false,
+  );
   assert.equal(agentClientEventSchema.safeParse({ t: "close", extra: true }).success, false);
   assert.equal(
     agentClientEventSchema.safeParse({
@@ -55,4 +63,28 @@ test("agent socket schemas reject contradictory scope and unrecognized wire even
     agentSessionConnectSchema.safeParse({ agent: "codex", access: "auto" }).success,
     false,
   );
+});
+
+test("clampAgentServerEvent bounds oversized permission and error frames so they stay valid on the wire", () => {
+  const oversizedPermission = clampAgentServerEvent({
+    t: "permission",
+    id: "p".repeat(800),
+    toolUseId: "u".repeat(800),
+    name: "n".repeat(800),
+    title: "t".repeat(3_000),
+    input: { command: "x".repeat(5_000) },
+  });
+  assert.equal(agentServerEventSchema.safeParse(oversizedPermission).success, true);
+
+  const oversizedError = clampAgentServerEvent({
+    t: "error",
+    message: "e".repeat(3_500),
+  });
+  assert.equal(agentServerEventSchema.safeParse(oversizedError).success, true);
+
+  const questions = [{ question: "Continue?", options: [{ label: "Yes" }] }];
+  assert.equal(isAgentQuestionToolCall("AskUserQuestion", { questions }), true);
+  assert.equal(isAgentQuestionToolCall("FutureAskUser", { questions }), true);
+  assert.equal(isAgentQuestionToolCall("Bash", { questions }), false);
+  assert.equal(isAgentQuestionToolCall("mcp__stashbase__read_file", { questions }), false);
 });

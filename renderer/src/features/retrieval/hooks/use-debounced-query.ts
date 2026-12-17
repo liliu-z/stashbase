@@ -9,6 +9,10 @@ export interface DebouncedLane<Data> {
 }
 
 export interface DebouncedQuerySpec<Data> {
+  /** Whether the owning surface is currently visible. Hidden surfaces keep
+   *  their settled lane without running background refetches when invalidated,
+   *  then refetch as soon as they become active again. */
+  readonly active?: boolean | undefined;
   /** Cancelled whenever the lane changes, so an obsolete answer never lands. */
   readonly cancelKey: readonly unknown[];
   /** How long a keystroke waits before it reaches the transport. */
@@ -40,6 +44,7 @@ function laneKey(lane: DebouncedLane<unknown> | null): string {
  *  comes from React Query, so an abandoned request is aborted rather than
  *  left to land on a surface that has moved on. */
 export function useDebouncedQuery<Data>({
+  active = true,
   cancelKey,
   delayMs,
   lane,
@@ -50,6 +55,7 @@ export function useDebouncedQuery<Data>({
   const pending = useRef(lane);
   pending.current = lane;
   const nextKey = laneKey(lane);
+  if (nextKey === '' && settled !== null) setSettled(null);
   const settledKey = laneKey(settled);
 
   const cancelTimer = useCallback(() => {
@@ -71,10 +77,7 @@ export function useDebouncedQuery<Data>({
   useEffect(() => {
     cancelTimer();
     void queryClient.cancelQueries({ queryKey: cancelKey });
-    if (nextKey === '') {
-      setSettled(null);
-      return;
-    }
+    if (nextKey === '') return;
     timer.current = globalThis.setTimeout(() => {
       timer.current = null;
       setSettled(pending.current);
@@ -91,7 +94,7 @@ export function useDebouncedQuery<Data>({
   );
 
   const query = useQuery({
-    enabled: settled !== null,
+    enabled: active && settled !== null,
     queryFn: ({ signal }) =>
       settled === null
         ? Promise.reject(new Error('No settled request to run.'))

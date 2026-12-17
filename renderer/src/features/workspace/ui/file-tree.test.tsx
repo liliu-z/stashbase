@@ -200,13 +200,15 @@ describe('file tree', () => {
     );
   });
 
-  it('marks rows that need attention and offers Reprocess from the context menu', async () => {
+  it('marks rows that need attention and offers Reprocess only for marked files', async () => {
     const api = treeApi({
       ...RESEARCH_LISTING,
       files: [
         ...RESEARCH_LISTING.files,
         listingFile({ format: 'pdf', path: 'paper.pdf', size: 9 }),
         listingFile({ format: 'pdf', path: 'cancelled.pdf', size: 9 }),
+        listingFile({ format: 'image', path: 'chart.png', size: 9 }),
+        listingFile({ format: 'md', path: 'notes.md', size: 9 }),
       ],
     });
     const onReprocess = vi.fn();
@@ -234,8 +236,9 @@ describe('file tree', () => {
     expect(cancelled.querySelector('svg.lucide-circle-slash')).not.toBeNull(); // dom-contract: see comment above
     expect(screen.getByRole('treeitem', { name: 'docs' }).getAttribute('title')).toBe('docs');
 
+    const user = userEvent.setup();
     fireEvent.contextMenu(failed, { clientX: 12, clientY: 12 });
-    await userEvent.setup().click(await screen.findByRole('menuitem', { name: 'Reprocess' }));
+    await user.click(await screen.findByRole('menuitem', { name: 'Reprocess' }));
     expect(onReprocess).toHaveBeenCalledWith({
       folderPath: RESEARCH_FOLDER.path,
       path: 'paper.pdf',
@@ -243,6 +246,16 @@ describe('file tree', () => {
 
     fireEvent.contextMenu(cancelled, { clientX: 12, clientY: 12 });
     expect(screen.getByRole('menuitem', { name: 'Reprocess' })).not.toBeNull();
+
+    // Standalone images stay original-preview + native Agent vision without
+    // preparation, so their menu does not expose Reprocess.
+    const image = screen.getByRole('treeitem', { name: 'chart.png' });
+    fireEvent.contextMenu(image, { clientX: 12, clientY: 12 });
+    expect(screen.queryByRole('menuitem', { name: 'Reprocess' })).toBeNull();
+
+    const markdown = screen.getByRole('treeitem', { name: 'notes.md' });
+    fireEvent.contextMenu(markdown, { clientX: 12, clientY: 12 });
+    expect(screen.queryByRole('menuitem', { name: 'Reprocess' })).toBeNull();
   });
 
   it('keeps initial rendering bounded and progressively reveals more rows', async () => {

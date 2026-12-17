@@ -13,7 +13,7 @@ import {
   MentionEditor,
   type MentionEditorHandle,
 } from '@/features/agent/ui/composer/mention-editor';
-import { FOCUS_RING_TINT } from '@/lib/focus-ring';
+import { FOCUS_RING_FALLBACK, FOCUS_RING_TINT } from '@/lib/focus-ring';
 import { shapeTokens } from '@/lib/shape-context';
 import { cn } from '@/lib/utils';
 
@@ -89,9 +89,10 @@ export function ScheduledPromptField({
     // The field is the editor inside, so the box rings while focus is within.
     <div
       className={cn(
-        'relative w-full border border-border bg-surface-3 px-3 py-2 text-body focus-within:ring-1',
+        'relative w-full bg-transparent px-3 py-2 text-body ring-1 ring-border transition-all duration-fast focus-within:bg-card focus-within:ring-1 hover:ring-foreground/25',
+        FOCUS_RING_FALLBACK,
         FOCUS_RING_TINT,
-        shapeTokens.panel,
+        shapeTokens.input,
         disabled && 'opacity-50',
       )}
     >

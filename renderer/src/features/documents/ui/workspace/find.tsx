@@ -3,10 +3,10 @@ import { useEffect, useRef } from 'react';
 import { useStore } from 'zustand';
 
 import { Button } from '@/components/ui/button';
+import { Elevated } from '@/components/ui/elevated';
 import { InputField, InputGroup } from '@/components/ui/input-group';
 import type { DocumentNavigationRuntime } from '@/features/documents/application/navigation-runtime';
 import { useShape } from '@/lib/shape-context';
-import { surfaceClasses } from '@/lib/surface-classes';
 import { cn } from '@/lib/utils';
 
 export function DocumentFind({ runtime }: { runtime: DocumentNavigationRuntime }) {
@@ -25,14 +25,12 @@ export function DocumentFind({ runtime }: { runtime: DocumentNavigationRuntime }
   const hasQuery = find.query.length > 0;
 
   return (
-    <div
+    <Elevated
       aria-label="Find in document"
-      className={cn(
-        'absolute top-3 right-3 z-30 flex items-center gap-0.5 border border-border p-1',
-        shape.container,
-        surfaceClasses(3, 5),
-      )}
+      className={cn('absolute top-3 right-3 z-30 flex items-center gap-0.5 p-1', shape.container)}
+      offset={2}
       role="search"
+      shadowLevel={5}
     >
       <div className="flex items-center gap-0.5">
         <InputGroup className="w-40 shrink-0" ref={inputGroupRef} size="compact">
@@ -56,7 +54,7 @@ export function DocumentFind({ runtime }: { runtime: DocumentNavigationRuntime }
         </InputGroup>
         <span
           aria-live="polite"
-          className="w-8 shrink-0 text-center text-caption text-muted-foreground tabular-nums"
+          className="min-w-8 shrink-0 px-1 text-center text-caption text-muted-foreground tabular-nums"
           role="status"
         >
           {hasQuery ? (find.total === 0 ? '0/0' : `${find.current}/${find.total}`) : ''}
@@ -117,6 +115,6 @@ export function DocumentFind({ runtime }: { runtime: DocumentNavigationRuntime }
       >
         <X aria-hidden="true" />
       </Button>
-    </div>
+    </Elevated>
   );
 }

@@ -73,6 +73,8 @@ export interface AgentPreparation {
   readonly note?: string;
   /** The provider's sign-in page, for a browser that did not open by itself. */
   readonly signInUrl?: string;
+  /** The provider CLI command that finishes sign-in from a terminal. */
+  readonly signInCommand?: string;
   readonly signInAttempt?: AgentSignInAttempt;
 }
 
@@ -81,7 +83,7 @@ export interface AgentSetupFailure {
   readonly stage: 'discovery' | 'installation' | 'authentication' | 'mcp';
   readonly message: string;
   /** Preserve the operation the host says repairs this failure. */
-  readonly retryAction?: 'bootstrap' | 'login' | 'update';
+  readonly retryAction?: 'bootstrap' | 'login' | 'update' | 'reset-provider';
   /** Signed in, but the provider refuses the account, so signing in again
    *  is not the way forward. */
   readonly accountRefused?: boolean;

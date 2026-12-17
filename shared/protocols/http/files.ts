@@ -1,10 +1,41 @@
 import { z } from 'zod';
 import { VIEWER_FORMATS } from '../../file-formats';
 
+export const MAX_TEXT_SOURCE_BYTES = 8 * 1024 * 1024;
+
+/** Exact UTF-8 byte length of a JS string without allocating an encoded buffer. */
+export function utf8ByteLength(text: string): number {
+  let bytes = 0;
+  for (let i = 0; i < text.length; i += 1) {
+    const code = text.charCodeAt(i);
+    if (code <= 0x7f) {
+      bytes += 1;
+    } else if (code <= 0x7ff) {
+      bytes += 2;
+    } else if (code >= 0xd800 && code <= 0xdbff && i + 1 < text.length) {
+      const next = text.charCodeAt(i + 1);
+      if (next >= 0xdc00 && next <= 0xdfff) {
+        bytes += 4;
+        i += 1;
+      } else {
+        bytes += 3;
+      }
+    } else {
+      bytes += 3;
+    }
+  }
+  return bytes;
+}
+
 const relativePathSchema = z.string().min(1).max(4096);
 const folderPathSchema = z.string().trim().min(1).max(4096);
 const sourceVersionSchema = z.string().trim().min(1).max(256);
-const boundedSourceTextSchema = z.string().max(8 * 1024 * 1024);
+const boundedSourceTextSchema = z
+  .string()
+  .max(MAX_TEXT_SOURCE_BYTES)
+  .refine((value) => utf8ByteLength(value) <= MAX_TEXT_SOURCE_BYTES, {
+    message: `Text content must be at most ${MAX_TEXT_SOURCE_BYTES} UTF-8 bytes.`,
+  });
 
 const viewerFormatSchema = z.enum(VIEWER_FORMATS);
 
@@ -189,6 +220,21 @@ const genericFilePreviewBaseSchema = {
   size: z.number().finite().nonnegative().optional(),
 };
 
+export const spreadsheetViewSchema = z.union([
+  z.object({
+    sheet: z.string().min(1).max(255),
+    top: z.number().int().min(0).max(1048575),
+    left: z.number().int().min(0).max(16383),
+    rows: z.number().int().min(1).max(1000),
+    columns: z.number().int().min(1).max(64),
+  }).strict().refine(v => v.top + v.rows <= 1048576 && v.left + v.columns <= 16384),
+  z.object({
+    query: z.string().trim().min(1).max(4096),
+    caseSensitive: z.boolean(),
+    wholeWord: z.boolean(),
+  }).strict(),
+]);
+
 export const spreadsheetPreviewSchema = z.object({
   sheets: z.array(z.object({
     name: z.string().max(255),
@@ -204,7 +250,15 @@ export const spreadsheetPreviewSchema = z.object({
       column: z.number().int().nonnegative().max(63),
       formula: z.string().min(1).max(8_192),
     }).strict()).max(2_000),
-  }).strict()).max(20),
+  }).strict()).max(10_000).refine(sheets =>
+    sheets.slice(20).every(sheet => sheet.rows.length === 0 && sheet.formulas.length === 0)),
+  matches: z.array(z.object({
+    sheet: z.string().min(1).max(255),
+    row: z.number().int().nonnegative(),
+    column: z.number().int().nonnegative(),
+    text: z.string().max(32767),
+  }).strict()).max(2000).optional(),
+  incomplete: z.boolean().optional(),
   sheetCount: z.number().int().nonnegative(),
   hasFormulas: z.boolean(),
 }).strict();

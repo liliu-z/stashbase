@@ -1,5 +1,7 @@
 import type { QueryClient } from '@tanstack/react-query';
 
+import { isScopeLostError } from '@/shared/domain/feature-error';
+
 import type { FilesPort, ProjectRegistryPort, WorkspaceQueryScope } from './ports';
 
 export const workspaceQueryKeys = {
@@ -47,6 +49,10 @@ export function refreshFolderListing(
   options: { cancelRefetch?: boolean } = {},
 ): Promise<void> {
   return queryClient.invalidateQueries({ queryKey: workspaceQueryKeys.files(folderPath) }, options);
+}
+
+export function folderListingScopeLost(queryClient: QueryClient, folderPath: string): boolean {
+  return isScopeLostError(queryClient.getQueryState(workspaceQueryKeys.files(folderPath))?.error);
 }
 
 export function filesQuery(api: FilesPort, folderPath: string) {

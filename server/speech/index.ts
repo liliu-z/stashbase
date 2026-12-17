@@ -18,9 +18,9 @@ export const speechService = createSpeechService({ root: path.join(root, 'record
 
 export async function startSpeechPreparation(): Promise<void> {
   await speechService.initialize();
-  // Controlled source journeys must not start a 731 MB network transfer or
-  // use an installed model from the developer's home.
-  if (process.env.STASHBASE_ISOLATED_AGENTS !== '1') await speechModel.start();
+  // Inspect local disk for an already-installed offline model without starting
+  // a 731 MB network transfer until the user explicitly enables voice typing.
+  await speechModel.initialize();
 }
 
 export async function closeSpeech(): Promise<void> {

@@ -14,6 +14,7 @@
  *  the mark beside the heading, never a fill. While a recovery runs, its
  *  button keeps its name and the line above says what is being waited for. */
 import { CircleX } from 'lucide-react';
+import type { ReactNode } from 'react';
 
 import { Button } from '@/components/ui/button';
 import {
@@ -25,10 +26,12 @@ import type { AgentRuntimeUpdateView } from '@/features/agent/hooks/use-agent-ru
 import { RuntimeUpdateNotes } from '@/features/agent/ui/runtime-update-notes';
 import { useShape } from '@/lib/shape-context';
 import { cn } from '@/lib/utils';
+import { FailureLine } from '@/shared/ui/failure-notice';
 
 export function TurnFailure({
   block,
   modelRefresh,
+  alternative,
   onContinueInNewChat,
   onSignIn,
   onUpdateApp,
@@ -37,6 +40,7 @@ export function TurnFailure({
   signedIn = false,
 }: {
   block: Extract<AgentTranscriptBlock, { kind: 'error' }>;
+  alternative?: ReactNode;
   modelRefresh?: AgentModelRefreshView | undefined;
   onContinueInNewChat?: ((errorBlockId: string) => boolean) | undefined;
   onSignIn?: (() => void) | undefined;
@@ -61,7 +65,7 @@ export function TurnFailure({
     (!outdated || updated) &&
     (!modelChanged || refreshed);
   return (
-    <section className={cn('border border-border/50 p-3', shape.panel)}>
+    <section className={cn('min-w-0 border border-border/50 p-3', shape.panel)}>
       <div className="flex items-start gap-2">
         <CircleX
           aria-hidden
@@ -76,7 +80,7 @@ export function TurnFailure({
               : 'The agent could not finish'}
         </h3>
       </div>
-      <p className="mt-1 text-caption text-muted-foreground">{block.text}</p>
+      <p className="mt-1 text-caption wrap-anywhere text-muted-foreground">{block.text}</p>
       <p className="mt-1 text-caption text-muted-foreground">
         {refusedSignIn
           ? signedIn
@@ -142,12 +146,9 @@ export function TurnFailure({
             Refresh models
           </Button>
           {modelRefresh.failure && (
-            <p
-              className="mt-1 text-caption wrap-anywhere whitespace-pre-wrap text-muted-foreground"
-              role="alert"
-            >
+            <FailureLine className="mt-1 whitespace-pre-wrap" tone="capability">
               {modelRefresh.failure}
-            </p>
+            </FailureLine>
           )}
         </>
       )}
@@ -171,6 +172,7 @@ export function TurnFailure({
           Continue in a new chat
         </Button>
       )}
+      {alternative}
     </section>
   );
 }

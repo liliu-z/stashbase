@@ -13,7 +13,7 @@
  * choice, which also governs the app's own release checks.
  */
 import { parseAgentCliVersion } from './agent-cli.ts';
-import { fetchBoundedText } from './agent-runtime-installer.ts';
+import { fetchBoundedText } from './agent-install-scripts.ts';
 import type { NativeAgentId } from './agent-runtime-paths.ts';
 import { getUpdatePreferences } from './app-config.ts';
 import { readClaudeUserSettings } from './claude-model-catalog.ts';

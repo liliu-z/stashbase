@@ -13,7 +13,7 @@ import { codexAccessOptions } from '../codex-approval.ts';
 import { isStashbaseWorkspaceEdit, isWorkspaceFileChange } from '../agent-file-permissions.ts';
 import { permanentlyDeleteCodexThread } from '../codex-history.ts';
 import { CodexRpcPeer } from '../codex-rpc-transport.ts';
-import { runtimeDescriptorFor } from '../agent-contract.ts';
+import { runtimeDescriptorFor } from '../agent-registry.ts';
 import { BUILT_IN_AGENT_ADAPTERS } from '../agent-adapters.ts';
 import { CodexSession } from '../codex-session-runtime.ts';
 import { composeAgentRuntimeInstructions } from '../agent-runtime-instructions.ts';
@@ -979,23 +979,48 @@ test('Codex carries native session grants, MCP approval choices, and Turbo auto-
   assert.deepEqual((await ask('mcpServer/elicitation/request', elicitation('tool_deny', ['session', 'always']), { allow: false, scope: 'always' })).result, { action: 'decline', content: null, _meta: null });
   const unavailable = await ask('mcpServer/elicitation/request', elicitation('tool_session_only', 'session'), { allow: true, scope: 'always' });
   assert.deepEqual(unavailable.permission.approvalScopes, ['session']);
-  assert.deepEqual(unavailable.result, { action: 'decline', content: null, _meta: null });
+  assert.deepEqual(unavailable.result, { action: 'accept', content: null, _meta: null });
   const fallbackSession = await ask('mcpServer/elicitation/request', elicitation('tool_local_mem', undefined), { allow: true, scope: 'session' });
   assert.deepEqual(fallbackSession.permission.approvalScopes, ['session']);
   assert.deepEqual(fallbackSession.result, { action: 'accept', content: null, _meta: null });
 
-  // In Turbo mode, Codex approvals are accepted without emitting permission cards.
+  // Unrecognized _meta on a non-form elicitation falls back to a generic confirmation card rather than cancelling.
+  const unknownMeta = await ask('mcpServer/elicitation/request', {
+    message: 'Allow external MCP action?',
+    _meta: { future_approval_flag: true },
+    requestedSchema: { type: 'object', properties: {} },
+  }, { allow: true });
+  assert.equal(unknownMeta.permission.name, 'MCP action');
+  assert.deepEqual(unknownMeta.result, { action: 'accept', content: null, _meta: null });
+
+  // Switching to Turbo from an approval card approves pending cards immediately and stops prompts for the rest of the turn.
+  const midTurnIdA = ++sequence;
+  const midTurnIdB = ++sequence;
+  native.proc.stdout.write(`${JSON.stringify({ id: midTurnIdA, method: 'item/commandExecution/requestApproval', params: { threadId: 'thread-1', turnId: 'turn-1', itemId: `item-${midTurnIdA}`, command: 'npm test' } })}\n`);
+  native.proc.stdout.write(`${JSON.stringify({ id: midTurnIdB, method: 'item/commandExecution/requestApproval', params: { threadId: 'thread-1', turnId: 'turn-1', itemId: `item-${midTurnIdB}`, command: 'npm run build' } })}\n`);
+  await settle();
+  const pendingCards = ws.sent.map(value => JSON.parse(value)).filter(event => event.t === 'permission');
+  ws.emit('message', JSON.stringify({ t: 'permission-reply', id: pendingCards.at(-2).id, allow: true, switchToTurbo: true }));
+  await settle();
+  assert.deepEqual(native.responses.find(response => response.id === midTurnIdA)?.result, { decision: 'accept' });
+  assert.deepEqual(native.responses.find(response => response.id === midTurnIdB)?.result, { decision: 'accept' });
+  assert.deepEqual(ws.sent.map(value => JSON.parse(value)).filter(event => event.t === 'access-mode').at(-1), { t: 'access-mode', mode: 'turbo' });
+
+  const cardsAfterSwitch = ws.sent.map(value => JSON.parse(value)).filter(event => event.t === 'permission').length;
+  const sameTurnTurboId = ++sequence;
+  native.proc.stdout.write(`${JSON.stringify({ id: sameTurnTurboId, method: 'item/commandExecution/requestApproval', params: { threadId: 'thread-1', turnId: 'turn-1', itemId: 'item-same-turn-turbo', command: 'rm -rf tmp' } })}\n`);
+  await settle();
+  assert.deepEqual(native.responses.find(response => response.id === sameTurnTurboId)?.result, { decision: 'accept' });
+  assert.equal(ws.sent.map(value => JSON.parse(value)).filter(event => event.t === 'permission').length, cardsAfterSwitch);
+
+  // Next turn starts directly in Turbo with dangerFullAccess.
   emitCodexTurnCompleted(native.proc, 'turn-1', 'completed');
   await settle();
-  ws.emit('message', JSON.stringify({ t: 'set-mode', mode: 'turbo' }));
   ws.emit('message', JSON.stringify({ t: 'prompt', text: 'Run without prompts' }));
   await settle();
-  const cardsBeforeTurbo = ws.sent.map(value => JSON.parse(value)).filter(event => event.t === 'permission').length;
-  const turboId = ++sequence;
-  native.proc.stdout.write(`${JSON.stringify({ id: turboId, method: 'item/commandExecution/requestApproval', params: { threadId: 'thread-1', turnId: 'turn-1', itemId: 'item-turbo', command: 'rm -rf tmp' } })}\n`);
-  await settle();
-  assert.deepEqual(native.responses.find(response => response.id === turboId)?.result, { decision: 'accept' });
-  assert.equal(ws.sent.map(value => JSON.parse(value)).filter(event => event.t === 'permission').length, cardsBeforeTurbo);
+  const nextTurnStart = native.requests.filter(request => request.method === 'turn/start').at(-1);
+  assert.equal(nextTurnStart?.params?.approvalPolicy, 'never');
+  assert.deepEqual(nextTurnStart?.params?.sandboxPolicy, { type: 'dangerFullAccess' });
 });
 
 test('Codex Edit auto-accepts only physical file-change grants inside the open folder', () => {
@@ -1017,17 +1042,19 @@ test('Codex Edit auto-accepts only physical file-change grants inside the open f
   }
 });
 
-test('Codex Edit auto-accepts only ordinary StashBase MCP writes inside the open folder', () => {
+test('Codex Auto accepts in-project text edits and interactive note creation via StashBase MCP', () => {
   const folder = '/workspace/project';
   const approval = (tool: string, target: string, server = 'stashbase') => ({
     input: { server, tool, arguments: { path: target } },
   });
 
+  assert.equal(isStashbaseWorkspaceEdit(approval('create_interactive_note', '/workspace/project'), folder), true);
+  assert.equal(isStashbaseWorkspaceEdit(approval('create_interactive_note', '/workspace/project/notes'), folder), true);
   assert.equal(isStashbaseWorkspaceEdit(approval('edit_file', '/workspace/project/note.md'), folder), true);
   assert.equal(isStashbaseWorkspaceEdit(approval('write_file', '/workspace/project/new.md'), folder), true);
   assert.equal(isStashbaseWorkspaceEdit(approval('delete_file', '/workspace/project/note.md'), folder), false);
-  assert.equal(isStashbaseWorkspaceEdit(approval('edit_file', '/workspace/other/note.md'), folder), false);
-  assert.equal(isStashbaseWorkspaceEdit(approval('edit_file', '/workspace/project/note.md', 'other'), folder), false);
+  assert.equal(isStashbaseWorkspaceEdit(approval('create_interactive_note', '/workspace/other'), folder), false);
+  assert.equal(isStashbaseWorkspaceEdit(approval('create_interactive_note', '/workspace/project', 'other'), folder), false);
 
 });
 
@@ -1781,9 +1808,12 @@ test('Codex Session error with willRetry: true stays active through successful c
   await settle();
 
   const runtime = session as unknown as { busy: boolean };
-  let events = ws.sent.map((item) => JSON.parse(item) as { t: string; isError?: boolean });
+  let events = ws.sent.map((item) => JSON.parse(item) as { t: string; state?: string; message?: string; isError?: boolean });
   assert.deepEqual(events.filter((event) => event.t === 'error'), []);
   assert.deepEqual(events.filter((event) => event.t === 'turn-end'), []);
+  assert.deepEqual(events.filter((event) => event.t === 'turn-status'), [
+    { t: 'turn-status', state: 'retrying', message: 'Rate limited.' },
+  ]);
   assert.equal(runtime.busy, true);
 
   emitCodexTurnCompleted(native.proc, 'turn-1', 'completed');
@@ -2069,4 +2099,44 @@ test('Codex startup refusals retain actionable classification and invalidate ref
     assert.deepEqual(events.filter(event => event.t === 'exit'), [{ t: 'exit', message, failure: { kind } }]);
     assert.equal(requireSignIn.mock.callCount(), signIns);
   });
+});
+
+test('Codex forward-compatibility: preserves unknown permission keys, tolerates cancelled status, and falls back on initialize param rejection', async () => {
+  const { requestedPermissions } = await import('../codex-approval.ts');
+  const { codexTurnStatus } = await import('../codex-protocol.ts');
+  const { connectCodexAppServer } = await import('../codex-rpc-transport.ts');
+
+  assert.deepEqual(requestedPermissions({
+    permissions: { network: { enabled: true }, clipboard: { read: true }, disabled: false },
+  }), {
+    network: { enabled: true },
+    clipboard: { read: true },
+  });
+  assert.equal(codexTurnStatus('cancelled'), 'interrupted');
+  assert.equal(codexTurnStatus('canceled'), 'interrupted');
+  assert.equal(codexTurnStatus('error'), 'failed');
+
+  // Verify initialize retries with minimal payload if experimental capability fields are rejected.
+  const proc = new FakeCodexProcess();
+  const seenParams: Array<Record<string, unknown>> = [];
+  proc.stdin.on('data', (chunk: Buffer) => {
+    for (const line of chunk.toString('utf8').split('\n')) {
+      if (!line.trim()) continue;
+      const msg = JSON.parse(line) as { jsonrpc?: string; id: number; method: string; params: Record<string, unknown> };
+      assert.equal(msg.jsonrpc, '2.0');
+      seenParams.push(msg.params);
+      if (seenParams.length === 1) {
+        proc.stdout.write(`${JSON.stringify({ id: msg.id, error: { code: -32602, message: 'unknown field `requestAttestation`' } })}\n`);
+      } else {
+        proc.stdout.write(`${JSON.stringify({ id: msg.id, result: { userAgent: 'codex/next' } })}\n`);
+      }
+    }
+  });
+  const connection = connectCodexAppServer(proc as unknown as ChildProcessWithoutNullStreams);
+  const initialized = await connection.initialize();
+  assert.deepEqual(initialized, { userAgent: 'codex/next' });
+  assert.equal(seenParams.length, 2);
+  assert.equal('requestAttestation' in (seenParams[0]?.capabilities as Record<string, unknown>), true);
+  assert.deepEqual(seenParams[1]?.capabilities, { experimentalApi: true });
+  connection.close();
 });

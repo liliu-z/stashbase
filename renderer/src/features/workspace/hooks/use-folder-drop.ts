@@ -17,10 +17,11 @@ export function useFolderDrop({ disabled, onDropFiles }: FolderDropOptions) {
   const dragDepth = useRef(0);
   const [dragging, setDragging] = useState(false);
 
+  if (disabled && dragging) setDragging(false);
+
   useEffect(() => {
     if (!disabled) return;
     dragDepth.current = 0;
-    setDragging(false);
   }, [disabled]);
 
   useEffect(() => {

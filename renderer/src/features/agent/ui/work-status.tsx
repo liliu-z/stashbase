@@ -1,5 +1,7 @@
-import { useEffect } from 'react';
+/** Connection, interrupted-turn recovery, and readiness notices above the composer. */
+import { useEffect, type ReactNode } from 'react';
 import { useStore } from 'zustand';
+import { useShallow } from 'zustand/react/shallow';
 
 import { Button } from '@/components/ui/button';
 import type { AgentSessionRuntime } from '@/features/agent/application/session-runtime';
@@ -16,46 +18,60 @@ import { RuntimeSignInRecovery } from './runtime-update-notes';
 /** Recovery actions for an uncertain or failed turn stay above the composer. */
 export function AgentWorkStatus({
   session,
+  alternative,
   onOpenSettings,
   onUpdateApp,
   onRefresh,
   runtimeUpdate,
 }: {
   session: AgentSessionRuntime;
+  alternative?: ReactNode;
   onOpenSettings(): void;
   onUpdateApp(): void;
   onRefresh(): void;
   runtimeUpdate?: AgentRuntimeUpdateView | undefined;
 }) {
-  const state = useStore(session.store);
-  const authFailureId = state.transcript.findLast(
-    (block) => block.kind === 'error' && block.failure === 'auth-expired',
-  )?.id;
+  const { authFailureId, busy, connection, delivery, needsRepair } = useStore(
+    session.store,
+    useShallow((state) => {
+      const authErrorId = state.transcript.findLast(
+        (block) => block.kind === 'error' && block.failure === 'auth-expired',
+      )?.id;
+      const lastError = state.transcript.findLast((block) => block.kind === 'error');
+      const repairable = Boolean(
+        lastError?.kind === 'error' &&
+        lastError.failure &&
+        !['network', 'rate-limit', 'model-changed', 'auth-expired', 'app-outdated'].includes(
+          lastError.failure,
+        ),
+      );
+      return {
+        authFailureId: authErrorId,
+        busy: agentSessionIsBusy(state),
+        connection: state.connection,
+        delivery: state.delivery,
+        needsRepair: repairable,
+      };
+    }),
+  );
   const connectionNeedsSignIn =
-    (state.connection.kind === 'failed' || state.connection.kind === 'closed') &&
-    state.connection.failure === 'auth-expired';
+    (connection.kind === 'failed' || connection.kind === 'closed') &&
+    connection.failure === 'auth-expired';
   useEffect(() => {
     // The host invalidates readiness on a provider refusal. Read that answer
     // immediately so the next send goes through the existing sign-in gate.
     if (authFailureId || connectionNeedsSignIn) onRefresh();
   }, [authFailureId, connectionNeedsSignIn, onRefresh]);
-  const notice = connectionNotice(state.connection);
+  const notice = connectionNotice(connection);
   const interruption =
-    state.connection.kind === 'closed' || state.connection.kind === 'failed'
-      ? state.connection.message?.trim()
+    connection.kind === 'closed' || connection.kind === 'failed'
+      ? connection.message?.trim()
       : undefined;
-  const failure = state.transcript.findLast((block) => block.kind === 'error');
-  const needsRepair =
-    failure?.kind === 'error' &&
-    failure.failure &&
-    !['network', 'rate-limit', 'model-changed', 'auth-expired', 'app-outdated'].includes(
-      failure.failure,
-    );
-  const unknown = state.delivery === 'unknown';
-  const repair = needsRepair && state.delivery === 'failed';
+  const unknown = delivery === 'unknown';
+  const repair = needsRepair && delivery === 'failed';
   return (
     <>
-      {state.connection.kind === 'reconnecting' && state.connection.turn !== undefined && (
+      {connection.kind === 'reconnecting' && connection.turn !== undefined && (
         <div
           className="mx-auto w-full max-w-[46rem] px-5 pb-2 text-caption text-muted-foreground"
           role="status"
@@ -68,14 +84,16 @@ export function AgentWorkStatus({
           {unknown && (
             <>
               <span role="status">Outcome unknown</span>
-              <span>{interruption || 'The connection was interrupted.'}</span>
+              <span className="min-w-0 wrap-anywhere">
+                {interruption || 'The connection was interrupted.'}
+              </span>
               <span>
                 Review the chat before sending again; file changes may already have happened.
               </span>
               <Button size="compact" variant="tertiary" onClick={session.reconnect}>
                 Reconnect and review
               </Button>
-              {state.connection.kind === 'live' && !agentSessionIsBusy(state) && (
+              {connection.kind === 'live' && !busy && (
                 <Button size="compact" variant="tertiary" onClick={session.confirmOutcome}>
                   Reviewed, continue
                 </Button>
@@ -89,14 +107,17 @@ export function AgentWorkStatus({
           )}
         </div>
       )}
-      {notice && (!unknown || connectionNeedsRepair(state.connection)) && (
+      {notice && (!unknown || connectionNeedsRepair(connection)) && (
         <AgentConnectionNotice
-          connection={state.connection}
+          connection={connection}
           onReconnect={session.reconnect}
           onSignIn={onOpenSettings}
           onUpdateApp={onUpdateApp}
           runtimeUpdate={runtimeUpdate}
         />
+      )}
+      {notice && alternative && (
+        <div className="mx-auto w-full max-w-[46rem] px-5 pb-2">{alternative}</div>
       )}
       {runtimeUpdate && <RuntimeSignInRecovery runtimeUpdate={runtimeUpdate} />}
     </>
@@ -128,10 +149,10 @@ export function AgentReadinessNotice({
       ? catalog.refresh
       : undefined;
   return (
-    <div className="mx-auto flex w-full max-w-[46rem] items-center gap-2 px-4 pb-3 text-caption text-muted-foreground">
-      <span>{message}</span>
+    <div className="mx-auto flex w-full max-w-[46rem] items-start gap-2 px-4 pb-3 text-caption text-muted-foreground">
+      <span className="min-w-0 flex-1 wrap-anywhere">{message}</span>
       {onRetry && (
-        <Button variant="tertiary" size="compact" onClick={onRetry}>
+        <Button className="shrink-0" variant="tertiary" size="compact" onClick={onRetry}>
           Retry
         </Button>
       )}

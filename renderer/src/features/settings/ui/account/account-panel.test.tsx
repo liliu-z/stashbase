@@ -49,7 +49,7 @@ function renderPanel(
 afterEach(cleanup);
 
 describe('AccountPanel', () => {
-  it('starts browser sign-in from Account and keeps waiting after closing the dialog', async () => {
+  it('starts browser sign-in from Account and stops waiting when the dialog closes', async () => {
     // Sign-in has one entry, the Account row, so the runtime row can never
     // send the reader somewhere else to do it.
     const port = agentRuntimePort({
@@ -82,17 +82,14 @@ describe('AccountPanel', () => {
     await user.click(await screen.findByRole('button', { name: 'Continue with Google' }));
     await waitFor(() => expect(account.startSignIn).toHaveBeenCalledOnce());
     expect(rendered.onOpenExternal).toHaveBeenCalledWith('https://accounts.example/sign-in');
-    // Closing the dialog preserves one browser sign-in wait on the Account row.
+    // Closing the dialog immediately stops waiting so Account returns to ready.
     await user.click(await screen.findByRole('button', { name: 'Close' }));
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
-    expect(screen.getByText('Finish signing in to StashBase in your browser.')).not.toBeNull();
-    const waiting = screen.getAllByRole<HTMLButtonElement>('button', { name: 'Sign in' });
-    expect(waiting).toHaveLength(1);
-    expect(waiting[0]?.disabled).toBe(true);
-    expect(screen.getByRole('button', { name: 'Open sign-in page' })).not.toBeNull();
-    await user.click(screen.getByRole('button', { name: 'Stop waiting' }));
     expect(screen.queryByText('Finish signing in to StashBase in your browser.')).toBeNull();
-    await user.click(screen.getAllByRole('button', { name: 'Sign in' })[0] as HTMLElement);
+    const readyButtons = screen.getAllByRole<HTMLButtonElement>('button', { name: 'Sign in' });
+    expect(readyButtons).toHaveLength(1);
+    expect(readyButtons[0]?.disabled).toBe(false);
+    await user.click(readyButtons[0] as HTMLElement);
     await user.click(await screen.findByRole('button', { name: 'Continue with Google' }));
     await waitFor(() => expect(account.startSignIn).toHaveBeenCalledTimes(2));
   });
@@ -102,7 +99,8 @@ describe('AccountPanel', () => {
     const rendered = renderPanel(agentRuntimePort(), account);
     const user = userEvent.setup();
 
-    expect(await screen.findByText('Ada Lovelace · ada@example.com')).not.toBeNull();
+    const identity = await screen.findByText('Ada Lovelace');
+    expect(identity.closest('li')?.textContent).toContain('ada@example.com');
     expect(screen.queryByRole('button', { name: 'Sign in' })).toBeNull();
     expect(await screen.findByText('Monthly base credits')).not.toBeNull();
     expect(rendered.onOpenExternal).not.toHaveBeenCalled();

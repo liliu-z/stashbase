@@ -121,17 +121,26 @@ export function useBilling(
     return () => clearTimeout(timer);
   }, [confirmingSince, slow]);
 
+  const [paidData, setPaidData] = useState<unknown>(null);
+  if (
+    confirmingSince !== null &&
+    flow === 'checkout' &&
+    status.data !== undefined &&
+    billingPaid(status.data)
+  ) {
+    setConfirmingSince(null);
+    setFlow(null);
+    setSlow(false);
+    setPaidData(status.data);
+  }
   useEffect(() => {
-    if (confirmingSince === null || !status.data) return;
-    if (flow === 'checkout') {
-      if (!billingPaid(status.data)) return;
-      setConfirmingSince(null);
-      setFlow(null);
-      setSlow(false);
-    }
+    if (!status.data) return;
+    const shouldInvalidate =
+      paidData === status.data || (confirmingSince !== null && flow !== 'checkout');
+    if (!shouldInvalidate) return;
     void queryClient.invalidateQueries({ queryKey: settingsQueryKeys.agentAllowance });
     void queryClient.invalidateQueries({ queryKey: settingsQueryKeys.agentCatalog });
-  }, [confirmingSince, flow, queryClient, status.data]);
+  }, [confirmingSince, flow, paidData, queryClient, status.data]);
 
   const openPage = async (url: string, kind: 'checkout' | 'portal', signal: AbortSignal) => {
     if (accountPort && generation) {

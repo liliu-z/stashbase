@@ -1,5 +1,11 @@
+/** Fetch one version of a Word file and give its bytes to a disposable worker.
+ * Keep the same cancellation and timeout budget for both preview paths. */
 import { DOCX_PREVIEW_MESSAGES } from '@/features/documents/application/failure-messages';
-import { DocxPreviewError, type DocxPreviewPort } from '@/features/documents/application/ports';
+import {
+  DocxPreviewError,
+  type DocxPreview,
+  type DocxPreviewPort,
+} from '@/features/documents/application/ports';
 import type { ErrorReporter } from '@/platform/error-reporting';
 
 const DIRECT_PREVIEW_TIMEOUT_MS = 20_000;
@@ -27,21 +33,28 @@ async function createDocxWorker(): Promise<DocxWorkerClient> {
   return new DocxPreviewWorker();
 }
 
+class DocxWorkerCrashError extends Error {
+  constructor(message?: string) {
+    super(message || 'DOCX preview worker crashed');
+  }
+}
+
 function convert(
   worker: DocxWorkerClient,
   arrayBuffer: ArrayBuffer,
   signal: AbortSignal,
-): Promise<string> {
+  fallbackOnly: boolean,
+): Promise<DocxPreview> {
   return new Promise((resolve, reject) => {
     let settled = false;
-    const finish = (result: { error: unknown } | { html: string }) => {
+    const finish = (result: { error: unknown } | DocxPreview) => {
       if (settled) return;
       settled = true;
       signal.removeEventListener('abort', abort);
       worker.removeEventListener('message', receive);
       worker.removeEventListener('error', fail);
       worker.terminate();
-      if ('html' in result) resolve(result.html);
+      if ('html' in result) resolve(result);
       else reject(result.error);
     };
     const abort = () =>
@@ -54,7 +67,8 @@ function convert(
         (message as Record<string, unknown>).ok === true &&
         typeof (message as Record<string, unknown>).html === 'string'
       ) {
-        finish({ html: (message as { html: string }).html });
+        const { html, css } = message as DocxPreview;
+        finish(typeof css === 'string' ? { html, css } : { html });
         return;
       }
       // The converter's own diagnostic names a DOCX feature it choked on, so
@@ -74,14 +88,20 @@ function convert(
         ),
       });
     };
-    const fail = (event: ErrorEvent) =>
+    const fail = (event: ErrorEvent) => {
+      // Stop the handled worker error from also bubbling to window.onerror as
+      // a duplicate renderer/uncaught crash; createDocxPreviewAdapter reports it.
+      event.preventDefault();
       finish({
-        error: new DocxPreviewError(
-          'unavailable',
-          DOCX_PREVIEW_MESSAGES.unavailable,
-          event.message ? { cause: new Error(event.message) } : undefined,
-        ),
+        error: fallbackOnly
+          ? new DocxPreviewError(
+              'unavailable',
+              DOCX_PREVIEW_MESSAGES.unavailable,
+              event.message ? { cause: new Error(event.message) } : undefined,
+            )
+          : new DocxWorkerCrashError(event.message),
       });
+    };
     worker.addEventListener('message', receive);
     worker.addEventListener('error', fail);
     if (signal.aborted) {
@@ -89,7 +109,9 @@ function convert(
       return;
     }
     signal.addEventListener('abort', abort, { once: true });
-    worker.postMessage({ arrayBuffer }, [arrayBuffer]);
+    worker.postMessage(fallbackOnly ? { arrayBuffer, fallbackOnly: true } : { arrayBuffer }, [
+      arrayBuffer,
+    ]);
   });
 }
 
@@ -110,25 +132,40 @@ export function createDocxPreviewAdapter({
         timedOut = true;
         controller.abort(new DOMException('DOCX direct preview timed out', 'TimeoutError'));
       }, timeoutMs);
+      let httpStatus: number | undefined;
       try {
         const response = await fetchRequest(resource.url, { signal: controller.signal });
         if (!response.ok) {
+          httpStatus = response.status;
           throw new DocxPreviewError(
             'unavailable',
             `The DOCX source could not be loaded (HTTP ${response.status}).`,
           );
         }
         const arrayBuffer = await response.arrayBuffer();
-        const worker = await createWorker();
-        if (controller.signal.aborted) {
-          worker.terminate();
-          throw controller.signal.reason;
+        const runWorker = async (buffer: ArrayBuffer, fallbackOnly: boolean) => {
+          const worker = await createWorker();
+          if (controller.signal.aborted) {
+            worker.terminate();
+            throw controller.signal.reason;
+          }
+          return await convert(worker, buffer, controller.signal, fallbackOnly);
+        };
+        try {
+          return await runWorker(arrayBuffer.slice(0), false);
+        } catch (error) {
+          if (!(error instanceof DocxWorkerCrashError) || controller.signal.aborted) throw error;
+          const fallback = await runWorker(arrayBuffer, true);
+          reportError?.(error, 'docx-preview', { severity: 'warning', reason: 'worker_fallback' });
+          return fallback;
         }
-        const html = await convert(worker, arrayBuffer, controller.signal);
-        return { html };
       } catch (error) {
         if (signal.aborted) throw signal.reason ?? error;
-        reportError?.(error, 'docx-preview');
+        reportError?.(
+          error,
+          'docx-preview',
+          httpStatus === 404 ? { severity: 'warning', reason: 'http_404' } : undefined,
+        );
         if (timedOut) {
           throw new DocxPreviewError(
             'timeout',

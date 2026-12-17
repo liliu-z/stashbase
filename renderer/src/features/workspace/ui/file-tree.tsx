@@ -65,6 +65,9 @@ export interface FileTreeProps {
   api: FilesPort;
   /** Import from the menu, and desktop files dropped onto a folder. */
   importFiles?: FileImportAction | undefined;
+  /** Called after a create, rename, move, or delete succeeds so sibling
+   *  features can invalidate project-scoped caches. */
+  onFilesChanged?: (() => void) | undefined;
   /** Opens a source. A click browses, which opens a preview; a double click,
    *  and a file the tree just created, ask for a tab that stays. */
   onOpenSource?: ((source: SourceReference, options?: TreeOpenOptions) => void) | undefined;
@@ -94,6 +97,7 @@ export function FileTree({
   hiddenFiles,
   importFiles,
   onChooseAnotherFolder,
+  onFilesChanged,
   onOpenSource,
   onReprocess,
   onScopeLost,
@@ -108,6 +112,7 @@ export function FileTree({
   const reveal = useReveal(runtime, api);
   const clipboard = useTreeClipboard(runtime.scope.folder.path);
   const operations = useFileOperations(runtime, api, {
+    onFilesChanged,
     onOpenSource,
     mutateSources,
   });
@@ -140,6 +145,15 @@ export function FileTree({
   }, [files.error, onScopeLost, runtime]);
 
   useEffect(() => resetRoving(), [resetRoving, runtime.scope.generation]);
+
+  /** Folders already expanded on the previous render, so external files
+   *  returning to an already-open folder appear immediately without a
+   *  collapse/expand height animation race. */
+  const previouslyExpandedRef = useRef<Readonly<Record<string, true>>>({});
+  const previouslyExpanded = previouslyExpandedRef.current;
+  useEffect(() => {
+    previouslyExpandedRef.current = tree.expanded;
+  }, [tree.expanded]);
 
   const items = useMemo(() => treeItems(renderedRows, naming), [naming, renderedRows]);
   const nodes = useMemo(() => nestTreeItems(items), [items]);
@@ -187,7 +201,7 @@ export function FileTree({
     setRovingPath,
   });
 
-  const { activate, beginRename, keep, onKeyDown } = treeGestures({
+  const gestures = treeGestures({
     focus,
     onOpenSource,
     operations,
@@ -203,6 +217,26 @@ export function FileTree({
     row.node.type === 'file' ? rowMarkers?.[row.node.path] : undefined;
   const menuTarget = (row: TreeRow | undefined) =>
     fileTreeMenuTarget(row, row && markerOf(row), Boolean(onReprocess));
+  const rowHandlersRef = useRef({ drop, gestures, menu, menuTarget });
+  rowHandlersRef.current = { drop, gestures, menu, menuTarget };
+  const rowCallbacks = useMemo(
+    () => ({
+      onActivate: (row: TreeRow) => rowHandlersRef.current.gestures.activate(row),
+      onDragEnd: () => rowHandlersRef.current.drop.endDrag(),
+      onDragStart: (row: TreeRow) => rowHandlersRef.current.drop.startDrag(row),
+      onKeep: (row: TreeRow) => rowHandlersRef.current.gestures.keep(row),
+      onKeyDown: (
+        event: Parameters<typeof gestures.onKeyDown>[0],
+        row: TreeRow,
+        _editable: boolean,
+      ) => rowHandlersRef.current.gestures.onKeyDown(event, row),
+      onOpenMenu: (menuRow: TreeRow, anchor: HTMLElement) =>
+        rowHandlersRef.current.menu.openRow(rowHandlersRef.current.menuTarget(menuRow), anchor),
+      onRename: (row: TreeRow, caretOffset?: number) =>
+        rowHandlersRef.current.gestures.beginRename(row, caretOffset),
+    }),
+    [],
+  );
 
   if (files.isPending) {
     return (
@@ -260,14 +294,14 @@ export function FileTree({
         index={index}
         marker={markerOf(row)}
         menuOpen={menu.openPath === row.node.path}
-        onActivate={activate}
-        onDragEnd={drop.endDrag}
-        onDragStart={drop.startDrag}
+        onActivate={rowCallbacks.onActivate}
+        onDragEnd={rowCallbacks.onDragEnd}
+        onDragStart={rowCallbacks.onDragStart}
         onFocus={setRovingPath}
-        onKeep={keep}
-        onKeyDown={onKeyDown}
-        onOpenMenu={(menuRow, anchor) => menu.openRow(menuTarget(menuRow), anchor)}
-        onRename={beginRename}
+        onKeep={rowCallbacks.onKeep}
+        onKeyDown={rowCallbacks.onKeyDown}
+        onOpenMenu={rowCallbacks.onOpenMenu}
+        onRename={rowCallbacks.onRename}
         registerRow={registerRow}
         revealLabel={revealLabel}
         row={row}
@@ -290,7 +324,8 @@ export function FileTree({
             <AnimatePresence initial={false}>
               {node.children.length > 0 && (
                 <TreeGroup
-                  appear={!page.opened.includes(folder)}
+                  appear={!page.opened.includes(folder) && !previouslyExpanded[folder]}
+                  childCount={node.children.length}
                   key={folder}
                   onSettle={bumpLayout}
                   reduceMotion={reduceMotion}
@@ -313,7 +348,7 @@ export function FileTree({
         onDelete: operations.requestDelete,
         onRename: (entry) => {
           const row = renderedRows.find((candidate) => candidate.node.path === entry.path);
-          if (row) beginRename(row);
+          if (row) rowCallbacks.onRename(row);
         },
         hiddenFiles: hiddenFiles ?? null,
         onReprocess: (entry) =>

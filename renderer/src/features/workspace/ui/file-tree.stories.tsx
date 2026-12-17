@@ -14,49 +14,96 @@ import {
   visibleTree,
   type ExpandedFolders,
   type TreeRow,
+  type WorkspaceFile,
+  type WorkspaceFolder,
+  type WorkspaceListing,
 } from '@/features/workspace/domain/tree';
-import { listing, listingFile, listingFolder, RESEARCH_FOLDER } from '@/test/fakes/workspace';
+import { EXTREME_CONTENT } from '@/test/fixtures/extreme-content';
 
 import { RenameNameRow } from './file-tree-naming';
 import { FileTreeRow, type FileTreeRowMarker } from './file-tree-rows';
 
 const REVEAL_LABEL = 'Show in file manager';
+const RESEARCH_FOLDER = { name: 'Research', path: '/Library/Research' };
 
-const RESEARCH_LISTING = listing(
-  [
-    listingFile({ path: 'MISSION.md' }),
-    listingFile({ format: 'json', path: 'index.json' }),
-    listingFile({ path: 'lessons/week-1.md' }),
-    listingFile({ path: 'lessons/week-2.md' }),
-    listingFile({ format: 'pdf', path: 'reference/style-guide.pdf' }),
+function storyFile(overrides: Partial<WorkspaceFile> & { path: string }): WorkspaceFile {
+  return {
+    availability: 'available',
+    format: 'md',
+    kind: 'regular',
+    size: 12,
+    ...overrides,
+  };
+}
+
+function storyFolder(path: string): WorkspaceFolder {
+  return { kind: 'normal', path };
+}
+
+const RESEARCH_LISTING: WorkspaceListing = {
+  files: [
+    storyFile({ path: 'MISSION.md' }),
+    storyFile({ format: 'json', path: 'index.json' }),
+    storyFile({ path: 'lessons/week-1.md' }),
+    storyFile({ path: 'lessons/week-2.md' }),
+    storyFile({ format: 'pdf', path: 'reference/style-guide.pdf' }),
   ],
-  [listingFolder({ path: 'lessons' }), listingFolder({ path: 'reference' })],
-);
+  folderName: RESEARCH_FOLDER.name,
+  folders: [storyFolder('lessons'), storyFolder('reference')],
+  showHiddenFiles: false,
+};
 
 const EXPANDED: ExpandedFolders = { lessons: true };
+
+const EXTREME_LISTING: WorkspaceListing = {
+  files: [
+    storyFile({ format: 'pdf', path: EXTREME_CONTENT.longFilenameV1 }),
+    storyFile({ format: 'pdf', path: EXTREME_CONTENT.longFilenameV2 }),
+    storyFile({ path: EXTREME_CONTENT.multilingualFilename }),
+    storyFile({ format: 'pdf', path: EXTREME_CONTENT.deepNestedFilePath }),
+  ],
+  folderName: RESEARCH_FOLDER.name,
+  folders: EXTREME_CONTENT.deepNestedDir
+    .split('/')
+    .map((_, index, segments) => storyFolder(segments.slice(0, index + 1).join('/'))),
+  showHiddenFiles: false,
+};
+
+const EXTREME_EXPANDED: ExpandedFolders = Object.fromEntries(
+  EXTREME_CONTENT.deepNestedDir
+    .split('/')
+    .map((_, index, segments) => [segments.slice(0, index + 1).join('/'), true]),
+);
 
 const MARKERS: Readonly<Record<string, FileTreeRowMarker>> = {
   'reference/style-guide.pdf': { kind: 'failed', title: 'Preparation failed' },
 };
 
-function rowsOf(expanded: ExpandedFolders): TreeRow[] {
-  return visibleTree(buildTree(RESEARCH_LISTING), expanded);
+function rowsOf(listing: WorkspaceListing, expanded: ExpandedFolders): TreeRow[] {
+  return visibleTree(buildTree(listing), expanded);
 }
 
 interface TreePreviewProps {
+  expanded?: ExpandedFolders;
+  listing?: WorkspaceListing;
   /** Folder-relative path of the row whose name is being typed, if any. */
   renaming?: string;
   selectedPath?: string;
 }
 
-function TreePreview({ renaming, selectedPath = 'lessons/week-1.md' }: TreePreviewProps) {
-  const rows = rowsOf(EXPANDED);
+function TreePreview({
+  expanded: expandedFolders = EXPANDED,
+  listing = RESEARCH_LISTING,
+  renaming,
+  selectedPath = 'lessons/week-1.md',
+}: TreePreviewProps) {
+  const rows = rowsOf(listing, expandedFolders);
   return (
     <div className="w-full">
       <section aria-label="Files" className="min-w-0 px-2 py-2">
         <div aria-label="Files" className="relative" role="tree" tabIndex={-1}>
           {rows.map((row, index) => {
-            const expanded = row.node.type === 'folder' && EXPANDED[row.node.path] === true;
+            const expanded = row.node.type === 'folder' && expandedFolders[row.node.path] === true;
             if (renaming === row.node.path) {
               return (
                 <RenameNameRow
@@ -120,4 +167,17 @@ export const FolderOpen: Story = {};
  *  inset, so nothing under the pointer moves while a name is typed. */
 export const RenameInProgress: Story = {
   args: { renaming: 'lessons/week-1.md', selectedPath: 'lessons/week-1.md' },
+};
+
+/** Same-prefix 220-char siblings, multilingual/emoji names, and 10-level paths
+ *  at sidebar width: middle truncation keeps `-v1.pdf` / `-v2.pdf` distinct. */
+export const ExtremeFilenames: Story = {
+  args: {
+    expanded: EXTREME_EXPANDED,
+    listing: EXTREME_LISTING,
+    selectedPath: EXTREME_CONTENT.longFilenameV2,
+  },
+  parameters: {
+    fluidCanvas: { minHeight: '24rem', width: '16rem' },
+  },
 };

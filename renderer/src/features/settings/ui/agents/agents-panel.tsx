@@ -6,6 +6,7 @@ import type { AgentRuntimeAction } from '@/features/settings/domain/agent-runtim
 import { useAccountView } from '@/features/settings/hooks/account-context';
 import { useAgentRuntimes } from '@/features/settings/hooks/use-agent-runtimes';
 import { useDefaultAccessMode } from '@/features/settings/hooks/use-default-access-mode';
+import { AccountSignInActions } from '@/features/settings/ui/account/account-row';
 import { PresetChoice } from '@/features/settings/ui/appearance/preset-choice';
 import {
   SettingsGroup,
@@ -16,6 +17,7 @@ import {
 } from '@/features/settings/ui/rows';
 import { isAgentAccessMode } from '@/shared/domain/agent-access';
 import { FailureNotice } from '@/shared/ui/failure-notice';
+import { SignInPageLink } from '@/shared/ui/sign-in-page-link';
 
 import { RuntimeRow } from './runtime-row';
 
@@ -35,8 +37,9 @@ export function AgentRuntimesPanel({
   const runtimes = useAgentRuntimes(agentRuntimeApi);
   const defaultAccessMode = useDefaultAccessMode(agentRuntimeApi);
 
-  const onAction = (action: AgentRuntimeAction, runtime: AgentRuntime, enterprise?: true) => {
-    if (enterprise || action.kind === 'login') runtimes.login(runtime.id, enterprise);
+  const onAction = (action: AgentRuntimeAction, runtime: AgentRuntime) => {
+    if (action.kind === 'login') runtimes.login(runtime.id);
+    else if (action.kind === 'reset-provider') runtimes.resetProvider(runtime.id);
     else if (action.kind === 'update') runtimes.update(runtime.id);
     else runtimes.install(runtime.id);
   };
@@ -48,6 +51,13 @@ export function AgentRuntimesPanel({
   const onOpenSignIn = (url: string) => void account.openExternal(url);
 
   const { catalog } = runtimes;
+  const stashbaseRuntime = catalog.runtimes.find((runtime) => runtime.id === 'stashbase') ?? null;
+  const externalRuntimes = catalog.runtimes.filter((runtime) => runtime.id !== 'stashbase');
+  const stashbaseNeedsSignIn =
+    stashbaseRuntime !== null &&
+    ((stashbaseRuntime.preparation.kind === 'failed' &&
+      stashbaseRuntime.preparation.failure.refusal === 'account-required') ||
+      account.account?.signedIn === false);
 
   return (
     <SettingsPane title="Agents">
@@ -79,34 +89,6 @@ export function AgentRuntimesPanel({
           </SettingsList>
         </SettingsGroup>
       )}
-      <SettingsGroup title="StashBase Agent">
-        <SettingsList as="ul">
-          {catalog.runtimes
-            .filter((runtime) => runtime.id === 'stashbase')
-            .map((runtime) => (
-              // Account access is managed on its own page.
-              <RuntimeRow
-                key={runtime.id}
-                runtime={runtime}
-                busy={runtimes.busy(runtime.id)}
-                failure={runtimes.failure(runtime.id)}
-                onAction={onAction}
-                onOpenSignIn={onOpenSignIn}
-                onStop={onStop}
-              />
-            ))}
-          <SettingsRow
-            as="li"
-            title="StashBase account"
-            detail="Manage sign-in methods, credits and subscription."
-            trail={
-              <Button size="compact" variant="tertiary" onClick={onOpenAccount}>
-                Open account
-              </Button>
-            }
-          />
-        </SettingsList>
-      </SettingsGroup>
 
       <SettingsGroup title="Your agents">
         <SettingsList as="ul">
@@ -118,19 +100,58 @@ export function AgentRuntimesPanel({
               onRetry={runtimes.refreshCatalog}
             />
           )}
-          {catalog.runtimes
-            .filter((runtime) => runtime.id !== 'stashbase')
-            .map((runtime) => (
-              <RuntimeRow
-                busy={runtimes.busy(runtime.id)}
-                failure={runtimes.failure(runtime.id)}
-                key={runtime.id}
-                onAction={onAction}
-                onOpenSignIn={onOpenSignIn}
-                onStop={onStop}
-                runtime={runtime}
-              />
-            ))}
+          {stashbaseRuntime && (
+            <RuntimeRow
+              busy={runtimes.busy(stashbaseRuntime.id)}
+              descriptionOverride={
+                stashbaseNeedsSignIn && account.signInPending
+                  ? 'Finish signing in to StashBase in your browser.'
+                  : undefined
+              }
+              extra={
+                stashbaseNeedsSignIn ? (
+                  <>
+                    {account.signInUrl && (
+                      <SignInPageLink
+                        className="mt-1"
+                        url={account.signInUrl}
+                        onOpen={onOpenSignIn}
+                      />
+                    )}
+                    {account.failure && (
+                      <FailureNotice className="mt-1" failure={account.failure} />
+                    )}
+                  </>
+                ) : null
+              }
+              failure={runtimes.failure(stashbaseRuntime.id)}
+              key={stashbaseRuntime.id}
+              onAction={onAction}
+              onOpenSignIn={onOpenSignIn}
+              onStop={onStop}
+              runtime={stashbaseRuntime}
+              trailOverride={
+                stashbaseNeedsSignIn ? (
+                  <AccountSignInActions account={account} />
+                ) : (
+                  <Button size="compact" variant="tertiary" onClick={onOpenAccount}>
+                    Manage account
+                  </Button>
+                )
+              }
+            />
+          )}
+          {externalRuntimes.map((runtime) => (
+            <RuntimeRow
+              busy={runtimes.busy(runtime.id)}
+              failure={runtimes.failure(runtime.id)}
+              key={runtime.id}
+              onAction={onAction}
+              onOpenSignIn={onOpenSignIn}
+              onStop={onStop}
+              runtime={runtime}
+            />
+          ))}
         </SettingsList>
       </SettingsGroup>
     </SettingsPane>

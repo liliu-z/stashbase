@@ -81,7 +81,7 @@ const SidebarMenuAction = forwardRef<HTMLButtonElement, SidebarMenuActionProps>(
           // light every sibling sub action on any hover inside the sub-tree.
           showOnHover &&
             (item?.isSubRow
-              ? 'opacity-0 group-focus-within/menu-sub-item:opacity-100 group-hover/menu-sub-item:opacity-100 aria-expanded:opacity-100 data-[state=open]:opacity-100'
+              ? 'opacity-0 group-hover/menu-sub-item:opacity-100 group-has-[:focus-visible]/menu-sub-item:opacity-100 aria-expanded:opacity-100 data-[state=open]:opacity-100'
               : // Tracks the row's own button (its peer), not the <li> — a row
                 // that hosts a sub-menu wraps its children too, and hovering a
                 // child should not light the parent's action.

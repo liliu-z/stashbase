@@ -64,4 +64,28 @@ describe('document link navigation', () => {
       source: { folderPath: '/project/notes', path: 'archive.zip' },
     });
   });
+
+  it('extracts text-fragment phrases for PDF and document citations without leaking them as anchors', () => {
+    expect(
+      resolveDocumentLink('../sources/report.pdf#:~:text=Largest%20Customer%3A%20Aurora', owner),
+    ).toEqual({
+      kind: 'source',
+      phrase: 'Largest Customer: Aurora',
+      source: { folderPath: '/project/notes', path: 'sources/report.pdf' },
+    });
+    expect(resolveDocumentLink('../sources/report.pdf#sec-2:~:text=Aurora', owner)).toEqual({
+      anchor: 'sec-2',
+      kind: 'source',
+      phrase: 'Aurora',
+      source: { folderPath: '/project/notes', path: 'sources/report.pdf' },
+    });
+    expect(resolveDocumentLink('../sources/report.pdf#:~:text=%E0%A4%A', owner)).toEqual({
+      kind: 'source',
+      source: { folderPath: '/project/notes', path: 'sources/report.pdf' },
+    });
+    expect(resolveDocumentLink('#:~:text=rising%20tides', owner)).toEqual({
+      kind: 'phrase',
+      phrase: 'rising tides',
+    });
+  });
 });

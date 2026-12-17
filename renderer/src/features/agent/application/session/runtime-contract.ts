@@ -22,7 +22,7 @@ import type { CapturedScope } from '@/shared/runtime/scope-guard';
 
 import type { AgentSendResult, AgentSessionEnvironment } from './dispatch';
 import type { AgentFilesChanged } from './files-changed';
-import type { AgentContinuationDraft, QueueEntry } from './prompts';
+import type { AgentContinuationDraft, FallbackRequest, QueueEntry } from './prompts';
 
 /** What one session operation was started under. */
 type AgentSessionScope = CapturedScope<AgentScope>;
@@ -44,9 +44,15 @@ export interface AgentSessionRuntime {
   isBlank(): boolean;
   interrupt(): boolean;
   continueQueue(): Promise<boolean>;
+  sendQueued(id: string): Promise<boolean>;
+  steerQueued(id: string): Promise<boolean>;
   confirmOutcome(): void;
   changeAgent(agent: AgentId): boolean;
-  editQueued(id: string): boolean;
+  /** Updates a queued prompt's text in place without changing its queue position
+   *  or disturbing the active composer draft. */
+  editQueued(id: string, text: string): boolean;
+  /** Holds automatic queue advancement while a queued row is being edited in place. */
+  setQueueEditing(editing: boolean): void;
   /** Answers one pending request. `decision` adds what a reader can say
    *  beyond allow or deny: remember the approval, or the replies to a
    *  clarifying question. */
@@ -64,6 +70,7 @@ export interface AgentSessionRuntime {
    *  needs keeping, or when the block is not a prompt. */
   editPrompt(blockId: string): boolean;
   continuationDraft(errorBlockId: string): AgentContinuationDraft | null;
+  fallbackDraft(request?: FallbackRequest): AgentContinuationDraft | null;
   seedContinuation(draft: AgentContinuationDraft): boolean;
   addContext(item: AgentContextItem): void;
   removeContext(key: string): void;

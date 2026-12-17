@@ -45,6 +45,7 @@ export function TileBox({
 
 /** State as form under the name: a dot and a word, never a colored tile. */
 export function StatusLine({ status }: { status: Exclude<ContextStatus, 'ready'> }) {
+  const shape = useShape();
   const alarming = status === 'stale' || status === 'failed';
   return (
     <span
@@ -53,21 +54,23 @@ export function StatusLine({ status }: { status: Exclude<ContextStatus, 'ready'>
         alarming ? 'text-destructive' : 'text-muted-foreground',
       )}
     >
-      <span aria-hidden="true" className="size-1.5 shrink-0 rounded-full bg-current" />
+      <span aria-hidden="true" className={cn('size-1.5 shrink-0 bg-current', shape.circle)} />
       {STATUS_WORD[status]}
     </span>
   );
 }
 
-/** The hover-revealed remove badge, the composer's own recipe: a fixed dark
- *  circle with a white X so it reads over any tile content. */
+/** The hover-revealed remove badge, the composer's own recipe: an inverted ink
+ *  circle so it reads cleanly over any tile content in light or dark mode. */
 export function RemoveBadge({ name, onRemove }: { name: string; onRemove: () => void }) {
+  const shape = useShape();
   return (
     <Tooltip content="Remove" side="top">
       <button
         aria-label={`Remove ${name}`}
         className={cn(
-          'absolute top-1 right-1 flex h-5 w-5 cursor-pointer items-center justify-center rounded-full bg-neutral-900 text-white opacity-0 transition-opacity duration-fast outline-none group-hover/tile:opacity-100 focus-visible:opacity-100',
+          'absolute top-1 right-1 flex h-5 w-5 cursor-pointer items-center justify-center bg-foreground text-background opacity-0 transition-opacity duration-fast outline-none group-hover/tile:opacity-100 focus-visible:opacity-100',
+          shape.circle,
           focusRing(),
         )}
         onClick={(event) => {

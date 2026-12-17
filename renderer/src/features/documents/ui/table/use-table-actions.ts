@@ -1,7 +1,7 @@
 /** Copy and Ask agent for a table selection. Both read the selected rows,
  *  which for a large CSV may not be loaded yet, so both are asynchronous and
  *  both refuse a selection too large to finish rather than cutting it short. */
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 
 import { TABLE_ACTION_MESSAGES } from '@/features/documents/application/failure-messages';
 import {
@@ -26,7 +26,7 @@ export interface TableActionsOptions {
   onAskAgent?: ((text: string) => void) | undefined;
   range: TableRange | null;
   /** Rows `top`…`bottom`, inclusive, read wherever they are. */
-  readRows(top: number, bottom: number, signal: AbortSignal): Promise<TableRows>;
+  readRows(top: number, bottom: number, signal: AbortSignal, range: TableRange): Promise<TableRows>;
 }
 
 interface TableNotice {
@@ -60,11 +60,13 @@ export function useTableActions({
   const [pending, setPending] = useState<'ask' | 'copy' | null>(null);
   const [notice, setNotice] = useState<TableNotice | null>(null);
   const rangeKey = range ? `${range.top}:${range.left}:${range.bottom}:${range.right}` : '';
+  const [prevRangeKey, setPrevRangeKey] = useState(rangeKey);
 
   // A notice answers one selection; choosing another retires it.
-  useEffect(() => {
+  if (prevRangeKey !== rangeKey) {
+    setPrevRangeKey(rangeKey);
     setNotice(null);
-  }, [rangeKey]);
+  }
 
   const run = async (lane: 'ask' | 'copy', work: (signal: AbortSignal) => Promise<void>) => {
     const signal = signalFor(lane);
@@ -85,7 +87,7 @@ export function useTableActions({
       return;
     }
     await run('copy', async (signal) => {
-      const rows = await readRows(range.top, range.bottom, signal);
+      const rows = await readRows(range.top, range.bottom, signal, range);
       if (signal.aborted) return;
       try {
         await writeToClipboard(tableTsv(block(range, rows)));
@@ -116,7 +118,7 @@ export function useTableActions({
       return;
     }
     await run('ask', async (signal) => {
-      const rows = await readRows(range.top, range.bottom, signal);
+      const rows = await readRows(range.top, range.bottom, signal, range);
       if (signal.aborted) return;
       const text = describe(range, block(range, rows));
       if (!selectionFitsPassage(text)) {

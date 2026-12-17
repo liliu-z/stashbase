@@ -20,6 +20,8 @@ import {
   documentTextSourceFailureSchema,
   documentTextSourceRequestSchema,
   documentTextSourceResponseSchema,
+  MAX_TEXT_SOURCE_BYTES,
+  utf8ByteLength,
 } from '@/protocols/http/files';
 import { externalFileToken } from '@/shared/domain/external-source';
 import type { SourceReference } from '@/shared/domain/source-reference';
@@ -31,6 +33,7 @@ const READ_SCOPE_LOST = "The document's project is no longer available in this w
 const SAVE_SCOPE_LOST = "The document's project is no longer active in this window.";
 const UNSUPPORTED_ENCODING =
   'This text file is not valid UTF-8. It remains unchanged and read-only.';
+const FILE_TOO_LARGE = 'This file exceeds the 8 MB text limit.';
 
 function cause(serverMessage: string | null): ErrorOptions | undefined {
   return serverMessage === null ? undefined : { cause: new Error(serverMessage) };
@@ -60,6 +63,9 @@ function saveFailure({ response, serverMessage }: TransportFailure): DocumentSav
   ) {
     return new DocumentSaveError('scope-lost', SAVE_SCOPE_LOST, cause(serverMessage));
   }
+  if (response.status === 413 || (failure.success && failure.data.code === 'FILE_TOO_LARGE')) {
+    return new DocumentSaveError('too-large', FILE_TOO_LARGE, cause(serverMessage));
+  }
   if (response.status === 404)
     return new DocumentSaveError('missing', 'The source file is missing.', cause(serverMessage));
   return null;
@@ -69,6 +75,9 @@ function saveFailure({ response, serverMessage }: TransportFailure): DocumentSav
  *  the status. */
 function readFailure({ response, serverMessage }: TransportFailure): DocumentSourceError | null {
   const failure = documentTextSourceFailureSchema.safeParse(response.body);
+  if (response.status === 413 || (failure.success && failure.data.code === 'FILE_TOO_LARGE')) {
+    return new DocumentSourceError('too-large', FILE_TOO_LARGE, cause(serverMessage));
+  }
   if (response.status === 415 && failure.success && failure.data.code === 'UNSUPPORTED_ENCODING') {
     return new DocumentSourceError(
       'unsupported-encoding',
@@ -88,7 +97,7 @@ function saveRequest(
   path: string,
   body: unknown,
   signal: AbortSignal,
-): TransportRequest<'conflict' | 'missing'> {
+): TransportRequest<'conflict' | 'missing' | 'too-large'> {
   return {
     body,
     error: DocumentSaveError,
@@ -181,6 +190,9 @@ export function createDocumentSourceAdapter(client: HttpClient): DocumentSourceP
       };
     },
     async overwrite(source, input, signal) {
+      if (utf8ByteLength(input.content) > MAX_TEXT_SOURCE_BYTES) {
+        throw new DocumentSaveError('too-large', FILE_TOO_LARGE);
+      }
       const overwrite = documentTextOverwriteRequestSchema.safeParse({
         ...input,
         folderPath: source.folderPath,
@@ -204,6 +216,9 @@ export function createDocumentSourceAdapter(client: HttpClient): DocumentSourceP
       );
     },
     async save(source, input, signal) {
+      if (utf8ByteLength(input.content) > MAX_TEXT_SOURCE_BYTES) {
+        throw new DocumentSaveError('too-large', FILE_TOO_LARGE);
+      }
       const save = documentTextSaveRequestSchema.safeParse({
         ...input,
         folderPath: source.folderPath,

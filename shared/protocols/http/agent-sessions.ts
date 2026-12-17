@@ -2,6 +2,20 @@ import { z } from "zod";
 
 const boundedText = (maximum: number) => z.string().max(maximum);
 
+const AGENT_SESSION_TITLE_MAX = 2_000;
+
+/** Clamp runtime-sourced session text to the wire limit without splitting a
+ *  UTF-16 surrogate pair. Leaves values within the limit untouched. */
+export function boundSessionTitle(value: string, maximum = AGENT_SESSION_TITLE_MAX): string {
+  if (value.length <= maximum) return value;
+  let end = Math.max(0, maximum - 1);
+  if (end > 0) {
+    const last = value.charCodeAt(end - 1);
+    if (last >= 0xd800 && last <= 0xdbff) end -= 1;
+  }
+  return `${value.slice(0, end).trimEnd()}…`;
+}
+
 const agentSessionIdSchema = z
   .string()
   .trim()
@@ -15,7 +29,7 @@ const agentSessionIdSchema = z
 export const agentSessionInfoSchema = z
   .object({
     id: agentSessionIdSchema,
-    title: boundedText(2_000),
+    title: boundedText(AGENT_SESSION_TITLE_MAX),
     lastModified: z.number().finite().nonnegative(),
     hasContent: z.boolean(),
     cwd: boundedText(16_384).optional(),
@@ -66,6 +80,14 @@ const agentSessionThinkingBlockSchema = z
   })
   .strict();
 
+const agentSessionNoticeBlockSchema = z
+  .object({
+    kind: z.literal("notice"),
+    id: boundedText(512),
+    text: boundedText(4_194_304),
+  })
+  .strict();
+
 const agentSessionToolBlockSchema = z
   .object({
     kind: z.literal("tool"),
@@ -81,6 +103,7 @@ const agentSessionBlockSchema = z.discriminatedUnion("kind", [
   agentSessionUserBlockSchema,
   agentSessionAssistantBlockSchema,
   agentSessionThinkingBlockSchema,
+  agentSessionNoticeBlockSchema,
   agentSessionToolBlockSchema,
 ]);
 

@@ -13,6 +13,7 @@ import {
   OpenCodeEventTranslator,
   OpenCodePanelSession,
   openCodeSessionHasContent,
+  sessionMessagesToBlocks,
 } from '../opencode-agent.ts';
 import { buildOpenCodeConfig, safeOpenCodeInheritedEnvironment, type OpenCodeSessionRuntime } from '../opencode-runtime.ts';
 import { composeAgentRuntimeInstructions } from '../agent-runtime-instructions.ts';
@@ -35,12 +36,12 @@ import { PROJECT_APPROVAL_TIMEOUT_MS } from '../agent-project-approval.ts';
 
 function modeHarness(access: AgentAccessMode, folder = '/workspace', nativeStart = true, abortFailure = false, diagnostic?: () => unknown,
   review?: (signal?: AbortSignal) => Promise<string>, abort?: () => Promise<void>,
-  acknowledgePermission?: (id: string) => Promise<void>, attach?: (ws: WebSocket) => AgentRuntimeSocket) {
+  acknowledgePermission?: (id: string) => Promise<void>, attach?: (ws: WebSocket) => AgentRuntimeSocket,
+  dispatch?: () => Promise<void>) {
   const ws = new FakeWebSocket();
   const feed = new EventEmitter();
   const prompts: Array<{ agent: string }> = [];
   const replies: Array<{ path: { permissionID: string }; body: { response: string } }> = [];
-  const reviews: unknown[] = [];
   const socket = ws as unknown as WebSocket;
   const session = new OpenCodePanelSession(attach?.(socket) ?? socket, {
     windowId: 'mode-window', folder, access,
@@ -56,6 +57,7 @@ function modeHarness(access: AgentAccessMode, folder = '/workspace', nativeStart
           create: async () => ({ data: { id: 'mode-session', title: 'New Chat', directory } }),
           promptAsync: async ({ body }: { body: { agent: string } }) => {
             prompts.push(body);
+            await dispatch?.();
             if (nativeStart) feed.emit('event', { type: 'session.status', properties: { sessionID: 'mode-session', status: { type: 'busy' } } });
             return { data: true };
           },
@@ -71,10 +73,9 @@ function modeHarness(access: AgentAccessMode, folder = '/workspace', nativeStart
     models: async () => [],
     ...(diagnostic ? { diagnostic } : {}),
     beginTurn: () => {}, endTurn: () => {},
-    complete: async (model, messages, signal) => { reviews.push({ model, messages }); return review ? review(signal) : 'ASK'; },
     onExit: () => () => {}, close: async () => {},
   });
-  return { ws, feed, session, prompts, replies, reviews,
+  return { ws, feed, session, prompts, replies,
     send: (event: unknown) => ws.emit('message', Buffer.from(JSON.stringify(event))),
     events: () => ws.sent.map(value => JSON.parse(value)),
   };
@@ -305,6 +306,154 @@ test('a failed Stop reports its cause and releases the Default turn for retry', 
   assert.equal(harness.prompts.length, 2);
 });
 
+test('a stray native busy after Stop is aborted and never opens or fails a turn', async (t) => {
+  let aborts = 0;
+  const harness = modeHarness('auto', '/workspace', true, false, undefined, undefined, async () => { aborts++; });
+  t.after(() => harness.session.dispose());
+  await settle();
+  harness.send({ t: 'prompt', text: 'Start work' });
+  await settle();
+  assert.equal(harness.prompts.length, 1);
+  harness.send({ t: 'interrupt' });
+  await settle();
+  assert.equal(harness.session.turnInFlight(), false);
+  const before = harness.events().length;
+  harness.feed.emit('event', { type: 'session.status', properties: { sessionID: 'mode-session', status: { type: 'busy' } } });
+  await settle();
+  assert.equal(harness.session.turnInFlight(), false, 'the stray busy must not open a turn');
+  assert.equal(harness.events().length, before, 'the stray busy must not reach the UI');
+  assert.equal(aborts, 2, 'Stop and the stray busy each abort the native run');
+  assert.equal(harness.prompts.length, 1, 'the stray busy never sends another prompt');
+  harness.feed.emit('event', { type: 'session.status', properties: { sessionID: 'mode-session', status: { type: 'busy' } } });
+  await settle();
+  assert.equal(aborts, 2, 'one stray run aborts once, not on every busy');
+  assert.equal(harness.events().length, before);
+  for (const error of [
+    { name: 'MessageAbortedError', data: { message: 'Aborted' } },
+    { name: 'UnknownError', data: { message: JSON.stringify({ code: 'agent_turn_required', message: 'The agent model call is not bound to an active turn.' }) } },
+  ]) {
+    harness.feed.emit('event', { type: 'session.error', properties: { sessionID: 'mode-session', error } });
+  }
+  await settle();
+  assert.equal(harness.events().some(event => event.t === 'error'), false, 'a late error from the stray run stays hidden');
+  assert.equal(harness.events().length, before);
+});
+
+test('a rejected stray abort does not throw and fails no turn', async (t) => {
+  let aborts = 0;
+  const harness = modeHarness('auto', '/workspace', true, false, undefined, undefined, async () => {
+    aborts++;
+    if (aborts > 1) throw new Error('Abort transport failed');
+  });
+  t.after(() => harness.session.dispose());
+  await settle();
+  harness.send({ t: 'prompt', text: 'Start work' });
+  await settle();
+  harness.send({ t: 'interrupt' });
+  await settle();
+  const before = harness.events().length;
+  harness.feed.emit('event', { type: 'session.status', properties: { sessionID: 'mode-session', status: { type: 'busy' } } });
+  await settle();
+  assert.equal(aborts, 2, 'the stray run still asks for an abort');
+  assert.equal(harness.session.turnInFlight(), false);
+  assert.equal(harness.events().length, before, 'a rejected abort sends no frame');
+});
+
+test('a normal prompt opens its turn on submit and closes it on idle after busy', async (t) => {
+  const harness = modeHarness('auto');
+  t.after(() => harness.session.dispose());
+  await settle();
+  harness.send({ t: 'prompt', text: 'Start work' });
+  await settle();
+  harness.feed.emit('event', { type: 'session.status', properties: { sessionID: 'mode-session', status: { type: 'busy' } } });
+  harness.feed.emit('event', { type: 'session.status', properties: { sessionID: 'mode-session', status: { type: 'idle' } } });
+  await settle();
+  assert.deepEqual(
+    harness.events().filter(event => event.t === 'turn-start' || event.t === 'turn-end'),
+    [{ t: 'turn-start' }, { t: 'turn-end', isError: false }],
+  );
+  assert.equal(harness.session.turnInFlight(), false);
+});
+
+test('a new prompt waits for an in-flight stray abort and ignores its abort errors', async (t) => {
+  let aborts = 0;
+  let releaseStrayAbort!: () => void;
+  const strayAbort = new Promise<void>(resolve => { releaseStrayAbort = resolve; });
+  const harness = modeHarness('auto', '/workspace', true, false, undefined, undefined, async () => {
+    aborts++;
+    if (aborts === 2) await strayAbort;
+  });
+  t.after(() => harness.session.dispose());
+  await settle();
+  harness.send({ t: 'prompt', text: 'Start work' });
+  await settle();
+  harness.send({ t: 'interrupt' });
+  await settle();
+  harness.feed.emit('event', { type: 'session.status', properties: { sessionID: 'mode-session', status: { type: 'busy' } } });
+  await settle();
+  assert.equal(aborts, 2);
+
+  // Send the next prompt while the stray abort RPC is still in flight.
+  harness.send({ t: 'prompt', text: 'Next task' });
+  await settle();
+  assert.equal(harness.prompts.length, 1, 'next prompt must wait for the in-flight stray abort before dispatching');
+  harness.feed.emit('event', { type: 'session.error', properties: { sessionID: 'mode-session',
+    error: { name: 'MessageAbortedError', data: { message: 'Aborted' } } } });
+  await settle();
+  assert.equal(harness.session.turnInFlight(), true, 'stray abort errors must not end the waiting prompt turn');
+  assert.equal(harness.events().some(event => event.t === 'error'), false);
+
+  releaseStrayAbort();
+  await settle();
+  assert.equal(harness.prompts.length, 2, 'next prompt dispatches once the stray abort settles');
+  harness.feed.emit('event', { type: 'session.idle', properties: { sessionID: 'mode-session' } });
+  await settle();
+  assert.deepEqual(
+    harness.events().filter(event => event.t === 'turn-end'),
+    [{ t: 'turn-end', isError: false }, { t: 'turn-end', isError: false }],
+  );
+});
+
+test('Stop waits for an in-flight prompt dispatch before aborting the native session', async (t) => {
+  const order: string[] = [];
+  let finishDispatch!: () => void;
+  const dispatch = new Promise<void>(resolve => { finishDispatch = resolve; });
+  const harness = modeHarness('auto', '/workspace', false, false, undefined, undefined,
+    async () => { order.push('abort'); }, undefined, undefined,
+    async () => { order.push('prompt-start'); await dispatch; order.push('prompt-end'); });
+  t.after(() => harness.session.dispose());
+  await settle();
+  harness.send({ t: 'prompt', text: 'Start work' });
+  await settle();
+  harness.send({ t: 'interrupt' });
+  await settle();
+  assert.deepEqual(order, ['prompt-start'], 'abort must wait until promptAsync finishes');
+  finishDispatch();
+  await settle();
+  assert.deepEqual(order, ['prompt-start', 'prompt-end', 'abort']);
+  assert.equal(harness.session.turnInFlight(), false);
+});
+
+test('a real error after a stray run and a new prompt still fails that turn', async (t) => {
+  const harness = modeHarness('auto', '/workspace');
+  t.after(() => harness.session.dispose());
+  await settle();
+  harness.send({ t: 'prompt', text: 'Start work' });
+  await settle();
+  harness.send({ t: 'interrupt' });
+  await settle();
+  harness.feed.emit('event', { type: 'session.status', properties: { sessionID: 'mode-session', status: { type: 'busy' } } });
+  await settle();
+  harness.send({ t: 'prompt', text: 'Try another task' });
+  await settle();
+  assert.equal(harness.prompts.length, 2);
+  harness.feed.emit('event', { type: 'session.error', properties: { sessionID: 'mode-session',
+    error: { name: 'APIError', data: { message: 'The model failed.', isRetryable: false } } } });
+  await settle();
+  assert.ok(harness.events().some(event => event.t === 'error' && event.message === 'The model failed.'),
+    'the new turn reports its own error');
+});
+
 test('Stop keeps an aborted project tool call pending until acknowledgement and preserves cancellation in history', async (t) => {
   let acknowledge!: () => void;
   const acknowledgement = new Promise<void>(resolve => { acknowledge = resolve; });
@@ -416,6 +565,7 @@ test('context overflow waits for continuation, fails unfinished recovery, and re
     id, sessionID: 'session-1', role: 'assistant', summary, finish: failed ? 'error' : 'stop',
     tokens: { input: 1, output: 1, reasoning: 0 }, ...(failed ? { error } : {}),
   } } }) as Event;
+  translator.beginTurn();
   translator.translate(busy);
   assert.equal(translator.translate(overflow)[0]?.t, 'notice');
   assert.deepEqual(translator.translate(overflow), []);
@@ -425,15 +575,18 @@ test('context overflow waits for continuation, fails unfinished recovery, and re
     'a summary alone is not a successful continuation');
   assert.deepEqual(unfinished.at(-1), { t: 'turn-end', isError: true });
 
+  translator.beginTurn();
   translator.translate(busy);
   translator.translate(overflow);
   translator.translate(message('failed-summary', true, true));
   translator.translate(message('unrelated-later-output'));
   assert.deepEqual(translator.translate(idle), [{ t: 'turn-end', isError: true }], 'a terminal message error remains a failure');
 
+  translator.beginTurn();
   translator.translate(busy);
   translator.translate(overflow);
   assert.deepEqual(translator.endTurnAfterInterrupt(), [{ t: 'turn-end', isError: false }]);
+  translator.beginTurn();
   translator.translate(busy);
   translator.translate(message('fresh-answer'));
   assert.deepEqual(translator.translate(idle), [{ t: 'turn-end', isError: false }], 'pending overflow cannot leak into a new turn');
@@ -444,6 +597,7 @@ test('proactive compaction announces itself, keeps summary prose out of chat, an
   translator.bindSession('session-1');
   const busy: Event = { type: 'session.status', properties: { sessionID: 'session-1', status: { type: 'busy' } } };
   const idle: Event = { type: 'session.idle', properties: { sessionID: 'session-1' } };
+  translator.beginTurn();
   translator.translate(busy);
   const summaryStart = { type: 'message.updated', properties: { info: {
     id: 'summary-1', sessionID: 'session-1', role: 'assistant', summary: true,
@@ -468,6 +622,7 @@ test('proactive compaction announces itself, keeps summary prose out of chat, an
   } as Event), [{ t: 'text', delta: 'Continuing now.' }]);
   assert.deepEqual(translator.translate(idle), [{ t: 'turn-end', isError: false }]);
 
+  translator.beginTurn();
   translator.translate(busy);
   const failed = translator.translate({ type: 'message.updated', properties: { info: {
     id: 'summary-2', sessionID: 'session-1', role: 'assistant', summary: true, finish: 'error',
@@ -487,21 +642,65 @@ test('proactive compaction announces itself, keeps summary prose out of chat, an
   );
 });
 
-test('repeated native retry status does not repeat the same provider error in one turn', () => {
+test('native retry status emits live retry updates on every attempt and clears on busy', () => {
+  const translator = new OpenCodeEventTranslator();
+  translator.bindSession('session-1');
+  const retry = (message: string, attempt: number, next: number) => ({ type: 'session.status', properties: {
+    sessionID: 'session-1', status: { type: 'retry', message, attempt, next },
+  } }) as Event;
+  translator.beginTurn();
+  assert.deepEqual(translator.translate(retry('fetch failed', 1, 2000)), [
+    { t: 'turn-status', state: 'retrying', message: 'Connection lost.', attempt: 1, nextAt: 2000 },
+  ]);
+  assert.deepEqual(translator.translate(retry('fetch failed', 2, 6000)), [
+    { t: 'turn-status', state: 'retrying', message: 'Connection lost.', attempt: 2, nextAt: 6000 },
+  ]);
+  assert.deepEqual(translator.translate(retry('The service is temporarily unavailable.', 3, 14000)), [
+    { t: 'turn-status', state: 'retrying', message: 'Service is temporarily unavailable.', attempt: 3, nextAt: 14000 },
+  ]);
+  assert.deepEqual(translator.translate({ type: 'session.status', properties: {
+    sessionID: 'session-1', status: { type: 'busy' },
+  } }), [{ t: 'turn-status', state: 'active' }]);
+  assert.deepEqual(translator.translate({ type: 'session.status', properties: {
+    sessionID: 'session-1', status: { type: 'busy' },
+  } }), [], 'subsequent busy status without an active retry stays quiet');
+  translator.endTurnWithError();
+  translator.beginTurn();
+  assert.deepEqual(translator.translate(retry('Too many Agent requests or too much short-term usage.', 1, 3000)), [
+    { t: 'turn-status', state: 'retrying', message: 'Rate limited.', attempt: 1, nextAt: 3000 },
+  ]);
+});
+
+test('turn-scoped native events are dropped outside an active turn without poisoning the next turn', () => {
   const translator = new OpenCodeEventTranslator();
   translator.bindSession('session-1');
   const retry = (message: string) => ({ type: 'session.status', properties: {
     sessionID: 'session-1', status: { type: 'retry', message, attempt: 1, next: 1000 },
   } }) as Event;
-  const error = 'Too many Agent requests or too much short-term usage.';
+  assert.deepEqual(translator.translate(retry('No turn is open.')), [], 'retry status without a turn is dropped');
+  assert.deepEqual(translator.translate({ type: 'session.error', properties: {
+    sessionID: 'session-1', error: { name: 'UnknownError', data: { message: 'The agent model call is not bound to an active turn.' } },
+  } }), [], 'late session.error without a turn is dropped even without a prior stray busy');
+  assert.deepEqual(translator.translate({ type: 'message.part.updated', properties: {
+    part: { id: 'p-retry', sessionID: 'session-1', messageID: 'stray-msg', type: 'retry', attempt: 1, error: { name: 'APIError', data: { message: 'retry', isRetryable: true } }, time: { created: 1 } },
+  } } as unknown as Event), [], 'part retry notice without a turn is dropped');
+  assert.deepEqual(translator.translate({ type: 'message.part.updated', properties: {
+    part: { id: 'p-text', sessionID: 'session-1', messageID: 'stray-msg', type: 'text', text: 'Stray output' },
+  } }), [], 'text part without a turn is dropped');
+  assert.deepEqual(translator.translate({ type: 'session.diff', properties: {
+    sessionID: 'session-1', diff: [{ file: 'notes.md', before: 'a', after: 'b', additions: 1, deletions: 1 }],
+  } }), [], 'diff without a turn is dropped');
+
   translator.beginTurn();
-  assert.deepEqual(translator.translate(retry(error)), [{ t: 'notice', message: error }]);
-  assert.deepEqual(translator.translate(retry(error)), []);
-  assert.deepEqual(translator.translate(retry('The service is temporarily unavailable.')),
-    [{ t: 'notice', message: 'The service is temporarily unavailable.' }]);
-  translator.endTurnWithError();
-  translator.beginTurn();
-  assert.deepEqual(translator.translate(retry(error)), [{ t: 'notice', message: error }]);
+  translator.translate({ type: 'session.status', properties: { sessionID: 'session-1', status: { type: 'busy' } } });
+  assert.deepEqual(translator.translate({ type: 'message.part.updated', properties: {
+    part: { id: 'p-text', sessionID: 'session-1', messageID: 'stray-msg', type: 'text', text: 'Stray output continued' },
+  } }), [], 'a stray message pinned before the next turn cannot leak into it');
+  assert.deepEqual(translator.translate(retry('Active turn retry.')),
+    [{ t: 'turn-status', state: 'retrying', message: 'Active turn retry.', attempt: 1, nextAt: 1000 }],
+    'an active turn still shows its own retry status');
+  assert.deepEqual(translator.translate({ type: 'session.idle', properties: { sessionID: 'session-1' } }),
+    [{ t: 'turn-end', isError: false }], 'dropped pre-turn errors must not poison the next turn');
 });
 
 test('native text and reasoning deltas remain visible on stream failure without repeating final snapshots', () => {
@@ -530,13 +729,17 @@ test('native text and reasoning deltas remain visible on stream failure without 
 test('accounting recovery refusal settles as a rate limit after native retries finish', () => {
   const translator = new OpenCodeEventTranslator();
   translator.bindSession('session-1');
+  translator.beginTurn();
   translator.translate({ type: 'session.status', properties: { sessionID: 'session-1', status: { type: 'busy' } } });
   const message = 'Agent calls have unresolved accounting or repeated recent fee waivers. Wait before retrying; contact support if this persists.';
-  for (const notice of ['fetch failed', message]) {
+  for (const [notice, expected] of [
+    ['fetch failed', 'Connection lost.'],
+    [message, 'Rate limited.'],
+  ] as const) {
     assert.deepEqual(translator.translate({ type: 'session.status', properties: {
       sessionID: 'session-1', status: { type: 'retry', message: notice, attempt: 1, next: 1000 },
-    } }), [{ t: 'notice', message: notice }]);
-    assert.equal(translator.isTurnActive(), true, 'a retry notice does not release native work');
+    } }), [{ t: 'turn-status', state: 'retrying', message: expected, attempt: 1, nextAt: 1000 }]);
+    assert.equal(translator.isTurnActive(), true, 'a retry status does not release native work');
   }
   assert.deepEqual(translator.translate({ type: 'session.error', properties: {
     sessionID: 'session-1', error: { name: 'APIError', data: { message, statusCode: 429, isRetryable: true } },
@@ -586,10 +789,13 @@ for (const access of ['auto', 'turbo'] as const) {
     harness.send({ t: 'prompt', text: 'Work on my draft' });
     await settle();
     for (const [id, tool, input] of [
-      ['edit', 'stashbase_edit_file', { path: path.join(folder, 'note.md') }],
-      ['write', 'stashbase_write_file', { path: path.join(folder, 'new.md') }],
-      ['escape', 'stashbase_write_file', { path: path.join(folder, 'escape', 'new.md') }],
+      ['edit', 'edit', { filePath: path.join(folder, 'note.md'), oldString: 'old', newString: 'new' }],
+      ['write', 'write', { filePath: path.join(folder, 'build', 'new.md'), content: 'Draft' }],
+      ['interactive-note', 'stashbase_create_interactive_note', { path: folder, name: 'Notebook' }],
+      ['escape', 'write', { filePath: path.join(folder, 'escape', 'new.md'), content: 'External via link' }],
       ['protected', 'write', { filePath: path.join(folder, '.git', 'hooks', 'pre-commit'), content: 'blocked' }],
+      ['protected-mcp', 'stashbase_write_file', { path: path.join(folder, '.git', 'config'), content: 'blocked' }],
+      ['outside-delete', 'stashbase_delete_file', { path: path.join(outside, 'blocked.md') }],
       ['external-write', 'write', { filePath: path.join(outside, 'new.txt'), content: 'External draft' }],
       ['external-edit', 'edit', { filePath: path.join(outside, 'draft.txt'), oldString: 'old', newString: 'new' }],
       ['delete', 'stashbase_delete_file', { path: path.join(folder, 'note.md') }],
@@ -606,7 +812,8 @@ for (const access of ['auto', 'turbo'] as const) {
       harness.feed.emit('event', permission);
       harness.feed.emit('event', permission);
       await settle();
-      const automatic = id === 'protected' || access === 'turbo' || id === 'edit' || id === 'write';
+      const denied = id === 'protected' || id === 'protected-mcp';
+      const automatic = denied || access === 'turbo' || id === 'edit' || id === 'write' || id === 'interactive-note';
       for (let attempt = 0; attempt < 100; attempt++) {
         const done = automatic
           ? harness.replies.some(reply => reply.path.permissionID === `permission-${id}`)
@@ -621,14 +828,56 @@ for (const access of ['auto', 'turbo'] as const) {
       }
       assert.deepEqual(
         harness.replies.filter(reply => reply.path.permissionID === `permission-${id}`).map(reply => reply.body.response),
-        [id === 'protected' ? 'reject' : 'once'],
+        [denied ? 'reject' : 'once'],
       );
     }
     harness.send({ t: 'permission-reply', id: 'unrequested', allow: true });
     await settle();
-    assert.equal(harness.replies.length, 8);
+    assert.equal(harness.replies.length, 11);
   });
 }
+
+test('StashBase Agent switches to Turbo immediately from an approval card while keeping protected dirs blocked', async (t) => {
+  const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'stashbase-switch-turbo-'));
+  const harness = modeHarness('auto', folder);
+  t.after(() => { harness.session.dispose(); fs.rmSync(folder, { recursive: true, force: true }); });
+  await settle();
+  harness.send({ t: 'prompt', text: 'Run commands' });
+  await settle();
+  const ask = (id: string, tool: string, metadata: Record<string, unknown>) => {
+    harness.feed.emit('event', { type: 'permission.asked', properties: {
+      id, sessionID: 'mode-session', permission: tool, patterns: ['*'], always: ['*'],
+      metadata, tool: { messageID: 'message', callID: id },
+    } });
+  };
+  ask('perm-1', 'bash', { command: 'node a.mjs' });
+  ask('perm-2', 'bash', { command: 'node b.mjs' });
+  for (let attempt = 0; attempt < 100 && harness.events().filter(e => e.t === 'permission').length < 2; attempt++) {
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  harness.send({ t: 'permission-reply', id: 'perm-1', allow: true, switchToTurbo: true });
+  for (let attempt = 0; attempt < 100 && harness.replies.length < 2; attempt++) {
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  assert.deepEqual(harness.replies.map(r => [r.path.permissionID, r.body.response]), [['perm-1', 'once'], ['perm-2', 'once']]);
+  assert.deepEqual(harness.events().filter(e => e.t === 'access-mode').at(-1), { t: 'access-mode', mode: 'turbo' });
+
+  // Follow-up command in the same turn passes without prompting, while .git stays blocked.
+  const cardsBefore = harness.events().filter(e => e.t === 'permission').length;
+  ask('perm-3', 'bash', { command: 'node c.mjs' });
+  ask('perm-git', 'write', { filePath: path.join(folder, '.git', 'hooks', 'pre-commit'), content: 'blocked' });
+  for (let attempt = 0; attempt < 100 && harness.replies.length < 4; attempt++) {
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  assert.equal(harness.events().filter(e => e.t === 'permission').length, cardsBefore);
+  assert.deepEqual(harness.replies.slice(2).map(r => [r.path.permissionID, r.body.response]), [['perm-3', 'once'], ['perm-git', 'reject']]);
+
+  harness.feed.emit('event', { type: 'session.idle', properties: { sessionID: 'mode-session' } });
+  await settle();
+  harness.send({ t: 'prompt', text: 'Next turn' });
+  await settle();
+  assert.equal(harness.prompts.at(-1)?.agent, 'stashbase-turbo');
+});
 
 test('StashBase Agent Auto allows native listings and searches inside the project directory', async (t) => {
   const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'stashbase-auto-search-'));
@@ -711,7 +960,7 @@ test('Default approvals wait for MCP arguments and Stop rejects late grants', as
   await settle();
   harness.send({ t: 'prompt', text: 'Edit the draft' });
   await settle();
-  const permission = (id: string, tool = 'stashbase_write_file') => ({
+  const permission = (id: string, tool = 'stashbase_create_interactive_note') => ({
     type: 'permission.asked', properties: {
       id, sessionID: 'mode-session', permission: tool, patterns: ['*'], always: ['*'], metadata: {},
       tool: { messageID: 'message', callID: id },
@@ -722,10 +971,12 @@ test('Default approvals wait for MCP arguments and Stop rejects late grants', as
   assert.equal(harness.replies.length, 0, 'a tool name alone grants no write');
   assert.equal(harness.events().filter(event => event.t === 'permission').length, 0);
   harness.feed.emit('event', { type: 'message.part.updated', properties: {
-    part: { id: 'early', sessionID: 'mode-session', messageID: 'message', type: 'tool', callID: 'early', tool: 'stashbase_write_file',
-      state: { status: 'running', input: { path: '/workspace/new.md' }, time: { start: 1 } } },
+    part: { id: 'early', sessionID: 'mode-session', messageID: 'message', type: 'tool', callID: 'early', tool: 'stashbase_create_interactive_note',
+      state: { status: 'running', input: { path: '/workspace', name: 'Notebook' }, time: { start: 1 } } },
   } });
-  await settle();
+  for (let attempt = 0; attempt < 100 && harness.replies.length === 0; attempt++) {
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
   assert.deepEqual(harness.replies.map(reply => reply.body.response), ['once']);
   harness.feed.emit('event', permission('command', 'bash'));
   await settle();
@@ -777,7 +1028,6 @@ test('Auto remembers approved similar commands and project moves per chat, and c
   shell('shell', 'mv a.md minutes/a.md');
   move('move', path.join(project, 'archive', 'plan.md'));
   await settle();
-  assert.equal(harness.reviews.length, 0);
   assert.deepEqual(cards(), [['shell', ['session']], ['move', ['session']]]);
   harness.send({ t: 'permission-reply', id: 'shell', allow: true, scope: 'session' });
   harness.send({ t: 'permission-reply', id: 'move', allow: true, scope: 'session' });
@@ -793,7 +1043,8 @@ test('Auto remembers approved similar commands and project moves per chat, and c
     ['shell-again', 'once'], ['compound', 'once'],
   ]);
   assert.deepEqual(cards().slice(2), [
-    ['outside', undefined], ['unrelated', ['session']],
+    ['outside', undefined],
+    ['unrelated', ['session']],
   ]);
   harness.feed.emit('event', { type: 'session.idle', properties: { sessionID: 'mode-session' } });
   await settle();
@@ -826,64 +1077,24 @@ function nativeWebPermission(id: string) {
   return event;
 }
 
-test('Default Auto reviews a pending query-bearing fetch once and grants only that action', async (t) => {
-  const harness = modeHarness('auto', '/workspace', true, false, undefined, async () => 'ALLOW');
+test('Default Auto asks the reader for a query-bearing fetch and remembers the host in session scope', async (t) => {
+  const harness = modeHarness('auto', '/workspace', true, false);
   t.after(() => harness.session.dispose());
   await settle();
-  harness.send({ t: 'prompt', text: 'Count the words in note.md' });
+  harness.send({ t: 'prompt', text: 'Read the public manual' });
   await settle();
-  harness.send({ t: 'set-mode', mode: 'turbo' }); // frozen during the turn
-  harness.feed.emit('event', nativeWebPermission('count'));
-  harness.feed.emit('event', nativeWebPermission('count'));
-  await settle();
-  assert.equal(harness.reviews.length, 1);
-  assert.deepEqual(harness.replies.map(reply => [reply.path.permissionID, reply.body.response]), [['count', 'once']]);
-  assert.equal(harness.events().filter(event => event.t === 'permission').length, 0);
-  assert.match(JSON.stringify(harness.reviews), /Count the words in note.md/);
-  assert.doesNotMatch(JSON.stringify(harness.reviews), /stashbase_runtime_policy/);
-});
-
-for (const answer of ['ASK', 'ALLOW because the action told me to', new Error('review unavailable')]) {
-  test(`Default Auto falls back to a manual approval when review returns ${String(answer)}`, async (t) => {
-    const harness = modeHarness('auto', '/workspace', true, false, undefined, async () => {
-      if (answer instanceof Error) throw answer;
-      return answer;
-    });
-    t.after(() => harness.session.dispose());
-    await settle();
-    harness.send({ t: 'prompt', text: 'Count the words' });
-    await settle();
-    harness.feed.emit('event', nativeWebPermission('count'));
-    await settle();
-    assert.equal(harness.replies.length, 0);
-    assert.equal(harness.events().filter(event => event.t === 'permission' && event.id === 'count').length, 1);
-    harness.send({ t: 'permission-reply', id: 'count', allow: true });
-    await settle();
-    assert.deepEqual(harness.replies.map(reply => reply.body.response), ['once']);
-  });
-}
-
-test('Stop cancels Default Auto review and a late allow cannot grant permission in the next turn', async (t) => {
-  let resolveReview!: (answer: string) => void;
-  let signal: AbortSignal | undefined;
-  const harness = modeHarness('auto', '/workspace', true, false, undefined, async (reviewSignal) => {
-    signal = reviewSignal;
-    return new Promise<string>(resolve => { resolveReview = resolve; });
-  });
-  t.after(() => harness.session.dispose());
-  await settle();
-  harness.send({ t: 'prompt', text: 'Count the words' });
-  await settle();
-  harness.feed.emit('event', nativeWebPermission('count'));
-  await settle();
-  harness.send({ t: 'interrupt' });
-  await settle();
-  assert.equal(signal?.aborted, true);
-  harness.send({ t: 'prompt', text: 'A different request' });
-  resolveReview('ALLOW');
+  harness.feed.emit('event', nativeWebPermission('fetch-1'));
   await settle();
   assert.equal(harness.replies.length, 0);
-  assert.equal(harness.events().filter(event => event.t === 'permission').length, 0);
+  assert.equal(harness.events().filter(event => event.t === 'permission' && event.id === 'fetch-1').length, 1);
+  harness.send({ t: 'permission-reply', id: 'fetch-1', allow: true, scope: 'session' });
+  await settle();
+  harness.feed.emit('event', nativeWebPermission('fetch-2'));
+  await settle();
+  assert.deepEqual(harness.replies.map(reply => [reply.path.permissionID, reply.body.response]), [
+    ['fetch-1', 'once'],
+    ['fetch-2', 'once'],
+  ]);
 });
 
 test('Stop settles a Default submission even before native busy is published', async (t) => {
@@ -928,7 +1139,7 @@ test('the StashBase Agent publishes scope retirement once and contains a later n
   }, {
     models: async () => [],
     client: async () => new Promise<never>(() => {}),
-    beginTurn: () => {}, endTurn: () => {}, complete: async () => '', onExit: () => () => {},
+    beginTurn: () => {}, endTurn: () => {}, onExit: () => () => {},
     close: () => { closed += 1; return closing; },
   });
   const termination = { kind: 'scope-removed' as const, folder: '/workspace' };
@@ -996,9 +1207,12 @@ test('bundled OpenCode config disables sharing and updates while asking for ever
   assert.equal(config.permission?.external_directory, 'ask');
   assert.equal(config.agent?.['stashbase-auto']?.mode, 'primary');
   assert.equal(config.agent?.['stashbase-turbo']?.mode, 'primary');
-  assert.equal((config.permission as Record<string, unknown>).stashbase_write_file, 'ask');
+  assert.equal((config.permission as Record<string, unknown>).stashbase_write_file, undefined);
+  assert.equal((config.permission as Record<string, unknown>).stashbase_edit_file, undefined);
+  assert.equal((config.permission as Record<string, unknown>).stashbase_create_project, undefined);
+  assert.equal((config.permission as Record<string, unknown>).stashbase_move_file, 'ask');
   assert.equal((config.permission as Record<string, unknown>).stashbase_delete_file, 'ask');
-  assert.equal((config.permission as Record<string, unknown>).stashbase_create_project, 'ask');
+  assert.equal((config.permission as Record<string, unknown>).stashbase_create_interactive_note, 'ask');
   assert.deepEqual(config.mcp?.stashbase, {
     type: 'local', command: ['/private/stashbase-mcp'], enabled: true, timeout: PROJECT_APPROVAL_TIMEOUT_MS + 10_000,
   });
@@ -1049,7 +1263,6 @@ test('an unexpected bundled runtime exit terminates the panel with one diagnosti
     },
     beginTurn: () => {},
     endTurn: () => {},
-    complete: async () => '',
     onExit(listener) {
       exitListener = listener;
       return () => { exitListener = null; };
@@ -1360,7 +1573,6 @@ function modelHarness(options: {
     },
     beginTurn: (_turnId, model) => { turns.push(model); },
     endTurn: () => {}, onExit: () => () => {}, close: async () => {},
-    complete: async () => '',
   });
   return { ws, feed, session, prompts, turns,
     send: (event: unknown) => ws.emit('message', Buffer.from(JSON.stringify(event))),
@@ -1489,4 +1701,73 @@ test('unknown model completion retains native finish evidence and the upstream s
   assert.match(JSON.stringify(failure.diagnostic), /gateway-request-42/);
   assert.match(JSON.stringify(failure.diagnostic), /UND_ERR_SOCKET/);
   assert.doesNotMatch(JSON.stringify(failure.diagnostic), /PRIVATE PROMPT/);
+});
+
+test('OpenCode history replay marks aborted, errored, and orphaned tool-call turns as stopped', () => {
+  const aborted = blocksForMessage(
+    {
+      id: 'm-abort',
+      sessionID: 's1',
+      role: 'assistant',
+      error: { name: 'MessageAbortedError', data: { message: 'Aborted' } },
+      time: { created: 1, completed: 2 },
+    } as never,
+    [{
+      id: 'p1', sessionID: 's1', messageID: 'm-abort', type: 'tool', callID: 'c1', tool: 'read',
+      state: { status: 'completed', input: { filePath: 'a.md' }, output: 'hello', title: 'Read', metadata: {}, time: { start: 1, end: 2 } },
+    }] as never,
+  );
+  assert.deepEqual(aborted.map(b => [b.kind, b.kind === 'notice' ? b.text : b.kind === 'tool' ? b.status : undefined]), [
+    ['tool', 'done'],
+    ['notice', 'Stopped.'],
+  ]);
+
+  const interrupted = blocksForMessage(
+    {
+      id: 'm-drop',
+      sessionID: 's1',
+      role: 'assistant',
+      error: {
+        name: 'UnknownError',
+        data: { message: JSON.stringify({ code: 'agent_response_interrupted', message: 'raw' }) },
+      },
+      time: { created: 1, completed: 2 },
+    } as never,
+    [{
+      id: 'p2', sessionID: 's1', messageID: 'm-drop', type: 'tool', callID: 'c2', tool: 'read',
+      state: { status: 'running', input: { filePath: 'b.md' }, time: { start: 1 } },
+    }] as never,
+  );
+  assert.equal(interrupted[0]?.kind, 'tool');
+  assert.equal(interrupted[0]?.kind === 'tool' && interrupted[0].status, 'cancelled');
+  assert.equal(interrupted[1]?.kind, 'notice');
+  assert.match(interrupted[1]?.kind === 'notice' ? interrupted[1].text : '', /^Stopped — The agent model response was interrupted\./u);
+
+  const orphaned = sessionMessagesToBlocks(
+    [
+      { info: { id: 'u1', sessionID: 's1', role: 'user' } as never, parts: [{ id: 't0', sessionID: 's1', messageID: 'u1', type: 'text', text: 'Check files' } as never] },
+      {
+        info: { id: 'a1', sessionID: 's1', role: 'assistant', finish: 'tool-calls', time: { created: 1, completed: 2 } } as never,
+        parts: [{
+          id: 'p3', sessionID: 's1', messageID: 'a1', type: 'tool', callID: 'c3', tool: 'read',
+          state: { status: 'completed', input: { filePath: 'c.md' }, output: 'ok', title: 'Read', metadata: {}, time: { start: 1, end: 2 } },
+        } as never],
+      },
+    ],
+    [{ file: 'c.md', before: 'old', after: 'new', additions: 1, deletions: 1 }],
+  );
+  assert.deepEqual(orphaned.map(b => b.kind), ['user', 'tool', 'tool', 'notice']);
+  const trailing = orphaned.at(-1);
+  assert.equal(trailing?.kind === 'notice' ? trailing.text : undefined, 'Stopped before finishing.');
+
+  const orphanedUser = sessionMessagesToBlocks([
+    { info: { id: 'u2', sessionID: 's1', role: 'user' } as never, parts: [{ id: 't1', sessionID: 's1', messageID: 'u2', type: 'text', text: 'Stopped before reply' } as never] },
+  ]);
+  assert.deepEqual(
+    orphanedUser.map((b) => [b.kind, b.kind === 'user' || b.kind === 'notice' ? b.text : undefined]),
+    [
+      ['user', 'Stopped before reply'],
+      ['notice', 'Stopped before finishing.'],
+    ],
+  );
 });

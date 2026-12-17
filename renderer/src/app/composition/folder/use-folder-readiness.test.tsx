@@ -21,9 +21,8 @@ describe('useFolderReadiness', () => {
     expect(result.current.search.counts.needsAttention).toBe(false);
   });
 
-  it('marks only the rows that need the reader', () => {
+  it('keeps extraction failures quiet in row markers and marks only explicit cancellations', () => {
     const status = folderIndexStatus({
-      // Pending work is quiet; a failure is what a row has to say out loud.
       pendingConversions: ['notes.md'],
       preparationFailures: [
         { attempts: 1, lastError: 'unreadable', path: 'study.pdf', status: 'failed' as const },
@@ -31,8 +30,18 @@ describe('useFolderReadiness', () => {
     });
     const { result } = renderHook(() => useFolderReadiness(folderListing, status));
 
-    expect(Object.keys(result.current.rowMarkers)).toEqual(['study.pdf']);
-    expect(result.current.rowMarkers['study.pdf']?.kind).toBe('failed');
+    expect(result.current.rowMarkers).toEqual({});
+
+    const cancelled = folderIndexStatus({
+      preparationFailures: [
+        { attempts: 1, lastError: 'Cancelled', path: 'study.pdf', status: 'cancelled' as const },
+      ],
+    });
+    const { result: cancelledResult } = renderHook(() =>
+      useFolderReadiness(folderListing, cancelled),
+    );
+    expect(Object.keys(cancelledResult.current.rowMarkers)).toEqual(['study.pdf']);
+    expect(cancelledResult.current.rowMarkers['study.pdf']?.kind).toBe('cancelled');
   });
 
   it('raises the folder summary when a source has failed', () => {

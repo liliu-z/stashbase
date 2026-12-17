@@ -7,6 +7,7 @@ import { spawnCodexAppServerProcess } from './codex-app-server-process.ts';
 import { filesystemPath } from './filesystem-path.ts';
 import { errorMessage, logger } from './log.ts';
 import {
+  codexTurnStatus,
   httpError,
   objectValue,
   stringValue,
@@ -36,6 +37,7 @@ export type CodexSessionBlock =
   | { kind: 'user'; id: string; text: string; attachments?: CodexAttachment[]; at?: number }
   | { kind: 'assistant'; id: string; text: string; at?: number }
   | { kind: 'thinking'; id: string; text: string }
+  | { kind: 'notice'; id: string; text: string }
   | { kind: 'tool'; id: string; name: string; input: Record<string, unknown>; status: 'done' | 'error'; result?: string };
 
 /** A restored file attachment: a name-only document card, or — only for images
@@ -70,7 +72,7 @@ export function listCodexSessions(folder: string): Promise<CodexSessionRow[]> {
   return result;
 }
 
-export async function getCodexSessionMessages(threadId: string, folder: string): Promise<CodexSessionBlock[]> {
+async function getCodexSessionMessages(threadId: string, folder: string): Promise<CodexSessionBlock[]> {
   const cwd = folder;
   const thread = await withTemporaryCodexAppServer(cwd, (request) => readScopedThread(request, threadId, folder, true));
   return codexThreadToBlocks(thread, codexRolloutToolsByTurn(stringValue(thread.path)));
@@ -91,7 +93,7 @@ async function readScopedThread(
   return thread;
 }
 
-export async function renameCodexSession(threadId: string, title: string, folder: string): Promise<CodexSessionRow> {
+async function renameCodexSession(threadId: string, title: string, folder: string): Promise<CodexSessionRow> {
   const cwd = folder;
   return withTemporaryCodexAppServer(cwd, async (request) => {
     await readScopedThread(request, threadId, folder);
@@ -102,7 +104,7 @@ export async function renameCodexSession(threadId: string, title: string, folder
   });
 }
 
-export async function deleteCodexSession(threadId: string, folder: string): Promise<void> {
+async function deleteCodexSession(threadId: string, folder: string): Promise<void> {
   const cwd = folder;
   await withTemporaryCodexAppServer(cwd, async (request) => {
     await readScopedThread(request, threadId, folder);
@@ -266,7 +268,8 @@ type RolloutToolsByTurn = Map<string, RolloutTool[]>;
  */
 function codexRolloutToolsByTurn(threadPath: string): RolloutToolsByTurn {
   const byTurn: RolloutToolsByTurn = new Map();
-  const sessionsDir = path.join(os.homedir(), '.codex', 'sessions');
+  const codexHome = process.env.CODEX_HOME || path.join(os.homedir(), '.codex');
+  const sessionsDir = path.join(codexHome, 'sessions');
   if (!threadPath || !isPathInside(threadPath, sessionsDir)) return byTurn;
 
   let lines: string[];
@@ -417,6 +420,19 @@ export function codexThreadToBlocks(thread: JsonObject, rolloutTools: RolloutToo
         blocks.push(block);
       }
     }
+    const status = codexTurnStatus(turnObject.status);
+    if (status === 'interrupted') {
+      blocks.push({ kind: 'notice', id: id(), text: 'Stopped.' });
+    } else if (status === 'failed') {
+      const message = stringValue(objectValue(turnObject.error).message).trim();
+      blocks.push({
+        kind: 'notice',
+        id: id(),
+        text: message ? `Stopped — ${message}` : 'Stopped before finishing.',
+      });
+    } else if (status === 'inProgress') {
+      blocks.push({ kind: 'notice', id: id(), text: 'Stopped before finishing.' });
+    }
   }
   return blocks;
 }
@@ -461,13 +477,29 @@ function stringArray(value: unknown): string[] {
 }
 
 function secondsToMillis(value: unknown): number {
-  return typeof value === 'number' ? Math.round(value * 1000) : Date.now();
+  return strictSecondsToMillis(value) ?? Date.now();
 }
 
-/** Unlike secondsToMillis, absence stays absent: a missing turn time must
- * render as "no timestamp", never as a now() invented at replay time. */
+/** Parse Codex timestamps across Unix seconds, Unix milliseconds, and ISO-8601
+ * strings so a wire-unit change never invents future years or drops dates.
+ * Absence stays absent: a missing turn time never invents `Date.now()`. */
 function strictSecondsToMillis(value: unknown): number | undefined {
-  return typeof value === 'number' && Number.isFinite(value) && value > 0
-    ? Math.round(value * 1000)
-    : undefined;
+  if (typeof value === 'number' && Number.isFinite(value) && value > 0) {
+    return value >= 1e11 ? Math.round(value) : Math.round(value * 1000);
+  }
+  if (typeof value === 'string' && value.trim()) {
+    const parsed = Date.parse(value);
+    if (Number.isFinite(parsed) && parsed > 0) return parsed;
+  }
+  return undefined;
+}
+
+export function codexHistoryActions(): import('./agent-contract.ts').AgentHistoryActions {
+  return {
+    list: listCodexSessions,
+    messages: getCodexSessionMessages,
+    replay: async (id, folder) => ({ protocol: 2, messages: await getCodexSessionMessages(id, folder), effort: null }),
+    rename: renameCodexSession,
+    remove: deleteCodexSession,
+  };
 }

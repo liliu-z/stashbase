@@ -15,7 +15,6 @@ import path from 'node:path';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { logger } from './log.ts';
 import { filesystemPath } from './filesystem-path.ts';
-import { writeDiagnosticError, writeDiagnosticEvidence, writeDiagnosticStep } from './write-diagnostic-context.ts';
 import { projectRegistrySnapshotSchema, type ProjectRegistrySnapshotWire } from '../shared/protocols/http/project.ts';
 import { validateFolderName as validatePortableFolderName } from '../shared/folder-name.ts';
 import {
@@ -37,6 +36,7 @@ export const WINDOW_ID_HEADER = 'x-stashbase-window-id';
 const DEFAULT_WINDOW_ID = 'default';
 const MAX_RETIRED_WINDOW_IDS = 2048;
 const requestWindow = new AsyncLocalStorage<string>();
+const requestFolderRoot = new AsyncLocalStorage<string>();
 const currentFolders = new Map<string, string>();
 // Binding revisions protect reads; open intents separately order pending writes.
 const windowFolderVersions = new Map<string, object>();
@@ -64,39 +64,16 @@ export function notifyFolderSwitch(newRoot: string, windowId = currentWindowId()
   notifySwitchListeners(newRoot, normalizeWindowId(windowId));
 }
 
-/** Run a backend operation against an arbitrary **absolute** folder root
+/** Run a backend operation against an explicit **absolute** folder root
  *  (a member of "Your Folders", which can live anywhere on disk), without
- *  changing any user window. The MCP file layer uses this so its host-side
- *  file ops resolve against the right member folder — the filesystem layer
- *  (`active-file-operations.ts`) is already rooted at `getCurrentFolder()`, so setting the
- *  window's current folder to `absRoot` is all that's needed. */
-/** In-flight request count per synthetic `__folder:` binding. The binding's
- *  value is fully determined by its id, so concurrent requests share one
- *  entry — an early finisher must not delete it out from under a sibling
- *  (an iframe's parallel asset fetches hit exactly that). */
-const syntheticFolderRefs = new Map<string, number>();
-
+ *  touching any real window binding. Stored in its own `AsyncLocalStorage` so
+ *  long shared path prefixes never collide with bounded window ids. */
 export async function runWithFolderRoot<T>(
   absRoot: string,
   fn: () => T | Promise<T>,
 ): Promise<T> {
   const root = await resolveFolderRootAsync(absRoot);
-  return runWithWindowId(`__folder:${root}`, async () => {
-    const windowId = currentWindowId();
-    syntheticFolderRefs.set(windowId, (syntheticFolderRefs.get(windowId) ?? 0) + 1);
-    currentFolders.set(windowId, root);
-    try {
-      return await fn();
-    } finally {
-      const remaining = (syntheticFolderRefs.get(windowId) ?? 1) - 1;
-      if (remaining <= 0) {
-        syntheticFolderRefs.delete(windowId);
-        currentFolders.delete(windowId);
-      } else {
-        syntheticFolderRefs.set(windowId, remaining);
-      }
-    }
-  });
+  return requestFolderRoot.run(root, fn);
 }
 
 export function currentWindowId(): string {
@@ -126,11 +103,6 @@ export async function configuredFolderRootsAsync(): Promise<string[]> {
 /** Config JSON is external durable input. Keep malformed/legacy empty path
  * values from reaching the strict filesystem-path API; valid path semantics
  * still come exclusively from that module. */
-function storedFolderPathEquals(value: unknown, target: string): boolean {
-  if (typeof value !== 'string' || !value.trim()) return false;
-  try { return filesystemPath.equal(value, target); } catch { return false; }
-}
-
 async function storedFolderPathEqualsAsync(value: unknown, target: string): Promise<boolean> {
   if (typeof value !== 'string' || !value.trim()) return false;
   try { return await filesystemPath.equalAsync(value, target); } catch { return false; }
@@ -138,26 +110,19 @@ async function storedFolderPathEqualsAsync(value: unknown, target: string): Prom
 
 /** Return the retained spelling of an available exact project member. */
 export async function exactRegisteredFolderRootAsync(abs: string): Promise<string | null> {
-  return writeDiagnosticStep('project_match', 'folder.exact_registered_root', async () => {
-    const target = filesystemPath.absolute(abs);
-    const roots = await configuredFolderRootsAsync();
-    // An exact stored spelling needs no alias probes on other mounted volumes.
-    const candidates = roots.includes(target) ? [target, ...roots.filter((root) => root !== target)] : roots;
-    for (const root of candidates) {
-      const matched = await filesystemPath.equalAsync(root, target);
-      writeDiagnosticEvidence('folder.match', { root, target, matched, rule: 'exact' });
-      if (!matched) continue;
-      try {
-        const directory = (await fs.promises.stat(root)).isDirectory();
-        writeDiagnosticEvidence('folder.availability', { root, syscall: 'stat', is_directory: directory });
-        if (directory) return root;
-      } catch (error) {
-        writeDiagnosticEvidence('folder.availability', { root, syscall: 'stat', error: { ...writeDiagnosticError(error) }, disposition: 'not_authorized' });
-        /* Missing or unreadable members remain registered, not authorized. */
-      }
+  const target = filesystemPath.absolute(abs);
+  const roots = await configuredFolderRootsAsync();
+  // An exact stored spelling needs no alias probes on other mounted volumes.
+  const candidates = roots.includes(target) ? [target, ...roots.filter((root) => root !== target)] : roots;
+  for (const root of candidates) {
+    if (!await filesystemPath.equalAsync(root, target)) continue;
+    try {
+      if ((await fs.promises.stat(root)).isDirectory()) return root;
+    } catch {
+      /* Missing or unreadable members remain registered, not authorized. */
     }
-    return null;
-  });
+  }
+  return null;
 }
 
 /** Return the stored spelling of an exact configured member even when its
@@ -188,38 +153,28 @@ export async function configuredDescendantProjectRootsAsync(parent: string): Pro
  *  the path isn't inside any member folder. The longest-prefix rule keeps
  *  nested members (`<root>/foo` and `<root>/foo/bar` both opened) correct. */
 export function registeredRootForAbs(abs: string): string | null {
-  return writeDiagnosticStep('project_match', 'folder.registered_root_for_path', () => {
-    const target = filesystemPath.absolute(abs);
-    let best: string | null = null;
-    for (const root of registeredFolderRoots()) {
-      const matched = filesystemPath.contains(root, target);
-      if (matched) {
-        if (!best || filesystemPath.identity(root).length > filesystemPath.identity(best).length) best = root;
-      }
-      writeDiagnosticEvidence('folder.match', { root, target, matched, selected: best === root, rule: 'longest_prefix' });
+  const target = filesystemPath.absolute(abs);
+  let best: string | null = null;
+  for (const root of registeredFolderRoots()) {
+    if (filesystemPath.contains(root, target)) {
+      if (!best || filesystemPath.identity(root).length > filesystemPath.identity(best).length) best = root;
     }
-    writeDiagnosticEvidence('folder.match_result', { target, selected_root: best });
-    return best;
-  });
+  }
+  return best;
 }
 
 /** Async request-path equivalent of `registeredRootForAbs()`. */
 export async function registeredRootForAbsAsync(abs: string): Promise<string | null> {
-  return writeDiagnosticStep('project_match', 'folder.registered_root_for_path', async () => {
-    const target = filesystemPath.absolute(abs);
-    let best: string | null = null;
-    for (const root of await registeredFolderRootsAsync()) {
-      const matched = await filesystemPath.containsAsync(root, target);
-      if (matched) {
-        if (!best || (await filesystemPath.identityAsync(root)).length > (await filesystemPath.identityAsync(best)).length) {
-          best = root;
-        }
+  const target = filesystemPath.absolute(abs);
+  let best: string | null = null;
+  for (const root of await registeredFolderRootsAsync()) {
+    if (await filesystemPath.containsAsync(root, target)) {
+      if (!best || (await filesystemPath.identityAsync(root)).length > (await filesystemPath.identityAsync(best)).length) {
+        best = root;
       }
-      writeDiagnosticEvidence('folder.match', { root, target, matched, selected: best === root, rule: 'longest_prefix' });
     }
-    writeDiagnosticEvidence('folder.match_result', { target, selected_root: best });
-    return best;
-  });
+  }
+  return best;
 }
 
 /** Resolve a folder reference asynchronously and require an existing directory.
@@ -232,11 +187,8 @@ export async function resolveFolderRootAsync(ref: string): Promise<string> {
   }
   const root = filesystemPath.absolute(ref, getFolderHome());
   try {
-    const directory = (await fs.promises.stat(root)).isDirectory();
-    writeDiagnosticEvidence('folder.resolve_root', { raw_path: ref, root, syscall: 'stat', is_directory: directory });
-    if (directory) return root;
-  } catch (error) {
-    writeDiagnosticEvidence('folder.resolve_root', { raw_path: ref, root, syscall: 'stat', error: { ...writeDiagnosticError(error) }, disposition: 'not_found' });
+    if ((await fs.promises.stat(root)).isDirectory()) return root;
+  } catch {
     /* fall through to the not-found error */
   }
   const err = new Error('folder not found');
@@ -254,9 +206,9 @@ export function normalizeWindowId(windowId: string | null | undefined): string {
 
 /** Absolute path of the **default folder home** — the fixed directory where
  *  "new folder by name" is created. It is
- *  NOT a configurable root, an isolation boundary, or an index scope: each
- *  Folder has its own MFS namespace derived from its comparison identity, and
- *  folders are opened in place from anywhere on disk. There is no UI to change it.
+ *  NOT a configurable root, an isolation boundary, or a search scope: each
+ *  Folder is its own search scope, and folders are opened in place from
+ *  anywhere on disk. There is no UI to change it.
  *  `STASHBASE_FOLDER_HOME` overrides it for tests / power users. */
 export function getFolderHome(): string {
   const env = process.env.STASHBASE_FOLDER_HOME;
@@ -287,18 +239,18 @@ export function getCurrentFolderLabel(): string | null {
 }
 
 /** Convert a folder-relative path (`topic/note.md`) to the **absolute
- *  POSIX-spelled source path the indexer/daemon use, rooted at the
- *  currently-open folder (`getCurrentFolder()`), which may live anywhere on
- *  disk. Throws if no folder is open — every call site should already be
- *  inside a request that has folder context. (Name kept for call-site
- *  stability; the daemon speaks absolute paths, see `indexer.mfs.ts`.) */
+ *  POSIX-spelled source path** that conversion state, prepared text and
+ *  search results use, rooted at the currently-open folder
+ *  (`getCurrentFolder()`), which may live anywhere on disk. Throws if no
+ *  folder is open — every call site should already be inside a request that
+ *  has folder context. */
 export function toSourcePath(folderRel: string): string {
   const cs = getCurrentFolder();
   if (!cs) throw new Error('no folder open');
   return filesystemPath.join(cs, folderRel);
 }
 
-/** Convert an absolute path (a daemon reply) back to a path relative to
+/** Convert an absolute source path back to a path relative to
  *  the currently-open folder, or null if it doesn't fall under it. */
 export function fromSourcePath(sourcePath: string): string | null {
   const cs = getCurrentFolder();
@@ -318,6 +270,8 @@ export function ensureFolderHome(): void {
 
 /** Absolute path of the currently open folder, or null if none. */
 export function getCurrentFolder(): string | null {
+  const scoped = requestFolderRoot.getStore();
+  if (scoped !== undefined) return scoped;
   return currentFolders.get(currentWindowId()) ?? null;
 }
 
@@ -355,13 +309,24 @@ function folderChangedError(): Error {
   return Object.assign(new Error('window folder changed; try again'), { code: 'FOLDER_CHANGED', status: 409 });
 }
 
-async function activeProjectFolder(root: string) {
-  const relative = await filesystemPath.relativeAsync(getFolderHome(), root);
-  return { path: root, name: relative || path.basename(root) || root };
+async function activeProjectFolder(root: string, available = true) {
+  let relative: string | null = null;
+  if (available) {
+    relative = await filesystemPath.relativeAsync(getFolderHome(), root);
+  } else {
+    try { relative = filesystemPath.relative(getFolderHome(), root); } catch { /* lexical fallback */ }
+  }
+  return {
+    path: root,
+    name: relative || path.basename(root) || root,
+    ...(available ? {} : { unavailable: true as const }),
+  };
 }
 
 /** Read a coherent window snapshot. An old disk result never retires a newer
- * binding, including close-and-reopen of the same path. */
+ * binding, including close-and-reopen of the same path. A temporarily
+ * unavailable project stays bound (`unavailable: true`) so unsaved drafts are
+ * never discarded without an explicit save barrier. */
 export async function getProjectRegistrySnapshot(): Promise<ProjectRegistrySnapshotWire> {
   const windowId = currentWindowId();
   for (let attempt = 0; attempt < 8; attempt += 1) {
@@ -370,15 +335,14 @@ export async function getProjectRegistrySnapshot(): Promise<ProjectRegistrySnaps
     let available = false;
     if (current) {
       try { available = (await fs.promises.stat(current)).isDirectory(); }
-      catch { /* The snapshot exposes unavailable folders as unselected. */ }
+      catch { /* Keep the window bound and mark the project unavailable. */ }
     }
     const snapshot = projectRegistrySnapshotSchema.parse({
-      current: current && available ? await activeProjectFolder(current) : null,
+      current: current ? await activeProjectFolder(current, available) : null,
       homeDir: os.homedir(),
       recent: readConfigStrict().recentFolders ?? [],
     });
     if (windowFolderVersions.get(windowId) !== version) continue;
-    if (current && !available) clearFolderBinding(windowId);
     return snapshot;
   }
   throw folderChangedError();
@@ -494,7 +458,6 @@ function currentRecentFolder(value: RecentFolder): RecentFolder {
   return {
     path: value.path,
     openedAt: value.openedAt,
-    ...(value.favorite === true ? { favorite: true } : {}),
   };
 }
 
@@ -504,11 +467,8 @@ export function getRecentFolders(): RecentFolder[] {
   // still exists as a directory (handles a moved/deleted folder).
   return all.filter((v) => {
     try {
-      const directory = fs.statSync(v.path).isDirectory();
-      writeDiagnosticEvidence('folder.availability', { root: v.path, syscall: 'stat', is_directory: directory });
-      return directory;
-    } catch (error) {
-      writeDiagnosticEvidence('folder.availability', { root: v.path, syscall: 'stat', error: { ...writeDiagnosticError(error) }, disposition: 'excluded' });
+      return fs.statSync(v.path).isDirectory();
+    } catch {
       return false;
     }
   });
@@ -522,11 +482,8 @@ export async function getRecentFoldersAsync(): Promise<RecentFolder[]> {
 async function availableRecentFolders(all: RecentFolder[]): Promise<RecentFolder[]> {
   const checks = await Promise.all(all.map(async (value) => {
     try {
-      const directory = (await fs.promises.stat(value.path)).isDirectory();
-      writeDiagnosticEvidence('folder.availability', { root: value.path, syscall: 'stat', is_directory: directory });
-      return directory;
-    } catch (error) {
-      writeDiagnosticEvidence('folder.availability', { root: value.path, syscall: 'stat', error: { ...writeDiagnosticError(error) }, disposition: 'excluded' });
+      return (await fs.promises.stat(value.path)).isDirectory();
+    } catch {
       return false;
     }
   }));
@@ -541,7 +498,7 @@ async function prepareProjectRegistration(normalized: string) {
   const existing = list[matches.findIndex(Boolean)];
   const root = existing ? filesystemPath.absolute(existing.path) : normalized;
   config.recentFolders = [
-    { path: root, openedAt: new Date().toISOString(), ...(existing?.favorite === true ? { favorite: true } : {}) },
+    { path: root, openedAt: new Date().toISOString() },
     ...list.filter((_, index) => !matches[index]),
   ];
   return { config, revision, root };
@@ -622,20 +579,4 @@ export async function removeRecentAsync(absPath: string): Promise<void> {
   (err as any).code = 'CONFIG_BUSY';
   (err as any).status = 409;
   throw err;
-}
-
-/** Star / unstar a member folder in the project list. Returns false when
- *  the path is not a member (nothing persisted). Clearing removes the
- *  field so config.json stays free of `favorite: false` noise. */
-export function setRecentFavorite(absPath: string, favorite: boolean): boolean {
-  const target = filesystemPath.absolute(absPath);
-  const cfg = readConfigStrict();
-  const list = (cfg.recentFolders ?? []).map(currentRecentFolder);
-  const entry = list.find((v) => storedFolderPathEquals(v.path, target));
-  if (!entry) return false;
-  if (favorite) entry.favorite = true;
-  else delete entry.favorite;
-  cfg.recentFolders = list;
-  writeConfigStrict(cfg);
-  return true;
 }

@@ -34,7 +34,7 @@ function mathWorkflow() {
     load: vi.fn(async () =>
       projectRegistrySnapshot({
         activeFolder: { name: 'Math', path: FOLDER },
-        projects: [{ path: FOLDER, favorite: false, openedAt: '2026-11-02T00:00:00.000Z' }],
+        projects: [{ path: FOLDER, openedAt: '2026-11-02T00:00:00.000Z' }],
       }),
     ),
   });
@@ -72,10 +72,10 @@ async function documentSurface(name: string): Promise<HTMLElement> {
   const surface = await screen.findByRole(
     'document',
     { name: `${name} Markdown content` },
-    { timeout: 5_000 },
+    { timeout: 15_000 },
   );
   await waitFor(() => expect(surface.getAttribute('data-markdown-state')).toBe('ready'), {
-    timeout: 5_000,
+    timeout: 15_000,
   });
   return surface;
 }

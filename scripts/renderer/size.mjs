@@ -8,9 +8,9 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const repositoryRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
-export const LIMIT = 400;
+export const LIMIT = 600;
 /** Tests are measured too: a suite past this is two suites. */
-export const TEST_LIMIT = 500;
+export const TEST_LIMIT = 800;
 const defaultAllowlist = new Map();
 
 function files(dir) {

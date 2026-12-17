@@ -175,12 +175,29 @@ describe('Settings recovery after dismissing the update notice', () => {
   });
 });
 
+it('keeps an unsuccessful background check in Settings and lets the reader retry there', async () => {
+  const updates = harness(accepted({ phase: 'checking' }), accepted({ phase: 'current' }));
+  const { result } = renderHook(() => ({
+    notice: useUpdateNotice(updates.port),
+    settings: useSoftwareUpdate(updates.port),
+  }));
+  await waitFor(() => expect(result.current.settings.busy).toBe(true));
+  act(() => updates.push({ phase: 'check-failed' }));
+  expect(result.current.notice.offer).toBeNull();
+  expect(result.current.settings.status).toBe('Could not check for updates.');
+  expect(result.current.settings.actionLabel).toBe('Retry');
+  expect(result.current.settings.busy).toBe(false);
+  await act(async () => result.current.settings.act());
+  expect(updates.port.check).toHaveBeenCalledTimes(1);
+  expect(result.current.settings.status).toBe('StashBase is up to date.');
+});
+
 it('checks again from a ready download without invoking installation', async () => {
   const updates = harness(accepted({ phase: 'ready', version: '2.1.0', checkFailed: true }));
   const { result } = renderHook(() => useSoftwareUpdate(updates.port));
   await waitFor(() => expect(result.current.checkAgain).not.toBeNull());
   expect(result.current.status).toContain('Could not check for a newer version');
-  expect(result.current.actionLabel).toBe('Restart to update');
+  expect(result.current.actionLabel).toBe('Install downloaded version');
   await act(async () => result.current.checkAgain?.());
   expect(updates.port.check).toHaveBeenCalledTimes(1);
   expect(updates.port.runPrimaryAction).not.toHaveBeenCalled();

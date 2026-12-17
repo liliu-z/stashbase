@@ -26,9 +26,8 @@ import {
 
 import { useProximityRow } from '@/components/internal/proximity-row';
 import {
-  TabsStripCollapsingLabel,
+  CollapsingTabContent,
   TabsStripIndicators,
-  TabsStripLabel,
   useTabsStrip,
 } from '@/components/internal/tabs-strip';
 import type { IconComponent } from '@/lib/icon-context';
@@ -265,21 +264,13 @@ const TabsSubtleItem = forwardRef<HTMLButtonElement, TabsSubtleItemProps>(
         )}
         {...props}
       >
-        {Icon && (
-          <Icon
-            size={sizeClasses.icon}
-            strokeWidth={isActive ? 2 : 1.5}
-            className={cn(
-              'shrink-0 transition-[color,stroke-width] duration-fast',
-              isActive ? 'text-foreground' : 'text-muted-foreground',
-            )}
-          />
-        )}
-        {collapseLabel ? (
-          <TabsStripCollapsingLabel isActive={isActive} label={label} show={showLabel} />
-        ) : (
-          <TabsStripLabel label={label} isActive={isActive} />
-        )}
+        <CollapsingTabContent
+          collapseLabel={collapseLabel}
+          icon={Icon}
+          isActive={isActive}
+          label={label}
+          showLabel={showLabel}
+        />
       </Tabs.Tab>
     );
   },
@@ -305,11 +296,6 @@ interface TabsSubtlePanelProps extends HTMLAttributes<HTMLDivElement> {
 // — the same one it already passes to `selectedIndex` — and `idPrefix` is the
 // only thread that links a panel to a tab across that gap. A plain tabpanel,
 // wired by id.
-//
-// Known gap: `features/retrieval/ui/search/tab-strip` passes `idPrefix` while
-// rendering no panel at all, so every tab there points `aria-controls` at an
-// element that does not exist. The fix is at that call site — drop `idPrefix`,
-// or render the panels — not here.
 const TabsSubtlePanel = forwardRef<HTMLDivElement, TabsSubtlePanelProps>(
   ({ index, selectedIndex, idPrefix, children, className, ...props }, ref) => {
     const isSelected = selectedIndex === index;

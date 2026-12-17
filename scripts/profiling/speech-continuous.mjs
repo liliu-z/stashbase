@@ -31,7 +31,7 @@ async function continuous() {
   const bytes = repetitions * pcm.length;
   const spool = await fs.mkdtemp(path.join(os.tmpdir(), 'stashbase-native-speech-'));
   const service = createSpeechService({ root: spool, modelPath: () => model, cpu });
-  let peakWorkerRssMiB = 0;
+  let peakWorkerRssMiB = process.platform === 'win32' ? null : 0;
   let peakSpoolFrames = 0;
   let lastReport = 0;
   const memorySamples = [];
@@ -42,15 +42,21 @@ async function continuous() {
     const sample = async () => {
       const frames = (await fs.readdir(directory)).length;
       peakSpoolFrames = Math.max(peakSpoolFrames, frames);
-      if (process.platform !== 'win32') {
-        const rows = execFileSync('ps', ['-axo', 'pid=,ppid=,rss='], { encoding: 'utf8' });
-        let workerRssMiB = 0;
-        for (const row of rows.trim().split('\n')) {
-          const [pid, parent, rss] = row.trim().split(/\s+/u).map(Number);
-          if (parent === process.pid && pid !== process.pid) workerRssMiB = Math.max(workerRssMiB, rss / 1024);
+      if (peakWorkerRssMiB !== null) {
+        try {
+          const rows = execFileSync('ps', ['-axo', 'pid=,ppid=,rss='], { encoding: 'utf8' });
+          let workerRssMiB = 0;
+          for (const row of rows.trim().split('\n')) {
+            const [pid, parent, rss] = row.trim().split(/\s+/u).map(Number);
+            if (parent === process.pid && pid !== process.pid) workerRssMiB = Math.max(workerRssMiB, rss / 1024);
+          }
+          peakWorkerRssMiB = Math.max(peakWorkerRssMiB, workerRssMiB);
+          if (workerRssMiB > 256) memorySamples.push(workerRssMiB);
+        } catch (error) {
+          if (error.code !== 'EPERM' && error.code !== 'EACCES') throw error;
+          console.warn('Worker RSS unavailable. Process inspection is restricted.');
+          peakWorkerRssMiB = null;
         }
-        peakWorkerRssMiB = Math.max(peakWorkerRssMiB, workerRssMiB);
-        if (workerRssMiB > 256) memorySamples.push(workerRssMiB);
       }
       const status = service.status('native-verification', job.id);
       if (status.phase === 'failed') throw new Error(status.error);

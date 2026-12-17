@@ -58,7 +58,7 @@ export function SidebarAccountRow({
             // that wait, which has the page again and Stop waiting.
             disabled={account.loading || (!person && !account.loadFailed)}
             icon={account.signInPending ? SignInWaiting : UserRound}
-            // The row is the action and nothing else, the length of Gallery
+            // The row is the action and nothing else, the length of Templates
             // and Settings above it. It used to carry the reason inline in a
             // second tone, which made the one row in the column that reads as
             // a sentence; the offer belongs where it is acted on, so Settings
@@ -66,7 +66,7 @@ export function SidebarAccountRow({
             // hover hint repeating it; the failure under a Retry says what
             // failed.
             label={account.loadFailed ? 'Retry' : 'Sign in'}
-            onClick={account.loadFailed ? account.retryAccount : account.signIn}
+            onClick={account.loadFailed ? account.retryAccount : () => account.signIn('sidebar')}
           />
           {account.failure && <FailureNotice className="px-2 pb-1" failure={account.failure} />}
         </SidebarMenuItem>

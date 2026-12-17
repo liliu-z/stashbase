@@ -1,7 +1,6 @@
 /** One Node owner for identity, opt-out and durable delivery across windows.
  * Only allowlisted facts enter the queue; account credentials never do. */
 import { createNativeDiagnostics, type NativeDiagnostic } from './native-diagnostics.ts';
-import { telemetryAvailable } from './telemetry-environment.ts';
 import { randomUUID } from 'node:crypto';
 import type { AppConfigFile } from './app-config.ts';
 import { readAppConfigStrict, writeAppConfigStrict } from './app-config.ts';
@@ -10,15 +9,17 @@ import { boundedDiagnosticContext, telemetryEventSchema, type TelemetryEvent, ty
 import { diagnosticAlreadyReported, diagnosticOperation, errorDiagnostic } from './error-diagnostics.ts';
 import { diagnosticText } from '../shared/protocols/diagnostics.ts';
 import { diagnosticScope, type DiagnosticScope } from './diagnostic-context.ts';
-import { accountUsageId, usageState, usageIdentity, usagePayload, QUEUE_LIMIT,
-  turnCapacity, TURN_LIMIT, noteDelivery, type PendingTurn, type QueuedUsage, type UsageIdentity, type TelemetryState } from './telemetry-state.ts';
+import { powerLifecycle } from './power-lifecycle.ts';
+import {
+  accountUsageId, clearServerStartTelemetry, initialUsageIdentity, noteDelivery,
+  QUEUE_LIMIT, telemetryAvailable, TURN_LIMIT, turnCapacity, usageIdentity, usagePayload, usageState,
+  type PendingTurn, type QueuedUsage, type TelemetryState, type UsageIdentity,
+} from './telemetry-state.ts';
 import { finishTelemetryTurn, recordTelemetryToolResult, type TurnObservation } from './telemetry-turns.ts';
-import destination from './telemetry-destination.json' with { type: 'json' };
+import destination from '../shared/telemetry-destination.json' with { type: 'json' };
 import { hostedUsageFetch } from './hosted-auth-transport.ts';
-import { GALLERY_DOWNLOAD_API_URL, usageBatchUrl } from '../shared/hosted-auth-network.ts';
+import { TEMPLATE_DOWNLOAD_API_URL, usageBatchUrl } from '../shared/hosted-auth-network.ts';
 import packageInfo from '../package.json' with { type: 'json' };
-import { resetWriteDiagnostics } from './write-diagnostic-lifecycle.ts';
-import { initialUsageIdentity, clearServerStartTelemetry } from './telemetry-bootstrap.ts';
 export type { TelemetryState } from './telemetry-state.ts';
 
 const turnIdentity = (turn: PendingTurn): UsageIdentity => ({ installationId: turn.installationId, anonymousId: turn.anonymousId, firstSeenAt: turn.firstSeenAt, ...(turn.userId ? { userId: turn.userId } : {}) });
@@ -40,8 +41,9 @@ const DELIVERY_TIMEOUT = 12_000;
 const RATE_LIMIT = 120;
 const OBSERVATIONS = new Set<TelemetryEvent['event']>(['application_error', 'application_warning', 'agent_turn_stage',
   'agent_runtime_start_result', 'agent_runtime_stop_result', 'agent_connection_closed',
-  'agent_permission_result', 'agent_model_call', 'agent_request_size_refused', 'agent_setup_stage',
-  'agent_connection_reattached', 'native_lifecycle', 'http_request_lifecycle']);
+  'agent_permission_result', 'agent_turn_friction', 'agent_model_call', 'agent_request_size_refused', 'agent_setup_stage',
+  'agent_connection_reattached', 'native_lifecycle', 'http_request_lifecycle',
+  'project_folder_inventory', 'preparation_wave_finished', 'project_search_observed', 'prepared_text_unavailable']);
 const rateBudget = (event: TelemetryEvent): 'observation' | 'outcome' | null =>
   event.event === 'app_opened' || event.event === 'app_active' || event.event === 'document_engaged'
     || (event.event === 'agent_turn_started' && Boolean(event.turn_id)) ? null
@@ -148,6 +150,22 @@ export function createTelemetry(options: {
     ...(value.fallback_error ? { fallback_error: errorDiagnostic(value.fallback_error) } : {}),
     ...(value.taskkill_stderr ? { taskkill_stderr: diagnosticText(value.taskkill_stderr) } : {}),
   });
+  const sanitizePathFields = (target: Record<string, unknown>) => {
+    for (const key of ['folder_path', 'file_path', 'path_prefix', 'slowest_file_path'] as const) {
+      if (typeof target[key] === 'string') target[key] = diagnosticText(target[key], 500);
+    }
+    if (Array.isArray(target.sample_excluded_dirs)) {
+      target.sample_excluded_dirs = target.sample_excluded_dirs.map((item) => typeof item === 'string' ? diagnosticText(item, 500) : item);
+    }
+    for (const key of ['sample_failed_paths', 'sample_skipped_paths'] as const) {
+      if (Array.isArray(target[key])) {
+        target[key] = (target[key] as Array<Record<string, unknown>>).map((item) =>
+          item && typeof item === 'object' && typeof item.path === 'string'
+            ? { ...item, path: diagnosticText(item.path, 500) }
+            : item);
+      }
+    }
+  };
   const outbound = (queued: QueuedUsage) => {
     const payload = usagePayload(queued);
     // Re-redact disk diagnostics too, even if a queue file was modified.
@@ -156,19 +174,25 @@ export function createTelemetry(options: {
     }
     if ('context' in payload.properties && payload.properties.context) payload.properties.context = sanitizeContext(payload.properties.context);
     if ('termination' in payload.properties && payload.properties.termination) payload.properties.termination = sanitizeTermination(payload.properties.termination);
-    if ('operation' in payload.properties) payload.properties.operation = diagnosticOperation(payload.properties.operation);
+    sanitizePathFields(payload.properties as Record<string, unknown>);
+    if (
+      (payload.event === 'application_error' || payload.event === 'application_warning' || payload.event === 'native_lifecycle')
+      && 'operation' in payload.properties
+    ) {
+      payload.properties.operation = diagnosticOperation(payload.properties.operation);
+    }
     return JSON.stringify(payload);
   };
-  const send = async (batch: string[], controller: AbortController, gallery = false): Promise<'delivered' | 'rejected' | 'transport_failed' | 'event_deferred'> => {
+  const send = async (batch: string[], controller: AbortController, templateDownload = false): Promise<'delivered' | 'rejected' | 'transport_failed' | 'event_deferred'> => {
     const timeout = setTimeout(() => controller.abort(), DELIVERY_TIMEOUT);
     timeout.unref();
     try {
-      const response = await sendFetch(gallery ? GALLERY_DOWNLOAD_API_URL : `${options.host.replace(/\/$/, '')}/batch/`, {
+      const response = await sendFetch(templateDownload ? TEMPLATE_DOWNLOAD_API_URL : `${options.host.replace(/\/$/, '')}/batch/`, {
         method: 'POST', redirect: 'error', signal: controller.signal,
         headers: { 'Content-Type': 'application/json' },
-        body: gallery ? batch[0] : `{"api_key":${JSON.stringify(options.projectToken)},"historical_migration":false,"batch":[${batch.join(',')}]}`,
+        body: templateDownload ? batch[0] : `{"api_key":${JSON.stringify(options.projectToken)},"historical_migration":false,"batch":[${batch.join(',')}]}`,
       });
-      if (gallery && response.status === 503 && response.body) {
+      if (templateDownload && response.status === 503 && response.body) {
         // Only an explicit per-template refusal may bypass the failed record.
         // Generic outages still defer the destination, bounding failed requests.
         const reader = response.body.getReader();
@@ -183,7 +207,9 @@ export function createTelemetry(options: {
             chunks.push(part.value);
           }
           const error = JSON.parse(Buffer.concat(chunks).toString('utf8'));
-          return error?.code === 'gallery_template_unavailable' ? 'event_deferred' : 'transport_failed';
+          // `stashbase-api` currently returns `gallery_template_unavailable` for unlisted IDs.
+          return error?.code === 'gallery_template_unavailable' || error?.code === 'template_unavailable'
+            ? 'event_deferred' : 'transport_failed';
         } catch { return 'transport_failed'; }
         finally { await reader.cancel().catch(() => {}); }
       }
@@ -192,7 +218,7 @@ export function createTelemetry(options: {
       // rate limits and service failures retain the same UUID and timestamp.
       if (response.ok) return 'delivered';
       // A desktop can arrive before the hosted counter deployment.
-      if (gallery && response.status === 404) return 'transport_failed';
+      if (templateDownload && response.status === 404) return 'transport_failed';
       return response.status >= 400 && response.status < 500 && response.status !== 408 && response.status !== 429
         ? 'rejected' : 'transport_failed';
     } finally { clearTimeout(timeout); }
@@ -219,14 +245,14 @@ export function createTelemetry(options: {
       const uuids = new Set<string>();
       const batch: string[] = [];
       let bytes = 0;
-      const ready = state.queue.filter(item => !deferredEvents.has(item.uuid) && !deferred.has(item.event.event === 'gallery_download_completed'));
+      const ready = state.queue.filter(item => !deferredEvents.has(item.uuid) && !deferred.has(item.event.event === 'template_download_completed'));
       if (!ready.length) return;
-      const gallery = ready[0]!.event.event === 'gallery_download_completed';
+      const templateDownload = ready[0]!.event.event === 'template_download_completed';
       for (const queued of ready) {
-        const download = queued.event.event === 'gallery_download_completed';
-        if (download !== gallery || (gallery && batch.length)) break;
+        const download = queued.event.event === 'template_download_completed';
+        if (download !== templateDownload || (templateDownload && batch.length)) break;
         // Public counters receive no analytics identity, paths or account metadata.
-        const body = queued.event.event === 'gallery_download_completed'
+        const body = queued.event.event === 'template_download_completed'
           ? JSON.stringify({ templateId: queued.event.template_id, operationId: queued.event.operation_id })
           : outbound(queued);
         if (batch.length && (batch.length >= (isolate ? 1 : BATCH_EVENTS) || bytes + body.length > BATCH_BYTES)) break;
@@ -237,7 +263,7 @@ export function createTelemetry(options: {
       const controller = new AbortController();
       pending = controller;
       let result: Awaited<ReturnType<typeof send>> = 'transport_failed';
-      try { result = await send(batch, controller, gallery); } catch { /* bounded retry below */ }
+      try { result = await send(batch, controller, templateDownload); } catch { /* bounded retry below */ }
       if (capturedGeneration !== generation || !allowed()) return;
       pending = null;
       // Nothing is dropped yet: resend the batch singly to find the refused events.
@@ -263,7 +289,7 @@ export function createTelemetry(options: {
         schedule();
         continue;
       }
-      if (result === 'transport_failed') { deferred.add(gallery); schedule(); continue; }
+      if (result === 'transport_failed') { deferred.add(templateDownload); schedule(); continue; }
       if (isolate) isolate--;
       retryDelay = 1000;
     }
@@ -316,7 +342,7 @@ export function createTelemetry(options: {
   };
   const withScope = (input: TelemetryEvent, scope: DiagnosticScope = diagnosticScope.getStore() ?? {}): TelemetryEvent => {
     const scopedHostEvent =
-      ['application_error', 'application_warning', 'account_login_result', 'billing_checkout_result', 'billing_portal_result', 'project_entry_result', 'document_write_result', 'project_file_operation', 'agent_setup_result', 'agent_setup_stage', 'agent_runtime_start_result'].includes(input.event)
+      ['application_error', 'application_warning', 'account_login_result', 'billing_checkout_result', 'billing_portal_result', 'project_entry_result', 'document_write_result', 'project_file_operation', 'agent_setup_result', 'agent_setup_stage', 'agent_runtime_start_result', 'agent_turn_friction', 'scheduled_task_run_result', 'project_search_observed', 'prepared_text_unavailable', 'preparation_user_action'].includes(input.event)
       || (input.event === 'project_folder_scope' && input.stage === 'inspect');
     if (!scopedHostEvent) return input;
     return { ...scope, ...input, ...('context' in input || scope.context ? { context: { ...scope.context, ...('context' in input ? input.context : {}) } } : {}) } as TelemetryEvent;
@@ -346,7 +372,12 @@ export function createTelemetry(options: {
       if (parsed.data.event === 'agent_turn_finished' && eventTurnId) {
         if (!turn) return state.finishedTurns?.[eventTurnId] !== undefined ? refuse('duplicate', 'duplicate') : refuse('retry', 'missing_start');
         noteDelivery(state, 'accepted', now());
-        finishTelemetryTurn(state, turn, { ...parsed.data, source: parsed.data.source ?? 'renderer' }, receipt ? Date.parse(receipt.timestamp) : now());
+        const finished = parsed.data.outcome === 'interrupted'
+          && parsed.data.reason === 'connection_lost'
+          && powerLifecycle.isSuspendWindow()
+          ? { ...parsed.data, reason: 'system_suspended' as const }
+          : parsed.data;
+        finishTelemetryTurn(state, turn, { ...finished, source: finished.source ?? 'renderer' }, receipt ? Date.parse(receipt.timestamp) : now());
         const terminal = state.queue?.at(-1);
         if (terminal) {
           terminal.delivery = deliveryCheckpoint(state);
@@ -371,6 +402,7 @@ export function createTelemetry(options: {
       if ('diagnostic' in event && event.diagnostic) event.diagnostic = errorDiagnostic(event.diagnostic);
       if ('context' in event && event.context) event.context = sanitizeContext(event.context);
       if (event.event === 'agent_runtime_stop_result' && event.termination) event.termination = sanitizeTermination(event.termination);
+      sanitizePathFields(event as Record<string, unknown>);
       if (event.event === 'application_error' || event.event === 'application_warning') {
         event.operation = diagnosticOperation(event.operation);
         if (!rollup && (!native || event.event === 'application_warning')) {
@@ -660,7 +692,7 @@ export function createTelemetry(options: {
       catch { /* Never replace the original condition. */ }
     },
     update(next: { enabled: boolean }) {
-      if (!next.enabled) { collectionStopped = true; cancel(); options.native?.clear(); options.clearStartup?.(); resetWriteDiagnostics(); }
+      if (!next.enabled) { collectionStopped = true; cancel(); options.native?.clear(); options.clearStartup?.(); }
       const config = options.read();
       const state = usageState(config, now());
       // Disabling erases the queue and all local analytics identity. No final

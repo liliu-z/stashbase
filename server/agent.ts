@@ -1,5 +1,5 @@
-import { AGENT_SESSION_CLOSE } from '../shared/agent-protocol.ts';
-import { agentWriteDiagnosticContext, agentDiagnosticStage, beginAgentDiagnosticTurn, markAgentDiagnosticClosing, reportAgentRuntimeError } from './error-reporting.ts';
+import { agentDiagnosticStage, agentToolOperation, observeAgentPermission } from './error-reporting.ts';
+import { agentTurnRetryEvent } from './agent-turn-failure.ts';
 /**
  * Structured-agent sidecar. Where `terminal.ts` bridges a raw PTY to an
  * xterm, this bridges the **Claude Agent SDK** to a WebSocket as a
@@ -34,350 +34,93 @@ import { agentWriteDiagnosticContext, agentDiagnosticStage, beginAgentDiagnostic
  *     { t: "error", message, failure? }                // failure = classified turn-failure kind
  *     { t: "exit", message? }                          // normal or fatal session end
  */
-import { isPathWithinWorkspace, isSensitiveAgentReadPath, isStashbaseWorkspaceEdit } from './agent-file-permissions.ts';
 import {
-  commandSessionKey,
-  externalDirectoryScope,
-  SessionApprovalMemory,
-  webHostScope,
-  type SessionApprovalKey,
-} from './agent-approval-memory.ts';
-import { isOrdinaryClaudeRead, projectNativeReadGuard, projectNativeWriteGuard } from './agent-native-write-guard.ts';
-import { agentBootstrapCoordinator } from './agent-runtime-installer.ts';
+  classifyProjectNativeWrite,
+  isProtectedProjectWriteTarget,
+  isStashbaseWorkspaceEdit,
+  isStashbaseWriteTool,
+} from './agent-file-permissions.ts';
+import { AgentApprovalGate } from './agent-approval-gate.ts';
+import type { SessionApprovalKey } from './agent-approval-memory.ts';
+import {
+  isOrdinaryClaudeRead,
+  nativeWriteTargetPath,
+  projectNativeReadGuard,
+  projectNativeWriteGuard,
+} from './agent-native-write-guard.ts';
+import { AgentSessionBase } from './agent-session-base.ts';
 import { randomUUID } from 'node:crypto';
-import { spawn } from 'node:child_process';
 import { filesystemPath } from './filesystem-path.ts';
 import type { AgentRuntimeSocket } from './agent-socket-continuity.ts';
 import {
-  getSessionInfo,
   query,
   type Query,
   type SDKMessage,
   type SDKUserMessage,
-  type PermissionMode,
   type PermissionResult,
   type PermissionUpdate,
   type EffortLevel,
-  type SpawnOptions,
-  type SpawnedProcess,
 } from '@anthropic-ai/claude-agent-sdk';
 import { logger, errorMessage } from './log.ts';
-import { getCurrentFolder, normalizeWindowId, registeredRootForAbs, runWithWindowId } from './folder.ts';
+import { getCurrentFolder, runWithWindowId } from './folder.ts';
 import { composeAgentRuntimeInstructions } from './agent-runtime-instructions.ts';
-import { agentCliEnv, commandDir, resolveAgentCli } from './agent-cli.ts';
-import { agentCliLaunch } from './agent-cli-launch.ts';
+import { agentCliEnv, commandDir } from './agent-cli.ts';
 import { ensureClaudeFolderTrust } from './agent-rules.ts';
-import { isAgentAccessMode, resolveSessionBinding, type AgentAccessMode, type AgentSessionTermination } from './agent-contract.ts';
+import { isAgentAccessMode, type AgentAccessMode, type AgentSessionTermination } from './agent-contract.ts';
 import { rememberAgentDefaultModel, rememberAgentModels } from './agent-model-catalog.ts';
 import { claudeCatalog, readClaudeUserSettings } from './claude-model-catalog.ts';
-import type { AgentClientEvent, AgentConnectionOptions, AgentModel, AgentServerEvent, AgentSkill } from './agent-contract.ts';
-import {
-  liveSessionSet,
-  registerAttributedAgentSession,
-  unregisterAttributedAgentSession,
-  type AttributedAgentSession,
-} from './agent-session-registry.ts';
-import {
-  consumeAgentTurnFailure,
-  simulatedTurnFailureScript,
-  type AgentTurnFailureSimulation,
-} from './agent-runtime-paths.ts';
-import { agentSessionExitEvent, agentTurnErrorEvent } from './agent-turn-failure.ts';
-import { detectViewerFormat } from './format.ts';
-import { isSpreadsheetFile } from './spreadsheet-preview.ts';
+import type { AgentClientEvent, AgentConnectionOptions, AgentModel } from './agent-contract.ts';
+import { liveSessionSet } from './agent-session-registry.ts';
+import { consumeAgentTurnFailure } from './agent-runtime-paths.ts';
 import { stringifyToolResult } from './claude-history.ts';
-import { currentPreparedTextPathAsync } from './conversion-dispatch.ts';
+import {
+  Pushable,
+  ClaudeNativeSessionOwnership,
+  answeredInput,
+  claudeAccessModeFromNative,
+  claudeActiveModelEvent,
+  claudeModeLabel,
+  claudeModelCatalogFailureEvent,
+  claudeNativePermissionMode,
+  claudePermissionMode,
+  claudeSessionApprovalKey,
+  claudeSkillCatalogEvent,
+  claudeSkillPrompt,
+  isClaudeQuestionTool,
+  missingClaudeMessage,
+  nativeDerivedReadRedirect,
+  needsPrompt,
+  resolveClaudeBinary,
+  resumeMatchesCwd,
+  selectClaudeModel,
+  spawnClaudeCodeProcess,
+  type ClaudePendingApproval as Pending,
+} from './claude-session-helpers.ts';
 
-type ClaudeSkillCommand = { name: string; description: string; argumentHint: string };
+export {
+  ClaudeNativeSessionOwnership,
+  claudeActiveModelEvent,
+  claudeModelCatalogFailureEvent,
+  claudePermissionMode,
+  claudeSkillCatalogEvent,
+  claudeSkillPrompt,
+  resumeMatchesCwd,
+  selectClaudeModel,
+  sessionInfoMatchesCwd,
+} from './claude-session-helpers.ts';
+
 type ClaudeResultMessage = Extract<SDKMessage, { type: 'result' }>;
-
-export function claudeSkillCatalogEvent(commands: readonly ClaudeSkillCommand[]): Extract<AgentServerEvent, { t: 'skills' }> {
-  const skills: AgentSkill[] = commands.filter((command) => Boolean(command.name)).map((command) => ({ id: command.name, label: command.name, ...(command.description ? { description: command.description } : {}), ...(command.argumentHint ? { argumentHint: command.argumentHint } : {}) }));
-  return { t: 'skills', skills, state: skills.length ? 'available' : 'empty' };
-}
-
-export function claudeSkillPrompt(body: string, skill?: string): string {
-  return skill ? `/${skill}${body.trim() ? ` ${body}` : ''}` : body;
-}
 
 const log = logger('agent');
 
-function resolveClaudeBinary(): string | null {
-  return resolveAgentCli({
-    name: 'claude',
-    envNames: ['STASHBASE_CLAUDE_BIN', 'CLAUDE_CODE_BIN'],
-    logLabel: 'Claude',
-  }, (message) => log.warn(message));
-}
-
-function missingClaudeMessage(): string {
-  return 'Claude CLI not found. Install Claude or set STASHBASE_CLAUDE_BIN to the claude executable.';
-}
-
-/** Map the Shared Agent Contract's Access value to the validated StashBase
- * access mode. Keep validation at this adapter boundary so callers cannot turn
- * an arbitrary WebSocket query value into an unsupported native setting. */
-export function claudePermissionMode(access?: string): AgentAccessMode {
-  return isAgentAccessMode(access) ? access : 'auto';
-}
-
-function claudeNativePermissionMode(mode: AgentAccessMode): PermissionMode {
-  return mode === 'turbo' ? 'bypassPermissions' : 'auto';
-}
-
-/** Map a native SDK permissionMode report back into StashBase's two modes.
- * When Claude falls back from native `auto` to `default` or `acceptEdits`
- * (for example on an account without Anthropic's classifier), StashBase stays
- * in `auto` and applies its own local rules + per-chat memory in `canUseTool`. */
-function claudeAccessModeFromNative(nativeMode: string): AgentAccessMode | null {
-  if (nativeMode === 'bypassPermissions') return 'turbo';
-  if (nativeMode === 'auto' || nativeMode === 'acceptEdits' || nativeMode === 'default') return 'auto';
-  return null;
-}
-
-function claudeModeLabel(mode: AgentAccessMode): string {
-  return { auto: 'Auto', turbo: 'Turbo' }[mode];
-}
-
-/** Validate and apply a requested model at the SDK boundary. The caller must
- * still wait for the SDK init event before presenting it as the active model.
- * With nothing requested the runtime is left alone: it starts on the model the
- * user's own Claude settings name, and the SDK's `setModel(undefined)` does
- * not keep that but replaces it with the CLI's built-in default. A resumed
- * session is no exception: the client clears its model when it restores a
- * chat, so a requested model is one the reader chose for this chat. */
-export async function selectClaudeModel(
-  requested: string | undefined,
-  models: AgentModel[],
-  setModel: (model: string) => Promise<void>,
-): Promise<{ fallback?: string }> {
-  if (!requested) return {};
-  if (!models.some((entry) => entry.id === requested)) return { fallback: 'That model is no longer available; using the runtime default.' };
-  try {
-    await setModel(requested);
-    return {};
-  } catch (err: unknown) {
-    return { fallback: 'That model could not be selected; using the runtime default.' };
-  }
-}
-
-/** A model id without the context-window suffix the CLI's aliases carry
- * (`opus[1m]`) and its reported release names may drop. */
-function claudeModelBaseName(id: string): string {
-  return id.replace(/\[[^\]]*\]$/, '');
-}
-
-/** The catalog entry the runtime's reported model names. The init event
- * carries a resolved release name (`claude-fable-5-1`) where the catalog lists
- * aliases and context variants (`claude-fable-5-1[1m]`), so an exact id wins,
- * then the same name without its suffix; a name the catalog cannot place
- * stays visible under its own id. */
-export function claudeActiveModelEvent(models: AgentModel[], reported: string): Extract<AgentServerEvent, { t: 'models' }> {
-  const listed =
-    models.find((entry) => entry.id === reported) ??
-    models.find((entry) => claudeModelBaseName(entry.id) === claudeModelBaseName(reported));
-  return {
-    t: 'models',
-    models: listed ? models : [...models, { id: reported, label: reported }],
-    activeModel: listed?.id ?? reported,
-  };
-}
-
-export function claudeModelCatalogFailureEvent(
-  requested: string | undefined,
-): Extract<AgentServerEvent, { t: 'models' }> {
-  return {
-    t: 'models',
-    models: [],
-    ...(requested
-      ? { fallback: 'This Claude runtime cannot verify that model; using the runtime default.' }
-      : {}),
-  };
-}
-
-function spawnClaudeCodeProcess(options: SpawnOptions): SpawnedProcess {
-  const command = resolveClaudeBinary() ?? options.command;
-  if (command !== options.command) {
-    log.info(`spawning Claude via ${command}`);
-  }
-  const launch = agentCliLaunch(command, options.args);
-  return spawn(launch.command, launch.args, {
-    cwd: options.cwd,
-    env: agentCliEnv(options.env as NodeJS.ProcessEnv, [commandDir(command)]),
-    stdio: ['pipe', 'pipe', 'pipe'],
-    signal: options.signal,
-    windowsVerbatimArguments: launch.windowsVerbatimArguments,
-  });
-}
-
-const LOW_RISK_TOOLS = new Set([
-  'Read', 'Glob', 'Grep', 'LS', 'ToolSearch',
-  'ListMcpResourcesTool',
-  ...['list_projects', 'list_directory', 'read_file', 'search_project']
-    .map((name) => `mcp__stashbase__${name}`),
-]);
-
-function needsPrompt(name: string): boolean {
-  return !LOW_RISK_TOOLS.has(name);
-}
-
-function claudeSessionApprovalKey(
-  name: string,
-  input: Record<string, unknown>,
-  cwd: string | null,
-): SessionApprovalKey | null {
-  if (name === QUESTION_TOOL || name === 'mcp__stashbase__create_project' || name === 'mcp__stashbase__reindex') {
-    return null;
-  }
-  if (name === 'mcp__stashbase__move_file') {
-    return [input.path, input.new_path].every((v) => typeof v === 'string' && isPathWithinWorkspace(v, cwd))
-      ? { kind: 'project-moves' } : null;
-  }
-  if (name === 'mcp__stashbase__delete_file') {
-    return typeof input.path === 'string' && isPathWithinWorkspace(input.path, cwd)
-      ? { kind: 'project-deletes' } : null;
-  }
-  if (name === 'Bash') return commandSessionKey(input.command);
-  if (name === 'WebFetch') {
-    const host = webHostScope(input.url);
-    return host ? { kind: 'web-host', host } : null;
-  }
-  if (['Read', 'Glob', 'Grep', 'LS'].includes(name)) {
-    const base = typeof input.cwd === 'string' && input.cwd ? input.cwd : cwd;
-    const raw = input.file_path ?? input.path;
-    if (typeof raw !== 'string' || !raw.trim()) return null;
-    try {
-      const abs = base ? filesystemPath.absolute(raw, base) : raw;
-      if (isSensitiveAgentReadPath(abs)) return { kind: 'sensitive-read', path: abs };
-      const dir = externalDirectoryScope(abs, base, name !== 'Read');
-      return dir ? { kind: 'external-read', dir } : null;
-    } catch { return null; }
-  }
-  if (['Write', 'Edit', 'MultiEdit', 'NotebookEdit'].includes(name)) {
-    const raw = input.file_path ?? input.notebook_path ?? input.path;
-    if (typeof raw !== 'string' || !raw.trim()) return null;
-    const dir = externalDirectoryScope(raw, cwd, false);
-    return dir ? { kind: 'external-write', dir } : null;
-  }
-  return { kind: 'tool', name };
-}
-
-/** The SDK's clarifying-question tool: its `canUseTool` round trip is how the
- *  reader's answers reach the model. */
-const QUESTION_TOOL = 'AskUserQuestion';
-
-/** Answers ride the allow reply as the question tool's updated input, keyed
- *  by question text the way the SDK reads them. Only that tool takes them;
- *  a reply carrying answers for any other tool runs it on its original input. */
-function answeredInput(p: Pending, answers: unknown): Record<string, unknown> {
-  if (p.name !== QUESTION_TOOL || !answers || typeof answers !== 'object' || Array.isArray(answers)) {
-    return p.input;
-  }
-  return { ...p.input, answers };
-}
-
-type AgentReadableDerivedFormat = 'pdf' | 'docx' | 'xlsx' | 'ods';
-
-function agentReadableDerivedFormat(rel: string): AgentReadableDerivedFormat | null {
-  if (isSpreadsheetFile(rel)) return /\.ods$/i.test(rel) ? 'ods' : 'xlsx';
-  const format = detectViewerFormat(rel);
-  return format === 'pdf' || format === 'docx' ? format : null;
-}
-
-function nativeReadPath(input: Record<string, unknown>, cwd: string): string | null {
-  const raw = typeof input.file_path === 'string'
-    ? input.file_path
-    : typeof input.path === 'string'
-      ? input.path
-      : '';
-  if (!raw.trim()) return null;
-  try {
-    return filesystemPath.absolute(raw.trim(), cwd);
-  } catch {
-    return null;
-  }
-}
-
-async function nativeDerivedReadRedirect(
-  name: string,
-  input: Record<string, unknown>,
-  cwd: string,
-  alreadyRedirected: Set<string>,
-): Promise<PermissionResult | null> {
-  if (name !== 'Read') return null;
-  const abs = nativeReadPath(input, cwd);
-  if (!abs || filesystemPath.relative(cwd, abs) == null) return null;
-  const folderRoot = registeredRootForAbs(abs);
-  if (!folderRoot) return null;
-  const rel = filesystemPath.relative(folderRoot, abs);
-  if (!rel) return null;
-  const sourceFormat = agentReadableDerivedFormat(rel);
-  // A workbook is parsed when read, so it has no prepared file to wait for.
-  if (!sourceFormat || (sourceFormat !== 'xlsx' && sourceFormat !== 'ods' && !await currentPreparedTextPathAsync(abs))) return null;
-  const key = filesystemPath.identity(abs);
-  if (alreadyRedirected.has(key)) return null;
-  alreadyRedirected.add(key);
-  const textKind = sourceFormat === 'docx'
-    ? 'derived HTML'
-    : sourceFormat === 'xlsx' || sourceFormat === 'ods'
-      ? 'worksheet tables'
-      : 'extracted Markdown';
-  return {
-    behavior: 'deny',
-    message: `StashBase has ${textKind} ready for this ${sourceFormat.toUpperCase()}. Use mcp__stashbase__read_file with {"path":"${abs}"} to read that agent-readable text. Use native Read only if you specifically need the original source file.`,
-  };
-}
-
-/** Minimal pushable async-iterable — the streaming-input channel the SDK
- *  consumes. We `push()` a user message per prompt; the generator the SDK
- *  awaits yields them as they arrive, and stays open (so the session is
- *  long-lived) until `end()`. */
-class Pushable<T> implements AsyncIterable<T> {
-  private values: T[] = [];
-  private resolvers: ((r: IteratorResult<T>) => void)[] = [];
-  private done = false;
-
-  push(v: T): void {
-    const r = this.resolvers.shift();
-    if (r) r({ value: v, done: false });
-    else this.values.push(v);
-  }
-
-  end(): void {
-    this.done = true;
-    let r: ((r: IteratorResult<T>) => void) | undefined;
-    while ((r = this.resolvers.shift())) r({ value: undefined as never, done: true });
-  }
-
-  [Symbol.asyncIterator](): AsyncIterator<T> {
-    return {
-      next: (): Promise<IteratorResult<T>> => {
-        if (this.values.length) return Promise.resolve({ value: this.values.shift() as T, done: false });
-        if (this.done) return Promise.resolve({ value: undefined as never, done: true });
-        return new Promise((resolve) => this.resolvers.push(resolve));
-      },
-    };
-  }
-}
-
-interface Pending {
-  resolve: (r: PermissionResult) => void;
-  name: string;
-  input: Record<string, unknown>;
-  suggestions?: PermissionUpdate[];
-  sessionKey: SessionApprovalKey | null;
-  cleanup?: () => void;
-}
-
 /** One live Agent-SDK session bridged to one WebSocket. */
-export class AgentSession implements AttributedAgentSession {
+export class AgentSession extends AgentSessionBase {
   private input = new Pushable<SDKUserMessage>();
   private q: Query | null = null;
   private modeChanges: Promise<void> = Promise.resolve();
   private nativeModeRevision = 0;
   private promptWaitingForMode = false;
-  private pending = new Map<string, Pending>();
-  private closed = false;
+  private readonly approvals = new AgentApprovalGate<Pending>();
   private turnActive = false;
   private turnGeneration = 0;
   private nativeSessionStateSeen = false;
@@ -394,14 +137,12 @@ export class AgentSession implements AttributedAgentSession {
   /** Follow-ups that arrived before the CLI showed it reports idle and when
    *  it reads input; they go in once it has shown both. */
   private earlySteers: Array<{ id: string; body: string }> = [];
+  private pendingResultTimer: ReturnType<typeof setTimeout> | null = null;
   private nativeDerivedReadRedirected = new Set<string>();
   private readonly protectedReadCwds = new Map<string, string>();
-  private readonly approvalMemory = new SessionApprovalMemory();
   /** The SDK session_id, captured from the init message. Sent to the
    *  client so the history dropdown can mark this session active. */
   private sessionId: string | null = null;
-  /** The folder this session is bound to, captured at start. */
-  private cwd: string | null = null;
   private models: AgentModel[] = [];
   /** Whether publishModels has run, so a model picked earlier is held for it
    *  rather than refused against a catalog that is not read yet. */
@@ -411,7 +152,7 @@ export class AgentSession implements AttributedAgentSession {
   private retirementTask: Promise<void> | null = null;
 
   constructor(
-    private ws: AgentRuntimeSocket,
+    ws: AgentRuntimeSocket,
     windowId: string,
     private effort?: EffortLevel,
     private resume?: string,
@@ -425,29 +166,24 @@ export class AgentSession implements AttributedAgentSession {
      *  follows the window folder before startup. */
     private folder?: string,
   ) {
-    this.windowId = normalizeWindowId(windowId);
-    registerAttributedAgentSession(this.attributionId, this, this.ws, () => this.access === 'turbo');
+    super('claude', ws, windowId);
+    this.registerSession();
     ws.on('message', (raw) => this.onMessage(String(raw)));
     ws.on('close', () => this.dispose());
     ws.on('error', () => this.dispose());
   }
 
-  readonly windowId: string;
-  readonly agentId = 'claude' as const;
-  /** Private per-session attribution id. Rides the session env
-   *  (`STASHBASE_AGENT_SESSION_ID`) → stdio MCP host → request header, so
-   *  host-side MCP tools can find the live calling session. */
-  readonly attributionId = randomUUID();
-
   /** The project pinned at startup, or its explicit connection-time folder. */
-  boundFolder(): string | null {
+  override boundFolder(): string | null {
     return this.cwd ?? this.folder ?? null;
   }
 
-  diagnosticContext() { return agentWriteDiagnosticContext(this.ws); }
-
   turnInFlight(): boolean {
     return this.turnActive;
+  }
+
+  protected isTurbo(): boolean {
+    return this.access === 'turbo';
   }
 
   get isClosed(): boolean { return this.closed; }
@@ -462,7 +198,7 @@ export class AgentSession implements AttributedAgentSession {
   private async start(beforeNativeStart?: () => Promise<boolean>): Promise<void> {
     if (this.closed) return;
     let cwd: string;
-    try { cwd = resolveSessionBinding({ folder: this.folder, currentFolder: getCurrentFolder() }).cwd; }
+    try { cwd = this.resolveBoundFolder(this.folder); }
     catch (error) { this.finish(errorMessage(error), error); return; }
     this.cwd = cwd;
     if (this.closed) return;
@@ -574,7 +310,15 @@ export class AgentSession implements AttributedAgentSession {
           // Runs before the permission mode, so Edit and Auto cannot approve
           // a native write that bypasses StashBase's project file tools.
           hooks: { PreToolUse: [
-            projectNativeWriteGuard(cwd),
+            projectNativeWriteGuard(cwd, (toolName, toolInput) => {
+              observeAgentPermission(this.ws, {
+                runtime: 'claude',
+                decision: 'policy_deny',
+                permission_mode: this.access,
+                reason: 'protected_dir',
+                tool_operation: agentToolOperation(toolName, toolInput && typeof toolInput === 'object' ? toolInput as Record<string, unknown> : {}),
+              });
+            }),
             projectNativeReadGuard(cwd, (id, actualCwd) => this.protectedReadCwds.set(id, actualCwd), () => this.access === 'turbo'),
           ] },
           canUseTool: (name, input, opts) => this.onPermission(name, input, opts),
@@ -651,15 +395,12 @@ export class AgentSession implements AttributedAgentSession {
       nativeOwnership.register(sid, this);
       this.send({ t: 'session-id', id: sid });
     }
+    if (this.pendingResult) this.schedulePendingResultFallback();
     if (msg.type === 'system' && (msg.subtype === 'init' || msg.subtype === 'status') && msg.permissionMode) {
       this.nativeModeRevision += 1;
       const mapped = claudeAccessModeFromNative(msg.permissionMode);
-      if (!mapped) {
-        this.finish(`Claude reported unsupported permission mode: ${msg.permissionMode}. Reconnect to choose a supported mode.`);
-        return;
-      }
       if (mapped !== this.access) {
-        this.approvalMemory.clear();
+        this.approvals.clearMemory();
         this.send({ t: 'notice', message: `Claude changed permission mode to ${claudeModeLabel(mapped)}.` });
       }
       this.access = mapped;
@@ -680,6 +421,7 @@ export class AgentSession implements AttributedAgentSession {
       if (msg.state === 'idle' && this.pendingResult) {
         const result = this.pendingResult;
         this.pendingResult = null;
+        this.clearPendingResultFallback();
         this.completeClaudeTurn(result);
       }
       return;
@@ -697,6 +439,18 @@ export class AgentSession implements AttributedAgentSession {
     }
     if (msg.type === 'system' && msg.subtype === 'api_retry') {
       log.info(`Claude SDK is retrying: attempt ${msg.attempt} of ${msg.max_retries} (delay ${msg.retry_delay_ms}ms)`);
+      if (this.turnActive) {
+        const nextAt = Number.isFinite(msg.retry_delay_ms) && msg.retry_delay_ms > 0
+          ? Date.now() + msg.retry_delay_ms
+          : undefined;
+        this.send(agentTurnRetryEvent({
+          attempt: msg.attempt,
+          maxAttempts: msg.max_retries,
+          nextAt,
+          reason: typeof msg.error === 'string' ? msg.error : undefined,
+          status: msg.error_status,
+        }));
+      }
       return;
     }
     switch (msg.type) {
@@ -749,8 +503,12 @@ export class AgentSession implements AttributedAgentSession {
         // Streaming input stays open across turns. Claude can emit a success
         // result while a subagent still runs, then another for its continuation.
         // CLIs that do not publish session state retain their result boundary.
-        if (this.nativeSessionStateSeen) this.pendingResult = msg;
-        else this.completeClaudeTurn(msg);
+        if (this.nativeSessionStateSeen) {
+          this.pendingResult = msg;
+          this.schedulePendingResultFallback();
+        } else {
+          this.completeClaudeTurn(msg);
+        }
         break;
       }
       default:
@@ -844,6 +602,7 @@ export class AgentSession implements AttributedAgentSession {
     this.turnActive = false;
     this.protectedReadCwds.clear();
     this.pendingResult = null;
+    this.clearPendingResultFallback();
     this.interruptRequested = false;
     this.interruptTask = null;
 
@@ -917,71 +676,116 @@ export class AgentSession implements AttributedAgentSession {
       if (redirect) return redirect;
     }
     if (opts.signal.aborted || this.closed) return { behavior: 'deny', message: 'Interrupted.' };
-    if (name === QUESTION_TOOL) {
+    const operation = agentToolOperation(name, input);
+    const observe = (
+      decision: Parameters<typeof observeAgentPermission>[1]['decision'],
+      mode = this.access,
+      reason?: Parameters<typeof observeAgentPermission>[1]['reason'],
+    ) => observeAgentPermission(this.ws, {
+      runtime: 'claude', decision, permission_mode: mode,
+      ...(reason ? { reason } : {}), tool_operation: operation,
+    });
+    if (name.startsWith('mcp__stashbase__')) {
+      const tool = name.slice('mcp__stashbase__'.length);
+      if (isStashbaseWriteTool(tool) && typeof input.path === 'string') {
+        const blocked = await isProtectedProjectWriteTarget(input.path, cwd ?? null, cwd ?? null);
+        if (opts.signal.aborted || this.closed) return { behavior: 'deny', message: 'Interrupted.' };
+        if (blocked) {
+          observe('policy_deny', this.access, 'protected_dir');
+          return { behavior: 'deny', message: 'This workspace directory (.git, .hg, or .stashbase) is protected in StashBase and cannot be modified.' };
+        }
+      }
+    }
+    const nativeWriteTarget = nativeWriteTargetPath(name, input);
+    const nativeWriteDecision = nativeWriteTarget !== null
+      ? await classifyProjectNativeWrite(nativeWriteTarget, cwd ?? null, cwd ?? null)
+      : null;
+    if (opts.signal.aborted || this.closed) return { behavior: 'deny', message: 'Interrupted.' };
+    if (nativeWriteDecision === 'deny') {
+      observe('policy_deny', this.access, 'protected_dir');
+      return { behavior: 'deny', message: 'This workspace directory (.git, .hg, or .stashbase) is protected in StashBase and cannot be modified.' };
+    }
+    if (isClaudeQuestionTool(name, input)) {
       // Clarifying questions stay interactive even in Turbo mode.
     } else if (this.access === 'turbo') {
+      observe('local_allow', 'turbo');
       return { behavior: 'allow', updatedInput: input };
-    } else if (name === 'mcp__stashbase__reindex') {
-      return { behavior: 'allow', updatedInput: input }; // The project operation shows the approval card.
     } else {
       const projectEdit = name.startsWith('mcp__stashbase__') && isStashbaseWorkspaceEdit({
         input: { server: 'stashbase', tool: name.slice('mcp__stashbase__'.length), arguments: input },
       }, cwd ?? null);
-      if ((nativeRead ? ordinaryRead : !needsPrompt(name)) || projectEdit) {
+      if ((nativeRead ? ordinaryRead : !needsPrompt(name)) || projectEdit || nativeWriteDecision === 'allow') {
+        observe('local_allow');
         return { behavior: 'allow', updatedInput: input };
       }
       const sessionKey = claudeSessionApprovalKey(name, protectedCwd ? { ...input, cwd: protectedCwd } : input, cwd ?? null);
-      if (this.approvalMemory.isAllowed(sessionKey)) {
+      if (this.approvals.isAllowed(sessionKey)) {
+        observe('local_allow');
         return { behavior: 'allow', updatedInput: input };
       }
       const approvalScopes = (opts.suggestions?.length || sessionKey) ? (['session'] as const) : undefined;
-      return new Promise<PermissionResult>((resolve) => {
-        const id = randomUUID();
-        const onAbort = () => {
-          const p = this.pending.get(id);
-          if (!p) return;
-          p.cleanup?.();
-          if (this.pending.delete(id)) resolve({ behavior: 'deny', message: 'Interrupted.' });
-        };
-        opts.signal.addEventListener('abort', onAbort, { once: true });
-        this.pending.set(id, {
-          resolve,
-          name,
-          input,
-          suggestions: opts.suggestions,
-          sessionKey,
-          cleanup: () => opts.signal.removeEventListener('abort', onAbort),
-        });
-        this.send({
-          t: 'permission',
-          id,
-          toolUseId: opts.toolUseID,
-          name,
-          title: opts.title ?? null,
-          input: protectedCwd ? { ...input, cwd: protectedCwd } : input,
-          ...(approvalScopes ? { approvalScopes: [...approvalScopes] } : {}),
-        });
-      });
+      return this.requestApproval(name, input, protectedCwd, opts, sessionKey, approvalScopes);
     }
+    return this.requestApproval(name, input, protectedCwd, opts, null);
+  }
+
+  private requestApproval(
+    name: string,
+    input: Record<string, unknown>,
+    protectedCwd: string | undefined,
+    opts: { signal: AbortSignal; suggestions?: PermissionUpdate[]; toolUseID: string; title?: string },
+    sessionKey: SessionApprovalKey | null,
+    approvalScopes?: readonly ('session')[],
+  ): Promise<PermissionResult> {
     return new Promise<PermissionResult>((resolve) => {
       const id = randomUUID();
-      const onAbort = () => {
-        const p = this.pending.get(id);
-        if (!p) return;
-        p.cleanup?.();
-        if (this.pending.delete(id)) resolve({ behavior: 'deny', message: 'Interrupted.' });
+      const operation = agentToolOperation(name, input);
+      const isQuestion = isClaudeQuestionTool(name, input);
+      const reason = isQuestion ? undefined
+        : name === 'Bash' ? 'command' as const
+          : name === 'WebFetch' ? 'network' as const
+            : ['Write', 'Edit', 'MultiEdit', 'NotebookEdit'].includes(name) ? 'write' as const
+              : name.startsWith('mcp__') ? 'mcp_tool' as const
+                : protectedCwd ? 'sensitive_read' as const : 'other' as const;
+      let resolved = false;
+      const finish = (result: PermissionResult, decision?: Parameters<typeof observeAgentPermission>[1]['decision']) => {
+        if (resolved) return;
+        resolved = true;
+        if (decision && !isQuestion) {
+          observeAgentPermission(this.ws, {
+            runtime: 'claude', decision,
+            permission_mode: decision === 'card_switch_turbo' ? 'auto' : this.access,
+            ...(reason ? { reason } : {}), tool_operation: operation,
+          });
+        }
+        resolve(result);
       };
-      opts.signal.addEventListener('abort', onAbort, { once: true });
-      this.pending.set(id, {
-        resolve,
+      this.approvals.add(id, {
+        resolve: (result, decision) => finish(result, decision ?? (result.behavior === 'allow' ? 'card_allow' : 'card_deny')),
         name,
         input,
         suggestions: opts.suggestions,
-        sessionKey: null,
-        cleanup: () => opts.signal.removeEventListener('abort', onAbort),
+        sessionKey,
+      }, {
+        signal: opts.signal,
+        onAbort: () => finish({ behavior: 'deny', message: 'Interrupted.' }, 'card_cancelled'),
       });
-      this.send({ t: 'permission', id, toolUseId: opts.toolUseID, name, title: opts.title ?? null,
-        input: protectedCwd ? { ...input, cwd: protectedCwd } : input });
+      if (!this.approvals.has(id)) return;
+      if (!isQuestion) {
+        observeAgentPermission(this.ws, {
+          runtime: 'claude', decision: 'card_shown', permission_mode: this.access,
+          ...(reason ? { reason } : {}), tool_operation: operation,
+        });
+      }
+      this.send({
+        t: 'permission',
+        id,
+        toolUseId: opts.toolUseID,
+        name,
+        title: opts.title ?? null,
+        input: protectedCwd ? { ...input, cwd: protectedCwd } : input,
+        ...(approvalScopes ? { approvalScopes: [...approvalScopes] } : {}),
+      });
     });
   }
 
@@ -1008,10 +812,20 @@ export class AgentSession implements AttributedAgentSession {
         // terminal event. Refuse an out-of-contract concurrent prompt rather
         // than letting one SDK result settle the wrong turn.
         if (this.turnActive) return;
-        beginAgentDiagnosticTurn(this.ws, msg.telemetryTurnId, { ...(this.model ? { model: this.model } : {}), ...(this.sessionId ? { native_session_id: this.sessionId } : {}) });
+        this.beginDiagnosticTurn(msg.telemetryTurnId, { ...(this.model ? { model: this.model } : {}), ...(this.sessionId ? { native_session_id: this.sessionId } : {}) });
         {
           const simulated = consumeAgentTurnFailure();
-          if (simulated) { this.playSimulatedTurnFailure(simulated); break; }
+          if (simulated) {
+            this.playSimulatedTurnFailure(simulated, {
+              onTurnStart: () => {
+                this.turnActive = true;
+                this.turnGeneration += 1;
+                this.interruptRequested = false;
+              },
+              onBeforeError: () => { this.turnActive = false; },
+            });
+            break;
+          }
         }
         this.turnActive = true;
         this.pendingResult = null;
@@ -1050,27 +864,52 @@ export class AgentSession implements AttributedAgentSession {
       }
       case 'permission-reply': {
         const id = typeof msg.id === 'string' ? msg.id : '';
-        const p = this.pending.get(id);
+        const peeked = this.approvals.peek(id);
+        if (msg.allow && msg.switchToTurbo && !(peeked && isClaudeQuestionTool(peeked.name, peeked.input))) {
+          const previousAccess = this.access;
+          this.access = 'turbo';
+          this.send({ t: 'access-mode', mode: 'turbo' });
+          this.approvals.switchToTurbo(
+            (entry) => entry.resolve({ behavior: 'allow', updatedInput: entry.input }, 'card_switch_turbo'),
+            (entry) => !isClaudeQuestionTool(entry.name, entry.input),
+          );
+          if (this.q && previousAccess !== 'turbo') {
+            this.modeChanges = this.modeChanges.then(() => this.applyMidTurnTurbo(previousAccess));
+          }
+          break;
+        }
+        const p = this.approvals.take(id);
         if (!p) return;
-        this.pending.delete(id);
-        p.cleanup?.();
         if (msg.allow) {
           const remember = msg.always === true || msg.scope === 'session' || msg.scope === 'always';
-          if (remember && p.sessionKey) this.approvalMemory.grant(p.sessionKey);
+          if (remember && p.sessionKey) this.approvals.grant(p.sessionKey);
           p.resolve({
             behavior: 'allow',
             updatedInput: answeredInput(p, msg.answers),
             ...(remember && p.suggestions ? { updatedPermissions: p.suggestions } : {}),
-          });
+          }, remember ? 'card_allow_session' : 'card_allow');
         } else {
-          p.resolve({ behavior: 'deny', message: 'User rejected this action.' });
+          p.resolve({ behavior: 'deny', message: 'User rejected this action.' }, 'card_deny');
         }
         break;
       }
       case 'set-mode': {
         if (isAgentAccessMode(msg.mode)) {
           if (this.turnActive) {
-            this.send({ t: 'access-mode', mode: this.access });
+            if (msg.mode === 'turbo') {
+              const previousAccess = this.access;
+              this.access = 'turbo';
+              this.send({ t: 'access-mode', mode: 'turbo' });
+              this.approvals.switchToTurbo(
+                (entry) => entry.resolve({ behavior: 'allow', updatedInput: entry.input }, 'card_switch_turbo'),
+                (entry) => !isClaudeQuestionTool(entry.name, entry.input),
+              );
+              if (this.q && previousAccess !== 'turbo') {
+                this.modeChanges = this.modeChanges.then(() => this.applyMidTurnTurbo(previousAccess));
+              }
+            } else {
+              this.send({ t: 'access-mode', mode: this.access });
+            }
             break;
           }
           const mode = msg.mode;
@@ -1174,7 +1013,7 @@ export class AgentSession implements AttributedAgentSession {
       // A status event may report a native fallback while the request was
       // pending. That native report takes precedence over our requested mode.
       if (revision === this.nativeModeRevision) {
-        if (mode !== this.access) this.approvalMemory.clear();
+        if (mode !== this.access) this.approvals.clearMemory();
         this.access = mode;
       }
     } catch (err: unknown) {
@@ -1194,54 +1033,48 @@ export class AgentSession implements AttributedAgentSession {
     this.send({ t: 'access-mode', mode: this.access });
   }
 
-  private send(obj: AgentServerEvent, cause?: unknown): void {
-    reportAgentRuntimeError('claude', obj, this.ws, cause);
-    if (this.ws.readyState !== 1 /* OPEN */) return;
-    try { this.ws.send(JSON.stringify(obj)); } catch { /* ws gone */ }
-  }
-
-  /** Turn-scoped runtime errors carry their classified failure kind so the
-   * renderer can offer the matching recovery without parsing the message. */
-  private sendTurnError(message: string, cause?: unknown): void {
-    const event = agentTurnErrorEvent(message);
-    agentBootstrapCoordinator.noteSessionFailure('claude', event);
-    this.send(event, cause);
-  }
-
-  /** Development-only: play the armed turn-failure script through the normal
-   * event path so the renderer exercises the real turn lifecycle. The prompt
-   * never reaches the native runtime. */
-  private playSimulatedTurnFailure(kind: Exclude<AgentTurnFailureSimulation, 'none'>): void {
-    const script = simulatedTurnFailureScript(kind);
-    if (script.fatal) {
-      this.finish(script.message);
-      return;
+  private async applyMidTurnTurbo(fallbackMode: AgentAccessMode): Promise<void> {
+    const query = this.q;
+    if (this.closed || !query || this.access !== 'turbo') return;
+    const revision = this.nativeModeRevision;
+    try {
+      await query.setPermissionMode('bypassPermissions');
+      if (this.closed || query !== this.q) return;
+      if (revision === this.nativeModeRevision) this.access = 'turbo';
+    } catch (err: unknown) {
+      if (this.closed || query !== this.q) return;
+      this.access = fallbackMode;
+      this.send({
+        t: 'notice',
+        message: `Claude could not switch to Turbo. Still using ${claudeModeLabel(fallbackMode)}. ${errorMessage(err)}`,
+      });
+      this.send({ t: 'access-mode', mode: this.access });
     }
-    this.turnActive = true;
-    this.turnGeneration += 1;
-    this.interruptRequested = false;
-    this.send({ t: 'turn-start' });
-    this.turnActive = false;
-    this.sendTurnError(script.message);
-    this.send({ t: 'turn-end', isError: true });
   }
 
-  private finish(message?: string, cause?: unknown): void {
-    if (this.closed) return;
-    const event = agentSessionExitEvent(message);
-    agentBootstrapCoordinator.noteSessionFailure('claude', event);
-    this.send(event, cause);
-    this.dispose();
+  private schedulePendingResultFallback(): void {
+    this.clearPendingResultFallback();
+    // If a future CLI changes `session_state_changed` semantics and never emits
+    // `idle` after `result`, flush once the stream goes silent instead of hanging.
+    this.pendingResultTimer = setTimeout(() => {
+      this.pendingResultTimer = null;
+      if (this.closed || !this.turnActive || !this.pendingResult) return;
+      const result = this.pendingResult;
+      this.pendingResult = null;
+      this.completeClaudeTurn(result);
+    }, 10_000);
+    this.pendingResultTimer.unref?.();
+  }
+
+  private clearPendingResultFallback(): void {
+    if (!this.pendingResultTimer) return;
+    clearTimeout(this.pendingResultTimer);
+    this.pendingResultTimer = null;
   }
 
   dispose(termination?: AgentSessionTermination): void {
-    if (this.closed) return;
-    markAgentDiagnosticClosing(this.ws, termination?.kind === 'scope-removed' ? 'scope_removed' : 'session_disposed');
-    if (termination?.kind === 'scope-removed') {
-      this.send({ t: 'exit', reason: 'scope-removed', folder: termination.folder });
-    }
-    this.closed = true;
-    unregisterAttributedAgentSession(this.attributionId);
+    if (!this.beginSessionDispose(termination)) return;
+    this.clearPendingResultFallback();
     // Closing input prevents another prompt from entering this query. The
     // retirement task then waits beyond interrupt acknowledgement until the
     // SDK iterator/query has actually finished its process cleanup.
@@ -1249,12 +1082,10 @@ export class AgentSession implements AttributedAgentSession {
     this.retirementTask = this.retireNativeQuery();
     this.onDispose?.(this, this.retirementTask);
     // Resolve any dangling permission prompts so the SDK loop unwinds.
-    for (const [, p] of this.pending) {
-      p.cleanup?.();
-      p.resolve({ behavior: 'deny', message: 'Session closed.' });
+    for (const p of this.approvals.drain()) {
+      p.resolve({ behavior: 'deny', message: 'Session closed.' }, 'card_cancelled');
     }
-    this.pending.clear();
-    try { this.ws.close(AGENT_SESSION_CLOSE.code, AGENT_SESSION_CLOSE.reason); } catch { /* already closed */ }
+    this.closeSessionSocket();
   }
 
   private async retireNativeQuery(): Promise<void> {
@@ -1271,86 +1102,11 @@ export class AgentSession implements AttributedAgentSession {
   }
 }
 
-export async function resumeMatchesCwd(sessionId: string, cwd: string): Promise<boolean> {
-  try {
-    const info = await getSessionInfo(sessionId);
-    return sessionInfoMatchesCwd(info, cwd);
-  } catch {
-    return false;
-  }
-}
-
-export function sessionInfoMatchesCwd(info: { cwd?: unknown } | null | undefined, cwd: string): boolean {
-  return !!(info
-    && typeof info.cwd === 'string'
-    && info.cwd.trim()
-    && filesystemPath.equal(info.cwd, cwd));
-}
-
 /** Live agent sessions — one per structured chat tab. Each is pinned to a
  *  member folder; a window-folder switch leaves them running. */
 const sessions = liveSessionSet<AgentSession>();
 
-/** Serializes ownership of one persisted Claude transcript. After folder
- * validation, active ownership is registered before a resumed query starts so
- * a reconnect cannot race ahead of the old WebSocket close event. */
-export class ClaudeNativeSessionOwnership {
-  private active = new Map<string, AgentSession>();
-  private ownedIds = new Map<AgentSession, Set<string>>();
-  private tails = new Map<string, Promise<void>>();
-
-  register(id: string, session: AgentSession): void {
-    if (!this.active.has(id)) this.claim(id, session);
-  }
-
-  async acquire(id: string, session: AgentSession): Promise<boolean> {
-    const previousTail = this.tails.get(id) ?? Promise.resolve();
-    let release!: () => void;
-    const tail = new Promise<void>((resolve) => { release = resolve; });
-    const queued = previousTail.then(() => tail);
-    this.tails.set(id, queued);
-    await previousTail;
-    try {
-      if (session.isClosed) return false;
-      const previous = this.active.get(id);
-      if (previous && previous !== session) {
-        previous.dispose();
-        await previous.retirement();
-      }
-      if (session.isClosed) return false;
-      this.claim(id, session);
-      return true;
-    } finally {
-      release();
-      if (this.tails.get(id) === queued) this.tails.delete(id);
-    }
-  }
-
-  release(session: AgentSession): void {
-    const ids = this.ownedIds.get(session);
-    if (!ids) return;
-    for (const id of ids) {
-      if (this.active.get(id) === session) this.active.delete(id);
-    }
-    this.ownedIds.delete(session);
-  }
-
-  private claim(id: string, session: AgentSession): void {
-    const previous = this.active.get(id);
-    if (previous === session) return;
-    if (previous) {
-      const previousIds = this.ownedIds.get(previous);
-      previousIds?.delete(id);
-      if (previousIds?.size === 0) this.ownedIds.delete(previous);
-    }
-    this.active.set(id, session);
-    const ids = this.ownedIds.get(session) ?? new Set<string>();
-    ids.add(id);
-    this.ownedIds.set(session, ids);
-  }
-}
-
-const nativeOwnership = new ClaudeNativeSessionOwnership();
+const nativeOwnership = new ClaudeNativeSessionOwnership<AgentSession>();
 
 export function attachAgentWebSocket(ws: AgentRuntimeSocket, options: AgentConnectionOptions): void {
   const { windowId, resume } = options;

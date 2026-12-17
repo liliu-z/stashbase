@@ -5,15 +5,11 @@
       "productArea": "Agent Panel"
     },
     {
-      "name": "bug-report",
-      "productArea": "Bug Reporting"
-    },
-    {
       "name": "documents",
       "productArea": "Documents"
     },
     {
-      "name": "gallery",
+      "name": "templates",
       "productArea": "Workspace / Agent Panel"
     },
     {
@@ -45,16 +41,15 @@
     "shared/account.ts",
     "shared/agent-protocol.ts",
     "shared/agent-runtime.ts",
-    "shared/appearance-themes.ts",
     "shared/file-formats.ts",
+    "shared/file-match.ts",
     "shared/folder-name.ts",
-    "shared/github-import.ts",
     "shared/html-sanitization.ts",
+    "shared/mention-tokens.ts",
     "shared/scheduled-task-timing.ts"
   ],
   "wireSchemaModules": [
     "shared/protocols/agent-model.ts",
-    "shared/protocols/electron/bug-report-review.ts",
     "shared/protocols/electron/external-files.ts",
     "shared/protocols/electron/external-navigation.ts",
     "shared/protocols/electron/project.ts",
@@ -76,12 +71,12 @@
     "shared/protocols/http/account.ts",
     "shared/protocols/http/external-files.ts",
     "shared/protocols/http/files.ts",
-    "shared/protocols/http/gallery.ts",
-    "shared/protocols/http/github-import.ts",
+    "shared/protocols/http/templates.ts",
     "shared/protocols/http/index-status.ts",
     "shared/protocols/http/project.ts",
     "shared/protocols/http/referrals.ts",
     "shared/protocols/http/request-diagnostics.ts",
+    "shared/protocols/http/prompt-shortcuts.ts",
     "shared/protocols/http/scheduled-tasks.ts",
     "shared/protocols/http/mcp.ts",
     "shared/protocols/http/local-components.ts",

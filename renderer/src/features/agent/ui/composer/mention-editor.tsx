@@ -18,6 +18,7 @@ import {
   defaultKeymap,
   history,
   historyKeymap,
+  isolateHistory,
   insertNewline,
   invertedEffects,
 } from '@codemirror/commands';
@@ -40,6 +41,7 @@ import {
 import type { MentionListboxBinding } from './mention-listbox';
 import {
   addMention,
+  insertLiteral,
   MENTION,
   mentionField,
   mentionPaths,
@@ -56,6 +58,7 @@ export { chipRuns, serialize };
 
 export interface MentionEditorHandle {
   focus(): void;
+  insertText(text: string): void;
   /** Turn the open `@` query, or the caret, into a chip for `path`. */
   insertMention(path: string): void;
   /** Drop the open `/` query and put the skill token at the document head. */
@@ -76,10 +79,18 @@ export interface MentionEditorProps {
   skill: { id: string; label: string } | null;
   onQueryChange(query: MentionQuery | null): void;
   onMentionAdded(path: string): void;
+  /** Fired whenever the set of inline file-mention chips changes. */
+  onMentionPathsChange?(paths: ReadonlySet<string>): void;
   /** Fired when the last chip for a path leaves the document. */
   onMentionRemoved(path: string): void;
   /** Fired when the skill token leaves the document, so the owner disarms. */
   onSkillRemoved(): void;
+}
+
+function sameStringSet(left: ReadonlySet<string>, right: ReadonlySet<string>): boolean {
+  if (left.size !== right.size) return false;
+  for (const value of left) if (!right.has(value)) return false;
+  return true;
 }
 
 function editingState(disabled: boolean) {
@@ -94,6 +105,7 @@ export const MentionEditor = forwardRef<MentionEditorHandle, MentionEditorProps>
       ctx,
       listbox,
       onMentionAdded,
+      onMentionPathsChange,
       onMentionRemoved,
       onQueryChange,
       onSkillRemoved,
@@ -109,7 +121,9 @@ export const MentionEditor = forwardRef<MentionEditorHandle, MentionEditorProps>
     const listboxRef = useRef(listbox);
     const onQueryChangeRef = useRef(onQueryChange);
     const onMentionAddedRef = useRef(onMentionAdded);
+    const onMentionPathsChangeRef = useRef(onMentionPathsChange);
     const onMentionRemovedRef = useRef(onMentionRemoved);
+    const lastMentionPathsRef = useRef<ReadonlySet<string>>(new Set());
     const onSkillRemovedRef = useRef(onSkillRemoved);
     const skillRef = useRef(skill);
     const skillsEnabledRef = useRef(skillsEnabled);
@@ -126,6 +140,7 @@ export const MentionEditor = forwardRef<MentionEditorHandle, MentionEditorProps>
     listboxRef.current = listbox;
     onQueryChangeRef.current = onQueryChange;
     onMentionAddedRef.current = onMentionAdded;
+    onMentionPathsChangeRef.current = onMentionPathsChange;
     onMentionRemovedRef.current = onMentionRemoved;
     onSkillRemovedRef.current = onSkillRemoved;
     skillRef.current = skill;
@@ -134,6 +149,31 @@ export const MentionEditor = forwardRef<MentionEditorHandle, MentionEditorProps>
 
     useImperativeHandle(ref, () => ({
       focus: () => viewRef.current?.focus(),
+      insertText: (text) => {
+        const view = viewRef.current;
+        if (!view || ctxRef.current.disabled || !text.trim()) return;
+        const { doc, selection } = view.state;
+        // The leading skill and its separator are outside the serialized draft.
+        const marker = skillMarker(view.state);
+        const start = marker
+          ? marker.to + Number(doc.sliceString(marker.to, marker.to + 1) === ' ')
+          : 0;
+        const from = Math.max(start, selection.main.to);
+        const before = doc.sliceString(Math.max(0, from - 1), from);
+        const after = doc.sliceString(from, from + 1);
+        const lead = /\S$/u.test(before) && /^\S/u.test(text) ? ' ' : '';
+        const tail = /\S$/u.test(text) && /^[^\s.,!?;:)]/u.test(after) ? ' ' : '';
+        const insert = view.state.toText(lead + text + tail);
+        view.dispatch({
+          changes: { from, insert },
+          selection: { anchor: from + insert.length },
+          scrollIntoView: true,
+          effects: insertLiteral.of({ from, text: insert.toString() }),
+          annotations: isolateHistory.of('full'),
+          userEvent: 'input.paste',
+        });
+        view.focus();
+      },
       insertMention: (path) => {
         const view = viewRef.current;
         if (!view || ctxRef.current.disabled) return;
@@ -244,16 +284,22 @@ export const MentionEditor = forwardRef<MentionEditorHandle, MentionEditorProps>
               ...historyKeymap,
             ]),
             EditorView.updateListener.of((update) => {
-              if (update.docChanged && !suppressOwner.current) {
-                dismissedRef.current = false;
-                ctxRef.current.onValueChange(serialize(update.state));
-                const before = mentionPaths(update.startState);
+              if (update.docChanged) {
                 const after = mentionPaths(update.state);
-                for (const path of before) {
-                  if (!after.has(path)) onMentionRemovedRef.current(path);
+                if (!sameStringSet(lastMentionPathsRef.current, after)) {
+                  lastMentionPathsRef.current = after;
+                  onMentionPathsChangeRef.current?.(after);
                 }
-                if (skillMarker(update.startState) && !skillMarker(update.state)) {
-                  onSkillRemovedRef.current();
+                if (!suppressOwner.current) {
+                  dismissedRef.current = false;
+                  ctxRef.current.onValueChange(serialize(update.state));
+                  const before = mentionPaths(update.startState);
+                  for (const path of before) {
+                    if (!after.has(path)) onMentionRemovedRef.current(path);
+                  }
+                  if (skillMarker(update.startState) && !skillMarker(update.state)) {
+                    onSkillRemovedRef.current();
+                  }
                 }
               }
               if (update.docChanged || update.selectionSet) {

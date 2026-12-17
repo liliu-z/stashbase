@@ -44,14 +44,20 @@ export function ImageLightbox({
   const [stage, setStage] = useState<HTMLDivElement | null>(null);
   const drag = useRef<{ id: number; x: number; y: number } | null>(null);
 
+  const resetKey = `${open ? '1' : '0'}:${src ?? ''}`;
+  const [prevResetKey, setPrevResetKey] = useState(resetKey);
+  if (prevResetKey !== resetKey) {
+    setPrevResetKey(resetKey);
+    setView(FIT);
+    setFailedSrc(undefined);
+  }
   const reset = useCallback(() => {
     drag.current = null;
     setView(FIT);
   }, []);
   useEffect(() => {
-    reset();
-    setFailedSrc(undefined);
-  }, [open, reset, src]);
+    drag.current = null;
+  }, [open, src]);
 
   const changeScale = useCallback((update: (scale: number) => number) => {
     setView((current) => {

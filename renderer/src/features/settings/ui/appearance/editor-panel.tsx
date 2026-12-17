@@ -1,11 +1,11 @@
-/** Document presentation and writing aids share the saved appearance record. */
+/** Document typography and writing aids share the saved appearance record. */
 import { Switch } from '@/components/ui/switch';
 import type { AppearancePort, SystemTextPort } from '@/features/settings/application/ports';
 import {
   appearanceChange,
   EDITOR_TOGGLES,
-  INCLUDED_CODE_FONTS,
-  PRESET_ROWS,
+  isReadingFont,
+  READING_FONT_CHOICES,
   READING_TEXT_SIZE_DETAIL,
   spellcheckLanguageLabel,
 } from '@/features/settings/domain/appearance';
@@ -19,10 +19,7 @@ import {
 } from '@/features/settings/ui/rows';
 import { FailureNotice } from '@/shared/ui/failure-notice';
 
-import { ChoiceSelect } from './choice-select';
-import { DocumentFontPicker } from './document-font-picker';
-import { FontPicker } from './font-picker';
-import { PresetRowView } from './preset-row-view';
+import { ChoiceSelect, PresetChoice } from './preset-choice';
 import { ReadingSizeSlider } from './reading-size-slider';
 
 const SYSTEM_LANGUAGE = '';
@@ -54,25 +51,15 @@ export function EditorPanel({
           <SettingsRow
             detail="The typeface for your documents."
             title="Font"
-            trail={<DocumentFontPicker appearance={appearance} system={system} />}
-          />
-          <SettingsRow
-            detail="The typeface for code blocks and inline code."
-            title="Code font"
             trail={
-              <FontPicker
+              <PresetChoice
+                choices={READING_FONT_CHOICES}
                 disabled={loading}
-                included={INCLUDED_CODE_FONTS}
-                includedValue={INCLUDED_CODE_FONTS[0]?.value ?? null}
-                installed={system.fonts}
-                installedFailure={system.fontsFailure?.message ?? null}
-                label="Code font"
-                monospaceOnly
-                onChooseIncluded={() => appearance.change(appearanceChange('codeFont', null))}
-                onChooseInstalled={(family) =>
-                  appearance.change(appearanceChange('codeFont', family))
-                }
-                value={preferences?.codeFont ?? null}
+                label="Document font"
+                onChoose={(value) => {
+                  if (isReadingFont(value)) appearance.change({ readingFont: value });
+                }}
+                value={preferences?.readingFont ?? null}
               />
             }
           />
@@ -81,9 +68,6 @@ export function EditorPanel({
             title="Text size"
             trail={<ReadingSizeSlider appearance={appearance} className="w-56" />}
           />
-          <PresetRowView appearance={appearance} row={PRESET_ROWS.lineSpacing} />
-          <PresetRowView appearance={appearance} row={PRESET_ROWS.lineWidth} />
-          <PresetRowView appearance={appearance} row={PRESET_ROWS.pageTexture} />
         </SettingsList>
       </SettingsGroup>
       <SettingsGroup title="Writing">

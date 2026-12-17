@@ -19,14 +19,12 @@ const isolatedEnvNames = [
 test('project routes return authoritative membership and open the selected folder', async (t) => {
   const testHome = fs.mkdtempSync(path.join(os.tmpdir(), 'stashbase-project-route-'));
   const originalEnv = new Map(isolatedEnvNames.map((name) => [name, process.env[name]]));
-  let closeIndexer: (() => Promise<void>) | undefined;
   let closeStateDb: (() => void) | undefined;
   let clearWindowFolder: (() => void) | undefined;
   let server: HttpServer | undefined;
 
   t.after(async () => {
     clearWindowFolder?.();
-    await closeIndexer?.();
     // Removing a folder clears its semantic-indexing decision, which opens the
     // state database under the redirected app data root. better-sqlite3 keeps
     // that file plus its WAL and shared-memory sidecars open for the rest of
@@ -51,7 +49,8 @@ test('project routes return authoritative membership and open the selected folde
   process.env.STASHBASE_LOCAL_DATA_ROOT = path.join(testHome, 'stashbase-data');
   process.env.STASHBASE_FOLDER_HOME = path.join(testHome, 'default-home');
 
-  const [{ default: express }, folder, { withWindowContext }, projectRoutes, state, stateDb, appConfig] =
+  // state.ts wires the folder-open sync this route relies on.
+  const [{ default: express }, folder, { withWindowContext }, projectRoutes, , stateDb, appConfig] =
     await Promise.all([
       import('express'),
       import('../folder.ts'),
@@ -61,7 +60,6 @@ test('project routes return authoritative membership and open the selected folde
       import('../state-db.ts'),
       import('../app-config.ts'),
     ]);
-  closeIndexer = () => state.indexer.close();
   closeStateDb = stateDb.closeStateDb;
   clearWindowFolder = () =>
     folder.runWithWindowId('project-window', () => folder.clearCurrentFolder());
@@ -102,11 +100,9 @@ test('project routes return authoritative membership and open the selected folde
   });
 
   assert.equal((await fetch(`${baseUrl}/api/folder`, { headers })).status, 404);
-  const folderHome = await fetch(`${baseUrl}/api/folder-home`, { headers });
-  assert.equal(folderHome.status, 200);
-  const { path: homePath } = await folderHome.json() as { path: string };
-  assert.equal(homePath, filesystemPath.absolute(process.env.STASHBASE_FOLDER_HOME));
-  assert.deepEqual(fs.readdirSync(homePath), [], 'picker setup must not seed the introduction');
+  assert.equal((await fetch(`${baseUrl}/api/folder`, { headers, method: 'DELETE' })).status, 404);
+  assert.equal((await fetch(`${baseUrl}/api/folder-home`, { headers })).status, 404);
+  const homePath = filesystemPath.absolute(process.env.STASHBASE_FOLDER_HOME);
 
   // A copy starts where the last one went while that directory remains,
   // and falls back to the folder home once it is gone.
@@ -116,12 +112,26 @@ test('project routes return authoritative membership and open the selected folde
     return (await response.json() as { path: string }).path;
   };
   assert.equal(await copyLocation(), homePath);
+  assert.deepEqual(fs.readdirSync(homePath), [], 'picker setup must not seed the introduction');
   const elsewhere = path.join(testHome, 'Elsewhere');
   fs.mkdirSync(elsewhere);
   appConfig.rememberCopyLocation(elsewhere);
   assert.equal(await copyLocation(), elsewhere);
   fs.rmSync(elsewhere, { recursive: true });
   assert.equal(await copyLocation(), homePath);
+
+  // An unwritable or blocked default folder home must never reject unhandled
+  // out of Express 4: `/api/copy-location` falls back to the user's home directory.
+  const blocker = path.join(testHome, 'not-a-directory');
+  fs.writeFileSync(blocker, 'blocked');
+  const blockedHome = path.join(blocker, 'StashBase');
+  const savedFolderHome = process.env.STASHBASE_FOLDER_HOME;
+  process.env.STASHBASE_FOLDER_HOME = blockedHome;
+  try {
+    assert.equal(await copyLocation(), filesystemPath.absolute(testHome));
+  } finally {
+    process.env.STASHBASE_FOLDER_HOME = savedFolderHome;
+  }
 
   // Reveal names a registered project only; anywhere else is not shown.
   const revealUnregistered = await fetch(`${baseUrl}/api/projects/reveal`, {
@@ -194,7 +204,11 @@ test('project routes return authoritative membership and open the selected folde
   const lost = await fetch(`${baseUrl}/api/projects`, { headers });
   assert.equal(lost.status, 200);
   const lostSnapshot = await lost.json() as { current: unknown; homeDir: string; recent: { path: string }[] };
-  assert.equal(lostSnapshot.current, null);
+  assert.deepEqual(lostSnapshot.current, {
+    name: 'Moved away',
+    path: filesystemPath.absolute(missingFolder),
+    unavailable: true,
+  });
   assert.equal(lostSnapshot.homeDir, testHome);
   assert.equal(lostSnapshot.recent[0].path, filesystemPath.absolute(missingFolder));
 
@@ -212,31 +226,11 @@ test('project routes return authoritative membership and open the selected folde
   const favorite = await fetch(`${baseUrl}/api/folders/favorite`, {
     body: JSON.stringify({ path: selectedFolder, favorite: true }), headers, method: 'POST',
   });
-  assert.equal(favorite.status, 200);
+  assert.equal(favorite.status, 404);
   const removedAgain = await fetch(`${baseUrl}/api/projects/remove`, {
     body: JSON.stringify({ path: selectedFolder }), headers, method: 'POST',
   });
   assert.equal(removedAgain.status, 200);
   const afterRemoval = await fetch(`${baseUrl}/api/projects`, { headers });
   assert.equal((await afterRemoval.json() as { recent: unknown[] }).recent.length, 0);
-});
-
-test('import receipts join duplicate requests, isolate windows, and remember cancellation before POST', async () => {
-  const { createProjectImportOperations } = await import('../project-import-operations.ts');
-  const imports = createProjectImportOperations<string>();
-  let finish!: (result: string) => void;
-  let calls = 0;
-  const acquire = async () => { calls++; return new Promise<string>((resolve) => { finish = resolve; }); };
-  const first = imports.start('one', 'receipt', 'repo/name', acquire);
-  const duplicate = imports.start('one', 'receipt', 'repo/name', acquire);
-  assert.equal(first, duplicate);
-  assert.equal(imports.result('two', 'receipt'), null);
-  assert.throws(() => imports.start('one', 'receipt', 'changed request', acquire));
-  await new Promise<void>((resolve) => setImmediate(resolve));
-  finish('/projects/Copy');
-  assert.equal(await imports.result('one', 'receipt'), '/projects/Copy');
-  assert.equal(calls, 1);
-  imports.cancel('one', 'cancelled-before-post', 'cancelled');
-  assert.equal(await imports.start('one', 'cancelled-before-post', 'repo/name', acquire), 'cancelled');
-  assert.equal(calls, 1);
 });

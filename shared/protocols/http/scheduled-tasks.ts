@@ -48,10 +48,10 @@ const runTrigger = z.enum(['schedule', 'manual']);
 
 /** One run of a task, as the app recorded it. `running`: its chat is being
  *  started. `sent`: the chat exists and its request was accepted, and the
- *  first turn has not reported back. `completed` and `failed` say how it
- *  ended; a run that failed with no chat never started one. `missed`: daily
- *  runs that never started because StashBase was closed or asleep; one entry
- *  covers `missedCount` days, from `startedAt` (the first one's time) to
+ *  first turn has not reported back. `completed`, `stopped`, and `failed` say
+ *  how it ended; a run that failed with no chat never started one. `missed`:
+ *  daily runs that never started because StashBase was closed or asleep; one
+ *  entry covers `missedCount` days, from `startedAt` (the first one's time) to
  *  `occurrence` (the last one's). */
 const scheduledTaskRunSchema = z
   .object({
@@ -64,7 +64,7 @@ const scheduledTaskRunSchema = z
     runId: z.string().min(1).max(64),
     sessionId: z.string().min(1).max(256).nullable(),
     startedAt: instant,
-    status: z.enum(['running', 'sent', 'completed', 'failed', 'missed']),
+    status: z.enum(['running', 'sent', 'completed', 'stopped', 'failed', 'missed']),
     /** The start of the Agent’s last reply once the first turn ended, so the
      *  list says what the run found or why it could not do the work. */
     summary: z.string().max(SCHEDULED_TASK_LIMITS.summary).nullable(),
@@ -154,35 +154,31 @@ export const scheduleClaimRequestSchema = z
   })
   .strict();
 
-export const scheduleClaimResponseSchema = z
-  .object({ runId: z.string().min(1).max(64), task: scheduledTaskDefinitionSchema })
-  .strip();
-
-export const scheduleFinishRequestSchema = z
-  .object({
-    agent: agentIdSchema.nullable(),
-    folderPath,
-    reason: z.string().max(500).nullable(),
-    runId: z.string().min(1).max(64),
-    sessionId: z.string().min(1).max(256).nullable(),
-    status: z.enum(['sent', 'failed']),
-    taskId: z.string().min(1).max(64),
-    /** The chat's title, such as "Daily brief · Oct 16". */
-    title: z.string().min(1).max(200).nullable(),
-  })
-  .strict();
-
-/** A window's report of how a sent run's first turn ended. */
-export const scheduleSettleRequestSchema = z
+export const scheduleStopRunRequestSchema = z
   .object({
     folderPath,
-    reason: z.string().max(500).nullable(),
     runId: z.string().min(1).max(64),
-    status: z.enum(['completed', 'failed']),
-    summary: z.string().max(SCHEDULED_TASK_LIMITS.summary).nullable(),
     taskId: z.string().min(1).max(64),
   })
   .strict();
+
+export const scheduleExecuteResponseSchema = z.discriminatedUnion('status', [
+  z
+    .object({
+      agent: agentIdSchema,
+      runId: z.string().min(1).max(64),
+      sessionId: z.string().min(1).max(256),
+      status: z.literal('sent'),
+    })
+    .strict(),
+  z
+    .object({
+      reason: z.string().trim().min(1).max(500),
+      runId: z.string().min(1).max(64).optional(),
+      status: z.literal('failed'),
+    })
+    .strict(),
+]);
 
 export type ScheduledTaskDefinitionWire = z.infer<typeof scheduledTaskDefinitionSchema>;
 export type ScheduledTaskDraftWire = z.infer<typeof scheduledTaskDraftSchema>;

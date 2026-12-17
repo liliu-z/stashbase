@@ -7,53 +7,26 @@
  * the bootstrap listener), without adding lines ahead of authored code, so
  * an error's line number in the frame still matches the file.
  *
- * Chunking is **not done here** — that's MFS's job. We emit `plaintext`
- * shaped like markdown (`# Heading\n\nbody…`) so MFS's markdown chunker
- * keeps respecting heading boundaries even though it doesn't parse HTML.
+ * We emit `plaintext` shaped like markdown (`# Heading\n\nbody…`) so keyword
+ * search and attachments read the document's text, not its markup.
  */
 
 import { VIEWABLE_FILE_EXTENSION_ALTERNATION } from '../shared/file-formats.ts';
+import { INLINE_ELEMENTS, htmlToPlaintext } from './html-plaintext.ts';
 
 export interface HtmlAnalysis {
   /** The original HTML plus the viewer's chrome. This is what the iframe
    *  viewer renders. */
   preparedHtml: string;
-  /** Markdown-shaped plaintext of the doc (`# heading\n\nbody…`). Fed
-   *  to MFS for chunking + embedding; preserves heading boundaries. */
+  /** Markdown-shaped plaintext of the doc (`# heading\n\nbody…`), the
+   *  text keyword search reads; preserves heading boundaries. */
   plaintext: string;
 }
 
 export function analyzeHtml(html: string): HtmlAnalysis {
-  // Single combined regex walks heading elements and skips non-indexable
-  // blocks (script/style/noscript/template) in one pass, so each heading
-  // starts a section of the plaintext.
-  const tokenRe = /<(script|style|noscript|template)\b[\s\S]*?<\/\1\s*>|<h([1-6])\b[^>]*>([\s\S]*?)<\/h\2\s*>/gi;
-
-  const indexableSegments: string[] = [];       // text segments to flatten for plaintext
-  const plaintextParts: string[] = [];
-  let indexableCursor = 0;
-  let m: RegExpExecArray | null;
-  while ((m = tokenRe.exec(html))) {
-    const [, skipTag, level, headingInner] = m;
-    // Body before this token goes into plaintext as flowing text.
-    indexableSegments.push(html.slice(indexableCursor, m.index));
-    indexableCursor = m.index + m[0].length;
-    // A non-indexable block is dropped from the plaintext input.
-    if (skipTag) continue;
-    const bodyText = collapseWhitespace(htmlToText(indexableSegments.join('')));
-    indexableSegments.length = 0;
-    if (bodyText) plaintextParts.push(bodyText, '');
-    const headingText = collapseWhitespace(htmlToText(headingInner));
-    plaintextParts.push(`${'#'.repeat(Number(level))} ${headingText}`, '');
-  }
-  // Tail: remaining body for plaintext.
-  indexableSegments.push(html.slice(indexableCursor));
-  const tailText = collapseWhitespace(htmlToText(indexableSegments.join('')));
-  if (tailText) plaintextParts.push(tailText);
-
   return {
     preparedHtml: addScrollBootstrap(addViewerScrollbar(html)),
-    plaintext: plaintextParts.join('\n').trim(),
+    plaintext: htmlToPlaintext(html),
   };
 }
 
@@ -138,27 +111,39 @@ function addScrollBootstrap(html: string): string {
     matches = [];
     var re = buildRegex(query, wholeWord);
     if (!re || !document.body) return;
-    var walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT, {
-      acceptNode: function(n) {
-        var t = n.parentElement && n.parentElement.tagName;
-        if (t === 'SCRIPT' || t === 'STYLE' || t === 'NOSCRIPT') return NodeFilter.FILTER_REJECT;
-        if (!n.nodeValue) return NodeFilter.FILTER_REJECT;
-        return NodeFilter.FILTER_ACCEPT;
+    // Inline markup joins the text around it, as in keyword search: a search
+    // result opens here by its position among the matches.
+    var text = '';
+    var runs = [];
+    (function visit(parent) {
+      for (var n = parent.firstChild; n; n = n.nextSibling) {
+        if (n.nodeType === 3 && n.nodeValue) {
+          runs.push({ node: n, start: text.length });
+          text += n.nodeValue;
+        } else if (n.nodeType === 1 && !/^(?:script|style|noscript)$/i.test(n.tagName)) {
+          var gap = /^(?:${INLINE_ELEMENTS})$/i.test(n.tagName) ? '' : '\\n';
+          text += gap;
+          visit(n);
+          text += gap;
+        }
       }
-    });
-    for (var n = walker.nextNode(); n; n = walker.nextNode()) {
-      var text = n.nodeValue || '';
-      re.lastIndex = 0;
-      var m;
-      while ((m = re.exec(text))) {
-        var r = document.createRange();
-        try {
-          r.setStart(n, m.index);
-          r.setEnd(n, m.index + m[0].length);
-          matches.push(r);
-        } catch (_) {}
-        if (m.index === re.lastIndex) re.lastIndex++;
-      }
+    })(document.body);
+    var at = 0;
+    function runAt(offset) {
+      while (at + 1 < runs.length && runs[at + 1].start <= offset) at++;
+      return runs[at];
+    }
+    var m;
+    while ((m = re.exec(text))) {
+      var end = m.index + m[0].length;
+      var first = runAt(m.index);
+      var last = runAt(end - 1);
+      var r = document.createRange();
+      try {
+        r.setStart(first.node, m.index - first.start);
+        r.setEnd(last.node, end - last.start);
+        matches.push(r);
+      } catch (_) {}
     }
   }
   function paint() {
@@ -568,39 +553,4 @@ document.addEventListener('click', function(e) {
 </script>`;
   const idx = html.search(/<\/body\s*>/i);
   return idx >= 0 ? html.slice(0, idx) + script + html.slice(idx) : html + script;
-}
-
-function htmlToText(html: string): string {
-  const withBreaks = html
-    .replace(/<\s*br\s*\/?>/gi, '\n')
-    .replace(/<\/\s*(p|div|section|article|li|tr|h[1-6])\s*>/gi, '\n');
-  return decodeEntities(withBreaks.replace(/<[^>]+>/g, ' '));
-}
-
-/** Decode the HTML entities we care about for preview / chunking —
- *  the named-entity short list (`&nbsp;`, `&amp;`, …) plus numeric
- *  refs (`&#8217;`, `&#x2014;`). Not exhaustive (no `&hellip;`, no
- *  full HTML 5 named-entity table) but covers what arxiv / Wikipedia
- *  exports and hand-written notes use in practice. Exported so the
- *  files-layer preview can reuse it instead of carrying its own copy. */
-function decodeEntities(text: string): string {
-  return text
-    .replace(/&nbsp;/gi, ' ')
-    .replace(/&amp;/gi, '&')
-    .replace(/&lt;/gi, '<')
-    .replace(/&gt;/gi, '>')
-    .replace(/&quot;/gi, '"')
-    .replace(/&#39;|&apos;/gi, "'")
-    .replace(/&#(\d+);/g, (_m, n: string) => {
-      const code = Number(n);
-      return Number.isFinite(code) ? String.fromCodePoint(code) : '';
-    })
-    .replace(/&#x([0-9a-f]+);/gi, (_m, n: string) => {
-      const code = Number.parseInt(n, 16);
-      return Number.isFinite(code) ? String.fromCodePoint(code) : '';
-    });
-}
-
-function collapseWhitespace(s: string): string {
-  return s.replace(/[ \t]+/g, ' ').replace(/\s*\n\s*/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
 }

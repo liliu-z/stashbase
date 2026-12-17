@@ -526,14 +526,22 @@ test('focus cannot restart a check after availability was announced but the requ
   manager.dispose();
 });
 
-test('updater reports the original error and stage once across emit and rejection', async () => {
+test('a background check that emits and rejects reports one failed check, then retries on schedule', async () => {
   const reported = [];
-  const { manager, updater } = harness({ onDiagnostic: (error, context) => reported.push({ error, context }) });
-  const failure = Object.assign(new Error('Checksum mismatch for downloaded update'), { code: 'ERR_SHA512' });
+  const { manager, updater, scheduled, states } = harness({ onDiagnostic: (error, context) => reported.push({ error, context }) });
+  const failure = new Error('net::ERR_NETWORK_CHANGED');
   updater.checkForUpdates = async () => { updater.emit('error', failure); throw failure; };
-  await manager.check();
+  await manager.start();
+  await manager.checkOnActivity();
   assert.deepEqual(reported, [{ error: failure, context: { stage: 'checking', target_version: undefined } }]);
-  assert.equal(manager.getState().phase, 'error');
+  assert.deepEqual(states.map(s => s.phase), ['idle', 'checking', 'check-failed']);
+  assert.equal(scheduled.at(-1).delay, 15 * 60_000);
+  updater.checkForUpdates = async () => updater.emit('update-not-available');
+  scheduled.pop().fn();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(manager.getState().phase, 'current');
+  assert.equal(updater.downloads, 0);
+  assert.equal(updater.installs, 0);
   manager.dispose();
 });
 
@@ -561,7 +569,7 @@ test('expected check network failures are warnings, while retries still update s
   manager.dispose();
 });
 
-test('check certificates and integrity failures, and network failures during downloads/install, remain errors', async () => {
+test('check certificates, integrity failures, and install errors remain errors while download network failures are warnings', async () => {
   const reported = [];
   const { manager, updater } = harness({
     onDiagnostic: (error, context, severity) => reported.push({ error, context, severity }),
@@ -577,7 +585,7 @@ test('check certificates and integrity failures, and network failures during dow
   updater.downloadUpdate = async () => { throw new Error('net::ERR_INTERNET_DISCONNECTED'); };
   await manager.check();
   await new Promise((resolve) => setImmediate(resolve));
-  assert.equal(reported.at(-1).severity, 'error');
+  assert.equal(reported.at(-1).severity, 'warning');
   assert.equal(reported.at(-1).context.stage, 'downloading');
   assert.equal(manager.getState().phase, 'error');
   updater.emit('update-downloaded', { version: '2.1.0' });
@@ -695,12 +703,132 @@ test('a recheck finishing after availability cannot race installation or a secon
   const check = manager.check();
   await new Promise(resolve => setImmediate(resolve));
   const peerCheck = manager.check();
-  await manager.primaryAction();
+  const restart = manager.primaryAction();
+  await new Promise(resolve => setImmediate(resolve));
   assert.equal(updater.checks, 1);
   assert.equal(updater.installs, 0);
   finish();
-  await Promise.all([check, peerCheck]);
-  await manager.primaryAction();
+  await Promise.all([check, peerCheck, restart]);
+  assert.equal(updater.checks, 1);
   assert.equal(updater.installs, 1);
+  manager.dispose();
+});
+
+test('background focus checks keep ready updates clickable, wait to install, and preserve check warning severity', async () => {
+  let finishCheck;
+  let finishDownload;
+  let time = 0;
+  let latest = '2.1.0';
+  let failCheck = false;
+  let emitAvailableEarly = false;
+  const reported = [];
+  const { manager, updater, states } = harness({
+    now: () => time,
+    onDiagnostic: (error, context, severity) => reported.push({ error, context, severity }),
+  });
+  await manager.start();
+  updater.emit('update-downloaded', { version: '2.1.0' });
+
+  updater.checkForUpdates = async () => {
+    updater.checks += 1;
+    updater.emit('checking-for-update');
+    if (emitAvailableEarly) updater.emit('update-available', { version: latest });
+    await new Promise((resolve) => { finishCheck = resolve; });
+    if (failCheck) {
+      const error = new Error('net::ERR_INTERNET_DISCONNECTED');
+      updater.emit('error', error);
+      throw error;
+    }
+    if (!emitAvailableEarly) updater.emit('update-available', { version: latest });
+  };
+  updater.downloadUpdate = async () => {
+    updater.downloads += 1;
+    await new Promise((resolve) => { finishDownload = resolve; });
+    updater.emit('update-downloaded', { version: latest });
+  };
+
+  // Focus check over a ready download stays on ready so the sidebar button does not vanish.
+  states.length = 0;
+  const bgCheck = manager.checkOnActivity();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(manager.getState().phase, 'ready');
+  assert.equal(states.some((s) => s.phase === 'checking'), false);
+
+  // Clicking Restart during the background check surfaces checking, shares the check, and installs.
+  const firstClick = manager.primaryAction();
+  const duplicateClick = manager.primaryAction();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(manager.getState().phase, 'checking');
+  assert.equal(updater.checks, 1);
+  assert.equal(updater.installs, 0);
+  finishCheck();
+  await Promise.all([bgCheck, firstClick, duplicateClick]);
+  assert.equal(updater.checks, 1);
+  assert.equal(updater.installs, 1);
+
+  // Same-version availability arriving before a silent check resolves still finishes installing
+  // if Restart is clicked while checkForUpdates is settling.
+  updater.emit('update-downloaded', { version: '2.1.0' });
+  emitAvailableEarly = true;
+  time += 10 * 60_000;
+  const earlyBg = manager.checkOnActivity();
+  await new Promise((resolve) => setImmediate(resolve));
+  const earlyRestart = manager.primaryAction();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(manager.getState().phase, 'checking');
+  finishCheck();
+  await Promise.all([earlyBg, earlyRestart]);
+  assert.equal(updater.installs, 2);
+  emitAvailableEarly = false;
+
+  // Offline failure during a silent background check still classifies as a checking warning,
+  // and clicking Install downloaded version during a subsequent failing focus check installs directly.
+  updater.emit('update-downloaded', { version: '2.1.0' });
+  failCheck = true;
+  time += 10 * 60_000;
+  const offlineBg = manager.checkOnActivity();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(manager.getState().phase, 'ready');
+  finishCheck();
+  await offlineBg;
+  assert.equal(manager.getState().phase, 'ready');
+  assert.equal(manager.getState().checkFailed, true);
+  assert.equal(reported.at(-1).severity, 'warning');
+  assert.equal(reported.at(-1).context.stage, 'checking');
+
+  time += 10 * 60_000;
+  const secondOfflineBg = manager.checkOnActivity();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(manager.getState().phase, 'ready');
+  assert.equal(manager.getState().checkFailed, true);
+  const confirmedOfflineInstall = manager.primaryAction();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(manager.getState().phase, 'checking');
+  finishCheck();
+  await Promise.all([secondOfflineBg, confirmedOfflineInstall]);
+  assert.equal(updater.installs, 3, 'explicit offline install proceeds even if a focus check fails again');
+
+  // A manual check joins and surfaces an in-flight silent background check without installing,
+  // and a restart click during a background check that finds a newer version downloads then installs it.
+  updater.emit('update-downloaded', { version: '2.1.0' });
+  failCheck = false;
+  latest = '2.3.0';
+  time += 10 * 60_000;
+  const newerBg = manager.checkOnActivity();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(manager.getState().phase, 'ready');
+  const manualJoin = manager.check({ manual: true });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(manager.getState().phase, 'checking');
+  const restartToNewer = manager.primaryAction();
+  finishCheck();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(manager.getState().phase, 'downloading');
+  assert.equal(manager.getState().availableVersion, '2.3.0');
+  assert.equal(updater.installs, 3);
+  finishDownload();
+  await Promise.all([newerBg, manualJoin, restartToNewer]);
+  assert.equal(updater.installs, 4);
+  assert.equal(manager.getState().availableVersion, '2.3.0');
   manager.dispose();
 });

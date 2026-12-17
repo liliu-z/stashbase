@@ -15,6 +15,8 @@ import { createOpencodeClient, type Event as LegacyEvent } from '@opencode-ai/sd
 import type { EventPermissionAsked } from '@opencode-ai/sdk/v2/types';
 import { blocksForMessage, OpenCodeEventTranslator, OpenCodePanelSession } from '../opencode-agent.ts';
 import { ensureMcpLauncher } from '../agent-mcp.ts';
+import { agentProcessExitDiagnostic } from '../agent-process.ts';
+import { waitForOpenCodeServer } from '../opencode-startup.ts';
 import { filesystemPath } from '../filesystem-path.ts';
 import { HostedAgentBroker } from '../hosted-agent-broker.ts';
 import {
@@ -149,10 +151,9 @@ test('pinned bundled OpenCode completes one SDK session against a fake compatibl
   const gatewayModels: Array<{ profile: string | undefined; version: string | undefined }> = [];
   let nextTool: { name: string; arguments: string } | undefined;
   const queuedTools: Array<{ name: string; arguments: string }> = [];
-  const reviews: Array<Record<string, unknown>> = [];
   t.signal.addEventListener('abort', () => {
     if (!completed) {
-      console.error(`Native OpenCode smoke stopped during: ${stage} (gatewayRequests=${gatewayRequests.length}, reviews=${reviews.length})`);
+      console.error(`Native OpenCode smoke stopped during: ${stage} (gatewayRequests=${gatewayRequests.length})`);
       if (stage === 'project skill invocation') console.error(`Skill event types: ${skillEvents.slice(-12).join(', ')}`);
       if (runtimeOutput.trim()) console.error(`OpenCode output tail:\n${runtimeOutput.slice(-1500)}`);
       const logFile = path.join(runtimeRoot, 'data', 'opencode', 'log', 'opencode.log');
@@ -163,11 +164,6 @@ test('pinned bundled OpenCode completes one SDK session against a fake compatibl
       }
     }
   });
-  let delayedReview: Promise<void> | undefined;
-  let releaseReview: (() => void) | undefined;
-  let reviewDisconnected = false;
-  let finishReview: (() => void) | undefined;
-  t.after(() => releaseReview?.());
   let emptyResponses = 0;
   let contextRefusals = 0;
   let emptyAfterTool = false;
@@ -188,22 +184,11 @@ test('pinned bundled OpenCode completes one SDK session against a fake compatibl
       profile: request.headers['x-stashbase-agent-profile'] as string | undefined,
       version: request.headers['x-stashbase-agent-profile-version'] as string | undefined,
     });
-    const body = gatewayRequests.at(-1)!;
     if (contextRefusals > 0) {
       contextRefusals--;
       response.writeHead(413, { 'content-type': 'application/json' });
       response.end(JSON.stringify({ code: 'agent_context_too_large', message: 'The Agent request exceeds the model context limit.' }));
       return;
-    }
-    const reviewing = Array.isArray(body.messages) && body.messages.some((message) =>
-      message.role === 'system' && String(message.content).startsWith('Review one proposed action'));
-    if (reviewing) {
-      reviews.push(body);
-      if (delayedReview) {
-        response.on('close', () => { if (!response.writableEnded) reviewDisconnected = true; });
-        response.on('finish', () => finishReview?.());
-        await delayedReview;
-      }
     }
     const tool = nextTool ?? queuedTools.shift() ?? (gatewayRequests.length === 1
       ? { name: 'read', arguments: JSON.stringify({ filePath: externalFile }) }
@@ -243,7 +228,7 @@ test('pinned bundled OpenCode completes one SDK session against a fake compatibl
           tool_calls: [{
             index: 0, id: `smoke-tool-${gatewayRequests.length}`, type: 'function', function: tool,
           }],
-        } : { role: 'assistant', content: reviewing ? 'ALLOW' : empty ? '' : 'probe ok' },
+        } : { role: 'assistant', content: empty ? '' : 'probe ok' },
         finish_reason: null,
       }],
     })}\n\n`);
@@ -295,7 +280,7 @@ test('pinned bundled OpenCode completes one SDK session against a fake compatibl
       // particular, Windows must go through the generated `.cmd` wrapper
       // rather than a test-only Node/tsx command that bypasses its quoting.
       command: [ensureMcpLauncher(temporaryRoot)],
-      environment: { STASHBASE_WINDOW_ID: 'native-smoke' },
+      environment: { STASHBASE_WINDOW_ID: 'native-smoke', STASHBASE_AGENT_SESSION_ID: 'native-smoke-session' },
       enabled: true,
       timeout: 10_000,
     },
@@ -312,24 +297,19 @@ test('pinned bundled OpenCode completes one SDK session against a fake compatibl
   });
   ownedChild = child;
 
-  let startupOutput = '';
-  await new Promise<void>((resolve, reject) => {
-    const timeout = setTimeout(() => reject(new Error(startupOutput || 'OpenCode startup timed out')), 15_000);
-    const inspect = (chunk: Buffer) => {
-      const text = chunk.toString('utf8');
-      runtimeOutput = (runtimeOutput + text).slice(-4000);
-      startupOutput += text;
-      if (!startupOutput.includes('opencode server listening')) return;
-      clearTimeout(timeout);
-      resolve();
-    };
-    child.stdout.on('data', inspect);
-    child.stderr.on('data', inspect);
-    child.once('exit', (code) => reject(new Error(`OpenCode exited during startup (${code}): ${startupOutput}`)));
-  });
+  const recordOutput = (chunk: Buffer) => {
+    runtimeOutput = (runtimeOutput + chunk.toString('utf8')).slice(-4000);
+  };
+  child.stdout.on('data', recordOutput);
+  child.stderr.on('data', recordOutput);
+  // The cold Intel macOS runner can exceed the interactive startup budget.
+  // Keep the whole SDK exercise bounded and verify the actual listening address.
+  const intelMac = process.platform === 'darwin' && process.arch === 'x64';
+  const baseUrl = await waitForOpenCodeServer(child, serverPort, agentProcessExitDiagnostic(child),
+    intelMac ? { timeoutMs: 30_000 } : {});
 
   const client = createOpencodeClient({
-    baseUrl: `http://127.0.0.1:${serverPort}`,
+    baseUrl,
     directory: temporaryRoot,
     headers: { authorization: `Basic ${Buffer.from(`${username}:${password}`).toString('base64')}` },
     throwOnError: true,
@@ -344,7 +324,7 @@ test('pinned bundled OpenCode completes one SDK session against a fake compatibl
   assert.equal(
     mcpStatus?.status,
     'connected',
-    `${mcpStatus?.error ?? 'StashBase MCP did not connect'}\n${startupOutput}`.trim(),
+    `${mcpStatus?.error ?? 'StashBase MCP did not connect'}\n${runtimeOutput}`.trim(),
   );
   type PermissionRule = { permission: string; pattern: string; action: string };
   const agents = (await client.app.agents({ throwOnError: true })).data as unknown as Array<{
@@ -356,11 +336,12 @@ test('pinned bundled OpenCode completes one SDK session against a fake compatibl
     ?.permission.filter((rule) => (rule.permission === permission || rule.permission === '*') && rule.pattern === '*').at(-1)?.action;
   assert.equal(actionFor('stashbase-auto', 'bash'), 'ask');
   assert.equal(actionFor('stashbase-auto', 'edit'), 'ask');
-  assert.equal(actionFor('stashbase-auto', 'stashbase_edit_file'), 'ask');
-  assert.equal(actionFor('stashbase-auto', 'stashbase_write_file'), 'ask');
+  assert.equal(actionFor('stashbase-auto', 'stashbase_move_file'), 'ask');
+  assert.equal(actionFor('stashbase-auto', 'stashbase_delete_file'), 'ask');
+  assert.equal(actionFor('stashbase-auto', 'stashbase_create_interactive_note'), 'ask');
   assert.equal(actionFor('stashbase-auto', 'external_directory'), 'ask');
   assert.equal(actionFor('stashbase-turbo', 'bash'), 'allow');
-  assert.equal(actionFor('stashbase-turbo', 'stashbase_write_file'), 'allow');
+  assert.equal(actionFor('stashbase-turbo', 'stashbase_delete_file'), 'allow');
   assert.equal(actionFor('stashbase-turbo', 'edit'), 'ask');
   assert.equal(actionFor('stashbase-turbo', 'task'), 'deny');
   stage = 'external read';
@@ -371,6 +352,7 @@ test('pinned bundled OpenCode completes one SDK session against a fake compatibl
   assert.ok(filesystemPath.equal(session.directory, temporaryRoot),
     `SDK session scope ${JSON.stringify(session.directory)} differs from fixture ${JSON.stringify(temporaryRoot)}`);
   translator.bindSession(session.id);
+  translator.beginTurn();
   const consumed = (async () => {
     for await (const event of subscription.stream) {
       events.push(event);
@@ -413,6 +395,7 @@ test('pinned bundled OpenCode completes one SDK session against a fake compatibl
   assert.ok(events.some((event) => event.type === 'session.idle'));
 
   stage = 'shell command';
+  translator.beginTurn();
   const commandSubscription = await client.event.subscribe({ signal: subscriptions.signal, sseMaxRetryAttempts: 1 });
   const commandEvents: Event[] = [];
   const commandConsumed = (async () => {
@@ -498,7 +481,6 @@ test('pinned bundled OpenCode completes one SDK session against a fake compatibl
     models: async () => SMOKE_PROFILES,
     client: async () => client,
     beginTurn: (turnId, selected) => broker.beginTurn('native-smoke', turnId, selected),
-    complete: (profile, messages, signal) => broker.complete('native-smoke', profile, messages, signal),
     endTurn: () => broker.endTurn('native-smoke'),
     onExit: () => () => {}, close: async () => {},
   });
@@ -510,10 +492,10 @@ test('pinned bundled OpenCode completes one SDK session against a fake compatibl
     await ended;
   };
   const firstPanelCall = gatewayRequests.length;
-  nextTool = { name: 'stashbase_write_file', arguments: JSON.stringify({ path: modeFile, content: 'Auto allowed' }) };
+  nextTool = { name: 'write', arguments: JSON.stringify({ filePath: modeFile, content: 'Auto allowed' }) };
   await runPanelTurn();
   assert.equal(fs.readFileSync(modeFile, 'utf8'), 'Auto allowed');
-  assert.equal(socket.events.filter(event => event.t === 'permission').length, 0, 'Auto should approve its scoped write automatically');
+  assert.equal(socket.events.filter(event => event.t === 'permission').length, 0, 'Auto should approve ordinary in-project native writes automatically');
 
   // The native SDK sends model metadata. The gateway chooses its own profile.
   stage = 'panel main model';
@@ -553,16 +535,15 @@ test('pinned bundled OpenCode completes one SDK session against a fake compatibl
   const bashDescription = tools.find((entry) => entry.function.name === 'bash')?.function.description;
   assert.match(bashDescription ?? '', /stashbase_read_file.*stashbase_list_directory.*stashbase_search_project/);
 
-  stage = 'ordinary whole-file reads routed before native execution';
+  stage = 'ordinary read-only shell commands run without prompting';
   const fallbackStart = socket.events.length;
   const shellRead = process.platform === 'win32' ? 'Get-Content -LiteralPath mode-result.md' : 'cat mode-result.md';
   const ordinaryRead = { name: 'bash', arguments: JSON.stringify({ command: shellRead, description: 'Read draft' }) };
-  queuedTools.push(ordinaryRead, ordinaryRead);
+  queuedTools.push(ordinaryRead);
   await runPanelTurn(false, 'Read the project draft.');
   const fallbackActivity = socket.events.slice(fallbackStart) as Array<{ t: string; name?: string; isError?: boolean }>;
   assert.equal(fallbackActivity.filter(event => event.t === 'permission').length, 0);
-  assert.deepEqual(fallbackActivity.filter(event => event.t === 'tool').map(event => event.name), ['stashbase_read_file', 'stashbase_read_file']);
-  assert.equal(fallbackActivity.filter(event => event.t === 'tool-result' && !event.isError).length, 2);
+  assert.equal(fallbackActivity.filter(event => event.t === 'tool-result' && !event.isError).length, 1);
 
   stage = 'raw directory and search calls retain native results';
   const sourceFile = 'raw-source.ts';
@@ -598,7 +579,6 @@ test('pinned bundled OpenCode completes one SDK session against a fake compatibl
   const readOnlyStart = socket.events.length;
   nextTool = { name: 'bash', arguments: JSON.stringify({ command: 'pwd', description: 'Show the project directory' }) };
   await runPanelTurn(false, 'Show the project directory with pwd.');
-  assert.equal(reviews.length, 0, 'a plainly read-only command runs without a review call');
   const readOnlyEvents = socket.events.slice(readOnlyStart) as Array<{ t: string; content?: string; isError?: boolean }>;
   assert.equal(readOnlyEvents.filter(event => event.t === 'permission').length, 0);
   assert.ok(readOnlyEvents.some(event => event.t === 'tool-result' && !event.isError && event.content?.includes(temporaryRoot)));
@@ -652,35 +632,15 @@ test('pinned bundled OpenCode completes one SDK session against a fake compatibl
   await runPanelTurn(false, 'Move the outline to the final file.');
   assert.equal(fs.readFileSync(final, 'utf8'), 'Move this fixture');
   assert.equal(socket.events.slice(moveStart).filter(event => event.t === 'permission').length, 1);
-  assert.equal(reviews.length, 0, 'project moves use the reader grant without hosted review');
 
-  stage = 'Auto public read review';
+  stage = 'Auto query-bearing web fetch prompts for approval';
   const autoStart = socket.events.length;
   const fixtureUrl = `http://127.0.0.1:${gatewayPort}/fixture-manual?section=1`;
   nextTool = { name: 'webfetch', arguments: JSON.stringify({ url: fixtureUrl, format: 'text' }) };
   await runPanelTurn(false, 'Read the fixture manual.');
-  assert.equal(reviews.length, 1, 'Auto must review the query-bearing URL through the hosted broker');
-  assert.equal(reviews[0].tools, undefined, 'the reviewer has no tools');
-  assert.match(JSON.stringify(reviews[0].messages), /Read the fixture manual/);
   const autoEvents = socket.events.slice(autoStart) as Array<{ t: string; content?: string; isError?: boolean }>;
-  assert.equal(autoEvents.filter(event => event.t === 'permission').length, 0);
+  assert.equal(autoEvents.filter(event => event.t === 'permission').length, 1);
   assert.ok(autoEvents.some(event => event.t === 'tool-result' && !event.isError && event.content?.includes('LOCAL_MANUAL_CONTENT')));
-
-  stage = 'Auto decision timeout with delayed accounting';
-  delayedReview = new Promise<void>(resolve => { releaseReview = resolve; });
-  const drained = new Promise<void>(resolve => { finishReview = resolve; });
-  const delayedStart = socket.events.length;
-  nextTool = { name: 'webfetch', arguments: JSON.stringify({ url: fixtureUrl, format: 'text' }) };
-  await runPanelTurn(false, 'Read the fixture manual again.');
-  assert.equal(socket.events.slice(delayedStart).filter(event => event.t === 'permission').length, 1,
-    'slow Auto review must fall back to manual approval');
-  await runPanelTurn();
-  releaseReview!();
-  await drained;
-  assert.equal(reviewDisconnected, false, 'manual fallback and the next turn must not abort an accepted review');
-  assert.equal(reviews.length, 2);
-  assert.equal(reviews[1].max_tokens, 256);
-  delayedReview = undefined;
 
   stage = 'external native writes and Turbo mode';
   const externalOutput = path.join(outside, 'draft.txt');
@@ -688,7 +648,11 @@ test('pinned bundled OpenCode completes one SDK session against a fake compatibl
   nextTool = { name: 'write', arguments: JSON.stringify({ filePath: externalOutput, content: 'Requested external draft' }) };
   await runPanelTurn(false, `Create ${externalOutput} with the requested draft.`);
   assert.equal(fs.readFileSync(externalOutput, 'utf8'), 'Requested external draft');
-  assert.ok(socket.events.slice(externalStart).some(event => event.t === 'permission'), 'Auto must ask for external native writes');
+  assert.equal(
+    socket.events.slice(externalStart).filter(event => event.t === 'permission').length,
+    1,
+    'Auto must ask once for an external native write',
+  );
   nextTool = { name: 'edit', arguments: JSON.stringify({ filePath: externalOutput, oldString: 'Requested', newString: 'Revised' }) };
   await runPanelTurn(false, `Revise ${externalOutput}.`);
   assert.equal(fs.readFileSync(externalOutput, 'utf8'), 'Revised external draft');
@@ -708,7 +672,7 @@ test('pinned bundled OpenCode completes one SDK session against a fake compatibl
   stage = 'empty response recovery';
   const recoveryStart = socket.events.length;
   const callsBeforeRecovery = gatewayRequests.length;
-  nextTool = { name: 'stashbase_write_file', arguments: JSON.stringify({ path: modeFile, content: 'Saved before empty response' }) };
+  nextTool = { name: 'write', arguments: JSON.stringify({ filePath: modeFile, content: 'Saved before empty response' }) };
   emptyAfterTool = true;
   await runPanelTurn();
   assert.equal(gatewayRequests.length - callsBeforeRecovery, 3, 'write, empty continuation, recovered continuation');
@@ -733,7 +697,7 @@ test('pinned bundled OpenCode completes one SDK session against a fake compatibl
   stage = 'hosted interruption after file write';
   const interruptedStart = socket.events.length;
   const callsBeforeInterruption = gatewayRequests.length;
-  nextTool = { name: 'stashbase_write_file', arguments: JSON.stringify({ path: modeFile, content: 'Saved before interruption' }) };
+  nextTool = { name: 'write', arguments: JSON.stringify({ filePath: modeFile, content: 'Saved before interruption' }) };
   interruptionsAfterTool = 2;
   await runPanelTurn(true);
   const interruptedEvents = socket.events.slice(interruptedStart) as Array<{ t: string; message?: string; isError?: boolean }>;
@@ -775,8 +739,11 @@ test('pinned bundled OpenCode completes one SDK session against a fake compatibl
     assert.ok(folderTools.includes(name), `folder profile omitted ${name}`);
   }
   assert.ok(!folderTools.includes('task'), 'Default must not expose native sub-agents');
-  for (const name of ['stashbase_read_file', 'stashbase_write_file']) {
+  for (const name of ['stashbase_read_file', 'stashbase_search_project', 'stashbase_create_interactive_note', 'stashbase_move_file', 'stashbase_delete_file']) {
     assert.ok(folderTools.includes(name), `folder profile omitted ${name}`);
+  }
+  for (const name of ['stashbase_write_file', 'stashbase_edit_file', 'stashbase_list_projects', 'stashbase_create_project', 'stashbase_list_directory']) {
+    assert.ok(!folderTools.includes(name), `folder profile must not expose ${name}`);
   }
 
   // Exercise the pinned binary and its provider serializer, not an SDK mock.
@@ -821,6 +788,9 @@ test('pinned bundled OpenCode completes one SDK session against a fake compatibl
   stage = 'fresh media refusal stops without lossy recovery';
   const mediaTranslator = new OpenCodeEventTranslator();
   mediaTranslator.bindSession(attachmentsSession.id);
+  // The panel opens a turn on every prompt; this reader sees the stream only,
+  // so it must open its own turn before the native busy arrives.
+  mediaTranslator.beginTurn();
   const mediaSubscription = await client.event.subscribe({ signal: subscriptions.signal, sseMaxRetryAttempts: 1 });
   const mediaEvents: ReturnType<OpenCodeEventTranslator['translate']> = [];
   const mediaConsumed = (async () => {
@@ -862,6 +832,7 @@ test('pinned bundled OpenCode completes one SDK session against a fake compatibl
   stage = 'read media context overflow recovery';
   const readMediaTranslator = new OpenCodeEventTranslator();
   readMediaTranslator.bindSession(attachmentsSession.id);
+  readMediaTranslator.beginTurn();
   const readMediaSubscription = await client.event.subscribe({ signal: subscriptions.signal, sseMaxRetryAttempts: 1 });
   const readMediaEvents: ReturnType<OpenCodeEventTranslator['translate']> = [];
   const readMediaConsumed = (async () => {
@@ -896,6 +867,7 @@ test('pinned bundled OpenCode completes one SDK session against a fake compatibl
   });
   const overflowTranslator = new OpenCodeEventTranslator();
   overflowTranslator.bindSession(textRecoverySession.id);
+  overflowTranslator.beginTurn();
   const overflowSubscription = await client.event.subscribe({ signal: subscriptions.signal, sseMaxRetryAttempts: 1 });
   const translatedOverflow: ReturnType<OpenCodeEventTranslator['translate']> = [];
   const overflowConsumed = (async () => {
@@ -945,6 +917,7 @@ test('pinned bundled OpenCode completes one SDK session against a fake compatibl
   const skillSubscription = await client.event.subscribe({ signal: subscriptions.signal, sseMaxRetryAttempts: 1 });
   const skillTranslator = new OpenCodeEventTranslator();
   skillTranslator.bindSession(skillSession.id);
+  skillTranslator.beginTurn();
   const skillConsumed = (async () => {
     for await (const event of skillSubscription.stream) {
       skillEvents.push(event.type);

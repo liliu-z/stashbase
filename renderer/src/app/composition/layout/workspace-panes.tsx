@@ -28,8 +28,13 @@ import {
   type DocumentTabsRuntime,
   type NewTab,
 } from '@/features/documents/public';
-import { SourcePreparationStatus, type FolderIndexStatus } from '@/features/preparation/public';
-import { LocalComponentRecovery, AppearanceMenu, useAccountView } from '@/features/settings/public';
+import { type FolderIndexStatus } from '@/features/preparation/public';
+import {
+  LocalComponentRecovery,
+  AppearanceMenu,
+  useAccountView,
+  useAgentCreditOffer,
+} from '@/features/settings/public';
 import type { WorkspaceRuntime, WorkspaceSessionController } from '@/features/workspace/public';
 import { isExternalSource } from '@/shared/domain/external-source';
 import type { SourceReference } from '@/shared/domain/source-reference';
@@ -87,16 +92,15 @@ export function WorkspacePanes({
 }: WorkspacePanesProps) {
   const referencedPassages = useReferencedPassages(agent.runtime);
   const dependencies = useDependencies();
-  // Files dropped on the workspace open in place and go to the chat beside
-  // them; Files keeps the copy.
+  // Files dropped on Documents open in place; Files copies into the project;
+  // Chat (including its composer) attaches dropped files as context.
   const externalFiles = useExternalFiles({
-    agent: agent.runtime,
     documents,
     externalFiles: dependencies.documents.adapters.externalFiles,
-    onOpened: onShowDocuments,
     workspace,
   });
   const account = useAccountView();
+  const creditOffer = useAgentCreditOffer(dependencies.settings.agentRuntimeApi);
   // The transcript memoizes each message on these callbacks, so they change
   // only with what they close over, never with a streamed reply.
   const { locatePassage, open: openSource } = sources;
@@ -136,45 +140,52 @@ export function WorkspacePanes({
     [onReviewTurnChange, onShowDocuments],
   );
   return (
-    // The whole row opens a dropped desktop file, so it works before any
-    // document is open; the message box inside keeps attaching.
-    <DocumentDropZone
-      notice={externalFiles.notice}
-      onDropFiles={documents ? externalFiles.dropFiles : undefined}
-    >
-      <AgentDocumentWorkspace
-        chatPaneOpen={chatPaneOpen}
-        documentsShown={mode === 'documents'}
-        newTabOpen={newTab.open}
-        agent={
-          <AgentWorkspace
-            catalog={dependencies.agent.catalog}
-            accountSignedIn={account.account?.signedIn ?? false}
-            header={mode === 'documents'}
-            scheduledTasks={dependencies.agent.scheduledTasks}
-            onOpenAgentSettings={() => settings.openSettings('agents')}
-            onOpenAppSettings={() => settings.openSettings('general')}
-            onOpenExternal={openExternal}
-            loadSourceImage={loadSourceImage}
-            onOpenSource={openAgentSource}
-            onReprocess={onReprocess}
-            onReviewTurnChange={reviewTurnChange}
-            // The bundled runtime's only gate is the account, so the picker's
-            // row starts the same browser sign-in the sidebar's footer row does.
-            onSignIn={(signal) => (signal ? account.signInAndWait(signal) : account.signIn())}
-            runtime={agent.runtime}
-            settingsOpen={settings.open}
-          />
-        }
-        onPaneWidthChange={session.runtime.setAgentPaneWidth}
-        paneWidth={session.shell.agentPaneWidth}
-        runtime={documents}
-        document={
-          documents ? (
-            // The New tab's page lies over the document rather than replacing
-            // it, so the editors underneath keep their state for its close.
-            // `isolate` keeps the document's own layers, such as a table row's
-            // z-index, beneath the page instead of drawing through it.
+    <AgentDocumentWorkspace
+      chatPaneOpen={chatPaneOpen}
+      documentsShown={mode === 'documents'}
+      newTabOpen={newTab.open}
+      agent={
+        <AgentWorkspace
+          catalog={dependencies.agent.catalog}
+          accountSignedIn={account.account?.signedIn ?? false}
+          creditOffer={creditOffer}
+          header={mode === 'documents'}
+          shortcuts={
+            workspace && dependencies.agent.shortcuts && (mode !== 'documents' || chatPaneOpen)
+              ? {
+                  port: dependencies.agent.shortcuts,
+                  folder: workspace.scope.folder.path,
+                  generation: workspace.scope.generation,
+                }
+              : undefined
+          }
+          scheduledTasks={dependencies.agent.scheduledTasks}
+          onOpenAgentSettings={() => settings.openSettings('agents')}
+          onOpenAppSettings={() => settings.openSettings('general')}
+          onOpenExternal={openExternal}
+          loadSourceImage={loadSourceImage}
+          onOpenSource={openAgentSource}
+          onReprocess={onReprocess}
+          onReviewTurnChange={reviewTurnChange}
+          // The bundled runtime's only gate is the account, so the picker's
+          // row starts the same browser sign-in the sidebar's footer row does.
+          onSignIn={(signal) =>
+            signal ? account.signInAndWait(signal, 'agent') : account.signIn('agent')
+          }
+          runtime={agent.runtime}
+          settingsOpen={settings.open}
+        />
+      }
+      onPaneWidthChange={session.runtime.setAgentPaneWidth}
+      paneWidth={session.shell.agentPaneWidth}
+      runtime={documents}
+      document={
+        documents ? (
+          <DocumentDropZone notice={externalFiles.notice} onDropFiles={externalFiles.dropFiles}>
+            {/* The New tab's page lies over the document rather than replacing
+                  it, so the editors underneath keep their state for its close.
+                  `isolate` keeps the document's own layers, such as a table row's
+                  z-index, beneath the page instead of drawing through it. */}
             <div className="relative h-full">
               <div aria-hidden={newTab.open} className="isolate h-full" inert={newTab.open}>
                 <DocumentWorkspace
@@ -188,7 +199,9 @@ export function WorkspacePanes({
                   referencedPassages={referencedPassages}
                   onNavigate={sources.navigate}
                   onOpenExternal={dependencies.documents.openExternal}
-                  onOpenPrepared={onPrepare}
+                  onOpenPrepared={(source) => {
+                    if (!isExternalSource(source)) onPrepare(source);
+                  }}
                   onReveal={(source, signal) =>
                     isExternalSource(source)
                       ? dependencies.documents.adapters.externalFiles.reveal(source, signal)
@@ -198,31 +211,18 @@ export function WorkspacePanes({
                           signal,
                         )
                   }
-                  // An external file is never prepared, so it has no status row.
+                  // Internal PDF/DOCX text extraction stays silent above the
+                  // document body; only local component download recovery renders here.
                   renderPreparation={(source, format) =>
-                    isExternalSource(source) ? null : (
-                      <>
-                        {format === 'pdf' &&
-                          status?.folderPath === source.folderPath &&
-                          status.pendingConversions.includes(source.path) && (
-                            <LocalComponentRecovery
-                              port={dependencies.settings.localComponentApi}
-                            />
-                          )}
-                        <SourcePreparationStatus
-                          controlApi={dependencies.preparation.controlApi}
-                          format={format}
-                          source={source}
-                          status={status}
-                        />
-                      </>
-                    )
+                    !isExternalSource(source) &&
+                    format === 'pdf' &&
+                    status?.folderPath === source.folderPath &&
+                    status.pendingConversions.includes(source.path) ? (
+                      <LocalComponentRecovery port={dependencies.settings.localComponentApi} />
+                    ) : null
                   }
                   renderReadingControl={() => (
-                    <AppearanceMenu
-                      appearanceApi={dependencies.settings.appearanceApi}
-                      systemTextApi={dependencies.settings.systemTextApi}
-                    />
+                    <AppearanceMenu appearanceApi={dependencies.settings.appearanceApi} />
                   )}
                   folderReveal={
                     workspace
@@ -244,9 +244,9 @@ export function WorkspacePanes({
                 />
               )}
             </div>
-          ) : null
-        }
-      />
-    </DocumentDropZone>
+          </DocumentDropZone>
+        ) : null
+      }
+    />
   );
 }

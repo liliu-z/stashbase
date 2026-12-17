@@ -11,6 +11,11 @@ on:
         description: Existing version tag to release, for example v2.0.0
         required: true
         type: string
+      skip_upstream_audit:
+        description: Emergency escape hatch to bypass upstream CLI/external audit during a third-party outage
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   actions: read
@@ -52,8 +57,21 @@ jobs:
     with:
       tag: ${{ needs.select-tag.outputs.tag }}
 
+  upstream-audit:
+    needs: select-tag
+    if: needs.select-tag.outputs.tag != '' && inputs.skip_upstream_audit != true
+    permissions:
+      contents: read
+    uses: ./.github/workflows/upstream-audit.yml
+    secrets: inherit
+
   prepare-draft:
-    needs: [select-tag, release-ci-gate]
+    needs: [select-tag, release-ci-gate, upstream-audit]
+    if: >-
+      always() &&
+      needs.select-tag.outputs.tag != '' &&
+      needs.release-ci-gate.result == 'success' &&
+      (needs.upstream-audit.result == 'success' || needs.upstream-audit.result == 'skipped')
     runs-on: ubuntu-latest
     timeout-minutes: 10
     outputs:
@@ -192,7 +210,7 @@ jobs:
 
   publish-homebrew:
     needs: [prepare-draft, publish-release]
-    runs-on: macos-latest
+    runs-on: ubuntu-latest
     timeout-minutes: 10
     env:
       RELEASE_TAG: ${{ needs.prepare-draft.outputs.tag }}

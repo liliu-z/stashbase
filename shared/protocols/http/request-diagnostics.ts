@@ -7,9 +7,9 @@ export function validHttpRequestId(value: unknown): value is string {
 }
 
 const FEATURES = new Set(['account', 'agents', 'agent', 'project', 'upload', 'appearance', 'attach',
-  'files', 'folders', 'gallery', 'index-status', 'mcp', 'projects', 'search', 'sync',
+  'files', 'folders', 'templates', 'index-status', 'mcp', 'projects', 'search', 'sync',
   'terminal', 'keyword-search', 'local-components', 'turn-changes', 'updates', 'workspace-preferences',
-  'scheduled-tasks', 'telemetry', 'log', 'health']);
+  'prompt-shortcuts', 'scheduled-tasks', 'telemetry', 'log', 'health']);
 
 /** A client has no matched route template. Retain only known service names;
  * arbitrary path components, project names and queries never become metadata. */

@@ -97,11 +97,11 @@ test('project Agent choices persist in isolation, reject unregistered scopes, an
       assert.deepEqual(config.readAppConfigStrict().agentPreferences, [{scope:filesystemPath.absolute(nested),agent:'claude',models:{claude:'opus',codex:'writer'}}]);
       assert.equal((await (await fetch(url)).json()).defaultAgent, 'stashbase');
       assert.deepEqual((await (await fetch(url)).json()).defaultEfforts, { codex: 'high', claude: 'medium', antigravity: 'high' });
-      // Global default accessMode (Settings) and per-project accessMode persistence.
+      // Global default accessMode (Settings) stays isolated from per-project Composer updates.
       assert.equal((await fetch(url, { method:'PUT', headers:{'content-type':'application/json'}, body:JSON.stringify({defaultAccessMode:'turbo'}) })).status, 200);
       assert.equal((await (await fetch(url)).json()).defaultAccessMode, 'turbo');
       assert.equal((await fetch(url, { method:'PUT', headers:{'content-type':'application/json'}, body:JSON.stringify({scope:nested,agent:'claude',accessMode:'auto'}) })).status, 200);
-      assert.equal((await (await fetch(url)).json()).defaultAccessMode, 'auto');
+      assert.equal((await (await fetch(url)).json()).defaultAccessMode, 'turbo');
       assert.equal((await (await fetch(url)).json()).projects.find(entry => entry.scope === filesystemPath.absolute(nested)).accessMode, 'auto');
       // Legacy/unknown stored modes fall back to Auto without breaking config reads.
       config.writeAppConfigStrict({...config.readAppConfigStrict(), lastSelectedAccessMode: 'plan'});

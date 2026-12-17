@@ -483,4 +483,121 @@ describe('Document tabs runtime previews and history', () => {
     expect(runtime.activeSource()?.path).toBe('two.md');
     expect(visited()).toEqual(['plan.md', 'two.md', 'plan.md']);
   });
+
+  it('re-settles an earlier tab edited while a later tab is still saving during flush', async () => {
+    let releaseB!: () => void;
+    let bSaveStarted!: () => void;
+    const bSaving = new Promise<void>((resolve) => {
+      bSaveStarted = resolve;
+    });
+    const writes: Array<{ path: string; content: string }> = [];
+    let version = 0;
+    const api = sourceApi({
+      save: vi.fn<DocumentSourcePort['save']>(async (source, input) => {
+        writes.push({ path: source.path, content: input.content });
+        if (source.path === 'b.md') {
+          bSaveStarted();
+          await new Promise<void>((resolve) => {
+            releaseB = resolve;
+          });
+        }
+        return textSource({ content: input.content, version: `v${++version}` });
+      }),
+    });
+    const runtime = createDocumentTabsRuntime({
+      api,
+      createId: idFactory(),
+      createQueries: () => documentQueryScope(),
+      folderPath: '/project/notes',
+      generation: 1,
+    });
+    const a = await runtime.open({ folderPath: '/project/notes', path: 'a.md' });
+    const b = await runtime.open({ folderPath: '/project/notes', path: 'b.md' });
+    if (!a || !b) throw new Error('expected open documents');
+    a.reconcile(textSource({ content: 'a0', version: 'a0' }));
+    b.reconcile(textSource({ content: 'b0', version: 'b0' }));
+    a.change('a1');
+    b.change('b1');
+    await runtime.activate(a.scope.id);
+
+    const flushing = runtime.flush();
+    await bSaving;
+    // Edit active tab A after A's first save landed while B is still in flight.
+    a?.change('a2-latest');
+    releaseB();
+
+    expect(await flushing).toBe(true);
+    expect(writes).toEqual([
+      { path: 'a.md', content: 'a1' },
+      { path: 'b.md', content: 'b1' },
+      { path: 'a.md', content: 'a2-latest' },
+    ]);
+    expect(a?.store.getState().editor?.value).toBe('a2-latest');
+    expect(a?.store.getState().editor?.save.kind).toBe('saved');
+  });
+
+  it('locks documents after locked flush and restores editing on unlock or refusal', async () => {
+    const api = createApi();
+    const runtime = createDocumentTabsRuntime({
+      api,
+      createId: idFactory(),
+      createQueries: () => documentQueryScope(),
+      folderPath: '/project/notes',
+      generation: 1,
+    });
+    const doc = await runtime.open({ folderPath: '/project/notes', path: 'a.md' });
+    doc?.reconcile(textSource({ content: 'v0', version: 'v0' }));
+    doc?.change('v1');
+
+    expect(await runtime.flush({ lockOnSuccess: true })).toBe(true);
+    expect(doc?.store.getState().releasePending).toBe(true);
+    // Edits arriving between ACK and window teardown are blocked.
+    doc?.change('dropped-after-ack');
+    expect(doc?.store.getState().editor?.value).toBe('v1');
+
+    // Cancellation / timeout / update revocation restores editing.
+    runtime.unlockRelease();
+    expect(doc?.store.getState().releasePending).toBe(false);
+    doc?.change('v2-after-unlock');
+    expect(doc?.store.getState().editor?.value).toBe('v2-after-unlock');
+  });
+
+  it('refuses locked flush and keeps documents editable when saves fail or edits never stabilize', async () => {
+    let attempts = 0;
+    let docA: ReturnType<typeof runtime.getDocument> = null;
+    const api = sourceApi({
+      save: vi.fn<DocumentSourcePort['save']>(async (source, input) => {
+        attempts += 1;
+        if (source.path === 'b.md') {
+          // Continuously edit A while B is saving so multi-tab settlement never converges.
+          docA?.change(`keep-typing-${attempts}`);
+        }
+        return textSource({ content: input.content, version: `v${attempts}` });
+      }),
+    });
+    const runtime = createDocumentTabsRuntime({
+      api,
+      createId: idFactory(),
+      createQueries: () => documentQueryScope(),
+      folderPath: '/project/notes',
+      generation: 1,
+    });
+    docA = await runtime.open({ folderPath: '/project/notes', path: 'a.md' });
+    const docB = await runtime.open({ folderPath: '/project/notes', path: 'b.md' });
+    docA?.reconcile(textSource({ content: 'a0', version: 'a0' }));
+    docB?.reconcile(textSource({ content: 'b0', version: 'b0' }));
+    docA?.change('a-start');
+    docB?.change('b-start');
+    // Also edit B on every A save after the first so both tabs keep churning across passes.
+    const unsubA = docA?.store.subscribe((state) => {
+      if (state.editor?.save.kind === 'saved') docB?.change(`b-churn-${attempts}`);
+    });
+
+    expect(await runtime.flush({ lockOnSuccess: true })).toBe(false);
+    unsubA?.();
+    expect(docA?.store.getState().releasePending).toBe(false);
+    expect(docB?.store.getState().releasePending).toBe(false);
+    docA?.change('still-editable');
+    expect(docA?.store.getState().editor?.value).toBe('still-editable');
+  });
 });

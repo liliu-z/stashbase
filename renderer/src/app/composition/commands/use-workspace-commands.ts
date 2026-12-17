@@ -88,18 +88,22 @@ const DEFAULT_SECTION: SettingsSectionId = 'general';
 
 export function useWorkspaceCommands({
   documents,
+  dismissPreparationPause,
   hostFailure,
   project,
   preparation,
+  preparationPauseMessage,
   revisions,
   session,
   tabMenu,
   workspace,
 }: {
   documents: DocumentTabsRuntime | null;
+  dismissPreparationPause?: (() => void) | undefined;
   hostFailure: string | null;
   project: ProjectRegistrySnapshot | null;
   preparation: Pick<PreparationCommands, 'dismissFailure' | 'failure' | 'failureRequested'>;
+  preparationPauseMessage?: string | null | undefined;
   revisions: TurnReview;
   session: WorkspaceSessionController;
   /** A tab menu's failed copy or reveal, raised as a floating notice. */
@@ -146,9 +150,11 @@ export function useWorkspaceCommands({
   });
   const notices = useWorkspaceNotices({
     dismissPreparationFailure: preparation.dismissFailure,
+    dismissPreparationPause,
     dismissRevisionFailure: revisions.dismiss,
     hostFailure,
     preparationFailure: preparation.failure,
+    preparationPauseMessage,
     preparationRequested: preparation.failureRequested,
     revisionFailures: revisions.failures,
     tabMenuFailure: tabMenu?.failure,

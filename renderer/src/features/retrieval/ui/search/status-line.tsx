@@ -11,14 +11,24 @@ export function StatusLine({ children }: { children: string }) {
   );
 }
 
-/** A refused search, with the one recovery the reader has. */
-export function SearchFailure({ message, onRetry }: { message: string; onRetry: () => void }) {
+/** A refused search, with recovery when retrying can succeed. */
+export function SearchFailure({
+  message,
+  onRetry,
+}: {
+  message: string;
+  onRetry?: (() => void) | undefined;
+}) {
   return (
-    <div className="flex items-center justify-between gap-2 px-4 py-2">
-      <FailureLine tone="input">{message}</FailureLine>
-      <Button onClick={onRetry} size="compact" variant="tertiary">
-        Retry
-      </Button>
+    <div className="flex items-start justify-between gap-2 px-4 py-2">
+      <FailureLine className="min-w-0 flex-1 break-words" tone="input">
+        {message}
+      </FailureLine>
+      {onRetry && (
+        <Button className="shrink-0" onClick={onRetry} size="compact" variant="tertiary">
+          Retry
+        </Button>
+      )}
     </div>
   );
 }

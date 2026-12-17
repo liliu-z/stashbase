@@ -46,6 +46,7 @@ import '@/globals.css';
  *  any story or primitive here makes. */
 const BASE_RULES = { 'color-contrast': { enabled: false } } as const;
 const FOCUS_GUARDS = '[data-base-ui-focus-guard]';
+const PORTAL_ROOT = '[data-base-ui-portal]';
 
 /** `body`, not the document: page-level rules (document-title, html-has-lang)
  *  score the harness, not the story. */
@@ -61,7 +62,8 @@ const describeViolations = (results: axe.AxeResults): string[] =>
   );
 
 /**
- * Two passes, because `region` and the portals disagree about what a story is.
+ * Two passes when a Base UI portal is mounted, because `region` and portals
+ * disagree about what a story is.
  *
  * The first pass scores everything in the document — portalled popups very
  * much included, since a dropdown's rows are the story — under every rule but
@@ -70,12 +72,41 @@ const describeViolations = (results: axe.AxeResults): string[] =>
  * story frame is a `<main>` so ordinary story content is inside one, but WHERE
  * an overlay's portal lands relative to the page's landmarks is the composing
  * app's decision and not something a primitive's story can assert.
+ *
+ * When no portal is in the DOM, both contexts are identical, so one pass with
+ * `region` enabled runs the exact same checks in half the time.
  */
+let activeAxeRun: Promise<unknown> | null = null;
+
+async function runAxe(
+  context: ReturnType<typeof documentContext>,
+  options: axe.RunOptions,
+): Promise<axe.AxeResults> {
+  // Serialize only after a timed-out test leaves axe busy so later runs do not
+  // fail with "Axe is already running". Keep the normal path synchronous to the
+  // tick so story effects behave identically.
+  for (let prior = activeAxeRun; prior !== null; prior = activeAxeRun) {
+    await prior.catch(() => {});
+  }
+  const run = axe.run(context, options);
+  activeAxeRun = run;
+  try {
+    return await run;
+  } finally {
+    if (activeAxeRun === run) activeAxeRun = null;
+  }
+}
+
 async function documentViolations(): Promise<string[]> {
-  const everythingElse = await axe.run(documentContext([FOCUS_GUARDS]), {
+  // Only when a Base UI portal is mounted does `region` need a second pass excluding it.
+  const hasPortal = document.querySelector(PORTAL_ROOT) !== null; // dom-contract: Base UI portal
+  if (!hasPortal) {
+    return describeViolations(await runAxe(documentContext([FOCUS_GUARDS]), { rules: BASE_RULES }));
+  }
+  const everythingElse = await runAxe(documentContext([FOCUS_GUARDS]), {
     rules: { ...BASE_RULES, region: { enabled: false } },
   });
-  const landmarks = await axe.run(documentContext([FOCUS_GUARDS, '[data-base-ui-portal]']), {
+  const landmarks = await runAxe(documentContext([FOCUS_GUARDS, PORTAL_ROOT]), {
     runOnly: ['region'],
   });
   return [...describeViolations(everythingElse), ...describeViolations(landmarks)];

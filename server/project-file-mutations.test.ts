@@ -21,7 +21,6 @@ test('MCP project mutations work outside an active folder and enforce versions',
   const originalEnv = new Map(isolatedEnvNames.map((name) => [name, process.env[name]]));
   let clearCurrentFolder: (() => void) | undefined;
   let closeStateDb: (() => void) | undefined;
-  let closeIndexer: (() => Promise<void>) | undefined;
   let server: HttpServer | undefined;
 
   t.after(async () => {
@@ -29,7 +28,6 @@ test('MCP project mutations work outside an active folder and enforce versions',
       await new Promise<void>((resolve) => server?.close(() => resolve()));
     }
     clearCurrentFolder?.();
-    await closeIndexer?.();
     closeStateDb?.();
     for (const [name, value] of originalEnv) {
       if (value === undefined) delete process.env[name];
@@ -63,7 +61,6 @@ test('MCP project mutations work outside an active folder and enforce versions',
   ]);
   clearCurrentFolder = folder.clearCurrentFolder;
   closeStateDb = stateDb.closeStateDb;
-  closeIndexer = () => state.indexer.close();
   const { telemetry } = await import('./telemetry.ts');
   const fileEvents: TelemetryEvent[] = [];
   t.mock.method(telemetry, 'scoped', () => (event: TelemetryEvent) => { fileEvents.push(event); });
@@ -73,7 +70,6 @@ test('MCP project mutations work outside an active folder and enforce versions',
   const target = path.join(root, 'Archive', 'Note.md');
   fs.mkdirSync(root, { recursive: true });
   await folder.openProjectFolder(root);
-  await state.bindIndexerForFolder(root);
   folder.clearCurrentFolder();
   assert.equal(folder.getCurrentFolder(), null);
 
@@ -217,12 +213,39 @@ $$`;
       : `before ${literalReplacement} after`);
   }
 
+  // Without baseVersion or explicit overwrite=true, write_file refuses to silently
+  // replace an existing file with different content.
+  await assert.rejects(
+    callTool(base, token, 'write_file', {
+      path: source,
+      content: 'silent overwrite attempt',
+    }),
+    /409|FILE_EXISTS/,
+  );
+  assert.equal(fs.readFileSync(source, 'utf8'), 'version one');
+
   const updated = await callTool(base, token, 'write_file', {
     path: source,
     content: 'version two',
     baseVersion: created.version,
   });
   assert.ok(updated.version);
+
+  // Explicit overwrite=true replaces an existing file without baseVersion.
+  const forcedPath = path.join(root, 'Drafts', 'Forced.md');
+  await callTool(base, token, 'write_file', { path: forcedPath, content: 'initial' });
+  await assert.rejects(
+    callTool(base, token, 'write_file', { path: forcedPath, content: 'replaced' }),
+    /409|FILE_EXISTS/,
+  );
+  const forced = await callTool<{ version: string; changed: boolean }>(base, token, 'write_file', {
+    path: forcedPath,
+    content: 'replaced',
+    overwrite: true,
+  });
+  assert.equal(forced.changed, true);
+  assert.equal(fs.readFileSync(forcedPath, 'utf8'), 'replaced');
+  await callTool(base, token, 'delete_file', { path: forcedPath });
   const exact = await callTool<{ mode: string; hits: { content?: string; fileName?: string }[] }>(
     base,
     token,
@@ -270,9 +293,13 @@ $$`;
   assert.equal(fs.existsSync(source), false);
   assert.equal(fs.readFileSync(target, 'utf8'), 'version three');
 
-  const deleted = await callTool(base, token, 'delete_file', { path: target });
+  const lower = path.join(root, 'Archive', 'note.md');
+  await callTool(base, token, 'move_file', { path: target, new_path: lower });
+  assert.deepEqual(fs.readdirSync(path.dirname(lower)).filter(name => name.toLowerCase() === 'note.md'), ['note.md']);
+  assert.equal(fs.readFileSync(lower, 'utf8'), 'version three');
+  const deleted = await callTool(base, token, 'delete_file', { path: lower });
   assert.equal(deleted.alreadyGone, false);
-  assert.equal(fs.existsSync(target), false);
+  assert.equal(fs.existsSync(lower), false);
 
   const jsonSource = path.join(root, 'Data', 'config.JSON');
   const jsonTarget = path.join(root, 'Archive', 'config.JSON');
@@ -301,6 +328,46 @@ $$`;
   assert.equal(fs.readFileSync(jsonTarget, 'utf8').includes('"z": 2'), true);
   await callTool(base, token, 'delete_file', { path: jsonTarget });
   assert.equal(fs.existsSync(jsonTarget), false);
+
+  // Existing UTF-8 HTML/HTM files preserve BOM and CRLF on whole-file writes and edits,
+  // while newly created HTML files keep the exact bytes written.
+  for (const ext of ['html', 'htm']) {
+    const htmlPath = path.join(root, `page.${ext}`);
+    const initialHtml = '\uFEFF<!doctype html>\r\n<html>\r\n<body>Old</body>\r\n</html>\r\n';
+    fs.writeFileSync(htmlPath, initialHtml, 'utf8');
+    const htmlRead = await callTool<{ content: string; version: string }>(base, token, 'read_file', { path: htmlPath });
+    const rewritten = await callTool<{ version: string; changed: boolean }>(base, token, 'write_file', {
+      path: htmlPath,
+      content: '<!doctype html>\n<html>\n<body>Updated</body>\n</html>\n',
+      baseVersion: htmlRead.version,
+    });
+    assert.equal(rewritten.changed, true);
+    assert.ok(rewritten.version);
+    assert.equal(
+      fs.readFileSync(htmlPath, 'utf8'),
+      '\uFEFF<!doctype html>\r\n<html>\r\n<body>Updated</body>\r\n</html>\r\n',
+    );
+    const editedHtml = await callTool<{ replacements: number; version: string }>(base, token, 'edit_file', {
+      path: htmlPath,
+      old_text: 'Updated',
+      new_text: 'Edited',
+      baseVersion: rewritten.version,
+    });
+    assert.equal(editedHtml.replacements, 1);
+    assert.equal(
+      fs.readFileSync(htmlPath, 'utf8'),
+      '\uFEFF<!doctype html>\r\n<html>\r\n<body>Edited</body>\r\n</html>\r\n',
+    );
+    await assert.rejects(
+      callTool(base, token, 'write_file', { path: htmlPath, content: '<p>stale</p>', baseVersion: htmlRead.version }),
+      /409|FILE_CHANGED/,
+    );
+    await callTool(base, token, 'delete_file', { path: htmlPath });
+  }
+  const freshHtmlPath = path.join(root, 'fresh.html');
+  await callTool(base, token, 'write_file', { path: freshHtmlPath, content: '<p>fresh</p>\n' });
+  assert.equal(fs.readFileSync(freshHtmlPath, 'utf8'), '<p>fresh</p>\n');
+  await callTool(base, token, 'delete_file', { path: freshHtmlPath });
 
   const textSource = path.join(root, 'Plain', 'README.TXT');
   const textTarget = path.join(root, 'Archive', 'README.TXT');
@@ -441,8 +508,7 @@ $$`;
 
   const legacyText = path.join(root, 'Legacy', 'newsletter.txt');
   fs.writeFileSync(legacyText, Buffer.from('\ufeffSoirée', 'utf16le'));
-  const { syncIndex } = await import('./sync.ts');
-  const sync = await syncIndex(state.indexer, root);
+  const sync = await state.syncFolderNow(root);
   assert.deepEqual(sync.failed, []);
   for (const [query, file] of [['café', legacyHtml], ['Soirée', legacyText]] as const) {
     const search = await callTool<{ hits: { content?: string; fileName?: string }[] }>(
@@ -534,5 +600,107 @@ $$`;
   const movedHiddenAudio = await projectMutations.moveProjectFile(hiddenAudioSource, hiddenAudioTarget);
   assert.equal(movedHiddenAudio.indexWarning, undefined);
   assert.equal(fs.existsSync(hiddenAudioTarget), true);
+
+  await t.test('edit_file matches multi-line LF excerpts against CRLF and CR files while preserving source line endings', async () => {
+    const crlfPath = path.join(root, 'Drafts', 'crlf-multiline.md');
+    fs.writeFileSync(crlfPath, '\uFEFF# Title\r\n\r\nalpha\r\nbeta\r\nalpha\r\nbeta\r\n', 'utf8');
+    const initial = await callTool<{ version: string }>(base, token, 'read_file', { path: crlfPath });
+    await assert.rejects(
+      callTool(base, token, 'edit_file', {
+        path: crlfPath,
+        old_text: 'alpha\nbeta',
+        new_text: 'ALPHA\nbeta',
+        baseVersion: initial.version,
+      }),
+      /EDIT_AMBIGUOUS/,
+    );
+    const replacedAll = await callTool<{ replacements: number; version: string }>(base, token, 'edit_file', {
+      path: crlfPath,
+      old_text: 'alpha\nbeta',
+      new_text: 'ALPHA\nbeta',
+      replace_all: true,
+      baseVersion: initial.version,
+    });
+    assert.equal(replacedAll.replacements, 2);
+    assert.equal(
+      fs.readFileSync(crlfPath, 'utf8'),
+      '\uFEFF# Title\r\n\r\nALPHA\r\nbeta\r\nALPHA\r\nbeta\r\n',
+    );
+    const single = await callTool<{ replacements: number }>(base, token, 'edit_file', {
+      path: crlfPath,
+      old_text: '# Title\n\nALPHA\nbeta',
+      new_text: '# Title\n\ngamma\ndelta',
+      baseVersion: replacedAll.version,
+    });
+    assert.equal(single.replacements, 1);
+    assert.equal(
+      fs.readFileSync(crlfPath, 'utf8'),
+      '\uFEFF# Title\r\n\r\ngamma\r\ndelta\r\nALPHA\r\nbeta\r\n',
+    );
+
+    const crPath = path.join(root, 'Drafts', 'cr-multiline.txt');
+    fs.writeFileSync(crPath, 'first\rsecond\rthird\r', 'utf8');
+    const crRead = await callTool<{ version: string }>(base, token, 'read_file', { path: crPath });
+    const crEdited = await callTool<{ replacements: number }>(base, token, 'edit_file', {
+      path: crPath,
+      old_text: 'first\nsecond',
+      new_text: 'FIRST\nsecond',
+      baseVersion: crRead.version,
+    });
+    assert.equal(crEdited.replacements, 1);
+    assert.equal(fs.readFileSync(crPath, 'utf8'), 'FIRST\rsecond\rthird\r');
+
+    const csvPath = path.join(root, 'Drafts', 'quoted-cell.csv');
+    fs.writeFileSync(csvPath, 'a,b\r\n"cell1\ncell2",1\r\n"other1\nother2",2\r\n', 'utf8');
+    const csvRead = await callTool<{ version: string }>(base, token, 'read_file', { path: csvPath });
+    const csvEdited = await callTool<{ replacements: number }>(base, token, 'edit_file', {
+      path: csvPath,
+      old_text: 'a,b\n"cell1\ncell2",1',
+      new_text: 'a,b\n"cell1\ncell2 edited",1',
+      baseVersion: csvRead.version,
+    });
+    assert.equal(csvEdited.replacements, 1);
+    assert.equal(
+      fs.readFileSync(csvPath, 'utf8'),
+      'a,b\r\n"cell1\ncell2 edited",1\r\n"other1\nother2",2\r\n',
+    );
+
+    const lfPath = path.join(root, 'Drafts', 'lf-multiline.md');
+    fs.writeFileSync(lfPath, 'one\ntwo\nthree\n', 'utf8');
+    const lfRead = await callTool<{ version: string }>(base, token, 'read_file', { path: lfPath });
+    const lfEdited = await callTool<{ replacements: number }>(base, token, 'edit_file', {
+      path: lfPath,
+      old_text: 'one\r\ntwo',
+      new_text: 'ONE\r\ntwo',
+      baseVersion: lfRead.version,
+    });
+    assert.equal(lfEdited.replacements, 1);
+    assert.equal(fs.readFileSync(lfPath, 'utf8'), 'ONE\ntwo\nthree\n');
+
+    const mixedPath = path.join(root, 'Drafts', 'mixed-literal-first.csv');
+    fs.writeFileSync(mixedPath, 'col\r\n"x\ny"\r\n"x\r\ny"\r\n', 'utf8');
+    const mixedRead = await callTool<{ version: string }>(base, token, 'read_file', { path: mixedPath });
+    const mixedEdited = await callTool<{ replacements: number }>(base, token, 'edit_file', {
+      path: mixedPath,
+      old_text: '"x\ny"',
+      new_text: '"x\nY"',
+      baseVersion: mixedRead.version,
+    });
+    assert.equal(mixedEdited.replacements, 1);
+    assert.equal(fs.readFileSync(mixedPath, 'utf8'), 'col\r\n"x\nY"\r\n"x\r\ny"\r\n');
+
+    const leadingLfPath = path.join(root, 'Drafts', 'crlf-leading-lf.md');
+    fs.writeFileSync(leadingLfPath, '# Notes\r\nTODO\r\nKeep\r\n', 'utf8');
+    const leadingLfRead = await callTool<{ version: string }>(base, token, 'read_file', { path: leadingLfPath });
+    const leadingLfEdited = await callTool<{ replacements: number }>(base, token, 'edit_file', {
+      path: leadingLfPath,
+      old_text: '\nTODO',
+      new_text: '',
+      baseVersion: leadingLfRead.version,
+    });
+    assert.equal(leadingLfEdited.replacements, 1);
+    assert.equal(fs.readFileSync(leadingLfPath, 'utf8'), '# Notes\r\nKeep\r\n');
+  });
+
   assert.equal(folder.getCurrentFolder(), null);
 });

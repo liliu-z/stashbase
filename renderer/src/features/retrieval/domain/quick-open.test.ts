@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vite-plus/test';
 import {
   quickOpenNavigationIntent,
   rankQuickOpenSources,
+  retrievalAccessFor,
   type QuickOpenSource,
 } from './quick-open';
 
@@ -70,5 +71,15 @@ describe('Quick Open ranking', () => {
       type: 'reveal-source',
       source: { folderPath: '/project/notes', path: 'two/report.bin' },
     });
+  });
+
+  it('marks XLSX, ODS, CSV, and TSV as searchable while keeping ordinary generic files and lock files excluded', () => {
+    expect(retrievalAccessFor('generic', 'tables/model.xlsx')).toBe('included');
+    expect(retrievalAccessFor('generic', 'tables/spareparts.ods')).toBe('included');
+    expect(retrievalAccessFor('csv', 'tables/clients.csv')).toBe('included');
+    expect(retrievalAccessFor('csv', 'tables/rates.tsv')).toBe('included');
+    expect(retrievalAccessFor('generic', 'tables/~$model.xlsx')).toBe('excluded');
+    expect(retrievalAccessFor('generic', 'src/index.ts')).toBe('excluded');
+    expect(retrievalAccessFor('audio', 'clips/interview.mp3')).toBe('excluded');
   });
 });

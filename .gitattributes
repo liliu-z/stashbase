@@ -9,3 +9,11 @@
 *.ico binary
 *.icns binary
 *.pdf binary
+*.xlsx binary
+*.ods binary
+*.docx binary
+*.pptx binary
+# Preserve original export line endings and any BOM in the manual fixtures.
+scripts/fixtures/manual-test/template/project-a/notes.html -text
+scripts/fixtures/manual-test/template/project-a/sources/fees-nl.csv -text whitespace=cr-at-eol
+scripts/fixtures/manual-test/template/project-b/sources/walkthrough-rough.srt -text whitespace=cr-at-eol

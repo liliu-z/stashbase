@@ -247,4 +247,118 @@ describe('useAgentRuntimes', () => {
     await waitFor(() => expect(view.result.current.busy('claude')).toBe(false));
     expect(view.result.current.failure('codex')?.message).toBe(failureMessage('unavailable'));
   });
+
+  it('does not let a stale response for one runtime overwrite a newer running state on another or stop polling', async () => {
+    const claudeIdle = codex({ id: 'claude', label: 'Claude', preparation: { kind: 'idle' } });
+    const claudeReady = codex({ id: 'claude', label: 'Claude', preparation: { kind: 'ready' } });
+    const codexIdle = codex({ preparation: { kind: 'idle' } });
+    const codexInstalling = codex({
+      preparation: { kind: 'running', note: null, stage: 'install' },
+    });
+    const codexReady = codex({ preparation: { kind: 'ready' } });
+
+    let listCalls = 0;
+    const listAgents = vi.fn(async () => {
+      listCalls += 1;
+      if (listCalls === 1) return catalog([claudeIdle, codexIdle]);
+      return catalog([claudeReady, codexReady]);
+    });
+
+    let resolveClaude!: (value: AgentCatalog) => void;
+    let resolveCodex!: (value: AgentCatalog) => void;
+    const prepareAgent = vi.fn<AgentRuntimePort['prepareAgent']>(async (id) => {
+      if (id === 'claude') {
+        return await new Promise<AgentCatalog>((resolve) => {
+          resolveClaude = resolve;
+        });
+      }
+      return await new Promise<AgentCatalog>((resolve) => {
+        resolveCodex = resolve;
+      });
+    });
+
+    const { view } = await mount(agentRuntimePort({ listAgents, prepareAgent }));
+
+    act(() => view.result.current.install('claude'));
+    act(() => view.result.current.install('codex'));
+    await waitFor(() => expect(resolveClaude).toBeDefined());
+    await waitFor(() => expect(resolveCodex).toBeDefined());
+
+    // Newer Codex response lands first showing Codex installing.
+    act(() => resolveCodex(catalog([claudeIdle, codexInstalling])));
+    await waitFor(() =>
+      expect(
+        view.result.current.catalog.runtimes.find((r) => r.id === 'codex')?.preparation.kind,
+      ).toBe('running'),
+    );
+
+    // Older Claude response lands afterwards with stale codex: idle.
+    act(() => resolveClaude(catalog([claudeReady, codexIdle])));
+    await waitFor(() =>
+      expect(
+        view.result.current.catalog.runtimes.find((r) => r.id === 'claude')?.preparation.kind,
+      ).toBe('ready'),
+    );
+
+    // Codex must remain running and continue polling until settled.
+    expect(
+      view.result.current.catalog.runtimes.find((r) => r.id === 'codex')?.preparation.kind,
+    ).toBe('running');
+    await waitFor(() => expect(listAgents.mock.calls.length).toBeGreaterThanOrEqual(2), {
+      timeout: 2000,
+    });
+    await waitFor(() =>
+      expect(
+        view.result.current.catalog.runtimes.find((r) => r.id === 'codex')?.preparation.kind,
+      ).toBe('ready'),
+    );
+  });
+
+  it('ignores out-of-order responses from an older action on the same runtime and writes nothing after unmount', async () => {
+    const codexIdle = codex({ preparation: { kind: 'idle' } });
+    const codexSigningIn = codex({
+      preparation: { kind: 'running', note: null, stage: 'authenticate' },
+    });
+    let resolveLogin!: (value: AgentCatalog) => void;
+    let resolveStop!: (value: AgentCatalog) => void;
+    const prepareAgent = vi.fn<AgentRuntimePort['prepareAgent']>(async (_id, action) => {
+      if (action === 'login') {
+        return await new Promise<AgentCatalog>((resolve) => {
+          resolveLogin = resolve;
+        });
+      }
+      return await new Promise<AgentCatalog>((resolve) => {
+        resolveStop = resolve;
+      });
+    });
+
+    const { queryClient, view } = await mount(
+      agentRuntimePort({
+        listAgents: vi.fn(async () => catalog([codexIdle])),
+        prepareAgent,
+      }),
+    );
+
+    act(() => view.result.current.login('codex'));
+    await waitFor(() => expect(resolveLogin).toBeDefined());
+    act(() => view.result.current.stop('codex'));
+    await waitFor(() => expect(resolveStop).toBeDefined());
+
+    // Stop finishes first; stale login finishes later and must not regress Codex to running.
+    act(() => resolveStop(catalog([codexIdle])));
+    await waitFor(() => expect(view.result.current.busy('codex')).toBe(false));
+    act(() => resolveLogin(catalog([codexSigningIn])));
+    await Promise.resolve();
+    expect(
+      view.result.current.catalog.runtimes.find((r) => r.id === 'codex')?.preparation.kind,
+    ).toBe('idle');
+
+    // Unmounting cancels pending commands and prevents late cache writes.
+    act(() => view.result.current.login('codex'));
+    view.unmount();
+    act(() => resolveLogin(catalog([codexSigningIn])));
+    await Promise.resolve();
+    const cached = queryClient.getQueryData<AgentCatalog>(settingsQueryKeys.agentCatalog);
+    expect(cached?.runtimes.find((r) => r.id === 'codex')?.preparation.kind).toBe('idle');
+  });
 });

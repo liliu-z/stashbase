@@ -238,4 +238,113 @@ describe('workspace Quick Open composition', () => {
     );
     expect(documents.openSources()).toHaveLength(1);
   });
+
+  it('shows XLSX, ODS, CSV, and TSV as searchable while keeping ordinary code files marked excluded', async () => {
+    const queryClient = createTestQueryClient();
+    const filesApi: WorkspaceAdapters['files'] = {
+      load: vi.fn<WorkspaceAdapters['files']['load']>(async () => ({
+        files: [
+          {
+            availability: 'available',
+            format: 'generic',
+            kind: 'regular',
+            path: 'tables/model.xlsx',
+            size: 10,
+          },
+          {
+            availability: 'available',
+            format: 'generic',
+            kind: 'regular',
+            path: 'tables/sheet.ods',
+            size: 10,
+          },
+          {
+            availability: 'available',
+            format: 'csv',
+            kind: 'regular',
+            path: 'tables/data.csv',
+            size: 10,
+          },
+          {
+            availability: 'available',
+            format: 'csv',
+            kind: 'regular',
+            path: 'tables/data.tsv',
+            size: 10,
+          },
+          {
+            availability: 'available',
+            format: 'generic',
+            kind: 'regular',
+            path: 'src/app.ts',
+            size: 10,
+          },
+        ],
+        folderName: 'Notes',
+        folders: [],
+        showHiddenFiles: false,
+      })),
+      createEntry: vi.fn(),
+      createInteractiveNote: vi.fn(),
+      deleteEntry: vi.fn(),
+      moveEntry: vi.fn(),
+      renameEntry: vi.fn(),
+      reveal: vi.fn(async () => undefined),
+    };
+    const sourceApi: DocumentAdapters['source'] = {
+      load: vi.fn(() => new Promise<never>(() => undefined)),
+      overwrite: vi.fn(),
+      save: vi.fn(),
+    };
+    workspace = createWorkspaceRuntime({
+      folder: { name: 'Notes', path: '/project/notes' },
+      generation: 1,
+      queries: {
+        cancel: () => queryClient.cancelQueries(),
+        remove: () => queryClient.removeQueries(),
+      },
+    });
+    documents = createDocumentTabsRuntime({
+      api: sourceApi,
+      createId: () => 'opened-tab',
+      createQueries: () => ({
+        cancel: vi.fn(async () => undefined),
+        remove: vi.fn(),
+        replaceSource: vi.fn(),
+      }),
+      folderPath: '/project/notes',
+      generation: 1,
+    });
+
+    const base = appDependencies();
+    render(
+      <QueryClientProvider client={queryClient}>
+        <DependencyProvider
+          dependencies={{
+            ...base,
+            workspace: {
+              ...base.workspace,
+              adapters: { ...base.workspace.adapters, files: filesApi },
+              revealLabel: 'Show in file manager',
+            },
+          }}
+        >
+          <WorkspaceQuickOpen documents={documents} onClose={vi.fn()} open workspace={workspace} />
+        </DependencyProvider>
+      </QueryClientProvider>,
+    );
+
+    const xlsxOption = await screen.findByRole('option', { name: 'model.xlsx, tables' });
+    const odsOption = await screen.findByRole('option', { name: 'sheet.ods, tables' });
+    const csvOption = await screen.findByRole('option', { name: 'data.csv, tables' });
+    const tsvOption = await screen.findByRole('option', { name: 'data.tsv, tables' });
+    const tsOption = await screen.findByRole('option', {
+      name: 'app.ts, src, excluded from Search and automatic Chat context',
+    });
+
+    for (const option of [xlsxOption, odsOption, csvOption, tsvOption]) {
+      expect(option.textContent).not.toContain('Not in Search or Chat');
+    }
+    expect(tsOption.textContent).toContain('Not in Search or Chat');
+  });
 });

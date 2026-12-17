@@ -5,11 +5,12 @@
  * instead of trusting a path typed minutes ago.
  */
 import {
-  isRetrievableViewerFormat,
   VIEWABLE_FILE_EXTENSION_ALTERNATION,
   viewerFormatOfPath,
   type ViewerFormat,
 } from '@/contracts/file-formats';
+import { matchFilePath } from '@/contracts/file-match';
+import { findMentionTokenRuns, removeMentionToken } from '@/contracts/mention-tokens';
 import type { AgentScope } from '@/features/agent/domain/session';
 import { isExternalSource } from '@/shared/domain/external-source';
 import { PASSAGE_QUOTE_LIMIT } from '@/shared/domain/passage';
@@ -33,9 +34,6 @@ export type AgentContextItem =
       format: ViewerFormat;
       /** Conversion version seen when the item was bound; null when unknown. */
       boundVersion: number | null;
-      /** Bound by dropping the file on the document pane rather than by the
-       *  reader's own choice here, so it leaves the draft with the file's tab. */
-      dropped?: true | undefined;
     }
   | {
       kind: 'passage';
@@ -143,59 +141,75 @@ export interface MentionSuggestion {
   format?: ViewerFormat;
 }
 
-function normalizeMentionText(value: string): string {
-  return value
-    .normalize('NFKD')
-    .toLowerCase()
-    .replace(/[\p{M}\p{P}\p{Z}]+/gu, '');
-}
-
-function mentionScore(path: string, query: string): number | null {
-  if (!query) return 5;
-  const fileName = normalizeMentionText(basePathName(path));
-  const lowerPath = normalizeMentionText(path);
-  if (fileName === query) return 0;
-  if (fileName.startsWith(query)) return 1;
-  if (fileName.includes(query)) return 2;
-  if (lowerPath.startsWith(query)) return 3;
-  if (lowerPath.includes(query)) return 4;
-  return null;
+function mentionTier(path: string, query: string): number | null {
+  if (!query.trim()) return 6;
+  return matchFilePath(path, query)?.tier ?? null;
 }
 
 function comparePaths(a: string, b: string): number {
   return a < b ? -1 : a > b ? 1 : 0;
 }
 
+function parentDirectory(filePath: string): string {
+  const slash = filePath.lastIndexOf('/');
+  return slash < 0 ? '' : filePath.slice(0, slash);
+}
+
+function pathDepth(filePath: string): number {
+  let depth = 0;
+  for (let i = 0; i < filePath.length; i += 1) {
+    if (filePath[i] === '/') depth += 1;
+  }
+  return depth;
+}
+
+const ARCHIVE_SEGMENT_RE = /(?:^|\/)(?:archive|archived|old|backup|backups)(?:\/|$)/iu;
+
 /** Rank the scope item a person is most likely typing and keep ties stable.
- *  A document already open beside the chat wins an otherwise equal score, so
- *  an empty `@` leads with what the user is looking at. */
+ *  A document already open beside the chat wins an otherwise equal score;
+ *  among equal-length basenames, siblings of the active document and root files
+ *  outrank deeper or archived copies so `draft.md` leads over `archive/draft.md`. */
 export function rankMentionSuggestions(
   listing: AgentScopeListing | null,
   query: string,
   openPaths: readonly string[] = [],
   limit = 8,
+  activePath?: string | null,
 ): MentionSuggestion[] {
   if (!listing) return [];
   const open = new Set(openPaths);
-  const needle = normalizeMentionText(query);
+  const activeDir = activePath ? parentDirectory(activePath) : null;
   const suggestions: MentionSuggestion[] = [
-    ...listing.files
-      .filter((file) => isRetrievableViewerFormat(file.format))
-      .map((file) => ({ format: file.format, kind: 'file' as const, path: file.path })),
+    ...listing.files.map((file) => ({
+      format: file.format,
+      kind: 'file' as const,
+      path: file.path,
+    })),
     ...listing.folders.map((path) => ({ kind: 'folder' as const, path })),
   ];
   const ranked = suggestions
-    .map((suggestion) => ({ score: mentionScore(suggestion.path, needle), suggestion }))
+    .map((suggestion) => ({ score: mentionTier(suggestion.path, query), suggestion }))
     .filter(
       (candidate): candidate is { score: number; suggestion: MentionSuggestion } =>
         candidate.score !== null,
     );
   const openRank = (suggestion: MentionSuggestion) => (open.has(suggestion.path) ? 0 : 1);
+  const localityRank = (suggestion: MentionSuggestion) => {
+    const dir = parentDirectory(suggestion.path);
+    if (activeDir !== null && dir === activeDir) return 0;
+    if (dir === '') return 1;
+    return 2;
+  };
+  const archiveRank = (suggestion: MentionSuggestion) =>
+    ARCHIVE_SEGMENT_RE.test(parentDirectory(suggestion.path)) ? 1 : 0;
   ranked.sort(
     (a, b) =>
       a.score - b.score ||
       openRank(a.suggestion) - openRank(b.suggestion) ||
       basePathName(a.suggestion.path).length - basePathName(b.suggestion.path).length ||
+      localityRank(a.suggestion) - localityRank(b.suggestion) ||
+      pathDepth(a.suggestion.path) - pathDepth(b.suggestion.path) ||
+      archiveRank(a.suggestion) - archiveRank(b.suggestion) ||
       comparePaths(a.suggestion.path, b.suggestion.path),
   );
   return ranked.slice(0, limit).map((candidate) => candidate.suggestion);
@@ -211,13 +225,10 @@ export interface MentionQuery {
   query: string;
 }
 
-function escapeRegExp(value: string): string {
-  return value.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&');
-}
+export { findMentionTokenRuns };
 
 export function removeMentionText(text: string, path: string): string {
-  const run = new RegExp(`(^|\\s)@${escapeRegExp(path)}(?=$|\\s)( ?)`, 'gu');
-  return text.replace(run, (_raw, lead: string, space: string) => (space ? lead : ''));
+  return removeMentionToken(text, path);
 }
 
 // Validation
@@ -299,7 +310,7 @@ function validateItem(item: AgentContextItem, environment: ContextEnvironment): 
       return {
         item,
         key,
-        reason: 'Preparation failed; the agent gets the source only.',
+        reason: 'Searchable text unavailable; the agent will read the original file.',
         status: 'failed',
       };
     case 'blocked':

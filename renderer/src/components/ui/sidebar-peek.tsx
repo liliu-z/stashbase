@@ -150,7 +150,7 @@ export function SidebarPeek({ shellRef, side, variant, width, children }: Sideba
                 : variant === 'floating'
                   ? 'right-2'
                   : 'right-0',
-              shape.container,
+              shape.card,
               surfaceClasses(floatingLevel, 3),
             )}
             style={{ width: `calc(${width} - ${variant === 'floating' ? '1rem' : '0.5rem'})` }}

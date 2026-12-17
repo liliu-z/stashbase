@@ -1,4 +1,12 @@
+/**
+ * Domain types and matching/navigation helpers for direct keyword search
+ * across a single project's files and content.
+ */
+import { rankFilePaths } from '@/contracts/file-match';
 import type { SourceReference } from '@/shared/domain/source-reference';
+
+/** Maximum trimmed query length accepted by keyword search. */
+export const MAX_EXACT_SEARCH_QUERY_CHARS = 4096;
 
 export interface ExactSearchRange {
   readonly end: number;
@@ -8,6 +16,8 @@ export interface ExactSearchRange {
 export interface ExactSearchMatch {
   readonly line: number;
   readonly pdfPage?: number;
+  readonly sheet?: string;
+  readonly column?: number;
   readonly ranges: readonly ExactSearchRange[];
   readonly text: string;
 }
@@ -21,6 +31,7 @@ export interface ExactSearchFile {
 
 export interface ExactSearchResult {
   readonly files: readonly ExactSearchFile[];
+  readonly skippedUnpreparedCount?: number;
   readonly totalMatches: number;
   readonly truncated: boolean;
 }
@@ -32,24 +43,35 @@ export interface ExactSearchRequest {
   readonly wholeWord: boolean;
 }
 
-export interface SearchNavigationIntent {
+export interface ExactSearchNavigationIntent {
   readonly source: SourceReference;
   readonly target: {
     readonly caseSensitive: boolean;
     readonly line: number;
     readonly occurrenceIndex: number;
+    readonly pageOccurrenceIndex?: number;
     readonly pdfPage?: number;
     readonly query: string;
+    readonly sheet?: string;
+    readonly column?: number;
     readonly wholeWord: boolean;
   };
   readonly type: 'open-search-source';
 }
+
+interface FileSearchNavigationIntent {
+  readonly source: SourceReference;
+  readonly type: 'open-search-file';
+}
+
+export type SearchNavigationIntent = ExactSearchNavigationIntent | FileSearchNavigationIntent;
 
 export interface ExactSearchOccurrence {
   readonly file: ExactSearchFile;
   readonly id: string;
   readonly match: ExactSearchMatch;
   readonly occurrenceIndex: number;
+  readonly pageOccurrenceIndex?: number;
   readonly range: ExactSearchRange;
 }
 
@@ -65,28 +87,43 @@ export function exactSearchFileId(source: SourceReference): string {
 
 export function exactSearchOccurrences(file: ExactSearchFile): ExactSearchOccurrence[] {
   let occurrenceIndex = 0;
+  const byPage = new Map<number, number>();
   return file.matches.flatMap((match, matchIndex) =>
-    match.ranges.map((range, rangeIndex) => ({
-      file,
-      id: `${file.id}\u0000${matchIndex}\u0000${rangeIndex}`,
-      match,
-      occurrenceIndex: occurrenceIndex++,
-      range,
-    })),
+    match.ranges.map((range, rangeIndex) => {
+      const page = match.pdfPage;
+      let pageOccurrenceIndex: number | undefined;
+      if (page !== undefined) {
+        pageOccurrenceIndex = byPage.get(page) ?? 0;
+        byPage.set(page, pageOccurrenceIndex + 1);
+      }
+      return {
+        file,
+        id: `${file.id}\u0000${matchIndex}\u0000${rangeIndex}`,
+        match,
+        occurrenceIndex: occurrenceIndex++,
+        ...(pageOccurrenceIndex === undefined ? {} : { pageOccurrenceIndex }),
+        range,
+      };
+    }),
   );
 }
 
 export function exactSearchNavigationIntent(
   occurrence: ExactSearchOccurrence,
   request: ExactSearchRequest,
-): SearchNavigationIntent {
+): ExactSearchNavigationIntent {
   return {
     source: occurrence.file.source,
     target: {
       caseSensitive: request.caseSensitive,
       line: occurrence.match.line,
       occurrenceIndex: occurrence.occurrenceIndex,
+      ...(occurrence.pageOccurrenceIndex === undefined
+        ? {}
+        : { pageOccurrenceIndex: occurrence.pageOccurrenceIndex }),
       ...(occurrence.match.pdfPage === undefined ? {} : { pdfPage: occurrence.match.pdfPage }),
+      ...(occurrence.match.column === undefined ? {} : { column: occurrence.match.column }),
+      ...(occurrence.match.sheet === undefined ? {} : { sheet: occurrence.match.sheet }),
       query: request.query,
       wholeWord: request.wholeWord,
     },
@@ -126,4 +163,19 @@ export function exactSearchSegments(
     segments.push({ highlighted: false, offset: cursor, text: text.slice(cursor) });
   }
   return segments.length > 0 ? segments : [{ highlighted: false, offset: 0, text }];
+}
+
+const DEFAULT_FILE_MATCH_LIMIT = 20;
+
+/** Matches visible project files by filename and path using the shared
+ *  filename matcher (exact, prefix, substring, normalized compact text, and
+ *  word-initials acronyms) without any search index. */
+export function matchProjectFiles(
+  files: readonly SourceReference[],
+  folderPath: string,
+  query: string,
+  limit = DEFAULT_FILE_MATCH_LIMIT,
+): SourceReference[] {
+  const scoped = files.filter((source) => source.folderPath === folderPath);
+  return rankFilePaths(scoped, (source) => source.path, query, { limit });
 }

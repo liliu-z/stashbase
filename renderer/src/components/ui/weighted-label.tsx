@@ -24,6 +24,7 @@ import { forwardRef, type HTMLAttributes, type ReactNode } from 'react';
 
 import { fontWeights } from '@/lib/font-weight';
 import { cn } from '@/lib/utils';
+import { splitFilenameTail } from '@/shared/utils/filename-display';
 
 /** What the label does when it is wider than the box it is given.
  *
@@ -31,9 +32,11 @@ import { cn } from '@/lib/utils';
  *  `nowrap`   — one line, allowed to overflow (a tab in a scrolling strip).
  *  `wrap`     — breaks inside long words rather than overflowing.
  *  `truncate` — one line, clipped with an ellipsis.
+ *  `middle`   — one line, preserving both the start and distinguishing ending
+ *               (such as `-v2.pdf`) via CSS flex truncation.
  *  `ellipsis` — clipped with an ellipsis while still allowed to wrap; the
  *               grid track is clamped so the ellipsis lands inside the box. */
-type WeightedLabelOverflow = 'none' | 'nowrap' | 'wrap' | 'truncate' | 'ellipsis';
+type WeightedLabelOverflow = 'none' | 'nowrap' | 'wrap' | 'truncate' | 'middle' | 'ellipsis';
 
 interface WeightedLabelProps extends HTMLAttributes<HTMLSpanElement> {
   /** The label text. Rendered twice — once invisibly — so keep it text. */
@@ -63,19 +66,33 @@ const overflowCell: Record<WeightedLabelOverflow, string> = {
   nowrap: '',
   wrap: 'break-words whitespace-normal',
   truncate: 'truncate',
+  middle: 'min-w-0 overflow-hidden',
   ellipsis: 'min-w-0 overflow-hidden text-ellipsis',
 };
 
 const WeightedLabel = forwardRef<HTMLSpanElement, WeightedLabelProps>(
   ({ children, emphasized, lit, overflow = 'none', trim = true, className, ...props }, ref) => {
+    const middleParts =
+      overflow === 'middle' && typeof children === 'string' ? splitFilenameTail(children) : null;
+    const effectiveOverflow: WeightedLabelOverflow =
+      overflow === 'middle' && !middleParts ? 'truncate' : overflow;
+
     // Both stacked copies carry the same trim and the same clipping rule, or
     // the sizer and the label keep different boxes and the reservation stops
     // being a reservation.
     const cell = cn(
       'col-start-1 row-start-1',
       trim && TRIM,
-      overflowCell[overflow],
-      overflow === 'truncate' && trim && CLIP_BLEED,
+      overflowCell[effectiveOverflow],
+      (effectiveOverflow === 'truncate' || effectiveOverflow === 'middle') && trim && CLIP_BLEED,
+    );
+    const rendered = middleParts ? (
+      <span className="flex min-w-0 whitespace-nowrap">
+        <span className="min-w-0 truncate">{middleParts.head}</span>
+        <span className="shrink-0">{middleParts.tail}</span>
+      </span>
+    ) : (
+      children
     );
 
     return (
@@ -83,10 +100,11 @@ const WeightedLabel = forwardRef<HTMLSpanElement, WeightedLabelProps>(
         ref={ref}
         className={cn(
           'inline-grid',
-          overflow === 'nowrap' && 'whitespace-nowrap',
+          effectiveOverflow === 'nowrap' && 'whitespace-nowrap',
           // Clamps the implicit track to the clipped box's width, so an
           // ellipsis falls inside what the reader can see.
-          overflow === 'ellipsis' && 'grid-cols-[minmax(0,1fr)]',
+          (effectiveOverflow === 'ellipsis' || effectiveOverflow === 'middle') &&
+            'min-w-0 grid-cols-[minmax(0,1fr)]',
           className,
         )}
         {...props}
@@ -96,7 +114,7 @@ const WeightedLabel = forwardRef<HTMLSpanElement, WeightedLabelProps>(
           className={cn('invisible', cell)}
           style={{ fontVariationSettings: fontWeights.semibold }}
         >
-          {children}
+          {rendered}
         </span>
         <span
           className={cn(
@@ -108,7 +126,7 @@ const WeightedLabel = forwardRef<HTMLSpanElement, WeightedLabelProps>(
             fontVariationSettings: emphasized ? fontWeights.semibold : fontWeights.normal,
           }}
         >
-          {children}
+          {rendered}
         </span>
       </span>
     );

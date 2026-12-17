@@ -1,6 +1,6 @@
 import { ensureMcpLauncher } from './agent-mcp.ts';
 import { closeAgentProcesses } from './agent-process.ts';
-import { mountFileOperationReceipts } from './routes/file-operations.ts';
+import { mountFileOperationReceipts } from './routes/file-mutations.ts';
 /**
  * Express server entry point.
  *
@@ -28,39 +28,38 @@ import { createWebSocketUpgradeHandler, type WebSocketUpgrade } from './websocke
 import { reattachAgentSocket } from './agent-socket-continuity.ts';
 import { agentReattachSchema } from '../shared/protocols/websocket/agent-session.ts';
 import {
-  attachAgentRuntime,
   isAgentAccessMode,
   parseAgentEffort,
-  registerAgentAdapter,
   resolveAgentSessionScope,
-  stopAgentRuntime,
   type AgentAccessMode,
   type AgentConnectionOptions,
 } from './agent-contract.ts';
+import {
+  attachAgentRuntime,
+  registerAgentAdapter,
+  stopAgentRuntime,
+} from './agent-registry.ts';
 import { onClose, ensureFolderHome, registeredFolderRoots } from './folder.ts';
-import { filesystemPath } from './filesystem-path.ts';
-import { bootBindAllFolders } from './state.ts';
-import { reapOrphanDaemons, reclaimStaleServerPort } from './stale-lock.ts';
+import { reclaimStaleServerPort } from './stale-lock.ts';
 import { startParentWatchdog } from './parent-watchdog.ts';
 import { logger } from './log.ts';
-import { cancelAllConversions, setDerivedNoteIndexer } from './conversion.ts';
-import { indexer } from './state.ts';
+import { cancelAllConversions } from './conversion.ts';
+import { flushDerivedManifestSync } from './derived-store.ts';
 import { checkPreparationStorage, closeStateDb } from './state-db.ts';
 import { requireFolder, withWindowContext } from './http.ts';
 import { mount as mountWindowContextRoutes } from './routes/window-context.ts';
 import { mount as mountExternalFileRoutes } from './routes/external-files.ts';
 import { externalFileRegistrationToken } from './external-files.ts';
 import { mountInternalShutdownRoute } from './routes/internal-shutdown.ts';
+import { mountInternalPowerLifecycleRoute } from './routes/internal-power-lifecycle.ts';
+import { powerLifecycle, startPowerWakeMonitor } from './power-lifecycle.ts';
 import { mount as mountProjectRoutes } from './routes/project.ts';
-import { mount as mountGalleryRoutes } from './routes/gallery.ts';
-import { mount as mountOnboardingRoutes } from './routes/onboarding.ts';
+import { mount as mountTemplatesRoutes } from './routes/templates.ts';
 import { mount as mountTelemetryRoutes } from './routes/telemetry.ts';
+import { flushAllPreparationWavesOnShutdown } from './preparation-diagnostics.ts';
 import { telemetry } from './telemetry.ts';
 import { httpErrorReporting, installHostErrorReporting, unhandledHttpError } from './error-reporting.ts';
-import { mount as mountAppearanceRoutes } from './routes/appearance.ts';
-import { mount as mountWorkspacePreferenceRoutes } from './routes/workspace-preferences.ts';
-import { mount as mountUpdateRoutes } from './routes/updates.ts';
-import { mount as mountLocalComponentRoutes } from './routes/local-components.ts';
+import { mount as mountPreferenceRoutes } from './routes/preferences.ts';
 import { resumeExtractorDownload, closeExtractorRuntime } from './python-host.ts';
 import { mount as mountFilesRoutes } from './routes/files.ts';
 import { mount as mountFoldersRoutes } from './routes/folders.ts';
@@ -68,14 +67,13 @@ import { mount as mountUploadRoutes } from './routes/upload.ts';
 import { mount as mountAttachRoutes } from './routes/attach.ts';
 import { mount as mountIndexingRoutes } from './routes/indexing.ts';
 import { mount as mountProjectFileRoutes } from './routes/project-files.ts';
-import { mount as mountTurnChangeRoutes } from './routes/turn-changes.ts';
 import { mount as mountTerminalRoutes } from './routes/terminal.ts';
 import { mount as mountMcpRoutes } from './routes/mcp.ts';
 import { createMcpHttpService } from './mcp-http-service.ts';
 import { runShutdownCleanup } from './shutdown-cleanup.ts';
 import { mount as mountAgentSessionsRoutes } from './routes/agent-sessions.ts';
-import { mount as mountAntigravityHookRoutes } from './routes/antigravity-hook.ts';
 import { mount as mountAgentPreferencesRoutes } from './routes/agent-preferences.ts';
+import { mount as mountShortcuts } from './routes/prompt-shortcuts.ts';
 import { mount as mountScheduledTaskRoutes } from './routes/scheduled-tasks.ts';
 import { createRendererOriginPolicy } from './middleware/renderer-origin.ts';
 import { mount as mountAccountRoutes } from './routes/account.ts';
@@ -86,11 +84,9 @@ import {
 } from './agent-runtime-installer.ts';
 import { createClientErrorHandler } from './client-error.ts';
 import { stopOpenCodeRuntime } from './opencode-runtime.ts';
-import { cancelAllGitHubImports } from './github-import.ts';
-import { cancelAllOnboardingWorkspaceCreates } from './workspace-onboarding.ts';
 import { mount as mountSpeechRoutes } from './routes/speech.ts';
 import { closeSpeech, speechService, startSpeechPreparation } from './speech/index.ts';
-import { parsePortArg } from '../shared/port-arg.ts';
+import { parsePortArg, SERVER_PORT_BIND_EXIT_CODE } from '../shared/port-arg.ts';
 
 const log = logger('server');
 installHostErrorReporting();
@@ -99,24 +95,6 @@ installHostErrorReporting();
 // app-server behaviour behind one panel contract.  Their native protocols
 // stay in their bridge modules; new renderer code should use the contract.
 for (const adapter of BUILT_IN_AGENT_ADAPTERS) registerAgentAdapter(adapter);
-
-// Converters push their derived notes straight into the index on
-// completion — there is no fs-watcher intermediary anymore. Wired here
-// (not inside conversion.ts) to avoid a conversion ↔ state module cycle.
-setDerivedNoteIndexer(async (sourceAbs, derivedAbs) => {
-  // Derived text lives in app data; index it UNDER the source
-  // PDF/image/DOCX path so folder-scoped search finds it. MFS owns the
-  // accepted projection's content identity and unchanged decision.
-  const derivedContent = fs.readFileSync(derivedAbs, 'utf8');
-  const result = await indexer.upsertConvertedFile(
-    filesystemPath.absolute(sourceAbs),
-    derivedContent,
-    path.extname(derivedAbs),
-  );
-  // Derived notes live in AppData, never in the user's visible folder, so
-  // indexing a converted artifact does not change the visible directory tree.
-  return result;
-});
 
 const PORT = parsePortArg(process.argv.slice(2), 8090);
 const SERVER_PROTOCOL_VERSION = 1;
@@ -133,16 +111,13 @@ const RESOURCES_ROOT = process.env.STASHBASE_RESOURCES_PATH
   ? path.resolve(process.env.STASHBASE_RESOURCES_PATH)
   : APP_ROOT;
 const WEB_BUILD_DIR = path.resolve(APP_ROOT, 'dist', 'renderer');
-const PDFJS_DIST_DIR = path.resolve(APP_ROOT, 'node_modules', 'pdfjs-dist');
+const PDFJS_ASSETS_DIR = fs.existsSync(path.join(WEB_BUILD_DIR, 'pdfjs-assets', 'cmaps'))
+  ? path.join(WEB_BUILD_DIR, 'pdfjs-assets')
+  : path.resolve(APP_ROOT, 'renderer', 'node_modules', 'pdfjs-dist');
 
 // Establish the default folder home without adding projects or source files.
 // Unavailable folders retain their durable project registration.
 ensureFolderHome();
-// NB: the daemon is NOT spawned here — `bootBindAllFolders` runs from the
-// `listen` success callback below, i.e. only AFTER we win the `:8090`
-// arbiter. That way the loser of a startup race never spawns a daemon
-// (no race orphan), and the winner reaps pre-existing orphans before
-// spawning its own MFS owner.
 
 const app = express();
 const mcpHttpService = createMcpHttpService({ webPort: PORT });
@@ -223,7 +198,7 @@ app.use(createRendererOriginPolicy(ALLOWED_ORIGINS, { allowedPort: PORT }));
 for (const dir of ['cmaps', 'standard_fonts', 'wasm']) {
   app.use(
     `/pdfjs-assets/${dir}`,
-    express.static(path.join(PDFJS_DIST_DIR, dir), { fallthrough: false, redirect: false }),
+    express.static(path.join(PDFJS_ASSETS_DIR, dir), { fallthrough: false, redirect: false }),
   );
 }
 
@@ -251,6 +226,10 @@ mountInternalShutdownRoute(app, {
   token: process.env.STASHBASE_SHUTDOWN_TOKEN ?? '',
   shutdown: (reason) => { void shutdown(reason); },
 });
+mountInternalPowerLifecycleRoute(app, {
+  token: process.env.STASHBASE_SHUTDOWN_TOKEN ?? '',
+  record: (stage) => { powerLifecycle.record(stage); },
+});
 
 // Static layer is mounted before the API routes for renderer bundle
 // requests, but data routes must bypass it entirely. In packaged asar
@@ -265,8 +244,6 @@ if (!DEV_VITE) {
         req.path.startsWith('/api/') ||
         req.path === '/asset' ||
         req.path.startsWith('/asset/') ||
-        req.path === '/asset-derived' ||
-        req.path.startsWith('/asset-derived/') ||
         req.path === '/mcp'
       ) {
         return next();
@@ -287,10 +264,8 @@ mountProjectRoutes(app);
 // External files are read by grant token, never by a project path, so the
 // project gate below (whose `/asset` prefix they share) does not apply.
 mountExternalFileRoutes(app, { registrationToken: externalFileRegistrationToken() });
-// Gallery browsing works before any folder is open too.
-mountGalleryRoutes(app);
-// Onboarding preferences and workspace creation also run before any folder is open.
-mountOnboardingRoutes(app);
+// Templates browsing works before any folder is open too.
+mountTemplatesRoutes(app);
 
 // Route-prefix gate: every API path under these roots needs an open
 // folder. Centralises the NO_FOLDER 412 response so individual handlers
@@ -301,22 +276,17 @@ app.use([
   '/api/file-preview',
   '/api/folders',
   '/api/interactive-notes',
-  '/api/rename-preview',
   '/api/reveal',
   '/asset',
-  '/asset-derived',
 ], requireFolder);
 
 // ----- mount routes -------------------------------------------------------
-mountAppearanceRoutes(app);
+mountPreferenceRoutes(app);
 mountSpeechRoutes(app);
 mountTelemetryRoutes(app);
-mountWorkspacePreferenceRoutes(app);
-mountUpdateRoutes(app);
 mountAccountRoutes(app, {
   appReturnToken: process.env.STASHBASE_OAUTH_RETURN_TOKEN ?? '',
 });
-mountLocalComponentRoutes(app);
 // Register exact `/api/files/prepare` and `/api/files/reprocess` endpoints
 // before the generic file-content wildcard routes.
 mountIndexingRoutes(app);
@@ -326,13 +296,12 @@ mountFoldersRoutes(app);
 mountUploadRoutes(app);
 mountAttachRoutes(app);
 mountProjectFileRoutes(app);
-mountTurnChangeRoutes(app);
 mountTerminalRoutes(app);
 mountMcpRoutes(app, mcpHttpService);
 mcpHttpService.mountLoopback(app); // local POST /mcp; Docker listener is opt-in and MCP-only
-mountAgentSessionsRoutes(app); // shared contract history surface for the built-in panel
-mountAntigravityHookRoutes(app); // approval for each tool call a StashBase Antigravity chat makes
+mountAgentSessionsRoutes(app); // shared contract history, turn changes, and Antigravity approval hook
 mountAgentPreferencesRoutes(app); // global + explicit member-folder Chat guidance
+mountShortcuts(app);
 mountScheduledTaskRoutes(app); // project task files, their switches and last runs
 
 // Renderer error sink. The root `ErrorBoundary` POSTs render-time
@@ -375,21 +344,9 @@ const server = app.listen(PORT, '127.0.0.1', () => {
     }
   }).catch((error) => log.warn(`Agent startup check failed:`, error));
   if (DEV_VITE) log.info(`dev-proxy → vite at http://localhost:${VITE_PORT}`);
-  // We own :8090 now → we're THE server. Reap any orphan daemon left by a
-  // previous server that died hard (kill -9 / crash / lost the startup
-  // race) BEFORE spawning ours, so it can acquire the MFS store cleanly.
-  try { reapOrphanDaemons(); } catch (err: unknown) {
-    log.warn(`reap orphan daemons failed:`, err);
-  }
-  // Configure the daemon and bind registered folders in the background so
-  // each namespace is ready when a window selects it. Boot reconciles nothing:
-  // a folder reconciles when a window opens it, so a long recent-folder list
-  // never queues every registered folder ahead of the one the user is in.
-  Promise.resolve()
-    .then(() => bootBindAllFolders())
-    .catch((err) =>
-      log.warn(`boot project bind failed:`, err),
-    );
+  // Boot reconciles nothing: a folder reconciles when a window opens it, so a
+  // long recent-folder list never queues every registered folder ahead of the
+  // one the user is in.
   log.info('waiting for the user to pick a folder');
 });
 
@@ -426,12 +383,14 @@ server.on('error', (err: NodeJS.ErrnoException) => {
   }
   if (err.code === 'EADDRINUSE') {
     log.error(`port ${PORT} is already in use — is another StashBase running? Quit it (or pass --port=N to use a different port).`, err);
+    process.exit(SERVER_PORT_BIND_EXIT_CODE);
   } else if (err.code === 'EACCES') {
     log.error(`permission denied binding to port ${PORT} — pick a port above 1024.`, err);
+    process.exit(SERVER_PORT_BIND_EXIT_CODE);
   } else {
     log.error(`server error:`, err);
+    process.exit(1);
   }
-  process.exit(1);
 });
 
 // WebSocket bridges for the structured chat panel. `noServer: true`
@@ -581,16 +540,18 @@ server.on('upgrade', createWebSocketUpgradeHandler({
 
 // ----- graceful shutdown --------------------------------------------------
 //
-// Without this, SIGTERM (Electron `will-quit`) leaves the Python daemon
-// orphaned still holding the MFS store lease — the next launch then
-// fails to open the same store. Active extractors are cancelled before state.db
-// closes so transient conversion exits can clear in-flight state. Run the close
-// ladder once, with a hard ceiling so a stuck close can't keep us pinned.
+// Without this, SIGTERM (Electron `will-quit`) leaves extractor processes
+// running. Active extractors are cancelled before state.db closes so transient
+// conversion exits can clear in-flight state. Run the close ladder once, with a
+// hard ceiling so a stuck close can't keep us pinned.
 
 let shuttingDown = false;
+const stopPowerWakeMonitor = startPowerWakeMonitor(powerLifecycle);
 async function shutdown(reason: string): Promise<void> {
   if (shuttingDown) return;
   shuttingDown = true;
+  stopPowerWakeMonitor();
+  flushAllPreparationWavesOnShutdown();
   telemetry.close(reason === 'app_update' ? 'app_update' : reason === 'app_shutdown' ? 'app_shutdown' : 'host_shutdown');
   log.info(`shutdown: ${reason}`);
   // Stop accepting new connections immediately; in-flight ones drain.
@@ -600,8 +561,7 @@ async function shutdown(reason: string): Promise<void> {
   try { stopAgentRuntime('antigravity'); } catch { /* swallow */ }
   try { stopAgentRuntime('stashbase'); } catch { /* swallow */ }
   // Hard ceiling: conversion cancellation may spend up to 2.5 s waiting for
-  // extractor process groups to exit, and the daemon close ladder can spend
-  // another ~3.5 s. Exit anyway if either side wedges.
+  // extractor process groups to exit. Exit anyway if a step wedges.
   const exitTimer = setTimeout(() => process.exit(0), 6500);
   try {
     await runShutdownCleanup({
@@ -609,23 +569,20 @@ async function shutdown(reason: string): Promise<void> {
       closeMcp: () => mcpHttpService.close(),
       cancelAgentInstalls: cancelAgentRuntimeInstalls,
       closeBundledAgent: async () => { await Promise.all([stopOpenCodeRuntime(), closeAgentProcesses()]); },
-      cancelGitHubImports: async () =>
-        (await cancelAllGitHubImports()) + (await cancelAllOnboardingWorkspaceCreates()),
       cancelConversions: async () => {
         const cancelled = await cancelAllConversions();
         await closeExtractorRuntime();
         return cancelled;
       },
-      closeStateDb,
-      closeIndexer: () => indexer.close(),
+      closeStateDb: () => {
+        flushDerivedManifestSync();
+        closeStateDb();
+      },
       onCancelled: (cancelled) => {
         if (cancelled.length) log.info(`shutdown: cancelled ${cancelled.length} conversion(s)`);
       },
       onAgentInstallsCancelled: (cancelled) => {
         if (cancelled.length) log.info(`shutdown: cancelled ${cancelled.length} Agent install(s)`);
-      },
-      onGitHubImportsCancelled: (cancelled) => {
-        if (cancelled > 0) log.info(`shutdown: cancelled ${cancelled} GitHub import(s)`);
       },
       onError: (step, err) => {
         log.warn(`shutdown: ${step} cleanup failed:`, err);
@@ -642,8 +599,7 @@ process.on('SIGHUP', () => { void shutdown('SIGHUP'); });
 
 // An Electron-owned server must not outlive its owner. The `will-quit` kill
 // ladder lives in the parent, so it protects nothing when Electron itself
-// dies uncleanly — the orphan then keeps the daemon, the MFS store lease, and
-// the port. The shutdown token env is the "Electron owns me" marker; a
+// dies uncleanly — the orphan then keeps its child processes and the port. The shutdown token env is the "Electron owns me" marker; a
 // standalone `node server` run stays exempt.
 if (process.env.STASHBASE_SHUTDOWN_TOKEN) {
   startParentWatchdog({

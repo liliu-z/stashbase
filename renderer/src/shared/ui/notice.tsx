@@ -11,6 +11,7 @@ import { X } from 'lucide-react';
 import type { ReactNode } from 'react';
 
 import { Button } from '@/components/ui/button';
+import { Elevated } from '@/components/ui/elevated';
 import { useShape } from '@/lib/shape-context';
 import { cn } from '@/lib/utils';
 
@@ -51,7 +52,7 @@ export function NoticeStrip({
         className,
       )}
     >
-      <span className="flex min-w-0 flex-1 items-center gap-2" role={role}>
+      <span className="flex min-w-0 flex-1 items-center gap-2 wrap-anywhere" role={role}>
         {children}
       </span>
       {(action || onDismiss) && (
@@ -111,13 +112,15 @@ export function FloatingNotice({
 }) {
   const shape = useShape();
   return (
-    <div
+    <Elevated
       className={cn(
-        'pointer-events-auto flex w-max max-w-[min(36rem,100%)] items-center gap-3 border border-border/50 bg-background px-4 py-2.5 text-caption text-foreground shadow-sm',
+        'pointer-events-auto flex w-max max-w-[min(36rem,100%)] items-center gap-3 px-4 py-2.5 text-caption text-foreground',
         shape.panel,
       )}
+      offset={2}
+      shadowLevel={3}
     >
-      <span className="min-w-0 flex-1" role={role}>
+      <span className="min-w-0 flex-1 wrap-anywhere" role={role}>
         {children}
       </span>
       <span className="flex shrink-0 items-center gap-2">
@@ -130,7 +133,7 @@ export function FloatingNotice({
           {dismissLabel}
         </Button>
       </span>
-    </div>
+    </Elevated>
   );
 }
 
@@ -163,7 +166,7 @@ export function CornerNotice({
       role={role}
     >
       <div className="flex items-start gap-2">
-        <div className="flex min-w-0 flex-1 flex-col gap-2">{children}</div>
+        <div className="flex min-w-0 flex-1 flex-col gap-2 wrap-anywhere">{children}</div>
         {/* One line tall, so the cross centres on the sentence's first line
             and its taller box spills evenly into the card's padding. */}
         <span className="flex h-lh shrink-0 items-center">

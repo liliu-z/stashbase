@@ -40,6 +40,11 @@ export function useProjectEntryReceiver(
       if (result.status !== 'opened') return ENTRY_MESSAGES.interrupted;
       const openedPath = result.snapshot.activeFolder?.path;
       if (!openedPath) return ENTRY_MESSAGES.failed;
+      // Cancel any startup GET /api/projects still in flight before writing
+      // the committed snapshot so an older unbound response cannot overwrite it
+      // back to Welcome.
+      await queryClient.cancelQueries({ queryKey: workspaceQueryKeys.project });
+      if (signal.aborted) return ENTRY_MESSAGES.interrupted;
       const current = queryClient.getQueryData<ProjectRegistrySnapshot>(workspaceQueryKeys.project);
       if (current !== previous && current?.activeFolder && current.activeFolder.path !== openedPath)
         return ENTRY_MESSAGES.occupied;

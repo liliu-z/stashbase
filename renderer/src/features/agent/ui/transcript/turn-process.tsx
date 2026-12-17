@@ -3,6 +3,7 @@
 import { ChevronRight } from 'lucide-react';
 import {
   Fragment,
+  memo,
   useId,
   useLayoutEffect,
   useMemo,
@@ -36,7 +37,7 @@ function processMessage(group: TranscriptGroup, finalId?: string) {
   );
 }
 
-export function TurnProcess({
+export const TurnProcess = memo(function TurnProcess({
   id,
   groups,
   finalId,
@@ -46,6 +47,7 @@ export function TurnProcess({
   onToggle,
   focusBlockId,
   renderGroup,
+  suppressChangedFiles = false,
 }: {
   id: string;
   groups: TranscriptGroup[];
@@ -55,7 +57,8 @@ export function TurnProcess({
   canFold?: (() => boolean) | undefined;
   onToggle?: (() => void) | undefined;
   focusBlockId?: string | undefined;
-  renderGroup(group: TranscriptGroup): ReactNode;
+  renderGroup(group: TranscriptGroup, suppressChangedFiles?: boolean): ReactNode;
+  suppressChangedFiles?: boolean;
 }) {
   const preferences = useMemo(() => {
     let value = choices.get(scope);
@@ -128,6 +131,7 @@ export function TurnProcess({
                   preferences.set(id, !expanded);
                   refresh();
                 }}
+                type="button"
               >
                 <ChevronRight
                   aria-hidden
@@ -144,11 +148,11 @@ export function TurnProcess({
               hidden={!shown}
               id={`${panelId}-${index}`}
             >
-              {shown && renderGroup(part.group)}
+              {shown && renderGroup(part.group, suppressChangedFiles)}
             </div>
           </Fragment>
         );
       })}
     </div>
   );
-}
+});

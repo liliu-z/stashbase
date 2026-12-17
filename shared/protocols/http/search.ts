@@ -1,5 +1,7 @@
 import { z } from 'zod';
 
+export const MAX_EXACT_SEARCH_QUERY_CHARS = 4096;
+
 const folderPathSchema = z.string().trim().min(1).max(4096);
 const relativePathSchema = z.string().trim().min(1).max(4096);
 
@@ -7,7 +9,7 @@ export const exactSearchRequestSchema = z
   .object({
     case_strict: z.boolean(),
     folder: folderPathSchema,
-    query: z.string().trim().min(1).max(4096),
+    query: z.string().trim().min(1).max(MAX_EXACT_SEARCH_QUERY_CHARS),
     whole_word: z.boolean(),
   })
   .strict();
@@ -20,6 +22,8 @@ const exactSearchMatchSchema = z
   .object({
     line: z.number().int().positive(),
     pdfPage: z.number().int().positive().optional(),
+    column: z.number().int().positive().optional(),
+    sheet: z.string().min(1).max(256).optional(),
     ranges: z.array(exactSearchRangeSchema).max(256),
     text: z.string().max(16_384),
   })
@@ -39,6 +43,7 @@ export const exactSearchResponseSchema = z
           .strict(),
       )
       .max(10_000),
+    skippedUnpreparedCount: z.number().int().nonnegative().optional(),
     totalMatches: z.number().int().nonnegative(),
     truncated: z.boolean(),
   })

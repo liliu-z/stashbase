@@ -22,15 +22,16 @@ import type { DocumentSelection } from '@/features/documents/domain/selection';
 import type { SourceReference } from '@/shared/domain/source-reference';
 
 /** Formats that can show a preparation status row above their content. Image
- *  OCR only makes a picture searchable; its preview never waits on it, so the
+ *  Image previews render the original source directly without waiting on preparation.
  *  image viewer has no row. */
 export type PreparationSlotFormat = Extract<DocumentViewerFormat, 'docx' | 'pdf'>;
 
 /** Formats whose preparation is promoted the moment a tab opens them. */
-export type PreparedOnOpenFormat = Extract<DocumentViewerFormat, 'docx'>;
+export type PreparedOnOpenFormat = Extract<DocumentViewerFormat, 'docx' | 'pdf'>;
 
 export interface DocumentNavigationTarget {
   anchor?: string | undefined;
+  phrase?: string | undefined;
   source: SourceReference;
 }
 

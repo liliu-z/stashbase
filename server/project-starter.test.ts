@@ -6,6 +6,12 @@ import test from 'node:test';
 
 import { filesystemPath } from './filesystem-path.ts';
 import {
+  ModuleAcquisitionError,
+  stageBaseTemplateFromLocalDir,
+  stageModuleFromArchiveUrl,
+  stageModuleFromLocalDir,
+} from './module-archive.ts';
+import {
   createStarterProject,
   StarterProjectError,
   type StarterProjectDeps,
@@ -34,6 +40,8 @@ function makeDeps(home: string, overrides: Partial<StarterProjectDeps> = {}): {
     treeChanges: 0,
   };
   const deps: StarterProjectDeps = {
+    acquireBaseTemplate: async () => null,
+    acquireModules: async () => [],
     assertAvailable: () => {},
     folderHome: () => home,
     noteTreeChanged: () => {
@@ -53,7 +61,7 @@ function makeDeps(home: string, overrides: Partial<StarterProjectDeps> = {}): {
   return { deps, ...state };
 }
 
-test('createStarterProject scaffolds a clean universal project and HTML guide', async () => {
+test('createStarterProject scaffolds a minimal universal project with README.md when no modules are chosen', async () => {
   await withTempDir(async (root) => {
     const home = path.join(root, 'StashBase');
     const recorded = makeDeps(home);
@@ -62,31 +70,267 @@ test('createStarterProject scaffolds a clean universal project and HTML guide', 
 
     const expectedPath = filesystemPath.join(home, 'Client Research');
     assert.equal(result.path, expectedPath);
+    assert.deepEqual(result.modules, []);
     assert.deepEqual(recorded.registered, [expectedPath]);
     assert.deepEqual(recorded.remembered, [filesystemPath.absolute(home)]);
 
     const entries = (await fs.readdir(expectedPath)).sort();
-    assert.deepEqual(entries, ['AGENTS.md', 'CLAUDE.md', 'context', 'index.html', 'past-work', 'workflows']);
-    assert.equal(entries.includes('inbox'), false);
+    assert.deepEqual(entries, [
+      '.shortcuts.json',
+      'AGENTS.md',
+      'CLAUDE.md',
+      'README.md',
+      'context',
+      'workflows',
+    ]);
+    assert.deepEqual(
+      JSON.parse(await fs.readFile(path.join(expectedPath, '.shortcuts.json'), 'utf8')),
+      { shortcuts: [{ id: 'set-me-up', label: 'Set me up' }] },
+    );
+    assert.equal(entries.includes('index.html'), false);
+    assert.equal(entries.includes('past-work'), false);
 
     assert.equal(await fs.readFile(path.join(expectedPath, 'CLAUDE.md'), 'utf8'), '@AGENTS.md\n');
     const agentsMd = await fs.readFile(path.join(expectedPath, 'AGENTS.md'), 'utf8');
     assert.match(agentsMd, /workflows\/setup\.md/);
-    assert.match(agentsMd, /past-work\//);
+    assert.doesNotMatch(agentsMd, /past-work/);
+    assert.doesNotMatch(agentsMd, /## Modules/);
 
     const setupMd = await fs.readFile(path.join(expectedPath, 'workflows', 'setup.md'), 'utf8');
     assert.match(setupMd, /# Set Me Up/);
+    assert.doesNotMatch(setupMd, /past-work/);
+    assert.doesNotMatch(setupMd, /Set up installed modules/);
 
-    const profileMd = await fs.readFile(path.join(expectedPath, 'context', 'profile.md'), 'utf8');
-    assert.match(profileMd, /## Background/);
-    assert.equal((await fs.stat(path.join(expectedPath, 'context', 'work'))).isDirectory(), true);
-    assert.equal((await fs.stat(path.join(expectedPath, 'past-work'))).isDirectory(), true);
+    const meMd = await fs.readFile(path.join(expectedPath, 'context', 'me.md'), 'utf8');
+    assert.match(meMd, /## Background/);
+    assert.deepEqual(await fs.readdir(path.join(expectedPath, 'context')), ['me.md']);
 
-    const html = await fs.readFile(path.join(expectedPath, 'index.html'), 'utf8');
-    assert.match(html, /<title>Client Research — Project Guide<\/title>/);
-    assert.match(html, /href="AGENTS\.md"/);
-    assert.match(html, /href="workflows\/setup\.md"/);
-    assert.match(html, /href="context\/profile\.md"/);
+    const readmeMd = await fs.readFile(path.join(expectedPath, 'README.md'), 'utf8');
+    assert.match(readmeMd, /^# Client Research/m);
+    assert.match(readmeMd, /\[AGENTS\.md\]\(AGENTS\.md\)/);
+    assert.match(readmeMd, /\[workflows\/setup\.md\]\(workflows\/setup\.md\)/);
+    assert.match(readmeMd, /\[context\/me\.md\]\(context\/me\.md\)/);
+    assert.doesNotMatch(readmeMd, /Modules in this project/);
+  });
+});
+
+test('createStarterProject assembles linkedin-posts at root with unified README.md and @-linked AGENTS.md', async () => {
+  await withTempDir(async (root) => {
+    const home = path.join(root, 'StashBase');
+    const repoModules = path.resolve('modules');
+    const recorded = makeDeps(home, {
+      acquireModules: async (ids, stagingRoot, signal) =>
+        Promise.all(
+          ids.map((id, i) =>
+            stageModuleFromLocalDir(path.join(repoModules, id), id, path.join(stagingRoot, `${i}-${id}`), signal),
+          ),
+        ),
+    });
+
+    const result = await createStarterProject(
+      { name: 'Creator Workspace', modules: ['linkedin-posts', 'linkedin-posts'] },
+      recorded.deps,
+    );
+
+    assert.deepEqual(result.modules, ['linkedin-posts']);
+    const shortcuts = JSON.parse(await fs.readFile(path.join(result.path, '.shortcuts.json'), 'utf8'));
+    assert.deepEqual(shortcuts.shortcuts, [
+      { id: 'set-me-up', label: 'Set me up' },
+      { id: 'capture-idea', label: 'Capture idea', prompt: 'I have an idea: ' },
+      { id: 'post-ideas', label: 'Post ideas', prompt: 'What should I post?' },
+      {
+        id: 'draft-post',
+        label: 'Draft a post',
+        prompt: 'Write a LinkedIn post about ',
+      },
+    ]);
+    const rootEntries = (await fs.readdir(result.path)).sort();
+    assert.deepEqual(rootEntries, [
+      '.shortcuts.json',
+      'AGENTS.md',
+      'CLAUDE.md',
+      'README.md',
+      'context',
+      'linkedin-posts',
+      'workflows',
+    ]);
+
+    // Packaging-only files never leak into the user's project.
+    const moduleEntries = (await fs.readdir(path.join(result.path, 'linkedin-posts'))).sort();
+    assert.equal(moduleEntries.includes('module.json'), false);
+    assert.equal(moduleEntries.some((name) => /^cover\./i.test(name)), false);
+    assert.equal(moduleEntries.includes('index.html'), false);
+    assert.equal(moduleEntries.includes('AGENTS.md'), true);
+
+    // Root AGENTS.md links @linkedin-posts/AGENTS.md cleanly.
+    const agentsMd = await fs.readFile(path.join(result.path, 'AGENTS.md'), 'utf8');
+    assert.match(agentsMd, /## Modules/);
+    assert.match(agentsMd, /@linkedin-posts\/AGENTS\.md/);
+
+    // Root setup.md chains linkedin-posts/workflows/setup.md.
+    const setupMd = await fs.readFile(path.join(result.path, 'workflows', 'setup.md'), 'utf8');
+    assert.match(setupMd, /## Set up installed modules/);
+    assert.match(setupMd, /\.\.\/linkedin-posts\/workflows\/setup\.md/);
+
+    // Unified Project Guide lives at root README.md and lists the module.
+    const readmeMd = await fs.readFile(path.join(result.path, 'README.md'), 'utf8');
+    assert.match(readmeMd, /^# Creator Workspace/m);
+    assert.match(readmeMd, /## Modules in this project/);
+    assert.match(readmeMd, /\[linkedin-posts\/AGENTS\.md\]\(linkedin-posts\/AGENTS\.md\)/);
+    assert.match(readmeMd, /What should I post\?/);
+  });
+});
+
+test('createStarterProject merges schedules and shortcuts from multiple modules and rejects colliding module folders', async (t) => {
+  await withTempDir(async (root) => {
+    const home = path.join(root, 'StashBase');
+    const makeFakeModule = async (stagingRoot: string, id: string, dir: string, withSchedule = false) => {
+      const stagedDir = path.join(stagingRoot, id);
+      await fs.mkdir(path.join(stagedDir, 'workflows'), { recursive: true });
+      await fs.writeFile(path.join(stagedDir, 'AGENTS.md'), `# ${id}\n`, 'utf8');
+      await fs.writeFile(path.join(stagedDir, 'workflows', 'daily.md'), '# Daily\n', 'utf8');
+      return {
+        stagedDir,
+        manifest: {
+          id,
+          name: `Module ${id}`,
+          category: 'research',
+          description: `Description for ${id}`,
+          about: `About ${id}`,
+          dir,
+          quickPrompts: ['Try this', `${'a'.repeat(79)}🚀 full prompt`],
+          ...(withSchedule
+            ? {
+                shortcuts: [{ label: 'Try this', prompt: 'Explicit' }],
+                schedules: [
+                  {
+                    id: 'digest',
+                    name: 'Daily Digest',
+                    time: '08:30',
+                    prompt: 'Run daily digest.',
+                    files: ['workflows/daily.md'],
+                  },
+                ],
+              }
+            : {}),
+        },
+      };
+    };
+
+    const { deps: multiDeps } = makeDeps(home, {
+      acquireModules: async (_ids, stagingRoot) => [
+        await makeFakeModule(stagingRoot, 'mod-a', 'alpha', true),
+        await makeFakeModule(stagingRoot, 'mod-b', 'beta', false),
+      ],
+    });
+    const created = await createStarterProject({ name: 'Multi', modules: ['mod-a', 'mod-b'] }, multiDeps);
+    const agents = await fs.readFile(path.join(created.path, 'AGENTS.md'), 'utf8');
+    assert.match(agents, /@alpha\/AGENTS\.md/);
+    assert.match(agents, /@beta\/AGENTS\.md/);
+
+    const mergedShortcuts = JSON.parse(
+      await fs.readFile(path.join(created.path, '.shortcuts.json'), 'utf8'),
+    ) as { shortcuts: Array<{ id: string; label: string; prompt?: string }> };
+    assert.deepEqual(mergedShortcuts, {
+      shortcuts: [
+        { id: 'set-me-up', label: 'Set me up' },
+        { id: 'try-this', label: 'Try this', prompt: 'Explicit' },
+        { id: 'try-this-2', label: 'Try this' },
+        {
+          id: 'a'.repeat(48),
+          label: 'a'.repeat(79),
+          prompt: `${'a'.repeat(79)}🚀 full prompt`,
+        },
+      ],
+    });
+    assert.doesNotMatch(mergedShortcuts.shortcuts[3]?.label ?? '', /[\uD800-\uDFFF]/);
+    const schedulesRaw = JSON.parse(await fs.readFile(path.join(created.path, '.schedules.json'), 'utf8')) as {
+      tasks: Array<{ id: string; files?: string[] }>;
+    };
+    assert.deepEqual(schedulesRaw.tasks, [
+      {
+        id: 'mod-a-digest',
+        name: 'Daily Digest',
+        time: '08:30',
+        prompt: 'Run daily digest.',
+        files: ['alpha/workflows/daily.md'],
+      },
+    ]);
+
+    // A sync service creates the shortcut file after the new directory is
+    // published but immediately before the starter's exclusive write.
+    const race = path.join(home, 'Race', '.shortcuts.json');
+    const write = fs.writeFile;
+    const hook = t.mock.method(fs, 'writeFile', async (...args: Parameters<typeof write>) => {
+      if (path.resolve(String(args[0])) === race) await write(race, 'external', { flag: 'wx' });
+      return write(...args);
+    });
+    await assert.rejects(
+      () => createStarterProject({ name: 'Race', modules: ['mod-a', 'mod-b'] }, multiDeps),
+      (err: unknown) => err instanceof StarterProjectError && err.code === 'CREATE_INCOMPLETE',
+    );
+    hook.mock.restore();
+    assert.equal(await fs.readFile(race, 'utf8'), 'external');
+
+    // Colliding dir names fail closed before creating the project folder.
+    const { deps: conflictDeps } = makeDeps(home, {
+      acquireModules: async (_ids, stagingRoot) => [
+        await makeFakeModule(stagingRoot, 'mod-a', 'shared-dir'),
+        await makeFakeModule(stagingRoot, 'mod-b', 'shared-dir'),
+      ],
+    });
+    await assert.rejects(
+      () => createStarterProject({ name: 'ShouldNotExist', modules: ['mod-a', 'mod-b'] }, conflictDeps),
+      (err: unknown) => err instanceof StarterProjectError && err.code === 'MODULE_CONFLICT',
+    );
+    assert.equal(
+      await fs.access(path.join(home, 'ShouldNotExist')).then(() => true, () => false),
+      false,
+    );
+  });
+});
+
+test('createStarterProject uses modules/_base when available and strips base.json', async () => {
+  await withTempDir(async (root) => {
+    const home = path.join(root, 'StashBase');
+    const repoModules = path.resolve('modules');
+    const recorded = makeDeps(home, {
+      acquireBaseTemplate: (stagingRoot, signal) =>
+        stageBaseTemplateFromLocalDir(path.join(repoModules, '_base'), path.join(stagingRoot, '_base'), signal),
+      acquireModules: async (ids, stagingRoot, signal) =>
+        Promise.all(
+          ids.map((id, i) =>
+            stageModuleFromLocalDir(path.join(repoModules, id), id, path.join(stagingRoot, `${i}-${id}`), signal),
+          ),
+        ),
+    });
+
+    const result = await createStarterProject(
+      { name: 'Remote Base Project', modules: ['linkedin-posts'] },
+      recorded.deps,
+    );
+    const rootEntries = (await fs.readdir(result.path)).sort();
+    assert.deepEqual(rootEntries, [
+      '.shortcuts.json',
+      'AGENTS.md',
+      'CLAUDE.md',
+      'README.md',
+      'context',
+      'linkedin-posts',
+      'workflows',
+    ]);
+    assert.equal(rootEntries.includes('base.json'), false);
+    assert.deepEqual(await fs.readdir(path.join(result.path, 'context')), ['me.md']);
+
+    const agents = await fs.readFile(path.join(result.path, 'AGENTS.md'), 'utf8');
+    assert.match(agents, /\*\*Remote Base Project\*\*/);
+    assert.match(agents, /@linkedin-posts\/AGENTS\.md/);
+    assert.doesNotMatch(agents, /\{\{/);
+
+    const readme = await fs.readFile(path.join(result.path, 'README.md'), 'utf8');
+    assert.match(readme, /^# Remote Base Project/m);
+    assert.match(readme, /## Modules in this project/);
+    assert.doesNotMatch(readme, /\{\{/);
   });
 });
 
@@ -120,14 +364,9 @@ test('createStarterProject refuses existing destinations without modifying them'
   });
 });
 
-test('createStarterProject escapes HTML in project names and rolls back on registration failure', async () => {
+test('createStarterProject rolls back cleanly on registration failure', async () => {
   await withTempDir(async (root) => {
     const home = path.join(root, 'StashBase');
-    const { deps: okDeps } = makeDeps(home);
-    const created = await createStarterProject({ name: 'R&D Notes' }, okDeps);
-    const html = await fs.readFile(path.join(created.path, 'index.html'), 'utf8');
-    assert.match(html, /R&amp;D Notes/);
-
     const { deps: failDeps } = makeDeps(home, {
       register: async () => {
         throw new Error('config unavailable');
@@ -157,5 +396,175 @@ test('createStarterProject rejects invalid folder names and missing locations', 
       () => createStarterProject({ location: path.join(root, 'missing'), name: 'Valid' }, deps),
       (err: unknown) => err instanceof StarterProjectError && err.code === 'INVALID_LOCATION',
     );
+  });
+});
+
+test('createStarterProject preserves concurrent additions, in-place edits, and replacements on registration failure', async () => {
+  await withTempDir(async (root) => {
+    const home = path.join(root, 'StashBase');
+    const target = path.join(home, 'Sync Race');
+    const { deps } = makeDeps(home, {
+      register: async (createdPath) => {
+        await fs.writeFile(path.join(createdPath, 'mine.md'), 'from sync drive', 'utf8');
+        await fs.appendFile(path.join(createdPath, 'README.md'), '\nuser edit\n', 'utf8');
+        // Replace CLAUDE.md with a brand-new inode of identical content.
+        const claude = path.join(createdPath, 'CLAUDE.md');
+        const original = await fs.readFile(claude, 'utf8');
+        await fs.unlink(claude);
+        await fs.writeFile(claude, original, 'utf8');
+        throw new Error('register failed');
+      },
+    });
+
+    await assert.rejects(
+      () => createStarterProject({ name: 'Sync Race' }, deps),
+      (err: unknown) => {
+        assert.ok(err instanceof StarterProjectError);
+        assert.equal(err.code, 'CREATE_INCOMPLETE');
+        assert.equal(err.retainedPath, filesystemPath.absolute(target));
+        return true;
+      },
+    );
+
+    assert.equal(await fs.readFile(path.join(target, 'mine.md'), 'utf8'), 'from sync drive');
+    assert.match(await fs.readFile(path.join(target, 'README.md'), 'utf8'), /user edit/);
+    assert.equal(await fs.access(path.join(target, 'CLAUDE.md')).then(() => true, () => false), true);
+    // Untouched starter files were cleanly rolled back.
+    assert.equal(await fs.access(path.join(target, 'AGENTS.md')).then(() => true, () => false), false);
+    assert.equal(await fs.access(path.join(target, 'context')).then(() => true, () => false), false);
+  });
+});
+
+test('createStarterProject preserves a directory replaced before registration failure', async () => {
+  await withTempDir(async (root) => {
+    const home = path.join(root, 'StashBase');
+    const target = path.join(home, 'Replaced Dir');
+    const { deps } = makeDeps(home, {
+      register: async (createdPath) => {
+        const aside = `${createdPath}-old`;
+        await fs.rename(createdPath, aside);
+        await fs.mkdir(createdPath);
+        await fs.writeFile(path.join(createdPath, 'external.txt'), 'keep me', 'utf8');
+        await fs.rm(aside, { force: true, recursive: true });
+        throw new Error('register failed');
+      },
+    });
+
+    await assert.rejects(
+      () => createStarterProject({ name: 'Replaced Dir' }, deps),
+      (err: unknown) => err instanceof StarterProjectError && err.code === 'CREATE_INCOMPLETE' && err.retainedPath === filesystemPath.absolute(target),
+    );
+    assert.equal(await fs.readFile(path.join(target, 'external.txt'), 'utf8'), 'keep me');
+  });
+});
+
+test('createStarterProject rolls back cleanly when cancelled before registration', async () => {
+  await withTempDir(async (root) => {
+    const home = path.join(root, 'StashBase');
+    const controller = new AbortController();
+    const { deps } = makeDeps(home, {
+      acquireBaseTemplate: async () => {
+        controller.abort();
+        return null;
+      },
+    });
+    await assert.rejects(
+      () => createStarterProject({ name: 'Cancel Me', signal: controller.signal }, deps),
+      (err: unknown) => err instanceof StarterProjectError && err.code === 'CREATE_CANCELLED',
+    );
+    assert.equal(await fs.access(path.join(home, 'Cancel Me')).then(() => true, () => false), false);
+  });
+});
+
+test('createStarterProject aborts sibling template fetch and awaits it before removing stagingRoot', async () => {
+  await withTempDir(async (root) => {
+    const home = path.join(root, 'StashBase');
+    let baseAborted = false;
+    let stagingExistsWhenBaseFinished = false;
+    let releaseBase!: () => void;
+    let baseSettled = false;
+
+    const { deps } = makeDeps(home, {
+      acquireBaseTemplate: async (stagingRoot, signal) => {
+        signal.addEventListener('abort', () => {
+          baseAborted = true;
+        });
+        await new Promise<void>((resolve) => {
+          releaseBase = resolve;
+          setTimeout(resolve, 25);
+        });
+        stagingExistsWhenBaseFinished = await fs.access(stagingRoot).then(() => true, () => false);
+        baseSettled = true;
+        return null;
+      },
+      acquireModules: async () => {
+        throw new Error('module fetch failed immediately');
+      },
+    });
+
+    await assert.rejects(
+      () => createStarterProject({ name: 'Abort Sibling', modules: ['linkedin-posts'] }, deps),
+      (err: unknown) => err instanceof StarterProjectError && err.code === 'MODULE_DOWNLOAD_FAILED',
+    );
+    releaseBase?.();
+    assert.equal(baseAborted, true, 'sibling fetch receives batch abort');
+    assert.equal(baseSettled, true, 'createStarterProject waits for sibling fetch to finish');
+    assert.equal(stagingExistsWhenBaseFinished, true, 'stagingRoot stays alive until sibling finishes');
+  });
+});
+
+test('stageModuleFromArchiveUrl drains pending writes cleanly when archive stream fails mid-extraction', async () => {
+  const { gzipSync } = await import('node:zlib');
+  const { Header } = await import('tar');
+
+  function makeTarGz(entries: Array<{ name: string; content: string }>): Buffer {
+    const blocks: Buffer[] = [];
+    for (const item of entries) {
+      const data = Buffer.from(item.content, 'utf8');
+      const header = new Header({ path: item.name, type: 'File', size: data.length, mode: 0o644 });
+      header.encode();
+      blocks.push(header.block!);
+      blocks.push(data);
+      const pad = (512 - (data.length % 512)) % 512;
+      if (pad) blocks.push(Buffer.alloc(pad));
+    }
+    blocks.push(Buffer.alloc(1024));
+    return gzipSync(Buffer.concat(blocks));
+  }
+
+  await withTempDir(async (root) => {
+    const staging = path.join(root, 'staging');
+    await fs.mkdir(staging, { recursive: true });
+
+    const fullArchive = makeTarGz([
+      { name: 'README.md', content: 'hello\n' },
+      { name: 'body.md', content: 'x'.repeat(2048) },
+    ]);
+    // Truncate inside the gzip stream so extraction fails mid-entry.
+    const truncatedArchive = fullArchive.subarray(0, Math.floor(fullArchive.length * 0.55));
+
+    const fetchImpl: typeof fetch = async () => new Response(new Uint8Array(truncatedArchive), { status: 200 });
+
+    const unhandled: unknown[] = [];
+    const onUnhandled = (reason: unknown) => { unhandled.push(reason); };
+    process.on('unhandledRejection', onUnhandled);
+    try {
+      await assert.rejects(
+        () => stageModuleFromArchiveUrl(
+          'https://assets.stashbase.ai/modules/linkedin-posts.tar.gz',
+          'linkedin-posts',
+          path.join(staging, '0-linkedin-posts'),
+          new AbortController().signal,
+          fetchImpl,
+        ),
+        (err: unknown) => err instanceof ModuleAcquisitionError && err.code === 'MODULE_DOWNLOAD_FAILED',
+      );
+      await fs.rm(staging, { recursive: true, force: true });
+      await new Promise((resolve) => setTimeout(resolve, 25));
+      assert.equal(await fs.access(staging).then(() => true, () => false), false, 'no late writes recreate staging');
+      assert.deepEqual(unhandled, [], 'no unhandled rejections from aborted stream writes');
+    } finally {
+      process.off('unhandledRejection', onUnhandled);
+    }
   });
 });

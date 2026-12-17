@@ -11,6 +11,7 @@ import {
   normalizeWorkspacePreferences,
   type AppConfigFile,
 } from './app-config.ts';
+import { filesystemPath } from './filesystem-path.ts';
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -47,7 +48,7 @@ test('hidden-files visibility persists across fresh app-config processes', () =>
 });
 
 test('desktop update checks are default-on and preserve unrelated config', () => {
-  let config: AppConfigFile = { appearance: { theme: 'dark' } };
+  let config: AppConfigFile = { appearance: { readingFont: 'sans' } };
   const store = createUpdatePreferencesStore({
     read: () => structuredClone(config),
     write: (next) => { config = structuredClone(next); },
@@ -55,7 +56,7 @@ test('desktop update checks are default-on and preserve unrelated config', () =>
 
   assert.deepEqual(store.get(), { autoCheck: true });
   assert.deepEqual(store.set({ autoCheck: false }), { autoCheck: false });
-  assert.equal(config.appearance?.theme, 'dark');
+  assert.equal(config.appearance?.readingFont, 'sans');
   assert.deepEqual(store.get(), { autoCheck: false });
   assert.deepEqual(normalizeUpdatePreferences({ autoCheck: 'yes' }), {
     autoCheck: true,
@@ -125,6 +126,7 @@ test('retired folder metadata does not escape project APIs or survive a membersh
   const configDir = path.join(home, '.stashbase');
   const configPath = path.join(configDir, 'config.json');
   const member = path.join(home, 'member');
+  const expectedMember = filesystemPath.absolute(member);
   const openedAt = '2026-08-17T00:00:00.000Z';
   fs.mkdirSync(configDir);
   fs.mkdirSync(member);
@@ -153,12 +155,11 @@ test('retired folder metadata does not escape project APIs or survive a membersh
         openedAt: ${JSON.stringify(openedAt)},
       }]);
       assert.deepEqual(Object.keys(project.getProjectInfo().folders[0]).sort(), ['name', 'path']);
-      assert.equal(folder.setRecentFavorite(${JSON.stringify(member)}, true), true);
-      assert.deepEqual(JSON.parse(fs.readFileSync(${JSON.stringify(configPath)}, 'utf8')).recentFolders, [{
-        path: ${JSON.stringify(member)},
-        openedAt: ${JSON.stringify(openedAt)},
-        favorite: true,
-      }]);
+      await folder.registerProjectFolderAsync(${JSON.stringify(member)});
+      const persisted = JSON.parse(fs.readFileSync(${JSON.stringify(configPath)}, 'utf8')).recentFolders;
+      assert.equal(persisted.length, 1);
+      assert.deepEqual(Object.keys(persisted[0]).sort(), ['openedAt', 'path']);
+      assert.equal(persisted[0].path, ${JSON.stringify(expectedMember)});
     `);
     assert.equal(result.status, 0, result.stderr);
   } finally {
@@ -252,10 +253,10 @@ test('concurrent async registrations preserve membership and unrelated settings'
         folder.registerProjectFolderAsync(${JSON.stringify(first)}),
         folder.registerProjectFolderAsync(${JSON.stringify(second)}),
       ]);
-      queueMicrotask(() => config.setAppearancePreferences({ theme: 'dark' }));
+      queueMicrotask(() => config.setAppearancePreferences({ readingFont: 'sans' }));
       await registrations;
       const saved = config.readAppConfigStrict();
-      assert.equal(saved.appearance?.theme, 'dark');
+      assert.equal(saved.appearance?.readingFont, 'sans');
       assert.deepEqual(
         new Set(saved.recentFolders?.map((entry) => entry.path)),
         new Set([
@@ -347,29 +348,14 @@ test('an old search-by-meaning key stays on disk and is never sent anywhere', ()
       const fs = await import('node:fs');
       const requests = [];
       globalThis.fetch = async (url) => { requests.push(String(url)); throw new Error('no network expected'); };
-      const { getDaemon } = await import('./server/mfs-daemon.ts');
-      const daemonCalls = [];
-      getDaemon().call = async (op, args) => { daemonCalls.push({ op, args }); return {}; };
-      const { bootBindAllFolders, bindIndexerForFolder, indexer } = await import('./server/state.ts');
-      await bootBindAllFolders();
-      await bindIndexerForFolder(${JSON.stringify(folder)});
-      const binds = daemonCalls.filter((call) => call.op === 'bind_folder');
-      assert.equal(binds.length, 2);
-      for (const { args } of binds) {
-        assert.deepEqual(Object.keys(args).sort(), ['folder', 'folder_identity']);
-      }
-      assert.doesNotMatch(JSON.stringify(daemonCalls), /sk-old-user-key|openrouter/);
-
-      indexer.status = async () => ({
-        total: 1, indexed: 0, pendingCount: 1, pending: [${JSON.stringify(path.join(folder, 'a.md'))}],
-        orphanedCount: 0, orphaned: [], upToDate: false, indexReady: true,
-      });
+      fs.writeFileSync(${JSON.stringify(path.join(folder, 'a.md'))}, 'draft');
+      const { syncFolderNow } = await import('./server/state.ts');
+      assert.deepEqual(await syncFolderNow(${JSON.stringify(folder)}), { failed: [] });
       const { buildIndexStatus } = await import('./server/index-status.ts');
       const { indexStatusResponseSchema } = await import('./shared/protocols/http/index-status.ts');
-      const status = indexStatusResponseSchema.parse(await buildIndexStatus(${JSON.stringify(folder)}));
+      const status = indexStatusResponseSchema.parse(buildIndexStatus(${JSON.stringify(folder)}));
       assert.equal('semanticIndexing' in status, false);
-      assert.deepEqual(status.pending, []);
-      assert.equal(status.visibleIndexingSettled, true);
+      assert.equal(status.total, 1);
       assert.deepEqual(requests, []);
 
       // Reading never rewrites the file; a later save keeps the old block.

@@ -80,7 +80,9 @@ export interface DocumentTabsRuntime {
   /** Closes the tab showing `source`, if one is open. */
   closeSource(source: SourceReference): Promise<boolean>;
   dispose(): void;
-  flush(): Promise<boolean>;
+  flush(options?: { lockOnSuccess?: boolean }): Promise<boolean>;
+  /** Restores editing after a locked release barrier is cancelled, timed out, or revoked. */
+  unlockRelease(): void;
   /** Saves before a rename (path) or deletion (null). Undefined retains a lock until the original outcome is confirmed. */
   mutate(path: string, operation: () => Promise<string | null | undefined>): Promise<boolean>;
   /** The counterpart of `back`. */

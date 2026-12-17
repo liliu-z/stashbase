@@ -36,16 +36,26 @@ function mapIndexStatus(wire: IndexStatusResponseWire): FolderIndexStatus {
     conversionRevision: wire.conversionRevision,
     conversionVersions: wire.conversionVersions,
     folderPath: wire.folder,
-    indexSettled: wire.visibleIndexingSettled,
     indexWarning: wire.indexWarning && {
       at: wire.indexWarning.at,
       sentence: wire.indexWarning.message,
     },
-    indexed: wire.indexed,
     pendingConversions: wire.pendingConversions,
     preparationFailures: wire.preparationFailures.map((failure) =>
       failure.lastError === PREPARATION_DISK_FULL_ERROR ? { ...failure, diskFull: true } : failure,
     ),
+    preparationPause: wire.preparationPause
+      ? {
+          reason: wire.preparationPause.reason,
+          remainingCount: wire.preparationPause.remainingCount,
+          ...(wire.preparationPause.activeBytes === undefined
+            ? {}
+            : { activeBytes: wire.preparationPause.activeBytes }),
+          ...(wire.preparationPause.limitBytes === undefined
+            ? {}
+            : { limitBytes: wire.preparationPause.limitBytes }),
+        }
+      : null,
     total: wire.total,
     treeVersion: wire.treeVersion,
   };

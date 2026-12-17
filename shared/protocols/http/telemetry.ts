@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { rendererDeliverySchema } from '../telemetry-delivery';
 import { agentAccessModeSchema } from '../websocket/agent-session';
+import { accountLoginEntrySchema } from './account';
 export { countDelivery, type RendererDelivery } from '../telemetry-delivery';
 
 const runtime = z.enum(['stashbase', 'claude', 'codex', 'antigravity']);
@@ -20,7 +21,23 @@ export const processTerminationSchema = z.object({
   fallback_error: diagnostic.optional(),
 }).strict();
 export const agentTurnStageSchema = z.enum(['preparing', 'host_accepted', 'runtime_dispatched', 'model_request_started', 'response_started', 'waiting_permission', 'tool_running']);
-const agentTurnReasonSchema = z.enum(['completed', 'runtime_error', 'user_cancelled', 'context_invalid', 'connection_lost', 'session_closed', 'scope_removed', 'app_shutdown', 'host_shutdown', 'app_update', 'host_restarted']);
+const agentTurnReasonSchema = z.enum(['completed', 'runtime_error', 'user_cancelled', 'context_invalid', 'context_stale', 'skill_unavailable', 'disconnected', 'connection_lost', 'system_suspended', 'session_closed', 'scope_removed', 'app_shutdown', 'host_shutdown', 'app_update', 'host_restarted']);
+const agentPermissionDecisionSchema = z.enum([
+  'local_allow', 'policy_deny',
+  'card_shown', 'card_allow', 'card_allow_session', 'card_switch_turbo', 'card_deny', 'card_cancelled', 'card_timeout',
+  'review_allow', 'review_ask', 'review_timeout', 'review_failed',
+]);
+const agentPermissionReasonSchema = z.enum([
+  'protected_dir', 'sensitive_read', 'outside_project', 'command', 'network', 'write', 'mcp_tool', 'unsupported_elicitation', 'other',
+]);
+const agentTurnFrictionKindSchema = z.enum([
+  'turn_retry', 'model_fallback', 'native_read_redirect', 'unsupported_protocol_call', 'user_input_unsupported', 'steer_deferred',
+]);
+const scheduledTaskRunReasonSchema = z.enum([
+  'missed_window', 'already_running', 'disabled', 'task_unavailable', 'missing_file',
+  'runtime_not_ready', 'mcp_error', 'blocked_by_approval', 'start_timeout', 'run_timeout',
+  'runtime_error', 'process_exit', 'user_stopped', 'empty_prompt', 'other',
+]);
 export type AgentTurnStage = z.infer<typeof agentTurnStageSchema>;
 export const AGENT_TOOL_RESULT_LIMIT = 1000;
 const agentToolCategorySchema = z.enum(['read', 'write', 'shell', 'search', 'agent', 'other']);
@@ -46,6 +63,37 @@ export const agentToolSummarySchema = toolCounts.extend({
   limited: z.boolean(),
 }).strict();
 
+const preparedTextUnavailableReasonSchema = z.enum([
+  'sync_in_flight',
+  'conversion_in_flight',
+  'eager_cap',
+  'budget_evicted',
+  'budget_cap',
+  'disk_full',
+  'stale',
+  'failed',
+  'cancelled',
+  'untracked',
+]);
+export type PreparedTextUnavailableReason = z.infer<typeof preparedTextUnavailableReasonSchema>;
+
+const preparationFailureKindSchema = z.enum([
+  'empty_text',
+  'too_large',
+  'timeout',
+  'encrypted',
+  'disk_full',
+  'env_unavailable',
+  'extractor_error',
+]);
+export type PreparationFailureKind = z.infer<typeof preparationFailureKindSchema>;
+
+const diagnosticPath = z.string().min(1).max(500);
+const nonNegInt = z.number().int().nonnegative();
+const formatCounts = z.object({ succeeded: nonNegInt, failed: nonNegInt }).strict();
+
+const accountLoginMethodSchema = z.enum(['google', 'email']);
+const accountLoginResultReasonSchema = z.enum(['user_cancelled', 'superseded', 'timeout']);
 const outcome = z.enum(['success', 'failed', 'cancelled', 'blocked']);
 const requestSize = {
   request_bytes: z.number().int().positive(),
@@ -59,8 +107,7 @@ import { diagnosticText, diagnosticSchema as diagnostic } from '../diagnostics';
  * including this one. Absent from envelopes queued by older builds. */
 const occurrences = z.number().int().min(1).max(1_000_000).optional();
 export const diagnosticContextSchema = z.object({
-  operation_id: z.string().uuid().optional(), diagnostic_id: z.string().uuid().optional(),
-  diagnostic_correlation: z.enum(['linked', 'unavailable']).optional(),
+  operation_id: z.string().uuid().optional(),
   window_id: z.string().uuid().optional(), host_instance_id: z.string().uuid().optional(),
   app_session_id: z.string().uuid().optional(), pid: z.number().int().positive().optional(),
   web_contents_id: z.number().int().positive().optional(),
@@ -73,10 +120,10 @@ export const diagnosticContextSchema = z.object({
   call_id: z.string().uuid().optional(), call_attempt: z.number().int().positive().optional(),
   tool_call_id: z.string().max(512).optional(), tool_category: agentToolCategorySchema.optional(),
   tool_operation: agentToolOperationSchema.optional(),
-  tool_failure_kind: z.enum(['not_found', 'permission_denied', 'invalid_arguments', 'timeout', 'path_rejected', 'edit_mismatch', 'edit_ambiguous', 'version_conflict', 'unsupported_file', 'unknown']).optional(),
+  tool_failure_kind: z.enum(['not_found', 'permission_denied', 'invalid_arguments', 'timeout', 'path_rejected', 'edit_mismatch', 'edit_ambiguous', 'version_conflict', 'unsupported_file', 'conversion_unavailable', 'cancelled', 'command_failed', 'unknown']).optional(),
   close_code: z.number().int().min(0).max(65535).optional(), was_clean: z.boolean().optional(),
   close_initiator: z.enum(['client', 'server', 'unknown']).optional(),
-  close_reason: z.enum(['client_close', 'socket_closed', 'socket_error', 'socket_replaced', 'process_exit', 'session_disposed', 'scope_removed', 'rpc_timeout']).optional(),
+  close_reason: z.enum(['client_close', 'socket_closed', 'socket_error', 'socket_replaced', 'system_suspended', 'process_exit', 'session_disposed', 'scope_removed', 'rpc_timeout']).optional(),
   process_start_id: z.string().uuid().optional(), process_generation: z.number().int().positive().optional(),
   pending_rpc_methods: z.array(z.string().max(100)).max(20).optional(),
   probe_count: z.number().int().nonnegative().optional(), probe_duration_ms: z.number().nonnegative().optional(),
@@ -138,14 +185,30 @@ export const telemetryEventSchema = z.discriminatedUnion('event', [
   z.object({ event: z.literal('app_active'), mode: z.enum(['welcome', 'documents', 'chat']) }).strict(),
   z.object({ event: z.literal('document_engaged'), activity: z.enum(['read', 'edit']),
     format: z.enum(['md', 'txt', 'json', 'csv', 'html', 'pdf', 'docx', 'image', 'audio', 'generic']) }).strict(),
-  z.object({ event: z.literal('account_login_started') }).strict(),
-  z.object({ event: z.literal('account_login_result'), ...correlation, outcome }).strict(),
+  z.object({
+    event: z.literal('account_sign_in_prompt'),
+    entry: accountLoginEntrySchema,
+    outcome: z.enum(['shown', 'skipped', 'dismissed']),
+  }).strict(),
+  z.object({
+    event: z.literal('account_login_started'),
+    method: accountLoginMethodSchema.optional(),
+    entry: accountLoginEntrySchema.optional(),
+  }).strict(),
+  z.object({
+    event: z.literal('account_login_result'),
+    ...correlation,
+    outcome,
+    reason: accountLoginResultReasonSchema.optional(),
+    method: accountLoginMethodSchema.optional(),
+    entry: accountLoginEntrySchema.optional(),
+  }).strict(),
   z.object({ event: z.literal('account_signed_out') }).strict(),
   z.object({ event: z.literal('billing_checkout_result'), ...correlation, outcome: z.enum(['success', 'failed']) }).strict(),
   z.object({ event: z.literal('billing_portal_result'), ...correlation, outcome: z.enum(['success', 'failed']) }).strict(),
   z.object({ event: z.literal('subscription_observed'), plan: z.enum(['free', 'plus', 'pro', 'other']),
     paid: z.boolean(), cancel_at_period_end: z.boolean() }).strict(),
-  z.object({ event: z.literal('gallery_download_completed'),
+  z.object({ event: z.literal('template_download_completed'),
     template_id: z.string().min(1).max(200).regex(/^[a-z0-9][a-z0-9-]*$/),
     operation_id: z.string().uuid(),
   }).strict(),
@@ -180,11 +243,26 @@ export const telemetryEventSchema = z.discriminatedUnion('event', [
     context: diagnosticContextSchema.optional(),
   }).strict(),
   z.object({
-    event: z.literal('agent_permission_result'), runtime: z.literal('stashbase'), turn_id: z.string().uuid(),
+    event: z.literal('agent_permission_result'), runtime, turn_id: z.string().uuid(),
     permission_mode: agentAccessModeSchema,
-    decision: z.enum(['local_allow', 'policy_deny', 'card_shown', 'card_allow', 'card_deny',
-      'review_allow', 'review_ask', 'review_timeout', 'review_failed']),
+    decision: agentPermissionDecisionSchema,
+    reason: agentPermissionReasonSchema.optional(),
     tool_operation: agentToolOperationSchema.optional(),
+  }).strict(),
+  z.object({
+    event: z.literal('agent_turn_friction'), runtime, turn_id: z.string().uuid().optional(),
+    kind: agentTurnFrictionKindSchema,
+    attempt: z.number().int().positive().optional(),
+    reason: z.string().max(120).optional(),
+    ...correlation,
+  }).strict(),
+  z.object({
+    event: z.literal('scheduled_task_run_result'), runtime: runtime.optional(),
+    trigger: z.enum(['schedule', 'manual']),
+    outcome: z.enum(['completed', 'failed', 'stopped', 'missed']),
+    reason: scheduledTaskRunReasonSchema.optional(),
+    elapsed_ms: z.number().nonnegative().optional(),
+    ...correlation,
   }).strict(),
   z.object({
     event: z.literal('agent_model_call'), runtime: z.literal('stashbase'), turn_id: z.string().uuid(),
@@ -208,17 +286,140 @@ export const telemetryEventSchema = z.discriminatedUnion('event', [
   }).strict(),
   z.object({ event: z.literal('document_write_result'), ...correlation, outcome: z.enum(['success', 'failed', 'conflict']), changed: z.boolean().optional() }).strict(),
   z.object({ event: z.literal('project_file_operation'), ...correlation,
-    operation_id: z.string().uuid().optional(), diagnostic_id: z.string().uuid().optional(),
-    error_code: z.string().regex(/^[\w.:-]{1,100}$/).optional(), failed_stage: z.string().max(40).optional(),
-    target_id: z.string().uuid().optional(), target_relation: z.enum(['first', 'same_target', 'changed_target', 'unavailable']).optional(),
     turn_id: z.string().uuid().optional(),
-    operation: z.enum(['read', 'write', 'edit']), origin: z.enum(['agent', 'mcp', 'http']),
+    operation: z.enum(['read', 'write', 'edit', 'list', 'search', 'move', 'delete']), origin: z.enum(['agent', 'mcp', 'http']),
     runtime: runtime.optional(), outcome: z.enum(['success', 'failed', 'conflict']),
     changed: z.boolean().optional(),
   }).strict(),
-  z.object({ event: z.literal('write_diagnostic_delivery'), diagnostic_id: z.string().uuid(),
-    status: z.enum(['stored', 'failed', 'unavailable', 'uploaded', 'refused']), completeness: z.enum(['complete', 'partial']),
-    occurrences: z.number().int().positive(),
+  z.object({
+    event: z.literal('project_folder_inventory'),
+    trigger: z.enum(['folder_open', 'focus_sync', 'manual_sync', 'auto_continue', 'rename_rediscover']),
+    folder_path: diagnosticPath,
+    wave_id: z.string().uuid().optional(),
+    total_visible_files: nonNegInt,
+    searchable_files: nonNegInt,
+    by_format: z.object({
+      direct_text: nonNegInt,
+      delimited: nonNegInt,
+      spreadsheet: nonNegInt,
+      pdf: nonNegInt,
+      docx: nonNegInt,
+      image: nonNegInt,
+      audio_video: nonNegInt,
+      other_text: nonNegInt,
+      other_binary: nonNegInt,
+    }).strict(),
+    excluded_dirs_skipped: nonNegInt,
+    sample_excluded_dirs: z.array(diagnosticPath).max(5).optional(),
+    special_skipped: z.object({
+      symlink: nonNegInt,
+      cloud_placeholder: nonNegInt,
+      unreadable_dir: nonNegInt,
+    }).strict(),
+    convertible_total: nonNegInt,
+    ready_count: nonNegInt,
+    queued_now: nonNegInt,
+    already_in_flight: nonNegInt,
+    failed_count: nonNegInt,
+    cancelled_count: nonNegInt,
+    skipped_eager_cap: nonNegInt,
+    skipped_budget_cap: nonNegInt,
+    active_evicted_count: nonNegInt,
+    inactive_evicted_count: nonNegInt,
+    inventory_ms: z.number().nonnegative(),
+    cleanup_ms: z.number().nonnegative(),
+    discovery_ms: z.number().nonnegative(),
+    total_ms: z.number().nonnegative(),
+    folder_derived_bytes: nonNegInt,
+    total_derived_bytes: nonNegInt,
+    derived_disk_free_bytes: nonNegInt.optional(),
+  }).strict(),
+  z.object({
+    event: z.literal('preparation_wave_finished'),
+    wave_id: z.string().uuid().optional(),
+    folder_path: diagnosticPath,
+    trigger: z.enum(['folder_open', 'sync', 'upload', 'on_demand', 'reprocess', 'auto_continue']),
+    outcome: z.enum(['completed', 'paused_large_queue', 'paused_cache_budget', 'paused_disk_full', 'interrupted']),
+    batches_run: z.number().int().positive(),
+    files_attempted: nonNegInt,
+    files_succeeded: nonNegInt,
+    files_failed: nonNegInt,
+    files_cancelled: nonNegInt,
+    by_format: z.object({
+      pdf: formatCounts.optional(),
+      docx: formatCounts.optional(),
+      image: formatCounts.optional(),
+    }).strict(),
+    failed_by_kind: z.record(preparationFailureKindSchema, nonNegInt).optional(),
+    source_bytes_total: nonNegInt,
+    extracted_bytes_total: nonNegInt,
+    folder_derived_bytes_after: nonNegInt,
+    total_derived_bytes_after: nonNegInt,
+    derived_disk_free_bytes: nonNegInt.optional(),
+    evicted_inactive_count: nonNegInt,
+    evicted_active_count: nonNegInt,
+    wall_ms: z.number().nonnegative(),
+    work_ms: z.number().nonnegative(),
+    max_file_ms: z.number().nonnegative(),
+    extractor_prepare_ms: z.number().nonnegative().optional(),
+    slowest_file_path: diagnosticPath.optional(),
+    sample_failed_paths: z.array(z.object({
+      path: diagnosticPath,
+      kind: preparationFailureKindSchema,
+    }).strict()).max(5).optional(),
+    remaining_unprepared: nonNegInt,
+  }).strict(),
+  z.object({
+    event: z.literal('project_search_observed'),
+    ...correlation,
+    turn_id: z.string().uuid().optional(),
+    origin: z.enum(['agent', 'mcp', 'ui', 'http']),
+    runtime: runtime.optional(),
+    folder_path: diagnosticPath,
+    path_prefix: diagnosticPath.optional(),
+    elapsed_ms: z.number().nonnegative(),
+    scanned_files: nonNegInt,
+    matched_files: nonNegInt,
+    total_matches: nonNegInt,
+    file_name_matches: nonNegInt,
+    truncated: z.boolean(),
+    truncated_by: z.enum(['max_bytes', 'max_documents', 'max_matches', 'max_file_bytes', 'unreadable_dir']).optional(),
+    skipped_unprepared_total: nonNegInt,
+    skipped_by_reason: z.record(preparedTextUnavailableReasonSchema, nonNegInt).optional(),
+    skipped_other: z.object({
+      too_large: nonNegInt.optional(),
+      decode_error: nonNegInt.optional(),
+      empty_file: nonNegInt.optional(),
+      unsupported_files: nonNegInt.optional(),
+    }).strict().optional(),
+    sample_skipped_paths: z.array(z.object({
+      path: diagnosticPath,
+      reason: preparedTextUnavailableReasonSchema,
+    }).strict()).max(5).optional(),
+  }).strict(),
+  z.object({
+    event: z.literal('prepared_text_unavailable'),
+    ...correlation,
+    turn_id: z.string().uuid().optional(),
+    surface: z.enum(['project_read', 'agent_context', 'native_redirect']),
+    format: z.enum(['pdf', 'docx']),
+    reason: preparedTextUnavailableReasonSchema,
+    failure_kind: preparationFailureKindSchema.optional(),
+    origin: z.enum(['agent', 'mcp', 'http', 'scheduled', 'ui']),
+    runtime: runtime.optional(),
+    folder_path: diagnosticPath,
+    file_path: diagnosticPath,
+    enqueued_on_demand: z.boolean(),
+  }).strict(),
+  z.object({
+    event: z.literal('preparation_user_action'),
+    ...correlation,
+    action: z.enum(['reprocess', 'continue_large_queue', 'defer_large_queue']),
+    folder_path: diagnosticPath,
+    file_path: diagnosticPath.optional(),
+    format: z.enum(['pdf', 'docx']).optional(),
+    previous_state: z.enum(['failed', 'cancelled', 'unready', 'ready']).optional(),
+    remaining_count: nonNegInt.optional(),
   }).strict(),
   z.object({ event: z.literal('agent_setup_result'), runtime,
     stage: z.enum(['prepare', 'login', 'update', 'connect']), outcome,
@@ -262,7 +463,7 @@ export type TelemetryEvent = z.infer<typeof telemetryEventSchema>;
 /** Authentication, billing and persisted writes are host facts. Renderers
  * cannot manufacture identity links or account/conversion outcomes. */
 export const rendererTelemetryEventSchema = telemetryEventSchema.refine((value) =>
-  (['app_opened', 'app_active', 'document_engaged', 'agent_turn_started', 'agent_turn_finished'].includes(value.event)
+  (['app_opened', 'app_active', 'document_engaged', 'agent_turn_started', 'agent_turn_finished', 'account_sign_in_prompt'].includes(value.event)
     || (value.event === 'project_folder_scope' && (value.stage === 'dialog' || value.stage === 'loading')))
   && !('tool_summary' in value && value.tool_summary !== undefined)
   && (!('source' in value) || value.source === undefined || value.source === 'renderer'));

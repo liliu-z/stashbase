@@ -7,6 +7,34 @@
 
 export const QUESTION_TOOL_NAME = 'AskUserQuestion';
 
+const NON_QUESTION_TOOLS = new Set([
+  'Bash',
+  'Write',
+  'Edit',
+  'MultiEdit',
+  'NotebookEdit',
+  'Read',
+  'Glob',
+  'Grep',
+  'LS',
+  'List',
+  'WebFetch',
+  'WebSearch',
+  'ToolSearch',
+  'FileDiff',
+  'File change',
+  'Permissions',
+]);
+
+function isExcludedFromQuestionMatch(name: string): boolean {
+  return (
+    NON_QUESTION_TOOLS.has(name) ||
+    name.startsWith('mcp__') ||
+    name.startsWith('stashbase_') ||
+    name.startsWith('stashbase:')
+  );
+}
+
 export interface AgentQuestionOption {
   label: string;
   description: string;
@@ -66,7 +94,7 @@ export function agentQuestions(
   name: string,
   input: Record<string, unknown>,
 ): AgentQuestion[] | null {
-  if (name !== QUESTION_TOOL_NAME || !Array.isArray(input.questions)) return null;
+  if (isExcludedFromQuestionMatch(name) || !Array.isArray(input.questions)) return null;
   if (input.questions.length === 0) return null;
   const questions: AgentQuestion[] = [];
   for (const question of input.questions) {

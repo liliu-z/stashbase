@@ -1,13 +1,8 @@
 import { useId, useState } from 'react';
 
 import { Button } from '@/components/ui/button';
-import { shapeTokens } from '@/lib/shape-context';
-import { textFieldClass } from '@/shared/ui/text-field';
-
-const FIELD_CLASS = textFieldClass(
-  'resize-y bg-background font-mono text-caption text-foreground',
-  shapeTokens.input,
-);
+import { FailureLine } from '@/shared/ui/failure-notice';
+import { TextareaField } from '@/shared/ui/textarea-field';
 
 export interface RevisionPreviewProps {
   onStart(before: string): void;
@@ -29,19 +24,16 @@ export function RevisionPreview({ onStart, refusal }: RevisionPreviewProps) {
       <label className="text-caption" htmlFor={id}>
         Document before the turn
       </label>
-      <textarea
-        className={FIELD_CLASS}
+      <TextareaField
+        className="font-mono text-caption"
         id={id}
+        invalid={Boolean(refusal)}
         onChange={(event) => setBefore(event.target.value)}
         placeholder={'# Title\n\nThe revised opening line.\n'}
         rows={8}
         value={before}
       />
-      {refusal && (
-        <p className="text-caption text-destructive" role="alert">
-          {refusal}
-        </p>
-      )}
+      {refusal && <FailureLine tone="input">{refusal}</FailureLine>}
       <Button
         className="self-start"
         disabled={before.trim().length === 0}

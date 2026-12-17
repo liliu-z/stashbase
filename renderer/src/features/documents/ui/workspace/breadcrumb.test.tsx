@@ -2,7 +2,10 @@ import { act, cleanup, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vite-plus/test';
 
-import { pending } from '@/features/documents/ui/source/document-source.harness';
+import {
+  pending,
+  preloadSourceViewers,
+} from '@/features/documents/ui/source/document-source.harness';
 import { externalSource } from '@/shared/domain/external-source';
 import { assetApi, docxPreviewApi, genericPreviewApi, tableApi } from '@/test/fakes/documents';
 import { withQueryClient } from '@/test/query';
@@ -12,6 +15,7 @@ import { createRuntime, loadedSourceApi } from './tabs.harness';
 import { DocumentWorkspace } from './workspace';
 
 afterEach(cleanup);
+preloadSourceViewers('markdown');
 
 function location() {
   return screen.getByRole('navigation', { name: 'Document location' });
@@ -81,6 +85,28 @@ describe('document breadcrumb', () => {
     expect(within(location()).getByText('drafts')).not.toBeNull();
     expect(within(location()).queryByRole('button')).toBeNull();
     expect(reveal).not.toHaveBeenCalled();
+    runtime.dispose();
+  });
+
+  it('hosts only the front tab controls in the same header row as the breadcrumb', async () => {
+    const runtime = renderWorkspace({ folderPath: '/project/notes', reveal: vi.fn() });
+
+    const header = location().parentElement;
+    if (!header) throw new Error('Expected breadcrumb inside workspace header');
+    const initialSwitch = await within(header).findByRole(
+      'tablist',
+      { name: 'Markdown mode' },
+      { timeout: 5_000 },
+    );
+    expect(initialSwitch).not.toBeNull();
+
+    await act(async () => runtime.activate('tab-1'));
+    // Switching between two retained Markdown tabs replaces the header slot
+    // instead of leaking the hidden tab's controls beside the front tab's.
+    expect(await within(header).findAllByRole('tablist', { name: 'Markdown mode' })).toHaveLength(
+      1,
+    );
+    expect(within(location()).getByText('plan.md').getAttribute('aria-current')).toBe('page');
     runtime.dispose();
   });
 });

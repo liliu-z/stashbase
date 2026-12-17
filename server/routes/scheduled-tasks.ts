@@ -2,18 +2,20 @@ import type express from 'express';
 import {
   projectScheduleSchema,
   scheduleClaimRequestSchema,
-  scheduleClaimResponseSchema,
+  scheduleExecuteResponseSchema,
   scheduledProjectsSchema,
   scheduleEnabledRequestSchema,
-  scheduleFinishRequestSchema,
-  scheduleSettleRequestSchema,
+  scheduleStopRunRequestSchema,
   scheduleTaskDeleteRequestSchema,
   scheduleTaskSaveRequestSchema,
   scheduleTaskSaveResponseSchema,
+  type ScheduledTaskDefinitionWire,
 } from '../../shared/protocols/http/scheduled-tasks.ts';
-import { exactRegisteredFolderRootAsync } from '../folder.ts';
-import { filesystemPath } from '../filesystem-path.ts';
+import type { ScheduledRunOutcome } from '../../shared/protocols/electron/scheduled-tasks.ts';
+import { projectRoot } from './project-root.ts';
 import { sendError } from '../http.ts';
+import { telemetry } from '../telemetry.ts';
+import { launchScheduledTaskInHost, runTitle, stopScheduledRun } from '../scheduled-run-executor.ts';
 import {
   deleteScheduledTask,
   listScheduledProjects,
@@ -35,19 +37,22 @@ function refusal(message: string, status: number, code: string): Error {
   return Object.assign(new Error(message), { code, status });
 }
 
-/** Every request names its project; only a registered one is accepted. */
-async function projectRoot(raw: unknown): Promise<string> {
-  if (typeof raw !== 'string' || !raw.trim() || !filesystemPath.isAbsolute(raw)) {
-    throw refusal('Project must be an absolute path.', 400, 'INVALID_PROJECT');
-  }
-  const root = await exactRegisteredFolderRootAsync(raw);
-  if (!root) throw refusal('Project is no longer registered.', 404, 'PROJECT_NOT_REGISTERED');
-  return root;
-}
+export type ScheduledRunLauncher = (input: {
+  folderPath: string;
+  task: ScheduledTaskDefinitionWire;
+  runId: string;
+  title: string;
+  trigger?: 'schedule' | 'manual';
+  store: ScheduledTaskStore;
+}) => Promise<ScheduledRunOutcome>;
 
-/** The task list the renderer shows and edits, and the run bookkeeping
- *  Electron main reads before every scheduled or manual run. */
-export function mount(app: express.Express, store: ScheduledTaskStore = scheduledTaskStore): void {
+/** The task list the renderer shows and edits, and the single Node entry
+ *  point that claims and runs scheduled or manual tasks in unattended Turbo mode. */
+export function mount(
+  app: express.Express,
+  store: ScheduledTaskStore = scheduledTaskStore,
+  launch: ScheduledRunLauncher = launchScheduledTaskInHost,
+): void {
   app.get('/api/scheduled-tasks', async (req, res) => {
     try {
       const root = await projectRoot(req.query.folder);
@@ -97,7 +102,10 @@ export function mount(app: express.Express, store: ScheduledTaskStore = schedule
       if (!parsed.success) return res.status(400).json({ error: 'Invalid run request.', code: 'INVALID_SCHEDULE' });
       const root = await projectRoot(parsed.data.folderPath);
       const task = await runnableTask(root, parsed.data.taskId);
-      if (!task) throw refusal('This task can no longer run. Check it in the task list.', 409, 'TASK_UNAVAILABLE');
+      if (!task) {
+        telemetry.capture({ event: 'scheduled_task_run_result', trigger: parsed.data.trigger, outcome: 'failed', reason: 'task_unavailable' });
+        throw refusal('This task can no longer run. Check it in the task list.', 409, 'TASK_UNAVAILABLE');
+      }
       const claimed = store.claim(
         root,
         task.id,
@@ -105,28 +113,47 @@ export function mount(app: express.Express, store: ScheduledTaskStore = schedule
           ? { occurrence: parsed.data.occurrence, time: task.time, trigger: 'schedule' }
           : { trigger: 'manual' },
       );
-      if (!claimed.ok) throw refusal(CLAIM_REFUSALS[claimed.refusal], 409, 'TASK_NOT_CLAIMED');
-      res.json(scheduleClaimResponseSchema.parse({ runId: claimed.runId, task }));
+      if (!claimed.ok) {
+        if (claimed.refusal === 'disabled' || claimed.refusal === 'running') {
+          telemetry.capture({
+            event: 'scheduled_task_run_result',
+            trigger: parsed.data.trigger,
+            outcome: 'failed',
+            reason: claimed.refusal === 'disabled' ? 'disabled' : 'already_running',
+          });
+        }
+        throw refusal(CLAIM_REFUSALS[claimed.refusal], 409, 'TASK_NOT_CLAIMED');
+      }
+      const outcome = await launch({
+        folderPath: root,
+        task,
+        runId: claimed.runId,
+        title: runTitle(task.name),
+        trigger: parsed.data.trigger,
+        store,
+      });
+      res.json(scheduleExecuteResponseSchema.parse(
+        outcome.status === 'sent'
+          ? { status: 'sent', agent: outcome.agent, runId: claimed.runId, sessionId: outcome.sessionId }
+          : { status: 'failed', reason: outcome.reason, runId: claimed.runId },
+      ));
     } catch (error) { sendError(res, error); }
   });
 
-  app.put('/api/scheduled-tasks/runs', async (req, res) => {
+  app.post('/api/scheduled-tasks/runs/stop', async (req, res) => {
     try {
-      const parsed = scheduleFinishRequestSchema.safeParse(req.body);
-      if (!parsed.success) return res.status(400).json({ error: 'Invalid run result.', code: 'INVALID_SCHEDULE' });
-      const { folderPath, runId, taskId, ...result } = parsed.data;
-      const root = await projectRoot(folderPath);
-      res.json({ recorded: store.finish(root, taskId, runId, result) });
-    } catch (error) { sendError(res, error); }
-  });
-
-  app.put('/api/scheduled-tasks/runs/settled', async (req, res) => {
-    try {
-      const parsed = scheduleSettleRequestSchema.safeParse(req.body);
-      if (!parsed.success) return res.status(400).json({ error: 'Invalid run result.', code: 'INVALID_SCHEDULE' });
-      const { folderPath, runId, taskId, ...result } = parsed.data;
-      const root = await projectRoot(folderPath);
-      res.json({ recorded: store.settle(root, taskId, runId, result) });
+      const parsed = scheduleStopRunRequestSchema.safeParse(req.body);
+      if (!parsed.success) return res.status(400).json({ error: 'Invalid stop request.', code: 'INVALID_SCHEDULE' });
+      const root = await projectRoot(parsed.data.folderPath);
+      const stopped = stopScheduledRun(parsed.data.runId);
+      if (!stopped) {
+        store.settle(root, parsed.data.taskId, parsed.data.runId, {
+          reason: null,
+          status: 'stopped',
+          summary: null,
+        });
+      }
+      res.json(projectScheduleSchema.parse(await readProjectSchedule(root, store)));
     } catch (error) { sendError(res, error); }
   });
 }

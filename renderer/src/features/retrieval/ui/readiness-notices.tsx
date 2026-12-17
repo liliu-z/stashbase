@@ -5,7 +5,6 @@ import type {
   PreparationReadinessLine,
 } from '@/features/retrieval/domain/search-notices';
 import type { IndexDecisionAction } from '@/features/retrieval/hooks/use-index-decisions';
-import { useShape } from '@/lib/shape-context';
 import { cn } from '@/lib/utils';
 import { FailureLine } from '@/shared/ui/failure-notice';
 
@@ -45,13 +44,9 @@ export function IndexWarningNotice({
   onDecision,
   pendingAction,
 }: IndexWarningNoticeProps) {
-  const shape = useShape();
   const voice = readinessVoice(true);
   return (
-    <div
-      className={cn('mx-2 mb-2 border border-transparent px-3 py-2', shape.item)}
-      role={voice.role}
-    >
+    <div className="mx-2 mb-2 px-3 py-1.5" role={voice.role}>
       <p className={cn('text-caption font-medium', voice.title)}>{notice.title}</p>
       <p className="text-caption leading-relaxed text-muted-foreground">{notice.detail}</p>
       {error && (
@@ -80,17 +75,36 @@ export function IndexWarningNotice({
 
 export interface PreparationReadinessNoticeProps {
   line: PreparationReadinessLine;
+  onAction?: (() => void) | undefined;
+  pendingAction?: boolean | undefined;
 }
 
 /** What preparation still owes search. Files that could not be prepared need
  *  the reader as a folder warning does, so they are said the same way; work
  *  still under way is a status. */
-export function PreparationReadinessNotice({ line }: PreparationReadinessNoticeProps) {
+export function PreparationReadinessNotice({
+  line,
+  onAction,
+  pendingAction = false,
+}: PreparationReadinessNoticeProps) {
   const voice = readinessVoice(line.tone === 'attention');
   return (
-    <div className="mx-2 mb-2 px-3 py-1" role={voice.role}>
+    <div className="mx-2 mb-2 px-3 py-1.5" role={voice.role}>
       <p className={cn('text-caption font-medium', voice.title)}>{line.title}</p>
       <p className="text-caption leading-relaxed text-muted-foreground">{line.detail}</p>
+      {line.actionLabel && onAction && (
+        <div className="pt-1.5">
+          <Button
+            disabled={pendingAction}
+            loading={pendingAction}
+            onClick={onAction}
+            size="compact"
+            variant="tertiary"
+          >
+            {line.actionLabel}
+          </Button>
+        </div>
+      )}
     </div>
   );
 }

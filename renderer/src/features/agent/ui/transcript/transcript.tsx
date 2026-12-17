@@ -1,23 +1,28 @@
 /** Presents shaped conversation blocks in order, with day breaks and a quiet
  *  action row for settled prompts and replies. */
-import { Fragment, memo, useCallback, useMemo, useState } from 'react';
+import { Fragment, memo, useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 
 import { Button } from '@/components/ui/button';
 import { ChatMessage } from '@/components/ui/chat-message';
 import { ThinkingIndicator } from '@/components/ui/thinking-indicator';
 import type { AgentContextItem } from '@/features/agent/domain/context';
 import { agentQuestions } from '@/features/agent/domain/question';
-import { latestUserBlock, type AgentTranscriptBlock } from '@/features/agent/domain/session';
+import {
+  latestUserBlock,
+  type AgentTranscriptBlock,
+  type AgentTurnRetryStatus,
+} from '@/features/agent/domain/session';
 import type { AgentPermissionDecision } from '@/features/agent/domain/session-command';
 import { replyTimeLabel, startOfLocalDay, transcriptDayBreaks } from '@/features/agent/domain/time';
 import type { AgentModelRefreshView } from '@/features/agent/hooks/use-agent-model-refresh';
 import type { AgentRuntimeUpdateView } from '@/features/agent/hooks/use-agent-runtime-update';
 import type { SourceReference } from '@/shared/domain/source-reference';
 
-import { AgentActivityGroup, AgentPermissionCard, visibleActivitySteps } from './activity';
+import { AgentActivityGroup, visibleActivitySteps } from './activity';
 import { CopyAction } from './copy-action';
 import { DayDivider } from './day-divider';
 import { AgentMarkdown } from './markdown';
+import { AgentPermissionCard } from './permission-card';
 import { AgentQuestionCard } from './question-card';
 import {
   closingReplies,
@@ -42,6 +47,7 @@ export interface PendingFollowUp {
 }
 
 interface TranscriptDecisions {
+  alternative?: { blockId: string; content: ReactNode } | undefined;
   onPermission(
     toolUseId: string,
     permissionId: string,
@@ -58,10 +64,76 @@ interface TranscriptDecisions {
 
 const NO_PENDING: readonly PendingFollowUp[] = [];
 
+function formatRetryStatusLabel(retry: AgentTurnRetryStatus, now: number): string {
+  const remaining =
+    retry.nextAt !== undefined ? Math.max(0, Math.ceil((retry.nextAt - now) / 1000)) : 0;
+  const action = remaining > 0 ? `Retrying in ${remaining}s…` : 'Retrying…';
+  const prefix = retry.message?.trim();
+  return prefix ? `${prefix} ${action}` : action;
+}
+
+const SLOW_WAIT_THRESHOLD_MS = 20_000;
+
+function activeTurnProgressKey(blocks: readonly AgentTranscriptBlock[]): string {
+  const last = blocks.at(-1);
+  if (!last) return '0';
+  switch (last.kind) {
+    case 'assistant':
+    case 'thinking':
+      return `${blocks.length}:${last.id}:${last.text.length}`;
+    case 'tool':
+      return `${blocks.length}:${last.id}:${last.status}:${last.result?.length ?? 0}`;
+    default:
+      return `${blocks.length}:${last.id}:${last.kind}`;
+  }
+}
+
+function WaitingTurnIndicator({
+  progressKey,
+  showInitial,
+}: {
+  progressKey: string;
+  showInitial: boolean;
+}) {
+  const [slowKey, setSlowKey] = useState<string | null>(null);
+  const slow = slowKey === progressKey;
+  useEffect(() => {
+    const timer = setTimeout(() => setSlowKey(progressKey), SLOW_WAIT_THRESHOLD_MS);
+    return () => clearTimeout(timer);
+  }, [progressKey]);
+  if (!showInitial && !slow) return null;
+  return (
+    <ThinkingIndicator
+      className="px-0"
+      {...(slow ? { label: 'Still waiting for a response… You can stop and retry anytime.' } : {})}
+      size="compact"
+    />
+  );
+}
+
+function RetryStatusIndicator({ retry }: { retry: AgentTurnRetryStatus }) {
+  const [now, setNow] = useState(() => Date.now());
+  const nextAt = retry.nextAt;
+  useEffect(() => {
+    if (nextAt === undefined || nextAt <= Date.now()) return;
+    const timer = setInterval(() => {
+      const current = Date.now();
+      setNow(current);
+      if (current >= nextAt) clearInterval(timer);
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [nextAt]);
+  return (
+    <ThinkingIndicator className="px-0" label={formatRetryStatusLabel(retry, now)} size="compact" />
+  );
+}
+
 const TranscriptBlock = memo(function TranscriptBlock({
   block,
+  canSwitchToTurbo,
   closing,
   editable,
+  alternative,
   modelRefresh,
   now,
   onEditPrompt,
@@ -81,6 +153,7 @@ const TranscriptBlock = memo(function TranscriptBlock({
   transientFile,
 }: TranscriptDecisions & {
   block: AgentTranscriptBlock;
+  canSwitchToTurbo?: boolean | undefined;
   /** This reply closes a settled turn, so it carries the copy and time row. */
   closing: boolean;
   /** This prompt is the latest and its turn has settled, so it can be taken
@@ -144,6 +217,7 @@ const TranscriptBlock = memo(function TranscriptBlock({
     return (
       <AgentTurnChangesCard
         files={block.files}
+        incomplete={block.incomplete}
         onOpenSource={onOpenSource}
         onReviewTurnChange={onReviewTurnChange}
         projectPathFor={projectPathFor}
@@ -155,6 +229,7 @@ const TranscriptBlock = memo(function TranscriptBlock({
   if (block.kind === 'error') {
     return (
       <TurnFailure
+        alternative={alternative?.content}
         block={block}
         modelRefresh={modelRefresh}
         onContinueInNewChat={onContinueInNewChat}
@@ -172,7 +247,12 @@ const TranscriptBlock = memo(function TranscriptBlock({
       {questions ? (
         <AgentQuestionCard onReply={onPermission} questions={questions} tool={block} />
       ) : (
-        <AgentPermissionCard onReply={onPermission} projectPathFor={projectPathFor} tool={block} />
+        <AgentPermissionCard
+          canSwitchToTurbo={canSwitchToTurbo}
+          onReply={onPermission}
+          projectPathFor={projectPathFor}
+          tool={block}
+        />
       )}
     </div>
   );
@@ -180,8 +260,10 @@ const TranscriptBlock = memo(function TranscriptBlock({
 
 export const AgentTranscript = memo(function AgentTranscript({
   activeTurn,
+  alternative,
   blocks,
   canFoldProcess,
+  canSwitchToTurbo,
   disclosureScope,
   onProcessToggle,
   focusBlockId,
@@ -197,14 +279,17 @@ export const AgentTranscript = memo(function AgentTranscript({
   onReviewTurnChange,
   pending = NO_PENDING,
   projectPathFor,
+  retryStatus,
   runtimeUpdate,
   signedIn,
   sourceFor,
+  stopped = false,
   transientFile,
 }: TranscriptDecisions & {
   activeTurn: boolean;
   blocks: AgentTranscriptBlock[];
   canFoldProcess?: (() => boolean) | undefined;
+  canSwitchToTurbo?: boolean | undefined;
   disclosureScope?: object | undefined;
   onProcessToggle?: (() => void) | undefined;
   /** Preparing requests and follow-ups the runtime has not read yet. They
@@ -225,6 +310,8 @@ export const AgentTranscript = memo(function AgentTranscript({
     | undefined;
   /** Opens what a turn changed in one file as a review inside the document. */
   onReviewTurnChange?: ((review: AgentTurnChangeReview) => void) | undefined;
+  /** Live retry state while the runtime waits to resend a failed model call. */
+  retryStatus?: AgentTurnRetryStatus | null | undefined;
   /** The in-place update of the conversation's runtime, offered on a turn
    *  the runtime was too old for. Absent where nothing can run one. */
   runtimeUpdate?: AgentRuntimeUpdateView | undefined;
@@ -232,6 +319,8 @@ export const AgentTranscript = memo(function AgentTranscript({
   projectPathFor?: ((path: string) => string | null) | undefined;
   /** The workspace source behind a changed path, or null when it is not one. */
   sourceFor?: ((path: string) => SourceReference | null) | undefined;
+  /** The latest turn stopped before completing and carries no error card. */
+  stopped?: boolean | undefined;
   /** The File behind a sent upload, when this session still holds it. */
   transientFile?: ((path: string) => File | undefined) | undefined;
 }) {
@@ -247,7 +336,7 @@ export const AgentTranscript = memo(function AgentTranscript({
     },
     [onPermission],
   );
-  const visibleBlocks = blocks.slice(hiddenCount);
+  const visibleBlocks = useMemo(() => blocks.slice(hiddenCount), [blocks, hiddenCount]);
   const groups = useMemo(() => transcriptGroups(visibleBlocks), [visibleBlocks]);
   const turns = useMemo(() => transcriptTurns(groups), [groups]);
   const localDisclosureScope = useMemo(() => ({}), []);
@@ -275,48 +364,96 @@ export const AgentTranscript = memo(function AgentTranscript({
       : null;
   const tail = blocks.at(-1);
   const narrated = liveGroup !== null || (tail?.kind === 'tool' && tail.status === 'awaiting');
-  const renderGroup = (group: TranscriptGroup) =>
-    group.kind === 'activity' ? (
-      <AgentActivityGroup
-        focusToolId={decidedToolId}
-        key={group.id}
-        live={activeTurn && group === liveGroup}
-        onOpenSource={onOpenSource}
-        projectPathFor={projectPathFor}
-        sourceFor={sourceFor}
-        steps={group.steps}
-      />
-    ) : (
-      <Fragment key={group.id}>
-        {group.kind === 'user' && group.at !== undefined && dayBreaks.has(group.id) && (
-          <DayDivider at={group.at} now={now} />
-        )}
-        <div className="flex min-w-0 flex-col" data-notification-block-id={group.id} tabIndex={-1}>
-          <TranscriptBlock
-            block={group}
-            closing={closing.has(group.id)}
-            editable={group.id === editableId}
-            modelRefresh={modelRefresh}
-            now={now}
-            onEditPrompt={onEditPrompt}
-            onOpenExternal={onOpenExternal}
-            onOpenSource={onOpenSource}
-            onReviewTurnChange={onReviewTurnChange}
-            projectPathFor={projectPathFor}
-            sourceFor={sourceFor}
-            onPermission={decide}
-            onContinueInNewChat={onContinueInNewChat}
-            onRetry={onRetry}
-            onSignIn={onSignIn}
-            onUpdateApp={onUpdateApp}
-            promptAt={closing.get(group.id)}
-            runtimeUpdate={runtimeUpdate}
-            signedIn={signedIn}
-            transientFile={transientFile}
-          />
-        </div>
-      </Fragment>
-    );
+  const lastTurn = turns.at(-1);
+  const lastTurnFinal = lastTurn?.finalId
+    ? blocks.find((block) => block.id === lastTurn.finalId)
+    : undefined;
+  const showStopped =
+    !activeTurn &&
+    stopped &&
+    lastTurn !== undefined &&
+    !lastTurn.completed &&
+    tail?.kind !== 'error' &&
+    tail?.kind !== 'notice' &&
+    (lastTurnFinal === undefined ||
+      (lastTurnFinal.kind === 'assistant' && lastTurnFinal.turnOutcome === 'stopped'));
+  const renderGroup = useCallback(
+    (group: TranscriptGroup, suppressChangedFiles = false) =>
+      group.kind === 'activity' ? (
+        <AgentActivityGroup
+          focusToolId={decidedToolId}
+          key={group.id}
+          live={activeTurn && group === liveGroup}
+          onOpenSource={onOpenSource}
+          projectPathFor={projectPathFor}
+          sourceFor={sourceFor}
+          steps={group.steps}
+          suppressChangedFiles={suppressChangedFiles}
+        />
+      ) : (
+        <Fragment key={group.id}>
+          {group.kind === 'user' && group.at !== undefined && dayBreaks.has(group.id) && (
+            <DayDivider at={group.at} now={now} />
+          )}
+          <div
+            className="flex min-w-0 flex-col"
+            data-notification-block-id={group.id}
+            tabIndex={-1}
+          >
+            <TranscriptBlock
+              block={group}
+              alternative={group.id === alternative?.blockId ? alternative : undefined}
+              canSwitchToTurbo={canSwitchToTurbo}
+              closing={closing.has(group.id)}
+              editable={group.id === editableId}
+              modelRefresh={modelRefresh}
+              now={now}
+              onEditPrompt={onEditPrompt}
+              onOpenExternal={onOpenExternal}
+              onOpenSource={onOpenSource}
+              onReviewTurnChange={onReviewTurnChange}
+              projectPathFor={projectPathFor}
+              sourceFor={sourceFor}
+              onPermission={decide}
+              onContinueInNewChat={onContinueInNewChat}
+              onRetry={onRetry}
+              onSignIn={onSignIn}
+              onUpdateApp={onUpdateApp}
+              promptAt={closing.get(group.id)}
+              runtimeUpdate={runtimeUpdate}
+              signedIn={signedIn}
+              transientFile={transientFile}
+            />
+          </div>
+        </Fragment>
+      ),
+    [
+      activeTurn,
+      alternative,
+      canSwitchToTurbo,
+      closing,
+      dayBreaks,
+      decide,
+      decidedToolId,
+      editableId,
+      liveGroup,
+      modelRefresh,
+      now,
+      onContinueInNewChat,
+      onEditPrompt,
+      onOpenExternal,
+      onOpenSource,
+      onRetry,
+      onReviewTurnChange,
+      onSignIn,
+      onUpdateApp,
+      projectPathFor,
+      runtimeUpdate,
+      signedIn,
+      sourceFor,
+      transientFile,
+    ],
+  );
   return (
     <>
       {hiddenCount > 0 && (
@@ -324,21 +461,41 @@ export const AgentTranscript = memo(function AgentTranscript({
           Show earlier messages
         </Button>
       )}
-      {turns.map((turn, index) => (
-        <TurnProcess
-          canFold={canFoldProcess}
-          completed={turn.completed && !(activeTurn && index === turns.length - 1)}
-          finalId={turn.finalId}
-          focusBlockId={focusBlockId}
-          groups={turn.groups}
-          id={turn.id}
-          key={turn.id}
-          onToggle={onProcessToggle}
-          renderGroup={renderGroup}
-          scope={disclosureScope ?? localDisclosureScope}
+      {turns.map((turn, index) => {
+        const hasTurnChanges = turn.groups.some((group) => group.kind === 'turn-changes');
+        return (
+          <TurnProcess
+            canFold={canFoldProcess}
+            completed={turn.completed && !(activeTurn && index === turns.length - 1)}
+            finalId={turn.finalId}
+            focusBlockId={focusBlockId}
+            groups={turn.groups}
+            id={turn.id}
+            key={turn.id}
+            onToggle={onProcessToggle}
+            renderGroup={renderGroup}
+            scope={disclosureScope ?? localDisclosureScope}
+            suppressChangedFiles={hasTurnChanges}
+          />
+        );
+      })}
+      {activeTurn && retryStatus ? (
+        <RetryStatusIndicator
+          key={`${retryStatus.attempt ?? 0}:${retryStatus.nextAt ?? 'static'}`}
+          retry={retryStatus}
         />
-      ))}
-      {activeTurn && !narrated && <ThinkingIndicator className="px-0" size="compact" />}
+      ) : activeTurn && !(tail?.kind === 'tool' && tail.status === 'awaiting') ? (
+        <WaitingTurnIndicator progressKey={activeTurnProgressKey(blocks)} showInitial={!narrated} />
+      ) : (
+        showStopped && (
+          <p
+            className="border-l border-border pl-3 text-caption text-muted-foreground"
+            role="status"
+          >
+            Stopped
+          </p>
+        )
+      )}
       {pending.map((prompt) => (
         <div className="flex min-w-0 flex-col opacity-60" key={prompt.id}>
           <span className="sr-only">Not read yet. </span>

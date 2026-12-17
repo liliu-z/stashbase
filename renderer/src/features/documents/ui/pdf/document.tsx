@@ -3,19 +3,15 @@
  * remembered on the document runtime, and Find is served by pdf.js text
  * content rather than the DOM.
  */
-import { Maximize2, Minus, Plus } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 
-import {
-  ViewerToolbar,
-  ViewerToolbarButton,
-  ViewerToolbarValue,
-} from '@/components/ui/viewer-toolbar';
+import { ViewerToolbar, ViewerToolbarValue } from '@/components/ui/viewer-toolbar';
 import type { DocumentRuntime } from '@/features/documents/application/document-runtime';
 import type { DocumentNavigationRuntime } from '@/features/documents/application/navigation-runtime';
 
 import './document.css';
 import type { DocumentAsset } from '@/features/documents/application/ports';
+import { DocumentZoom, MAX_SCALE, MIN_SCALE } from '@/features/documents/ui/document-zoom';
 import { AssetStatus } from '@/features/documents/ui/source/status';
 import { clamp } from '@/shared/utils/clamp';
 
@@ -24,8 +20,6 @@ import { openPdfDocument } from './loader';
 import { PdfPage } from './page';
 import { usePdfDocument } from './use-pdf-document';
 
-const MIN_SCALE = 0.5;
-const MAX_SCALE = 3;
 const FALLBACK_PAGE_SIZE = { height: 792, width: 612 };
 
 function PdfViewer({
@@ -47,10 +41,21 @@ function PdfViewer({
   const scrollerRef = useRef<HTMLDivElement>(null);
   const owner = useRef(Symbol('pdf-find'));
   const restoredUrl = useRef<string | null>(null);
+  const restoreFrame = useRef(0);
+  const jumpFrame = useRef(0);
+  const restoreSuppressed = useRef(false);
+  const programmaticScrollTop = useRef<number | null>(null);
   const frame = useRef(0);
+  const [prevScope, setPrevScope] = useState({ runtime, url });
   const [scale, setScale] = useState(1);
   const [fit, setFit] = useState(true);
   const [currentPage, setCurrentPage] = useState(initialPage);
+  if (prevScope.runtime !== runtime || prevScope.url !== url) {
+    setPrevScope({ runtime, url });
+    setFit(true);
+    setScale(1);
+    setCurrentPage(runtime.store.getState().pdfPage);
+  }
 
   const pageSize = pdf.pageSize ?? FALLBACK_PAGE_SIZE;
   const fitScale = useCallback(() => {
@@ -60,11 +65,17 @@ function PdfViewer({
   }, [pageSize.width]);
 
   useEffect(() => {
-    setFit(true);
-    setScale(1);
-    const page = runtime.store.getState().pdfPage;
-    setCurrentPage(page);
     restoredUrl.current = null;
+    restoreSuppressed.current = false;
+    programmaticScrollTop.current = null;
+    if (restoreFrame.current) {
+      cancelAnimationFrame(restoreFrame.current);
+      restoreFrame.current = 0;
+    }
+    if (jumpFrame.current) {
+      cancelAnimationFrame(jumpFrame.current);
+      jumpFrame.current = 0;
+    }
   }, [runtime, url]);
 
   useEffect(() => {
@@ -83,10 +94,16 @@ function PdfViewer({
       const scroller = scrollerRef.current;
       const page = scroller?.querySelector<HTMLElement>(`[data-page="${match.page}"]`);
       if (!scroller || !page) return;
-      const y = match.yRatio ?? 0;
+      const topOffset =
+        match.yRatio && match.yRatio > 0
+          ? page.offsetTop + page.offsetHeight * match.yRatio - scroller.clientHeight * 0.3
+          : page.offsetTop - 16;
+      const maxScroll = Math.max(0, scroller.scrollHeight - scroller.clientHeight);
+      const top = clamp(topOffset, 0, maxScroll);
+      programmaticScrollTop.current = top;
       scroller.scrollTo({
         behavior: 'auto',
-        top: Math.max(0, page.offsetTop + page.offsetHeight * y - scroller.clientHeight * 0.3),
+        top,
       });
       setCurrentPage(match.page);
       runtime.setPdfPage(match.page);
@@ -94,44 +111,90 @@ function PdfViewer({
     [runtime],
   );
 
+  const suppressRestore = useCallback(() => {
+    restoreSuppressed.current = true;
+    restoredUrl.current = url;
+    if (restoreFrame.current) {
+      cancelAnimationFrame(restoreFrame.current);
+      restoreFrame.current = 0;
+    }
+  }, [url]);
+
+  const scheduleScroll = useCallback(
+    (match: PdfFindMatch, isCurrent: () => boolean) => {
+      if (jumpFrame.current) cancelAnimationFrame(jumpFrame.current);
+      jumpFrame.current = requestAnimationFrame(() => {
+        jumpFrame.current = 0;
+        if (isCurrent()) scrollToPage(match);
+      });
+    },
+    [scrollToPage],
+  );
+
   useEffect(() => {
-    if (!pdf.document || restoredUrl.current === url) return;
+    if (!pdf.document || restoredUrl.current === url || restoreSuppressed.current) return;
     restoredUrl.current = url;
     const savedPage = runtime.store.getState().pdfPage;
-    const restore = () => scrollToPage({ page: Math.min(savedPage, pdf.document?.numPages ?? 1) });
-    const animation = requestAnimationFrame(restore);
-    return () => cancelAnimationFrame(animation);
+    const pageCount = pdf.document.numPages;
+    const restore = () => {
+      restoreFrame.current = 0;
+      if (restoreSuppressed.current) return;
+      scrollToPage({ page: clamp(savedPage, 1, pageCount) });
+    };
+    restoreFrame.current = requestAnimationFrame(restore);
+    return () => {
+      if (restoreFrame.current) cancelAnimationFrame(restoreFrame.current);
+      restoreFrame.current = 0;
+    };
   }, [pdf.document, runtime, scrollToPage, url]);
 
   useEffect(() => {
     const document = pdf.document;
     if (!document) return;
-    const controller = createPdfFindController(document, scrollToPage);
+    const controller = createPdfFindController(document, scheduleScroll, suppressRestore);
     const release = navigation.claimFind(runtime.scope.id, owner.current, controller);
     return () => {
+      if (jumpFrame.current) {
+        cancelAnimationFrame(jumpFrame.current);
+        jumpFrame.current = 0;
+      }
       release();
       controller.dispose();
     };
-  }, [navigation, pdf.document, runtime.scope.id, scrollToPage]);
+  }, [navigation, pdf.document, runtime.scope.id, scheduleScroll, suppressRestore]);
+
+  const currentPageRef = useRef(currentPage);
+  currentPageRef.current = currentPage;
 
   useEffect(() => {
     const scroller = scrollerRef.current;
     if (!scroller || !pdf.document) return;
     const update = () => {
       frame.current = 0;
+      if (
+        programmaticScrollTop.current !== null &&
+        Math.abs(scroller.scrollTop - programmaticScrollTop.current) <= 2
+      ) {
+        programmaticScrollTop.current = null;
+        return;
+      }
+      programmaticScrollTop.current = null;
       const marker = scroller.scrollTop + Math.min(scroller.clientHeight * 0.35, 160);
       const pages = Array.from(scroller.querySelectorAll<HTMLElement>('[data-page]'));
-      let closest = currentPage;
+      let closest = currentPageRef.current;
       let distance = Number.POSITIVE_INFINITY;
       for (const page of pages) {
         const pageNumber = Number(page.dataset.page);
-        const nextDistance = Math.abs(page.offsetTop - marker);
+        const top = page.offsetTop;
+        const bottom = top + page.offsetHeight;
+        const nextDistance = marker < top ? top - marker : marker > bottom ? marker - bottom : 0;
         if (Number.isSafeInteger(pageNumber) && nextDistance < distance) {
           closest = pageNumber;
           distance = nextDistance;
         }
       }
-      if (closest !== currentPage) {
+      if (closest !== currentPageRef.current) {
+        currentPageRef.current = closest;
         setCurrentPage(closest);
         runtime.setPdfPage(closest);
       }
@@ -142,9 +205,12 @@ function PdfViewer({
     scroller.addEventListener('scroll', onScroll, { passive: true });
     return () => {
       scroller.removeEventListener('scroll', onScroll);
-      if (frame.current) cancelAnimationFrame(frame.current);
+      if (frame.current) {
+        cancelAnimationFrame(frame.current);
+        frame.current = 0;
+      }
     };
-  }, [currentPage, pdf.document, runtime]);
+  }, [pdf.document, runtime]);
 
   if (pdf.loading) return <AssetStatus name={name} />;
   if (!pdf.document || pdf.error) {
@@ -161,13 +227,13 @@ function PdfViewer({
 
   const jump = (value: number) => {
     const page = clamp(Math.round(value), 1, document.numPages);
+    suppressRestore();
+    if (jumpFrame.current) {
+      cancelAnimationFrame(jumpFrame.current);
+      jumpFrame.current = 0;
+    }
     scrollToPage({ page });
   };
-  const zoomBy = (offset: number) => {
-    setFit(false);
-    setScale((value) => clamp(value + offset, MIN_SCALE, MAX_SCALE));
-  };
-
   return (
     <div className="relative flex min-h-0 flex-1 flex-col bg-surface-2" ref={viewerRef}>
       <ViewerToolbar autoHideWithin={viewerRef} label="PDF controls">
@@ -187,50 +253,18 @@ function PdfViewer({
           <span aria-label={`of ${document.numPages} pages`}>/ {document.numPages}</span>
         </div>
         <span aria-hidden="true" className="mx-1 h-4 w-px bg-border" />
-        <div aria-label="Zoom controls" className="flex items-center gap-0.5" role="group">
-          <ViewerToolbarButton
-            disabled={scale <= MIN_SCALE}
-            label="Zoom out"
-            onClick={() => zoomBy(-0.2)}
-          >
-            <Minus aria-hidden="true" />
-          </ViewerToolbarButton>
-          <ViewerToolbarValue
-            label="Zoom percentage"
-            max={MAX_SCALE * 100}
-            min={MIN_SCALE * 100}
-            onCommit={(value) => {
-              setFit(false);
-              setScale(clamp(value / 100, MIN_SCALE, MAX_SCALE));
-            }}
-            onSingleClick={() => {
-              setFit(false);
-              setScale(1);
-            }}
-            suffix="%"
-            title="Actual size; double-click to set zoom"
-            value={Math.round(scale * 100)}
-            widthClass="w-12"
-          />
-          <ViewerToolbarButton
-            disabled={scale >= MAX_SCALE}
-            label="Zoom in"
-            onClick={() => zoomBy(0.2)}
-          >
-            <Plus aria-hidden="true" />
-          </ViewerToolbarButton>
-          <ViewerToolbarButton
-            active={fit}
-            aria-pressed={fit}
-            label="Fit to width"
-            onClick={() => {
-              setFit(true);
-              setScale(fitScale());
-            }}
-          >
-            <Maximize2 aria-hidden="true" />
-          </ViewerToolbarButton>
-        </div>
+        <DocumentZoom
+          fit={fit}
+          onFit={() => {
+            setFit(true);
+            setScale(fitScale());
+          }}
+          onScale={(value) => {
+            setFit(false);
+            setScale(value);
+          }}
+          scale={scale}
+        />
       </ViewerToolbar>
       <div
         aria-label={`${name} pages`}

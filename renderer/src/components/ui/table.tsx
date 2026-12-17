@@ -22,7 +22,7 @@ import {
 
 import { ProximityHighlight } from '@/components/internal/proximity-highlight';
 import { fontWeights } from '@/lib/font-weight';
-import { mergeRefs } from '@/lib/merge-refs';
+import { useMergedRef } from '@/lib/merge-refs';
 import { SizeProvider, useSize, type SizeVariant } from '@/lib/size-context';
 import { useProximityHover } from '@/lib/use-proximity-hover';
 import { cn } from '@/lib/utils';
@@ -125,13 +125,15 @@ interface TableRowProps extends HTMLAttributes<HTMLTableRowElement> {
 const TableRow = forwardRef<HTMLTableRowElement, TableRowProps>(
   ({ index, className, style, ...props }, ref) => {
     const internalRef = useRef<HTMLTableRowElement>(null);
+    const mergedRef = useMergedRef(internalRef, ref);
     const ctx = useContext(TableContext);
+    const registerItem = ctx?.registerItem;
 
     useEffect(() => {
-      if (index === undefined || !ctx) return;
-      ctx.registerItem(index, internalRef.current);
-      return () => ctx.registerItem(index, null);
-    }, [index, ctx]);
+      if (index === undefined || !registerItem) return;
+      registerItem(index, internalRef.current);
+      return () => registerItem(index, null);
+    }, [index, registerItem]);
 
     const isBodyRow = index !== undefined;
     const activeIdx = ctx?.activeIndex ?? null;
@@ -142,7 +144,7 @@ const TableRow = forwardRef<HTMLTableRowElement, TableRowProps>(
 
     return (
       <tr
-        ref={mergeRefs(internalRef, ref)}
+        ref={mergedRef}
         data-proximity-index={index}
         className={cn(
           'group/row relative z-10 border-b transition-[border-color] duration-fast',

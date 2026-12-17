@@ -15,9 +15,7 @@ export function folderIndexStatus(overrides: Partial<FolderIndexStatus> = {}): F
     conversionRevision: 1,
     conversionVersions: {},
     folderPath: RESEARCH_FOLDER.path,
-    indexSettled: true,
     indexWarning: null,
-    indexed: 0,
     pendingConversions: [],
     preparationFailures: [],
     total: 0,
@@ -37,6 +35,8 @@ export function preparationControlApi(
 ): PreparationControlPort {
   return {
     cancel: vi.fn(async () => true),
+    continuePreparation: vi.fn(async () => undefined),
+    deferPreparation: vi.fn(async () => undefined),
     prepare: vi.fn(async () => undefined),
     reprocess: vi.fn(async () => 'conversion' as const),
     sync: vi.fn(async () => true),

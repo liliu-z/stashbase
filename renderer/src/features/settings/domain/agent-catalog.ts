@@ -47,7 +47,7 @@ export interface AgentPreparationFailure {
   /** The service's own sentence, or null when it sent none. Only the service
    *  knows which piece is missing, so its wording is what the row shows. */
   readonly note: string | null;
-  readonly retryAction?: 'install' | 'login' | 'update';
+  readonly retryAction?: 'install' | 'login' | 'update' | 'reset-provider';
 }
 
 /**
@@ -64,8 +64,10 @@ export type AgentPreparation =
       readonly stage: AgentPreparationStage;
       /** What the service is narrating, or null when it narrates nothing. */
       readonly note: string | null;
-      /** While signing in: the provider page the runtime's login printed. */
+      /** While signing in: the provider page the runtime's login opened or printed. */
       readonly signInUrl?: string;
+      /** While signing in: the CLI command that finishes sign-in from a terminal. */
+      readonly signInCommand?: string;
       readonly signInAttempt?: AgentSignInAttempt;
     }
   | { readonly kind: 'ready' }

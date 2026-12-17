@@ -6,14 +6,14 @@
     "baseUrl": ".",
     "paths": {
       "@/protocols/*": ["../shared/protocols/*"],
-      "@/contracts/github-import": ["../shared/github-import.ts"],
       "@/contracts/folder-name": ["../shared/folder-name.ts"],
       "@/contracts/file-formats": ["../shared/file-formats.ts"],
+      "@/contracts/file-match": ["../shared/file-match.ts"],
       "@/contracts/html-sanitization": ["../shared/html-sanitization.ts"],
       "@/contracts/agent-runtime": ["../shared/agent-runtime.ts"],
       "@/contracts/agent-protocol": ["../shared/agent-protocol.ts"],
       "@/contracts/account": ["../shared/account.ts"],
-      "@/contracts/appearance-themes": ["../shared/appearance-themes.ts"],
+      "@/contracts/mention-tokens": ["../shared/mention-tokens.ts"],
       "@/contracts/scheduled-task-timing": ["../shared/scheduled-task-timing.ts"],
       "@/*": ["./src/*"]
     },

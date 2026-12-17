@@ -94,32 +94,25 @@ export interface WorkspacePreferencesPort {
   setShowHiddenFiles(next: boolean, signal: AbortSignal): Promise<boolean>;
 }
 
-/** Acquire a public GitHub repository as a project folder. The server owns
- *  cloning, isolated staging, atomic publication, registration, and the
- *  background sync trigger; this only asks and reports. A refusal names a code
- *  the caller turns into a sentence, so no transport prose reaches a reader,
- *  and a cancelled request leaves no partial member behind. */
-export interface GitHubImportPort {
-  /** Where the next copy or new project starts: the last location while it
-   *  remains, otherwise the folder home. */
+/** Create a starter project folder (with 0, 1, or more template modules). The
+ *  server owns isolated staging, atomic publication, and registration; this
+ *  maps refusal codes to reader-facing copy. */
+export interface CreateProjectPort {
+  /** Where a new project starts: the last used directory while it remains,
+   *  otherwise the folder home. */
   location(signal: AbortSignal): Promise<string>;
   /** Why the server would refuse this destination name, or null when usable.
    *  Carried here rather than re-derived in the feature so inline feedback is
    *  the same rule the request will meet. */
   folderNameIssue(name: string): string | null;
-  /** The destination name the server would derive from this URL, or why it
-   *  would refuse the URL. */
-  readUrl(raw: string): { folderName: string; ok: true } | { message: string; ok: false };
-  /** Creates a brand-new starter project folder inside `location` and returns
-   *  its path. Refuses existing destinations without overwriting them. */
-  create(folderName: string, location: string, signal: AbortSignal): Promise<string>;
-  /** Resolves the published folder path, created inside `location`. */
-  run(
-    url: string,
+  /** Creates a brand-new starter project folder inside `location` (optionally
+   *  assembled with pluggable modules) and returns its path. Refuses existing
+   *  destinations without overwriting them. */
+  create(
     folderName: string,
     location: string,
     signal: AbortSignal,
-    templateId?: string,
+    modules?: readonly string[],
   ): Promise<string>;
 }
 
@@ -161,7 +154,7 @@ export interface FilesPort {
   deleteEntry(folderPath: string, entry: WorkspaceEntry, signal: AbortSignal): Promise<void>;
 }
 
-interface UploadFile {
+export interface UploadFile {
   readonly blob: Blob;
   /** The file's own name. A name with separators is a dropped folder's
    *  layout, which lands beside existing folders rather than inside them. */
@@ -174,7 +167,86 @@ export interface UploadResult {
   readonly refused: readonly number[];
 }
 
+export interface ImportPreflightEntry {
+  readonly kind: 'file' | 'folder';
+  readonly name: string;
+}
+
+export interface ImportConflict {
+  readonly index: number;
+  readonly kind: 'file' | 'folder';
+  readonly existingKind?: 'file' | 'folder' | undefined;
+  readonly canOverwrite?: boolean | undefined;
+  readonly name: string;
+  readonly suggestedName: string;
+}
+
+interface LocalImportBlockedItem {
+  readonly code:
+    | 'SELF_CONTAINED_FOLDER'
+    | 'SYSTEM_ROOT_FOLDER'
+    | 'UNSUPPORTED_ENTRY'
+    | 'MISSING_SOURCE';
+  readonly message: string;
+  readonly name: string;
+}
+
+export interface LocalImportWarning {
+  readonly entryThreshold?: number | undefined;
+  readonly kind: 'personal-bucket' | 'large-folder' | 'slow-folder';
+  readonly name: string;
+}
+
+export interface LocalImportInspectResult {
+  readonly blocked: readonly LocalImportBlockedItem[];
+  readonly conflicts: readonly ImportConflict[];
+  readonly warnings: readonly LocalImportWarning[];
+}
+
+export interface LocalImportItemRequest {
+  readonly sourcePath: string;
+  readonly targetName?: string | undefined;
+  readonly overwrite?: boolean | undefined;
+}
+
+interface UploadOptions {
+  /** Top-level entry names explicitly approved to replace existing disk targets. */
+  readonly overwriteNames?: readonly string[] | undefined;
+}
+
+export interface LocalImportResult {
+  readonly paths: readonly string[];
+  readonly skippedSymlinks: number;
+}
+
 export interface UploadPort {
+  /** Resolves an OS File from a desktop drop or picker to its disk path when
+   *  running inside Electron; returns null for scripted or browser-only Files. */
+  pathForFile?(file: File): string | null;
+  /** Checks whether incoming top-level names collide with existing entries in
+   *  `parentPath` before uploading. */
+  preflightUpload?(
+    folderPath: string,
+    entries: readonly ImportPreflightEntry[],
+    signal: AbortSignal,
+    parentPath: string,
+  ): Promise<readonly ImportConflict[]>;
+  /** Inspects desktop local paths for broad-root / large-folder guards,
+   *  self-containment, and naming collisions before copying. */
+  inspectLocalImport?(
+    folderPath: string,
+    sourcePaths: readonly string[],
+    signal: AbortSignal,
+    parentPath: string,
+  ): Promise<LocalImportInspectResult>;
+  /** Copies desktop local files and folders directly on disk with cancellation
+   *  and rollback support. */
+  importLocalPaths?(
+    folderPath: string,
+    items: readonly LocalImportItemRequest[],
+    signal: AbortSignal,
+    parentPath: string,
+  ): Promise<LocalImportResult>;
   /** Imports into one captured project, preserving successful partial
    *  results. Files land in `parentPath`, an existing folder of the project;
    *  the root when empty. */
@@ -183,6 +255,7 @@ export interface UploadPort {
     files: readonly UploadFile[],
     signal: AbortSignal,
     parentPath: string,
+    options?: UploadOptions,
   ): Promise<UploadResult>;
 }
 

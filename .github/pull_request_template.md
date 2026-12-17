@@ -22,5 +22,5 @@ Pixel baselines are retired. An intentional UI change is reviewed by eye against
 
 ## Documentation
 
-- [ ] Updated the relevant `design-docs/` and `code-review/` contract, when this changes documented behavior or invariants.
+- [ ] Updated [ARCHITECTURE.md](../ARCHITECTURE.md) or [TESTING.md](../TESTING.md), when this changes documented invariants or test coverage.
 - [ ] No documentation update is needed.

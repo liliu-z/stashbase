@@ -7,6 +7,7 @@
  * starts. The project's `.schedules.json` holds the tasks; the switch and the
  * run history belong to this computer.
  */
+import { hasMentionToken } from '@/contracts/mention-tokens';
 import type { AgentId } from '@/features/agent/domain/session';
 
 /** One run as the app recorded it. `running`: its chat is being started.
@@ -23,7 +24,7 @@ export interface ScheduledTaskRun {
   /** The native conversation the run started, to open it from the list. */
   readonly sessionId: string | null;
   readonly startedAt: number;
-  readonly status: 'running' | 'sent' | 'completed' | 'failed' | 'missed';
+  readonly status: 'running' | 'sent' | 'completed' | 'stopped' | 'failed' | 'missed';
   /** For a missed entry, how many daily runs it covers, from `startedAt`
    *  (the first one's time) to `occurrence` (the last one's). */
   readonly missedCount: number | null;
@@ -71,45 +72,6 @@ export interface ScheduledTaskDraft {
   readonly time: string;
 }
 
-/** One run as a window starts it. */
-export interface ScheduledRunRequest {
-  readonly agent: AgentId | null;
-  readonly files: readonly string[];
-  readonly folderPath: string;
-  readonly prompt: string;
-  /** The run its first turn's outcome is reported against. */
-  readonly runId: string;
-  readonly taskId: string;
-  readonly title: string;
-}
-
-/** How a sent run's first turn ended, as its window saw it, with the start
- *  of the Agent’s last reply: a turn can end normally and still say it could
- *  not do the work. */
-export type ScheduledTurnOutcome =
-  | { readonly status: 'completed'; readonly summary: string | null }
-  | { readonly status: 'failed'; readonly reason: string; readonly summary: string | null };
-
-const SUMMARY_MAX = 300;
-
-/** A reply as one plain line for the task list: headings, list markers,
- *  link targets, bold and code marks and line breaks dropped, cut at a word
- *  near the limit. */
-export function runSummary(reply: string): string | null {
-  const line = reply
-    .replace(/^#{1,6}\s+/gmu, '')
-    .replace(/^\s*(?:[-*+]|\d+[.)])\s+/gmu, '')
-    .replace(/!?\[([^\]]*)\]\([^)]*\)/gu, '$1')
-    .replace(/[*`]+/gu, '')
-    .replace(/\s+/gu, ' ')
-    .trim();
-  if (!line) return null;
-  if (line.length <= SUMMARY_MAX) return line;
-  const cut = line.slice(0, SUMMARY_MAX - 1);
-  const space = cut.lastIndexOf(' ');
-  return `${(space > SUMMARY_MAX / 2 ? cut.slice(0, space) : cut).trimEnd()}…`;
-}
-
 export type ScheduledRunOutcome =
   | { readonly status: 'sent'; readonly agent: AgentId; readonly sessionId: string }
   | { readonly status: 'failed'; readonly reason: string };
@@ -124,7 +86,7 @@ export function emptyTaskDraft(): ScheduledTaskDraft {
  *  file as the chip it is, even where the task file names it only in
  *  `files`. */
 function withMentions(prompt: string, files: readonly string[]): string {
-  const missing = files.filter((file) => !prompt.includes(`@${file}`));
+  const missing = files.filter((file) => !hasMentionToken(prompt, file));
   if (missing.length === 0) return prompt;
   const lead = prompt && !/\s$/u.test(prompt) ? ' ' : '';
   return `${prompt}${lead}${missing.map((file) => `@${file}`).join(' ')}`;
@@ -141,33 +103,32 @@ export function taskDraft(task: ScheduledTask): ScheduledTaskDraft {
   };
 }
 
+/** Derives a short default task name from the first non-blank line of the
+ *  request, or from the first mentioned file when the request only names files. */
+export function derivedTaskName(prompt: string, files: readonly string[]): string {
+  const firstLine =
+    prompt
+      .split(/\r?\n/u)
+      .map((line) => line.trim())
+      .find(Boolean) ?? '';
+  const compact = firstLine.replace(/\s+/gu, ' ');
+  if (compact) return compact.length > 60 ? `${compact.slice(0, 60).trimEnd()}…` : compact;
+  const firstFile = files[0];
+  if (!firstFile) return '';
+  const base = firstFile.split(/[\\/]/u).at(-1) ?? firstFile;
+  return base.replace(/\.[^.]+$/u, '') || base;
+}
+
 /** What stops the form from saving, or null. The server checks the same. */
 export function draftProblem(draft: ScheduledTaskDraft): string | null {
-  if (!draft.name.trim()) return 'Give this task a name.';
   if (!/^(?:[01]\d|2[0-3]):[0-5]\d$/u.test(draft.time)) return 'Set a time like 08:00.';
   if (!draft.prompt.trim() && draft.files.length === 0) {
     return 'Say what to do, or mention a file to follow.';
   }
+  if (!draft.name.trim() && !derivedTaskName(draft.prompt, draft.files)) {
+    return 'Give this task a name.';
+  }
   return null;
-}
-
-/** Each named file as the composer spells a mention. */
-function mentions(files: readonly string[]): string {
-  const named = files.map((file) => `@${file}`);
-  if (named.length <= 1) return named.join('');
-  return `${named.slice(0, -1).join(', ')} and ${named.at(-1)}`;
-}
-
-/**
- * The request a run sends. A task that only names files, whether in `files`
- * alone or as bare mentions, asks the Agent to follow them, so a reader never
- * has to say whether a file is a workflow, a skill or a checklist. A file
- * named beside the request but not mentioned in it is still bound to the run.
- */
-export function scheduledRunPrompt(prompt: string, files: readonly string[]): string {
-  const said = files.reduce((text, file) => text.split(`@${file}`).join(''), prompt);
-  if (said.trim()) return prompt;
-  return `Follow the steps in ${mentions(files)}.`;
 }
 
 /** "Every day at 8:00 AM", in the reader's own clock, the way the list

@@ -33,11 +33,18 @@ export default function DeveloperToolsDialog({
       <DialogContent>
         <DialogTitle>Developer tools</DialogTitle>
         <DebugBlock runtimes={runtimes} />
-        {/* The sign-in banner appears once per installation; this brings it
-         *  back so a first launch can be checked again. */}
+        {/* The sign-in modal appears on a signed-out cold launch; this brings it
+         *  back so that entry can be checked again without restarting. */}
         <div className="flex items-center justify-between gap-3">
-          <p className="text-caption text-muted-foreground">First-launch sign-in banner</p>
-          <Button onClick={account.resetOffers} size="compact" variant="tertiary">
+          <p className="text-caption text-muted-foreground">Cold-launch sign-in modal</p>
+          <Button
+            onClick={() => {
+              onClose();
+              account.resetSignInPrompt();
+            }}
+            size="compact"
+            variant="tertiary"
+          >
             Show again
           </Button>
         </div>

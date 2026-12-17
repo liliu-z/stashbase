@@ -42,10 +42,18 @@ interface ConfirmDialogProps {
   details?: ReactNode;
   /** What the last attempt refused with, or null. Shown in place. */
   failure?: string | null;
+  /** Where focus lands on open. Destructive confirmations default to `first`
+   *  (Cancel) so Enter cannot immediately confirm; non-destructive confirmations
+   *  default to `panel`. */
+  initialFocus?: 'first' | 'panel';
   /** Whether the action is in flight. Holds the panel open and disables it. */
   pending?: boolean;
+  /** Which button displays the loading spinner while pending. @default "confirm" */
+  pendingTarget?: 'confirm' | 'cancel';
   onCancel: () => void;
   onConfirm: () => void;
+  /** Called when closed via Escape, backdrop, or close button. Defaults to `onCancel`. */
+  onDismiss?: () => void;
   open: boolean;
   title: ReactNode;
 }
@@ -57,29 +65,34 @@ export function ConfirmDialog({
   destructive = false,
   details,
   icon: Icon,
+  initialFocus,
   failure = null,
   onCancel,
   onConfirm,
+  onDismiss,
   open,
   pending = false,
+  pendingTarget = 'confirm',
   title,
 }: ConfirmDialogProps) {
   const confirmProps = destructive
     ? {
-        className: 'text-destructive hover:text-destructive',
+        className: 'text-destructive destructive-on-accent hover:text-destructive',
         leadingIcon: Trash2,
         variant: 'secondary' as const,
       }
     : { variant: 'primary' as const };
+  const handleDismiss = onDismiss ?? onCancel;
 
   return (
-    <Dialog onOpenChange={(next) => !next && !pending && onCancel()} open={open}>
-      <DialogContent closeDisabled={pending}>
-        <DialogHeader>
+    <Dialog onOpenChange={(next) => !next && !pending && handleDismiss()} open={open}>
+      <DialogContent
+        closeDisabled={pending}
+        initialFocus={initialFocus ?? (destructive ? 'first' : 'panel')}
+      >
+        <DialogHeader className="pr-8">
           {Icon && (
-            <span className="mb-1 flex size-8 items-center justify-center rounded-full bg-hover text-foreground">
-              <Icon aria-hidden="true" className="size-4" strokeWidth={1.5} />
-            </span>
+            <Icon aria-hidden="true" className="mb-1 size-4 text-foreground" strokeWidth={1.5} />
           )}
           <DialogTitle>{title}</DialogTitle>
           <DialogDescription>{description}</DialogDescription>
@@ -90,17 +103,27 @@ export function ConfirmDialog({
             primitives installable without the application. */}
         {failure && (
           <p
-            className={cn(details ? 'mt-3' : 'mt-1', 'text-caption text-destructive')}
+            className={cn(details ? 'mt-3' : 'mt-1', 'text-caption wrap-anywhere text-destructive')}
             role="alert"
           >
             {failure}
           </p>
         )}
         <DialogFooter>
-          <Button disabled={pending} onClick={onCancel} variant="tertiary">
+          <Button
+            disabled={pending}
+            loading={pending && pendingTarget === 'cancel'}
+            onClick={onCancel}
+            variant="tertiary"
+          >
             {cancelLabel}
           </Button>
-          <Button {...confirmProps} loading={pending} onClick={onConfirm}>
+          <Button
+            {...confirmProps}
+            disabled={pending}
+            loading={pending && pendingTarget === 'confirm'}
+            onClick={onConfirm}
+          >
             {confirmLabel}
           </Button>
         </DialogFooter>

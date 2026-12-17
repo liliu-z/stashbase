@@ -43,6 +43,7 @@ function skill(query: string): MentionQuery {
 function setup(overrides: Partial<MentionRowsOptions> = {}) {
   const editor: MentionEditorHandle = {
     focus: vi.fn(),
+    insertText: vi.fn(),
     insertMention: vi.fn(),
     insertSkill: vi.fn(),
   };
@@ -118,10 +119,34 @@ describe('mention suggestion rows', () => {
     expect(view().rows.map((row) => row.key)).toContain('folder:docs');
   });
 
-  it('never suggests a file the project will not index', () => {
+  it('shows full relative paths for duplicate basenames and leads with root over archive', () => {
+    const { open, view } = setup({
+      scoped: {
+        ...SCOPED,
+        listing: {
+          files: [
+            { format: 'md', path: 'archive/draft.md' },
+            { format: 'md', path: 'draft.md' },
+          ],
+          folders: ['archive'],
+        },
+      },
+    });
+    open(mention('draft'));
+    expect(view().rows.map((row) => ({ key: row.key, secondary: row.secondary }))).toEqual([
+      { key: 'file:draft.md', secondary: './draft.md' },
+      { key: 'file:archive/draft.md', secondary: 'archive/draft.md' },
+    ]);
+  });
+
+  it('includes listed generic files for native fallback and excludes unlisted queries', () => {
     const { open, view } = setup();
     open(mention('archive'));
 
+    expect(view().rows.map((row) => row.key)).toEqual(['file:archive.zip']);
+    expect(view().open).toBe(true);
+
+    open(mention('unlisted'));
     expect(view().rows).toEqual([]);
     expect(view().open).toBe(false);
   });

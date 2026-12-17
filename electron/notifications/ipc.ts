@@ -21,6 +21,7 @@ interface Dependencies extends SenderAuthorization {
   settingsTarget(): NotificationSettingsTarget;
   openSettings(): Promise<void>;
   indicators?: DesktopIndicators;
+  onActivityChanged?(summary: { working: number; waiting: number }): void;
   isAppFocused(): boolean;
   createNotification(content: NotificationContent): NativeNotice;
 }
@@ -36,8 +37,10 @@ export function registerNotifications(deps: Dependencies) {
   const updateIndicators = () => {
     const sessions = [...activities].flatMap(([win, entries]) => entries.map((session) => ({ win, session })));
     const waiting = sessions.filter(({ session }) => session.state === 'waiting').length;
+    const working = sessions.length - waiting;
+    deps.onActivityChanged?.({ working, waiting });
     deps.indicators?.update({
-      unread, waiting, working: sessions.length - waiting,
+      unread, waiting, working,
       sections: [{
         id: 'running', title: 'Running',
         items: sessions.map(({ win, session }) => ({
@@ -121,6 +124,7 @@ export function registerNotifications(deps: Dependencies) {
   }
   return { dispose() {
     activities.clear();
+    deps.onActivityChanged?.({ working: 0, waiting: 0 });
     center.dispose();
     for (const [win, focus] of focusListeners) win.removeListener('focus', focus);
     focusListeners.clear();

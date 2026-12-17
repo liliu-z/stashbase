@@ -80,6 +80,7 @@ test('reconciliation attempts an updated managed extractor once and preserves ex
   const {
     cancelAllConversions,
     discoverCandidateSources,
+    getConversionCompletion,
     isConversionPending,
     maybeConvert,
     TransientConversionError,
@@ -142,7 +143,7 @@ test('reconciliation attempts an updated managed extractor once and preserves ex
   installed = true;
   transient = true;
   await discoverCandidateSources([source, cancelled], spec);
-  for (let count = 0; count < 20 && isConversionPending(source); count++) await tick();
+  await getConversionCompletion(source);
   assert.equal(isConversionPending(source), false);
   assert.equal(getConversionStatus(source)?.extractorVersion, 'fixture-v1', 'a known interruption preserves the earlier failure');
   assert.equal(getConversionStatus(source)?.attempts, 1);
@@ -152,7 +153,7 @@ test('reconciliation attempts an updated managed extractor once and preserves ex
     discoverCandidateSources([source, cancelled], spec),
     discoverCandidateSources([source, cancelled], spec),
   ]);
-  for (let count = 0; count < 20 && isConversionPending(source); count++) await tick();
+  await getConversionCompletion(source);
   assert.equal(isConversionPending(source), false);
   assert.equal(getConversionStatus(source)?.extractorVersion, version);
   assert.equal(getConversionStatus(cancelled)?.status, 'cancelled');
@@ -191,21 +192,17 @@ test('user cancellation publishes a durable fence before releasing queued work',
   assert.equal(maybeConvert(source, spec), null);
 });
 
-test('a draining conversion and a stale reindex both preserve a later user cancellation', async (t) => {
+test('a draining conversion preserves a later user cancellation', async (t) => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'stashbase-cancel-draining-'));
-  const { cancelConversionAndWait, indexFreshDerived, maybeConvert, setDerivedNoteIndexer } = await import('./conversion.ts');
+  const { cancelConversionAndWait, maybeConvert } = await import('./conversion.ts');
   const { clearRecord } = await import('./conversion-status.ts');
   const { getConversionStatus } = await import('./state-db.ts');
   const source = path.join(root, 'report.pdf');
   const derived = path.join(root, 'report.md');
   const started = deferred();
   const finishConversion = deferred();
-  const indexing = deferred();
-  const finishIndexing = deferred();
   t.after(() => {
     finishConversion.resolve();
-    finishIndexing.resolve();
-    setDerivedNoteIndexer(async () => null);
     clearRecord(source);
     fs.rmSync(root, { recursive: true, force: true });
   });
@@ -222,18 +219,6 @@ test('a draining conversion and a stale reindex both preserve a later user cance
   const cancelled = cancelConversionAndWait(source);
   finishConversion.resolve();
   assert.deepEqual(await Promise.all([interruption, cancelled]), [true, true]);
-  assert.equal(getConversionStatus(source)?.status, 'cancelled');
-
-  clearRecord(source);
-  fs.writeFileSync(derived, 'previous prepared text');
-  setDerivedNoteIndexer(async () => { indexing.resolve(); await finishIndexing.promise; return null; });
-  const reindex = indexFreshDerived(source, spec);
-  await indexing.promise;
-  fs.unlinkSync(derived);
-  assert.ok(maybeConvert(source, spec));
-  assert.equal(await cancelConversionAndWait(source), true);
-  finishIndexing.resolve();
-  await reindex;
   assert.equal(getConversionStatus(source)?.status, 'cancelled');
   assert.equal(maybeConvert(source, spec), null);
 });
@@ -392,22 +377,15 @@ test('file operations cancel queued/running conversion work and await release', 
 });
 
 
-test('preparation completes without waiting for the index, then publishes the complete derived projection', async () => {
+test('preparation completes once its derived text is written and is immediately readable', async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'stashbase-derived-projection-'));
   const previousDataRoot = process.env.STASHBASE_LOCAL_DATA_ROOT;
   process.env.STASHBASE_LOCAL_DATA_ROOT = path.join(root, 'data');
   const source = path.join(root, 'meeting.wav');
   const derived = path.join(root, 'meeting.md');
   fs.writeFileSync(source, 'old source bytes');
-  const indexed = deferred<{ source: string; derived: string; textAvailable: boolean }>();
-  const releaseIndex = deferred();
   try {
-    const { isConversionTextUnavailable, maybeConvert, setDerivedNoteIndexer } = await import('./conversion.ts');
-    setDerivedNoteIndexer(async (sourceAbs, derivedAbs) => {
-      indexed.resolve({ source: sourceAbs, derived: derivedAbs, textAvailable: !isConversionTextUnavailable(sourceAbs) });
-      await releaseIndex.promise;
-      throw new Error('MFS daemon exited (code=9, signal=null)');
-    });
+    const { isConversionTextUnavailable, maybeConvert } = await import('./conversion.ts');
     const completion = maybeConvert(source, {
       kind: 'bound_hash_test',
       lane: 'heavy',
@@ -419,20 +397,12 @@ test('preparation completes without waiting for the index, then publishes the co
       cleanupDerived: () => fs.rmSync(derived, { force: true }),
     });
     assert.ok(completion);
-    // Completion does not wait for the index, and the prepared text is
-    // already servable when publication starts.
     await completion;
-    assert.deepEqual(await indexed.promise, { source, derived, textAvailable: true });
-    releaseIndex.resolve();
     const { getConversionStatus } = await import('./state-db.ts');
-    // The failed publication leaves preparation complete, not failed.
-    await new Promise((resolve) => setImmediate(resolve));
     assert.equal(getConversionStatus(source), undefined);
     assert.equal(isConversionTextUnavailable(source), false);
+    assert.equal(fs.readFileSync(derived, 'utf8'), 'timestamped transcript');
   } finally {
-    releaseIndex.resolve();
-    const { setDerivedNoteIndexer } = await import('./conversion.ts');
-    setDerivedNoteIndexer(async () => null);
     closeStateDb();
     if (previousDataRoot == null) delete process.env.STASHBASE_LOCAL_DATA_ROOT;
     else process.env.STASHBASE_LOCAL_DATA_ROOT = previousDataRoot;
@@ -443,13 +413,14 @@ test('preparation completes without waiting for the index, then publishes the co
 test('a full disk records its remedy, holds queued work, and resumes once there is room', async (t) => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'stashbase-disk-full-'));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
-  const { discoverCandidateSources, isConversionPending, maybeConvert } = await import('./conversion.ts');
+  const { discoverCandidateSources, getConversionCompletion, isConversionPending, maybeConvert } = await import('./conversion.ts');
   const { PREPARATION_DISK_FULL_ERROR } = await import('../shared/protocols/http/index-status.ts');
   const { clearRecord, stoppedConversion } = await import('./conversion-status.ts');
   let free = 0;
   t.mock.method(fs, 'statfsSync', () => ({ bavail: free, bsize: 1 }));
   const [first, queued] = ['first.pdf', 'queued.pdf'].map((name) => path.join(root, name));
-  for (const source of [first, queued]) fs.writeFileSync(source, 'source');
+  fs.writeFileSync(first, 'first disk-full source');
+  fs.writeFileSync(queued, 'queued disk-full source');
   t.after(() => { clearRecord(first); clearRecord(queued); });
   const ran: string[] = [];
   let prepared = 0;
@@ -481,7 +452,9 @@ test('a full disk records its remedy, holds queued work, and resumes once there 
 
   free = 2 * 1024 ** 3;
   await discoverCandidateSources([first, queued], spec);
-  for (let count = 0; count < 50 && (isConversionPending(first) || isConversionPending(queued)); count++) await tick();
+  await Promise.all([getConversionCompletion(first), getConversionCompletion(queued)]);
+  assert.equal(isConversionPending(first), false);
+  assert.equal(isConversionPending(queued), false);
   assert.deepEqual(ran.sort(), ['first.pdf', 'first.pdf', 'queued.pdf'], 'freed space needs no Reprocess per file');
   assert.equal(stoppedConversion(first), undefined);
   assert.equal(stoppedConversion(queued), undefined);
@@ -595,4 +568,67 @@ test('missing extractor environment trips per-kind breaker, suppresses repeat wa
   await maybeConvert(first, spec, { urgency: 'interactive' });
   assert.deepEqual(ran, ['a.jpg', 'a.jpg']);
   assert.equal(stoppedConversion(first), undefined);
+});
+
+test('automatic folder discovery and queueing skip standalone image files', async (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'stashbase-image-skip-folder-'));
+  t.after(() => {
+    fs.rmSync(root, { recursive: true, force: true });
+  });
+
+  const images = ['photo.png', 'scan.jpg', 'shot.jpeg', 'banner.webp'].map((name) => {
+    const abs = path.join(root, name);
+    fs.writeFileSync(abs, 'fake image bytes');
+    return abs;
+  });
+
+  const { discoverConvertibleSources, queueConvertibleSource } = await import('./conversion-dispatch.ts');
+  const { getInFlightConversions } = await import('./conversion.ts');
+  const { readAll } = await import('./conversion-status.ts');
+
+  await discoverConvertibleSources(root);
+  for (const image of images) {
+    assert.equal(queueConvertibleSource(image), false);
+  }
+  assert.deepEqual(getInFlightConversions(root), []);
+  const status = readAll();
+  for (const image of images) {
+    assert.equal(status[image], undefined);
+  }
+});
+
+test('discoverCandidateSources caps eager background queueing while skipping already-fresh sources', async (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'stashbase-eager-cap-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+
+  const files = ['fresh.pdf', 'a.pdf', 'b.pdf', 'c.pdf', 'd.pdf'].map((name) => {
+    const abs = path.join(root, name);
+    fs.writeFileSync(abs, '%PDF-1.7\n');
+    return abs;
+  });
+  // Make fresh.pdf already have a newer derived note so it does not consume budget.
+  const freshNote = `${files[0]}.md`;
+  const future = new Date(Date.now() + 10_000);
+  fs.writeFileSync(freshNote, 'already extracted');
+  fs.utimesSync(freshNote, future, future);
+
+  const { discoverCandidateSources } = await import('./conversion.ts');
+  const queued: string[] = [];
+  const budget = { remaining: 2 };
+  await discoverCandidateSources(
+    files,
+    {
+      kind: 'eager_cap_test',
+      lane: 'heavy',
+      cost: 0,
+      matches: (name) => name.endsWith('.pdf'),
+      derivedNote: (abs) => `${abs}.md`,
+      convert: async () => undefined,
+    },
+    (abs) => { queued.push(path.basename(abs)); },
+    budget,
+  );
+
+  assert.deepEqual(queued, ['a.pdf', 'b.pdf']);
+  assert.equal(budget.remaining, 0);
 });

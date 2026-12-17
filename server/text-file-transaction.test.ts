@@ -1,12 +1,14 @@
 import './__tests__/isolated-home.ts';
 import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test, { after } from 'node:test';
 import { runWithFolderRoot } from './folder.ts';
-import { saveFileContent } from './file-save.ts';
-import { indexer } from './state.ts';
+import { saveFileContent, saveTextFileContent } from './file-save.ts';
+import { createTextExclusiveAsync, MAX_TEXT_READ_BYTES } from './active-file-operations.ts';
 import { readTextSnapshotAsync, textVersion } from './text-file-transaction.ts';
 import { applyRenamePlanAsync, planRenameLinksAsync } from './links.ts';
 import { DIRECTORY_LINK } from './__tests__/filesystem-links.ts';
@@ -16,7 +18,6 @@ after(() => fs.rmSync(scratch, { recursive: true, force: true }));
 const folder = () => fs.mkdtempSync(path.join(scratch, 'project-'));
 
 test('concurrent versioned saves accept one edit and reject the other without mixing response versions', async (t) => {
-  t.mock.method(indexer, 'upsertFile', async () => ({ outcome: 'unchanged' }));
   const root = folder();
   fs.writeFileSync(path.join(root, 'note.md'), 'original');
   const results = await Promise.all(['first', 'second'].map((content) =>
@@ -33,7 +34,6 @@ test('concurrent versioned saves accept one edit and reject the other without mi
 });
 
 test('an external edit during save staging is preserved and the failed transaction releases its queue', async (t) => {
-  t.mock.method(indexer, 'upsertFile', async () => ({ outcome: 'unchanged' }));
   const root = folder();
   const target = path.join(root, 'note.md');
   fs.writeFileSync(target, 'original');
@@ -101,7 +101,6 @@ test('link rollback restores only unchanged rewrites and preserves later user ed
 });
 
 test('two folder aliases serialize writes to the same source directory entry', async (t) => {
-  t.mock.method(indexer, 'upsertFile', async () => ({ outcome: 'unchanged' }));
   const root = folder();
   const alias = path.join(scratch, 'alias');
   try { fs.symlinkSync(root, alias, DIRECTORY_LINK); }
@@ -115,54 +114,29 @@ test('two folder aliases serialize writes to the same source directory entry', a
   assert.equal(failure?.reason.code, 'FILE_CHANGED');
 });
 
-test('cleared sources cannot return stale evidence after a failed index removal; identical saves retry', async (t) => {
-  const { sourceAvailable } = await import('./retrieval/availability.ts');
+test('a cleared source is not searchable and an identical save is a no-op', async () => {
+  const { createRetrieval } = await import('./retrieval/index.ts');
+  const retrieval = createRetrieval();
   const root = folder();
   const source = path.join(root, 'note.md');
   fs.writeFileSync(source, 'oldneedle');
-  let removals = 0;
-  t.mock.method(indexer, 'deleteFile', async () => {
-    if (++removals === 1) throw new Error('transport unavailable');
-  });
   await runWithFolderRoot(root, async () => {
     const cleared = await saveFileContent('note.md', '');
     assert.equal(fs.readFileSync(source, 'utf8'), '');
-    assert.match(cleared.indexWarning ?? '', /transport unavailable/);
-    assert.equal(await sourceAvailable(source, root), false);
+    assert.equal(cleared.indexWarning, undefined);
+    assert.equal((await retrieval.search({ query: 'oldneedle', folderRoot: root })).hits.length, 0);
     const retried = await saveFileContent('note.md', '', { baseVersion: textVersion('oldneedle') });
     assert.equal(retried.version, cleared.version);
-    assert.equal(retried.indexWarning, undefined);
-    assert.equal(removals, 2);
+    assert.equal(retried.changed, false);
   });
-  // Eligibility is derived from disk, not an in-memory failure flag.
+  // Eligibility is derived from disk, not from saved state.
   fs.writeFileSync(source, '\uFEFF \n\t');
-  assert.equal(await sourceAvailable(source, root), false);
+  assert.equal((await retrieval.search({ query: 'draft', folderRoot: root })).hits.length, 0);
   fs.writeFileSync(source, 'a new draft');
-  assert.equal(await sourceAvailable(source, root), true);
-});
-
-test('save submits the current projection without waiting for embedding completion', async (t) => {
-  const root = folder();
-  const source = path.join(root, 'note.md');
-  fs.writeFileSync(source, 'original');
-  const accepted: string[] = [];
-  t.mock.method(indexer, 'upsertFile', async (target: string, content: string, options?: { waitForIndex?: boolean }) => {
-    assert.equal(target, source.replace(/\\/g, '/'));
-    assert.equal(fs.readFileSync(source, 'utf8'), content);
-    assert.equal(options?.waitForIndex, false);
-    accepted.push(content);
-    return { outcome: 'updated' };
-  });
-  await runWithFolderRoot(root, async () => {
-    const first = await saveFileContent('note.md', 'first');
-    const second = await saveFileContent('note.md', 'second', { baseVersion: first.version });
-    assert.equal(second.content, 'second');
-  });
-  assert.deepEqual(accepted, ['first', 'second']);
+  assert.equal((await retrieval.search({ query: 'draft', folderRoot: root })).hits.length, 1);
 });
 
 test('a deleted source refuses a versioned save and is recreated only by an explicit overwrite', async (t) => {
-  t.mock.method(indexer, 'upsertFile', async () => ({ outcome: 'unchanged' }));
   const root = folder();
   const note = path.join(root, 'note.md');
   fs.writeFileSync(note, 'original');
@@ -184,7 +158,6 @@ test('a deleted source refuses a versioned save and is recreated only by an expl
 });
 
 test('an absent-version save creates a sibling but never replaces a concurrently created file', async (t) => {
-  t.mock.method(indexer, 'upsertFile', async () => ({ outcome: 'unchanged' }));
   const root = folder();
   await runWithFolderRoot(root, async () => {
     await saveFileContent('form.json', '{"value":1}', { baseVersion: 'absent' });
@@ -195,5 +168,107 @@ test('an absent-version save creates a sibling but never replaces a concurrently
     await assert.rejects(saveFileContent('raced.json', '{}', { baseVersion: 'absent' }), { code: 'FILE_CHANGED' });
     fs.symlinkSync(path.join(root, '..'), path.join(root, 'outside'), DIRECTORY_LINK);
     await assert.rejects(saveFileContent('outside/forbidden.json', '{}', { baseVersion: 'absent' }));
+  });
+});
+
+test('a blocked save preserves the original and succeeds once access returns', {
+  skip: process.getuid?.() === 0 && 'root bypasses directory permissions',
+}, async () => {
+  const root = folder();
+  const target = path.join(root, 'Client draft.md');
+  fs.writeFileSync(target, 'original');
+  const save = () => runWithFolderRoot(root, () =>
+    saveFileContent('Client draft.md', 'revision', { baseVersion: textVersion('original') }));
+  if (process.platform === 'win32') {
+    // A Windows editor can allow reads while denying file replacement.
+    const lock = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command',
+      "$ErrorActionPreference='Stop'; $f=[IO.File]::Open($env:SB_LOCK_FIXTURE,'Open','Read','Read'); " +
+      "try { [Console]::WriteLine('locked'); [Console]::ReadLine() | Out-Null } finally { $f.Dispose() }",
+    ], { env: { ...process.env, SB_LOCK_FIXTURE: target }, windowsHide: true, timeout: 20_000 });
+    const exited = once(lock, 'exit');
+    try {
+      const [ready] = await once(lock.stdout, 'data', { signal: AbortSignal.timeout(10_000) });
+      assert.match(String(ready), /locked/);
+      await assert.rejects(save());
+    } finally {
+      lock.stdin.end('\n');
+      assert.equal((await exited)[0], 0);
+    }
+  } else {
+    // Atomic replacement needs write access to the parent, even for writable files.
+    fs.chmodSync(root, 0o555);
+    try { await assert.rejects(save()); }
+    finally { fs.chmodSync(root, 0o755); }
+  }
+  assert.deepEqual(fs.readdirSync(root), ['Client draft.md']);
+  assert.equal(fs.readFileSync(target, 'utf8'), 'original');
+  await save();
+  assert.equal(fs.readFileSync(target, 'utf8'), 'revision');
+});
+
+test('a 255-byte filename completes create, read, edit, save, agent write, and reopen without ENAMETOOLONG', async () => {
+  const root = folder();
+  const maxName = '合同 #1 ' + 'a'.repeat(242) + '.md';
+  assert.equal(Buffer.byteLength(maxName, 'utf8'), 255);
+  await runWithFolderRoot(root, async () => {
+    assert.equal(await createTextExclusiveAsync(maxName, '# Initial\n'), true);
+    const opened = await readTextSnapshotAsync(maxName);
+    assert.ok(opened);
+    assert.equal(opened.content, '# Initial\n');
+
+    const edited = await saveFileContent(maxName, '# Edited by user\n', { baseVersion: opened.version });
+    assert.equal(edited.changed, true);
+
+    const agentSaved = await saveTextFileContent(maxName, '# Edited by agent\n', { baseVersion: edited.version });
+    assert.equal(agentSaved.changed, true);
+
+    const reopened = await readTextSnapshotAsync(maxName);
+    assert.equal(reopened?.content, '# Edited by agent\n');
+    assert.equal(reopened?.version, agentSaved.version);
+    assert.deepEqual(fs.readdirSync(root), [maxName]);
+  });
+});
+
+test('UTF-8 byte ceiling stays consistent across save, CRLF preservation, and reopen', async () => {
+  const root = folder();
+  // Each '汉' is 3 UTF-8 bytes; 2_796_202 * 3 = 8_388_606 bytes (MAX_TEXT_READ_BYTES - 2).
+  const cjkBase = '汉'.repeat(Math.floor(MAX_TEXT_READ_BYTES / 3));
+  const atLimit = `${cjkBase}ab`;
+  const overLimit = `${cjkBase}abc`;
+  assert.equal(Buffer.byteLength(atLimit, 'utf8'), MAX_TEXT_READ_BYTES);
+  assert.equal(Buffer.byteLength(overLimit, 'utf8'), MAX_TEXT_READ_BYTES + 1);
+
+  await runWithFolderRoot(root, async () => {
+    // 1. Exactly 8 MiB UTF-8 saves, reopens, and can be shortened.
+    const savedAtLimit = await saveFileContent('cjk.md', atLimit);
+    const reopened = await readTextSnapshotAsync('cjk.md');
+    assert.equal(reopened?.version, savedAtLimit.version);
+    assert.equal(Buffer.byteLength(reopened?.content ?? '', 'utf8'), MAX_TEXT_READ_BYTES);
+
+    // 2. 8 MiB + 1 UTF-8 byte is refused BEFORE touching disk, preserving the previous file.
+    await assert.rejects(
+      saveFileContent('cjk.md', overLimit, { baseVersion: savedAtLimit.version }),
+      (err: { code?: string; status?: number }) => err.code === 'FILE_TOO_LARGE' && err.status === 413,
+    );
+    assert.equal(fs.statSync(path.join(root, 'cjk.md')).size, MAX_TEXT_READ_BYTES);
+
+    const shortened = await saveFileContent('cjk.md', 'short\n', { baseVersion: savedAtLimit.version });
+    assert.equal((await readTextSnapshotAsync('cjk.md'))?.content, 'short\n');
+    assert.equal(shortened.changed, true);
+
+    // 3. CRLF expansion past 8 MiB is rejected BEFORE writing to disk.
+    const crlfOriginal = 'a\r\nb\r\n';
+    fs.writeFileSync(path.join(root, 'crlf.md'), crlfOriginal, 'utf8');
+    const crlfSnap = await readTextSnapshotAsync('crlf.md');
+    assert.ok(crlfSnap);
+    // 10 lines of LF expand by +10 bytes when CRLF is preserved, pushing a
+    // MAX_TEXT_READ_BYTES - 5 LF draft to MAX_TEXT_READ_BYTES + 5 on disk.
+    const lfDraft = `${'a'.repeat(MAX_TEXT_READ_BYTES - 15)}${'\n'.repeat(10)}`;
+    assert.equal(Buffer.byteLength(lfDraft, 'utf8'), MAX_TEXT_READ_BYTES - 5);
+    await assert.rejects(
+      saveFileContent('crlf.md', lfDraft, { baseVersion: crlfSnap.version }),
+      (err: { code?: string; status?: number }) => err.code === 'FILE_TOO_LARGE' && err.status === 413,
+    );
+    assert.equal(fs.readFileSync(path.join(root, 'crlf.md'), 'utf8'), crlfOriginal);
   });
 });

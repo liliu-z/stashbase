@@ -17,18 +17,27 @@ export interface PdfDocumentState {
   pageSize: { height: number; width: number } | null;
 }
 
+const LOADING_PDF_STATE: PdfDocumentState = {
+  document: null,
+  error: null,
+  loading: true,
+  pageSize: null,
+};
+
 export function usePdfDocument(url: string, load: PdfLoader): PdfDocumentState {
   const reportError = useErrorReporter();
-  const [state, setState] = useState<PdfDocumentState>({
-    document: null,
-    error: null,
-    loading: true,
-    pageSize: null,
-  });
+  const [loaded, setLoaded] = useState<{
+    load: PdfLoader;
+    state: PdfDocumentState;
+    url: string;
+  } | null>(null);
+  const state =
+    loaded !== null && loaded.url === url && loaded.load === load
+      ? loaded.state
+      : LOADING_PDF_STATE;
   useEffect(() => {
     let cancelled = false;
     const task = load(url);
-    setState({ document: null, error: null, loading: true, pageSize: null });
     void task.promise.then(
       async (document) => {
         if (cancelled) {
@@ -44,17 +53,37 @@ export function usePdfDocument(url: string, load: PdfLoader): PdfDocumentState {
         } catch {
           // Individual pages retain their own failure surface.
         }
-        if (!cancelled) setState({ document, error: null, loading: false, pageSize });
+        if (!cancelled) {
+          setLoaded({
+            load,
+            state: { document, error: null, loading: false, pageSize },
+            url,
+          });
+        }
       },
       (error: unknown) => {
         if (cancelled) return;
-        reportError?.(error, 'pdf-preview');
+        const name = (error as { name?: unknown })?.name;
+        const status = (error as { status?: unknown })?.status;
+        const expected =
+          name === 'PasswordException' || name === 'MissingPDFException' || status === 404;
+        reportError?.(
+          error,
+          'pdf-preview',
+          expected
+            ? { severity: 'warning', reason: typeof name === 'string' ? name : 'http_404' }
+            : undefined,
+        );
         // PDF.js says why in developer terms; the reader gets one sentence.
-        setState({
-          document: null,
-          error: 'The PDF could not be opened.',
-          loading: false,
-          pageSize: null,
+        setLoaded({
+          load,
+          state: {
+            document: null,
+            error: 'The PDF could not be opened.',
+            loading: false,
+            pageSize: null,
+          },
+          url,
         });
       },
     );

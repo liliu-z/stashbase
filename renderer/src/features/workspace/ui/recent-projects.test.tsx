@@ -4,8 +4,8 @@ import { afterEach, describe, expect, it, vi } from 'vite-plus/test';
 
 import { useProjectEntry } from '@/features/workspace/hooks/use-project-entry';
 import {
+  createProjectApi,
   folderPicker,
-  githubImportApi,
   projectLifecycle,
   projectRegistrySnapshot,
 } from '@/test/fakes/workspace';
@@ -34,7 +34,7 @@ function renderRecentProjects({
     const folders = useProjectEntry(
       folderPicker(),
       projectLifecycle({ enterFolder }),
-      githubImportApi(),
+      createProjectApi(),
     );
     return (
       <RecentProjects
@@ -66,9 +66,7 @@ describe('RecentProjects', () => {
       enterFolder,
       onRemove,
       onReveal,
-      projects: [
-        { favorite: false, openedAt: '2026-08-31T12:00:00.000Z', path: '/home/person/Research' },
-      ],
+      projects: [{ openedAt: '2026-08-31T12:00:00.000Z', path: '/home/person/Research' }],
     });
 
     const user = userEvent.setup();
@@ -81,7 +79,7 @@ describe('RecentProjects', () => {
     // From right-clicking the row itself.
     const row = screen.getByRole('button', { name: /^Research/u });
     fireEvent.contextMenu(row, { clientX: 40, clientY: 60 });
-    await user.click(await screen.findByRole('menuitem', { name: 'Remove from recent' }));
+    await user.click(await screen.findByRole('menuitem', { name: 'Remove project' }));
     expect(onRemove).toHaveBeenCalledWith('/home/person/Research');
     expect(enterFolder).not.toHaveBeenCalled();
 
@@ -91,7 +89,6 @@ describe('RecentProjects', () => {
 
   it('shows the recent filter only when recent projects exceed five rows and filters visible text', async () => {
     const fiveProjects = Array.from({ length: 5 }, (_, index) => ({
-      favorite: false,
       openedAt: '2026-08-31T12:00:00.000Z',
       path: `/home/person/Project-${index + 1}`,
     }));
@@ -103,7 +100,7 @@ describe('RecentProjects', () => {
     renderRecentProjects({
       projects: [
         ...fiveProjects,
-        { favorite: false, openedAt: '2026-08-30T12:00:00.000Z', path: '/home/person/Work/Novel' },
+        { openedAt: '2026-08-30T12:00:00.000Z', path: '/home/person/Work/Novel' },
       ],
     });
 

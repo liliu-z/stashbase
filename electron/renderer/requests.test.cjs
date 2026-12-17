@@ -185,7 +185,7 @@ test('case variants and retired socket routes never gain window authority', () =
 });
 
 test('read-only document and PDF resources retain their separate asset authorization', () => {
-  for (const prefix of ['asset', 'asset-derived', 'asset-derived', 'pdfjs-assets']) {
+  for (const prefix of ['asset', 'pdfjs-assets']) {
     const details = {
       method: 'GET',
       requestHeaders: { 'X-StashBase-Window-Id': 'forged', Accept: '*/*' },
@@ -196,6 +196,11 @@ test('read-only document and PDF resources retain their separate asset authoriza
     });
     assert.deepEqual(authorizeRequest({ ...details, method: 'POST' }, dependencies), { cancel: true });
   }
+  assert.deepEqual(authorizeRequest({
+    method: 'GET',
+    requestHeaders: {},
+    url: 'http://127.0.0.1:8090/asset-derived/document.docx',
+  }, dependencies), { cancel: true });
 });
 
 test('only explicit Vite windows get static resources and the root HMR socket', () => {

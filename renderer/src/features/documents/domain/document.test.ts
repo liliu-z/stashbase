@@ -55,6 +55,7 @@ describe('document identity', () => {
       markdownMode: 'writer',
       pdfPage: 1,
       readingRequest: 0,
+      releasePending: false,
       revision: { kind: 'idle' },
       scope,
       tableMode: 'table',

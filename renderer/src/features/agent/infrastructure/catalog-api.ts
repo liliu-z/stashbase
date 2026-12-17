@@ -18,15 +18,15 @@ import type {
 } from '@/features/agent/domain/agent-catalog';
 import type { AgentModel } from '@/features/agent/domain/runtime-catalog';
 import { toModel } from '@/features/agent/infrastructure/model-wire';
-import { request, type TransportRequest } from '@/platform/http/classify';
-import type { HttpClient } from '@/platform/http/client';
 import {
-  agentRuntimeFailureSchema,
-  agentsResponseSchema,
-  type AgentBootstrapStatusWire,
-  type AgentsResponseWire,
-  type AgentWire,
-} from '@/protocols/http/agent-runtime';
+  hasPendingCatalogMetadata,
+  parseRunningBootstrapWire,
+  runningBootstrapSignIn,
+  type RunningBootstrapPhaseWire,
+} from '@/platform/http/agent-catalog-wire';
+import type { HttpClient } from '@/platform/http/client';
+import { fetchAgentCatalogWire, postAgentActionWire } from '@/platform/http/endpoints';
+import type { AgentsResponseWire, AgentWire } from '@/protocols/http/agent-runtime';
 
 /** A runtime that advertises nothing runs plain prompts. `modes` is the one
  *  capability every runtime has unless it says otherwise: a service that
@@ -64,19 +64,20 @@ function toRememberedModels(remembered: AgentWire['catalog']): readonly AgentMod
   );
 }
 
-const PREPARATION_STEPS: Partial<
-  Record<AgentBootstrapStatusWire['phase'], AgentPreparation['step']>
-> = { authenticating: 'sign-in', configuring: 'check', installing: 'install' };
+const PREPARATION_STEPS: Record<RunningBootstrapPhaseWire, AgentPreparation['step']> = {
+  authenticating: 'sign-in',
+  configuring: 'check',
+  installing: 'install',
+};
 
 /** The service's running phase, as the step a reader waits on. */
 function toPreparation(wire: AgentWire['bootstrap']): AgentPreparation | undefined {
-  const step = wire && PREPARATION_STEPS[wire.phase];
-  if (!wire || !step) return undefined;
+  const running = parseRunningBootstrapWire(wire);
+  if (!running) return undefined;
   return {
-    step,
-    ...(wire.message ? { note: wire.message } : {}),
-    ...(step === 'sign-in' && wire.signInUrl ? { signInUrl: wire.signInUrl } : {}),
-    ...(wire.signInAttempt ? { signInAttempt: wire.signInAttempt } : {}),
+    step: PREPARATION_STEPS[running.phase],
+    ...(running.note ? { note: running.note } : {}),
+    ...runningBootstrapSignIn(running),
   };
 }
 
@@ -121,48 +122,21 @@ function toAgent(wire: AgentWire): Agent {
 function toCatalog(wire: AgentsResponseWire): AgentCatalog {
   return {
     agents: wire.clis.map(toAgent),
-    ...(wire.clis.some((runtime) => runtime.metadataPending) ? { metadataPending: true } : {}),
+    ...(hasPendingCatalogMetadata(wire) ? { metadataPending: true } : {}),
   };
 }
 
-function catalogRequest(
-  path: string,
-  signal: AbortSignal,
-  method: 'GET' | 'POST',
-): TransportRequest {
-  return {
-    error: AgentSessionError,
-    failureSchema: agentRuntimeFailureSchema,
-    method,
-    path,
-    signal,
-  };
-}
-
-async function catalog(
-  client: HttpClient,
-  path: string,
-  signal: AbortSignal,
-  method: 'GET' | 'POST',
-  body?: unknown,
-): Promise<AgentCatalog> {
-  return toCatalog(
-    await request(client, {
-      ...catalogRequest(path, signal, method),
-      ...(body ? { body } : {}),
-      schema: agentsResponseSchema,
-    }),
-  );
-}
+const CATALOG_OPTIONS = { error: AgentSessionError } as const;
 
 export function createAgentCatalogAdapter(client: HttpClient): AgentCatalogPort {
   return {
-    listAgents(signal, view) {
-      const path = view ? `/api/terminal/clis?view=${view}` : '/api/terminal/clis';
-      return catalog(client, path, signal, 'GET');
+    async listAgents(signal, view) {
+      return toCatalog(await fetchAgentCatalogWire(client, CATALOG_OPTIONS, signal, view));
     },
-    prepareAgent(id, action, signal, options) {
-      return catalog(client, `/api/terminal/clis/${id}/${action}`, signal, 'POST', options);
+    async prepareAgent(id, action, signal, options) {
+      return toCatalog(
+        await postAgentActionWire(client, CATALOG_OPTIONS, id, action, signal, options),
+      );
     },
   };
 }

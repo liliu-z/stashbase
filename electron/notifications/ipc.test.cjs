@@ -7,7 +7,7 @@ const path = require('node:path');
 const { registerNotifications } = require('../../dist/electron/notifications/ipc.cjs');
 
 const request = (id = 'one') => ({ kind: 'agent-confirmation', id: JSON.stringify(['chat', id]), project: 'Research', conversation: 'Draft' });
-function harness(t, { corrupt = false, openSettings = async () => {}, supported = () => true, indicators } = {}) {
+function harness(t, { corrupt = false, openSettings = async () => {}, supported = () => true, indicators, onActivityChanged } = {}) {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'stashbase-notifications-'));
   const filePath = path.join(directory, 'notifications.json');
@@ -26,6 +26,7 @@ function harness(t, { corrupt = false, openSettings = async () => {}, supported 
     settingsTarget: () => 'macos',
     openSettings,
     indicators,
+    onActivityChanged,
     isAppFocused: () => focused,
     createNotification: (options) => {
       const notice = new EventEmitter();
@@ -167,6 +168,7 @@ test('category changes are isolated, persisted, shared, and revoke only their na
   const h = harness(t);
   const peer = h.addWindow();
   h.invoke('read', undefined, peer);
+  h.invoke('set-enabled', { kind: 'agent-completed', enabled: true });
   const completed = { ...request('done'), kind: 'agent-completed' };
   const failed = { ...request('failed'), kind: 'agent-failed' };
   h.invoke('sync', { kind: completed.kind, events: [completed] });
@@ -225,7 +227,7 @@ test('settings launch is authorized, takes no destination, and focus refreshes a
   available = false;
   h.win.emit('focus');
   assert.deepEqual(h.win.sent.at(-1), ['notifications:changed', {
-    enabled: true, categories: { 'agent-confirmation': true, 'agent-completed': true, 'agent-failed': true },
+    enabled: true, categories: { 'agent-confirmation': true, 'agent-completed': false, 'agent-failed': true },
     supported: false, settingsTarget: 'macos', delivery: 'unknown',
   }]);
   assert.equal(h.notices.length, 0, 'returning to the app never sends a notification or replays an outcome');
@@ -243,6 +245,7 @@ test('tray sessions stay live with alerts off; badge state follows background no
   h.invoke('set-enabled', { enabled: false });
   assert.equal(latest.sections[0].items.length, 2, 'notification opt-out must not hide session activity');
   h.invoke('set-enabled', { enabled: true });
+  h.invoke('set-enabled', { kind: 'agent-completed', enabled: true });
   h.invoke('sync', [request()]);
   h.invoke('sync', { kind: 'agent-completed', events: [{ ...request('done'), kind: 'agent-completed' }] }, peer);
   h.tick(); assert.equal(latest.unread, 2);
@@ -261,4 +264,27 @@ test('tray sessions stay live with alerts off; badge state follows background no
   assert.throws(() => h.invoke('activity', [session]));
   peer.webContents.emit('render-process-gone');
   assert.equal(latest.sections[0].items.length, 0);
+});
+
+test('activity callback distinguishes working from waiting sessions and clears on renderer loss', (t) => {
+  const summaries = [];
+  const h = harness(t, { onActivityChanged: (summary) => summaries.push(summary) });
+  const peer = h.addWindow();
+  const session = { id: 'chat', project: 'Research', conversation: 'Draft', state: 'working', detail: 'Working…' };
+
+  h.invoke('activity', [session]);
+  assert.deepEqual(summaries.at(-1), { working: 1, waiting: 0 });
+
+  h.invoke('activity', [{ ...session, state: 'waiting', detail: 'Waiting for approval' }], peer);
+  assert.deepEqual(summaries.at(-1), { working: 1, waiting: 1 });
+
+  h.invoke('activity', [{ ...session, state: 'waiting', detail: 'Waiting for approval' }]);
+  assert.deepEqual(summaries.at(-1), { working: 0, waiting: 2 });
+
+  h.invoke('activity', [session]);
+  h.win.webContents.emit('render-process-gone');
+  assert.deepEqual(summaries.at(-1), { working: 0, waiting: 1 });
+
+  peer.emit('closed');
+  assert.deepEqual(summaries.at(-1), { working: 0, waiting: 0 });
 });

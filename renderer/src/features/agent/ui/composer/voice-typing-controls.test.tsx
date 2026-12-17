@@ -1,0 +1,56 @@
+import { act, cleanup, render, screen } from '@testing-library/react';
+import { afterEach, describe, expect, it } from 'vite-plus/test';
+
+import { createVoiceTyping } from '@/features/agent/application/voice-typing';
+import { expectNoA11yViolations } from '@/test/axe';
+import { speechFixture } from '@/test/fakes/speech';
+import { StoryFrame } from '@/test/story-canvas';
+
+import { VoiceTypingControls } from './voice-typing-controls';
+
+afterEach(() => {
+  cleanup();
+});
+
+describe('VoiceTypingControls', () => {
+  it('mounts fresh buttons across recording, processing, and recovery phases without a11y violations', async () => {
+    const controller = new AbortController();
+    const voice = createVoiceTyping({
+      ports: speechFixture().ports,
+      conversation: 'chat',
+      folder: '/project',
+      signal: controller.signal,
+      getDraft: () => '',
+      append() {},
+      lock() {},
+    });
+    voice.store.setState({ phase: 'recording', seconds: 5, levels: [0.4] });
+
+    const view = render(
+      <StoryFrame size="default">
+        <VoiceTypingControls voice={voice} />
+      </StoryFrame>,
+    );
+
+    const stopButton = screen.getByRole('button', { name: 'Stop recording' });
+    await expectNoA11yViolations(view.container);
+
+    act(() => {
+      voice.store.setState({ phase: 'processing' });
+    });
+    const cancelButton = screen.getByRole('button', { name: 'Cancel' });
+    expect(cancelButton).not.toBe(stopButton);
+    expect(cancelButton.hasAttribute('aria-label')).toBe(false);
+    await expectNoA11yViolations(view.container);
+
+    act(() => {
+      voice.store.setState({ phase: 'failed', completedText: 'Partial words.' });
+    });
+    const retryButton = screen.getByRole('button', { name: 'Retry transcription' });
+    expect(retryButton).not.toBe(cancelButton);
+    expect(retryButton).not.toBe(stopButton);
+    expect(screen.getByRole('button', { name: 'Keep completed text' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Discard recording' })).toBeTruthy();
+    await expectNoA11yViolations(view.container);
+  });
+});

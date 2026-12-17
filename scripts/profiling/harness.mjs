@@ -83,7 +83,7 @@ export function readHostProbe(child) {
 }
 
 /** Resident memory of a process and all its descendants, in MB, with the
- * Python processes counted separately (the MFS daemon and extractors). */
+ * Python processes (extractors) counted separately. */
 export function processTreeMemory(rootPid) {
   const rows = process.platform === "win32"
     ? execFileSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command",

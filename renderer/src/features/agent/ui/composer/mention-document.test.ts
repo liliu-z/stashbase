@@ -49,6 +49,11 @@ describe('chip runs', () => {
     expect(chipRuns('See @docs/a.md and @docs/a.md.bak, x@docs/a.md', ['docs/a.md'])).toEqual([
       { from: 4, path: 'docs/a.md', to: 14 },
     ]);
+    expect(chipRuns('Read @draft.md. 审阅 @draft.md。 Review (@draft.md).', ['draft.md'])).toEqual([
+      { from: 5, path: 'draft.md', to: 14 },
+      { from: 19, path: 'draft.md', to: 28 },
+      { from: 38, path: 'draft.md', to: 47 },
+    ]);
   });
 
   it('reads a path as literal text rather than as a pattern', () => {

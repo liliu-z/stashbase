@@ -14,6 +14,7 @@ import {
   useState,
   useCallback,
   useEffect,
+  useMemo,
   type Dispatch,
   type RefObject,
   type SetStateAction,
@@ -263,17 +264,22 @@ export function useProximityHover<T extends HTMLElement>(
     };
   }, []);
 
+  const handlers = useMemo(
+    () => ({
+      onMouseMove: handleMouseMove,
+      onMouseEnter: handleMouseEnter,
+      onMouseLeave: handleMouseLeave,
+    }),
+    [handleMouseMove, handleMouseEnter, handleMouseLeave],
+  );
+
   return {
     activeIndex,
     setActiveIndex,
     itemRects,
     isMeasured,
     sessionRef,
-    handlers: {
-      onMouseMove: handleMouseMove,
-      onMouseEnter: handleMouseEnter,
-      onMouseLeave: handleMouseLeave,
-    },
+    handlers,
     registerItem,
     remeasure,
     measureItems,
