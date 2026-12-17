@@ -9,13 +9,11 @@
  * share the normal save transaction and refuse newer source content.
  *
  * Scope:
- *   - Markdown `[text](url)` and `![alt](url)`.
+ *   - Markdown `[text](url)`, `![alt](url)`, and active `[id]: url` reference definitions.
  *   - HTML anchor hrefs and static image, script and link resource URLs.
  *
  * Out of scope (left untouched):
  *   - CSS and JavaScript URL expressions, srcset, and external resources.
- *   - Reference-style markdown links (`[text][id]` + `[id]: url`).
- *     Possible follow-up; project-style docs rarely use this form.
  *   - External URLs, `mailto:`, fragment-only `#anchor`.
  *
  * Path semantics:
@@ -101,35 +99,79 @@ interface LinkMatch {
  *  `<`, `>` and line breaks are not. */
 type LinkStyle = 'md' | 'md-angle' | 'html';
 
-/** Match every `[text](url)` and `![alt](url)` and emit the URL span.
- *  The destination is either `<...>` (group 1) or a bare run that may hold
- *  one level of balanced parentheses, as CommonMark allows (group 2). The
- *  optional title may be `"..."`, `'...'` or `(...)` and is preserved by only
- *  capturing the URL portion. Nested brackets in the text part are tolerated
- *  one level deep — good enough for hand-written docs. */
-const MD_LINK =
-  /!?\[(?:[^\[\]]|\[[^\[\]]*\])*\]\([ \t]*(?:<([^<>\n]*)>|((?:[^\s()<]|\([^\s()]*\))(?:[^\s()]|\([^\s()]*\))*))(?:\s+(?:"[^"]*"|'[^']*'|\([^()]*\)))?[ \t]*\)/gd;
-
 function extractMdLinks(content: string): LinkMatch[] {
-  // CommonMark owns recognition: escaped prose and literal examples are
-  // not links. The matcher below only locates destinations in supported forms.
-  const targets = new Map<string, string>();
-  type MarkdownTree = ReturnType<typeof fromMarkdown>;
-  function collect(node: MarkdownTree | MarkdownTree['children'][number]): void {
-    if (node.type === 'link' || node.type === 'image') {
-      const start = node.position?.start.offset;
-      const end = node.position?.end.offset;
-      if (start !== undefined && end !== undefined) targets.set(`${start}:${end}`, node.url);
-    }
-    if ('children' in node) {
-      for (const child of node.children) collect(child);
-    }
+  // CommonMark owns recognition and destination token spans: escaped prose and
+  // code examples stay literal, wrapped multiline inline links keep their
+  // whitespace, and duplicate definitions follow the first-wins rule.
+  interface CapturedDestination {
+    node: unknown;
+    start: number;
+    end: number;
+    style: 'md' | 'md-angle';
   }
-  collect(fromMarkdown(content));
-  return hrefMatches(content, MD_LINK, ['md-angle', 'md']).flatMap((match) => {
-    const target = targets.get(`${match.markupStart}:${match.markupEnd}`);
-    return target === undefined ? [] : [{ ...match, target }];
+  interface DestinationToken {
+    start: { offset: number };
+    end: { offset: number };
+  }
+  interface CompilerThis {
+    stack: readonly unknown[];
+  }
+  const captures: CapturedDestination[] = [];
+  const capture = (style: 'md' | 'md-angle', trimDelimiters: number) =>
+    function (this: CompilerThis, token: DestinationToken) {
+      const node = this.stack.at(-1);
+      if (!node) return;
+      captures.push({
+        node,
+        start: token.start.offset + trimDelimiters,
+        end: token.end.offset - trimDelimiters,
+        style,
+      });
+    };
+
+  fromMarkdown(content, {
+    mdastExtensions: [
+      {
+        enter: {
+          resourceDestinationLiteral: capture('md-angle', 1),
+          resourceDestinationRaw: capture('md', 0),
+          definitionDestinationLiteral: capture('md-angle', 1),
+          definitionDestinationRaw: capture('md', 0),
+        } as Record<string, (this: CompilerThis, token: DestinationToken) => undefined>,
+      },
+    ],
   });
+
+  const activeDefinitions = new Set<string>();
+  const matches: LinkMatch[] = [];
+  for (const { node, start, end, style } of captures) {
+    const candidate = node as {
+      type?: unknown;
+      url?: unknown;
+      identifier?: unknown;
+      position?: { start?: { offset?: number }; end?: { offset?: number } };
+    };
+    const isDefinition = candidate.type === 'definition';
+    if (candidate.type !== 'link' && candidate.type !== 'image' && !isDefinition) continue;
+    if (typeof candidate.url !== 'string') continue;
+    if (isDefinition) {
+      if (typeof candidate.identifier !== 'string' || activeDefinitions.has(candidate.identifier)) continue;
+      activeDefinitions.add(candidate.identifier);
+    }
+    const markupStart = candidate.position?.start?.offset;
+    const markupEnd = candidate.position?.end?.offset;
+    if (markupStart === undefined || markupEnd === undefined) continue;
+    matches.push({
+      start,
+      end,
+      href: content.slice(start, end),
+      target: candidate.url,
+      markupStart,
+      markupEnd,
+      style,
+    });
+  }
+  return matches.sort((a, b) => a.start - b.start);
 }
 
 /** HTML owns tag/attribute recognition, so comments, scripts, data-href and
@@ -193,24 +235,6 @@ function assetBaseDirectory(directory: string, base: string | undefined): string
   } catch {
     return null;
   }
-}
-
-/** Each listed capture group is one alternative form of the href; `d` gives
- *  its offsets, and the style at the same position records which form matched. */
-function hrefMatches(content: string, re: RegExp, styles: LinkStyle[]): LinkMatch[] {
-  const out: LinkMatch[] = [];
-  for (const m of content.matchAll(re)) {
-    styles.some((style, index) => {
-      const span = m.indices?.[index + 1];
-      if (!span) return false;
-      out.push({
-        start: span[0], end: span[1], href: m[index + 1], target: m[index + 1], style,
-        markupStart: m.index, markupEnd: m.index + m[0].length,
-      });
-      return true;
-    });
-  }
-  return out;
 }
 
 /** Percent-decode each `/`-separated segment the way the reader does. A

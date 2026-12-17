@@ -271,3 +271,106 @@ test('renaming a scheduled task file rewrites @mentions beside ASCII/CJK punctua
     ].join(' '),
   );
 });
+
+test('wrapped inline links and active reference definitions follow target renames while ignoring duplicates and code', async () => {
+  const input = [
+    '[inline](quote.md#pricing)',
+    '[wrapped](',
+    '  quote.md#pricing "Title"',
+    ')',
+    '![wrapped img](',
+    '  <quote.md#pricing>',
+    ')',
+    'Primary [first][evidence] and [second][evidence].',
+    '',
+    String.raw`\[literal]: quote.md#pricing`,
+    '```md',
+    '[code]: quote.md#pricing',
+    '```',
+    '',
+    '[evidence]: <quote.md#pricing> "Primary"',
+    '[EVIDENCE]: quote.md#pricing "Shadowed duplicate"',
+    '[wrapped-def]:',
+    '  quote.md#pricing',
+    "  'Notes'",
+    '',
+  ].join('\n');
+
+  const expected = [
+    '[inline](quote-v2.md#pricing)',
+    '[wrapped](',
+    '  quote-v2.md#pricing "Title"',
+    ')',
+    '![wrapped img](',
+    '  <quote-v2.md#pricing>',
+    ')',
+    'Primary [first][evidence] and [second][evidence].',
+    '',
+    String.raw`\[literal]: quote.md#pricing`,
+    '```md',
+    '[code]: quote.md#pricing',
+    '```',
+    '',
+    '[evidence]: <quote-v2.md#pricing> "Primary"',
+    '[EVIDENCE]: quote.md#pricing "Shadowed duplicate"',
+    '[wrapped-def]:',
+    '  quote-v2.md#pricing',
+    "  'Notes'",
+    '',
+  ].join('\n');
+
+  assert.equal(
+    await rewrittenIndex(input, ['quote.md'], { kind: 'file', old: 'quote.md', new: 'quote-v2.md' }),
+    expected,
+  );
+});
+
+test('moving a note into a folder with a same-named sibling rewrites wrapped inline links and reference definitions cleanly', async () => {
+  const root = fs.mkdtempSync(path.join(scratch, 'project-'));
+  fs.mkdirSync(path.join(root, 'drafts'), { recursive: true });
+  fs.mkdirSync(path.join(root, 'archive'), { recursive: true });
+  fs.writeFileSync(path.join(root, 'drafts', 'quote.md'), '# Approved\n\n**1,200**\n');
+  fs.writeFileSync(path.join(root, 'archive', 'quote.md'), '# Older\n\n**700**\n');
+  const briefBefore = [
+    '[Inline quote](quote.md#pricing)',
+    '',
+    '[Wrapped quote](',
+    '  quote.md#pricing',
+    ')',
+    '',
+    'First [claim][evidence] and second [point][evidence].',
+    '',
+    '[evidence]: <quote.md#pricing>',
+    '[EVIDENCE]: quote.md#pricing',
+    '',
+  ].join('\r\n');
+  fs.writeFileSync(path.join(root, 'drafts', 'brief.md'), briefBefore);
+
+  const plan = await runWithFolderRoot(root, () =>
+    planRenameLinksAsync(
+      [{ kind: 'file', old: 'drafts/brief.md', new: 'archive/brief.md' }],
+      [],
+      'drafts/brief.md',
+    ),
+  );
+  assert.equal(plan.length, 1);
+  assert.equal(plan[0]?.fromName, 'drafts/brief.md');
+  assert.equal(plan[0]?.toName, 'archive/brief.md');
+  assert.equal(plan[0]?.changes, 3);
+  assert.equal(
+    plan[0]?.newContent,
+    [
+      '[Inline quote](../drafts/quote.md#pricing)',
+      '',
+      '[Wrapped quote](',
+      '  ../drafts/quote.md#pricing',
+      ')',
+      '',
+      'First [claim][evidence] and second [point][evidence].',
+      '',
+      '[evidence]: <../drafts/quote.md#pricing>',
+      '[EVIDENCE]: quote.md#pricing',
+      '',
+    ].join('\r\n'),
+  );
+});
