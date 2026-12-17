@@ -1,0 +1,90 @@
+name: PostHog crash spike escalation
+
+on:
+  # Check every 30 minutes at off-peak minutes (:12, :42), staggered from the
+  # daily health patrol (00:47 UTC) and upstream audit (00:37 UTC).
+  schedule:
+    - cron: '12,42 * * * *'
+  workflow_dispatch:
+    inputs:
+      window_minutes:
+        description: Lookback window in minutes (default 60)
+        required: false
+        default: '60'
+        type: string
+      min_installs:
+        description: Min distinct installations to trigger crash escalation (default 3)
+        required: false
+        default: '3'
+        type: string
+      dry_run:
+        description: Print escalation preview without posting to Feishu or updating cooldown cache
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+
+concurrency:
+  group: posthog-crash-spike-alert
+  cancel-in-progress: false
+
+jobs:
+  spike-check:
+    name: Detect crash spikes & notify Feishu
+    if: github.repository == 'liliu-z/stashbase'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+
+      - name: Restore escalation cooldown state
+        uses: actions/cache/restore@v6
+        with:
+          path: .posthog-crash-spike-state.json
+          key: posthog-crash-spike-state-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            posthog-crash-spike-state-
+
+      - name: Check PostHog crash spikes
+        id: check
+        env:
+          POSTHOG_PERSONAL_API_KEY: ${{ secrets.POSTHOG_PERSONAL_API_KEY }}
+          POSTHOG_PROJECT_ID: ${{ secrets.POSTHOG_PROJECT_ID }}
+          POSTHOG_HOST: ${{ vars.POSTHOG_HOST }}
+          POSTHOG_DASHBOARD_ID: ${{ vars.POSTHOG_DASHBOARD_ID }}
+          FEISHU_PATROL_WEBHOOK_URL: ${{ secrets.FEISHU_PATROL_WEBHOOK_URL }}
+          FEISHU_PATROL_WEBHOOK_SECRET: ${{ secrets.FEISHU_PATROL_WEBHOOK_SECRET }}
+          WINDOW_MINUTES: ${{ inputs.window_minutes || '60' }}
+          MIN_INSTALLS: ${{ inputs.min_installs || '3' }}
+          DRY_RUN_INPUT: ${{ inputs.dry_run || false }}
+        run: |
+          set -o pipefail
+          args=(
+            "--window-minutes=${WINDOW_MINUTES}"
+            "--min-installs=${MIN_INSTALLS}"
+            "--state-file=.posthog-crash-spike-state.json"
+            "--github-output=${GITHUB_OUTPUT}"
+          )
+          if [[ "$DRY_RUN_INPUT" == "true" ]]; then
+            args+=(--dry-run)
+          fi
+          node scripts/posthog-crash-spike-alert.mjs "${args[@]}" | tee spike-check.txt
+          {
+            echo "## PostHog crash spike escalation"
+            echo ""
+            echo '```text'
+            cat spike-check.txt
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Save escalation cooldown state
+        if: steps.check.outputs.state_changed == 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: .posthog-crash-spike-state.json
+          key: posthog-crash-spike-state-${{ github.run_id }}-${{ github.run_attempt }}
