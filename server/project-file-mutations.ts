@@ -90,34 +90,89 @@ export async function editProjectFile(
   if (opts.baseVersion !== undefined && opts.baseVersion !== current.version) {
     throw fileChanged(current.version ?? null);
   }
-  const count = oldText ? countOccurrences(current.content, oldText) : Number(current.content === '');
-  let next: string;
-  let replacements: number;
-  if (!oldText) {
-    if (count === 0) throw routeError('empty old_text only matches an empty file. Read the current file and copy the exact text to replace.', 409, 'EDIT_MISMATCH');
-    next = newText;
-    replacements = 1;
-  } else if (count === 0) {
-    throw routeError('old_text not found. Read the current file and copy a literal excerpt, including whitespace and line endings.', 409, 'EDIT_MISMATCH');
-  } else if (!opts.replaceAll && count > 1) {
-    throw routeError('old_text matched multiple times. Include surrounding text to match one occurrence. Set replace_all=true only to change every match.', 409, 'EDIT_AMBIGUOUS');
-  } else {
-    next = opts.replaceAll ? current.content.split(oldText).join(newText) : current.content.replace(oldText, () => newText);
-    replacements = opts.replaceAll ? count : 1;
-  }
+  const { next, replacements } = replaceEditTarget(current.content, oldText, newText, opts.replaceAll === true);
   const written = await writeProjectFile(rawPath, next, { baseVersion: opts.baseVersion ?? current.version });
   return { ...written, replacements };
 }
 
-function countOccurrences(content: string, needle: string): number {
-  let count = 0;
+function replaceEditTarget(
+  content: string,
+  oldText: string,
+  newText: string,
+  replaceAll: boolean,
+): { next: string; replacements: number } {
+  if (!oldText) {
+    if (content !== '') {
+      throw routeError('empty old_text only matches an empty file. Read the current file and copy the exact text to replace.', 409, 'EDIT_MISMATCH');
+    }
+    return { next: newText, replacements: 1 };
+  }
+
+  const literal = findOccurrences(content, oldText);
+  if (literal.length > 0) {
+    if (!replaceAll && literal.length > 1) {
+      throw routeError('old_text matched multiple times. Include surrounding text to match one occurrence. Set replace_all=true only to change every match.', 409, 'EDIT_AMBIGUOUS');
+    }
+    const next = replaceAll ? content.split(oldText).join(newText) : content.replace(oldText, () => newText);
+    return { next, replacements: replaceAll ? literal.length : 1 };
+  }
+
+  // LLM tool callers commonly normalize CRLF/CR to LF; retry on normalized
+  // line endings only after an exact literal search finds nothing.
+  if (/\r/.test(content) || /\r/.test(oldText)) {
+    const oldNorm = oldText.replace(/\r\n|\r/g, '\n');
+    const normContent = content.replace(/\r\n|\r/g, '\n');
+    const normStarts = findOccurrences(normContent, oldNorm);
+    if (normStarts.length > 1 && !replaceAll) {
+      throw routeError('old_text matched multiple times. Include surrounding text to match one occurrence. Set replace_all=true only to change every match.', 409, 'EDIT_AMBIGUOUS');
+    }
+    if (normStarts.length > 0) {
+      const targets: number[] = [];
+      for (const start of normStarts) targets.push(start, start + oldNorm.length);
+      const rawOffsets = mapNormalizedOffsets(content, targets);
+      let next = '';
+      let cursor = 0;
+      for (let i = 0; i < rawOffsets.length; i += 2) {
+        const rawStart = rawOffsets[i]!;
+        const rawEnd = rawOffsets[i + 1]!;
+        next += content.slice(cursor, rawStart) + newText;
+        cursor = rawEnd;
+      }
+      next += content.slice(cursor);
+      return { next, replacements: normStarts.length };
+    }
+  }
+
+  throw routeError('old_text not found. Read the current file and copy a literal excerpt, including whitespace and indentation.', 409, 'EDIT_MISMATCH');
+}
+
+function findOccurrences(content: string, needle: string): number[] {
+  const starts: number[] = [];
   let offset = 0;
   while (true) {
     const index = content.indexOf(needle, offset);
-    if (index < 0) return count;
-    count++;
+    if (index < 0) return starts;
+    starts.push(index);
     offset = index + needle.length;
   }
+}
+
+function mapNormalizedOffsets(content: string, targets: readonly number[]): number[] {
+  const rawOffsets = new Array<number>(targets.length);
+  let raw = 0;
+  let norm = 0;
+  let t = 0;
+  while (t < targets.length && raw < content.length) {
+    while (t < targets.length && targets[t] === norm) {
+      rawOffsets[t++] = raw;
+    }
+    if (t >= targets.length) break;
+    if (content[raw] === '\r' && content[raw + 1] === '\n') raw += 2;
+    else raw += 1;
+    norm += 1;
+  }
+  while (t < targets.length) rawOffsets[t++] = raw;
+  return rawOffsets;
 }
 
 export async function moveProjectFile(
