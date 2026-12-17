@@ -92,6 +92,9 @@ test('the PreToolUse guard denies protected workspace writes and leaves ordinary
     hookSpecificOutput?: { permissionDecision?: string };
   };
   assert.equal(deniedRenamed.hookSpecificOutput?.permissionDecision, 'deny');
+  // Unrecognized non-write tools (e.g. a future read/inspect tool) must not be blanket hard-denied.
+  assert.deepEqual(await decide(guard, preToolUse('ViewFile', { file_path: path.join(project, '.git', 'HEAD') }, project)), {});
+  assert.deepEqual(await decide(guard, preToolUse('GitStatus', { path: path.join(project, '.git') }, project)), {});
   assert.deepEqual(await decide(guard, preToolUse('Read', write(path.join(project, '.git', 'config')), project)), {});
   assert.deepEqual(await decide(guard, preToolUse('Write', write(path.join(project, 'drafts', 'new.md')), project)), {});
   assert.deepEqual(await decide(guard, preToolUse('Write', write(path.join(project, 'build', 'report.md')), project)), {});

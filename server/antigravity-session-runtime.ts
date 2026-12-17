@@ -1,4 +1,4 @@
-import { agentDiagnosticStage, agentToolOperation, observeAgentPermission } from './error-reporting.ts';
+import { agentDiagnosticStage, agentToolOperation, observeAgentFriction, observeAgentPermission } from './error-reporting.ts';
 import { AgentSessionBase } from './agent-session-base.ts';
 import { retireAgentProcess, ownAgentProcess, type AgentStopReason } from './agent-process.ts';
 /**
@@ -300,12 +300,12 @@ export class AntigravitySession extends AgentSessionBase {
         if (mode === 'turbo') {
           this.accessMode = 'turbo';
           this.send({ t: 'access-mode', mode: 'turbo' });
-          this.approvals.switchToTurbo((entry) => entry.resolve('allow', 'local_allow'));
+          this.approvals.switchToTurbo((entry) => entry.resolve('allow', 'card_switch_turbo'));
           break;
         }
         if (mode !== this.accessMode) {
           this.approvals.clearMemory();
-          this.cancelPendingApprovals('card_deny');
+          this.cancelPendingApprovals('card_cancelled');
         }
         this.accessMode = mode;
         break;
@@ -628,22 +628,25 @@ export class AntigravitySession extends AgentSessionBase {
     request: { id: AcpRpcId; method: string; params: JsonObject },
   ): Promise<void> {
     if (request.method !== 'session/request_permission') {
+      observeAgentFriction(this.ws, { runtime: 'antigravity', kind: 'unsupported_protocol_call', reason: request.method });
       connection.rpc.reject(request.id, `Unsupported ACP client method: ${request.method}`, -32601);
       return;
     }
     const parsed = parseAcpPermissionRequest(request.params);
     if (!parsed) {
-      this.observePermission('policy_deny');
+      observeAgentFriction(this.ws, { runtime: 'antigravity', kind: 'unsupported_protocol_call', reason: 'invalid_permission_request' });
       connection.rpc.respond(request.id, selectAcpPermissionOutcome([], 'cancel'));
       return;
     }
+    if (parsed.fallbackToolCall) {
+      log.warn('Antigravity session/request_permission lacked toolCall; falling back to generic approval card.');
+      observeAgentFriction(this.ws, { runtime: 'antigravity', kind: 'unsupported_protocol_call', reason: 'permission_toolcall_fallback' });
+    }
     if (this.closed || !this.busy || this.interruptRequested || !this.turn) {
-      this.observePermission('policy_deny');
       connection.rpc.respond(request.id, selectAcpPermissionOutcome(parsed.options, 'deny'));
       return;
     }
     if (parsed.sessionId && this.acpSessionId && parsed.sessionId !== this.acpSessionId) {
-      this.observePermission('policy_deny');
       connection.rpc.respond(request.id, selectAcpPermissionOutcome(parsed.options, 'deny'));
       return;
     }
@@ -671,13 +674,21 @@ export class AntigravitySession extends AgentSessionBase {
     if (this.closed || this.connection !== connection || !this.busy || this.interruptRequested
         || this.turn !== turn || this.cwd !== project
         || (this.accessMode !== mode && !upgradedDuringCheck)) {
-      this.observePermission('policy_deny', mode, operation);
       connection.rpc.respond(request.id, selectAcpPermissionOutcome(parsed.options, 'cancel'));
       return;
     }
 
+    const permissionReason: Parameters<typeof observeAgentPermission>[1]['reason'] =
+      decision === 'deny' ? 'protected_dir'
+        : classified.kind === 'command' ? 'command'
+          : classified.kind === 'network' ? 'network'
+            : classified.kind === 'file-write' || classified.kind === 'stashbase-write' ? 'write'
+              : classified.kind === 'stashbase-other' || classified.kind === 'stashbase-read' ? 'mcp_tool'
+                : classified.kind === 'read' || classified.kind === 'file-read' || classified.kind === 'search' ? 'sensitive_read'
+                  : 'other';
+
     if (decision === 'deny') {
-      this.observePermission('policy_deny', mode, operation);
+      this.observePermission('policy_deny', mode, operation, permissionReason);
       connection.rpc.respond(request.id, selectAcpPermissionOutcome(parsed.options, 'deny'));
       return;
     }
@@ -703,7 +714,7 @@ export class AntigravitySession extends AgentSessionBase {
     ) => {
       if (settled) return;
       settled = true;
-      this.observePermission(observed, this.accessMode, operation);
+      this.observePermission(observed, observed === 'card_switch_turbo' ? 'auto' : this.accessMode, operation, permissionReason);
       if (this.connection === connection && !connection.rpc.isClosed()) {
         connection.rpc.respond(request.id, selectAcpPermissionOutcome(parsed.options, outcome));
       }
@@ -718,11 +729,11 @@ export class AntigravitySession extends AgentSessionBase {
       resolve: finish,
     }, {
       timeoutMs: APPROVAL_DEADLINE_MS,
-      onTimeout: () => finish('deny', 'review_timeout'),
+      onTimeout: () => finish('deny', 'card_timeout'),
     });
     if (!this.approvals.has(approvalId)) return;
 
-    this.observePermission('card_shown', this.accessMode, operation);
+    this.observePermission('card_shown', this.accessMode, operation, permissionReason);
     const approvalScopes: Array<'session'> = sessionKey ? ['session'] : [];
     this.send({
       t: 'permission',
@@ -739,11 +750,13 @@ export class AntigravitySession extends AgentSessionBase {
     decision: Parameters<typeof observeAgentPermission>[1]['decision'],
     permissionMode: AgentAccessMode = this.accessMode,
     operation?: ReturnType<typeof agentToolOperation>,
+    reason?: Parameters<typeof observeAgentPermission>[1]['reason'],
   ): void {
     observeAgentPermission(this.ws, {
       runtime: 'antigravity',
       decision,
       permission_mode: permissionMode,
+      ...(reason ? { reason } : {}),
       tool_operation: operation,
     });
   }
@@ -752,21 +765,18 @@ export class AntigravitySession extends AgentSessionBase {
     if (msg.allow === true && msg.switchToTurbo === true) {
       this.accessMode = 'turbo';
       this.send({ t: 'access-mode', mode: 'turbo' });
-      this.approvals.switchToTurbo((entry) => entry.resolve('allow', 'local_allow'));
+      this.approvals.switchToTurbo((entry) => entry.resolve('allow', 'card_switch_turbo'));
       return;
     }
     const id = typeof msg.id === 'string' ? msg.id : '';
     const pending = this.approvals.take(id);
     if (!pending) return;
     if (msg.allow === true) {
-      if (msg.scope === 'session') {
-        if (!pending.sessionKey) {
-          pending.resolve('deny', 'card_deny');
-          return;
-        }
+      // Never convert an explicit user Allow into a deny when a persistence
+      // scope is unavailable; degrade cleanly to allow-once.
+      if (msg.scope === 'session' && pending.sessionKey) {
         this.approvals.grant(pending.sessionKey);
-      } else if (msg.scope !== undefined) {
-        pending.resolve('deny', 'card_deny');
+        pending.resolve('allow', 'card_allow_session');
         return;
       }
       pending.resolve('allow', 'card_allow');
@@ -775,7 +785,7 @@ export class AntigravitySession extends AgentSessionBase {
     }
   }
 
-  private cancelPendingApprovals(observed: Parameters<typeof observeAgentPermission>[1]['decision'] = 'card_deny'): void {
+  private cancelPendingApprovals(observed: Parameters<typeof observeAgentPermission>[1]['decision'] = 'card_cancelled'): void {
     for (const pending of this.approvals.drain()) pending.resolve('cancel', observed);
   }
 
@@ -789,7 +799,7 @@ export class AntigravitySession extends AgentSessionBase {
     this.connection = null;
     this.acpSessionId = null;
     void retireAgentProcess(connection.proc, 'process_exit').catch(() => {});
-    this.cancelPendingApprovals('card_deny');
+    this.cancelPendingApprovals('card_cancelled');
     if (!this.busy || this.closed) return;
     if (this.interruptRequested) {
       this.settleTurn(false, 'Stopped.');

@@ -201,7 +201,7 @@ export const hostedAgentAllowanceSchema = z
     windowStartedAt: z.string().nullable(),
     windowEndsAt: z.string().nullable(),
   })
-  .strict();
+  .strip();
 
 /** `GET /api/account/billing/plans`: the hosted Stripe catalog. */
 const hostedBillingPlanSchema = z

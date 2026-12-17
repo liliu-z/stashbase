@@ -74,7 +74,6 @@ import { liveSessionSet } from './agent-session-registry.ts';
 import { consumeAgentTurnFailure } from './agent-runtime-paths.ts';
 import { stringifyToolResult } from './claude-history.ts';
 import {
-  QUESTION_TOOL,
   Pushable,
   ClaudeNativeSessionOwnership,
   answeredInput,
@@ -87,6 +86,7 @@ import {
   claudeSessionApprovalKey,
   claudeSkillCatalogEvent,
   claudeSkillPrompt,
+  isClaudeQuestionTool,
   missingClaudeMessage,
   nativeDerivedReadRedirect,
   needsPrompt,
@@ -315,6 +315,7 @@ export class AgentSession extends AgentSessionBase {
                 runtime: 'claude',
                 decision: 'policy_deny',
                 permission_mode: this.access,
+                reason: 'protected_dir',
                 tool_operation: agentToolOperation(toolName, toolInput && typeof toolInput === 'object' ? toolInput as Record<string, unknown> : {}),
               });
             }),
@@ -676,15 +677,21 @@ export class AgentSession extends AgentSessionBase {
     }
     if (opts.signal.aborted || this.closed) return { behavior: 'deny', message: 'Interrupted.' };
     const operation = agentToolOperation(name, input);
-    const observe = (decision: Parameters<typeof observeAgentPermission>[1]['decision'], mode = this.access) =>
-      observeAgentPermission(this.ws, { runtime: 'claude', decision, permission_mode: mode, tool_operation: operation });
+    const observe = (
+      decision: Parameters<typeof observeAgentPermission>[1]['decision'],
+      mode = this.access,
+      reason?: Parameters<typeof observeAgentPermission>[1]['reason'],
+    ) => observeAgentPermission(this.ws, {
+      runtime: 'claude', decision, permission_mode: mode,
+      ...(reason ? { reason } : {}), tool_operation: operation,
+    });
     if (name.startsWith('mcp__stashbase__')) {
       const tool = name.slice('mcp__stashbase__'.length);
       if (isStashbaseWriteTool(tool) && typeof input.path === 'string') {
         const blocked = await isProtectedProjectWriteTarget(input.path, cwd ?? null, cwd ?? null);
         if (opts.signal.aborted || this.closed) return { behavior: 'deny', message: 'Interrupted.' };
         if (blocked) {
-          observe('policy_deny');
+          observe('policy_deny', this.access, 'protected_dir');
           return { behavior: 'deny', message: 'This workspace directory (.git, .hg, or .stashbase) is protected in StashBase and cannot be modified.' };
         }
       }
@@ -695,10 +702,10 @@ export class AgentSession extends AgentSessionBase {
       : null;
     if (opts.signal.aborted || this.closed) return { behavior: 'deny', message: 'Interrupted.' };
     if (nativeWriteDecision === 'deny') {
-      observe('policy_deny');
+      observe('policy_deny', this.access, 'protected_dir');
       return { behavior: 'deny', message: 'This workspace directory (.git, .hg, or .stashbase) is protected in StashBase and cannot be modified.' };
     }
-    if (name === QUESTION_TOOL) {
+    if (isClaudeQuestionTool(name, input)) {
       // Clarifying questions stay interactive even in Turbo mode.
     } else if (this.access === 'turbo') {
       observe('local_allow', 'turbo');
@@ -733,27 +740,43 @@ export class AgentSession extends AgentSessionBase {
     return new Promise<PermissionResult>((resolve) => {
       const id = randomUUID();
       const operation = agentToolOperation(name, input);
+      const isQuestion = isClaudeQuestionTool(name, input);
+      const reason = isQuestion ? undefined
+        : name === 'Bash' ? 'command' as const
+          : name === 'WebFetch' ? 'network' as const
+            : ['Write', 'Edit', 'MultiEdit', 'NotebookEdit'].includes(name) ? 'write' as const
+              : name.startsWith('mcp__') ? 'mcp_tool' as const
+                : protectedCwd ? 'sensitive_read' as const : 'other' as const;
       let resolved = false;
       const finish = (result: PermissionResult, decision?: Parameters<typeof observeAgentPermission>[1]['decision']) => {
         if (resolved) return;
         resolved = true;
-        if (decision) {
-          observeAgentPermission(this.ws, { runtime: 'claude', decision, permission_mode: this.access, tool_operation: operation });
+        if (decision && !isQuestion) {
+          observeAgentPermission(this.ws, {
+            runtime: 'claude', decision,
+            permission_mode: decision === 'card_switch_turbo' ? 'auto' : this.access,
+            ...(reason ? { reason } : {}), tool_operation: operation,
+          });
         }
         resolve(result);
       };
       this.approvals.add(id, {
-        resolve: (result) => finish(result, result.behavior === 'allow' ? 'card_allow' : 'card_deny'),
+        resolve: (result, decision) => finish(result, decision ?? (result.behavior === 'allow' ? 'card_allow' : 'card_deny')),
         name,
         input,
         suggestions: opts.suggestions,
         sessionKey,
       }, {
         signal: opts.signal,
-        onAbort: () => finish({ behavior: 'deny', message: 'Interrupted.' }, 'card_deny'),
+        onAbort: () => finish({ behavior: 'deny', message: 'Interrupted.' }, 'card_cancelled'),
       });
       if (!this.approvals.has(id)) return;
-      observeAgentPermission(this.ws, { runtime: 'claude', decision: 'card_shown', permission_mode: this.access, tool_operation: operation });
+      if (!isQuestion) {
+        observeAgentPermission(this.ws, {
+          runtime: 'claude', decision: 'card_shown', permission_mode: this.access,
+          ...(reason ? { reason } : {}), tool_operation: operation,
+        });
+      }
       this.send({
         t: 'permission',
         id,
@@ -841,13 +864,14 @@ export class AgentSession extends AgentSessionBase {
       }
       case 'permission-reply': {
         const id = typeof msg.id === 'string' ? msg.id : '';
-        if (msg.allow && msg.switchToTurbo && this.approvals.peek(id)?.name !== QUESTION_TOOL) {
+        const peeked = this.approvals.peek(id);
+        if (msg.allow && msg.switchToTurbo && !(peeked && isClaudeQuestionTool(peeked.name, peeked.input))) {
           const previousAccess = this.access;
           this.access = 'turbo';
           this.send({ t: 'access-mode', mode: 'turbo' });
           this.approvals.switchToTurbo(
-            (entry) => entry.resolve({ behavior: 'allow', updatedInput: entry.input }),
-            (entry) => entry.name !== QUESTION_TOOL,
+            (entry) => entry.resolve({ behavior: 'allow', updatedInput: entry.input }, 'card_switch_turbo'),
+            (entry) => !isClaudeQuestionTool(entry.name, entry.input),
           );
           if (this.q && previousAccess !== 'turbo') {
             this.modeChanges = this.modeChanges.then(() => this.applyMidTurnTurbo(previousAccess));
@@ -863,9 +887,9 @@ export class AgentSession extends AgentSessionBase {
             behavior: 'allow',
             updatedInput: answeredInput(p, msg.answers),
             ...(remember && p.suggestions ? { updatedPermissions: p.suggestions } : {}),
-          });
+          }, remember ? 'card_allow_session' : 'card_allow');
         } else {
-          p.resolve({ behavior: 'deny', message: 'User rejected this action.' });
+          p.resolve({ behavior: 'deny', message: 'User rejected this action.' }, 'card_deny');
         }
         break;
       }
@@ -877,8 +901,8 @@ export class AgentSession extends AgentSessionBase {
               this.access = 'turbo';
               this.send({ t: 'access-mode', mode: 'turbo' });
               this.approvals.switchToTurbo(
-                (entry) => entry.resolve({ behavior: 'allow', updatedInput: entry.input }),
-                (entry) => entry.name !== QUESTION_TOOL,
+                (entry) => entry.resolve({ behavior: 'allow', updatedInput: entry.input }, 'card_switch_turbo'),
+                (entry) => !isClaudeQuestionTool(entry.name, entry.input),
               );
               if (this.q && previousAccess !== 'turbo') {
                 this.modeChanges = this.modeChanges.then(() => this.applyMidTurnTurbo(previousAccess));
@@ -1059,7 +1083,7 @@ export class AgentSession extends AgentSessionBase {
     this.onDispose?.(this, this.retirementTask);
     // Resolve any dangling permission prompts so the SDK loop unwinds.
     for (const p of this.approvals.drain()) {
-      p.resolve({ behavior: 'deny', message: 'Session closed.' });
+      p.resolve({ behavior: 'deny', message: 'Session closed.' }, 'card_cancelled');
     }
     this.closeSessionSocket();
   }

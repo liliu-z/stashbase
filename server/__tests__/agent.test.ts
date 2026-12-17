@@ -1610,7 +1610,8 @@ test('Claude forward-compatibility: unknown permissionMode degrades to Auto and 
   const guard = projectNativeWriteGuard(dir);
   assert.equal(guard.matcher, '*');
   assert.equal(await nativeWriteTargetsProtectedProjectDir('ApplyPatch', { target_file: '.git/HEAD' }, dir), true);
-  assert.equal(await nativeWriteTargetsProtectedProjectDir('FutureMutator', { Path: '.stashbase/state.json' }, dir), true);
+  assert.equal(await nativeWriteTargetsProtectedProjectDir('FutureMutator', { Path: '.stashbase/state.json', content: '{}' }, dir), true);
+  assert.equal(await nativeWriteTargetsProtectedProjectDir('ViewFile', { file_path: '.git/HEAD' }, dir), false);
   assert.equal(await nativeWriteTargetsProtectedProjectDir('Read', { file_path: '.git/HEAD' }, dir), false);
   assert.equal(await nativeWriteTargetsProtectedProjectDir('ApplyPatch', { target_file: 'notes.md' }, dir), false);
 

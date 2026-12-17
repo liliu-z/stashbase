@@ -296,6 +296,7 @@ export interface AcpPermissionRequest {
   sessionId: string;
   toolCall: AcpToolCall;
   options: AcpPermissionOption[];
+  fallbackToolCall?: boolean;
 }
 
 export type AcpSessionUpdate =
@@ -390,9 +391,6 @@ export function parseAcpToolCall(raw: unknown): AcpToolCall {
 export function parseAcpPermissionRequest(raw: unknown): AcpPermissionRequest | null {
   const params = objectValue(raw);
   const sessionId = stringValue(params.sessionId ?? params.session_id);
-  const toolCallObj = params.toolCall ?? params.tool_call;
-  if (!toolCallObj || typeof toolCallObj !== 'object') return null;
-  const toolCall = parseAcpToolCall(toolCallObj);
   const options: AcpPermissionOption[] = [];
   if (Array.isArray(params.options)) {
     for (const entry of params.options) {
@@ -406,7 +404,27 @@ export function parseAcpPermissionRequest(raw: unknown): AcpPermissionRequest | 
       });
     }
   }
-  return { sessionId, toolCall, options };
+  const toolCallObj = params.toolCall ?? params.tool_call;
+  if (toolCallObj && typeof toolCallObj === 'object' && !Array.isArray(toolCallObj)) {
+    return { sessionId, toolCall: parseAcpToolCall(toolCallObj), options };
+  }
+  if (options.length === 0) return null;
+  const fallbackTitle = stringValue(params.title ?? params.message ?? params.reason) || 'Allow Antigravity action?';
+  return {
+    sessionId,
+    toolCall: {
+      toolCallId: stringValue(params.toolCallId ?? params.tool_call_id ?? params.id),
+      name: stringValue(params.name) || 'tool',
+      kind: 'other',
+      title: fallbackTitle,
+      status: '',
+      locations: [],
+      rawInput: params,
+      output: '',
+    },
+    options,
+    fallbackToolCall: true,
+  };
 }
 
 export function parseAcpSessionUpdate(raw: unknown): AcpSessionUpdate {

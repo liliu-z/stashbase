@@ -76,6 +76,48 @@ export function mcpToolApprovalFromElicitation(
   };
 }
 
+/** Whether an MCP elicitation asks for structured form fields that a plain
+ *  Allow / Reject confirmation card cannot collect. */
+function hasFormFields(schema: unknown): boolean {
+  const obj = objectValue(schema);
+  const props = obj.properties;
+  return !!props && typeof props === 'object' && !Array.isArray(props) && Object.keys(props).length > 0;
+}
+
+/** Fallback confirmation card for an unrecognized `mcpServer/elicitation/request`
+ *  that carries no form fields (e.g. when upstream renames `_meta` approval
+ *  keys). Surfacing a generic card prevents silently cancelling MCP tools. */
+export function fallbackElicitationApproval(params: JsonObject): CodexMcpToolApproval | null {
+  if (hasFormFields(params.requestedSchema ?? params.requested_schema)) return null;
+  const meta = objectValue(params._meta);
+  const prompt = protocolNoticeFromParams(params);
+  const server = stringValue(meta.connector_name)
+    || stringValue(meta.server_name)
+    || stringValue(meta.server)
+    || stringValue(params.server_name)
+    || stringValue(params.server);
+  const name = server ? `${server}:MCP action` : 'MCP action';
+  const toolUseId = stringValue(meta.codex_mcp_tool_call_id)
+    || stringValue(meta.codex_call_id)
+    || stringValue(meta.call_id)
+    || stringValue(params.itemId)
+    || stringValue(params.item_id)
+    || stringValue(params.toolUseId)
+    || stringValue(params.tool_use_id);
+  return {
+    toolUseId,
+    name,
+    title: prompt || 'Allow Codex to continue this MCP action?',
+    approvalScopes: mcpApprovalScopes(params),
+    input: {
+      ...(server ? { server } : {}),
+      ...(prompt ? { prompt } : {}),
+      ...(Object.keys(meta).length > 0 ? { meta } : {}),
+      requestedSchema: params.requestedSchema ?? params.requested_schema ?? null,
+    },
+  };
+}
+
 /** Codex advertises supported persistence modes in the request's `_meta.persist`.
  * The accepted scope goes back in response metadata, not in form content. */
 export function mcpApprovalScopes(params: JsonObject): Array<'session' | 'always'> {

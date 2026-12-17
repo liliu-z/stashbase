@@ -19,6 +19,7 @@ import { agentCliEnv, commandDir, resolveAgentCli } from './agent-cli.ts';
 import { agentCliLaunch } from './agent-cli-launch.ts';
 import {
   isAgentAccessMode,
+  isAgentQuestionToolCall,
   type AgentAccessMode,
   type AgentModel,
   type AgentServerEvent,
@@ -41,7 +42,7 @@ export type ClaudeSkillCommand = { name: string; description: string; argumentHi
 export const QUESTION_TOOL = 'AskUserQuestion';
 
 export interface ClaudePendingApproval {
-  resolve: (r: PermissionResult) => void;
+  resolve: (r: PermissionResult, decision?: 'card_allow' | 'card_allow_session' | 'card_switch_turbo' | 'card_deny' | 'card_cancelled') => void;
   name: string;
   input: Record<string, unknown>;
   suggestions?: PermissionUpdate[];
@@ -184,12 +185,16 @@ export function needsPrompt(name: string): boolean {
   return !LOW_RISK_TOOLS.has(name);
 }
 
+export function isClaudeQuestionTool(name: string, input: Record<string, unknown>): boolean {
+  return name === QUESTION_TOOL || isAgentQuestionToolCall(name, input);
+}
+
 export function claudeSessionApprovalKey(
   name: string,
   input: Record<string, unknown>,
   cwd: string | null,
 ): SessionApprovalKey | null {
-  if (name === QUESTION_TOOL) return null;
+  if (isClaudeQuestionTool(name, input)) return null;
   if (name.startsWith('mcp__stashbase__')) {
     const stashbaseKey = stashbaseToolSessionKey(name.slice('mcp__stashbase__'.length), input, cwd);
     if (stashbaseKey !== undefined) return stashbaseKey;
@@ -213,7 +218,7 @@ export function claudeSessionApprovalKey(
  *  by question text the way the SDK reads them. Only that tool takes them;
  *  a reply carrying answers for any other tool runs it on its original input. */
 export function answeredInput(p: ClaudePendingApproval, answers: unknown): Record<string, unknown> {
-  if (p.name !== QUESTION_TOOL || !answers || typeof answers !== 'object' || Array.isArray(answers)) {
+  if (!isClaudeQuestionTool(p.name, p.input) || !answers || typeof answers !== 'object' || Array.isArray(answers)) {
     return p.input;
   }
   return { ...p.input, answers };

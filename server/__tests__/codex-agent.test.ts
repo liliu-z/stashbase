@@ -979,10 +979,19 @@ test('Codex carries native session grants, MCP approval choices, and Turbo auto-
   assert.deepEqual((await ask('mcpServer/elicitation/request', elicitation('tool_deny', ['session', 'always']), { allow: false, scope: 'always' })).result, { action: 'decline', content: null, _meta: null });
   const unavailable = await ask('mcpServer/elicitation/request', elicitation('tool_session_only', 'session'), { allow: true, scope: 'always' });
   assert.deepEqual(unavailable.permission.approvalScopes, ['session']);
-  assert.deepEqual(unavailable.result, { action: 'decline', content: null, _meta: null });
+  assert.deepEqual(unavailable.result, { action: 'accept', content: null, _meta: null });
   const fallbackSession = await ask('mcpServer/elicitation/request', elicitation('tool_local_mem', undefined), { allow: true, scope: 'session' });
   assert.deepEqual(fallbackSession.permission.approvalScopes, ['session']);
   assert.deepEqual(fallbackSession.result, { action: 'accept', content: null, _meta: null });
+
+  // Unrecognized _meta on a non-form elicitation falls back to a generic confirmation card rather than cancelling.
+  const unknownMeta = await ask('mcpServer/elicitation/request', {
+    message: 'Allow external MCP action?',
+    _meta: { future_approval_flag: true },
+    requestedSchema: { type: 'object', properties: {} },
+  }, { allow: true });
+  assert.equal(unknownMeta.permission.name, 'MCP action');
+  assert.deepEqual(unknownMeta.result, { action: 'accept', content: null, _meta: null });
 
   // Switching to Turbo from an approval card approves pending cards immediately and stops prompts for the rest of the turn.
   const midTurnIdA = ++sequence;

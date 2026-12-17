@@ -14,12 +14,13 @@ import type { AgentBootstrapStatus } from '../shared/agent-runtime.ts';
 import type { AgentRuntimeSocket } from './agent-socket-continuity.ts';
 import { filesystemPath } from './filesystem-path.ts';
 
-export type {
-  AgentClientEvent,
-  AgentId,
-  AgentModel,
-  AgentServerEvent,
-  AgentSkill,
+export {
+  isAgentQuestionToolCall,
+  type AgentClientEvent,
+  type AgentId,
+  type AgentModel,
+  type AgentServerEvent,
+  type AgentSkill,
 } from '../shared/agent-protocol.ts';
 export { AGENT_ACCESS_MODES, type AgentAccessMode };
 

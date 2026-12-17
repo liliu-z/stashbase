@@ -11,7 +11,7 @@
  * - idempotent scope-retirement / disposal framing and socket teardown.
  */
 import { randomUUID } from 'node:crypto';
-import { AGENT_SESSION_CLOSE, type AgentServerEvent } from '../shared/agent-protocol.ts';
+import { AGENT_SESSION_CLOSE, clampAgentServerEvent, type AgentServerEvent } from '../shared/agent-protocol.ts';
 import { resolveSessionBinding, type AgentSessionTermination } from './agent-contract.ts';
 import { agentBootstrapCoordinator } from './agent-runtime-installer.ts';
 import { simulatedTurnFailureScript, type AgentTurnFailureSimulation } from './agent-runtime-paths.ts';
@@ -24,9 +24,11 @@ import {
 import type { AgentRuntimeSocket } from './agent-socket-continuity.ts';
 import { agentSessionExitEvent, agentTurnErrorEvent } from './agent-turn-failure.ts';
 import {
+  agentDiagnosticStage,
   agentWriteDiagnosticContext,
   beginAgentDiagnosticTurn,
   markAgentDiagnosticClosing,
+  observeAgentPermission,
   reportAgentRuntimeError,
 } from './error-reporting.ts';
 import { getCurrentFolder, normalizeWindowId } from './folder.ts';
@@ -65,7 +67,16 @@ export abstract class AgentSessionBase implements AttributedAgentSession {
   abstract dispose(termination?: AgentSessionTermination): void;
 
   protected registerSession(): void {
-    registerAttributedAgentSession(this.attributionId, this, this.ws, () => this.isTurbo());
+    registerAttributedAgentSession(this.attributionId, this, this.ws, () => this.isTurbo(), {
+      onWaiting: () => agentDiagnosticStage(this.ws, 'waiting_permission'),
+      onDecision: (decision) => observeAgentPermission(this.ws, {
+        runtime: this.agentId,
+        decision,
+        permission_mode: this.isTurbo() ? 'turbo' : 'auto',
+        reason: 'sensitive_read',
+        tool_operation: 'project_read',
+      }),
+    });
   }
 
   protected resolveBoundFolder(explicitFolder?: string): string {
@@ -81,10 +92,11 @@ export abstract class AgentSessionBase implements AttributedAgentSession {
 
   protected send(event: AgentServerEvent, cause?: unknown): void {
     if (this.closed) return;
-    reportAgentRuntimeError(this.agentId, event, this.ws, cause);
+    const wireEvent = clampAgentServerEvent(event);
+    reportAgentRuntimeError(this.agentId, wireEvent, this.ws, cause);
     if (this.ws.readyState !== 1 /* OPEN */) return;
     try {
-      this.ws.send(JSON.stringify(event));
+      this.ws.send(JSON.stringify(wireEvent));
     } catch {
       /* ws gone */
     }

@@ -11,11 +11,24 @@ const NON_WRITE_GUARD_EXEMPT_TOOLS = new Set([
   'ToolSearch', 'ListMcpResourcesTool', 'ReadMcpResourceTool',
   'TodoRead', 'TaskList', 'TaskGet', 'AskUserQuestion',
 ]);
+const WRITE_TOOL_NAME_PATTERN = /(?:write|edit|patch|create|save|replace|modify|delete|remove|rename|move|append|insert|update)/i;
+const WRITE_PAYLOAD_KEYS = [
+  'content', 'new_string', 'newString', 'new_text', 'newText',
+  'edits', 'patch', 'diff', 'new_source', 'newSource', 'replacement',
+] as const;
 const WRITE_TARGET_KEYS = [
   'file_path', 'notebook_path', 'path', 'filePath', 'Path',
   'target_file', 'targetFile', 'target_path', 'targetPath',
   'destination', 'new_path', 'old_path', 'file',
 ] as const;
+
+function isConfirmedWriteTool(toolName: string, toolInput: unknown): boolean {
+  if ((NATIVE_WRITE_TOOLS as readonly string[]).includes(toolName)) return true;
+  if (WRITE_TOOL_NAME_PATTERN.test(toolName)) return true;
+  if (!toolInput || typeof toolInput !== 'object') return false;
+  const input = toolInput as Record<string, unknown>;
+  return WRITE_PAYLOAD_KEYS.some((key) => input[key] !== undefined);
+}
 
 const PROTECTED_WRITE_REASON =
   'This workspace directory (.git, .hg, or .stashbase) is protected in StashBase and cannot be modified.';
@@ -39,9 +52,10 @@ export function nativeWriteTargetPath(toolName: string, toolInput: unknown): str
   return candidateWritePaths(toolInput)[0] ?? null;
 }
 
-/** Whether a native write tool (or any future unrecognized non-MCP tool) targets
- * a protected project directory (`.git`, `.hg`, `.stashbase`), following
- * symlinks and aliases. */
+/** Whether a confirmed native write tool (known write tools, write-named tools,
+ * or tools carrying write payloads) targets a protected project directory
+ * (`.git`, `.hg`, `.stashbase`), following symlinks and aliases. Unrecognized
+ * read/inspect tools without write semantics are never hard-denied. */
 export async function nativeWriteTargetsProtectedProjectDir(
   toolName: string,
   toolInput: unknown,
@@ -49,6 +63,7 @@ export async function nativeWriteTargetsProtectedProjectDir(
   cwd: string = project,
 ): Promise<boolean> {
   if (NON_WRITE_GUARD_EXEMPT_TOOLS.has(toolName) || toolName.startsWith('mcp__')) return false;
+  if (!isConfirmedWriteTool(toolName, toolInput)) return false;
   const targets = candidateWritePaths(toolInput);
   for (const target of targets) {
     if (await isProtectedProjectWriteTarget(target, project, cwd)) return true;

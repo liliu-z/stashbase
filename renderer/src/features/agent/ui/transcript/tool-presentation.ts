@@ -52,6 +52,13 @@ export function agentToolRow(tool: AgentToolBlock): {
   verb: string;
 } {
   const input = argumentsOf(tool.input);
+  const directQuestions = agentQuestions(tool.name, tool.input);
+  if (directQuestions) {
+    const first = directQuestions[0];
+    return first
+      ? { target: first.question.slice(0, 120), verb: 'Asked' }
+      : { verb: 'Asked a question' };
+  }
   const kind = agentToolKind(tool.name);
   const rawPath = input.path ?? input.file_path ?? input.filePath ?? input.file;
   const path = typeof rawPath === 'string' ? basePathName(rawPath) : undefined;

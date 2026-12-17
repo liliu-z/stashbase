@@ -1,4 +1,4 @@
-import { agentDiagnosticStage, agentToolOperation, observeAgentPermission, setAgentProcessSnapshot, updateAgentDiagnosticContext } from './error-reporting.ts';
+import { agentDiagnosticStage, agentToolOperation, observeAgentFriction, observeAgentPermission, setAgentProcessSnapshot, updateAgentDiagnosticContext } from './error-reporting.ts';
 import { AgentSessionBase } from './agent-session-base.ts';
 import { agentTurnRetryEvent } from './agent-turn-failure.ts';
 import {
@@ -40,6 +40,7 @@ import {
   codexTurnAccessOptions,
   commandCanRemember,
   commandApprovalInput,
+  fallbackElicitationApproval,
   fileChangeApprovalInput,
   mcpToolApprovalFromElicitation,
   mcpApprovalScopes,
@@ -710,11 +711,14 @@ export class CodexSession extends AgentSessionBase {
   private observePermission(
     decision: Parameters<typeof observeAgentPermission>[1]['decision'],
     toolOperation?: ReturnType<typeof agentToolOperation>,
+    reason?: Parameters<typeof observeAgentPermission>[1]['reason'],
+    permissionMode: AgentAccessMode = this.accessMode,
   ): void {
     observeAgentPermission(this.ws, {
       runtime: 'codex',
       decision,
-      permission_mode: this.accessMode,
+      permission_mode: permissionMode,
+      ...(reason ? { reason } : {}),
       tool_operation: toolOperation,
     });
   }
@@ -741,7 +745,7 @@ export class CodexSession extends AgentSessionBase {
         const approvalId = `codex-${String(id)}`;
         const itemId = stringValue(params.itemId) || approvalId;
         this.approvals.add(approvalId, { requestId: id, method, params, sessionKey, toolOperation });
-        this.observePermission('card_shown', toolOperation);
+        this.observePermission('card_shown', toolOperation, 'command');
         this.send({
           t: 'permission',
           id: approvalId,
@@ -762,7 +766,7 @@ export class CodexSession extends AgentSessionBase {
         const approvalId = `codex-${String(id)}`;
         const itemId = stringValue(params.itemId) || approvalId;
         this.approvals.add(approvalId, { requestId: id, method, params });
-        this.observePermission('card_shown');
+        this.observePermission('card_shown', undefined, 'write');
         this.send({
           t: 'permission',
           id: approvalId,
@@ -783,7 +787,7 @@ export class CodexSession extends AgentSessionBase {
         const approvalId = `codex-${String(id)}`;
         const itemId = stringValue(params.itemId) || approvalId;
         this.approvals.add(approvalId, { requestId: id, method, params });
-        this.observePermission('card_shown');
+        this.observePermission('card_shown', undefined, 'other');
         this.send({
           t: 'permission',
           id: approvalId,
@@ -800,8 +804,14 @@ export class CodexSession extends AgentSessionBase {
         break;
       }
       case 'mcpServer/elicitation/request': {
-        const approval = mcpToolApprovalFromElicitation(params);
+        const recognized = mcpToolApprovalFromElicitation(params);
+        const fallback = recognized ? null : fallbackElicitationApproval(params);
+        const approval = recognized ?? fallback;
         if (approval) {
+          if (fallback) {
+            log.warn('Codex MCP elicitation lacked recognized _meta keys; falling back to generic approval card.');
+            observeAgentFriction(this.ws, { runtime: 'codex', kind: 'unsupported_protocol_call', reason: 'elicitation_meta_fallback' });
+          }
           const toolOperation = agentToolOperation(approval.name, approval.input);
           if (String(approval.input.server ?? '').toLowerCase() === 'stashbase') {
             const tool = approval.input.tool;
@@ -810,7 +820,7 @@ export class CodexSession extends AgentSessionBase {
               void isProtectedProjectWriteTarget(args.path, this.activeCwd()).then((blocked) => {
                 if (this.closed) return;
                 if (blocked) {
-                  this.observePermission('policy_deny', toolOperation);
+                  this.observePermission('policy_deny', toolOperation, 'protected_dir');
                   this.respond(id, { action: 'decline', content: null, _meta: null });
                   return;
                 }
@@ -821,7 +831,7 @@ export class CodexSession extends AgentSessionBase {
                 }
                 const approvalId = `codex-${String(id)}`;
                 this.approvals.add(approvalId, { requestId: id, method, params, sessionKey: null, toolOperation });
-                this.observePermission('card_shown', toolOperation);
+                this.observePermission('card_shown', toolOperation, 'mcp_tool');
                 this.send({
                   t: 'permission',
                   id: approvalId,
@@ -840,7 +850,7 @@ export class CodexSession extends AgentSessionBase {
             this.respond(id, { action: 'accept', content: {}, _meta: null });
             break;
           }
-          const sessionKey = codexMcpSessionKey(approval, this.activeCwd());
+          const sessionKey = recognized ? codexMcpSessionKey(approval, this.activeCwd()) : null;
           if (this.approvals.isAllowed(sessionKey)) {
             this.observePermission('local_allow', toolOperation);
             this.respond(id, { action: 'accept', content: {}, _meta: null });
@@ -851,7 +861,7 @@ export class CodexSession extends AgentSessionBase {
             : sessionKey ? ['session'] : [];
           const approvalId = `codex-${String(id)}`;
           this.approvals.add(approvalId, { requestId: id, method, params, sessionKey, toolOperation });
-          this.observePermission('card_shown', toolOperation);
+          this.observePermission('card_shown', toolOperation, 'mcp_tool');
           this.send({
             t: 'permission',
             id: approvalId,
@@ -863,16 +873,18 @@ export class CodexSession extends AgentSessionBase {
           });
           break;
         }
-        this.observePermission('policy_deny');
+        this.observePermission('policy_deny', undefined, 'unsupported_elicitation');
         this.respond(id, { action: 'cancel', content: null, _meta: null });
         this.sendThinking(protocolNoticeFromParams(params) || 'Codex requested MCP user input; StashBase cancelled that prompt. Send the requested details as a follow-up message if needed.');
         break;
       }
       case 'item/tool/requestUserInput':
+        observeAgentFriction(this.ws, { runtime: 'codex', kind: 'user_input_unsupported', reason: method });
         this.respond(id, { answers: {} });
         this.sendThinking(protocolNoticeFromParams(params) || 'Codex requested additional user input; send the details as a follow-up message if needed.');
         break;
       case 'item/tool/call':
+        observeAgentFriction(this.ws, { runtime: 'codex', kind: 'user_input_unsupported', reason: method });
         this.respond(id, { contentItems: [], success: false });
         this.sendThinking(`Codex requested unsupported dynamic tool ${toolNameFromRequest(params)}.`);
         break;
@@ -884,16 +896,18 @@ export class CodexSession extends AgentSessionBase {
         break;
       case 'applyPatchApproval':
       case 'execCommandApproval':
+        observeAgentFriction(this.ws, { runtime: 'codex', kind: 'unsupported_protocol_call', reason: method });
         this.rejectRequest(id, `StashBase does not support Codex app-server request ${method}.`, -32601);
         break;
       default:
+        observeAgentFriction(this.ws, { runtime: 'codex', kind: 'unsupported_protocol_call', reason: method });
         this.rejectRequest(id, `StashBase does not support Codex app-server request ${method}.`, -32601);
         break;
     }
   }
 
   private approvePendingForTurbo(pending: PendingApproval): void {
-    this.observePermission('card_allow', pending.toolOperation);
+    this.observePermission('card_switch_turbo', pending.toolOperation, undefined, 'auto');
     if (
       pending.method === 'item/commandExecution/requestApproval'
       || pending.method === 'item/fileChange/requestApproval'
@@ -931,17 +945,17 @@ export class CodexSession extends AgentSessionBase {
     const always = msg.scope === 'session' || msg.always === true;
     if (pending.method === 'item/commandExecution/requestApproval') {
       if (allow && always && pending.sessionKey) this.approvals.grant(pending.sessionKey);
-      this.observePermission(allow ? 'card_allow' : 'card_deny', pending.toolOperation);
+      this.observePermission(!allow ? 'card_deny' : always ? 'card_allow_session' : 'card_allow', pending.toolOperation, 'command');
       this.respond(pending.requestId, { decision: allow ? (always && commandCanRemember(pending.params ?? {}) ? 'acceptForSession' : 'accept') : 'decline' });
       return;
     }
     if (pending.method === 'item/fileChange/requestApproval') {
-      this.observePermission(allow ? 'card_allow' : 'card_deny', pending.toolOperation);
+      this.observePermission(!allow ? 'card_deny' : always ? 'card_allow_session' : 'card_allow', pending.toolOperation, 'write');
       this.respond(pending.requestId, { decision: allow ? (always ? 'acceptForSession' : 'accept') : 'decline' });
       return;
     }
     if (pending.method === 'item/permissions/requestApproval') {
-      this.observePermission(allow ? 'card_allow' : 'card_deny', pending.toolOperation);
+      this.observePermission(!allow ? 'card_deny' : always ? 'card_allow_session' : 'card_allow', pending.toolOperation, 'other');
       this.respond(pending.requestId, {
         permissions: allow ? requestedPermissions(pending.params) : {},
         scope: always ? 'session' : 'turn',
@@ -956,14 +970,23 @@ export class CodexSession extends AgentSessionBase {
       if (allow && (scope === 'session' || scope === 'always') && pending.sessionKey) {
         this.approvals.grant(pending.sessionKey);
       }
-      const supported = nativeSupported || localRemember;
-      this.observePermission(allow && supported ? 'card_allow' : 'card_deny', pending.toolOperation);
+      const persisted = nativeSupported && scope !== undefined;
+      const remembered = persisted || localRemember;
+      // Never convert an explicit user Allow into a decline when a persistence
+      // scope is unsupported; degrade cleanly to allow-once instead.
+      this.observePermission(
+        allow ? (remembered ? 'card_allow_session' : 'card_allow') : 'card_deny',
+        pending.toolOperation,
+        'mcp_tool',
+      );
       this.respond(pending.requestId, {
-        action: allow && supported ? 'accept' : 'decline',
+        action: allow ? 'accept' : 'decline',
         content: null,
-        _meta: allow && nativeSupported && scope ? { persist: scope } : null,
+        _meta: allow && persisted ? { persist: scope } : null,
       });
-      if (allow && !supported) this.send({ t: 'notice', message: 'Codex does not support that approval duration for this request. The action was not allowed.' });
+      if (allow && scope !== undefined && !remembered) {
+        this.send({ t: 'notice', message: 'Codex does not support that approval duration for this request. Allowed once instead.' });
+      }
       return;
     }
     this.rejectRequest(pending.requestId, 'Unsupported approval request.');
@@ -1153,8 +1176,14 @@ export class CodexSession extends AgentSessionBase {
     if (!this.beginSessionDispose(termination)) return;
     this.onDispose?.(this);
     for (const pending of this.approvals.drain()) {
-      this.observePermission('card_deny', pending.toolOperation);
-      this.respond(pending.requestId, { decision: 'cancel' });
+      this.observePermission('card_cancelled', pending.toolOperation);
+      if (pending.method === 'mcpServer/elicitation/request') {
+        this.respond(pending.requestId, { action: 'cancel', content: null, _meta: null });
+      } else if (pending.method === 'item/permissions/requestApproval') {
+        this.respond(pending.requestId, { permissions: {}, scope: 'turn' });
+      } else {
+        this.respond(pending.requestId, { decision: 'cancel' });
+      }
     }
     this.disposeAppServer();
     this.closeSessionSocket();
