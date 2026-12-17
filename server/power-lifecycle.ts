@@ -46,8 +46,9 @@ export function createPowerLifecycle({
         lastResumeAt = at;
         return;
       }
-      // Self-heal if the OS dropped a `resume` notification after waking up.
-      if (suspended && lastSuspendAt !== undefined && at - lastSuspendAt > correlationWindowMs) {
+      // Self-heal if the OS dropped a `resume` notification after waking up
+      // (including backward wall-clock adjustments from NTP sync on wake).
+      if (suspended && lastSuspendAt !== undefined && (at < lastSuspendAt || at - lastSuspendAt > correlationWindowMs)) {
         suspended = false;
       }
     },

@@ -790,6 +790,7 @@ if (!hasSingleInstanceLock) {
     attachPowerDiagnostics(powerMonitor, { appSessionId, hostInstanceId: () => serverHost.getHostInstanceId(),
       record: (...args) => nativeDiagnostics.record(...args) });
     powerMonitor.on('suspend', () => { void serverHost.notifyPowerLifecycle('suspend'); });
+    powerMonitor.on('resume', () => { void serverHost.notifyPowerLifecycle('resume'); });
     installReplacementBoundary();
     syncRequestAuthorization();
     installApplicationMenu();
@@ -799,7 +800,6 @@ if (!hasSingleInstanceLock) {
       void desktopUpdates.checkOnActivity();
     });
     powerMonitor.on('resume', () => {
-      void serverHost.notifyPowerLifecycle('resume');
       void desktopUpdates.checkOnActivity();
       void scheduledTaskScheduler?.check();
     });

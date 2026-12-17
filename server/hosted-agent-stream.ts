@@ -92,7 +92,7 @@ function inspectFrame(text: string, opaque = false, diagnostic?: HostedAgentRequ
     const isInterruptingError = (err: unknown): boolean => {
       if (!err || typeof err !== 'object') return false;
       const code = typeof (err as { code?: unknown }).code === 'string' ? (err as { code: string }).code : '';
-      return code === 'agent_provider_unavailable' || code.startsWith('agent_provider_');
+      return code.startsWith('agent_provider_');
     };
     if (isInterruptingError(payload?.error)
         || choices.some((choice: { error?: unknown }) => isInterruptingError(choice?.error))) {

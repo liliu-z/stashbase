@@ -94,7 +94,7 @@ async function run() {
     assert.equal(reports.length, 1);
     assert.equal(reports[0].error.code, 'ETIMEDOUT');
     assert.equal(reports[0].context.stage, 'downloading');
-    assert.equal(reports[0].severity, 'error');
+    assert.equal(reports[0].severity, 'warning');
     route = '/ok';
     await manager.check();
     await waitFor(() => manager.getState().phase === 'ready');

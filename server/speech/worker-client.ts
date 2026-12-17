@@ -107,9 +107,10 @@ export function createSpeechEngine(): SpeechEngine {
       retireChild(owned);
     });
     owned.once('exit', (code, signal) => {
-      if (code !== 0 && code !== null) {
+      if (child === owned && (code !== 0 || signal !== null)) {
+        const reason = code !== null ? `code ${code}` : `signal ${signal}`;
         const detail = stderrTail.trim().split(/\r?\n/).slice(-5).join(' | ');
-        log.warn(`Speech worker exited unexpectedly (code ${code}${signal ? `, signal ${signal}` : ''})${detail ? `: ${detail}` : ''}`);
+        log.warn(`Speech worker exited unexpectedly (${reason})${detail ? `: ${detail}` : ''}`);
       }
       retireChild(owned);
     });

@@ -1655,3 +1655,28 @@ test('agent permission results record policy denies and card outcomes across eve
     f.service.close();
   }
 });
+
+test('agent_turn_friction redacts credentials and secrets in reason', async (t) => {
+  const { telemetry } = await import('./telemetry.ts');
+  const { beginAgentDiagnosticTurn, observeAgentFriction } = await import('./error-reporting.ts');
+  const f = fixture();
+  t.mock.method(telemetry, 'scoped', () => f.service.scoped());
+  try {
+    const connection = {};
+    beginAgentDiagnosticTurn(connection, crypto.randomUUID(), {});
+    observeAgentFriction(connection, {
+      runtime: 'claude',
+      kind: 'turn_retry',
+      attempt: 1,
+      reason: 'Bearer sk-secret-1234567890 api_key=topsecret https://alice:pass123@proxy.example.com',
+    });
+    await f.service.flush();
+    const friction = f.sent.find(({ body }) => body.event === 'agent_turn_friction');
+    assert.ok(friction);
+    const reason = String(friction.body.properties.reason ?? '');
+    assert.doesNotMatch(reason, /sk-secret|topsecret|pass123/);
+    assert.match(reason, /\[credential\]/);
+  } finally {
+    f.service.close();
+  }
+});

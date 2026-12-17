@@ -14,12 +14,12 @@ test('builds default 6-hour per-error masking config including app_version', () 
   assert.deepEqual(config, {
     ttl: 21_600,
     threshold: null,
-    hash: "{event.properties.source}|{event.properties.operation}|{event.properties.app_version}|{coalesce(event.properties.diagnostic.code, '')}|{substring(coalesce(event.properties.diagnostic.message, ''), 1, 80)}",
+    hash: "{event.event}|{coalesce(event.properties.source, '')}|{coalesce(event.properties.operation, '')}|{coalesce(event.properties.app_version, '')}|{coalesce(event.properties.diagnostic.code, '')}|{substring(coalesce(event.properties.diagnostic.message, ''), 1, 80)}",
   });
 
   assert.equal(
     buildMaskingHash({ includeOs: true, includeVersion: false }),
-    "{event.properties.source}|{event.properties.operation}|{event.properties.os}|{coalesce(event.properties.diagnostic.code, '')}|{substring(coalesce(event.properties.diagnostic.message, ''), 1, 80)}",
+    "{event.event}|{coalesce(event.properties.source, '')}|{coalesce(event.properties.operation, '')}|{coalesce(event.properties.os, '')}|{coalesce(event.properties.diagnostic.code, '')}|{substring(coalesce(event.properties.diagnostic.message, ''), 1, 80)}",
   );
   assert.equal(buildMaskingConfig({ clear: true }), null);
 });

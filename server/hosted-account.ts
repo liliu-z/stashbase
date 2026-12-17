@@ -215,6 +215,28 @@ function emitHostedLoginCancelled(
   });
 }
 
+function scheduleEmailFlowTimer(flow: PendingEmailFlow): void {
+  clearTimeout(flow.timer);
+  const remaining = Math.max(1, flow.expires - Date.now() + 1);
+  flow.timer = setTimeout(() => {
+    pruneEmailFlow();
+    if (emailFlow === flow) scheduleEmailFlowTimer(flow);
+  }, remaining);
+  flow.timer.unref();
+}
+
+function scheduleOAuthFlowTimer(flowId: string, flow: PendingOAuthFlow): void {
+  clearTimeout(flow.timer);
+  const remaining = Math.max(1, flow.createdAt + OAUTH_FLOW_TTL_MS - Date.now() + 1);
+  flow.timer = setTimeout(() => {
+    pruneOAuthFlows();
+    if (pendingOAuthFlows.get(flowId) === flow && flow.state === 'pending') {
+      scheduleOAuthFlowTimer(flowId, flow);
+    }
+  }, remaining);
+  flow.timer.unref();
+}
+
 function pruneEmailFlow(now = Date.now()): void {
   if (!emailFlow || emailFlow.expires > now) return;
   const expired = emailFlow;
@@ -285,9 +307,7 @@ export function beginHostedOAuth(
   const callback = new URL('/api/account/oauth/callback', origin);
   callback.hostname = '127.0.0.1';
 
-  const timer = setTimeout(() => pruneOAuthFlows(), OAUTH_FLOW_TTL_MS + 1);
-  timer.unref();
-  pendingOAuthFlows.set(flowId, {
+  const flow: PendingOAuthFlow = {
     provider,
     purpose,
     verifier,
@@ -295,8 +315,9 @@ export function beginHostedOAuth(
     ...(entry ? { entry } : {}),
     createdAt: Date.now(),
     state: 'pending',
-    timer,
-  });
+  };
+  pendingOAuthFlows.set(flowId, flow);
+  scheduleOAuthFlowTimer(flowId, flow);
 
   const authorize = new URL(`${AUTH_BASE_URL}/desktop/start`);
   authorize.searchParams.set('state', flowId);
@@ -353,9 +374,7 @@ export async function sendHostedEmail(email: string, entry?: AccountLoginEntry):
   try {
     await authRequest('/email/send', undefined, { email: flow.email });
     if (emailFlow !== flow) throw new Error('This sign-in request was cancelled.');
-    const remaining = Math.max(0, flow.expires - Date.now());
-    flow.timer = setTimeout(() => pruneEmailFlow(), remaining + 1);
-    flow.timer.unref();
+    scheduleEmailFlowTimer(flow);
     return { flowId: flow.id };
   } catch (error) {
     const active = emailFlow === flow;
@@ -391,14 +410,13 @@ export function cancelHostedOAuth(
 }
 
 export async function verifyHostedEmail(flowId: string, otp: string): Promise<HostedAccountState> {
+  pruneEmailFlow();
   const flow = emailFlow;
   const entry = flow?.entry;
-  if (flow && flow.id === flowId && flow.expires <= Date.now()) {
-    pruneEmailFlow();
+  if (!flow || flow.id !== flowId || flow.expires <= Date.now()) {
     throw new Error('This code expired. Request a new code.');
   }
   try {
-    if (!flow || flow.id !== flowId || flow.expires <= Date.now()) throw new Error('This code expired. Request a new code.');
     const response = await authRequest<{ token: string }>('/desktop/email/verify', undefined, { email: flow.email, otp });
     if (!response?.token) throw new Error('The authentication service returned no session.');
     try {

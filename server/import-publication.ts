@@ -322,6 +322,7 @@ async function appendRecoveryRecord(
     let written = 0;
     while (written < bytes.byteLength) {
       const chunk = await handle.write(bytes, written, bytes.byteLength - written);
+      if (chunk.bytesWritten <= 0) throw new Error('Short write made no progress while recording publication.');
       written += chunk.bytesWritten;
     }
     await handle.sync();

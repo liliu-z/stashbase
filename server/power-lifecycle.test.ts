@@ -171,3 +171,12 @@ test('renderer client-error skips application_error only for suspend-window tran
   });
   assert.deepEqual(captured.map((entry) => entry.operation), ['agent-connection', 'render', 'agent-connection']);
 });
+
+test('powerLifecycle clears suspended state if wall clock steps backwards on wake (NTP sync)', () => {
+  const lifecycle = createPowerLifecycle({ correlationWindowMs: 15_000, wakeGapThresholdMs: 15_000 });
+  lifecycle.record('suspend', 100_000);
+  assert.equal(lifecycle.isSuspendWindow(100_000), true);
+  // Wall clock jumped backwards on wake, followed by a normal 5s tick.
+  lifecycle.observeWakeTick(5_000, 90_000);
+  assert.equal(lifecycle.isSuspendWindow(90_000), false);
+});

@@ -376,7 +376,10 @@ test('allowance HTTP failures preserve upstream metadata and network causes only
     };
     const captured = [];
     const app = express();
-    app.use(httpErrorReporting({ captureError: (error, context) => captured.push({ diagnostic: errorDiagnostic(error), ...context }) }));
+    app.use(httpErrorReporting({
+      captureError: (error, context) => captured.push({ level: 'error', diagnostic: errorDiagnostic(error), ...context }),
+      captureWarning: (error, context) => captured.push({ level: 'warning', diagnostic: errorDiagnostic(error), ...context }),
+    }));
     mount(app, { appReturnToken: 'test' });
     const server = app.listen(0, '127.0.0.1');
     await new Promise(resolve => server.once('listening', resolve));
@@ -397,6 +400,8 @@ test('allowance HTTP failures preserve upstream metadata and network causes only
     { status: 502, body: { error: 'fetch failed' } },
   ]);
   assert.equal(output.captured.length, 2);
+  assert.equal(output.captured[0].level, 'error');
+  assert.equal(output.captured[1].level, 'warning');
   const upstream = output.captured[0].diagnostic;
   assert.equal(upstream.http_status, 502);
   assert.equal(upstream.causes[0].http_status, 404);
@@ -1155,6 +1160,9 @@ test('incomplete hosted login flows emit cancelled telemetry for user cancel, su
       let expiredEmailError = null;
       try { await account.verifyHostedEmail(emailExpired.flowId, '123456'); }
       catch (error) { expiredEmailError = error.message; }
+      // Calling verify again after pruning must not emit a duplicate failed event.
+      try { await account.verifyHostedEmail(emailExpired.flowId, '123456'); }
+      catch { /* expected expired */ }
 
       process.stdout.write(JSON.stringify({
         loginEvents: captured.filter((e) => e.event === 'account_login_result'),

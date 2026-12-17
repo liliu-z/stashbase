@@ -174,6 +174,9 @@ export function createTelemetry(options: {
     }
     if ('context' in payload.properties && payload.properties.context) payload.properties.context = sanitizeContext(payload.properties.context);
     if ('termination' in payload.properties && payload.properties.termination) payload.properties.termination = sanitizeTermination(payload.properties.termination);
+    if (payload.event === 'agent_turn_friction' && 'reason' in payload.properties && typeof payload.properties.reason === 'string') {
+      payload.properties.reason = diagnosticText(payload.properties.reason, 120);
+    }
     sanitizePathFields(payload.properties as Record<string, unknown>);
     if (
       (payload.event === 'application_error' || payload.event === 'application_warning' || payload.event === 'native_lifecycle')
@@ -402,6 +405,7 @@ export function createTelemetry(options: {
       if ('diagnostic' in event && event.diagnostic) event.diagnostic = errorDiagnostic(event.diagnostic);
       if ('context' in event && event.context) event.context = sanitizeContext(event.context);
       if (event.event === 'agent_runtime_stop_result' && event.termination) event.termination = sanitizeTermination(event.termination);
+      if (event.event === 'agent_turn_friction' && typeof event.reason === 'string') event.reason = diagnosticText(event.reason, 120);
       sanitizePathFields(event as Record<string, unknown>);
       if (event.event === 'application_error' || event.event === 'application_warning') {
         event.operation = diagnosticOperation(event.operation);
