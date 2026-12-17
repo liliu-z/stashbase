@@ -1,7 +1,7 @@
 import { vi } from 'vite-plus/test';
 
 import type { AppDependencies } from '@/app/dependencies';
-import type { GalleryPort } from '@/features/gallery/public';
+import type { TemplatesPort } from '@/features/templates/public';
 
 import { agentCatalogPort, agentContextPort, agentSessionPort } from './agent';
 import { documentsApi } from './documents';
@@ -11,9 +11,9 @@ import { accountPort, agentRuntimePort, appearancePort, mcpAccessPort } from './
 import { folderPicker, workspaceAdapters } from './workspace';
 
 /** The shop's port. The index answers null by default, so a test that does not
- *  care about the gallery still renders the bundled snapshot rather than an
+ *  care about templates still renders the bundled snapshot rather than an
  *  empty shelf. */
-export function galleryPort(overrides: Partial<GalleryPort> = {}): GalleryPort {
+export function templatesPort(overrides: Partial<TemplatesPort> = {}): TemplatesPort {
   return {
     loadIndex: vi.fn(async () => null),
     ...overrides,
@@ -34,7 +34,7 @@ export function appDependencies(overrides: Partial<AppDependencies> = {}): AppDe
       session: agentSessionPort().port,
     },
     documents: documentsApi(),
-    gallery: galleryPort(),
+    templates: templatesPort(),
     project: { api: adapters.project, folderPicker: folderPicker(), lifecycle: adapters.lifecycle },
     preparation: { controlApi: preparationControlApi(), statusApi: preparationStatusApi() },
     retrieval: {

@@ -13,7 +13,7 @@ import { shellOperation } from './default-agent-permissions.ts';
 
 /** One fixed feature name, never a dynamic route, query, body, or file path. */
 const FEATURES = new Set(['account', 'agents', 'agent', 'project', 'upload', 'asset', 'appearance', 'attach',
-  'copy-location', 'external-files', 'file-preview', 'file-table', 'files', 'folders', 'gallery', 'github',
+  'copy-location', 'external-files', 'file-preview', 'file-table', 'files', 'folders', 'templates', 'github',
   'index-status', 'interactive-notes', 'mcp', 'preparation', 'projects', 'prompt-shortcuts', 'reveal', 'search',
   'speech', 'sync', 'terminal', 'keyword-search', 'local-components', 'turn-changes', 'updates',
   'workspace-preferences', 'scheduled-tasks']);

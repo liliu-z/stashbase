@@ -1,6 +1,6 @@
 /**
  * The window's left column: the project picker, the panel navigator, and the
- * Gallery, Settings, and account entries at its foot.
+ * Templates, Settings, and account entries at its foot.
  *
  * Every panel it can show is bound here — the file tree to its transport, the
  * chats list to the agent catalog, search to its retrieval ports — so the
@@ -69,8 +69,8 @@ export interface WorkspaceSidebarProps {
     search: FolderSearchReadiness;
   };
   navigator: SidebarNavigatorState;
-  /** Opens the Gallery over this window. The folder stays where it is. */
-  onBrowseGallery(): void;
+  /** Opens Templates over this window. The folder stays where it is. */
+  onBrowseTemplates(): void;
   /** Approves full background preparation from the Search recovery banner. */
   onContinuePreparation?: (() => void) | undefined;
   /** True while a folder-wide preparation decision is in flight. */
@@ -98,7 +98,7 @@ export function WorkspaceSidebar({
   folder,
   navigator: sidebar,
   notices,
-  onBrowseGallery,
+  onBrowseTemplates,
   onChooseAnotherFolder,
   onContinuePreparation,
   onReprocess,
@@ -324,7 +324,7 @@ export function WorkspaceSidebar({
         <SidebarFooter className="pt-0">
           {notices}
           <SidebarMenu>
-            {/* Rules bracket the foot: one sets the Gallery shelf off from the
+            {/* Rules bracket the foot: one sets the Templates shelf off from the
              *  panel above, one sets the person off from the shelf. Settings
              *  lives inside the account menu rather than as a standing row.
              *  `mx-2` on top of the footer's own p-2 insets the rule 16px,
@@ -335,7 +335,7 @@ export function WorkspaceSidebar({
              *  no padding to add to. */}
             <li className="mx-2 my-1 h-px bg-border" role="none" />
             <SidebarMenuItem>
-              <SidebarMenuButton icon={Store} onClick={onBrowseGallery}>
+              <SidebarMenuButton icon={Store} onClick={onBrowseTemplates}>
                 Templates
               </SidebarMenuButton>
             </SidebarMenuItem>

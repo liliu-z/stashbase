@@ -47,7 +47,6 @@ import { useFolderReadiness } from './composition/folder/use-folder-readiness';
 import { useFolderRefresh } from './composition/folder/use-folder-refresh';
 import { useTreeFollowsDocument } from './composition/folder/use-tree-follows-document';
 import { useTurnReview } from './composition/folder/use-turn-review';
-import { useGalleryShop } from './composition/gallery/use-gallery-shop';
 import { folderScopeUsage } from './composition/layout/folder-scope-usage';
 import { useTabMenuActions } from './composition/layout/use-tab-menu-actions';
 import { WorkspaceDialogs } from './composition/layout/workspace-dialogs';
@@ -56,6 +55,7 @@ import { workspaceNoticeSlots } from './composition/layout/workspace-notice-slot
 import { WorkspacePanes } from './composition/layout/workspace-panes';
 import { WorkspaceSidebar } from './composition/layout/workspace-sidebar';
 import { WorkspaceTitlebar } from './composition/layout/workspace-titlebar';
+import { useTemplatesShop } from './composition/templates/use-templates-shop';
 import { useAgentNotifications } from './composition/use-agent-notifications';
 import { useAgentUsage } from './composition/use-agent-usage';
 import { useAppearanceSurface } from './composition/use-appearance-surface';
@@ -237,8 +237,8 @@ function WorkspaceWindow() {
     workspaceDeps.adapters.lifecycle,
     documents ? folderPath : null,
   );
-  const gallery = useGalleryShop(
-    dependencies.gallery,
+  const templates = useTemplatesShop(
+    dependencies.templates,
     (mod) => entry.createWithModules([mod.id], mod.name),
     entry.isPending,
     activeFolder?.path ?? null,
@@ -291,9 +291,9 @@ function WorkspaceWindow() {
       <WorkspaceLayout
         dialogs={
           <>
-            {gallery.surfaces}
+            {templates.surfaces}
             <CreateProjectDialog
-              modules={gallery.modules}
+              modules={templates.modules}
               onClose={entry.createDialog.close}
               open={entry.createDialog.open}
               request={entry.createDialog.request}
@@ -386,7 +386,7 @@ function WorkspaceWindow() {
             }}
             navigator={chrome.navigator}
             notices={notices.corner}
-            onBrowseGallery={gallery.browse}
+            onBrowseTemplates={templates.browse}
             onChooseAnotherFolder={scopeUsage.chooseAnotherFolder}
             onContinuePreparation={
               folderPath ? () => void preparation.continuePreparation(folderPath) : undefined
@@ -426,7 +426,7 @@ function WorkspaceWindow() {
         welcome={
           <ProjectWelcome
             {...dependencies.project}
-            gallery={gallery.band}
+            templates={templates.band}
             entry={entry}
             isRestoringSession={session.status.kind === 'restoring'}
             revealLabel={dependencies.workspace.revealLabel}

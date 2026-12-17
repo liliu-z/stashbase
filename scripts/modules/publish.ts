@@ -1,6 +1,6 @@
 /**
  * Packs validated `modules/` and publishes immutable module archives, hashed
- * covers, and the final `gallery.json` index to Cloudflare R2 (`assets.stashbase.ai`).
+ * covers, and the final `modules.json` index to Cloudflare R2 (`assets.stashbase.ai`).
  */
 import crypto from 'node:crypto';
 import fs from 'node:fs';

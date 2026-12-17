@@ -309,10 +309,10 @@ describe('project welcome', () => {
     expect(openFolder).toHaveBeenCalledTimes(2);
   });
 
-  it('renders the Gallery band it is handed and stands without one', async () => {
+  it('renders the Templates band it is handed and stands without one', async () => {
     const withBand = renderWelcome({
       api: { load: vi.fn(async () => emptyProject) },
-      gallery: <p>Widget Handbook</p>,
+      templates: <p>Widget Handbook</p>,
     });
 
     expect(

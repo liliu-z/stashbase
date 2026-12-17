@@ -54,7 +54,7 @@ import { mountInternalShutdownRoute } from './routes/internal-shutdown.ts';
 import { mountInternalPowerLifecycleRoute } from './routes/internal-power-lifecycle.ts';
 import { powerLifecycle, startPowerWakeMonitor } from './power-lifecycle.ts';
 import { mount as mountProjectRoutes } from './routes/project.ts';
-import { mount as mountGalleryRoutes } from './routes/gallery.ts';
+import { mount as mountTemplatesRoutes } from './routes/templates.ts';
 import { mount as mountTelemetryRoutes } from './routes/telemetry.ts';
 import { flushAllPreparationWavesOnShutdown } from './preparation-diagnostics.ts';
 import { telemetry } from './telemetry.ts';
@@ -264,8 +264,8 @@ mountProjectRoutes(app);
 // External files are read by grant token, never by a project path, so the
 // project gate below (whose `/asset` prefix they share) does not apply.
 mountExternalFileRoutes(app, { registrationToken: externalFileRegistrationToken() });
-// Gallery browsing works before any folder is open too.
-mountGalleryRoutes(app);
+// Templates browsing works before any folder is open too.
+mountTemplatesRoutes(app);
 
 // Route-prefix gate: every API path under these roots needs an open
 // folder. Centralises the NO_FOLDER 412 response so individual handlers

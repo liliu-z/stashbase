@@ -21,9 +21,9 @@ import {
 import { windowsFileNameProblem } from './folder-relative-path.ts';
 import {
   allowedModuleArchiveUrl,
-  loadGalleryIndex,
+  loadTemplatesIndex,
   resolveLocalModulesDir,
-} from './gallery-catalog.ts';
+} from './template-catalog.ts';
 
 const MODULE_ARCHIVE_LIMITS = {
   downloadBytes: 5 * 1024 * 1024,
@@ -460,21 +460,21 @@ export async function acquireProjectModules(
     );
   }
 
-  const initial = await loadGalleryIndex({ signal });
+  const initial = await loadTemplatesIndex({ signal });
   if (!initial.ok) {
     throw new ModuleAcquisitionError('Could not load the module catalog.', 'MODULE_DOWNLOAD_FAILED', 502);
   }
   let modulesIndex = initial.index.modules;
   const missingFromCache = moduleIds.some((id) => !modulesIndex.some((m) => m.id === id));
   if (missingFromCache) {
-    const refreshed = await loadGalleryIndex({ forceRefresh: true, signal });
+    const refreshed = await loadTemplatesIndex({ forceRefresh: true, signal });
     if (refreshed.ok) modulesIndex = refreshed.index.modules;
   }
 
   const resolved = moduleIds.map((id) => {
     const entry = modulesIndex.find((m) => m.id === id);
     if (!entry) {
-      throw new ModuleAcquisitionError(`Module "${id}" is no longer available in the Gallery.`, 'UNKNOWN_MODULE', 404);
+      throw new ModuleAcquisitionError(`Module "${id}" is no longer available in Templates.`, 'UNKNOWN_MODULE', 404);
     }
     if (!entry.archive) {
       throw new ModuleAcquisitionError(`Module "${id}" does not have a downloadable archive.`, 'MODULE_DOWNLOAD_FAILED', 502);
@@ -578,7 +578,7 @@ export async function acquireBaseTemplate(
   try {
     const budget = AbortSignal.timeout(BASE_TEMPLATE_TIMEOUT_MS);
     const combined = AbortSignal.any([signal, budget]);
-    const catalog = await loadGalleryIndex({ signal: combined });
+    const catalog = await loadTemplatesIndex({ signal: combined });
     if (!catalog.ok || !catalog.index.base?.archive) return null;
     return await stageBaseTemplateFromArchiveUrl(catalog.index.base.archive, targetDir, signal, request);
   } catch {

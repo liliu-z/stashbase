@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { stageBaseTemplateFromArchiveUrl, stageModuleFromArchiveUrl } from '../../server/module-archive.ts';
-import { galleryIndexSchema } from '../../shared/protocols/http/gallery.ts';
+import { templateIndexSchema } from '../../shared/protocols/http/templates.ts';
 import { checkModulesDirectory } from './check.ts';
 import { packModules } from './pack.ts';
 
@@ -36,10 +36,10 @@ test('checkModulesDirectory validates the repository modules and packModules emi
   cdnApp.use(express.static(outDir));
   const cdn = await listen(cdnApp);
   const cdnBase = `http://127.0.0.1:${cdn.port}`;
-  process.env.STASHBASE_GALLERY_INDEX_URL = `${cdnBase}/modules.json`;
+  process.env.STASHBASE_TEMPLATES_INDEX_URL = `${cdnBase}/modules.json`;
 
   t.after(async () => {
-    delete process.env.STASHBASE_GALLERY_INDEX_URL;
+    delete process.env.STASHBASE_TEMPLATES_INDEX_URL;
     await new Promise<void>((resolve) => cdn.server.close(() => resolve()));
     await fs.rm(outDir, { recursive: true, force: true });
     await fs.rm(stageDir, { recursive: true, force: true });
@@ -51,7 +51,7 @@ test('checkModulesDirectory validates the repository modules and packModules emi
     cdnBaseUrl: cdnBase,
   });
 
-  const parsedIndex = galleryIndexSchema.safeParse(packed);
+  const parsedIndex = templateIndexSchema.safeParse(packed);
   assert.equal(parsedIndex.success, true);
   assert.ok(packed.base?.archive, 'packed index should include _base archive');
 

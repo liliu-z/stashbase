@@ -109,7 +109,7 @@ export interface AppConfigFile {
    *  run went. The tasks themselves live in the project's `.schedules.json`;
    *  `scheduled-tasks.ts` owns this record's shape. */
   scheduledTasks?: Array<{ scope: string; tasks?: Record<string, unknown> }>;
-  /** The directory the last Gallery or GitHub copy was created in, where the
+  /** The directory the last template or GitHub copy was created in, where the
    * next one starts. A memory rather than a preference: losing it only
    * returns the next copy to the folder home. */
   lastCopyLocation?: string;

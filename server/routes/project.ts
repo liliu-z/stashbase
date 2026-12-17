@@ -123,7 +123,7 @@ export function mount(app: express.Express): void {
     try {
       const created = await createStarterProject({ ...request.data, signal: controller.signal });
       for (const moduleId of created.modules) {
-        record({ event: 'gallery_download_completed', template_id: moduleId, operation_id: randomUUID() });
+        record({ event: 'template_download_completed', template_id: moduleId, operation_id: randomUUID() });
       }
       if (!res.destroyed) {
         res.json({ path: created.path });
@@ -225,7 +225,7 @@ export function mount(app: express.Express): void {
     }
   });
 
-  // Where a new project or Gallery copy starts: the last copy's location while it
+  // Where a new project or template copy starts: the last copy's location while it
   // is still a directory, so a reader who keeps projects elsewhere is not
   // sent back to the folder home each time.
   app.get('/api/copy-location', async (_req, res) => {

@@ -7,7 +7,7 @@ export function validHttpRequestId(value: unknown): value is string {
 }
 
 const FEATURES = new Set(['account', 'agents', 'agent', 'project', 'upload', 'appearance', 'attach',
-  'files', 'folders', 'gallery', 'index-status', 'mcp', 'projects', 'search', 'sync',
+  'files', 'folders', 'templates', 'index-status', 'mcp', 'projects', 'search', 'sync',
   'terminal', 'keyword-search', 'local-components', 'turn-changes', 'updates', 'workspace-preferences',
   'prompt-shortcuts', 'scheduled-tasks', 'telemetry', 'log', 'health']);
 

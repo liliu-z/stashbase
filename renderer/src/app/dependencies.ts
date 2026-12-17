@@ -26,7 +26,6 @@ import {
   type ScheduledTasksPort,
 } from '@/features/agent/public';
 import { createDocumentAdapters, type DocumentAdapters } from '@/features/documents/public';
-import { createGalleryIndexAdapter, type GalleryPort } from '@/features/gallery/public';
 import {
   createPreparationControlAdapter,
   createPreparationStatusAdapter,
@@ -56,6 +55,7 @@ import {
   type SystemTextPort,
   type McpAccessPort,
 } from '@/features/settings/public';
+import { createTemplatesIndexAdapter, type TemplatesPort } from '@/features/templates/public';
 import { createUpdatesAdapter, type UpdatesPort } from '@/features/updates/public';
 import {
   createWorkspaceAdapters,
@@ -113,7 +113,7 @@ export interface AppDependencies {
     openExternal(href: string): Promise<boolean>;
   };
   /** The shop, and the whole take-this-copy action it does not own itself. */
-  gallery: GalleryPort;
+  templates: TemplatesPort;
   project: ProjectChrome;
   preparation: {
     controlApi: PreparationControlPort;
@@ -190,7 +190,7 @@ export function createDependencies(): AppDependencies {
       createId: () => globalThis.crypto.randomUUID(),
       openExternal: externalNavigation.open,
     },
-    gallery: createGalleryIndexAdapter(http, bridge.runtime.serverOrigin),
+    templates: createTemplatesIndexAdapter(http, bridge.runtime.serverOrigin),
     project: {
       api: workspace.project,
       folderPicker: createFolderPicker(bridge.project, reportError),

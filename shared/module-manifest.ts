@@ -164,7 +164,7 @@ export function compareModuleOrder(
   return rankA - rankB || a.id.localeCompare(b.id);
 }
 
-/** Files inside a module source folder that belong to packaging/Gallery only
+/** Files inside a module source folder that belong to packaging/Templates only
  *  and must never be copied into the user's created project folder. */
 export function isPackagingOnlyModuleFile(relativePath: string): boolean {
   const normalized = relativePath.replace(/\\/g, '/').replace(/^\/+/, '');

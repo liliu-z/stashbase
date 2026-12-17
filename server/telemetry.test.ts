@@ -1546,20 +1546,20 @@ test('a refused context request carries only its explicitly supplied turn ID', a
   } finally { f.service.close(); server.closeAllConnections(); server.close(); }
 });
 
-test('Gallery counters retain operation identity through restart, omit private metadata, and obey opt-out', async () => {
+test('template download counters retain operation identity through restart, omit private metadata, and obey opt-out', async () => {
   const f = fixture();
   f.service.close();
   const requests: Array<{ url: string; body: unknown }> = [];
-  const event = { event: 'gallery_download_completed' as const, template_id: 'resume-builder', operation_id: '11111111-1111-4111-8111-111111111111' };
+  const event = { event: 'template_download_completed' as const, template_id: 'resume-builder', operation_id: '11111111-1111-4111-8111-111111111111' };
   const service = createTelemetry({ ...f.options, fetch: async (url, init) => {
     requests.push({ url: String(url), body: JSON.parse(String(init?.body)) });
-    return new Response(null, { status: String(url).includes('/gallery/') ? 503 : 200 });
+    return new Response(null, { status: String(url).includes('/templates/') ? 503 : 200 });
   } });
   service.capture(event);
   service.capture({ event: 'app_opened' });
   await service.flush();
   assert.equal(requests.length, 2, 'a counter outage must not block ordinary analytics');
-  assert.deepEqual(requests[0], { url: 'https://api.stashbase.ai/v1/gallery/downloads', body: { templateId: event.template_id, operationId: event.operation_id } });
+  assert.deepEqual(requests[0], { url: 'https://api.stashbase.ai/v1/templates/downloads', body: { templateId: event.template_id, operationId: event.operation_id } });
   assert.equal(f.config().telemetry?.queue?.length, 1);
   service.close();
   const resumed = createTelemetry({ ...f.options, fetch: async (url, init) => {
@@ -1576,12 +1576,12 @@ test('Gallery counters retain operation identity through restart, omit private m
   resumed.close();
 });
 
-test('an unlisted Gallery report retries without blocking current templates or analytics', async () => {
+test('an unlisted template download report retries without blocking current templates or analytics', async () => {
   const f = fixture();
   f.service.close();
   const requests: Array<Record<string, any>> = [];
   let listed = false;
-  const retired = { event: 'gallery_download_completed' as const, template_id: 'retired-template', operation_id: '11111111-1111-4111-8111-111111111111' };
+  const retired = { event: 'template_download_completed' as const, template_id: 'retired-template', operation_id: '11111111-1111-4111-8111-111111111111' };
   const current = { ...retired, template_id: 'resume-builder', operation_id: '22222222-2222-4222-8222-222222222222' };
   const service = createTelemetry({ ...f.options, fetch: async (_url, init) => {
     const body = JSON.parse(String(init?.body));
@@ -1607,7 +1607,7 @@ test('an unlisted Gallery report retries without blocking current templates or a
   } finally { service.close(); }
 });
 
-test('a Gallery service outage defers the destination without probing every queued download', async () => {
+test('a template download service outage defers the destination without probing every queued download', async () => {
   const f = fixture();
   f.service.close();
   const requests: string[] = [];
@@ -1617,8 +1617,8 @@ test('a Gallery service outage defers the destination without probing every queu
     return Response.json({ code: 'service_unavailable' }, { status: body.templateId ? 503 : 200 });
   } });
   try {
-    service.capture({ event: 'gallery_download_completed', template_id: 'resume-builder', operation_id: '11111111-1111-4111-8111-111111111111' });
-    service.capture({ event: 'gallery_download_completed', template_id: 'software-architect', operation_id: '22222222-2222-4222-8222-222222222222' });
+    service.capture({ event: 'template_download_completed', template_id: 'resume-builder', operation_id: '11111111-1111-4111-8111-111111111111' });
+    service.capture({ event: 'template_download_completed', template_id: 'software-architect', operation_id: '22222222-2222-4222-8222-222222222222' });
     service.capture({ event: 'app_opened' });
     await service.flush();
     assert.deepEqual(requests, ['resume-builder', 'analytics']);

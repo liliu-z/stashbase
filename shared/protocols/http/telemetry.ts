@@ -206,7 +206,7 @@ export const telemetryEventSchema = z.discriminatedUnion('event', [
   z.object({ event: z.literal('billing_portal_result'), ...correlation, outcome: z.enum(['success', 'failed']) }).strict(),
   z.object({ event: z.literal('subscription_observed'), plan: z.enum(['free', 'plus', 'pro', 'other']),
     paid: z.boolean(), cancel_at_period_end: z.boolean() }).strict(),
-  z.object({ event: z.literal('gallery_download_completed'),
+  z.object({ event: z.literal('template_download_completed'),
     template_id: z.string().min(1).max(200).regex(/^[a-z0-9][a-z0-9-]*$/),
     operation_id: z.string().uuid(),
   }).strict(),

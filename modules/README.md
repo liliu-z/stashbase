@@ -24,7 +24,7 @@ my-project/
 ```
 
 - **Two-tier context:** Shared background and general style belong in the project's top-level `context/me.md` (and any other reference notes in `context/`). Module-specific rules, audience, and material live inside `<dir>/context/` and take precedence for that module's work.
-- **Pure user files:** `module.json` and `cover.png` are used for Gallery display and assembly only—they are not copied into the user's project.
+- **Pure user files:** `module.json` and `cover.png` are used for Templates display and assembly only—they are not copied into the user's project.
 
 ## Shared Starter Shell (`modules/_base/`)
 
@@ -42,9 +42,9 @@ Each module lives at `modules/<id>/`:
 
 | File | Required | Purpose |
 |---|---|---|
-| `module.json` | Yes | Manifest describing the module for Gallery and project assembly |
+| `module.json` | Yes | Manifest describing the module for Templates and project assembly |
 | `AGENTS.md` | Yes | Agent rules and workflow routing for this module |
-| `cover.png` (or `.webp`/`.jpg`) | Recommended | 16:9 Gallery cover image (≤ 512 KB, not copied to user projects) |
+| `cover.png` (or `.webp`/`.jpg`) | Recommended | 16:9 Templates cover image (≤ 512 KB, not copied to user projects) |
 | `workflows/setup.md` | Optional | Module-specific setup questions (skip general identity already in `context/me.md`) |
 | `index.html` | Optional | Local module dashboard (include a link back to `../index.html`) |
 | `context/`, `workflows/`, etc. | Optional | Ordinary Markdown folders for this module's work |
@@ -96,7 +96,7 @@ Because root `AGENTS.md` links each module with `@<dir>/AGENTS.md`, runtimes lik
 # Validate all modules against the schema and guardrails
 pnpm check:modules
 
-# Run StashBase locally pointing Gallery & Create Project at your local modules/
+# Run StashBase locally pointing Templates & Create Project at your local modules/
 STASHBASE_LOCAL_MODULES_DIR="$PWD/modules" pnpm dev
 ```
 

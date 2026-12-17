@@ -18,7 +18,7 @@ import {
 import { finishTelemetryTurn, recordTelemetryToolResult, type TurnObservation } from './telemetry-turns.ts';
 import destination from '../shared/telemetry-destination.json' with { type: 'json' };
 import { hostedUsageFetch } from './hosted-auth-transport.ts';
-import { GALLERY_DOWNLOAD_API_URL, usageBatchUrl } from '../shared/hosted-auth-network.ts';
+import { TEMPLATE_DOWNLOAD_API_URL, usageBatchUrl } from '../shared/hosted-auth-network.ts';
 import packageInfo from '../package.json' with { type: 'json' };
 export type { TelemetryState } from './telemetry-state.ts';
 
@@ -183,16 +183,16 @@ export function createTelemetry(options: {
     }
     return JSON.stringify(payload);
   };
-  const send = async (batch: string[], controller: AbortController, gallery = false): Promise<'delivered' | 'rejected' | 'transport_failed' | 'event_deferred'> => {
+  const send = async (batch: string[], controller: AbortController, templateDownload = false): Promise<'delivered' | 'rejected' | 'transport_failed' | 'event_deferred'> => {
     const timeout = setTimeout(() => controller.abort(), DELIVERY_TIMEOUT);
     timeout.unref();
     try {
-      const response = await sendFetch(gallery ? GALLERY_DOWNLOAD_API_URL : `${options.host.replace(/\/$/, '')}/batch/`, {
+      const response = await sendFetch(templateDownload ? TEMPLATE_DOWNLOAD_API_URL : `${options.host.replace(/\/$/, '')}/batch/`, {
         method: 'POST', redirect: 'error', signal: controller.signal,
         headers: { 'Content-Type': 'application/json' },
-        body: gallery ? batch[0] : `{"api_key":${JSON.stringify(options.projectToken)},"historical_migration":false,"batch":[${batch.join(',')}]}`,
+        body: templateDownload ? batch[0] : `{"api_key":${JSON.stringify(options.projectToken)},"historical_migration":false,"batch":[${batch.join(',')}]}`,
       });
-      if (gallery && response.status === 503 && response.body) {
+      if (templateDownload && response.status === 503 && response.body) {
         // Only an explicit per-template refusal may bypass the failed record.
         // Generic outages still defer the destination, bounding failed requests.
         const reader = response.body.getReader();
@@ -207,7 +207,9 @@ export function createTelemetry(options: {
             chunks.push(part.value);
           }
           const error = JSON.parse(Buffer.concat(chunks).toString('utf8'));
-          return error?.code === 'gallery_template_unavailable' ? 'event_deferred' : 'transport_failed';
+          // `stashbase-api` currently returns `gallery_template_unavailable` for unlisted IDs.
+          return error?.code === 'gallery_template_unavailable' || error?.code === 'template_unavailable'
+            ? 'event_deferred' : 'transport_failed';
         } catch { return 'transport_failed'; }
         finally { await reader.cancel().catch(() => {}); }
       }
@@ -216,7 +218,7 @@ export function createTelemetry(options: {
       // rate limits and service failures retain the same UUID and timestamp.
       if (response.ok) return 'delivered';
       // A desktop can arrive before the hosted counter deployment.
-      if (gallery && response.status === 404) return 'transport_failed';
+      if (templateDownload && response.status === 404) return 'transport_failed';
       return response.status >= 400 && response.status < 500 && response.status !== 408 && response.status !== 429
         ? 'rejected' : 'transport_failed';
     } finally { clearTimeout(timeout); }
@@ -243,14 +245,14 @@ export function createTelemetry(options: {
       const uuids = new Set<string>();
       const batch: string[] = [];
       let bytes = 0;
-      const ready = state.queue.filter(item => !deferredEvents.has(item.uuid) && !deferred.has(item.event.event === 'gallery_download_completed'));
+      const ready = state.queue.filter(item => !deferredEvents.has(item.uuid) && !deferred.has(item.event.event === 'template_download_completed'));
       if (!ready.length) return;
-      const gallery = ready[0]!.event.event === 'gallery_download_completed';
+      const templateDownload = ready[0]!.event.event === 'template_download_completed';
       for (const queued of ready) {
-        const download = queued.event.event === 'gallery_download_completed';
-        if (download !== gallery || (gallery && batch.length)) break;
+        const download = queued.event.event === 'template_download_completed';
+        if (download !== templateDownload || (templateDownload && batch.length)) break;
         // Public counters receive no analytics identity, paths or account metadata.
-        const body = queued.event.event === 'gallery_download_completed'
+        const body = queued.event.event === 'template_download_completed'
           ? JSON.stringify({ templateId: queued.event.template_id, operationId: queued.event.operation_id })
           : outbound(queued);
         if (batch.length && (batch.length >= (isolate ? 1 : BATCH_EVENTS) || bytes + body.length > BATCH_BYTES)) break;
@@ -261,7 +263,7 @@ export function createTelemetry(options: {
       const controller = new AbortController();
       pending = controller;
       let result: Awaited<ReturnType<typeof send>> = 'transport_failed';
-      try { result = await send(batch, controller, gallery); } catch { /* bounded retry below */ }
+      try { result = await send(batch, controller, templateDownload); } catch { /* bounded retry below */ }
       if (capturedGeneration !== generation || !allowed()) return;
       pending = null;
       // Nothing is dropped yet: resend the batch singly to find the refused events.
@@ -287,7 +289,7 @@ export function createTelemetry(options: {
         schedule();
         continue;
       }
-      if (result === 'transport_failed') { deferred.add(gallery); schedule(); continue; }
+      if (result === 'transport_failed') { deferred.add(templateDownload); schedule(); continue; }
       if (isolate) isolate--;
       retryDelay = 1000;
     }

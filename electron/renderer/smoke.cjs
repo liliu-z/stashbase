@@ -17,7 +17,7 @@ const {
   secureApplicationWindow,
 } = require('../window-security.cjs');
 const { installRequestAuthorization } = require('./requests.cjs');
-const { serveGalleryFixture, checkGalleryImages } = require('./gallery-smoke.cjs');
+const { serveTemplatesFixture, checkTemplateImages } = require('./templates-smoke.cjs');
 const { serveDocumentImageFixture, checkDocumentImage } = require('./document-image-smoke.cjs');
 
 const smokeRoot = process.env.STASHBASE_SMOKE_ROOT;
@@ -47,7 +47,7 @@ app
         response.end();
         return;
       }
-      if (serveGalleryFixture(request, response)) return;
+      if (serveTemplatesFixture(request, response)) return;
       if (serveDocumentImageFixture(request, response)) return;
       response.setHeader('Content-Type', 'application/json');
       receivedProjectRequest = {
@@ -398,8 +398,8 @@ app
     });
     assert.equal(activeFolders.get(window), null);
 
-    phase = 'Gallery image loading';
-    await checkGalleryImages(window, serverOrigin);
+    phase = 'Templates image loading';
+    await checkTemplateImages(window, serverOrigin);
 
     phase = 'project image loading';
     await checkDocumentImage(window, serverOrigin);

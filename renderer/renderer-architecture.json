@@ -9,7 +9,7 @@
       "productArea": "Documents"
     },
     {
-      "name": "gallery",
+      "name": "templates",
       "productArea": "Workspace / Agent Panel"
     },
     {
@@ -67,7 +67,7 @@
     "shared/protocols/http/account.ts",
     "shared/protocols/http/external-files.ts",
     "shared/protocols/http/files.ts",
-    "shared/protocols/http/gallery.ts",
+    "shared/protocols/http/templates.ts",
     "shared/protocols/http/index-status.ts",
     "shared/protocols/http/project.ts",
     "shared/protocols/http/referrals.ts",

@@ -30,7 +30,7 @@ const CREATE_REFUSALS: Readonly<Record<ProjectCreateErrorCode, string>> = {
   MODULE_DOWNLOAD_FAILED:
     'A selected module could not be downloaded. Check your connection or create the project without modules.',
   UNKNOWN_MODULE:
-    'One of the selected modules is no longer in the Gallery. Refresh and choose another module.',
+    'One of the selected modules is no longer in Templates. Refresh and choose another module.',
 };
 
 export function createProjectCreationAdapter(client: HttpClient): CreateProjectPort {

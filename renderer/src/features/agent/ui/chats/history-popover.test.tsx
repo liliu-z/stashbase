@@ -36,10 +36,10 @@ function renderPopover() {
     {
       agent: 'codex' as const,
       hasContent: true,
-      id: 'gallery',
+      id: 'templates',
       lastModified: now - 50 * HOUR,
       scope: SCOPE,
-      title: 'Refine Gallery subtitle',
+      title: 'Refine Templates subtitle',
     },
   ];
   const runtime = createAgentWorkspaceRuntime({
@@ -120,7 +120,7 @@ describe('ChatHistoryPopover', () => {
     await user.click(screen.getByRole('button', { name: 'Chat history' }));
     const search = await screen.findByRole('combobox', { name: 'Search chat titles' });
     await waitFor(() => expect(search).toBe(document.activeElement));
-    await screen.findByRole('option', { name: 'Refine Gallery subtitle, Codex, 2d' });
+    await screen.findByRole('option', { name: 'Refine Templates subtitle, Codex, 2d' });
     await user.keyboard('{ArrowDown}{Enter}');
 
     expect(restore).toHaveBeenCalledWith(entries[1]);
@@ -137,10 +137,10 @@ describe('ChatHistoryPopover', () => {
       await screen.findByRole('option', { name: 'Planning notes, Codex, 22h' }),
     ).not.toBeNull();
     expect(
-      screen.getByRole('option', { name: 'Refine Gallery subtitle, Codex, 2d' }),
+      screen.getByRole('option', { name: 'Refine Templates subtitle, Codex, 2d' }),
     ).not.toBeNull();
 
-    await user.keyboard('gallery');
+    await user.keyboard('templates');
     await waitFor(() => expect(screen.getAllByRole('option')).toHaveLength(1));
     await user.keyboard('{Enter}');
 

@@ -6,7 +6,7 @@ on:
       - 'modules/**'
       - 'scripts/modules/**'
       - 'shared/module-manifest.ts'
-      - 'shared/protocols/http/gallery.ts'
+      - 'shared/protocols/http/templates.ts'
 
 permissions:
   contents: read

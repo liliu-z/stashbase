@@ -1,5 +1,5 @@
 /** What a window shows before any folder is open: the project's recent
- *  folders, the three ways to add one, and the Gallery band the caller
+ *  folders, the three ways to add one, and the Templates band the caller
  *  composes in. */
 import { useQuery } from '@tanstack/react-query';
 import { ChevronRight, FolderOpen, LoaderCircle, Plus } from 'lucide-react';
@@ -31,9 +31,9 @@ import { RemoveFolderDialog } from './remove-folder-dialog';
 export interface ProjectWelcomeProps {
   api: ProjectRegistryPort;
   entry: ProjectEntry;
-  /** The Gallery band. Composed rather than owned here: the shop is its own
+  /** The Templates band. Composed rather than owned here: the shop is its own
    *  feature, and this screen is only one of the two ways in. */
-  gallery?: ReactNode;
+  templates?: ReactNode;
   isRestoringSession?: boolean;
   lifecycle: ProjectLifecyclePort;
   /** Platform label for revealing a folder in the file manager. */
@@ -58,7 +58,7 @@ function NewProjectIllustration() {
 export function ProjectWelcome({
   api,
   entry: folders,
-  gallery,
+  templates,
   isRestoringSession = false,
   lifecycle,
   revealLabel = 'Show in file manager',
@@ -223,7 +223,7 @@ export function ProjectWelcome({
               )}
             </section>
 
-            {gallery && (
+            {templates && (
               <section className="mt-9 w-full max-w-5xl">
                 <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5">
                   <h2 className="text-subtitle font-medium text-foreground">Templates</h2>
@@ -231,7 +231,7 @@ export function ProjectWelcome({
                     Use one or more in a project.
                   </p>
                 </div>
-                <div className="mt-3.5">{gallery}</div>
+                <div className="mt-3.5">{templates}</div>
               </section>
             )}
           </main>

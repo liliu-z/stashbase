@@ -10,7 +10,7 @@ interface ShapeClasses {
   mergedBg: string;
   container: string;
   /** A large surface the reader looks AT rather than through: the welcome
-   *  cards, a Gallery tile, the pane card, a dialog, the composer. It is a
+   *  cards, a Templates tile, the pane card, a dialog, the composer. It is a
    *  separate role from `container` because radius does not scale with
    *  importance, it scales with the box: `container` also dresses a 40px
    *  viewer toolbar and a 28px segmented track, and a card-sized radius on

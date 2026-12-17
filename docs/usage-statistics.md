@@ -2,8 +2,8 @@
 
 Packaged desktop builds and source runs (including `pnpm dev` and `pnpm start`)
 send product activity and detailed error diagnostics to
-PostHog by default. Successful Gallery copies also send anonymous completion
-reports to StashBase's download counter (see [Gallery download counts](#gallery-download-counts)).
+PostHog by default. Successful template copies also send anonymous completion
+reports to StashBase's download counter (see [Template download counts](#template-download-counts)).
 **Settings → General → Privacy → Share usage statistics** controls all three. All features remain available when collection is off. Automated
 tests, explicitly suppressed runs and builds without a destination do not send. Website activity is outside
 this desktop collection.
@@ -674,9 +674,9 @@ exited. Windows does not report process-group presence as if it were observed.
 Neither fact alone establishes the cause of a slow close. Returning activity,
 editing, and the next successful Agent turn remain separate measures of recovery.
 
-## Gallery download counts
+## Template download counts
 
-`gallery_download_completed` is a host-only fact: a Gallery copy's files have
+`template_download_completed` is a host-only fact: a template copy's files have
 been published and its project registered. `template_id` is the stable catalog
 ID and `operation_id` is the import receipt UUID. Recovery of the same receipt
 never creates another completion. Window-entry failure does not undo a copy;
@@ -698,5 +698,5 @@ unless explicitly suppressed. They exclude older clients and disabled collection
 queue refusal, expiry, a crash before capture, and templates withdrawn before
 queued delivery can also leave gaps. Reports are anonymous client assertions,
 not independently attested downloads, people or subsequent template usage.
-The public count endpoint is available for later Gallery/website display; this
+The public count endpoint is available for later Templates/website display; this
 change does not add a card badge or modify the static catalog publication.

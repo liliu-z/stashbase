@@ -20,7 +20,7 @@ export interface PackModulesOptions {
   readonly sourceBaseUrl?: string;
 }
 
-export interface PackedGalleryIndex {
+export interface PackedTemplatesIndex {
   readonly base?: {
     readonly archive: string;
   };
@@ -61,7 +61,7 @@ async function packTarGz(sourceDir: string, files: readonly string[], archivesDi
   return archiveName;
 }
 
-export async function packModules(options: PackModulesOptions): Promise<PackedGalleryIndex> {
+export async function packModules(options: PackModulesOptions): Promise<PackedTemplatesIndex> {
   const { base, modules, errors } = checkModulesDirectory(options.modulesRoot);
   if (errors.length > 0) {
     throw new Error(`Module validation failed:\n${errors.map((e) => `  - ${e}`).join('\n')}`);
@@ -76,13 +76,13 @@ export async function packModules(options: PackModulesOptions): Promise<PackedGa
   fs.mkdirSync(archivesDir, { recursive: true });
   fs.mkdirSync(coversDir, { recursive: true });
 
-  let packedBase: PackedGalleryIndex['base'];
+  let packedBase: PackedTemplatesIndex['base'];
   if (base) {
     const baseArchiveName = await packTarGz(base.directory, base.files, archivesDir, '_base');
     packedBase = { archive: `${cdnBase}/modules/${baseArchiveName}` };
   }
 
-  const entries: PackedGalleryIndex['modules'][number][] = [];
+  const entries: PackedTemplatesIndex['modules'][number][] = [];
 
   for (const mod of modules) {
     // Archive carries all files except cover.* (module.json stays in the archive
@@ -114,7 +114,7 @@ export async function packModules(options: PackModulesOptions): Promise<PackedGa
     });
   }
 
-  const index: PackedGalleryIndex = {
+  const index: PackedTemplatesIndex = {
     ...(packedBase ? { base: packedBase } : {}),
     modules: entries,
   };
