@@ -5,6 +5,14 @@ import { Node, parseHTML } from 'linkedom/worker';
 import { docxDeclarations, sanitizeDocxPages } from '@/contracts/html-sanitization';
 import type { DocxPreview } from '@/features/documents/application/ports';
 
+// docx-preview schedules requestAnimationFrame for VML shapes to measure
+// SVG getBBox() after paint. The worker uses a layout-free LinkeDOM tree
+// and serializes HTML immediately after renderAsync, so deferred frames
+// would only throw uncaught getBBox TypeErrors in the worker.
+function ignoreAnimationFrame(): number {
+  return 0;
+}
+
 /** This module runs in a dedicated, one-document worker. Namespace-aware XML
  * is needed for OOXML, while the detached HTML tree only serializes output.
  * Neither parser can navigate, load resources or run document scripts. */
@@ -40,7 +48,13 @@ function workerDocument() {
     setStart() {}
     setEnd() {}
   }
-  Object.assign(globalThis, { document, DOMParser, Node, Range: CommentRange });
+  Object.assign(globalThis, {
+    document,
+    DOMParser,
+    Node,
+    Range: CommentRange,
+    requestAnimationFrame: ignoreAnimationFrame,
+  });
   return document;
 }
 

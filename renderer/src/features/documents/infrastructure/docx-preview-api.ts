@@ -33,10 +33,17 @@ async function createDocxWorker(): Promise<DocxWorkerClient> {
   return new DocxPreviewWorker();
 }
 
+class DocxWorkerCrashError extends Error {
+  constructor(message?: string) {
+    super(message || 'DOCX preview worker crashed');
+  }
+}
+
 function convert(
   worker: DocxWorkerClient,
   arrayBuffer: ArrayBuffer,
   signal: AbortSignal,
+  fallbackOnly: boolean,
 ): Promise<DocxPreview> {
   return new Promise((resolve, reject) => {
     let settled = false;
@@ -81,14 +88,20 @@ function convert(
         ),
       });
     };
-    const fail = (event: ErrorEvent) =>
+    const fail = (event: ErrorEvent) => {
+      // Stop the handled worker error from also bubbling to window.onerror as
+      // a duplicate renderer/uncaught crash; createDocxPreviewAdapter reports it.
+      event.preventDefault();
       finish({
-        error: new DocxPreviewError(
-          'unavailable',
-          DOCX_PREVIEW_MESSAGES.unavailable,
-          event.message ? { cause: new Error(event.message) } : undefined,
-        ),
+        error: fallbackOnly
+          ? new DocxPreviewError(
+              'unavailable',
+              DOCX_PREVIEW_MESSAGES.unavailable,
+              event.message ? { cause: new Error(event.message) } : undefined,
+            )
+          : new DocxWorkerCrashError(event.message),
       });
+    };
     worker.addEventListener('message', receive);
     worker.addEventListener('error', fail);
     if (signal.aborted) {
@@ -96,7 +109,9 @@ function convert(
       return;
     }
     signal.addEventListener('abort', abort, { once: true });
-    worker.postMessage({ arrayBuffer }, [arrayBuffer]);
+    worker.postMessage(fallbackOnly ? { arrayBuffer, fallbackOnly: true } : { arrayBuffer }, [
+      arrayBuffer,
+    ]);
   });
 }
 
@@ -128,12 +143,22 @@ export function createDocxPreviewAdapter({
           );
         }
         const arrayBuffer = await response.arrayBuffer();
-        const worker = await createWorker();
-        if (controller.signal.aborted) {
-          worker.terminate();
-          throw controller.signal.reason;
+        const runWorker = async (buffer: ArrayBuffer, fallbackOnly: boolean) => {
+          const worker = await createWorker();
+          if (controller.signal.aborted) {
+            worker.terminate();
+            throw controller.signal.reason;
+          }
+          return await convert(worker, buffer, controller.signal, fallbackOnly);
+        };
+        try {
+          return await runWorker(arrayBuffer.slice(0), false);
+        } catch (error) {
+          if (!(error instanceof DocxWorkerCrashError) || controller.signal.aborted) throw error;
+          const fallback = await runWorker(arrayBuffer, true);
+          reportError?.(error, 'docx-preview', { severity: 'warning', reason: 'worker_fallback' });
+          return fallback;
         }
-        return await convert(worker, arrayBuffer, controller.signal);
       } catch (error) {
         if (signal.aborted) throw signal.reason ?? error;
         reportError?.(

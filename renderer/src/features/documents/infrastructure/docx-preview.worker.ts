@@ -12,25 +12,32 @@ import { layoutDocx } from './docx-layout';
  *  only as the cause behind the preview ladder's sentence. */
 type DocxWorkerResponse = { detail: string; ok: false } | (DocxPreview & { ok: true });
 
+type DocxWorkerRequest = { arrayBuffer: ArrayBuffer; fallbackOnly?: boolean };
+
 /** Module-local redeclaration of the worker's own global, so the scope is
  *  typed by what it is rather than cast away from the DOM's `Window`. */
 declare const self: DedicatedWorkerGlobalScope;
 
-async function preview(arrayBuffer: ArrayBuffer): Promise<DocxPreview> {
+async function mammothPreview(arrayBuffer: ArrayBuffer): Promise<DocxPreview> {
+  // Preserve direct reading, Find and the outline for unsupported Word layouts.
+  const result = await mammoth.convertToHtml(
+    { arrayBuffer },
+    { convertImage: mammoth.images.dataUri, styleMap: DOCX_STYLE_MAP },
+  );
+  return { html: sanitizeDocxHtml(result.value) };
+}
+
+async function preview(arrayBuffer: ArrayBuffer, fallbackOnly = false): Promise<DocxPreview> {
+  if (fallbackOnly) return mammothPreview(arrayBuffer);
   try {
     return await layoutDocx(arrayBuffer);
   } catch {
-    // Preserve direct reading, Find and the outline for unsupported Word layouts.
-    const result = await mammoth.convertToHtml(
-      { arrayBuffer },
-      { convertImage: mammoth.images.dataUri, styleMap: DOCX_STYLE_MAP },
-    );
-    return { html: sanitizeDocxHtml(result.value) };
+    return mammothPreview(arrayBuffer);
   }
 }
 
-self.addEventListener('message', (event: MessageEvent<{ arrayBuffer: ArrayBuffer }>) => {
-  void preview(event.data.arrayBuffer)
+self.addEventListener('message', (event: MessageEvent<DocxWorkerRequest>) => {
+  void preview(event.data.arrayBuffer, event.data.fallbackOnly)
     .then((result) => {
       self.postMessage({ ...result, ok: true } satisfies DocxWorkerResponse, []);
     })
