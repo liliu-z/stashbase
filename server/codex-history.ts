@@ -268,7 +268,8 @@ type RolloutToolsByTurn = Map<string, RolloutTool[]>;
  */
 function codexRolloutToolsByTurn(threadPath: string): RolloutToolsByTurn {
   const byTurn: RolloutToolsByTurn = new Map();
-  const sessionsDir = path.join(os.homedir(), '.codex', 'sessions');
+  const codexHome = process.env.CODEX_HOME || path.join(os.homedir(), '.codex');
+  const sessionsDir = path.join(codexHome, 'sessions');
   if (!threadPath || !isPathInside(threadPath, sessionsDir)) return byTurn;
 
   let lines: string[];
@@ -476,15 +477,21 @@ function stringArray(value: unknown): string[] {
 }
 
 function secondsToMillis(value: unknown): number {
-  return typeof value === 'number' ? Math.round(value * 1000) : Date.now();
+  return strictSecondsToMillis(value) ?? Date.now();
 }
 
-/** Unlike secondsToMillis, absence stays absent: a missing turn time must
- * render as "no timestamp", never as a now() invented at replay time. */
+/** Parse Codex timestamps across Unix seconds, Unix milliseconds, and ISO-8601
+ * strings so a wire-unit change never invents future years or drops dates.
+ * Absence stays absent: a missing turn time never invents `Date.now()`. */
 function strictSecondsToMillis(value: unknown): number | undefined {
-  return typeof value === 'number' && Number.isFinite(value) && value > 0
-    ? Math.round(value * 1000)
-    : undefined;
+  if (typeof value === 'number' && Number.isFinite(value) && value > 0) {
+    return value >= 1e11 ? Math.round(value) : Math.round(value * 1000);
+  }
+  if (typeof value === 'string' && value.trim()) {
+    const parsed = Date.parse(value);
+    if (Number.isFinite(parsed) && parsed > 0) return parsed;
+  }
+  return undefined;
 }
 
 export function codexHistoryActions(): import('./agent-contract.ts').AgentHistoryActions {

@@ -385,8 +385,13 @@ async function runInstallerScript(
   if (shell.kind !== 'posix') {
     fs.mkdirSync(options.tempRoot, { recursive: true, mode: 0o700 });
     scriptDir = fs.mkdtempSync(path.join(options.tempRoot, '.installer-script.'));
+    // Keep the downloaded official installer untouched in its own `.ps1` file
+    // so leading comments, `#Requires`, `[CmdletBinding(...)]`, or `param(...)`
+    // declarations never collide with bootstrap statements.
+    const upstreamFile = path.join(scriptDir, 'upstream-install.ps1');
+    fs.writeFileSync(upstreamFile, script, { mode: 0o600 });
     scriptFile = path.join(scriptDir, 'install.ps1');
-    fs.writeFileSync(scriptFile, agentPowerShellInstallerScript(script, options.bootstrap), { mode: 0o600 });
+    fs.writeFileSync(scriptFile, agentPowerShellBootstrapWrapper(upstreamFile, options.bootstrap), { mode: 0o600 });
   }
   try {
     await new Promise<void>((resolve, reject) => {
@@ -440,16 +445,13 @@ async function runInstallerScript(
   }
 }
 
-export function agentPowerShellInstallerScript(
-  installerScript: string,
+/** Generate a tiny PowerShell wrapper that applies StashBase's environment
+ * bootstrap and then invokes the unmodified downloaded installer script via
+ * `& '<path>'`. Avoids rewriting or regex-parsing upstream `.ps1` headers. */
+export function agentPowerShellBootstrapWrapper(
+  upstreamScriptPath: string,
   bootstrapLines: readonly string[],
 ): string {
-  const bootstrap = [...bootstrapLines, ''].join('\r\n');
-  // PowerShell requires `param(...)` to be the script's first statement, so
-  // the bootstrap must insert AFTER the parameter declaration.
-  const parameterBlock = installerScript.match(
-    /^(?:\uFEFF)?\s*(?:\[CmdletBinding\(\)\]\s*\r?\n)?param\([\s\S]*?\r?\n\)\s*\r?\n/,
-  )?.[0];
-  if (!parameterBlock) return bootstrap + installerScript;
-  return parameterBlock + bootstrap + installerScript.slice(parameterBlock.length);
+  const escaped = upstreamScriptPath.replace(/'/g, "''");
+  return [...bootstrapLines, `& '${escaped}'`, ''].join('\r\n');
 }

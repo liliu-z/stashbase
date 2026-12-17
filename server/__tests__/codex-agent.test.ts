@@ -2091,3 +2091,43 @@ test('Codex startup refusals retain actionable classification and invalidate ref
     assert.equal(requireSignIn.mock.callCount(), signIns);
   });
 });
+
+test('Codex forward-compatibility: preserves unknown permission keys, tolerates cancelled status, and falls back on initialize param rejection', async () => {
+  const { requestedPermissions } = await import('../codex-approval.ts');
+  const { codexTurnStatus } = await import('../codex-protocol.ts');
+  const { connectCodexAppServer } = await import('../codex-rpc-transport.ts');
+
+  assert.deepEqual(requestedPermissions({
+    permissions: { network: { enabled: true }, clipboard: { read: true }, disabled: false },
+  }), {
+    network: { enabled: true },
+    clipboard: { read: true },
+  });
+  assert.equal(codexTurnStatus('cancelled'), 'interrupted');
+  assert.equal(codexTurnStatus('canceled'), 'interrupted');
+  assert.equal(codexTurnStatus('error'), 'failed');
+
+  // Verify initialize retries with minimal payload if experimental capability fields are rejected.
+  const proc = new FakeCodexProcess();
+  const seenParams: Array<Record<string, unknown>> = [];
+  proc.stdin.on('data', (chunk: Buffer) => {
+    for (const line of chunk.toString('utf8').split('\n')) {
+      if (!line.trim()) continue;
+      const msg = JSON.parse(line) as { jsonrpc?: string; id: number; method: string; params: Record<string, unknown> };
+      assert.equal(msg.jsonrpc, '2.0');
+      seenParams.push(msg.params);
+      if (seenParams.length === 1) {
+        proc.stdout.write(`${JSON.stringify({ id: msg.id, error: { code: -32602, message: 'unknown field `requestAttestation`' } })}\n`);
+      } else {
+        proc.stdout.write(`${JSON.stringify({ id: msg.id, result: { userAgent: 'codex/next' } })}\n`);
+      }
+    }
+  });
+  const connection = connectCodexAppServer(proc as unknown as ChildProcessWithoutNullStreams);
+  const initialized = await connection.initialize();
+  assert.deepEqual(initialized, { userAgent: 'codex/next' });
+  assert.equal(seenParams.length, 2);
+  assert.equal('requestAttestation' in (seenParams[0]?.capabilities as Record<string, unknown>), true);
+  assert.deepEqual(seenParams[1]?.capabilities, { experimentalApi: true });
+  connection.close();
+});

@@ -84,13 +84,16 @@ export function claudeNativePermissionMode(mode: AgentAccessMode): PermissionMod
 }
 
 /** Map a native SDK permissionMode report back into StashBase's two modes.
- * When Claude falls back from native `auto` to `default` or `acceptEdits`
- * (for example on an account without Anthropic's classifier), StashBase stays
- * in `auto` and applies its own local rules + per-chat memory in `canUseTool`. */
-export function claudeAccessModeFromNative(nativeMode: string): AgentAccessMode | null {
+ * Known interactive/restricted modes (`auto`, `acceptEdits`, `default`, `plan`,
+ * `dontAsk`) and any future unrecognized mode degrade conservatively to `auto`
+ * so a CLI upgrade never terminates an active chat. */
+export function claudeAccessModeFromNative(nativeMode: string): AgentAccessMode {
   if (nativeMode === 'bypassPermissions') return 'turbo';
-  if (nativeMode === 'auto' || nativeMode === 'acceptEdits' || nativeMode === 'default') return 'auto';
-  return null;
+  if (nativeMode !== 'auto' && nativeMode !== 'acceptEdits' && nativeMode !== 'default'
+      && nativeMode !== 'plan' && nativeMode !== 'dontAsk') {
+    log.warn(`Claude reported unrecognized permissionMode "${nativeMode}"; degrading to Auto.`);
+  }
+  return 'auto';
 }
 
 export function claudeModeLabel(mode: AgentAccessMode): string {

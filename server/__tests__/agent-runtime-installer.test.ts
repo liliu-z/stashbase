@@ -19,7 +19,7 @@ import {
   nativeAgentAuthState,
 } from '../agent-auth-flow.ts';
 import {
-  agentPowerShellInstallerScript,
+  agentPowerShellBootstrapWrapper,
   CLAUDE_PS1_BOOTSTRAP,
   CODEX_PS1_BOOTSTRAP,
   installClaude,
@@ -1289,48 +1289,31 @@ test('Windows Codex installation falls back to Windows PowerShell only when pwsh
   assert.equal(shell.kind, 'windows-powershell');
 });
 
-test('PowerShell bootstrap strips redirecting environment and never pins install paths', () => {
-  const officialScript = '[CmdletBinding()]\nparam(\n  [string]$Release\n)\nWrite-Host "official installer"\n';
-  const installer = agentPowerShellInstallerScript(officialScript, CODEX_PS1_BOOTSTRAP);
+test('PowerShell bootstrap wrapper strips redirecting environment and invokes the unmodified upstream script', () => {
+  const upstreamPath = "C:\\Users\\Jane's PC\\Temp\\upstream-install.ps1";
+  const wrapper = agentPowerShellBootstrapWrapper(upstreamPath, CODEX_PS1_BOOTSTRAP);
 
-  assert.ok(installer.startsWith('[CmdletBinding()]\nparam(\n  [string]$Release\n)\n'));
-  // The official installer owns its layout: stale pinning from older
-  // StashBase versions is REMOVED, never assigned.
-  assert.ok(installer.includes('Remove-Item Env:\\CODEX_INSTALL_DIR'));
-  assert.ok(installer.includes('Remove-Item Env:\\CODEX_HOME'));
-  assert.doesNotMatch(installer, /\$env:CODEX_INSTALL_DIR\s*=/);
-  assert.doesNotMatch(installer, /\$env:CODEX_HOME\s*=/);
-  assert.ok(installer.includes('$env:CODEX_NON_INTERACTIVE = "true"'));
-  assert.ok(installer.indexOf('Remove-Item Env:\\CODEX_HOME') < installer.indexOf('Write-Host "official installer"'));
+  assert.ok(wrapper.includes('Remove-Item Env:\\CODEX_INSTALL_DIR'));
+  assert.ok(wrapper.includes('Remove-Item Env:\\CODEX_HOME'));
+  assert.doesNotMatch(wrapper, /\$env:CODEX_INSTALL_DIR\s*=/);
+  assert.doesNotMatch(wrapper, /\$env:CODEX_HOME\s*=/);
+  assert.ok(wrapper.includes('$env:CODEX_NON_INTERACTIVE = "true"'));
+  const invokeLine = "& 'C:\\Users\\Jane''s PC\\Temp\\upstream-install.ps1'";
+  assert.ok(wrapper.includes(invokeLine));
+  assert.ok(wrapper.indexOf('Remove-Item Env:\\CODEX_HOME') < wrapper.indexOf(invokeLine));
 
-  const claudeInstaller = agentPowerShellInstallerScript('Write-Host "claude"', CLAUDE_PS1_BOOTSTRAP);
-  assert.ok(claudeInstaller.includes('Remove-Item Env:\\ELECTRON_RUN_AS_NODE'));
-  assert.ok(claudeInstaller.indexOf('$ErrorActionPreference') < claudeInstaller.indexOf('Write-Host "claude"'));
+  const claudeWrapper = agentPowerShellBootstrapWrapper('C:\\Temp\\upstream-install.ps1', CLAUDE_PS1_BOOTSTRAP);
+  assert.ok(claudeWrapper.includes('Remove-Item Env:\\ELECTRON_RUN_AS_NODE'));
+  assert.ok(claudeWrapper.indexOf('$ErrorActionPreference') < claudeWrapper.indexOf("& 'C:\\Temp\\upstream-install.ps1'"));
 });
 
-test('PowerShell bootstrap never lands ahead of a bare param block', () => {
-  // The real head of Claude's official install.ps1: a bare multi-line param
-  // block with nested parentheses and no [CmdletBinding()]. `param` must stay
-  // the first statement or PowerShell reports it as an unknown command.
-  const officialScript = [
-    'param(',
-    '    [Parameter(Position=0)]',
-    "    [ValidatePattern('^(stable|latest)$')]",
-    '    [string]$Target = "latest"',
-    ')',
-    '',
-    'Set-StrictMode -Version Latest',
-    '',
-  ].join('\r\n');
-  const installer = agentPowerShellInstallerScript(officialScript, CLAUDE_PS1_BOOTSTRAP);
-
-  assert.ok(installer.startsWith('param('));
-  const bootstrapAt = installer.indexOf('Remove-Item Env:\\ELECTRON_RUN_AS_NODE');
-  assert.ok(bootstrapAt > installer.indexOf('[string]$Target'));
-  assert.ok(bootstrapAt < installer.indexOf('Set-StrictMode'));
-  // The nested parenthesis inside [Parameter(Position=0)] must not be
-  // mistaken for the block's closing parenthesis.
-  assert.ok(installer.indexOf(')\r\n') > installer.indexOf('$Target'));
+test('auth status classification tolerates future wording and JSON field variants across Claude and Codex', async () => {
+  const { nativeAgentAuthState } = await import('../agent-auth-flow.ts');
+  assert.deepEqual(nativeAgentAuthState('claude', { status: 0, stdout: '{"authenticated":true}', stderr: '' }), { state: 'signed-in' });
+  assert.deepEqual(nativeAgentAuthState('claude', { status: 0, stdout: '{"status":"authenticated"}', stderr: '' }), { state: 'signed-in' });
+  assert.deepEqual(nativeAgentAuthState('claude', { status: 1, stdout: '{"status":"unauthenticated"}', stderr: '' }), { state: 'signed-out' });
+  assert.deepEqual(nativeAgentAuthState('codex', { status: 0, stdout: 'Authenticated via ChatGPT\n', stderr: '' }), { state: 'signed-in' });
+  assert.deepEqual(nativeAgentAuthState('codex', { status: 1, stdout: 'Not authenticated\n', stderr: '' }), { state: 'signed-out' });
 });
 
 test('Windows PowerShell architecture failures explain the PowerShell 7 recovery', async () => {

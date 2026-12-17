@@ -137,6 +137,7 @@ export class AgentSession extends AgentSessionBase {
   /** Follow-ups that arrived before the CLI showed it reports idle and when
    *  it reads input; they go in once it has shown both. */
   private earlySteers: Array<{ id: string; body: string }> = [];
+  private pendingResultTimer: ReturnType<typeof setTimeout> | null = null;
   private nativeDerivedReadRedirected = new Set<string>();
   private readonly protectedReadCwds = new Map<string, string>();
   /** The SDK session_id, captured from the init message. Sent to the
@@ -393,13 +394,10 @@ export class AgentSession extends AgentSessionBase {
       nativeOwnership.register(sid, this);
       this.send({ t: 'session-id', id: sid });
     }
+    if (this.pendingResult) this.schedulePendingResultFallback();
     if (msg.type === 'system' && (msg.subtype === 'init' || msg.subtype === 'status') && msg.permissionMode) {
       this.nativeModeRevision += 1;
       const mapped = claudeAccessModeFromNative(msg.permissionMode);
-      if (!mapped) {
-        this.finish(`Claude reported unsupported permission mode: ${msg.permissionMode}. Reconnect to choose a supported mode.`);
-        return;
-      }
       if (mapped !== this.access) {
         this.approvals.clearMemory();
         this.send({ t: 'notice', message: `Claude changed permission mode to ${claudeModeLabel(mapped)}.` });
@@ -422,6 +420,7 @@ export class AgentSession extends AgentSessionBase {
       if (msg.state === 'idle' && this.pendingResult) {
         const result = this.pendingResult;
         this.pendingResult = null;
+        this.clearPendingResultFallback();
         this.completeClaudeTurn(result);
       }
       return;
@@ -503,8 +502,12 @@ export class AgentSession extends AgentSessionBase {
         // Streaming input stays open across turns. Claude can emit a success
         // result while a subagent still runs, then another for its continuation.
         // CLIs that do not publish session state retain their result boundary.
-        if (this.nativeSessionStateSeen) this.pendingResult = msg;
-        else this.completeClaudeTurn(msg);
+        if (this.nativeSessionStateSeen) {
+          this.pendingResult = msg;
+          this.schedulePendingResultFallback();
+        } else {
+          this.completeClaudeTurn(msg);
+        }
         break;
       }
       default:
@@ -598,6 +601,7 @@ export class AgentSession extends AgentSessionBase {
     this.turnActive = false;
     this.protectedReadCwds.clear();
     this.pendingResult = null;
+    this.clearPendingResultFallback();
     this.interruptRequested = false;
     this.interruptTask = null;
 
@@ -1024,8 +1028,29 @@ export class AgentSession extends AgentSessionBase {
     }
   }
 
+  private schedulePendingResultFallback(): void {
+    this.clearPendingResultFallback();
+    // If a future CLI changes `session_state_changed` semantics and never emits
+    // `idle` after `result`, flush once the stream goes silent instead of hanging.
+    this.pendingResultTimer = setTimeout(() => {
+      this.pendingResultTimer = null;
+      if (this.closed || !this.turnActive || !this.pendingResult) return;
+      const result = this.pendingResult;
+      this.pendingResult = null;
+      this.completeClaudeTurn(result);
+    }, 10_000);
+    this.pendingResultTimer.unref?.();
+  }
+
+  private clearPendingResultFallback(): void {
+    if (!this.pendingResultTimer) return;
+    clearTimeout(this.pendingResultTimer);
+    this.pendingResultTimer = null;
+  }
+
   dispose(termination?: AgentSessionTermination): void {
     if (!this.beginSessionDispose(termination)) return;
+    this.clearPendingResultFallback();
     // Closing input prevents another prompt from entering this query. The
     // retirement task then waits beyond interrupt acknowledgement until the
     // SDK iterator/query has actually finished its process cleanup.

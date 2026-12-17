@@ -6,40 +6,66 @@ import type { HookCallbackMatcher, HookJSONOutput } from '@anthropic-ai/claude-a
 import { isOrdinaryProjectRead, isProtectedProjectWriteTarget } from './agent-file-permissions.ts';
 
 const NATIVE_WRITE_TOOLS = ['Write', 'Edit', 'MultiEdit', 'NotebookEdit'] as const;
+const NON_WRITE_GUARD_EXEMPT_TOOLS = new Set([
+  'Read', 'Glob', 'Grep', 'LS', 'Bash', 'WebFetch', 'WebSearch',
+  'ToolSearch', 'ListMcpResourcesTool', 'ReadMcpResourceTool',
+  'TodoRead', 'TaskList', 'TaskGet', 'AskUserQuestion',
+]);
+const WRITE_TARGET_KEYS = [
+  'file_path', 'notebook_path', 'path', 'filePath', 'Path',
+  'target_file', 'targetFile', 'target_path', 'targetPath',
+  'destination', 'new_path', 'old_path', 'file',
+] as const;
 
 const PROTECTED_WRITE_REASON =
   'This workspace directory (.git, .hg, or .stashbase) is protected in StashBase and cannot be modified.';
 
+function candidateWritePaths(toolInput: unknown): string[] {
+  const input = toolInput && typeof toolInput === 'object' ? toolInput as Record<string, unknown> : {};
+  const paths: string[] = [];
+  for (const key of WRITE_TARGET_KEYS) {
+    const value = input[key];
+    if (typeof value === 'string' && value.trim().length > 0) {
+      const trimmed = value.trim();
+      if (!paths.includes(trimmed)) paths.push(trimmed);
+    }
+  }
+  return paths;
+}
+
 /** Extract a native write tool's target path if this is a native write call. */
 export function nativeWriteTargetPath(toolName: string, toolInput: unknown): string | null {
   if (!(NATIVE_WRITE_TOOLS as readonly string[]).includes(toolName)) return null;
-  const input = toolInput && typeof toolInput === 'object' ? toolInput as Record<string, unknown> : {};
-  const raw = [input.file_path, input.notebook_path, input.path]
-    .find((value): value is string => typeof value === 'string' && value.trim().length > 0);
-  return raw ? raw.trim() : null;
+  return candidateWritePaths(toolInput)[0] ?? null;
 }
 
-/** Whether a native write tool's target lands inside a protected project
- * directory (`.git`, `.hg`, `.stashbase`), following symlinks and aliases. */
+/** Whether a native write tool (or any future unrecognized non-MCP tool) targets
+ * a protected project directory (`.git`, `.hg`, `.stashbase`), following
+ * symlinks and aliases. */
 export async function nativeWriteTargetsProtectedProjectDir(
   toolName: string,
   toolInput: unknown,
   project: string,
   cwd: string = project,
 ): Promise<boolean> {
-  const target = nativeWriteTargetPath(toolName, toolInput);
-  if (!target) return false;
-  return isProtectedProjectWriteTarget(target, project, cwd);
+  if (NON_WRITE_GUARD_EXEMPT_TOOLS.has(toolName) || toolName.startsWith('mcp__')) return false;
+  const targets = candidateWritePaths(toolInput);
+  for (const target of targets) {
+    if (await isProtectedProjectWriteTarget(target, project, cwd)) return true;
+  }
+  return false;
 }
 
 /** Deny native writes into protected project directories; ordinary project
- * writes and external writes continue through the session's permission flow. */
+ * writes and external writes continue through the session's permission flow.
+ * Matches all non-exempt tools so future renamed or new file-mutation tools
+ * cannot bypass protected directory checks. */
 export function projectNativeWriteGuard(
   project: string,
   onDeny?: (toolName: string, toolInput: unknown) => void,
 ): HookCallbackMatcher {
   return {
-    matcher: NATIVE_WRITE_TOOLS.join('|'),
+    matcher: '*',
     hooks: [async (input): Promise<HookJSONOutput> => {
       if (input.hook_event_name !== 'PreToolUse') return {};
       const cwd = typeof input.cwd === 'string' && input.cwd ? input.cwd : project;

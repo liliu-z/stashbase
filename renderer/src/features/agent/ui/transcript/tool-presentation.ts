@@ -53,7 +53,7 @@ export function agentToolRow(tool: AgentToolBlock): {
 } {
   const input = argumentsOf(tool.input);
   const kind = agentToolKind(tool.name);
-  const rawPath = input.path ?? input.file_path ?? input.file;
+  const rawPath = input.path ?? input.file_path ?? input.filePath ?? input.file;
   const path = typeof rawPath === 'string' ? basePathName(rawPath) : undefined;
   switch (kind) {
     case 'read':

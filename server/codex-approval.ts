@@ -105,8 +105,11 @@ export function codexTurnAccessOptions(mode: string | undefined, cwd: string, pr
 export function requestedPermissions(params: JsonObject | undefined): JsonObject {
   const permissions = objectValue(params?.permissions);
   const granted: JsonObject = {};
-  if (permissions.network) granted.network = permissions.network;
-  if (permissions.fileSystem) granted.fileSystem = permissions.fileSystem;
+  for (const [key, value] of Object.entries(permissions)) {
+    if (value !== undefined && value !== null && value !== false) {
+      granted[key] = value;
+    }
+  }
   return granted;
 }
 

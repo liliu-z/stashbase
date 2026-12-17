@@ -63,7 +63,7 @@ export class CodexRpcPeer {
       }
       this.pending.set(id, pending);
       try {
-        this.writeLine(JSON.stringify({ id, method, params }));
+        this.writeLine(JSON.stringify({ jsonrpc: '2.0', id, method, params }));
       } catch (err: unknown) {
         this.pending.delete(id);
         this.clearPendingTimer(pending);
@@ -74,12 +74,12 @@ export class CodexRpcPeer {
 
   respond(id: JsonRpcId, result: unknown): void {
     if (this.closed) return;
-    this.writeLine(JSON.stringify({ id, result }));
+    this.writeLine(JSON.stringify({ jsonrpc: '2.0', id, result }));
   }
 
   reject(id: JsonRpcId, message: string, code = -32603): void {
     if (this.closed) return;
-    this.writeLine(JSON.stringify({ id, error: { code, message } }));
+    this.writeLine(JSON.stringify({ jsonrpc: '2.0', id, error: { code, message } }));
   }
 
   receiveLine(line: string): void {
@@ -198,19 +198,39 @@ export function connectCodexAppServer(
   return {
     rpc,
     pendingMethods: () => closed ? finalPending : rpc.pendingMethods(),
-    initialize: () => rpc.request('initialize', {
-      clientInfo: { name: 'StashBase', title: null, version: appVersion() },
-      capabilities: {
-        experimentalApi: true,
-        requestAttestation: false,
-        // Guardian also emits a prose summary for every automatic review.
-        // Live sessions prefer the structured completion event so successful
-        // Auto reviews stay quiet while denied or interrupted reviews remain
-        // visible. Older app-servers that ignore this capability continue
-        // through the legacy guardianWarning handler.
-        optOutNotificationMethods: ['guardianWarning'],
-      },
-    }),
+    initialize: async () => {
+      const clientInfo = { name: 'StashBase', title: null, version: appVersion() };
+      const attempts = [
+        {
+          clientInfo,
+          capabilities: {
+            experimentalApi: true,
+            requestAttestation: false,
+            // Guardian also emits a prose summary for every automatic review.
+            // Live sessions prefer the structured completion event so successful
+            // Auto reviews stay quiet while denied or interrupted reviews remain
+            // visible. Older app-servers that ignore this capability continue
+            // through the legacy guardianWarning handler.
+            optOutNotificationMethods: ['guardianWarning'],
+          },
+        },
+        { clientInfo, capabilities: { experimentalApi: true } },
+        { clientInfo },
+      ];
+      let lastError: unknown;
+      for (const params of attempts) {
+        try {
+          return await rpc.request('initialize', params);
+        } catch (error) {
+          lastError = error;
+          const message = error instanceof Error ? error.message : String(error);
+          const isParamRejection = /invalid params|unknown field|unexpected field|deserialize|unrecognized|-32602/i.test(message);
+          if (!isParamRejection || rpc.isClosed()) throw error;
+          log.warn(`Codex app-server rejected initialize capabilities (${message}); retrying with minimal handshake.`);
+        }
+      }
+      throw lastError;
+    },
     close: (error) => { close(error); },
   };
 }

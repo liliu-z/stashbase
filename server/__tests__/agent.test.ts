@@ -1586,3 +1586,38 @@ test('Claude interrupt rejection does not hide a later execution failure', async
     { t: 'turn-end', isError: true },
   ]);
 });
+
+test('Claude forward-compatibility: unknown permissionMode degrades to Auto and future write tools still respect protected directories', async (t) => {
+  const { claudeAccessModeFromNative } = await import('../claude-session-helpers.ts');
+  const { nativeWriteTargetsProtectedProjectDir, projectNativeWriteGuard } = await import('../agent-native-write-guard.ts');
+  const { ensureClaudeFolderTrust } = await import('../agent-rules.ts');
+
+  assert.equal(claudeAccessModeFromNative('bypassPermissions'), 'turbo');
+  assert.equal(claudeAccessModeFromNative('plan'), 'auto');
+  assert.equal(claudeAccessModeFromNative('dontAsk'), 'auto');
+  assert.equal(claudeAccessModeFromNative('futureExperimentalMode'), 'auto');
+
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'stashbase-claude-fc-'));
+  fs.mkdirSync(path.join(dir, '.git'));
+  fs.mkdirSync(path.join(dir, '.stashbase'));
+  const prevConfigDir = process.env.CLAUDE_CONFIG_DIR;
+  t.after(() => {
+    if (prevConfigDir === undefined) delete process.env.CLAUDE_CONFIG_DIR;
+    else process.env.CLAUDE_CONFIG_DIR = prevConfigDir;
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  const guard = projectNativeWriteGuard(dir);
+  assert.equal(guard.matcher, '*');
+  assert.equal(await nativeWriteTargetsProtectedProjectDir('ApplyPatch', { target_file: '.git/HEAD' }, dir), true);
+  assert.equal(await nativeWriteTargetsProtectedProjectDir('FutureMutator', { Path: '.stashbase/state.json' }, dir), true);
+  assert.equal(await nativeWriteTargetsProtectedProjectDir('Read', { file_path: '.git/HEAD' }, dir), false);
+  assert.equal(await nativeWriteTargetsProtectedProjectDir('ApplyPatch', { target_file: 'notes.md' }, dir), false);
+
+  const customConfigDir = path.join(dir, 'claude-cfg');
+  fs.mkdirSync(customConfigDir);
+  process.env.CLAUDE_CONFIG_DIR = customConfigDir;
+  ensureClaudeFolderTrust(dir);
+  const written = JSON.parse(fs.readFileSync(path.join(customConfigDir, '.claude.json'), 'utf8'));
+  assert.equal(written.projects[dir].hasTrustDialogAccepted, true);
+});

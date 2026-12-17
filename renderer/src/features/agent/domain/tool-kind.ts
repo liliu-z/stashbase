@@ -20,7 +20,7 @@ export function agentToolKind(name: string): AgentToolKind {
   if (/write_file$/i.test(name) || /^write$/i.test(name)) return 'write';
   if (/edit_file$/i.test(name) || /file change/i.test(name)) return 'edit';
   if (/^(?:edit|multiedit|notebookedit|filediff)$/i.test(name)) return 'edit';
-  if (/list_directory$/i.test(name) || /^list/i.test(name)) return 'list';
-  if (/search|grep|find/i.test(name)) return 'search';
+  if (/list_directory$/i.test(name) || /^(?:list|ls)$/i.test(name)) return 'list';
+  if (/search|grep|find|^glob$/i.test(name)) return 'search';
   return 'other';
 }

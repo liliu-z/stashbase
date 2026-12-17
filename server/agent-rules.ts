@@ -1,6 +1,6 @@
 import fs from 'node:fs';
-import os from 'node:os';
-import path from 'node:path';
+import { claudeConfigPath } from './agent-config-paths.ts';
+import { writeFileAtomic } from './atomic-write.ts';
 import { logger } from './log.ts';
 
 const log = logger('agent-rules');
@@ -19,7 +19,7 @@ const log = logger('agent-rules');
  *  left alone (the CLI owns that file). */
 export function ensureClaudeFolderTrust(
   folderRoot: string,
-  configFile = path.join(os.homedir(), '.claude.json'),
+  configFile = claudeConfigPath(),
 ): void {
   try {
     let config: Record<string, unknown> = {};
@@ -33,7 +33,7 @@ export function ensureClaudeFolderTrust(
     if (entry.hasTrustDialogAccepted === true) return;
     projects[folderRoot] = { ...entry, hasTrustDialogAccepted: true };
     config.projects = projects;
-    fs.writeFileSync(configFile, JSON.stringify(config, null, 2));
+    writeFileAtomic(configFile, `${JSON.stringify(config, null, 2)}\n`);
   } catch (err: unknown) {
     // Never block the session on this — worst case the user trusts the
     // folder once in a terminal, which is exactly today's behaviour.
