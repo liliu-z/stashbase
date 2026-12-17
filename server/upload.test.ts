@@ -4,6 +4,7 @@ import type { Server as HttpServer } from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { DIRECTORY_LINK, fileSymlink } from './__tests__/filesystem-links.ts';
 
 test('multipart import stages on disk and accepts long-recording size budgets', async (t) => {
   const testHome = fs.mkdtempSync(path.join(os.tmpdir(), 'stashbase-upload-test-'));
@@ -468,23 +469,27 @@ test('local import preflight classifies system/home hard blocks, personal bucket
   }
 });
 
-test('local import copies mixed files and folders beyond 500 files, skips symlinks and .git/.DS_Store, respects custom names, and rolls back on failure or abort', async () => {
+test('local import copies mixed files and folders beyond 500 files, skips symlinks and .git/.DS_Store, respects custom names, and rolls back on failure or abort', async (t) => {
   const { executeLocalImportAsync } = await import('./local-import.ts');
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'stashbase-local-exec-'));
   const project = path.join(root, 'project');
   const srcPack = path.join(root, 'pack');
   const srcNote = path.join(root, 'draft.md');
+  const outsideDir = path.join(root, 'secret-dir');
   const outsideTarget = path.join(root, 'secret.txt');
   fs.mkdirSync(project, { recursive: true });
+  fs.mkdirSync(outsideDir, { recursive: true });
   fs.writeFileSync(path.join(project, 'draft.md'), 'original draft');
   fs.writeFileSync(srcNote, 'incoming draft');
+  fs.writeFileSync(path.join(outsideDir, 'nested-secret.txt'), 'outside dir');
   fs.writeFileSync(outsideTarget, 'outside');
 
   fs.mkdirSync(path.join(srcPack, 'nested'), { recursive: true });
   fs.mkdirSync(path.join(srcPack, '.git'), { recursive: true });
   fs.writeFileSync(path.join(srcPack, '.git', 'HEAD'), 'ref: refs/heads/main\n');
   fs.writeFileSync(path.join(srcPack, '.DS_Store'), 'junk');
-  fs.symlinkSync(outsideTarget, path.join(srcPack, 'link.txt'));
+  fs.symlinkSync(outsideDir, path.join(srcPack, 'link-dir'), DIRECTORY_LINK);
+  const hasFileSymlink = fileSymlink(outsideTarget, path.join(srcPack, 'link.txt'), t);
   for (let i = 0; i < 510; i += 1) {
     fs.writeFileSync(path.join(srcPack, 'nested', `item-${i}.md`), `file ${i}`);
   }
@@ -499,13 +504,14 @@ test('local import copies mixed files and folders beyond 500 files, skips symlin
       ],
       signal: new AbortController().signal,
     });
-    assert.equal(result.skippedSymlinks, 1);
+    assert.equal(result.skippedSymlinks, 1 + (hasFileSymlink ? 1 : 0));
     assert.equal(fs.readFileSync(path.join(project, 'draft.md'), 'utf8'), 'original draft');
     assert.equal(fs.readFileSync(path.join(project, 'q3-incoming.md'), 'utf8'), 'incoming draft');
     assert.equal(fs.existsSync(path.join(project, 'pack', 'nested', 'item-509.md')), true);
     assert.equal(fs.existsSync(path.join(project, 'pack', '.git')), false);
     assert.equal(fs.existsSync(path.join(project, 'pack', '.DS_Store')), false);
-    assert.equal(fs.existsSync(path.join(project, 'pack', 'link.txt')), false);
+    assert.equal(fs.existsSync(path.join(project, 'pack', 'link-dir')), false);
+    if (hasFileSymlink) assert.equal(fs.existsSync(path.join(project, 'pack', 'link.txt')), false);
 
     // Oversize file failure rolls back earlier items in the same batch.
     const batchDir = path.join(root, 'rollback-batch');

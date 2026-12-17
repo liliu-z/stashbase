@@ -17,6 +17,7 @@ import { withGuardedActiveFolder } from './http.ts';
 import { saveFileContent } from './file-save.ts';
 import { moveProjectFile, deleteProjectFile } from './project-file-mutations.ts';
 import { textVersion } from './text-file-transaction.ts';
+import { DIRECTORY_LINK } from './__tests__/filesystem-links.ts';
 
 function deferred(): { promise: Promise<void>; resolve: () => void } {
   let resolve!: () => void;
@@ -32,7 +33,7 @@ test('ProjectPathLock enforces entry, multi-path, subtree, alias, re-entrancy, a
   fs.mkdirSync(dirSub, { recursive: true });
   fs.mkdirSync(projB, { recursive: true });
   const linkToSub = path.join(projA, 'sub-link');
-  fs.symlinkSync(dirSub, linkToSub);
+  fs.symlinkSync(dirSub, linkToSub, DIRECTORY_LINK);
 
   try {
     // 1. Symmetric multi-path locks (A -> B and B -> A) serialize without deadlocking.
