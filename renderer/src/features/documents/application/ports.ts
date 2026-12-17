@@ -17,7 +17,7 @@ import type {
   SpreadsheetView,
 } from '@/features/documents/domain/generic-preview';
 import type { PptxPreview } from '@/features/documents/domain/pptx-preview';
-import type { DelimitedTablePage } from '@/features/documents/domain/table';
+import type { DelimitedTablePage, TableReadEncoding } from '@/features/documents/domain/table';
 import {
   featureErrorClass,
   FeatureError,
@@ -80,6 +80,7 @@ export interface DelimitedTablePort {
     source: SourceReference,
     page: { count: number; start: number },
     signal: AbortSignal,
+    encoding?: TableReadEncoding,
   ): Promise<DelimitedTablePage>;
 }
 

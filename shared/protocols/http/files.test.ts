@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import {
+  delimitedTableResponseSchema,
   documentTextSaveFailureSchema,
   documentTextOverwriteRequestSchema,
   documentTextSaveRequestSchema,
@@ -222,6 +223,29 @@ test('document text source contracts distinguish unsupported encoding from trans
     version: 'sha256:def',
   });
   assert.equal('error' in unsupported && unsupported.error.code, 'UNSUPPORTED_ENCODING');
+  const legacyCsv = documentTextSourceResponseSchema.parse({
+    content: 'Client;Amount\r\nCafé;€ 120,45\r\n',
+    encoding: 'windows-1252',
+    format: 'csv',
+    name: 'export.csv',
+    version: 'sha256:ghi',
+  });
+  assert.equal('encoding' in legacyCsv && legacyCsv.encoding, 'windows-1252');
+  const legacyTable = delimitedTableResponseSchema.parse({
+    columnCount: 2,
+    delimiter: ';',
+    editable: false,
+    encoding: 'windows-1252',
+    kind: 'table',
+    name: 'export.csv',
+    rowCount: 2,
+    rows: [['Client', 'Amount'], ['Café', '€ 120,45']],
+    size: 32,
+    start: 0,
+    totalColumns: 2,
+    version: 'stat:1:2:32:0:0',
+  });
+  assert.equal(legacyTable.kind === 'table' && legacyTable.encoding, 'windows-1252');
   assert.deepEqual(
     documentTextSourceFailureSchema.parse({ code: 'NO_FOLDER', error: 'no folder open' }),
     { code: 'NO_FOLDER', error: 'no folder open' },

@@ -2,7 +2,7 @@ import {
   DelimitedTableError,
   type DelimitedTablePort,
 } from '@/features/documents/application/ports';
-import type { DelimitedTablePage } from '@/features/documents/domain/table';
+import type { DelimitedTablePage, TableReadEncoding } from '@/features/documents/domain/table';
 import { request, type TransportFailure } from '@/platform/http/classify';
 import type { HttpClient } from '@/platform/http/client';
 import {
@@ -35,8 +35,13 @@ function tableFailure({ response, serverMessage }: TransportFailure): DelimitedT
 }
 
 /** An external file reads through its grant; a project file by its folder. */
-function tablePath(source: SourceReference, page: { count: number; start: number }): string {
+function tablePath(
+  source: SourceReference,
+  page: { count: number; start: number },
+  encoding?: TableReadEncoding,
+): string {
   const range = new URLSearchParams({ count: String(page.count), start: String(page.start) });
+  if (encoding) range.set('encoding', encoding);
   const token = externalFileToken(source);
   if (token) return `${externalFileRoute(token, '/table')}?${range}`;
   const identity = documentTextSourceRequestSchema.safeParse(source);
@@ -49,12 +54,12 @@ function tablePath(source: SourceReference, page: { count: number; start: number
 
 export function createDelimitedTableAdapter(client: HttpClient): DelimitedTablePort {
   return {
-    async load(source, page, signal): Promise<DelimitedTablePage> {
+    async load(source, page, signal, encoding): Promise<DelimitedTablePage> {
       const body = await request(client, {
         error: DelimitedTableError,
         failure: tableFailure,
         failureSchema: documentTextSourceFailureSchema,
-        path: tablePath(source, page),
+        path: tablePath(source, page, encoding),
         schema: delimitedTableResponseSchema,
         signal,
       });

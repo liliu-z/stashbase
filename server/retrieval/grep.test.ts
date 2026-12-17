@@ -491,3 +491,27 @@ test('P2-10: blank-prefix truncation in CSV and prepared Markdown reports incomp
   assert.equal(pdfRes.totalMatches, 0);
   assert.equal(pdfRes.truncated, true, 'prepared Markdown blank-prefix truncation must report truncated');
 });
+
+test('Windows-1252 CSV exports search accurately while unsupported CSV encodings stay incomplete', async (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'stashbase-grep-cp1252-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const cp1252Csv = Buffer.concat([
+    Buffer.from('Client;Amount\r\nCaf', 'ascii'),
+    Buffer.from([0xe9]),
+    Buffer.from(';', 'ascii'),
+    Buffer.from([0x80]),
+    Buffer.from(' 120,45\r\n', 'ascii'),
+  ]);
+  fs.writeFileSync(path.join(root, 'export.csv'), cp1252Csv);
+  fs.writeFileSync(path.join(root, 'utf16.csv'), Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from('Name,Value\r\nCafé,1\r\n', 'utf16le')]));
+
+  const hit = await grepFolder('Café', root, { ...plain, pathPrefix: undefined, extensions: ['.csv'] });
+  assert.deepEqual(hit.files.map((file) => file.path), ['export.csv']);
+  assert.equal(hit.files[0]?.matches[0]?.line, 2);
+  assert.match(hit.files[0]?.matches[0]?.text ?? '', /Café;€ 120,45/);
+  assert.equal(hit.truncated, true, 'unsupported utf16.csv leaves search visibly incomplete');
+  assert.equal(hit.diagnostics?.skippedOther.decode_error, 1);
+
+  const euroHit = await grepFolder('€ 120,45', root, { ...plain, pathPrefix: undefined, extensions: ['.csv'] });
+  assert.deepEqual(euroHit.files.map((file) => file.path), ['export.csv']);
+});

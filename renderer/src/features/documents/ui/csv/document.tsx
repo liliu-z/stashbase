@@ -8,6 +8,7 @@ import { FileCode2, Sheet } from 'lucide-react';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useStore } from 'zustand';
 
+import { Button } from '@/components/ui/button';
 import { TabsSubtle, TabsSubtleItem } from '@/components/ui/tabs-subtle';
 import type { DocumentRuntime } from '@/features/documents/application/document-runtime';
 import { DOCUMENT_SOURCE_MESSAGES } from '@/features/documents/application/failure-messages';
@@ -17,6 +18,7 @@ import type {
   DocumentSourcePort,
 } from '@/features/documents/application/ports';
 import { isDocumentDirty } from '@/features/documents/domain/document';
+import { documentEncodingLabel } from '@/features/documents/domain/document-format';
 import type { DocumentSelection } from '@/features/documents/domain/selection';
 import {
   cellMatchesQuery,
@@ -167,6 +169,17 @@ export function CsvDocument({
     return (
       <FilePlaceholder role="status" {...tableUnavailableCopy(page)}>
         <p className="mt-3 font-mono text-caption break-all text-muted-foreground">{page.name}</p>
+        {page.kind === 'unsupported-encoding' && page.canOpenWindows1252 && (
+          <Button
+            className="mt-4"
+            onClick={table.openWindows1252}
+            size="compact"
+            type="button"
+            variant="secondary"
+          >
+            Open as Windows-1252 (read-only)
+          </Button>
+        )}
       </FilePlaceholder>
     );
   }
@@ -176,7 +189,12 @@ export function CsvDocument({
     runtime.setTableMode(next);
   };
 
-  const delimiterLabel = `${DELIMITER_NAMES[page.delimiter]}${page.editable ? '' : ' · Too large to edit as text'}`;
+  const encodingLabel = page.encoding
+    ? ` · ${documentEncodingLabel(page.encoding)} · Read-only`
+    : page.editable
+      ? ''
+      : ' · Too large to edit as text';
+  const delimiterLabel = `${DELIMITER_NAMES[page.delimiter]}${encodingLabel}`;
   const viewSwitch = (
     <TabsSubtle
       aria-label="CSV view"

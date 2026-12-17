@@ -129,7 +129,9 @@ test("versioned document route accepts JSON through the shared source authority"
 test('a project CSV opens as table pages and saves as text', async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'stashbase-csv-route-'));
   fs.writeFileSync(path.join(root, 'sales.csv'), 'item,note\r\nA,"two\nlines"\r\nB,x\r\n');
-  fs.writeFileSync(path.join(root, 'legacy.csv'), Buffer.from('caf\xe9,1\n', 'latin1'));
+  const cp1252Bytes = Buffer.from('caf\xe9,\x801\r\n', 'latin1');
+  fs.writeFileSync(path.join(root, 'legacy.csv'), cp1252Bytes);
+  fs.writeFileSync(path.join(root, 'bad-encoding.csv'), Buffer.from('a,\x81\n', 'latin1'));
   await openProjectFolder(root);
   const app = express();
   app.use(express.json());
@@ -162,10 +164,15 @@ test('a project CSV opens as table pages and saves as text', async () => {
     assert.equal((await fetch(`${base}/api/file-table/notes.md?start=0&count=10&${folder}`)).status, 400);
     assert.equal((await fetch(`${base}/api/file-table/gone.csv?start=0&count=10&${folder}`)).status, 404);
     assert.equal((await fetch(`${base}/api/file-table/../outside.csv?start=0&count=10&${folder}`)).status >= 400, true);
-    assert.deepEqual(await (await fetch(`${base}/api/file-table/legacy.csv?start=0&count=10&${folder}`)).json(), {
+    const legacyTable = await (await fetch(`${base}/api/file-table/legacy.csv?start=0&count=10&${folder}`)).json() as Record<string, unknown>;
+    assert.equal(legacyTable.kind, 'table');
+    assert.equal(legacyTable.editable, false);
+    assert.equal(legacyTable.encoding, 'windows-1252');
+    assert.deepEqual(legacyTable.rows, [['café', '€1']]);
+    assert.deepEqual(await (await fetch(`${base}/api/file-table/bad-encoding.csv?start=0&count=10&${folder}`)).json(), {
       encoding: null,
       kind: 'unsupported-encoding',
-      name: 'legacy.csv',
+      name: 'bad-encoding.csv',
     });
 
     const source = (await (await fetch(`${base}/api/files/sales.csv?${folder}`)).json()) as { format: string; version: string };
@@ -178,8 +185,18 @@ test('a project CSV opens as table pages and saves as text', async () => {
     assert.equal(saved.status, 200);
     assert.equal(((await saved.json()) as { format: string }).format, 'csv');
     assert.equal(fs.readFileSync(path.join(root, 'sales.csv'), 'utf8'), 'item,note\r\nA,"two\nlines"\r\nB,changed\r\n');
-    const legacy = (await (await fetch(`${base}/api/files/legacy.csv?${folder}`)).json()) as { error?: { code: string } };
-    assert.equal(legacy.error?.code, 'UNSUPPORTED_ENCODING');
+    const legacySource = await (await fetch(`${base}/api/files/legacy.csv?${folder}`)).json() as { content?: string; encoding?: string; version: string };
+    assert.equal(legacySource.encoding, 'windows-1252');
+    assert.equal(legacySource.content, 'café,€1\r\n');
+    const lossyWrite = await fetch(`${base}/api/files/legacy.csv?${folder}`, {
+      body: JSON.stringify({ baseVersion: legacySource.version, content: 'café,€2\r\n' }),
+      headers: { 'content-type': 'application/json' },
+      method: 'PUT',
+    });
+    assert.equal(lossyWrite.status, 415);
+    assert.deepEqual(fs.readFileSync(path.join(root, 'legacy.csv')), cp1252Bytes);
+    const badSource = (await (await fetch(`${base}/api/files/bad-encoding.csv?${folder}`)).json()) as { error?: { code: string } };
+    assert.equal(badSource.error?.code, 'UNSUPPORTED_ENCODING');
   } finally {
     await new Promise<void>((resolve) => server.close(() => resolve()));
     clearCurrentFolder();

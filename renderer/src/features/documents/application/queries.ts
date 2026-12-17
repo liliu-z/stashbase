@@ -4,7 +4,7 @@
 import type { QueryClient } from '@tanstack/react-query';
 
 import type { DocumentScope, DocumentTextSource } from '@/features/documents/domain/document';
-import type { DelimitedTablePage } from '@/features/documents/domain/table';
+import type { DelimitedTablePage, TableReadEncoding } from '@/features/documents/domain/table';
 import type { SourceReference } from '@/shared/domain/source-reference';
 
 import type {
@@ -34,9 +34,10 @@ export const documentQueryKeys = {
   asset: (scope: DocumentScope) => [...documentQueryKeys.scope(scope), 'asset'] as const,
   /** The first page, which also carries the table's shape and version. Later
    *  pages are keyed by that version, so a changed file reads them again. */
-  tableHead: (scope: DocumentScope) => [...documentQueryKeys.scope(scope), 'table'] as const,
-  tablePage: (scope: DocumentScope, version: string, page: number) =>
-    [...documentQueryKeys.scope(scope), 'table', version, page] as const,
+  tableHead: (scope: DocumentScope, encoding?: TableReadEncoding) =>
+    [...documentQueryKeys.scope(scope), 'table', encoding ?? 'default'] as const,
+  tablePage: (scope: DocumentScope, version: string, page: number, encoding?: TableReadEncoding) =>
+    [...documentQueryKeys.scope(scope), 'table', version, page, encoding ?? 'default'] as const,
   docxPreview: (scope: DocumentScope, version: string) =>
     [...documentQueryKeys.scope(scope), 'docx-preview', version] as const,
   pptxPreview: (scope: DocumentScope) =>
@@ -139,16 +140,18 @@ async function loadTablePage(
   source: SourceReference,
   start: number,
   signal: AbortSignal,
+  encoding?: TableReadEncoding,
 ): Promise<DelimitedTablePage> {
-  const first = await api.load(source, { count: TABLE_PAGE_ROWS, start }, signal);
+  const first = encoding
+    ? await api.load(source, { count: TABLE_PAGE_ROWS, start }, signal, encoding)
+    : await api.load(source, { count: TABLE_PAGE_ROWS, start }, signal);
   if (first.kind !== 'table') return first;
   let rows = first.rows;
   while (rows.length < TABLE_PAGE_ROWS && first.start + rows.length < first.rowCount) {
-    const next = await api.load(
-      source,
-      { count: TABLE_PAGE_ROWS - rows.length, start: first.start + rows.length },
-      signal,
-    );
+    const page = { count: TABLE_PAGE_ROWS - rows.length, start: first.start + rows.length };
+    const next = encoding
+      ? await api.load(source, page, signal, encoding)
+      : await api.load(source, page, signal);
     // A newer file answers for itself; the caller reads the new shape first.
     if (next.kind !== 'table' || next.version !== first.version) return next;
     if (next.rows.length === 0) break;
@@ -157,10 +160,15 @@ async function loadTablePage(
   return rows === first.rows ? first : { ...first, rows };
 }
 
-export function delimitedTableHeadQuery(api: DelimitedTablePort, scope: DocumentScope) {
+export function delimitedTableHeadQuery(
+  api: DelimitedTablePort,
+  scope: DocumentScope,
+  encoding?: TableReadEncoding,
+) {
   return {
-    queryFn: ({ signal }: { signal: AbortSignal }) => loadTablePage(api, scope.source, 0, signal),
-    queryKey: documentQueryKeys.tableHead(scope),
+    queryFn: ({ signal }: { signal: AbortSignal }) =>
+      loadTablePage(api, scope.source, 0, signal, encoding),
+    queryKey: documentQueryKeys.tableHead(scope, encoding),
     retry: false,
     staleTime: 0,
   } as const;
@@ -171,11 +179,12 @@ export function delimitedTablePageQuery(
   scope: DocumentScope,
   version: string,
   page: number,
+  encoding?: TableReadEncoding,
 ) {
   return {
     queryFn: ({ signal }: { signal: AbortSignal }) =>
-      loadTablePage(api, scope.source, page * TABLE_PAGE_ROWS, signal),
-    queryKey: documentQueryKeys.tablePage(scope, version, page),
+      loadTablePage(api, scope.source, page * TABLE_PAGE_ROWS, signal, encoding),
+    queryKey: documentQueryKeys.tablePage(scope, version, page, encoding),
     retry: false,
     staleTime: Number.POSITIVE_INFINITY,
   } as const;

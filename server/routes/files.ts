@@ -342,7 +342,11 @@ export function mount(
   // table far above the editing ceiling still opens, read-only.
   app.get('/api/file-table/*', (req, res) => {
     const name = (req.params as any)[0] as string;
-    const page = delimitedTableRequestSchema.safeParse({ count: req.query.count, start: req.query.start });
+    const page = delimitedTableRequestSchema.safeParse({
+      count: req.query.count,
+      ...(typeof req.query.encoding === 'string' ? { encoding: req.query.encoding } : {}),
+      start: req.query.start,
+    });
     if (!isDelimitedTextFile(name) || !page.success) {
       res.status(400).json({ error: 'invalid table request' });
       return;
@@ -359,7 +363,7 @@ export function mount(
           if ((err as { code?: unknown })?.code !== 'ENOENT') throw err;
           return res.status(404).json({ error: 'not found' });
         }
-        const table = await readDelimitedTable(target, name, page.data.start, page.data.count, controller.signal);
+        const table = await readDelimitedTable(target, name, page.data.start, page.data.count, controller.signal, page.data.encoding);
         res.json(delimitedTableResponseSchema.parse(table));
       } catch (err: unknown) {
         if (controller.signal.aborted) return;
