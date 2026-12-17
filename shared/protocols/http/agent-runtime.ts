@@ -79,6 +79,7 @@ const agentBootstrapStatusSchema = z
     progress: z.number().finite().optional(),
     message: z.string().max(2000).optional(),
     signInUrl: signInUrlSchema.optional(),
+    signInCommand: z.string().min(1).max(120).optional(),
     signInAttempt: z.object({ id: z.string().uuid(), enterprise: z.literal(true).optional() }).strict().optional(),
     failure: agentBootstrapFailureSchema.optional(),
   })

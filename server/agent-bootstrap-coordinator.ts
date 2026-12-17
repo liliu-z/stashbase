@@ -406,6 +406,7 @@ export class AgentBootstrapCoordinator {
   ): Promise<boolean> {
     if (action === 'login') {
       const browser = `Finish signing in to ${agentLabel(id)} in your browser. Switch to the browser if it stays in the background.`;
+      const signInCommand = NATIVE_AGENTS[id].signInCommand;
       const refusal = this.refusedSignIns.get(id);
       const result = await this.dependencies.login(id, executable, signal, {
         reauthenticate: refusal !== undefined,
@@ -414,10 +415,12 @@ export class AgentBootstrapCoordinator {
         onSignInStarted: (enterpriseBrowser) => {
           if (signal.aborted) return;
           if (enterpriseBrowser) this.actions.get(id)!.enterpriseBrowser = enterpriseBrowser;
-          this.statuses.set(id, { phase: 'authenticating', message: browser });
+          this.statuses.set(id, { phase: 'authenticating', message: browser, signInCommand });
         },
         onSignInUrl: (signInUrl) => {
-          if (!signal.aborted) this.statuses.set(id, { phase: 'authenticating', message: browser, signInUrl });
+          if (!signal.aborted) {
+            this.statuses.set(id, { phase: 'authenticating', message: browser, signInUrl, signInCommand });
+          }
         },
       });
       signal.throwIfAborted();

@@ -90,6 +90,8 @@ const PROBE_MAX_OUTPUT_CHARS = 64 * 1024;
 /** Brief graceful exit window after ACP `authenticate` succeeds so the CLI can
  * flush saved credentials before forced termination (`taskkill /F` on Windows). */
 const AUTH_EXIT_GRACE_MS = 1_500;
+const AGY_LOGIN_POLL_MS = 3_000;
+const AGY_LOGIN_STATUS_SIGNED_IN = /\bsigned in\b/i;
 
 /** Classify one `agy usage --output-format json` (or legacy `-p /usage`) run.
  * Only an explicit JSON `status: "SUCCESS"` with exit 0 is positive evidence of
@@ -266,13 +268,43 @@ async function oauthMethod(settingsPath = antigravitySettingsPath()): Promise<'o
   }
 }
 
+async function antigravitySupportsLoginStatus(executable: string, signal: AbortSignal): Promise<boolean> {
+  const env = agentCliEnv({}, [commandDir(executable)]);
+  const help = await probeAgentCommand(executable, ['login', '--help'], {
+    env, signal, timeoutMs: HELP_PROBE_TIMEOUT_MS, maxOutputChars: PROBE_MAX_OUTPUT_CHARS,
+  }).catch(() => {
+    signal.throwIfAborted();
+    return undefined;
+  });
+  return help?.status === 0 && /^\s+--status\b/m.test(`${help.stdout}\n${help.stderr}`);
+}
+
+async function antigravityLoginStatusSignedIn(executable: string, signal: AbortSignal): Promise<boolean> {
+  try {
+    const result = await probeAgentCommand(executable, ['login', '--status'], {
+      env: agentCliEnv({}, [commandDir(executable)]),
+      signal,
+      timeoutMs: 10_000,
+      maxOutputChars: PROBE_MAX_OUTPUT_CHARS,
+    });
+    const output = `${result.stdout}\n${result.stderr}`;
+    return result.status === 0 && AGY_LOGIN_STATUS_SIGNED_IN.test(output) && !SIGNED_OUT.test(output);
+  } catch {
+    signal.throwIfAborted();
+    return false;
+  }
+}
+
 async function runAgyLoginSubcommand(
   executable: string,
   bounded: AbortSignal,
   signal: AbortSignal,
   deadline: AbortSignal,
   options: AgentLoginOptions,
-): Promise<{ page?: string; detail: string }> {
+  watchExternalSignIn: boolean,
+  pollMs: number,
+  exitGraceMs: number,
+): Promise<{ page?: string; detail: string; confirmed?: boolean }> {
   const env = agentCliEnv({}, [commandDir(executable)]);
   const launch = agentCliLaunch(executable, ['login']);
   const child = spawn(launch.command, launch.args, {
@@ -302,10 +334,44 @@ async function runAgyLoginSubcommand(
     else bounded.addEventListener('abort', onAbort, { once: true });
   });
   const completion = waitForExtractorTree(child).finally(() => { exited = true; });
+  const closed = completion.then(() => {}, () => {});
+  let confirmed = false;
+  const poll = async () => {
+    while (watchExternalSignIn && !exited && !bounded.aborted) {
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      await Promise.race([
+        closed,
+        aborted.catch(() => {}),
+        new Promise<void>((resolve) => {
+          timer = setTimeout(resolve, pollMs);
+          timer.unref?.();
+        }),
+      ]);
+      clearTimeout(timer);
+      if (exited || bounded.aborted) return;
+      if (await antigravityLoginStatusSignedIn(executable, bounded)) {
+        confirmed = true;
+        if (!exited) {
+          let graceTimer: ReturnType<typeof setTimeout> | undefined;
+          await Promise.race([
+            closed,
+            new Promise<void>((resolve) => {
+              graceTimer = setTimeout(resolve, exitGraceMs);
+              graceTimer.unref?.();
+            }),
+          ]);
+          clearTimeout(graceTimer);
+        }
+        if (!exited) terminateExtractorTree(child);
+        return;
+      }
+    }
+  };
 
   try {
-    const code = await Promise.race([completion, aborted]);
+    const [code] = await Promise.all([Promise.race([completion, aborted]), poll().catch(() => {})]);
     bounded.throwIfAborted();
+    if (confirmed) return { ...(page ? { page } : {}), detail, confirmed: true };
     if (code !== 0) {
       const reason = `Antigravity browser sign-in failed (exit ${code ?? 'unknown'}).`;
       throw new Error(detail ? `${reason}\n${detail}` : reason);
@@ -313,7 +379,9 @@ async function runAgyLoginSubcommand(
     return { ...(page ? { page } : {}), detail };
   } catch (error) {
     if (signal.aborted) throw signal.reason;
-    if (deadline.aborted) throw new Error('Antigravity sign-in timed out. Retry to open a new browser authorization.');
+    if (deadline.aborted) {
+      throw new Error('Antigravity sign-in timed out. Retry to open a new browser authorization, or run `agy login` in your terminal.');
+    }
     const cause = loginOutputDetail(error instanceof Error ? error.message : String(error));
     throw new Error(detail && !cause.includes(detail) ? `${cause}\n${detail}` : cause);
   } finally {
@@ -329,7 +397,13 @@ export async function loginToAntigravity(
   executable: string,
   signal: AbortSignal,
   options: AgentLoginOptions,
-  limits: { isAuthenticated?: (executable: string, signal: AbortSignal) => Promise<boolean>; timeoutMs?: number; settingsPath?: string } = {},
+  limits: {
+    isAuthenticated?: (executable: string, signal: AbortSignal) => Promise<boolean>;
+    timeoutMs?: number;
+    pollMs?: number;
+    exitGraceMs?: number;
+    settingsPath?: string;
+  } = {},
 ): Promise<void | 'verified'> {
   const deadline = AbortSignal.timeout(limits.timeoutMs ?? 10 * 60_000);
   const bounded = AbortSignal.any([signal, deadline]);
@@ -360,13 +434,19 @@ export async function loginToAntigravity(
   // sign-in: it opens accounts.google.com directly with a loopback callback
   // and avoids the ACP embedded onboarding webview SPA.
   if (caps.hasLogin && method === 'oauth-personal') {
-    const first = await runAgyLoginSubcommand(executable, bounded, signal, deadline, options);
+    const supportsStatus = !options.reauthenticate && await antigravitySupportsLoginStatus(executable, bounded);
+    bounded.throwIfAborted();
+    const pollMs = limits.pollMs ?? AGY_LOGIN_POLL_MS;
+    const exitGraceMs = limits.exitGraceMs ?? AUTH_EXIT_GRACE_MS;
+    const first = await runAgyLoginSubcommand(
+      executable, bounded, signal, deadline, options, supportsStatus, pollMs, exitGraceMs,
+    );
     if (options.reauthenticate && !first.page && ALREADY_SIGNED_IN.test(first.detail) && caps.hasLogout) {
       const env = agentCliEnv({}, [commandDir(executable)]);
       await probeAgentCommand(executable, ['logout'], { env, signal: bounded, timeoutMs: HELP_PROBE_TIMEOUT_MS }).catch(() => {
         bounded.throwIfAborted();
       });
-      await runAgyLoginSubcommand(executable, bounded, signal, deadline, options);
+      await runAgyLoginSubcommand(executable, bounded, signal, deadline, options, false, pollMs, exitGraceMs);
     }
     return;
   }
@@ -481,7 +561,9 @@ export async function loginToAntigravity(
     // before it writes MCP configuration or releases a pending send.
   } catch (error) {
     if (signal.aborted) throw signal.reason;
-    if (deadline.aborted) throw new Error('Antigravity sign-in timed out. Retry to open a new browser authorization.');
+    if (deadline.aborted) {
+      throw new Error('Antigravity sign-in timed out. Retry to open a new browser authorization, or run `agy login` in your terminal.');
+    }
     const cause = loginOutputDetail(error instanceof Error ? error.message : String(error));
     throw new Error(detail && !cause.includes(detail) ? `${cause}\n${detail}` : cause);
   } finally {

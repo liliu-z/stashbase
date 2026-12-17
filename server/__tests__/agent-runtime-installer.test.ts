@@ -15,8 +15,10 @@ import {
 import {
   agentIsAuthenticated,
   agentSignInUrl,
+  claudeBrowserOpenerContent,
   loginToAgent,
   nativeAgentAuthState,
+  validatedCapturedSignInUrl,
 } from '../agent-auth-flow.ts';
 import {
   agentPowerShellInstallerScript,
@@ -625,7 +627,112 @@ test('only a printed page that finishes sign-in on this machine is offered, once
     'https://auth.openai.com/oauth/authorize?response_type=code&client_id=c&redirect_uri=http%3A%2F%2Flocalhost%3A1455%2Fauth%2Fcallback&state=s',
   );
   assert.equal(agentSignInUrl(codex.slice(0, codex.indexOf('&redirect_uri'))), undefined);
+
+  // Captured BROWSER URLs validate HTTPS without requiring a specific query parameter shape.
+  assert.equal(
+    validatedCapturedSignInUrl('  https://claude.ai/oauth/authorize?code=true&redirect_uri=http%3A%2F%2Flocalhost%3A4321%2Fcallback&state=s  \r\n'),
+    'https://claude.ai/oauth/authorize?code=true&redirect_uri=http%3A%2F%2Flocalhost%3A4321%2Fcallback&state=s',
+  );
+  assert.equal(validatedCapturedSignInUrl('http://localhost:4321/callback'), undefined);
+  assert.equal(validatedCapturedSignInUrl('https://user:pass@claude.ai/oauth/authorize'), undefined);
+  assert.equal(validatedCapturedSignInUrl('https://claude.ai/oauth/authorize#frag'), undefined);
+  assert.equal(validatedCapturedSignInUrl('https://claude.ai/oauth/authorize with space'), undefined);
+
+  // Platform launcher scripts quote URLs safely and record STASHBASE_SIGN_IN_URL_FILE.
+  const winScript = claudeBrowserOpenerContent('win32');
+  assert.match(winScript, /setlocal DisableDelayedExpansion/);
+  assert.match(winScript, /set "STASHBASE_URL=%~1"/);
+  assert.match(winScript, /setlocal EnableDelayedExpansion/);
+  assert.match(winScript, /STASHBASE_SIGN_IN_URL_FILE/);
+  assert.match(winScript, /start "" "!STASHBASE_URL!"/);
+  assert.match(claudeBrowserOpenerContent('darwin'), /exec open "\$1"/);
+  assert.match(claudeBrowserOpenerContent('linux'), /exec xdg-open "\$1"/);
 });
+
+test('Claude sign-in captures its browser-callback URL through the BROWSER launcher and cleans up',
+  { skip: process.platform === 'win32' }, async (t) => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'stashbase-claude-browser-'));
+    const ownBrowser = process.env.BROWSER;
+    const ownPath = process.env.PATH;
+    t.after(() => {
+      if (ownBrowser === undefined) delete process.env.BROWSER;
+      else process.env.BROWSER = ownBrowser;
+      if (ownPath === undefined) delete process.env.PATH;
+      else process.env.PATH = ownPath;
+      fs.rmSync(root, { recursive: true, force: true });
+    });
+
+    // Place `executable` beside stubbed `open`/`xdg-open` so `commandDir(executable)`
+    // comes before `/usr/bin` in `agentCliPath` and never opens a real browser.
+    const fakeBin = path.join(root, 'bin');
+    fs.mkdirSync(fakeBin, { recursive: true });
+    const openedLog = path.join(root, 'opened.txt');
+    for (const cmd of ['open', 'xdg-open']) {
+      const stub = path.join(fakeBin, cmd);
+      fs.writeFileSync(stub, `#!/bin/sh\nprintf '%s\\n' "$1" >> ${JSON.stringify(openedLog)}\n`, { mode: 0o755 });
+    }
+    process.env.PATH = `${fakeBin}${path.delimiter}${ownPath ?? ''}`;
+
+    const authUrl = 'https://claude.ai/oauth/authorize?code=true&client_id=c&redirect_uri=http%3A%2F%2Flocalhost%3A54321%2Fcallback&state=a!b';
+    const captureMeta = path.join(root, 'meta.txt');
+    const executable = path.join(fakeBin, 'cli');
+    fs.writeFileSync(executable, [
+      '#!/bin/sh',
+      `printf '%s\\n%s\\n' "\${BROWSER:-}" "\${STASHBASE_SIGN_IN_URL_FILE:-}" > ${JSON.stringify(captureMeta)}`,
+      `if [ -n "\${BROWSER:-}" ] && [ -x "\${BROWSER}" ]; then "$BROWSER" ${JSON.stringify(authUrl)}; fi`,
+      'sleep 0.35',
+      'exit 0',
+      '',
+    ].join('\n'), { mode: 0o755 });
+
+    delete process.env.BROWSER;
+    const capturedUrls: string[] = [];
+    await loginToAgent('claude', executable, new AbortController().signal, {
+      onSignInUrl: (url) => capturedUrls.push(url),
+    }, { isAuthenticated: async () => false, pollMs: 500 });
+
+    const [seenBrowser, seenCaptureFile] = fs.readFileSync(captureMeta, 'utf8').split('\n');
+    const expectedOpener = path.join(os.homedir(), '.stashbase', 'bin', 'stashbase-open-browser');
+    assert.equal(seenBrowser, expectedOpener);
+    assert.ok(seenCaptureFile && seenCaptureFile.endsWith('url.txt'));
+    assert.equal(fs.existsSync(path.dirname(seenCaptureFile)), false, 'capture directory should be cleaned up on exit');
+    assert.deepEqual(capturedUrls, [authUrl]);
+    assert.equal(fs.readFileSync(openedLog, 'utf8').trim(), authUrl);
+
+    // Repeating login skips rewriting an unchanged launcher file.
+    const pastTime = new Date(Date.now() - 60_000);
+    fs.utimesSync(expectedOpener, pastTime, pastTime);
+    const beforeMtime = fs.statSync(expectedOpener).mtimeMs;
+    process.env.BROWSER = '   ';
+    await loginToAgent('claude', executable, new AbortController().signal, {}, {
+      isAuthenticated: async () => false, pollMs: 500,
+    });
+    assert.equal(fs.statSync(expectedOpener).mtimeMs, beforeMtime, 'unchanged launcher should not be rewritten');
+
+    // Codex does not receive our BROWSER launcher; user-set BROWSER still wins for Claude.
+    delete process.env.BROWSER;
+    await loginToAgent('codex', executable, new AbortController().signal, {}, {
+      isAuthenticated: async () => false, pollMs: 500,
+    });
+    assert.equal(fs.readFileSync(captureMeta, 'utf8').split('\n')[0], '');
+
+    process.env.BROWSER = '/custom/browser';
+    await loginToAgent('claude', executable, new AbortController().signal, {}, {
+      isAuthenticated: async () => false, pollMs: 500,
+    });
+    assert.equal(fs.readFileSync(captureMeta, 'utf8').split('\n')[0], '/custom/browser');
+
+    // Unwritable launcher path degrades gracefully instead of aborting login.
+    delete process.env.BROWSER;
+    const binDir = path.join(os.homedir(), '.stashbase', 'bin');
+    fs.rmSync(binDir, { recursive: true, force: true });
+    fs.writeFileSync(binDir, 'blocked');
+    t.after(() => fs.rmSync(binDir, { recursive: true, force: true }));
+    await loginToAgent('claude', executable, new AbortController().signal, {}, {
+      isAuthenticated: async () => false, pollMs: 500,
+    });
+    assert.equal(fs.readFileSync(captureMeta, 'utf8').split('\n')[0], '');
+  });
 
 test('Claude sign-in on Windows opens its page through a launcher that shows the browser window',
   { skip: process.platform !== 'win32' }, async (t) => {
@@ -640,6 +747,7 @@ test('Claude sign-in on Windows opens its page through a launcher that shows the
     fs.writeFileSync(executable, [
       '@echo off',
       '>"%~dp0browser.txt" echo "%BROWSER%"',
+      '>"%~dp0urlfile.txt" echo "%STASHBASE_SIGN_IN_URL_FILE%"',
       'exit /b 0',
       '',
     ].join('\r\n'));
@@ -650,8 +758,15 @@ test('Claude sign-in on Windows opens its page through a launcher that shows the
     delete process.env.BROWSER;
     const opener = await browserSeenByLogin('claude');
     assert.equal(opener, path.join(os.homedir(), '.stashbase', 'bin', 'stashbase-open-browser.cmd'));
-    assert.match(fs.readFileSync(opener, 'utf8'), /^@start "" %\*\r\n$/);
+    assert.equal(fs.readFileSync(opener, 'utf8'), claudeBrowserOpenerContent('win32'));
+    const capturedFile = fs.readFileSync(path.join(root, 'urlfile.txt'), 'utf8').trim().slice(1, -1);
+    assert.ok(capturedFile.endsWith('url.txt'));
+    assert.equal(fs.existsSync(path.dirname(capturedFile)), false, 'capture directory should be cleaned up');
+    // Whitespace-only BROWSER does not suppress the launcher.
+    process.env.BROWSER = '   ';
+    assert.equal(await browserSeenByLogin('claude'), opener);
     // Codex already shows its window.
+    delete process.env.BROWSER;
     assert.equal(await browserSeenByLogin('codex'), '');
     process.env.BROWSER = 'C:\\their own\\browser.exe';
     assert.equal(await browserSeenByLogin('claude'), 'C:\\their own\\browser.exe');
@@ -709,6 +824,7 @@ test('the printed sign-in page reaches the status while the browser step runs', 
     phase: 'authenticating',
     message: 'Finish signing in to Codex in your browser. Switch to the browser if it stays in the background.',
     signInUrl: 'https://auth.example.com/oauth/authorize?state=1',
+    signInCommand: 'codex login',
   });
   finish();
   assert.equal((await coordinator.wait('codex')).phase, 'ready');
@@ -735,6 +851,7 @@ test('sign-in asks for the browser only once the runtime opens it', async () => 
   assert.deepEqual(coordinator.status('codex'), {
     phase: 'authenticating',
     message: 'Finish signing in to Codex in your browser. Switch to the browser if it stays in the background.',
+    signInCommand: 'codex login',
   });
   finish();
   assert.equal((await coordinator.wait('codex')).phase, 'ready');
