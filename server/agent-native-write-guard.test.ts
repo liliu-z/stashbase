@@ -81,13 +81,18 @@ test('links decide protected-directory checks by where a native write would land
 test('the PreToolUse guard denies protected workspace writes and leaves ordinary and external writes to session permissions', async (t) => {
   const { project, outside } = fixture(t);
   const guard = projectNativeWriteGuard(project);
-  assert.equal(guard.matcher, 'Write|Edit|MultiEdit|NotebookEdit');
+  assert.equal(guard.matcher, '*');
 
   const denied = await decide(guard, preToolUse('Write', write(path.join(project, '.git', 'hooks', 'pre-commit')), project)) as {
     hookSpecificOutput?: { permissionDecision?: string; permissionDecisionReason?: string };
   };
   assert.equal(denied.hookSpecificOutput?.permissionDecision, 'deny');
   assert.match(denied.hookSpecificOutput?.permissionDecisionReason ?? '', /\.git.*\.stashbase/);
+  const deniedRenamed = await decide(guard, preToolUse('FuturePatchTool', { target_file: path.join(project, '.stashbase', 'config.json') }, project)) as {
+    hookSpecificOutput?: { permissionDecision?: string };
+  };
+  assert.equal(deniedRenamed.hookSpecificOutput?.permissionDecision, 'deny');
+  assert.deepEqual(await decide(guard, preToolUse('Read', write(path.join(project, '.git', 'config')), project)), {});
   assert.deepEqual(await decide(guard, preToolUse('Write', write(path.join(project, 'drafts', 'new.md')), project)), {});
   assert.deepEqual(await decide(guard, preToolUse('Write', write(path.join(project, 'build', 'report.md')), project)), {});
   assert.deepEqual(await decide(guard, preToolUse('Write', write(path.join(outside, 'draft.txt')), project)), {});
