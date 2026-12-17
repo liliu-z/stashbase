@@ -39,8 +39,9 @@ export function OnboardingCompletion({
         You&apos;re all set!
       </h2>
       <p className="mt-2.5 max-w-lg text-body leading-relaxed text-muted-foreground">
-        Your workspace is ready. Your selected templates have been added and you can start working
-        with your AI agents.
+        {count > 0
+          ? 'Your unified workspace is ready. Your selected templates are installed as modules sharing one profile and guide.'
+          : 'Your workspace is ready from the standard StashBase starter and you can start working with your AI agents.'}
       </p>
 
       <div
@@ -57,7 +58,7 @@ export function OnboardingCompletion({
         </div>
 
         <div className="mt-2 flex items-center justify-between gap-2 border-t border-border pt-2">
-          <span className="text-caption font-medium text-muted-foreground">Templates added</span>
+          <span className="text-caption font-medium text-muted-foreground">Modules installed</span>
           <Badge color={count > 0 ? 'green' : 'gray'} size="compact">
             {count}
           </Badge>
@@ -71,12 +72,28 @@ export function OnboardingCompletion({
                 className="flex items-center justify-between gap-2 text-caption text-foreground"
               >
                 <span className="truncate font-medium">{template.name}</span>
-                {template.relativePath && (
-                  <span className="shrink-0 text-muted-foreground">/{template.relativePath}</span>
-                )}
+                <span className="shrink-0 font-mono text-muted-foreground">
+                  {template.relativePath}
+                </span>
               </li>
             ))}
           </ul>
+        )}
+
+        {workspace.rootFiles.length > 0 && (
+          <div className="mt-3 border-t border-border pt-3">
+            <p className="text-caption font-medium text-muted-foreground">Root files created</p>
+            <ul className="mt-1.5 flex flex-wrap gap-1.5">
+              {workspace.rootFiles.map((file) => (
+                <li
+                  key={file}
+                  className="rounded border border-border bg-surface-1 px-1.5 py-0.5 font-mono text-caption text-foreground"
+                >
+                  {file}
+                </li>
+              ))}
+            </ul>
+          </div>
         )}
       </div>
 

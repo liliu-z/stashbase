@@ -7,8 +7,8 @@ import { OnboardingWorkspaceError } from '@/features/onboarding/application/port
 import type { OnboardingPreferences } from '@/features/onboarding/domain/types';
 import { OnboardingFlow } from '@/features/onboarding/ui/onboarding-flow';
 import { TEST_GALLERY_TEMPLATES } from '@/test/fakes/onboarding';
-import { withQueryClient } from '@/test/query';
 import { folderPicker } from '@/test/fakes/workspace';
+import { withQueryClient } from '@/test/query';
 
 afterEach(cleanup);
 
@@ -46,8 +46,16 @@ function createMemoryPort(
       copiedTemplates: input.templates.map((template) => ({
         id: template.id,
         name: template.name,
-        relativePath: input.templates.length > 1 ? template.name : '',
+        relativePath: `modules/${template.name}`,
       })),
+      rootFiles: [
+        'AGENTS.md',
+        'CLAUDE.md',
+        'context/profile.md',
+        'workflows/setup.md',
+        'index.html',
+        'stashbase.modules.json',
+      ],
     })),
     ...overrides,
   };
@@ -101,6 +109,8 @@ describe('OnboardingFlow', () => {
 
     expect(screen.getByText('Step 4 of 4')).not.toBeNull();
     expect(screen.getByRole('heading', { name: 'Your workspace is almost ready!' })).not.toBeNull();
+    expect(screen.getByRole('heading', { name: "What you'll get" })).not.toBeNull();
+    expect(screen.getByText(/modules\/LinkedIn Ghostwriter\//u)).not.toBeNull();
     const nameInput = screen.getByRole<HTMLInputElement>('textbox', { name: 'Workspace name' });
     expect(nameInput.value).toBe('My Workspace');
     await user.clear(nameInput);
@@ -109,9 +119,23 @@ describe('OnboardingFlow', () => {
     await user.click(screen.getByRole('button', { name: 'Create My Workspace' }));
 
     expect(await screen.findByRole('heading', { name: "You're all set!" })).not.toBeNull();
+    expect(port.createWorkspace).toHaveBeenCalledWith(
+      expect.objectContaining({
+        workspaceName: 'Launch HQ',
+        seed: {
+          interests: ['building-in-public', 'other'],
+          goals: ['write-linkedin-posts'],
+          otherInterest: 'building developer tools',
+        },
+      }),
+      expect.any(AbortSignal),
+    );
     expect(screen.getByText('Launch HQ')).not.toBeNull();
     expect(screen.getByText('LinkedIn Ghostwriter')).not.toBeNull();
+    expect(screen.getByText('modules/LinkedIn Ghostwriter')).not.toBeNull();
     expect(screen.getByText('Software Architect')).not.toBeNull();
+    expect(screen.getByText('modules/Software Architect')).not.toBeNull();
+    expect(screen.getByText('stashbase.modules.json')).not.toBeNull();
     expect(getSaved().completed).toBe(true);
     expect(getSaved().skipped).toBe(false);
 
@@ -149,6 +173,10 @@ describe('OnboardingFlow', () => {
 
     await user.click(screen.getByRole('button', { name: 'Continue without templates' }));
     expect(screen.getByText('None')).not.toBeNull();
+    expect(
+      screen.getByText(/Your workspace will start from the standard StashBase starter/u),
+    ).not.toBeNull();
+    expect(screen.getByText(/└── stashbase\.modules\.json/u)).not.toBeNull();
 
     await user.click(screen.getByRole('button', { name: 'Back' }));
     await user.click(screen.getByRole('button', { name: 'Back' }));
@@ -174,6 +202,14 @@ describe('OnboardingFlow', () => {
         path: '/home/person/Documents/StashBase/My Workspace 2',
         workspaceName: 'My Workspace 2',
         copiedTemplates: [],
+        rootFiles: [
+          'AGENTS.md',
+          'CLAUDE.md',
+          'context/profile.md',
+          'workflows/setup.md',
+          'index.html',
+          'stashbase.modules.json',
+        ],
       });
 
     const { port } = createMemoryPort(

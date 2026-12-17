@@ -27,9 +27,29 @@ describe('getRecommendedTemplates', () => {
     expect(new Set(ids).size).toBe(ids.length);
   });
 
-  it('does not fabricate SEO or blog templates when none exist in the gallery', () => {
-    const results = getRecommendedTemplates(['seo-blog'], ['write-seo-articles'], TEST_GALLERY_TEMPLATES);
-    expect(results).toEqual([]);
+  it('recommends seo-article-writer for SEO interest/goal when present in the gallery and returns nothing when absent', () => {
+    expect(
+      getRecommendedTemplates(['seo-blog'], ['write-seo-articles'], TEST_GALLERY_TEMPLATES),
+    ).toEqual([]);
+
+    const catalogWithSeo: readonly OnboardingTemplate[] = [
+      ...TEST_GALLERY_TEMPLATES,
+      {
+        id: 'seo-article-writer',
+        name: 'SEO Article Writer',
+        category: 'writing',
+        description: 'Plan keyword briefs, outlines, and on-page SEO drafts.',
+        about: null,
+        repo: 'https://github.com/stashbase-org/template-seo-article-writer',
+        screenshot: null,
+      },
+    ];
+
+    const fromInterest = getRecommendedTemplates(['seo-blog'], [], catalogWithSeo);
+    expect(fromInterest.map((item) => item.template.id)).toEqual(['seo-article-writer']);
+
+    const fromGoal = getRecommendedTemplates([], ['write-seo-articles'], catalogWithSeo);
+    expect(fromGoal.map((item) => item.template.id)).toEqual(['seo-article-writer']);
   });
 
   it('recommends real SEO or blog templates when the live gallery includes them', () => {
@@ -50,7 +70,9 @@ describe('getRecommendedTemplates', () => {
   });
 
   it('excludes templates that are unavailable or removed from the gallery', () => {
-    const reducedCatalog = TEST_GALLERY_TEMPLATES.filter((entry) => entry.id !== 'linkedin-ghostwriter');
+    const reducedCatalog = TEST_GALLERY_TEMPLATES.filter(
+      (entry) => entry.id !== 'linkedin-ghostwriter',
+    );
     const results = getRecommendedTemplates(
       ['building-in-public', 'personal-brand'],
       ['write-linkedin-posts'],

@@ -12,6 +12,7 @@ import {
   onboardingPreferencesRequestSchema,
   onboardingPreferencesSchema,
   onboardingWorkspaceCreateRequestSchema,
+  type OnboardingWorkspaceSeedWire,
 } from '../../shared/protocols/http/onboarding.ts';
 import {
   getOnboardingPreferences,
@@ -56,6 +57,7 @@ export function mount(app: express.Express): void {
       workspaceName: string;
       location?: string | undefined;
       templates: Array<{ id: string; name: string; repo: string }>;
+      seed?: OnboardingWorkspaceSeedWire | undefined;
     },
     signal: AbortSignal,
     operationId: string,

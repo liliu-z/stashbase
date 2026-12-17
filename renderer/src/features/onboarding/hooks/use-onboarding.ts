@@ -70,18 +70,16 @@ export function useOnboardingFlow({
   const [stage, setStage] = useState<OnboardingFlowStage>(
     initialStage ?? initialPreferences?.step ?? 'welcome',
   );
-  const [interests, setInterests] = useState<OnboardingInterestId[]>(
-    () => [...(initialPreferences?.interests ?? [])],
-  );
-  const [otherInterest, setOtherInterest] = useState(
-    () => initialPreferences?.otherInterest ?? '',
-  );
-  const [goals, setGoals] = useState<OnboardingGoalId[]>(
-    () => [...(initialPreferences?.goals ?? [])],
-  );
-  const [selectedTemplateIds, setSelectedTemplateIds] = useState<string[]>(
-    () => [...(initialPreferences?.selectedTemplateIds ?? [])],
-  );
+  const [interests, setInterests] = useState<OnboardingInterestId[]>(() => [
+    ...(initialPreferences?.interests ?? []),
+  ]);
+  const [otherInterest, setOtherInterest] = useState(() => initialPreferences?.otherInterest ?? '');
+  const [goals, setGoals] = useState<OnboardingGoalId[]>(() => [
+    ...(initialPreferences?.goals ?? []),
+  ]);
+  const [selectedTemplateIds, setSelectedTemplateIds] = useState<string[]>(() => [
+    ...(initialPreferences?.selectedTemplateIds ?? []),
+  ]);
   const [selectionInitialized, setSelectionInitialized] = useState(
     () => (initialPreferences?.selectedTemplateIds.length ?? 0) > 0,
   );
@@ -122,8 +120,7 @@ export function useOnboardingFlow({
   );
 
   const selectedTemplates = useMemo(
-    () =>
-      availableTemplates.filter((template) => selectedTemplateIds.includes(template.id)),
+    () => availableTemplates.filter((template) => selectedTemplateIds.includes(template.id)),
     [availableTemplates, selectedTemplateIds],
   );
 
@@ -248,7 +245,9 @@ export function useOnboardingFlow({
   const chooseLocation = useCallback(async () => {
     if (creating) return;
     setFailure(null);
-    const chosen = await folderPicker.chooseFolder(location ? { defaultPath: location } : undefined);
+    const chosen = await folderPicker.chooseFolder(
+      location ? { defaultPath: location } : undefined,
+    );
     if (!mounted.current || chosen.status === 'cancelled') return;
     if (chosen.status === 'failed') {
       setFailure({
@@ -281,6 +280,11 @@ export function useOnboardingFlow({
             name: template.name,
             repo: template.repo,
           })),
+          seed: {
+            interests,
+            goals,
+            otherInterest,
+          },
         },
         signal,
       );

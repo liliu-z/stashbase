@@ -52,7 +52,9 @@ export function WorkspaceSetupStep({
           Your workspace is almost ready!
         </h2>
         <p className="mt-1.5 text-body text-muted-foreground">
-          A workspace for your selected workflows and templates.
+          {selectedTemplates.length > 0
+            ? 'Your selected templates will be combined into one unified project sharing one profile.'
+            : 'Start from the standard StashBase starter with your shared profile and guide.'}
         </p>
       </div>
 
@@ -95,49 +97,74 @@ export function WorkspaceSetupStep({
         </InputGroup>
       </div>
 
-      <div
-        className={cn(
-          'mt-6 border border-border bg-surface-2 p-4',
-          shape.panel,
-        )}
-      >
+      <div className={cn('mt-6 border border-border bg-surface-2 p-4', shape.panel)}>
         <div className="flex items-center justify-between gap-2">
           <h3 className="text-caption font-semibold tracking-wide text-muted-foreground uppercase">
             Selected templates
           </h3>
           <Badge color="gray" size="compact">
-            {selectedTemplates.length === 0
-              ? 'None'
-              : `${selectedTemplates.length} selected`}
+            {selectedTemplates.length === 0 ? 'None' : `${selectedTemplates.length} selected`}
           </Badge>
         </div>
 
         {selectedTemplates.length > 0 ? (
-          <ul className="mt-3 flex flex-col divide-y divide-border">
-            {selectedTemplates.map((template) => (
-              <li
-                key={template.id}
-                className="flex items-center justify-between gap-3 py-2 first:pt-0 last:pb-0"
-              >
-                <div className="min-w-0">
-                  <p className="truncate text-body font-medium text-foreground">{template.name}</p>
-                  <p className="truncate text-caption text-muted-foreground">
-                    {template.description}
-                  </p>
-                </div>
-                <Badge className="shrink-0 capitalize" color="gray" size="compact">
-                  {template.category}
-                </Badge>
-              </li>
-            ))}
-          </ul>
+          <>
+            <p className="mt-2 text-caption text-muted-foreground">
+              Combined into one project under <code>modules/</code> with a shared{' '}
+              <code>context/profile.md</code> and root guide.
+            </p>
+            <ul className="mt-3 flex flex-col divide-y divide-border">
+              {selectedTemplates.map((template) => (
+                <li
+                  key={template.id}
+                  className="flex items-center justify-between gap-3 py-2 first:pt-0 last:pb-0"
+                >
+                  <div className="min-w-0">
+                    <p className="truncate text-body font-medium text-foreground">
+                      {template.name}
+                    </p>
+                    <p className="truncate text-caption text-muted-foreground">
+                      {template.description}
+                    </p>
+                  </div>
+                  <Badge className="shrink-0 capitalize" color="gray" size="compact">
+                    {template.category}
+                  </Badge>
+                </li>
+              ))}
+            </ul>
+          </>
         ) : (
           <p className="mt-2 text-caption text-muted-foreground">
-            Your workspace will start as an empty local project folder. You can add templates from
-            the Gallery anytime.
+            Your workspace will start from the standard StashBase starter. You can add templates
+            from the Gallery anytime.
           </p>
         )}
       </div>
+
+      <section
+        aria-label="What you'll get"
+        className={cn('mt-4 border border-border bg-surface-2 p-4', shape.panel)}
+      >
+        <h3 className="text-caption font-semibold tracking-wide text-muted-foreground uppercase">
+          What you&apos;ll get
+        </h3>
+        <pre className="mt-2.5 overflow-x-auto font-mono text-caption leading-relaxed text-foreground">
+          {[
+            `${workspaceName.trim() || 'My Workspace'}/`,
+            '├── AGENTS.md',
+            '├── CLAUDE.md',
+            '├── context/profile.md',
+            '├── workflows/setup.md',
+            '├── index.html',
+            `${selectedTemplates.length === 0 ? '└──' : '├──'} stashbase.modules.json`,
+            ...selectedTemplates.map(
+              (template, index) =>
+                `${index === selectedTemplates.length - 1 ? '└──' : '├──'} modules/${template.name}/`,
+            ),
+          ].join('\n')}
+        </pre>
+      </section>
 
       {failure && <FailureNotice className="mt-4" failure={failure} />}
 
@@ -149,12 +176,7 @@ export function WorkspaceSetupStep({
           <Button disabled={creating} onClick={onSkip} variant="ghost">
             Skip
           </Button>
-          <Button
-            disabled={!canCreate}
-            loading={creating}
-            onClick={onCreate}
-            variant="primary"
-          >
+          <Button disabled={!canCreate} loading={creating} onClick={onCreate} variant="primary">
             Create My Workspace
           </Button>
         </div>

@@ -70,9 +70,7 @@ function TemplateOptionCard({
           {template.description}
         </p>
 
-        {reason && (
-          <p className="mt-2.5 text-caption leading-snug text-foreground/80">{reason}</p>
-        )}
+        {reason && <p className="mt-2.5 text-caption leading-snug text-foreground/80">{reason}</p>}
       </div>
 
       <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border pt-3">
@@ -143,7 +141,9 @@ export function TemplateRecommendationsStep({
               size="compact"
               variant="tertiary"
             >
-              {browseAll ? 'Show recommended' : `Browse all templates (${availableTemplates.length})`}
+              {browseAll
+                ? 'Show recommended'
+                : `Browse all templates (${availableTemplates.length})`}
             </Button>
           )}
         </div>
@@ -157,7 +157,7 @@ export function TemplateRecommendationsStep({
           )}
         >
           No dedicated templates in the current gallery matched your specific selections. You can
-          browse all existing templates below or continue to create an empty workspace.
+          browse all existing templates below or continue with the standard StashBase starter.
         </div>
       )}
 

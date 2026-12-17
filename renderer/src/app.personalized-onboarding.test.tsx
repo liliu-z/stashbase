@@ -67,6 +67,7 @@ function createHarness(options: {
   return {
     dependencies,
     enterFolder,
+    onboarding,
     getState: () => onboardingState,
     mount: () =>
       render(
@@ -152,9 +153,21 @@ describe('Personalized onboarding in App', () => {
     );
 
     await user.click(screen.getByRole('button', { name: 'Continue (1 selected)' }));
+    expect(screen.getByRole('heading', { name: "What you'll get" })).not.toBeNull();
     await user.click(screen.getByRole('button', { name: 'Create My Workspace' }));
 
     expect(await screen.findByRole('heading', { name: "You're all set!" })).not.toBeNull();
+    expect(screen.getByText('modules/Software Architect')).not.toBeNull();
+    expect(harness.onboarding.createWorkspace).toHaveBeenCalledWith(
+      expect.objectContaining({
+        seed: {
+          interests: ['developer'],
+          goals: [],
+          otherInterest: '',
+        },
+      }),
+      expect.any(AbortSignal),
+    );
     await user.click(screen.getByRole('button', { name: 'Open Workspace' }));
 
     await waitFor(() =>

@@ -21,12 +21,7 @@ export type OnboardingGoalId =
   | 'create-professional-documents'
   | 'track-startup-progress';
 
-export type OnboardingStepId =
-  | 'welcome'
-  | 'interests'
-  | 'goals'
-  | 'recommendations'
-  | 'workspace';
+export type OnboardingStepId = 'welcome' | 'interests' | 'goals' | 'recommendations' | 'workspace';
 
 export interface OnboardingPreferences {
   readonly completed: boolean;
@@ -136,6 +131,12 @@ export interface OnboardingRecommendation {
   readonly score: number;
 }
 
+export interface OnboardingWorkspaceSeed {
+  readonly interests: readonly OnboardingInterestId[];
+  readonly goals: readonly OnboardingGoalId[];
+  readonly otherInterest: string;
+}
+
 interface CopiedOnboardingTemplate {
   readonly id: string;
   readonly name: string;
@@ -146,4 +147,5 @@ export interface CreatedOnboardingWorkspace {
   readonly path: string;
   readonly workspaceName: string;
   readonly copiedTemplates: readonly CopiedOnboardingTemplate[];
+  readonly rootFiles: readonly string[];
 }

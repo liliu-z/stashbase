@@ -39,7 +39,7 @@ const INTEREST_RULES: Readonly<Record<OnboardingInterestId, RecommendationRule>>
     weight: 3,
   },
   'seo-blog': {
-    templateIds: [],
+    templateIds: ['seo-article-writer'],
     keywords: ['seo', 'blog', 'article', 'copywriting', 'editorial'],
     weight: 3,
   },
@@ -72,7 +72,7 @@ const GOAL_RULES: Readonly<Record<OnboardingGoalId, RecommendationRule>> = {
     weight: 2,
   },
   'write-seo-articles': {
-    templateIds: [],
+    templateIds: ['seo-article-writer'],
     keywords: ['seo', 'blog', 'article'],
     weight: 2,
   },
@@ -178,9 +178,7 @@ export function getRecommendedTemplates(
 
   const uniqueInterests = [...new Set(interests)];
   const uniqueGoals = [...new Set(goals)];
-  const customTokens = uniqueInterests.includes('other')
-    ? extractCustomTokens(otherInterest)
-    : [];
+  const customTokens = uniqueInterests.includes('other') ? extractCustomTokens(otherInterest) : [];
 
   const candidates = new Map<
     string,

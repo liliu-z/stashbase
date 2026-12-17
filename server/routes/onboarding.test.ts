@@ -119,3 +119,88 @@ test('POST /api/onboarding/workspace creates an empty workspace and refuses dupl
     fs.rmSync(folderHome, { recursive: true, force: true });
   }
 });
+
+test('onboarding workspace route handles seed, receipt polling, unknown receipts, invalid payloads, and cancellation', async () => {
+  const folderHome = fs.mkdtempSync(path.join(os.tmpdir(), 'stashbase-onboard-receipt-'));
+  try {
+    await withServer(async (baseUrl) => {
+      const invalid = await fetch(`${baseUrl}/api/onboarding/workspace`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          workspaceName: 'Bad Seed',
+          location: folderHome,
+          templates: [],
+          seed: { interests: ['not-a-real-interest'] },
+        }),
+      });
+      assert.equal(invalid.status, 400);
+
+      const unknownReceipt = await fetch(
+        `${baseUrl}/api/onboarding/workspace/11111111-1111-4111-8111-111111111111`,
+      );
+      assert.equal(unknownReceipt.status, 404);
+      const unknownBody = (await unknownReceipt.json()) as { code?: string };
+      assert.equal(unknownBody.code, 'OUTCOME_UNKNOWN');
+
+      const operationId = '22222222-2222-4222-8222-222222222222';
+      const created = await fetch(`${baseUrl}/api/onboarding/workspace`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          operationId,
+          workspaceName: 'Seeded Studio',
+          location: folderHome,
+          templates: [],
+          seed: {
+            interests: ['building-in-public'],
+            goals: ['write-linkedin-posts'],
+            otherInterest: 'developer notes',
+          },
+        }),
+      });
+      assert.equal(created.status, 200);
+      const createdBody = (await created.json()) as {
+        path: string;
+        workspaceName: string;
+        copiedTemplates: unknown[];
+        rootFiles: string[];
+      };
+      assert.deepEqual(createdBody.copiedTemplates, []);
+      assert.ok(createdBody.rootFiles.includes('AGENTS.md'));
+      assert.ok(createdBody.rootFiles.includes('stashbase.modules.json'));
+      assert.match(
+        fs.readFileSync(path.join(createdBody.path, 'AGENTS.md'), 'utf8'),
+        /Interested in: Building in Public/,
+      );
+
+      // Receipt replay returns the same outcome without recreating or failing.
+      const replayed = await fetch(`${baseUrl}/api/onboarding/workspace/${operationId}`);
+      assert.equal(replayed.status, 200);
+      const replayedBody = (await replayed.json()) as { path: string };
+      assert.equal(replayedBody.path, createdBody.path);
+
+      // Receipt conflict with different payload fails with 409.
+      const mismatch = await fetch(`${baseUrl}/api/onboarding/workspace`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          operationId,
+          workspaceName: 'Different Name',
+          location: folderHome,
+          templates: [],
+        }),
+      });
+      assert.equal(mismatch.status, 409);
+
+      // Cancelling an operationId records cancellation.
+      const cancelledOp = '33333333-3333-4333-8333-333333333333';
+      const cancelRes = await fetch(`${baseUrl}/api/onboarding/workspace/${cancelledOp}`, {
+        method: 'DELETE',
+      });
+      assert.equal(cancelRes.status, 200);
+    });
+  } finally {
+    fs.rmSync(folderHome, { recursive: true, force: true });
+  }
+});

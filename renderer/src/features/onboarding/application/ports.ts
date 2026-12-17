@@ -9,6 +9,7 @@ import type {
   OnboardingPreferences,
   OnboardingStepId,
   OnboardingTemplate,
+  OnboardingWorkspaceSeed,
 } from '@/features/onboarding/domain/types';
 import { featureErrorClass, type FeatureError } from '@/shared/domain/feature-error';
 
@@ -27,10 +28,7 @@ interface OnboardingPreferencesPort {
   /** Returns null when the host does not serve onboarding state (e.g. an
    *  isolated smoke fixture), so callers fail open to the welcome screen. */
   load(signal: AbortSignal): Promise<OnboardingPreferences | null>;
-  save(
-    update: OnboardingPreferencesUpdate,
-    signal: AbortSignal,
-  ): Promise<OnboardingPreferences>;
+  save(update: OnboardingPreferencesUpdate, signal: AbortSignal): Promise<OnboardingPreferences>;
 }
 
 interface OnboardingWorkspacePort {
@@ -41,6 +39,7 @@ interface OnboardingWorkspacePort {
       workspaceName: string;
       location: string;
       templates: readonly Pick<OnboardingTemplate, 'id' | 'name' | 'repo'>[];
+      seed?: OnboardingWorkspaceSeed;
     },
     signal: AbortSignal,
   ): Promise<CreatedOnboardingWorkspace>;

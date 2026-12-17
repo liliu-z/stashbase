@@ -6,7 +6,11 @@ import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { validateFolderName } from '../shared/folder-name.ts';
-import type { OnboardingTemplateSelectionWire } from '../shared/protocols/http/onboarding.ts';
+import type {
+  OnboardingTemplateSelectionWire,
+  OnboardingWorkspaceSeedWire,
+} from '../shared/protocols/http/onboarding.ts';
+import { composeWorkspace, type ComposeModuleInput } from './workspace-composer.ts';
 import {
   GitHubImportError,
   inspectStagedRepository,
@@ -34,6 +38,7 @@ export interface CreateOnboardingWorkspaceInput {
   workspaceName: unknown;
   location?: unknown;
   templates: readonly OnboardingTemplateSelectionWire[];
+  seed?: OnboardingWorkspaceSeedWire | undefined;
   signal?: AbortSignal;
 }
 
@@ -47,6 +52,7 @@ export interface CreateOnboardingWorkspaceResult {
   path: string;
   workspaceName: string;
   copiedTemplates: CopiedOnboardingTemplate[];
+  rootFiles: string[];
 }
 
 interface ActiveCreation {
@@ -168,6 +174,7 @@ export async function createOnboardingWorkspace(
       rawName,
       input.location,
       validatedTemplates,
+      input.seed,
       controller.signal,
       deps,
     );
@@ -190,6 +197,7 @@ async function runCreate(
         : never;
     }
   >,
+  seed: OnboardingWorkspaceSeedWire | undefined,
   signal: AbortSignal,
   deps: OnboardingWorkspaceDeps,
 ): Promise<CreateOnboardingWorkspaceResult> {
@@ -208,25 +216,20 @@ async function runCreate(
     await fs.promises.mkdir(stagedWorkspace);
 
     const copiedTemplates: CopiedOnboardingTemplate[] = [];
+    const composedModules: ComposeModuleInput[] = [];
     const usedFolderNames = new Set<string>();
-    const useSubfolders = templates.length > 1;
 
     for (const template of templates) {
       throwIfCancelled(signal);
       stage = 'download';
-      const relativePath = useSubfolders
-        ? allocateTemplateSubfolderName(
-            template.name,
-            template.parsedUrl.defaultFolderName || template.id,
-            usedFolderNames,
-          )
-        : '';
-      const destination = relativePath
-        ? path.join(stagedWorkspace, relativePath)
-        : stagedWorkspace;
-      if (relativePath) {
-        await fs.promises.mkdir(destination, { recursive: true });
-      }
+      const folderName = allocateTemplateSubfolderName(
+        template.name,
+        template.parsedUrl.defaultFolderName || template.id,
+        usedFolderNames,
+      );
+      const relativePath = `modules/${folderName}`;
+      const destination = path.join(stagedWorkspace, 'modules', folderName);
+      await fs.promises.mkdir(destination, { recursive: true });
       await deps.download(template.parsedUrl, destination, signal, deps.fetch);
 
       stage = 'inspection';
@@ -238,7 +241,20 @@ async function runCreate(
         name: template.name,
         relativePath,
       });
+      composedModules.push({
+        id: template.id,
+        name: template.name,
+        folder: folderName,
+        repo: template.repo,
+      });
     }
+
+    stage = 'composition';
+    throwIfCancelled(signal);
+    const composed = await composeWorkspace(stagedWorkspace, composedModules, seed, {
+      workspaceName,
+      signal,
+    });
 
     throwIfCancelled(signal);
     if (await pathExists(target)) throw destinationExists(workspaceName);
@@ -259,6 +275,7 @@ async function runCreate(
       path: target,
       workspaceName,
       copiedTemplates,
+      rootFiles: composed.rootFiles,
     };
   } catch (err: unknown) {
     if (err instanceof GitHubImportError) {

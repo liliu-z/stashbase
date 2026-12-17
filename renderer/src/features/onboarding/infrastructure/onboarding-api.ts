@@ -94,6 +94,7 @@ export function createOnboardingAdapter(client: HttpClient): OnboardingPort {
           name: template.name,
           repo: template.repo,
         })),
+        ...(input.seed ? { seed: input.seed } : {}),
       });
       const key = JSON.stringify(validated);
       const previous = receipts.get(key);
