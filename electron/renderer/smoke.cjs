@@ -499,11 +499,14 @@ app
     peer.destroy();
     console.log('real two-window session persistence smoke passed');
 
+    phase = 'shutdown';
+    window.destroy();
+    await new Promise((resolve) => {
+      projectServer.close(resolve);
+      projectServer.closeAllConnections();
+    });
     console.log('replacement Electron boundary smoke passed');
     clearTimeout(timeout);
-    window.destroy();
-    projectServer.closeAllConnections();
-    await new Promise((resolve) => projectServer.close(resolve));
     app.quit();
   })
   .catch((error) => {
