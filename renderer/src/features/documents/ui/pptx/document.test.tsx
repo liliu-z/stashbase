@@ -33,7 +33,8 @@ function renderDeck(
     source: { folderPath: '/project', path: 'decks/roadmap.pptx' },
   });
   const onReveal =
-    options?.onReveal ?? vi.fn<(source: SourceReference, signal: AbortSignal) => Promise<void>>(async () => undefined);
+    options?.onReveal ??
+    vi.fn<(source: SourceReference, signal: AbortSignal) => Promise<void>>(async () => undefined);
   withQueryClient(
     <PptxDocument
       active

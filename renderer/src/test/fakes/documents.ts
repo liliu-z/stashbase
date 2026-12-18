@@ -82,9 +82,7 @@ export function genericPreviewApi(
   };
 }
 
-export function pptxPreviewApi(
-  overrides: Partial<PptxPreviewPort> = {},
-): PptxPreviewPort {
+export function pptxPreviewApi(overrides: Partial<PptxPreviewPort> = {}): PptxPreviewPort {
   return {
     load: vi.fn(async (source) => ({
       kind: 'pptx' as const,
@@ -103,7 +101,10 @@ export function pptxPreviewApi(
         ],
       },
     })),
-    mediaUrl: vi.fn((source, entry, version) => `/asset/__pptx-media/${source.path}?entry=${encodeURIComponent(entry)}&v=${encodeURIComponent(version)}`),
+    mediaUrl: vi.fn(
+      (source, entry, version) =>
+        `/asset/__pptx-media/${source.path}?entry=${encodeURIComponent(entry)}&v=${encodeURIComponent(version)}`,
+    ),
     ...overrides,
   };
 }

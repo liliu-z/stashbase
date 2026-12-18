@@ -55,9 +55,11 @@ export function createPptxFindController(
     let seenOnSlide = 0;
     const total = info.total;
     const findSlideOfCurrent = (): number | null => {
-      const env = root.ownerDocument.defaultView as unknown as {
-        CSS?: { highlights?: Map<string, Iterable<Range>> };
-      } | null;
+      const env = root.ownerDocument.defaultView as
+        | (Window & {
+            CSS?: { highlights?: Map<string, Iterable<Range>> };
+          })
+        | null;
       const activeHighlight = env?.CSS?.highlights?.get('stashbase-document-find-current');
       if (!activeHighlight) return null;
       for (const range of activeHighlight) {

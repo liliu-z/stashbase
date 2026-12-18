@@ -87,11 +87,13 @@ export async function acceptProject({ api, mcp, folder, checkAsset }) {
     assert.equal(path.normalize(hit.fileName), path.join(project, file));
     if (coordinates.sheet) assert.equal(hit.sheet, coordinates.sheet);
     if (coordinates.page) assert.equal(hit.pdfPage, coordinates.page);
+    if (coordinates.slide) assert.equal(hit.slide, coordinates.slide);
     if (coordinates.line) assert.equal(hit.sheetRow ?? hit.startLine, coordinates.line);
     assert.ok(matches.some(match =>
       (!coordinates.line || match.line === coordinates.line)
       && (!coordinates.sheet || match.sheet === coordinates.sheet)
-      && (!coordinates.page || match.pdfPage === coordinates.page)), 'Wrong Search destination in ' + file);
+      && (!coordinates.page || match.pdfPage === coordinates.page)
+      && (!coordinates.slide || match.slide === coordinates.slide)), 'Wrong Search destination in ' + file);
     assert.ok(Number.isInteger(hit.startLine) && hit.startLine > 0, 'Missing read offset in ' + file);
     const read = await tool('read_file', { path: hit.fileName, offset: hit.startLine, limit: 2 });
     assert.ok(read.content.split(/\r?\n/u)[0].includes(query), 'Wrong read_file offset in ' + file + ': ' + read.content.slice(0, 240));
@@ -174,6 +176,19 @@ export async function acceptProject({ api, mcp, folder, checkAsset }) {
       await follow(query, file, { page });
     });
   }
+
+  await check('PowerPoint slides and speaker notes', async () => {
+    const file = 'board-opening.pptx';
+    fs.copyFileSync(path.join(samples, 'drop-files', file), path.join(folder, file));
+    const preview = await api('GET', '/api/file-pptx/' + file);
+    assert.equal(preview.kind, 'pptx', preview.message);
+    const slide = preview.presentation.slides.find(item => item.number === 2);
+    assert.ok(slide);
+    assert.match(JSON.stringify(slide.blocks), /retention split by account/u);
+    assert.match(slide.notes, /October bridge worksheet/u);
+    await follow('retention split by account', file, { slide: 2 });
+    await follow('October bridge worksheet', file, { slide: 2 });
+  });
 
   await check('legacy export and case-only rename', async () => {
     // The leaf fits. A temporary suffix or a synthesized _files directory would not.

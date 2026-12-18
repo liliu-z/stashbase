@@ -3,9 +3,8 @@
  * tables, embedded raster images, and speaker notes with outline navigation,
  * in-document Find, and Ask Agent support.
  */
-import { useQuery } from '@tanstack/react-query';
 import { ImageOff, MessageSquare, Presentation } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef } from 'react';
 import { useStore } from 'zustand';
 
 import { Button } from '@/components/ui/button';
@@ -24,36 +23,29 @@ import type {
   PptxSlide,
 } from '@/features/documents/domain/pptx-preview';
 import type { DocumentSelection } from '@/features/documents/domain/selection';
-import { useDocumentRefresh } from '@/features/documents/hooks/use-document-refresh';
-import { usePreparedRead } from '@/features/documents/hooks/use-prepared-read';
-import { RefreshFailedBanner } from '@/features/documents/ui/banner';
 import { FilePlaceholder } from '@/features/documents/ui/file-placeholder';
-import { formatFileSize } from '@/features/documents/ui/generic/presentation';
-import type { DocumentViewerStatus } from '@/features/documents/ui/source/viewer';
-import { isScopeLostError } from '@/shared/domain/feature-error';
-import type { SourceReference } from '@/shared/domain/source-reference';
-import { useRequestSignals } from '@/shared/runtime/use-request-signals';
-import { FailureLine } from '@/shared/ui/failure-notice';
+import {
+  FilePreviewContent,
+  FilePreviewFallback,
+  type FilePreviewDocumentProps,
+  useFilePreview,
+} from '@/features/documents/ui/file-preview-fallback';
+import { useShape } from '@/lib/shape-context';
+import { cn } from '@/lib/utils';
 import { NoticeStrip } from '@/shared/ui/notice';
 
 import { createPptxFindController } from './find-controller';
 
-export interface PptxDocumentProps {
-  active: boolean;
-  api: PptxPreviewPort;
-  navigation: DocumentNavigationRuntime;
-  onAskAgent?: ((selection: DocumentSelection) => void) | undefined;
-  onReveal(source: SourceReference, signal: AbortSignal): Promise<void>;
-  revealLabel: string;
-  runtime: DocumentRuntime;
-  status(status: DocumentViewerStatus): ReactNode;
-}
+export type PptxDocumentProps = FilePreviewDocumentProps<PptxPreviewPort>;
 
 function escapeTableCell(cell: string): string {
   return cell.replace(/\|/gu, '\\|').replace(/\r?\n/gu, ' ').trim();
 }
 
-function keyedList<T>(items: readonly T[], label: (item: T) => string): Array<{ key: string; value: T }> {
+function keyedList<T>(
+  items: readonly T[],
+  label: (item: T) => string,
+): Array<{ key: string; value: T }> {
   const counts = new Map<string, number>();
   return items.map((value) => {
     const base = label(value);
@@ -87,9 +79,10 @@ function slideMarkdown(slide: PptxSlide): string {
   return parts.join('\n\n');
 }
 
-function previewFailureCopy(
-  preview: Exclude<PptxPreview, { kind: 'pptx' }>,
-): { title: string; description: string } {
+function previewFailureCopy(preview: Exclude<PptxPreview, { kind: 'pptx' }>): {
+  title: string;
+  description: string;
+} {
   switch (preview.kind) {
     case 'invalid-pptx':
       return {
@@ -151,6 +144,7 @@ function SlideDeckView({
   runtime: DocumentRuntime;
   version: string;
 }) {
+  const shape = useShape();
   const scrollerRef = useRef<HTMLDivElement | null>(null);
   const articleRef = useRef<HTMLElement | null>(null);
   const ownerRef = useRef(Symbol(runtime.scope.id));
@@ -245,19 +239,11 @@ function SlideDeckView({
             {presentation.slideCount} {presentation.slideCount === 1 ? 'slide' : 'slides'}
           </span>
         </span>
-        <Button
-          loading={revealPending}
-          onClick={onReveal}
-          size="compact"
-          variant="ghost"
-        >
+        <Button loading={revealPending} onClick={onReveal} size="compact" variant="ghost">
           {revealLabel}
         </Button>
       </div>
-      <div
-        className="min-h-0 flex-1 overflow-y-auto px-6 py-6"
-        ref={scrollerRef}
-      >
+      <div className="min-h-0 flex-1 overflow-y-auto px-6 py-6" ref={scrollerRef}>
         <article
           aria-label={`${name} presentation slides`}
           className="mx-auto flex max-w-3xl flex-col gap-5 pb-12"
@@ -265,8 +251,10 @@ function SlideDeckView({
         >
           {presentation.slides.map((slide) => (
             <section
-              aria-label={slide.title ? `Slide ${slide.number}: ${slide.title}` : `Slide ${slide.number}`}
-              className="rounded-lg border border-border bg-card shadow-2xs"
+              aria-label={
+                slide.title ? `Slide ${slide.number}: ${slide.title}` : `Slide ${slide.number}`
+              }
+              className={cn(shape.container, 'border border-border bg-card shadow-2xs')}
               data-slide-number={slide.number}
               id={`slide-${slide.number}`}
               key={slide.number}
@@ -293,13 +281,13 @@ function SlideDeckView({
 
               <div className="space-y-3 px-5 py-4">
                 {slide.title && (
-                  <h2 className="text-lg font-semibold leading-snug text-foreground">
+                  <h2 className="text-lg leading-snug font-semibold text-foreground">
                     {slide.title}
                   </h2>
                 )}
 
                 {slide.blocks.length === 0 && slide.images.length === 0 && !slide.title && (
-                  <p className="text-sm italic text-muted-foreground" data-pptx-chrome="true">
+                  <p className="text-sm text-muted-foreground italic" data-pptx-chrome="true">
                     No text content on this slide.
                   </p>
                 )}
@@ -321,7 +309,7 @@ function SlideDeckView({
                           <>
                             <span
                               aria-hidden="true"
-                              className="mr-2 select-none text-muted-foreground"
+                              className="mr-2 text-muted-foreground select-none"
                               data-pptx-chrome="true"
                             >
                               •
@@ -340,7 +328,7 @@ function SlideDeckView({
                   const keyedRows = keyedList(bodyRows, (row) => `r:${row.join('\u001f')}`);
                   return (
                     <div
-                      className="overflow-x-auto rounded-md border border-border/70"
+                      className={cn(shape.chip, 'overflow-x-auto border border-border/70')}
                       key={blockKey}
                     >
                       <table className="w-full border-collapse text-left text-sm">
@@ -384,7 +372,10 @@ function SlideDeckView({
                     {slide.images.map((image) =>
                       image.supported ? (
                         <figure
-                          className="overflow-hidden rounded-md border border-border/70 bg-muted/20 p-2"
+                          className={cn(
+                            shape.chip,
+                            'overflow-hidden border border-border/70 bg-muted/20 p-2',
+                          )}
                           key={image.id}
                         >
                           <img
@@ -401,14 +392,15 @@ function SlideDeckView({
                         </figure>
                       ) : (
                         <div
-                          className="flex items-center gap-2 rounded-md border border-dashed border-border px-3 py-2 text-caption text-muted-foreground"
+                          className={cn(
+                            shape.chip,
+                            'flex items-center gap-2 border border-dashed border-border px-3 py-2 text-caption text-muted-foreground',
+                          )}
                           data-pptx-chrome="true"
                           key={image.id}
                         >
                           <ImageOff aria-hidden="true" className="size-3.5 shrink-0" />
-                          <span className="truncate">
-                            Unsupported graphic ({image.name})
-                          </span>
+                          <span className="truncate">Unsupported graphic ({image.name})</span>
                         </div>
                       ),
                     )}
@@ -447,108 +439,56 @@ export function PptxDocument({
   runtime,
   status,
 }: PptxDocumentProps) {
-  const query = pptxPreviewQuery(api, runtime.scope);
-  const prepared = usePreparedRead(query.queryKey);
-  const preview = useQuery({ ...query, refetchOnMount: !prepared });
-  useDocumentRefresh(active && !isScopeLostError(preview.error), preview.refetch, prepared);
-
-  const signalFor = useRequestSignals<'reveal'>();
-  const [revealState, setRevealState] = useState<'error' | 'idle' | 'pending'>('idle');
-  const name = runtime.scope.source.path.split('/').at(-1) ?? runtime.scope.source.path;
-
-  const reveal = async () => {
-    const signal = signalFor('reveal');
-    setRevealState('pending');
-    try {
-      await onReveal(runtime.scope.source, signal);
-      if (!signal.aborted) setRevealState('idle');
-    } catch {
-      if (!signal.aborted) setRevealState('error');
-    }
-  };
-
-  const revealError = revealState === 'error' && (
-    <FailureLine className="mt-2" tone="input">
-      The file could not be shown in the system file manager.
-    </FailureLine>
-  );
+  const { name, preview, retry, reveal } = useFilePreview(pptxPreviewQuery(api, runtime.scope), {
+    active,
+    runtime,
+    onReveal,
+  });
 
   if (preview.isPending) return <>{status({ name })}</>;
 
   if (!preview.data) {
     return (
-      <FilePlaceholder
+      <FilePreviewFallback
         description={
           documentFailure<'missing'>(preview.error, 'PptxPreviewError', PPTX_PREVIEW_MESSAGES)
             .message
         }
-        role="alert"
         title={`Could not open ${name}`}
-      >
-        <div className="mt-4 flex justify-center gap-2">
-          <Button onClick={() => void preview.refetch()} size="compact" variant="tertiary">
-            Retry
-          </Button>
-          <Button
-            loading={revealState === 'pending'}
-            onClick={() => void reveal()}
-            size="compact"
-            variant="tertiary"
-          >
-            {revealLabel}
-          </Button>
-        </div>
-        {revealError}
-      </FilePlaceholder>
+        reveal={reveal}
+        revealLabel={revealLabel}
+        onRetry={retry}
+      />
     );
   }
 
-  const refreshFailure = preview.isError && (
-    <RefreshFailedBanner onRetry={() => void preview.refetch()} />
-  );
-
-  if (preview.data.kind === 'pptx') {
-    return (
-      <>
-        {refreshFailure}
-        <SlideDeckView
-          active={active}
-          api={api}
-          key={preview.data.version}
-          name={name}
-          navigation={navigation}
-          onAskAgent={onAskAgent}
-          onReveal={() => void reveal()}
-          presentation={preview.data.presentation}
-          revealLabel={revealLabel}
-          revealPending={revealState === 'pending'}
-          runtime={runtime}
-          version={preview.data.version}
-        />
-      </>
+  const content =
+    preview.data.kind === 'pptx' ? (
+      <SlideDeckView
+        active={active}
+        api={api}
+        key={preview.data.version}
+        name={name}
+        navigation={navigation}
+        onAskAgent={onAskAgent}
+        onReveal={() => void reveal.reveal()}
+        presentation={preview.data.presentation}
+        revealLabel={revealLabel}
+        revealPending={reveal.pending}
+        runtime={runtime}
+        version={preview.data.version}
+      />
+    ) : (
+      <FilePreviewFallback
+        {...previewFailureCopy(preview.data)}
+        file={preview.data}
+        reveal={reveal}
+        revealLabel={revealLabel}
+      />
     );
-  }
-
-  const copy = previewFailureCopy(preview.data);
   return (
-    <>
-      {refreshFailure}
-      <FilePlaceholder description={copy.description} role="status" title={copy.title}>
-        <p className="mt-3 font-mono text-caption break-all text-muted-foreground">
-          {preview.data.name}
-          {preview.data.size === undefined ? '' : ` · ${formatFileSize(preview.data.size)}`}
-        </p>
-        <Button
-          className="mt-4"
-          loading={revealState === 'pending'}
-          onClick={() => void reveal()}
-          size="compact"
-          variant="tertiary"
-        >
-          {revealLabel}
-        </Button>
-        {revealError}
-      </FilePlaceholder>
-    </>
+    <FilePreviewContent refreshFailed={preview.isError} onRetry={retry}>
+      {content}
+    </FilePreviewContent>
   );
 }

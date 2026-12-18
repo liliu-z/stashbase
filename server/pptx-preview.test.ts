@@ -20,6 +20,7 @@ import { readProjectFile } from './project-file-reader.ts';
 import { grepFolder } from './retrieval/grep.ts';
 import { createRetrieval } from './retrieval/index.ts';
 import {
+  externalFileGrant,
   readExternalPptxPreviewAsync,
   registerExternalFile,
   revokeExternalFile,
@@ -170,14 +171,9 @@ test('supports external dropped .pptx files without copying into a project', asy
       assert.equal(opened.kind, 'external');
       assert.equal(opened.format, 'pptx');
       try {
-        const preview = await readExternalPptxPreviewAsync({
-          format: opened.format,
-          name: opened.name,
-          path: opened.path,
-          realPath: externalFile,
-          token: opened.token,
-          windowId: 'win-pptx',
-        });
+        const grant = externalFileGrant(opened.token, 'win-pptx');
+        assert.ok(grant);
+        const preview = await readExternalPptxPreviewAsync(grant);
         assert.ok(preview && preview.kind === 'pptx');
         assert.equal(preview.presentation.slideCount, 2);
       } finally {

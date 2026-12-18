@@ -2,31 +2,14 @@ import { PptxPreviewError, type PptxPreviewPort } from '@/features/documents/app
 import type { PptxPreview } from '@/features/documents/domain/pptx-preview';
 import { request, type TransportFailure } from '@/platform/http/classify';
 import type { HttpClient } from '@/platform/http/client';
-import {
-  documentTextSourceFailureSchema,
-  documentTextSourceRequestSchema,
-  pptxPreviewResponseSchema,
-} from '@/protocols/http/files';
+import { documentTextSourceFailureSchema, pptxPreviewResponseSchema } from '@/protocols/http/files';
 import { externalFileToken } from '@/shared/domain/external-source';
-import type { SourceReference } from '@/shared/domain/source-reference';
 import { encodePathSegments } from '@/shared/utils/file-path';
 
-import { externalFileRoute } from './external-file-api';
+import { filePreviewFailure, filePreviewPath, unavailablePreview } from './file-preview-request';
 
-const SCOPE_LOST = "The file's project is no longer available in this window.";
-
-function previewFailure({
-  response,
-  serverMessage,
-}: TransportFailure): PptxPreviewError | null {
-  const failure = documentTextSourceFailureSchema.safeParse(response.body);
-  const cause = serverMessage === null ? undefined : { cause: new Error(serverMessage) };
-  return failure.success &&
-    (failure.data.code === 'FOLDER_UNAVAILABLE' || failure.data.code === 'NO_FOLDER')
-    ? new PptxPreviewError('scope-lost', SCOPE_LOST, cause)
-    : response.status === 404
-      ? new PptxPreviewError('missing', 'The source file is missing.', cause)
-      : null;
+function previewFailure(failure: TransportFailure): PptxPreviewError | null {
+  return filePreviewFailure(failure, PptxPreviewError);
 }
 
 type PreviewResponse = ReturnType<typeof pptxPreviewResponseSchema.parse>;
@@ -47,23 +30,7 @@ function mapPreview(body: PreviewResponse, expectedName: string): PptxPreview {
       presentation: body.presentation,
     };
   }
-  return {
-    kind: body.kind,
-    name: body.name,
-    ...(body.message ? { message: body.message } : {}),
-    ...(body.size === undefined ? {} : { size: body.size }),
-  };
-}
-
-function previewPath(source: SourceReference): string {
-  const token = externalFileToken(source);
-  if (token) return externalFileRoute(token, '/pptx');
-  const identity = documentTextSourceRequestSchema.safeParse(source);
-  if (!identity.success) {
-    throw new PptxPreviewError('unavailable', 'The file identity is invalid.');
-  }
-  const query = new URLSearchParams({ folder: identity.data.folderPath });
-  return `/api/file-pptx/${encodePathSegments(identity.data.path)}?${query}`;
+  return unavailablePreview(body);
 }
 
 export function createPptxPreviewAdapter(
@@ -78,7 +45,12 @@ export function createPptxPreviewAdapter(
           error: PptxPreviewError,
           failure: previewFailure,
           failureSchema: documentTextSourceFailureSchema,
-          path: previewPath(source),
+          path: filePreviewPath(
+            source,
+            '/api/file-pptx',
+            '/pptx',
+            () => new PptxPreviewError('unavailable', 'The file identity is invalid.'),
+          ),
           schema: pptxPreviewResponseSchema,
           signal,
         }),
