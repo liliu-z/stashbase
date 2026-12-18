@@ -2,7 +2,7 @@ name: PostHog crash spike escalation
 
 on:
   # Check every 30 minutes at off-peak minutes (:12, :42), staggered from the
-  # daily health patrol (00:47 UTC) and upstream audit (00:37 UTC).
+  # daily health patrol (23:47 UTC) and upstream audit (23:37 UTC).
   schedule:
     - cron: '12,42 * * * *'
   workflow_dispatch:
