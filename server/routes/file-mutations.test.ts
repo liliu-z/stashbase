@@ -7,7 +7,9 @@ import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
+import { pathToFileURL } from "node:url";
 import express from "express";
+import { fromMarkdown } from "mdast-util-from-markdown";
 
 import { clearCurrentFolder, removeRecentAsync, openProjectFolder, runWithWindowId } from "../folder.ts";
 import { clearRecord, hasFailed, markFailed } from '../conversion-status.ts';
@@ -208,6 +210,52 @@ test("a file moves under its own name into an existing folder and back to the ro
     await removeRecentAsync(root);
     fs.rmSync(root, { force: true, recursive: true, maxRetries: 10, retryDelay: 100 });
   }
+});
+
+test('moving a brief keeps its citations on the original quote even when the destination has another quote.md', async (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'stashbase-citations-'));
+  fs.mkdirSync(path.join(root, 'drafts'));
+  fs.mkdirSync(path.join(root, 'archive'));
+  fs.writeFileSync(path.join(root, 'drafts/quote.md'), 'Approved: 1,200');
+  fs.writeFileSync(path.join(root, 'archive/quote.md'), 'Older: 700');
+  fs.writeFileSync(path.join(root, 'drafts/brief.md'), [
+    '[Inline](quote.md#pricing)',
+    '[Wrapped](',
+    '  quote.md#pricing',
+    ')',
+    '[First][evidence] and [second][evidence].',
+    '',
+    '[evidence]: <quote.md#pricing> "Approved quote"',
+  ].join('\n'));
+  await openProjectFolder(root);
+  const app = express();
+  app.use(express.json());
+  mountFiles(app);
+  const server = await listen(app);
+  t.after(async () => {
+    await server.close();
+    clearCurrentFolder();
+    await removeRecentAsync(root);
+    fs.rmSync(root, { recursive: true, force: true });
+  });
+
+  const moved = await fetch(`${server.origin}/api/files/drafts/brief.md?folder=${encodeURIComponent(root)}`, {
+    method: 'PATCH', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ dir: 'archive' }),
+  });
+  assert.equal(moved.status, 200);
+  const brief = pathToFileURL(path.join(root, 'archive/brief.md'));
+  const [paragraph, definition] = fromMarkdown(fs.readFileSync(brief, 'utf8')).children;
+  assert.equal(paragraph.type, 'paragraph');
+  assert.equal(definition.type, 'definition');
+  const links = paragraph.children.filter(node => node.type === 'link' || node.type === 'linkReference');
+  assert.equal(links.length, 4);
+  for (const link of links) {
+    if (link.type === 'linkReference') assert.equal(link.identifier, definition.identifier);
+    const target: URL = new URL(link.type === 'link' ? link.url : definition.url, brief);
+    assert.equal(fs.readFileSync(target, 'utf8'), 'Approved: 1,200');
+    assert.equal(target.hash, '#pricing');
+  }
+  assert.equal((await moved.json() as { linksUpdated: number }).linksUpdated, 3);
 });
 
 test("a folder moves with everything inside it, never into itself, and its links follow", async (t) => {
