@@ -184,8 +184,9 @@ async function checkInstallers(id) {
       results.push(checkResult('installer-win32', 'fail', `${winUrl} does not look like a PowerShell installer script`));
     } else {
       const bootstrap = id === 'codex' ? CODEX_PS1_BOOTSTRAP : CLAUDE_PS1_BOOTSTRAP;
-      const wrapper = agentPowerShellBootstrapWrapper('C:\\Temp\\upstream-install.ps1', bootstrap);
-      const ok = wrapper.includes("& 'C:\\Temp\\upstream-install.ps1'");
+      const wrapper = agentPowerShellBootstrapWrapper('upstream-install.ps1', bootstrap);
+      const ok = wrapper.startsWith('\uFEFF')
+        && wrapper.includes("& (Join-Path $PSScriptRoot 'upstream-install.ps1')");
       results.push(checkResult('installer-win32', ok ? 'pass' : 'fail', `${winUrl} (${psScript.length} B, PowerShell markers & wrapper ok)`));
     }
   } catch (error) {

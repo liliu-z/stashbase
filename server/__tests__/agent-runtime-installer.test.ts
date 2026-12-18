@@ -1584,22 +1584,95 @@ test('Windows Codex installation falls back to Windows PowerShell only when pwsh
   assert.equal(shell.kind, 'windows-powershell');
 });
 
-test('PowerShell bootstrap wrapper strips redirecting environment and invokes the unmodified upstream script', () => {
-  const upstreamPath = "C:\\Users\\Jane's PC\\Temp\\upstream-install.ps1";
-  const wrapper = agentPowerShellBootstrapWrapper(upstreamPath, CODEX_PS1_BOOTSTRAP);
+test('PowerShell bootstrap wrapper uses UTF-8 BOM and $PSScriptRoot to invoke the sibling upstream script', () => {
+  const wrapper = agentPowerShellBootstrapWrapper("upstream's-install.ps1", CODEX_PS1_BOOTSTRAP);
 
+  assert.ok(wrapper.startsWith('\uFEFF'), 'wrapper must start with UTF-8 BOM for Windows PowerShell 5.1');
   assert.ok(wrapper.includes('Remove-Item Env:\\CODEX_INSTALL_DIR'));
   assert.ok(wrapper.includes('Remove-Item Env:\\CODEX_HOME'));
   assert.doesNotMatch(wrapper, /\$env:CODEX_INSTALL_DIR\s*=/);
   assert.doesNotMatch(wrapper, /\$env:CODEX_HOME\s*=/);
   assert.ok(wrapper.includes('$env:CODEX_NON_INTERACTIVE = "true"'));
-  const invokeLine = "& 'C:\\Users\\Jane''s PC\\Temp\\upstream-install.ps1'";
+  const invokeLine = "& (Join-Path $PSScriptRoot 'upstream''s-install.ps1')";
   assert.ok(wrapper.includes(invokeLine));
   assert.ok(wrapper.indexOf('Remove-Item Env:\\CODEX_HOME') < wrapper.indexOf(invokeLine));
 
-  const claudeWrapper = agentPowerShellBootstrapWrapper('C:\\Temp\\upstream-install.ps1', CLAUDE_PS1_BOOTSTRAP);
+  const claudeWrapper = agentPowerShellBootstrapWrapper('upstream-install.ps1', CLAUDE_PS1_BOOTSTRAP);
+  assert.ok(claudeWrapper.startsWith('\uFEFF'));
   assert.ok(claudeWrapper.includes('Remove-Item Env:\\ELECTRON_RUN_AS_NODE'));
-  assert.ok(claudeWrapper.indexOf('$ErrorActionPreference') < claudeWrapper.indexOf("& 'C:\\Temp\\upstream-install.ps1'"));
+  assert.ok(
+    claudeWrapper.indexOf('$ErrorActionPreference')
+    < claudeWrapper.indexOf("& (Join-Path $PSScriptRoot 'upstream-install.ps1')"),
+  );
+
+  // Absolute or multi-segment paths must be rejected so non-ASCII user profile
+  // paths can never be embedded into generated `.ps1` source again.
+  assert.throws(() => agentPowerShellBootstrapWrapper('C:\\Users\\惠普电脑\\Temp\\upstream-install.ps1', CLAUDE_PS1_BOOTSTRAP));
+  assert.throws(() => agentPowerShellBootstrapWrapper('sub/upstream-install.ps1', CLAUDE_PS1_BOOTSTRAP));
+  assert.throws(() => agentPowerShellBootstrapWrapper('..', CLAUDE_PS1_BOOTSTRAP));
+});
+
+test('Windows PowerShell installer scripts keep non-ASCII profile paths out of install.ps1 and write UTF-8 BOM on both files', async () => {
+  const previousRoot = process.env.STASHBASE_LOCAL_DATA_ROOT;
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'stashbase-ps1-non-ascii-'));
+  const nonAsciiRoot = path.join(root, 'Users', '惠普电脑', 'AppData');
+  const fakePowerShell = path.join(root, 'inspect-ps1.cjs');
+  const reportFile = path.join(root, 'report.json');
+  process.env.STASHBASE_LOCAL_DATA_ROOT = nonAsciiRoot;
+  fs.writeFileSync(fakePowerShell, `
+const fs = require('node:fs');
+const path = require('node:path');
+const scriptPath = process.argv[2];
+const upstreamPath = path.join(path.dirname(scriptPath), 'upstream-install.ps1');
+const wrapperBuf = fs.readFileSync(scriptPath);
+const upstreamBuf = fs.readFileSync(upstreamPath);
+fs.writeFileSync(${JSON.stringify(reportFile)}, JSON.stringify({
+  scriptPath,
+  wrapperBom: wrapperBuf.subarray(0, 3).toString('hex'),
+  wrapperText: wrapperBuf.toString('utf8'),
+  upstreamBom: upstreamBuf.subarray(0, 6).toString('hex'),
+  upstreamText: upstreamBuf.toString('utf8'),
+}));
+`);
+  const upstreamWithoutBom = '# Official installer — downloading…\r\nWrite-Output "✓ done"\r\n';
+  const upstreamWithBom = `\uFEFF${upstreamWithoutBom}`;
+  const installed = path.join(root, 'agy.exe');
+  fs.writeFileSync(installed, '');
+  try {
+    for (const [label, body] of [['without BOM', upstreamWithoutBom], ['with existing BOM', upstreamWithBom]] as const) {
+      mock.restoreAll();
+      mock.method(globalThis, 'fetch', async () => new Response(body));
+      await installClaude(() => {}, new AbortController().signal, {
+        resolveInstallerShell: () => ({
+          command: process.execPath,
+          args: [fakePowerShell],
+          kind: 'windows-powershell',
+        }),
+        resolveInstalledExecutable: () => installed,
+        verifyExecutable: () => {},
+      });
+      const report = JSON.parse(fs.readFileSync(reportFile, 'utf8')) as {
+        scriptPath: string;
+        wrapperBom: string;
+        wrapperText: string;
+        upstreamBom: string;
+        upstreamText: string;
+      };
+      assert.ok(report.scriptPath.includes('惠普电脑'), `${label}: temp path should contain non-ASCII segment`);
+      assert.equal(report.wrapperBom, 'efbbbf', `${label}: install.ps1 must start with UTF-8 BOM`);
+      assert.doesNotMatch(report.wrapperText, /惠普电脑/, `${label}: install.ps1 must not embed non-ASCII profile paths`);
+      assert.match(report.wrapperText.slice(1), /^[\x00-\x7F]+$/, `${label}: install.ps1 body after BOM must stay pure ASCII`);
+      assert.ok(report.wrapperText.includes("& (Join-Path $PSScriptRoot 'upstream-install.ps1')"));
+      assert.equal(report.upstreamBom.slice(0, 6), 'efbbbf', `${label}: upstream-install.ps1 must start with UTF-8 BOM`);
+      assert.notEqual(report.upstreamBom, 'efbbbfefbbbf', `${label}: upstream-install.ps1 must not double-prepend UTF-8 BOM`);
+      assert.equal(report.upstreamText, upstreamWithBom, `${label}: upstream-install.ps1 body must stay intact`);
+    }
+  } finally {
+    mock.restoreAll();
+    if (previousRoot === undefined) delete process.env.STASHBASE_LOCAL_DATA_ROOT;
+    else process.env.STASHBASE_LOCAL_DATA_ROOT = previousRoot;
+    fs.rmSync(root, { recursive: true, force: true });
+  }
 });
 
 test('auth status classification tolerates future wording and JSON field variants across Claude and Codex', async () => {
