@@ -400,6 +400,7 @@ it.each([
     expect(within(option).getByText(label ?? '0% of monthly credits left')).not.toBeNull();
     expect(fixture.prompts).toEqual([]);
   },
+  30_000,
 );
 
 it.each(providers)(

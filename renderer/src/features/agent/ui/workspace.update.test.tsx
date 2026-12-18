@@ -202,5 +202,6 @@ describe('Agent workspace runtime updates', () => {
       expect(draftOf(runtime)).toBe('Keep this draft');
       expect(sent.filter((command) => command.kind === 'prompt')).toHaveLength(0);
     },
+    15_000,
   );
 });

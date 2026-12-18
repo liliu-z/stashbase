@@ -68,15 +68,31 @@ function VoicePreview({
   }, [modelReady]);
   useEffect(() => {
     if (phase === 'idle') return;
-    void voice.start().then(() =>
+    let cancelled = false;
+    if (phase === 'starting') {
+      voice.store.setState({
+        phase: 'starting',
+        error: null,
+        seconds: 0,
+        levels: [],
+        completedText: '',
+      });
+      return () => {
+        cancelled = true;
+        void voice.cancel();
+      };
+    }
+    void voice.start().then(() => {
+      if (cancelled) return;
       voice.store.setState({
         phase,
         seconds: 83,
         levels: Array.from({ length: 40 }, (_, index) => Math.abs(Math.sin(index * 1.3)) * 0.8),
         completedText: phase === 'failed' ? 'Words from the completed part.' : '',
-      }),
-    );
+      });
+    });
     return () => {
+      cancelled = true;
       void voice.cancel();
     };
   }, [phase, voice]);
