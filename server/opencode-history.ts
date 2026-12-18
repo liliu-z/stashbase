@@ -2,9 +2,8 @@ import type { FileDiff, Message, Part, Session } from '@opencode-ai/sdk';
 import type { SessionBlock, SessionInfo } from '../shared/agent-sessions.ts';
 import type { AgentHistoryActions } from './agent-contract.ts';
 import { historyImageAttachment, restoreHistoryAttachments } from './agent-history-attachments.ts';
-import { filesystemPath } from './filesystem-path.ts';
 import { nativeErrorMessage, normalizeOpenCodeToolName } from './opencode-event-translator.ts';
-import { openCodeClient } from './opencode-runtime.ts';
+import { openCodeClient, openCodeDirectoryMatchesScope } from './opencode-runtime.ts';
 import { isTransientAttachmentPath } from './transient-attachments.ts';
 
 const DATA_REQUEST = { throwOnError: true as const };
@@ -192,7 +191,7 @@ async function assertSessionInScope(
   cwd: string,
 ): Promise<Session> {
   const response = await client.session.get({ ...DATA_REQUEST, path: { id } });
-  if (!filesystemPath.equal(response.data.directory, cwd)) {
+  if (!await openCodeDirectoryMatchesScope(response.data.directory, cwd)) {
     throw new Error('The OpenCode session does not belong to this Chat scope.');
   }
   return response.data;
@@ -203,9 +202,11 @@ export function openCodeHistoryActions(): AgentHistoryActions {
     async list(folder) {
       const { client, cwd } = await clientFor(folder, true);
       const list = await client.session.list(DATA_REQUEST);
+      const scoped = await Promise.all(list.data.map(async (session) =>
+        await openCodeDirectoryMatchesScope(session.directory, cwd) ? session : null));
       return Promise.all(
-        list.data
-          .filter((session) => filesystemPath.equal(session.directory, cwd))
+        scoped
+          .filter((session) => session !== null)
           .map(async (session) => {
             if (session.title !== 'New Chat') return sessionInfo(session, true);
             try {
