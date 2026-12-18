@@ -85,6 +85,7 @@ function ChatWorkspace({
   onOpenAppSettings,
   onSignIn,
   onOpenExternal,
+  signInBrowser,
   onOpenSource,
   onReprocess,
   onReviewTurnChange,
@@ -518,7 +519,31 @@ function ChatWorkspace({
         failure={access.failure}
         onConfirm={() => void access.confirm()}
         onCancel={access.cancel}
-        onOpenSignIn={onOpenExternal}
+        onCopySignInCommand={() =>
+          signInBrowser?.recordCopyAction(
+            access.agent,
+            'copy_command',
+            access.preparation?.signInAttempt?.id,
+          )
+        }
+        onCopySignInLink={() =>
+          signInBrowser?.recordCopyAction(
+            access.agent,
+            'copy_link',
+            access.preparation?.signInAttempt?.id,
+          )
+        }
+        onOpenSignIn={(url) => {
+          if (signInBrowser) {
+            void signInBrowser.openManualSignIn(
+              access.agent,
+              url,
+              access.preparation?.signInAttempt?.id,
+            );
+            return;
+          }
+          onOpenExternal(url);
+        }}
         onStopWaiting={access.stopWaiting}
       />
       <AgentReadinessNotice

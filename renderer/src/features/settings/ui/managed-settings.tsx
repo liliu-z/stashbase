@@ -28,6 +28,7 @@ export default function ManagedSettings({
   open,
   revisionPreview,
   section,
+  signInBrowser,
   softwareUpdate = null,
   systemTextApi,
   telemetryApi,
@@ -59,6 +60,7 @@ export default function ManagedSettings({
         <AgentRuntimesPanel
           agentRuntimeApi={agentRuntimeApi}
           onOpenAccount={() => onSectionChange('account')}
+          signInBrowser={signInBrowser}
         />
       ),
     },

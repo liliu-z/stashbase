@@ -7,6 +7,7 @@ import type {
   SystemTextPort,
 } from '@/features/settings/application/ports';
 import type { TelemetryPort, VoiceModelPort } from '@/features/settings/application/ports';
+import type { AgentSignInBrowserActions } from '@/shared/domain/agent-sign-in';
 import type { NotificationPreferencesPort } from '@/shared/domain/notifications';
 import type { SoftwareUpdateRow } from '@/shared/domain/software-update';
 
@@ -38,6 +39,7 @@ export interface SettingsProps {
   mcpAccessApi?: McpAccessPort;
   onClose: () => void;
   onOpenExternal?: (href: string) => void;
+  signInBrowser?: AgentSignInBrowserActions | undefined;
   onSectionChange: (id: SettingsSectionId) => void;
   open: boolean;
   /** The section the app asked for. */

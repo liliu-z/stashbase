@@ -78,6 +78,7 @@ export function WorkspaceDialogs({
         open={settings.open}
         revisionPreview={revisionPreview}
         section={settings.section}
+        signInBrowser={dependencies.signInBrowser}
         softwareUpdate={dependencies.updates ? softwareUpdate : null}
         voiceModelApi={dependencies.settings.voiceModelApi}
       />

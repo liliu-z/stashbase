@@ -405,6 +405,53 @@ test('setup diagnostics are redacted at collection even when the caller supplies
   f.service.close();
 });
 
+test('native sign-in browser handoff diagnostics flow through host agent_setup_result and renderer agent_sign_in_browser', async () => {
+  const f = fixture();
+  const attemptId = crypto.randomUUID();
+  f.service.capture({
+    event: 'agent_setup_result',
+    runtime: 'claude',
+    stage: 'login',
+    outcome: 'cancelled',
+    context: { attempt_id: attemptId, elapsed_ms: 12_400 },
+    sign_in: {
+      browser_mode: 'client_handoff',
+      url_capture: 'complete',
+      url_source: 'launcher',
+      url_capture_ms: 210,
+    },
+  });
+  const receipt = f.service.captureRenderer({
+    id: crypto.randomUUID(),
+    timestamp: new Date(f.options.now()).toISOString(),
+    event: {
+      event: 'agent_sign_in_browser',
+      runtime: 'claude',
+      attempt_id: attemptId,
+      action: 'auto_open',
+      outcome: 'ok',
+      elapsed_ms: 42,
+      window_blurred: true,
+    },
+  });
+  assert.equal(receipt, 'accepted');
+  await tick();
+  const sentEvents = f.sent.map((item) => item.body);
+  const setup = sentEvents.find((item) => item.event === 'agent_setup_result');
+  const browser = sentEvents.find((item) => item.event === 'agent_sign_in_browser');
+  assert.deepEqual(setup?.properties.sign_in, {
+    browser_mode: 'client_handoff',
+    url_capture: 'complete',
+    url_source: 'launcher',
+    url_capture_ms: 210,
+  });
+  assert.equal(browser?.properties.attempt_id, attemptId);
+  assert.equal(browser?.properties.action, 'auto_open');
+  assert.equal(browser?.properties.outcome, 'ok');
+  assert.equal(browser?.properties.window_blurred, true);
+  f.service.close();
+});
+
 test('HTTP failures retain route, method, request ID and original cause without request bodies or duplicate events', async () => {
   const { httpErrorReporting } = await import('./error-reporting.ts');
   const { sendError } = await import('./http.ts');

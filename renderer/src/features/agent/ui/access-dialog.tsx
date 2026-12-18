@@ -84,12 +84,16 @@ function PreparationStatus({
   preparation,
   startedAt,
   onOpenSignIn,
+  onCopySignInLink,
+  onCopySignInCommand,
   onStopWaiting,
 }: {
   fallback: string;
   preparation: AgentPreparation | null;
   startedAt: number | null;
   onOpenSignIn(url: string): void;
+  onCopySignInLink?: (() => void) | undefined;
+  onCopySignInCommand?: (() => void) | undefined;
   onStopWaiting: (() => void) | undefined;
 }) {
   const shape = useShape();
@@ -113,8 +117,21 @@ function PreparationStatus({
         </p>
         {startedAt !== null && <Elapsed since={startedAt} />}
       </div>
-      {signInUrl && <SignInPageLink className="pl-6.5" url={signInUrl} onOpen={onOpenSignIn} />}
-      {signInCommand && <SignInTerminalFallback className="pl-6.5" command={signInCommand} />}
+      {signInUrl && (
+        <SignInPageLink
+          className="pl-6.5"
+          url={signInUrl}
+          onCopy={onCopySignInLink}
+          onOpen={onOpenSignIn}
+        />
+      )}
+      {signInCommand && (
+        <SignInTerminalFallback
+          className="pl-6.5"
+          command={signInCommand}
+          onCopy={onCopySignInCommand}
+        />
+      )}
       <div className="flex items-center justify-between gap-2 pl-6.5">
         <p className="text-muted-foreground">Your message sends once ready.</p>
         {canStop && onStopWaiting && (
@@ -158,6 +175,8 @@ export function AgentAccessDialog({
   onCancel,
   alternative,
   onOpenSignIn,
+  onCopySignInLink,
+  onCopySignInCommand,
   onStopWaiting,
 }: {
   open: boolean;
@@ -172,6 +191,8 @@ export function AgentAccessDialog({
   onCancel(): void;
   alternative?: ReactNode;
   onOpenSignIn(url: string): void;
+  onCopySignInLink?: (() => void) | undefined;
+  onCopySignInCommand?: (() => void) | undefined;
   onStopWaiting?: () => void;
 }) {
   const shape = useShape();
@@ -218,6 +239,8 @@ export function AgentAccessDialog({
             fallback={copy.waiting}
             preparation={preparation}
             startedAt={startedAt}
+            onCopySignInCommand={onCopySignInCommand}
+            onCopySignInLink={onCopySignInLink}
             onOpenSignIn={onOpenSignIn}
             onStopWaiting={onStopWaiting}
           />

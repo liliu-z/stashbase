@@ -16,6 +16,7 @@ import {
   SettingsRow,
 } from '@/features/settings/ui/rows';
 import { isAgentAccessMode } from '@/shared/domain/agent-access';
+import type { AgentSignInBrowserActions } from '@/shared/domain/agent-sign-in';
 import { FailureNotice } from '@/shared/ui/failure-notice';
 import { SignInPageLink } from '@/shared/ui/sign-in-page-link';
 
@@ -29,9 +30,11 @@ const ACCESS_MODE_CHOICES = [
 export function AgentRuntimesPanel({
   agentRuntimeApi,
   onOpenAccount,
+  signInBrowser,
 }: {
   agentRuntimeApi: AgentRuntimePort;
   onOpenAccount(): void;
+  signInBrowser?: AgentSignInBrowserActions | undefined;
 }) {
   const account = useAccountView();
   const runtimes = useAgentRuntimes(agentRuntimeApi);
@@ -49,6 +52,20 @@ export function AgentRuntimesPanel({
     }
   };
   const onOpenSignIn = (url: string) => void account.openExternal(url);
+  const openRuntimeSignIn = (runtime: AgentRuntime, url: string) => {
+    const attemptId =
+      runtime.preparation.kind === 'running' ? runtime.preparation.signInAttempt?.id : undefined;
+    if (signInBrowser) {
+      void signInBrowser.openManualSignIn(runtime.id, url, attemptId);
+      return;
+    }
+    onOpenSignIn(url);
+  };
+  const copyRuntimeSignIn = (runtime: AgentRuntime, action: 'copy_link' | 'copy_command') => {
+    const attemptId =
+      runtime.preparation.kind === 'running' ? runtime.preparation.signInAttempt?.id : undefined;
+    signInBrowser?.recordCopyAction(runtime.id, action, attemptId);
+  };
 
   const { catalog } = runtimes;
   const stashbaseRuntime = catalog.runtimes.find((runtime) => runtime.id === 'stashbase') ?? null;
@@ -115,7 +132,12 @@ export function AgentRuntimesPanel({
                       <SignInPageLink
                         className="mt-1"
                         url={account.signInUrl}
-                        onOpen={onOpenSignIn}
+                        onCopy={() => signInBrowser?.recordCopyAction('stashbase', 'copy_link')}
+                        onOpen={(url) =>
+                          signInBrowser
+                            ? void signInBrowser.openManualSignIn('stashbase', url)
+                            : onOpenSignIn(url)
+                        }
                       />
                     )}
                     {account.failure && (
@@ -147,7 +169,9 @@ export function AgentRuntimesPanel({
               failure={runtimes.failure(runtime.id)}
               key={runtime.id}
               onAction={onAction}
-              onOpenSignIn={onOpenSignIn}
+              onCopySignInCommand={() => copyRuntimeSignIn(runtime, 'copy_command')}
+              onCopySignInLink={() => copyRuntimeSignIn(runtime, 'copy_link')}
+              onOpenSignIn={(url) => openRuntimeSignIn(runtime, url)}
               onStop={onStop}
               runtime={runtime}
             />

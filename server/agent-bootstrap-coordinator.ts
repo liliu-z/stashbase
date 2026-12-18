@@ -9,7 +9,7 @@
 import { randomUUID } from 'node:crypto';
 import { telemetry } from './telemetry.ts';
 import { errorDiagnostic } from './error-diagnostics.ts';
-import type { ErrorDiagnostic } from '../shared/protocols/http/telemetry.ts';
+import type { AgentSignInSummary, ErrorDiagnostic } from '../shared/protocols/http/telemetry.ts';
 import type { NativeAgentId } from './agent-runtime-paths.ts';
 import {
   AgentAccountRefusedError,
@@ -49,10 +49,16 @@ export interface AgentLoginOptions {
   /** Explicitly clear Antigravity's `"modelProvider"` API-key setting before
    * signing in with Google. Only set on explicit user recovery. */
   resetProvider?: true;
+  /** Explicitly request that the desktop shell open the captured browser URL
+   *  via `shell.openExternal` instead of spawning a browser from a hidden CLI
+   *  child process (used by Claude's `BROWSER` launcher). */
+  browserHandoff?: 'client';
   /** The runtime is starting the provider's browser authorization. */
-  onSignInStarted?(enterprise?: true): void;
+  onSignInStarted?(started?: true | { enterprise?: true; clientOpensBrowser?: true }): void;
   /** The provider page the CLI printed, for a browser that did not open. */
   onSignInUrl?(url: string): void;
+  /** Non-PII host observations about how the browser sign-in URL was captured. */
+  onSignInTelemetry?(summary: AgentSignInSummary): void;
 }
 
 export interface AgentBootstrapDependencies {
@@ -101,9 +107,12 @@ export class AgentBootstrapCoordinator {
     enterprise?: true;
     enterpriseBrowser?: true;
     resetProvider?: true;
+    browserHandoff?: 'client';
+    clientOpensBrowser?: true;
   }>();
   private readonly attempts = new Map<NativeAgentId, string>();
   private readonly diagnostics = new Map<NativeAgentId, ErrorDiagnostic>();
+  private readonly signInSummaries = new Map<NativeAgentId, AgentSignInSummary>();
   /** Runtimes whose provider refused the stored sign-in since it last became ready. */
   private readonly refusedSignIns = new Map<NativeAgentId, Error>();
   /** Only a completed status check that found no sign-in is expected at boot.
@@ -121,12 +130,17 @@ export class AgentBootstrapCoordinator {
     const status = this.statuses.get(id) ?? IDLE_STATUS;
     const action = this.actions.get(id);
     const attemptId = this.attempts.get(id);
-    if (id === 'antigravity' && action?.kind === 'login' && attemptId &&
+    if (action?.kind === 'login' && attemptId &&
         (status.phase === 'configuring' || status.phase === 'authenticating')) {
-      const enterprise = action.enterpriseBrowser ?? action.enterprise;
+      const enterprise = id === 'antigravity' ? (action.enterpriseBrowser ?? action.enterprise) : undefined;
+      const clientOpensBrowser = action.clientOpensBrowser;
       return {
         ...status,
-        signInAttempt: { id: attemptId, ...(enterprise ? { enterprise } : {}) },
+        signInAttempt: {
+          id: attemptId,
+          ...(enterprise ? { enterprise } : {}),
+          ...(clientOpensBrowser ? { clientOpensBrowser } : {}),
+        },
       };
     }
     return status;
@@ -140,7 +154,10 @@ export class AgentBootstrapCoordinator {
     return this.start(id, 'bootstrap', { probeLoginShell: true });
   }
 
-  login(id: NativeAgentId, options?: true | { enterprise?: true; resetProvider?: true }): AgentBootstrapStatus {
+  login(
+    id: NativeAgentId,
+    options?: true | { enterprise?: true; resetProvider?: true; browserHandoff?: 'client' },
+  ): AgentBootstrapStatus {
     const normalized = options === true ? { enterprise: true as const } : (options ?? {});
     return this.start(id, 'login', { probeLoginShell: true, ...normalized });
   }
@@ -176,7 +193,7 @@ export class AgentBootstrapCoordinator {
   private start(
     id: NativeAgentId,
     action: AgentBootstrapAction | 'connect',
-    options?: { probeLoginShell?: boolean; enterprise?: true; resetProvider?: true },
+    options?: { probeLoginShell?: boolean; enterprise?: true; resetProvider?: true; browserHandoff?: 'client' },
     source?: 'startup',
   ): AgentBootstrapStatus {
     if (this.runs.has(id)) {
@@ -208,10 +225,12 @@ export class AgentBootstrapCoordinator {
     const { signal } = controller;
     this.controllers.set(id, controller);
     this.diagnostics.delete(id);
+    this.signInSummaries.delete(id);
     this.actions.set(id, {
       kind: action,
       enterprise: options?.enterprise,
       resetProvider: options?.resetProvider,
+      browserHandoff: options?.browserHandoff,
     });
     // `authenticating` waits on the reader, who can stop the sign-in. The
     // preceding readiness checks run under `configuring`.
@@ -320,14 +339,17 @@ export class AgentBootstrapCoordinator {
       const expectedStartupSignOut = source === 'startup' && this.isExpectedSignOut(id, status);
       // Startup discovery is not a failed setup when no sign-in was stored.
       // Do not link a later explicit action to an attempt we never reported.
+      const signInSummary = this.signInSummaries.get(id);
       if (expectedStartupSignOut) this.attempts.delete(id);
       else if (action !== 'connect' || status.phase === 'failed') capture({ event: 'agent_setup_result', runtime: id,
         context: { ...context, elapsed_ms: Date.now() - startedAt },
         stage: action === 'login' ? 'login' : action === 'update' ? 'update' : action === 'connect' ? 'connect' : 'prepare',
         outcome: signal.aborted && signal.reason?.name === 'AbortError' ? 'cancelled' : status.phase === 'ready' ? 'success' : 'failed',
         ...(status.failure ? { failure_stage: status.failure.stage, diagnostic: this.diagnostics.get(id) } : {}),
+        ...(signInSummary ? { sign_in: signInSummary } : {}),
       });
       this.diagnostics.delete(id);
+      this.signInSummaries.delete(id);
       this.controllers.delete(id);
       this.actions.delete(id);
       this.stopped.delete(id);
@@ -402,7 +424,7 @@ export class AgentBootstrapCoordinator {
 
   private async prepareAuthentication(
     id: NativeAgentId, executable: string, action: AgentBootstrapAction | 'connect', signal: AbortSignal,
-    options?: { enterprise?: true; resetProvider?: true },
+    options?: { enterprise?: true; resetProvider?: true; browserHandoff?: 'client' },
   ): Promise<boolean> {
     if (action === 'login') {
       const browser = `Finish signing in to ${agentLabel(id)} in your browser. Switch to the browser if it stays in the background.`;
@@ -416,9 +438,16 @@ export class AgentBootstrapCoordinator {
         reauthenticate,
         ...(options?.enterprise ? { enterprise: options.enterprise } : {}),
         ...(options?.resetProvider ? { resetProvider: options.resetProvider } : {}),
-        onSignInStarted: (enterpriseBrowser) => {
+        ...(options?.browserHandoff ? { browserHandoff: options.browserHandoff } : {}),
+        onSignInStarted: (started) => {
           if (signal.aborted) return;
-          if (enterpriseBrowser) this.actions.get(id)!.enterpriseBrowser = enterpriseBrowser;
+          const actionState = this.actions.get(id);
+          const enterpriseBrowser = started === true ? true : started?.enterprise;
+          const clientOpensBrowser = started && typeof started === 'object' ? started.clientOpensBrowser : undefined;
+          if (actionState) {
+            if (enterpriseBrowser) actionState.enterpriseBrowser = enterpriseBrowser;
+            if (clientOpensBrowser) actionState.clientOpensBrowser = clientOpensBrowser;
+          }
           this.statuses.set(id, {
             phase: 'authenticating',
             message: browser,
@@ -434,6 +463,9 @@ export class AgentBootstrapCoordinator {
               ...(signInCommand ? { signInCommand } : {}),
             });
           }
+        },
+        onSignInTelemetry: (summary) => {
+          this.signInSummaries.set(id, summary);
         },
       });
       signal.throwIfAborted();

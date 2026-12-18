@@ -22,7 +22,11 @@ import {
   updateAgentBootstrap,
 } from '../agent-runtime-installer.ts';
 import type { AgentId } from '../../shared/agent-protocol.ts';
-import { agentStopRequestSchema, antigravitySignInRequestSchema } from '../../shared/protocols/http/agent-runtime.ts';
+import {
+  agentSignInRequestSchema,
+  agentStopRequestSchema,
+  antigravitySignInRequestSchema,
+} from '../../shared/protocols/http/agent-runtime.ts';
 import { isNativeAgentId } from '../native-agents.ts';
 
 function agentId(value: unknown): AgentId | null {
@@ -124,10 +128,23 @@ export function mount(app: express.Express): void {
       return;
     }
     try {
-      if (id === 'antigravity' && (req.body?.enterprise !== undefined || req.body?.resetProvider !== undefined)) {
+      const hasBody =
+        req.body !== undefined &&
+        req.body !== null &&
+        typeof req.body === 'object' &&
+        !Array.isArray(req.body) &&
+        Object.keys(req.body as Record<string, unknown>).length > 0;
+      if (id === 'antigravity' && hasBody) {
         const selection = antigravitySignInRequestSchema.safeParse(req.body);
         if (!selection.success) {
           res.status(400).json({ error: 'Invalid Antigravity sign-in option.' });
+          return;
+        }
+        loginAgentBootstrap(id, selection.data);
+      } else if (hasBody) {
+        const selection = agentSignInRequestSchema.safeParse(req.body);
+        if (!selection.success) {
+          res.status(400).json({ error: 'Invalid sign-in option.' });
           return;
         }
         loginAgentBootstrap(id, selection.data);

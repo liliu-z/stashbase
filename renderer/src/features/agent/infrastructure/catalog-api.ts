@@ -18,6 +18,7 @@ import type {
 } from '@/features/agent/domain/agent-catalog';
 import type { AgentModel } from '@/features/agent/domain/runtime-catalog';
 import { toModel } from '@/features/agent/infrastructure/model-wire';
+import type { AgentSignInBrowserController } from '@/platform/agent-sign-in-browser';
 import {
   hasPendingCatalogMetadata,
   parseRunningBootstrapWire,
@@ -128,15 +129,24 @@ function toCatalog(wire: AgentsResponseWire): AgentCatalog {
 
 const CATALOG_OPTIONS = { error: AgentSessionError } as const;
 
-export function createAgentCatalogAdapter(client: HttpClient): AgentCatalogPort {
+export function createAgentCatalogAdapter(
+  client: HttpClient,
+  signInBrowser?: Pick<
+    AgentSignInBrowserController,
+    'loginBody' | 'observeLoginResponse' | 'cancelRuntime'
+  >,
+): AgentCatalogPort {
   return {
     async listAgents(signal, view) {
       return toCatalog(await fetchAgentCatalogWire(client, CATALOG_OPTIONS, signal, view));
     },
     async prepareAgent(id, action, signal, options) {
-      return toCatalog(
-        await postAgentActionWire(client, CATALOG_OPTIONS, id, action, signal, options),
-      );
+      const body =
+        action === 'login' && signInBrowser ? signInBrowser.loginBody(id, options) : options;
+      const wire = await postAgentActionWire(client, CATALOG_OPTIONS, id, action, signal, body);
+      if (action === 'login') signInBrowser?.observeLoginResponse(id, wire.clis);
+      else if (action === 'stop') signInBrowser?.cancelRuntime(id);
+      return toCatalog(wire);
     },
   };
 }

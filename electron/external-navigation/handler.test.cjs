@@ -48,15 +48,24 @@ test('external navigation rejects unsafe URLs and unauthorized senders before sh
   assert.deepEqual(opened, []);
 });
 
-test('a stalled system browser returns a failure and permits another attempt', async (t) => {
+test('a stalled system browser returns a timeout failure and permits another attempt', async (t) => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   let finish;
   const setup = harness({ openExternal: () => new Promise(resolve => { finish = resolve; }) });
   const opening = setup.open(setup.event, { url: 'https://billing.stripe.com/test' });
   t.mock.timers.tick(10_000);
-  assert.equal((await opening).ok, false);
+  const result = await opening;
+  assert.equal(result.ok, false);
+  assert.equal(result.failure.kind, 'timeout');
   finish(); // A late OS acknowledgement cannot turn the old result into success.
   const retry = setup.open(setup.event, { url: 'https://billing.stripe.com/test' });
   finish();
   assert.deepEqual(await retry, { ok: true });
+});
+
+test('a rejected system browser launch returns unavailable', async () => {
+  const setup = harness({ openExternal: async () => { throw new Error('no browser'); } });
+  const result = await setup.open(setup.event, { url: 'https://claude.ai/oauth/authorize' });
+  assert.equal(result.ok, false);
+  assert.equal(result.failure.kind, 'unavailable');
 });

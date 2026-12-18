@@ -64,6 +64,7 @@ import {
   type WorkspaceAdapters,
   type ProjectFolderPickerPort,
 } from '@/features/workspace/public';
+import { createAgentSignInBrowser } from '@/platform/agent-sign-in-browser';
 import { createSpeechCapture } from '@/platform/audio/speech-capture';
 import { readBridge } from '@/platform/electron/bridge';
 import { createExternalNavigation } from '@/platform/electron/external-navigation';
@@ -73,8 +74,11 @@ import { createNotificationsAdapter } from '@/platform/electron/notifications';
 import type { WindowLifecycleBridge } from '@/platform/electron/window-lifecycle';
 import { createErrorReporter, type ErrorReporter } from '@/platform/error-reporting';
 import { createHttpClient } from '@/platform/http/client';
+import { fetchAgentCatalogWire } from '@/platform/http/endpoints';
 import { createUsageRecorder } from '@/platform/telemetry';
+import type { AgentSignInBrowserActions } from '@/shared/domain/agent-sign-in';
 import type { AppearanceSurface } from '@/shared/domain/appearance';
+import { featureErrorClass } from '@/shared/domain/feature-error';
 import type {
   DesktopNotificationsPort,
   NotificationPreferencesPort,
@@ -93,6 +97,7 @@ export interface AppDependencies {
    *  null on a first launch. */
   initialAppearance: AppearanceSurface | null;
   recordUsage: ReturnType<typeof createUsageRecorder>;
+  signInBrowser?: AgentSignInBrowserActions;
   onInputActivity?: WindowLifecycleBridge['onInputActivity'];
   agent: {
     voice?: VoiceTypingPorts;
@@ -145,11 +150,20 @@ export interface AppDependencies {
   };
 }
 
+const AgentSignInPollError = featureErrorClass('AgentSignInPollError');
+
 export function createDependencies(): AppDependencies {
   const bridge = readBridge();
   const reportError = createErrorReporter(createHttpClient(bridge.runtime.serverOrigin));
   const http = createHttpClient(bridge.runtime.serverOrigin, fetch, reportError);
   const externalNavigation = createExternalNavigation(bridge.externalNavigation);
+  const recordUsage = createUsageRecorder(http);
+  const signInBrowser = createAgentSignInBrowser({
+    openExternalDetailed: externalNavigation.openDetailed,
+    pollCatalog: (signal) =>
+      fetchAgentCatalogWire(http, { error: AgentSignInPollError }, signal, 'setup'),
+    recordUsage,
+  });
   const workspace = createWorkspaceAdapters({
     http,
     project: bridge.project,
@@ -162,7 +176,8 @@ export function createDependencies(): AppDependencies {
       : {}),
     reportError,
     initialAppearance: bridge.runtime.appearance ?? null,
-    recordUsage: createUsageRecorder(http),
+    recordUsage,
+    signInBrowser,
     onInputActivity: bridge.windowLifecycle.onInputActivity,
     agent: {
       ...(bridge.speech
@@ -173,7 +188,7 @@ export function createDependencies(): AppDependencies {
             },
           }
         : {}),
-      catalog: createAgentCatalogAdapter(http),
+      catalog: createAgentCatalogAdapter(http, signInBrowser),
       preferences: createAgentPreferencesAdapter(http),
       context: createAgentContextAdapter(http, bridge.runtime.serverOrigin),
       session: createAgentSessionAdapter(http, bridge.runtime.serverOrigin),
@@ -207,7 +222,7 @@ export function createDependencies(): AppDependencies {
     settings: {
       voiceModelApi: createVoiceModelAdapter(http),
       accountApi: createAccountAdapter(http, bridge.runtime.serverOrigin),
-      agentRuntimeApi: createAgentRuntimeAdapter(http),
+      agentRuntimeApi: createAgentRuntimeAdapter(http, signInBrowser),
       appearanceApi: createAppearanceAdapter(http),
       setAppearance: (appearance) => bridge.windowLifecycle.setAppearance(appearance),
       systemTextApi: createSystemTextAdapter(bridge.textServices),
