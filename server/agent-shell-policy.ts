@@ -643,8 +643,8 @@ async function isSafeFlagArgument(
     const value = arg.slice(colon + 1);
     if (value && !await isSafeProjectOperand(value, projectFolder, virtualCwd, windows)) return false;
   }
-  // Attached POSIX short flag with a path value, e.g. `-f/etc/passwd` or `-i~/.ssh/id_rsa`.
-  if (!windows && /^-[A-Za-z](?:[\/~]|\.\.)/.test(arg)) {
+  // POSIX tools can use attached short-option paths on every host.
+  if (/^-[A-Za-z](?:[\/~]|\.\.)/.test(arg)) {
     return isSafeProjectOperand(arg.slice(2), projectFolder, virtualCwd, windows);
   }
   if (isSensitiveAgentReadPath(arg) || hasProtectedPathSegment(arg)) return false;

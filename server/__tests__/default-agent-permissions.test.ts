@@ -233,6 +233,9 @@ test('Auto allows routine in-project commands and format inspection scripts whil
 
   for (const command of [...redLine1, ...redLine2, ...redLine3, ...redLine4AndSyntax]) {
     assert.equal(await decide(command), 'card_shown', command);
+    // Windows can also host POSIX shell tools, so exercise the same approval
+    // boundaries even when this suite runs on another operating system.
+    assert.equal(await isAutoAllowedProjectCommand(command, project, undefined, 'win32'), false, command);
   }
 
   // Extra fields or sandbox-bypass flags on Bash always route to explicit approval.
