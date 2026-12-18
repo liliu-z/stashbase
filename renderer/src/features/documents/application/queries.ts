@@ -15,6 +15,7 @@ import type {
   DocxDocumentAsset,
   DocxPreviewPort,
   GenericFilePreviewPort,
+  PptxPreviewPort,
 } from './ports';
 
 export const documentQueryKeys = {
@@ -38,6 +39,8 @@ export const documentQueryKeys = {
     [...documentQueryKeys.scope(scope), 'table', version, page] as const,
   docxPreview: (scope: DocumentScope, version: string) =>
     [...documentQueryKeys.scope(scope), 'docx-preview', version] as const,
+  pptxPreview: (scope: DocumentScope) =>
+    [...documentQueryKeys.scope(scope), 'pptx-preview'] as const,
 };
 
 /** Refetches the open documents behind sources something else wrote to.
@@ -182,6 +185,15 @@ export function genericFilePreviewQuery(api: GenericFilePreviewPort, scope: Docu
   return {
     queryFn: ({ signal }: { signal: AbortSignal }) => api.load(scope.source, signal),
     queryKey: documentQueryKeys.genericPreview(scope),
+    retry: false,
+    staleTime: 0,
+  } as const;
+}
+
+export function pptxPreviewQuery(api: PptxPreviewPort, scope: DocumentScope) {
+  return {
+    queryFn: ({ signal }: { signal: AbortSignal }) => api.load(scope.source, signal),
+    queryKey: documentQueryKeys.pptxPreview(scope),
     retry: false,
     staleTime: 0,
   } as const;

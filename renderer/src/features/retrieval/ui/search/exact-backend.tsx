@@ -50,6 +50,7 @@ function matchLocation(match: ExactSearchMatch): string {
     return `${match.sheet} · ${address}`;
   }
   if (match.pdfPage) return `Page ${match.pdfPage}`;
+  if (match.slide) return `Slide ${match.slide}`;
   return `Line ${match.line}`;
 }
 

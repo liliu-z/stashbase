@@ -27,6 +27,7 @@ import type {
   DocumentSourceFailureKind,
   DocxPreviewFailureKind,
   GenericFilePreviewFailureKind,
+  PptxPreviewFailureKind,
 } from './ports';
 
 export const DOCUMENT_EXPORT_MESSAGES: Readonly<Record<DocumentExportFailureKind, string>> = {
@@ -142,6 +143,14 @@ export const DOCX_PREVIEW_MESSAGES: Readonly<Record<DocxPreviewFailureKind, stri
   timeout: 'Document preview took too long to render.',
   unauthorized: 'This window can no longer open that document.',
   unavailable: 'Unable to render this Word document directly.',
+};
+
+export const PPTX_PREVIEW_MESSAGES: Readonly<Record<PptxPreviewFailureKind, string>> = {
+  missing: 'The source file is missing. Open work is still available; restore the file and retry.',
+  'invalid-response': 'This presentation could not be read. Your source file has not been changed.',
+  'scope-lost': 'That project is no longer available in this window.',
+  unauthorized: 'This window can no longer open that presentation.',
+  unavailable: 'This presentation could not be read. Your source file has not been changed.',
 };
 
 export const GENERIC_PREVIEW_MESSAGES: Readonly<Record<GenericFilePreviewFailureKind, string>> = {

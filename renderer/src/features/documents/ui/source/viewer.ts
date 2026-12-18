@@ -17,6 +17,7 @@ import type {
   DocumentSourcePort,
   DocxPreviewPort,
   GenericFilePreviewPort,
+  PptxPreviewPort,
 } from '@/features/documents/application/ports';
 import type { DocumentViewerFormat } from '@/features/documents/domain/document-format';
 import type { DocumentSelection } from '@/features/documents/domain/selection';
@@ -52,6 +53,7 @@ export interface DocumentViewerServices {
   docxPreviewApi: DocxPreviewPort;
   exportApi?: DocumentExportPort | undefined;
   genericPreviewApi: GenericFilePreviewPort;
+  pptxPreviewApi: PptxPreviewPort;
   navigation: DocumentNavigationRuntime;
   /** Absent where no Agent sits beside the document; the surfaces that
    *  select text or cells then offer no Ask agent control. */

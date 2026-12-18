@@ -26,6 +26,7 @@ import {
   LEGACY_DERIVED_SOURCE_EXTENSIONS,
   NOTE_EXTENSIONS,
   fileCapabilitiesForPath,
+  isPptxPath,
   isSpreadsheetPath,
   type DirectTextFormat,
   type KnownViewerFormat,
@@ -90,6 +91,10 @@ export function isSpreadsheetFile(name: string): boolean {
   return isSpreadsheetPath(name);
 }
 
+export function isPptxFile(name: string): boolean {
+  return isPptxPath(name);
+}
+
 /** Single source of truth for file names eligible for keyword search discovery
  *  (direct text, convertible PDF/DOCX, CSV/TSV, XLSX/ODS), derived directly
  *  from `FILE_FORMAT_REGISTRY`. */
@@ -118,6 +123,7 @@ const SEARCH_TYPE_EXTENSIONS: Record<SearchTypeCategory, readonly string[]> = {
   data: extensionsForSearchCategory('data'),
   pdf: extensionsForSearchCategory('pdf'),
   docx: extensionsForSearchCategory('docx'),
+  pptx: extensionsForSearchCategory('pptx'),
 };
 
 /** Lowercase dot-prefixed source extensions for a set of search

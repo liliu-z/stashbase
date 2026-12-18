@@ -21,6 +21,7 @@ import {
   documentTextSaveResponseSchema,
   documentTextSourceResponseSchema,
   genericFilePreviewResponseSchema,
+  pptxPreviewResponseSchema,
 } from '../../shared/protocols/http/files.ts';
 import {
   bindExternalFileLifecycle,
@@ -28,6 +29,7 @@ import {
   externalFileVersionAsync,
   isEditableExternalFile,
   readExternalGenericPreviewAsync,
+  readExternalPptxPreviewAsync,
   readExternalTextAsync,
   registerExternalFile,
   resolveExternalFileAsync,
@@ -35,6 +37,7 @@ import {
   saveExternalTextAsync,
   type ExternalFileGrant,
 } from '../external-files.ts';
+import { readPptxMediaAsync } from '../pptx-preview.ts';
 import { readDelimitedTable } from '../delimited-table.ts';
 import { currentWindowId } from '../folder.ts';
 import { revealInOsFileManager, sendError } from '../http.ts';
@@ -170,6 +173,23 @@ export function mount(app: express.Express, options: ExternalFileRouteOptions): 
     }
   });
 
+  app.get('/api/external-files/:token/pptx', async (req, res) => {
+    const grant = ownGrant(req);
+    if (!grant || grant.format !== 'pptx') return notFound(res);
+    const controller = new AbortController();
+    const cancel = () => { if (!res.writableEnded) controller.abort(); };
+    res.once('close', cancel);
+    try {
+      const preview = await readExternalPptxPreviewAsync(grant, controller.signal);
+      if (!preview) return notFound(res);
+      res.json(pptxPreviewResponseSchema.parse(preview));
+    } catch (err: unknown) {
+      if (!controller.signal.aborted) sendError(res, err);
+    } finally {
+      res.off('close', cancel);
+    }
+  });
+
   app.post('/api/external-files/:token/reveal', async (req, res) => {
     const grant = ownGrant(req);
     if (!grant) return notFound(res);
@@ -180,6 +200,34 @@ export function mount(app: express.Express, options: ExternalFileRouteOptions): 
       res.json({});
     } catch (err: unknown) {
       sendError(res, err);
+    }
+  });
+
+  app.get('/asset/__external/:token/pptx-media', async (req, res) => {
+    const token = tokenParam(req);
+    const grant = token ? externalFileGrant(token, null) : null;
+    const entry = typeof req.query.entry === 'string' ? req.query.entry : '';
+    if (!grant || grant.format !== 'pptx' || !entry) return res.status(404).end();
+    const controller = new AbortController();
+    const cancel = () => { if (!res.writableEnded) controller.abort(); };
+    res.once('close', cancel);
+    try {
+      const target = await resolveExternalFileAsync(grant);
+      const version = target ? await externalFileVersionAsync(grant) : null;
+      if (!target || !version) return res.status(404).end();
+      const media = await readPptxMediaAsync(target, entry, controller.signal);
+      if (!media) return res.status(404).end();
+      res.setHeader('Content-Type', media.mime);
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      res.setHeader('ETag', JSON.stringify(`${version}:${entry}`));
+      res.setHeader('Cache-Control', 'no-cache');
+      res.send(media.bytes);
+    } catch (err: unknown) {
+      if (controller.signal.aborted || res.destroyed) return;
+      if (res.headersSent) { res.destroy(); return; }
+      sendError(res, err);
+    } finally {
+      res.off('close', cancel);
     }
   });
 

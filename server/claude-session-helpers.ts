@@ -228,12 +228,12 @@ export function answeredInput(p: ClaudePendingApproval, answers: unknown): Recor
   return { ...p.input, answers };
 }
 
-type AgentReadableDerivedFormat = 'pdf' | 'docx' | 'xlsx' | 'ods';
+type AgentReadableDerivedFormat = 'pdf' | 'docx' | 'pptx' | 'xlsx' | 'ods';
 
 function agentReadableDerivedFormat(rel: string): AgentReadableDerivedFormat | null {
   if (isSpreadsheetFile(rel)) return /\.ods$/i.test(rel) ? 'ods' : 'xlsx';
   const format = detectViewerFormat(rel);
-  return format === 'pdf' || format === 'docx' ? format : null;
+  return format === 'pdf' || format === 'docx' || format === 'pptx' ? format : null;
 }
 
 function nativeReadPath(input: Record<string, unknown>, cwd: string): string | null {
@@ -265,10 +265,11 @@ export async function nativeDerivedReadRedirect(
   if (!rel) return null;
   const sourceFormat = agentReadableDerivedFormat(rel);
   if (!sourceFormat) return null;
-  // A workbook is parsed when read, so it has no prepared file to wait for.
+  // Workbooks and PPTX presentations are parsed on demand, so they have no prepared file to wait for.
   if (
     sourceFormat !== 'xlsx'
     && sourceFormat !== 'ods'
+    && sourceFormat !== 'pptx'
     && !await hasPreparedTextForNativeRead({
       sourceAbs: abs,
       folderRoot,

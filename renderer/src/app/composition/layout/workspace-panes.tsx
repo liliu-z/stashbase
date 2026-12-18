@@ -231,6 +231,7 @@ export function WorkspacePanes({
                   docxPreviewApi={dependencies.documents.adapters.docxPreview}
                   exportApi={dependencies.documents.adapters.export}
                   genericPreviewApi={dependencies.documents.adapters.genericPreview}
+                  pptxPreviewApi={dependencies.documents.adapters.pptxPreview}
                   recordUsage={dependencies.recordUsage}
                   onInputActivity={dependencies.onInputActivity}
                   onAskAgent={onAskAgent}

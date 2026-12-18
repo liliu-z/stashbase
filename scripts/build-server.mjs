@@ -16,6 +16,7 @@ const { metafile } = await esbuild.build({
   entryPoints: {
     index: path.join(root, 'server', 'index.ts'),
     'spreadsheet-worker': path.join(root, 'server', 'spreadsheet-worker.mjs'),
+    'pptx-worker': path.join(root, 'server', 'pptx-worker.mjs'),
     'docx-worker': path.join(root, 'server', 'docx-worker.ts'),
     'speech-worker': path.join(root, 'server', 'speech', 'worker.ts'),
   },

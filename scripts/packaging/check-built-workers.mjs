@@ -25,7 +25,7 @@ try {
     }
   }
   const workers = new Set(Array.from(host.matchAll(/["']\.\/([\w-]+-worker\.mjs)["']/g), match => match[1]));
-  for (const worker of ['docx-worker.mjs', 'speech-worker.mjs', 'spreadsheet-worker.mjs']) {
+  for (const worker of ['docx-worker.mjs', 'pptx-worker.mjs', 'speech-worker.mjs', 'spreadsheet-worker.mjs']) {
     assert.ok(workers.has(worker), 'No packaged worker reference for ' + worker);
   }
   for (const worker of workers) fs.copyFileSync(path.join(output, worker), path.join(scratch, worker));

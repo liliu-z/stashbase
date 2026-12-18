@@ -221,7 +221,7 @@ export const telemetryEventSchema = z.discriminatedUnion('event', [
   z.object({ event: z.literal('app_opened') }).strict(),
   z.object({ event: z.literal('app_active'), mode: z.enum(['welcome', 'documents', 'chat']) }).strict(),
   z.object({ event: z.literal('document_engaged'), activity: z.enum(['read', 'edit']),
-    format: z.enum(['md', 'txt', 'json', 'csv', 'html', 'pdf', 'docx', 'image', 'audio', 'generic']) }).strict(),
+    format: z.enum(['md', 'txt', 'json', 'csv', 'html', 'pdf', 'docx', 'pptx', 'image', 'audio', 'generic']) }).strict(),
   z.object({
     event: z.literal('account_sign_in_prompt'),
     entry: accountLoginEntrySchema,
@@ -341,6 +341,7 @@ export const telemetryEventSchema = z.discriminatedUnion('event', [
       spreadsheet: nonNegInt,
       pdf: nonNegInt,
       docx: nonNegInt,
+      pptx: nonNegInt.optional(),
       image: nonNegInt,
       audio_video: nonNegInt,
       other_text: nonNegInt,

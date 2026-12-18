@@ -8,6 +8,7 @@ import type {
   DocxPreviewPort,
   ExternalFilePort,
   GenericFilePreviewPort,
+  PptxPreviewPort,
 } from '@/features/documents/application/ports';
 import type { DocumentExportBridge } from '@/platform/electron/document-export';
 import type { ExternalFilesBridge } from '@/platform/electron/external-files';
@@ -19,6 +20,7 @@ import { createDocumentExportAdapter } from './document-export-api';
 import { createDocxPreviewAdapter } from './docx-preview-api';
 import { createExternalFileAdapter } from './external-file-api';
 import { createGenericFilePreviewAdapter } from './generic-preview-api';
+import { createPptxPreviewAdapter } from './pptx-preview-api';
 import { createDocumentSourceAdapter } from './source-api';
 import { createDelimitedTableAdapter } from './table-api';
 import { createDocumentTurnChangesAdapter } from './turn-change-api';
@@ -32,6 +34,7 @@ export interface DocumentAdapters {
   export?: DocumentExportPort | undefined;
   externalFiles: ExternalFilePort;
   genericPreview: GenericFilePreviewPort;
+  pptxPreview: PptxPreviewPort;
   source: DocumentSourcePort;
   table: DelimitedTablePort;
   turnChanges: DocumentTurnChangesPort;
@@ -68,6 +71,7 @@ export function createDocumentAdapters({
     ...(documentExport ? { export: createDocumentExportAdapter(documentExport) } : {}),
     externalFiles: createExternalFileAdapter(http, externalFiles),
     genericPreview: createGenericFilePreviewAdapter(http),
+    pptxPreview: createPptxPreviewAdapter(http, serverOrigin),
     source: createDocumentSourceAdapter(http),
     table: createDelimitedTableAdapter(http),
     turnChanges: createDocumentTurnChangesAdapter(http),

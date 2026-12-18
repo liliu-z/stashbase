@@ -16,7 +16,7 @@ import os from 'node:os';
 import path from 'node:path';
 
 import { isExternalFileViewerFormat, type ViewerFormat } from '../shared/file-formats.ts';
-import type { GenericFilePreview, SpreadsheetView } from '../shared/project-files.ts';
+import type { GenericFilePreview, PptxPreview, SpreadsheetView } from '../shared/project-files.ts';
 import type { ExternalFileOpenResult } from '../shared/protocols/http/external-files.ts';
 import { MAX_TEXT_READ_BYTES, readFileBytesBoundedAsync } from './active-file-operations.ts';
 import { writeFileAtomic, writeFileAtomicAsync } from './atomic-write.ts';
@@ -25,6 +25,7 @@ import { filesystemPath } from './filesystem-path.ts';
 import { getCurrentFolder, onClose, onSwitch, registeredFolderRootsAsync } from './folder.ts';
 import { detectViewerFormat, isKnownBinaryFile } from './format.ts';
 import { decodeGenericText } from './generic-file-preview.ts';
+import { pptxFilePreviewFromPath } from './pptx-preview.ts';
 import { isSpreadsheetFile, spreadsheetFilePreview } from './spreadsheet-preview.ts';
 import { isCloudPlaceholderName } from './indexable.ts';
 import { appDataRoot } from './local-data.ts';
@@ -334,6 +335,14 @@ export async function readExternalGenericPreviewAsync(grant: ExternalFileGrant, 
   if (content === null) return { kind: 'binary', name: grant.path, size: stat.size };
   const version = await externalFileVersionAsync(grant);
   return { content, kind: 'text', name: grant.path, size: stat.size, ...(version ? { version } : {}) };
+}
+
+/** Structured read-only PPTX slide preview for a dropped external deck. */
+export async function readExternalPptxPreviewAsync(grant: ExternalFileGrant, signal?: AbortSignal): Promise<PptxPreview | null> {
+  const target = await resolveExternalFileAsync(grant);
+  if (!target) return null;
+  const version = await externalFileVersionAsync(grant);
+  return pptxFilePreviewFromPath(target, grant.path, signal, version ?? undefined);
 }
 
 /** Formats an external file can be edited and saved in, as a project file can. */

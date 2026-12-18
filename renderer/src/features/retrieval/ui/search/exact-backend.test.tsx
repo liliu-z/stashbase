@@ -268,6 +268,40 @@ describe('exact search navigation intents', () => {
     });
   });
 
+  it('shows the slide number for PPTX matches and passes slide + pageOccurrenceIndex', async () => {
+    const { rows } = await fetchRows(
+      result({
+        files: [
+          file({
+            matches: [
+              match({ line: 12, slide: 4, text: 'Aurora roadmap first' }),
+              match({ line: 18, slide: 4, text: 'Aurora roadmap second' }),
+            ],
+            source: { folderPath: FOLDER, path: 'decks/roadmap.pptx' },
+          }),
+        ],
+      }),
+      'Aurora',
+    );
+
+    renderRows(rows);
+
+    expect(screen.getAllByText('Slide 4').length).toBeGreaterThan(0);
+    expect(rows.intent(1)).toEqual({
+      source: { folderPath: FOLDER, path: 'decks/roadmap.pptx' },
+      target: {
+        caseSensitive: true,
+        line: 18,
+        occurrenceIndex: 1,
+        pageOccurrenceIndex: 1,
+        query: 'Aurora',
+        slide: 4,
+        wholeWord: false,
+      },
+      type: 'open-search-source',
+    });
+  });
+
   it('has nowhere to send a row that is not there', async () => {
     const { rows } = await fetchRows(result());
 

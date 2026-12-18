@@ -23,6 +23,7 @@ import {
   Folder,
   type LucideIcon,
   MoreHorizontal,
+  Presentation,
   TriangleAlert,
 } from 'lucide-react';
 import {
@@ -68,6 +69,7 @@ const FILE_ICONS: Record<ReturnType<typeof treeFileFormat>, LucideIcon> = {
   json: FileJson2,
   md: FileText,
   pdf: FileType2,
+  pptx: Presentation,
   spreadsheet: FileSpreadsheet,
   subtitle: FileText,
   txt: FileText,

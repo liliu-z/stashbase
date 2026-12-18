@@ -16,6 +16,7 @@ export interface ExactSearchRange {
 export interface ExactSearchMatch {
   readonly line: number;
   readonly pdfPage?: number;
+  readonly slide?: number;
   readonly sheet?: string;
   readonly column?: number;
   readonly ranges: readonly ExactSearchRange[];
@@ -51,6 +52,7 @@ export interface ExactSearchNavigationIntent {
     readonly occurrenceIndex: number;
     readonly pageOccurrenceIndex?: number;
     readonly pdfPage?: number;
+    readonly slide?: number;
     readonly query: string;
     readonly sheet?: string;
     readonly column?: number;
@@ -90,7 +92,7 @@ export function exactSearchOccurrences(file: ExactSearchFile): ExactSearchOccurr
   const byPage = new Map<number, number>();
   return file.matches.flatMap((match, matchIndex) =>
     match.ranges.map((range, rangeIndex) => {
-      const page = match.pdfPage;
+      const page = match.pdfPage ?? match.slide;
       let pageOccurrenceIndex: number | undefined;
       if (page !== undefined) {
         pageOccurrenceIndex = byPage.get(page) ?? 0;
@@ -122,6 +124,7 @@ export function exactSearchNavigationIntent(
         ? {}
         : { pageOccurrenceIndex: occurrence.pageOccurrenceIndex }),
       ...(occurrence.match.pdfPage === undefined ? {} : { pdfPage: occurrence.match.pdfPage }),
+      ...(occurrence.match.slide === undefined ? {} : { slide: occurrence.match.slide }),
       ...(occurrence.match.column === undefined ? {} : { column: occurrence.match.column }),
       ...(occurrence.match.sheet === undefined ? {} : { sheet: occurrence.match.sheet }),
       query: request.query,

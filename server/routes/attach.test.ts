@@ -1,6 +1,7 @@
 import { restoreHistoryAttachments } from '../agent-history-attachments.ts';
 import { attachmentPdf } from '../__tests__/attachment-fixtures.ts';
 import { odsSpreadsheetFixture, spreadsheetFixture } from '../__tests__/spreadsheet-fixtures.ts';
+import { samplePptxFixture } from '../__tests__/pptx-fixtures.ts';
 import '../__tests__/isolated-home.ts';
 import assert from 'node:assert/strict';
 import express from 'express';
@@ -168,6 +169,14 @@ test('Default prepares only unchanged uploads in its project, with bounded suppo
   await assert.rejects(prepareAgentAttachments([legacyXls], project, signal), /Old Excel \(\.xls\).*\.xlsx, \.ods/i);
   const legacyDoc = await upload('old.doc', Buffer.from([0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1]));
   await assert.rejects(prepareAgentAttachments([legacyDoc], project, signal), /Old Word \(\.doc\).*\.docx/i);
+  const pptx = await upload('roadmap.pptx', samplePptxFixture());
+  const pptxParts = await prepareAgentAttachments([pptx], project, signal);
+  assert.equal(pptxParts[0].mime, 'text/plain');
+  const pptxText = Buffer.from(pptxParts[0].url.split(',')[1], 'base64').toString();
+  assert.match(pptxText, /## Slide 1: Q4 Launch Roadmap/);
+  assert.match(pptxText, /Aurora milestone dates/);
+  const legacyPpt = await upload('old.ppt', Buffer.from([0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1]));
+  await assert.rejects(prepareAgentAttachments([legacyPpt], project, signal), /Old PowerPoint \(\.ppt\).*\.pptx/i);
   const parts = await prepareAgentAttachments([text, image, pdf], project, signal);
   assert.deepEqual(parts.map(part => part.mime), ['text/plain', 'image/png', 'application/pdf']);
   assert.equal(Buffer.from(parts[0].url.split(',')[1], 'base64').toString(), 'name,value\nStashBase,42');
@@ -182,7 +191,7 @@ test('Default prepares only unchanged uploads in its project, with bounded suppo
     await assert.rejects(prepareAgentAttachments([image], project, signal), /unavailable/);
   }
   const binary = await upload('archive.zip', new Uint8Array([0, 255, 128]));
-  await assert.rejects(prepareAgentAttachments([binary], project, signal), /supports UTF-8.*DOCX, XLSX, and ODS/);
+  await assert.rejects(prepareAgentAttachments([binary], project, signal), /supports UTF-8.*DOCX, PPTX, XLSX, and ODS/);
   const longText = await upload('long.txt', 'x'.repeat(200_001));
   await assert.rejects(prepareAgentAttachments([longText], project, signal), /200,000.*project folder/i);
   const big = await upload('big.txt', 'x'.repeat(8 * 1024 * 1024 + 1));

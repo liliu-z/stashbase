@@ -17,9 +17,11 @@ export type DocumentSearchPurpose = 'match' | 'passage';
 export interface DocumentSearchTarget extends FindOptions {
   line?: number;
   occurrenceIndex: number;
-  /** 0-based index of this occurrence within `pdfPage` when navigating a PDF hit. */
+  /** 0-based index of this occurrence within `pdfPage` or `slide` when navigating a paged hit. */
   pageOccurrenceIndex?: number;
   pdfPage?: number;
+  /** 1-based slide number when a search hit lives inside a PPTX presentation. */
+  slide?: number;
   /** Absent means a search result's match. */
   purpose?: DocumentSearchPurpose;
   query: string;

@@ -16,6 +16,7 @@ import type {
   GenericFilePreview,
   SpreadsheetView,
 } from '@/features/documents/domain/generic-preview';
+import type { PptxPreview } from '@/features/documents/domain/pptx-preview';
 import type { DelimitedTablePage } from '@/features/documents/domain/table';
 import {
   featureErrorClass,
@@ -161,6 +162,11 @@ export interface DocxPreviewPort {
   load(resource: DocxDocumentAsset, signal: AbortSignal): Promise<DocxPreview>;
 }
 
+export interface PptxPreviewPort {
+  load(source: SourceReference, signal: AbortSignal): Promise<PptxPreview>;
+  mediaUrl(source: SourceReference, entry: string, version: string): string;
+}
+
 export interface DocumentQueryScope {
   cancel(): Promise<void>;
   remove(): void;
@@ -234,6 +240,11 @@ export type DocxPreviewFailureKind = FeatureFailureKind<'timeout'>;
 
 export type DocxPreviewError = FeatureError<'timeout'>;
 export const DocxPreviewError = featureErrorClass<'timeout'>('DocxPreviewError');
+
+export type PptxPreviewFailureKind = FeatureFailureKind<'missing'>;
+
+export type PptxPreviewError = FeatureError<'missing'>;
+export const PptxPreviewError = featureErrorClass<'missing'>('PptxPreviewError');
 
 export type DocumentSaveFailureKind = FeatureFailureKind<'conflict' | 'missing' | 'too-large'>;
 

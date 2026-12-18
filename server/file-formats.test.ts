@@ -8,6 +8,7 @@ import {
   STRUCTURED_DATA_EXTENSIONS,
   VIEWABLE_FILE_EXTENSIONS,
   fileCapabilitiesForPath,
+  isExternalFileViewerFormat,
   isSearchableProjectFile,
   viewerFormatOfPath,
 } from '../shared/file-formats.ts';
@@ -18,6 +19,7 @@ import {
   isConvertibleSource,
   isDocxFile,
   isNoteName,
+  isPptxFile,
   isSearchableCandidateName,
   isSpreadsheetFile,
   matchNoteStem,
@@ -95,6 +97,16 @@ test('FILE_FORMAT_REGISTRY is the single source of truth across server and rende
   assert.equal(isSpreadsheetFile('tables/model.xlsx'), true);
   assert.equal(isSpreadsheetFile('tables/~$model.xlsx'), false);
   assert.equal(isDocxFile('docs/~$report.docx'), false);
+  assert.equal(isPptxFile('decks/q4.pptx'), true);
+  assert.equal(isPptxFile('decks/~$q4.pptx'), false);
+  assert.equal(viewerFormatOfPath('decks/q4.pptx'), 'pptx');
+  assert.equal(viewerFormatOfPath('decks/~$q4.pptx'), 'generic');
+  assert.equal(isExternalFileViewerFormat('pptx'), true);
+  assert.equal(isSearchableProjectFile('decks/q4.pptx'), true);
+  assert.equal(isSearchableProjectFile('decks/~$q4.pptx'), false);
+  assert.equal(isSearchableCandidateName('decks/q4.pptx'), true);
+  assert.equal(isConvertibleSource('decks/q4.pptx'), false);
+  assert.deepEqual(searchExtensionsForTypes(['pptx']), ['.pptx']);
   assert.equal(viewerFormatOfPath('docs/~$report.docx'), 'generic');
   assert.equal(detectViewerFormat('docs/~$report.docx'), null);
   assert.equal(isSearchableProjectFile('tables/model.xlsx'), true);

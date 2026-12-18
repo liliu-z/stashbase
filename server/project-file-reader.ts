@@ -27,6 +27,7 @@ import {
 } from './conversion.ts';
 import { stoppedConversion } from './conversion-status.ts';
 import { isCloudPlaceholderName } from './indexable.ts';
+import { pptxAgentText, pptxFilePreviewFromPath } from './pptx-preview.ts';
 import { isSpreadsheetFile, spreadsheetAgentText, spreadsheetFilePreview, spreadsheetPage } from './spreadsheet-preview.ts';
 import {
   normalizeProjectFilePath,
@@ -84,9 +85,11 @@ export async function agentContextFile(rawPath: unknown): Promise<AgentContextFi
         available: true,
         reason: sourceFormat === 'image'
           ? 'Images are read directly as the source image using native tools.'
-          : sourceFormat === 'generic' || sourceFormat === 'audio'
-            ? 'The runtime reads this source directly using its available native tools.'
-            : 'Structured text files are the readable source.',
+          : sourceFormat === 'pptx'
+            ? 'Use read_file with the source path for extracted slide Markdown and speaker notes; use the original only when raw visual detail is needed.'
+            : sourceFormat === 'generic' || sourceFormat === 'audio'
+              ? 'The runtime reads this source directly using its available native tools.'
+              : 'Structured text files are the readable source.',
       };
     }
 
@@ -192,10 +195,16 @@ async function readWholeProjectFile(rawPath: unknown, page?: ReturnType<typeof s
       if (viewerFormat === 'docx') {
         return readSourceDerivedFile(target.abs, target.folderRoot, target.folderRel, 'docx', signal);
       }
+      if (viewerFormat === 'pptx') {
+        return readPptxFile(target.abs, target.folderRel, signal);
+      }
       if (viewerFormat === 'image') {
         throw routeError(`read_file returns text only; read this image directly at ${target.abs} with native tools if supported.`, 415, 'UNSUPPORTED_FORMAT');
       }
       if (isSpreadsheetFile(target.folderRel)) return readSpreadsheetFile(target.abs, target.folderRel, page, signal);
+      if (/\.ppt$/iu.test(target.folderRel)) {
+        throw routeError(`read_file does not extract legacy PowerPoint (.ppt) files; read the original file directly at ${target.abs} with native tools if supported.`, 415, 'UNSUPPORTED_FORMAT');
+      }
       if (isKnownBinaryFile(target.folderRel)) {
         throw routeError(`read_file returns text only; read this binary file directly at ${target.abs} with native tools if supported.`, 415, 'UNSUPPORTED_FORMAT');
       }
@@ -233,6 +242,30 @@ async function readSpreadsheetFile(sourceAbs: string, folderRel: string, page?: 
     sourceFormat,
     derived: true,
     content: spreadsheetAgentText(path.basename(sourceAbs), preview.workbook),
+    version: preview.version,
+  };
+}
+
+/** Extract slide text, tables, and speaker notes from a `.pptx` deck as
+ *  deterministic Markdown using the same on-demand worker as Documents. */
+async function readPptxFile(sourceAbs: string, folderRel: string, signal?: AbortSignal): Promise<ProjectFileRead> {
+  if (!(await pathExistsAsync(folderRel))) throw routeError('not found', 404, 'FILE_NOT_FOUND');
+  const version = (await fileStatVersionAsync(folderRel)) ?? undefined;
+  const preview = await pptxFilePreviewFromPath(sourceAbs, folderRel, signal, version);
+  if (preview.kind !== 'pptx') {
+    const detail = preview.kind === 'invalid-pptx' && preview.message
+      ? preview.message
+      : preview.kind === 'too-large'
+        ? 'This presentation is too large to extract.'
+        : 'This presentation could not be read.';
+    throw routeError(`${detail} Read the original file directly at ${sourceAbs} with native tools if supported.`, 422, 'UNSUPPORTED_FORMAT');
+  }
+  return {
+    path: sourceAbs,
+    format: 'pptx-derived-md',
+    sourceFormat: 'pptx',
+    derived: true,
+    content: pptxAgentText(path.basename(sourceAbs), preview.presentation),
     version: preview.version,
   };
 }

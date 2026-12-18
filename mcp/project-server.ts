@@ -263,6 +263,12 @@ function annotateSearchHitsForMcp(hits: unknown[]): unknown[] {
         read_hint: `Use read_file on this ${viewerFormat.toUpperCase()} path; StashBase returns extracted Markdown when preparation has completed.`,
       };
     }
+    if (viewerFormat === 'pptx') {
+      return {
+        ...obj,
+        read_hint: 'Use read_file on this PPTX path (with optional offset/limit) to read extracted slide Markdown and speaker notes.',
+      };
+    }
     if (isSpreadsheetPath(fileName)) {
       return {
         ...obj,
@@ -305,7 +311,7 @@ const BUILTIN_TOOLS = [
         'Read a file from StashBase by absolute path ' +
         '(for example `/Users/me/notes/topic/note.md`). Markdown, HTML, JSON, and UTF-8 plain text return source text, ' +
         'including source code, configuration, dotfiles and extensionless files. ' +
-        'PDFs and DOCX return extracted Markdown when ready (waiting briefly on small unready files). XLSX and ODS workbooks preview visible worksheets as ' +
+        'PDFs and DOCX return extracted Markdown when ready (waiting briefly on small unready files). PPTX presentations return extracted slide Markdown and speaker notes on demand. XLSX and ODS workbooks preview visible worksheets as ' +
         'Markdown tables with sheet names, column letters and row numbers; formula cells show the result ' +
         'saved in the file and are not recalculated. For cells outside the preview, pass sheet and range together, ' +
         'e.g. sheet "Fees", range "B1001:D1010". Read larger areas in batches. Images are visible in ' +
@@ -465,7 +471,7 @@ const BUILTIN_TOOLS = [
             type: 'array',
             description:
               'Optional source file categories. Omit for all types; combine categories to ' +
-              'search notes, data tables, PDFs, or DOCX files.',
+              'search notes, data tables, PDFs, DOCX, or PPTX files.',
             items: { type: 'string', enum: [...SEARCH_TYPE_CATEGORIES] },
             uniqueItems: true,
           },
