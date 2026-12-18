@@ -1,0 +1,71 @@
+diff --git a/lib/table-block/index.js b/lib/table-block/index.js
+index 5ecaaae6c915e01d78b343aa64bbd32c626eb27c..8a86b6b6203fcf47282b95fafe1968e7d8c527e0 100644
+--- a/lib/table-block/index.js
++++ b/lib/table-block/index.js
+@@ -1057,7 +1057,7 @@ _TableNodeView_instances = new WeakSet();
+ handleClick_fn = function(event) {
+   const view = this.view;
+   if (!view.editable) return false;
+-  const { state, dispatch } = view;
++  const { state } = view;
+   const pos = view.posAtCoords({ left: event.clientX, top: event.clientY });
+   if (!pos) return false;
+   const $pos = state.doc.resolve(pos.inside);
+@@ -1074,14 +1074,15 @@ handleClick_fn = function(event) {
+   const { from } = node;
+   const selection = NodeSelection.create(state.doc, from + 1);
+   if (state.selection.eq(selection)) return false;
++  const select = () => {
++    // A document edit may have invalidated the coordinates before this runs.
++    if (view.isDestroyed || !view.editable || view.state.doc !== state.doc) return;
++    view.dispatch(view.state.tr.setSelection(selection).scrollIntoView());
++  };
+   if (state.selection instanceof CellSelection) {
+-    setTimeout(() => {
+-      dispatch(state.tr.setSelection(selection).scrollIntoView());
+-    }, 20);
++    setTimeout(select, 20);
+   } else {
+-    requestAnimationFrame(() => {
+-      dispatch(state.tr.setSelection(selection).scrollIntoView());
+-    });
++    requestAnimationFrame(select);
+   }
+   return true;
+ };
+diff --git a/src/table-block/view/view.ts b/src/table-block/view/view.ts
+index 95d2e3cc25bfedccc6d55747118302cd4a6a4a7b..8cafc88be86ed45633dfd9120bf87305b05bb7a2 100644
+--- a/src/table-block/view/view.ts
++++ b/src/table-block/view/view.ts
+@@ -72,7 +72,7 @@ export class TableNodeView implements NodeView {
+     const view = this.view
+     if (!view.editable) return false
+ 
+-    const { state, dispatch } = view
++    const { state } = view
+     const pos = view.posAtCoords({ left: event.clientX, top: event.clientY })
+ 
+     if (!pos) return false
+@@ -99,14 +99,16 @@ export class TableNodeView implements NodeView {
+     const selection = NodeSelection.create(state.doc, from + 1)
+     if (state.selection.eq(selection)) return false
+ 
++    const select = () => {
++      // A document edit may have invalidated the coordinates before this runs.
++      if (view.isDestroyed || !view.editable || view.state.doc !== state.doc) return
++      view.dispatch(view.state.tr.setSelection(selection).scrollIntoView())
++    }
++
+     if (state.selection instanceof CellSelection) {
+-      setTimeout(() => {
+-        dispatch(state.tr.setSelection(selection).scrollIntoView())
+-      }, 20)
++      setTimeout(select, 20)
+     } else {
+-      requestAnimationFrame(() => {
+-        dispatch(state.tr.setSelection(selection).scrollIntoView())
+-      })
++      requestAnimationFrame(select)
+     }
+     return true
+   }

@@ -9,6 +9,7 @@ overrides:
   vitest@*: 4.1.11
 
 patchedDependencies:
+  '@milkdown/components@7.21.3': 96e0a61dcdd555de4f3f971f1a0e529c6d34d111d4fd31db0a7354219cd122e4
   '@milkdown/plugin-diff@7.21.3': 4e875e26a838603e44fee4fb3159c50b9cba795390cbb9a5997162e5f01e1237
 
 importers:
@@ -8360,7 +8361,7 @@ snapshots:
     dependencies:
       '@chevrotain/types': 13.2.0
 
-  '@milkdown/components@7.21.3(@codemirror/language@6.12.4)(@codemirror/state@6.6.0)(@codemirror/view@6.42.1)(typescript@5.9.3)':
+  '@milkdown/components@7.21.3(patch_hash=96e0a61dcdd555de4f3f971f1a0e529c6d34d111d4fd31db0a7354219cd122e4)(@codemirror/language@6.12.4)(@codemirror/state@6.6.0)(@codemirror/view@6.42.1)(typescript@5.9.3)':
     dependencies:
       '@codemirror/language': 6.12.4
       '@codemirror/state': 6.6.0
@@ -8433,7 +8434,7 @@ snapshots:
 
   '@milkdown/kit@7.21.3(@codemirror/language@6.12.4)(@codemirror/state@6.6.0)(@codemirror/view@6.42.1)(typescript@5.9.3)':
     dependencies:
-      '@milkdown/components': 7.21.3(@codemirror/language@6.12.4)(@codemirror/state@6.6.0)(@codemirror/view@6.42.1)(typescript@5.9.3)
+      '@milkdown/components': 7.21.3(patch_hash=96e0a61dcdd555de4f3f971f1a0e529c6d34d111d4fd31db0a7354219cd122e4)(@codemirror/language@6.12.4)(@codemirror/state@6.6.0)(@codemirror/view@6.42.1)(typescript@5.9.3)
       '@milkdown/core': 7.21.3
       '@milkdown/ctx': 7.21.3
       '@milkdown/exception': 7.21.3
