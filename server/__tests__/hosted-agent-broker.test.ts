@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { HostedAgentBroker } from '../hosted-agent-broker.ts';
+import { modelStream } from '../hosted-agent-stream.ts';
 import { OpenCodeEventTranslator } from '../opencode-agent.ts';
 import { classifyAgentTurnFailure } from '../agent-turn-failure.ts';
 import { telemetry } from '../telemetry.ts';
@@ -957,4 +958,24 @@ test('heartbeat-only SSE streams hit the stall timeout without retrying indefini
   assert.equal(payload.error.code, 'agent_response_stalled');
   assert.match(payload.error.message, /stopped responding/);
   assert.equal(calls, 1);
+});
+
+// Reproduce a timer callback running before the wall clock registers its
+// deadline, without relying on the scheduler jitter seen on CI runners.
+test('stream timeouts preserve the selected deadline when the wall clock lags', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const now = Date.now();
+  t.mock.method(Date, 'now', () => now);
+  const response = () => new Response(new ReadableStream<Uint8Array>(), {
+    headers: { 'content-type': 'text/event-stream' },
+  });
+  const signal = new AbortController().signal;
+
+  const stall = modelStream(response(), signal, undefined, { idleTimeoutMs: 200, stallTimeoutMs: 70 });
+  t.mock.timers.tick(70);
+  assert.equal(await stall, 'stalled');
+
+  const idle = modelStream(response(), signal, undefined, { idleTimeoutMs: 50, stallTimeoutMs: 70 });
+  t.mock.timers.tick(50);
+  await assert.rejects(idle, /stream timed out.*without data/);
 });

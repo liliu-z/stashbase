@@ -25,13 +25,14 @@ class StreamStallTimeoutError extends Error {
 
 type StreamReadResult = Awaited<ReturnType<ReadableStreamDefaultReader<Uint8Array>['read']>>;
 
-async function readChunkWithIdleTimeout(
+async function readChunkWithTimeout(
   reader: ReadableStreamDefaultReader<Uint8Array>,
   signal: AbortSignal,
-  idleTimeoutMs?: number,
+  timeoutMs?: number,
+  stallDeadlineMs?: number,
 ): Promise<StreamReadResult> {
   signal.throwIfAborted();
-  if (!idleTimeoutMs || idleTimeoutMs <= 0) return reader.read();
+  if (!timeoutMs || timeoutMs <= 0) return reader.read();
   return new Promise<StreamReadResult>((resolve, reject) => {
     let settled = false;
     const finish = (complete: () => void) => {
@@ -44,10 +45,13 @@ async function readChunkWithIdleTimeout(
     const onAbort = () => finish(() => reject(signal.reason ?? new Error('The request was aborted.')));
     const timer = setTimeout(() => {
       finish(() => {
-        void reader.cancel('stream idle timeout').catch(() => {});
-        reject(new StreamIdleTimeoutError(idleTimeoutMs));
+        const error = stallDeadlineMs === undefined
+          ? new StreamIdleTimeoutError(timeoutMs)
+          : new StreamStallTimeoutError(stallDeadlineMs);
+        void reader.cancel(error.message).catch(() => {});
+        reject(error);
       });
-    }, idleTimeoutMs);
+    }, timeoutMs);
     timer.unref?.();
     signal.addEventListener('abort', onAbort, { once: true });
     reader.read().then(
@@ -131,13 +135,18 @@ async function* frames(
   const effectiveTimeout = () => {
     const hasIdle = typeof idleTimeoutMs === 'number' && idleTimeoutMs > 0;
     const hasStall = typeof stallTimeoutMs === 'number' && stallTimeoutMs > 0;
-    if (!hasStall) return hasIdle ? idleTimeoutMs : undefined;
+    if (!hasStall) return { waitMs: hasIdle ? idleTimeoutMs : undefined };
     const remainingStall = stallTimeoutMs - (Date.now() - lastProgressAt);
     if (remainingStall <= 0) {
       void reader.cancel('stream stall timeout').catch(() => {});
       throw new StreamStallTimeoutError(stallTimeoutMs);
     }
-    return hasIdle ? Math.min(idleTimeoutMs, remainingStall) : remainingStall;
+    // Keep the selected deadline's identity. A timer can fire just before the
+    // wall clock reaches its deadline, so rechecking elapsed time in the catch
+    // would intermittently misclassify a stall as an idle timeout.
+    return !hasIdle || remainingStall <= idleTimeoutMs
+      ? { waitMs: remainingStall, stallDeadlineMs: stallTimeoutMs }
+      : { waitMs: idleTimeoutMs };
   };
   const checkStallAfterFrame = (frame: Frame) => {
     if (!frame.empty) {
@@ -153,18 +162,11 @@ async function* frames(
     signal.throwIfAborted();
     let next: Awaited<ReturnType<typeof reader.read>>;
     try {
-      const waitMs = effectiveTimeout();
-      next = await readChunkWithIdleTimeout(reader, signal, waitMs);
+      const { waitMs, stallDeadlineMs } = effectiveTimeout();
+      next = await readChunkWithTimeout(reader, signal, waitMs, stallDeadlineMs);
     } catch (error) {
-      const wrapped =
-        error instanceof StreamIdleTimeoutError
-        && typeof stallTimeoutMs === 'number'
-        && stallTimeoutMs > 0
-        && Date.now() - lastProgressAt >= stallTimeoutMs
-          ? new StreamStallTimeoutError(stallTimeoutMs)
-          : error;
-      if (!signal.aborted) diagnostic?.fail(wrapped);
-      throw wrapped;
+      if (!signal.aborted) diagnostic?.fail(error);
+      throw error;
     }
     signal.throwIfAborted();
     if (next.value) diagnostic?.observeBytes(next.value.byteLength);
@@ -226,7 +228,7 @@ export async function modelStream(
     const stream = Readable.from((async function* () {
       try {
         while (true) {
-          const next = await readChunkWithIdleTimeout(reader, signal, idleTimeoutMs);
+          const next = await readChunkWithTimeout(reader, signal, idleTimeoutMs);
           if (next.done) return;
           yield next.value;
         }
