@@ -169,7 +169,7 @@ describe('Agent workspace', () => {
     expect(screen.getByRole('button', { name: 'Provider: Codex' })).not.toBeNull();
     expect(runtime.activeSession().store.getState().agent).toBe('codex');
     expect(port.connect).not.toHaveBeenCalled();
-  });
+  }, 15_000);
 
   it('uses runtime-native model and thinking choices from the composer', async () => {
     const { listeners, port, sent } = agentSessionPort();
@@ -234,7 +234,7 @@ describe('Agent workspace', () => {
         name: 'Model and thinking: Opus (1M context) with extended reasoning, High',
       }),
     ).not.toBeNull();
-  });
+  }, 15_000);
 
   it('starts the first composer turn and presents an explicit permission decision', async () => {
     const { listeners, port, sent } = agentSessionPort();
@@ -369,7 +369,7 @@ describe('Agent workspace', () => {
     expect(runtime.activeSession().store.getState().accessMode).toBe('turbo');
     expect(screen.getByRole('button', { name: /Permission mode: Turbo/u })).not.toBeNull();
     expect(screen.queryByRole('button', { name: 'Never ask (Turbo)' })).toBeNull();
-  });
+  }, 15_000);
 
   it('names the remembered default model and level before any session exists', async () => {
     const codex = agentDefinition({

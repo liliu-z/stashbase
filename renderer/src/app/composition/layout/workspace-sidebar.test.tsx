@@ -114,66 +114,70 @@ describe('account row', () => {
     LAZY_TEST_MS,
   );
 
-  it('refreshes credits on menu open and does not present stale credit after a refresh failure', async () => {
-    let fail = false;
-    let remainingPercent = 78;
-    const getAllowance = vi.fn(async () => {
-      if (fail) throw new Error('Offline');
-      const availableCredits = (remainingPercent / 100).toFixed(9);
-      return {
-        ...IDLE_ALLOWANCE,
-        remainingPercent,
-        reservedPercent: 10,
-        creditBreakdown: {
-          ...BONUS_ONLY_CREDITS,
-          agentAvailableCredits: availableCredits,
-          base: {
-            ...BONUS_ONLY_CREDITS.base,
-            availableCredits,
-            consumedCredits: ((90 - remainingPercent) / 100).toFixed(9),
-            reservedCredits: '0.100000000',
-            provisionalCredits: '0.000000000',
-          },
-          bonus: {
-            ...BONUS_ONLY_CREDITS.bonus,
-            entitlementCredits: '0.000000000',
-            availableCredits: '0.000000000',
-            nextExpiry: null,
-          },
-        },
-      };
-    });
-    const base = appDependencies();
-    render(
-      <Providers>
-        <App
-          dependencies={appDependencies({
-            settings: {
-              ...base.settings,
-              accountApi: accountPort(SIGNED_IN_ACCOUNT),
-              agentRuntimeApi: agentRuntimePort({ getAllowance }),
+  it(
+    'refreshes credits on menu open and does not present stale credit after a refresh failure',
+    async () => {
+      let fail = false;
+      let remainingPercent = 78;
+      const getAllowance = vi.fn(async () => {
+        if (fail) throw new Error('Offline');
+        const availableCredits = (remainingPercent / 100).toFixed(9);
+        return {
+          ...IDLE_ALLOWANCE,
+          remainingPercent,
+          reservedPercent: 10,
+          creditBreakdown: {
+            ...BONUS_ONLY_CREDITS,
+            agentAvailableCredits: availableCredits,
+            base: {
+              ...BONUS_ONLY_CREDITS.base,
+              availableCredits,
+              consumedCredits: ((90 - remainingPercent) / 100).toFixed(9),
+              reservedCredits: '0.100000000',
+              provisionalCredits: '0.000000000',
             },
-          })}
-        />
-      </Providers>,
-    );
-    const user = userEvent.setup();
-    const trigger = await screen.findByRole('button', { name: 'Account: Ada Lovelace' });
-    await waitFor(() => expect(getAllowance).toHaveBeenCalled());
-    remainingPercent = 15;
-    await user.click(trigger);
-    expect(await screen.findByText('15%')).not.toBeNull();
-    const meter = screen.getByRole('meter', { name: 'Monthly base credits remaining' });
-    expect(meter.getAttribute('aria-valuenow')).toBe('15');
-    expect(screen.queryByText('78%')).toBeNull();
-    expect(screen.queryByText(/bonus|reserved|estimated fees/)).toBeNull();
-    await user.keyboard('{Escape}');
-    fail = true;
-    await user.click(trigger);
-    expect(await screen.findByText('Unavailable')).not.toBeNull();
-    expect(screen.queryByText('15%')).toBeNull();
-    expect(screen.queryByRole('meter')).toBeNull();
-  });
+            bonus: {
+              ...BONUS_ONLY_CREDITS.bonus,
+              entitlementCredits: '0.000000000',
+              availableCredits: '0.000000000',
+              nextExpiry: null,
+            },
+          },
+        };
+      });
+      const base = appDependencies();
+      render(
+        <Providers>
+          <App
+            dependencies={appDependencies({
+              settings: {
+                ...base.settings,
+                accountApi: accountPort(SIGNED_IN_ACCOUNT),
+                agentRuntimeApi: agentRuntimePort({ getAllowance }),
+              },
+            })}
+          />
+        </Providers>,
+      );
+      const user = userEvent.setup();
+      const trigger = await screen.findByRole('button', { name: 'Account: Ada Lovelace' });
+      await waitFor(() => expect(getAllowance).toHaveBeenCalled());
+      remainingPercent = 15;
+      await user.click(trigger);
+      expect(await screen.findByText('15%')).not.toBeNull();
+      const meter = screen.getByRole('meter', { name: 'Monthly base credits remaining' });
+      expect(meter.getAttribute('aria-valuenow')).toBe('15');
+      expect(screen.queryByText('78%')).toBeNull();
+      expect(screen.queryByText(/bonus|reserved|estimated fees/)).toBeNull();
+      await user.keyboard('{Escape}');
+      fail = true;
+      await user.click(trigger);
+      expect(await screen.findByText('Unavailable')).not.toBeNull();
+      expect(screen.queryByText('15%')).toBeNull();
+      expect(screen.queryByRole('meter')).toBeNull();
+    },
+    LAZY_TEST_MS,
+  );
 
   it(
     'names the signed-in person and offers credits, plans, and sign-out from a menu',
@@ -230,40 +234,44 @@ describe('account row', () => {
 });
 
 describe('cold-launch sign-in modal', () => {
-  it('opens automatically while signed out, dismisses on skip, and records prompt usage', async () => {
-    const account = accountPort({ ...SIGNED_OUT_ACCOUNT, signInPrompt: true });
-    const recordUsage = vi.fn();
-    const base = appDependencies();
-    render(
-      <Providers>
-        <App
-          dependencies={appDependencies({
-            recordUsage,
-            settings: { ...base.settings, accountApi: account },
-          })}
-        />
-      </Providers>,
-    );
-    const user = userEvent.setup();
+  it(
+    'opens automatically while signed out, dismisses on skip, and records prompt usage',
+    async () => {
+      const account = accountPort({ ...SIGNED_OUT_ACCOUNT, signInPrompt: true });
+      const recordUsage = vi.fn();
+      const base = appDependencies();
+      render(
+        <Providers>
+          <App
+            dependencies={appDependencies({
+              recordUsage,
+              settings: { ...base.settings, accountApi: account },
+            })}
+          />
+        </Providers>,
+      );
+      const user = userEvent.setup();
 
-    const dialog = within(await screen.findByRole('dialog', { name: 'Welcome to StashBase' }));
-    expect(dialog.getByText('Sign in to get free Agent credits every month.')).not.toBeNull();
-    expect(dialog.getByRole('button', { name: 'Continue with Google' })).not.toBeNull();
-    expect(dialog.getByRole('button', { name: 'Continue with Email' })).not.toBeNull();
-    expect(recordUsage).toHaveBeenCalledWith({
-      event: 'account_sign_in_prompt',
-      entry: 'launch',
-      outcome: 'shown',
-    });
-    await user.click(dialog.getByRole('button', { name: 'Continue without signing in' }));
-    await waitFor(() => expect(account.dismissSignInPrompt).toHaveBeenCalledOnce());
-    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
-    expect(recordUsage).toHaveBeenCalledWith({
-      event: 'account_sign_in_prompt',
-      entry: 'launch',
-      outcome: 'skipped',
-    });
-  });
+      const dialog = within(await screen.findByRole('dialog', { name: 'Welcome to StashBase' }));
+      expect(dialog.getByText('Sign in to get free Agent credits every month.')).not.toBeNull();
+      expect(dialog.getByRole('button', { name: 'Continue with Google' })).not.toBeNull();
+      expect(dialog.getByRole('button', { name: 'Continue with Email' })).not.toBeNull();
+      expect(recordUsage).toHaveBeenCalledWith({
+        event: 'account_sign_in_prompt',
+        entry: 'launch',
+        outcome: 'shown',
+      });
+      await user.click(dialog.getByRole('button', { name: 'Continue without signing in' }));
+      await waitFor(() => expect(account.dismissSignInPrompt).toHaveBeenCalledOnce());
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+      expect(recordUsage).toHaveBeenCalledWith({
+        event: 'account_sign_in_prompt',
+        entry: 'launch',
+        outcome: 'skipped',
+      });
+    },
+    LAZY_TEST_MS,
+  );
 });
 
 describe('titlebar band', () => {

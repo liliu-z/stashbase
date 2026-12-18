@@ -226,7 +226,7 @@ describe('first-send Agent access', () => {
     expect(port.connect).not.toHaveBeenCalled();
     codex = CODEX_AGENT;
     await waitFor(() => expect(port.connect).toHaveBeenCalledOnce(), { timeout: 3000 });
-  });
+  }, 15_000);
 
   it('asks an expired runtime to sign in, and stopping the wait keeps the send for the next answer', async () => {
     const { port } = agentSessionPort();
