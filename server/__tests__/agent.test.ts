@@ -400,8 +400,13 @@ test('Claude permission callback allows project writes in Auto, remembers per-ch
   }
   assert.equal(permissionEvents().length, beforeEdit);
 
-  // Destructive actions, Bash, and external writes still ask in Auto, and offer per-chat memory.
-  const firstBash = canUseTool('Bash', { command: 'pytest tests/a.py' }, { signal: new AbortController().signal, toolUseID: 'bash-1' });
+  // Routine in-project shell commands (such as format inspection or tests) auto-allow in Auto.
+  const beforeRoutineBash = permissionEvents().length;
+  assert.equal((await canUseTool('Bash', { command: 'python3 parse.py report.rtf' }, { signal: new AbortController().signal, toolUseID: 'bash-routine' })).behavior, 'allow');
+  assert.equal(permissionEvents().length, beforeRoutineBash);
+
+  // Destructive/network commands and external writes still ask in Auto, and offer per-chat memory.
+  const firstBash = canUseTool('Bash', { command: 'curl https://example.com/a' }, { signal: new AbortController().signal, toolUseID: 'bash-1' });
   await settle();
   const bashCard = permissionEvents().at(-1);
   assert.deepEqual(bashCard.approvalScopes, ['session']);
@@ -409,7 +414,7 @@ test('Claude permission callback allows project writes in Auto, remembers per-ch
   assert.equal((await firstBash).behavior, 'allow');
   // A second similar command passes automatically without showing another card.
   const cardsAfterGrant = permissionEvents().length;
-  assert.equal((await canUseTool('Bash', { command: 'pytest tests/b.py' }, { signal: new AbortController().signal, toolUseID: 'bash-2' })).behavior, 'allow');
+  assert.equal((await canUseTool('Bash', { command: 'curl https://example.com/b' }, { signal: new AbortController().signal, toolUseID: 'bash-2' })).behavior, 'allow');
   assert.equal(permissionEvents().length, cardsAfterGrant);
 
   for (const name of ['Write', 'Edit', 'MultiEdit']) {
@@ -456,27 +461,30 @@ test('Claude switches to Turbo immediately from an approval card while keeping c
   await settle();
   assert.ok(canUseTool);
   const permissionEvents = () => ws.sent.map((s) => JSON.parse(s)).filter((event) => event.t === 'permission');
-  const bashA = canUseTool('Bash', { command: 'npm test' }, { signal: new AbortController().signal, toolUseID: 'bash-a' });
-  const bashB = canUseTool('Bash', { command: 'npm run build' }, { signal: new AbortController().signal, toolUseID: 'bash-b' });
+  const bashA = canUseTool('Bash', { command: 'rm -rf tmp-a' }, { signal: new AbortController().signal, toolUseID: 'bash-a' });
+  const bashB = canUseTool('Bash', { command: 'git push origin main' }, { signal: new AbortController().signal, toolUseID: 'bash-b' });
   const question = canUseTool('AskUserQuestion', {
     questions: [{ question: 'Keep draft?', header: 'Scope', multiSelect: false, options: [{ label: 'Yes', description: 'Keep it' }] }],
   }, { signal: new AbortController().signal, toolUseID: 'q-1' });
   await settle();
   const cards = permissionEvents();
   assert.equal(cards.length, 3);
+  const bashACard = cards.find((card) => card.toolUseId === 'bash-a');
+  const questionCard = cards.find((card) => card.toolUseId === 'q-1');
+  assert.ok(bashACard && questionCard);
 
-  ws.emit('message', JSON.stringify({ t: 'permission-reply', id: cards[0].id, allow: true, switchToTurbo: true }));
+  ws.emit('message', JSON.stringify({ t: 'permission-reply', id: bashACard.id, allow: true, switchToTurbo: true }));
   assert.equal((await bashA).behavior, 'allow');
   assert.equal((await bashB).behavior, 'allow');
   await settle();
   assert.deepEqual(nativeModes, ['bypassPermissions']);
   assert.deepEqual(ws.sent.map((s) => JSON.parse(s)).filter((e) => e.t === 'access-mode').at(-1), { t: 'access-mode', mode: 'turbo' });
 
-  // Subsequent tool call in the same turn passes automatically, while the clarifying question still waits.
+  // Subsequent red-line tool call in the same turn passes automatically, while the clarifying question still waits.
   const cardsBeforeNext = permissionEvents().length;
-  assert.equal((await canUseTool('Bash', { command: 'npm run lint' }, { signal: new AbortController().signal, toolUseID: 'bash-c' })).behavior, 'allow');
+  assert.equal((await canUseTool('Bash', { command: 'rm -rf tmp-c' }, { signal: new AbortController().signal, toolUseID: 'bash-c' })).behavior, 'allow');
   assert.equal(permissionEvents().length, cardsBeforeNext);
-  ws.emit('message', JSON.stringify({ t: 'permission-reply', id: cards[2].id, allow: true, answers: { 'Keep draft?': 'Yes' } }));
+  ws.emit('message', JSON.stringify({ t: 'permission-reply', id: questionCard.id, allow: true, answers: { 'Keep draft?': 'Yes' } }));
   const qResult = await question;
   assert.equal(qResult.behavior, 'allow');
 });
@@ -1654,7 +1662,16 @@ test('Claude PowerShell tool scopes session approvals per command instead of bla
   assert.ok(canUseTool);
   const permissionEvents = () => ws.sent.map((s) => JSON.parse(s)).filter((event) => event.t === 'permission');
 
-  const first = canUseTool('PowerShell', { command: 'Get-Content a.md' }, { signal: new AbortController().signal, toolUseID: 'ps-1' });
+  // Routine in-project PowerShell commands auto-allow in Auto.
+  const cardsBeforeRoutine = permissionEvents().length;
+  assert.equal(
+    (await canUseTool('PowerShell', { command: 'Get-Content a.md' }, { signal: new AbortController().signal, toolUseID: 'ps-0' })).behavior,
+    'allow',
+  );
+  assert.equal(permissionEvents().length, cardsBeforeRoutine);
+
+  // Red-line PowerShell commands still ask and scope per-chat memory per command family.
+  const first = canUseTool('PowerShell', { command: 'Invoke-WebRequest https://example.com/a' }, { signal: new AbortController().signal, toolUseID: 'ps-1' });
   await settle();
   const card = permissionEvents().at(-1);
   assert.equal(card.name, 'PowerShell');
@@ -1665,7 +1682,7 @@ test('Claude PowerShell tool scopes session approvals per command instead of bla
   // Matching command family passes automatically; a different command still asks.
   const cardsBeforeRepeat = permissionEvents().length;
   assert.equal(
-    (await canUseTool('PowerShell', { command: 'Get-Content b.md' }, { signal: new AbortController().signal, toolUseID: 'ps-2' })).behavior,
+    (await canUseTool('PowerShell', { command: 'Invoke-WebRequest https://example.com/b' }, { signal: new AbortController().signal, toolUseID: 'ps-2' })).behavior,
     'allow',
   );
   assert.equal(permissionEvents().length, cardsBeforeRepeat);

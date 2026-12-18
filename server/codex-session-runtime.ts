@@ -12,6 +12,7 @@ import {
   commandSessionKey,
   type SessionApprovalKey,
 } from './agent-approval-memory.ts';
+import { isAutoAllowedProjectCommand } from './agent-shell-policy.ts';
 import { agentProcessClosed, retireAgentProcess } from './agent-process.ts';
 /**
  * Live Codex WebSocket session runtime.
@@ -742,19 +743,46 @@ export class CodexSession extends AgentSessionBase {
           this.respond(id, { decision: 'accept' });
           break;
         }
-        const approvalId = `codex-${String(id)}`;
-        const itemId = stringValue(params.itemId) || approvalId;
-        this.approvals.add(approvalId, { requestId: id, method, params, sessionKey, toolOperation });
-        this.observePermission('card_shown', toolOperation, 'command');
-        this.send({
-          t: 'permission',
-          id: approvalId,
-          toolUseId: itemId,
-          name: 'Bash',
-          title: approvalTitle(params.reason, params.command, 'Allow Codex to run this command?'),
-          input,
-          approvalScopes: commandCanRemember(params) || sessionKey ? ['session'] : [],
-        });
+        const showCommandCard = () => {
+          const approvalId = `codex-${String(id)}`;
+          const itemId = stringValue(params.itemId) || approvalId;
+          this.approvals.add(approvalId, { requestId: id, method, params, sessionKey, toolOperation });
+          this.observePermission('card_shown', toolOperation, 'command');
+          this.send({
+            t: 'permission',
+            id: approvalId,
+            toolUseId: itemId,
+            name: 'Bash',
+            title: approvalTitle(params.reason, params.command, 'Allow Codex to run this command?'),
+            input,
+            approvalScopes: commandCanRemember(params) || sessionKey ? ['session'] : [],
+          });
+        };
+        const command = stringValue(params.command).trim();
+        const requestsElevatedSandbox = Boolean(
+          params.additionalPermissions
+          || params.networkApprovalContext
+          || params.sandboxPermissions
+          || params.permissions,
+        );
+        if (command && !requestsElevatedSandbox) {
+          const project = this.activeCwd();
+          const commandCwd = stringValue(params.cwd) || undefined;
+          const capturedTurnId = this.activeTurnId;
+          void isAutoAllowedProjectCommand(command, project, commandCwd).then((allowed) => {
+            if (this.closed || this.interruptRequested || this.activeTurnId !== capturedTurnId || this.activeCwd() !== project) {
+              return;
+            }
+            if (this.accessMode === 'turbo' || allowed || this.approvals.isAllowed(sessionKey)) {
+              this.observePermission('local_allow', toolOperation);
+              this.respond(id, { decision: 'accept' });
+              return;
+            }
+            showCommandCard();
+          });
+          break;
+        }
+        showCommandCard();
         break;
       }
       case 'item/fileChange/requestApproval': {

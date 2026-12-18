@@ -40,6 +40,10 @@ import {
   isStashbaseWorkspaceEdit,
   isStashbaseWriteTool,
 } from './agent-file-permissions.ts';
+import {
+  autoShellCommandInput,
+  isAutoAllowedProjectCommand,
+} from './agent-shell-policy.ts';
 import { AgentApprovalGate } from './agent-approval-gate.ts';
 import type { SessionApprovalKey } from './agent-approval-memory.ts';
 import {
@@ -718,6 +722,16 @@ export class AgentSession extends AgentSessionBase {
       if ((nativeRead ? ordinaryRead : !needsPrompt(name)) || projectEdit || nativeWriteDecision === 'allow') {
         observe('local_allow');
         return { behavior: 'allow', updatedInput: input };
+      }
+      if (isClaudeShellTool(name) && !protectedCwd) {
+        const shell = autoShellCommandInput(input);
+        const platform = name === 'PowerShell' ? 'win32' : process.platform;
+        if (shell && await isAutoAllowedProjectCommand(shell.command, cwd ?? null, shell.cwd, platform)) {
+          if (opts.signal.aborted || this.closed) return { behavior: 'deny', message: 'Interrupted.' };
+          observe('local_allow');
+          return { behavior: 'allow', updatedInput: input };
+        }
+        if (opts.signal.aborted || this.closed) return { behavior: 'deny', message: 'Interrupted.' };
       }
       const sessionKey = claudeSessionApprovalKey(name, protectedCwd ? { ...input, cwd: protectedCwd } : input, cwd ?? null);
       if (this.approvals.isAllowed(sessionKey)) {

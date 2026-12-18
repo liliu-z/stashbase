@@ -799,7 +799,8 @@ for (const access of ['auto', 'turbo'] as const) {
       ['external-write', 'write', { filePath: path.join(outside, 'new.txt'), content: 'External draft' }],
       ['external-edit', 'edit', { filePath: path.join(outside, 'draft.txt'), oldString: 'old', newString: 'new' }],
       ['delete', 'stashbase_delete_file', { path: path.join(folder, 'note.md') }],
-      ['command', 'bash', { command: 'node workflows/scripts/x-search.mjs 24' }],
+      ['routine-command', 'bash', { command: 'node workflows/scripts/x-search.mjs 24' }],
+      ['command', 'bash', { command: 'curl https://example.com/export' }],
     ] as const) {
       harness.feed.emit('event', { type: 'message.part.updated', properties: {
         part: { id, sessionID: 'mode-session', messageID: 'message', type: 'tool', callID: id, tool,
@@ -813,7 +814,7 @@ for (const access of ['auto', 'turbo'] as const) {
       harness.feed.emit('event', permission);
       await settle();
       const denied = id === 'protected' || id === 'protected-mcp';
-      const automatic = denied || access === 'turbo' || id === 'edit' || id === 'write' || id === 'interactive-note';
+      const automatic = denied || access === 'turbo' || id === 'edit' || id === 'write' || id === 'interactive-note' || id === 'routine-command';
       for (let attempt = 0; attempt < 100; attempt++) {
         const done = automatic
           ? harness.replies.some(reply => reply.path.permissionID === `permission-${id}`)
@@ -833,7 +834,7 @@ for (const access of ['auto', 'turbo'] as const) {
     }
     harness.send({ t: 'permission-reply', id: 'unrequested', allow: true });
     await settle();
-    assert.equal(harness.replies.length, 11);
+    assert.equal(harness.replies.length, 12);
   });
 }
 
@@ -850,8 +851,8 @@ test('StashBase Agent switches to Turbo immediately from an approval card while 
       metadata, tool: { messageID: 'message', callID: id },
     } });
   };
-  ask('perm-1', 'bash', { command: 'node a.mjs' });
-  ask('perm-2', 'bash', { command: 'node b.mjs' });
+  ask('perm-1', 'bash', { command: 'rm -rf tmp-a' });
+  ask('perm-2', 'bash', { command: 'git push origin main' });
   for (let attempt = 0; attempt < 100 && harness.events().filter(e => e.t === 'permission').length < 2; attempt++) {
     await new Promise((resolve) => setTimeout(resolve, 10));
   }
@@ -864,7 +865,7 @@ test('StashBase Agent switches to Turbo immediately from an approval card while 
 
   // Follow-up command in the same turn passes without prompting, while .git stays blocked.
   const cardsBefore = harness.events().filter(e => e.t === 'permission').length;
-  ask('perm-3', 'bash', { command: 'node c.mjs' });
+  ask('perm-3', 'bash', { command: 'rm -rf tmp-c' });
   ask('perm-git', 'write', { filePath: path.join(folder, '.git', 'hooks', 'pre-commit'), content: 'blocked' });
   for (let attempt = 0; attempt < 100 && harness.replies.length < 4; attempt++) {
     await new Promise((resolve) => setTimeout(resolve, 10));

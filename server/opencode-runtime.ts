@@ -297,7 +297,7 @@ export function buildOpenCodeConfig(
     },
     agent: {
       'stashbase-auto': {
-        description: 'Auto mode: allows ordinary project reads, searches, writes, and safe read commands; asks for other actions with per-chat memory.',
+        description: 'Auto mode: allows ordinary project reads, searches, writes, and routine in-project commands; asks before deletion/move, external or sensitive paths, network/remote writes, or protected directory access with per-chat memory.',
         mode: 'primary',
         prompt: runtimeInstructions,
       },

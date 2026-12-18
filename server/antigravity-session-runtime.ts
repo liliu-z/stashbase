@@ -682,7 +682,7 @@ export class AntigravitySession extends AgentSessionBase {
       decision === 'deny' ? 'protected_dir'
         : classified.kind === 'command' ? 'command'
           : classified.kind === 'network' ? 'network'
-            : classified.kind === 'file-write' || classified.kind === 'stashbase-write' ? 'write'
+            : classified.kind === 'file-write' || classified.kind === 'file-destructive' || classified.kind === 'stashbase-write' ? 'write'
               : classified.kind === 'stashbase-other' || classified.kind === 'stashbase-read' ? 'mcp_tool'
                 : classified.kind === 'read' || classified.kind === 'file-read' || classified.kind === 'search' ? 'sensitive_read'
                   : 'other';

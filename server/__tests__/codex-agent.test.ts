@@ -993,11 +993,19 @@ test('Codex carries native session grants, MCP approval choices, and Turbo auto-
   assert.equal(unknownMeta.permission.name, 'MCP action');
   assert.deepEqual(unknownMeta.result, { action: 'accept', content: null, _meta: null });
 
-  // Switching to Turbo from an approval card approves pending cards immediately and stops prompts for the rest of the turn.
+  // Routine in-project shell commands auto-allow in Auto without prompting.
+  const cardsBeforeRoutine = ws.sent.map(value => JSON.parse(value)).filter(event => event.t === 'permission').length;
+  const routineId = ++sequence;
+  native.proc.stdout.write(`${JSON.stringify({ id: routineId, method: 'item/commandExecution/requestApproval', params: { threadId: 'thread-1', turnId: 'turn-1', itemId: `item-${routineId}`, command: 'python3 parse.py report.rtf' } })}\n`);
+  for (let attempt = 0; attempt < 50 && !native.responses.some(response => response.id === routineId); attempt++) await new Promise(r => setTimeout(r, 10));
+  assert.deepEqual(native.responses.find(response => response.id === routineId)?.result, { decision: 'accept' });
+  assert.equal(ws.sent.map(value => JSON.parse(value)).filter(event => event.t === 'permission').length, cardsBeforeRoutine);
+
+  // Switching to Turbo from an approval card approves pending red-line cards immediately and stops prompts for the rest of the turn.
   const midTurnIdA = ++sequence;
   const midTurnIdB = ++sequence;
-  native.proc.stdout.write(`${JSON.stringify({ id: midTurnIdA, method: 'item/commandExecution/requestApproval', params: { threadId: 'thread-1', turnId: 'turn-1', itemId: `item-${midTurnIdA}`, command: 'npm test' } })}\n`);
-  native.proc.stdout.write(`${JSON.stringify({ id: midTurnIdB, method: 'item/commandExecution/requestApproval', params: { threadId: 'thread-1', turnId: 'turn-1', itemId: `item-${midTurnIdB}`, command: 'npm run build' } })}\n`);
+  native.proc.stdout.write(`${JSON.stringify({ id: midTurnIdA, method: 'item/commandExecution/requestApproval', params: { threadId: 'thread-1', turnId: 'turn-1', itemId: `item-${midTurnIdA}`, command: 'curl https://example.com' } })}\n`);
+  native.proc.stdout.write(`${JSON.stringify({ id: midTurnIdB, method: 'item/commandExecution/requestApproval', params: { threadId: 'thread-1', turnId: 'turn-1', itemId: `item-${midTurnIdB}`, command: 'git push origin main' } })}\n`);
   await settle();
   const pendingCards = ws.sent.map(value => JSON.parse(value)).filter(event => event.t === 'permission');
   ws.emit('message', JSON.stringify({ t: 'permission-reply', id: pendingCards.at(-2).id, allow: true, switchToTurbo: true }));

@@ -16,7 +16,7 @@ import {
   isProtectedProjectWriteTarget,
   isStashbaseWorkspaceEdit,
 } from './agent-file-permissions.ts';
-import { isSafeProjectReadOnlyCommand } from './agent-shell-policy.ts';
+import { isAutoAllowedProjectCommand } from './agent-shell-policy.ts';
 import { isRoutineWebUrl } from './default-agent-permissions.ts';
 
 export type JsonObject = Record<string, unknown>;
@@ -494,6 +494,7 @@ type AntigravityToolCategory =
   | 'stashbase-write'
   | 'stashbase-other'
   | 'file-write'
+  | 'file-destructive'
   | 'command'
   | 'network'
   | 'other';
@@ -584,9 +585,10 @@ export function classifyAcpTool(toolCall: AcpToolCall): ClassifiedTool {
     case 'search':
       return { kind: 'search', paths, ...(singlePath ? { path: singlePath } : {}) };
     case 'edit':
+      return { kind: 'file-write', paths, ...(singlePath ? { path: singlePath } : {}) };
     case 'delete':
     case 'move':
-      return { kind: 'file-write', paths, ...(singlePath ? { path: singlePath } : {}) };
+      return { kind: 'file-destructive', paths, ...(singlePath ? { path: singlePath } : {}) };
     case 'execute': {
       const { command, cwd } = extractCommand(toolCall);
       return { kind: 'command', paths, ...(command ? { command } : {}), ...(cwd ? { cwd } : {}) };
@@ -604,9 +606,10 @@ export type AntigravityPermissionDecision = 'allow' | 'ask' | 'deny';
 
 /** What the chat's mode lets a tool call do without asking the reader.
  * - Auto allows ordinary project reads/searches, ordinary project writes,
- *   verified read-only commands, and query-free public web reads; everything
- *   else asks (with per-chat session memory).
- * - Turbo allows every tool call except writes into protected project
+ *   routine in-project commands (guarded against deletion/move, external or
+ *   sensitive paths, network/remote writes, and protected dirs), and query-free
+ *   public web reads; everything else asks (with per-chat session memory).
+ * - Turbo allows every tool call except writes/deletes into protected project
  *   directories (`.git`, `.hg`, `.stashbase`). */
 export async function antigravityToolDecision(
   mode: AgentAccessMode,
@@ -623,7 +626,7 @@ export async function antigravityToolDecision(
     ) ? 'allow' : 'ask';
   }
   if (mode === 'turbo') {
-    if (tool.kind === 'file-write' && cwd) {
+    if ((tool.kind === 'file-write' || tool.kind === 'file-destructive') && cwd) {
       for (const target of tool.paths) {
         if (await isProtectedProjectWriteTarget(target, cwd)) return 'deny';
       }
@@ -652,13 +655,21 @@ export async function antigravityToolDecision(
       return isRoutineWebUrl(tool.url) ? 'allow' : 'ask';
     case 'command':
       return tool.command
-        ? (await isSafeProjectReadOnlyCommand(tool.command, cwd, tool.cwd) ? 'allow' : 'ask')
+        ? (await isAutoAllowedProjectCommand(tool.command, cwd, tool.cwd) ? 'allow' : 'ask')
         : 'ask';
     case 'stashbase-write':
       return isStashbaseWorkspaceEdit(
         { input: { server: 'stashbase', tool: tool.stashbase?.tool, arguments: tool.stashbase?.arguments } },
         cwd,
       ) ? 'allow' : 'ask';
+    case 'file-destructive': {
+      if (cwd) {
+        for (const target of tool.paths) {
+          if (await isProtectedProjectWriteTarget(target, cwd)) return 'deny';
+        }
+      }
+      return 'ask';
+    }
     case 'file-write': {
       if (tool.paths.length === 0 || !cwd) return 'ask';
       let verdict: AntigravityPermissionDecision = 'allow';
@@ -734,6 +745,7 @@ export function antigravityApprovalTitle(tool: ClassifiedTool, display: { name: 
     case 'file-read': return 'Allow Antigravity to read this path?';
     case 'search': return 'Allow Antigravity to search using this tool?';
     case 'file-write': return 'Allow Antigravity to change this file?';
+    case 'file-destructive': return 'Allow Antigravity to delete or move this file?';
     case 'stashbase-write': return 'Allow Antigravity to change this document?';
     case 'network': return 'Allow Antigravity to access the web?';
     default: return `Allow Antigravity to use ${display.name}?`;
