@@ -40,9 +40,7 @@ export function createDocumentExportAdapter(bridge: DocumentExportBridge): Docum
         if (signal.aborted) return { status: 'cancelled' };
         return result.success ? result.data : { status: 'failed', kind: 'unavailable' };
       } catch {
-        return signal.aborted
-          ? { status: 'cancelled' }
-          : { status: 'failed', kind: 'unavailable' };
+        return signal.aborted ? { status: 'cancelled' } : { status: 'failed', kind: 'unavailable' };
       }
     },
 

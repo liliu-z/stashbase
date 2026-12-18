@@ -20,10 +20,6 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useStore } from 'zustand';
 
 import { TabsSubtle, TabsSubtleItem } from '@/components/ui/tabs-subtle';
-import {
-  DOCUMENT_EXPORT_MESSAGES,
-  formatDocumentExportWarnings,
-} from '@/features/documents/application/failure-messages';
 import { startMarkdownEditorCreation } from '@/features/documents/application/markdown-editor-lifecycle';
 import type { DocumentNavigationRuntime } from '@/features/documents/application/navigation-runtime';
 import type { DocumentExportResult, ExportFormat } from '@/features/documents/application/ports';
@@ -37,10 +33,10 @@ import { cn } from '@/lib/utils';
 import type { SourceReference } from '@/shared/domain/source-reference';
 import { prefersReducedMotion } from '@/shared/runtime/appearance-surface';
 import { writeToClipboard } from '@/shared/ui/clipboard';
-import { NoticeStrip } from '@/shared/ui/notice';
 
 import { watchMarkdownChanges } from './changes';
 import { DocumentExportMenu } from './export-menu';
+import { DocumentExportResultDialog } from './export-result-dialog';
 import { listItemSemantics } from './list-items';
 import { math } from './math';
 import { createMermaidPortalRegistry, MermaidBlockPortals, mermaidBlocks } from './mermaid-blocks';
@@ -424,11 +420,6 @@ export function MarkdownDocument({
     <DocumentExportMenu onExport={onExport} onResult={setExportResult} />
   );
 
-  const exportWarningSummary =
-    exportResult?.status === 'success'
-      ? formatDocumentExportWarnings(exportResult.warnings)
-      : null;
-
   return (
     <div
       aria-label={`${name} Markdown content`}
@@ -464,30 +455,12 @@ export function MarkdownDocument({
         <MarkdownOpenFailure onRetry={() => setAttempt((current) => current + 1)} />
       )}
       {reviewBar}
-      {exportResult?.status === 'success' && (
-        <NoticeStrip
-          action={
-            onRevealExport
-              ? {
-                  label: revealLabel ?? 'Show in file manager',
-                  onAct: () => onRevealExport(exportResult.receiptId),
-                }
-              : null
-          }
-          onDismiss={() => setExportResult(null)}
-          role="status"
-        >
-          <span>
-            Exported {exportResult.name}
-            {exportWarningSummary ? ` — ${exportWarningSummary}` : ''}
-          </span>
-        </NoticeStrip>
-      )}
-      {exportResult?.status === 'failed' && (
-        <NoticeStrip onDismiss={() => setExportResult(null)} role="alert">
-          {DOCUMENT_EXPORT_MESSAGES[exportResult.kind]}
-        </NoticeStrip>
-      )}
+      <DocumentExportResultDialog
+        onClose={() => setExportResult(null)}
+        onReveal={onRevealExport}
+        result={exportResult}
+        revealLabel={revealLabel}
+      />
       <LinkFailureNotice failed={linkFailure.failed} onDismiss={linkFailure.dismiss} />
       <div
         className={cn('markdown-crepe', readOnly && 'markdown-crepe-readonly')}

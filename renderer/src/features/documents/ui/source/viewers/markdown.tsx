@@ -86,9 +86,7 @@ export default function MarkdownViewer({
                   }
                 : undefined
             }
-            onRevealExport={
-              exportApi ? (receiptId) => void exportApi.reveal(receiptId) : undefined
-            }
+            onRevealExport={exportApi ? (receiptId) => void exportApi.reveal(receiptId) : undefined}
             revealLabel={revealLabel}
             onModeChange={(mode) => runtime.setMarkdownMode(mode)}
             onNavigate={onNavigate}

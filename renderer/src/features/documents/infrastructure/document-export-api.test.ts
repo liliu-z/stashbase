@@ -20,7 +20,9 @@ describe('document export adapter', () => {
           status: 'success' as const,
           name: 'proposal.pdf',
           receiptId: RECEIPT,
-          warnings: [{ kind: 'image-remote-skipped' as const, target: 'https://example.com/a.png' }],
+          warnings: [
+            { kind: 'image-remote-skipped' as const, target: 'https://example.com/a.png' },
+          ],
         };
       }),
       reveal: vi.fn(async () => ({ ok: true })),

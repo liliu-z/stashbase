@@ -1,9 +1,10 @@
-import { ChevronDown, FileDown, FileOutput, FileText } from 'lucide-react';
+import { FileDown, FileOutput, FileText } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 
 import { Button } from '@/components/ui/button';
 import { DropdownContent, DropdownMenu, DropdownTrigger } from '@/components/ui/dropdown';
 import { MenuItem } from '@/components/ui/menu-item';
+import { Tooltip } from '@/components/ui/tooltip';
 import type { DocumentExportResult, ExportFormat } from '@/features/documents/application/ports';
 
 export function DocumentExportMenu({
@@ -43,21 +44,21 @@ export function DocumentExportMenu({
 
   return (
     <DropdownMenu>
-      <DropdownTrigger
-        render={
-          <Button
-            aria-label="Export document"
-            disabled={pending}
-            leadingIcon={FileDown}
-            loading={pending}
-            size="compact"
-            trailingIcon={ChevronDown}
-            variant="tertiary"
-          >
-            Export
-          </Button>
-        }
-      />
+      <Tooltip content="Export" side="bottom">
+        <DropdownTrigger
+          render={
+            <Button
+              aria-label="Export document"
+              disabled={pending}
+              loading={pending}
+              size="icon-compact"
+              variant="ghost"
+            >
+              <FileDown aria-hidden="true" />
+            </Button>
+          }
+        />
+      </Tooltip>
       <DropdownContent align="end" className="w-56">
         <MenuItem
           disabled={pending}

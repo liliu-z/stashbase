@@ -51,7 +51,9 @@ const WARNING_LABELS: Readonly<Record<DocumentExportWarning['kind'], string>> = 
   'image-too-large-skipped': 'oversized image',
 };
 
-export function formatDocumentExportWarnings(warnings: readonly DocumentExportWarning[]): string | null {
+export function formatDocumentExportWarnings(
+  warnings: readonly DocumentExportWarning[],
+): string | null {
   const first = warnings[0];
   if (!first) return null;
   if (warnings.length === 1) {
