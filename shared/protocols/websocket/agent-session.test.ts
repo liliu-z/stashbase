@@ -102,5 +102,6 @@ test("clampAgentServerEvent bounds oversized permission and error frames so they
   assert.equal(isAgentQuestionToolCall("AskUserQuestion", { questions }), true);
   assert.equal(isAgentQuestionToolCall("FutureAskUser", { questions }), true);
   assert.equal(isAgentQuestionToolCall("Bash", { questions }), false);
+  assert.equal(isAgentQuestionToolCall("PowerShell", { questions }), false);
   assert.equal(isAgentQuestionToolCall("mcp__stashbase__read_file", { questions }), false);
 });

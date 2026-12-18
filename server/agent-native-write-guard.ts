@@ -7,7 +7,7 @@ import { isOrdinaryProjectRead, isProtectedProjectWriteTarget } from './agent-fi
 
 const NATIVE_WRITE_TOOLS = ['Write', 'Edit', 'MultiEdit', 'NotebookEdit'] as const;
 const NON_WRITE_GUARD_EXEMPT_TOOLS = new Set([
-  'Read', 'Glob', 'Grep', 'LS', 'Bash', 'WebFetch', 'WebSearch',
+  'Read', 'Glob', 'Grep', 'LS', 'Bash', 'PowerShell', 'WebFetch', 'WebSearch',
   'ToolSearch', 'ListMcpResourcesTool', 'ReadMcpResourceTool',
   'TodoRead', 'TaskList', 'TaskGet', 'AskUserQuestion',
 ]);
