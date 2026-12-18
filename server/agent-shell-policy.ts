@@ -927,6 +927,9 @@ export async function isAutoAllowedProjectCommand(
       || PRIVILEGE_AND_SYSTEM_PROGRAMS.has(program)) {
       return false;
     }
+    // Windows hosts can also run a POSIX shell. An escaped option name
+    // is ambiguous across shells; require approval instead of auto-allowing it.
+    if (windows && args.some(arg => arg.startsWith('-') && arg.split('=', 1)[0]!.includes('\\'))) return false;
     if (!isSafeSubcommandCli(program, args)) return false;
     if (violatesToolFlagRedLines(program, args, windows)) return false;
     if (isTruncationCommand(program, args, segment.redirects, windows)) return false;
