@@ -229,6 +229,7 @@ export function WorkspacePanes({
                   active={mode === 'documents' && !newTab.open}
                   assetApi={dependencies.documents.adapters.asset}
                   docxPreviewApi={dependencies.documents.adapters.docxPreview}
+                  exportApi={dependencies.documents.adapters.export}
                   genericPreviewApi={dependencies.documents.adapters.genericPreview}
                   recordUsage={dependencies.recordUsage}
                   onInputActivity={dependencies.onInputActivity}

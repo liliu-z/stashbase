@@ -197,6 +197,7 @@ export function createDependencies(): AppDependencies {
     },
     documents: {
       adapters: createDocumentAdapters({
+        documentExport: bridge.documentExport,
         externalFiles: bridge.externalFiles,
         http,
         serverOrigin: bridge.runtime.serverOrigin,

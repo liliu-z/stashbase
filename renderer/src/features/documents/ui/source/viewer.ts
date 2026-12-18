@@ -13,6 +13,7 @@ import type { DocumentNavigationRuntime } from '@/features/documents/application
 import type {
   DelimitedTablePort,
   DocumentAssetPort,
+  DocumentExportPort,
   DocumentSourcePort,
   DocxPreviewPort,
   GenericFilePreviewPort,
@@ -49,6 +50,7 @@ export interface HtmlVideoExport {
 export interface DocumentViewerServices {
   assetApi: DocumentAssetPort;
   docxPreviewApi: DocxPreviewPort;
+  exportApi?: DocumentExportPort | undefined;
   genericPreviewApi: GenericFilePreviewPort;
   navigation: DocumentNavigationRuntime;
   /** Absent where no Agent sits beside the document; the surfaces that

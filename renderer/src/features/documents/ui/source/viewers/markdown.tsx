@@ -11,6 +11,7 @@ const PlainTextEditor = lazy(async () => {
 
 export default function MarkdownViewer({
   active,
+  exportApi,
   name,
   navigation,
   onAskAgent,
@@ -18,16 +19,19 @@ export default function MarkdownViewer({
   onNavigate,
   onOpenExternal,
   renderReadingControl,
+  revealLabel,
   runtime,
   sourceApi,
   status,
 }: DocumentViewerProps<
   | 'navigation'
+  | 'exportApi'
   | 'onAskAgent'
   | 'referencedPassages'
   | 'onNavigate'
   | 'onOpenExternal'
   | 'renderReadingControl'
+  | 'revealLabel'
   | 'sourceApi'
 >) {
   return (
@@ -65,6 +69,25 @@ export default function MarkdownViewer({
             onAskAgent={onAskAgent}
             referencedPassages={referencedPassages}
             onChange={surface.onChange}
+            onExport={
+              exportApi
+                ? (format, signal) => {
+                    runtime.settleEdits();
+                    const state = runtime.store.getState();
+                    return exportApi.export(
+                      {
+                        format,
+                        markdown: state.editor?.value ?? surface.value,
+                        name,
+                        source: runtime.scope.source,
+                      },
+                      signal,
+                    );
+                  }
+                : undefined
+            }
+            onRevealExport={exportApi ? (receiptId) => void exportApi.reveal(receiptId) : undefined}
+            revealLabel={revealLabel}
             onModeChange={(mode) => runtime.setMarkdownMode(mode)}
             onNavigate={onNavigate}
             onOpenExternal={onOpenExternal}

@@ -3,6 +3,7 @@ import { createSpeechCapturePreload } from '../speech/preload.ts';
 
 import { contextBridge, ipcRenderer, webUtils } from 'electron';
 
+import { createDocumentExportPreload } from '../document-export/preload.ts';
 import { createExternalFilesPreload } from '../external-files/preload.ts';
 import { createExternalNavigationPreload } from '../external-navigation/preload.ts';
 import { createProjectPreload } from '../project/preload.ts';
@@ -19,6 +20,7 @@ stampDocumentMarks(ipcRenderer, document, process.platform);
 contextBridge.exposeInMainWorld(
   'stashbase',
   Object.freeze({
+    documentExport: createDocumentExportPreload(ipcRenderer),
     externalFiles: createExternalFilesPreload(ipcRenderer, (file) => webUtils.getPathForFile(file)),
     externalNavigation: createExternalNavigationPreload(ipcRenderer),
     notifications: createNotificationsPreload(ipcRenderer),

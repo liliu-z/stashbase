@@ -46,6 +46,7 @@
   ],
   "wireSchemaModules": [
     "shared/protocols/agent-model.ts",
+    "shared/protocols/electron/document-export.ts",
     "shared/protocols/electron/external-files.ts",
     "shared/protocols/electron/external-navigation.ts",
     "shared/protocols/electron/project.ts",

@@ -272,7 +272,32 @@ function installReplacementBoundary() {
     'scheduler.cjs',
   ));
   const speechCapture = require(path.join(PROJECT_ROOT, 'dist', 'electron', 'speech', 'ipc.cjs'));
+  const documentExport = require(path.join(
+    PROJECT_ROOT,
+    'dist',
+    'electron',
+    'document-export',
+    'ipc.cjs',
+  ));
+
+  const documentExportClient = documentExport.createServerDocumentExportClient({
+    getPort: () => serverHost.getPort(),
+    internalToken: EXTERNAL_FILE_TOKEN,
+    readFallbackToken: !app.isPackaged ? readDevelopmentExternalFileToken : undefined,
+  });
+
+  documentExport.registerDocumentExport({
+    ...ipcBoundary,
+    dialog,
+    folderFor: (win) => windowRegistry.folderForWindow(win),
+    convertDocx: documentExportClient.convertDocx,
+    convertPdfHtml: documentExportClient.convertPdfHtml,
+    notifyPublished: documentExportClient.notifyPublished,
+    revealInFolder: (targetPath) => shell.showItemInFolder(targetPath),
+  });
   mainWindowCapabilities = [
+    documentExport.DOCUMENT_EXPORT_CAPABILITY,
+
     boundary.PROJECT_FOLDER_DIALOG_CAPABILITY,
     lifecycle.PROJECT_LIFECYCLE_CAPABILITY,
     workspaceSession.WORKSPACE_SESSION_CAPABILITY,
