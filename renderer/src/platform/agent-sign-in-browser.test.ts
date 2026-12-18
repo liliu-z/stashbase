@@ -122,7 +122,11 @@ describe('createAgentSignInBrowser', () => {
     const events: TelemetryEvent[] = [];
     const controller = createAgentSignInBrowser({
       pollCatalog: vi.fn(),
-      openExternalDetailed: vi.fn(async () => ({ ok: true, outcome: 'ok' as const, elapsedMs: 20 })),
+      openExternalDetailed: vi.fn(async () => ({
+        ok: true,
+        outcome: 'ok' as const,
+        elapsedMs: 20,
+      })),
       recordUsage: (event) => events.push(event),
       blurObserveMs: 500,
     });

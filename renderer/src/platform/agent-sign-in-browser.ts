@@ -24,7 +24,10 @@ const OPENED_HISTORY_LIMIT = 64;
 
 export interface AgentSignInBrowserController extends AgentSignInBrowserActions {
   /** Builds the login request body for `POST /api/terminal/clis/:id/login`. */
-  loginBody(id: AgentId, options?: AgentPreparationRequestOptions): Record<string, unknown> | undefined;
+  loginBody(
+    id: AgentId,
+    options?: AgentPreparationRequestOptions,
+  ): Record<string, unknown> | undefined;
   /** Tracks a login attempt initiated by this window so its captured URL opens once. */
   observeLoginResponse(id: AgentId, clis: readonly AgentWire[]): void;
   /** Stops polling for a runtime whose sign-in this window explicitly stopped. */
@@ -153,11 +156,18 @@ export function createAgentSignInBrowser({
     return openPromise.then((result) => result.ok);
   };
 
-  const maybeOpenFromEntry = (id: AgentId, attemptId: string, entry: AgentWire | undefined): 'opened' | 'wait' | 'done' => {
+  const maybeOpenFromEntry = (
+    id: AgentId,
+    attemptId: string,
+    entry: AgentWire | undefined,
+  ): 'opened' | 'wait' | 'done' => {
     const bootstrap = entry?.bootstrap;
     if (!bootstrap || !isRunningSignInPhase(bootstrap.phase)) return 'done';
     if (bootstrap.signInAttempt?.id !== attemptId) return 'done';
-    if (bootstrap.phase === 'authenticating' && bootstrap.signInAttempt.clientOpensBrowser !== true) {
+    if (
+      bootstrap.phase === 'authenticating' &&
+      bootstrap.signInAttempt.clientOpensBrowser !== true
+    ) {
       return 'done';
     }
     if (

@@ -820,15 +820,23 @@ test('Claude sign-in on Windows opens its page through a launcher that shows the
     // special OAuth characters (&, %, !) and spaces/& in the output path.
     const urlOut = path.join(root, 'captured url.txt');
     const fullUrl = 'https://claude.com/cai/oauth/authorize?code=true&client_id=cid&redirect_uri=http%3A%2F%2Flocalhost%3A54321%2Fcallback&state=a!b';
-    const run = spawnSync('cmd.exe', ['/d', '/c', opener, fullUrl], {
+    // Expand the fixture values once, inside quotes, with delayed expansion off
+    // so cmd does not interpret the OAuth query's &, % or ! before the launcher.
+    const run = spawnSync('cmd.exe', [
+      '/d', '/v:off', '/s', '/c', '""%STASHBASE_TEST_OPENER%" "%STASHBASE_TEST_URL%""',
+    ], {
       env: {
         ...process.env,
+        STASHBASE_TEST_OPENER: opener,
+        STASHBASE_TEST_URL: fullUrl,
         STASHBASE_SIGN_IN_URL_FILE: urlOut,
         STASHBASE_SIGN_IN_CAPTURE_ONLY: '1',
       },
       windowsHide: true,
+      windowsVerbatimArguments: true,
+      encoding: 'utf8',
     });
-    assert.equal(run.status, 0);
+    assert.equal(run.status, 0, run.error?.message ?? run.stderr);
     assert.equal(fs.readFileSync(urlOut, 'utf8').trim(), fullUrl);
   });
 
