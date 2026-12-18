@@ -31,8 +31,10 @@
  */
 import path from 'node:path';
 import { fromMarkdown, type Handle, type Token } from 'mdast-util-from-markdown';
+import { gfmFromMarkdown } from 'mdast-util-gfm';
 import { decodeHTMLAttribute } from 'entities';
 import { Parser } from 'htmlparser2';
+import { gfm } from 'micromark-extension-gfm';
 import { decodeString } from 'micromark-util-decode-string';
 import { replaceMentionTokens } from '../shared/mention-tokens.ts';
 import { detectFormat } from './format.ts';
@@ -106,7 +108,10 @@ function extractMdLinks(content: string): LinkMatch[] {
     if (owner) spans.set(owner, token);
   };
   const tree = fromMarkdown(content, {
-    mdastExtensions: [{ exit: { resourceDestination: capture, definitionDestination: capture } }],
+    // Match StashBase's GFM renderer/editor so GFM footnotes (`[^1]: ...`)
+    // and task-list checkboxes (`- [x]`) are never misparsed as link definitions.
+    extensions: [gfm()],
+    mdastExtensions: [gfmFromMarkdown(), { exit: { resourceDestination: capture, definitionDestination: capture } }],
   });
 
   type MarkdownNode = typeof tree | (typeof tree.children)[number];
