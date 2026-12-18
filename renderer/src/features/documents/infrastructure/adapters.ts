@@ -62,11 +62,10 @@ export function createDocumentAdapters({
   serverOrigin,
   windowLifecycle,
 }: DocumentAdapterOptions): DocumentAdapters {
-  const asset = createDocumentAssetAdapter(http, serverOrigin);
   return {
-    asset,
+    asset: createDocumentAssetAdapter(http, serverOrigin),
     docxPreview: createDocxPreviewAdapter({ reportError: http.reportError }),
-    ...(documentExport ? { export: createDocumentExportAdapter(documentExport, asset) } : {}),
+    ...(documentExport ? { export: createDocumentExportAdapter(documentExport) } : {}),
     externalFiles: createExternalFileAdapter(http, externalFiles),
     genericPreview: createGenericFilePreviewAdapter(http),
     source: createDocumentSourceAdapter(http),

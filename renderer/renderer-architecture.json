@@ -41,7 +41,6 @@
     "shared/file-match.ts",
     "shared/folder-name.ts",
     "shared/html-sanitization.ts",
-    "shared/markdown-export.ts",
     "shared/mention-tokens.ts",
     "shared/scheduled-task-timing.ts"
   ],

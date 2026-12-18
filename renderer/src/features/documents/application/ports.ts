@@ -26,16 +26,24 @@ import type { SourceReference } from '@/shared/domain/source-reference';
 import type { WindowReleaseReason } from '@/shared/domain/window-release';
 export type ExportFormat = 'docx' | 'pdf';
 
+type DocumentExportWarningKind =
+  | 'image-remote-skipped'
+  | 'image-missing-skipped'
+  | 'image-unsupported-skipped'
+  | 'image-invalid-skipped'
+  | 'image-too-large-skipped';
+
+export interface DocumentExportWarning {
+  readonly kind: DocumentExportWarningKind;
+  readonly target: string;
+}
+
 export type DocumentExportFailureKind =
   | 'busy'
   | 'conversion-failed'
   | 'destination-invalid'
   | 'destination-protected'
   | 'destination-unwritable'
-  | 'image-invalid'
-  | 'image-missing'
-  | 'image-too-large'
-  | 'image-unsupported'
   | 'invalid-request'
   | 'too-complex'
   | 'too-large'
@@ -43,7 +51,12 @@ export type DocumentExportFailureKind =
   | 'unavailable';
 
 export type DocumentExportResult =
-  | { status: 'success'; name: string }
+  | {
+      status: 'success';
+      name: string;
+      receiptId: string;
+      warnings: readonly DocumentExportWarning[];
+    }
   | { status: 'cancelled' }
   | { status: 'failed'; kind: DocumentExportFailureKind };
 
@@ -57,6 +70,7 @@ export interface DocumentExportPort {
     },
     signal: AbortSignal,
   ): Promise<DocumentExportResult>;
+  reveal(receiptId: string): Promise<boolean>;
 }
 
 /** A CSV/TSV table, read a page of rows at a time. */

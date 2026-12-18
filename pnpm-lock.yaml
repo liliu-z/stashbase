@@ -21,18 +21,9 @@ importers:
       '@opencode-ai/sdk':
         specifier: 1.18.19
         version: 1.18.19
-      docx:
-        specifier: 9.4.1
-        version: 9.4.1
       electron-updater:
         specifier: 6.8.9
         version: 6.8.9
-      mdast-util-gfm:
-        specifier: 3.1.0
-        version: 3.1.0
-      micromark-extension-gfm:
-        specifier: 3.0.0
-        version: 3.0.0
       opencode-ai:
         specifier: 1.18.19
         version: 1.18.19
@@ -79,6 +70,9 @@ importers:
       dependency-cruiser:
         specifier: 18.2.0
         version: 18.2.0
+      docx:
+        specifier: 9.4.1
+        version: 9.4.1
       electron:
         specifier: ^39.8.8
         version: 39.8.8
@@ -100,6 +94,9 @@ importers:
       http-proxy-middleware:
         specifier: ^4.0.0
         version: 4.0.0
+      katex:
+        specifier: 0.16.47
+        version: 0.16.47
       knip:
         specifier: ^6.34.0
         version: 6.34.0
@@ -109,6 +106,12 @@ importers:
       mdast-util-from-markdown:
         specifier: 2.0.3
         version: 2.0.3
+      mdast-util-gfm:
+        specifier: 3.1.0
+        version: 3.1.0
+      micromark-extension-gfm:
+        specifier: 3.0.0
+        version: 3.0.0
       micromark-util-decode-string:
         specifier: 2.0.1
         version: 2.0.1

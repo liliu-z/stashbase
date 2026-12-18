@@ -4,6 +4,8 @@ import { afterEach, describe, expect, it, vi } from 'vite-plus/test';
 
 import { DocumentExportMenu } from './export-menu';
 
+const RECEIPT = '33333333-3333-4333-8333-333333333333';
+
 afterEach(cleanup);
 
 describe('Markdown export menu', () => {
@@ -13,6 +15,8 @@ describe('Markdown export menu', () => {
     const onExport = vi.fn(async (format: 'docx' | 'pdf') => ({
       status: 'success' as const,
       name: `proposal.${format}`,
+      receiptId: RECEIPT,
+      warnings: [],
     }));
     render(<DocumentExportMenu onExport={onExport} onResult={onResult} />);
 
@@ -24,6 +28,8 @@ describe('Markdown export menu', () => {
     expect(onResult).toHaveBeenNthCalledWith(2, {
       status: 'success',
       name: 'proposal.docx',
+      receiptId: RECEIPT,
+      warnings: [],
     });
   });
 

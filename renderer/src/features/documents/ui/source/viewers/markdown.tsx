@@ -3,7 +3,6 @@ import { lazy } from 'react';
 import { MarkdownDocument } from '@/features/documents/ui/markdown/document';
 import { TextSurface } from '@/features/documents/ui/source/text';
 import type { DocumentViewerProps } from '@/features/documents/ui/source/viewer';
-import { isExternalSource } from '@/shared/domain/external-source';
 
 const PlainTextEditor = lazy(async () => {
   const module = await import('@/features/documents/ui/source/plain-text-source');
@@ -20,6 +19,7 @@ export default function MarkdownViewer({
   onNavigate,
   onOpenExternal,
   renderReadingControl,
+  revealLabel,
   runtime,
   sourceApi,
   status,
@@ -31,6 +31,7 @@ export default function MarkdownViewer({
   | 'onNavigate'
   | 'onOpenExternal'
   | 'renderReadingControl'
+  | 'revealLabel'
   | 'sourceApi'
 >) {
   return (
@@ -69,7 +70,7 @@ export default function MarkdownViewer({
             referencedPassages={referencedPassages}
             onChange={surface.onChange}
             onExport={
-              exportApi && !isExternalSource(runtime.scope.source)
+              exportApi
                 ? (format, signal) => {
                     runtime.settleEdits();
                     const state = runtime.store.getState();
@@ -85,6 +86,10 @@ export default function MarkdownViewer({
                   }
                 : undefined
             }
+            onRevealExport={
+              exportApi ? (receiptId) => void exportApi.reveal(receiptId) : undefined
+            }
+            revealLabel={revealLabel}
             onModeChange={(mode) => runtime.setMarkdownMode(mode)}
             onNavigate={onNavigate}
             onOpenExternal={onOpenExternal}

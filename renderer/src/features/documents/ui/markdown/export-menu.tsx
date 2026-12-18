@@ -1,4 +1,4 @@
-import { ChevronDown, FileDown, FileText } from 'lucide-react';
+import { ChevronDown, FileDown, FileOutput, FileText } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 
 import { Button } from '@/components/ui/button';
@@ -67,7 +67,7 @@ export function DocumentExportMenu({
         />
         <MenuItem
           disabled={pending}
-          icon={FileDown}
+          icon={FileOutput}
           label="PDF document (.pdf)"
           onSelect={() => void start('pdf')}
         />

@@ -1,131 +1,120 @@
-import { afterEach, describe, expect, it, vi } from 'vite-plus/test';
+import { describe, expect, it, vi } from 'vite-plus/test';
 
-import type { DocumentAssetPort } from '@/features/documents/application/ports';
 import type { DocumentExportBridge } from '@/platform/electron/document-export';
+import { MAX_MARKDOWN_BYTES } from '@/protocols/electron/document-export';
+import { externalSource } from '@/shared/domain/external-source';
 
 import { createDocumentExportAdapter } from './document-export-api';
 
-const source = { folderPath: '/projects/client', path: 'drafts/proposal.md' };
-
-afterEach(() => {
-  vi.unstubAllGlobals();
-});
+const RECEIPT = '33333333-3333-4333-8333-333333333333';
+const projectSource = { folderPath: '/projects/client', path: 'drafts/proposal.md' };
+const standaloneExternal = externalSource('token-1', '/tmp/standalone.md');
 
 describe('document export adapter', () => {
-  it('exports the live body without YAML frontmatter and supplies one operation identity', async () => {
+  it('sends the live Markdown body with folder scope and forwards warnings and reveal receipts', async () => {
     const requests: Parameters<DocumentExportBridge['export']>[0][] = [];
     const bridge: DocumentExportBridge = {
       export: vi.fn(async (request) => {
         requests.push(request);
-        return { status: 'success' as const, name: 'proposal.pdf' };
+        return {
+          status: 'success' as const,
+          name: 'proposal.pdf',
+          receiptId: RECEIPT,
+          warnings: [{ kind: 'image-remote-skipped' as const, target: 'https://example.com/a.png' }],
+        };
       }),
+      reveal: vi.fn(async () => ({ ok: true })),
     };
-    const assets = { load: vi.fn() } as unknown as DocumentAssetPort;
-    const result = await createDocumentExportAdapter(bridge, assets).export(
+
+    const adapter = createDocumentExportAdapter(bridge);
+    const result = await adapter.export(
       {
         format: 'pdf',
         markdown: '---\ntitle: Proposal\n---\n# Visible proposal',
         name: 'proposal.md',
-        source,
+        source: projectSource,
       },
       new AbortController().signal,
     );
 
-    expect(result).toEqual({ status: 'success', name: 'proposal.pdf' });
+    expect(result).toEqual({
+      status: 'success',
+      name: 'proposal.pdf',
+      receiptId: RECEIPT,
+      warnings: [{ kind: 'image-remote-skipped', target: 'https://example.com/a.png' }],
+    });
     expect(requests).toHaveLength(1);
     expect(requests[0]).toMatchObject({
       format: 'pdf',
-      images: [],
-      markdown: '# Visible proposal',
+      folderPath: '/projects/client',
+      sourcePath: 'drafts/proposal.md',
+      markdown: '---\ntitle: Proposal\n---\n# Visible proposal',
       name: 'proposal.md',
     });
     expect(requests[0]?.operationId).toMatch(/^[0-9a-f-]{36}$/u);
+
+    await expect(adapter.reveal(RECEIPT)).resolves.toBe(true);
+    expect(bridge.reveal).toHaveBeenCalledWith(RECEIPT);
   });
 
-  it('resolves project-relative images, verifies their version, and sends bounded bytes', async () => {
-    const png = Uint8Array.from([137, 80, 78, 71, 13, 10, 26, 10]);
+  it('omits folderPath for standalone external Markdown documents', async () => {
     const bridge: DocumentExportBridge = {
-      export: vi.fn(async () => ({ status: 'success' as const, name: 'proposal.docx' })),
-    };
-    const assets: DocumentAssetPort = {
-      load: vi.fn(async (imageSource) => ({
-        kind: 'source' as const,
-        url: 'http://127.0.0.1/asset/chart.png?v=image-v1',
-        version: imageSource.path === 'drafts/images/chart.png' ? 'image-v1' : 'wrong',
+      export: vi.fn(async () => ({
+        status: 'success' as const,
+        name: 'standalone.docx',
+        receiptId: RECEIPT,
+        warnings: [],
       })),
     };
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(
-        async () =>
-          new Response(png, {
-            headers: { etag: JSON.stringify('image-v1'), 'content-type': 'image/png' },
-          }),
-      ),
-    );
 
-    const result = await createDocumentExportAdapter(bridge, assets).export(
+    const result = await createDocumentExportAdapter(bridge).export(
       {
         format: 'docx',
-        markdown: '![Quarterly chart](./images/chart.png)',
-        name: 'proposal.md',
-        source,
+        markdown: '# External note',
+        name: 'standalone.md',
+        source: standaloneExternal,
       },
       new AbortController().signal,
     );
 
     expect(result.status).toBe('success');
-    expect(assets.load).toHaveBeenCalledWith(
-      { folderPath: '/projects/client', path: 'drafts/images/chart.png' },
-      expect.any(AbortSignal),
-    );
     expect(bridge.export).toHaveBeenCalledWith(
-      expect.objectContaining({
-        images: [
-          {
-            base64: 'iVBORw0KGgo=',
-            url: './images/chart.png',
-          },
-        ],
-      }),
+      expect.not.objectContaining({ folderPath: expect.anything() }),
     );
   });
 
-  it('refuses remote, unsupported, and changing images without opening native export', async () => {
+  it('reports bridge failures as unavailable and enforces the 8 MB UTF-8 limit without crossing IPC', async () => {
     const bridge: DocumentExportBridge = {
-      export: vi.fn(async () => ({ status: 'success' as const, name: 'unused.pdf' })),
+      export: vi.fn(async () => {
+        throw new Error('ipc disconnected');
+      }),
     };
-    const assets: DocumentAssetPort = {
-      load: vi.fn(async () => ({
-        kind: 'source' as const,
-        url: 'http://127.0.0.1/asset/chart.png?v=old',
-        version: 'old',
-      })),
-    };
-    const adapter = createDocumentExportAdapter(bridge, assets);
+    const adapter = createDocumentExportAdapter(bridge);
 
     await expect(
       adapter.export(
         {
           format: 'pdf',
-          markdown: '![Remote](https://example.com/chart.png)',
-          name: 'a.md',
-          source,
+          markdown: '# No images at all',
+          name: 'plain.md',
+          source: projectSource,
         },
         new AbortController().signal,
       ),
-    ).resolves.toEqual({ status: 'failed', kind: 'image-unsupported' });
+    ).resolves.toEqual({ status: 'failed', kind: 'unavailable' });
 
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(async () => new Response('changed', { headers: { etag: JSON.stringify('new') } })),
-    );
+    const oversized = 'a'.repeat(MAX_MARKDOWN_BYTES + 1);
     await expect(
       adapter.export(
-        { format: 'pdf', markdown: '![Local](chart.png)', name: 'a.md', source },
+        {
+          format: 'docx',
+          markdown: oversized,
+          name: 'huge.md',
+          source: projectSource,
+        },
         new AbortController().signal,
       ),
-    ).resolves.toEqual({ status: 'failed', kind: 'image-invalid' });
-    expect(bridge.export).not.toHaveBeenCalled();
+    ).resolves.toEqual({ status: 'failed', kind: 'too-large' });
+    expect(bridge.export).toHaveBeenCalledTimes(1);
   });
 });

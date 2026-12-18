@@ -20,7 +20,10 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useStore } from 'zustand';
 
 import { TabsSubtle, TabsSubtleItem } from '@/components/ui/tabs-subtle';
-import { DOCUMENT_EXPORT_MESSAGES } from '@/features/documents/application/failure-messages';
+import {
+  DOCUMENT_EXPORT_MESSAGES,
+  formatDocumentExportWarnings,
+} from '@/features/documents/application/failure-messages';
 import { startMarkdownEditorCreation } from '@/features/documents/application/markdown-editor-lifecycle';
 import type { DocumentNavigationRuntime } from '@/features/documents/application/navigation-runtime';
 import type { DocumentExportResult, ExportFormat } from '@/features/documents/application/ports';
@@ -83,6 +86,8 @@ export interface MarkdownDocumentProps {
   onExport?:
     | ((format: ExportFormat, signal: AbortSignal) => Promise<DocumentExportResult>)
     | undefined;
+  onRevealExport?: ((receiptId: string) => void) | undefined;
+  revealLabel?: string | undefined;
   onNavigate(target: { anchor?: string | undefined; source: SourceReference }): void;
   onModeChange(mode: MarkdownViewMode): void;
   onOpenExternal(href: string): Promise<boolean>;
@@ -109,6 +114,8 @@ export function MarkdownDocument({
   referencedPassages,
   onChange,
   onExport,
+  onRevealExport,
+  revealLabel,
   onNavigate,
   onModeChange,
   onOpenExternal,
@@ -403,7 +410,6 @@ export function MarkdownDocument({
   const modeControl = canChangeMode && (
     <TabsSubtle
       aria-label="Markdown mode"
-      className={hostedHeader ? undefined : 'markdown-mode-control'}
       iconOnly
       onSelect={(index) => onModeChange(index === 0 ? 'writer' : 'reading')}
       selectedIndex={mode === 'writer' ? 0 : 1}
@@ -418,6 +424,11 @@ export function MarkdownDocument({
     <DocumentExportMenu onExport={onExport} onResult={setExportResult} />
   );
 
+  const exportWarningSummary =
+    exportResult?.status === 'success'
+      ? formatDocumentExportWarnings(exportResult.warnings)
+      : null;
+
   return (
     <div
       aria-label={`${name} Markdown content`}
@@ -430,8 +441,12 @@ export function MarkdownDocument({
       <DocumentHeaderActions
         fallback={
           <>
-            {exportControl}
-            {modeControl}
+            {(exportControl || modeControl) && (
+              <div className="markdown-mode-control flex items-center gap-1.5">
+                {exportControl}
+                {modeControl}
+              </div>
+            )}
             {!reviewBar && <div className="markdown-reading-control">{readingControl}</div>}
           </>
         }
@@ -450,8 +465,22 @@ export function MarkdownDocument({
       )}
       {reviewBar}
       {exportResult?.status === 'success' && (
-        <NoticeStrip onDismiss={() => setExportResult(null)} role="status">
-          Exported {exportResult.name}
+        <NoticeStrip
+          action={
+            onRevealExport
+              ? {
+                  label: revealLabel ?? 'Show in file manager',
+                  onAct: () => onRevealExport(exportResult.receiptId),
+                }
+              : null
+          }
+          onDismiss={() => setExportResult(null)}
+          role="status"
+        >
+          <span>
+            Exported {exportResult.name}
+            {exportWarningSummary ? ` — ${exportWarningSummary}` : ''}
+          </span>
         </NoticeStrip>
       )}
       {exportResult?.status === 'failed' && (

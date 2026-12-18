@@ -73,6 +73,7 @@ const markdown = viewerEntry({
     'onNavigate',
     'onOpenExternal',
     'renderReadingControl',
+    'revealLabel',
     'sourceApi',
   ],
   status: sourceStatus,

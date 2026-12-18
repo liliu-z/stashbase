@@ -280,10 +280,20 @@ function installReplacementBoundary() {
     'ipc.cjs',
   ));
 
+  const documentExportClient = documentExport.createServerDocumentExportClient({
+    getPort: () => serverHost.getPort(),
+    internalToken: EXTERNAL_FILE_TOKEN,
+    readFallbackToken: !app.isPackaged ? readDevelopmentExternalFileToken : undefined,
+  });
+
   documentExport.registerDocumentExport({
     ...ipcBoundary,
     dialog,
     folderFor: (win) => windowRegistry.folderForWindow(win),
+    convertDocx: documentExportClient.convertDocx,
+    convertPdfHtml: documentExportClient.convertPdfHtml,
+    notifyPublished: documentExportClient.notifyPublished,
+    revealInFolder: (targetPath) => shell.showItemInFolder(targetPath),
   });
   mainWindowCapabilities = [
     documentExport.DOCUMENT_EXPORT_CAPABILITY,
