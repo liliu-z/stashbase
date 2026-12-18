@@ -10,10 +10,12 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import {
+  ALLOWED_MODULE_AUDIO_EXTENSIONS,
   ALLOWED_MODULE_COVER_EXTENSIONS,
   ALLOWED_MODULE_TEXT_EXTENSIONS,
   baseTemplateManifestSchema,
   compareModuleOrder,
+  MAX_MODULE_AUDIO_BYTES,
   MAX_MODULE_COVER_BYTES,
   MAX_MODULE_FILES,
   MAX_MODULE_TOTAL_BYTES,
@@ -235,6 +237,12 @@ export function checkModulesDirectory(modulesRoot: string): CheckModulesResult {
           errors.push(`modules/${entry.name}/${file.rel}: cover exceeds ${MAX_MODULE_COVER_BYTES} bytes (${file.size} bytes).`);
         } else {
           covers.push(file.rel);
+        }
+        continue;
+      }
+      if (ALLOWED_MODULE_AUDIO_EXTENSIONS.has(ext)) {
+        if (file.size > MAX_MODULE_AUDIO_BYTES) {
+          errors.push(`modules/${entry.name}/${file.rel}: audio exceeds ${MAX_MODULE_AUDIO_BYTES} bytes (${file.size} bytes).`);
         }
         continue;
       }

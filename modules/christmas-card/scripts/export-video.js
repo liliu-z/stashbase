@@ -3,10 +3,10 @@
  * Fast 9:16 (720x1280, 30fps) H.264 MP4 exporter for the StashBase Christmas Card.
  *
  * Usage:
- *   node christmas-card/scripts/export-video.js [--card <path>] [--output <path>]
+ *   node christmas-card/scripts/export-video.js [--card <path>] [--output <path>] [--music <path> | --no-music]
  *
- * Reads `christmas-card/assets/card.json` by default and writes a phone-ready
- * `.mp4` directly into `christmas-card/cards/`.
+ * Reads `christmas-card/assets/card.json` by default, muxes `christmas-card/assets/bgm.mp3`
+ * when enabled, and writes a phone-ready `.mp4` directly into `christmas-card/cards/`.
  */
 'use strict';
 const fs = require('node:fs');
@@ -16,7 +16,7 @@ const { spawn, spawnSync } = require('node:child_process');
 const WIDTH = 720;
 const HEIGHT = 1280;
 const FPS = 30;
-const BASE_DURATION_SEC = 7.0;
+const BASE_DURATION_SEC = 10.0;
 
 const DEFAULT_CARD = {
   to: 'Dear Friend,',
@@ -25,6 +25,7 @@ const DEFAULT_CARD = {
     'Wishing you a calm, cozy Christmas filled with good conversations, unhurried mornings, and bright ideas for the year ahead.\n\nMake this card your own—edit it right here or ask your agent in chat to personalize a copy for someone you care about.',
   from: 'The StashBase Team',
   theme: 'winter-pine',
+  music: true,
 };
 
 const THEME_PALETTES = {
@@ -119,6 +120,8 @@ function parseArgs(argv) {
   for (let i = 0; i < argv.length; i++) {
     if (argv[i] === '--card' && argv[i + 1]) args.card = argv[++i];
     else if (argv[i] === '--output' && argv[i + 1]) args.output = argv[++i];
+    else if (argv[i] === '--music' && argv[i + 1]) args.music = argv[++i];
+    else if (argv[i] === '--no-music') args.noMusic = true;
   }
   return args;
 }
@@ -692,38 +695,72 @@ async function main() {
     .split(/\n{2,}/)
     .map((s) => s.trim())
     .filter(Boolean);
-  const totalDurationSec = Math.max(BASE_DURATION_SEC, 4.4 + paragraphs.length * 1.0 + 1.4);
+  const totalDurationSec = Math.max(BASE_DURATION_SEC, 4.4 + paragraphs.length * 1.0 + 1.6);
   const totalFrames = Math.round(totalDurationSec * FPS);
+  const exactDurationSec = totalFrames / FPS;
 
-  // 3. Spawn ffmpeg to encode streamed 720x1280 RGBA frames straight into H.264 MP4
-  const ff = spawn(
-    ffmpegBin,
-    [
-      '-y',
-      '-f',
-      'rawvideo',
-      '-pix_fmt',
-      'rgba',
-      '-s',
-      `${WIDTH}x${HEIGHT}`,
-      '-r',
-      String(FPS),
+  const musicEnabled = !args.noMusic && card.music !== false;
+  const musicPath = args.music
+    ? path.resolve(args.music)
+    : path.join(moduleDir, 'assets', 'bgm.mp3');
+  const hasMusic = musicEnabled && fs.existsSync(musicPath);
+
+  // 3. Spawn ffmpeg to encode streamed 720x1280 RGBA frames (+ optional AAC music) into H.264 MP4
+  const ffArgs = [
+    '-y',
+    '-f',
+    'rawvideo',
+    '-pix_fmt',
+    'rgba',
+    '-s',
+    `${WIDTH}x${HEIGHT}`,
+    '-r',
+    String(FPS),
+    '-i',
+    'pipe:0',
+  ];
+  if (hasMusic) {
+    const fadeIn = Math.min(0.35, exactDurationSec * 0.15).toFixed(2);
+    const fadeOut = Math.min(1.2, exactDurationSec * 0.25);
+    const fadeOutStart = Math.max(0, exactDurationSec - fadeOut).toFixed(2);
+    ffArgs.push(
+      '-stream_loop',
+      '-1',
       '-i',
-      'pipe:0',
-      '-c:v',
-      'libx264',
-      '-preset',
-      'ultrafast',
-      '-crf',
-      '19',
-      '-pix_fmt',
-      'yuv420p',
-      '-movflags',
-      '+faststart',
-      outputPath,
-    ],
-    { stdio: ['pipe', 'ignore', 'pipe'] },
+      musicPath,
+      '-map',
+      '0:v:0',
+      '-map',
+      '1:a:0',
+      '-t',
+      exactDurationSec.toFixed(3),
+      '-af',
+      `volume=0.55,afade=t=in:st=0:d=${fadeIn},afade=t=out:st=${fadeOutStart}:d=${fadeOut.toFixed(2)}`,
+      '-c:a',
+      'aac',
+      '-b:a',
+      '128k',
+      '-ar',
+      '44100',
+      '-ac',
+      '2',
+      '-shortest',
+    );
+  }
+  ffArgs.push(
+    '-c:v',
+    'libx264',
+    '-preset',
+    'ultrafast',
+    '-crf',
+    '19',
+    '-pix_fmt',
+    'yuv420p',
+    '-movflags',
+    '+faststart',
+    outputPath,
   );
+  const ff = spawn(ffmpegBin, ffArgs, { stdio: ['pipe', 'ignore', 'pipe'] });
 
   let ffErr = '';
   let ffClosed = false;
@@ -871,7 +908,8 @@ async function main() {
       output: outputPath,
       width: WIDTH,
       height: HEIGHT,
-      durationSec: Number(totalDurationSec.toFixed(1)),
+      durationSec: Number(exactDurationSec.toFixed(1)),
+      hasAudio: hasMusic,
       bytes: stat.size,
       sizeMB: Number(mb),
       elapsedSec: Number(secs),

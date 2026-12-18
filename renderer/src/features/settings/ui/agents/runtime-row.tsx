@@ -30,6 +30,9 @@ export interface RuntimeRowProps {
   onAction: (action: AgentRuntimeAction, runtime: AgentRuntime) => void;
   /** Opens the provider's sign-in page in the reader's browser. */
   onOpenSignIn: (url: string) => void;
+  /** Optional observer for manual link/command copy recovery actions. */
+  onCopySignInLink?: (() => void) | undefined;
+  onCopySignInCommand?: (() => void) | undefined;
   /** Stops waiting on this runtime's browser sign-in. */
   onStop: (runtime: AgentRuntime) => void;
   /** Optional trailing control override for runtimes whose primary action is
@@ -49,6 +52,8 @@ export function RuntimeRow({
   failure,
   onAction,
   onOpenSignIn,
+  onCopySignInLink,
+  onCopySignInCommand,
   onStop,
   trailOverride,
 }: RuntimeRowProps) {
@@ -106,8 +111,21 @@ export function RuntimeRow({
         ) : null
       }
     >
-      {signInUrl && <SignInPageLink className="mt-1" url={signInUrl} onOpen={onOpenSignIn} />}
-      {signInCommand && <SignInTerminalFallback className="mt-1" command={signInCommand} />}
+      {signInUrl && (
+        <SignInPageLink
+          className="mt-1"
+          url={signInUrl}
+          onCopy={onCopySignInLink}
+          onOpen={onOpenSignIn}
+        />
+      )}
+      {signInCommand && (
+        <SignInTerminalFallback
+          className="mt-1"
+          command={signInCommand}
+          onCopy={onCopySignInCommand}
+        />
+      )}
       {failure && (
         <FailureNotice className="mt-1 wrap-anywhere whitespace-pre-wrap" failure={failure} />
       )}

@@ -16,6 +16,7 @@ import {
   agentIsAuthenticated,
   agentSignInUrl,
   claudeBrowserOpenerContent,
+  inspectCapturedSignInUrl,
   loginToAgent,
   nativeAgentAuthState,
   validatedCapturedSignInUrl,
@@ -628,25 +629,44 @@ test('only a printed page that finishes sign-in on this machine is offered, once
   );
   assert.equal(agentSignInUrl(codex.slice(0, codex.indexOf('&redirect_uri'))), undefined);
 
-  // Captured BROWSER URLs validate HTTPS without requiring a specific query parameter shape.
-  assert.equal(
-    validatedCapturedSignInUrl('  https://claude.ai/oauth/authorize?code=true&redirect_uri=http%3A%2F%2Flocalhost%3A4321%2Fcallback&state=s  \r\n'),
-    'https://claude.ai/oauth/authorize?code=true&redirect_uri=http%3A%2F%2Flocalhost%3A4321%2Fcallback&state=s',
+  // Captured BROWSER URLs classify complete loopback OAuth links, truncated `&`-split links,
+  // opaque HTTPS links (which stay openable so upstream short links never wedge sign-in),
+  // and invalid inputs.
+  const fullClaudeUrl = 'https://claude.ai/oauth/authorize?code=true&redirect_uri=http%3A%2F%2Flocalhost%3A4321%2Fcallback&state=s';
+  assert.equal(validatedCapturedSignInUrl(`  ${fullClaudeUrl}  \r\n`), fullClaudeUrl);
+  assert.deepEqual(inspectCapturedSignInUrl(fullClaudeUrl), { status: 'complete', url: fullClaudeUrl });
+  assert.deepEqual(
+    inspectCapturedSignInUrl('https://claude.com/cai/oauth/authorize?code=true'),
+    { status: 'truncated', url: 'https://claude.com/cai/oauth/authorize?code=true' },
   );
+  assert.deepEqual(
+    inspectCapturedSignInUrl('https://claude.ai/login/short-code'),
+    { status: 'opaque', url: 'https://claude.ai/login/short-code' },
+  );
+  assert.deepEqual(inspectCapturedSignInUrl('   '), { status: 'empty' });
+  assert.deepEqual(inspectCapturedSignInUrl('http://localhost:4321/callback'), { status: 'invalid' });
   assert.equal(validatedCapturedSignInUrl('http://localhost:4321/callback'), undefined);
   assert.equal(validatedCapturedSignInUrl('https://user:pass@claude.ai/oauth/authorize'), undefined);
   assert.equal(validatedCapturedSignInUrl('https://claude.ai/oauth/authorize#frag'), undefined);
   assert.equal(validatedCapturedSignInUrl('https://claude.ai/oauth/authorize with space'), undefined);
 
-  // Platform launcher scripts quote URLs safely and record STASHBASE_SIGN_IN_URL_FILE.
+  // Platform launcher scripts quote URLs safely, atomically record STASHBASE_SIGN_IN_URL_FILE,
+  // honor STASHBASE_SIGN_IN_CAPTURE_ONLY=1, and reject non-HTTP(S) schemes before opening.
   const winScript = claudeBrowserOpenerContent('win32');
   assert.match(winScript, /setlocal DisableDelayedExpansion/);
   assert.match(winScript, /set "STASHBASE_URL=%~1"/);
   assert.match(winScript, /setlocal EnableDelayedExpansion/);
   assert.match(winScript, /STASHBASE_SIGN_IN_URL_FILE/);
+  assert.match(winScript, /STASHBASE_SIGN_IN_CAPTURE_ONLY/);
+  assert.match(winScript, /if \/i not "!STASHBASE_URL:~0,8!"=="https:\/\/"/);
   assert.match(winScript, /start "" "!STASHBASE_URL!"/);
-  assert.match(claudeBrowserOpenerContent('darwin'), /exec open "\$1"/);
-  assert.match(claudeBrowserOpenerContent('linux'), /exec xdg-open "\$1"/);
+  const macScript = claudeBrowserOpenerContent('darwin');
+  assert.match(macScript, /STASHBASE_SIGN_IN_CAPTURE_ONLY/);
+  assert.match(macScript, /https:\/\/\*\|http:\/\/\*\)/);
+  assert.match(macScript, /exec open "\$1"/);
+  const linuxScript = claudeBrowserOpenerContent('linux');
+  assert.match(linuxScript, /STASHBASE_SIGN_IN_CAPTURE_ONLY/);
+  assert.match(linuxScript, /exec xdg-open "\$1"/);
 });
 
 test('Claude sign-in captures its browser-callback URL through the BROWSER launcher and cleans up',
@@ -687,8 +707,12 @@ test('Claude sign-in captures its browser-callback URL through the BROWSER launc
 
     delete process.env.BROWSER;
     const capturedUrls: string[] = [];
+    const telemetrySnapshots: unknown[] = [];
+    const startedEvents: unknown[] = [];
     await loginToAgent('claude', executable, new AbortController().signal, {
+      onSignInStarted: (info) => startedEvents.push(info),
       onSignInUrl: (url) => capturedUrls.push(url),
+      onSignInTelemetry: (summary) => telemetrySnapshots.push(summary),
     }, { isAuthenticated: async () => false, pollMs: 500 });
 
     const [seenBrowser, seenCaptureFile] = fs.readFileSync(captureMeta, 'utf8').split('\n');
@@ -698,6 +722,27 @@ test('Claude sign-in captures its browser-callback URL through the BROWSER launc
     assert.equal(fs.existsSync(path.dirname(seenCaptureFile)), false, 'capture directory should be cleaned up on exit');
     assert.deepEqual(capturedUrls, [authUrl]);
     assert.equal(fs.readFileSync(openedLog, 'utf8').trim(), authUrl);
+    assert.deepEqual(startedEvents, [undefined]);
+    assert.equal((telemetrySnapshots.at(-1) as { browser_mode: string }).browser_mode, 'launcher_script');
+    assert.equal((telemetrySnapshots.at(-1) as { url_capture: string }).url_capture, 'complete');
+    assert.equal((telemetrySnapshots.at(-1) as { url_source: string }).url_source, 'launcher');
+
+    // Desktop client handoff captures the URL without invoking open/xdg-open.
+    fs.rmSync(openedLog, { force: true });
+    capturedUrls.length = 0;
+    telemetrySnapshots.length = 0;
+    const clientStartedEvents: unknown[] = [];
+    await loginToAgent('claude', executable, new AbortController().signal, {
+      browserHandoff: 'client',
+      onSignInStarted: (info) => clientStartedEvents.push(info),
+      onSignInUrl: (url) => capturedUrls.push(url),
+      onSignInTelemetry: (summary) => telemetrySnapshots.push(summary),
+    }, { isAuthenticated: async () => false, pollMs: 500 });
+    assert.deepEqual(capturedUrls, [authUrl]);
+    assert.equal(fs.existsSync(openedLog), false, 'capture-only handoff must not invoke open/xdg-open');
+    assert.deepEqual(clientStartedEvents, [{ clientOpensBrowser: true }]);
+    assert.equal((telemetrySnapshots.at(-1) as { browser_mode: string }).browser_mode, 'client_handoff');
+    assert.equal((telemetrySnapshots.at(-1) as { url_capture: string }).url_capture, 'complete');
 
     // Repeating login skips rewriting an unchanged launcher file.
     const pastTime = new Date(Date.now() - 60_000);
@@ -770,6 +815,29 @@ test('Claude sign-in on Windows opens its page through a launcher that shows the
     assert.equal(await browserSeenByLogin('codex'), '');
     process.env.BROWSER = 'C:\\their own\\browser.exe';
     assert.equal(await browserSeenByLogin('claude'), 'C:\\their own\\browser.exe');
+
+    // Execute the generated Windows launcher directly in capture-only mode with
+    // special OAuth characters (&, %, !) and spaces/& in the output path.
+    const urlOut = path.join(root, 'captured url.txt');
+    const fullUrl = 'https://claude.com/cai/oauth/authorize?code=true&client_id=cid&redirect_uri=http%3A%2F%2Flocalhost%3A54321%2Fcallback&state=a!b';
+    // Expand the fixture values once, inside quotes, with delayed expansion off
+    // so cmd does not interpret the OAuth query's &, % or ! before the launcher.
+    const run = spawnSync('cmd.exe', [
+      '/d', '/v:off', '/s', '/c', '""%STASHBASE_TEST_OPENER%" "%STASHBASE_TEST_URL%""',
+    ], {
+      env: {
+        ...process.env,
+        STASHBASE_TEST_OPENER: opener,
+        STASHBASE_TEST_URL: fullUrl,
+        STASHBASE_SIGN_IN_URL_FILE: urlOut,
+        STASHBASE_SIGN_IN_CAPTURE_ONLY: '1',
+      },
+      windowsHide: true,
+      windowsVerbatimArguments: true,
+      encoding: 'utf8',
+    });
+    assert.equal(run.status, 0, run.error?.message ?? run.stderr);
+    assert.equal(fs.readFileSync(urlOut, 'utf8').trim(), fullUrl);
   });
 
 test('a provider refusal makes the next sign-in reauthenticate until the runtime is ready again', async () => {
@@ -820,11 +888,14 @@ test('the printed sign-in page reaches the status while the browser step runs', 
   }).dependencies);
   coordinator.login('codex');
   await new Promise<void>((resolve) => setImmediate(resolve));
-  assert.deepEqual(coordinator.status('codex'), {
+  const codexStatus = coordinator.status('codex');
+  assert.ok(codexStatus.signInAttempt?.id);
+  assert.deepEqual(codexStatus, {
     phase: 'authenticating',
     message: 'Finish signing in to Codex in your browser. Switch to the browser if it stays in the background.',
     signInUrl: 'https://auth.example.com/oauth/authorize?state=1',
     signInCommand: 'codex login',
+    signInAttempt: { id: codexStatus.signInAttempt.id },
   });
   finish();
   assert.equal((await coordinator.wait('codex')).phase, 'ready');
@@ -835,18 +906,21 @@ test('reauthentication after an expired login omits signInCommand while keeping 
   const coordinator = new AgentBootstrapCoordinator(fakeDependencies({
     resolveExecutable: () => '/managed/claude',
     login: async (_id, _executable, _signal, options) => {
-      options.onSignInStarted?.();
+      options.onSignInStarted?.({ clientOpensBrowser: true });
       options.onSignInUrl?.('https://claude.ai/oauth/authorize?state=2');
       await new Promise<void>((resolve) => { finish = resolve; });
     },
   }).dependencies);
   coordinator.requireSignIn('claude', 'Your Claude sign-in expired.');
-  coordinator.login('claude');
+  coordinator.login('claude', { browserHandoff: 'client' });
   await new Promise<void>((resolve) => setImmediate(resolve));
-  assert.deepEqual(coordinator.status('claude'), {
+  const claudeStatus = coordinator.status('claude');
+  assert.ok(claudeStatus.signInAttempt?.id);
+  assert.deepEqual(claudeStatus, {
     phase: 'authenticating',
     message: 'Finish signing in to Claude in your browser. Switch to the browser if it stays in the background.',
     signInUrl: 'https://claude.ai/oauth/authorize?state=2',
+    signInAttempt: { id: claudeStatus.signInAttempt.id, clientOpensBrowser: true },
   });
   finish();
   assert.equal((await coordinator.wait('claude')).phase, 'ready');
@@ -867,16 +941,67 @@ test('sign-in asks for the browser only once the runtime opens it', async () => 
   await new Promise<void>((resolve) => setImmediate(resolve));
   // The login is still looking for a sign-in already in place: StashBase's
   // own check, which offers no Stop.
-  assert.deepEqual(coordinator.status('codex'), { phase: 'configuring', message: 'Checking Codex sign-in…' });
+  const checking = coordinator.status('codex');
+  assert.ok(checking.signInAttempt?.id);
+  assert.deepEqual(checking, {
+    phase: 'configuring',
+    message: 'Checking Codex sign-in…',
+    signInAttempt: { id: checking.signInAttempt.id },
+  });
   open();
   await new Promise<void>((resolve) => setImmediate(resolve));
   assert.deepEqual(coordinator.status('codex'), {
     phase: 'authenticating',
     message: 'Finish signing in to Codex in your browser. Switch to the browser if it stays in the background.',
     signInCommand: 'codex login',
+    signInAttempt: { id: checking.signInAttempt.id },
   });
   finish();
   assert.equal((await coordinator.wait('codex')).phase, 'ready');
+});
+
+test('cancelled Claude sign-in reports host sign_in telemetry on agent_setup_result', async () => {
+  const captured: Array<Record<string, unknown>> = [];
+  const { telemetry } = await import('../telemetry.ts');
+  const restore = mock.method(telemetry, 'scoped', () => (event: Record<string, unknown>) => {
+    captured.push(event);
+  });
+  try {
+    let started!: () => void;
+    const ready = new Promise<void>((resolve) => { started = resolve; });
+    const coordinator = new AgentBootstrapCoordinator(fakeDependencies({
+      resolveExecutable: () => '/managed/claude',
+      login: async (_id, _executable, signal, options) => {
+        options.onSignInTelemetry?.({
+          browser_mode: 'client_handoff',
+          url_capture: 'complete',
+          url_source: 'launcher',
+          url_capture_ms: 140,
+        });
+        options.onSignInStarted?.({ clientOpensBrowser: true });
+        options.onSignInUrl?.('https://claude.com/cai/oauth/authorize?code=true&redirect_uri=http%3A%2F%2Flocalhost%3A4321%2Fcallback&state=s');
+        started();
+        await new Promise<void>((_resolve, reject) => {
+          signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+        });
+      },
+    }).dependencies);
+    const initial = coordinator.login('claude', { browserHandoff: 'client' });
+    await ready;
+    await coordinator.stop('claude', initial.signInAttempt?.id);
+    const result = captured.find((event) => event.event === 'agent_setup_result');
+    assert.ok(result);
+    assert.equal(result.runtime, 'claude');
+    assert.equal(result.outcome, 'cancelled');
+    assert.deepEqual(result.sign_in, {
+      browser_mode: 'client_handoff',
+      url_capture: 'complete',
+      url_source: 'launcher',
+      url_capture_ms: 140,
+    });
+  } finally {
+    restore.mock.restore();
+  }
 });
 
 test('Antigravity sign-in tells the reader what to do while the runtime waits', async () => {

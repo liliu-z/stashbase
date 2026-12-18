@@ -44,6 +44,7 @@ import {
   discardWarmOpenCodeForWindow,
   discardWarmOpenCodeForFolder,
   openCodeClient,
+  openCodeDirectoryMatchesScope,
   type OpenCodeSessionRuntime,
 } from './opencode-runtime.ts';
 import {
@@ -74,6 +75,7 @@ export class OpenCodePanelSession extends AgentSessionBase {
   private readonly abort = new AbortController();
   private readonly translator = new OpenCodeEventTranslator();
   protected override readonly cwd: string;
+  private nativeCwd: string;
   private readonly runtime: OpenCodeSessionRuntime;
   private sessionId: string | null = null;
   private client: Awaited<ReturnType<typeof openCodeClient>> | null = null;
@@ -121,6 +123,7 @@ export class OpenCodePanelSession extends AgentSessionBase {
     });
     super('stashbase', ws, windowId, resolvedRuntime.attributionId ?? randomUUID());
     this.cwd = binding.cwd;
+    this.nativeCwd = binding.cwd;
     this.access = options.access === 'turbo' ? 'turbo' : 'auto';
     this.runtime = resolvedRuntime;
     this.stopRuntimeExitListener = this.runtime.onExit((error) => {
@@ -181,9 +184,14 @@ export class OpenCodePanelSession extends AgentSessionBase {
         : await this.client.session.create({ ...DATA_REQUEST, body: { title: 'New Chat' } });
       const native = nativeResponse.data;
       if (this.closed) return;
-      if (!filesystemPath.equal(native.directory, this.cwd)) {
+      const matchesScope = await openCodeDirectoryMatchesScope(native.directory, this.cwd);
+      if (this.closed) return;
+      if (!matchesScope) {
         throw new Error('The OpenCode session does not belong to this Chat scope.');
       }
+      // Keep the registered project spelling for ownership and MCP; native
+      // tool paths use the validated directory spelling returned by OpenCode.
+      this.nativeCwd = native.directory;
       this.sessionId = native.id;
       this.translator.bindSession(native.id);
       this.send({ t: 'session-id', id: native.id });
@@ -488,7 +496,7 @@ export class OpenCodePanelSession extends AgentSessionBase {
     let nativeWriteDecision: 'allow' | 'ask' | 'deny' | null = null;
     if (writeTarget !== undefined) {
       const owner = this.permissionReview;
-      nativeWriteDecision = await classifyProjectNativeWrite(writeTarget, this.cwd);
+      nativeWriteDecision = await classifyProjectNativeWrite(writeTarget, this.nativeCwd);
       if (owner.signal.aborted || this.permissionReview !== owner || !this.turnInFlight()) return;
       if (nativeWriteDecision === 'deny') {
         observe('policy_deny', 'protected_dir');
@@ -510,7 +518,7 @@ export class OpenCodePanelSession extends AgentSessionBase {
       const actual = metadata.filepath;
       const requestedRaw = item.input.filePath ?? item.input.filepath ?? item.input.file_path ?? item.input.path;
       if ((item.name === 'Read' || isNativeWrite) && native.tool?.callID && typeof requestedRaw === 'string' && requestedRaw && typeof actual === 'string') {
-        const requested = isAbsolute(requestedRaw) ? requestedRaw : resolve(this.cwd, requestedRaw);
+        const requested = isAbsolute(requestedRaw) ? requestedRaw : resolve(this.nativeCwd, requestedRaw);
         const owner = this.permissionReview;
         let samePath = process.platform === 'win32'
           ? requested.replaceAll('\\', '/') === actual.replaceAll('\\', '/')
@@ -539,7 +547,7 @@ export class OpenCodePanelSession extends AgentSessionBase {
     if (externalWriteTarget) {
       this.externalWriteTargets.delete(item.toolUseId);
       const owner = this.permissionReview;
-      if (await isProtectedProjectWriteTarget(externalWriteTarget, this.cwd)) {
+      if (await isProtectedProjectWriteTarget(externalWriteTarget, this.nativeCwd)) {
         if (!owner.signal.aborted && this.permissionReview === owner && this.turnInFlight()) {
           observe('policy_deny', 'protected_dir');
           await this.replyPermission(item.id, false);
@@ -563,8 +571,8 @@ export class OpenCodePanelSession extends AgentSessionBase {
     } else if (!isExternalPreflight && ['Read', 'List', 'Glob', 'Grep'].includes(item.name)) {
       const owner = this.permissionReview;
       const explicitTarget = item.input.filePath ?? item.input.filepath ?? item.input.file_path ?? item.input.path ?? item.input.directory;
-      const target = explicitTarget ?? (item.name === 'Read' ? undefined : this.cwd);
-      if (await isOrdinaryProjectRead(target, this.cwd)) {
+      const target = explicitTarget ?? (item.name === 'Read' ? undefined : this.nativeCwd);
+      if (await isOrdinaryProjectRead(target, this.nativeCwd)) {
         if (!owner.signal.aborted && this.permissionReview === owner && this.turnInFlight()) {
           observe('local_allow');
           await this.replyPermission(item.id, true);

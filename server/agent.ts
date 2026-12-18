@@ -87,6 +87,7 @@ import {
   claudeSkillCatalogEvent,
   claudeSkillPrompt,
   isClaudeQuestionTool,
+  isClaudeShellTool,
   missingClaudeMessage,
   nativeDerivedReadRedirect,
   needsPrompt,
@@ -742,7 +743,7 @@ export class AgentSession extends AgentSessionBase {
       const operation = agentToolOperation(name, input);
       const isQuestion = isClaudeQuestionTool(name, input);
       const reason = isQuestion ? undefined
-        : name === 'Bash' ? 'command' as const
+        : isClaudeShellTool(name) ? 'command' as const
           : name === 'WebFetch' ? 'network' as const
             : ['Write', 'Edit', 'MultiEdit', 'NotebookEdit'].includes(name) ? 'write' as const
               : name.startsWith('mcp__') ? 'mcp_tool' as const

@@ -3,5 +3,6 @@
   "greeting": "Merry Christmas",
   "message": "Wishing you a calm, cozy Christmas filled with good conversations, unhurried mornings, and bright ideas for the year ahead.\n\nMake this card your own—edit it right here or ask your agent in chat to personalize a copy for someone you care about.",
   "from": "The StashBase Team",
-  "theme": "winter-pine"
+  "theme": "winter-pine",
+  "music": true
 }

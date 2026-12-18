@@ -699,6 +699,14 @@ export const discardWarmOpenCodeForWindow = (windowId?: string): Promise<void> =
 export const discardWarmOpenCodeForFolder = (directory: string): Promise<void> =>
   warmSlot.clear((entry) => filesystemPath.equal(entry.directory, directory), 'scope_removed');
 
+/** The native daemon may report the canonical spelling of the registered project.
+ * A different spelling requires both existing paths to identify the same
+ * directory. Parent and child projects remain distinct scopes. */
+export async function openCodeDirectoryMatchesScope(directory: string, scope: string): Promise<boolean> {
+  return await filesystemPath.equalAsync(directory, scope)
+    || await filesystemPath.sameExistingPathAsync(directory, scope);
+}
+
 export const openCodeClient = (directory: string, retryStartup = false): Promise<OpencodeClient> => historyRuntime.client(directory, retryStartup);
 export const openCodeRuntimeAvailability = () => historyRuntime.availability();
 export async function stopOpenCodeRuntime(): Promise<void> {

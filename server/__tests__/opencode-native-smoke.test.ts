@@ -13,7 +13,7 @@ import { pathToFileURL } from 'node:url';
 import type { WebSocket } from 'ws';
 import { createOpencodeClient, type Event as LegacyEvent } from '@opencode-ai/sdk';
 import type { EventPermissionAsked } from '@opencode-ai/sdk/v2/types';
-import { blocksForMessage, OpenCodeEventTranslator, OpenCodePanelSession } from '../opencode-agent.ts';
+import { blocksForMessage, openCodeHistoryActions, OpenCodeEventTranslator, OpenCodePanelSession } from '../opencode-agent.ts';
 import { ensureMcpLauncher } from '../agent-mcp.ts';
 import { agentProcessExitDiagnostic } from '../agent-process.ts';
 import { waitForOpenCodeServer } from '../opencode-startup.ts';
@@ -473,6 +473,32 @@ test('pinned bundled OpenCode completes one SDK session against a fake compatibl
   await client.mcp.add({ throwOnError: true, body: {
     name: 'stashbase', config: { type: 'local', command: [process.execPath, fixture], enabled: true },
   } });
+  // The daemon reports its canonical directory even if the registered project
+  // was opened via an OS directory alias (for example macOS /var or Windows TEMP).
+  stage = 'panel directory alias';
+  const aliasRoot = path.join(fixtureRoot, 'project-alias');
+  fs.symlinkSync(temporaryRoot, aliasRoot, DIRECTORY_LINK);
+  const aliasSocket = new PanelSocket();
+  panel = new OpenCodePanelSession(aliasSocket as unknown as WebSocket, {
+    windowId: 'native-alias', folder: aliasRoot, access: 'auto',
+  }, {
+    models: async () => SMOKE_PROFILES,
+    client: async () => client,
+    beginTurn: (turnId, selected) => broker.beginTurn('native-smoke', turnId, selected),
+    endTurn: () => broker.endTurn('native-smoke'),
+    onExit: () => () => {}, close: async () => {},
+  });
+  await aliasSocket.waitFor('ready');
+  const aliasFile = path.join(temporaryRoot, 'alias-result.md');
+  nextTool = { name: 'write', arguments: JSON.stringify({ filePath: aliasFile, content: 'Alias scope write' }) };
+  const aliasEnded = aliasSocket.waitFor('turn-end');
+  aliasSocket.request({ t: 'prompt', text: 'Write the alias scope fixture.' });
+  await aliasEnded;
+  assert.equal(fs.readFileSync(aliasFile, 'utf8'), 'Alias scope write');
+  assert.equal(aliasSocket.events.filter(event => event.t === 'permission').length, 0);
+  panel.dispose();
+  panel = undefined;
+
   const socket = new PanelSocket();
   stage = 'panel permission modes';
   panel = new OpenCodePanelSession(socket as unknown as WebSocket, {
@@ -1064,6 +1090,16 @@ test('prewarmed native chats retain attribution, refresh configuration and relea
     assert.equal(attempts[1].timings?.cleanup_ms, undefined);
   } finally { forced.mock.restore(); }
   assert.equal(starts.at(-1)?.purpose, 'history');
+  const historyAlias = `${root}-alias`;
+  fs.symlinkSync(root, historyAlias, DIRECTORY_LINK);
+  t.after(() => fs.rmSync(historyAlias, { recursive: true, force: true }));
+  const history = openCodeHistoryActions();
+  const aliasRows = await history.list(historyAlias) as Array<{ id: string }>;
+  assert.ok(aliasRows.some(row => row.id === secondSession.id), 'canonical history remains visible through the registered alias');
+  await history.replay!(secondSession.id, historyAlias);
+  const unrelated = path.join(root, 'different-project');
+  fs.mkdirSync(unrelated);
+  await assert.rejects(history.replay!(secondSession.id, unrelated), /does not belong to this Chat scope/);
   assert.ok(starts.some(event => event.purpose === 'chat' && event.outcome === 'success'));
   assert.ok(starts.some(event => event.purpose === 'prewarm' && event.outcome === 'success'));
   for (const event of starts.filter(event => event.outcome === 'success')) {

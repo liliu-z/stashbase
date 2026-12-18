@@ -155,7 +155,7 @@ export function clampAgentServerEvent(event: AgentServerEvent): AgentServerEvent
 }
 
 const NON_QUESTION_TOOL_NAMES = new Set([
-  'Bash', 'Write', 'Edit', 'MultiEdit', 'NotebookEdit',
+  'Bash', 'PowerShell', 'Write', 'Edit', 'MultiEdit', 'NotebookEdit',
   'Read', 'Glob', 'Grep', 'LS', 'List',
   'WebFetch', 'WebSearch', 'ToolSearch',
   'FileDiff', 'File change', 'Permissions',

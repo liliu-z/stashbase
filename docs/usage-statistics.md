@@ -80,8 +80,9 @@ in provider history; absence is not evidence of source use.
 | `billing_checkout_result` | Host obtains a verified Checkout page or fails | `outcome` |
 | `billing_portal_result` | Host obtains a verified management page or fails | `outcome` |
 | `subscription_observed` | Hosted API confirms subscription rights; unchanged polling is suppressed | bounded `plan`, `paid`, `cancel_at_period_end` |
-| `agent_setup_result` | Agent setup settles or connection fails | `runtime`, `stage`, `outcome`, optional failure stage and diagnostic |
+| `agent_setup_result` | Agent setup settles or connection fails | `runtime`, `stage`, `outcome`, optional `failure_stage`, optional `sign_in` (`browser_mode`, `url_capture`, `url_source`, `url_capture_ms`, `launcher_error`) and `diagnostic` |
 | `agent_setup_stage` | Discovery, installation, authentication or MCP stage starts or succeeds | `runtime`, `attempt_id`, `stage`, `outcome` |
+| `agent_sign_in_browser` | Renderer opens a captured native sign-in page or user triggers a manual recovery link/copy | `runtime`, optional `attempt_id`, `action` (`auto_open` / `manual_open` / `copy_link` / `copy_command`), optional `outcome`, `elapsed_ms`, `window_blurred` |
 | `application_error` | Unexpected host, renderer, agent or native failure (5xx, crashes, unrecoverable transport loss, tool timeouts/unknown errors) | `source`, `operation`, optional `runtime`, detailed `diagnostic`, `occurrences` |
 | `application_warning` | Expected refusal or degraded continuation, such as HTTP 4xx, quota/auth/version/size-limit turn refusals, expected tool rejections (`permission_denied`, `not_found`, `edit_mismatch`, etc.), recoverable disconnects, broken user media, or unreadable legacy encodings | Same as `application_error` |
 
@@ -121,7 +122,12 @@ model/runtime version, native session/connection ID, WebSocket close code/clean 
 update version, setup stage, exact elapsed milliseconds and request/turn IDs.
 Setup attempts have unique IDs and retries point to the preceding failed attempt.
 An installation success followed by authentication failure means the executable
-was installed and verified but is not signed in.
+was installed and verified but is not signed in. For native sign-ins,
+`agent_setup_result.sign_in` records only non-PII capture metadata (`browser_mode`,
+`url_capture`, `url_source`, `url_capture_ms`, and `launcher_error`, never URLs
+or query parameters), and joins by `attempt_id` with renderer `agent_sign_in_browser`
+observations (`auto_open`, `manual_open`, `copy_link`, `copy_command`, launch
+outcome, and whether the window lost focus after opening).
 
 Diagnostics preserve original messages, error names and codes, HTTP/exit status,
 provider request IDs, causes, stack traces, React component stacks and bounded

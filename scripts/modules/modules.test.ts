@@ -103,5 +103,34 @@ test('checkModulesDirectory validates the repository modules and packModules emi
   assert.equal(cardEntries.some((name) => /^cover\./i.test(name)), false, 'cover image must not be staged into user projects');
   assert.equal(cardEntries.includes('AGENTS.md'), true);
   assert.equal(cardEntries.includes('index.html'), true);
-  assert.deepEqual(await fs.readdir(path.join(stagedChristmasCard.stagedDir, 'assets')), ['card.json']);
+  assert.deepEqual(
+    (await fs.readdir(path.join(stagedChristmasCard.stagedDir, 'assets'))).sort(),
+    ['bgm.mp3', 'card.json'],
+  );
+});
+
+test('checkModulesDirectory rejects oversized audio assets inside a module', async (t) => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'stashbase-audio-check-'));
+  t.after(() => fs.rm(root, { recursive: true, force: true }));
+  const modDir = path.join(root, 'music-demo');
+  await fs.mkdir(path.join(modDir, 'assets'), { recursive: true });
+  await fs.writeFile(
+    path.join(modDir, 'module.json'),
+    JSON.stringify({
+      id: 'music-demo',
+      name: 'Music Demo',
+      category: 'seasonal',
+      description: 'Audio validation test.',
+      about: 'Validates audio file size limits.',
+      dir: 'music-demo',
+    }),
+  );
+  await fs.writeFile(path.join(modDir, 'AGENTS.md'), '# Music Demo\n');
+  await fs.writeFile(path.join(modDir, 'assets', 'too-big.mp3'), Buffer.alloc(512 * 1024 + 1));
+
+  const checked = checkModulesDirectory(root);
+  assert.equal(
+    checked.errors.some((err) => err.includes('music-demo/assets/too-big.mp3') && err.includes('audio exceeds')),
+    true,
+  );
 });

@@ -32,6 +32,7 @@ export function registerExternalNavigation(dependencies: ExternalNavigationDepen
     if (!request.success) return failure('invalid-request', 'This link cannot be opened.');
 
     let timer: ReturnType<typeof setTimeout> | undefined;
+    let timedOut = false;
     try {
       // Revalidated immediately above: no renderer-controlled scheme reaches Electron shell.
       // The OS can stall while resolving the default browser. The request has
@@ -39,12 +40,17 @@ export function registerExternalNavigation(dependencies: ExternalNavigationDepen
       await Promise.race([
         dependencies.openExternal(request.data.url),
         new Promise<never>((_resolve, reject) => {
-          timer = setTimeout(() => reject(new Error('Browser launch timed out.')), 10_000);
+          timer = setTimeout(() => {
+            timedOut = true;
+            reject(new Error('Browser launch timed out.'));
+          }, 10_000);
         }),
       ]);
       return externalNavigationResponseSchema.parse({ ok: true });
     } catch {
-      return failure('unavailable', 'The system browser could not open this link.');
+      return timedOut
+        ? failure('timeout', 'The system browser took too long to open this link.')
+        : failure('unavailable', 'The system browser could not open this link.');
     } finally {
       clearTimeout(timer);
     }

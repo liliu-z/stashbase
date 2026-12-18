@@ -316,10 +316,20 @@ async function runAgyLoginSubcommand(
   let exited = false;
   let detail = '';
   let page: string | undefined;
+  const loginStartedAt = Date.now();
+  options.onSignInTelemetry?.({ browser_mode: 'cli_default', url_capture: 'none' });
   const capture = (line: string) => {
     if (!page && !bounded.aborted) {
       page = authorizationPage(line);
-      if (page) options.onSignInUrl?.(page);
+      if (page) {
+        options.onSignInTelemetry?.({
+          browser_mode: 'cli_default',
+          url_capture: 'complete',
+          url_source: 'stdout',
+          url_capture_ms: Math.max(0, Date.now() - loginStartedAt),
+        });
+        options.onSignInUrl?.(page);
+      }
     }
     detail = loginOutputDetail(`${detail} ${line}`);
   };
@@ -480,14 +490,23 @@ export async function loginToAntigravity(
       (error: Error) => error)
     .finally(() => { exited = true; });
 
-  const recordPage = (line: string) => {
+  const acpLoginStartedAt = Date.now();
+  const recordPage = (line: string, source: 'stdout' | 'log') => {
     if (requesting && !page && !bounded.aborted) {
       page = authorizationPage(line);
-      if (page) options.onSignInUrl?.(page);
+      if (page) {
+        options.onSignInTelemetry?.({
+          browser_mode: 'cli_default',
+          url_capture: 'complete',
+          url_source: source,
+          url_capture_ms: Math.max(0, Date.now() - acpLoginStartedAt),
+        });
+        options.onSignInUrl?.(page);
+      }
     }
   };
   const capture = (line: string) => {
-    recordPage(line);
+    recordPage(line, 'stdout');
     detail = loginOutputDetail(`${detail} ${line}`);
   };
   const startLogPoll = () => {
@@ -499,7 +518,7 @@ export async function loginToAntigravity(
         const content = await fs.readFile(logFile, 'utf8');
         const lines = content.split(/\r?\n/);
         for (let i = scannedLines; i < lines.length; i++) {
-          recordPage(lines[i]!);
+          recordPage(lines[i]!, 'log');
           if (page) return;
         }
         scannedLines = Math.max(0, lines.length - 1);
@@ -549,6 +568,7 @@ export async function loginToAntigravity(
       }
       clearTimeout(handshake);
       requesting = true;
+      options.onSignInTelemetry?.({ browser_mode: 'cli_default', url_capture: 'none' });
       options.onSignInStarted?.(method === 'oauth-business' ? true : undefined);
       startLogPoll();
       request(2, 'authenticate', { methodId: method });

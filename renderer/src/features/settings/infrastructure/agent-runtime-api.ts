@@ -20,6 +20,7 @@ import type {
   AgentAllowance,
 } from '@/features/settings/domain/agent-catalog';
 import type { BillingPlan, BillingStatus } from '@/features/settings/domain/billing';
+import type { AgentSignInBrowserController } from '@/platform/agent-sign-in-browser';
 import {
   hasPendingCatalogMetadata,
   parseRunningBootstrapWire,
@@ -244,15 +245,24 @@ const RUNTIME_OPTIONS = {
   failureSchema: agentRuntimeFailureSchema,
 } as const;
 
-export function createAgentRuntimeAdapter(client: HttpClient): AgentRuntimePort {
+export function createAgentRuntimeAdapter(
+  client: HttpClient,
+  signInBrowser?: Pick<
+    AgentSignInBrowserController,
+    'loginBody' | 'observeLoginResponse' | 'cancelRuntime'
+  >,
+): AgentRuntimePort {
   return {
     async listAgents(signal) {
       return toAgentCatalog(await fetchAgentCatalogWire(client, RUNTIME_OPTIONS, signal, 'setup'));
     },
     async prepareAgent(id, action, signal, options) {
-      return toAgentCatalog(
-        await postAgentActionWire(client, RUNTIME_OPTIONS, id, action, signal, options),
-      );
+      const body =
+        action === 'login' && signInBrowser ? signInBrowser.loginBody(id, options) : options;
+      const wire = await postAgentActionWire(client, RUNTIME_OPTIONS, id, action, signal, body);
+      if (action === 'login') signInBrowser?.observeLoginResponse(id, wire.clis);
+      else if (action === 'stop') signInBrowser?.cancelRuntime(id);
+      return toAgentCatalog(wire);
     },
     updateDebug(patch, signal) {
       return catalog(client, '/api/terminal/debug', signal, {

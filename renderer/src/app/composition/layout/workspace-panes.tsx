@@ -199,6 +199,7 @@ export function WorkspacePanes({
           onOpenAgentSettings={() => settings.openSettings('agents')}
           onOpenAppSettings={() => settings.openSettings('general')}
           onOpenExternal={openExternal}
+          signInBrowser={dependencies.signInBrowser}
           loadSourceImage={loadSourceImage}
           onOpenSource={openAgentSource}
           onReprocess={onReprocess}

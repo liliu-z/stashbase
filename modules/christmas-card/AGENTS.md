@@ -4,9 +4,9 @@ A simple, animated 9:16 Christmas card project. Keep every interaction light, wa
 
 ## Files
 
-* **Live card**: [christmas-card/index.html](christmas-card/index.html) plays the 9:16 particle Christmas tree animation, loads its text and color theme from [christmas-card/assets/card.json](christmas-card/assets/card.json), and has a **Save MP4** button that saves a 9:16 `.mp4` video directly into `christmas-card/cards/`.
-* **Card data**: [christmas-card/assets/card.json](christmas-card/assets/card.json) holds `to`, `greeting`, `message`, `from`, and `theme` (`winter-pine`, `classic-crimson`, `cozy-parchment`, or `midnight-gold`).
-* **Video export script**: [christmas-card/scripts/export-video.js](christmas-card/scripts/export-video.js) renders the current card into a phone-ready 720×1280 H.264 `.mp4` inside `christmas-card/cards/` in ~1–2 seconds.
+* **Live card**: [christmas-card/index.html](christmas-card/index.html) plays the 9:16 particle Christmas tree animation with *We Wish You a Merry Christmas* background music ([christmas-card/assets/bgm.mp3](christmas-card/assets/bgm.mp3)), loads its text, color theme, and music toggle from [christmas-card/assets/card.json](christmas-card/assets/card.json), and has a **Save MP4** button that saves a 9:16 `.mp4` video (with music when unmuted) directly into `christmas-card/cards/`.
+* **Card data**: [christmas-card/assets/card.json](christmas-card/assets/card.json) holds `to`, `greeting`, `message`, `from`, `theme` (`winter-pine`, `classic-crimson`, `cozy-parchment`, or `midnight-gold`), and `music` (`true` by default).
+* **Video export script**: [christmas-card/scripts/export-video.js](christmas-card/scripts/export-video.js) renders the current card into a phone-ready 720×1280 H.264 + AAC `.mp4` with background music inside `christmas-card/cards/` in ~1–2 seconds.
 * **Saved videos**: [christmas-card/cards/](christmas-card/cards/) stores exported 9:16 `.mp4` videos ready to share on phones.
 
 ## Workflows

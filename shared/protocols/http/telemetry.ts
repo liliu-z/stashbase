@@ -94,6 +94,43 @@ const formatCounts = z.object({ succeeded: nonNegInt, failed: nonNegInt }).stric
 
 const accountLoginMethodSchema = z.enum(['google', 'email']);
 const accountLoginResultReasonSchema = z.enum(['user_cancelled', 'superseded', 'timeout']);
+const agentSignInBrowserModeSchema = z.enum([
+  'client_handoff',
+  'launcher_script',
+  'user_browser_env',
+  'cli_default',
+]);
+const agentSignInUrlCaptureSchema = z.enum([
+  'none',
+  'complete',
+  'truncated',
+  'opaque',
+  'invalid',
+]);
+const agentSignInSummarySchema = z.object({
+  browser_mode: agentSignInBrowserModeSchema,
+  url_capture: agentSignInUrlCaptureSchema,
+  url_source: z.enum(['launcher', 'stdout', 'log']).optional(),
+  url_capture_ms: z.number().nonnegative().optional(),
+  launcher_error: z.boolean().optional(),
+}).strict();
+export type AgentSignInSummary = z.infer<typeof agentSignInSummarySchema>;
+
+const agentSignInBrowserActionSchema = z.enum([
+  'auto_open',
+  'manual_open',
+  'copy_link',
+  'copy_command',
+]);
+const agentSignInBrowserOutcomeSchema = z.enum([
+  'ok',
+  'failed',
+  'timeout',
+  'unauthorized',
+  'invalid_request',
+  'unavailable',
+]);
+
 const outcome = z.enum(['success', 'failed', 'cancelled', 'blocked']);
 const requestSize = {
   request_bytes: z.number().int().positive(),
@@ -425,7 +462,18 @@ export const telemetryEventSchema = z.discriminatedUnion('event', [
     stage: z.enum(['prepare', 'login', 'update', 'connect']), outcome,
     ...correlation,
     failure_stage: z.enum(['discovery', 'installation', 'authentication', 'mcp']).optional(),
+    sign_in: agentSignInSummarySchema.optional(),
     diagnostic: diagnostic.optional(),
+  }).strict(),
+  z.object({
+    event: z.literal('agent_sign_in_browser'),
+    runtime,
+    attempt_id: z.string().uuid().optional(),
+    action: agentSignInBrowserActionSchema,
+    outcome: agentSignInBrowserOutcomeSchema.optional(),
+    elapsed_ms: z.number().nonnegative().optional(),
+    window_blurred: z.boolean().optional(),
+    ...correlation,
   }).strict(),
   z.object({ event: z.literal('agent_connection_closed'), runtime, turn_id: z.string().uuid().optional(), ...correlation }).strict(),
   z.object({ event: z.literal('agent_runtime_start_result'), runtime, turn_id: z.string().uuid().optional(),
@@ -463,7 +511,7 @@ export type TelemetryEvent = z.infer<typeof telemetryEventSchema>;
 /** Authentication, billing and persisted writes are host facts. Renderers
  * cannot manufacture identity links or account/conversion outcomes. */
 export const rendererTelemetryEventSchema = telemetryEventSchema.refine((value) =>
-  (['app_opened', 'app_active', 'document_engaged', 'agent_turn_started', 'agent_turn_finished', 'account_sign_in_prompt'].includes(value.event)
+  (['app_opened', 'app_active', 'document_engaged', 'agent_turn_started', 'agent_turn_finished', 'account_sign_in_prompt', 'agent_sign_in_browser'].includes(value.event)
     || (value.event === 'project_folder_scope' && (value.stage === 'dialog' || value.stage === 'loading')))
   && !('tool_summary' in value && value.tool_summary !== undefined)
   && (!('source' in value) || value.source === undefined || value.source === 'renderer'));

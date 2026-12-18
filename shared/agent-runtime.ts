@@ -37,6 +37,10 @@ export type AgentBootstrapRetryAction = AgentBootstrapAction | 'reset-provider';
 export interface AgentSignInAttempt {
   id: string;
   enterprise?: true;
+  /** True when the host captured the sign-in URL without launching a browser
+   *  from a hidden child process, expecting the desktop shell to open it via
+   *  `shell.openExternal` once per attempt. */
+  clientOpensBrowser?: true;
 }
 
 export interface AgentBootstrapFailure {

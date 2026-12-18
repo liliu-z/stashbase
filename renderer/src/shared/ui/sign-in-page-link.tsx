@@ -31,10 +31,12 @@ export function SignInPageLink({
   className,
   url,
   onOpen,
+  onCopy,
 }: {
   className?: string;
   url: string;
   onOpen(url: string): void;
+  onCopy?: (() => void) | undefined;
 }) {
   const { copied, copy } = useClipboardCopy(url);
   return (
@@ -44,7 +46,14 @@ export function SignInPageLink({
         Open sign-in page
       </button>
       {' · '}
-      <button className={INLINE_ACTION_CLASS} onClick={copy} type="button">
+      <button
+        className={INLINE_ACTION_CLASS}
+        onClick={() => {
+          copy();
+          onCopy?.();
+        }}
+        type="button"
+      >
         {copied ? 'Copied' : 'Copy link'}
       </button>
     </p>
@@ -58,10 +67,12 @@ export function SignInTerminalFallback({
   className,
   command,
   delayMs = TERMINAL_FALLBACK_DELAY_MS,
+  onCopy,
 }: {
   className?: string;
   command: string;
   delayMs?: number;
+  onCopy?: (() => void) | undefined;
 }) {
   const visible = useDelayedReveal(command, delayMs);
   const { copied, copy } = useClipboardCopy(command);
@@ -70,7 +81,14 @@ export function SignInTerminalFallback({
     <p className={cn('text-caption text-muted-foreground', className)}>
       Still waiting? Run <code className="font-mono text-foreground">{command}</code> in your
       terminal — StashBase will detect sign-in automatically.{' '}
-      <button className={INLINE_ACTION_CLASS} onClick={copy} type="button">
+      <button
+        className={INLINE_ACTION_CLASS}
+        onClick={() => {
+          copy();
+          onCopy?.();
+        }}
+        type="button"
+      >
         {copied ? 'Copied' : 'Copy command'}
       </button>
     </p>
