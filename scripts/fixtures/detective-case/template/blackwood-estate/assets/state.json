@@ -1,0 +1,18 @@
+{
+  "version": 1,
+  "started": false,
+  "activeAct": 0,
+  "freeMode": false,
+  "reputation": 100,
+  "bounty": 0,
+  "sealCode": "",
+  "acts": {
+    "1": { "status": "pending", "attempts": 0 },
+    "2": { "status": "pending", "attempts": 0 },
+    "3": { "status": "pending", "attempts": 0 },
+    "4": { "status": "pending", "attempts": 0 },
+    "5": { "status": "pending", "attempts": 0 }
+  },
+  "badges": [],
+  "bugs": []
+}
