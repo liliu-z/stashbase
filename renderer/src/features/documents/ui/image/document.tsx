@@ -1,3 +1,7 @@
+/**
+ * Documents image viewer with zoom, lightbox preview, and ephemeral worker-based
+ * decoding for HEIC photos while keeping the original source untouched.
+ */
 import { Expand, Maximize2, Minus, Plus } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 
@@ -7,23 +11,85 @@ import {
   ViewerToolbarButton,
   ViewerToolbarValue,
 } from '@/components/ui/viewer-toolbar';
+import {
+  documentFailure,
+  HEIC_IMAGE_MESSAGES,
+} from '@/features/documents/application/failure-messages';
 import type { DocumentAsset } from '@/features/documents/application/ports';
+import { isHeicSourceName } from '@/features/documents/domain/document-format';
 import { AssetStatus } from '@/features/documents/ui/source/status';
 import { MAX_IMAGE_SCALE, MIN_IMAGE_SCALE } from '@/shared/utils/image-scale';
 
 import { useImageScale } from './use-image-scale';
 
-export function ImageDocument({ name, resource }: { name: string; resource: DocumentAsset }) {
+export function ImageDocument({
+  decodeHeic,
+  name,
+  resource,
+}: {
+  decodeHeic?: ((url: string, signal: AbortSignal) => Promise<Blob>) | undefined;
+  name: string;
+  resource: DocumentAsset;
+}) {
+  const heic = isHeicSourceName(name, resource.url);
   const [prevVersion, setPrevVersion] = useState(resource.version);
   const [natural, setNatural] = useState<{ height: number; width: number } | null>(null);
   const [lightboxOpen, setLightboxOpen] = useState(false);
   const [loadFailed, setLoadFailed] = useState(false);
+  const [retryToken, setRetryToken] = useState(0);
+  const [heicResult, setHeicResult] = useState<{
+    errorDetail?: string | undefined;
+    forKey: string;
+    status: 'error' | 'ready';
+    url?: string | undefined;
+  } | null>(null);
   if (prevVersion !== resource.version) {
     setPrevVersion(resource.version);
     setNatural(null);
     setLoadFailed(false);
     setLightboxOpen(false);
   }
+  const heicKey = `${resource.version}:${resource.url}:${retryToken}`;
+  useEffect(() => {
+    if (!heic || !decodeHeic) return;
+    const controller = new AbortController();
+    let objectUrl: string | undefined;
+    void decodeHeic(resource.url, controller.signal).then(
+      (blob) => {
+        if (controller.signal.aborted) return;
+        objectUrl = URL.createObjectURL(blob);
+        setHeicResult({ forKey: heicKey, status: 'ready', url: objectUrl });
+      },
+      (error: unknown) => {
+        if (controller.signal.aborted) return;
+        setHeicResult({
+          errorDetail: documentFailure(error, 'HeicImageError', HEIC_IMAGE_MESSAGES).message,
+          forKey: heicKey,
+          status: 'error',
+        });
+      },
+    );
+    return () => {
+      controller.abort();
+      if (objectUrl) URL.revokeObjectURL(objectUrl);
+    };
+  }, [decodeHeic, heic, heicKey, resource.url]);
+
+  const activeHeic = heic && heicResult?.forKey === heicKey ? heicResult : null;
+  const heicPending = heic && Boolean(decodeHeic) && activeHeic === null && !loadFailed;
+  const heicFailed = heic && (!decodeHeic || activeHeic?.status === 'error');
+  const displayUrl = heic
+    ? activeHeic?.status === 'ready'
+      ? activeHeic.url
+      : undefined
+    : resource.url;
+  const failed = loadFailed || heicFailed;
+  const failureDetail = loadFailed
+    ? 'The image may have moved, changed, or become unavailable.'
+    : !decodeHeic
+      ? HEIC_IMAGE_MESSAGES.unavailable
+      : activeHeic?.errorDetail;
+
   const viewportRef = useRef<HTMLDivElement>(null);
   const image = useImageScale(viewportRef, natural, resource.version);
 
@@ -77,13 +143,18 @@ export function ImageDocument({ name, resource }: { name: string; resource: Docu
         </ViewerToolbarButton>
       </ViewerToolbar>
       <div className="min-h-0 flex-1 overflow-auto" data-document-scroller ref={viewportRef}>
-        {loadFailed ? (
+        {failed ? (
           <AssetStatus
-            detail="The image may have moved, changed, or become unavailable."
+            detail={failureDetail}
             failed
             name={name}
-            retry={() => setLoadFailed(false)}
+            retry={() => {
+              setLoadFailed(false);
+              if (heic) setRetryToken((count) => count + 1);
+            }}
           />
+        ) : heicPending || !displayUrl ? (
+          <AssetStatus name={name} />
         ) : (
           <div className="flex min-h-full w-max min-w-full items-center justify-center px-6 pt-16 pb-6">
             <img
@@ -97,18 +168,18 @@ export function ImageDocument({ name, resource }: { name: string; resource: Docu
                   width: event.currentTarget.naturalWidth,
                 })
               }
-              src={resource.url}
+              src={displayUrl}
               style={width ? { width } : undefined}
             />
           </div>
         )}
       </div>
-      {!loadFailed && (
+      {!failed && displayUrl && (
         <ImageLightbox
           alt={name}
           onOpenChange={setLightboxOpen}
           open={lightboxOpen}
-          src={resource.url}
+          src={displayUrl}
         />
       )}
     </div>

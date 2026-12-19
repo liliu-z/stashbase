@@ -576,7 +576,7 @@ test('automatic folder discovery and queueing skip standalone image files', asyn
     fs.rmSync(root, { recursive: true, force: true });
   });
 
-  const images = ['photo.png', 'scan.jpg', 'shot.jpeg', 'banner.webp'].map((name) => {
+  const images = ['photo.png', 'scan.jpg', 'shot.jpeg', 'banner.webp', 'photo.heic'].map((name) => {
     const abs = path.join(root, name);
     fs.writeFileSync(abs, 'fake image bytes');
     return abs;

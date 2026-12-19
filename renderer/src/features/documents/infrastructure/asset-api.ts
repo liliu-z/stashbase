@@ -7,6 +7,7 @@ import { externalFileToken } from '@/shared/domain/external-source';
 import { encodePathSegments } from '@/shared/utils/file-path';
 
 import { externalAssetPath, externalFileRoute } from './external-file-api';
+import { createHeicPreviewDecoder } from './heic-preview-api';
 
 function assetPath(prefix: '/asset', folderPath: string, entryPath: string): string {
   const folder = encodeURIComponent(encodeURIComponent(folderPath));
@@ -16,6 +17,7 @@ function assetPath(prefix: '/asset', folderPath: string, entryPath: string): str
 export function createDocumentAssetAdapter(
   client: HttpClient,
   serverOrigin: string,
+  decodeHeicImage = createHeicPreviewDecoder({ reportError: client.reportError }),
 ): DocumentAssetPort {
   const origin = new URL(serverOrigin);
   // The version lives in a response header, so the success body is the
@@ -49,6 +51,7 @@ export function createDocumentAssetAdapter(
     return { version, ...(encoding ? { encoding } : {}) };
   };
   return {
+    decodeHeicImage,
     async load(source, signal) {
       const token = externalFileToken(source);
       if (token) {

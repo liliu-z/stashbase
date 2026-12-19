@@ -17,6 +17,7 @@ export const ASSET_MIME_TYPES: Record<string, string> = {
   '.jpeg': 'image/jpeg',
   '.gif': 'image/gif',
   '.webp': 'image/webp',
+  '.heic': 'image/heic',
   '.svg': 'image/svg+xml',
   '.css': 'text/css',
   '.js': 'application/javascript',

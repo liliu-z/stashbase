@@ -72,3 +72,15 @@ test('original media assets retain Range playback without conversion routes', as
   assert.equal(response.headers.get('content-type'), 'video/mp4');
   assert.equal(await response.text(), '234');
 });
+
+test('HEIC assets are served verbatim as image/heic without modifying source bytes', async (t) => {
+  const { root, origin } = await harness(t);
+  const rawBytes = Buffer.from([0x00, 0x00, 0x00, 0x18, 0x66, 0x74, 0x79, 0x70, 0x68, 0x65, 0x69, 0x63]);
+  fs.writeFileSync(path.join(root, 'whiteboard.heic'), rawBytes);
+  const response = await fetch(`${origin}/asset/whiteboard.heic`);
+  assert.equal(response.status, 200);
+  assert.equal(response.headers.get('content-type'), 'image/heic');
+  const received = Buffer.from(await response.arrayBuffer());
+  assert.deepEqual(received, rawBytes);
+  assert.deepEqual(fs.readFileSync(path.join(root, 'whiteboard.heic')), rawBytes);
+});

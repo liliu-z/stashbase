@@ -26,3 +26,13 @@ export function documentEncodingLabel(encoding: string): string {
     .replace(/^windows/u, 'Windows')
     .replace(/^(iso|koi|gb|euc|big|shift|utf)/u, (prefix) => prefix.toUpperCase());
 }
+
+export function isHeicSourceName(name: string, url?: string): boolean {
+  if (/\.heic$/iu.test(name.trim())) return true;
+  if (!url) return false;
+  try {
+    return /\.heic$/iu.test(new URL(url, 'http://localhost').pathname);
+  } catch {
+    return false;
+  }
+}
