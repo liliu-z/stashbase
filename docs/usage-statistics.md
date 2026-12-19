@@ -149,13 +149,24 @@ observation retains protocol metadata only, not replies, tool arguments or
 prompts. Missing provider explanations remain missing; request IDs support
 follow-up investigation rather than implying a known root cause.
 
-The renderer and native scheduled-task HTTP client generate a random UUID before
+The renderer (including multipart attachment and file-import requests) and native scheduled-task HTTP client generate a random UUID before
 each request in `x-stashbase-request-id`. The host accepts a valid UUID or replaces
 it, returns it as `x-request-id`, and uses it in its diagnostics. A timeout before
 response headers can therefore retain the same ID as a host observation. Native
 scheduled-task failures retain it in `diagnostic.request_id`; renderer failures
 also expose it as the event's `request_id`. This identity grants no access and is
 not a replay or deduplication key. Requests are not retried by these diagnostics.
+
+Multipart `attachment` and `upload` failures also attach bounded batch metadata
+in `context`: `file_count`, `total_bytes`, `max_file_bytes`, `zero_byte_files`,
+deduplicated lowercased `file_extensions` (at most 10, never filenames or paths),
+deduplicated `file_mime_types` (at most 10), `elapsed_ms`, and entry `action`.
+After a transport failure, the renderer probes a 1-byte slice of up to 25 files
+to record `unreadable_files` and a bounded `unreadable_error`, classifying
+unreadable local handles (`file_unreadable`) and client-side attachment limit
+refusals (`file_too_large`, `batch_too_large`, `too_many_files`) as
+`application_warning` while keeping readable transport drops (`fetch_failed`) as
+`application_error` (except during OS suspend windows).
 
 `http_request_lifecycle` is an observation, not an application failure or an
 activity event. `pending` means a correlated JSON request has remained open for

@@ -9,9 +9,14 @@ import {
   type UploadResult,
 } from '@/features/workspace/application/ports';
 import type { ErrorReporter } from '@/platform/error-reporting';
-/** HTTP adapter for project file/folder imports: multipart upload, naming
- *  conflict preflight, and desktop local-path inspection and disk copy. */
 import { classifyResponse } from '@/platform/http/classify';
+import {
+  multipartRequestHeaders,
+  probeUnreadableFiles,
+  summarizeUploadFiles,
+} from '@/platform/http/multipart-diagnostics';
+import { HTTP_REQUEST_ID_HEADER } from '@/protocols/http/request-diagnostics';
+import { errorDiagnostic } from '@/protocols/http/telemetry';
 
 type Fetch = (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;
 
@@ -71,17 +76,29 @@ export function createUploadAdapter(
     signal: AbortSignal,
     label: string,
   ): Promise<T> {
+    const requestId = crypto.randomUUID();
+    const startedAt = performance.now();
     let response: Response;
     try {
       response = await fetchRequest(url, {
         body: JSON.stringify(payload),
-        headers: { 'content-type': 'application/json' },
+        headers: {
+          [HTTP_REQUEST_ID_HEADER]: requestId,
+          accept: 'application/json',
+          'content-type': 'application/json',
+        },
         method: 'POST',
         signal,
       });
     } catch (error) {
       if (signal.aborted) throw error;
-      reportError?.(error, 'upload', { action: label });
+      reportError?.({ ...errorDiagnostic(error), request_id: requestId }, 'upload', {
+        action: label,
+        elapsed_ms: Math.max(0, Math.round(performance.now() - startedAt)),
+        method: 'POST',
+        reason: 'fetch_failed',
+        route: url.pathname,
+      });
       throw new FilesError('outcome-unknown', 'The import could not reach StashBase.', {
         cause: error,
       });
@@ -148,12 +165,34 @@ export function createUploadAdapter(
         form.append('files', new File([file.blob], file.name, { type: file.blob.type }));
         form.append('paths', file.name);
       }
+      const summary = summarizeUploadFiles(
+        files.map((file) => ({ name: file.name, size: file.blob.size, type: file.blob.type })),
+      );
+      const requestId = crypto.randomUUID();
+      const startedAt = performance.now();
       let response: Response;
       try {
-        response = await fetchRequest(target, { body: form, method: 'POST', signal });
+        response = await fetchRequest(target, {
+          body: form,
+          headers: multipartRequestHeaders(requestId),
+          method: 'POST',
+          signal,
+        });
       } catch (error) {
         if (signal.aborted) throw error;
-        reportError?.(error, 'upload');
+        const elapsedMs = Math.max(0, Math.round(performance.now() - startedAt));
+        const probe = await probeUnreadableFiles(files.map((file) => file.blob));
+        const unreadable = probe.unreadable_files > 0;
+        reportError?.({ ...errorDiagnostic(error), request_id: requestId }, 'upload', {
+          ...summary,
+          ...probe,
+          action: 'multipart-upload',
+          elapsed_ms: elapsedMs,
+          method: 'POST',
+          reason: unreadable ? 'file_unreadable' : 'fetch_failed',
+          route: '/api/upload',
+          ...(unreadable ? { severity: 'warning' as const } : {}),
+        });
         throw new FilesError('outcome-unknown', 'The upload could not reach StashBase.', {
           cause: error,
         });
@@ -170,7 +209,21 @@ export function createUploadAdapter(
       try {
         return settledPaths(body, files.length);
       } catch (error) {
-        reportError?.(error, 'upload');
+        reportError?.(
+          {
+            ...errorDiagnostic(error),
+            request_id: response.headers.get('x-request-id') ?? requestId,
+          },
+          'upload',
+          {
+            ...summary,
+            action: 'multipart-upload',
+            elapsed_ms: Math.max(0, Math.round(performance.now() - startedAt)),
+            method: 'POST',
+            reason: 'invalid_response',
+            route: '/api/upload',
+          },
+        );
         throw error;
       }
     },

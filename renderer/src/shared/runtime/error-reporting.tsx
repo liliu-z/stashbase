@@ -10,6 +10,14 @@ export type ErrorReporter = (
     route?: string;
     reason?: string;
     elapsed_ms?: number;
+    file_count?: number;
+    total_bytes?: number;
+    max_file_bytes?: number;
+    zero_byte_files?: number;
+    file_extensions?: string[];
+    file_mime_types?: string[];
+    unreadable_files?: number;
+    unreadable_error?: string;
     turn_id?: string | undefined;
     connection_id?: string;
     close_code?: number;

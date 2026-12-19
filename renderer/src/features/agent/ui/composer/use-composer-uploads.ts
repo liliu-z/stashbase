@@ -39,7 +39,7 @@ export function useComposerUploads(
       if (known) session.addContext(known);
       else fresh.push(file);
     }
-    if (fresh.length > 0) void session.attachFiles(fresh);
+    if (fresh.length > 0) void session.attachFiles(fresh, 'composer');
   };
   return { syncUploads, uploads };
 }

@@ -42,6 +42,7 @@ import { useRenameConversation } from '@/features/agent/hooks/use-conversation-h
 import { usePromptShortcuts } from '@/features/agent/hooks/use-prompt-shortcuts';
 import { cn } from '@/lib/utils';
 import { useStickToBottom } from '@/shared/runtime/use-stick-to-bottom';
+import { extractDroppedRegularFiles } from '@/shared/utils/dropped-files';
 import { dragCarriesSource, readSourceDrag } from '@/shared/utils/source-drag';
 
 import { AgentAccessDialog } from './access-dialog';
@@ -313,10 +314,10 @@ function ChatWorkspace({
       return;
     }
     if (!selectedAgent.abilities.attachments) return;
-    const files = Array.from(event.dataTransfer?.files ?? []);
-    if (files.length === 0) return;
+    const { files, skippedDirectories } = extractDroppedRegularFiles(event.dataTransfer);
+    if (files.length === 0 && skippedDirectories === 0) return;
     event.preventDefault();
-    void active.attachFiles(files);
+    if (files.length > 0) void active.attachFiles(files, 'drop_chat');
   };
 
   return (

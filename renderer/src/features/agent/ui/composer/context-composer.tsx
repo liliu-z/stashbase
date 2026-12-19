@@ -282,7 +282,7 @@ export function AgentContextComposer({
     const files = Array.from(event.clipboardData?.files ?? []);
     if (files.length === 0) return;
     event.preventDefault();
-    void session.attachFiles(files);
+    void session.attachFiles(files, 'paste');
   };
 
   const canSteerQueued = (item: QueuedMessage): boolean => {

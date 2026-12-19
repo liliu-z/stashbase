@@ -5,7 +5,11 @@
  *  the meantime. A stale completion is dropped, never applied to the folder
  *  the user is now looking at. */
 import { agentFailure, failureKind } from '@/features/agent/application/failure-messages';
-import { AgentContextError, type AgentContextPort } from '@/features/agent/application/ports';
+import {
+  AgentContextError,
+  type AgentAttachmentSource,
+  type AgentContextPort,
+} from '@/features/agent/application/ports';
 import type {
   AgentPromptLedger,
   PendingPrompt,
@@ -100,7 +104,7 @@ export interface AgentPromptDispatcher {
   /** Sends the follow-ups held for a turn that has now started, or returns
    *  them to the queue when the prompt that was to start it did not. */
   settleHeld(): void;
-  attach(files: File[]): Promise<void>;
+  attach(files: File[], source?: AgentAttachmentSource): Promise<void>;
   cancel(): void;
 }
 
@@ -379,11 +383,11 @@ export function createPromptDispatcher({
       }
     },
 
-    async attach(files) {
+    async attach(files, source) {
       if (disposed() || files.length === 0) return;
       let outcomes;
       try {
-        outcomes = await contextPort.upload(files, signal, state().scope.path);
+        outcomes = await contextPort.upload(files, signal, state().scope.path, source);
       } catch (error) {
         if (disposed()) return;
         refuse(agentFailure(error).message);

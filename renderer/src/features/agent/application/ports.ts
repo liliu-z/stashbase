@@ -106,6 +106,8 @@ export interface AgentUploadOutcome {
   readonly path?: string | undefined;
 }
 
+export type AgentAttachmentSource = 'composer' | 'drop_chat' | 'paste';
+
 export interface AgentContextPort {
   /** Resolves one project source to what the Agent should read. A missing
    *  file is `not-found`; a format the Agent cannot read is `unsupported`. */
@@ -116,7 +118,12 @@ export interface AgentContextPort {
   ): Promise<ResolvedContextFile>;
   /** Uploads transient files outside every project folder; outcomes follow
    *  request order. */
-  upload(files: File[], signal: AbortSignal, folderPath: string): Promise<AgentUploadOutcome[]>;
+  upload(
+    files: File[],
+    signal: AbortSignal,
+    folderPath: string,
+    source?: AgentAttachmentSource,
+  ): Promise<AgentUploadOutcome[]>;
 }
 
 /** Explicit choices only: opening history and catalog readiness never write this. */

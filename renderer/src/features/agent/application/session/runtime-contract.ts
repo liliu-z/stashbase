@@ -5,6 +5,7 @@
 import type { StoreApi } from 'zustand/vanilla';
 
 import type {
+  AgentAttachmentSource,
   AgentContextPort,
   AgentReconnectScheduler,
   AgentSessionPort,
@@ -77,7 +78,7 @@ export interface AgentSessionRuntime {
   /** Asks the composer to take focus, or with false records that it did. */
   requestComposerFocus(requested?: boolean): void;
   /** Uploads transient files and binds each successful one to the draft. */
-  attachFiles(files: File[]): Promise<void>;
+  attachFiles(files: File[], source?: AgentAttachmentSource): Promise<void>;
   /** The File behind an upload bound in this session, for thumbnails. */
   fileForTransient(path: string): File | undefined;
   /** Validates and resolves the bound context, then sends the prompt. A

@@ -32,9 +32,13 @@ const agentAttachOutcomeSchema = z
   })
   .strict();
 
+export const MAX_ATTACH_FILE_BYTES = 64 * 1024 * 1024;
+export const MAX_ATTACH_FILES = 50;
+export const MAX_ATTACH_BATCH_BYTES = 256 * 1024 * 1024;
+
 /** `POST /api/agent/attach` — multipart files plus their explicit registered
  * project `folder`; transient uploads are written outside every project
  *  folder, answered in request order. */
 export const agentAttachResponseSchema = z
-  .object({ files: z.array(agentAttachOutcomeSchema).max(50) })
+  .object({ files: z.array(agentAttachOutcomeSchema).max(MAX_ATTACH_FILES) })
   .strict();
