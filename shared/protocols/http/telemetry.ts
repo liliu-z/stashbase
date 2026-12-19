@@ -29,6 +29,7 @@ const agentPermissionDecisionSchema = z.enum([
 ]);
 const agentPermissionReasonSchema = z.enum([
   'protected_dir', 'sensitive_read', 'outside_project', 'command', 'network', 'write', 'mcp_tool', 'unsupported_elicitation', 'other',
+  'shell_destructive', 'shell_sensitive', 'shell_privilege', 'shell_network', 'shell_package', 'shell_protected_dir',
 ]);
 const agentTurnFrictionKindSchema = z.enum([
   'turn_retry', 'model_fallback', 'native_read_redirect', 'unsupported_protocol_call', 'user_input_unsupported', 'steer_deferred',
@@ -171,6 +172,14 @@ export const diagnosticContextSchema = z.object({
   attempt_id: z.string().uuid().optional(), retry_of: z.string().uuid().optional(),
   target_version: z.string().max(100).optional(), process: z.string().max(100).optional(),
   reason: z.string().max(500).optional(), elapsed_ms: z.number().nonnegative().optional(),
+  file_count: z.number().int().nonnegative().optional(),
+  total_bytes: z.number().int().nonnegative().optional(),
+  max_file_bytes: z.number().int().nonnegative().optional(),
+  zero_byte_files: z.number().int().nonnegative().optional(),
+  file_extensions: z.array(z.string().max(32)).max(10).optional(),
+  file_mime_types: z.array(z.string().max(100)).max(10).optional(),
+  unreadable_files: z.number().int().nonnegative().optional(),
+  unreadable_error: z.string().max(200).optional(),
   occurred_at: z.string().datetime().optional(), app_version: z.string().max(100).optional(),
   clock_skew_seconds: z.number().int().optional(),
 }).strict();
@@ -179,11 +188,20 @@ export type DiagnosticContext = z.infer<typeof diagnosticContextSchema>;
 export function boundedDiagnosticContext(input: unknown): unknown {
   if (!input || typeof input !== 'object' || Array.isArray(input)) return input;
   const limits: Record<string, number> = { method: 16, route: 500, action: 200, stage: 100,
-    socket_error_code: 160, model: 200, runtime_version: 100, tool_call_id: 512, native_session_id: 512, target_version: 100, process: 100, reason: 500, app_version: 100 };
-  return Object.fromEntries(Object.entries(input).map(([key, value]) => [key,
-    typeof value === 'string' && limits[key] ? diagnosticText(value, limits[key])
-      : key === 'pending_rpc_methods' && Array.isArray(value)
-        ? value.slice(0, 20).map(method => typeof method === 'string' ? diagnosticText(method, 100) : method) : value]));
+    socket_error_code: 160, model: 200, runtime_version: 100, tool_call_id: 512, native_session_id: 512, target_version: 100, process: 100, reason: 500, unreadable_error: 200, app_version: 100 };
+  const listLimits: Record<string, { maxItems: number; maxLength: number }> = {
+    pending_rpc_methods: { maxItems: 20, maxLength: 100 },
+    file_extensions: { maxItems: 10, maxLength: 32 },
+    file_mime_types: { maxItems: 10, maxLength: 100 },
+  };
+  return Object.fromEntries(Object.entries(input).map(([key, value]) => {
+    if (typeof value === 'string' && limits[key]) return [key, diagnosticText(value, limits[key])];
+    const listLimit = listLimits[key];
+    if (listLimit && Array.isArray(value)) {
+      return [key, value.slice(0, listLimit.maxItems).map(item => typeof item === 'string' ? diagnosticText(item, listLimit.maxLength) : item)];
+    }
+    return [key, value];
+  }));
 }
 
 const correlation = { request_id: z.string().uuid().optional(), context: diagnosticContextSchema.optional() };

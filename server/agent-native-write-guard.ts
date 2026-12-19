@@ -6,6 +6,7 @@ import type { HookCallbackMatcher, HookJSONOutput } from '@anthropic-ai/claude-a
 import {
   isAllowedAgentFileRead,
   isOrdinaryProjectRead,
+  isOrdinaryTempRead,
   isProtectedProjectWriteTarget,
 } from './agent-file-permissions.ts';
 
@@ -110,7 +111,7 @@ export async function isOrdinaryClaudeRead(name: string, input: Record<string, u
   if (typeof target !== 'string') return false;
   return name === 'Read'
     ? isAllowedAgentFileRead(target, project, cwd)
-    : isOrdinaryProjectRead(target, project, cwd);
+    : (await isOrdinaryProjectRead(target, project, cwd)) || (await isOrdinaryTempRead(target, project, cwd));
 }
 
 /** Protect sensitive and external reads in Auto mode even when Claude's native

@@ -12,7 +12,7 @@ import {
   commandSessionKey,
   type SessionApprovalKey,
 } from './agent-approval-memory.ts';
-import { isAutoAllowedProjectCommand } from './agent-shell-policy.ts';
+import { classifyAutoProjectCommand } from './agent-shell-policy.ts';
 import { agentProcessClosed, retireAgentProcess } from './agent-process.ts';
 /**
  * Live Codex WebSocket session runtime.
@@ -97,6 +97,7 @@ interface PendingApproval {
   params?: JsonObject;
   sessionKey?: SessionApprovalKey | null;
   toolOperation?: ReturnType<typeof agentToolOperation>;
+  reason?: Parameters<typeof observeAgentPermission>[1]['reason'];
 }
 
 class CodexTurnCancelledError extends Error {
@@ -743,11 +744,11 @@ export class CodexSession extends AgentSessionBase {
           this.respond(id, { decision: 'accept' });
           break;
         }
-        const showCommandCard = () => {
+        const showCommandCard = (reason: Parameters<typeof observeAgentPermission>[1]['reason'] = 'command') => {
           const approvalId = `codex-${String(id)}`;
           const itemId = stringValue(params.itemId) || approvalId;
-          this.approvals.add(approvalId, { requestId: id, method, params, sessionKey, toolOperation });
-          this.observePermission('card_shown', toolOperation, 'command');
+          this.approvals.add(approvalId, { requestId: id, method, params, sessionKey, toolOperation, reason });
+          this.observePermission('card_shown', toolOperation, reason);
           this.send({
             t: 'permission',
             id: approvalId,
@@ -769,20 +770,20 @@ export class CodexSession extends AgentSessionBase {
           const project = this.activeCwd();
           const commandCwd = stringValue(params.cwd) || undefined;
           const capturedTurnId = this.activeTurnId;
-          void isAutoAllowedProjectCommand(command, project, commandCwd).then((allowed) => {
+          void classifyAutoProjectCommand(command, project, commandCwd).then((result) => {
             if (this.closed || this.interruptRequested || this.activeTurnId !== capturedTurnId || this.activeCwd() !== project) {
               return;
             }
-            if (this.accessMode === 'turbo' || allowed || this.approvals.isAllowed(sessionKey)) {
+            if (this.accessMode === 'turbo' || result.allowed || this.approvals.isAllowed(sessionKey)) {
               this.observePermission('local_allow', toolOperation);
               this.respond(id, { decision: 'accept' });
               return;
             }
-            showCommandCard();
+            showCommandCard(result.reason);
           });
           break;
         }
-        showCommandCard();
+        showCommandCard(requestsElevatedSandbox ? 'shell_privilege' : 'command');
         break;
       }
       case 'item/fileChange/requestApproval': {
@@ -973,7 +974,7 @@ export class CodexSession extends AgentSessionBase {
     const always = msg.scope === 'session' || msg.always === true;
     if (pending.method === 'item/commandExecution/requestApproval') {
       if (allow && always && pending.sessionKey) this.approvals.grant(pending.sessionKey);
-      this.observePermission(!allow ? 'card_deny' : always ? 'card_allow_session' : 'card_allow', pending.toolOperation, 'command');
+      this.observePermission(!allow ? 'card_deny' : always ? 'card_allow_session' : 'card_allow', pending.toolOperation, pending.reason ?? 'command');
       this.respond(pending.requestId, { decision: allow ? (always && commandCanRemember(pending.params ?? {}) ? 'acceptForSession' : 'accept') : 'decline' });
       return;
     }

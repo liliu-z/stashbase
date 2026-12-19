@@ -43,7 +43,7 @@ import {
   antigravityApprovalTitle,
   antigravityErrorFromStderr,
   antigravityPromptWithInstructions,
-  antigravityToolDecision,
+  antigravityToolDecisionDetail,
   antigravityToolDisplay,
   classifyAcpTool,
   parseAcpPermissionRequest,
@@ -669,7 +669,8 @@ export class AntigravitySession extends AgentSessionBase {
       this.send({ t: 'tool', id: parsed.toolCall.toolCallId, name: display.name, input: display.input });
     }
 
-    const decision = await antigravityToolDecision(mode, classified, project);
+    const outcome = await antigravityToolDecisionDetail(mode, classified, project);
+    const { decision } = outcome;
     const upgradedDuringCheck = mode === 'auto' && this.accessMode === 'turbo';
     if (this.closed || this.connection !== connection || !this.busy || this.interruptRequested
         || this.turn !== turn || this.cwd !== project
@@ -678,14 +679,7 @@ export class AntigravitySession extends AgentSessionBase {
       return;
     }
 
-    const permissionReason: Parameters<typeof observeAgentPermission>[1]['reason'] =
-      decision === 'deny' ? 'protected_dir'
-        : classified.kind === 'command' ? 'command'
-          : classified.kind === 'network' ? 'network'
-            : classified.kind === 'file-write' || classified.kind === 'file-destructive' || classified.kind === 'stashbase-write' ? 'write'
-              : classified.kind === 'stashbase-other' || classified.kind === 'stashbase-read' ? 'mcp_tool'
-                : classified.kind === 'read' || classified.kind === 'file-read' || classified.kind === 'search' ? 'sensitive_read'
-                  : 'other';
+    const permissionReason: Parameters<typeof observeAgentPermission>[1]['reason'] = outcome.reason ?? 'other';
 
     if (decision === 'deny') {
       this.observePermission('policy_deny', mode, operation, permissionReason);

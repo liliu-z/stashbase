@@ -1026,7 +1026,8 @@ test('Auto remembers approved similar commands and project moves per chat, and c
   harness.send({ t: 'prompt', text: 'Tidy the minutes folder' });
   await settle();
   shell('list', 'pwd');
-  shell('shell', 'mv a.md minutes/a.md');
+  shell('move-local', 'mv a.md minutes/a.md');
+  shell('shell', 'rm a.tmp');
   move('move', path.join(project, 'archive', 'plan.md'));
   await settle();
   assert.deepEqual(cards(), [['shell', ['session']], ['move', ['session']]]);
@@ -1035,17 +1036,19 @@ test('Auto remembers approved similar commands and project moves per chat, and c
   await settle();
   move('again', path.join(project, 'archive', 'new.md'));
   move('outside', path.join(other, 'plan.md'));
-  shell('shell-again', 'mv b.md minutes/b.md');
-  shell('compound', 'mv c.md minutes/c.md; mv d.md minutes/d.md');
-  shell('unrelated', 'rm -rf old');
+  shell('shell-again', 'rm b.tmp');
+  shell('compound', 'for f in c.tmp d.tmp; do rm "$f"; done');
+  shell('unrelated', 'curl https://example.com');
+  shell('hard-delete', 'rm -rf old');
   await settle();
   assert.deepEqual(replies(), [
-    ['list', 'once'], ['shell', 'once'], ['move', 'once'], ['again', 'once'],
+    ['list', 'once'], ['move-local', 'once'], ['shell', 'once'], ['move', 'once'], ['again', 'once'],
     ['shell-again', 'once'], ['compound', 'once'],
   ]);
   assert.deepEqual(cards().slice(2), [
     ['outside', undefined],
     ['unrelated', ['session']],
+    ['hard-delete', undefined],
   ]);
   harness.feed.emit('event', { type: 'session.idle', properties: { sessionID: 'mode-session' } });
   await settle();
@@ -1056,7 +1059,7 @@ test('Auto remembers approved similar commands and project moves per chat, and c
   move('after-mode', path.join(project, 'archive', 'later.md'));
   await settle();
   assert.deepEqual(cards().at(-1), ['after-mode', ['session']]);
-  assert.equal(replies().length, 6);
+  assert.equal(replies().length, 7);
   harness.send({ t: 'permission-reply', id: 'after-mode', allow: true, scope: 'session' });
   await settle();
   harness.feed.emit('event', { type: 'session.idle', properties: { sessionID: 'mode-session' } });

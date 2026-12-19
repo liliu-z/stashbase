@@ -14,10 +14,15 @@ import {
   classifyProjectNativeWrite,
   isAllowedAgentFileRead,
   isOrdinaryProjectRead,
+  isOrdinaryTempRead,
   isProtectedProjectWriteTarget,
+  isSensitiveAgentReadPath,
   isStashbaseWorkspaceEdit,
 } from './agent-file-permissions.ts';
-import { isAutoAllowedProjectCommand } from './agent-shell-policy.ts';
+import {
+  classifyAutoProjectCommand,
+  type AutoShellGuardrailReason,
+} from './agent-shell-policy.ts';
 import { isRoutineWebUrl } from './default-agent-permissions.ts';
 
 export type JsonObject = Record<string, unknown>;
@@ -605,85 +610,105 @@ export function classifyAcpTool(toolCall: AcpToolCall): ClassifiedTool {
 
 export type AntigravityPermissionDecision = 'allow' | 'ask' | 'deny';
 
+export interface AntigravityPermissionOutcome {
+  decision: AntigravityPermissionDecision;
+  reason?: AutoShellGuardrailReason | 'protected_dir' | 'sensitive_read' | 'outside_project' | 'command' | 'network' | 'write' | 'mcp_tool' | 'other';
+}
+
 /** What the chat's mode lets a tool call do without asking the reader.
- * - Auto allows ordinary project reads/searches, ordinary project writes,
- *   routine in-project commands (guarded against deletion/move, external or
- *   sensitive paths, network/remote writes, and protected dirs), and query-free
- *   public web reads; everything else asks (with per-chat session memory).
+ * - Auto allows ordinary project and `/tmp` reads/searches, ordinary project
+ *   writes, routine shell commands (guarded against deletion/destructive ops,
+ *   credentials, privilege/network/install CLIs, and protected dirs), and
+ *   query-free public web reads; everything else asks (with coarse per-chat memory).
  * - Turbo allows every tool call except writes/deletes into protected project
  *   directories (`.git`, `.hg`, `.stashbase`). */
+export async function antigravityToolDecisionDetail(
+  mode: AgentAccessMode,
+  tool: ClassifiedTool,
+  cwd: string | null,
+): Promise<AntigravityPermissionOutcome> {
+  if (tool.stashbase && STASHBASE_WRITE_TOOLS.has(tool.stashbase.tool) && typeof tool.stashbase.arguments.path === 'string' && cwd) {
+    const blocked = await isProtectedProjectWriteTarget(tool.stashbase.arguments.path, cwd);
+    if (blocked) return { decision: 'deny', reason: 'protected_dir' };
+    if (mode === 'turbo') return { decision: 'allow' };
+    return isStashbaseWorkspaceEdit(
+      { input: { server: 'stashbase', tool: tool.stashbase.tool, arguments: tool.stashbase.arguments } },
+      cwd,
+    ) ? { decision: 'allow' } : { decision: 'ask', reason: 'write' };
+  }
+  if (mode === 'turbo') {
+    if ((tool.kind === 'file-write' || tool.kind === 'file-destructive') && cwd) {
+      for (const target of tool.paths) {
+        if (await isProtectedProjectWriteTarget(target, cwd)) return { decision: 'deny', reason: 'protected_dir' };
+      }
+    }
+    return { decision: 'allow' };
+  }
+  switch (tool.kind) {
+    case 'read':
+    case 'stashbase-read':
+      return { decision: 'allow' };
+    case 'file-read': {
+      if (tool.paths.length === 0) return { decision: 'ask', reason: 'outside_project' };
+      for (const target of tool.paths) {
+        if (!await isAllowedAgentFileRead(target, cwd)) {
+          return { decision: 'ask', reason: isSensitiveAgentReadPath(target) ? 'sensitive_read' : 'outside_project' };
+        }
+      }
+      return { decision: 'allow' };
+    }
+    case 'search': {
+      if (tool.paths.length === 0) return { decision: 'ask', reason: 'outside_project' };
+      for (const target of tool.paths) {
+        if (!await isOrdinaryProjectRead(target, cwd) && !await isOrdinaryTempRead(target, cwd)) {
+          return { decision: 'ask', reason: isSensitiveAgentReadPath(target) ? 'sensitive_read' : 'outside_project' };
+        }
+      }
+      return { decision: 'allow' };
+    }
+    case 'network':
+      return isRoutineWebUrl(tool.url) ? { decision: 'allow' } : { decision: 'ask', reason: 'network' };
+    case 'command': {
+      if (!tool.command) return { decision: 'ask', reason: 'command' };
+      const result = await classifyAutoProjectCommand(tool.command, cwd, tool.cwd);
+      return result.allowed ? { decision: 'allow' } : { decision: 'ask', reason: result.reason };
+    }
+    case 'stashbase-write':
+      return isStashbaseWorkspaceEdit(
+        { input: { server: 'stashbase', tool: tool.stashbase?.tool, arguments: tool.stashbase?.arguments } },
+        cwd,
+      ) ? { decision: 'allow' } : { decision: 'ask', reason: 'write' };
+    case 'file-destructive': {
+      if (cwd) {
+        for (const target of tool.paths) {
+          if (await isProtectedProjectWriteTarget(target, cwd)) return { decision: 'deny', reason: 'protected_dir' };
+        }
+      }
+      return { decision: 'ask', reason: 'write' };
+    }
+    case 'file-write': {
+      if (tool.paths.length === 0 || !cwd) return { decision: 'ask', reason: 'write' };
+      let verdict: AntigravityPermissionDecision = 'allow';
+      for (const target of tool.paths) {
+        const item = await classifyProjectNativeWrite(target, cwd);
+        if (item === 'deny') return { decision: 'deny', reason: 'protected_dir' };
+        if (item === 'ask') verdict = 'ask';
+      }
+      return verdict === 'allow' ? { decision: 'allow' } : { decision: 'ask', reason: 'write' };
+    }
+    case 'stashbase-other':
+      return { decision: 'ask', reason: 'mcp_tool' };
+    default:
+      return { decision: 'ask', reason: 'other' };
+  }
+}
+
 export async function antigravityToolDecision(
   mode: AgentAccessMode,
   tool: ClassifiedTool,
   cwd: string | null,
 ): Promise<AntigravityPermissionDecision> {
-  if (tool.stashbase && STASHBASE_WRITE_TOOLS.has(tool.stashbase.tool) && typeof tool.stashbase.arguments.path === 'string' && cwd) {
-    const blocked = await isProtectedProjectWriteTarget(tool.stashbase.arguments.path, cwd);
-    if (blocked) return 'deny';
-    if (mode === 'turbo') return 'allow';
-    return isStashbaseWorkspaceEdit(
-      { input: { server: 'stashbase', tool: tool.stashbase.tool, arguments: tool.stashbase.arguments } },
-      cwd,
-    ) ? 'allow' : 'ask';
-  }
-  if (mode === 'turbo') {
-    if ((tool.kind === 'file-write' || tool.kind === 'file-destructive') && cwd) {
-      for (const target of tool.paths) {
-        if (await isProtectedProjectWriteTarget(target, cwd)) return 'deny';
-      }
-    }
-    return 'allow';
-  }
-  switch (tool.kind) {
-    case 'read':
-    case 'stashbase-read':
-      return 'allow';
-    case 'file-read': {
-      if (tool.paths.length === 0) return 'ask';
-      for (const target of tool.paths) {
-        if (!await isAllowedAgentFileRead(target, cwd)) return 'ask';
-      }
-      return 'allow';
-    }
-    case 'search': {
-      if (tool.paths.length === 0) return 'ask';
-      for (const target of tool.paths) {
-        if (!await isOrdinaryProjectRead(target, cwd)) return 'ask';
-      }
-      return 'allow';
-    }
-    case 'network':
-      return isRoutineWebUrl(tool.url) ? 'allow' : 'ask';
-    case 'command':
-      return tool.command
-        ? (await isAutoAllowedProjectCommand(tool.command, cwd, tool.cwd) ? 'allow' : 'ask')
-        : 'ask';
-    case 'stashbase-write':
-      return isStashbaseWorkspaceEdit(
-        { input: { server: 'stashbase', tool: tool.stashbase?.tool, arguments: tool.stashbase?.arguments } },
-        cwd,
-      ) ? 'allow' : 'ask';
-    case 'file-destructive': {
-      if (cwd) {
-        for (const target of tool.paths) {
-          if (await isProtectedProjectWriteTarget(target, cwd)) return 'deny';
-        }
-      }
-      return 'ask';
-    }
-    case 'file-write': {
-      if (tool.paths.length === 0 || !cwd) return 'ask';
-      let verdict: AntigravityPermissionDecision = 'allow';
-      for (const target of tool.paths) {
-        const item = await classifyProjectNativeWrite(target, cwd);
-        if (item === 'deny') return 'deny';
-        if (item === 'ask') verdict = 'ask';
-      }
-      return verdict;
-    }
-    default:
-      return 'ask';
-  }
+  return (await antigravityToolDecisionDetail(mode, tool, cwd)).decision;
 }
 
 /** Map an ACP tool call to StashBase's canonical transcript / approval card

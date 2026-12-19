@@ -1638,9 +1638,14 @@ test('Claude PowerShell tool scopes session approvals per command instead of bla
   assert.equal(isClaudeShellTool('Bash'), true);
   assert.equal(isClaudeShellTool('PowerShell'), true);
   assert.deepEqual(claudeSessionApprovalKey('PowerShell', { command: 'Get-Content notes.md' }, null), {
-    kind: 'commands',
-    keys: ['get-content'],
+    kind: 'shell',
+    buckets: ['other'],
   });
+  assert.deepEqual(claudeSessionApprovalKey('PowerShell', { command: 'Remove-Item notes.md' }, null), {
+    kind: 'shell',
+    buckets: ['destructive'],
+  });
+  assert.equal(claudeSessionApprovalKey('PowerShell', { command: 'Remove-Item -Recurse drafts' }, null), null);
   assert.equal(
     await nativeWriteTargetsProtectedProjectDir('PowerShell', { command: 'echo hi', path: '.git/HEAD' }, process.cwd()),
     false,
