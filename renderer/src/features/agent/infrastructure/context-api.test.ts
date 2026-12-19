@@ -266,11 +266,18 @@ describe('Agent context API', () => {
       httpClient(null),
       origin,
       vi.fn(async () =>
-        jsonResponse({ code: 'LIMIT_FILE_COUNT', error: 'too many files in one attachment batch' }, 400),
+        jsonResponse(
+          { code: 'LIMIT_FILE_COUNT', error: 'too many files in one attachment batch' },
+          400,
+        ),
       ),
     );
     await expect(
-      apiCount.upload([new File(['x'], 'a.pdf')], new AbortController().signal, '/project/Research'),
+      apiCount.upload(
+        [new File(['x'], 'a.pdf')],
+        new AbortController().signal,
+        '/project/Research',
+      ),
     ).rejects.toMatchObject({ kind: 'too-many' });
   });
 });

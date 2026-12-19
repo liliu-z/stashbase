@@ -1,3 +1,4 @@
+/** Bounded, filename-free diagnostics and transport helpers for multipart file uploads. */
 import { HTTP_REQUEST_ID_HEADER } from '@/protocols/http/request-diagnostics';
 
 export interface UploadFileDescriptor {
@@ -126,4 +127,48 @@ export function multipartRequestHeaders(requestId: string): Record<string, strin
     [HTTP_REQUEST_ID_HEADER]: requestId,
     accept: 'application/json',
   };
+}
+
+export type MultipartFetch = (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;
+
+export type MultipartPostOutcome =
+  | {
+      readonly ok: true;
+      readonly requestId: string;
+      readonly response: Response;
+      readonly startedAt: number;
+    }
+  | {
+      readonly elapsedMs: number;
+      readonly error: unknown;
+      readonly ok: false;
+      readonly probe: UploadReadProbe;
+      readonly requestId: string;
+    };
+
+/** Posts a FormData payload with request-ID correlation and probes local files
+ *  on network failure so callers can report bounded diagnostics without duplicating logic. */
+export async function postMultipartForm(
+  fetchRequest: MultipartFetch,
+  target: RequestInfo | URL,
+  form: FormData,
+  blobs: readonly Blob[],
+  signal?: AbortSignal,
+): Promise<MultipartPostOutcome> {
+  const requestId = crypto.randomUUID();
+  const startedAt = performance.now();
+  try {
+    const response = await fetchRequest(target, {
+      body: form,
+      headers: multipartRequestHeaders(requestId),
+      method: 'POST',
+      ...(signal ? { signal } : {}),
+    });
+    return { ok: true, requestId, response, startedAt };
+  } catch (error) {
+    if (signal?.aborted) throw error;
+    const elapsedMs = Math.max(0, Math.round(performance.now() - startedAt));
+    const probe = await probeUnreadableFiles(blobs);
+    return { elapsedMs, error, ok: false, probe, requestId };
+  }
 }

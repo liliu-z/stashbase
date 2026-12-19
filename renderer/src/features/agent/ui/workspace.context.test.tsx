@@ -252,6 +252,7 @@ describe('AgentWorkspace composer context', () => {
         [file, document],
         expect.any(AbortSignal),
         RESEARCH_SCOPE.path,
+        'paste',
       ),
     );
     // Uploads become the shared composer's own tiles, not name chips. Images

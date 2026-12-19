@@ -160,6 +160,26 @@ export function createPromptDispatcher({
     return lines;
   };
 
+  const deliverSteer = (
+    steerId: string,
+    prompt: string,
+    current: AgentSessionState,
+    lines: Awaited<ReturnType<typeof resolveLines>>,
+  ): boolean => {
+    if (lines === 'stale') {
+      transition({ id: steerId, kind: 'steer-returned' });
+      return false;
+    }
+    const wire = renderPromptContext(prompt, lines, {
+      hintTransientExtraction: current.agent !== 'stashbase',
+    });
+    if (startsTurn(current)) held.set(steerId, wire);
+    else if (!takesFollowUp(current) || !sendSteer(steerId, wire)) {
+      transition({ id: steerId, kind: 'steer-returned' });
+    }
+    return true;
+  };
+
   return {
     cancel() {
       generation += 1;
@@ -321,16 +341,7 @@ export function createPromptDispatcher({
       const current = state();
       // A turn that ended meanwhile already sent this follow-up back to the queue.
       if (!current.steers.some((item) => item.id === steer.id)) return;
-      if (lines === 'stale') {
-        transition({ id: steer.id, kind: 'steer-returned' });
-        return;
-      }
-      const wire = renderPromptContext(prompt, lines, {
-        hintTransientExtraction: current.agent !== 'stashbase',
-      });
-      if (startsTurn(current)) held.set(steer.id, wire);
-      else if (!takesFollowUp(current) || !sendSteer(steer.id, wire))
-        transition({ id: steer.id, kind: 'steer-returned' });
+      deliverSteer(steer.id, prompt, current, lines);
     },
 
     async steerQueued(queuedId) {
@@ -360,17 +371,7 @@ export function createPromptDispatcher({
       if (disposed()) return true;
       const current = state();
       if (!current.steers.some((item) => item.id === steer.id)) return true;
-      if (lines === 'stale') {
-        transition({ id: steer.id, kind: 'steer-returned' });
-        return false;
-      }
-      const wire = renderPromptContext(prompt, lines, {
-        hintTransientExtraction: current.agent !== 'stashbase',
-      });
-      if (startsTurn(current)) held.set(steer.id, wire);
-      else if (!takesFollowUp(current) || !sendSteer(steer.id, wire))
-        transition({ id: steer.id, kind: 'steer-returned' });
-      return true;
+      return deliverSteer(steer.id, prompt, current, lines);
     },
 
     settleHeld() {

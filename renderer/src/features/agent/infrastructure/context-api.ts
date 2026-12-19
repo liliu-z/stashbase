@@ -1,3 +1,4 @@
+/** HTTP adapter for resolving project context files and uploading transient chat attachments. */
 import {
   AgentContextError,
   type AgentAttachmentSource,
@@ -8,9 +9,9 @@ import {
 import { classifyResponse, request, type TransportFailure } from '@/platform/http/classify';
 import type { HttpClient } from '@/platform/http/client';
 import {
-  multipartRequestHeaders,
-  probeUnreadableFiles,
+  postMultipartForm,
   summarizeUploadFiles,
+  type MultipartFetch,
 } from '@/platform/http/multipart-diagnostics';
 import {
   agentAttachResponseSchema,
@@ -21,8 +22,6 @@ import {
   MAX_ATTACH_FILES,
 } from '@/protocols/http/agent-context';
 import { errorDiagnostic } from '@/protocols/http/telemetry';
-
-type Fetch = (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;
 
 /** Resolution meets two refusals the shared ladder cannot see: the file left
  *  the folder, and the Agent cannot read that format at all. */
@@ -42,7 +41,7 @@ function resolveFailure({ response, serverMessage }: TransportFailure): AgentCon
 export function createAgentContextAdapter(
   client: HttpClient,
   serverOrigin: string,
-  fetchRequest: Fetch = fetch,
+  fetchRequest: MultipartFetch = fetch,
 ): AgentContextPort {
   const attachTarget = new URL('/api/agent/attach', serverOrigin);
   return {
@@ -103,37 +102,34 @@ export function createAgentContextAdapter(
       const form = new FormData();
       form.append('folder', folderPath);
       for (const file of files) form.append('files', file, file.name);
-      const requestId = crypto.randomUUID();
-      const startedAt = performance.now();
-      let response: Response;
-      try {
-        response = await fetchRequest(attachTarget, {
-          body: form,
-          headers: multipartRequestHeaders(requestId),
-          method: 'POST',
-          signal,
-        });
-      } catch (error) {
-        if (signal.aborted) throw error;
-        const elapsedMs = Math.max(0, Math.round(performance.now() - startedAt));
-        const probe = await probeUnreadableFiles(files);
-        const unreadable = probe.unreadable_files > 0;
-        client.reportError?.({ ...errorDiagnostic(error), request_id: requestId }, 'attachment', {
-          ...baseContext,
-          ...probe,
-          elapsed_ms: elapsedMs,
-          reason: unreadable ? 'file_unreadable' : 'fetch_failed',
-          ...(unreadable ? { severity: 'warning' as const } : {}),
-        });
+      const posted = await postMultipartForm(fetchRequest, attachTarget, form, files, signal);
+      if (!posted.ok) {
+        const unreadable = posted.probe.unreadable_files > 0;
+        client.reportError?.(
+          { ...errorDiagnostic(posted.error), request_id: posted.requestId },
+          'attachment',
+          {
+            ...baseContext,
+            ...posted.probe,
+            elapsed_ms: posted.elapsedMs,
+            reason: unreadable ? 'file_unreadable' : 'fetch_failed',
+            ...(unreadable ? { severity: 'warning' as const } : {}),
+          },
+        );
         if (unreadable) {
-          throw new AgentContextError('unreadable', 'One or more attached files could not be read.', {
-            cause: error,
-          });
+          throw new AgentContextError(
+            'unreadable',
+            'One or more attached files could not be read.',
+            {
+              cause: posted.error,
+            },
+          );
         }
         throw new AgentContextError('unavailable', 'The attachment could not be uploaded.', {
-          cause: error,
+          cause: posted.error,
         });
       }
+      const { requestId, response, startedAt } = posted;
       let body: unknown = null;
       try {
         body = await response.json();

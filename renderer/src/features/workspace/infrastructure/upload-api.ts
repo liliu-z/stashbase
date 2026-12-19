@@ -10,11 +10,7 @@ import {
 } from '@/features/workspace/application/ports';
 import type { ErrorReporter } from '@/platform/error-reporting';
 import { classifyResponse } from '@/platform/http/classify';
-import {
-  multipartRequestHeaders,
-  probeUnreadableFiles,
-  summarizeUploadFiles,
-} from '@/platform/http/multipart-diagnostics';
+import { postMultipartForm, summarizeUploadFiles } from '@/platform/http/multipart-diagnostics';
 import { HTTP_REQUEST_ID_HEADER } from '@/protocols/http/request-diagnostics';
 import { errorDiagnostic } from '@/protocols/http/telemetry';
 
@@ -168,35 +164,34 @@ export function createUploadAdapter(
       const summary = summarizeUploadFiles(
         files.map((file) => ({ name: file.name, size: file.blob.size, type: file.blob.type })),
       );
-      const requestId = crypto.randomUUID();
-      const startedAt = performance.now();
-      let response: Response;
-      try {
-        response = await fetchRequest(target, {
-          body: form,
-          headers: multipartRequestHeaders(requestId),
-          method: 'POST',
-          signal,
-        });
-      } catch (error) {
-        if (signal.aborted) throw error;
-        const elapsedMs = Math.max(0, Math.round(performance.now() - startedAt));
-        const probe = await probeUnreadableFiles(files.map((file) => file.blob));
-        const unreadable = probe.unreadable_files > 0;
-        reportError?.({ ...errorDiagnostic(error), request_id: requestId }, 'upload', {
-          ...summary,
-          ...probe,
-          action: 'multipart-upload',
-          elapsed_ms: elapsedMs,
-          method: 'POST',
-          reason: unreadable ? 'file_unreadable' : 'fetch_failed',
-          route: '/api/upload',
-          ...(unreadable ? { severity: 'warning' as const } : {}),
-        });
+      const posted = await postMultipartForm(
+        fetchRequest,
+        target,
+        form,
+        files.map((file) => file.blob),
+        signal,
+      );
+      if (!posted.ok) {
+        const unreadable = posted.probe.unreadable_files > 0;
+        reportError?.(
+          { ...errorDiagnostic(posted.error), request_id: posted.requestId },
+          'upload',
+          {
+            ...summary,
+            ...posted.probe,
+            action: 'multipart-upload',
+            elapsed_ms: posted.elapsedMs,
+            method: 'POST',
+            reason: unreadable ? 'file_unreadable' : 'fetch_failed',
+            route: '/api/upload',
+            ...(unreadable ? { severity: 'warning' as const } : {}),
+          },
+        );
         throw new FilesError('outcome-unknown', 'The upload could not reach StashBase.', {
-          cause: error,
+          cause: posted.error,
         });
       }
+      const { requestId, response, startedAt } = posted;
       let body: UploadResponseBody | null = null;
       try {
         body = (await response.json()) as UploadResponseBody;
