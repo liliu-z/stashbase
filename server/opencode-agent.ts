@@ -24,6 +24,7 @@ import { getCurrentFolder, normalizeWindowId, runWithWindowId } from './folder.t
 import { filesystemPath } from './filesystem-path.ts';
 import {
   classifyProjectNativeWrite,
+  isAllowedTransientAttachmentRead,
   isOrdinaryProjectRead,
   isProtectedProjectWriteTarget,
   isStashbaseWorkspaceEdit,
@@ -572,7 +573,9 @@ export class OpenCodePanelSession extends AgentSessionBase {
       const owner = this.permissionReview;
       const explicitTarget = item.input.filePath ?? item.input.filepath ?? item.input.file_path ?? item.input.path ?? item.input.directory;
       const target = explicitTarget ?? (item.name === 'Read' ? undefined : this.nativeCwd);
-      if (await isOrdinaryProjectRead(target, this.nativeCwd)) {
+      const allowedRead = await isOrdinaryProjectRead(target, this.nativeCwd)
+        || (item.name === 'Read' && isAllowedTransientAttachmentRead(target, this.cwd));
+      if (allowedRead) {
         if (!owner.signal.aborted && this.permissionReview === owner && this.turnInFlight()) {
           observe('local_allow');
           await this.replyPermission(item.id, true);

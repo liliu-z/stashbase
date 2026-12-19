@@ -3,7 +3,11 @@
  * before Claude's permission modes and covers subagent tool calls, while ordinary
  * in-project and external native writes flow through normal session permissions. */
 import type { HookCallbackMatcher, HookJSONOutput } from '@anthropic-ai/claude-agent-sdk';
-import { isOrdinaryProjectRead, isProtectedProjectWriteTarget } from './agent-file-permissions.ts';
+import {
+  isAllowedAgentFileRead,
+  isOrdinaryProjectRead,
+  isProtectedProjectWriteTarget,
+} from './agent-file-permissions.ts';
 
 const NATIVE_WRITE_TOOLS = ['Write', 'Edit', 'MultiEdit', 'NotebookEdit'] as const;
 const NON_WRITE_GUARD_EXEMPT_TOOLS = new Set([
@@ -102,9 +106,11 @@ export function projectNativeWriteGuard(
 }
 
 export async function isOrdinaryClaudeRead(name: string, input: Record<string, unknown>, project: string, cwd = project): Promise<boolean> {
-  void name;
   const target = input.file_path ?? input.path ?? cwd;
-  return typeof target === 'string' && isOrdinaryProjectRead(target, project, cwd);
+  if (typeof target !== 'string') return false;
+  return name === 'Read'
+    ? isAllowedAgentFileRead(target, project, cwd)
+    : isOrdinaryProjectRead(target, project, cwd);
 }
 
 /** Protect sensitive and external reads in Auto mode even when Claude's native

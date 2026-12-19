@@ -252,7 +252,9 @@ export function createPromptDispatcher({
           context,
           display: prompt,
           skill,
-          wire: renderPromptContext(prompt, lines),
+          wire: renderPromptContext(prompt, lines, {
+            hintTransientExtraction: current.agent !== 'stashbase',
+          }),
           ...(queued ? { queuedId: queued.id } : {}),
         };
         if (current.connection.kind === 'draft') {
@@ -319,7 +321,9 @@ export function createPromptDispatcher({
         transition({ id: steer.id, kind: 'steer-returned' });
         return;
       }
-      const wire = renderPromptContext(prompt, lines);
+      const wire = renderPromptContext(prompt, lines, {
+        hintTransientExtraction: current.agent !== 'stashbase',
+      });
       if (startsTurn(current)) held.set(steer.id, wire);
       else if (!takesFollowUp(current) || !sendSteer(steer.id, wire))
         transition({ id: steer.id, kind: 'steer-returned' });
@@ -356,7 +360,9 @@ export function createPromptDispatcher({
         transition({ id: steer.id, kind: 'steer-returned' });
         return false;
       }
-      const wire = renderPromptContext(prompt, lines);
+      const wire = renderPromptContext(prompt, lines, {
+        hintTransientExtraction: current.agent !== 'stashbase',
+      });
       if (startsTurn(current)) held.set(steer.id, wire);
       else if (!takesFollowUp(current) || !sendSteer(steer.id, wire))
         transition({ id: steer.id, kind: 'steer-returned' });

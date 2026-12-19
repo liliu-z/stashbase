@@ -12,6 +12,7 @@ import type { AgentModel } from '../shared/agent-protocol.ts';
 import type { AgentAccessMode } from './agent-contract.ts';
 import {
   classifyProjectNativeWrite,
+  isAllowedAgentFileRead,
   isOrdinaryProjectRead,
   isProtectedProjectWriteTarget,
   isStashbaseWorkspaceEdit,
@@ -640,7 +641,7 @@ export async function antigravityToolDecision(
     case 'file-read': {
       if (tool.paths.length === 0) return 'ask';
       for (const target of tool.paths) {
-        if (!await isOrdinaryProjectRead(target, cwd)) return 'ask';
+        if (!await isAllowedAgentFileRead(target, cwd)) return 'ask';
       }
       return 'allow';
     }

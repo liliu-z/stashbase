@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { filesystemPath, realLandingPathAsync } from './filesystem-path.ts';
+import { resolveUploadedAttachmentForFolder } from './transient-attachments.ts';
 
 /** Files identifiable as credentials by name, including through a path alias. */
 export function isSensitiveAgentReadPath(path: string): boolean {
@@ -21,6 +22,22 @@ export async function isOrdinaryProjectRead(target: unknown, folder: string | nu
   } catch {
     return false;
   }
+}
+
+/** True for an exact live transient chat attachment uploaded for `folder`.
+ *  Use ONLY for read-only file-inspection tools (never shell writes/cd/exec). */
+export function isAllowedTransientAttachmentRead(target: unknown, folder: string | null): boolean {
+  if (!folder || typeof target !== 'string' || !target.trim()) return false;
+  if (target.split(/[\\/]/).includes('..')) return false;
+  if (!filesystemPath.isAbsolute(target)) return false;
+  return Boolean(resolveUploadedAttachmentForFolder(target, folder));
+}
+
+/** True for ordinary non-sensitive reads inside the bound project OR an exact
+ *  live transient chat attachment uploaded for that bound project.
+ *  Use ONLY for read-only file-inspection tools (never shell writes/cd/exec). */
+export async function isAllowedAgentFileRead(target: unknown, folder: string | null, cwd = folder): Promise<boolean> {
+  return (await isOrdinaryProjectRead(target, folder, cwd)) || isAllowedTransientAttachmentRead(target, folder);
 }
 
 /** Whether a file-change grant remains entirely inside the opened folder. */

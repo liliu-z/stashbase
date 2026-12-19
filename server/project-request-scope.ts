@@ -45,6 +45,12 @@ export function isAttributedAgentRequest(): boolean {
   return Boolean(requestScope.getStore());
 }
 
+/** Bound project folder of the active built-in Agent chat, or null for
+ * external/unattributed requests and project-less chats. */
+export function currentAgentProjectFolder(): string | null {
+  return requestScope.getStore()?.folder ?? null;
+}
+
 /** Explicit native grants never expand the StashBase MCP project boundary. */
 export async function confirmSensitiveProjectRead(target: string): Promise<void> {
   const scope = requestScope.getStore();

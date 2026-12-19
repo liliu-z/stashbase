@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { EventEmitter, once } from 'node:events';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -7,7 +8,11 @@ import test, { type TestContext } from 'node:test';
 import type { CanUseTool, HookCallbackMatcher, HookInput, Query } from '@anthropic-ai/claude-agent-sdk';
 import type { WebSocket } from 'ws';
 import { AgentSession } from './agent.ts';
-import { nativeWriteTargetsProtectedProjectDir, projectNativeWriteGuard } from './agent-native-write-guard.ts';
+import { isAllowedAgentFileRead, isOrdinaryProjectRead } from './agent-file-permissions.ts';
+import { isOrdinaryClaudeRead, nativeWriteTargetsProtectedProjectDir, projectNativeWriteGuard } from './agent-native-write-guard.ts';
+import { antigravityToolDecision } from './antigravity-protocol.ts';
+import { nativeDerivedReadRedirect } from './claude-session-helpers.ts';
+import { attachRoot, recordUploadedAttachments } from './transient-attachments.ts';
 import { DIRECTORY_LINK } from './__tests__/filesystem-links.ts';
 
 function fixture(t: TestContext): { project: string; outside: string } {
@@ -180,4 +185,63 @@ test('Claude sessions install the guard for their bound project', async (t) => {
     hookSpecificOutput?: { permissionDecision?: string };
   };
   assert.equal(turboWrite.hookSpecificOutput?.permissionDecision, 'deny');
+});
+
+test('live transient attachments are allowed for file-read tools in Auto mode without widening directory or shell access', async (t) => {
+  const projectA = fs.mkdtempSync(path.join(os.tmpdir(), 'stashbase-perm-attach-a-'));
+  const projectB = fs.mkdtempSync(path.join(os.tmpdir(), 'stashbase-perm-attach-b-'));
+  const batchRoot = attachRoot();
+  fs.mkdirSync(batchRoot, { recursive: true, mode: 0o700 });
+  const batchDir = fs.mkdtempSync(path.join(batchRoot, 'perm-test-'));
+  t.after(() => {
+    fs.rmSync(batchDir, { recursive: true, force: true });
+    fs.rmSync(projectA, { recursive: true, force: true });
+    fs.rmSync(projectB, { recursive: true, force: true });
+  });
+
+  const pptxPath = path.join(batchDir, 'Presentation1.pptx');
+  const pdfPath = path.join(batchDir, 'Slides.pdf');
+  const unregisteredPath = path.join(batchDir, 'other.txt');
+  const bytes = Buffer.from('fixture');
+  fs.writeFileSync(pptxPath, bytes);
+  fs.writeFileSync(pdfPath, bytes);
+  fs.writeFileSync(unregisteredPath, bytes);
+  const digest = createHash('sha256').update(bytes).digest('hex');
+  recordUploadedAttachments(projectA, new Map([[pptxPath, digest], [pdfPath, digest]]));
+
+  // Strict project-read check stays false so shell write/exec/cd policy is never widened.
+  assert.equal(await isOrdinaryProjectRead(pptxPath, projectA), false);
+  // Read-only file-read check allows the exact uploaded file for projectA only.
+  assert.equal(await isAllowedAgentFileRead(pptxPath, projectA), true);
+  assert.equal(await isAllowedAgentFileRead(fs.realpathSync(pptxPath), projectA), true);
+  assert.equal(await isAllowedAgentFileRead(pptxPath, projectB), false);
+  assert.equal(await isAllowedAgentFileRead(unregisteredPath, projectA), false);
+
+  // Claude Read allows attached files while Grep/Glob on temp dirs still prompt.
+  assert.equal(await isOrdinaryClaudeRead('Read', { file_path: pptxPath }, projectA), true);
+  assert.equal(await isOrdinaryClaudeRead('Grep', { path: batchDir }, projectA), false);
+  assert.equal(await isOrdinaryClaudeRead('Read', { file_path: pptxPath }, projectB), false);
+
+  // Antigravity file-read allows the attached file in Auto mode, while search stays gated.
+  assert.equal(
+    await antigravityToolDecision('auto', { kind: 'file-read', paths: [pdfPath] }, projectA),
+    'allow',
+  );
+  assert.equal(
+    await antigravityToolDecision('auto', { kind: 'file-read', paths: [pdfPath] }, projectB),
+    'ask',
+  );
+  assert.equal(
+    await antigravityToolDecision('auto', { kind: 'search', paths: [batchDir] }, projectA),
+    'ask',
+  );
+
+  // Claude native Read on a transient PPTX redirects once to mcp__stashbase__read_file, then allows fallback.
+  const redirected = new Set<string>();
+  const first = await nativeDerivedReadRedirect('Read', { file_path: pptxPath }, projectA, redirected);
+  assert.equal(first?.behavior, 'deny');
+  assert.match(first?.behavior === 'deny' ? first.message : '', /mcp__stashbase__read_file/);
+  assert.equal(await nativeDerivedReadRedirect('Read', { file_path: pptxPath }, projectA, redirected), null);
+  // Transient PDFs are not redirected to read_file (native Read handles them directly).
+  assert.equal(await nativeDerivedReadRedirect('Read', { file_path: pdfPath }, projectA, redirected), null);
 });

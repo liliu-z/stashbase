@@ -1,4 +1,5 @@
 import { spawn } from 'node:child_process';
+import path from 'node:path';
 import {
   getSessionInfo,
   type PermissionMode,
@@ -32,6 +33,7 @@ import { detectViewerFormat } from './format.ts';
 import { logger } from './log.ts';
 import { nativeAgentCliSpec } from './native-agents.ts';
 import { isSpreadsheetFile } from './spreadsheet-preview.ts';
+import { resolveUploadedAttachmentForFolder } from './transient-attachments.ts';
 
 const log = logger('agent');
 
@@ -258,7 +260,23 @@ export async function nativeDerivedReadRedirect(
 ): Promise<PermissionResult | null> {
   if (name !== 'Read') return null;
   const abs = nativeReadPath(input, cwd);
-  if (!abs || filesystemPath.relative(cwd, abs) == null) return null;
+  if (!abs) return null;
+  const transient = resolveUploadedAttachmentForFolder(abs, cwd);
+  if (transient) {
+    const sourceFormat = agentReadableDerivedFormat(path.basename(transient.safePath));
+    if (!sourceFormat || sourceFormat === 'pdf') return null;
+    const key = filesystemPath.identity(transient.safePath);
+    if (alreadyRedirected.has(key)) return null;
+    alreadyRedirected.add(key);
+    const textKind = sourceFormat === 'xlsx' || sourceFormat === 'ods'
+      ? 'worksheet tables'
+      : 'extracted Markdown';
+    return {
+      behavior: 'deny',
+      message: `StashBase has ${textKind} ready for this ${sourceFormat.toUpperCase()}. Use mcp__stashbase__read_file with {"path":"${abs}"} to read that agent-readable text. If read_file cannot read it or you specifically need the original source file, call native Read again.`,
+    };
+  }
+  if (filesystemPath.relative(cwd, abs) == null) return null;
   const folderRoot = registeredRootForAbs(abs);
   if (!folderRoot) return null;
   const rel = filesystemPath.relative(folderRoot, abs);

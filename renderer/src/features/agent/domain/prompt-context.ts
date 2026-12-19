@@ -2,6 +2,7 @@
  * The bound context as the Agent reads it: each source resolved to the path
  * its runtime should open, each passage quoted, appended to the typed text.
  */
+import { fileCapabilitiesForPath } from '@/contracts/file-formats';
 import type { AgentContextItem } from '@/features/agent/domain/context';
 import { isExternalSource } from '@/shared/domain/external-source';
 
@@ -19,7 +20,22 @@ export interface ResolvedContextLine {
   resolved: ResolvedContextFile | null;
 }
 
+export interface RenderPromptContextOptions {
+  /** Emit a `read_file` extraction hint for transient Office attachments when
+   *  the runtime receives attachments only by path (external CLIs) rather than
+   *  inline file parts. */
+  hintTransientExtraction?: boolean;
+}
+
 const PREPARED_FORMATS = new Set(['pdf', 'docx', 'audio']);
+
+function transientExtractedFormat(filePath: string): 'docx' | 'pptx' | 'xlsx' | 'ods' | null {
+  const capability = fileCapabilitiesForPath(filePath);
+  if (!capability) return null;
+  if (capability.id === 'docx' || capability.id === 'pptx') return capability.id;
+  if (capability.id === 'spreadsheet') return /\.ods$/iu.test(filePath) ? 'ods' : 'xlsx';
+  return null;
+}
 
 function absolutePath(item: AgentContextItem): string {
   if (item.kind === 'transient') return item.path;
@@ -29,12 +45,21 @@ function absolutePath(item: AgentContextItem): string {
     : `${item.source.folderPath}/${item.source.path}`;
 }
 
-function contextLine({ item, resolved }: ResolvedContextLine): string {
+function contextLine(
+  { item, resolved }: ResolvedContextLine,
+  options: RenderPromptContextOptions,
+): string {
   if (resolved?.kind === 'derived') {
     return `- ${resolved.sourcePath} (for text context, use mcp__stashbase__read_file with path ${resolved.path}; it returns the derived text representation for this ${resolved.sourceFormat})`;
   }
   if (resolved && !resolved.available && PREPARED_FORMATS.has(resolved.sourceFormat)) {
     return `- ${resolved.path} (StashBase text extraction is not ready; read this ${resolved.sourceFormat} directly with native tools)`;
+  }
+  if (options.hintTransientExtraction && item.kind === 'transient') {
+    const format = transientExtractedFormat(item.path);
+    if (format) {
+      return `- ${item.path} (for text context, use mcp__stashbase__read_file with path ${item.path}; it returns the derived text representation for this ${format})`;
+    }
   }
   return `- ${absolutePath(item)}`;
 }
@@ -51,13 +76,18 @@ function passageLines(item: Extract<AgentContextItem, { kind: 'passage' }>): str
 
 /** The wire prompt: the typed text, then any `Selected passages:`, then the
  *  `Attached files:` suffix every runtime and history replay understand. */
-export function renderPromptContext(text: string, lines: readonly ResolvedContextLine[]): string {
+export function renderPromptContext(
+  text: string,
+  lines: readonly ResolvedContextLine[],
+  options: RenderPromptContextOptions = {},
+): string {
   const blocks: string[] = [];
   const passages = lines.flatMap(({ item }) => (item.kind === 'passage' ? [item] : []));
   const files = lines.filter(({ item }) => item.kind !== 'passage');
   if (passages.length > 0)
     blocks.push(`Selected passages:\n${passages.map(passageLines).join('\n')}`);
-  if (files.length > 0) blocks.push(`Attached files:\n${files.map(contextLine).join('\n')}`);
+  if (files.length > 0)
+    blocks.push(`Attached files:\n${files.map((line) => contextLine(line, options)).join('\n')}`);
   if (blocks.length === 0) return text;
   return `${text}${text ? '\n\n' : ''}${blocks.join('\n\n')}`;
 }
