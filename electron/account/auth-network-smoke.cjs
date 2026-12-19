@@ -19,6 +19,9 @@ const listen = server => new Promise(resolve => server.listen(0, '127.0.0.1', re
 app.whenReady().then(async () => {
   const tunnels = [];
   const destinations = [];
+  const clockWarnings = [];
+  let clockFixture = false;
+  let clockFixtureDate;
   proxy = http.createServer();
   proxy.on('connect', (request, socket) => {
     tunnels.push(request.url);
@@ -27,7 +30,12 @@ app.whenReady().then(async () => {
   });
   await listen(proxy);
   const proxyPort = proxy.address().port;
-  pac = http.createServer((_request, response) => {
+  pac = http.createServer((request, response) => {
+    if (request.url === '/clock-fixture') {
+      response.writeHead(200, { 'content-type': 'application/json', Date: clockFixtureDate });
+      response.end(JSON.stringify({ token: 'fixture-only' }));
+      return;
+    }
     response.setHeader('content-type', 'application/x-ns-proxy-autoconfig');
     response.end(`function FindProxyForURL(url, host) { return "PROXY 127.0.0.1:${proxyPort}"; }`);
   });
@@ -36,8 +44,8 @@ app.whenReady().then(async () => {
   await authSession.setProxy({ mode: 'pac_script', pacScript: `http://127.0.0.1:${pac.address().port}/proxy.pac` });
   bridge = await createAuthNetworkBridge({ fetch: (url, init) => {
     destinations.push(String(url));
-    return authSession.fetch(url, init);
-  } });
+    return authSession.fetch(clockFixture ? `http://127.0.0.1:${pac.address().port}/clock-fixture` : url, init);
+  }, onClockSkew: warning => clockWarnings.push(warning) });
   const send = () => fetch(`http://127.0.0.1:${bridge.port}/`, {
     method: 'POST', headers: { 'x-stashbase-auth-network-token': bridge.token },
     body: JSON.stringify({ path: '/electron/token', body: JSON.stringify({ token: 'fixture-only', state: 'fixture-only', code_verifier: 'fixture-only' }) }),
@@ -76,7 +84,21 @@ app.whenReady().then(async () => {
   const unavailable = await send();
   assert.equal(unavailable.status, 502);
   assert.equal((await unavailable.json()).errorCode, 'ERR_PROXY_CONNECTION_FAILED');
-  console.log('Auth native smoke passed: PAC CONNECT routing for Auth, credits and usage, proxy changes, concrete Chromium failures.');
+  // A successful Chromium response must carry the origin date, rather than
+  // the local relay response date, and trigger only one warning per episode.
+  await authSession.setProxy({ mode: 'direct' });
+  clockFixtureDate = new Date(Date.now() - 3 * 3600_000).toUTCString();
+  clockFixture = true;
+  for (let index = 0; index < 2; index++) {
+    const response = await send();
+    assert.equal(response.status, 200);
+    const result = await response.json();
+    assert.equal(result.date, clockFixtureDate);
+    assert.deepEqual(JSON.parse(result.body), { token: 'fixture-only' });
+  }
+  assert.equal(clockWarnings.length, 1);
+  assert.ok(Math.abs(clockWarnings[0].seconds - 10800) <= 2);
+  console.log('Auth native smoke passed: PAC CONNECT routing, proxy changes, concrete Chromium failures, and clock skew observation.');
 }).then(() => finish(0), error => { console.error(error); finish(1); });
 
 function finish(code) {

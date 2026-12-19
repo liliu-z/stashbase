@@ -9,7 +9,7 @@ import { z } from 'zod';
 import { readAppConfigStrict, type AppConfigFile } from './app-config.ts';
 import { appDataRoot } from './local-data.ts';
 import { writeFileAtomic } from './atomic-write.ts';
-import { usageState, accountUsageId, QUEUE_TTL, usageDistributionSchema } from './telemetry-state.ts';
+import { usageState, accountUsageId, QUEUE_TTL, usageDistributionSchema, usageAge, clockSkewWarningTime } from './telemetry-state.ts';
 import { diagnosticSchema, errorDiagnostic } from '../shared/protocols/diagnostics.ts';
 import { boundedDiagnosticContext, diagnosticContextSchema, type DiagnosticContext } from '../shared/protocols/http/telemetry.ts';
 
@@ -68,7 +68,8 @@ export function createNativeDiagnostics(options: {
           try {
             if (fs.statSync(file).size > 200_000) { remove = true; continue; }
             const record = recordSchema.parse(JSON.parse(fs.readFileSync(file, 'utf8')));
-            const age = now() - Date.parse(record.timestamp);
+            const serverTime = record.severity === 'warning' ? clockSkewWarningTime(record.operation, record.context) : undefined;
+            const age = usageAge(record.timestamp, now(), serverTime);
             // Without a previously allocated identity, do not attribute an old
             // startup failure to an account that signed in afterward.
             remove = age > QUEUE_TTL || age < -60_000

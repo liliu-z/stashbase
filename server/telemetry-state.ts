@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
-import { telemetryEventSchema, agentTurnStageSchema, diagnosticContextSchema, agentToolSummarySchema, AGENT_TOOL_RESULT_LIMIT } from '../shared/protocols/http/telemetry.ts';
+import { telemetryEventSchema, agentTurnStageSchema, diagnosticContextSchema, agentToolSummarySchema, AGENT_TOOL_RESULT_LIMIT, type DiagnosticContext } from '../shared/protocols/http/telemetry.ts';
 import type { AppConfigFile } from './app-config.ts';
 import { appDataRoot } from './local-data.ts';
 import { countDelivery, hostDeliverySchema, rendererDeliverySchema, type HostDelivery } from '../shared/protocols/telemetry-delivery.ts';
@@ -45,6 +45,27 @@ export const queuedUsageSchema = usageIdentitySchema.extend({
   event: z.union([telemetryEventSchema, z.object({ event: z.literal('$identify') }).strict()]),
 }).strict();
 export type QueuedUsage = z.infer<typeof queuedUsageSchema>;
+
+export function clockSkewWarningTime(operation: string, context?: DiagnosticContext): string | undefined {
+  return operation === 'account-clock-skew' && typeof context?.clock_skew_seconds === 'number' ? context.occurred_at : undefined;
+}
+
+function queuedClockSkewTime(entry: QueuedUsage): string | undefined {
+  const event = entry.event;
+  return event.event === 'application_warning' && event.source === 'native'
+    ? clockSkewWarningTime(event.operation, event.context) : undefined;
+}
+
+/** A clock warning records both the device and the authentication service
+ * time. Allow delivery after the user corrects the device clock. */
+export function usageAge(timestamp: string, now: number, serverTime?: string): number {
+  const age = now - Date.parse(timestamp);
+  if (serverTime && (age < -60_000 || age >= QUEUE_TTL)) {
+    const correctedAge = now - Date.parse(serverTime);
+    if (correctedAge >= -60_000 && correctedAge < QUEUE_TTL) return correctedAge;
+  }
+  return age;
+}
 
 const turnSchema = usageIdentitySchema.extend({
   turnId: id, runtime: z.enum(['stashbase', 'claude', 'codex', 'antigravity']),
@@ -97,8 +118,10 @@ export function usageState(config: AppConfigFile, now: number): TelemetryState {
   let invalid = 0;
   for (const item of Array.isArray(raw.queue) ? raw.queue : []) {
     const parsed = queuedUsageSchema.safeParse(item);
-    if (!parsed.success || Date.parse(parsed.data.timestamp) > now + 60_000 || queue.length >= QUEUE_LIMIT) invalid++;
-    else if (Date.parse(parsed.data.timestamp) <= now - QUEUE_TTL) expired++;
+    if (!parsed.success || queue.length >= QUEUE_LIMIT) { invalid++; continue; }
+    const age = usageAge(parsed.data.timestamp, now, queuedClockSkewTime(parsed.data));
+    if (age < -60_000) invalid++;
+    else if (age >= QUEUE_TTL) expired++;
     else queue.push(parsed.data);
   }
   const health: TelemetryState = { enabled: true, ...(delivery.success ? { delivery: delivery.data } : {}) };
@@ -145,7 +168,7 @@ export function usagePayload(entry: QueuedUsage) {
     uuid: entry.uuid,
     distinct_id: entry.userId ? `user:${entry.userId}` : entry.anonymousId,
     event,
-    timestamp: entry.timestamp,
+    timestamp: queuedClockSkewTime(entry) ?? entry.timestamp,
     properties: {
       ...properties,
       installation_id: entry.installationId,

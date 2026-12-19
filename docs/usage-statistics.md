@@ -264,6 +264,15 @@ later reports carry the repeat count. Identity, source version and diagnostic
 remain separate aggregation keys. Certificate, integrity, installation, and unexpected check/download
 failures retain error severity. Transient local network/proxy timeouts on `http.account` likewise report
 as warnings rather than `application_error`, while desktop relay and unexpected upstream 5xx stay errors.
+The native `account-clock-skew` warning (`AUTH_CLOCK_SKEW`) reports one episode
+when the authentication service's response `Date` differs from the device clock
+by at least two minutes. Its context includes the signed `clock_skew_seconds`
+(positive when the device is ahead), the direction, and the service's
+`occurred_at`. Delivery uses that service time and survives a clock correction
+before the native spool or queue drains. The warning rearms below one minute.
+Account setup failures report specific diagnostic codes for missing or malformed
+API tokens, subject/session binding mismatches, invalid or expired token/session
+lifetimes, and incomplete sessions. Credentials and raw token claims are excluded.
 Queued native reports preserve occurrence order,
 and shutdown queues pending repeat counts; opt-out erases them.
 

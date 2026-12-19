@@ -56,17 +56,23 @@ test('credit relay admits only the fixed authenticated read and preserves HTTP f
 
 test('desktop auth uses only the native transport for exchange, refresh, profile and logout', async t => {
   const calls: Array<{ url: string; init?: RequestInit }> = [];
+  const date = 'Sat, 19 Dec 2026 02:00:00 GMT';
   const bridge = await createAuthNetworkBridge({ fetch: async (url, init) => {
     calls.push({ url: String(url), init });
     return String(url).includes('sign-out') ? new Response(null, { status: 204 })
-      : Response.json({ access_token: 'fixture-access' });
+      : Response.json({ access_token: 'fixture-access' }, { headers: { date } });
   } });
   t.after(() => bridge.close());
   const request = createHostedAuthRequest({ port: String(bridge.port), token: bridge.token, required: true });
   for (const path of ['/electron/token', '/token', '/get-session', '/sign-out']) {
     const response = await request(path, { body: { auth_code: 'fixture-code' }, accessToken: 'fixture-access', signal: AbortSignal.timeout(2000) });
     assert.equal(response.status, path.includes('sign-out') ? 204 : 200);
-    if (response.status === 200) assert.deepEqual(await response.json(), { access_token: 'fixture-access' });
+    if (response.status === 200) {
+      assert.deepEqual(await response.json(), { access_token: 'fixture-access' });
+      assert.equal(response.headers.get('date'), date);
+    } else {
+      assert.equal(response.headers.get('date'), null);
+    }
   }
   assert.equal(calls.length, 4);
   assert.equal(calls[0].url, `${AUTH_BASE_URL}/electron/token`);
@@ -78,6 +84,45 @@ test('desktop auth uses only the native transport for exchange, refresh, profile
   }
   assert.equal(calls[2].init?.method, 'GET');
   assert.equal(calls[2].init?.body, undefined);
+});
+
+test('authentication reports significant clock skew once until a healthy service time is observed', async t => {
+  const warnings: Array<{ seconds: number; serverTime: string }> = [];
+  let skew = 3 * 3600;
+  let includeDate = true;
+  const reply = () => Response.json({ token: 'private-fixture-token' }, {
+    headers: includeDate ? { date: new Date(Date.now() - skew * 1000).toUTCString() } : {},
+  });
+  const bridge = await createAuthNetworkBridge({ fetch: async () => reply(),
+    onClockSkew: warning => warnings.push(warning),
+  });
+  t.after(() => bridge.close());
+  const request = createHostedAuthRequest({ port: String(bridge.port), token: bridge.token, required: true });
+  const authenticate = () => request('/token', { accessToken: 'fixture', signal: AbortSignal.timeout(2000) });
+  const allowance = createHostedAllowanceRequest({ port: String(bridge.port), token: bridge.token, required: true });
+  await allowance({ accessToken: 'fixture', clientVersion: 'test', signal: AbortSignal.timeout(2000) });
+  assert.equal(warnings.length, 0, 'unrelated service responses do not trigger a sign-in warning');
+  // The warning must never interrupt a successful authentication response.
+  assert.deepEqual(await (await authenticate()).json(), { token: 'private-fixture-token' });
+  assert.equal(warnings.length, 1);
+  assert.ok(Math.abs(warnings[0].seconds - 10800) <= 1);
+  assert.ok(Number.isFinite(Date.parse(warnings[0].serverTime)));
+  await authenticate();
+  includeDate = false;
+  await authenticate();
+  includeDate = true;
+  skew = 90;
+  await authenticate();
+  skew = 10800;
+  await authenticate();
+  assert.equal(warnings.length, 1, 'repeated refreshes do not repeat the popup or diagnostic');
+  skew = 0;
+  await authenticate();
+  skew = -10800;
+  await authenticate();
+  assert.equal(warnings.length, 2);
+  assert.ok(Math.abs(warnings[1].seconds + 10800) <= 1);
+  assert.doesNotMatch(JSON.stringify(warnings), /private-fixture-token/);
 });
 
 test('private native relay rejects browser callers, invalid capabilities and destinations before sending', async t => {

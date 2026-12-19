@@ -8,6 +8,7 @@ import { createNativeDiagnostics } from './native-diagnostics.ts';
 import { createTelemetry } from './telemetry.ts';
 import { randomUUID } from 'node:crypto';
 import type { AppConfigFile } from './app-config.ts';
+import { usageState } from './telemetry-state.ts';
 
 test('native failures survive host restart with original time/version/distribution, then opt-out erases them', async (t) => {
   t.mock.timers.enable({ apis: ['setInterval'] });
@@ -43,6 +44,49 @@ test('native failures survive host restart with original time/version/distributi
     assert.deepEqual(fs.readdirSync(directory), []);
     service.close();
   } finally { fs.rmSync(directory, { recursive: true, force: true }); }
+});
+
+test('clock skew diagnostics retain measured offset and service time even when the user corrects the clock', async (t) => {
+  t.mock.timers.enable({ apis: ['setInterval'] });
+  for (const { seconds, correctBeforeDrain } of [
+    { seconds: 10800, correctBeforeDrain: true },
+    { seconds: 10800, correctBeforeDrain: false },
+    { seconds: -10800, correctBeforeDrain: false },
+  ]) {
+    const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'stashbase-clock-diagnostics-'));
+    const serviceTime = Date.now();
+    let now = serviceTime + seconds * 1000;
+    let config: AppConfigFile = {};
+    const read = () => structuredClone(config);
+    const write = (value: AppConfigFile) => { config = structuredClone(value); };
+    const native = createNativeDiagnostics({ directory, available: true, distribution: 'packaged', version: 'test', now: () => now, read });
+    native.record({ message: 'System clock differs from the authentication service time.', code: 'AUTH_CLOCK_SKEW' }, 'account-clock-skew', {
+      reason: seconds > 0 ? 'clock_ahead' : 'clock_behind', clock_skew_seconds: seconds, occurred_at: new Date(serviceTime).toISOString(),
+    }, 'warning');
+    if (correctBeforeDrain) now = serviceTime + 5000;
+    const sent: any[] = [];
+    let release!: () => void;
+    const delivery = new Promise<void>((resolve) => { release = resolve; });
+    const service = createTelemetry({ available: true, distribution: 'packaged', version: 'test', os: 'win32',
+      projectToken: 'fixture', host: 'https://example.invalid', native, now: () => now, read, write,
+      fetch: async (_url, init) => { await delivery; sent.push(...JSON.parse(String(init?.body)).batch); return new Response(null, { status: 200 }); } });
+    try {
+      t.mock.timers.tick(5000);
+      now = serviceTime + 10_000;
+      assert.ok(usageState(config, now).queue?.some(entry => entry.event.event === 'application_warning'),
+        'correcting the clock must not discard the warning from the spool or delivery queue');
+      release();
+      await service.flush();
+      assert.equal(sent.length, 1);
+      assert.equal(sent[0].event, 'application_warning');
+      assert.equal(sent[0].timestamp, new Date(serviceTime).toISOString());
+      assert.equal(sent[0].properties.operation, 'account-clock-skew');
+      assert.equal(sent[0].properties.diagnostic.code, 'AUTH_CLOCK_SKEW');
+      assert.equal(sent[0].properties.context.clock_skew_seconds, seconds);
+      assert.equal(sent[0].properties.context.reason, seconds > 0 ? 'clock_ahead' : 'clock_behind');
+      assert.deepEqual(fs.readdirSync(directory), []);
+    } finally { release(); service.close(); fs.rmSync(directory, { recursive: true, force: true }); }
+  }
 });
 
 test('native suppression creates no files and an unowned startup failure cannot move to a later account', () => {

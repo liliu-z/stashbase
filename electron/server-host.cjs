@@ -87,6 +87,7 @@ function createServerHost({
   nativeDiagnostics,
   lifecycleGate,
   onPortChanged,
+  onClockSkew,
 }) {
   let currentPort = explicitPort ?? defaultPort;
   let serverLogPath = null;
@@ -269,7 +270,7 @@ function createServerHost({
         // sharing renderer cookies, request hooks, or authentication storage.
         const authSession = session.fromPartition('stashbase-account-network', { cache: false });
         await authSession.setProxy({ mode: 'system' });
-        authNetworkBridge = await createAuthNetworkBridge({ fetch: (url, init) => authSession.fetch(url, init) });
+        authNetworkBridge = await createAuthNetworkBridge({ fetch: (url, init) => authSession.fetch(url, init), onClockSkew });
       }
       const child = await startServer({
         packaged: app.isPackaged,

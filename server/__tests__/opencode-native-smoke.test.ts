@@ -1010,6 +1010,18 @@ test('prewarmed native chats retain attribution, refresh configuration and relea
   t.mock.method(globalThis, 'fetch', async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
     const url = new URL(typeof input === 'string' ? input : input instanceof URL ? input.href : input.url);
     if (url.hostname !== '127.0.0.1') catalogReads.push(url.pathname);
+    const now = Math.floor(Date.now() / 1000);
+    const headers = { date: new Date(now * 1000).toUTCString() };
+    if (url.pathname === '/api/auth/get-session') {
+      return Response.json({
+        session: { id: 'warm-session', expiresAt: new Date((now + 3600) * 1000).toISOString() },
+        user: { id: 'warm-fixture', email: 'fixture@example.invalid', emailVerified: true },
+      }, { headers });
+    }
+    if (url.pathname === '/api/auth/token') {
+      const claims = Buffer.from(JSON.stringify({ sub: 'warm-fixture', session_id: 'warm-session', exp: now + 300 })).toString('base64url');
+      return Response.json({ token: `fixture.${claims}.signature` }, { headers });
+    }
     if (url.pathname === '/v1/agent/models') {
       return Response.json({ models: profiles });
     }
@@ -1062,8 +1074,8 @@ test('prewarmed native chats retain attribution, refresh configuration and relea
   const fourthClient = await fourth.client(root);
   const fourthConfig = (await fourthClient.config.get({ throwOnError: true })).data;
   assert.equal(fourthConfig.provider!.stashbase!.models!['stashbase-agent-default']!.limit!.output, 4096);
-  assert.deepEqual(catalogReads, Array(4).fill('/v1/agent/models'),
-    'each chat revalidates the main model catalog, even when Crew was enabled');
+  assert.deepEqual(catalogReads, ['/api/auth/get-session', '/api/auth/token', ...Array(4).fill('/v1/agent/models')],
+    'the restored account refreshes once and each chat revalidates the main model catalog, even when Crew was enabled');
   await assert.rejects(fourth.client(path.dirname(root)), /another project/);
   // Drive the production history owner through a real native startup timeout
   // and successful retry. Readiness and retirement must have separate timings.

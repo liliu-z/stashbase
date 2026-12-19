@@ -48,6 +48,7 @@ const DEFAULT_WORKSPACE_PREFERENCES: WorkspacePreferences = {
 export interface HostedAccountSession {
   accessToken: string;
   sessionToken: string;
+  /** The API JWT's expiration in server epoch seconds. */
   expiresAt: number;
   userId: string;
   email: string;

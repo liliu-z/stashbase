@@ -172,6 +172,7 @@ export const diagnosticContextSchema = z.object({
   target_version: z.string().max(100).optional(), process: z.string().max(100).optional(),
   reason: z.string().max(500).optional(), elapsed_ms: z.number().nonnegative().optional(),
   occurred_at: z.string().datetime().optional(), app_version: z.string().max(100).optional(),
+  clock_skew_seconds: z.number().int().optional(),
 }).strict();
 export type DiagnosticContext = z.infer<typeof diagnosticContextSchema>;
 /** Bound known diagnostic strings before validation; unknown fields still fail. */
