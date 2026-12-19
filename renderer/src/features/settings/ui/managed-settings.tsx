@@ -22,6 +22,7 @@ export default function ManagedSettings({
   agentRuntimeApi,
   appearanceApi,
   mcpAccessApi,
+  onboardingSection,
   onClose,
   onOpenExternal,
   onSectionChange,
@@ -87,6 +88,7 @@ export default function ManagedSettings({
           voiceModelApi={voiceModelApi}
           telemetryApi={telemetryApi}
           onOpenExternal={onOpenExternal}
+          onboardingSection={onboardingSection}
           softwareUpdate={softwareUpdate}
         />
       ),

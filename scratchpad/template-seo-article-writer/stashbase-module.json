@@ -1,0 +1,22 @@
+{
+  "id": "seo-article-writer",
+  "name": "SEO Article Writer",
+  "description": "Plan keyword briefs, outlines, and on-page SEO drafts grounded in your real work without inventing search-volume numbers or facts.",
+  "guide": "AGENTS.md",
+  "setupWorkflow": "workflows/setup.md",
+  "workflows": [
+    {
+      "when": "Create a keyword/topic brief or article outline",
+      "path": "workflows/brief.md"
+    },
+    {
+      "when": "Draft an SEO article with an on-page SEO checklist",
+      "path": "workflows/write.md"
+    },
+    {
+      "when": "Update the publish tracker or refresh an existing article",
+      "path": "workflows/maintain.md"
+    }
+  ],
+  "dashboard": "index.html"
+}

@@ -1,7 +1,8 @@
 import { vi } from 'vite-plus/test';
 
 import type { AppDependencies } from '@/app/dependencies';
-import type { TemplatesPort } from '@/features/templates/public';
+import type { GalleryPort } from '@/features/gallery/public';
+import type { OnboardingPort } from '@/features/onboarding/public';
 
 import { agentCatalogPort, agentContextPort, agentSessionPort } from './agent';
 import { documentsApi } from './documents';
@@ -20,6 +21,56 @@ export function templatesPort(overrides: Partial<TemplatesPort> = {}): Templates
   };
 }
 
+<<<<<<< Updated upstream
+=======
+export function onboardingPort(overrides: Partial<OnboardingPort> = {}): OnboardingPort {
+  return {
+    load: vi.fn(async () => ({
+      completed: true,
+      skipped: false,
+      step: 'welcome' as const,
+      interests: [],
+      otherInterest: '',
+      goals: [],
+      selectedTemplateIds: [],
+      workspaceName: 'My Workspace',
+      updatedAt: null,
+    })),
+    save: vi.fn(async (update) => ({
+      completed: update.completed ?? true,
+      skipped: update.skipped ?? false,
+      step: update.step ?? ('welcome' as const),
+      interests: update.interests ?? [],
+      otherInterest: update.otherInterest ?? '',
+      goals: update.goals ?? [],
+      selectedTemplateIds: update.selectedTemplateIds ?? [],
+      workspaceName: update.workspaceName ?? 'My Workspace',
+      updatedAt: '2026-12-09T00:00:00.000Z',
+    })),
+    location: vi.fn(async () => '/home/person/Documents/StashBase'),
+    folderNameIssue: (name: string) => (name.includes('/') ? 'name cannot contain slashes' : null),
+    createWorkspace: vi.fn<OnboardingPort['createWorkspace']>(async (input) => ({
+      path: `${input.location}/${input.workspaceName}`,
+      workspaceName: input.workspaceName,
+      copiedTemplates: input.templates.map((template) => ({
+        id: template.id,
+        name: template.name,
+        relativePath: `modules/${template.name}`,
+      })),
+      rootFiles: [
+        'AGENTS.md',
+        'CLAUDE.md',
+        'context/profile.md',
+        'workflows/setup.md',
+        'index.html',
+        'stashbase.modules.json',
+      ],
+    })),
+    ...overrides,
+  };
+}
+
+>>>>>>> Stashed changes
 /** The whole dependency graph the shell is composed from. Every port is a
  *  `vi.fn`, so a test asserts on calls without building the rest. Override
  *  one slice at a time; each slice is complete on its own. */
