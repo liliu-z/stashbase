@@ -195,4 +195,71 @@ describe('CSV documents', () => {
       source: SALES,
     });
   });
+
+  it('opens Windows-1252 CSV read-only with visible encoding and finds matching rows', async () => {
+    const api = sourceApi();
+    const { runtime } = renderSource(api, SALES, {
+      tableApi: tableApi({
+        load: vi.fn(async () =>
+          tablePage(
+            [
+              ['Client', 'Amount'],
+              ['Café', '€ 120,45'],
+            ],
+            { delimiter: ';', editable: false, encoding: 'windows-1252' },
+          ),
+        ),
+      }),
+    });
+    expect(
+      await screen.findByText('Semicolon-separated · Windows-1252 · Read-only'),
+    ).not.toBeNull();
+    expect(screen.getByRole('gridcell', { name: 'Café' })).not.toBeNull();
+    expect(screen.getByRole('gridcell', { name: '€ 120,45' })).not.toBeNull();
+    const sourceTab = screen.getByRole('tab', { name: 'Source' });
+    expect(sourceTab.getAttribute('aria-disabled')).toBe('true');
+    expect(api.load).not.toHaveBeenCalled();
+
+    const activeId = runtime.store.getState().activeTabId;
+    expect(activeId).not.toBeNull();
+    if (!activeId) return;
+    act(() => {
+      runtime.navigation.requestSearch(activeId, {
+        caseSensitive: false,
+        line: 2,
+        occurrenceIndex: 0,
+        purpose: 'match',
+        query: 'Café',
+        wholeWord: false,
+      });
+    });
+    await waitFor(() => {
+      const state = runtime.navigation.store.getState();
+      expect(state.find.current).toBe(1);
+      expect(state.find.total).toBe(1);
+      expect(state.searchNotice).toBeNull();
+    });
+    expect(screen.getByRole('gridcell', { name: 'Café' }).getAttribute('aria-selected')).toBe(
+      'true',
+    );
+  });
+
+  it('offers explicit Windows-1252 recovery when CSV encoding is ambiguous with GB18030', async () => {
+    const load = vi.fn<DelimitedTablePort['load']>(async (_source, _page, _signal, encoding) => {
+      if (encoding === 'windows-1252') {
+        return tablePage([['Col'], ['Café']], { editable: false, encoding: 'windows-1252' });
+      }
+      return {
+        canOpenWindows1252: true,
+        encoding: 'gb18030' as const,
+        kind: 'unsupported-encoding' as const,
+        name: SALES.path,
+      };
+    });
+    renderSource(sourceApi(), SALES, { tableApi: tableApi({ load }) });
+    const button = await screen.findByRole('button', { name: 'Open as Windows-1252 (read-only)' });
+    await userEvent.setup().click(button);
+    expect(await screen.findByText('Comma-separated · Windows-1252 · Read-only')).not.toBeNull();
+    expect(screen.getByRole('gridcell', { name: 'Café' })).not.toBeNull();
+  });
 });

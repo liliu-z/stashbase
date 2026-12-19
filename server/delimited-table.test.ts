@@ -165,13 +165,46 @@ test('text that is not UTF-8 is named by its likely encoding instead of being de
     assert.equal(table.kind, 'unsupported-encoding');
     if (table.kind === 'unsupported-encoding' && guessTableEncoding(Buffer.from([0xc4, 0xe3])) !== null) {
       assert.equal(table.encoding, 'gb18030');
+      assert.equal(table.canOpenWindows1252, true);
+      const explicit = await readDelimitedTable(target, 'gbk.csv', 0, 10, undefined, 'windows-1252');
+      assert.equal(explicit.kind, 'table');
+      if (explicit.kind === 'table') {
+        assert.equal(explicit.encoding, 'windows-1252');
+        assert.equal(explicit.editable, false);
+      }
     }
   })();
-  await withFile('latin1.csv', Buffer.from('caf\xe9,1\n', 'latin1'), async (target) => {
-    assert.deepEqual(await readDelimitedTable(target, 'latin1.csv', 0, 10), {
+  // UTF-16 stays refused even if Windows-1252 is requested explicitly.
+  await withFile('utf16-explicit.csv', utf16, async (target) => {
+    assert.deepEqual(await readDelimitedTable(target, 'utf16-explicit.csv', 0, 10, undefined, 'windows-1252'), {
+      encoding: 'utf-16le',
+      kind: 'unsupported-encoding',
+      name: 'utf16-explicit.csv',
+    });
+  })();
+  const cp1252Sample = Buffer.concat([
+    Buffer.from('Client;Amount\r\nCaf', 'ascii'),
+    Buffer.from([0xe9]),
+    Buffer.from(';', 'ascii'),
+    Buffer.from([0x80]),
+    Buffer.from(' 120,45\r\n', 'ascii'),
+  ]);
+  await withFile('excel-cp1252.csv', cp1252Sample, async (target) => {
+    const table = await readDelimitedTable(target, 'excel-cp1252.csv', 0, 10);
+    assert.equal(table.kind, 'table');
+    if (table.kind === 'table') {
+      assert.equal(table.delimiter, ';');
+      assert.equal(table.editable, false);
+      assert.equal(table.encoding, 'windows-1252');
+      assert.deepEqual(table.rows, [['Client', 'Amount'], ['Café', '€ 120,45']]);
+    }
+    assert.deepEqual(fs.readFileSync(target), cp1252Sample);
+  })();
+  await withFile('bad-cp1252.csv', Buffer.from([0x66, 0x81, 0x2c, 0x31, 0x0a]), async (target) => {
+    assert.deepEqual(await readDelimitedTable(target, 'bad-cp1252.csv', 0, 10), {
       encoding: null,
       kind: 'unsupported-encoding',
-      name: 'latin1.csv',
+      name: 'bad-cp1252.csv',
     });
   })();
   await withFile('binary.csv', Buffer.from([0x50, 0x4b, 0x03, 0x04, 0x00, 0x00, 0x08, 0x00]), async (target) => {

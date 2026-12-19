@@ -33,7 +33,7 @@ import {
 } from '../spreadsheet-preview.ts';
 import type { PreparedTextUnavailableReason } from '../../shared/protocols/http/telemetry.ts';
 import type { KeywordHitFile, ProjectFileMatch } from '../../shared/search-results.ts';
-import { decodeDirectTextBytes } from '../text-decoding.ts';
+import { decodeDirectTextBytes, decodeLegacyTextBytes, decodeTextSnapshotBytes } from '../text-decoding.ts';
 
 export interface ExactSearchOptions {
   caseStrict: boolean;
@@ -585,6 +585,7 @@ type SearchableText = {
   text: string | null;
   cut: boolean;
   used: number;
+  decodeError?: true;
   sourceLines?: readonly number[];
 };
 
@@ -641,10 +642,18 @@ async function searchableText(
     const slice = cut ? trimPartialCharacter(bytes) : bytes;
     let text: string;
     try {
-      text = decodeDirectTextBytes(candidate.relative, slice);
-    } catch {
+      text = decodeTextSnapshotBytes(candidate.relative, slice);
+    } catch (error) {
+      if ((error as { code?: unknown }).code === 'UNSUPPORTED_ENCODING') {
+        const legacy = decodeLegacyTextBytes(candidate.relative, bytes);
+        if (legacy) {
+          const hasText = HAS_TEXT.test(legacy.content);
+          if (!hasText && !cut) return { kind: 'skip', reason: 'empty_file' };
+          return { kind: 'ok', value: { text: hasText ? legacy.content : null, cut, used: bytes.length } };
+        }
+      }
       // Count the bytes we scanned and warn that this table could not be searched.
-      return { kind: 'ok', value: { text: null, cut: true, used: bytes.length } };
+      return { kind: 'ok', value: { text: null, cut: true, decodeError: true, used: bytes.length } };
     }
     const hasText = HAS_TEXT.test(text);
     if (!hasText && !cut) return { kind: 'skip', reason: 'empty_file' };
@@ -931,6 +940,7 @@ export async function grepFolder(query: string, folderRoot: string, options: Exa
       truncated = true;
       truncatedBy ??= 'max_file_bytes';
     }
+    if (source.decodeError) skippedOther.decode_error += 1;
     if (source.text !== null) {
       const isPdf = candidate.kind === 'convertible' && /\.pdf$/i.test(candidate.relative);
       const allowed = Math.min(GREP_BUDGET.maxMatchesPerFile, GREP_BUDGET.maxMatches - matchesSeen);

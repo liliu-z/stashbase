@@ -278,6 +278,22 @@ test('read_file waits briefly for a small unprepared DOCX and returns extracted 
   const read = await readProjectFile(docxPath);
   assert.equal(read.format, 'docx-derived-md');
   assert.match(read.content, /Immediate bounded wait result/);
+
+  // Windows-1252 CSV exports read read-only with original encoding metadata and no version token.
+  const cp1252Csv = Buffer.concat([
+    Buffer.from('Client;Amount\r\nCaf', 'ascii'),
+    Buffer.from([0xe9]),
+    Buffer.from(';', 'ascii'),
+    Buffer.from([0x80]),
+    Buffer.from(' 120,45\r\n', 'ascii'),
+  ]);
+  const csvPath = path.join(root, 'export.csv');
+  fs.writeFileSync(csvPath, cp1252Csv);
+  const csvRead = await readProjectFile(csvPath);
+  assert.equal(csvRead.content, 'Client;Amount\r\nCafé;€ 120,45\r\n');
+  assert.equal(csvRead.encoding, 'windows-1252');
+  assert.equal(csvRead.readOnly, true);
+  assert.equal(csvRead.version, undefined);
 });
 
 test('built-in agent read_file reads digest-verified live transient attachments read-only and enforces project scope', async (t) => {
