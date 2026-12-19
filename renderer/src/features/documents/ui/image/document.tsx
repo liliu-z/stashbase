@@ -1,3 +1,7 @@
+/**
+ * Documents image viewer with zoom, lightbox preview, and ephemeral worker-based
+ * decoding for HEIC photos while keeping the original source untouched.
+ */
 import { Expand, Maximize2, Minus, Plus } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 

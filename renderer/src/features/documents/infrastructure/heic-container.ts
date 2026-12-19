@@ -1,3 +1,8 @@
+/**
+ * Pure-TS ISOBMFF container & EXIF orientation inspector for HEIC previews.
+ * Enforces file-size and pixel bounds before decoding and supplies fallback
+ * orientation transforms only when container `irot`/`imir` properties are absent.
+ */
 export const MAX_HEIC_FILE_BYTES = 48 * 1024 * 1024;
 export const MAX_HEIC_DIMENSION = 16_384;
 export const MAX_HEIC_PIXELS = 64_000_000;

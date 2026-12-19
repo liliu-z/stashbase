@@ -5,23 +5,20 @@ import { HeicImageError } from '@/features/documents/application/ports';
 import type { ErrorReporter } from '@/platform/error-reporting';
 
 import { MAX_HEIC_FILE_BYTES, type HeicFailureKind } from './heic-container';
+import {
+  createBoundedPreviewSignal,
+  runDisposableWorker,
+  type DisposableWorkerClient,
+  type PreviewFetchRequest,
+} from './worker-preview';
 
 const HEIC_DECODE_TIMEOUT_MS = 25_000;
 
-export interface HeicWorkerClient {
-  addEventListener(type: 'error', listener: (event: ErrorEvent) => void): void;
-  addEventListener(type: 'message', listener: (event: MessageEvent<unknown>) => void): void;
-  postMessage(message: unknown, transfer: Transferable[]): void;
-  removeEventListener(type: 'error', listener: (event: ErrorEvent) => void): void;
-  removeEventListener(type: 'message', listener: (event: MessageEvent<unknown>) => void): void;
-  terminate(): void;
-}
-
-type FetchRequest = (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;
+export type HeicWorkerClient = DisposableWorkerClient;
 
 interface HeicPreviewOptions {
   createWorker?: () => HeicWorkerClient | Promise<HeicWorkerClient>;
-  fetchRequest?: FetchRequest;
+  fetchRequest?: PreviewFetchRequest;
   maxBytes?: number;
   reportError?: ErrorReporter | undefined;
   timeoutMs?: number;
@@ -98,25 +95,16 @@ function decodeInWorker(
   arrayBuffer: ArrayBuffer,
   signal: AbortSignal,
 ): Promise<Blob> {
-  return new Promise((resolve, reject) => {
-    let settled = false;
-    const finish = (outcome: { blob: Blob } | { error: unknown }) => {
-      if (settled) return;
-      settled = true;
-      signal.removeEventListener('abort', abort);
-      worker.removeEventListener('message', receive);
-      worker.removeEventListener('error', fail);
-      worker.terminate();
-      if ('blob' in outcome) resolve(outcome.blob);
-      else reject(outcome.error);
-    };
-    const abort = () => {
-      finish({ error: signal.reason ?? new DOMException('HEIC preview cancelled', 'AbortError') });
-    };
-    const receive = (event: MessageEvent<unknown>) => {
-      const data = event.data as Record<string, unknown> | null;
+  return runDisposableWorker<Blob>({
+    worker,
+    request: { arrayBuffer },
+    transfer: [arrayBuffer],
+    signal,
+    cancelMessage: 'HEIC preview cancelled',
+    onMessage(payload, finish) {
+      const data = payload as Record<string, unknown> | null;
       if (data?.ok === true && data.kind === 'blob' && data.blob instanceof Blob) {
-        finish({ blob: data.blob });
+        finish({ value: data.blob });
         return;
       }
       if (
@@ -127,7 +115,7 @@ function decodeInWorker(
         data.buffer instanceof ArrayBuffer
       ) {
         void rgbaToPngBlob(data.width, data.height, data.buffer).then(
-          (blob) => finish({ blob }),
+          (blob) => finish({ value: blob }),
           (error) => finish({ error }),
         );
         return;
@@ -146,29 +134,14 @@ function decodeInWorker(
           detail ? { cause: new Error(detail) } : undefined,
         ),
       });
-    };
-    const fail = (event: ErrorEvent) => {
-      event.preventDefault();
-      finish({
-        error: new HeicImageError(
-          'unavailable',
-          HEIC_IMAGE_MESSAGES.unavailable,
-          event.message ? { cause: new Error(event.message) } : undefined,
-        ),
-      });
-    };
-    worker.addEventListener('message', receive);
-    worker.addEventListener('error', fail);
-    if (signal.aborted) {
-      abort();
-      return;
-    }
-    signal.addEventListener('abort', abort, { once: true });
-    try {
-      worker.postMessage({ arrayBuffer }, [arrayBuffer]);
-    } catch (error) {
-      finish({ error });
-    }
+    },
+    onWorkerError(event) {
+      return new HeicImageError(
+        'unavailable',
+        HEIC_IMAGE_MESSAGES.unavailable,
+        event.message ? { cause: new Error(event.message) } : undefined,
+      );
+    },
   });
 }
 
@@ -180,29 +153,21 @@ export function createHeicPreviewDecoder({
   timeoutMs = HEIC_DECODE_TIMEOUT_MS,
 }: HeicPreviewOptions = {}): (url: string, signal: AbortSignal) => Promise<Blob> {
   return async (url, signal) => {
-    const controller = new AbortController();
-    let timedOut = false;
-    const abort = () => controller.abort(signal.reason);
-    signal.addEventListener('abort', abort, { once: true });
-    if (signal.aborted) abort();
-    const timer = setTimeout(() => {
-      timedOut = true;
-      controller.abort(new DOMException('HEIC preview timed out', 'TimeoutError'));
-    }, timeoutMs);
+    const bounded = createBoundedPreviewSignal(signal, timeoutMs, 'HEIC preview timed out');
     let httpStatus: number | undefined;
     try {
-      const response = await fetchRequest(url, { signal: controller.signal });
+      const response = await fetchRequest(url, { signal: bounded.signal });
       if (!response.ok) {
         httpStatus = response.status;
         throw new HeicImageError('unavailable', HEIC_IMAGE_MESSAGES.unavailable);
       }
       const arrayBuffer = await readBoundedArrayBuffer(response, maxBytes);
       const worker = await createWorker();
-      if (controller.signal.aborted) {
+      if (bounded.signal.aborted) {
         worker.terminate();
-        throw controller.signal.reason;
+        throw bounded.signal.reason;
       }
-      return await decodeInWorker(worker, arrayBuffer, controller.signal);
+      return await decodeInWorker(worker, arrayBuffer, bounded.signal);
     } catch (error) {
       if (signal.aborted) throw signal.reason ?? error;
       reportError?.(
@@ -210,14 +175,13 @@ export function createHeicPreviewDecoder({
         'heic-preview',
         httpStatus === 404 ? { severity: 'warning', reason: 'http_404' } : undefined,
       );
-      if (timedOut) {
+      if (bounded.didTimeout()) {
         throw new HeicImageError('oversized', HEIC_IMAGE_MESSAGES.oversized, { cause: error });
       }
       if (error instanceof HeicImageError) throw error;
       throw new HeicImageError('unavailable', HEIC_IMAGE_MESSAGES.unavailable, { cause: error });
     } finally {
-      clearTimeout(timer);
-      signal.removeEventListener('abort', abort);
+      bounded.dispose();
     }
   };
 }
